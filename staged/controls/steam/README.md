@@ -12,6 +12,17 @@
 python Native/input/check_layout.py 'H:\Primal Prey Recomp\Primal Prey\config.cfg' 'C:\Program Files (x86)\Steam\controller_base\templates\controller_xboxone_gamepad_joystick.vdf'
 ```
 
+### Mac offline check
+
+Run these from the lane root with Python 3.9 or newer. No Steam installation or game files are needed.
+
+```sh
+python3 Native/input/check_layout.py
+python3 Native/input/test_layout.py -v
+```
+
+The checker uses a fixed list of the seven sources, their modes, individual outputs, trigger sides and 37 input names. The tests exercise malformed layouts, duplicate commands, unexpected layers, Guide, Show Keyboard, keyboard and mouse assignments. The two-path command above additionally requires the reviewed config and stock file hashes. Recheck any new Steam version against the original before updating the contract.
+
 ## Not verified
 
 No Steam import, save, shortcut change, gameplay binding or live keyboard-overlay check. The Xbox One family is a template choice. Clint's physical device model was not established. The installed stock `controller_base/chord_xboxone.vdf` associates SHOW_KEYBOARD with button_x in a separate chord layout. It does not identify Clint's effective custom mappings. An app layout cannot guarantee suppression of a desktop, global Guide chord or third-party shortcut. [Original input decision](../../../Docs/controls/ORIGINAL_INPUT.md) explains why the unchanged original may ignore controller output.

@@ -30,3 +30,8 @@ if(WIN32 AND PREY_INPUT_SDL)
     endif()
     add_test(NAME virtual_controller COMMAND pad_monitor --virtual)
 endif()
+
+find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME steam_layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_layout.py")
+endif()

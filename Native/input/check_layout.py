@@ -1,4 +1,4 @@
-"""Offline check of the staged controller-only Steam template and source coverage."""
+"""Check the staged Gamepad layout offline, optionally also against EVE's originals."""
 import csv
 import hashlib
 from pathlib import Path
@@ -7,6 +7,25 @@ import sys
 
 STAGE = Path(__file__).resolve().parents[2] / "staged" / "controls" / "steam"
 DIGEST = "F64C3F15BCB2503ED21259EEFBFBC86206E1CF63DF994194E20BFA29205CCAC9"
+STOCK_DIGEST = "A69A66F77FFE18813EFE4705F52F59EB450EEBE2A58564CECE731EB9DA06F88A"
+
+# Reviewed per-game contract. Never derive allowed outputs from the file under test.
+GROUPS = {
+    "0": ("button_diamond", "four_buttons", {
+        "button_a": "A", "button_b": "B", "button_x": "X", "button_y": "Y"}),
+    "3": ("joystick", "joystick_move", {"click": "JOYSTICK_LEFT"}),
+    "4": ("left_trigger", "trigger", {"click": "TRIGGER_LEFT"}),
+    "5": ("right_trigger", "trigger", {"click": "TRIGGER_RIGHT"}),
+    "7": ("switch", "switches", {
+        "button_escape": "start", "button_menu": "select",
+        "left_bumper": "shoulder_left", "right_bumper": "shoulder_right"}),
+    "8": ("right_joystick", "joystick_move", {"click": "JOYSTICK_RIGHT"}),
+    "9": ("dpad", "dpad", {
+        "dpad_north": "DPAD_UP", "dpad_south": "DPAD_DOWN",
+        "dpad_east": "DPAD_RIGHT", "dpad_west": "DPAD_LEFT"}),
+}
+KEYS = ("w s a d left right down up lshift return mouse1 mouse2 lctrl esc tab f1 "
+        "r q f e 1 2 3 4 5 6 7 8 9 0 m c x i b t n").split()
 
 
 def expect(ok, why):
@@ -16,7 +35,7 @@ def expect(ok, why):
 
 def mappings(text):
     """Read the quoted KeyValues subset in the staged and stock Xbox templates."""
-    tokens = re.findall(r'"(?:[^"\\]|\\.)*"|[{}]|\S+', text.lstrip("\ufeff"))
+    tokens = re.findall(r'"(?:[^"\\]|\\.)*"|[{}]|\S', text.lstrip("\ufeff"))
     stack = [{}]
     key = None
     for token in tokens:
@@ -27,87 +46,105 @@ def mappings(text):
             expect(key is not None, "Missing VDF group key")
             group = {}
             if key == "group":
-                stack[-1].setdefault(key, []).append(group)
+                groups = stack[-1].setdefault(key, [])
+                expect(isinstance(groups, list), "Invalid group list")
+                groups.append(group)
             else:
                 expect(key not in stack[-1], "Repeated VDF group key")
                 stack[-1][key] = group
             stack.append(group)
             key = None
         else:
-            expect(token.startswith('"') and token.endswith('"'), "Expected quoted string")
+            expect(len(token) >= 2 and token.startswith('"') and token.endswith('"'),
+                   "Expected quoted string")
             if key is None:
                 key = token[1:-1]
             else:
                 expect(key not in stack[-1], "Repeated VDF property")
                 stack[-1][key] = token[1:-1]
                 key = None
-    expect(key is None and len(stack) == 1 and list(stack[0]) == ["controller_mappings"],
-           "Invalid controller_mappings root")
+    expect(key is None and len(stack) == 1 and list(stack[0]) == ["controller_mappings"]
+           and isinstance(stack[0]["controller_mappings"], dict), "Invalid controller_mappings root")
     return stack[0]["controller_mappings"]
 
 
-def validate(layout, stock):
-    expected = {
-        "button_diamond": {"button_a", "button_b", "button_x", "button_y"},
-        "switch": {"button_menu", "button_escape", "left_bumper", "right_bumper"},
-        "dpad": {"dpad_north", "dpad_south", "dpad_east", "dpad_west"},
-        "left_trigger": {"click"}, "right_trigger": {"click"},
-        "joystick": {"click"}, "right_joystick": {"click"}
-    }
+def validate(layout, stock=None):
     expect(set(layout) == {"version", "title", "description", "controller_type", "game",
                            "preset", "group"}, "Unexpected layout fields")
-    expect(layout["controller_type"] == stock["controller_type"] == "controller_xboxone"
-           and layout["version"] == stock["version"] == "3", "Wrong template type")
-    preset = layout["preset"]
-    expect(set(preset) == {"name", "id", "group_source_bindings"}, "Unexpected preset")
-    sources = preset["group_source_bindings"]
-    refs = {g["id"]: g for g in stock["group"]}
+    expect(all(isinstance(layout[k], str) for k in ("game", "title", "description")),
+           "Unexpected metadata block")
+    expect(layout["controller_type"] == "controller_xboxone" and layout["version"] == "3",
+           "Wrong template type")
+    sources = {gid: source + " active" for gid, (source, _, _) in GROUPS.items()}
+    expect(layout["preset"] == {"id": "0", "name": "Default", "group_source_bindings": sources},
+           "Unexpected preset or sources")
+    expect(isinstance(layout["group"], list), "Expected groups")
     seen = set()
     for group in layout["group"]:
-        gid = group["id"]
-        expect(gid not in seen, "Repeated group id")
+        gid = group.get("id")
+        expect(isinstance(gid, str) and gid in GROUPS and gid not in seen, "Invalid group id")
         seen.add(gid)
+        source, mode, outputs = GROUPS[gid]
+        expected = {"id": gid, "mode": mode, "inputs": {
+            key: {"activators": {"Full_Press": {"bindings": {"binding": "xinput_button " + out}}}}
+            for key, out in outputs.items()}}
+        if mode == "trigger":
+            expected["settings"] = {"output_trigger": "1" if source == "left_trigger" else "2"}
+        expect(group == expected, f"Unexpected mode, axis, activator or output on {source}")
+    expect(seen == set(GROUPS), "Missing group")
+    if stock is None:
+        return
+    expect(stock["controller_type"] == layout["controller_type"]
+           and stock["version"] == layout["version"], "Wrong stock template")
+    refs = {g["id"]: g for g in stock["group"]}
+    for group in layout["group"]:
+        gid = group["id"]
         ref = refs[gid]
-        source = sources[gid].removesuffix(" active")
-        expect(sources[gid] == source + " active" ==
-               stock["preset"]["group_source_bindings"][gid], "Source mismatch")
-        expect(set(group["inputs"]) == expected.pop(source), "Control mismatch")
-        expect(set(group) <= {"inputs", "settings", "mode", "id"} and group["mode"] == ref["mode"]
-               and group.get("settings") == ref.get("settings"), "Mode or axis mismatch")
+        expect(stock["preset"]["group_source_bindings"][gid] == sources[gid]
+               and ref["mode"] == group["mode"] and ref.get("settings") == group.get("settings"),
+               "Stock source or axis mismatch")
         for name, control in group["inputs"].items():
-            output = ref["inputs"][name]["activators"]["Full_Press"]["bindings"]["binding"]
-            expect(output.startswith("xinput_button ") and control == {
-                "activators": {"Full_Press": {"bindings": {"binding": output}}}
-            }, f"Unexpected output, chord or extra activator on {name}")
-            if name in ("button_menu", "button_escape"):
-                expect(output == "xinput_button " + ("select" if name == "button_menu" else "start"),
-                       "Select / Start changed")
-    expect(not expected and seen == set(sources), "Missing or extra input source")
+            def output(item):
+                return item["activators"]["Full_Press"]["bindings"]["binding"]
+            expect(output(control) == output(ref["inputs"][name]), f"Stock mismatch on {name}")
 
 
-def main(cfg, template):
-    data = cfg.read_bytes()
-    expect(hashlib.sha256(data).hexdigest().upper() == DIGEST, "Unreviewed config.cfg")
-    keys = re.findall(rb"^bind\s+(\S+)", data, flags=re.MULTILINE)
+def check_bindings(stream, keys=KEYS):
+    reader = csv.DictReader(stream, strict=True)
+    expect(reader.fieldnames == ["original_input", "controller_intent", "native_status"],
+           "Unexpected ledger columns")
+    rows = list(reader)
+    expect([row["original_input"] for row in rows] == keys == KEYS, "Binding coverage or order mismatch")
+    for i, row in enumerate(rows):
+        expect(None not in row and (row["controller_intent"] or "").strip()
+               and row["native_status"] == ("mapper" if i < 16 else "proposed"),
+               f"Missing intent or incorrect routing status for {keys[i]}")
+    intents = {row["original_input"]: row["controller_intent"] for row in rows}
+    expect(intents["esc"] == "Start" and intents["tab"] == "Select"
+           and intents["return"] == intents["mouse1"] == "RT shared primary"
+           and intents["mouse2"] == "LT secondary", "Menu or trigger assignment changed")
+
+
+def main(cfg=None, template=None):
+    keys, stock = KEYS, None
+    if cfg is not None:
+        data = cfg.read_bytes()
+        expect(hashlib.sha256(data).hexdigest().upper() == DIGEST, "Unreviewed config.cfg")
+        keys = [k.decode("ascii") for k in re.findall(rb"^bind\s+(\S+)", data, flags=re.MULTILINE)]
+        raw = template.read_bytes()
+        expect(hashlib.sha256(raw).hexdigest().upper() == STOCK_DIGEST, "Unreviewed stock layout")
+        stock = mappings(raw.decode("utf8"))
     with (STAGE / "bindings.csv").open(encoding="utf8", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    expect(len(keys) == 37 and [k.decode("ascii") for k in keys] ==
-           [r["original_input"] for r in rows], "Binding coverage or order mismatch")
-    expect(all(r["controller_intent"] and r["native_status"] in ("mapper", "proposed")
-               for r in rows), "Missing routing status")
-    text = (STAGE / "PrimalPrey_Gamepad.vdf").read_text(encoding="utf8")
-    stock = mappings(template.read_text(encoding="utf8"))
-    validate(mappings(text), stock)
-    for invalid in ("controller_action SHOW_KEYBOARD", "key_press TAB", "mouse_button LEFT"):
-        try:
-            validate(mappings(text.replace("xinput_button select", invalid)), stock)
-        except ValueError:
-            continue
-        raise ValueError("Non-controller binding was accepted")
-    print("37 source inputs matched. Seven gamepad groups matched. Three invalid layouts rejected.")
+        check_bindings(stream, keys)
+    validate(mappings((STAGE / "PrimalPrey_Gamepad.vdf").read_text(encoding="utf8")), stock)
+    print("37 inputs and seven controller-only groups matched",
+          "the offline contract." if stock is None else "the contract and original files.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("check_layout.py <original config.cfg> <stock controller_xboxone_gamepad_joystick.vdf>")
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) not in (1, 3):
+        sys.exit("check_layout.py [<original config.cfg> <stock controller_xboxone_gamepad_joystick.vdf>]")
+    try:
+        main(*(Path(arg) for arg in sys.argv[1:]))
+    except (ValueError, OSError, csv.Error) as error:
+        sys.exit(str(error))

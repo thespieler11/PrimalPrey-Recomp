@@ -1,0 +1,15 @@
+# Controls on Mac · 13 December 2026
+
+## Verified
+
+- Started on clean `mac/controls` at `fd0147b`. Read LANES, controls status and proposals, triage, Phase 1, backup and stability documents. No BOARD, PROTOCOL, root AGENTS or controls inbox in this checkout.
+- Apple Clang 21 arm64 baseline synthetic tests passed. [Offline layout check](../../staged/controls/steam/README.md) passed for seven sources and 37 rows. All four Python test methods passed including invalid layout and ledger cases. CTest with SDL enabled passed 2/2 at this step.
+- Used ignored `Native/input/build/mac` for local tools only. [CMake 3.31.6](https://pypi.org/project/cmake/3.31.6/) from PyPI and [SDL 3.2.28](https://github.com/libsdl-org/SDL/releases/tag/release-3.2.28) from the official macOS DMG. Verified the DMG SHA-256 `4040be448846cae5584613afe84070bde6e49dfdfca94b97be955ac89a0a386a` against GitHub release metadata. SDK license is zlib, retained with the local SDK. No third-party files added to Git.
+
+## Not verified
+
+No EVE source files, Windows build, physical pad, Steam routing, keyboard visibility, game, or viewer tested here. No layout applied.
+
+## Assumptions
+
+Next on Mac, run the virtual controller headlessly and exercise the two decoder paths. Keep live checks isolated for the lead and Clint. This is independent native code and needs no Unity or visual changes.
