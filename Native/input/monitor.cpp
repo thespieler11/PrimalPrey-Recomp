@@ -20,7 +20,9 @@ struct Reading {
     int step;
 };
 
+#ifdef _WIN32
 #include "monitor_capture.hpp"
+#endif
 
 namespace {
 void require(bool ok, const char* message) {
@@ -93,6 +95,11 @@ public:
 };
 
 void exercise(Monitor& monitor) {
+#ifdef __APPLE__
+    // Restrict this process to the virtual fixture on Mac.
+    for (const auto hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_MFI})
+        require(SDL_SetHintWithPriority(hint, "0", SDL_HINT_OVERRIDE), "Driver hint failed");
+#endif
     Session session;
     session.attach();
     int step = 0;
@@ -140,6 +147,7 @@ void exercise(Monitor& monitor) {
             && lost.frame.pressed.none(), "Detach failed");
 }
 
+#ifdef _WIN32
 void live(Monitor& monitor, bool useSDL, int selected) {
     // Pin the first responding slot or the explicitly requested ordinal for this run.
     // No virtual input is created here. An OS-visible device may itself be emulated.
@@ -181,12 +189,14 @@ void live(Monitor& monitor, bool useSDL, int selected) {
         std::this_thread::sleep_for(std::chrono::milliseconds(pad.connected ? 16 : 500));
     } while (Clock::now() < end);
 }
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "";
         const bool fixture = mode == "--virtual";
+#ifdef _WIN32
         const bool sdl = mode == "--sdl";
         require(argc >= 2 && argc <= 4 && (fixture || sdl || mode == "--xinput"),
                 "pad_monitor --virtual|--sdl|--xinput [new.png] [device 0-3]");
@@ -201,6 +211,11 @@ int main(int argc, char** argv) {
         else live(monitor, sdl, selected);
         if (argc >= 3)
             capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);
+#else
+        require(argc == 2 && fixture, "pad_monitor --virtual");
+        Monitor monitor("SDL_virtual");
+        exercise(monitor);
+#endif
         std::cerr << monitor.source << " connected samples=" << monitor.received
                   << " action edges=" << monitor.edges << " pause requests=" << monitor.pauses
                   << (fixture ? " virtual assertions passed" : "") << '\n';

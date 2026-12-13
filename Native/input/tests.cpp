@@ -3,9 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
-#ifdef _WIN32
 #include "xinput_pad.hpp"
-#endif
 #ifdef PREY_INPUT_SDL
 #include "sdl_pad.hpp"
 #endif
@@ -47,14 +45,22 @@ void ranges() {
 void adapters() {
 #ifdef _WIN32
     XINPUT_GAMEPAD raw{};
+#else
+    struct {
+        std::uint16_t wButtons;
+        std::uint8_t bLeftTrigger, bRightTrigger;
+        std::int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+    } raw{};
+#endif
     raw.sThumbLX = -32768;
     raw.sThumbRY = 32767;
     raw.bRightTrigger = 255;
-    raw.wButtons = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_START;
+    raw.wButtons = 0x1018; // A, D-pad right and Start
     Pad p = decodeXInput(raw);
     CHECK(p.connected && p.left.x == -1 && p.right.y == 1 && p.rt == 1 && !p.lt);
     CHECK(p.buttons.count() == 3 && p.buttons[index(Control::South)] &&
           p.buttons[index(Control::Right)] && p.buttons[index(Control::Start)]);
+#ifdef _WIN32
     CHECK(!readXInput(XUSER_MAX_COUNT).connected); // rejected before any OS call
 #endif
 #ifdef PREY_INPUT_SDL
@@ -71,10 +77,57 @@ void adapters() {
                b == SDL_GAMEPAD_BUTTON_START;
     });
     CHECK(pad.connected && pad.left.x == -1 && pad.right.y == 1 && pad.rt == 1 && !pad.lt);
-#ifdef _WIN32
     CHECK(pad.buttons == p.buttons);
 #endif
+    constexpr Control bits[] = {
+        Control::Up, Control::Down, Control::Left, Control::Right,
+        Control::Start, Control::Back, Control::L3, Control::R3, Control::LB, Control::RB,
+        Control::Count, Control::Count, // reserved bits must never become commands
+        Control::South, Control::East, Control::West, Control::North
+    };
+#ifdef PREY_INPUT_SDL
+    constexpr SDL_GamepadButton sdlBits[] = {
+        SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_GUIDE, SDL_GAMEPAD_BUTTON_MISC1,
+        SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH
+    };
 #endif
+    for (unsigned mask = 0; mask <= 0xffff; ++mask) {
+        raw.wButtons = static_cast<std::uint16_t>(mask);
+        Buttons expected;
+        for (unsigned bit = 0; bit < 16; ++bit)
+            if ((mask & (1u << bit)) && bits[bit] != Control::Count)
+                expected.set(index(bits[bit]));
+        CHECK(decodeXInput(raw).buttons == expected);
+#ifdef PREY_INPUT_SDL
+        const auto other = decodeSDL([](SDL_GamepadAxis) -> Sint16 { return 0; },
+            [&](SDL_GamepadButton b) {
+                for (unsigned bit = 0; bit < 16; ++bit)
+                    if (sdlBits[bit] == b) return (mask & (1u << bit)) != 0;
+                return false;
+            });
+        CHECK(other.buttons == expected);
+#endif
+    }
+    for (int n = 0; n <= 255; ++n) {
+        raw.bLeftTrigger = static_cast<std::uint8_t>(n);
+        raw.bRightTrigger = static_cast<std::uint8_t>(255 - n);
+        const auto x = decodeXInput(raw);
+        CHECK(closeEnough(x.lt, n / 255.f) && closeEnough(x.rt, (255 - n) / 255.f));
+#ifdef PREY_INPUT_SDL
+        const auto other = decodeSDL([n](SDL_GamepadAxis a) -> Sint16 {
+            if (a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) return Sint16(n * 32767 / 255);
+            if (a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) return Sint16((255 - n) * 32767 / 255);
+            return 0;
+        }, [](SDL_GamepadButton) { return false; });
+        CHECK(closeEnough(x.lt, other.lt) && closeEnough(x.rt, other.rt));
+#endif
+    }
 }
 
 void analogAndDesktop() {

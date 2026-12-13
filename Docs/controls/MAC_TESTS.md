@@ -1,0 +1,33 @@
+# Headless controls tests on macOS
+
+## Verified
+
+The standalone target runs without a game, viewer, Steam or Unity. The Mac monitor accepts only `--virtual`. It disables the SDL HIDAPI, IOKit and MFi joystick drivers for this process, attaches a local SDL virtual gamepad and emits CSV to stdout. Live enumeration and PNG output stay Windows-only.
+
+The shared decoder tests enumerate all 65,536 XInput button masks, including both reserved bits. In SDL builds the corresponding synthetic SDL button callbacks must also match the expected 14 gamepad bits. Guide and Misc1 are deliberately ignored. Both triggers run through 256 opposing values. Windows builds additionally compare the numeric masks with the SDK constants at compile time.
+
+On Apple arm64 with Apple Clang 21, CMake 3.31.6 and SDL 3.2.28, the Mac fixture reproduced [the Windows virtual CSV](evidence/virtual.csv) byte for byte. Twelve connected samples and one detach produced six edges and four pause requests. This measures the original low-level Mapper. Select first produces Mission before Pause. Same-sample Start and Select produce Pause only.
+
+## Not verified
+
+Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. A virtual detach uses a closed handle. See the separate [live test card](MONITOR.md).
+
+## Assumptions
+
+Run from the lane root with CMake and CTest on PATH. Python 3.9+ enables the Steam layout tests. The SDL run uses the official [SDL 3.2.28 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.2.28) for macOS. Place the unmodified `SDL3.xcframework`, `share` and `LICENSE.txt` from the DMG together in the ignored SDK directory below. Keep dependencies local. See [Mac status](../../AGENT_COMMS/lanes/controls-status-mac.md) for the checksum and license.
+
+```sh
+cd Native/input
+cmake -S . -B build/mac/default -DCMAKE_BUILD_TYPE=Release
+cmake --build build/mac/default
+ctest --test-dir build/mac/default --output-on-failure
+cmake -S . -B build/mac/sdl -DCMAKE_BUILD_TYPE=Release -DPREY_INPUT_SDL=ON \
+  -DSDL3_DIR="$PWD/build/mac/sdk/share/cmake/SDL3"
+cmake --build build/mac/sdl
+ctest --test-dir build/mac/sdl --output-on-failure
+build/mac/sdl/pad_monitor --virtual > build/mac/current.csv
+diff -u ../../Docs/controls/evidence/virtual.csv build/mac/current.csv
+python3 summarize_capture.py build/mac/current.csv
+```
+
+The CSV comparison is a diagnostic for this SDK and fixture. Review differences in precision and line endings before treating a mismatch as a changed input.
