@@ -1,6 +1,6 @@
 # Primal Prey native reconstruction · first milestone
 
-Run build/Release/PreyNative.exe. Keep the binary below the project root beside the existing Primal Prey folder. The viewer finds Home relative to the executable and reads installed assets in place. It uses no code from PrimalPrey.exe and does not modify game data. Progress and profiles are irrelevant to the viewer.
+This experimental viewer is outside the current gameplay protocol. Keep the binary below the project root beside the existing Primal Prey folder. The viewer finds Home relative to the executable and reads installed assets in place. It uses no code from PrimalPrey.exe and does not modify game data. Progress and profiles are irrelevant to the viewer.
 
 Up and Down change animal. Left and Right rotate. Tab cycles animation clips. Space pauses and Esc exits. The viewer suspends its clock when inactive. Native x64 C++17, software rasterizer and Windows GDI presentation. No legacy DirectDraw device is created.
 
@@ -9,10 +9,9 @@ Up and Down change animal. Left and Right rotate. Tab cycles animation clips. Sp
 ~~~powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
 ~~~
 
-CTest reads the supplied corpus, writes verification.txt and renders preview.bmp locally. It checks file counts, mesh references, frame and animation indices, texture payloads, zone starts, a truncated input, and a changing nonempty T. rex walk render. The --smoke option exercises window creation, clip selection, rotation, model changes and automatic shutdown. Do not publish game data or generated asset previews with source.
+CTest reads the supplied corpus, writes verification.txt and renders preview.bmp locally. It checks file counts, mesh references, frame and animation indices, texture payloads, zone starts, a truncated input, and a changing nonempty T. rex walk render. The historical smoke mode exercises window creation, clip selection, rotation, model changes and automatic shutdown. Do not publish game data or generated asset previews with source.
 
 ## Architecture evidence
 

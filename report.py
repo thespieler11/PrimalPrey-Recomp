@@ -4,6 +4,8 @@ from baseline import LAB
 
 def summarize(folder):
     info = json.loads((folder/'session.json').read_text())
+    if info['route']=='startup':
+        return f"{folder.name} excluded (startup or menu idle only)"
     samples = folder/'samples.csv'
     rows = []
     if samples.exists():
@@ -11,6 +13,25 @@ def summarize(folder):
             rows = [r for r in csv.DictReader(f) if r.get('window')]
     code = info.get('hex_exit','pending')
     flags = []
+    for event in info.get('matched_faults', []):
+        flags.append(f"PID-matched fault {event['time']} {event['module']} "
+                     f"{event['version']} + {event['offset']} code {event['exception']}")
+    if info.get('matched_faults') == []:
+        flags.append('No matching event 1000 at collection time')
+    focus = folder/'focus.csv'
+    if focus.is_file():
+        with focus.open(newline='') as f:
+            events = list(csv.DictReader(f))
+        prior = None
+        changes = []
+        for e in events:
+            state = e.get('game_focus')
+            if state in ('foreground', 'background') and state != prior:
+                changes.append(f"{e['seconds']}s {state}")
+                prior = state
+        flags.append('Focus observations from process start ' + (', '.join(changes) or 'unknown'))
+    else:
+        flags.append('No focus log')
     for key in ['original_drift','changed','initial_changes']:
         if info.get(key):
             flags.append(key+'='+', '.join(info[key]))
@@ -30,11 +51,18 @@ def summarize(folder):
     else:
         end = 0
         stats = 'Control' if info['control'] else 'No samples'
-    return (f"## {folder.name}\n\n{info['route']} | {info.get('seconds',end)}s | exit {code}\n\n"
+    return (f"### {folder.name}\n\n{info['route']} | {info.get('seconds',end)}s | exit {code}\n\n"
             +stats+'\n\n'+'\n\n'.join(flags))
 
-if __name__ == '__main__':
-    report = '# Phase 1 sessions\n\nPending means running or interrupted. A zero exit alone does not verify gameplay.\n\n'
+def refresh():
+    report = '# Session evidence\n\n## Verified\n\n'
     report += '\n\n'.join(summarize(f.parent) for f in sorted((LAB/'runs').glob('*/session.json')))
+    report += ('\n\n## Not verified\n\nExit status and monitor coverage alone cannot establish gameplay, '
+               'exclusive fullscreen or cause. Pending sessions may be interrupted.'
+               '\n\n## Assumptions\n\nTimes are relative to process start. Match against the player log.\n')
     (LAB/'report.md').write_text(report,encoding='utf8')
-    print(report)
+    return report
+
+
+if __name__ == '__main__':
+    print(refresh())

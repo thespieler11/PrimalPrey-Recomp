@@ -1,36 +1,18 @@
-# Phase 1 test guide
+﻿# Clint's Play-Test card · 90 seconds per attempt
 
-Double-click [Play-Test.cmd](Play-Test.cmd) and choose one profile. Leave the console open until the game exits. Each profile keeps its own progress between launches. The launcher uses the installed Python 3.11 and psutil 7.2.2. The game runs as a normal Windows program and may share registry or user-folder state across copies.
+## Verified
 
-| Key | Copy | Initial difference from supplied config |
-| --- | --- | --- |
-| 1 | baseline | None |
-| 2 | windowed | gfx_fullscreen 0 |
-| 3 | stereo | snd_3denabled 0 |
-| 4 | silent | snd_enabled 0 |
+Use [Play-Test.cmd](Play-Test.cmd) in H:\Primal Prey Recomp. Only Clint launches it. The saved **incident-fullscreen-request** profile has game fullscreen 1, wrapper fullscreen true, 1152×864 game resolution, gfx_res 640×480, actor shadows on, ambient animals on and the [remaining incident values](TRIAGE.md). Leave every option unchanged.
 
-The wrapper retains its own fullscreen preference. Confirm the effective display mode visually. Saved options can change on exit. Compare the run's before.json and config.cfg in pre-launch.zip before attributing differences to a setting.
+## Not verified
 
-## Repeatable route
+The new launcher and actual display mode await your first run. Report any startup error. If the mission is unavailable, stop and report the menu you saw. No menu time counts.
 
-1. Use the same test name, mission, map and route each time. Start on baseline. Record the last successful action, time, symptoms and whether audio and input continued. Exit normally and check progress after relaunch.
-2. Repeat three times for 20 minutes each. Include movement, pause and resume, returning to the menu and entering the gallery. Test five focus switches separately. Record stalls even if Windows reports the window as responsive.
-3. If the issue repeats, compare the matching single change for equal time. Return to baseline to confirm. Use windowed for display problems, stereo for sound and silent as a separate audio control. Keep the desktop refresh unchanged during this comparison.
-4. After a candidate fix, follow the longer [release checks](STABILITY-PLAN.md). A sampled window hang can also mean a slow load. Process memory cannot establish a leak without comparable repeated cycles.
+## Assumptions
 
-Run these from the project directory in PowerShell for labeled sessions, a control without live sampling, a summary, or tests.
+1. Leave a blank Notepad open for both attempts. Start **Play-Test.cmd → A**, note the run ID and keep the console open. Choose **Styracosaurus Rodeo**. Start a timer when you can move.
+2. Hold W straight ahead for 10 seconds. Release it and stay facing forward. At 30 seconds stay in game. At 60 seconds hold S for 10 seconds. At 90 seconds exit the hunt and quit normally.
+3. If A closed cleanly, repeat with **Play-Test.cmd → B**. Change just one thing. At 30 seconds Alt+Tab to Notepad once, then Alt+Tab back at 35 seconds. Keep the timer running. Stop on any crash or freeze.
+4. Reply here with **run ID, A/B, seconds into play, last action, screen and sound on return, and outcome**. Mention unexpected interruptions or any settings changes. No dump upload needed.
 
-~~~powershell
-python diagnose.py baseline --route "map 1 repeat 1"
-python diagnose.py baseline --control --route "map 1 control"
-python report.py
-python -m unittest -v test_phase1
-~~~
-
-## Evidence and recovery
-
-- Lab/original.zip and Lab/manifest.json preserve the supplied installation. Keep them and Lab/runs private. The archive is on the same drive and cannot protect against disk loss.
-- Lab/runs contains one folder per session. session.json records build, exit code and changed paths. samples.csv tracks elapsed time, private bytes, working set, handles, threads, cumulative CPU seconds and visible-window status. Module snapshots show DLL paths. A hung sample also saves per-thread CPU times, without stacks. events.txt checks recent matching Application events after exit. Windows may log a failure later or omit it.
-- To recover without overwriting progress, close the game, rename only the affected Lab/profiles subfolder to a unique archive name, then run python baseline.py. It restores missing profiles after verifying the original. Copy known-good progress files from that profile's pre-launch.zip into the fresh copy if needed. Preserve the archived profile until progress is confirmed. The launcher never restores files over the original installation.
-- Run python report.py after closing the game to refresh Lab/report.md. Pending can indicate an interrupted launcher. A nonzero exit needs investigation alongside events and observations.
-- No frame capture, registry tracking or crash dump service is enabled. Use the same scene and conditions for resource comparisons. Never treat idle samples as an endurance pass.
+These are disposable copies. Keep normal progress separate. Do not open a test executable directly.

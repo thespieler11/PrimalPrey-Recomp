@@ -9,7 +9,7 @@ ZIP = LAB / 'original.zip'
 INDEX = LAB / 'manifest.json'
 EXE = 'PrimalPrey.exe'
 BUILD = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
-PROFILES = {'baseline': None, 'windowed': 'gfx_fullscreen', 'stereo': 'snd_3denabled',
+PROFILES = {'baseline': None, 'stereo': 'snd_3denabled',
             'silent': 'snd_enabled'}
 
 def digest(data):

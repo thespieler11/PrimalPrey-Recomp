@@ -1,3 +1,5 @@
+> Historical plan. Superseded by PHASE-1.md and TRIAGE.md. Only Clint starts tests via Play-Test.cmd. Menu idle time never counts as gameplay.
+
 # Primal Prey stability review and roadmap
 
 12 December 2026 · Static review of the supplied Windows installation
