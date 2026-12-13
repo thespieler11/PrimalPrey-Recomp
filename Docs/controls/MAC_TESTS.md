@@ -8,6 +8,8 @@ The shared decoder tests enumerate all 65,536 XInput button masks, including bot
 
 On Apple arm64 with Apple Clang 21, CMake 3.31.6 and SDL 3.2.28, the Mac fixture reproduced [the Windows virtual CSV](evidence/virtual.csv) byte for byte. Twelve connected samples and one detach produced six edges and four pause requests. This measures the original low-level Mapper. Select first produces Mission before Pause. Same-sample Start and Select produce Pause only.
 
+[Archived replay](../../Native/input/replay_tests.cpp) passed all 486 samples. Both idle recordings (168 XInput and 305 SDL) stayed quiet through the controller session. The lower-level mapper matched movement and look within .0003 for the four-decimal CSVs and matched action masks, readiness and pause flags exactly. Only the virtual run has a known fixed time step. Idle look stayed inside the deadzone throughout the other two traces.
+
 ## Not verified
 
 Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).

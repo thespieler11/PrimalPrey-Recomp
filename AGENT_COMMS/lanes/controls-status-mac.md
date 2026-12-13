@@ -8,6 +8,7 @@
 - [Mac tests](../../Docs/controls/MAC_TESTS.md) passed Release with warnings as errors, 2/2 default and 3/3 SDL. Exercised all button masks and 256 opposing trigger values. The headless SDL virtual run matched the checked-in Windows virtual CSV byte for byte, including both Select/Start orders, simultaneous press and detach.
 - [Controller session](../../Docs/controls/CONTROLLER_SESSION.md) added six direct and 15 radial binding routes alongside the 16 mapper rows. Select release, Start priority, device pinning, interruption, pause, resume, removal and wheel tests passed. Updated ledger checks cover every intent. Release CTest passed 3/3 default and 4/4 SDL with warnings as errors.
 - Added one-device polling helpers. The SDL fixture passed through the session, including a virtual removal with the handle open. SDL Debug CTest passed 4/4 under AddressSanitizer and UndefinedBehaviorSanitizer. The low-level CSV comparison still passed.
+- Archived replay passed 486 rows, including 473 idle samples with zero session actions. Release CTest passed 4/4 default and 5/5 SDL.
 
 ## Not verified
 
@@ -15,4 +16,4 @@ No EVE source files, Windows build, physical pad, Steam routing, keyboard visibi
 
 ## Assumptions
 
-Next on Mac, test recorded traces and prepare lead handoff. Keep live checks isolated for the lead and Clint. This is independent native code and needs no Unity or visual changes.
+Next on Mac, prepare the isolated live Select/Start trial check and lead handoff. Keep live checks isolated for the lead and Clint. This is independent native code and needs no Unity or visual changes.

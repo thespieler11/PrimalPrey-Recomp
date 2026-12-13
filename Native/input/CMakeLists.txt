@@ -42,3 +42,7 @@ endif()
 add_executable(controller_tests controller_tests.cpp)
 target_link_libraries(controller_tests PRIVATE prey_input)
 add_test(NAME controller_session COMMAND controller_tests)
+
+add_executable(replay_tests replay_tests.cpp)
+target_link_libraries(replay_tests PRIVATE prey_input)
+add_test(NAME archived_input COMMAND replay_tests "${CMAKE_CURRENT_SOURCE_DIR}/../../Docs/controls/evidence")
