@@ -1,0 +1,57 @@
+"""Regression checks on published numbers and arithmetic controls."""
+from pathlib import Path
+from unittest import TestCase, main
+
+from clip_replay import POINTS, edge_path, lower_steps, slots, survey
+
+
+class ReplayTests(TestCase):
+    def test_transcription(self):
+        notes = Path(__file__).with_name('VERTEX_PRODUCER.md').read_text(encoding='utf-8')
+        for i, (x, y) in enumerate(POINTS):
+            row = f'| {0x1AF818 + 8*i:08X} | {x}, {y} |'
+            self.assertIn(row, notes.replace('−', '-'))
+
+    def test_slots(self):
+        left, right, bp = slots(0x1AF754)
+        self.assertEqual((left, right, bp), (0x1AF78C, 0x1AF790, 0x1AF7FC))
+        self.assertEqual(right + 4, bp - 0x68)
+        self.assertEqual(right + 4, 0x1AF794)
+        self.assertNotEqual(right + 4, 0x792D68 + 4)
+        self.assertEqual(divmod(0x1C80, 12), (0x260, 0))
+
+    def test_overflow_is_confined_to_y(self):
+        wrapped = list(lower_steps(POINTS[2], POINTS[1]))
+        control = list(lower_steps(POINTS[2], POINTS[1], False))
+        self.assertEqual(len(wrapped), 32)
+        self.assertEqual([(i, axis) for i, (sums, _) in enumerate(wrapped, 1)
+                          for axis, v in enumerate(sums) if not -2**31 <= v < 2**31],
+                         [(1, 1)])
+        self.assertEqual([p[0] for _, p in wrapped], [p[0] for _, p in control])
+        self.assertEqual(wrapped[-1][1], (0, 0xC1A00E99 - 2**32))
+        self.assertEqual(control[-1][1], (0, 1095508836))
+
+    def test_shift_and_extremes(self):
+        self.assertEqual(list(lower_steps((-2, -3), (2, 0)))[0][1], (0, -2))
+        for y, expected in [(-2**31, 0), (-2**31 + 1, 1), (2**31 - 1, -1)]:
+            self.assertEqual(list(lower_steps((-1, y), (1, y)))[0][1], (0, expected))
+        for lo, hi in [(-2**31, 1), (-1, 2**31-1), (-2**31, 2**31-1)]:
+            self.assertEqual(list(lower_steps((lo, 0), (hi, 0)))[-1][1], (0, 0))
+        with self.assertRaises(ValueError):
+            list(lower_steps(POINTS[1], POINTS[2]))
+
+    def test_upper_predicate(self):
+        for a, b, result in [
+            (-2, -1, 'reject'), (128, 129, 'reject'), (0, 126, 'inside'),
+            (-1, 126, 'lower'), (1, 127, 'upper'), (-1, 128, 'lower+upper'),
+        ]:
+            self.assertEqual(edge_path(a, b, 127), result)
+            self.assertEqual(edge_path(b, a, 127), result)
+
+    def test_sizes_and_original_edges(self):
+        for size, count in [(64, 15876), (32, 3969), (16, 961)]:
+            self.assertEqual(survey(size), (count, 0, ['reject', 'lower+upper', 'lower+upper']))
+
+
+if __name__ == '__main__':
+    main()

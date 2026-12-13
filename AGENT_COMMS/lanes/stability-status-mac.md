@@ -4,7 +4,7 @@
 
 - Started from clean `mac/stability` at `6aa39d8`. Read LANES, the stability status, proposals, ENGINE handoff, triage, plan, backup, Phase 1, incident checker and producer notes. Read the referenced ENGINE findings at `fdb0c83` through Git.
 - No matching game EXE found in the worktree, reachable Git objects by name or recorded size, Spotlight, or the accessible local paths searched. The worktree has no Lab. The lane's Python 3.9.6 imports pefile 2024.8.26 and Capstone 5.0.7.
-- Recomputed the lower clip from the documented pairs. The first Y addition wraps. The final Y after 32 steps is `C1A00E99`.
+- [Replayed the documented pairs](../../Docs/stability/CLIP_REPLAY.md). Only the first Y addition wraps. The final Y after 32 steps is `C1A00E99`. Widening the sum leaves the X decisions unchanged. Six replay tests passed. After correcting negative wrap in the new checker, 10,000 seeded synthetic crossings matched a separate ctypes calculation.
 
 ## Not verified
 
@@ -12,4 +12,4 @@ Some filesystem paths were inaccessible. BOARD.md and PROTOCOL.md under AGENT_CO
 
 ## Assumptions
 
-Next work is a repeatable arithmetic check and a read-only EXE check. The [single-file request](stability-proposals.md) is for a later private transfer by the lead. Only the second check needs it.
+Next work is a read-only EXE check. The [single-file request](stability-proposals.md) is for a later private transfer by the lead. The arithmetic replay runs without it.

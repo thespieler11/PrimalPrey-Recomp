@@ -1,0 +1,50 @@
+# Triangle 608 · Mac arithmetic review
+
+## Verified
+
+These results use the numbers in [triage](../../TRIAGE.md), [the producer trace](VERTEX_PRODUCER.md) and the layout in [incident.py](../../incident.py). They can be checked without Windows, the EXE or Lab. From the worktree root run
+
+```sh
+~/.local/re-venv/bin/python -B Docs/stability/clip_replay.py
+~/.local/re-venv/bin/python -B -m unittest discover -s Docs/stability -p 'test_clip*.py' -v
+```
+
+### Two different places to add four
+
+Using the documented ESP of `001AF754`, two sets of five saved words, two return addresses and two argument pairs put the fill frame base at `001AF7FC`. The second edge's endpoint slots are at `001AF78C` and `001AF790`. Let `s` be the latter. After lower clipping, the notes give `*s = 00792D68`. All additions here are in bytes.
+
+| Expression | Address used | Value from the notes or replay |
+| --- | --- | --- |
+| Read at `*s` | `00792D68` | First component, zero |
+| Read at `(*s) + 4` | `00792D6C` | Second component, `C1A00E99` |
+| Read at `s + 4` | `001AF794` | Saved EDI, `00000260` |
+| Use that saved word as an address | `00000260` | Reported read fault at `00528DCA` |
+
+The frame independently puts saved EDI at `001AF7FC − 68 = 001AF794` (hex). The loop offset gives `0x1C80 / 12 = 608` exactly. This is the zero-based triangle ordinal, inside the 628 submitted records. Its address in the candidate allocation is `0EB76CA0`. It tells us none of the three vertex indices.
+
+### Arithmetic control
+
+The first Y sum is 2,191,090,176 (`82996200` in hex). This is the **only** signed overflow in the 32-step lower replay. The first X sum is −10,959,872. As long as the endpoints straddle zero their X sum cannot overflow a signed word. Every midpoint X and every bound choice agrees between the two calculations below.
+
+| Midpoint rule | First midpoint | Final midpoint | Final Y bits |
+| --- | --- | --- | --- |
+| Wrap the sum to 32 bits before arithmetic shift | (−5,479,936, −1,051,938,560) | (0, −1,046,475,111) | `C1A00E99` |
+| Keep the full sum before arithmetic shift | (−5,479,936, 1,095,545,088) | (0, 1,095,508,836) | `414C2364` |
+
+Only the first rule reproduces the published scratch result. Changing the midpoint width alone leaves the upper X decision and adjacent stack address unchanged in this model.
+
+For each candidate limit (127, 63, 31), both first-edge X values exceed the limit. The second edge spans both boundaries. The original closing pair also spans both boundaries when evaluated in isolation. The fault interrupted edge two. None of the 20,806 ordered pairs within the conservative projected intervals reaches the upper branch under the published predicate.
+
+### Constraints on the upstream explanation
+
+- The three gathered pairs are distinct. If all came from one unchanged array with a single base and stride, they require three distinct source addresses. A single repeated bad index cannot explain all three pairs under those conditions.
+- All six signed integers have a common divisor of 128 and convert exactly **numerically** to binary32. This differs from treating their bits as floats. Neither check establishes a float source. The third X is negative, so even a larger positive scale applied to nonnegative normalized values cannot explain the triplet with ordinary in-range signed conversion.
+- With a finite component in [0, 1], a 2× scale and a positive dimension no larger than 1152, the largest output before conversion is 2,302. Substituting the documented hunt rectangle for the 64×64 texture dimensions alone cannot account for any of the six components.
+
+## Not verified
+
+No original bytes or runtime data were read for this review. The upper limit, live indices, source allocation, actual dispatch and origin of the extreme coordinates remain unknown. Neither the next upper read nor the closing edge is an observed execution. The wide-sum calculation is a control only. No game behavior or fix was tested.
+
+## Assumptions
+
+The replay adopts the published x86 frame sizes and signed X predicate. For the other endpoint, adding four to the **left slot address** would select the right slot and potentially supply its pointed-to X instead of the left point's Y. Check the exact upper operands and intervening stores before extending the explanation past the fault. Review the projection and gather separately from the slot calculation.

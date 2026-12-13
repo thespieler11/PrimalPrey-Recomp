@@ -1,0 +1,93 @@
+"""Check the December arithmetic from committed notes only. No game or Lab input."""
+from math import ceil, gcd
+from struct import pack, unpack
+
+# VERTEX_PRODUCER.md, signed stack pairs at 001AF818, 001AF820, 001AF828.
+POINTS = ((2141009408, 1099106944), (2134287104, 1081390848),
+          (-2145246976, 1109699328))
+
+
+def slots(sp):
+    """Use the two documented five-word saves, return PCs and argument sizes."""
+    edge_return = sp + 5 * 4
+    triangle_return = edge_return + 4 + 8 + 5 * 4
+    fill_bp = triangle_return + 4 + 8 + 0x68
+    left = triangle_return + 4
+    return left, left + 4, fill_bp
+
+
+def edge_path(a, b, bound):
+    """Model only the signed X decisions recorded in incident.py."""
+    low, high = sorted((a, b))
+    if low > bound or high < 0:
+        return 'reject'
+    return '+'.join(name for name, active in
+                    [('lower', low < 0), ('upper', high >= bound)] if active) or 'inside'
+
+
+def lower_steps(lo, hi, wrap=True):
+    """Bisect a strict zero crossing. Yield the pre-shift sums and midpoints."""
+    if not lo[0] < 0 < hi[0]:
+        raise ValueError('Expected ordered endpoints across zero')
+    # Opposite X signs preclude X overflow. Each iteration halves the
+    # interval (rounding up at worst), so 32 suffice for signed dwords.
+    for _ in range(32):
+        sums = tuple(a + b for a, b in zip(lo, hi))
+        if wrap:
+            mid = tuple((v + 2**31) % 2**32 - 2**31 for v in sums)
+        else:
+            mid = sums
+        mid = tuple(v >> 1 for v in mid)
+        yield sums, mid
+        if mid[0] == 0:
+            return
+        if mid[0] < 0:
+            lo = mid
+        else:
+            hi = mid
+    raise ValueError('No zero midpoint within 32 steps')
+
+
+def survey(size):
+    bound = 2 * size - 1
+    coords = range(ceil((size - 1) * 2 * 0.99) + 1)
+    hits = sum('upper' in edge_path(a, b, bound) for a in coords for b in coords)
+    paths = [edge_path(a[0], b[0], bound)
+             for a, b in zip(POINTS, POINTS[1:] + POINTS[:1])]
+    return len(coords)**2, hits, paths
+
+
+def main():
+    print('Verified')
+    left, right, fill_bp = slots(0x1AF754)
+    ordinal, remainder = divmod(0x1C80, 12)
+    if remainder or right + 4 != fill_bp - 0x68 or ordinal != 0x260:
+        raise ValueError('Review frame or triangle offset')
+    print(f'From notes: slots {left:08X}, {right:08X}, saved EDI at {right+4:08X}')
+    print(f'Ordinal {ordinal} of 628 (zero-based), record {0x0EB75020 + ordinal*12:08X}')
+    actual = list(lower_steps(POINTS[2], POINTS[1]))
+    wide = list(lower_steps(POINTS[2], POINTS[1], wrap=False))
+    for step, (sums, _) in enumerate(actual, 1):
+        for axis, total in zip('XY', sums):
+            if not -2**31 <= total < 2**31:
+                print(f'Step {step} signed overflow in {axis}: {total}')
+    if [m[0] for _, m in actual] != [m[0] for _, m in wide]:
+        raise ValueError('X decisions changed')
+    for label, steps in [('ADD/SAR', actual), ('Wide sum control', wide)]:
+        print(f'{label}: {len(steps)} midpoints, last {steps[-1][1]}, '
+              f'Y bits {steps[-1][1][1] & 0xffffffff:08X}')
+    for size in (64, 32, 16):
+        count, hits, paths = survey(size)
+        print(f'Size {size}: {hits}/{count} ordinary pairs reach upper. '
+              f'Original edge predictions: {", ".join(paths)}')
+    values = [v for pair in POINTS for v in pair]
+    exact = sum(unpack('<f', pack('<f', v))[0] == v for v in values)
+    print(f'Integer GCD {gcd(*values)}, exact numeric binary32 conversions {exact}/6')
+    print('Not verified')
+    print('No original bytes, live limits, heap data or third edge execution checked.')
+    print('Assumptions')
+    print('Uses the published frame layout, signed edge tests and 2x projection model.')
+
+
+if __name__ == '__main__':
+    main()
