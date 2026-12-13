@@ -4,6 +4,8 @@
 
 ## Verified
 
+Follow-up on 13 December 2026 — See the [original input decision](ORIGINAL_INPUT.md), [Steam Gamepad template](../../staged/controls/steam/README.md) and [live and virtual controller evidence](MONITOR.md). The standalone monitor reached two endpoints on each API and sampled one at a time. All active button combinations below remain to be tested through Steam.
+
 ### What the supplied build exposes
 
 Read-only inspection on 13 December 2026, relative to the installed game directory. No game or viewer was started.
@@ -39,7 +41,7 @@ The initial radial response is zero inside radius d. Outside it, preserve direct
 
 ## Not verified
 
-- No physical pad, hotplug, Steam Overlay, Steam shortcut, remap UI, profile persistence, keyboard/mouse capture, gameplay or controller-only startup test. Sampled states can miss very short taps. The mapper covers a subset of the 37 bindings.
+- No identified physical pad, deliberate live button activity, hardware hotplug, Steam Overlay, Steam shortcut, remap UI, profile persistence, keyboard/mouse capture, gameplay or controller-only startup test. Sampled states can miss very short taps. The mapper covers a subset of the 37 bindings.
 - No verified DirectInput device order, useful analog path, live legacy rebinding behavior, pause on focus loss, mid-mission save API, subtitle track or voice coverage. No conclusion about the crash. The main thread owns its focus audit.
 - The mapper **requests** pause. No native simulation, menu renderer or save system consumes it yet. A held button or excessive drift can delay arming until neutral. No original file or visual setting is proposed for modification.
 

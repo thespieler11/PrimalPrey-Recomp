@@ -1,0 +1,38 @@
+original_input,controller_intent,native_status
+w,Left stick up,mapper
+s,Left stick down,mapper
+a,Left stick left,mapper
+d,Left stick right,mapper
+left,Right stick left,mapper
+right,Right stick right,mapper
+down,Right stick down,mapper
+up,Right stick up,mapper
+lshift,Left stick click,mapper
+return,RT shared primary,mapper
+mouse1,RT shared primary,mapper
+mouse2,LT secondary,mapper
+lctrl,B,mapper
+esc,Start,mapper
+tab,Select,mapper
+f1,D-pad up,mapper
+r,X,proposed
+q,A in gameplay,proposed
+f,Right stick click,proposed
+e,Y,proposed
+1,LB held + radial slot 1,proposed
+2,LB held + radial slot 2,proposed
+3,LB held + radial slot 3,proposed
+4,LB held + radial slot 4,proposed
+5,LB held + radial slot 5,proposed
+6,LB held + radial slot 6,proposed
+7,LB held + radial slot 7,proposed
+8,LB held + radial slot 8,proposed
+9,LB held + radial slot 9,proposed
+0,LB held + radial slot 10,proposed
+m,D-pad left,proposed
+c,RB held + radial slot 1,proposed
+x,RB held + radial slot 2,proposed
+i,RB held + radial slot 3,proposed
+b,D-pad right,proposed
+t,RB held + radial slot 4,proposed
+n,RB held + radial slot 5,proposed

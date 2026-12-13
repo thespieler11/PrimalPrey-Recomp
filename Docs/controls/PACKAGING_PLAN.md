@@ -6,7 +6,7 @@
 
 - The [backup record](../../BACKUP.md) documents 1,063 files compared to `Lab/manifest.json` and `Lab/original.zip` on H:. This lane checked the installed executable and two settings hashes against the recorded values. It did not repeat the full archive check.
 - [baseline.py](../../baseline.py) checks the expected executable digest and archived entries. Its restore helper creates a new target and checks the inventory before optional profile edits. The script's entry point can create files. This lane did not run it.
-- [Play-Test.cmd](../../Play-Test.cmd) offers A/B through the existing diagnostic path. [Phase 1](../../PHASE-1.md) assigns all launches to Clint. [Native](../../Native/main.cpp) currently locates Home by traversing parent directories. It is a model viewer. Its directory search and test modes are unsuitable as the packaged launch contract.
+- [Play-Test.cmd](../../Play-Test.cmd) offers A/B through the existing diagnostic path. [Phase 1](../../PHASE-1.md) describes Clint's eyes-on route. The updated main-tree lane rules allow automated Play-Test captures when the gaming lock permits. [Native](../../Native/main.cpp) currently locates Home by traversing parent directories. It is a model viewer. Its directory search and test modes are unsuitable as the packaged launch contract.
 - The [staged local manifest](../../staged/controls/recomplauncher.json) passed PowerShell Test-Json against the [upstream schema](https://github.com/elripalda/RecompLauncher/blob/main/docs/recomplauncher.schema.json) downloaded 13 December 2026, SHA-256 `475D28C99BF72580C8CD6D4904D338587FEA9CCE3F8D2EF1670E4E02CE47916F`. The schema permits a named local build without a repository. [Apply and rollback notes](../../staged/controls/README.md) accompany it.
 
 ## Not verified
@@ -63,7 +63,7 @@ This plan targets [elripalda/RecompLauncher](https://github.com/elripalda/Recomp
 
 ### Clint's packaging Play-Test card · future approved build
 
-Clint alone starts approved entries. The present Phase 1 card stays unchanged. The lead prepares isolated fixtures first. Use an empty test profile and stop on any crash, progress discrepancy or visual downgrade.
+For Clint's eyes-on runs, the lead prepares isolated fixtures first. The present Phase 1 card stays unchanged. Use an empty test profile and stop on any crash, progress discrepancy or visual downgrade.
 
 1. **First use** — Try a deliberately incomplete fixture, then a supported read-only copy in a path with spaces. Expect a clear refusal first, then a profile screen with no source writes.
 2. **Controller-only route** — With a configured source, select a profile, navigate settings, cancel, start play and return using only the pad. Repeat through approved RecompLauncher Big Picture and Steam controller mode separately. Require one selection per press and no second launcher blocking play.

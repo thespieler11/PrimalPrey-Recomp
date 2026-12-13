@@ -22,10 +22,16 @@ cmake --build Native/input/build/sdl --config Release --target input_tests
 ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --output-on-failure
 ```
 
+### Follow-up · 13 December, 17:27 Central captures
+
+- Reread the main-tree permissions and checked the gaming lock before building and running. [Import review](../../Docs/controls/ORIGINAL_INPUT.md) found DINPUT!DirectInputCreateA and USER32 key/message functions. Chose controller-only Steam Gamepad with no legacy proxy or key translation.
+- [Standalone native monitor](../../Docs/controls/MONITOR.md) built Release x64. Fixed a test assumption about desktop rearming after detach. CTest passed 2/2. Live XInput and SDL each saw two endpoints. One selected device per run supplied 168 and 305 samples respectively. Small axis variations produced no movement. A separate SDL virtual controller exercised both triggers and three Select/Start combinations. PNG and CSV evidence is linked in the monitor card. No test windows or background monitor remained.
+- [Staged Steam template](../../staged/controls/steam/README.md) covers seven gamepad groups. The mapping ledger matched all 37 legacy inputs in order. The offline check rejected keyboard, mouse and Show Keyboard mutations. No Steam files changed.
+
 ## Not verified
 
-Controller operation, Steam routing, pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
+Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
 
 ## Assumptions
 
-Keep Phase 1 unchanged. Next gate is the lead's review of the native test host and launcher contract. After Clint approves, Home Lab AI can stage a separate controller-monitor Play-Test for Clint. No staged file has been applied.
+Keep Phase 1 unchanged. The next test needs the lead to apply the staged per-game layout to an isolated shortcut after Clint approves. Check both Select/Start orders and simultaneous input with the [monitor card](../../Docs/controls/MONITOR.md). No staged file has been applied.

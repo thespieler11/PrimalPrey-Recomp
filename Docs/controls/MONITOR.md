@@ -1,0 +1,57 @@
+# Controller Play-Test · 13 December 2026
+
+## Verified
+
+The [native monitor](../../Native/input/monitor.cpp) ran separately from the game. Windows x64 Release, MSVC 19.44, SDL3 3.2.28. The lock reported NOT_GAMING before builds and captures. It polled each live backend separately for five seconds. No window opened, key was sent, Steam setting changed or game launched. Each PNG is a bright offscreen rendering of the strongest sample and run totals. The CSV contains every sample. These are diagnostic captures, separate from game visuals.
+
+| Source | Observed | Evidence |
+| --- | --- | --- |
+| Live XInput | Two responding slots. First responding slot 1 returned 168/168 samples. Nine distinct right-stick pairs. Max left/right radial magnitude .0334/.0282. | [PNG](evidence/xinput.png) · [CSV](evidence/xinput.csv) |
+| Live SDL3 | Two enumerated gamepads. Opened ordinal 0. Received 305/305 samples. Seven distinct right-stick pairs. Max left/right radial magnitude .0334/.0294. | [PNG](evidence/sdl.png) · [CSV](evidence/sdl.csv) |
+| SDL3 local virtual device | 12 connected samples plus detach. Both sticks and both triggers, held and released states, three Select/Start orders. Six action edges and four pause requests including removal. | [PNG](evidence/virtual.png) · [CSV](evidence/virtual.csv) |
+
+![Virtual controller capture with independent stick directions and LT at 75 percent, RT at 100 percent](evidence/virtual.png)
+
+**Live interpretation.** Both backends delivered changing samples. All stayed within the mapper's .20 move and .16 look deadzones. Zero movement, rotation, button edges or pause requests. These are two API views. Counts cannot be added to infer four physical devices.
+
+**Active input test.** The [SDL virtual joystick API](https://wiki.libsdl.org/SDL3/SDL_AttachVirtualJoystick) provided a fixture local to the monitor. The monitor supplies [full signed trigger axes](https://wiki.libsdl.org/SDL3/SDL_SetJoystickVirtualAxis), updates SDL, reads the gamepad through the production adapter and invokes Mapper. At step 1 it measured left (.500, .750), right (-.625, .250), LT .750, RT 1.000. Movement became (.4863, .7295). The held sample produced no extra edge. Steps 5, 9 and 11 recorded both Select and Start. The simultaneous sample emitted Pause only. Select first can open Mission before Start arrives. No Steam process participates in this fixture.
+
+CTest passed 2/2, synthetic_input and virtual_controller. The initial detach assertion incorrectly required the shared mapper to stay disarmed. A neutral desktop can immediately rearm it. The corrected test checks disconnected state, a pause request and no held or pressed actions. No mapper behavior was changed. The final detached sample uses a closed handle represented as null.
+
+## Not verified
+
+Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. No original game input or stability claim.
+
+## Assumptions
+
+### Repeat offline
+
+Use the existing ignored SDK path or an approved equivalent. Run from the lane root. Each invocation needs a fresh output name. A live exit code 2 means zero connected samples, 1 means an error, 0 means samples received or fixture passed. Run only while the gaming check permits it. These are console diagnostics with no game or viewer dependency.
+
+```powershell
+function Confirm-ControlsIdle {
+    $state = powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\clint\codex-mgr\unity-lock.ps1 -Action check -Lane controls
+    if ($LASTEXITCODE -ne 0 -or $state -ne 'NOT_GAMING') { throw "$state" }
+}
+Confirm-ControlsIdle
+$sdk = (Resolve-Path 'Native/input/build/sdk/SDL3-3.2.28').Path
+$build = 'Native/input/build/sdl'
+cmake -S Native/input -B $build -G "Visual Studio 17 2022" -A x64 -DPREY_INPUT_SDL=ON "-DSDL3_DIR=$sdk\cmake"
+Confirm-ControlsIdle
+cmake --build $build --config Release
+Confirm-ControlsIdle
+ctest --test-dir $build -C Release --output-on-failure
+foreach ($mode in 'xinput','sdl','virtual') {
+    Confirm-ControlsIdle
+    $base = "$build/$mode-$(Get-Date -Format yyyyMMdd-HHmmssfff)"
+    & "$build/Release/pad_monitor.exe" "--$mode" "$base.png" | Set-Content -Encoding ascii "$base.csv"
+    if ($LASTEXITCODE -ne 0) { throw "Monitor result $LASTEXITCODE" }
+    python Native/input/summarize_capture.py "$base.csv"
+}
+```
+
+For a specific live device append a zero-based XInput slot or SDL enumeration index (0–3) after the PNG path. Default XInput pins the first responding slot. Default SDL pins the first enumerated gamepad. Each invocation ends automatically. The native executable writes a new PNG only when given a filename. Redirect stdout to keep the CSV. `devices` is the observed live count or the fixture's presence in virtual mode. `armed` is mapper readiness. Button and action masks are hexadecimal bitsets indexed by [Control and Action](../../Native/input/input.hpp).
+
+### Clint's eyes-on Play-Test
+
+After the lead applies the [approved monitor layout](../../staged/controls/steam/README.md) to a private test shortcut, repeat short captures as needed. Start centered, move each stick, then check both triggers simultaneously. In separate runs test Select alone, Start alone, both orders and a held simultaneous press. Release to neutral after every trial. Observe Steam directly for the keyboard. Stop on any keyboard popup or duplicated input. Report run name, device, connection, Steam layout, observed order and whether the keyboard appeared. A successful capture requires one chosen controller, expected values, no repeated edges on hold and no keyboard popup. Keep this exercise separate from Phase 1.

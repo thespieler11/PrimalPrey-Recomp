@@ -63,6 +63,7 @@ public:
     // Call on context/profile/device changes, including a transient focus loss
     // between samples. The host owns pause and explicit resume.
     void reset();
+    bool armed() const { return armed_; }
     Frame update(const Sample& sample, float seconds);
 private:
     Profile profile_;

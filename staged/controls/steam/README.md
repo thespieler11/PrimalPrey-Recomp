@@ -1,0 +1,28 @@
+# Primal Prey · staged Steam Gamepad layout
+
+## Verified
+
+[PrimalPrey_Gamepad.vdf](PrimalPrey_Gamepad.vdf) is a per-game Xbox One family template. It uses version 3 KeyValues and seven active sources. Sticks remain sticks, triggers are analog, and clicks, shoulders, D-pad and face buttons use ordinary gamepad outputs. **Select/View sends Select. Start/Menu sends Start.** No chord, extra activator, keyboard, pointer, Guide action or Show Keyboard command is defined. Neither order of the pair has an additional assignment.
+
+[bindings.csv](bindings.csv) follows all 37 original inputs in file order. Its first column is a reference for the lead, never a list of keys for Steam to emit. Sixteen rows have a corresponding native mapper path. Twenty-one are proposed host actions, including radial menus. Two original inputs share RT. Mouse2's second quoted field is preserved only in the original and its exact semantics remain open. The native host separately reserves D-pad down for Settings. The VDF alone cannot implement these game actions.
+
+[check_layout.py](../../../Native/input/check_layout.py) compares the staged groups and regular outputs against the installed stock Xbox One Gamepad template, SHA-256 `A69A66F77FFE18813EFE4705F52F59EB450EEBE2A58564CECE731EB9DA06F88A`. It checks source order against the original config and rejected test variants containing Show Keyboard, a key or a mouse button. It reads local files only.
+
+```powershell
+python Native/input/check_layout.py 'H:\Primal Prey Recomp\Primal Prey\config.cfg' 'C:\Program Files (x86)\Steam\controller_base\templates\controller_xboxone_gamepad_joystick.vdf'
+```
+
+## Not verified
+
+No Steam import, save, shortcut change, gameplay binding or live keyboard-overlay check. The Xbox One family is a template choice. Clint's physical device model was not established. The installed stock `controller_base/chord_xboxone.vdf` associates SHOW_KEYBOARD with button_x in a separate chord layout. It does not identify Clint's effective custom mappings. An app layout cannot guarantee suppression of a desktop, global Guide chord or third-party shortcut. [Original input decision](../../../Docs/controls/ORIGINAL_INPUT.md) explains why the unchanged original may ignore controller output.
+
+## Assumptions
+
+**Apply only by Home Lab AI after Clint approves.**
+
+1. Record the prior per-game layout name and Steam Input override. Save a private copy of that layout. Use an isolated controller-monitor shortcut first. Do not overwrite Steam stock files, userdata, other games' layouts or the installed game.
+2. In that shortcut's Steam controller layout editor, choose the Gamepad template for the actual controller. Use the staged VDF as the specification. Keep regular controller bindings only. Verify that the two stick outputs and trigger sides match. Keep Select and Start separate. Inspect extra, long, double and chorded commands on both inputs and remove any keyboard or Guide command from the proposed local layout. Save as a new personal per-game layout. Avoid direct writes to Steam's managed files.
+3. Have Clint check **Select alone, Start alone, Select then Start, Start then Select, and both together**, releasing fully after each. Repeat a held pair. Check that no on-screen keyboard opens and no extra action repeats. Verify the gamepad layout remains active through any launcher transition. If the keyboard appears, stop and identify the active per-game, global or external mapping before making a separate proposal. Never switch to keyboard/mouse mode.
+4. Only after passing the monitor check, repeat on an approved isolated game entry. Preserve the visual profile. Never treat the controller monitor as proof of legacy support.
+
+**Rollback** — Reselect the saved per-game layout and prior override, retain the trial layout and evidence, then verify the prior behavior. No global Steam change, game config restore or file deletion is required.
