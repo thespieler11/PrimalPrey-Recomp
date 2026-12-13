@@ -1,0 +1,165 @@
+#include "input.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace pp::input {
+
+Profile::Profile() {
+    auto bind = [&](Control key, Action action) { bindings[index(key)] = action; };
+    bind(Control::W, Action::Forward);
+    bind(Control::S, Action::Backward);
+    bind(Control::A, Action::Left);
+    bind(Control::D, Action::Right);
+    bind(Control::Shift, Action::Walk);
+    bind(Control::L3, Action::Walk);
+    bind(Control::Ctrl, Action::Crouch);
+    bind(Control::East, Action::Crouch);
+    bind(Control::Enter, Action::Primary);
+    bind(Control::Mouse1, Action::Primary);
+    bind(Control::RT, Action::Primary);
+    bind(Control::Mouse2, Action::Secondary);
+    bind(Control::LT, Action::Secondary);
+    bind(Control::Tab, Action::Mission);
+    bind(Control::Back, Action::Mission);
+    bind(Control::F1, Action::Help);
+    bind(Control::Up, Action::Help);
+    bind(Control::Esc, Action::Pause);
+    bind(Control::Start, Action::Pause);
+    bind(Control::Down, Action::Settings);
+}
+
+float axis(std::int16_t value) {
+    return value / (value < 0 ? 32768.f : 32767.f);
+}
+
+Vec radial(Vec v, float deadzone) {
+    const float length = std::hypot(v.x, v.y);
+    if (!(deadzone >= 0 && deadzone < 1) || !std::isfinite(length) || length <= deadzone)
+        return {};
+    const float scale = (std::min(length, 1.f) - deadzone) / (1.f - deadzone) / length;
+    return {v.x * scale, v.y * scale};
+}
+
+Mapper::Mapper(Profile profile) : profile_(profile) {
+    const auto valid = [](float n, float limit) { return n >= 0 && n <= limit; };
+    if (!valid(profile.moveDeadzone, .95f) || !valid(profile.lookDeadzone, .95f) ||
+        !valid(profile.yawPerSecond, 1080) || !valid(profile.pitchPerSecond, 1080) ||
+        !valid(profile.mouseDegreesPerCount, 10))
+        throw std::invalid_argument("Input tuning outside supported range");
+    for (auto action : profile.bindings)
+        if (index(action) >= index(Action::Count))
+            throw std::invalid_argument("Unknown action");
+}
+
+void Mapper::reset() {
+    held_.reset();
+    armed_ = lt_ = rt_ = false;
+}
+
+Frame Mapper::update(const Sample& s, float seconds) {
+    Frame out;
+    const bool connectionChanged = wasConnected_ != s.pad.connected;
+    out.requestPause = wasFocused_ && (!s.focused || (connectionChanged && wasConnected_));
+    wasFocused_ = s.focused;
+    wasConnected_ = s.pad.connected;
+    if (!s.focused || connectionChanged) reset();
+    if (!s.focused) return out;
+
+    const Pad pad = s.pad.connected ? s.pad : Pad{};
+    const Vec move = radial(profile_.swapSticks ? pad.right : pad.left, profile_.moveDeadzone);
+    const Vec look = radial(profile_.swapSticks ? pad.left : pad.right, profile_.lookDeadzone);
+    Buttons buttons = s.desktop | pad.buttons;
+    // Separate press and release points prevent chatter near threshold.
+    lt_ = pad.lt >= (lt_ ? .40f : .55f);
+    rt_ = pad.rt >= (rt_ ? .40f : .55f);
+    buttons.set(index(Control::LT), lt_);
+    buttons.set(index(Control::RT), rt_);
+
+    if (!armed_) {
+        armed_ = buttons.none() && !move.x && !move.y && !look.x && !look.y
+                 && pad.lt < .40f && pad.rt < .40f;
+        return out; // discard stale mouse deltas as well as held controls
+    }
+
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        const auto action = profile_.bindings[i];
+        if (buttons[i] && action != Action::None) out.held.set(index(action));
+    }
+    out.pressed = out.held & ~held_;
+    held_ = out.held;
+    if (out.pressed[index(Action::Pause)] || out.pressed[index(Action::Settings)]) {
+        out.requestPause = true;
+        const bool settings = out.pressed[index(Action::Settings)];
+        out.pressed.reset();
+        out.pressed.set(index(settings ? Action::Settings : Action::Pause));
+        out.held = out.pressed;
+        reset();
+        return out;
+    }
+
+    const auto down = [&](Action a) { return out.held[index(a)] ? 1.f : 0.f; };
+    const Vec digital{down(Action::Right) - down(Action::Left),
+                      down(Action::Forward) - down(Action::Backward)};
+    out.movement = digital.x || digital.y ? radial(digital, 0) : move;
+
+    const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .05f) : 0.f;
+    const float mouse = profile_.mouseDegreesPerCount;
+    out.lookDegrees = {
+        look.x * profile_.yawPerSecond * dt + s.mouse.x * mouse,
+        look.y * profile_.pitchPerSecond * dt * (profile_.invertStickY ? -1 : 1)
+            + s.mouse.y * mouse * (profile_.invertMouseY ? -1 : 1)
+    };
+    return out;
+}
+
+static Profile menuProfile() {
+    Profile p;
+    p.bindings.fill(Action::None);
+    auto pair = [&](Control pad, Control key, Action action) {
+        p.bindings[index(pad)] = p.bindings[index(key)] = action;
+    };
+    pair(Control::South, Control::Enter, Action::Confirm);
+    pair(Control::East, Control::Esc, Action::Cancel);
+    pair(Control::Up, Control::ArrowUp, Action::Forward);
+    pair(Control::Down, Control::ArrowDown, Action::Backward);
+    pair(Control::Left, Control::ArrowLeft, Action::Left);
+    pair(Control::Right, Control::ArrowRight, Action::Right);
+    return p;
+}
+
+Menu::Menu() : mapper_(menuProfile()) {}
+
+void Menu::reset() {
+    mapper_.reset();
+    direction_ = MenuEvent::None;
+}
+
+MenuEvent Menu::update(const Sample& sample, float seconds) {
+    const auto frame = mapper_.update(sample, seconds);
+    if (frame.pressed[index(Action::Cancel)] || frame.pressed[index(Action::Confirm)]) {
+        reset();
+        return frame.pressed[index(Action::Cancel)] ? MenuEvent::Cancel : MenuEvent::Confirm;
+    }
+
+    const auto v = frame.movement;
+    MenuEvent next = MenuEvent::None;
+    if (std::abs(v.y) >= std::abs(v.x) && std::abs(v.y) >= .5f)
+        next = v.y > 0 ? MenuEvent::Up : MenuEvent::Down;
+    else if (std::abs(v.x) >= .5f)
+        next = v.x > 0 ? MenuEvent::Right : MenuEvent::Left;
+
+    if (next != direction_) {
+        direction_ = next;
+        repeatIn_ = .35f;
+        return next;
+    }
+    if (next == MenuEvent::None || !std::isfinite(seconds) || seconds <= 0)
+        return MenuEvent::None;
+    repeatIn_ -= seconds;
+    if (repeatIn_ > 0) return MenuEvent::None;
+    repeatIn_ = .10f;
+    return next;
+}
+
+} // namespace pp::input

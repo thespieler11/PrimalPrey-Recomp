@@ -1,0 +1,239 @@
+#include "input.hpp"
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#ifdef _WIN32
+#include "xinput_pad.hpp"
+#endif
+#ifdef PREY_INPUT_SDL
+#include "sdl_pad.hpp"
+#endif
+
+using namespace pp::input;
+
+namespace {
+int failures = 0;
+#define CHECK(expr) do { if (!(expr)) { ++failures; \
+    std::cerr << "Line " << __LINE__ << ": " #expr "\n"; } } while (false)
+
+bool closeEnough(float a, float b) { return std::abs(a - b) < .0001f; }
+bool idle(const Frame& f) {
+    return f.held.none() && f.pressed.none() && !f.movement.x && !f.movement.y &&
+           !f.lookDegrees.x && !f.lookDegrees.y;
+}
+
+void ranges() {
+    CHECK(axis(-32768) == -1 && axis(32767) == 1 && axis(0) == 0);
+    CHECK(radial({0, 0}, 0).x == 0);
+    CHECK(radial({.12f, .16f}, .2f).y == 0);
+    CHECK(closeEnough(radial({.6f, 0}, .2f).x, .5f));
+    CHECK(closeEnough(radial({1, -1}, .2f).y, -.70710678f));
+    for (int x = -20; x <= 20; ++x) {
+        for (int y = -20; y <= 20; ++y) {
+            Vec v = radial({x / 20.f, y / 20.f}, .16f);
+            CHECK(std::hypot(v.x, v.y) <= 1.00001f);
+            CHECK(closeEnough(v.x * y, v.y * x));
+        }
+    }
+    Profile bad;
+    bad.lookDeadzone = std::numeric_limits<float>::quiet_NaN();
+    try { Mapper m(bad); CHECK(false); } catch (const std::invalid_argument&) {}
+    bad = Profile{};
+    bad.bindings[0] = Action::Count;
+    try { Mapper m(bad); CHECK(false); } catch (const std::invalid_argument&) {}
+}
+
+void adapters() {
+#ifdef _WIN32
+    XINPUT_GAMEPAD raw{};
+    raw.sThumbLX = -32768;
+    raw.sThumbRY = 32767;
+    raw.bRightTrigger = 255;
+    raw.wButtons = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_START;
+    Pad p = decodeXInput(raw);
+    CHECK(p.connected && p.left.x == -1 && p.right.y == 1 && p.rt == 1 && !p.lt);
+    CHECK(p.buttons.count() == 3 && p.buttons[index(Control::South)] &&
+          p.buttons[index(Control::Right)] && p.buttons[index(Control::Start)]);
+    CHECK(!readXInput(XUSER_MAX_COUNT).connected); // rejected before any OS call
+#endif
+#ifdef PREY_INPUT_SDL
+    CHECK(!readSDL(nullptr).connected);
+    const auto pad = decodeSDL([](SDL_GamepadAxis a) -> Sint16 {
+        switch (a) {
+        case SDL_GAMEPAD_AXIS_LEFTX:
+        case SDL_GAMEPAD_AXIS_RIGHTY: return -32768;
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER: return 32767;
+        default: return 0;
+        }
+    }, [](SDL_GamepadButton b) {
+        return b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ||
+               b == SDL_GAMEPAD_BUTTON_START;
+    });
+    CHECK(pad.connected && pad.left.x == -1 && pad.right.y == 1 && pad.rt == 1 && !pad.lt);
+#ifdef _WIN32
+    CHECK(pad.buttons == p.buttons);
+#endif
+#endif
+}
+
+void analogAndDesktop() {
+    Profile profile;
+    profile.invertMouseY = true;
+    Sample s;
+    s.pad.connected = true;
+    Mapper m(profile);
+    CHECK(idle(m.update(s, 0)));
+    s.pad.left = {.6f, 0};
+    s.pad.right = {0, 1};
+    s.mouse = {10, 5};
+    Frame f = m.update(s, .01f);
+    CHECK(closeEnough(f.movement.x, .5f));
+    CHECK(closeEnough(f.lookDegrees.x, .8f) && closeEnough(f.lookDegrees.y, .8f));
+    s.mouse = {};
+    s.desktop.set(index(Control::W)).set(index(Control::A));
+    f = m.update(s, 3);
+    CHECK(closeEnough(f.movement.x, -.70710678f) && closeEnough(f.movement.y, .70710678f));
+    CHECK(closeEnough(f.lookDegrees.y, 6));
+    const auto turn = [](int hz) {
+        Sample s;
+        s.pad.connected = true;
+        Mapper m;
+        m.update(s, 0);
+        s.pad.right.x = 1;
+        float degrees = 0;
+        for (int i = 0; i < hz; ++i) degrees += m.update(s, 1.f / hz).lookDegrees.x;
+        return degrees;
+    };
+    CHECK(closeEnough(turn(30), 180) && closeEnough(turn(60), turn(144)));
+    profile.swapSticks = profile.invertStickY = true;
+    Mapper swapped(profile);
+    s = {};
+    s.pad.connected = true;
+    swapped.update(s, 0);
+    s.pad.left.y = 1;
+    s.pad.right.x = 1;
+    f = swapped.update(s, .01f);
+    CHECK(f.movement.x == 1 && closeEnough(f.lookDegrees.y, -1.2f));
+}
+
+void edgesAndRemap() {
+    Profile profile;
+    profile.bindings[index(Control::South)] = Action::Mission;
+    profile.bindings[index(Control::Back)] = Action::None;
+    Mapper m(profile);
+    Sample s;
+    s.pad.connected = true;
+    m.update(s, 0);
+    s.pad.buttons.set(index(Control::Back));
+    CHECK(idle(m.update(s, 0)));
+    s.pad.buttons.set(index(Control::South));
+    CHECK(m.update(s, 0).pressed[index(Action::Mission)]);
+    s.desktop.set(index(Control::Tab));
+    CHECK(m.update(s, 0).pressed.none());
+    s.pad.buttons.reset();
+    CHECK(m.update(s, 0).held[index(Action::Mission)]);
+    s.desktop.reset();
+    s.pad.rt = .54f;
+    CHECK(idle(m.update(s, 0)));
+    s.pad.rt = .55f;
+    CHECK(m.update(s, 0).pressed[index(Action::Primary)]);
+    s.pad.rt = .41f;
+    s.pad.lt = 1;
+    Frame f = m.update(s, 0);
+    CHECK(f.held.count() == 2 && f.pressed.count() == 1 && f.pressed[index(Action::Secondary)]);
+    s.pad.rt = .39f;
+    s.pad.lt = 0;
+    CHECK(idle(m.update(s, 0)));
+}
+
+void transitions() {
+    Mapper m;
+    Sample s;
+    s.desktop.set(index(Control::W));
+    CHECK(idle(m.update(s, 0)));
+    s.desktop.reset();
+    m.update(s, 0);
+    s.desktop.set(index(Control::W));
+    CHECK(m.update(s, 0).movement.y == 1);
+    s.focused = false;
+    Frame f = m.update(s, 0);
+    CHECK(f.requestPause && idle(f));
+    CHECK(!m.update(s, 0).requestPause);
+    s.focused = true;
+    s.mouse.x = 42;
+    CHECK(idle(m.update(s, 0)));
+    s.desktop.reset();
+    CHECK(idle(m.update(s, 0)));
+    s.mouse = {};
+    s.pad.connected = true;
+    s.pad.rt = .5f;
+    CHECK(idle(m.update(s, 0)));
+    s.pad.rt = 1;
+    CHECK(idle(m.update(s, 0)));
+    s.pad.rt = 0;
+    m.update(s, 0);
+    s.pad.rt = 1;
+    CHECK(m.update(s, 0).pressed[index(Action::Primary)]);
+    s.pad.connected = false;
+    f = m.update(s, 0);
+    CHECK(f.requestPause && idle(f));
+    CHECK(idle(m.update(s, 0)));
+    s.desktop.set(index(Control::Esc)).set(index(Control::W));
+    f = m.update(s, 0);
+    CHECK(f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)]);
+    CHECK(!f.movement.y && idle(m.update(s, 0)));
+    s.desktop.reset();
+    s.pad = {};
+    s.pad.connected = true;
+    m.update(s, 0);
+    s.pad.buttons.set(index(Control::Down));
+    f = m.update(s, 0);
+    CHECK(f.requestPause && f.pressed[index(Action::Settings)]);
+    m.reset();
+    CHECK(idle(m.update(s, 0)));
+}
+void menus() {
+    Menu menu;
+    Sample s;
+    s.pad.connected = true;
+    s.pad.buttons.set(index(Control::South));
+    CHECK(menu.update(s, 0) == MenuEvent::None);
+    s.pad.buttons.reset();
+    menu.update(s, 0);
+    s.pad.left.y = .4f;
+    CHECK(menu.update(s, 0) == MenuEvent::None);
+    s.pad.left.y = -1;
+    CHECK(menu.update(s, 0) == MenuEvent::Down);
+    CHECK(menu.update(s, .3f) == MenuEvent::None);
+    CHECK(menu.update(s, .06f) == MenuEvent::Down);
+    CHECK(menu.update(s, .11f) == MenuEvent::Down);
+    s.pad.left = {};
+    s.pad.buttons.set(index(Control::Left));
+    CHECK(menu.update(s, 0) == MenuEvent::Left);
+    s.pad.buttons.set(index(Control::South));
+    CHECK(menu.update(s, 0) == MenuEvent::Confirm);
+    CHECK(menu.update(s, 1) == MenuEvent::None);
+    s.pad.buttons.reset();
+    menu.update(s, 0);
+    s.desktop.set(index(Control::ArrowRight));
+    CHECK(menu.update(s, 0) == MenuEvent::Right);
+    s.desktop.set(index(Control::Enter)).set(index(Control::Esc));
+    CHECK(menu.update(s, 0) == MenuEvent::Cancel);
+    s.focused = false;
+    CHECK(menu.update(s, 0) == MenuEvent::None);
+    s.focused = true;
+    CHECK(menu.update(s, 0) == MenuEvent::None);
+}
+} // namespace
+
+int main() {
+    ranges();
+    adapters();
+    analogAndDesktop();
+    edgesAndRemap();
+    transitions();
+    menus();
+    std::cout << "Synthetic input failures: " << failures << '\n';
+    return failures ? 1 : 0;
+}

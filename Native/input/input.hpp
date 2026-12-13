@@ -1,0 +1,88 @@
+#pragma once
+
+#include <array>
+#include <bitset>
+#include <cstddef>
+#include <cstdint>
+
+namespace pp::input {
+
+struct Vec { float x = 0, y = 0; };
+
+enum class Control {
+    South, East, West, North, Start, Back, L3, R3, LB, RB, Up, Down, Left, Right, LT, RT,
+    W, A, S, D, Shift, Ctrl, Esc, Tab, F1, Enter, Mouse1, Mouse2,
+    ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Count
+};
+enum class Action {
+    None, Forward, Backward, Left, Right, Walk, Crouch, Primary, Secondary,
+    Mission, Help, Pause, Settings, Confirm, Cancel, Count
+};
+
+template<class T> constexpr std::size_t index(T value) {
+    return static_cast<std::size_t>(value);
+}
+using Buttons = std::bitset<index(Control::Count)>;
+using Actions = std::bitset<index(Action::Count)>;
+using Bindings = std::array<Action, index(Control::Count)>;
+
+struct Profile {
+    Bindings bindings{};
+    float moveDeadzone = .20f, lookDeadzone = .16f;
+    float yawPerSecond = 180, pitchPerSecond = 120;
+    float mouseDegreesPerCount = .08f;
+    bool invertStickY = false, invertMouseY = false, swapSticks = false;
+    Profile();
+};
+
+// One selected device per session. Positive Y means up, triggers are in [0,1].
+struct Pad {
+    bool connected = false;
+    Vec left, right;
+    float lt = 0, rt = 0;
+    Buttons buttons;
+};
+struct Sample {
+    Pad pad;
+    Buttons desktop;
+    Vec mouse; // relative counts accumulated once per step, positive Y up
+    bool focused = true;
+};
+struct Frame {
+    Vec movement, lookDegrees;
+    Actions held, pressed;
+    bool requestPause = false;
+};
+
+float axis(std::int16_t value);
+Vec radial(Vec stick, float deadzone);
+
+class Mapper {
+public:
+    explicit Mapper(Profile profile = {});
+    // Call on context/profile/device changes, including a transient focus loss
+    // between samples. The host owns pause and explicit resume.
+    void reset();
+    Frame update(const Sample& sample, float seconds);
+private:
+    Profile profile_;
+    Actions held_;
+    bool armed_ = false, wasFocused_ = true, wasConnected_ = false;
+    bool lt_ = false, rt_ = false;
+};
+
+enum class MenuEvent { None, Up, Down, Left, Right, Confirm, Cancel };
+
+// Separate from gameplay so the input that opened a menu can't confirm an item.
+class Menu {
+public:
+    Menu();
+    void reset();
+    MenuEvent update(const Sample& sample, float seconds);
+private:
+    Mapper mapper_;
+    MenuEvent direction_ = MenuEvent::None;
+    float repeatIn_ = 0;
+};
+
+} // namespace pp::input

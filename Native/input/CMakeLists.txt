@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.20)
+project(PreyInput LANGUAGES CXX)
+
+add_library(prey_input STATIC input.cpp)
+target_compile_features(prey_input PUBLIC cxx_std_17)
+target_include_directories(prey_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(WIN32)
+    target_link_libraries(prey_input PUBLIC xinput)
+endif()
+
+option(PREY_INPUT_SDL "Compile the optional SDL3 gamepad adapter" OFF)
+if(PREY_INPUT_SDL)
+    find_package(SDL3 3.2 CONFIG REQUIRED)
+    target_link_libraries(prey_input PUBLIC SDL3::SDL3)
+    target_compile_definitions(prey_input PUBLIC PREY_INPUT_SDL)
+endif()
+
+enable_testing()
+add_executable(input_tests tests.cpp)
+target_link_libraries(input_tests PRIVATE prey_input)
+add_test(NAME synthetic_input COMMAND input_tests)

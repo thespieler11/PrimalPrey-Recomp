@@ -1,0 +1,38 @@
+#pragma once
+#include "input.hpp"
+#include <SDL3/SDL_gamepad.h>
+
+namespace pp::input {
+
+template<class ReadAxis, class ReadButton>
+Pad decodeSDL(ReadAxis read, ReadButton pressed) {
+    Pad p;
+    p.connected = true;
+    p.left = {axis(read(SDL_GAMEPAD_AXIS_LEFTX)), -axis(read(SDL_GAMEPAD_AXIS_LEFTY))};
+    p.right = {axis(read(SDL_GAMEPAD_AXIS_RIGHTX)), -axis(read(SDL_GAMEPAD_AXIS_RIGHTY))};
+    p.lt = read(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 32767.f;
+    p.rt = read(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 32767.f;
+    constexpr SDL_GamepadButton buttons[] = {
+        SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
+        SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
+        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+        SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT
+    };
+    static_assert(sizeof(buttons) / sizeof(*buttons) == index(Control::LT));
+    for (std::size_t i = 0; i < index(Control::LT); ++i)
+        p.buttons.set(i, pressed(buttons[i]));
+    return p;
+}
+
+// The host pumps SDL events and owns the open gamepad and its lifetime.
+inline Pad readSDL(SDL_Gamepad* device) {
+    if (!device || !SDL_GamepadConnected(device)) return {};
+    return decodeSDL(
+        [device](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(device, a); },
+        [device](SDL_GamepadButton b) { return SDL_GetGamepadButton(device, b); });
+}
+
+} // namespace pp::input
