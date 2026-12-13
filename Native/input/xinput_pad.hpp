@@ -1,5 +1,5 @@
 #pragma once
-#include "input.hpp"
+#include "controller.hpp"
 #ifdef _WIN32
 #include <windows.h>
 #include <Xinput.h>
@@ -48,6 +48,12 @@ inline Pad readXInput(DWORD slot) {
     XINPUT_STATE state{};
     if (slot >= XUSER_MAX_COUNT || XInputGetState(slot, &state) != ERROR_SUCCESS) return {};
     return decodeXInput(state.Gamepad);
+}
+
+inline ControllerFrame pollXInput(ControllerSession& session, float seconds) {
+    const auto selected = session.selected();
+    if (!selected || selected->backend != Backend::XInput) return {};
+    return session.update(*selected, readXInput(selected->id), seconds);
 }
 #endif
 

@@ -10,7 +10,7 @@ On Apple arm64 with Apple Clang 21, CMake 3.31.6 and SDL 3.2.28, the Mac fixture
 
 ## Not verified
 
-Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. A virtual detach uses a closed handle. See the separate [live test card](MONITOR.md).
+Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).
 
 ## Assumptions
 

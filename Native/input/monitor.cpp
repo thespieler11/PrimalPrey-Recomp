@@ -94,6 +94,59 @@ public:
     }
 };
 
+// Exercise the host route separately so its deferred Mission and pause latch
+// never change the low-level diagnostic CSV.
+void exerciseController(Session& fixture) {
+    auto* device = fixture.device;
+    const Device source{Backend::SDL3, fixture.virtualId};
+    ControllerSession session(source);
+    auto* joystick = SDL_GetGamepadJoystick(device);
+    require(joystick && SDL_IsJoystickVirtual(SDL_GetJoystickID(joystick)), "Expected SDL fixture");
+    auto button = [&](SDL_GamepadButton key, bool down) {
+        require(SDL_SetJoystickVirtualButton(joystick, key, down), "Virtual button failed");
+    };
+    auto poll = [&] {
+        SDL_UpdateGamepads();
+        return pollSDL(session, device, 1.f / 60);
+    };
+    auto pair = [&](bool select, bool start) {
+        button(SDL_GAMEPAD_BUTTON_BACK, select);
+        button(SDL_GAMEPAD_BUTTON_START, start);
+        return poll().gameplay;
+    };
+    pair(false, false);
+    require(pair(true, false).pressed.none(), "Premature Mission");
+    require(pair(false, false).pressed[index(Action::Mission)], "No Mission on release");
+    for (int order = 0; order < 3; ++order) {
+        const auto first = pair(order != 1, order != 0);
+        const auto both = pair(true, true);
+        const auto held = pair(true, true);
+        const auto& pause = order == 0 ? both : first;
+        require(pause.requestPause && pause.pressed[index(Action::Pause)] &&
+                first.pressed.count() + both.pressed.count() == 1 &&
+                !held.requestPause && held.pressed.none() && session.paused(), "Bad Select/Start route");
+        pair(false, false);
+        button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+        require(poll().menu == MenuEvent::Confirm && session.resume(), "Resume failed");
+        require(poll().gameplay.pressed.none(), "Confirm leaked into gameplay");
+        button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+        poll();
+    }
+    button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY, SDL_JOYSTICK_AXIS_MIN),
+            "Virtual stick failed");
+    const auto wheel = poll();
+    require(wheel.wheel == Wheel::Slots && wheel.highlight == 1, "SDL wheel selection failed");
+    button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false);
+    require(poll().gameplay.pressed[index(Action::Slot1)], "SDL wheel release failed");
+
+    // Observe loss through an open handle before closing it.
+    require(SDL_DetachVirtualJoystick(fixture.virtualId), "Virtual removal failed");
+    fixture.virtualId = 0;
+    require(poll().gameplay.requestPause && session.paused() && !session.selected(),
+            "SDL removal failed to clear selection");
+}
+
 void exercise(Monitor& monitor) {
 #ifdef __APPLE__
     // Restrict this process to the virtual fixture on Mac.
@@ -140,6 +193,7 @@ void exercise(Monitor& monitor) {
     read("neutral", false, false, false);
     require(read("simultaneous", false, true, true).frame.pressed.count() == 1 &&
             monitor.pauses == 3, "Simultaneous press failed");
+    exerciseController(session);
     session.close();
     const auto lost = monitor.sample(readSDL(session.device), 0, step, "detached");
     // A neutral desktop can immediately rearm the shared mapper after removal.

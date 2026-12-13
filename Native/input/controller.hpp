@@ -28,6 +28,7 @@ public:
     // On removal the session forgets its selection. Reconfirm before polling again.
     void select(Device device);
     bool accepts(Device device) const;
+    std::optional<Device> selected() const { return selected_; }
     bool paused() const { return paused_; }
     // Only call after choosing Resume in the menu. Requires a neutral menu sample.
     bool resume();

@@ -1,5 +1,5 @@
 #pragma once
-#include "input.hpp"
+#include "controller.hpp"
 #include <SDL3/SDL_gamepad.h>
 
 namespace pp::input {
@@ -33,6 +33,15 @@ inline Pad readSDL(SDL_Gamepad* device) {
     return decodeSDL(
         [device](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(device, a); },
         [device](SDL_GamepadButton b) { return SDL_GetGamepadButton(device, b); });
+}
+
+// Call once for the selected device after pumping SDL events. A missing,
+// disconnected or replaced handle loses selection and requires reconfirmation.
+inline ControllerFrame pollSDL(ControllerSession& session, SDL_Gamepad* device, float seconds) {
+    const auto selected = session.selected();
+    if (!selected || selected->backend != Backend::SDL3) return {};
+    const bool matches = device && SDL_GetGamepadID(device) == selected->id;
+    return session.update(*selected, matches ? readSDL(device) : Pad{}, seconds);
 }
 
 } // namespace pp::input

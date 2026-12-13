@@ -21,13 +21,15 @@
 
 The [ledger](../../staged/controls/steam/bindings.csv) labels 16 rows supported by the default mapper and 21 added in the session. Legacy names identify original binding rows only. Mission and radial choices are one-shot `pressed` bits. The new IDs follow the original Action values, so existing diagnostic masks retain their meanings. Use 64-bit masks when serializing.
 
+On Mac the [virtual fixture](../../Native/input/monitor.cpp) passed through `pollSDL` and the session. It exercised Mission on release, Start priority in all three orders, a held pair, confirmation without gameplay leakage, one radial choice and virtual removal with an open handle. These additional checks run separately from CSV sampling.
+
 ## Not verified
 
 The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. There is no legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
 
-1. The host starts a session with an explicitly selected XInput slot (0–3) or SDL instance ID (nonzero). Pump SDL on the host thread. Poll one backend only. Supply the selected source every tick, including a disconnected Pad on loss. Other sources are ignored. A replacement in the same XInput slot between polls cannot be identified from state alone.
+1. The host starts a session with an explicitly selected XInput slot (0–3) or SDL instance ID (nonzero). Call [pollXInput(session, seconds)](../../Native/input/xinput_pad.hpp) for Windows XInput or pump SDL events on the host thread and call [pollSDL(session, handle, seconds)](../../Native/input/sdl_pad.hpp). Each returns a ControllerFrame. A null or mismatched handle reports a lost selection. Poll one backend only. Supply the selected source every tick, including a disconnected Pad on loss. Other sources are ignored. A replacement in the same XInput slot between polls cannot be identified from state alone.
 2. Call `setActive(false)` immediately on focus loss, minimize or overlay interruption and suspend simulation whenever `paused()` is true. Call `setActive(true)` only after all interruptions end. A removal clears selection. Close stale handles and use `select` after explicit reconfirmation. A focus return or device change leaves the session paused.
 3. Feed only the menu while paused through the same update method. Wait for neutral and an explicit Resume selection, then call `resume()`. Confirm can also activate other items. The host decides which item is selected. The first neutral gameplay sample rearms without emitting an action. Settings takes priority over Pause when both are requested.
 4. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Wait for neutral after release. This is input logic only.
