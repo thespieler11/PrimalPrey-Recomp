@@ -1,0 +1,65 @@
+# Graphics → ENGINE · viewport and projection handoff
+
+## Verified
+
+Static read of the supplied x86 PrimalPrey.exe 1.0.0.1, SHA-256 `4fe6aeb880f424ba67b0a06dfe65e13bc359b21d5f4b3f549cfb9642bb1b6278`. Addresses are preferred **VAs** in hex. Subtract `00400000` for RVAs. No launch, attachment, executable writes or wrapper changes. Cross-checked against ENGINE's `AGENT_COMMS/lanes/engine-findings.md` on main at `fdb0c83`.
+
+| VA | Observed in the supplied image |
+|---|---|
+| 00600EC8, 005CF368, 005C5704 | SD3D6Raster type name, complete object locator and virtual table. Despite the class name, initialization pushes IID_IDirect3D7 at 0052AC84 from 005CA348 and calls QueryInterface at 0052ACA2. Device creation at 0052ACDA or 0052AD5C targets object +38. |
+| 0052A620, 0052A660 | Table offsets +30 and +38. The first copies three values to +1C/+20/+24. The second submits transforms 1, 2 and 3 through device slot +2C at 0052A67E, 0052A71B and 0052A8B4. Projection begins at object +19C. |
+| 0052A8D0, 0052A9D0 | Table +44 takes one rectangle. Table +40 takes two. Rectangles stored at +44 and +54. See 0052A946–0052A998 and 0052AB10–0052AB56 for x/y, right−left, bottom−top, 0 and 1 submitted via device +34. Success paths call raster +38 at 0052A9BC or 0052AB6F. |
+| 0052A726–0052A7DD | Compares/caches height, width, angle, far and near at +1DC through +1EC. A cache hit can skip the rebuild but still submit the matrix. |
+| 0052A7E9–0052A89F | Height from +50 minus +48, width from +4C minus +44. Dispatch at 0079E0F4 divides height by width. Two tangent operations at 0052A829 and 0052A84E, using π and 1/360. Dispatch at 0079E0FC takes reciprocals. Scalar targets 005BDC60 and 005BDD30, with alternate optimized paths. Result stores at +19C/+1B0, depth at +1C4/+1C8/+1D4. |
+| 00422799, 00425160 | Registration sequence passes `cl_fov`, `55`, ID 3A. Separately, the helper reads four values through +88, compares an argument with 55, forwards the lesser for ordinary finite inputs through +6C. Calls at 00425289 and 00425A10 include a literal 55 and a computed value respectively. |
+| 0041CBC7, 0041CBEE, 0041CD2A | Layout render code supplies two rectangles, then camera parameters and later restores rectangles. Adjacent diagnostic strings mention changing/restoring viewport. Some logging branches are bypassed. This is evidence for multiple view contexts. |
+
+Interface cross-check against [Direct3D7 definitions and method order](https://github.com/wine-mirror/wine/blob/master/include/d3d.h) and [transform constants](https://github.com/wine-mirror/wine/blob/master/include/d3dtypes.h). The verified code is consistent with Direct3D7 device SetTransform and SetViewport. The static call path does not identify a loaded DLL.
+
+**Two vertex paths need separate treatment.** At 0052AE28 and 0052AE6A, the buffer descriptors specify FVF 0252 (XYZ, normal, diffuse, two texture coordinates) and 02C4 (pretransformed XYZRHW, diffuse, specular, two texture coordinates). CreateVertexBuffer calls at 0052AE3D and 0052AE7F target raster +64 and +68. A projection change alone cannot reposition geometry already supplied in screen coordinates. The helpers at 0052B220 and 0052B270 following viewport submission call device +48 and +B0, consistent with SetLight and LightEnable. Preserve their order.
+
+### Incident cross-check for ENGINE
+
+Used ENGINE's frame base 001AFCB8 and parser table 005C4AE4. Checked the incident dump SHA-256, return at +4, handler at −8 and parser local at −20. The +88 getter at 004DDDA0 copies parser +44/+48/+4C/+50. The call at 0041CAE6 supplies locals −24/−78/−7C/−84. Their saved floats read **55, 55, 1, 1267** respectively. Layout angle −54 also reads 55. Both saved rectangles and the layout rectangle are (0,0,1152,864). The equal-rectangle branch can bypass a temporary camera change. These locals describe the saved state, not a capture of the submitted device matrix.
+
+The parser +6C setter at 004DDBF0 stores all four words. With a raster at parser +4210 it forwards arguments 1, 3 and 4 to virtual +30 at 004DDC23. With the raster table above this yields F, near and far. The parser +74 setter at 004DDC70 copies both rectangles to parser +64/+74 and forwards both through raster +40 at 004DDCEC. The +90 getter at 004DDDF0 reads them back. Keep the separate 64×64 CPU texture pass identified by ENGINE outside any world-view adjustment.
+
+### Projection model
+
+Let `F` be the raster angle in degrees, `A = viewport width / height`, `N = near`, `Z = far`. The arithmetic in this routine reduces to the following, ignoring rounding and the selected math backend.
+
+```text
+M11 = cot(F × π / 360)        M22 = cot((F / A) × π / 360)
+M33 = Z / (Z − N)             M34 = 1           M43 = −N × M33
+```
+
+The engine multiplies the angle by H/W **before** taking the second tangent. A conventional square-pixel conversion would change the reference composition. The [offline verifier](../../staged/graphics/projection.py) checks the build and eight static landmarks, reads the pinned frame when supplied and tests the proposed framing. It reads the executable strictly as data.
+
+```powershell
+python -B staged/graphics/projection.py 'H:\Primal Prey Recomp\Primal Prey\PrimalPrey.exe' --dump 'H:\Primal Prey Recomp\Lab\incidents\20261213-161014\PrimalPrey.exe.160164.dmp'
+```
+
+| Viewport | Legacy V if F=55° | Proposed H | Proposed V |
+|---|---:|---:|---:|
+| 1152×864 | 41.250° | 55.000° | 41.250° |
+| 1920×1200 | 34.375° | 63.984° | 41.250° |
+| 1920×1080 | 30.938° | 69.528° | 41.250° |
+| 3440×1440 | 23.023° | 86.010° | 41.250° |
+
+## Not verified
+
+The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.
+
+## Assumptions
+
+### Requested ENGINE cross-check
+
+Please cross-check the +6C → +30 forwarding above and confirm which rectangle drives terrain visibility, sprite placement and HUD hit tests. Trace consumers of the +68 pretransformed buffer separately from the +64 buffer. Return findings through the lane files. No focus work is requested.
+
+### Reversible wrapper-side proposal for Home Lab AI
+
+1. Keep G0–G5 unchanged. Start with a future **observation-only** build in a disposable trial. Preserve the x86 wrapper chain and hashes. Obtain matched 4:3 menu, layout, gallery and hunt records of viewport, render target, transforms, pass order and vertex format. Confirm the perspective matrix against the above model. Do not rely on a single angle or caller address for pass selection.
+2. Require a genuine wider **world** viewport and validated pass boundaries before enabling any correction. If the engine only offers a 4:3 surface, keep proportional bars until ENGINE supports a wider surface. Avoid global hex edits to 55, π or the shared math helpers. A horizontal FOV edit alone would also alter vertical framing.
+3. In a proposed opt-in Direct3D7 wrapper path, take a **copy** of the incoming main-world projection at submission. For a matched 4:3 reference with the same camera state, set `M11 = ref.M11 × (4/3) / A`, `M22 = ref.M22`. Derive the reference independently per camera state, including dynamic F, only once the formula is confirmed. Leave all depth terms intact. Never compound changes on resubmission. Keep original engine state and getter semantics. Restore on pass/target change, device recreation and viewport reset.
+4. Bypass 4:3, unsupported or ambiguous states, offscreen targets, overlays and non-world cameras. Keep menus and HUD in a centered 4:3 logical canvas with inverse pointer mapping. Match CPU frusta and any projected sprites to the same projection before acceptance. If pass separation or culling is incomplete, retain the original reference for the whole session.
+5. Only after approval, Clint uses a separate Play-Test graphics route. Compare 4:3 identity first, then the same stationary world view at 16:10, 16:9 and ultrawide. Align center landmarks at equal output height. Check top/bottom content, side visibility, tree pop, shadows, fog, overlays, input, gallery transitions and frame pacing. Reject any downgrade. Roll back by disabling the separate route and using a new pinned G0 trial. Never modify the installed image.

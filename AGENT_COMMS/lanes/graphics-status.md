@@ -7,6 +7,9 @@
 - 2026-12-13 · Staged [G0–G5](../../staged/graphics/README.md) and the [Play-Test card](../../staged/graphics/PLAY_TEST.md). Independent byte substitutions matched all six generated hash pairs. Changed lines versus incident were 0, 1, 6, 2, 2 and 2 respectively. In-memory negative checks rejected drift in each input, an unknown ID and an unexpected VSync edit.
 - Read-only STX metadata scan found 307 of 307 layouts consistent through the last mip boundary. 72 have regions. No textures decoded or exported. No application, launch, heavy job or change to shared inputs.
 - 2026-12-13 · Completed the [remaster plan](../../Docs/graphics/REMASTER_PLAN.md). Five offline tests passed, including synthetic STX cases with invalid offsets, an invalid sentinel, trailing bytes and truncation. Checked the 4:3 FOV identity, both example viewport fits and local document links.
+- Follow-up · [STX converter](../../Tools/stx/README.md) matched 307/307 files across 765 PNGs and four formats. Three synthetic codec tests passed. Verified external preview references against the manifest for 210 color and 52 alpha inputs.
+- Follow-up · Both Windows Vulkan builds completed on GPU 0, RTX 5090, with `NOT_GAMING` before each invocation. [Private sheet and review](../../Docs/graphics/samples/README.md) cover eight waifu2x results, a separate Real-ESRGAN mud test, tile seams and authored mip differences. No image promoted.
+- Follow-up · Read ENGINE on main at `fdb0c83` and checked the pinned frame for saved 55, 55, 1, 1267 values and 1152×864 rectangles. [Graphics → ENGINE](graphics-engine.md) traces parser forwarding, raster projection and viewport calls and proposes a reversible world-only change. Offline center-framing checks passed at five viewport sizes. No launch or deployment.
 
 ## Not verified
 
@@ -14,4 +17,4 @@ No runtime presentation, graphics quality, stability, timing or crash fix is est
 
 ## Assumptions
 
-Phase 1 remains first. Only the lead integrates changes after Clint approves. Only Clint runs Play-Test. Next task after clearance is to enable G0 versus G1 as a separate graphics comparison and review paired evidence before trying G2–G5.
+Phase 1 remains first. Only the lead integrates changes after Clint approves. Only Clint runs Play-Test. Continue the offline projection cross-check with ENGINE. Before any wrapper trial, require confirmation of CPU culling and pass boundaries. G0 versus G1 remains the first separate graphics comparison after clearance.

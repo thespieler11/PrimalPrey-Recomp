@@ -14,6 +14,12 @@ Preserve the 4:3 composition, artwork, visibility and motion. A change earns its
 | [Candidate checks](../../staged/graphics/README.md) | G0–G5 produce pinned config pairs in memory. Only G2 changes game config. No changes applied. |
 | [Native format notes](../../Native/README.md) and [metadata scanner](../../staged/graphics/stx_inventory.py) | 307 STEX v1 files passed header, pitch, successive color/alpha range and final size checks. Formats comprise 217 × 888, 87 × 8888, 1 × 555 and 2 × 5551. 213 have one level and 94 have multiple levels, up to seven. 72 have region records. |
 
+Follow-up work established three further results.
+
+- The [PNG converter](../../Tools/stx/README.md) rebuilt all 307 STX files byte for byte across 765 mip levels. 210 files declare external storage.
+- The [eight-sample study](samples/README.md) compares waifu2x with the original art and a Lanczos control, plus a Real-ESRGAN comparison for mud. Keep the originals in use.
+- The [ENGINE handoff](../../AGENT_COMMS/lanes/graphics-engine.md) traces the parser to a Direct3D7 projection path. Saved incident camera parameters read 55, 55, 1, 1267. Both saved rectangles are 1152×864.
+
 Recheck the layout without reading pixel values or exporting assets from the graphics root:
 
 ```powershell
@@ -23,8 +29,8 @@ python -B staged/graphics/stx_inventory.py 'H:\Primal Prey Recomp\Primal Prey\Ho
 ## Not verified
 
 - Effective render sizes in menu and hunt, display exclusivity, device interface version, chosen backend, scaling quality, actual MSAA/AF and presentation cadence. Loaded modules alone cannot answer these questions.
-- Original camera projection, FOV, HUD coordinate system, input mapping, color transfer, alpha interpretation, region units and the engine's texture limits. The CPU viewer's base-level interpretation is provisional.
-- No graphics trial, stability fix, extraction, AI inference, replacement asset, repack or release clearance. None of the candidates is a production recommendation.
+- Effective displayed camera angles, HUD coordinate system, input mapping, color transfer, alpha interpretation, region units and the engine's texture limits. The CPU viewer's base-level interpretation is provisional.
+- No live graphics trial, stability fix, resized STX deployment or release clearance. None of the candidates is a production recommendation.
 
 ## Assumptions
 
@@ -54,11 +60,12 @@ For G2 require a frameless window, centered client area covering the intended di
 
 Keep game width/height and `gfx_res` untouched in this series. Later measure the menu and hunt separately, mapping each size field to its actual viewport and checking post-exit rewrites. Use proportional 4:3 fit as the safe option. At 1920×1080 that gives 1440×1080 with 240 pixels per side. At 2560×1440 it gives 1920×1440 with 320 per side. Do not stretch or crop to fill.
 
-For a future camera implementation, measure the reference perspective from matched landmarks before setting any angle. For a rectilinear 4:3 view with measured horizontal angle `H0`, preserve vertical FOV and extend the sides (Hor+). Compute in radians.
+For a future camera implementation, measure the reference perspective from matched landmarks before setting any angle. The [build-specific analysis](../../AGENT_COMMS/lanes/graphics-engine.md) supersedes the generic square-pixel formula. The existing raster computes the vertical angle by multiplying the horizontal angle by height/width. Preserve both original center scales when extending the sides (Hor+). Compute in radians using the same camera state at 4:3 and viewport aspect A.
 
 ```text
-V    = 2 atan(tan(H0 / 2) / (4 / 3))
-H(A) = 2 atan(A × tan(V / 2))          A = viewport width / height
+V(A) = V0                             V0 = H0 × 3/4 in the traced routine
+H(A) = 2 atan((A / (4/3)) × tan(H0 / 2))
+M11  = reference.M11 × (4/3) / A     M22 = reference.M22
 ```
 
 Require the 4:3 identity, identical vertical framing and matching center landmarks at 16:9, 16:10 and ultrawide. Check culling, sky boundaries, fog distance, LOD, near clipping and every camera transition. Avoid revealing empty edges. Keep artwork-driven menus, fixed cutaways and unsupported views at their original aspect.
@@ -73,10 +80,10 @@ Compare repeated reference runs first to establish normal variation. Hold any ca
 
 ### 5. Local texture pipeline
 
-1. **Inventory and select.** Tie each relative path to the manifest hash, format, dimensions, levels, region and tag counts, intended use, tiling and review status. Start with one opaque, region-free terrain tile and one opaque non-tiling sample after confirming their uses. Leave UI, fonts, masks, particles, sky seams and all region-bearing textures untouched initially.
+1. **Inventory and select.** Tie each relative path to the manifest hash, format, dimensions, levels, region and tag counts, intended use, tiling and review status. The private sheet exercises region-bearing sources and UI at image level only. Keep region data, fonts, masks, particles and sky seams untouched in the game.
 2. **Extract losslessly.** On approved private working copies validate all lengths and ranges first. Preserve every tag, unknown byte, descriptor, region, pitch, original mip and plane. Export reversible raw planes plus a lossless review image and metadata. Test channel order, packed bits and separate alpha against synthetic fixtures and in-game references. Never bake the viewer's alpha cutoff into source data.
 3. **Prove repacking first.** Require byte-identical unchanged round trips for every supported layout, including all mips. Reject overlaps, truncation, unexpected sentinels and unknown layouts. Re-read independent output and compare hashes. Block resized region textures until pixel versus normalized coordinates, gutters and UV behavior are verified.
-4. **Compare conservative 2× variants.** Use a deterministic, non-AI resample as a control against an optional local [Real-ESRGAN x2plus](https://github.com/xinntao/Real-ESRGAN) pass on color only. Pin model hash, code revision, dependencies, device, precision and tile overlap. Wrap-pad tiling inputs and crop the padding. Check a 3×3 repeat. Preserve low-frequency colors, brushwork, scale and silhouettes. Reject invented markings, baked highlights, sharpened noise or seams. Keep alpha separate, protect transparent edge colors and compare mip coverage. Leave originals in use whenever uncertain.
+4. **Compare conservative 2× variants.** Continue with waifu2x photo 2× on wall and mud only, with a Lanczos control. Pin model hash, code revision, dependencies, device, precision and tile overlap. Wrap-pad tiling inputs and crop the padding. Check a 3×3 repeat. Preserve low-frequency colors, brushwork, scale and silhouettes. Reject invented markings, baked highlights, sharpened noise or seams. Keep alpha separate, protect transparent edge colors and compare mip coverage. Leave originals in use whenever uncertain.
 5. **Repack or override.** Prefer an optional native lookup by original hash with immediate original fallback. For a later approved legacy test, use the same path and format in a fresh copy only. Validate dimensions, descriptor and per-level pitch, offsets, alpha planes and total size. Preserve authored lower levels where verified, otherwise test regenerated mips with matched filtering and alpha coverage. Do not silently change level count. Budget roughly 4× base texel storage for 2× per axis. Measure memory, load time, transitions and fallback behavior.
 6. **Review and rights.** Compare matched stills and moving views near and far. Record decisions per hash. Keep raw data, derived art and previews private and outside Git. Use independently authored tools. The [Real-ESRGAN code license](https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE) is BSD-3-Clause. Preserve required notices and disclaimer if redistributed. Verify weights, runtime, dependencies, wrapper version and game rights separately before use or distribution. Record source, version, checksum, terms and attribution for each. Bundle none here. No cloud uploads. Before any heavy batch run the [lane gaming check](../../AGENT_COMMS/LANES.md) and defer while gaming.
 
