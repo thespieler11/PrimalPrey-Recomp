@@ -1,0 +1,89 @@
+# December vertex producer and limits of the dump
+
+## Verified
+
+**All six signed components entering the triangle helper are outside the expected range.** Triangle 608 is within the submitted triangle count. Its three vertex indices are unavailable. The evidence narrows the failure to the data consumed by the shadow rasterizer, without identifying which write or lookup supplied the bad words.
+
+Reproduce from this lane with `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"`. The tool checks the pinned dump and image, frame layout, candidate tables, memory coverage and lower-clip replay. Addresses below are hexadecimal virtual addresses for this build. The code outside the captured instruction window comes from the verified archive. Names describe observed operations.
+
+### Call path and producer
+
+Read top to bottom. The producer returns **before** the triangle loop starts. It cannot appear as a live parent of the crashing call. The [active return slots](../../TRIAGE.md) and the static call sites complement each other.
+
+| Stage | Evidence in the EXE and dump |
+| --- | --- |
+| Shadow surface setup | Table 005C4AE4 slot +278 → 004F7650. At 004F7694 the initializer uses `Generic_Shadow.stx` with the size table 005FCE24 and receiver +4729C. This is setup evidence, outside the live stack. |
+| Surface selection | 0050A660 → call 0050ABA3, slot +25C → 00512E30. Uses the same size and surface tables. The three words at 001AFBBC equal global 005FCE08, a direction of roughly (0, 0.7071, −0.7071). The frame at 001AFB30 contains two finite XYZ triples repeated at 001AFB48. |
+| Projection matrix | 00513087, slot +268 → 005115E0. At 005119B7–00511A74 it copies 16 words to object +DC. At 0051318A–9A that address is passed through slot +274 to 005128D0. Its surviving arguments at 001AFB08 and 001AFB14 give 0E8B78D4 and 0E8B79B0, exactly +DC. |
+| Count and allocate | 00512A46, slot +288 → 005124E0 totals counts. 00512A4C–6F requests 8 bytes per point and 12 per triangle. Caller ESP after allocation is 001AF850. |
+| Build projected points | 00512A9B, slot +28C → **00512570**. Reads XYZ from a 24-byte stream at renderer +47364, indexed by object +98 and vertex ordinal. 005125CA–F9 forms the first two affine components from the matrix columns and translation. 005125FD–00512665 limits each component. 005126B3/C4 call the MSVCRT `_ftol` thunk at 0059B058. 005126C1/D3 store two integers per point. |
+| Build triangle records | 00512781–0051281B selects faces, reads three signed 16-bit indices from 36-byte records, adds the vertex cursor and stores three 32-bit indices. 00512838–55 advances the cursors. 005128AB can recurse through +28C. |
+| Bind and consume | 00512AAF/C0, rasterizer slots +20/+24 → 00529F10/30, store point pointer/count at +403C/+4040 and index pointer/count at +4044/+4048. 00512AE9, slot +28 → 00529933. 00529A09–5D gathers indexed pairs and closes the triangle with the first pair again. No check against +4040 appears in that gather. |
+| Active failure | 00529A60 → 00529457 → 00528E70 → 00528CB0. The second edge crosses zero. The upper clip takes the saved triangle ordinal as an address and faults at 00528DCA. |
+
+Indirect targets above are static matches to the receiver tables, including 005C56A4 saved at 001AF814. The count routine skips child IDs ≤0 and self at 00512524/43. The producer tests against −1 at 0051286B. These different conditions merit comparison **only if** the actual child list is recovered. The surviving counts provide no evidence of excess emission.
+
+### Cross-check with ENGINE
+
+ENGINE's `fdb0c83` links the outer frame to hunt rendering. Independently checked return 0041CC34 at 001AFBD0 and parser pointer 0F680048 at 001AFC98 against 001AF810. The two archive table locators lead to captured type names **SD3D6Parser** and **CTex2XAARen**. Both parser rectangles at 001AFC9C and 001AFC70 are (0,0,1152,864). They support the game resolution request. The 64 × 64 ARGB4444 texture is a separate surface. Neither rectangle establishes physical output mode. ENGINE's 0–124 interval assumes ordinary truncation. The bound check below also admits 125 to test rounding sensitivity.
+
+### Surviving values and absent ranges
+
+| Recovered at | Meaning from frame layout | Value |
+| --- | --- | --- |
+| 001AF80C | EDI saved by 00529933, candidate point allocation | 0EC59348 |
+| 001AF860 / 64 / 68 | Emitted triangles / allocated points / allocated triangles | 628 / 372 / 632 decimal |
+| 001AF86C / 70 | Spilled triangle allocation / produced points | 0EB75020 / 372 decimal |
+| 001AF840 | Triangle byte offset | 1C80 = 608 × 12 |
+| 001AF888 | Surface descriptor | Size 124, 64 × 64, pitch 128, 16-bit masks |
+| 001AF7A8 | Reused point scratch | (25,74), (34,75), (26,74), (25,74). Ownership by a particular earlier triangle is unknown. |
+
+One additional corroboration comes from **stale stack storage**. Two producer invocations each consume six arguments, one return word, 16 local bytes and four saves. The next call return would land at 001AF850 − 2 × 60 − 4 = 001AF7D4 (sizes in decimal). That slot contains 005126C9, the return from the second conversion. Words at 001AF7E0/E4 match the parent vertex cursor address 001AF870 and triangle allocation 0EB75020. This supports a nested producer call. It cannot identify which object contributed triangle 608.
+
+All 1,556 memory descriptors were checked for **any overlap**. Zero bytes cover each of the following.
+
+| Range inclusive | Missing evidence |
+| --- | --- |
+| 0EC59348–0EC59EE7 | 372 projected pairs |
+| 0EB75020–0EB76DBF | 632 triangle slots, including record 608 at 0EB76CA0–0EB76CAB |
+| 0E8B79B0–0E8B79EF | Projection matrix |
+| 0F6C73AC–0F6C73AF | Renderer source-stream pointer |
+| 1159D310–115A1363 | Rasterizer instance, live table, limits and buffer fields |
+
+### Numeric check
+
+Both scale getters at 00529F50/60 load 2.0 from 005C1630. The candidate producer scales by dimension minus 1.0 and clamps the normalized value to about 0.99. For 64 × 64 this gives at most about 124.74 before ordinary conversion. Even allowing rounding up to 125 leaves every component outside the range. The setter at 00529F70 would set the first clip limit to 127 for 64. Its actual stored value is missing.
+
+The initializer at 004F786D–7B advances by 3C hex until B4, selecting three sizes from 005FCE24. I checked every ordered pair of first coordinates from zero through the rounded-up maximum under the candidate 2× path. The helper rejects both endpoints beyond one boundary and enters the upper branch on equality or above. **Zero of 20,806 normal pairs** reach that branch. The observed second edge reaches it for all three sizes. These are arithmetic checks, not game runs.
+
+| Size | Conservative range | Upper limit | Ordered pairs |
+| ---: | ---: | ---: | ---: |
+| 64 | 0–125 | 127 | 15,876 |
+| 32 | 0–62 | 63 | 3,969 |
+| 16 | 0–30 | 31 | 961 |
+
+| Stack pair | Signed integers consumed | Same bits viewed as float32 for diagnosis only |
+| --- | --- | --- |
+| 001AF818 | 2141009408, 1099106944 | NaN, 16.3801 |
+| 001AF820 | 2134287104, 1081390848 | 2.42766 × 10³⁸, 3.82367 |
+| 001AF828 | −2145246976, 1109699328 | −3.13425 × 10⁻³⁹, 41.1670 |
+
+The first pair repeats at 001AF830. The integer helper does no floating-point reinterpretation. The NaN bit pattern alone cannot establish a NaN in the source. The clamp's first x87 comparison tests C0 and selects zero on unordered under normal masked behavior. No repeated conventional debug fill word appears in the six components. Neither observation excludes stale storage. The exception context's floating-point save area is filled with AA. The separate thread context has a different instruction pointer, so its floating-point state cannot describe the producer at conversion time.
+
+### Offline model and count cross-check
+
+Run `python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"`. The [audit](model_counts.py) verifies all 113 archived SSM hashes against the manifest. Under the candidate SSMO layout (counts at offsets 8 and 10, signed index triples starting at byte 22 every 36 bytes), zero of 84,486 index words fall outside their own model's vertex range. The 29 animal files including trophies account for 18,609 of 28,162 candidate faces.
+
+No set of one to three header count pairs sums to the observed capacities of 372 points and 632 triangles, even allowing repeats. Seven distinct four-entry size combinations sum to those capacities. None includes an animal header size. This is a bounded arithmetic test only. It ignores runtime filtering, mesh conversion, other asset containers, larger groups and actual allowable attachments. A header match would not identify the rendered actor.
+
+The point cursor ended exactly at capacity. If counts were stable and nonnegative across both traversals, an extra positive-size child solely in the second pass would have exceeded that capacity. That simple explanation fits poorly. Four unfilled face slots are consistent with face filtering. They occur after submitted records if the cursor advanced normally. Record 608 is **inside** the emitted region, so those four unused slots alone do not explain it.
+
+## Not verified
+
+No actual face record, source XYZ, matrix, active actor identity, camera transition or live shadow flag was captured. The inferred disk format has no verified one-to-one mapping to the renderer's buffers. No evidence ties the failure to a particular animal. The stack provides no positive evidence of a camera or focus handler as the immediate producer. An earlier state transition remains possible.
+
+## Assumptions
+
+**Leading explanation** — the gather consumed data outside the normal projected-point contract. First test wrong face indices or vertex base, then altered or unwritten destination words. An ordinary large world position alone should be clipped by the producer. A different live dispatch, dimensions, scale or floating-point conversion could invalidate the bound. There is stronger evidence for a shadow texture pass than for a specific actor toggle. The independent bad pointer read in the upper clip explains the immediate exception.
+
+For a future matching dump, recover the three record indices first. Compare each against the produced vertex count, then compare those pairs with the stack copies. An invalid index identifies an addressing problem. In-range, matching bad pairs move the investigation to projection or later writes. In-range, sane pairs require checking intervening writes, changed bases and capture timing. Preserve the live receiver tables, object +DC, source vertices, producer outputs and child counts to distinguish these cases. Keep the evidence local. No capture settings or patches were applied.

@@ -36,6 +36,8 @@ These are frame-derived return slots, each checked against the archived direct c
 
 ### Evidence for a shadow rendering path
 
+The [vertex producer analysis](Docs/stability/VERTEX_PRODUCER.md) traces the likely projection and face builder to 00512570. All six components exceed the normal projected range in magnitude. Triangle 608 is inside the 628 submitted records. Its three indices and the point allocation have zero coverage in the dump. The candidate matrix argument, 64 × 64 surface and nested conversion residue favor a shadow texture pass. The bad data's first appearance remains unresolved.
+
 Unwinding the outer frames by their local sizes, saved registers and return cleanup yields the following matches. These links are weaker than the three direct calls because the runtime receiver objects are unavailable.
 
 | Stack slot | Return PC | Static match |
@@ -80,6 +82,8 @@ The older pattern recurred in the system graphics path. Keep a separate regressi
 
 ### Report-level correlation
 
+See the [complete WER comparison](Docs/stability/WER_CORRELATION.md) for session age estimates, the module matrix and the matching local x86 DLL. Its export table maps the old offset to `SurfaceFlipNotify+0x0F`, a read through the first argument. Keep native flip failures separate from the December clipping defect.
+
 Read `Report.wer` under `C:\ProgramData\Microsoft\Windows\WER\ReportArchive\AppCrash_PrimalPrey.exe_*_<ReportIdentifier>`. Times below use WER EventTime (FILETIME converted to Central, truncated to milliseconds). These differ from archive write times and the Application log clock. All five report distinct AppSessionGuid values, game timestamp 3B33887F and version 1.0.0.1.
 
 | 2026 local EventTime | ReportIdentifier | Bucket |
@@ -106,7 +110,7 @@ Use the [ordered bisect and Play-Test cards](Docs/stability/BISECT_PLAN.md). Kee
 1. **Focus transition during active play.** Compare no switch with one scheduled switch and return using the [checklist](PHASE-1.md). A repeated matching crash only after the switch strengthens the case. A crash before the first transition weakens it. A focus change at process teardown is inconclusive.
 2. **Actor rendering.** Compare gfx_shadowactors 1 versus 0 with other variables fixed. The supplied readme mentions this risk. Separately compare ambient_animals 1 versus 0.
 3. **Render size.** Compare the requested resolution pair 1152×864 against 640×480. Record any config rewrite. Never infer internal resolution from bounds alone. Coordinate any separate display-mode test with main and graphics.
-4. **Terrain and draw workload.** Revert one field per comparison in order of gfx_terrainblending, gfx_texdetail, gfx_treedensity, gfx_treepop, gfx_landpop. Return to the incident values between comparisons.
+4. **Terrain and draw workload.** Revert one field per comparison in order of gfx_treedensity, gfx_treepop, gfx_landpop, gfx_terrainblending, gfx_texdetail. Return to the incident values between comparisons.
 5. **Mission state.** Compare the saved mission selection separately from actual route changes. Verify the selected mission visually. Keep trophy data fixed. Never treat last_mission alone as proof of the active scene.
 
 Only the first comparison is scheduled for Clint. No change to production visuals or wrapper versions is justified by this evidence.

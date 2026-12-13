@@ -2,6 +2,7 @@
 import argparse
 import difflib
 import json
+import math
 from pathlib import Path
 import struct
 import zipfile
@@ -75,6 +76,101 @@ def check_frames(regs, captured, image, base):
         if captured(addr, 8) != struct.pack('<ii', *pair):
             raise ValueError(f'Clip replay mismatch at {addr:08X}')
     print(f'Clip replay matched all three pairs after {step} midpoints, result {mid}')
+    return loop_bp, index, points[:3]
+
+
+def check_projection(loop_bp, index, points, regs, captured, ranges, image, base):
+    """Correlate the surviving caller frame with this build's static producer."""
+    def word(va):
+        return struct.unpack('<I', captured(va, 4))[0]
+
+    def static(fmt, va):
+        return struct.unpack_from('<' + fmt, image, va-base)[0]
+
+    # 529933 returns with RET 4. Its last saved register (EDI) still
+    # holds the vertex allocation from 512A5D. The calling function
+    # spilled EBX (index allocation) at its own ESP + 1C.
+    caller = loop_bp + 12
+    vertex_base = word(loop_bp-0x38)
+    emitted, capacity, allocated, triangles, produced = struct.unpack(
+        '<5I', captured(caller+0x10, 20))
+    record = triangles + index*12
+    if not (index < emitted <= allocated and produced == capacity):
+        raise ValueError('Unexpected projection counts')
+    print(f'Vertices {produced}/{capacity} at {vertex_base:08X}, '
+          f'triangles {emitted}/{allocated} at {triangles:08X}, record {record:08X}')
+
+    # 5128D0 reserves 2A4 bytes and pushes four registers. Its first
+    # and fourth arguments survive above the return address.
+    ret = caller + 0x2B4
+    obj, matrix = word(ret+4), word(ret+16)
+    renderer = word(loop_bp-0x34)
+    # Cross-check ENGINE's outer hunt frame and static RTTI links.
+    if renderer != word(0x1AFC98) or word(0x1AFBD0) != 0x41CC34:
+        raise ValueError('Hunt frame mismatch')
+    for table, name in ((0x5C4AE4, b'.?AVSD3D6Parser@@'),
+                        (0x5C56A4, b'.?AVCTex2XAARen@@')):
+        locator = static('I', table-4)
+        descriptor = static('I', locator+12)
+        if captured(descriptor+8, len(name)+1) != name + b'\0':
+            raise ValueError('Unexpected renderer type')
+    rects = [struct.unpack('<4i', captured(p, 16)) for p in (0x1AFC9C, 0x1AFC70)]
+    print('SD3D6Parser rectangles', rects, 'texture renderer CTex2XAARen')
+    if (word(ret) != 0x5131A0 or matrix != obj+0xDC
+            or word(loop_bp-0x30) != 0x5C56A4
+            or captured(0x1AFBBC, 12) != captured(0x5FCE08, 12)):
+        raise ValueError('Unexpected projection frame')
+    # Candidate vtables from the archive. Runtime receiver storage is absent.
+    for table, methods in (
+        (0x5C4AE4, {0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
+                    0x288: 0x5124E0, 0x28C: 0x512570}),
+        (0x5C56A4, {0x10: 0x529F50, 0x14: 0x529F60, 0x20: 0x529F10,
+                    0x24: 0x529F30, 0x28: 0x529933}),
+    ):
+        if any(static('I', table+k) != v for k, v in methods.items()):
+            raise ValueError('Candidate projection table mismatch')
+    # Each producer invocation pushes six arguments, a return address,
+    # 16 bytes of locals and four saved registers. These are stale words
+    # in reused stack storage, not another active frame.
+    residue = caller - 2*(6*4 + 4 + 16 + 4*4) - 4
+    if (word(residue) != 0x5126C9 or word(residue+12) != caller+0x20
+            or word(residue+16) != triangles):
+        raise ValueError('Producer residue mismatch')
+    print(f'Projection matrix {matrix:08X}, nested producer residue at {residue:08X}')
+
+    for label, start, size in (
+        ('vertex allocation', vertex_base, capacity*8),
+        ('triangle allocation', triangles, allocated*12),
+        ('triangle record', record, 12), ('matrix', matrix, 64),
+        ('source pointer', renderer+0x47364, 4),
+        ('clipper', regs['EAX'], 0x4054),
+    ):
+        if any(b < start+size and start < b+length for b, length, _ in ranges):
+            raise ValueError(f'Recheck coverage for {label}')
+        print(f'No captured bytes in {label} {start:08X}..{start+size-1:08X}')
+
+    height, width = struct.unpack('<II', captured(caller+0x40, 8))
+    scale = static('f', 0x5C1630)
+    limit = max(static('d', 0x5C5258), static('f', 0x51262D))
+    ceiling = limit * scale * (max(height, width) - static('d', 0x5C0EE0))
+    conservative = math.ceil(ceiling)
+    outside = sum(not 0 <= x <= conservative for pair in points for x in pair)
+    print(f'Candidate {width}x{height} projection upper bound before conversion '
+          f'~{ceiling:.3f}. Outside 0..{conservative}: {outside}/6')
+
+    # 4F786D..7B initializes three surface classes. 528CF4, 528D00 and
+    # 528DA8 reject entirely outside edges, then enter on upper equality.
+    def upper_branch(a, b, bound):
+        lo, hi = sorted((a, b))
+        return lo <= bound and hi >= 0 and hi >= bound
+
+    for size in struct.unpack('<3I', captured(0x5FCE24, 12)):
+        bound = size*2 - 1
+        coords = range(math.ceil((size-1)*scale*limit) + 1)
+        hits = sum(upper_branch(a, b, bound) for a in coords for b in coords)
+        observed = upper_branch(points[1][0], points[2][0], bound)
+        print(f'Size {size}, upper branch at {bound}: {hits}/{len(coords)**2} '
+              f'normal pairs, incident edge {observed}')
 
 
 def analyze(lab=LAB):
@@ -139,7 +235,8 @@ def analyze(lab=LAB):
     for name, data in baseline.items():
         if digest(data) != ref[name]:
             raise ValueError(f'Archive mismatch for {name}')
-    check_frames(regs, captured, baseline[EXE], base)
+    frame = check_frames(regs, captured, baseline[EXE], base)
+    check_projection(*frame, regs, captured, ranges, baseline[EXE], base)
     for name in names:
         print(name, 'same as backup', (incident/name).read_bytes() == baseline[name])
     old = baseline['config.cfg'].decode('ascii').splitlines()

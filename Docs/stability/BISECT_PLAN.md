@@ -45,17 +45,21 @@ Assumptions — suspected cause if any, kept separate from observations
 
 After Clint approves a card, use the [staged deltas and rollback instructions](../../staged/stability/README.md). Keep the same launcher, machine, wrapper and DLLs, game build, incident trophies, bindings, other settings, environment, timing and route for every comparison. Hold `gfx_fullscreen=1`, `gfx_res="640 480"`, static and tree shadows off and shadow quality 1. Return to a fresh incident control for each row. No rows accumulate.
 
-| Order | Sole change from incident | What the comparison tests |
-| --- | --- | --- |
-| S1 | `gfx_shadowactors` 1 → 0 | Does the same clipping site recur with actor shadows disabled? Note visible shadow differences. |
-| S2 | `ambient_animals` 1 → 0 | Does changing the actor population alter recurrence with shadows back on? Record encounters. |
-| S3 | `game_res_width` and `game_res_height` 1152×864 → 640×480 | One 4:3 resolution request. Never mix dimensions. Check rewrites. Bounds alone cannot prove internal size. |
-| S4 | `gfx_terrainblending` 1 → 0 | Terrain surface blending |
-| S5 | `gfx_texdetail` 1 → 0 | Texture detail with blending restored |
-| S6 | `gfx_treedensity` 3 → 1 | Tree density at the incident distances |
-| S7 | `gfx_treepop` 46 → 20 | Tree distance at the incident density |
-| S8 | `gfx_landpop` 18 → 8 | Land distance with the tree settings restored |
-| S9 | `last_mission` 2 → 1 | Saved selection only. If choosing the hunt normalizes the value, mark the gameplay contrast unconfirmed. |
+**Only S1 directly tests whether the actor-shadow switch is necessary.** A repeat of the same clipper failure with the switch demonstrably off would rule out that requirement for this route. Check visible shadows and pre/post values. If the setting was ignored or rewritten, the result is inconclusive. A repeat in another shadow pass could still implicate shared projection code. Clean off runs bracketed by matching on runs support a dependency, without identifying the bad writer. A [native flip failure](WER_CORRELATION.md) counts separately.
+
+Use rank order below. Staged IDs and hashes stay unchanged. The [producer trace](VERTEX_PRODUCER.md) favors testing the projected actor population before general scenery and texture cost.
+
+| Rank | Card | Sole change from incident | Why this comparison |
+| ---: | --- | --- | --- |
+| 1 | S1 | `gfx_shadowactors` 1 → 0 | Direct switch for the suspected shadow pass. The static and tree switches are already off. |
+| 2 | S2 | `ambient_animals` 1 → 0 | With shadows restored, vary the potential caster population. Record encounters. A match rules out needing ambient animals if the change took effect. |
+| 3 | S3 | `game_res_width` and `game_res_height` 1152×864 → 640×480 | Test screen-size dependence against the separate 64 × 64 target hypothesis. One 4:3 request. Never mix dimensions. Check rewrites. Bounds alone cannot prove internal size. |
+| 4 | S6 | `gfx_treedensity` 3 → 1 | Change scene population with animal settings fixed. A contrast could reflect visibility or workload. Tree shadows remain off. |
+| 5 | S7 | `gfx_treepop` 46 → 20 | Test distance-dependent scene turnover at fixed density. Record changes in what enters view. |
+| 6 | S8 | `gfx_landpop` 18 → 8 | Broader visibility control. More scene differences make a shadow-specific inference weaker. |
+| 7 | S4 | `gfx_terrainblending` 1 → 0 | Test surface rendering cost. No direct connection to the indexed face gather was found. |
+| 8 | S5 | `gfx_texdetail` 1 → 0 | Broad texture workload control. The shadow surface uses a separate size table. |
+| 9 | S9 | `last_mission` 2 → 1 | Saved selection only. If selecting the same hunt normalizes the value, mark the gameplay contrast unconfirmed. |
 
 **Decision rule.** For a row, compare incident → variant, then variant → incident in fresh copies. Each arrow denotes a separate attempt subject to the stop and review rule. Record matches per valid attempt, actual seconds to fault or clean exit, and any other outcome. Compare like exposure. Two matching controls and two clean variants justify a candidate for more repeats. Pause the sweep and repeat that contrast before attributing causality. A matching variant weakens necessity. If controls stop reproducing, pause and re-establish the route. Mixed results remain inconclusive.
 
