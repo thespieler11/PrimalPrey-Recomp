@@ -33,4 +33,8 @@ A different local location can be passed as a quoted path argument. Keep listing
 | 3. Projection | Check the two calls at `005126B3/C4` to `0059B058` and ten candidate table entries. | Trace clamp order, dimension operands, scaling, conversion result stores and widths. Check for any intervening write between the integer outputs and the caller's local copies. Record which conclusions depend on dynamic values. |
 | 4. Counts and gather | The listing includes count and emission windows and the triangle loop. | Compare child conditions at `00512524/43` and `0051286B`, signed index loads, cursor additions, and point and face strides. Distinguish static checks from the unknown record at `0EB76CA0`. |
 
+### Zero flag cross-check
+
+The trace highlights instructions Capstone marks as potentially changing ZF between the published lower slot update and the read fault. Follow the taken path manually, including any calls, jumps outside the window and instructions with undefined flags. Linear order cannot identify the last executed writer. Compare its operands with the [limit partition](CLIP_REPLAY.md). If a later instruction sets ZF, the saved bit does not constrain the earlier comparison. If an unchanged direct X₂ versus U comparison supplied ZF, recheck the assumed setter and endpoint data.
+
 If the operands and frame agree, retain the saved-ordinal explanation and prioritize the first point where the producer and gather contracts can diverge. Report discrepancies by VA in the Mac status. No binary modification, gameplay, or changes to the existing Phase 1 comparisons are part of this review.

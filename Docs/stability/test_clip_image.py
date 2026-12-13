@@ -78,6 +78,13 @@ class ImageTests(TestCase):
         jump = next(engine.disasm(bytes.fromhex('e9 eb ff ff ff'), 0x1010))
         self.assertFalse(check.direct_call(jump, 0x1000))
 
+    def test_flags_distinguish_read_and_write(self):
+        # Synthetic CMP, JE, XOR, MOV. JE consumes the earlier ZF.
+        data = bytes.fromhex('39 c0 74 02 31 db 8b 12')
+        writers = [i.mnemonic for i in check.decoder().disasm(data, 0x1000)
+                   if check.may_change_zf(i)]
+        self.assertEqual(writers, ['cmp', 'xor'])
+
     def test_edge_operand_checks(self):
         # Invented operand examples with an arbitrary immediate. These are
         # unit inputs to a decoder, never assembled into an image or run.

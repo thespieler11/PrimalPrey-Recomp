@@ -7,6 +7,8 @@ import sys
 
 import capstone as cs
 from capstone.x86_const import (
+    X86_EFLAGS_MODIFY_ZF, X86_EFLAGS_RESET_ZF, X86_EFLAGS_SET_ZF,
+    X86_EFLAGS_UNDEFINED_ZF, X86_REG_EFLAGS,
     X86_INS_CALL, X86_INS_MOV, X86_OP_IMM, X86_OP_MEM, X86_OP_REG,
     X86_REG_EBP, X86_REG_EDX,
 )
@@ -113,6 +115,14 @@ def check_edge(instructions):
     return adjacent, between, fault
 
 
+def may_change_zf(insn):
+    # The dump has ZF set. Mark candidates for manual path review, including
+    # undefined results. A conditional branch reading ZF is not a writer.
+    changes = (X86_EFLAGS_MODIFY_ZF | X86_EFLAGS_RESET_ZF |
+               X86_EFLAGS_SET_ZF | X86_EFLAGS_UNDEFINED_ZF)
+    return X86_REG_EFLAGS in insn.regs_access()[1] and bool(insn.eflags & changes)
+
+
 def listing(insns):
     for insn in insns:
         print(f'{insn.address:08X}  {insn.mnemonic:<7} {insn.op_str}')
@@ -130,6 +140,9 @@ def inspect_image(pe, data, trace):
             print(f'Linear decode for review: {label}')
             insns = decode(start, end)
             listing(insns)
+            if start == 0x528CB0:
+                print('Possible ZF writers from the slot update to the fault (linear order)')
+                listing(i for i in insns if 0x528D92 <= i.address < 0x528DCA and may_change_zf(i))
             stop = insns[-1].address + insns[-1].size if insns else start
             if stop < end:
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')

@@ -35,6 +35,21 @@ Only the first rule reproduces the published scratch result. Changing the midpoi
 
 For each candidate limit (127, 63, 31), both first-edge X values exceed the limit. The second edge spans both boundaries. The original closing pair also spans both boundaries when evaluated in isolation. The fault interrupted edge two. None of the 20,806 ordered pairs within the conservative projected intervals reaches the upper branch under the published predicate.
 
+### What the missing limit can change
+
+Write U for a nonnegative signed upper limit. The original X coordinates satisfy X₃ < 0 < X₂ < X₁. Applying the documented comparisons to the first two original pairs gives the following complete partition. The table predicts geometric tests only, without inferring the orientation of a later pointer read.
+
+| U, inclusive | Edge 1 (X₁, X₂) | Edge 2 (X₂, X₃) |
+| --- | --- | --- |
+| 0 to 2,134,287,103 | Reject | Lower and upper |
+| 2,134,287,104 = X₂ | Upper | Lower and upper |
+| 2,134,287,105 to 2,141,009,408 = X₁ | Upper | Lower only |
+| 2,141,009,409 to 2,147,483,647 | Inside | Lower only |
+
+Edge two spans zero, so it passes the outside checks for every U in the table. Its high endpoint is unchanged after the lower clip. The upper comparison therefore reduces to U ≤ X₂. If the setter produced `2 × dimension − 1`, U must be odd. **Equality is then impossible because X₂ is even.** For any such nonnegative U consistent with reaching the upper branch on edge two, edge one would be rejected. This conclusion does not depend on choosing 64, 32 or 16.
+
+The [reported EFLAGS](../../TRIAGE.md) are `00210246`, with bit 6 (ZF) set. This alone cannot establish equality at the upper comparison. If a direct integer comparison of X₂ and an odd U supplied ZF, it would clear ZF. Check for a later flag write, different operands or a different limit before using the flags to refine the bound. The [image review](CLIP_IMAGE.md) includes that check.
+
 ### Constraints on the upstream explanation
 
 - The three gathered pairs are distinct. If all came from one unchanged array with a single base and stride, they require three distinct source addresses. A single repeated bad index cannot explain all three pairs under those conditions.

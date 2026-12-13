@@ -2,7 +2,7 @@
 from pathlib import Path
 from unittest import TestCase, main
 
-from clip_replay import POINTS, edge_path, lower_steps, slots, survey
+from clip_replay import POINTS, edge_path, lower_steps, original_edges, slots, survey
 
 
 class ReplayTests(TestCase):
@@ -47,6 +47,20 @@ class ReplayTests(TestCase):
         ]:
             self.assertEqual(edge_path(a, b, 127), result)
             self.assertEqual(edge_path(b, a, 127), result)
+
+    def test_missing_limit_thresholds(self):
+        x1, x2, x3 = (p[0] for p in POINTS)
+        self.assertTrue(x3 < 0 < x2 < x1)
+        self.assertEqual(x2 % 2, 0)
+        for limit in (0, 1, x2 - 1):
+            self.assertEqual(original_edges(limit), ['reject', 'lower+upper', 'lower+upper'])
+        self.assertEqual(original_edges(x2), ['upper', 'lower+upper', 'lower+upper'])
+        for limit in (x2 + 1, x1):
+            self.assertEqual(original_edges(limit), ['upper', 'lower', 'lower+upper'])
+        for limit in (x1 + 1, 2**31 - 1):
+            self.assertEqual(original_edges(limit), ['inside', 'lower', 'lower'])
+        triage = Path(__file__).resolve().parents[2] / 'TRIAGE.md'
+        self.assertIn('EFLAGS 00210246', triage.read_text(encoding='utf-8'))
 
     def test_sizes_and_original_edges(self):
         for size, count in [(64, 15876), (32, 3969), (16, 961)]:

@@ -48,13 +48,16 @@ def lower_steps(lo, hi, wrap=True):
     raise ValueError('No zero midpoint within 32 steps')
 
 
+def original_edges(bound):
+    return [edge_path(a[0], b[0], bound)
+            for a, b in zip(POINTS, POINTS[1:] + POINTS[:1])]
+
+
 def survey(size):
     bound = 2 * size - 1
     coords = range(ceil((size - 1) * 2 * 0.99) + 1)
     hits = sum('upper' in edge_path(a, b, bound) for a in coords for b in coords)
-    paths = [edge_path(a[0], b[0], bound)
-             for a, b in zip(POINTS, POINTS[1:] + POINTS[:1])]
-    return len(coords)**2, hits, paths
+    return len(coords)**2, hits, original_edges(bound)
 
 
 def main():
@@ -80,6 +83,10 @@ def main():
         count, hits, paths = survey(size)
         print(f'Size {size}: {hits}/{count} ordinary pairs reach upper. '
               f'Original edge predictions: {", ".join(paths)}')
+    high = POINTS[1][0]
+    print(f'Edge two reaches upper for nonnegative limits through {high}. '
+          f'Largest odd limit there: {high - 1}.')
+    print(f'Published ZF: {(0x00210246 >> 6) & 1}. Equality of even X with an odd limit: impossible.')
     values = [v for pair in POINTS for v in pair]
     exact = sum(unpack('<f', pack('<f', v))[0] == v for v in values)
     print(f'Integer GCD {gcd(*values)}, exact numeric binary32 conversions {exact}/6')
