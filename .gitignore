@@ -1,0 +1,24 @@
+/Primal Prey/
+/Lab/
+**/build/
+**/out/
+**/.vs/
+__pycache__/
+*.py[cod]
+*.dmp
+*.mdmp
+*.wer
+*.exe
+*.dll
+*.obj
+*.pdb
+*.lib
+*.zip
+*.7z
+*.bak
+*.bmp
+*.zon
+*.ssm
+*.stx
+*.wav
+*.log

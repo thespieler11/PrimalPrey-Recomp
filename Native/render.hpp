@@ -1,0 +1,84 @@
+#pragma once
+#include "assets.hpp"
+namespace pp {
+struct Canvas {
+    int w,h;
+    vector<unsigned> pixels;
+    vector<float> depth;
+    Canvas(int width,int height):w(width),h(height),pixels(w*h),depth(w*h){}
+    void triangle(Point a,Point b,Point c,const Face& face,const Skin& skin){
+        unsigned group=face.group;
+        const float ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z;
+        const float vx=c.x-a.x,vy=c.y-a.y,vz=c.z-a.z;
+        float nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+        if(abs(nz)<.001f)return;
+        float l=abs(.28f*nx+.73f*ny-.61f*nz)/sqrt(nx*nx+ny*ny+nz*nz);
+        float intensity=.28f+.72f*l;
+        unsigned palette[]={0x8eb5a5,0xc1d4bc,0xe6b477,0x89a5aa};
+        auto col=palette[group%4];
+        auto channel=[&](int shift){return min(255u,unsigned(((col>>shift)&255)*intensity))<<shift;};
+        unsigned color=channel(16)|channel(8)|channel(0);
+        int xmax=min(w-1,int(max({a.x,b.x,c.x}))),ymax=min(h-1,int(max({a.y,b.y,c.y})));
+        int xmin=max(0,int(min({a.x,b.x,c.x}))),ymin=max(0,int(min({a.y,b.y,c.y})));
+        for(int y=ymin;y<=ymax;++y)for(int x=xmin;x<=xmax;++x){
+            float dx=x+.5f-a.x,dy=y+.5f-a.y;
+            float s=(dx*vy-dy*vx)/nz,t=(dy*ux-dx*uy)/nz;
+            if(s<0||t<0||s+t>1)continue;
+            float z=a.z+s*uz+t*vz;
+            int k=y*w+x;
+            if(z<=depth[k])continue;
+            if(skin.w){
+                auto coord=[&](int d,unsigned size){
+                    float uv=(1-s-t)*face.uv[d]+s*face.uv[d+2]+t*face.uv[d+4];
+                    return min(size-1,unsigned((uv-floor(uv))*size));
+                };
+                col=skin.pixels[coord(1,skin.h)*skin.w+coord(0,skin.w)];
+                if(!col)continue;
+                intensity=.63f+.48f*l;
+                color=channel(16)|channel(8)|channel(0);
+            }
+            pixels[k]=color;depth[k]=z;
+        }
+    }
+    void draw(const Model& model,unsigned clip,double seconds,float angle){
+        fill(depth.begin(),depth.end(),-1e30f);
+        for(int y=0;y<h;++y)fill_n(pixels.begin()+w*y,w,0x0c161d+0x010101*(y*17/h));
+        unsigned a=0,b=0;
+        float mix=0;
+        if(clip<model.clips.size()){
+            auto& c=model.clips[clip];
+            double total=0;
+            for(float d:c.duration)total+=max(.001f,d);
+            if(total>0){
+                double t=fmod(seconds,total);
+                for(size_t i=0;i<c.keys.size();++i){
+                    float d=max(.001f,c.duration[i]);
+                    if(t<d){
+                        a=c.keys[i];b=c.keys[(i+1)%c.keys.size()];mix=float(t/d);break;
+                    }
+                    t-=d;
+                }
+            }
+        }
+        Point lo=model.frames[0][0],hi=lo;
+        for(auto p:model.frames[0]){
+            lo={min(lo.x,p.x),min(lo.y,p.y),min(lo.z,p.z)};
+            hi={max(hi.x,p.x),max(hi.y,p.y),max(hi.z,p.z)};
+        }
+        const float scale=min(.81f*w/max({.001f,hi.y-lo.y,hi.x-lo.x}),.69f*h/max(.001f,hi.z-lo.z));
+        const float cs=cos(angle),sn=sin(angle);
+        vector<Point> projected;
+        for(size_t i=0;i<model.frames[a].size();++i){
+            auto p=model.frames[a][i],q=model.frames[b][i];
+            float x=p.x+(q.x-p.x)*mix-(hi.x+lo.x)*.5f;
+            float y=p.y+(q.y-p.y)*mix-(hi.y+lo.y)*.5f;
+            float z=p.z+(q.z-p.z)*mix-(hi.z+lo.z)*.5f;
+            float d=x*cs-y*sn;
+            projected.push_back({clamp(w*.5f+scale*(y*cs+x*sn),-1e5f,1e5f),
+                clamp(h*.51f+scale*(d*.14f-z*.99f),-1e5f,1e5f),scale*(d*.99f+z*.14f)});
+        }
+        static const Skin fallback;
+        for(auto& f:model.faces)triangle(projected[f.idx[0]],projected[f.idx[1]],projected[f.idx[2]],f,f.group<model.skin.size()?model.skin[f.group]:fallback);
+    }
+};
+}
