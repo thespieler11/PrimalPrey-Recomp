@@ -6,6 +6,8 @@
 
 Follow-up on 13 December 2026 — See the [original input decision](ORIGINAL_INPUT.md), [Steam Gamepad template](../../staged/controls/steam/README.md) and [live and virtual controller evidence](MONITOR.md). The standalone monitor reached two endpoints on each API and sampled one at a time. All active button combinations below remain to be tested through Steam.
 
+The [controller-only session](CONTROLLER_SESSION.md) adds device selection, pause latching and 21 additional binding IDs on top of the mapper. Its Select release behavior differs from the raw monitor. [Mac tests](MAC_TESTS.md) exercise this code independently.
+
 ### What the supplied build exposes
 
 Read-only inspection on 13 December 2026, relative to the installed game directory. No game or viewer was started.

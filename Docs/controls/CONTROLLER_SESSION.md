@@ -1,0 +1,33 @@
+# Controller-only host prototype
+
+## Verified
+
+[ControllerSession](../../Native/input/controller.hpp) takes a single selected device and normalized Pad. Its output contains native gameplay actions, menu events and radial selection state. It strips every non-gamepad bit before mapping and reads both triggers from analog channels. There is no key, cursor, Guide or keyboard-overlay output.
+
+[Session tests](../../Native/input/controller_tests.cpp) cover Select alone, Start priority across overlaps, a held pair, neutral gating, menu navigation boundaries, selection changes, focus loss between samples, disconnection, analog controls and all 15 radial choices. The raw [monitor](MONITOR.md) still reports Mapper edges on press for comparison. The session defers Mission until Select release. Overlapping Start cancels Mission in both orders, including the same sample. A fully released Select before a later Start counts as a separate command.
+
+| Controller input | Session output |
+| --- | --- |
+| Left stick, right stick | Move, look |
+| LT, RT | Secondary, Primary |
+| L3, east | Walk, Crouch |
+| Select release, Start | Mission, Pause |
+| D-pad up, down | Help, Settings through pause |
+| West, south, R3, north | LegacyR, LegacyQ, LegacyF, LegacyE |
+| D-pad left, right | LegacyM, LegacyB |
+| LB and right stick | Slot1 through Slot10 in order, corresponding to 1 through 9 then 0 |
+| RB and right stick | LegacyC, LegacyX, LegacyI, LegacyT, LegacyN |
+| Paused | D-pad or left stick navigates, south confirms, east cancels |
+
+The [ledger](../../staged/controls/steam/bindings.csv) labels 16 rows supported by the default mapper and 21 added in the session. Legacy names identify original binding rows only. Mission and radial choices are one-shot `pressed` bits. The new IDs follow the original Action values, so existing diagnostic masks retain their meanings. Use 64-bit masks when serializing.
+
+## Not verified
+
+The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. There is no legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
+
+## Assumptions
+
+1. The host starts a session with an explicitly selected XInput slot (0–3) or SDL instance ID (nonzero). Pump SDL on the host thread. Poll one backend only. Supply the selected source every tick, including a disconnected Pad on loss. Other sources are ignored. A replacement in the same XInput slot between polls cannot be identified from state alone.
+2. Call `setActive(false)` immediately on focus loss, minimize or overlay interruption and suspend simulation whenever `paused()` is true. Call `setActive(true)` only after all interruptions end. A removal clears selection. Close stale handles and use `select` after explicit reconfirmation. A focus return or device change leaves the session paused.
+3. Feed only the menu while paused through the same update method. Wait for neutral and an explicit Resume selection, then call `resume()`. Confirm can also activate other items. The host decides which item is selected. The first neutral gameplay sample rearms without emitting an action. Settings takes priority over Pause when both are requested.
+4. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Wait for neutral after release. This is input logic only.

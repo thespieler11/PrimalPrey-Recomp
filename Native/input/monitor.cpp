@@ -88,7 +88,7 @@ public:
                   << std::hex << pad.buttons.to_ulong() << std::dec << ','
                   << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
                   << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
-                  << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ulong() << std::dec
+                  << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec
                   << ',' << f.requestPause << std::endl;
         return row;
     }

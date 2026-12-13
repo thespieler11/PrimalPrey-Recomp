@@ -16,7 +16,11 @@ enum class Control {
 };
 enum class Action {
     None, Forward, Backward, Left, Right, Walk, Crouch, Primary, Secondary,
-    Mission, Help, Pause, Settings, Confirm, Cancel, Count
+    Mission, Help, Pause, Settings, Confirm, Cancel,
+    // Opaque legacy binding IDs. The controller shim emits actions, never keys.
+    LegacyR, LegacyQ, LegacyF, LegacyE, LegacyM, LegacyB,
+    Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9, Slot10,
+    LegacyC, LegacyX, LegacyI, LegacyT, LegacyN, Count
 };
 
 template<class T> constexpr std::size_t index(T value) {
@@ -79,6 +83,7 @@ class Menu {
 public:
     Menu();
     void reset();
+    bool armed() const { return mapper_.armed(); }
     MenuEvent update(const Sample& sample, float seconds);
 private:
     Mapper mapper_;

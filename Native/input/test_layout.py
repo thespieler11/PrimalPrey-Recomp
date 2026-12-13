@@ -52,6 +52,8 @@ class LayoutTests(unittest.TestCase):
         for original, replacement in (("w,", "s,"), ("tab,Select", "tab,Start"),
                                       ("RT shared primary", "LT secondary"),
                                       ("lctrl,B", "lctrl,"), ("mapper", "proposed"),
+                                      ("LB held + radial slot 1", "RB held + radial slot 1"),
+                                      ("session", "mapper"), ("r,X", "r,Y"),
                                       ("esc,Start", "esc,Start,extra")):
             with self.subTest(original=original):
                 with self.assertRaises(ValueError):

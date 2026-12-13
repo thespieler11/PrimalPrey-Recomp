@@ -15,24 +15,24 @@ lctrl,B,mapper
 esc,Start,mapper
 tab,Select,mapper
 f1,D-pad up,mapper
-r,X,proposed
-q,A in gameplay,proposed
-f,Right stick click,proposed
-e,Y,proposed
-1,LB held + radial slot 1,proposed
-2,LB held + radial slot 2,proposed
-3,LB held + radial slot 3,proposed
-4,LB held + radial slot 4,proposed
-5,LB held + radial slot 5,proposed
-6,LB held + radial slot 6,proposed
-7,LB held + radial slot 7,proposed
-8,LB held + radial slot 8,proposed
-9,LB held + radial slot 9,proposed
-0,LB held + radial slot 10,proposed
-m,D-pad left,proposed
-c,RB held + radial slot 1,proposed
-x,RB held + radial slot 2,proposed
-i,RB held + radial slot 3,proposed
-b,D-pad right,proposed
-t,RB held + radial slot 4,proposed
-n,RB held + radial slot 5,proposed
+r,X,session
+q,A in gameplay,session
+f,Right stick click,session
+e,Y,session
+1,LB held + radial slot 1,session
+2,LB held + radial slot 2,session
+3,LB held + radial slot 3,session
+4,LB held + radial slot 4,session
+5,LB held + radial slot 5,session
+6,LB held + radial slot 6,session
+7,LB held + radial slot 7,session
+8,LB held + radial slot 8,session
+9,LB held + radial slot 9,session
+0,LB held + radial slot 10,session
+m,D-pad left,session
+c,RB held + radial slot 1,session
+x,RB held + radial slot 2,session
+i,RB held + radial slot 3,session
+b,D-pad right,session
+t,RB held + radial slot 4,session
+n,RB held + radial slot 5,session

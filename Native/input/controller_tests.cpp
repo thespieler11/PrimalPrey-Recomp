@@ -1,0 +1,197 @@
+#include "controller.hpp"
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+using namespace pp::input;
+
+namespace {
+int failures = 0;
+#define CHECK(expr) do { if (!(expr)) { ++failures; \
+    std::cerr << "Line " << __LINE__ << ": " #expr "\n"; } } while (false)
+
+constexpr Device slot{Backend::XInput, 1}, instance{Backend::SDL3, 1};
+constexpr float dt = 1.f / 60;
+Pad neutral() {
+    Pad p;
+    p.connected = true;
+    return p;
+}
+Pad press(Control button) {
+    auto p = neutral();
+    p.buttons.set(index(button));
+    return p;
+}
+bool quiet(const ControllerFrame& out) {
+    const auto& g = out.gameplay;
+    return g.held.none() && g.pressed.none() && !g.movement.x && !g.movement.y &&
+        !g.lookDegrees.x && !g.lookDegrees.y && !g.requestPause &&
+        out.menu == MenuEvent::None && out.wheel == Wheel::None && !out.highlight;
+}
+
+void direct() {
+    const struct { Control key; Action action; } cases[] = {
+        {Control::West, Action::LegacyR}, {Control::South, Action::LegacyQ},
+        {Control::R3, Action::LegacyF}, {Control::North, Action::LegacyE},
+        {Control::Left, Action::LegacyM}, {Control::Right, Action::LegacyB},
+        {Control::Up, Action::Help}, {Control::L3, Action::Walk}, {Control::East, Action::Crouch}
+    };
+    ControllerSession session(slot);
+    for (auto binding : cases) {
+        CHECK(quiet(session.update(slot, neutral(), dt)));
+        const auto p = press(binding.key);
+        const auto first = session.update(slot, p, dt).gameplay;
+        CHECK(first.pressed.count() == 1 && first.pressed[index(binding.action)]);
+        const auto again = session.update(slot, p, dt).gameplay;
+        CHECK(again.pressed.none() && again.held == first.pressed);
+    }
+    auto p = neutral();
+    for (auto i = index(Control::LT); i < p.buttons.size(); ++i) p.buttons.set(i);
+    CHECK(quiet(session.update(slot, p, dt)));
+    p.rt = p.lt = 1;
+    p.left.x = p.right.y = 1;
+    const auto f = session.update(slot, p, dt).gameplay;
+    CHECK(f.pressed.count() == 2 && f.pressed[index(Action::Primary)] &&
+          f.pressed[index(Action::Secondary)] && f.movement.x == 1 && f.lookDegrees.y > 0);
+}
+
+void selectStart() {
+    const auto back = press(Control::Back), start = press(Control::Start);
+    auto pair = back;
+    pair.buttons |= start.buttons;
+    for (auto first : {back, start, pair}) {
+        for (auto last : {back, start, pair, neutral()}) {
+            ControllerSession s(slot);
+            s.update(slot, neutral(), dt);
+            unsigned pauses = 0;
+            for (auto p : {first, first, pair, pair, last, neutral()}) {
+                const auto out = s.update(slot, p, dt);
+                if (out.gameplay.requestPause) {
+                    ++pauses;
+                    CHECK(out.gameplay.pressed.count() == 1 &&
+                          out.gameplay.pressed[index(Action::Pause)]);
+                } else CHECK(quiet(out));
+            }
+            CHECK(pauses == 1 && s.paused());
+            CHECK(s.resume() && !s.paused());
+        }
+    }
+    ControllerSession s(slot);
+    CHECK(quiet(s.update(slot, back, dt))); // held at attach
+    CHECK(quiet(s.update(slot, neutral(), dt)));
+    CHECK(quiet(s.update(slot, back, dt)));
+    CHECK(quiet(s.update(slot, back, dt)));
+    const auto release = s.update(slot, neutral(), dt).gameplay;
+    CHECK(release.pressed.count() == 1 && release.pressed[index(Action::Mission)]);
+    CHECK(quiet(s.update(slot, neutral(), dt)));
+    s.update(slot, back, dt);
+    CHECK(s.update(slot, start, dt).gameplay.pressed.count() == 1); // same-tick handoff
+    CHECK(s.paused());
+}
+
+void recovery() {
+    for (Device d : {Device{Backend::XInput, 4}, Device{Backend::SDL3, 0}}) {
+        try { ControllerSession s(d); CHECK(false); } catch (const std::invalid_argument&) {}
+    }
+    ControllerSession s(slot);
+    auto held = press(Control::South);
+    held.rt = 1;
+    s.update(slot, neutral(), dt);
+    CHECK(quiet(s.update(instance, held, dt)));
+    CHECK(quiet(s.update({Backend::XInput, 2}, {}, dt)));
+    CHECK(!s.paused());
+    s.update(slot, press(Control::Back), dt);
+    s.setActive(false);
+    CHECK(s.paused() && !s.resume());
+    CHECK(quiet(s.update(slot, neutral(), dt)));
+    CHECK(quiet(s.update(slot, held, dt)) && !s.resume());
+    s.setActive(true);
+    CHECK(quiet(s.update(slot, held, dt)) && !s.resume());
+    CHECK(quiet(s.update(slot, neutral(), dt)) && s.paused());
+    CHECK(s.update(slot, held, dt).menu == MenuEvent::Confirm);
+    CHECK(s.resume());
+    CHECK(quiet(s.update(slot, held, dt)));
+    CHECK(quiet(s.update(slot, neutral(), dt)));
+    CHECK(s.update(slot, held, dt).gameplay.pressed.count() == 2);
+    s.setActive(false);
+    s.setActive(true); // interruption entirely between polls
+    CHECK(s.paused() && !s.resume());
+    s.update(slot, neutral(), dt);
+    CHECK(s.resume());
+    s.update(slot, neutral(), dt);
+    CHECK(s.update(slot, {}, dt).gameplay.requestPause);
+    CHECK(s.paused() && !s.accepts(slot) && !s.resume());
+    CHECK(quiet(s.update(slot, {}, dt)));
+    CHECK(quiet(s.update(slot, neutral(), dt)) && !s.resume());
+    s.select(instance);
+    CHECK(quiet(s.update(instance, held, dt)) && !s.resume());
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    CHECK(s.update(instance, press(Control::East), dt).menu == MenuEvent::Cancel);
+    CHECK(s.paused());
+    s.update(instance, neutral(), dt);
+    CHECK(s.resume());
+    s.update(instance, neutral(), dt);
+    auto settings = press(Control::Down);
+    settings.buttons.set(index(Control::Start));
+    const auto f = s.update(instance, settings, dt).gameplay;
+    CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Settings)]);
+}
+
+void wheels() {
+    constexpr Action routes[] = {
+        Action::Slot1, Action::Slot2, Action::Slot3, Action::Slot4, Action::Slot5,
+        Action::Slot6, Action::Slot7, Action::Slot8, Action::Slot9, Action::Slot10,
+        Action::LegacyC, Action::LegacyX, Action::LegacyI, Action::LegacyT, Action::LegacyN
+    };
+    ControllerSession s(instance);
+    for (unsigned i = 0; i < 15; ++i) {
+        const bool lb = i < 10;
+        auto p = press(lb ? Control::LB : Control::RB);
+        const float angle = 6.28318530718f * (i % 10) / (lb ? 10 : 5);
+        p.right = {std::sin(angle), std::cos(angle)};
+        p.rt = p.left.x = 1;
+        s.update(instance, neutral(), dt);
+        for (int hold = 0; hold < 3; ++hold) {
+            const auto out = s.update(instance, p, dt);
+            CHECK(out.wheel == (lb ? Wheel::Slots : Wheel::Extras) && out.highlight == 1 + i % 10);
+            CHECK(out.gameplay.held.none() && out.gameplay.pressed.none());
+            CHECK(!out.gameplay.movement.x && !out.gameplay.lookDegrees.x && !out.gameplay.lookDegrees.y);
+        }
+        p.buttons.reset();
+        const auto f = s.update(instance, p, dt).gameplay;
+        CHECK(f.pressed.count() == 1 && f.pressed[index(routes[i])] && f.held.none());
+        CHECK(quiet(s.update(instance, p, dt))); // stick and RT still held
+    }
+    for (auto cancel : {Control::East, Control::RB, Control::LB}) {
+        auto p = press(Control::LB);
+        p.right.y = 1;
+        s.update(instance, neutral(), dt);
+        s.update(instance, p, dt);
+        if (cancel == Control::LB) {
+            p.right.y = .54f;
+            CHECK(!s.update(instance, p, dt).highlight);
+            p.buttons.reset();
+        } else p.buttons.set(index(cancel));
+        CHECK(quiet(s.update(instance, p, dt)));
+        CHECK(quiet(s.update(instance, neutral(), dt)));
+    }
+    s.update(instance, press(Control::LB), dt);
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    auto p = press(Control::RB);
+    p.right.x = 1;
+    CHECK(s.update(instance, p, dt).highlight == 2);
+    p.buttons.set(index(Control::Start));
+    CHECK(s.update(instance, p, dt).gameplay.requestPause);
+    CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+}
+} // namespace
+
+int main() {
+    direct();
+    selectStart();
+    recovery();
+    wheels();
+    std::cout << "Controller session failures: " << failures << '\n';
+    return failures ? 1 : 0;
+}

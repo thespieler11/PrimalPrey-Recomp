@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(PreyInput LANGUAGES CXX)
 
-add_library(prey_input STATIC input.cpp)
+add_library(prey_input STATIC input.cpp controller.cpp)
 target_compile_features(prey_input PUBLIC cxx_std_17)
 target_include_directories(prey_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(WIN32)
@@ -38,3 +38,7 @@ find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME steam_layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_layout.py")
 endif()
+
+add_executable(controller_tests controller_tests.cpp)
+target_link_libraries(controller_tests PRIVATE prey_input)
+add_test(NAME controller_session COMMAND controller_tests)

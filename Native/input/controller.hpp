@@ -1,0 +1,45 @@
+#pragma once
+
+#include "input.hpp"
+#include <optional>
+
+namespace pp::input {
+
+enum class Backend { XInput, SDL3 };
+struct Device {
+    Backend backend;
+    std::uint32_t id; // XInput slot or opened SDL instance ID, never an SDL ordinal
+};
+
+enum class Wheel { None, Slots, Extras };
+struct ControllerFrame {
+    Frame gameplay;
+    MenuEvent menu = MenuEvent::None;
+    Wheel wheel = Wheel::None;
+    unsigned highlight = 0; // one-based clockwise from up, zero cancels
+};
+
+// Single-device host prototype. The host owns polling, focus events and simulation.
+class ControllerSession {
+public:
+    explicit ControllerSession(Device selected);
+    // Call immediately on focus loss, overlay open or minimize, even between ticks.
+    void setActive(bool active);
+    // On removal the session forgets its selection. Reconfirm before polling again.
+    void select(Device device);
+    bool accepts(Device device) const;
+    bool paused() const { return paused_; }
+    // Only call after choosing Resume in the menu. Requires a neutral menu sample.
+    bool resume();
+    ControllerFrame update(Device source, Pad pad, float seconds);
+private:
+    void interrupt();
+    bool active_ = true;
+    std::optional<Device> selected_;
+    Mapper mapper_;
+    Menu menu_;
+    Wheel wheel_ = Wheel::None;
+    bool paused_ = false, canResume_ = false, pendingMission_ = false;
+};
+
+} // namespace pp::input

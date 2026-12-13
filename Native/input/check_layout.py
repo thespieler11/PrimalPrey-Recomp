@@ -28,6 +28,17 @@ KEYS = ("w s a d left right down up lshift return mouse1 mouse2 lctrl esc tab f1
         "r q f e 1 2 3 4 5 6 7 8 9 0 m c x i b t n").split()
 
 
+INTENTS = [
+    "Left stick up", "Left stick down", "Left stick left", "Left stick right",
+    "Right stick left", "Right stick right", "Right stick down", "Right stick up",
+    "Left stick click", "RT shared primary", "RT shared primary", "LT secondary",
+    "B", "Start", "Select", "D-pad up", "X", "A in gameplay", "Right stick click", "Y",
+    *(f"LB held + radial slot {n}" for n in range(1, 11)), "D-pad left",
+    *(f"RB held + radial slot {n}" for n in range(1, 4)), "D-pad right",
+    "RB held + radial slot 4", "RB held + radial slot 5",
+]
+
+
 def expect(ok, why):
     if not ok:
         raise ValueError(why)
@@ -116,13 +127,9 @@ def check_bindings(stream, keys=KEYS):
     rows = list(reader)
     expect([row["original_input"] for row in rows] == keys == KEYS, "Binding coverage or order mismatch")
     for i, row in enumerate(rows):
-        expect(None not in row and (row["controller_intent"] or "").strip()
-               and row["native_status"] == ("mapper" if i < 16 else "proposed"),
-               f"Missing intent or incorrect routing status for {keys[i]}")
-    intents = {row["original_input"]: row["controller_intent"] for row in rows}
-    expect(intents["esc"] == "Start" and intents["tab"] == "Select"
-           and intents["return"] == intents["mouse1"] == "RT shared primary"
-           and intents["mouse2"] == "LT secondary", "Menu or trigger assignment changed")
+        expect(None not in row and row["controller_intent"] == INTENTS[i]
+               and row["native_status"] == ("mapper" if i < 16 else "session"),
+               f"Incorrect intent or routing status for {keys[i]}")
 
 
 def main(cfg=None, template=None):
