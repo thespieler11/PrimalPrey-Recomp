@@ -1,0 +1,179 @@
+"""Read-only static checks for the documented Primal Prey 1.0.0.1 clip fault."""
+import argparse
+import hashlib
+from pathlib import Path
+import struct
+import sys
+
+import capstone as cs
+from capstone.x86_const import (
+    X86_INS_CALL, X86_INS_MOV, X86_OP_IMM, X86_OP_MEM, X86_OP_REG,
+    X86_REG_EBP, X86_REG_EDX,
+)
+import pefile
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT = ROOT / 'Primal Prey' / 'PrimalPrey.exe'
+SHA256 = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
+LENGTH = 2240597
+BASE = 0x400000
+
+# Static candidate slots from incident.py. Runtime receivers are unknown.
+TABLES = {
+    0x5C4AE4: {0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
+               0x288: 0x5124E0, 0x28C: 0x512570},
+    0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x20: 0x529F10,
+               0x24: 0x529F30, 0x28: 0x529933},
+}
+CALLS = ((0x528F08, 0x528CB0), (0x52946E, 0x528E70), (0x529A60, 0x529457),
+         (0x5126B3, 0x59B058), (0x5126C4, 0x59B058))
+# Start at published instruction boundaries. Stop *before* the second VA.
+WINDOWS = (
+    ('edge helper through documented end', 0x528CB0, 0x528E65),
+    ('triangle setup and second edge arguments', 0x528E70, 0x528F0D),
+    ('fill frame and call', 0x529457, 0x529473),
+    ('gather and ordinal advance', 0x529933, 0x529A79),
+    ('count and child selection', 0x5124E0, 0x512570),
+    ('projection and integer stores', 0x5125CA, 0x5126DB),
+    ('face indices, cursor and child selection', 0x512781, 0x5128B1),
+)
+
+
+def read_build(path):
+    if not path.is_file():
+        raise ValueError(f'Missing regular file: {path}')
+    if path.stat().st_size != LENGTH:
+        raise ValueError(f'Expected {LENGTH} bytes')
+    data = path.read_bytes()
+    if len(data) != LENGTH or hashlib.sha256(data).hexdigest().upper() != SHA256:
+        raise ValueError('SHA-256 or length differs from the recorded build')
+    return data
+
+
+def check_header(pe):
+    file, opt = pe.FILE_HEADER, pe.OPTIONAL_HEADER
+    if (file.Machine, file.TimeDateStamp, opt.Magic, opt.ImageBase, opt.SizeOfImage) != (
+            0x14C, 0x3B33887F, 0x10B, BASE, 0x3B2000):
+        raise ValueError('Expected incident x86 PE32 header, timestamp, base and image size')
+
+
+def read_va(pe, data, va, length, code=False):
+    """Read one file-backed span. Never assume the RVA equals a file offset."""
+    rva = va - BASE
+    section = pe.get_section_by_rva(rva)
+    if section is None or length <= 0:
+        raise ValueError(f'Unmapped VA {va:08X} or empty span')
+    if code and not section.Characteristics & 0x20000000:
+        raise ValueError(f'Expected code at {va:08X}')
+    delta = rva - section.VirtualAddress
+    offset = section.PointerToRawData + delta
+    if (delta < 0 or delta + length > section.SizeOfRawData
+            or offset + length > len(data)):
+        raise ValueError(f'Not fully file-backed at {va:08X}')
+    return data[offset:offset + length]
+
+
+def decoder():
+    engine = cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_32)
+    engine.detail = True
+    return engine
+
+
+def direct_call(insn, expected):
+    args = insn.operands
+    return (insn.id == X86_INS_CALL and insn.size == 5 and insn.bytes[0] == 0xE8
+            and len(args) == 1 and args[0].type == X86_OP_IMM and args[0].imm == expected)
+
+
+def load_edx(insn, base, disp):
+    args = insn.operands
+    if (insn.id != X86_INS_MOV or len(args) != 2 or args[0].type != X86_OP_REG
+            or args[0].reg != X86_REG_EDX or args[1].type != X86_OP_MEM
+            or args[1].size != 4):
+        return False
+    src = args[1].mem
+    return src.base == base and not src.index and not src.segment and src.disp == disp
+
+
+def check_edge(instructions):
+    # Decode from the helper entry so the anchors must be instruction boundaries.
+    by_va = {i.address: i for i in instructions}
+    try:
+        adjacent, between, fault = (by_va[v] for v in (0x528DC2, 0x528DC5, 0x528DCA))
+    except KeyError as exc:
+        raise ValueError(f'Missing instruction boundary at {exc.args[0]:08X}') from exc
+    if not load_edx(adjacent, X86_REG_EBP, 4):
+        raise ValueError('Review adjacent slot operand at 00528DC2')
+    if (between.address + between.size != fault.address
+            or X86_REG_EDX in between.regs_access()[1]
+            or X86_REG_EBP not in between.regs_access()[1]):
+        raise ValueError('Review intervening register writes at 00528DC5')
+    if fault.bytes != bytes.fromhex('8B 12') or not load_edx(fault, X86_REG_EDX, 0):
+        raise ValueError('Review fault operand at 00528DCA')
+    return adjacent, between, fault
+
+
+def listing(insns):
+    for insn in insns:
+        print(f'{insn.address:08X}  {insn.mnemonic:<7} {insn.op_str}')
+
+
+def inspect_image(pe, data, trace):
+    check_header(pe)
+    engine = decoder()
+
+    def decode(start, end):
+        return list(engine.disasm(read_va(pe, data, start, end-start, code=True), start))
+
+    if trace:
+        for label, start, end in WINDOWS:
+            print(f'Linear decode for review: {label}')
+            insns = decode(start, end)
+            listing(insns)
+            stop = insns[-1].address + insns[-1].size if insns else start
+            if stop < end:
+                print(f'Undecoded tail {stop:08X}..{end-1:08X}')
+
+    edge = check_edge(decode(0x528CB0, 0x528DCC))
+    for site, dest in CALLS:
+        insns = decode(site, site+5)
+        if len(insns) != 1 or not direct_call(insns[0], dest):
+            raise ValueError(f'Direct call mismatch at {site:08X}')
+    for table, slots in TABLES.items():
+        for slot, dest in slots.items():
+            if struct.unpack('<I', read_va(pe, data, table+slot, 4))[0] != dest:
+                raise ValueError(f'Table mismatch at {table:08X}+{slot:X}')
+
+    print('PE32 x86 header, three clip calls, two conversion calls and ten static slots match.')
+    for site, dest in CALLS:
+        print(f'{site:08X} calls {dest:08X}, return {site+5:08X}')
+    listing(edge)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('path', nargs='?', type=Path, default=DEFAULT)
+    parser.add_argument('--trace', action='store_true', help='Show fixed review windows locally')
+    args = parser.parse_args(argv)
+    print('Verified')
+    try:
+        data = read_build(args.path)
+        print(f'{len(data)} bytes, SHA-256 {SHA256}')
+        with pefile.PE(data=data, fast_load=True) as pe:
+            inspect_image(pe, data, args.trace)
+    except (OSError, ValueError, pefile.PEFormatError, cs.CsError) as exc:
+        print('Static check incomplete.')
+        print('Not verified')
+        print(exc)
+        status = 1
+    else:
+        print('Not verified')
+        print('Stack values, branch execution, live dispatch, projection inputs and heap contents.')
+        status = 0
+    print('Assumptions')
+    print('Uses the December build and published x86 locations. No game execution.')
+    return status
+
+
+if __name__ == '__main__':
+    sys.exit(main())
