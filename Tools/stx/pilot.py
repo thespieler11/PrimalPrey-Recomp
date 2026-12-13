@@ -45,22 +45,8 @@ def prepare(run, home, manifest):
     (run / "source").mkdir()
     for _, name, wrap in SAMPLES:
         path, = home.rglob(name + ".stx")
-        data = checked(path).read_bytes()
-        layout = stx.parse(data)
-        if layout.tags.get(b"Externalized") == b"Yes":
-            def read_tag(key, mode):
-                leaf = layout.tags[key].decode("ascii")
-                if Path(leaf).name != leaf:
-                    raise ValueError("expected local sibling")
-                with Image.open(checked(path.with_name(leaf))) as image:
-                    return image.convert(mode)
-            src = read_tag(b"ExternRGBMIP-0", "RGB")
-            src.putalpha(read_tag(b"ExternAlphaMIP-0", "L"))
-            origin = "external JPEG pair"
-        else:
-            src, _ = stx.pixels(data, layout, 0)
-            origin = "embedded"
-        print(name, src.size, origin, src.getextrema())
+        src = stx.preview(path, checked)
+        print(name, src.size, src.getextrema())
         src.save(run / "source" / (name + ".png"))
         color = np.asarray(src.convert("RGB"))
         pad = np.pad(color, ((PAD, PAD), (PAD, PAD), (0, 0)), mode="wrap" if wrap else "reflect")

@@ -92,6 +92,32 @@ def pixels(blob, layout, index):
     return Image.fromarray(rgb.astype("u1")), extra
 
 
+def preview(path, checked=lambda p: p):
+    """Resolve only explicit external siblings for review. Never use previews for packing."""
+    data = checked(path).read_bytes()
+    layout = parse(data)
+    if layout.tags.get(b"Externalized") != b"Yes":
+        return pixels(data, layout, 0)[0]
+
+    def sibling(key, mode):
+        leaf = layout.tags[key].decode("ascii")
+        if Path(leaf).name != leaf or Path(leaf).suffix.lower() != ".jpg":
+            raise ValueError("expected a sibling JPEG")
+        file = path.with_name(leaf)
+        if file.resolve().parent != path.resolve().parent:
+            raise ValueError("external image outside texture folder")
+        with Image.open(checked(file), formats=["JPEG"]) as image:
+            return image.convert(mode)
+
+    src = sibling(b"ExternRGBMIP-0", "RGB")
+    if len(layout.fmt) == 4:
+        alpha = sibling(b"ExternAlphaMIP-0", "L")
+        if alpha.size != src.size:
+            raise ValueError("external mask dimensions differ")
+        src.putalpha(alpha)
+    return src
+
+
 def unpack(blob):
     layout = parse(blob)
     files = {"header.bin": layout.header}
@@ -136,7 +162,15 @@ def audit(home, manifest):
     if len(paths) != 307 or set(paths) != {k for k in expected if k.lower().endswith(".stx")}:
         raise ValueError("corpus differs from the 307-file manifest")
     formats, external, sizes = Counter(), Counter(), Counter()
-    total = levels = regions = 0
+    total = levels = regions = colors = masks = 0
+
+    def checked(path):
+        key = path.relative_to(home.parent).as_posix().lower()
+        if sha256(path.read_bytes()).hexdigest().upper() != lower[key].upper():
+            raise ValueError(f"manifest mismatch: {key}")
+        return path
+
+    lower = {name.lower(): digest for name, digest in expected.items()}
     for key, path in sorted(paths.items()):
         blob = path.read_bytes()
         if sha256(blob).hexdigest().upper() != expected[key].upper():
@@ -147,18 +181,24 @@ def audit(home, manifest):
             raise ValueError(f"round trip mismatch: {key}")
         formats[layout.fmt] += 1
         external[layout.tags.get(b"Externalized", b"absent")] += 1
+        if layout.tags.get(b"Externalized") == b"Yes":
+            image = preview(path, checked)
+            colors += 1
+            masks += image.mode == "RGBA"
         sizes[layout.mips[0][:2]] += 1
         total += len(blob)
         levels += len(layout.mips)
         regions += bool(layout.regions)
     print(f"{len(paths)} byte-exact files, {total} bytes, {levels} PNG levels, {regions} with regions")
     print("format", dict(formats), "Externalized", dict(external), "sizes", dict(sizes))
+    print("Hash-checked external preview references", colors, "color,", masks, "alpha")
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="action", required=True)
-    for action, src, dest in [("unpack", "STX", "NEW_BUNDLE"), ("pack", "BUNDLE", "NEW_STX"),
+    for action, src, dest in [("preview", "STX", "NEW_PNG"), ("unpack", "STX", "NEW_BUNDLE"),
+                              ("pack", "BUNDLE", "NEW_STX"),
                               ("audit", "HOME", "MANIFEST")]:
         cmd = sub.add_parser(action)
         cmd.add_argument("source", type=Path, metavar=src)
@@ -167,6 +207,10 @@ def main():
     src, dest = args.source, args.target
     if args.action == "audit":
         audit(src, dest)
+    elif args.action == "preview":
+        image = preview(src)
+        with dest.open("xb") as f:
+            image.save(f, format="PNG")
     elif args.action == "unpack":
         files = unpack(src.read_bytes())
         dest.mkdir()

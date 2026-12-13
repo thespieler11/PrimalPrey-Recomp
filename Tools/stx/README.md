@@ -22,11 +22,12 @@ $env:PYTHONPATH = 'Tools/stx/out/deps'
 python -B Tools/stx/test_stx.py -v
 $game = 'H:\Primal Prey Recomp\Primal Prey'
 python -B Tools/stx/stx.py audit "$game\Home" 'H:\Primal Prey Recomp\Lab\manifest.json'
+python -B Tools/stx/stx.py preview "$game\Home\models\trees\models\cycad.stx" Tools/stx/out/cycad.png
 python -B Tools/stx/stx.py unpack "$game\Home\2d art\Ground textures\wall_sides.stx" Tools/stx/out/wall
 python -B Tools/stx/stx.py pack Tools/stx/out/wall Tools/stx/out/wall-roundtrip.stx
 ```
 
-Use a fresh scratch destination for each operation. Existing destinations are refused. Keep all bundles private. 210 files declare `Externalized=Yes`. Their embedded PNGs represent stored bytes only. Larger linked images require a separate read of the named siblings, as in the [pilot](../../Docs/graphics/samples/README.md). Never infer externalization solely from dimensions or a filename tag.
+Use a fresh scratch destination for each operation. Existing destinations are refused. Keep all bundles private. 210 files declare `Externalized=Yes`. Their embedded PNGs represent stored bytes only. Use `preview` for the larger linked image as in the [pilot](../../Docs/graphics/samples/README.md). It resolves explicit sibling JPEGs, or uses embedded mip zero for a regular texture. The audit verified 210 color and 52 alpha references against the manifest, with all paired dimensions matching. Never infer externalization solely from dimensions or a filename tag. A preview is for viewing only. Keep the whole bundle for repacking.
 
 ## Not verified
 

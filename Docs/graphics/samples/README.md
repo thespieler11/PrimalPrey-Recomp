@@ -36,6 +36,8 @@ Six embedded STX images and two explicitly externalized 256² JPEG color/alpha p
 
 Checked 3×3 repeats at the tile junction for wall, mud and forest. The wall has a dark horizontal joint already in the source. The crops show no obvious new hard break on mud or forest. Local scratch under `Tools/stx/out/pilot01/` contains `source/`, `after/`, `tile-check.png` (nearest, waifu2x, Lanczos) and `mud-comparison.png` (nearest, Lanczos, waifu2x, Real-ESRGAN).
 
+For wall and mud, also box-reduced the source and candidate independently to each stored mip size. Across 128² through 4², mean absolute RGB differences against the authored levels ranged from 1.594 to 2.042 for the wall candidate and 0.583 to 3.692 for mud. Even reducing the original base gave nonzero differences. Retain authored lower levels in any future native override and verify the transition to them.
+
 ### Reproduce the eight-sample sheet
 
 Use the [PNG tool dependencies](../../../Tools/stx/README.md), a fresh alphanumeric ID and the verified Windows release extracted under `Tools/stx/out/vendor/waifu2x-ncnn-vulkan-20250915-windows/`. Run from the graphics root on EVE. The GPU command checks the prescribed lock immediately before inference and aborts unless it gets an exact clear result. Keep device 0 only on this verified adapter ordering.
