@@ -1,0 +1,87 @@
+# Primal Prey graphics remaster plan
+
+Preserve the 4:3 composition, artwork, visibility and motion. A change earns its place only if Clint sees a repeatable improvement and matched comparisons show no regression. Keep a selectable reference throughout. Leave Phase 1 unchanged.
+
+## Verified
+
+**The old “windowed” profile is fullscreen by configuration.** In `Lab/profiles/legacy-fullscreen-request`, `gfx_fullscreen "1"`, `[General] FullScreenMode = true` and `[DirectX] AppControlledScreenMode = true` are set. The game config, wrapper config and trophy file each match the 20261213-161014 incident by SHA-256. [Play-Test A/B](../../PHASE-1.md) calls this input set `incident-fullscreen-request`. The historical mixed request paired game 0 with wrapper true. Preserve historical evidence paths.
+
+| Evidence | What it establishes |
+|---|---|
+| [Incident comparison](../../TRIAGE.md) and local config | Game width/height 1152×864, separate `gfx_res "640 480"`, 16-bit game color, W-buffering, fog, actor shadows and terrain blending enabled. Both size pairs are 4:3. The installation's default config is a different starting point. |
+| [Static review](../../STABILITY-PLAN.md), [incident modules](../../TRIAGE.md) and local file properties | x86 DirectDraw entry points. December includes local DDraw.dll and D3DImm.dll plus system ddraw. Both local files match the manifest and report 4.7.1.3000. Earlier system D3DIM700.DLL faults and the December executable fault have distinct sites. |
+| Installed dgVoodoo.conf | Schema marker `0x270`, output `bestavailable`, scaling unspecified, DirectX resolution unforced, app-driven filtering and AA, mipmaps available, forced VSync, 128 MB advertised VRAM, render-target scaling/MSAA enabled. Brightness, color and contrast are 100. |
+| [Candidate checks](../../staged/graphics/README.md) | G0–G5 produce pinned config pairs in memory. Only G2 changes game config. No changes applied. |
+| [Native format notes](../../Native/README.md) and [metadata scanner](../../staged/graphics/stx_inventory.py) | 307 STEX v1 files passed header, pitch, successive color/alpha range and final size checks. Formats comprise 217 × 888, 87 × 8888, 1 × 555 and 2 × 5551. 213 have one level and 94 have multiple levels, up to seven. 72 have region records. |
+
+Recheck the layout without reading pixel values or exporting assets from the graphics root:
+
+```powershell
+python -B staged/graphics/stx_inventory.py 'H:\Primal Prey Recomp\Primal Prey\Home'
+```
+
+## Not verified
+
+- Effective render sizes in menu and hunt, display exclusivity, device interface version, chosen backend, scaling quality, actual MSAA/AF and presentation cadence. Loaded modules alone cannot answer these questions.
+- Original camera projection, FOV, HUD coordinate system, input mapping, color transfer, alpha interpretation, region units and the engine's texture limits. The CPU viewer's base-level interpretation is provisional.
+- No graphics trial, stability fix, extraction, AI inference, replacement asset, repack or release clearance. None of the candidates is a production recommendation.
+
+## Assumptions
+
+### 1. Establish a repeatable picture
+
+After the lead clears Phase 1 and Clint approves a comparison, follow the [Clint card](../../staged/graphics/PLAY_TEST.md) and [integration and rollback notes](../../staged/graphics/README.md). First compare G0 against G1. Record the same menu and stationary hunt view, then the same motion. Keep desktop, driver, weather, mission, trophy state, detail settings and capture conditions matched. Flag scene differences. Use existing local evidence or separately approved capture only.
+
+Inspect both at native display size and at matched scene scale. Compare small text, the whole HUD, circular shapes, distant treelines, ground, transparent edges, shadow contacts, fog and water. Retain the incident's detail, vegetation density, distances, texture quality and effects. Never trade away a detail setting to meet a performance target. If G1 fails, hold dependent profiles and return to G0 for investigation.
+
+### 2. DirectDraw, D3D7 and the wrapper
+
+Keep the installed x86 DDraw/D3DImm pair together. Treat the D3D7-era Direct3D Immediate Mode (D3DIM) route as a working hypothesis. Verify full module paths and hashes during the hunt. Record system D3DIM700 separately if present. Preserve D3D8/9 files, output API, advertised card, VRAM and depth settings. No DLL swaps, global overrides, driver changes or Glide edits. If later warranted, compare a coherent wrapper release in a separate approved trial after reviewing its schema and rights.
+
+Use the installed file's own setting vocabulary. The [dgVoodoo general guide, sections 6–9 and 12](https://dege.freeweb.hu/dgVoodoo2/ReadmeGeneral/) explains resolution multipliers, window attributes and potential forcing artifacts. It covers a newer release. Verify behavior locally before promotion.
+
+| Pair | Question and decision |
+|---|---|
+| G0 → G1 | Does `stretched_ar` fit the entire frame proportionally? Expect centered side bars on wide screens. Reject stretched circles, lost edges, softer lettering or shifted pointer hits. |
+| G1 → G2 | Can both sides request a true borderless window? Game 0, wrapper fullscreen false, app control false, centered, `borderless, fullscreensize`. No topmost, Alt+Enter or capture change. Check at menu and in play. |
+| G1 → G3 | Does DirectX `Resolution = 2x` improve geometry? A 1152×864 input implies 2304×1728 and 640×480 implies 1280×960 if honored. Verify render targets independently of output size. Reject HUD softness, blit seams or missing effects. |
+| G1 → G4 | Does 4× MSAA improve silhouettes without foliage fringes, missing alpha, overlay errors or worse cadence? Inspect offscreen effects because render-target scaling/MSAA is enabled. |
+| G1 → G5 | Does 8× AF improve oblique terrain in motion without shimmer, atlas bleed or changed sprites? Keep mipmaps. Try 16× separately only if justified. |
+
+For G2 require a frameless window, centered client area covering the intended display in physical pixels, unchanged desktop mode and correctly mapped input. Ask the lead for matching window style, client/monitor bounds and independent presentation evidence such as swap-chain fullscreen state if available. Record a borderless **request** until evidence distinguishes a window from exclusive presentation. Recheck after the menu changes resolution. Never infer mode from a screenshot alone. If native windowing ignores wrapper sizing, stop and design a separate comparison.
+
+### 3. Resolution and genuine widescreen
+
+Keep game width/height and `gfx_res` untouched in this series. Later measure the menu and hunt separately, mapping each size field to its actual viewport and checking post-exit rewrites. Use proportional 4:3 fit as the safe option. At 1920×1080 that gives 1440×1080 with 240 pixels per side. At 2560×1440 it gives 1920×1440 with 320 per side. Do not stretch or crop to fill.
+
+For a future camera implementation, measure the reference perspective from matched landmarks before setting any angle. For a rectilinear 4:3 view with measured horizontal angle `H0`, preserve vertical FOV and extend the sides (Hor+). Compute in radians.
+
+```text
+V    = 2 atan(tan(H0 / 2) / (4 / 3))
+H(A) = 2 atan(A × tan(V / 2))          A = viewport width / height
+```
+
+Require the 4:3 identity, identical vertical framing and matching center landmarks at 16:9, 16:10 and ultrawide. Check culling, sky boundaries, fog distance, LOD, near clipping and every camera transition. Avoid revealing empty edges. Keep artwork-driven menus, fixed cutaways and unsupported views at their original aspect.
+
+Draw HUD and menus in a separate centered reference canvas. Measure its actual logical width and height `w,h`. Fit with `s = min(W/w, H/h)` and offsets `((W−sw)/2, (H−sh)/2)`. Invert that transform for pointer hits after DPI conversion, ignoring the bars. Keep icons proportional, preserve center alignment and check corner targets, glyph spacing and clipping. Coordinate any implementation with controls. Only move edge anchors after Clint approves.
+
+### 4. VSync and frame pacing
+
+Keep DirectX VSync forced throughout G0–G5. Separate frame delivery from simulation speed. For an approved measurement pass record refresh, VRR state, backend, timestamp source, route, display intervals, p50/p95/p99, missed refreshes and longest hitch. Compare movement endpoints and audio timing over equal gameplay seconds. Pair instrumented runs with a control to check measurement overhead. The existing process sampler cannot measure frames.
+
+Compare repeated reference runs first to establish normal variation. Hold any candidate with new tearing, hitching, latency, speed change or worse tail intervals outside that variation. If needed, stage one independent pacing experiment at a measured sustainable cadence. Keep sync on, use one limiter and avoid unverified wrapper keys. Check both native refresh and a separately approved 60 Hz case. Do not impose a blanket cap or change simulation clocks.
+
+### 5. Local texture pipeline
+
+1. **Inventory and select.** Tie each relative path to the manifest hash, format, dimensions, levels, region and tag counts, intended use, tiling and review status. Start with one opaque, region-free terrain tile and one opaque non-tiling sample after confirming their uses. Leave UI, fonts, masks, particles, sky seams and all region-bearing textures untouched initially.
+2. **Extract losslessly.** On approved private working copies validate all lengths and ranges first. Preserve every tag, unknown byte, descriptor, region, pitch, original mip and plane. Export reversible raw planes plus a lossless review image and metadata. Test channel order, packed bits and separate alpha against synthetic fixtures and in-game references. Never bake the viewer's alpha cutoff into source data.
+3. **Prove repacking first.** Require byte-identical unchanged round trips for every supported layout, including all mips. Reject overlaps, truncation, unexpected sentinels and unknown layouts. Re-read independent output and compare hashes. Block resized region textures until pixel versus normalized coordinates, gutters and UV behavior are verified.
+4. **Compare conservative 2× variants.** Use a deterministic, non-AI resample as a control against an optional local [Real-ESRGAN x2plus](https://github.com/xinntao/Real-ESRGAN) pass on color only. Pin model hash, code revision, dependencies, device, precision and tile overlap. Wrap-pad tiling inputs and crop the padding. Check a 3×3 repeat. Preserve low-frequency colors, brushwork, scale and silhouettes. Reject invented markings, baked highlights, sharpened noise or seams. Keep alpha separate, protect transparent edge colors and compare mip coverage. Leave originals in use whenever uncertain.
+5. **Repack or override.** Prefer an optional native lookup by original hash with immediate original fallback. For a later approved legacy test, use the same path and format in a fresh copy only. Validate dimensions, descriptor and per-level pitch, offsets, alpha planes and total size. Preserve authored lower levels where verified, otherwise test regenerated mips with matched filtering and alpha coverage. Do not silently change level count. Budget roughly 4× base texel storage for 2× per axis. Measure memory, load time, transitions and fallback behavior.
+6. **Review and rights.** Compare matched stills and moving views near and far. Record decisions per hash. Keep raw data, derived art and previews private and outside Git. Use independently authored tools. The [Real-ESRGAN code license](https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE) is BSD-3-Clause. Preserve required notices and disclaimer if redistributed. Verify weights, runtime, dependencies, wrapper version and game rights separately before use or distribution. Record source, version, checksum, terms and attribution for each. Bundle none here. No cloud uploads. Before any heavy batch run the [lane gaming check](../../AGENT_COMMS/LANES.md) and defer while gaming.
+
+### 6. Lighting, post and acceptance
+
+Match the original palette, black level, sky gradients, fog falloff, terrain blend, shadow opacity and translucent layering first. Keep the neutral wrapper controls. Test a higher-precision intermediate color buffer only after matching the final transfer and checking 16-bit effects. Compare subtle gradient dithering separately for banding. Evaluate shadow edge filtering at the existing extent and opacity without losing contact detail. Keep post off by default, exclude HUD from scene processing and avoid global sharpening, bloom, grading or darkening that changes visibility.
+
+For every proposed improvement repeat the pair in reverse order. Then check both accessible hunts, gallery, menu transitions, dark and bright scenes, camera motion and clean exit. Combine only individually accepted changes, one addition at a time. Retest combined quality, memory, pacing and the lead's stability gates. Document missing evidence. Any downgrade blocks promotion. Retain the last accepted reference, all evidence and the [rollback procedure](../../staged/graphics/README.md).

@@ -18,10 +18,11 @@ All keep VSync forced, mipmaps enabled, the incident detail, blending, fog and s
 ### Offline verification from the graphics root
 
 ```powershell
+python -B staged/graphics/test_offline.py -v
 python -B staged/graphics/profiles.py 'H:\Primal Prey Recomp\Lab\incidents\20261213-161014'
 ```
 
-Python 3.11 standard library only. Checks all three input pins from [diagnose.py](../../diagnose.py), resolves edits in memory and checks both output hashes for every ID. [expected.sha256](expected.sha256) columns are ID, config.cfg SHA-256 and dgVoodoo.conf SHA-256. Preserve CRLF and trailing spaces. The tool has no file writer or launch function.
+Python 3.11 standard library only. The first command tests profile settings, bad hashes and synthetic STX layouts. The second checks all three input pins from [diagnose.py](../../diagnose.py), resolves edits in memory and checks both output hashes for every ID. [expected.sha256](expected.sha256) columns are ID, config.cfg SHA-256 and dgVoodoo.conf SHA-256. Preserve CRLF and trailing spaces. The tool has no file writer or launch function.
 
 ## Not verified
 
