@@ -63,7 +63,11 @@ std::optional<Device> ControllerHost::pick(const std::vector<PadSource>& pads) {
 }
 
 void ControllerHost::noteButtonPress(Device device, Control button) {
-    if (session_) session_->noteButtonPress(device, button);
+    if (!selected()) {
+        notePickPress(device, button == Control::South);
+        return;
+    }
+    session_->noteButtonPress(device, button);
 }
 
 bool ControllerHost::invalidate(Device device) {

@@ -2,6 +2,10 @@
 
 ## Verified
 
+### Controller selection
+
+The [two-pad diagnostic](evidence/controller-discovery.md) reproduced a missed tap in the direct SDL host. Both the driver and the direct host now pass button events to the picker through the same path. A second pad's brief South tap, a brief Select or Start press, or a Guide hold disqualified the pick in virtual tests. After release, an isolated South press and release selected the intended pad and left the menu paused.
+
 ### Switching input backends
 
 The [Windows handoff diagnostic](evidence/calibration-handoff.md) switched a single host between synthetic XInput and virtual SDL in both directions. Applied calibration survived the switch and reconnect. Pending selection, uncommitted calibration, a latched toggle and a pending Select release cleared. A switch during recovery kept the choice pending.
@@ -107,6 +111,8 @@ Use [ControllerHost](../../Native/input/controller_host.hpp) directly when the e
 5. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Ordinary controls wait for neutral after release or cancellation. Start and Settings remain available while the stick recenters. This is input logic only.
 
 ### Controller-only selection and reconnect
+
+For SDL, keep joystick button events as well as gamepad events in the pump. Pass the full queue once through `driver.handleEvent(event)` or `handleSDLInputEvent(host, event)` before each discovery poll. With the direct host, keep all candidate handles open and pass the full `readSDL` snapshots to `host.pick`. The snapshots carry held extra buttons separately from action bindings. A raw button mapped to Guide can veto selection if SDL omits a repeated gamepad press. It cannot select a device or emit an action. No input event here can change Steam's global shortcuts.
 
 To change pads without disconnecting, press Start on the current pad. From Resume, go up once to Change Controller and confirm with south. Both [drivers](#driver-entry-point) return to discovery on the next tick. Release the buttons on all controllers, then press and release south on the desired pad. Wait for neutral and confirm Resume separately. No gameplay tick runs during the change. The applied profile carries over. Active toggles and pending actions clear.
 

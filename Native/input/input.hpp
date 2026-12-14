@@ -66,6 +66,8 @@ struct Pad {
     Vec left, right;
     float lt = 0, rt = 0;
     Buttons buttons;
+    // Discovery only. Guide and other extra buttons have no action binding.
+    bool unmappedButtonHeld = false;
 };
 struct Sample {
     Pad pad;

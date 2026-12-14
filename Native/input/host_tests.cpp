@@ -178,6 +178,67 @@ void lifecycle() {
 }
 
 #ifdef PREY_INPUT_SDL
+void virtualDiscovery() {
+    DiagnosticSDL first(true);
+    DiagnosticPad second;
+    first.attach();
+    second.attach();
+    ControllerHost host(Backend::SDL3);
+    const auto press = [](DiagnosticPad& pad, SDL_GamepadButton key, bool down) {
+        auto* joystick = SDL_GetGamepadJoystick(pad.device);
+        CHECK(joystick && SDL_IsJoystickVirtual(pad.virtualId));
+        CHECK(SDL_SetJoystickVirtualButton(joystick, key, down));
+        SDL_UpdateGamepads();
+    };
+    const auto pick = [&] {
+        SDL_Event event{};
+        while (SDL_PollEvent(&event)) CHECK(!handleSDLInputEvent(host, event));
+        return host.pick({{{Backend::SDL3, first.virtualId}, readSDL(first.device)},
+                          {{Backend::SDL3, second.virtualId}, readSDL(second.device)}});
+    };
+    constexpr auto key = SDL_GAMEPAD_BUTTON_SOUTH;
+    for (auto* candidate : {static_cast<DiagnosticPad*>(&first), &second}) {
+        auto& otherPad = candidate == &first ? second : first;
+        CHECK(!pick());
+        // A Guide hold outlives the event batch that announced it.
+        // Neither endpoint can be chosen until all buttons have cleared.
+        press(otherPad, SDL_GAMEPAD_BUTTON_GUIDE, true);
+        CHECK(!pick());
+        press(*candidate, key, true);
+        CHECK(!pick() && host.ambiguous());
+        press(*candidate, key, false);
+        CHECK(!pick() && !host.selected());
+        press(otherPad, SDL_GAMEPAD_BUTTON_GUIDE, false);
+        CHECK(!pick());
+        // The second South is visible only in the queue, before either
+        // the held sample or the final release sample.
+        for (bool pending : {true, false}) {
+            press(*candidate, key, true);
+            if (pending) CHECK(!pick());
+            press(otherPad, key, true);
+            press(otherPad, key, false);
+            if (!pending) CHECK(!pick() && host.ambiguous());
+            press(*candidate, key, false);
+            CHECK(!pick() && !host.selected());
+        }
+        for (auto extra : {SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START,
+                           SDL_GAMEPAD_BUTTON_GUIDE}) {
+            press(*candidate, key, true);
+            CHECK(!pick());
+            press(*candidate, extra, true);
+            press(*candidate, extra, false);
+            press(*candidate, key, false);
+            CHECK(!pick() && !host.selected());
+        }
+        press(*candidate, key, true);
+        CHECK(!pick());
+        press(*candidate, key, false);
+        const auto chosen = pick();
+        CHECK(chosen && chosen->id == candidate->virtualId && host.paused());
+        CHECK(host.invalidate(*chosen) && !host.selected());
+    }
+}
+
 void virtualHost() {
     DiagnosticSDL fixture(true);
     fixture.attach();
@@ -243,6 +304,8 @@ int main() try {
     overlaps();
     lifecycle();
 #ifdef PREY_INPUT_SDL
+    virtualDiscovery();
+    std::cout << "Two virtual pads rejected transient mirrors and extra buttons in both orders\n";
     virtualHost();
     std::cout << "SDL virtual pick, Resume, queued pair and removal passed\n";
 #endif

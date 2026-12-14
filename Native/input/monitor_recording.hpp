@@ -382,6 +382,7 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
     auto resting = driver.host().sampledPad().value_or(
         selected ? others.picking.previous(selected->id) : Pad{});
     while (SDL_PollEvent(&event)) {
+        checkTrialRawButton(event);
         if (selected) {
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                 require(event.gbutton.which == selected->id, "Another controller active during recovery");

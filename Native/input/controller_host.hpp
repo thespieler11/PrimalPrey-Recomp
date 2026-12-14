@@ -43,7 +43,8 @@ public:
     void notePickPress(Device device, bool south) {
         if (!blocked() && !selected()) picker_.observePress(device, south);
     }
-    // Forward button and mapping events before sampling the selected pad.
+    // Forward before discovery as well as selected-pad polling. An unmapped
+    // digital press (Control::Count) can veto a pick but has no game action.
     void noteButtonPress(Device device, Control button);
     void noteButtonRelease(Device device, Control button) {
         if (session_) session_->noteButtonRelease(device, button);

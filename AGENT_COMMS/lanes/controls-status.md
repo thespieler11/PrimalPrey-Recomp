@@ -90,6 +90,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [same-session backend switching](../../Docs/controls/evidence/calibration-handoff.md) to ControllerHost. Both directions passed interrupted selection, preview loss, Apply, reconnect, blocked input, conflict and recovery checks. The earlier 32 calibration combinations concerned preview and discard. Apply and reload were separate tests. All 18 targeted default and 20 targeted SDL checks passed.
 - Local diagnostic captures under ignored `Native/input/build/` include `eve-sdl/handoff-replay-c1df1dfe49c84ba38c9dac0db9372404/diagnostic.md`, `eve-sdl/calibration_handoff-7de6edcaeeb64373930ae72b31ab9e0c.txt`, `eve-sdl/handoff-regression-46194600de38419995f8953a1233254d.txt` and `eve-default/handoff-regression-534c78b689e743c0829e2bd60dd52fef.txt`.
 
+### Overnight controller selection follow-up
+
+- Started eleven commits ahead of main and zero behind. The archived and fresh offline reviews passed 18/18 each with matching CSV hashes. The staged controller layout retained separate Select and Start outputs. No physical presses, Steam changes or game launches.
+- Reproduced two [SDL selection failures](../../Docs/controls/evidence/controller-discovery.md). The direct host missed a second pad's tap between samples and ignored held Guide on another pad. Both candidate orders now reject those gestures and accept an isolated retry while paused. The virtual remap test followed the actual Guide binding. All 24 default and 26 targeted SDL checks passed.
+- Local diagnostic captures under ignored `Native/input/build/` include `eve-sdl/discovery-replay-08fe624a07cf4b11a2eed0a01feb6e9c/diagnostic.md`, `eve-sdl/discovery-regression-2668730a517e49d799a6ab04885297db.txt` and `eve-default/discovery-regression-06aa0564ca394cd889c2bd237572954f.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
