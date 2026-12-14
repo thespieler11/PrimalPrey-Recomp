@@ -20,9 +20,13 @@ Stop on errors. Require a December census match before interpreting empty lists.
 
 Both commands exited 0 on EVE at `b942209` with Capstone 5.0.7 and pefile 2024.8.26. Dump and image checks passed. The archive matched the December census. No game launch.
 
-**Repeat at `762264c`.** Repeated the per-user install and both commands with the same package versions. Both exited 0. The updated reader matched both 007F control words and all three receiver components, and found zero dimension matches in 5,617,339 aligned words. The archive reader again matched 113 members with zero incomplete predictions and one conditional two-visit candidate starting at 592. This checks reproducibility on the same evidence. There was no new incident.
+The per-user install retained those package versions on each repeat. Both commands exited 0 each time on the same incident. All 113 archive members had complete predictions.
 
-**Repeat at `460a54b`.** The per-user install retained Capstone 5.0.7 and pefile 2024.8.26. Both commands exited 0 on the same evidence. The new final-vertex check reported 26 distinct predicted X words, zero matches to the three corners, 78 conditional source positions and a minimum four-point X span of 0.91650390625. All 113 archive predictions completed. The single conditional child starts at 592 and none of its 16 earlier emitted faces uses point 371. The point allocation remains absent.
+| Revision | Incident reader | Archive reader |
+| --- | --- | --- |
+| `762264c` | Both 007F controls and receiver XYZ matched. Zero dimension matches in 5,617,339 aligned words. | One conditional two-visit candidate starting at 592. |
+| `460a54b` | 26 predicted final X words, zero corner matches, 78 conditional source positions and a minimum four-point X span of 0.91650390625. The point allocation remains absent. | None of the candidate child's 16 earlier faces references point 371. |
+| `baf3768` | Saved EDI and the fault address agree on 608. The incident edge reaches upper X at all three sizes. Zero of 20,806 ordinary pairs do. | 75 possible owners before the two-visit filter. One conditional pair survives rejected 607 and distinct final root IDs, with predicted indices 357–359. |
 
 - **Incident.** The saved ordinal at 001AF794 and the loop byte offset agree on 608. All 256 code bytes match. The lower clip replay matched three scratch pairs after 32 midpoints. The texture renderer is CTex2XAARen. The parser rectangles are 1152 × 864 and the separate target is 64 × 64. Both display flags were clear at capture.
 - **Earlier face.** 001AF7A4 and 001AF7EC are both **zero**. Use the rejected-607 branch. The +4020 spill is 128 decimal. Both pairs of upper scratch words are zero. 001AF7D0 is nonzero, excluding the proposed polygon overwrite of 001AF7D4. The last row test requires an earlier accepted row above 75 under its stated conditions.
