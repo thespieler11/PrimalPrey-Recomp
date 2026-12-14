@@ -5,6 +5,7 @@
 #include "diagnostic_sdl.hpp"
 #include "trial_picker.hpp"
 #include "recovery_capture.hpp"
+#include "recovery_audit.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -683,7 +684,7 @@ void VirtualTrials::record(Monitor& monitor, const std::string& pattern) {
             "Incomplete or unexpected virtual trial");
 }
 
-std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
+std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds, RestingSDL& others) {
     SDL_UpdateGamepads();
     SDL_Event event{};
     InputAudit audit;
@@ -694,9 +695,8 @@ std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                 require(event.gbutton.which == selected->id, "Another controller active during recovery");
             if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
-                // No retained snapshot of unselected controllers in this driver.
-                Pad other;
-                checkRestingAxis(event.gaxis.which == selected->id ? resting : other, event.gaxis);
+                if (event.gaxis.which == selected->id) checkRestingAxis(resting, event.gaxis);
+                else others.observe(event.gaxis);
             }
             audit.observe(*selected, event);
         }
@@ -705,6 +705,7 @@ std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
         require(!driver.host().ambiguous(), "Ambiguous SDL events during recovery pick");
     }
     const auto frame = driver.tick(seconds);
+    others.sample(driver.host().selected());
     require(audit.matches(driver.host().sampledButtons().value_or(Buttons{})),
             "Unexpected SDL button or hidden transition during recovery");
     return frame;
@@ -716,7 +717,7 @@ void compareRecovery(XInputDriver& slots, const ControllerHost& sdl,
                      const std::optional<ControllerFrame>& result,
                      bool connected, bool reconnected, bool south, bool back, bool start) {
     const std::uint32_t slot = reconnected ? 0 : 3;
-    const auto frame = slots.tickWithReader(.020f, [&](std::uint32_t id) {
+    const auto frame = tickXInputRecovery(slots, .020f, [&](std::uint32_t id) {
         if (!connected || id != slot) return Pad{};
         SyntheticSlot::Fields raw{};
         if (south) raw.wButtons |= 0x1000;
@@ -756,6 +757,7 @@ void compareRecovery(XInputDriver& slots, const ControllerHost& sdl,
 void virtualRecovery(std::ostream& output) {
     DiagnosticSDL fixture(true);
     SDLDriver driver({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
+    RestingSDL others(SDLDriver::Discovery::VirtualOnly);
     XInputDriver slots;
     auto now = RecoveryCapture::Clock::time_point{};
     RecoveryCapture trial(output, "SDL_virtual", now);
@@ -789,7 +791,7 @@ void virtualRecovery(std::ostream& output) {
                     SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, start),
                     "Virtual recovery press failed");
         }
-        const auto frame = tickRecovery(driver, .020f);
+        const auto frame = tickRecovery(driver, .020f, others);
         compareRecovery(slots, driver.host(), frame, !during(140,160), i >= 160, south, back, start);
         const bool finished = trial.sample(driver.host(), frame, now);
         require(finished == (i == 245), "Unexpected virtual recovery result");
@@ -820,11 +822,15 @@ void recovery(const char* directory, bool fixture, bool sdl) {
     else if (sdl) {
         DiagnosticSDL session(true);
         SDLDriver driver;
-        liveRecovery(recording.file, "SDL_live", driver, tickRecovery);
+        RestingSDL others(SDLDriver::Discovery::All);
+        liveRecovery(recording.file, "SDL_live", driver,
+                     [&](SDLDriver& input, float seconds) { return tickRecovery(input, seconds, others); });
     } else {
         XInputDriver driver;
         liveRecovery(recording.file, "XInput_live", driver,
-                     [](XInputDriver& input, float seconds) { return input.tick(seconds); });
+                     [](XInputDriver& input, float seconds) {
+                         return tickXInputRecovery(input, seconds, readXInput);
+                     });
     }
 #else
     (void)sdl;

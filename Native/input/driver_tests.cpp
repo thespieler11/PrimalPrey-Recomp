@@ -1,4 +1,5 @@
 #include "controller_driver.hpp"
+#include "recovery_audit.hpp"
 #ifdef PREY_INPUT_SDL
 #include "diagnostic_sdl.hpp"
 #endif
@@ -11,6 +12,109 @@ namespace {
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error("Line " + \
     std::to_string(__LINE__) + ": " #expr); } while (false)
 constexpr float dt = .016f;
+
+template<class F> void expectRecoveryStop(F run) {
+    try { run(); }
+    catch (const std::runtime_error& error) {
+        CHECK(std::string(error.what()).find("Another controller active") != std::string::npos ||
+              std::string(error.what()).find("Unexpected stick motion") != std::string::npos);
+        return;
+    }
+    throw std::runtime_error("Missed secondary recovery activity");
+}
+
+void checkRecoverySlots() {
+    XInputDriver driver;
+    std::array<Pad, 4> pads{};
+    pads[1].connected = pads[3].connected = true;
+    auto tick = [&] {
+        std::array<unsigned, 4> reads{};
+        const auto result = tickXInputRecovery(driver, dt, [&](std::uint32_t id) {
+            ++reads.at(id);
+            return pads.at(id);
+        });
+        for (auto count : reads) CHECK(count == 1);
+        CHECK(!result);
+    };
+    tick();
+    pads[3].buttons.set(index(Control::South));
+    tick();
+    pads[3].buttons.reset();
+    tick();
+    CHECK(driver.host().selected().value().id == 3);
+    pads[1].left.x = .15f;
+    tick();
+    pads[1].left.y = .15f;
+    expectRecoveryStop(tick);
+    pads[1].left = {};
+    pads[1].rt = .40f;
+    expectRecoveryStop(tick);
+    pads[1].rt = 0;
+    pads[3].buttons.set(index(Control::Back)).set(index(Control::Start));
+    pads[1].buttons = pads[3].buttons;
+    expectRecoveryStop(tick);
+    CHECK(driver.host().selected().value().id == 3 && driver.host().paused());
+    pads[1] = {};
+    tick();
+    pads[3] = {};
+    tick();
+    CHECK(!driver.host().selected());
+}
+
+#ifdef PREY_INPUT_SDL
+void checkRecoveryPads() {
+    DiagnosticSDL owner(true);
+    DiagnosticPad other, third;
+    owner.attach();
+    other.attach();
+    third.attach();
+    for (auto* pad : {owner.device, other.device, third.device}) {
+        auto* joystick = SDL_GetGamepadJoystick(pad);
+        CHECK(joystick && SDL_IsJoystickVirtual(SDL_GetJoystickID(joystick)));
+        for (auto axisId : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+            CHECK(SDL_SetJoystickVirtualAxis(joystick, axisId, SDL_JOYSTICK_AXIS_MIN));
+    }
+    RestingSDL audit(SDLDriver::Discovery::VirtualOnly);
+    auto sample = [&] {
+        SDL_UpdateGamepads();
+        audit.sample(Device{Backend::SDL3, owner.virtualId});
+    };
+    auto* joystick = SDL_GetGamepadJoystick(other.device);
+    CHECK(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 4915));
+    sample();
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) {}
+    // A second axis on the third device cannot combine with the other pad.
+    SDL_GamepadAxisEvent cross{};
+    cross.which = third.virtualId;
+    cross.axis = SDL_GAMEPAD_AXIS_LEFTY;
+    cross.value = 4915;
+    audit.observe(cross);
+    for (auto y : {4915, 0}) {
+        CHECK(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTY, static_cast<Sint16>(y)));
+        SDL_UpdateGamepads();
+    }
+    bool seen = false;
+    while (SDL_PollEvent(&event)) {
+        if (event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION || event.gaxis.which != other.virtualId) continue;
+        if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY && event.gaxis.value == 4915) {
+            expectRecoveryStop([&] { audit.observe(event.gaxis); });
+            seen = true;
+        }
+    }
+    CHECK(seen);
+    sample();
+    CHECK(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_START, true));
+    expectRecoveryStop(sample);
+    CHECK(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_START, false));
+    sample();
+    SDL_CloseGamepad(other.device);
+    other.device = nullptr;
+    CHECK(SDL_GetGamepadFromID(other.virtualId));
+    audit.sample({});
+    CHECK(!SDL_GetGamepadFromID(other.virtualId));
+}
+#endif
 
 void preview() {
     XInputDriver driver;
@@ -418,11 +522,13 @@ void virtualPads() {
 } // namespace
 
 int main() try {
+    checkRecoverySlots();
     preview();
     slots();
     handoff();
     std::cout << "Sparse XInput discovery, pinning and reselection passed\n";
 #ifdef PREY_INPUT_SDL
+    checkRecoveryPads();
     virtualPads();
     std::cout << "SDL virtual discovery, handle release, invalidation and reconnect passed\n";
 #endif
