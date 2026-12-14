@@ -4,6 +4,8 @@
 
 ### Offline replay without a controller
 
+The [paired replay diagnostic](evidence/paired-replay.md) now compares the two synthetic recordings sample by sample after each passes its own checks. Use matching fixture runs only. Independent human trials use the observation sheets and have separate clocks.
+
 On 13 December, Windows x64 Release passed 19/19 default and 22/22 SDL CTests using MSVC 19.44 and SDL 3.2.28. The joint reviewer accepted the simulated observer fixtures and rejected a keyboard popup, routing change or duplicate on each of 18 rows. The [native timing replay](evidence/windows-offline.md) separately checked 18 captures using the actual synthetic and virtual source names. It does not read or populate any observer sheet. Both backends produced one Pause for each Select/Start pair. Only standalone Select generated Mission on release.
 
 To repeat from a completed `recording_timing` run, choose one `timed recordings ...` folder under the SDL build directory. Use its `slot` and `sdl` subfolders from the same invocation. Run the gaming check first. From the lane root, with `$recordings` set to that directory, run the read-only command below.

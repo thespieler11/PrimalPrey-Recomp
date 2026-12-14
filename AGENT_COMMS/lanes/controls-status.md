@@ -102,6 +102,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added a [separate desktop session and SDL window adapter](../../Docs/controls/evidence/desktop-input.md). Synthetic tests covered relative motion across four update rates, short presses, shared keys, toggle settings, pause and rejection of gamepad events. All 24 default and 26 targeted SDL checks passed.
 - Diagnostic logs under ignored `Native/input/build/` include `eve-sdl/desktop-replay-e6c9977329134261bfb4417bbc0bf5fb/diagnostic.md`, `eve-sdl/desktop-regression-af7dd126bf4343fa952eb8c0ffd170e1.txt` and `eve-default/desktop-regression-8c2fd0b0c5ac4a169404a9cb1a88f741.txt`. No visual capture.
 
+### Overnight paired replay follow-up
+
+- Started thirteen commits ahead of main and zero behind. The archived and fresh offline sets both passed 18/18, with matching CSV hashes. No physical input, Steam edit or game launch.
+- Added [sample comparisons across backends](../../Docs/controls/evidence/paired-replay.md). All 1,552 sample pairs matched, including one Pause for each Select+Start order. Nine altered cases were rejected. Both native timing tests and 12 targeted regression checks passed. The staged layout retained separate Start and Select assignments.
+- Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `timed recordings xds5pacp/diagnostic.md`, `timing-review-12b6bb99af7549aeb2a1084530f27feb.txt` and `paired-regression-36e69a74d7794f51b77cfeade045f714.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
