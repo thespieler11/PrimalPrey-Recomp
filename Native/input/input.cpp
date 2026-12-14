@@ -1,0 +1,224 @@
+#include "input.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace pp::input {
+
+Profile::Profile(StickSettings sticks) : StickSettings(sticks) {
+    auto bind = [&](Control key, Action action) { bindings[index(key)] = action; };
+    bind(Control::W, Action::Forward);
+    bind(Control::S, Action::Backward);
+    bind(Control::A, Action::Left);
+    bind(Control::D, Action::Right);
+    bind(Control::Shift, Action::Walk);
+    bind(Control::L3, Action::Walk);
+    bind(Control::Ctrl, Action::Crouch);
+    bind(Control::East, Action::Crouch);
+    bind(Control::Enter, Action::Primary);
+    bind(Control::Mouse1, Action::Primary);
+    bind(Control::RT, Action::Primary);
+    bind(Control::Mouse2, Action::Secondary);
+    bind(Control::LT, Action::Secondary);
+    bind(Control::Tab, Action::Mission);
+    bind(Control::Back, Action::Mission);
+    bind(Control::F1, Action::Help);
+    bind(Control::Up, Action::Help);
+    bind(Control::Esc, Action::Pause);
+    bind(Control::Start, Action::Pause);
+    bind(Control::Down, Action::Settings);
+}
+
+float axis(std::int16_t value) {
+    return value / (value < 0 ? 32768.f : 32767.f);
+}
+
+Vec radial(Vec v, float deadzone, StickCurve curve) {
+    const float length = std::hypot(v.x, v.y);
+    if (!(deadzone >= 0 && deadzone < 1) || !std::isfinite(length) || length <= deadzone)
+        return {};
+    const float amount = (std::min(length, 1.f) - deadzone) / (1.f - deadzone);
+    float scale = amount / length;
+    if (curve == StickCurve::Quadratic) scale *= amount;
+    if (curve == StickCurve::Cubic) scale *= amount * amount;
+    return {v.x * scale, v.y * scale};
+}
+
+bool sticksCentered(const Pad& pad, const StickSettings& s) {
+    const Vec move = s.swapSticks ? pad.right : pad.left;
+    const Vec look = s.swapSticks ? pad.left : pad.right;
+    return std::hypot(move.x, move.y) <= s.moveDeadzone &&
+           std::hypot(look.x, look.y) <= s.lookDeadzone;
+}
+
+StickOutput mapSticks(const Pad& pad, const StickSettings& s) {
+    const Vec move = radial(s.swapSticks ? pad.right : pad.left, s.moveDeadzone, s.moveCurve);
+    const Vec look = radial(s.swapSticks ? pad.left : pad.right, s.lookDeadzone, s.lookCurve);
+    return {move, {look.x * s.yawPerSecond, look.y * s.pitchPerSecond * (s.invertStickY ? -1 : 1)}};
+}
+
+Mapper::Mapper(Profile profile) : profile_(profile) {
+    const auto valid = [](float n, float limit) { return n >= 0 && n <= limit; };
+    if (!profile.triggers.left.valid() || !profile.triggers.right.valid() ||
+        index(profile.moveCurve) > index(StickCurve::Cubic) ||
+        index(profile.lookCurve) > index(StickCurve::Cubic) ||
+        !valid(profile.moveDeadzone, .95f) || !valid(profile.lookDeadzone, .95f) ||
+        !valid(profile.yawPerSecond, 1080) || !valid(profile.pitchPerSecond, 1080) ||
+        !valid(profile.mouseDegreesPerCount, 10))
+        throw std::invalid_argument("Input tuning outside supported range");
+    for (auto action : profile.bindings)
+        if (index(action) >= index(Action::Count))
+            throw std::invalid_argument("Unknown action");
+}
+
+void Mapper::reset() {
+    held_.reset();
+    physical_.reset();
+    pending_.reset();
+    armed_ = neutral_ = lt_ = rt_ = false;
+}
+
+void Mapper::transition(Control control, bool down) {
+    const auto key = index(control);
+    if (physical_[key] == down) return;
+    physical_.set(key, down);
+    const auto action = profile_.bindings[key];
+    if (action == Action::None) return;
+    const auto bit = index(action);
+    if (down) {
+        if (!held_[bit]) pending_.set(bit);
+        held_.set(bit);
+        return;
+    }
+    // An action can fire again only after its last alias goes up.
+    for (std::size_t i = 0; i < physical_.size(); ++i)
+        if (physical_[i] && profile_.bindings[i] == action) return;
+    held_.reset(bit);
+}
+
+void Mapper::noteButton(Control button, bool down) {
+    if (armed_ && index(button) < index(Control::LT)) transition(button, down);
+}
+
+void Mapper::noteTrigger(Control trigger, float travel) {
+    if (!armed_ || !(travel >= 0 && travel <= 1) ||
+        (trigger != Control::LT && trigger != Control::RT)) return;
+    const bool left = trigger == Control::LT;
+    auto& held = left ? lt_ : rt_;
+    const auto& thresholds = left ? profile_.triggers.left : profile_.triggers.right;
+    held = thresholds.down(travel, held);
+    transition(trigger, held);
+}
+
+Frame Mapper::update(const Sample& s, float seconds) {
+    Frame out;
+    const bool connectionChanged = wasConnected_ != s.pad.connected;
+    out.requestPause = wasFocused_ && (!s.focused || (connectionChanged && wasConnected_));
+    wasFocused_ = s.focused;
+    wasConnected_ = s.pad.connected;
+    if (!s.focused || connectionChanged) reset();
+    if (!s.focused) return out;
+
+    const Pad pad = s.pad.connected ? s.pad : Pad{};
+    const auto sticks = mapSticks(pad, profile_);
+    Buttons buttons = s.desktop | pad.buttons;
+    // Separate press and release points prevent chatter near threshold.
+    lt_ = profile_.triggers.left.down(pad.lt, lt_);
+    rt_ = profile_.triggers.right.down(pad.rt, rt_);
+    buttons.set(index(Control::LT), lt_);
+    buttons.set(index(Control::RT), rt_);
+
+    neutral_ = buttons.none() && sticksCentered(pad, profile_) &&
+               profile_.triggers.released(pad.lt, pad.rt);
+    if (!armed_) {
+        armed_ = neutral_;
+        return out; // discard stale mouse deltas as well as held controls
+    }
+
+    for (std::size_t i = 0; i < buttons.size(); ++i) {
+        const auto action = profile_.bindings[i];
+        if (action == Action::None) continue;
+        if (buttons[i]) out.held.set(index(action));
+    }
+    // Reconcile missing events as a single snapshot. Do not manufacture
+    // an up/down interval when two aliases simply trade places in a poll.
+    out.pressed = pending_ | (out.held & ~held_);
+    pending_.reset();
+    physical_ = buttons;
+    held_ = out.held;
+    if (out.pressed[index(Action::Pause)] || out.pressed[index(Action::Settings)]) {
+        out.requestPause = true;
+        const bool settings = out.pressed[index(Action::Settings)];
+        out.pressed.reset();
+        out.pressed.set(index(settings ? Action::Settings : Action::Pause));
+        out.held = out.pressed;
+        reset();
+        return out;
+    }
+
+    const auto down = [&](Action a) { return out.held[index(a)] ? 1.f : 0.f; };
+    const Vec digital{down(Action::Right) - down(Action::Left),
+                      down(Action::Forward) - down(Action::Backward)};
+    out.movement = digital.x || digital.y ? radial(digital, 0) : sticks.movement;
+
+    const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .05f) : 0.f;
+    const float mouse = profile_.mouseDegreesPerCount;
+    out.lookDegrees = {
+        sticks.lookPerSecond.x * dt + s.mouse.x * mouse,
+        sticks.lookPerSecond.y * dt
+            + s.mouse.y * mouse * (profile_.invertMouseY ? -1 : 1)
+    };
+    return out;
+}
+
+static Profile menuProfile(StickSettings sticks) {
+    sticks.moveCurve = sticks.lookCurve = StickCurve::Linear;
+    Profile p(sticks);
+    p.bindings.fill(Action::None);
+    auto pair = [&](Control pad, Control key, Action action) {
+        p.bindings[index(pad)] = p.bindings[index(key)] = action;
+    };
+    pair(Control::South, Control::Enter, Action::Confirm);
+    pair(Control::East, Control::Esc, Action::Cancel);
+    pair(Control::Up, Control::ArrowUp, Action::Forward);
+    pair(Control::Down, Control::ArrowDown, Action::Backward);
+    pair(Control::Left, Control::ArrowLeft, Action::Left);
+    pair(Control::Right, Control::ArrowRight, Action::Right);
+    return p;
+}
+
+Menu::Menu(StickSettings sticks) : mapper_(menuProfile(sticks)) {}
+
+void Menu::reset() {
+    mapper_.reset();
+    direction_ = MenuEvent::None;
+}
+
+MenuEvent Menu::update(const Sample& sample, float seconds) {
+    const auto frame = mapper_.update(sample, seconds);
+    if (frame.pressed[index(Action::Cancel)] || frame.pressed[index(Action::Confirm)]) {
+        reset();
+        return frame.pressed[index(Action::Cancel)] ? MenuEvent::Cancel : MenuEvent::Confirm;
+    }
+
+    const auto v = frame.movement;
+    MenuEvent next = MenuEvent::None;
+    if (std::abs(v.y) >= std::abs(v.x) && std::abs(v.y) >= .5f)
+        next = v.y > 0 ? MenuEvent::Up : MenuEvent::Down;
+    else if (std::abs(v.x) >= .5f)
+        next = v.x > 0 ? MenuEvent::Right : MenuEvent::Left;
+
+    if (next != direction_) {
+        direction_ = next;
+        repeatIn_ = .35f;
+        return next;
+    }
+    if (next == MenuEvent::None || !std::isfinite(seconds) || seconds <= 0)
+        return MenuEvent::None;
+    repeatIn_ -= seconds;
+    if (repeatIn_ > 0) return MenuEvent::None;
+    repeatIn_ = .10f;
+    return next;
+}
+
+} // namespace pp::input

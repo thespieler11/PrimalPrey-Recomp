@@ -1,0 +1,202 @@
+#include "controls_menu.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace pp::input {
+namespace {
+constexpr auto first = index(SettingsRow::FirstBinding);
+std::size_t next(std::size_t current, bool forward, std::size_t count) {
+    return (current + (forward ? 1 : count - 1)) % count;
+}
+} // namespace
+
+void StickMeter::sample(Vec value, bool reset) {
+    raw = value;
+    radius = std::hypot(value.x, value.y);
+    if (reset) {
+        low = high = raw;
+        peak = radius;
+    } else {
+        low = {std::min(low.x, raw.x), std::min(low.y, raw.y)};
+        high = {std::max(high.x, raw.x), std::max(high.y, raw.y)};
+        peak = std::max(peak, radius);
+    }
+}
+
+void TriggerMeter::sample(float value, TriggerThresholds thresholds, bool reset) {
+    raw = value;
+    peak = reset ? raw : std::max(peak, raw);
+    down = thresholds.down(raw, down); // clearing peaks must preserve hysteresis
+}
+
+void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset) {
+    left.sample(pad.left, reset);
+    right.sample(pad.right, reset);
+    lt.sample(pad.lt, draft.triggers.left, reset);
+    rt.sample(pad.rt, draft.triggers.right, reset);
+    response = mapSticks(pad, draft.sticks);
+    centered = sticksCentered(pad, draft.sticks);
+    released = draft.triggers.released(pad.lt, pad.rt);
+}
+
+void ControlsMenu::open(Page page, std::size_t row) {
+    if (page != Page::Test) test_.reset();
+    page_ = page;
+    row_ = row;
+}
+
+void ControlsMenu::adjust(bool increase) {
+    auto& sticks = draft_.sticks;
+    const auto set = [this](auto& target, auto value) {
+        if (target == value) return; // a held direction at the limit must preserve Undo
+        undo_ = draft_;
+        target = value;
+    };
+    const auto deadzone = [increase](float value) {
+        return std::clamp(std::round(value * 100) + (increase ? 1 : -1), 0.f, 95.f) / 100;
+    };
+    const auto speed = [increase](float value) {
+        return std::clamp(value + (increase ? 5 : -5), 0.f, 1080.f);
+    };
+    const auto curve = [increase](StickCurve current) {
+        const int step = static_cast<int>(current) + (increase ? 1 : -1);
+        return static_cast<StickCurve>(std::clamp(step, 0, static_cast<int>(StickCurve::Cubic)));
+    };
+    const auto threshold = [increase, &set](TriggerThresholds& t, bool press) {
+        const int change = increase ? 5 : -5;
+        if (press) set(t.press, std::clamp(t.press + change, t.release + 5, 100));
+        else set(t.release, std::clamp(t.release + change, 5, t.press - 5));
+    };
+    switch (static_cast<SettingsRow>(row_)) {
+    case SettingsRow::MoveDeadzone: set(sticks.moveDeadzone, deadzone(sticks.moveDeadzone)); break;
+    case SettingsRow::LookDeadzone: set(sticks.lookDeadzone, deadzone(sticks.lookDeadzone)); break;
+    case SettingsRow::WalkMode: set(draft_.toggleWalk, increase); break;
+    case SettingsRow::CrouchMode: set(draft_.toggleCrouch, increase); break;
+    case SettingsRow::MoveCurve: set(sticks.moveCurve, curve(sticks.moveCurve)); break;
+    case SettingsRow::LookCurve: set(sticks.lookCurve, curve(sticks.lookCurve)); break;
+    case SettingsRow::Yaw: set(sticks.yawPerSecond, speed(sticks.yawPerSecond)); break;
+    case SettingsRow::Pitch: set(sticks.pitchPerSecond, speed(sticks.pitchPerSecond)); break;
+    case SettingsRow::InvertY: set(sticks.invertStickY, increase); break;
+    case SettingsRow::SwapSticks: set(sticks.swapSticks, increase); break;
+    case SettingsRow::LTRelease: threshold(draft_.triggers.left, false); break;
+    case SettingsRow::LTPress: threshold(draft_.triggers.left, true); break;
+    case SettingsRow::RTRelease: threshold(draft_.triggers.right, false); break;
+    case SettingsRow::RTPress: threshold(draft_.triggers.right, true); break;
+    default: return;
+    }
+}
+
+void ControlsMenu::cycle(bool increase) {
+    // Default actions in route order, followed by Unbound.
+    const auto begin = position_ < firstSlot ? 0 : firstSlot;
+    const auto end = position_ < firstSlot ? firstSlot : routeCount;
+    auto i = begin;
+    while (i < end && routes[i].initial != candidate_) ++i;
+    i = begin + next(i - begin, increase, end - begin + 1);
+    candidate_ = i == end ? Action::None : routes[i].initial;
+}
+
+void ControlsMenu::changeBinding(bool swap) {
+    undo_ = draft_;
+    if (swap) {
+        for (auto& action : draft_.bindings)
+            if (action == candidate_) action = draft_.bindings[position_];
+    }
+    draft_.bindings[position_] = candidate_;
+    open(Page::Controls, first + position_);
+}
+
+void ControlsMenu::update(ControllerSession& session, const ControllerFrame& frame) {
+    if (!session.paused()) {
+        open(Page::Gameplay);
+        return;
+    }
+    if (epoch_ != session.pauseEpoch()) {
+        epoch_ = session.pauseEpoch();
+        draft_ = session.profile();
+        undo_.reset();
+        const bool settings = frame.pauseEpoch == epoch_ &&
+                              frame.gameplay.pressed[index(Action::Settings)];
+        open(settings ? Page::Controls : Page::Pause);
+    }
+    if (frame.pauseEpoch != epoch_) return;
+    const auto event = frame.menu;
+    if (page_ == Page::Test) {
+        if (event == MenuEvent::Cancel) open(Page::Controls, index(SettingsRow::Test));
+        else if (frame.menuPad.connected)
+            test_->sample(frame.menuPad, draft_, event == MenuEvent::Confirm);
+        return; // sweeping the sticks must never navigate or edit
+    }
+    if (event == MenuEvent::None) return;
+    const bool down = event == MenuEvent::Down;
+    const bool confirm = event == MenuEvent::Confirm;
+    if (event == MenuEvent::Cancel) {
+        if (page_ == Page::Conflict) open(Page::Binding);
+        else if (page_ == Page::Binding) open(Page::Controls, first + position_);
+        else if (page_ == Page::Controls) {
+            draft_ = session.profile();
+            undo_.reset();
+            open(Page::Pause, index(PauseRow::Controls));
+        }
+        return; // never auto-resume
+    }
+    if (page_ == Page::Binding) {
+        if (!confirm) cycle(down || event == MenuEvent::Right);
+        else if (candidate_ == draft_.bindings[position_]) open(Page::Controls, first + position_);
+        else if (candidate_ != Action::None && draft_.sources(candidate_).any()) open(Page::Conflict);
+        else changeBinding(false);
+        return;
+    }
+    if (event == MenuEvent::Up || down) {
+        const auto count = page_ == Page::Pause ? index(PauseRow::Count) :
+            page_ == Page::Controls ? index(SettingsRow::Count) :
+            canSwap() ? index(ConflictRow::Count) : index(ConflictRow::Swap);
+        row_ = next(row_, down, count);
+        return;
+    }
+    if (!confirm) {
+        if (page_ == Page::Controls) adjust(event == MenuEvent::Right);
+        return;
+    }
+    if (page_ == Page::Pause) {
+        if (row_ == index(PauseRow::Controls)) open(Page::Controls);
+        else if (row_ == index(PauseRow::ChangeController)) {
+            session.clearSelection();
+            open(Page::Pause);
+        } else if (row_ == index(PauseRow::Resume) && session.resume()) open(Page::Gameplay);
+    } else if (page_ == Page::Conflict) {
+        if (row_ == index(ConflictRow::Cancel)) open(Page::Binding);
+        else changeBinding(row_ == index(ConflictRow::Swap));
+    } else if (page_ == Page::Controls) {
+        if (row_ >= first && row_ < first + routeCount) {
+            position_ = row_ - first;
+            candidate_ = draft_.bindings[position_];
+            open(Page::Binding);
+        } else if (row_ == index(SettingsRow::Test)) {
+            if (!frame.menuPad.connected) return;
+            open(Page::Test);
+            test_.emplace().sample(frame.menuPad, draft_, true);
+        } else if (row_ == index(SettingsRow::Undo)) {
+            if (undo_) draft_ = *undo_;
+            undo_.reset();
+        } else if (row_ == index(SettingsRow::Defaults)) {
+            undo_ = draft_;
+            draft_ = ControllerProfile{};
+        } else if (row_ == index(SettingsRow::Apply)) {
+            if (root_) {
+                const auto saved = saveProfile(*root_, draft_);
+                session.setProfile(saved.profile);
+                saved_ = saved.generation;
+            } else session.setProfile(draft_);
+            epoch_ = session.pauseEpoch();
+            undo_.reset();
+            open(Page::Pause);
+        } else if (row_ == index(SettingsRow::Discard)) {
+            draft_ = session.profile();
+            undo_.reset();
+            open(Page::Pause, index(PauseRow::Controls));
+        }
+    }
+}
+
+} // namespace pp::input
