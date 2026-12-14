@@ -1,0 +1,62 @@
+# December registration, child keys and attachment inputs
+
+## Verified
+
+**A repeated registration is a weaker explanation for face 608.** The reviewed object wrapper checks a flag and the parent list checks pointer identity. Both paths can supply the same descriptor address, but the renderer still needs positions in the saved box. In a new offline control, **0 of 27** marked positions from the candidate child were inside the box with the saved local transform and an identity incoming matrix.
+
+### Which pointer reaches the queue?
+
+These are static paths in the pinned image, using the matching x86 libraries on EVE. Offsets are hexadecimal. The object, its descriptor, its model instance and its list node are different addresses.
+
+| Stage | Evidence |
+| --- | --- |
+| Registration | 00413C0C rejects null and skips registration if byte +140 is nonzero (00410AB1, 00413C4C). It passes flag 3 and the object to parser +20C at 00413CD5. The path writes 1 to +140 through 00413CFF and 0040E9DA without checking insertion success. |
+| Cell insertion | Mode 2 at 004E6310 converts two coordinates and calls +208 at 004E634B. Table 005C4AE4 +208 is 005C4CEC, pointing to 004E6500. Its 12-byte node holds the object at +0, flags at +4 and previous head at +8. The prepend itself has no duplicate search. |
+| Dispatch | 004709CD–E0 passes 00424F10 through parser +1F0. The matching method at 00513A50 stores it at +4200. Bit 0 of 3 selects the callback at 00509CE6. Bit 1 permits the callback's object +24 call at 00424F42. The other four reviewed +20C calls at 004E3E78, 004E6121, 004F7F3E and 004F85DC pass flag zero, bypassing this callback. |
+| Descriptor | The base constructor at 00409BC4–C05 requests 6C bytes and stores the result of descriptor initialization at object +110. The base +24 method 0040B584 returns that pointer through 0040B9C6–F6. It is reused across calls while the field stays fixed. |
+| Queue key | 00509CF9 places the returned descriptor in packet +0 before top-level submission. The first submission arm publishes the descriptor as queue +6C and its child pointer array as +74. The resolver compares these descriptor addresses. See [queue provenance](EVE_QUEUE.md). |
+
+The [static checker](clip_registration.py) examines 20 candidate tables sharing initializer 00409C4A at +80. All 20 point to 0040D46C at +44 and 0040D7E4 at +50. Fifteen use 0040B584 at +24. The other five require separate checks. This count does not identify either runtime object.
+
+### How attachment affects duplicates
+
+1. **Within a parent.** 0040D4FF–515 searches object +118 from the beginning for the child pointer. The [matching MFC42 image](clip_runtime.py) at ordinal 2761 follows the list from +4 and compares node +8. A hit skips insertion and goes to the descriptor refresh at 0040D58E. On a miss, 0040D524 calls 0040F950, which uses MFC42 ordinal 1081 to append the pointer. The parent allocates four bytes per current entry for its descriptor array at object +1C.
+2. **Between top-level and child lists.** 0040D530 calls 0040EE14 on the child with the parent. This sets child object +114. With the registration byte set and the owner available, 0040EF07 calls 00413D15. It first tries removal using coordinates from object +28, then on failure tries +34. Mode 2 goes through parser +204 and +200 to 004E6270. A match unlinks one node by object pointer. The caller continues without requiring a successful removal. A miss in both cells, a skipped removal or an existing extra node could leave the object independently registered. No such event has been observed.
+3. **Publishing the child key.** The base +24 method calls +50 at 0040B970. For an ordinary non-self child, 0040D88E asks that child for its +24 result and 0040D89B stores it into the parent array. The parent publishes the low count word and array at descriptor +5C/+64. With the base implementation on the child, this can be the same pointer returned by the cell callback.
+
+These checks distinguish a repeated object in one list from the same object remaining in two different lists. A successful search in the first list does not establish membership in the second.
+
+### Which values select the renderer path?
+
+On the nonnull model branch, 0040B77F–85 copies object +12C to descriptor +0. The base method sets descriptor +58 and +5A to zero and copies object **+E4** to descriptor **+48** at 0040B899–9F. The initializer at 00409E4B supplies 1.0, and 0040E986 can replace it. Use this source when checking the [parent scale cancellation](EVE_ATTACHMENT.md#assumptions). The submission still needs the enable and queue gates.
+
+The descriptor initializer sets signed +60 and +62 to −1. One later path at 004BF4A0 invokes the parent +44 method **before** writing the following child descriptor fields through 00408E70. A descriptor refresh inside the parent method therefore precedes these stores. A saved pointer to the same descriptor will see the later values on subsequent access.
+
+| Input record | Child descriptor | Write |
+| --- | --- | --- |
+| +B4 low word | +60 face index | 004BF4BC |
+| +A4 dword | +24 first weight | 004BF4D1 |
+| +A8 dword | +28 second weight | 004BF4E5 |
+
+For finite weights, 004BF4F0–520 changes a pair of zeroes to approximately (0.001, 0). The second weight remains zero. At 00504366–396 **either zero** takes the fallback. For negative +62 and nonnegative +60, only the synthetic pair (0.5, 0.5) reaches the face route among the four tested pairs. A negative face index also bypasses it. This is a branch test, not evidence of any particular face or weight.
+
+### Independent submission control
+
+The [stream reader](clip_stream.py) composed the captured local matrix with identity, then applied the reviewed loader axes and SSE point order to all 27 marked child positions. None lay inside the saved XYZ box. The control uses neither the fitted dimension pair nor the empty-tag x87 values. Both previously fitted incoming transforms still reproduce the six corner inputs and 16 preceding child rejections.
+
+Run the [two December readers](EVE_DECEMBER.md#results), then from the same lane root use
+
+```powershell
+python -B Docs/stability/clip_image.py --trace
+python -B Docs/stability/clip_runtime.py "$env:windir\SysWOW64\msvcrt.dll" --mfc "$env:windir\SysWOW64\mfc42.dll"
+python -B incident.py --lab "H:\Primal Prey Recomp\Lab" --selection
+python -B -m unittest discover -s Docs/stability -p 'test_*.py'
+```
+
+## Not verified
+
+No runtime class, registration history, duplicate key, child ID, face attachment, weights or dimension words were recovered. A failed registration or removal is a possibility, not a finding. The immediate [saved ordinal fault](DECEMBER_CAUSE.md) and the predicted closing-edge failure at 00528DDF remain separate from the question of how the coordinates arose. No game execution, visual change or fix.
+
+## Assumptions
+
+With the same uncached local transform, an intact identity packet, the candidate's marked vertices and the same prepass box, an earlier top-level copy cannot be the source of those marked positions. A different local transform, cached matrix, earlier **nested** submission or changed stream breaks that inference. An earlier ID still needs the [surface retention evidence](EVE_QUEUE.md#how-many-surfaces-were-already-occupied) under the stable scan. Prioritize an actual descriptor +60/+62 and +24/+28 comparison, then the parent +E4 and the child's independent dimension fields. Do not substitute the registration flag for a successful list lookup.

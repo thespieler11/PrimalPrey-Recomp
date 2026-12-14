@@ -16,6 +16,7 @@ import pefile
 
 from clip_axis import SSE_METHODS
 from clip_flags import trace_flags
+from clip_registration import check_registration
 from clip_records import (check_alternate, check_records, check_resolver, check_settings,
                           check_stream, check_submission_order)
 
@@ -35,7 +36,9 @@ TABLES = {
     0x5C5598: {0x14: 0x5263B0},
     0x5C4AE4: {0x04: 0x513A80, 0x14: 0x4E9BD0, 0x18: 0x4E9BE0, 0x1C: 0x4E9910,
                0x20: 0x4E9BA0, 0x28: 0x4DC300, 0x34: 0x4DC8D0, 0x50: 0x4DD8C0,
-               0x58: 0x4DDB60, 0x25C: 0x512E30, 0x264: 0x511A80, 0x268: 0x5115E0,
+               0x58: 0x4DDB60, 0x1F0: 0x513A50, 0x200: 0x4E6270, 0x204: 0x4E61A0,
+               0x208: 0x4E6500, 0x20C: 0x4E6310,
+               0x25C: 0x512E30, 0x264: 0x511A80, 0x268: 0x5115E0,
                0x26C: 0x5121B0, 0x274: 0x5128D0,
                0x284: 0x512BB0, 0x288: 0x5124E0, 0x28C: 0x512570, 0x290: 0x510820},
     0x5C5674: {0x10: 0x529E90, 0x14: 0x529EA0, 0x18: 0x529EB0, 0x1C: 0x529EE0,
@@ -475,6 +478,7 @@ def inspect_image(pe, data, trace):
     check_stream(decode)
     check_submission_order(decode)
     check_alternate(decode)
+    check_registration(decode, lambda va: struct.unpack('<I', read_va(pe, data, va, 4))[0])
     check_records(decode)
     check_resolver(decode)
     check_settings(decode, lambda va, size: read_va(pe, data, va, size))
@@ -524,6 +528,10 @@ def inspect_image(pe, data, trace):
             or imports.get((b'mfc42.dll', 823)) != 0x5C0534):
         raise ValueError('Review the imported array allocator')
     print('Both AF04 requests use MFC42 ordinal 823.')
+    find, = decode(0x59AC8A, 0x59AC90)
+    if (find.mnemonic != 'jmp' or find.operands[0].type != X86_OP_MEM
+            or find.operands[0].mem.disp != imports.get((b'mfc42.dll', 2761))):
+        raise ValueError('Review MFC child search import')
     for va, lib, name in ((0x5739B8, b'kernel32.dll', b'lstrcmpiA'),
                           (0x52407C, b'msvcrt.dll', b'atoi'),
                           (0x50A6CB, b'winmm.dll', b'timeGetTime'),

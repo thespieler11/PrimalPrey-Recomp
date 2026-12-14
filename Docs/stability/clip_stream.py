@@ -161,11 +161,26 @@ def direct_copy_bounds(local, basis, marked, bounds, triples, last_x, error, dia
         yield k, root_min, incoming_max
 
 
+def top_level_control(local, points, marks, box):
+    """Test an earlier top-level submission with the same uncached local transform."""
+    identity = tuple(tuple(float(i == j) for j in range(4)) for i in range(4))
+    matrix = compose(local, identity)
+    for i in marks:
+        x, y, z = points[i]
+        position = transform((-y, z, x), matrix)
+        if not all(map(isfinite, position)):
+            raise ValueError('Nonfinite top-level control')
+        yield all(box[j] <= position[j] <= box[j+3] for j in range(3))
+
+
 def stream_report(captured, points, faces, box, terms, prediction, triples, diameter):
     local = scratch(captured)
     yield 'Stream scratch: 9 method cells and 5 complete matrix products match, local scale 16'
     basis = Basis(points, faces[16])
     marks = {i for f in faces for i in f}
+    inside = sum(top_level_control(local, points, marks, box))
+    yield (f'Top-level identity control with same local scratch: {inside}/{len(marks)} '
+           'marked child positions inside saved box')
     for k, lower in incoming_bounds(local, basis, marks, (box[0], box[3]), triples, prediction[0], 1/128):
         yield f'Conditional incoming X column lower bound at 1/128 for scale {k}: {lower:.8f}'
     yield f'Largest root frame box diagonal across 171 frames: {diameter:.9f}'

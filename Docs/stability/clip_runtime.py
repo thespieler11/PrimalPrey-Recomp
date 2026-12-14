@@ -37,6 +37,17 @@ def allocation(crt, mfc):
                 or imports(pe).get((b'msvcrt.dll', b'malloc')) != 0x1011AA44):
             raise ValueError('Review MFC allocation entry')
         wrapper = list(path(pe, [(0x2D4A0, 0x2D4BE), (0x2D4F3, 0x2D4FA)]))
+        search, = (s for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.ordinal == 2761)
+        if search.forwarder or search.address != 0x32310:
+            raise ValueError('Review MFC child list search')
+        lookup = list(path(pe, [(0x32310, 0x32339)]))
+        reads = {i.address: i.mnemonic+' '+i.op_str for i in lookup}
+        expected_search = {0x3231C: 'lea eax, [ecx + 4]', 0x3231F: 'mov eax, dword ptr [eax]',
+                           0x32328: 'cmp dword ptr [eax + 8], ecx', 0x3232B: 'je 0x32335',
+                           0x3232D: 'mov eax, dword ptr [eax]', 0x32331: 'jne 0x32328',
+                           0x32333: 'xor eax, eax'}
+        if any(reads.get(k) != v for k, v in expected_search.items()):
+            raise ValueError('Review MFC child list comparison')
     with pefile.PE(data=crt) as pe:
         entry, = (s for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.name == b'malloc')
         if (entry.forwarder or entry.address != 0x48A30 or imports(pe).get(
@@ -102,6 +113,7 @@ def main():
         print(f'{op.address:08X}', op.mnemonic, op.op_str)
     if alloc:
         print('MFC42 ordinal 823 to MSVCRT malloc, mode 1, successful HeapAlloc flags 0')
+        print('MFC42 ordinal 2761 compares list node +8 to the requested pointer.')
         for op in alloc:
             print(f'{op.address:08X}', op.mnemonic, op.op_str)
     for negative in (False, True):

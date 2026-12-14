@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Registration follow-up](../../Docs/stability/EVE_REGISTRATION.md) traced 005C4CEC to the mode-2 insertion wrapper. The flag-3 cell callback and the parent array both use object +24 virtual dispatch. Fifteen of 20 reviewed tables return the base descriptor at object +110 through 0040B584. Object +E4 feeds descriptor +48. The identity control with the same saved local matrix put 0/27 marked points inside the saved box.
+
 - [Submission and reuse](../../Docs/stability/EVE_QUEUE.md) narrows the two callers. 004FDDB2 supplies signed words (0, 2, 0) at +58/+5A/+5C. These miss the queue gate and child loop. In the alternate arm 00509A73 writes only packet +0 before 00509A7A. The dump contains the type-0 and type-1 refresh thresholds of 0 and 100 ms respectively.
 
 - [Attachment follow-up](../../Docs/stability/EVE_ATTACHMENT.md) found exactly one 007AEAF0 translation match in 3,376 records, the predicted child. 007AE440/400 together match a record outside the candidate pair. Only the face-based scale builder lacks direct references to both vector bases. Both earlier root packet builders initialize identity and +84 to 1.
@@ -22,6 +24,8 @@
 The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
 
 ## Assumptions
+
+For an earlier match, distinguish a remaining top-level node from a prior nested submission. The former needs a different transform or a failed identity-control assumption. Check child descriptor +60 from input +B4 and +24/+28 from +A4/+A8 at 004BF4BC–E5. A zero pair becomes roughly (0.001, 0), still taking the fallback. These stores follow the parent +44 call. No runtime attachment or failed removal established.
 
 Prioritize the descriptor from 00509CF9 and its descendants over the temporary 004FDDB2 descriptor if fields remain stable. At root 4 and surface 4, a resolved child ID of 1–3 needs an occupied lower surface at root-scan entry. Without one only 5 fits. For any matching evidence distinguish queue +90 time from instance +5C status. Even with type 0, an equal tick or negative signed age can retain a slot. No live child ID recovered.
 

@@ -124,3 +124,17 @@ The actual queued descriptor, callback result, child ID, prior surface occupants
 Unchanged descriptor fields exclude the temporary caller from direct append and recursion. Stable root 4 and slot 4 require one or more retained lower surfaces for child IDs 1–3. Only 5 fits without retention. Started checking earlier list reuse. 00509C89 reads a head from parser +71F0. 004E6537–5A prepends a node without a local duplicate test. Next check whether repeated cell visits or repeated registration could supply an earlier match before the direct child submission.
 
 Follow-up to e8b6555. Verified all three reviewed cell-list sequences test and set the same marker index. With intact markers and 16-bit IDs, repeated cell visits alone cannot produce an earlier duplicate. Registration and callback key uniqueness remain unverified. Next trace the callers of the 004E6500 insertion routine for duplicate suppression.
+
+## EVE registration and identity control
+
+### Verified
+
+Both lock checks returned NOT_GAMING. No incoming main commits. Repeated the user install and both readers, recorded in cea172c and 049ff4b. [Registration trace](../../Docs/stability/EVE_REGISTRATION.md) connected the callback to the child array and the parent scale to object +E4. Verified the MFC42 pointer search on the pinned x86 library. The identity control put 0 of 27 marked child positions in the saved box. The default readers, selection, static, runtime and replay checks and all 156 tests passed.
+
+### Not verified
+
+No actual duplicate, removal failure, live callback, child ID, weights or dimension fields established. The 00528DDF result remains a replay prediction. No game or Unity launch, new capture, configuration change or fix claim.
+
+### Assumptions
+
+The identity exclusion needs unchanged scratch attribution, uncached submission, marks and box. It does not exclude an earlier nested submission. Started checking the five +24 overrides. Three contain direct calls to 0040B584. Next distinguish which preserve the returned descriptor, scale and child list, and which bypass the base path.
