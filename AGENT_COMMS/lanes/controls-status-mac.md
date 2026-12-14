@@ -10,9 +10,14 @@
 - [Five-trial checker](../../Docs/controls/MONITOR.md#offline-review-of-the-five-live-button-trials) passed with synthetic trials and rejected a substituted virtual trace. All eight Python tests passed. [Mac build matrix](../../Docs/controls/MAC_TESTS.md) with Apple Clang 21 arm64 and warnings as errors passed Release 5/5 default and 6/6 SDL. Debug SDL with AddressSanitizer and UndefinedBehaviorSanitizer passed 6/6.
 - Used ignored `Native/input/build/mac` for local tools only. [CMake 3.31.6](https://pypi.org/project/cmake/3.31.6/) from PyPI and [SDL 3.2.28](https://github.com/libsdl-org/SDL/releases/tag/release-3.2.28) from the official macOS DMG. Verified the DMG SHA-256 `4040be448846cae5584613afe84070bde6e49dfdfca94b97be955ac89a0a386a` against GitHub release metadata. SDK license is zlib, retained with the local SDK. No third-party files added to Git.
 
+### Continuation
+
+- `b74b961` added [shortcut recording](../../Docs/controls/MONITOR.md#private-shortcut-recording). Mac SDL Release passed 7/7 including repeated virtual launches to separate run folders. Original virtual stdout still matched the 13 archived rows byte for byte.
+- Seven pair tests passed. Ran the new review CLI on five synthetic recordings and synthetic keyboard observations. The CLI accepted the matching set and rejected a reported popup. The separate five-path command still processed the prior synthetic raw files.
+
 ## Not verified
 
-No EVE source files, Windows build, live XInput polling, physical pad, Steam routing, keyboard visibility, gameplay or viewer tested here. No layout applied. The 21 added IDs are routing proposals with unverified game semantics. The offline checker cannot inspect global bindings or prove keyboard suppression.
+No EVE source files, Windows build, live XInput polling, physical pad, Steam routing, keyboard visibility, gameplay or viewer tested here. No layout applied. The 21 added IDs are routing proposals with unverified game semantics. The offline checker cannot inspect global bindings or prove keyboard suppression. The new live recording options and Steam launch remain untested. The Unity binary and a local license file are present. No Unity project or visual target exists in this native worktree, so no Editor or capture ran.
 
 ## Assumptions
 

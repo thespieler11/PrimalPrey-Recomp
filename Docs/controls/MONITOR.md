@@ -73,7 +73,24 @@ After the lead applies the [approved monitor layout](../../staged/controls/steam
 
 ### Offline review of the five live button trials
 
-After approval, the lead can review saved CSVs from the private monitor shortcut. Use the same selected device and backend for all five. Keep sticks centered and triggers released. Take one trial per file. Begin and end at neutral. For each ordered pair, hold the first button until the other joins it. For the final trial, press together and hold both across multiple samples. Record the keyboard observation separately for each file. Stop if the keyboard appears.
+For shortcut recordings save a CSV named `eyes.csv` alongside the run directories. Replace each blank with the corresponding directory name and update the last column only from direct observation. Leave unknown results as `unobserved`. Record `seen` and stop immediately on any popup, even during the first trial.
+
+```csv
+trial,run,keyboard
+select,,unobserved
+start,,unobserved
+select-first,,unobserved
+start-first,,unobserved
+together,,unobserved
+```
+
+```powershell
+python Native/input/check_pairs.py --review 'H:\Controls Trials\eyes.csv'
+```
+
+Review requires five distinct completed recordings and five explicit `absent` observations. It checks raw and session masks on every step, including Mission on standalone release only, one Pause on the first Start, pause retained through release and no menu or wheel activity. The tool accepts the observer's account and cannot independently see Steam. The Mac tests used synthetic observations only.
+
+For a separate input-only check, the lead can review saved CSVs from the private monitor shortcut. Use the same selected device and backend for all five. Keep sticks centered and triggers released. Take one trial per file. Begin and end at neutral. For each ordered pair, hold the first button until the other joins it. For the final trial, press together and hold both across multiple samples. Record the keyboard observation separately for each file. Stop if the keyboard appears.
 
 ```powershell
 python Native/input/check_pairs.py --select select.csv --start start.csv --select-first select-start.csv --start-first start-select.csv --together together.csv
@@ -81,4 +98,4 @@ python Native/input/check_pairs.py --select select.csv --start start.csv --selec
 
 The [checker](../../Native/input/check_pairs.py) compares raw monitor edges, readiness and pause requests. It requires the same reported source and slot or ordinal, uninterrupted samples, the requested order, release and no extra buttons. Staggered releases are allowed. An observed same-sample pair cannot establish exact physical timing. The monitor reports Mission immediately on Select first. The [host session](CONTROLLER_SESSION.md) separately delays Mission until release.
 
-Exit zero covers the sampled patterns only. A device label cannot prove physical identity or Steam routing. The checker cannot see the overlay, prove the absence of keyboard commands or detect events between samples. Record **seen**, **absent** or **unobserved** for each keyboard check. Unobserved stays open.
+Exit zero in input-only mode covers the sampled patterns only. A device label cannot prove physical identity or Steam routing. The checker cannot see the overlay, prove the absence of keyboard commands or detect events between samples. Record **seen**, **absent** or **unobserved** for each keyboard check. Unobserved stays open.

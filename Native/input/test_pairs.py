@@ -1,9 +1,10 @@
 """Construct isolated trials from the existing virtual trace. No live input."""
 import csv
+import io
 from pathlib import Path
 import unittest
 
-from check_pairs import check_trial
+from check_pairs import check_trial, review_paths
 
 FIXTURE = Path(__file__).resolve().parents[2] / "Docs/controls/evidence/virtual.csv"
 STEPS = {
@@ -22,7 +23,66 @@ def synthetic(trial):
             for n, i in enumerate(STEPS[trial])]
 
 
+def recorded(trial):
+    rows = synthetic(trial)
+    edge = {"select": 2, "start": 1, "select-first": 2, "start-first": 1, "together": 1}[trial]
+    for i, row in enumerate(rows):
+        pause = trial != "select" and i == edge
+        row.update(device_id="1", session_pressed_hex=("200" if trial == "select" else "800")
+                   if i == edge else "0", session_held_hex="800" if pause else "0",
+                   session_pause_request=str(int(pause)),
+                   session_paused=str(int(trial != "select" and i >= edge)),
+                   session_menu="0", session_wheel="0")
+    return rows
+
+
 class PairTests(unittest.TestCase):
+    def test_shortcut_session(self):
+        for trial in STEPS:
+            with self.subTest(trial=trial):
+                rows = recorded(trial)
+                check_trial(trial, rows, require_session=True)
+                for row in rows:
+                    row.update(source="SDL_live", phase="sdl_2", device_id="251")
+                check_trial(trial, rows, require_session=True)
+                with self.assertRaises(ValueError):
+                    check_trial(trial, synthetic(trial), require_session=True)
+
+    def test_shortcut_rejects_misdirected_input(self):
+        for step, field, value in (
+            (1, "session_pressed_hex", "200"), (2, "session_pressed_hex", "a00"),
+            (3, "session_pressed_hex", "800"), (2, "session_pause_request", "0"),
+            (3, "session_pause_request", "1"), (4, "session_paused", "0"),
+            (4, "session_pressed_hex", "200"), (1, "session_menu", "1"),
+            (3, "session_wheel", "1"), (3, "session_held_hex", "800"),
+            (2, "device_id", "0"), (2, "extra", "0")
+        ):
+            with self.subTest(step=step, field=field):
+                rows = recorded("select-first")
+                rows[step][field] = value
+                with self.assertRaises(ValueError):
+                    check_trial("select-first", rows)
+        rows = recorded("select")
+        rows[-1]["session_pressed_hex"] = "0"
+        with self.assertRaises(ValueError):
+            check_trial("select", rows)
+
+    def test_keyboard_review(self):
+        header = "trial,run,keyboard\n"
+        lines = [f"{trial},pad-{i},absent\n" for i, trial in enumerate(STEPS)]
+        def review(data):
+            return review_paths(Path("trials"), io.StringIO(header + data))
+        content = "".join(lines)
+        self.assertEqual(review(content)["select"], Path("trials/pad-0/input.csv"))
+        for bad in ("".join(lines[:-1]), content + lines[0], content.replace("pad-1", "pad-0"),
+                    content.replace("pad-0", "../pad-0"), content.replace("absent", "unobserved"),
+                    content.replace("absent", ""), content.replace("absent", "absent,seen"),
+                    content.replace("select,", "other,")):
+            with self.assertRaises(ValueError):
+                review(bad)
+        with self.assertRaisesRegex(ValueError, "keyboard seen"):
+            review("select,pad-1,seen\n")
+
     def test_patterns(self):
         for trial in STEPS:
             with self.subTest(trial=trial):
