@@ -14,6 +14,8 @@ from capstone.x86_const import (
 )
 import pefile
 
+from clip_flags import trace_flags
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT / 'Primal Prey' / 'PrimalPrey.exe'
 SHA256 = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
@@ -128,6 +130,24 @@ def listing(insns):
         print(f'{insn.address:08X}  {insn.mnemonic:<7} {insn.op_str}')
 
 
+def flag_review(insns):
+    start, stop = 0x528D92, 0x528DCA
+    writers, gaps = trace_flags(insns, start, stop)
+    print(f'Local paths from {start:08X} to {stop:08X}, ignoring operand values')
+    for bit in (False, True):
+        label = ' (published flag)' if bit else ''
+        print(f'Candidate last writers for ZF={int(bit)}{label}')
+        if not writers[bit]:
+            print('No modelled path')
+        if None in writers[bit]:
+            print('Incoming ZF can survive')
+        listing(i for i in insns if i.address in writers[bit])
+    for gap in sorted(gaps):
+        print(f'Incomplete path, review {gap}')
+    if gaps or not writers[True]:
+        raise ValueError('Review ZF paths before interpreting the saved flag')
+
+
 def inspect_image(pe, data, trace):
     check_header(pe)
     engine = decoder()
@@ -161,6 +181,8 @@ def inspect_image(pe, data, trace):
     for site, dest in CALLS:
         print(f'{site:08X} calls {dest:08X}, return {site+5:08X}')
     listing(edge)
+    if trace:
+        flag_review(decode(0x528CB0, 0x528E65))
 
 
 def main(argv=None):

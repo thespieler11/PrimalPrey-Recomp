@@ -8,9 +8,14 @@
 - Prepared the [EXE-only checker and review plan](../../Docs/stability/CLIP_IMAGE.md). Missing and wrong-length inputs exited 1. All 14 tests passed, including synthetic PE mapping, operand and flag checks.
 - Partitioned nonnegative limits under the documented predicate. Edge two reaches upper through 2,134,287,104. Equality with an odd setter limit is impossible. The recorded ZF alone cannot establish the actual limit.
 
+### Turn 2
+
+- Resumed clean at `2f3ba44` on `mac/stability`. No inbox or manager note here. A fresh Spotlight query, reachable Git name/size check and local Data volume search found no matching EXE. The filesystem search emitted 286 diagnostics, so coverage is incomplete. The ignored default path still fails the image check before parsing.
+- Added [branch-aware ZF review](../../Docs/stability/CLIP_IMAGE.md#zero-flag-cross-check) to `clip_image.py --trace`. All 22 tests passed, including eight synthetic flag tests. Paths that exit the helper by RET end there. Unsupported paths are reported as incomplete.
+
 ## Not verified
 
-Some filesystem paths were inaccessible. BOARD.md and PROTOCOL.md under AGENT_COMMS, root AGENTS.md and the stability inbox are absent here. No local check of original instructions, dump or heap. No game launch, patch or gameplay evidence.
+The actual last ZF writer is unknown. Some filesystem paths were inaccessible. BOARD.md and PROTOCOL.md under AGENT_COMMS, root AGENTS.md and the stability inbox are absent here. No local check of original instructions, dump or heap. No game launch, patch or gameplay evidence.
 
 ## Assumptions
 
