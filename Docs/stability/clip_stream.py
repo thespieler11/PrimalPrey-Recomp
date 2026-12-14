@@ -172,6 +172,9 @@ def stream_report(captured, points, faces, box, terms, prediction, triples, diam
     for k, low, high in direct_copy_bounds(local, basis, marks, (box[0], box[3]), triples,
                                             prediction[0], 1/128, diameter):
         yield f'Conditional scale {k}, root X norm >= {low:.6f}, child incoming X norm <= {high:.6f} (rounded)'
+        if low > 0 and high > 0:
+            yield (f'Length-preserving attachment at {k} with unit numerator, '
+                   f'absolute ratio <= {high/low:.8f}, abs(parent +B8) >= {low/high:.6f} (rounded)')
     for sign in (1, -1):
         low, high, norm = example(points, faces, box, terms, prediction, triples[1599101824],
                                   local, sign)

@@ -261,6 +261,26 @@ def check_submission_order(decode):
             or any(site in reachable(edges[site][0], (recurse,)) for site in cursor)):
         raise ValueError('Review cursor paths before recursion')
     print('Before the first child call an appended parent advances the source cursor once or twice.')
+    # Check the direct address references on each route up to the *first*
+    # child call. This does not exclude indirect aliases or callee writes.
+    def scratch_refs(entry):
+        path = reachable(entry, (recurse,))
+        refs = set()
+        for i in block:
+            if i.address in path:
+                refs.update(op.imm for op in i.operands if op.type == X86_OP_IMM)
+                refs.update(op.mem.disp for op in i.operands if op.type == X86_OP_MEM)
+        return refs & {0x7AE400, 0x7AE440}
+
+    if (scratch_refs(0x503FEB) != {0x7AE400, 0x7AE440}
+            or scratch_refs(0x50439C)
+            or scratch_refs(0x50491B) != {0x7AE440}):
+        raise ValueError('Review attachment scratch references')
+    ratios = {i.address for i in block if i.mnemonic == 'fdiv'
+              and any(op.type == X86_OP_MEM and op.mem.disp == 0xB8 for op in i.operands)}
+    if ratios != {0x50412B, 0x504258, 0x504849, 0x504865, 0x5049CA, 0x504A66}:
+        raise ValueError('Review attachment scale denominators')
+    print('Six +B8 divisions. No direct 007AE400/440 base reference on the face route.')
     print(f'{len(block)} instructions in the first submission arm. An append can precede')
     print('the child call or be skipped. No local path returns from that call to append.')
 

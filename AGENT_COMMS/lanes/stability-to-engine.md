@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Attachment follow-up](../../Docs/stability/EVE_ATTACHMENT.md) found exactly one 007AEAF0 translation match in 3,376 records, the predicted child. 007AE440/400 together match a record outside the candidate pair. Only the face-based scale builder lacks direct references to both vector bases. Both earlier root packet builders initialize identity and +84 to 1.
+
 - [Submission and SSE follow-up](../../Docs/stability/EVE_STREAM.md) checked all three position loops. Queue +14 copies the incoming matrix. The three loops use EBX for XYZ. Five scratch products match byte for byte, including a local scale of 16. Both fitted SSE examples still reproduce the six inputs and the 16 preceding child rejections.
 - The [offline selection example](../../Docs/stability/EVE_SELECTION.md) reproduces all six corner values and rejects the previous 16 child faces. Keeping the source positions fixed and using 64 × 64 instead places all components at 53–84. The example uses fitted scales and is not a live observation.
 - [Point binding and x87 residue](../../Docs/stability/EVE_LAST_VERTEX.md) confirm the point setter receives capacity, the face setter receives the emitted count, and both point counts are 372. Empty-tag slots 4 minus 3 reproduce Tx exactly.
@@ -18,6 +20,8 @@
 The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
 
 ## Assumptions
+
+With unchanged scratch after the predicted child and valid selected groups, check 00504885 first. Look for child descriptor signed +62 negative, +24/+28 nonzero, signed +60 nonnegative and parent instance +10 selecting group 2. Parent +B8 cancels when the same frame length is used in both stages. With the original identity packet and length-preserving rotations, compare root descriptor +48 to the incoming X norm intervals. For 004FDDB2 follow EBP+10 to ESP+C4. The neighboring 1 at ESP+C8 belongs to +4C. No heap or runtime confirmation yet.
 
 The [root-frame bound](../../Docs/stability/EVE_STREAM.md#assumptions) separates a direct parent matrix copy from scaled child submission. With only these two prepass visits, common affine error at most 1/128, convex frame blending and the recorded local matrix on this uncached child, the root X column needs length at least 16.83642. Every incoming child candidate needs at most 9.37039. Check the ratio branches at 00504258, 00504865 and 00504A66 and their interpolated counterparts 0050412B, 00504849 and 005049CA. The middle builder can also receive literal 1.0 from 00504871.
 

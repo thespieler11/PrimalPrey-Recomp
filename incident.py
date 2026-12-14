@@ -977,6 +977,7 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False):
     else:
         print('No corroborated stack copy of the exception context')
     if selection:
+        from Docs.stability.clip_attachment import attachment_report
         from Docs.stability.clip_selection import root_diameter, selected_group, selection_report
         from Docs.stability.clip_stream import stream_report
         if prediction is None:
@@ -984,10 +985,13 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False):
         with zipfile.ZipFile(lab/'original.zip') as archive:
             points, group = selected_group(archive, ref)
             diameter = root_diameter(archive, ref)
+            attachment = attachment_report(archive, ref, captured)
         print('Conditional two-visit selection check, require the separate archive census')
         for line in selection_report(points, group, active[1], terms, prediction, triples):
             print(line)
         for line in stream_report(captured, points, group, active[1], terms, prediction, triples, diameter):
+            print(line)
+        for line in attachment:
             print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)

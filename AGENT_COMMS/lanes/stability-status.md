@@ -92,3 +92,17 @@ No evidence tying scratch to a specific queue record, no live dimensions or inco
 ### Assumptions
 
 The conditional incoming scale and cursor bounds require the same candidate, stable storage, applicable transform path and no intervening submission. Checked the direct parent copy against 171 root frames. The bound excludes that case under the stated assumptions. Traced the three scale builders to six current or interpolated division sites plus a unit-scale fallback. Next bound the scale ratio on paths where the other factors preserve length.
+
+## EVE attachment comparison and root packet
+
+### Verified
+
+NOT_GAMING. The branch had no incoming main commits. Repeated the user install and both readers in 6a2dbd7. [Attachment comparison](../../Docs/stability/EVE_ATTACHMENT.md) found one exact local translation match across 3,376 records, the independently predicted child. The other two scratch vectors match a different record together. Both candidate lengths round to one throughout. Reran both readers, selection, static trace, runtime and replay checks successfully. All 146 tests passed.
+
+### Not verified
+
+Scratch age, execution of the face route, the parent descriptor, live indices and both dimension words remain unresolved. The second lookup failure is a replay prediction. No game launch, configuration change, new capture or fix.
+
+### Assumptions
+
+With stable scratch, valid groups and length-preserving companion transforms, prioritize 00504885. The denominator cancels against the same parent local factor. Started the packet lifetime check. Both submission callers initialize identity and the reviewed arm restores its position matrix and scale. The second matrix save overlaps the next depth by one dword outside the position save. Next check whether either caller can bypass the normal restore or reuse a different position matrix before the root append.
