@@ -422,11 +422,11 @@ void VirtualTrials::record(Monitor& monitor, const std::string& pattern) {
         // Raw code pairs just inside both radial deadzones. Rounding the
         // components to four decimals would place both sticks outside.
         if (pattern == "together" && i >= 0) {
-            const bool near = back && menu;
-            raw.sThumbLX = near ? 6546 : 0;
-            raw.sThumbLY = near ? -300 : 0;
-            raw.sThumbRX = near ? 5232 : 0;
-            raw.sThumbRY = near ? -320 : 0;
+            const bool pairHeld = back && menu;
+            raw.sThumbLX = pairHeld ? 6546 : 0;
+            raw.sThumbLY = pairHeld ? -300 : 0;
+            raw.sThumbRX = pairHeld ? 5232 : 0;
+            raw.sThumbRY = pairHeld ? -320 : 0;
             require(SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, raw.sThumbLX) &&
                     SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTY, -raw.sThumbLY) &&
                     SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTX, raw.sThumbRX) &&

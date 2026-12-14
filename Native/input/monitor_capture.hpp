@@ -99,7 +99,7 @@ inline void capture(const char* path, const std::string& source, const Reading& 
     auto codecs = reinterpret_cast<ImageCodecInfo*>(buffer.data());
     if (GetImageEncoders(count, bytes, codecs) == Ok)
         for (UINT i = 0; i < count; ++i)
-            if (!wcscmp(codecs[i].MimeType, L"image/png") && image.Save(file.c_str(), &codecs[i].Clsid) == Ok)
+            if (!wcscmp(codecs[i].MimeType, L"image/png") && image.Save(file.c_str(), &codecs[i].Clsid, nullptr) == Ok)
                 return;
     throw std::runtime_error("Could not write PNG");
 }
