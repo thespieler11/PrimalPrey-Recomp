@@ -29,6 +29,15 @@ Pad decodeXInput(const Gamepad& raw) {
     return p;
 }
 
+// Injectable reader keeps slot selection testable without opening a real pad.
+template<class Target, class Reader>
+auto pollXInputWithReader(Target& session, float seconds, Reader read)
+    -> decltype(session.update(Device{}, Pad{}, seconds)) {
+    const auto selected = session.selected();
+    if (!selected || selected->backend != Backend::XInput) return {};
+    return session.update(*selected, read(selected->id), seconds);
+}
+
 #ifdef _WIN32
 static_assert([] {
     constexpr WORD masks[] = {
@@ -50,10 +59,10 @@ inline Pad readXInput(DWORD slot) {
     return decodeXInput(state.Gamepad);
 }
 
-inline ControllerFrame pollXInput(ControllerSession& session, float seconds) {
-    const auto selected = session.selected();
-    if (!selected || selected->backend != Backend::XInput) return {};
-    return session.update(*selected, readXInput(selected->id), seconds);
+template<class Target>
+auto pollXInput(Target& session, float seconds)
+    -> decltype(session.update(Device{}, Pad{}, seconds)) {
+    return pollXInputWithReader(session, seconds, readXInput);
 }
 #endif
 

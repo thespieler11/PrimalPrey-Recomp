@@ -39,18 +39,18 @@ inline Pad readSDL(SDL_Gamepad* device) {
 // Forward events from the host pump before polling. A mapping or Steam
 // handle change can reinterpret a held button without disconnecting the pad.
 // Return true exactly when the host must stop and reconfirm the selection.
-inline bool handleSDLDeviceEvent(ControllerSession& session, const SDL_Event& event) {
+template<class Target>
+bool handleSDLDeviceEvent(Target& session, const SDL_Event& event) {
     if (event.type != SDL_EVENT_GAMEPAD_REMOVED && event.type != SDL_EVENT_GAMEPAD_REMAPPED &&
         event.type != SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED) return false;
     const Device source{Backend::SDL3, event.gdevice.which};
-    if (!session.accepts(source)) return false;
-    session.update(source, {}, 0);
-    return true;
+    return session.invalidate(source);
 }
 
 // For gameplay hosts, use this instead of the device-only helper. Coalesce
 // button downs with the next snapshot. Return true only on lost selection.
-inline bool handleSDLInputEvent(ControllerSession& session, const SDL_Event& event) {
+template<class Target>
+bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
     if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return handleSDLDeviceEvent(session, event);
     const Device source{Backend::SDL3, event.gbutton.which};
     if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START)
@@ -62,7 +62,9 @@ inline bool handleSDLInputEvent(ControllerSession& session, const SDL_Event& eve
 
 // Call once for the selected device after pumping SDL events. A missing,
 // disconnected or replaced handle loses selection and requires reconfirmation.
-inline ControllerFrame pollSDL(ControllerSession& session, SDL_Gamepad* device, float seconds) {
+template<class Target>
+auto pollSDL(Target& session, SDL_Gamepad* device, float seconds)
+    -> decltype(session.update(Device{}, Pad{}, seconds)) {
     const auto selected = session.selected();
     if (!selected || selected->backend != Backend::SDL3) return {};
     const bool matches = device && SDL_GetGamepadID(device) == selected->id;

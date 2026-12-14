@@ -1,0 +1,42 @@
+#pragma once
+#include "controller_picker.hpp"
+#include "controls_menu.hpp"
+
+namespace pp::input {
+
+enum class Interruption { FocusLost, Minimized, Overlay, Count };
+
+// One backend, one session and one menu. Owns neither platform handles nor
+// the event queue. Calls are synchronous on the host's input thread.
+class ControllerHost {
+public:
+    explicit ControllerHost(Backend backend, ControlsMenu menu = {},
+                            ControllerProfile profile = ControllerProfile{});
+    std::optional<Device> selected() const;
+    bool blocked() const { return interruptions_.any(); }
+    bool paused() const { return !session_ || session_->paused(); }
+    const ControlsMenu& menu() const { return menu_; }
+    const ControllerProfile& profile() const { return session_ ? session_->profile() : initial_; }
+    bool ambiguous() const { return picker_.ambiguous(); }
+
+    // Set or clear only the reason reported by the platform event.
+    void setInterrupted(Interruption reason, bool present);
+    // Only while unselected. Never pass the same sample on to update().
+    std::optional<Device> pick(const std::vector<PadSource>& pads);
+    // Forward button and mapping events before sampling the selected pad.
+    void notePairPress(Device device, Control button);
+    bool invalidate(Device device);
+
+    // No value means do not step the simulation. Includes the entire
+    // Resume sample. The menu consumes pause and settings events internally.
+    std::optional<ControllerFrame> update(Device source, Pad pad, float seconds);
+private:
+    Backend backend_;
+    ControllerPicker picker_;
+    ControlsMenu menu_;
+    ControllerProfile initial_;
+    std::optional<ControllerSession> session_;
+    std::bitset<index(Interruption::Count)> interruptions_;
+};
+
+} // namespace pp::input

@@ -33,11 +33,23 @@ The [compiled route test](../../Native/input/route_tests.cpp) takes each control
 
 [Controller selection tests](../../Native/input/picker_tests.cpp) used two synthetic endpoints per backend. Held startup buttons, mirrored presses, another button on either pad, a changed roster and interruption all prevented selection. After a successful pick on release, the session still required neutral and a separate Resume confirmation on reconnect.
 
+The integrated [ControllerHost](../../Native/input/controller_host.hpp) passed [36 interruption orders](../../Native/input/host_tests.cpp) covering focus loss, minimize and overlay, including duplicate notifications. A synthetic XInput reader polled only the selected slot. Interruption discarded an uncommitted draft and a pending Mission. Applied tuning survived reselection. The Mac SDL virtual pad picked itself on south release, required a second confirmation, paused on two short overlapping taps, resumed and detached while Select was pending. No simulation frame was returned for Pause or Resume.
+
 ## Not verified
 
 The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
+
+### Integrated host entry point
+
+1. Construct one `ControllerHost host(Backend::XInput)` or choose `Backend::SDL3`. The defaults are memory-only. For persistence, pass a fresh `ControlsMenu(root)` and the chosen validated profile as the second and third arguments. See [profile recovery](CONTROLLER_PROFILES.md#host-integration).
+2. Forward each change immediately with `host.setInterrupted(reason, present)`. Use separate `Interruption::FocusLost`, `Minimized` and `Overlay` signals. Never infer overlay closure from focus return. Feed SDL events through `handleSDLInputEvent(host, event)` including while paused. A reported removal, remap or Steam handle change invalidates the affected selection. Use `host.invalidate(device)` for explicit platform loss notifications.
+3. While unselected and unblocked, call `host.pick(pads)` using the [selection instructions](#controller-only-selection-and-reconnect). On ambiguity ask for a fresh gesture. Close unused handles and end the tick on selection. Initial pick and reconnection both open Pause. Wait for neutral and a separate confirmation of Resume.
+4. On subsequent ticks call exactly one of `pollXInput(host, seconds)` or `pollSDL(host, handle, seconds)`. An empty optional means skip the simulation step, including on Resume. Keep menu rendering active using `host.menu()` when paused with a selected controller. A value contains the gameplay frame and wheel presentation state. Consume it once, before processing the next event. Drop elapsed pause time. A profile storage exception leaves the host paused for retry.
+5. Use `host.paused()` for immediate interruption handling. The host already consumes menu events. The rules below describe its lower-level components for embedders using them separately.
+
+### Lower-level session
 
 1. The host starts a session with an explicitly selected XInput slot (0–3) or SDL instance ID (nonzero). Call [pollXInput(session, seconds)](../../Native/input/xinput_pad.hpp) for Windows XInput or pump SDL events on the host thread and call [pollSDL(session, handle, seconds)](../../Native/input/sdl_pad.hpp). Each returns a ControllerFrame. A null or mismatched handle reports a lost selection. Poll one backend only. Supply the selected source every tick, including a disconnected Pad on loss. Other sources are ignored. A replacement in the same XInput slot between polls cannot be identified from state alone.
 2. For SDL, enable gamepad events and forward events from the host pump to `handleSDLInputEvent(session, event)` before polling. The helper includes device handling and buffers Select and Start downs for the selected pad. Start becomes available after digital release even when analog drift prevents gameplay arming. Select requires full arming. Drain events before each poll. One poll emits at most one Mission or Pause. Other short taps and XInput still depend on sampled state. A true result means the selected instance was removed, remapped or received a new Steam handle. Stop simulation immediately, discard pending input and reconfirm the controller. The helper leaves handle lifetime and the event queue to the host.

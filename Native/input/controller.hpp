@@ -38,6 +38,11 @@ public:
     // On removal the session forgets its selection. Reconfirm before polling again.
     void select(Device device);
     bool accepts(Device device) const;
+    bool invalidate(Device device) {
+        if (!accepts(device)) return false;
+        update(device, {}, 0);
+        return true;
+    }
     std::optional<Device> selected() const { return selected_; }
     bool paused() const { return paused_; }
     std::uint64_t pauseEpoch() const { return pauseEpoch_; }
