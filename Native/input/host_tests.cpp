@@ -41,6 +41,34 @@ void resume(ControllerHost& host, Device pad) {
     CHECK(host.update(pad, sample(), dt));
 }
 
+void resumeRequiresRest() {
+    ControllerProfile profile;
+    profile.sticks.swapSticks = true;
+    profile.triggers.left.release = 25;
+    for (unsigned i = 0; i < 6; ++i) {
+        ControllerHost host(Backend::XInput, {}, profile);
+        choose(host, slot);
+        CHECK(!host.update(slot, sample(), dt)); // neutral once, then move again
+        auto combined = sample(south);
+        if (i == 0) combined.rt = .4f;
+        if (i == 1) combined.lt = .25f;
+        if (i == 2) combined.left.x = .17f;
+        if (i == 3) combined.right.y = -.21f;
+        if (i == 4) combined.buttons.set(index(Control::West));
+        if (i == 5) combined.buttons.set(index(Control::Down));
+        CHECK(!host.update(slot, combined, dt) && host.paused());
+        CHECK(host.menu().row() == index(PauseRow::Resume));
+        CHECK(!host.update(slot, sample(south), dt) && host.paused());
+        CHECK(!host.update(slot, sample(), dt) && host.paused());
+        auto relaxed = sample(south);
+        relaxed.rt = .39f;
+        relaxed.lt = .24f;
+        relaxed.left.x = .16f;
+        relaxed.right.y = .20f;
+        CHECK(!host.update(slot, relaxed, dt) && !host.paused());
+    }
+}
+
 void reservedMenuButtons() {
     for (unsigned mask = 1; mask <= 3; ++mask) {
         for (auto key : {south, Control::Down, Control::East}) {
@@ -210,6 +238,7 @@ void virtualHost() {
 } // namespace
 
 int main() try {
+    resumeRequiresRest();
     reservedMenuButtons();
     overlaps();
     lifecycle();

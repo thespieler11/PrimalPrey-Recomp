@@ -146,9 +146,10 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         }
         // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
+        const bool atRest = profile_.triggers.released(pad.lt, pad.rt) &&
+                            sticksCentered(pad, mapper_.sticks());
         if (digitalMenu_) {
-            if (pad.buttons.none() && profile_.triggers.released(pad.lt, pad.rt) &&
-                sticksCentered(pad, mapper_.sticks()))
+            if (pad.buttons.none() && atRest)
                 digitalMenu_ = false;
             else sample.pad.left = sample.pad.right = {};
         }
@@ -159,7 +160,11 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // Confirm itself. Menu resets on Cancel until buttons release.
         if (taps[index(Control::East)]) sample.pad.buttons.set(index(Control::East));
         out.menu = menu_.update(sample, seconds);
-        canResume_ = canResume_ || (!digitalMenu_ && menu_.armed());
+        // A previous neutral poll arms navigation, not a future Resume
+        // while another control is active. Confirm itself resets the menu.
+        const bool confirmAlone = out.menu == MenuEvent::Confirm && pad.buttons.count() == 1;
+        canResume_ = !digitalMenu_ && atRest &&
+                     (confirmAlone || (pad.buttons.none() && menu_.armed()));
         if (!menu_.armed()) digitalMenu_ = true;
         return out;
     }

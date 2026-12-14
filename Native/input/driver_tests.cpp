@@ -288,6 +288,14 @@ void virtualPads() {
     CHECK(!tick());
     tap(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(!tick() && host.paused());
+    // Rechecking rest at confirmation matters even after a neutral poll.
+    travel(lt, 0);
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && host.paused());
+    travel(lt, SDL_JOYSTICK_AXIS_MIN);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.paused());
     // East ends between polls while Confirm is still down.
     tap(SDL_GAMEPAD_BUTTON_EAST);
     press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);

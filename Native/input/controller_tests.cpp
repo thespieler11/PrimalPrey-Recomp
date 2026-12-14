@@ -161,6 +161,9 @@ void recovery() {
     CHECK(quiet(s.update(slot, held, dt)) && !s.resume());
     CHECK(quiet(s.update(slot, neutral(), dt)) && s.paused());
     CHECK(s.update(slot, held, dt).menu == MenuEvent::Confirm);
+    CHECK(!s.resume()); // RT is down again after the earlier neutral poll
+    CHECK(quiet(s.update(slot, neutral(), dt)));
+    CHECK(s.update(slot, press(Control::South), dt).menu == MenuEvent::Confirm);
     CHECK(s.resume());
     CHECK(quiet(s.update(slot, held, dt)));
     CHECK(quiet(s.update(slot, neutral(), dt)));

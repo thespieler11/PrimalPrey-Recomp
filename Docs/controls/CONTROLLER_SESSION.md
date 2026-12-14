@@ -37,6 +37,8 @@ The integrated [ControllerHost](../../Native/input/controller_host.hpp) passed [
 
 In Pause and Controls, either Select or Start suppresses simultaneous navigation and confirmation until release. The host tests checked a held south button during staggered release, a virtual SDL pair between polls with south pressed at the next poll, and an attempted Apply with both buttons held. The draft remained available for a fresh Apply.
 
+After an initial neutral poll, Resume previously accepted south with a trigger down. Synthetic XInput and virtual SDL reproduced the problem. Resume now checks both sticks and triggers again on confirmation and requires south alone. Tests include swapped stick deadzones, separate trigger thresholds and a held south during recentering. Release and press south again to retry. Controls remains accessible during drift.
+
 A complete SDL east tap between polls previously allowed a simultaneous sampled south press to Resume or Apply. Both regressions reproduced on Mac. Cancel now wins on an armed menu and a held south cannot confirm on the next tick. Select and Start still suppress both events, preserving the draft.
 
 The [driver tests](../../Native/input/driver_tests.cpp) exercised sparse synthetic XInput slots, simultaneous presses, cancellation of an interrupted pick, poll loss and explicit slot loss. Only the selected slot was read after picking. Two SDL virtual pads exercised discovery, release of the unused handle, queued Start, simulated Steam handle changes, removal via events and via polling, and reselection on a new instance ID.
