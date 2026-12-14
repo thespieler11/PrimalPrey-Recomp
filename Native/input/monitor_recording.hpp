@@ -299,7 +299,7 @@ class PickedRecording {
     Clock::time_point previous, end;
     const std::chrono::seconds duration;
     int step = 0;
-    bool detected = false, present = false;
+    bool detected = false, present = false, neutral = false;
 public:
     PickedRecording(Monitor& output, TrialPicker& selection, Clock::time_point now, bool sweep)
         : monitor(output), picker(selection), previous(now), end(now + std::chrono::seconds(10)),
@@ -314,7 +314,13 @@ public:
         present = !pads.empty();
         detected |= present;
         const auto chosen = picker.update(pads);
-        if (!chosen) return {};
+        if (!chosen) {
+            // The picker has already checked analog rest and rejected
+            // anything except South. A stuck press is not an idle timeout.
+            neutral = present && std::all_of(pads.begin(), pads.end(),
+                [](const PadSource& pad) { return pad.pad.buttons.none(); });
+            return {};
+        }
         const auto& source = pads[*chosen];
         if (!step) {
             monitor.pin(source.device, true);
@@ -337,6 +343,7 @@ public:
         // selective retry marker if a controller was available at timeout.
         if (!detected) throw TrialError("No controller detected during the ten-second pick");
         if (!present) throw TrialError("All controllers disappeared before the pick deadline");
+        if (!neutral) throw TrialError("South still held at pick deadline");
         throw PickTimeout{};
     }
 };

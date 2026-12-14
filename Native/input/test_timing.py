@@ -97,6 +97,11 @@ class TimingTests(unittest.TestCase):
             self.assertLess(int(tail[-1]["elapsed_us"]), 4_900_000)
             loss = (folder / "pad-25/recovery.partial").read_text().splitlines()[-1].split(",")
             self.assertTrue(loss[2] and 5_400_000 < int(loss[1]) < 5_600_000)
+            for number in (31, 32):
+                run = folder / f"pad-{number}"
+                expected[run.name] = "South still held at pick deadline"
+                self.assertEqual(read_rows(run / "input.partial"), [])
+                self.assertFalse((run / "pick.timeout").exists())
             expected["pad-18"] = "No controller detected during the ten-second pick"
             self.assertEqual(read_rows(folder / "pad-18/input.partial"), [])
             if folder == x:

@@ -53,6 +53,10 @@ struct Timing {
     Fields gesture() const {
         Fields r{};
         if (name == "idle") return r;
+        if (name == "held-south" || name == "late-south") {
+            if (name == "held-south" || elapsed >= 9700) r.wButtons = 0x1000;
+            return r;
+        }
         if (losesSelection() || name == "mirror" || name == "pick-motion" ||
             name == "still-present") {
             if (name == "no-repick" && elapsed >= 8000) return r;
@@ -198,6 +202,8 @@ void exercise(const char* directory, bool sdl) {
     };
     stopped("absent", 18, "No controller detected during the ten-second pick");
     if (!sdl) stopped("vanished", 19, "All controllers disappeared before the pick deadline");
+    for (int run : {31, 32})
+        stopped(run == 31 ? "held-south" : "late-south", run, "South still held at pick deadline");
     plan.push_back({"idle", 9});
     series(directory, sdl, plan);
     stopped("extra", 14, sdl ? "Another controller sent a button event during trial" :
