@@ -38,6 +38,8 @@ The recorder now includes the selection method and session movement and rotation
 
 The recovery fixture held slight movement-stick X, camera-stick Y and LT input inside neutral for all 65 paired samples. Raw values remained visible while gameplay was suspended. The synthetic XInput driver agreed with the SDL virtual data within .0001 on sticks and .0021 on triggers. The reviewer rejected injected stick drift and trigger pressure on Pause and Resume.
 
+The [optional button sweep](#optional-button-sweep) compared 1,000 virtual SDL samples with synthetic XInput. Nine direct actions, two different wheel pages with centered cancellation and one Settings request matched. The [reviewer](../../Native/input/check_buttons.py) rejected a virtual file as live evidence. Mutation tests included a swapped wheel, action on centered release, repeated press, missing pause and an extra Start.
+
 The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. The two-sheet command matched 18 synthetic trials and rejected a second XInput set in the SDL position. A synthetic popup on the second sheet stopped the review before any trial results printed. The four-column review also stopped on a reported change of mode or duplicate input during recovery, including when the other sheet was incomplete. Single-sheet review rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
 
 ## Not verified
@@ -96,6 +98,26 @@ Shortcut recordings append `elapsed_us`, starting at zero and summing the interv
 The eight isolated trials require current recordings with `selection=pick`. The reviewer compares all four session motion fields against the default mapper on each row and checks the picked endpoint count. A numeric selection is labeled `fixed`. Older recordings and numeric choices can still use the individual button, stick and trigger checks.
 
 The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index. Append `pick` for the two-pad virtual trial. Both outputs are labeled `SDL_virtual`.
+
+### Optional button sweep
+
+After the nine-run check, the lead can use one additional approved shortcut launch per backend to cover the other twelve standard buttons. Keep the same controller and private layout. Set options to `--xinput --buttons "H:\Controls Trials"` or `--sdl --buttons "H:\SDL Trials"`. Use the usual south press and release to pick within ten seconds. The 20-second recording begins on release.
+
+Keep sticks centered and triggers released. Press each control for about half a second and release fully before the next. Allow about a second per position. Start with a fresh south press.
+
+| Order | Controls |
+| --- | --- |
+| 1–4 | South, east, west, north (Xbox A, B, X, Y) |
+| 5–8 | Left stick click, right stick click, LB, RB |
+| 9–12 | D-pad up, right, left, down |
+
+Finish at rest. Stop immediately on any keyboard popup, mode switch or duplicate response. Record both observations with the run ID. Restore the prior shortcut options, layout and override. Use the observed values from the [sheet instructions](#reviewing-the-complete-set) in place of the example below.
+
+```powershell
+python Native/input/check_buttons.py 'H:\Controls Trials\pad-123\buttons.csv' --keyboard absent --routing controller
+```
+
+The check requires a separate picked sweep with at least two samples per press, a neutral gap, no extra actions, the correct wheel while each shoulder is held and Settings only on the last press. The session stays paused. Keep any `buttons.partial` file for diagnosis. Neither the sweep nor a five-second file can substitute for the other. This test covers centered cancellation. The [compiled route test](../../Native/input/route_tests.cpp) separately exercises sector choices.
 
 ### Integrated host recovery
 

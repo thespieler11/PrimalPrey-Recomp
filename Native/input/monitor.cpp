@@ -505,10 +505,12 @@ class PickedRecording {
     Monitor& monitor;
     TrialPicker picker;
     Clock::time_point previous, end;
+    const std::chrono::seconds duration;
     int step = 0;
 public:
-    PickedRecording(Monitor& output, Backend backend, Clock::time_point now)
-        : monitor(output), picker(backend), previous(now), end(now + std::chrono::seconds(10)) {}
+    PickedRecording(Monitor& output, Backend backend, Clock::time_point now, bool sweep)
+        : monitor(output), picker(backend), previous(now), end(now + std::chrono::seconds(10)),
+          duration(sweep ? 20 : 5) {}
     bool pending(Clock::time_point now) const { return now < end; }
     void handleEvent(const SDL_Event& event) {
         picker.observe(event);
@@ -521,7 +523,7 @@ public:
         const auto& source = pads[*chosen];
         if (!step) {
             monitor.pin(source.device, true);
-            end = now + std::chrono::seconds(5);
+            end = now + duration;
             previous = now;
         }
         const auto result = monitor.sample(source.pad, static_cast<int>(pads.size()), step++, picker.phase(),
@@ -582,7 +584,8 @@ void virtualPicked(Monitor& monitor, const std::string& pattern) {
     const SDL_JoystickID ids[] = {first.virtualId, second.virtualId};
     SDLTrialPads handles;
     auto now = std::chrono::steady_clock::time_point{};
-    PickedRecording trial(monitor, Backend::SDL3, now);
+    const bool sweep = pattern == "buttons";
+    PickedRecording trial(monitor, Backend::SDL3, now, sweep);
     for (auto* pad : {first.device, second.device}) {
         auto* j = SDL_GetGamepadJoystick(pad);
         require(j && SDL_IsJoystickVirtual(SDL_GetJoystickID(j)), "Expected a virtual gamepad");
@@ -595,7 +598,7 @@ void virtualPicked(Monitor& monitor, const std::string& pattern) {
     const bool start = pattern == "start" || (select && pattern != "select");
     const bool triggers = pattern == "triggers";
     const bool stick = pattern == "left" || pattern == "right";
-    require(select || start || triggers || stick, "Unknown virtual trial");
+    require(select || start || triggers || stick || sweep, "Unknown virtual trial");
     SyntheticSlot slot;
     auto quantize = [](double value) {
         return static_cast<Sint16>(std::lround(value * (value < 0 ? 32768 : 32767)));
@@ -616,7 +619,24 @@ void virtualPicked(Monitor& monitor, const std::string& pattern) {
         if (south) raw.wButtons |= 0x1000;
         if (back) raw.wButtons |= 0x0020;
         if (menu) raw.wButtons |= 0x0010;
-        if (triggers) {
+        if (sweep && i >= 0) {
+            // Independent physical codes. Pick was a separate south press.
+            constexpr struct { SDL_GamepadButton sdl; std::uint16_t mask; } buttons[] = {
+                {SDL_GAMEPAD_BUTTON_SOUTH, 0x1000}, {SDL_GAMEPAD_BUTTON_EAST, 0x2000},
+                {SDL_GAMEPAD_BUTTON_WEST, 0x4000}, {SDL_GAMEPAD_BUTTON_NORTH, 0x8000},
+                {SDL_GAMEPAD_BUTTON_LEFT_STICK, 0x0040}, {SDL_GAMEPAD_BUTTON_RIGHT_STICK, 0x0080},
+                {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0x0100}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0x0200},
+                {SDL_GAMEPAD_BUTTON_DPAD_UP, 0x0001}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0x0008},
+                {SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0x0004}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0x0002}
+            };
+            int begin = 50;
+            for (const auto& button : buttons) {
+                const bool held = i >= begin && i < begin + 25;
+                require(SDL_SetJoystickVirtualButton(j, button.sdl, held), "Virtual sweep button failed");
+                if (held) raw.wButtons |= button.mask;
+                begin += 75;
+            }
+        } else if (triggers) {
             // Compare away from rounding ties. A separate adapter test
             // brackets the exact press and release thresholds on both APIs.
             const auto travel = [](int t) {
@@ -646,6 +666,11 @@ void virtualPicked(Monitor& monitor, const std::string& pattern) {
         slot.compare(raw, trial.update(handles.read(ids, 2), now));
     }
     trial.finish();
+    if (sweep) {
+        require(monitor.received == 1000 && monitor.pauses == 1 && monitor.edges == 4,
+                "Incomplete or unexpected virtual button sweep");
+        return;
+    }
     const int edges = stick ? 0 : (triggers || pattern == "select-first") ? 2 : 1;
     require(monitor.received == 250 && monitor.pauses == int(start) && monitor.edges == edges,
             "Incomplete or unexpected virtual trial");
@@ -796,12 +821,12 @@ void recovery(const char* directory, bool fixture, bool sdl) {
 }
 
 #ifdef _WIN32
-void recordPicked(Monitor& monitor, bool useSDL) {
+void recordPicked(Monitor& monitor, bool useSDL, bool sweep) {
     using Clock = std::chrono::steady_clock;
     std::unique_ptr<DiagnosticSDL> session;
     if (useSDL) session = std::make_unique<DiagnosticSDL>(true);
     SDLTrialPads handles;
-    PickedRecording trial(monitor, useSDL ? Backend::SDL3 : Backend::XInput, Clock::now());
+    PickedRecording trial(monitor, useSDL ? Backend::SDL3 : Backend::XInput, Clock::now(), sweep);
     while (trial.pending(Clock::now())) {
         std::vector<PadSource> samples;
         if (useSDL) {
@@ -876,9 +901,14 @@ int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "";
         const bool fixture = mode == "--virtual";
-        const bool record = argc >= 3 && std::string(argv[2]) == "--record";
+        const bool sweep = argc >= 3 && std::string(argv[2]) == "--buttons";
+        if (sweep) require(argc == 4, "Expected --buttons directory");
+        const bool record = sweep || (argc >= 3 && std::string(argv[2]) == "--record");
         const bool sdl = mode == "--sdl";
-        const bool pick = record && (argc == 5 || (fixture && argc == 6)) && std::string(argv[4]) == "pick";
+        const bool pick = sweep || (record && (argc == 5 || (fixture && argc == 6)) &&
+                                    std::string(argv[4]) == "pick");
+        const std::string pattern = fixture && pick && argc == 6 ? argv[5] : "select-first";
+        require(pattern != "buttons", "Use --buttons directory for the button sweep");
 #ifdef _WIN32
         require(fixture || sdl || mode == "--xinput", "Expected --virtual, --sdl or --xinput");
 #else
@@ -900,16 +930,16 @@ int main(int argc, char** argv) {
         }
 #else
         require(fixture && (argc == 2 || (record && argc == 4) || pick),
-                "pad_monitor --virtual [--record directory [pick]]");
+                "pad_monitor --virtual [--record directory [pick] | --buttons directory | --recover directory]");
 #endif
         std::optional<Recording> recording;
-        if (record) recording.emplace(argv[3]);
+        if (record) recording.emplace(argv[3], sweep ? "buttons" : "input");
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live",
                         record ? &*recording : nullptr);
-        if (fixture && pick) virtualPicked(monitor, argc == 6 ? argv[5] : "select-first");
+        if (fixture && pick) virtualPicked(monitor, sweep ? "buttons" : pattern);
         else if (fixture) exercise(monitor);
 #ifdef _WIN32
-        else if (pick) recordPicked(monitor, sdl);
+        else if (pick) recordPicked(monitor, sdl, sweep);
         else live(monitor, sdl, selected);
         if (!record && argc >= 3)
             capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);

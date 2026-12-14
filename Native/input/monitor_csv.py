@@ -33,7 +33,7 @@ def centered(row):
             and math.hypot(float(row["rx"]), float(row["ry"])) <= .16)
 
 
-def check_endpoint(rows, require_session, *, virtual=False):
+def check_endpoint(rows, require_session, *, virtual=False, button_sweep=False):
     require(bool(rows), "empty capture")
     endpoint = rows[0]["source"], rows[0]["phase"]
     sources = {"SDL_virtual": "sdl_"} if virtual else {"XInput_live": "slot_", "SDL_live": "sdl_"}
@@ -78,5 +78,8 @@ def check_endpoint(rows, require_session, *, virtual=False):
         if recorded:
             require(int(row["device_id"]) == device, f"step {step} device changed")
     if timed:
-        require(4_900_000 <= elapsed <= 5_100_000, "expected a complete five-second trial")
+        if button_sweep:
+            require(19_900_000 <= elapsed <= 20_100_000, "expected a complete 20-second sweep")
+        else:
+            require(4_900_000 <= elapsed <= 5_100_000, "expected a complete five-second trial")
     return endpoint

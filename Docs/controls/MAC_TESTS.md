@@ -20,6 +20,8 @@ A second session picked synthetic XInput slot 3 while the SDL fixture selected i
 
 The paired trigger sweep now takes 24 steps per ramp to avoid sampling exactly on .40 or .55. A separate [adapter test](../../Native/input/tests.cpp) checks each threshold and the next lower value on both channels. The first active press codes were 141 and 18022, and the lowest held codes were 102 and 13107 for synthetic XInput and SDL respectively.
 
+The optional [button sweep](MONITOR.md#optional-button-sweep) covered the twelve digital positions outside Select and Start. Synthetic XInput and virtual SDL agreed on all 1,000 samples including centered wheel cancellation. The separate reviewer requires a completed `buttons.csv` and both routing and keyboard observations for live review.
+
 The selected SDL driver recovered a quick LT squeeze and an RT hold at half travel. The recorder rejected hidden trigger transitions. During recovery the raw stick and LT channels remained visible while the host returned no gameplay frame. The [joint review](MONITOR.md#reviewing-the-complete-set) exercised 18 synthetic observations and rejected two sets from the same backend. Driver tests also exercised short Cancel versus Confirm, both Walk and Crouch toggles through the menu, and changing between attached controllers while paused.
 
 ## Not verified
@@ -46,6 +48,7 @@ python3 summarize_capture.py build/mac/current.csv
 build/mac/sdl/pad_monitor --virtual --record build/mac pick
 build/mac/sdl/pad_monitor --virtual --record build/mac pick right
 build/mac/sdl/pad_monitor --virtual --recover build/mac
+build/mac/sdl/pad_monitor --virtual --buttons build/mac
 cmake -S . -B build/mac/sanitized -DCMAKE_BUILD_TYPE=Debug -DPREY_INPUT_SDL=ON \
   "-DSDL3_DIR=$PWD/build/mac/sdk/share/cmake/SDL3" \
   "-DCMAKE_CXX_FLAGS=$warnings -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"

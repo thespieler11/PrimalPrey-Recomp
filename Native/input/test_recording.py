@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 
+from check_buttons import check_buttons, review as review_buttons
 from check_trials import ALL_TRIALS, check_run
 from monitor_csv import MOTION, ROUTED
 from check_recovery import check_sequence, read_capture, review
@@ -61,6 +62,53 @@ class RecordingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one second"):
             check_sequence([dict(row, elapsed_us=str(i * 10000)) for i, row in enumerate(rows)],
                            "SDL_virtual")
+
+    def test_buttons(self):
+        if MONITOR is None:
+            self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
+        parent = Path(tempfile.mkdtemp(prefix="button sweep ", dir=Path.cwd()))
+        result = subprocess.run([MONITOR, "--virtual", "--buttons", parent], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path, = parent.glob("pad-*/buttons.csv")
+        rows = read(path)
+        self.assertEqual(len(rows), 1000)
+        self.assertEqual(check_buttons(rows, virtual=True), ("SDL_virtual", "sdl_1"))
+        with self.assertRaisesRegex(ValueError, "pinned live"):
+            review_buttons(path, "absent", "controller")
+        for keyboard, routing, why in [
+            ("seen", "controller", "keyboard seen"), ("absent", "changed", "mode change"),
+            ("unobserved", "duplicate", "duplicate"), ("absent", "unobserved", "both observations")
+        ]:
+            with self.assertRaisesRegex(ValueError, why):
+                review_buttons(parent / "missing", keyboard, routing)
+        for source, phase in (("SDL_live", "sdl_1"), ("XInput_live", "slot_2")):
+            synthetic = [dict(row, source=source, phase=phase) for row in rows]
+            if source == "XInput_live":
+                for row in synthetic:
+                    row["device_id"] = "2"
+            self.assertEqual(check_buttons(synthetic), (source, phase))
+        for step, key, value in (
+            (1, "buttons_hex", "1"), (50, "session_pressed_hex", "0"),
+            (51, "session_pressed_hex", "10000"), (52, "session_held_hex", "0"),
+            (125, "pressed_hex", "0"), (200, "buttons_hex", "8"), (275, "buttons_hex", "18"),
+            (350, "lx", ".3"), (425, "rt", ".6"), (500, "session_wheel", "2"),
+            (525, "session_pressed_hex", "200000"), (575, "session_wheel", "0"),
+            (650, "start", "1"), (725, "session_menu", "1"), (800, "session_move_x", ".1"),
+            (875, "session_pause_request", "0"), (876, "armed", "1"),
+            (900, "session_paused", "0"), (999, "buttons_hex", "20")
+        ):
+            with self.subTest(step=step, key=key), self.assertRaises(ValueError):
+                changed = rows.copy()
+                changed[step] = dict(rows[step], **{key: value})
+                check_buttons(changed, virtual=True)
+        with self.assertRaisesRegex(ValueError, "20-second"):
+            check_buttons(rows[:-20], virtual=True)
+        with self.assertRaisesRegex(ValueError, "five-second"):
+            check_run("select", rows, virtual=True)
+        for args in (["--buttons"], ["--buttons", parent, "1"], ["--record", parent, "pick", "buttons"]):
+            result = subprocess.run([MONITOR, "--virtual", *args], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+        self.assertEqual(list(parent.iterdir()), [path.parent])
 
     def test_eight_patterns(self):
         if MONITOR is None:
