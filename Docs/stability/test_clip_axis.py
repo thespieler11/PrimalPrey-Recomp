@@ -79,3 +79,39 @@ class AxisTests(TestCase):
         self.assertIn('24-bit model excluded', report(self.failing))
         del words[0x1000045C]
         self.assertIn('0 fit, 1 unresolved', report(self.failing))
+
+
+class ActiveBoxTests(TestCase):
+    def test_error_bound_contains_rounded_transforms(self):
+        from random import Random
+        from clip_axis import box_translations
+
+        rng = Random(608)
+        for _ in range(1000):
+            # Same-sign endpoints, up to a factor of two apart. Include
+            # adjacent floats and origins outside the endpoints.
+            low = rng.randrange(52 << 23, 204 << 23)
+            high = low + rng.choice([1, rng.randrange(1, 1 << 23), 1 << 23])
+            for sign in (-1, 1):
+                a, b = sorted(sign*coordinate(0x80000000+i) for i in (low, high))
+                span, txs = box_translations(a, b)
+                for index in (high-(1 << 23), low+(1 << 23), rng.randint(high-(1 << 23), low+(1 << 23))):
+                    origin = sign*coordinate(0x80000000+index)
+                    l, h = c_float(a-origin).value, c_float(b-origin).value
+                    factor = c_float(1/c_float(h-l).value).value
+                    tx = c_float(c_float(-origin*factor).value + c_float(-l*factor).value).value
+                    self.assertEqual(span, factor)
+                    self.assertIn(tx, txs)
+
+    def test_exclusion_and_nonunique_origin(self):
+        from clip_axis import box_report
+
+        def report(a, b):
+            return ' '.join(box_report(a, b, '607'))
+
+        self.assertIn('No common X dimension', report(-4200, -4179))
+        self.assertIn('retains 1 rounded', report(-4600, -4577))
+        self.assertIn('607 and 608 cannot share', report(10, 11))
+        self.assertIn('too fine', report(10, 11))
+        for a, b in ((-1, 1), (0, 1), (1, 3), (1, 1)):
+            self.assertIn('No active-box X bound', report(a, b))

@@ -446,14 +446,26 @@ def projection_frame(caller, captured):
     return builder, box, read
 
 
-def stack_x_axis(caller, captured):
-    """Independent SSE X test for a pure X rotation, without the old view."""
+def axis_frame(caller, captured):
+    """Validate the direction from the active frame and captured globals."""
     try:
         builder, box, read = projection_frame(caller, captured)
         direction = read(0x1AFBBC, '3f')
         if (direction != read(0x5FCE08, '3f') or direction[0] != 0
                 or not 0.70 < direction[1] < 0.71 or not -0.71 < direction[2] < -0.70):
             return None
+        return builder, box, read
+    except (ValueError, OverflowError, struct.error):
+        return None
+
+
+def stack_x_axis(caller, captured):
+    """Independent SSE X test for a pure X rotation, without the old view."""
+    frame = axis_frame(caller, captured)
+    if frame is None:
+        return None
+    builder, box, read = frame
+    try:
         # 00511691 writes root.xyz - 256*direction to B+A0.
         # For X the translation matrix gets exactly -origin.
         origin = rounded(read(builder+0xA0, 'f')[0])
@@ -663,6 +675,11 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
     for line in lines:
         print(line)
     axis = stack_x_axis(caller, captured)
+    fallback = None
+    if axis is None and stack is None and translation is None:
+        frame = axis_frame(caller, captured)
+        if frame is not None:
+            fallback = frame[1][0::3]
     if axis is None:
         print('No independent X reconstruction from direction, origin, box and spans')
     elif ((stack is not None and translation is None)
@@ -671,7 +688,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         axis = translation = None
     else:
         print(f'Conditional pure X rotation, reciprocal span {axis[2]:.9g}, Tx={axis[3]:.9g}')
-    if translation is not None or axis is not None:
+    if translation is not None or axis is not None or fallback is not None:
         # The grid exclusions apply only to these exact incident values.
         if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
                                       (-2145246976, 1109699328)]:
@@ -680,6 +697,13 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         if axis is not None:
             from Docs.stability.clip_axis import axis_report
             for line in axis_report(axis):
+                print(line)
+        elif fallback is not None:
+            from Docs.stability.clip_axis import box_report
+            prior_label = None
+            if pairs == DECEMBER_PREVIOUS:
+                prior_label = 'last nonempty polygon' if ordinal is None else '607'
+            for line in box_report(*fallback, prior_label):
                 print(line)
         if translation is not None:
             for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):

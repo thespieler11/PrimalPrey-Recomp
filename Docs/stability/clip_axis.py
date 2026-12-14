@@ -57,17 +57,25 @@ def x_scales(axis):
     No exhaustive grid search for a fine translation. A particular captured
     dimension is still testable directly by source_witness in that case.
     """
-    tx = axis[3]
+    bits = grid_width(axis[3])
+    if bits is None:
+        return None
+    scales = grid_scales(bits)
+    return bits, len(scales), {s for s in scales if source_witness(axis, s) is not None}
+
+
+def grid_width(tx):
     # For a normalized result in (0,1), both final addends have magnitude
     # >= B when tx <= -B or tx >= B+1. The clamp is always admitted separately.
     for bits in range(15, 21):
         bound = 1 << (23-bits)
         if tx <= -bound or tx >= bound+1:
-            break
-    else:
-        return None
-    scales = {sign*s for sign in (1, -1) for s in grid_fits(0, sign < 0, bits)}
-    return bits, len(scales), {s for s in scales if source_witness(axis, s) is not None}
+            return bits
+    return None
+
+
+def grid_scales(bits):
+    return {sign*s for sign in (1, -1) for s in grid_fits(0, sign < 0, bits)}
 
 
 def dimension_interval(scale):
@@ -93,7 +101,73 @@ def axis_report(axis):
            f'{len(scales)} after binary32 box test')
     if not scales:
         yield 'No common X dimension under the 24-bit source and box assumptions'
-    elif len(scales) <= 12:
+    else:
+        yield from scale_ranges(scales)
+
+
+def scale_ranges(scales):
+    if len(scales) <= 12:
         for scale in sorted(scales):
             lo, hi = dimension_interval(scale)
             yield f'Possible signed child +22C for rounded scale {scale} is {lo}..{hi} inclusive'
+
+
+def box_translations(a, b):
+    """Outer bound using only the two active X endpoints.
+
+    Assume O has the endpoints' sign and is within a factor of two of
+    each. Their differences from O are exact (Sterbenz). We need not
+    assume O lies inside the box or trust a former builder local.
+    """
+    from fractions import Fraction
+
+    if not (a < b and a*b > 0 and max(abs(a), abs(b)) <= 2*min(abs(a), abs(b))):
+        return None
+    # Restrict this fallback to normal arithmetic with ample exponent margin.
+    if not (2**-100 <= b-a and max(abs(a), abs(b)) <= 2**100):
+        return None
+    span = f32(1 / f32(b-a))
+    # The unrounded sum of -O*S and (O-a)*S is -a*S. The sum of
+    # magnitudes is at most 3*abs(a*S). Two product roundings then
+    # the addition give relative error <= 3u + (1+3u)*u.
+    exact = -Fraction(a)*Fraction(span)
+    u = Fraction(1, 2**24)
+    radius = abs(exact)*(4*u+3*u*u)
+    lo, hi = ordered(float(exact-radius)), ordered(float(exact+radius))
+    # The nearest binary32 endpoints may lie just outside. Retain only
+    # values passing the rational bound, with one guard key on each end.
+    candidates = tuple(coordinate(k) for k in range(lo-1, hi+2)
+                       if abs(Fraction(coordinate(k))-exact) <= radius)
+    return span, candidates
+
+
+def box_report(a, b, prior=None):
+    """Conditional tests without any old view, origin, extrema or reciprocal."""
+    bounds = box_translations(a, b)
+    if bounds is None:
+        yield 'No active-box X bound for these endpoints'
+        return
+    span, translations = bounds
+    yield ('Active-box alternative assumes origin X has the same sign as both endpoints '
+           'and is within a factor of two of each')
+    yield (f'Active-box X allows at most {len(translations)} translations '
+           f'from {min(translations):.9g} to {max(translations):.9g}')
+    if prior and all(not -1/128 < tx < 1/128 + 2**-24 for tx in translations):
+        yield f'Under that origin assumption, {prior} and 608 cannot share a 24-bit X scale'
+    # With several possible translations, use only coarse grids to keep the
+    # source search bounded. Test each translation at its own binade break.
+    widths = {tx: grid_width(tx) for tx in translations}
+    if any(bits is None or bits > 18 for bits in widths.values()):
+        yield 'Active-box grid too fine for this fallback, no all-dimensions conclusion'
+        return
+    allowed = set()
+    for bits in set(widths.values()):
+        for scale in grid_scales(bits):
+            if any(source_witness((a, b, span, tx), scale) is not None
+                   for tx, width in widths.items() if width == bits):
+                allowed.add(scale)
+    yield f'Active-box X retains {len(allowed)} rounded scales under that origin assumption'
+    if not allowed:
+        yield 'No common X dimension under the active-box, origin and 24-bit assumptions'
+    else:
+        yield from scale_ranges(allowed)
