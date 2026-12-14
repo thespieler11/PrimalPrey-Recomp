@@ -18,7 +18,8 @@ def single(x):
 class Direction:
     """Read only the fixed graphics math records from the hash-pinned MemoryList."""
 
-    def __init__(self, path, *, check_view=False, check_shadow=False, check_projection=False):
+    def __init__(self, path, *, check_view=False, check_shadow=False, check_projection=False,
+                 check_terrain=False):
         data = path.read_bytes()
         if sha256(data).hexdigest() != DUMP:
             raise ValueError("unexpected dump")
@@ -46,6 +47,9 @@ class Direction:
                            (0x79e0fc, 0x5bdd70), (0x7ae1a0, 0x3f800000)])
         if check_shadow:
             checks.extend([(0x79e0a8, 0x5bb250), (0x79e0e4, 0x5bdb10), (0x79e0e8, 0x5bdb80)])
+        if check_terrain:
+            checks.extend([(0x79e094, 0x5baf00), (0x79e0a4, 0x5bb1c0),
+                           (0x79e0b4, 0x5bb470), (0x7ae178, 0x40400000), (0x7ae168, 0x3f000000)])
         if check_projection:
             checks.extend([(0x79e044, 0x5bbea0), (0x79e048, 0x5bc0a0),
                            (0x79e050, 0x5bc1b0), (0x79e060, 0x5bcad0),
