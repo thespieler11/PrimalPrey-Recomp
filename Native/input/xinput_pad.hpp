@@ -29,6 +29,16 @@ Pad decodeXInput(const Gamepad& raw) {
     return p;
 }
 
+// An absent slot is a valid, disconnected sample. All other failures
+// leave its state unknown, so discovery cannot use the current roster.
+inline constexpr std::uint32_t slotAbsent = 1167;
+template<class Gamepad>
+std::optional<Pad> decodeXInputSlot(std::uint32_t status, const Gamepad& raw) {
+    if (status == slotAbsent) return Pad{};
+    if (status != 0) return std::nullopt;
+    return decodeXInput(raw);
+}
+
 // Injectable reader keeps slot selection testable without opening a real pad.
 template<class Target, class Reader>
 auto pollXInputWithReader(Target& session, float seconds, Reader read)
@@ -53,10 +63,17 @@ static_assert([] {
     return true;
 }(), "XInput masks differ from the Windows SDK");
 
-inline Pad readXInput(DWORD slot) {
+static_assert(ERROR_SUCCESS == 0 && ERROR_DEVICE_NOT_CONNECTED == slotAbsent);
+inline std::optional<Pad> readXInputSlot(DWORD slot) {
+    if (slot >= XUSER_MAX_COUNT) return std::nullopt;
     XINPUT_STATE state{};
-    if (slot >= XUSER_MAX_COUNT || XInputGetState(slot, &state) != ERROR_SUCCESS) return {};
-    return decodeXInput(state.Gamepad);
+    const auto status = XInputGetState(slot, &state);
+    return decodeXInputSlot(status, state.Gamepad);
+}
+
+// For a pinned session both absence and an unknown state require a pause.
+inline Pad readXInput(DWORD slot) {
+    return readXInputSlot(slot).value_or(Pad{});
 }
 
 template<class Target>

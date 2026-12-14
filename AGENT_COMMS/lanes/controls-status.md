@@ -108,6 +108,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [sample comparisons across backends](../../Docs/controls/evidence/paired-replay.md). All 1,552 sample pairs matched, including one Pause for each Select+Start order. Nine altered cases were rejected. Both native timing tests and 12 targeted regression checks passed. The staged layout retained separate Start and Select assignments.
 - Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `timed recordings xds5pacp/diagnostic.md`, `timing-review-12b6bb99af7549aeb2a1084530f27feb.txt` and `paired-regression-36e69a74d7794f51b77cfeade045f714.txt`. No visual capture.
 
+### Overnight XInput slot read follow-up
+
+- Started fourteen commits ahead of main and zero behind. Both offline reviews passed 18/18 with 1,552 paired samples and matching CSV hashes. No physical input, Steam changes or game launch.
+- [XInput discovery](../../Docs/controls/evidence/xinput-slot-errors.md) now discards an incomplete scan and reports the failed slot. Both Release builds passed 48 synthetic error cases. All 24 default and 26 targeted SDL checks passed, plus two timing tests and seven virtual recording tests run with individual launch checks.
+- Diagnostic captures under ignored `Native/input/build/eve-sdl/` include `timed recordings 0ph8oygj/diagnostic.md`, `controller_drivers-948bb57e030041c58efd336dc2c2f220.txt`, `slot-timing-886a416ab1174dd7a42fb5883bee97c4.txt` and `slot-recording-f851bbf6d18b4621a0e7285a51322c61.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

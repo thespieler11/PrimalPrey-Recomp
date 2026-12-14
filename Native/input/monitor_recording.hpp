@@ -37,16 +37,14 @@ void require(bool ok, const char (&message)[N]) {
 
 // The gameplay reader pauses on any failure. In a diagnostic, only an
 // explicitly absent slot may count as a missing controller or selection loss.
-inline constexpr std::uint32_t slotAbsent = 1167;
 template<class Gamepad>
 Pad trialXInput(std::uint32_t status, const Gamepad& fields) {
-    if (status == slotAbsent) return {};
-    require(status == 0, "XInput slot read failed, cannot establish controller presence");
-    return decodeXInput(fields);
+    const auto sample = decodeXInputSlot(status, fields);
+    require(sample.has_value(), "XInput slot read failed, cannot establish controller presence");
+    return *sample;
 }
 
 #ifdef _WIN32
-static_assert(ERROR_SUCCESS == 0 && ERROR_DEVICE_NOT_CONNECTED == slotAbsent);
 inline Pad readTrialSlot(DWORD slot) {
     require(slot < XUSER_MAX_COUNT, "Invalid XInput trial slot");
     XINPUT_STATE state{};

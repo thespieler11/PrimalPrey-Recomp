@@ -19,24 +19,39 @@ public:
     const ControllerHost& host() const { return host_; }
     void setInterrupted(Interruption reason, bool present) { host_.setInterrupted(reason, present); }
     void lostSlot(std::uint32_t slot) { host_.invalidate({Backend::XInput, slot}); }
+    // Available until the next tick. A disconnected pad is not a read error.
+    std::optional<std::uint32_t> failedSlot() const { return failedSlot_; }
 
+    // Readers may return Pad for known samples or optional<Pad> to signal
+    // an unreadable slot with nullopt. Never infer absence from a read error.
     template<class Reader>
     std::optional<ControllerFrame> tickWithReader(float seconds, Reader read) {
-        if (host_.selected()) return pollXInputWithReader(host_, seconds, read);
+        failedSlot_.reset();
+        if (const auto selected = host_.selected()) {
+            const std::optional<Pad> pad = read(selected->id);
+            if (!pad) failedSlot_ = selected->id;
+            return host_.update(*selected, pad.value_or(Pad{}), seconds);
+        }
         if (host_.blocked()) return {};
         candidates_.clear();
         for (std::uint32_t slot = 0; slot < 4; ++slot) {
-            const auto pad = read(slot);
-            if (pad.connected) candidates_.push_back({{Backend::XInput, slot}, pad});
+            const std::optional<Pad> pad = read(slot);
+            if (!pad) {
+                failedSlot_ = slot;
+                host_.pick({}); // cancel even a South release on another slot
+                return {};
+            }
+            if (pad->connected) candidates_.push_back({{Backend::XInput, slot}, *pad});
         }
         host_.pick(candidates_);
         return {};
     }
 #ifdef _WIN32
-    std::optional<ControllerFrame> tick(float seconds) { return tickWithReader(seconds, readXInput); }
+    std::optional<ControllerFrame> tick(float seconds) { return tickWithReader(seconds, readXInputSlot); }
 #endif
 private:
     ControllerHost host_;
+    std::optional<std::uint32_t> failedSlot_;
     std::vector<PadSource> candidates_;
 };
 

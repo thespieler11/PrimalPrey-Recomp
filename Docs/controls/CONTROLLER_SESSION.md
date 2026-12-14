@@ -4,6 +4,8 @@
 
 ### Controller selection
 
+The [XInput read failure diagnostic](evidence/xinput-slot-errors.md) covers a failed poll during selection and play. Any unreadable slot cancels discovery for that tick. A failed read of the chosen slot pauses play, clears the sample and requires selection and Resume again. The driver never switches to a second controller automatically.
+
 The [two-pad diagnostic](evidence/controller-discovery.md) reproduced a missed tap in the direct SDL host. Both the driver and the direct host now pass button events to the picker through the same path. A second pad's brief South tap, a brief Select or Start press, or a Guide hold disqualified the pick in virtual tests. After release, an isolated South press and release selected the intended pad and left the menu paused.
 
 ### Switching input backends
@@ -82,7 +84,8 @@ Physical gestures, the Steam shortcut and overlay, menu rendering and simulation
 For automatic discovery, use one [XInputDriver or SDLDriver](../../Native/input/controller_driver.hpp) for the lifetime of a player. Both accept the same optional menu and initial profile as the host. Read the host through `driver.host()`. The drivers already call pick, update and the menu. Use the lower-level entry point below only if the embedding program manages its own polling.
 
 - Deliver interruptions immediately through `driver.setInterrupted(reason, present)`. Poll once with `driver.tick(seconds)` on the input thread after each event batch. Keep ticking in menus. Skip simulation for an empty result. Selection, reconnection and Resume each consume their tick.
-- XInput on Windows scans all four slots while choosing and polls only the chosen slot afterward. Forward known slot loss with `driver.lostSlot(slot)`. A replacement between polls without notification can look like the same pad.
+- XInput on Windows scans up to four slots while choosing and polls only the chosen slot afterward. Read `driver.failedSlot()` before the next tick to distinguish a failed poll from a known disconnect. Forward known slot loss with `driver.lostSlot(slot)`. A replacement between polls without notification can look like the same pad.
+- For manual discovery, use `readXInputSlot`. An empty optional means the roster is unknown. Call `host.pick({})` to discard the gesture and retry the full scan. A disconnected Pad inside the optional is an ordinary vacant slot. Reserve `readXInput` for the selected pad, where both outcomes suspend gameplay.
 - For SDL, initialize gamepad support, enable gamepad events and forward the host's events in order with `driver.handleEvent(event)`. A true result means selection was lost. Window focus, minimize and overlay notifications still require explicit interruption calls. The [SDL driver](../../Native/input/sdl_driver.cpp) opens the candidates, retains the chosen handle, and releases it on loss. Enumeration or open failure throws and cancels the pending pick. Stay paused and retry discovery. Destroy the driver before SDL shutdown. The virtual-only discovery option is for headless tests.
 
 ### Integrated host entry point
