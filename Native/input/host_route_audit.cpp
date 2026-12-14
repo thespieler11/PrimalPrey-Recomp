@@ -5,6 +5,7 @@
 #include "diagnostic_sdl.hpp"
 #endif
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -100,44 +101,153 @@ void trace(Driver& driver, Poll poll, const char* label, std::ostream& log) {
     require(!tick() && host.paused(), "Unexpected automatic Resume");
 }
 
+// A new process reads each saved setup on --reload. No input crosses into the OS.
+template<class Driver, class Poll>
+void profileTrace(Driver& driver, Poll poll, bool save) {
+    const auto& host = driver.host();
+    const auto& menu = host.menu();
+    auto tick = [&](Control key = Control::Count, bool pair = false) {
+        return poll(key, Vec{}, pair);
+    };
+    auto tap = [&](Control key) {
+        require(!tick(key) && !tick(), "Menu leaked gameplay");
+    };
+    auto go = [&](std::size_t target) {
+        for (auto n = index(SettingsRow::Count); n > 0 && menu.row() != target; --n)
+            tap(Control::Down);
+        require(menu.row() == target, "Cannot reach settings row");
+    };
+    auto resume = [&] {
+        require(host.paused() && menu.page() == Page::Pause && !tick(), "Expected Pause");
+        require(!tick(Control::South) && !host.paused(), "Resume blocked");
+        checkOutput(tick(Control::South).value()); // held Confirm must stay muted
+        checkOutput(tick().value());
+    };
+    require(!tick(), "Unexpected startup output");
+    tap(Control::South);
+    require(host.selected().has_value() && !tick(), "Pick failed");
+    if (save) {
+        tap(Control::Down);
+        tap(Control::South);
+        require(menu.page() == Page::Controls, "Controls unavailable");
+        go(index(SettingsRow::CrouchMode));
+        tap(Control::Right);
+        go(index(SettingsRow::FirstBinding));
+        tap(Control::South);
+        tap(Control::Right);
+        tap(Control::South);
+        require(menu.page() == Page::Conflict && menu.canSwap(), "Swap unavailable");
+        go(index(ConflictRow::Swap));
+        tap(Control::South);
+        go(index(SettingsRow::Apply));
+        tap(Control::South);
+        require(menu.savedGeneration() == 1, "Save failed");
+    }
+    require(host.profile().bindings[0] == Action::Crouch &&
+            host.profile().bindings[1] == Action::LegacyQ && host.profile().toggleCrouch,
+            "Applied remap or toggle missing");
+    resume();
+    checkOutput(tick(Control::East).value(), Action::LegacyQ, Action::LegacyQ);
+    checkOutput(tick().value());
+    checkOutput(tick(Control::South).value(), Action::Crouch, Action::Crouch);
+    checkOutput(tick().value(), Action::None, Action::Crouch);
+    require(!tick(Control::Start, true) && !tick(Control::Start, true) && !tick(),
+            "Select and Start leaked gameplay");
+    resume(); // no queued Mission and no stale toggle
+    tap(Control::Down);
+    require(menu.page() == Page::Controls, "Settings shortcut failed");
+    go(index(SettingsRow::CrouchMode));
+    tap(Control::Left);
+    require(!menu.draft().toggleCrouch && menu.canUndo(), "Expected uncommitted edit");
+    driver.setInterrupted(Interruption::Overlay, true);
+    driver.setInterrupted(Interruption::FocusLost, true);
+    driver.setInterrupted(Interruption::Overlay, false);
+    require(host.blocked() && !tick(Control::South), "Nested block cleared early");
+    driver.setInterrupted(Interruption::FocusLost, false);
+    require(!tick(Control::South) && host.paused() && host.profile().toggleCrouch &&
+            menu.draft().toggleCrouch && !menu.canUndo(), "Interrupted edit or Confirm leaked");
+    resume();
+    checkOutput(tick(Control::South).value(), Action::Crouch, Action::Crouch);
+    checkOutput(tick().value(), Action::None, Action::Crouch);
+}
+
 std::int16_t quantize(float v) {
     return static_cast<std::int16_t>(std::lround(v * (v < 0 ? 32768.f : 32767.f)));
 }
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
+    namespace fs = std::filesystem;
+    const std::string mode = argc > 1 ? argv[1] : "";
+    const bool save = mode == "--save", recover = mode == "--recover";
+    require(argc == 1 || (argc == 3 && (save || recover || mode == "--reload")),
+            "Expected no arguments or --save|--reload|--recover <diagnostic folder>");
+    const fs::path root = argc == 3 ? argv[2] : "";
+    if (save) require(fs::create_directory(root), "Save needs a fresh diagnostic folder");
+    auto setup = [&](const char* name) -> ControllerSetup {
+        if (mode.empty()) return {ControlsMenu{}, ControllerProfile{}, {}, 0};
+        const auto dir = root / name;
+        if (save) require(fs::create_directory(dir), "Expected fresh settings directory");
+        if (recover) {
+            bool stopped = false;
+            try { openControllerSettings(dir); }
+            catch (const ProfileRecoveryRequired& error) { stopped = error.skipped && error.hasVerified; }
+            require(stopped, "Unexpected recovery without confirmation");
+            const auto defaults = openControllerSettings(dir, ProfileRecovery::Defaults);
+            require(defaults.skipped && !defaults.generation && !defaults.profile.toggleCrouch,
+                    "Explicit defaults unavailable");
+        }
+        auto settings = openControllerSettings(dir, recover ? ProfileRecovery::LastVerified :
+                                                             ProfileRecovery::RequireClean);
+        require((save ? !settings.generation : settings.generation == 1) &&
+                (settings.skipped != 0) == recover, "Unexpected startup generation");
+        return settings;
+    };
     std::ostringstream log;
-    log << "source,controller_intent,session_output\n";
-    XInputDriver x;
-    trace(x, [&](Control button, Vec stick) {
+    if (mode.empty()) log << "source,controller_intent,session_output\n";
+    auto run = [&](auto& driver, auto poll, const char* name) {
+        if (mode.empty()) return trace(driver, poll, name, log);
+        profileTrace(driver, poll, save);
+        const auto scan = scanProfiles(root / name);
+        require(scan.latest && scan.latest->generation == 1 && scan.latest->profile.toggleCrouch,
+                "Interrupted edit changed storage");
+        log << name << ' ' << mode << " generation 1, skipped " << scan.skipped
+            << ", swap, toggle, pair and interruption passed\n";
+    };
+    auto xs = setup("XInput_synthetic");
+    XInputDriver x(xs.menu, xs.profile);
+    run(x, [&](Control button, Vec stick, bool pair = false) {
         struct {
             std::uint16_t wButtons{};
             std::uint8_t bLeftTrigger{}, bRightTrigger{};
             std::int16_t sThumbLX{}, sThumbLY{}, sThumbRX{}, sThumbRY{};
         } raw;
         if (button != Control::Count) raw.wButtons = xinputMasks.at(index(button));
+        if (pair) raw.wButtons |= xinputMasks.at(index(Control::Back));
         raw.sThumbRX = quantize(stick.x);
         raw.sThumbRY = quantize(stick.y);
         return x.tickWithReader(dt, [&](std::uint32_t id) { return id == 2 ? decodeXInput(raw) : Pad{}; });
-    }, "XInput_synthetic", log);
+    }, "XInput_synthetic");
 #ifdef PREY_INPUT_SDL
     DiagnosticSDL fixture(true);
     fixture.attach();
-    SDLDriver sdl({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
+    auto ss = setup("SDL_virtual");
+    SDLDriver sdl(ss.menu, ss.profile, SDLDriver::Discovery::VirtualOnly);
     auto* pad = SDL_GetGamepadJoystick(fixture.device);
     require(pad && SDL_IsJoystickVirtual(SDL_GetJoystickID(pad)), "Expected SDL fixture");
     for (int axisId : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
         require(SDL_SetJoystickVirtualAxis(pad, axisId, SDL_JOYSTICK_AXIS_MIN), "Trigger init failed");
-    trace(sdl, [&](Control button, Vec stick) {
+    run(sdl, [&](Control button, Vec stick, bool pair = false) {
         for (std::size_t i = 0; i < index(Control::LT); ++i)
-            require(SDL_SetJoystickVirtualButton(pad, sdlButtons[i], i == index(button)), "Button failed");
+            require(SDL_SetJoystickVirtualButton(pad, sdlButtons[i],
+                    i == index(button) || (pair && i == index(Control::Back))), "Button failed");
         require(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX, quantize(stick.x)) &&
                 SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY, quantize(-stick.y)), "Stick failed");
         SDL_UpdateGamepads();
         SDL_Event event{};
         while (SDL_PollEvent(&event)) sdl.handleEvent(event);
         return sdl.tick(dt);
-    }, "SDL_virtual", log);
+    }, "SDL_virtual");
 #endif
     std::cout << log.str();
     return 0;

@@ -41,6 +41,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Started on `lane/controls` two commits ahead of main and zero behind. The [offline replay](../../Docs/controls/evidence/windows-offline.md) passed 18/18 again. Reran the SDL build's synthetic `controller_trials` test. No physical collection or layout change.
 - Added [host route verification](../../Docs/controls/CONTROLLER_SESSION.md#windows-host-dispatch). The new `host_routes` CTest passed in each MSVC x64 Release build. The default and SDL builds produced three traces across synthetic XInput and virtual SDL. All 63 observed route outputs matched the expected 21 per trace. The comparison rejected four deliberately invalid inputs. [Diagnostic table](../../Docs/controls/evidence/host-routes.md). The previous full-suite totals predate this new target.
 
+### Overnight restart and interruption follow-up
+
+- Started three commits ahead of main and zero behind. Reran the 18 offline timing trials and the SDL build's synthetic joint reviewer. Both passed without physical presses. The original config retained its reviewed hash.
+- Added a shared read-only startup path for the driver menu and its initial profile. Checked five targeted CTests in each Release build and the [profile diagnostic](../../Docs/controls/evidence/profile-restart.md) in fresh processes. Each source kept the same first generation and left the incomplete second generation untouched. No live Steam observation or visual capture.
+- Final process logs are under ignored `Native/input/build/eve-default/remap-15eb0e21f816406dbb6c5558fd4339d3/diagnostic.txt` and `Native/input/build/eve-sdl/remap-ce569afcf8254bdc853e48008f58d9e8/diagnostic.txt`.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

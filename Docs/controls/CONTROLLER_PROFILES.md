@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [Windows restart diagnostic](evidence/profile-restart.md) verified remaps, mode persistence, reserved buttons and nested interruptions across separate processes. Both builds preserved the verified generation when a newer save was incomplete.
+
 [ControlsMenu](../../Native/input/controls_menu.hpp) is a headless menu for the [native controller session](CONTROLLER_SESSION.md). On Mac a virtual SDL gamepad opened Controls at about .30 movement drift, increased the deadzone from .20 to .35, applied it and resumed through the menu. The original diagnostic CSV stayed byte-identical.
 
 [Menu tests](../../Native/input/menu_tests.cpp) drove a synthetic pad through a face-button swap, inversion, reset, undo, save, reload into a fresh session and explicit Resume. They also exercised shared actions, unbinding, cancel, a missing save directory, retry, removal and a focus loss between polling Confirm and handling it. The stale confirmation did not apply the edit.
@@ -20,14 +22,14 @@ The [virtual SDL test](../../Native/input/monitor.cpp) measured a drifting left 
 
 ## Not verified
 
-There is no rendered settings screen, physical controller test, approved gameplay integration or Steam observation here. File tests ran on Mac. A simulated interrupted write does not establish power-loss durability or Windows filesystem behavior. No process crash or real loss of power was induced. The checksum detects accidental changes and offers no authentication. Legacy action IDs still await review on EVE.
+There is no rendered settings screen, physical controller test, approved gameplay integration or Steam observation here. File tests ran on Mac and Windows. No process crash or real loss of power was induced. The checksum detects accidental changes and offers no authentication. The [host route review](evidence/host-routes.md) establishes native action identity only.
 
 ## Assumptions
 
 ### Host integration
 
-1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writer. Construct one `ControlsMenu menu(root)` per session. Use `ControlsMenu menu` for memory-only previews. No directory is selected automatically.
-2. At startup use [scanProfiles(root)](../../Native/input/profile_store.hpp). With no files, keep the defaults. If `skipped` is nonzero, report the unreadable generations and offer the last verified profile or defaults. Pass the chosen profile to `session.setProfile`. This leaves the session paused. An absent or unreadable root is an error.
+1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writer. Call [openControllerSettings(root)](../../Native/input/controls_menu.hpp) and pass `setup.menu, setup.profile` to the chosen driver. Default construction remains memory-only. A fresh empty root starts with defaults. A clean restart selects the latest verified generation. The returned `generation` identifies the startup copy. The menu's `savedGeneration()` tracks later Apply operations.
+2. Catch `ProfileRecoveryRequired` for unreadable newer generations. Report `skipped` and offer `ProfileRecovery::LastVerified` only if `hasVerified` is true. Also offer `ProfileRecovery::Defaults` or cancel. Pass the chosen policy to `openControllerSettings` on the same root. Opening never writes. A missing or inaccessible root is a separate error. A selected controller still starts paused.
 3. Forward every poll result once to `menu.update(session, frame)`, including empty results while paused. Continue delivering focus and SDL device events immediately. A changed pause epoch invalidates an outstanding draft and its menu events. Handle interruptions before acting on a frame. Suspend simulation while paused and discard the entire Resume sample. Do not also dispatch menu events elsewhere.
 4. Render `page()` and `row()` using the enums in the menu header. Preview `draft()`, `position()`, `candidate()`, `canUndo()` and `canSwap()`. Use `draft().sources(action)` to identify existing assignments, and `physical(i)` to resolve swapped stick clicks. Show the action that would lose a binding before accepting Share or Unbound. The player can deliberately leave a gameplay action unreachable. Recovery and menu controls remain reserved.
 5. Catch storage errors at the host boundary. Stay paused, show the error and allow retry or discard. Saving is synchronous on Apply. A failure leaves the draft and active profile separate. A successful Apply returns to Pause, including after recovery from drift.
@@ -73,6 +75,8 @@ Use left and right on LT Release, LT Press, RT Release and RT Press to adjust by
 Release all digital buttons to enable Start and Settings on attachment. Stick or trigger drift cannot prevent digital menu navigation. After applying, both triggers must fall below their own release points and both sticks must satisfy their deadzones before Resume is available. The diagnostic monitor always uses default thresholds.
 
 ### Storage and rollback
+
+For an offline repeat on EVE, build the Release `host_route_audit` target in both build folders following the [gaming check procedure](MONITOR.md#repeat-offline). Run `powershell -File Native/input/replay_profiles.ps1 -Variant default` and repeat with `-Variant sdl`. For the separate EVE build trees use `eve-default` and `eve-sdl`. The script checks the lock before each native launch and keeps its diagnostic files under a new ignored build directory.
 
 Version 4 adds ToggleWalk and ToggleCrouch (0 Hold, 1 Toggle). Versions 1–3 read as Hold. Version 3 added MoveCurve and LookCurve (0 linear, 1 quadratic, 2 cubic) to the six stick settings, four trigger percentages and 26 named assignments. Versions 1 and 2 load with linear response. Version 1 also uses the original trigger defaults. The next Apply publishes version 4 in a new generation. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
 

@@ -1,6 +1,7 @@
 #pragma once
 #include "controller.hpp"
 #include "profile_store.hpp"
+#include <stdexcept>
 
 namespace pp::input {
 
@@ -65,5 +66,24 @@ private:
     std::optional<AnalogTest> test_;
     Action candidate_ = Action::None;
 };
+
+// Keep the profile used at startup and the destination for Apply together.
+// Opening a profile is read-only. Recovery never publishes a generation.
+enum class ProfileRecovery { RequireClean, LastVerified, Defaults };
+struct ProfileRecoveryRequired : std::runtime_error {
+    explicit ProfileRecoveryRequired(const ProfileScan& scan)
+        : std::runtime_error("Incomplete or unreadable controller settings. Choose a recovery profile."),
+          skipped(scan.skipped), hasVerified(scan.latest.has_value()) {}
+    std::size_t skipped;
+    bool hasVerified;
+};
+struct ControllerSetup {
+    ControlsMenu menu;
+    ControllerProfile profile;
+    std::optional<std::uint64_t> generation;
+    std::size_t skipped;
+};
+ControllerSetup openControllerSettings(const std::filesystem::path& root,
+                                      ProfileRecovery recovery = ProfileRecovery::RequireClean);
 
 } // namespace pp::input

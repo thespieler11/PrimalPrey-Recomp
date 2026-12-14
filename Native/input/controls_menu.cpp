@@ -1,6 +1,7 @@
 #include "controls_menu.hpp"
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace pp::input {
 namespace {
@@ -9,6 +10,17 @@ std::size_t next(std::size_t current, bool forward, std::size_t count) {
     return (current + (forward ? 1 : count - 1)) % count;
 }
 } // namespace
+
+ControllerSetup openControllerSettings(const std::filesystem::path& root, ProfileRecovery recovery) {
+    const auto scan = scanProfiles(root);
+    if (scan.skipped && recovery == ProfileRecovery::RequireClean)
+        throw ProfileRecoveryRequired(scan);
+    if (!scan.latest && recovery == ProfileRecovery::LastVerified)
+        throw std::runtime_error("No verified controller profile is available");
+    if (scan.latest && recovery != ProfileRecovery::Defaults)
+        return {ControlsMenu(root), scan.latest->profile, scan.latest->generation, scan.skipped};
+    return {ControlsMenu(root), ControllerProfile{}, std::nullopt, scan.skipped};
+}
 
 void StickMeter::sample(Vec value, bool reset) {
     raw = value;
