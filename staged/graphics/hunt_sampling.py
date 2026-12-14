@@ -52,7 +52,8 @@ class Direction:
                            (0x79e070, 0x5bd190), (0x79e080, 0x5ba6c0),
                            (0x79e094, 0x5baf00), (0x79e09c, 0x5bb040), (0x79e0b0, 0x5bb400),
                            (0x79e0b4, 0x5bb470), (0x79e0bc, 0x5bb650),
-                           (0x79e0c4, 0x5bb840), (0x5fd554, 0x40000000)])
+                           (0x79e0c4, 0x5bb840), (0x5fd554, 0x40000000),
+                           (0x7ae178, 0x40400000), (0x7ae168, 0x3f000000)])
             self.shadow_direction = field(0x5fce08, "3f")
         for slot, expected in checks:
             if field(slot, "I") != (expected,):

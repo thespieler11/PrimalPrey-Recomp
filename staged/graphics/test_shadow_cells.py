@@ -1,7 +1,7 @@
 from unittest import TestCase, main
 
 from hunt_mesh import Mesh
-from shadow_cells import cell, centroids, study
+from shadow_cells import alternatives, cell, centroids, intersections, study
 
 
 def fixture():
@@ -10,6 +10,19 @@ def fixture():
 
 
 class ShadowCellTests(TestCase):
+    def test_line_keeps_both_parameter_signs(self):
+        mesh = fixture()
+        for h in (2., -2., 0.):
+            self.assertEqual(list(intersections(mesh, 1, (1., h, 5.-h))), [(0, -h)])
+        for point in ((1., 425., -420.), (3., 0., 6.)):
+            self.assertFalse(list(intersections(mesh, 1, point)))
+
+    def test_absent_target_can_have_a_different_hit(self):
+        mesh = fixture()
+        extra = ((0., 3., 1.), (3., 3., 1.), (0., 3., 4.))
+        other = Mesh(mesh.size, mesh.step, mesh.vertices+extra, ((0, 1, 2), (3, 4, 5)), ((1,), (0,)))
+        self.assertEqual(alternatives(other, centroids(mesh), 2.), ({1: 1}, (0, ((1, 1.),))))
+
     def test_distance_moves_start_off_target_list(self):
         mesh = fixture()
         targets = tuple(centroids(mesh))
@@ -23,6 +36,14 @@ class ShadowCellTests(TestCase):
         self.assertEqual(cell(mesh, 2, -3.75), 0)
         self.assertIsNone(cell(mesh, 2, -4))
         self.assertIsNone(cell(mesh, 2, 8))
+
+    def test_conditional_endpoint_is_a_separate_list(self):
+        mesh = fixture()
+        counts, _ = study(mesh, centroids(mesh), 2., endpoint=True)
+        self.assertEqual(counts, {"off-grid": 1})
+        wide = Mesh((1, 4), 300., (), (), ((4,), (), (), (0,)))
+        counts, _ = study(wide, [(0, 5., 901.)], 2., endpoint=True)
+        self.assertEqual(counts, {"other faces": 1})
 
     def test_duplicate_links_count_once(self):
         m = fixture()

@@ -96,6 +96,10 @@ The [settings trace](../../Docs/graphics/SHADOW_QUALITY.md) links actors to pars
 
 The [lighting trace](../../Docs/graphics/SHADOW_LIGHT.md) links getter +154 to the record at parser +254. Its +10 scalar feeds the shadow fill at 00512AC3. Capture that scalar at refresh, the active writer if known, the factor passed at 0051319A and the slot side in any future approved observation. Keep cached emission separate. A scalar of 0.25 gives fill 191 in the model, while other weather fields still vary. Compare equivalent rows before attributing any density change to Q2.
 
+### Shadow transform and terrain contact
+
+The [projection diagnostic](../../Docs/graphics/SHADOW_PROJECTION.md) separates caster bounds +194/+1A0 from receiver bounds +17C/+188. The saved vector has zero X. For the 360000 caller this skips grid continuation at 00511179. A miss can still take the separate endpoint route through 004DEBE0. Compare the +20/+24 first-layer list with the raw hunt witness, face 1356 at cell 1200 and absent at 1136. Preserve signed intersection parameters and distinguish the two paths when checking the first +210 record. Hold origin-relative fitting as an offline comparison until world input precision is known.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

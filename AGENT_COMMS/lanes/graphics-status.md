@@ -43,6 +43,8 @@
 
 - Overnight · [Weather and shadow fill](../../Docs/graphics/SHADOW_LIGHT.md) traced parser +264, modeled 525,600 clock samples and checked the saved math dispatch for row weights. The constant branch spans 08:39–16:21 on every modeled day. At fill 191 and maximum scale, Q2 adds possible lookup words on 8/14, 18/30 and 36/62 interior rows for sides 16, 32 and 64. The held trial now checks lighting conditions. Passed 124 graphics and 3 STX tests. Local diagnostic only at `Docs/graphics/samples/shadow-light.png`. No game, profile application or promotion.
 
+- Overnight · [Shadow projection](../../Docs/graphics/SHADOW_PROJECTION.md) checked 1,505 animal frames at two orientations and two light directions. In the incident-direction flat-plane model, 13 versus 774 frames had no extra Q2 values at side 64. The starting cell omitted 2,657 of 36,399 synthetic centroid targets in each hunt. Of those, 779 had other geometric intersections in that cell. Traced the conditional endpoint Y output and kept the Q2 card held. Passed 143 graphics and 3 STX tests. No launch, capture or deployment. Began the fallback comparison at hunt face 7342 and endpoint cell 1476.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

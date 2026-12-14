@@ -26,6 +26,7 @@ def check_path(data, dump):
             (0x51116d, "d8 9c 24 80 00 00 00 df e0 f6 c4 01 0f 85 c3 f8 ff ff"),
             (0x511185, "0f 85 45 04 00 00"), (0x5111a6, "ff 15 94 e0 79 00"),
             (0x511201, "ff 15 b0 e0 79 00"), (0x51157e, "e8 5d d6 fc ff"),
+            (0x4decce, "d8 71 04"), (0x4deff2, "8b 54 24 50 8b 4c 24 44 89 0a"),
             (0x5115af, "e8 8c ef ff ff")):
         code = bytes.fromhex(raw)
         if data[site-BASE:site-BASE+len(code)] != code:
@@ -61,7 +62,40 @@ def centroids(mesh):
         yield face, x, z
 
 
-def study(mesh, targets, height):
+def intersections(mesh, start, origin):
+    """Independent geometric control. X and Y+Z are constant along (0,1,-1)."""
+    x, y, z = origin
+    for face in mesh.cells[start]:
+        a, b, c = mesh.points(face)
+        u, v, w = (q-p for p, q in zip(a, b))
+        r, s, t = (q-p for p, q in zip(a, c))
+        det = u*(s+t)-r*(v+w)
+        if w*r == u*t or abs(det) <= 1e-9*hypot(v*t-w*s, w*r-u*t, u*s-v*r)*2**.5:
+            continue
+        dx, dyz = x-a[0], y+z-a[1]-a[2]
+        i = (dx*(s+t)-dyz*r)/det
+        j = (dyz*u-dx*(v+w))/det
+        offset = a[1]+i*v+j*s-y
+        if i >= 0 and j >= 0 and i+j <= 1 and 2*offset**2 < 360000:
+            yield face, offset
+
+
+def alternatives(mesh, targets, height):
+    histogram = Counter()
+    first = None
+    for face, x, z in targets:
+        start = cell(mesh, x, z-height)
+        if start is None or face in mesh.cells[start]:
+            continue
+        y = sum(p[1] for p in mesh.points(face))/3
+        hits = tuple(intersections(mesh, start, (x, y+height, z-height)))
+        histogram[len(hits)] += 1
+        if first is None:
+            first = (face, hits)
+    return dict(sorted(histogram.items())), first
+
+
+def study(mesh, targets, height, *, endpoint=False):
     """A point above a centroid along (0,1,-1). The signed intersection is behind it."""
     if not isfinite(height) or height < 0 or height*height*2 >= 360000:
         raise ValueError("probe outside the squared distance limit")
@@ -74,7 +108,20 @@ def study(mesh, targets, height):
         elif face in mesh.cells[start]:
             counts["listed"] += 1
         else:
-            counts["absent"] += 1
+            category = "absent"
+            if endpoint:
+                # Ideal horizontal reach sqrt(360000). Do not simulate rsqrtss or
+                # assume that the original scan failed for every other triangle.
+                last = cell(mesh, x, z-height-600.)
+                if last is None:
+                    category = "off-grid"
+                elif not mesh.cells[last]:
+                    category = "empty"
+                elif face in mesh.cells[last]:
+                    category = "same face"
+                else:
+                    category = "other faces"
+            counts[category] += 1
             if witness is None:
                 witness = (face, start, cell(mesh, x, z))
     return counts, witness
@@ -93,8 +140,9 @@ def main():
         mesh = read_mesh(home / "maps" / name)
         targets = tuple(centroids(mesh))
         for h in (0., height):
-            counts, witness = study(mesh, targets, h)
+            counts, witness = study(mesh, targets, h, endpoint=True)
             print(name, h, len(targets), dict(counts), witness)
+        print("Other intersections per absent target / first case", alternatives(mesh, targets, height))
 
 
 if __name__ == "__main__":
