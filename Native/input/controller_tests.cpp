@@ -93,21 +93,21 @@ void betweenPolls() {
     for (auto first : {Control::Back, Control::Start}) {
         for (unsigned snapshot = 0; snapshot < 4; ++snapshot) {
             ControllerSession s(instance);
-            s.notePairPress(instance, first); // ignored before arming
+            s.noteButtonPress(instance, first); // ignored before arming
             CHECK(quiet(s.update(instance, neutral(), dt)));
-            s.notePairPress(slot, first);
-            s.notePairPress(instance, Control::South);
+            s.noteButtonPress(slot, first);
+            s.noteButtonPress(instance, Control::Mouse1);
             CHECK(quiet(s.update(instance, neutral(), dt)));
-            s.notePairPress(instance, first);
-            s.notePairPress(instance, first == Control::Back ? Control::Start : Control::Back);
-            s.notePairPress(instance, first); // duplicate down
+            s.noteButtonPress(instance, first);
+            s.noteButtonPress(instance, first == Control::Back ? Control::Start : Control::Back);
+            s.noteButtonPress(instance, first); // duplicate down
             CHECK(quiet(s.update(slot, neutral(), dt))); // cannot consume
             auto pad = neutral();
             pad.buttons.set(index(Control::Start), (snapshot & 1) != 0);
             pad.buttons.set(index(Control::Back), (snapshot & 2) != 0);
             const auto f = s.update(instance, pad, dt).gameplay;
             CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)]);
-            s.notePairPress(instance, first);
+            s.noteButtonPress(instance, first);
             CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
             CHECK(quiet(s.update(instance, neutral(), dt)));
             CHECK(quiet(s.update(instance, neutral(), dt)));
@@ -115,12 +115,13 @@ void betweenPolls() {
     }
     ControllerSession s(instance);
     s.update(instance, neutral(), dt);
-    s.notePairPress(instance, Control::Back);
+    s.noteButtonPress(instance, Control::Back);
     CHECK(quiet(s.update(instance, press(Control::Back), dt)));
     CHECK(s.update(instance, neutral(), dt).gameplay.pressed[index(Action::Mission)]);
     CHECK(quiet(s.update(instance, neutral(), dt)));
-    s.notePairPress(instance, Control::Back);
-    s.notePairPress(instance, Control::Start);
+    s.noteButtonPress(instance, Control::Back);
+    s.noteButtonPress(instance, Control::Start);
+    s.noteButtonPress(instance, Control::West);
     s.setActive(false);
     s.setActive(true);
     CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
@@ -129,13 +130,13 @@ void betweenPolls() {
     auto wheel = press(Control::RB);
     wheel.right.y = 1;
     s.update(instance, wheel, dt);
-    s.notePairPress(instance, Control::Back);
+    s.noteButtonPress(instance, Control::Back);
     wheel.buttons.reset();
     CHECK(s.update(instance, wheel, dt).gameplay.pressed[index(Action::LegacyC)]);
-    s.notePairPress(instance, Control::Back);
+    s.noteButtonPress(instance, Control::Back);
     CHECK(quiet(s.update(instance, neutral(), dt)));
     CHECK(quiet(s.update(instance, neutral(), dt)));
-    s.notePairPress(instance, Control::Start);
+    s.noteButtonPress(instance, Control::Start);
     CHECK(s.update(instance, {}, dt).gameplay.pressed.none());
     CHECK(!s.selected() && s.paused());
 }
@@ -195,17 +196,28 @@ void driftRecovery() {
         if (trigger) p.rt = .48f;
         else p.left.x = .3f;
         // A stale down before the first digital release cannot pause.
-        s.notePairPress(instance, Control::Start);
+        s.noteButtonPress(instance, Control::Start);
         CHECK(quiet(s.update(instance, p, dt)) && !s.paused());
-        s.notePairPress(instance, Control::Back);
+        s.noteButtonPress(instance, Control::Back);
         CHECK(quiet(s.update(instance, p, dt)));
-        s.notePairPress(instance, Control::Back);
-        s.notePairPress(instance, Control::Start);
+        s.noteButtonPress(instance, Control::Back);
+        s.noteButtonPress(instance, Control::Start);
         const auto f = s.update(instance, p, dt).gameplay;
         CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)]);
         CHECK(quiet(s.update(instance, p, dt)) && !s.resume());
         CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
         CHECK(quiet(s.update(instance, neutral(), dt)));
+    }
+    {
+        ControllerSession s(instance);
+        auto p = neutral();
+        p.rt = .48f;
+        s.update(instance, p, dt);
+        s.noteButtonPress(instance, Control::West);
+        CHECK(quiet(s.update(instance, p, dt)));
+        s.noteButtonPress(instance, Control::Down);
+        const auto f = s.update(instance, p, dt).gameplay;
+        CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Settings)]);
     }
     for (auto key : {Control::Down, Control::Start}) {
         ControllerSession s(slot);

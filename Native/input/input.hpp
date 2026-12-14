@@ -88,7 +88,9 @@ public:
     const StickSettings& sticks() const { return profile_; }
     // Whether the latest sample satisfies the rearm gate.
     bool neutral() const { return neutral_; }
-    Frame update(const Sample& sample, float seconds);
+    // Extra button downs contribute edges only. Held state and neutral
+    // always come from the current snapshot.
+    Frame update(const Sample& sample, float seconds, Buttons taps = {});
 private:
     Profile profile_;
     Actions held_;

@@ -141,6 +141,48 @@ void virtualPads() {
     choose(second);
     CHECK(!SDL_GetGamepadFromID(owner.virtualId));
     resume(second);
+    const auto tap = [&](SDL_GamepadButton button) {
+        press(second, button, true);
+        press(second, button, false);
+    };
+    const auto point = [&](Sint16 value) {
+        CHECK(SDL_SetJoystickVirtualAxis(SDL_GetGamepadJoystick(second.device),
+                                         SDL_GAMEPAD_AXIS_RIGHTY, value));
+    };
+    for (auto cancel : {SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}) {
+        point(SDL_JOYSTICK_AXIS_MIN);
+        press(second, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
+        CHECK(tick().value().highlight == 1);
+        tap(cancel);
+        press(second, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false);
+        const auto cancelled = tick().value();
+        CHECK(cancelled.gameplay.pressed.none() && cancelled.wheel == Wheel::None);
+        CHECK(!tick().value().gameplay.lookDegrees.y);
+        point(0);
+        CHECK(tick().value().gameplay.pressed.none());
+    }
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    CHECK(!tick() && host.menu().page() == Page::Controls);
+    // A tap between snapshots must never confirm a menu item or Resume.
+    tap(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(!tick() && host.paused() && host.menu().page() == Page::Controls);
+    press(second, SDL_GAMEPAD_BUTTON_EAST, true);
+    CHECK(!tick() && host.menu().page() == Page::Pause);
+    press(second, SDL_GAMEPAD_BUTTON_EAST, false);
+    CHECK(!tick());
+    press(second, SDL_GAMEPAD_BUTTON_DPAD_UP, true);
+    CHECK(!tick() && host.menu().row() == index(PauseRow::Resume));
+    press(second, SDL_GAMEPAD_BUTTON_DPAD_UP, false);
+    CHECK(!tick());
+    tap(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(!tick() && host.paused());
+    resume(second);
+    tap(SDL_GAMEPAD_BUTTON_NORTH);
+    tap(SDL_GAMEPAD_BUTTON_BACK);
+    tap(SDL_GAMEPAD_BUTTON_START);
+    CHECK(!tick() && host.paused());
+    resume(second);
+    CHECK(tick().value().gameplay.pressed.none());
     press(second, SDL_GAMEPAD_BUTTON_BACK, true);
     CHECK(tick().value().gameplay.pressed.none());
     press(second, SDL_GAMEPAD_BUTTON_START, true);

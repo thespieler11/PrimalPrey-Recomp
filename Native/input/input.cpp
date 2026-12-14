@@ -58,7 +58,7 @@ void Mapper::reset() {
     armed_ = neutral_ = lt_ = rt_ = false;
 }
 
-Frame Mapper::update(const Sample& s, float seconds) {
+Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
     Frame out;
     const bool connectionChanged = wasConnected_ != s.pad.connected;
     out.requestPause = wasFocused_ && (!s.focused || (connectionChanged && wasConnected_));
@@ -86,9 +86,11 @@ Frame Mapper::update(const Sample& s, float seconds) {
 
     for (std::size_t i = 0; i < buttons.size(); ++i) {
         const auto action = profile_.bindings[i];
-        if (buttons[i] && action != Action::None) out.held.set(index(action));
+        if (action == Action::None) continue;
+        if (buttons[i]) out.held.set(index(action));
+        if (taps[i]) out.pressed.set(index(action));
     }
-    out.pressed = out.held & ~held_;
+    out.pressed = (out.pressed | out.held) & ~held_;
     held_ = out.held;
     if (out.pressed[index(Action::Pause)] || out.pressed[index(Action::Settings)]) {
         out.requestPause = true;

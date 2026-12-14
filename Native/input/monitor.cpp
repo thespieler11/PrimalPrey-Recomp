@@ -283,7 +283,10 @@ void exerciseController(DiagnosticSDL& fixture) {
     transient(SDL_GAMEPAD_BUTTON_WEST, true);
     transient(SDL_GAMEPAD_BUTTON_WEST, false);
     require(!audit.matches(readSDL(device).buttons), "Recorder missed an extra face button between snapshots");
-    require(poll().gameplay.pressed.none(), "Unexpected sampled face button");
+    const auto tapFrame = poll().gameplay;
+    require(tapFrame.pressed.count() == 1 && tapFrame.pressed[index(Action::LegacyR)] &&
+            tapFrame.held.none(), "Lost transient West or fabricated a held state");
+    require(poll().gameplay.pressed.none(), "Duplicated transient West");
     SDL_Event extra{};
     extra.gbutton.which = source.id;
     for (auto type : {SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP}) {

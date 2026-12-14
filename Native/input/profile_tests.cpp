@@ -53,6 +53,13 @@ void remapEveryRoute() {
             if (action != Action::None) expected.set(id);
             if (direct) {
                 const auto control = routes[position].control;
+                if (index(control) < index(Control::LT)) {
+                    s.noteButtonPress(device, control);
+                    s.noteButtonPress(device, control);
+                    const auto pulse = tick();
+                    CHECK(pulse.pressed == expected && pulse.held.none() && tick().pressed.none());
+                    s.noteButtonPress(device, control); // coincident with the snapshot below
+                }
                 if (control == Control::LT) pad.lt = 1;
                 else if (control == Control::RT) pad.rt = 1;
                 else pad.buttons.set(index(control));
@@ -122,12 +129,17 @@ void sharedAction() {
     tick();
     CHECK(s.resume());
     tick();
+    s.noteButtonPress(device, Control::R3);
+    s.noteButtonPress(device, Control::South);
+    const auto shared = tick();
+    CHECK(shared.pressed.count() == 1 && shared.pressed[index(Action::Primary)] && shared.held.none());
     pad.buttons.set(index(Control::R3));
     CHECK(tick().pressed[index(Action::Primary)]);
     pad.rt = 1;
     pad.buttons.set(index(Control::South));
     CHECK(tick().pressed.none());
     pad.buttons.reset();
+    s.noteButtonPress(device, Control::R3);
     const auto held = tick();
     CHECK(held.pressed.none() && held.held[index(Action::Primary)]);
     pad.rt = 0;

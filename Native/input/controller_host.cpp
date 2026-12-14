@@ -42,8 +42,8 @@ std::optional<Device> ControllerHost::pick(const std::vector<PadSource>& pads) {
     return device;
 }
 
-void ControllerHost::notePairPress(Device device, Control button) {
-    if (session_) session_->notePairPress(device, button);
+void ControllerHost::noteButtonPress(Device device, Control button) {
+    if (session_) session_->noteButtonPress(device, button);
 }
 
 bool ControllerHost::invalidate(Device device) {

@@ -54,10 +54,12 @@ template<class Target>
 bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
     if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return handleSDLDeviceEvent(session, event);
     const Device source{Backend::SDL3, event.gbutton.which};
-    if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START)
-        session.notePairPress(source, Control::Start);
-    else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK)
-        session.notePairPress(source, Control::Back);
+    for (std::size_t i = 0; i < index(Control::LT); ++i) {
+        if (event.gbutton.button == sdlButtons[i]) {
+            session.noteButtonPress(source, static_cast<Control>(i));
+            break;
+        }
+    }
     return false;
 }
 

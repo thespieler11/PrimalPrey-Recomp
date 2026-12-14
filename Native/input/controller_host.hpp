@@ -30,7 +30,7 @@ public:
         if (!blocked() && !selected()) picker_.observePress(device, south);
     }
     // Forward button and mapping events before sampling the selected pad.
-    void notePairPress(Device device, Control button);
+    void noteButtonPress(Device device, Control button);
     bool invalidate(Device device);
 
     // No value means do not step the simulation. Includes the entire

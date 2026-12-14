@@ -58,7 +58,8 @@ void ControllerSession::interrupt() {
     ++pauseEpoch_;
     paused_ = true;
     pauseReady_ = false;
-    pendingMission_ = queuedStart_ = recentering_ = false;
+    pendingMission_ = recentering_ = false;
+    queued_.reset();
     wheel_ = Wheel::None;
     mapper_.reset();
     resetMenuInput();
@@ -93,17 +94,18 @@ bool ControllerSession::resume() {
     return true;
 }
 
-void ControllerSession::notePairPress(Device source, Control button) {
-    if (!accepts(source) || !active_) return;
+void ControllerSession::noteButtonPress(Device source, Control button) {
+    if (!accepts(source) || !active_ || index(button) >= index(Control::LT)) return;
     if (paused_) {
         if (button == Control::Start || button == Control::Back) resetMenuInput();
         return;
     }
-    // Start shares the sampled digital recovery gate even during analog drift.
-    // Select still needs full gameplay readiness.
-    if (button == Control::Start && (mapper_.armed() || pauseReady_)) queuedStart_ = true;
-    if (button == Control::Back && mapper_.armed() && !recentering_ && wheel_ == Wheel::None)
-        pendingMission_ = true;
+    if (button == Control::Back) {
+        if (mapper_.armed() && !recentering_ && wheel_ == Wheel::None) pendingMission_ = true;
+        return;
+    }
+    const bool shortcut = button == Control::Start || button == Control::Down;
+    if (mapper_.armed() || (shortcut && pauseReady_)) queued_.set(index(button));
 }
 
 ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds) {
@@ -116,10 +118,8 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         return out;
     }
     if (!active_) return out;
-    if (queuedStart_) {
-        pad.buttons.set(index(Control::Start));
-        queuedStart_ = false;
-    }
+    const Buttons taps = queued_;
+    queued_.reset();
     // Only the 14 digital gamepad positions may enter. Triggers are analog.
     for (auto i = index(Control::LT); i < pad.buttons.size(); ++i) pad.buttons.reset(i);
     Sample sample;
@@ -154,13 +154,14 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     }
 
     const bool ready = mapper_.armed();
-    auto frame = mapper_.update(sample, seconds);
+    auto frame = mapper_.update(sample, seconds, taps);
     if (!ready) {
         // Analog drift must not lock out Settings.
         // Require a fresh digital press even on attachment or resume.
         if (pad.buttons.none()) pauseReady_ = true;
-        const bool settings = pad.buttons[index(Control::Down)];
-        if (pauseReady_ && (settings || pad.buttons[index(Control::Start)])) {
+        const auto shortcuts = pad.buttons | taps;
+        const bool settings = shortcuts[index(Control::Down)];
+        if (pauseReady_ && (settings || shortcuts[index(Control::Start)])) {
             interrupt();
             out.pauseEpoch = pauseEpoch_;
             out.gameplay.requestPause = true;
@@ -183,11 +184,16 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
 
     const auto down = [&](Control key) { return pad.buttons[index(key)]; };
     const bool lb = down(Control::LB), rb = down(Control::RB);
-    if (lb || rb || wheel_ != Wheel::None) {
+    const auto seen = pad.buttons | taps;
+    if (seen[index(Control::LB)] || seen[index(Control::RB)] || wheel_ != Wheel::None) {
         pendingMission_ = false;
         const Wheel held = lb ? Wheel::Slots : rb ? Wheel::Extras : Wheel::None;
-        const bool cancel = (lb && rb) || down(Control::East) ||
-            (wheel_ != Wheel::None && held != Wheel::None && held != wheel_);
+        // A shoulder tap with no sampled open wheel cannot choose a sector.
+        // An opposing shoulder or East cancels even on the release poll.
+        const bool slots = seen[index(Control::LB)] || wheel_ == Wheel::Slots;
+        const bool extras = seen[index(Control::RB)] || wheel_ == Wheel::Extras;
+        const bool cancel = (slots && extras) || seen[index(Control::East)] ||
+            (held == Wheel::None && wheel_ == Wheel::None);
         if (!cancel && held != Wheel::None) {
             out.wheel = wheel_ = held;
             out.highlight = sector(held, pad, mapper_.sticks());
