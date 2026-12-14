@@ -334,6 +334,12 @@ class FrameVisibilityTests(TestCase):
                 masks = [(1, 0), (0, 1)] + ([(2, 255)] if shared else [])
                 files = {'root.ssm': framed_model(360, [608, 4], [(1, 0)]),
                          'leaf.ssm': framed_model(12, [10, 10], masks)}
+                # Fill out the historical census with oversized artificial
+                # entries that cannot fit in the 372 available vertices.
+                for kind, n, total in (('animals', 29, 18609), ('other', 82, 28162-18609-632)):
+                    for i in range(n):
+                        nf = total//n + (i < total % n)
+                        files[f'Home/{kind}/{i}.ssm'] = framed_model(373, [nf], [(1,)])
                 with zipfile.ZipFile(lab/'original.zip', 'w') as archive:
                     for name, data in files.items():
                         archive.writestr(name, data)
@@ -342,7 +348,32 @@ class FrameVisibilityTests(TestCase):
                 for extra in ([], ['--indices', '360', '361', '362']):
                     out = subprocess.check_output([sys.executable, '-B',
                          str(Path(__file__).with_name('model_counts.py')), path, *extra], text=True)
-                    self.assertIn('incomplete predictions 0', out)
+                    self.assertIn('113 incomplete predictions 0', out)
+                    self.assertIn('match the historical census', out)
                     self.assertIn('Conditional two-visit child candidates 1', out)
                     self.assertEqual('Conditional two-visit child candidates 0' in out, not shared)
                     self.assertEqual(out.count('predicted IDs (360, 361, 362)'), 1 + shared)
+
+    def test_partial_archive_never_supports_exclusion(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        import zipfile
+        with TemporaryDirectory() as path:
+            lab = Path(path)
+            member = framed_model(3, [1], [(1,)])
+            with zipfile.ZipFile(lab/'original.zip', 'w') as archive:
+                archive.writestr('one.ssm', member)
+            sha = hashlib.sha256(member).hexdigest().upper()
+            for manifest, reason in (({'one.ssm': sha}, 'coverage incomplete or different'),
+                                     ({'two.ssm': sha}, 'archive and manifest differ'),
+                                     ({'one.ssm': '00'*32}, 'member mismatch')):
+                (lab/'manifest.json').write_text(json.dumps(manifest))
+                run = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name(
+                    'model_counts.py')), path], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(reason, run.stdout)
+                self.assertIn('No candidate exclusion', run.stdout)

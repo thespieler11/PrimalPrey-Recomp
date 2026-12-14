@@ -30,6 +30,8 @@ def compare(label, counts):
 
 def audit(lab, submitted=None):
     manifest = json.loads((lab/'manifest.json').read_text())
+    if not isinstance(manifest, dict):
+        raise ValueError('Expected an archive manifest keyed by path')
     header, predicted = {}, {}
     groups = {'animal': [0, 0, 0], 'other': [0, 0, 0]}
     records, masks = {}, {}
@@ -39,6 +41,9 @@ def audit(lab, submitted=None):
         members = [name for name in manifest if name.lower().endswith('.ssm')]
         if not members:
             raise ValueError('No SSM members in manifest')
+        listed = [name for name in archive.namelist() if name.lower().endswith('.ssm')]
+        if sorted(listed) != sorted(members):
+            raise ValueError('SSM archive and manifest differ or contain duplicate members')
         for name in members:
             data = archive.read(name)
             if hashlib.sha256(data).hexdigest().upper() != manifest[name]:
@@ -72,6 +77,14 @@ def audit(lab, submitted=None):
     print('Manifest-matched members', len(members), 'incomplete predictions', incomplete)
     print('Parsed models, faces, out-of-range index words', groups)
     print('Modeled members by (totals changed, added PreShell faces)', dict(variants))
+    # Compare with the earlier header-only census in VERTEX_PRODUCER.md.
+    # Matching a truncated manifest alone would overstate negative evidence.
+    census = (len(members), sum(g[1] for g in groups.values()), *groups['animal'][:2])
+    if census != (113, 28162, 29, 18609) or incomplete:
+        print('December coverage incomplete or different. Do not use empty lists as exclusions.')
+        incomplete = max(1, incomplete)
+    else:
+        print('December model and face totals match the historical census')
     compare('Original header sizes', header)
     compare('Predicted sizes after vertex merging and PreShell', predicted)
     if submitted is not None and (len(set(submitted)) != 3 or not all(0 <= j < COUNT for j in submitted)):
@@ -86,8 +99,6 @@ def audit(lab, submitted=None):
         report_candidates(views, submitted, framed=True)
     else:
         print('One archived frame per visit leaves all reported candidates unchanged')
-    if incomplete:
-        print('Incomplete member coverage. Missing records can affect all combinations.')
     return incomplete
 
 
@@ -145,6 +156,8 @@ if __name__ == '__main__':
         print('Incomplete audit', exc)
         failed = True
     print('Not verified')
+    if failed:
+        print('Incomplete December coverage. No candidate exclusion is warranted.')
     print('Runtime model selection, group filtering, actual dispatch and incident indices.')
     print('Assumptions')
     print('Reviewed SSMO path, finite triples, +94 zero and unchanged flags. Sizes allow repeats.')
