@@ -204,6 +204,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Held adjustment diagnostic](../../Docs/controls/evidence/held-undo.md) reproduced incomplete Undo in 80 cases. All 80 now restore the starting value. Virtual SDL stopped a hold on Select+Start and restored 28% from 36% after a separate hold. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
 - Local captures include `Native/input/build/eve-sdl/timed recordings ylfk0eyi/diagnostic.md` and `Native/input/build/eve-sdl/held-undo-after-a7bff9ed39b5457ea6abebeaa4a395e6.txt`. No visual capture.
 
+### Overnight Defaults and Undo follow-up
+
+- Started 30 commits ahead of main and zero behind. Archived and fresh reviews passed 18 trials and 1,552 sample pairs each. All CSV hashes matched. No hardware input, Steam edits or game launch.
+- [Reset diagnostic](../../Docs/controls/evidence/reset-undo.md) reproduced lost Undo after a second Defaults. All 40 editable rows now pass the change preview, repeated reset, Undo and Discard checks. Virtual SDL preserved the face-button swap through Select+Start and repeated Defaults. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
+- Local logs include `Native/input/build/eve-sdl/timed recordings xzi9hiam/diagnostic.md` and `Native/input/build/eve-sdl/reset-undo-after-b588dc86ca7543b8a77ffe720d18080b.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

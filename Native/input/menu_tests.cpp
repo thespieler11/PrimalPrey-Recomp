@@ -207,6 +207,7 @@ void editAndRestart(const fs::path& root) {
     CHECK(d.menu.draft().sticks.invertStickY && !d.menu.canUndo());
     d.choose(SettingsRow::Apply);
     CHECK(d.session.paused() && d.menu.page() == Page::Pause && d.menu.savedGeneration() == 1);
+    CHECK(d.menu.changedRows(d.session.profile()).none() && d.menu.undoRows().none());
     d.pad.buttons.set(index(confirm));
     d.poll();
     CHECK(!d.session.paused() && d.menu.page() == Page::Gameplay);
@@ -465,6 +466,91 @@ void fractionalDeadzones() {
     std::cout << "190 fractional profile edits reached both adjacent steps and preserved Undo\n";
 }
 
+void changedRows() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    const auto& menu = d.menu;
+    const auto& applied = d.session.profile();
+    CHECK(menu.defaultsRows().none() && menu.undoRows().none());
+    for (std::size_t row = 0; row < index(SettingsRow::Test); ++row) {
+        d.go(row);
+        if (row < index(SettingsRow::FirstBinding)) {
+            d.tap(Control::Right);
+        } else {
+            d.tap(confirm);
+            for (std::size_t i = 0; i <= routeCount && menu.candidate() != Action::None; ++i)
+                d.tap(Control::Left);
+            CHECK(menu.candidate() == Action::None && menu.changedRows(applied).none());
+            d.tap(confirm);
+        }
+        ChangedRows expected;
+        expected.set(row);
+        CHECK(menu.changedRows(applied) == expected && menu.defaultsRows() == expected);
+        CHECK(menu.canUndo() && menu.undoRows() == expected);
+        d.choose(SettingsRow::Defaults);
+        CHECK(menu.changedRows(applied).none() && menu.defaultsRows().none() && menu.undoRows() == expected);
+        d.choose(SettingsRow::Defaults);
+        d.choose(SettingsRow::Undo);
+        CHECK(menu.changedRows(applied) == expected && !menu.canUndo() && menu.undoRows().none());
+        d.choose(SettingsRow::Discard);
+        CHECK(menu.changedRows(applied).none() && !menu.savedGeneration());
+        d.tap(confirm);
+        CHECK(menu.page() == Page::Controls);
+    }
+    ControllerProfile fractional;
+    fractional.sticks.moveDeadzone = std::nextafter(.20f, 1.f);
+    d.session.setProfile(fractional);
+    d.poll();
+    d.tap(Control::Down);
+    d.tap(confirm);
+    CHECK(menu.changedRows(applied).none() && menu.defaultsRows().count() == 1);
+    d.choose(SettingsRow::Defaults);
+    CHECK(menu.changedRows(applied)[index(SettingsRow::MoveDeadzone)]);
+    d.choose(SettingsRow::Defaults);
+    d.choose(SettingsRow::Undo);
+    CHECK(menu.draft().sticks.moveDeadzone == fractional.sticks.moveDeadzone && menu.changedRows(applied).none());
+    std::cout << index(SettingsRow::Test) << " editable rows matched Defaults, Undo and Discard, plus fractional reset\n";
+}
+
+void repeatedDefaults() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    d.choose(SettingsRow::Defaults);
+    const bool emptyUndo = d.menu.canUndo();
+    d.go(index(SettingsRow::MoveDeadzone));
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::WalkMode));
+    d.tap(Control::Right);
+    d.choose(SettingsRow::FirstBinding);
+    d.tap(Control::Left);
+    d.tap(confirm);
+    CHECK(d.menu.draft().bindings[0] == Action::None);
+    d.choose(SettingsRow::Defaults);
+    CHECK(d.menu.canUndo() && d.menu.draft().sticks.moveDeadzone == .20f &&
+          !d.menu.draft().toggleWalk && d.menu.draft().bindings[0] == Action::LegacyQ);
+    d.choose(SettingsRow::Defaults);
+    d.choose(SettingsRow::Undo);
+    const auto& restored = d.menu.draft();
+    const bool recovered = restored.sticks.moveDeadzone == .21f && restored.toggleWalk &&
+                           restored.bindings[0] == Action::None;
+    std::cout << "Defaults on unchanged profile offered Undo " << emptyUndo
+              << ", second Defaults preserved custom draft " << recovered << '\n';
+    CHECK(!emptyUndo && recovered && !d.menu.canUndo());
+    CHECK(!d.menu.savedGeneration() && d.session.profile().bindings[0] == Action::LegacyQ);
+
+    // Reaching defaults by hand can still leave a meaningful edit to undo.
+    d.choose(SettingsRow::Discard);
+    d.tap(confirm);
+    d.tap(Control::Right);
+    d.tap(Control::Left);
+    CHECK(d.menu.defaultsRows().none() && d.menu.undoRows()[index(SettingsRow::MoveDeadzone)]);
+    d.choose(SettingsRow::Defaults);
+    d.choose(SettingsRow::Undo);
+    CHECK(d.menu.draft().sticks.moveDeadzone == .21f && !d.menu.canUndo());
+}
+
 void heldAdjustments() {
     unsigned trials = 0, missed = 0;
     for (bool swap : {false, true}) for (bool stick : {false, true}) for (bool right : {false, true}) {
@@ -569,6 +655,8 @@ int main() {
         triggerRecovery();
         fractionalDeadzones();
         heldAdjustments();
+        repeatedDefaults();
+        changedRows();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";
     } catch (const std::exception& error) {

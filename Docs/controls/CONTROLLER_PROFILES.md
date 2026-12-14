@@ -65,6 +65,8 @@ The one-argument opener throws `ProfileRecoveryRequired` if it skips generations
 
 ### Default navigation
 
+Choosing Defaults when the draft already matches the defaults leaves Undo intact. The host can mark pending edits with `menu.changedRows(host.profile())` and preview the effects of Defaults and Undo with `menu.defaultsRows()` and `menu.undoRows()`. Each bit represents one editable row. Binding bits start at `index(SettingsRow::FirstBinding)` in logical route order. An empty pending edit set says nothing about whether a profile needs saving or migration. See the [reset diagnostic](evidence/reset-undo.md).
+
 Undo treats one continuous direction hold as one adjustment. It restores the exact value from before the hold, including a fractional deadzone. A sampled release or a reversal starts a separate edit. Select+Start stops repeats and preserves the draft. See the [held adjustment diagnostic](evidence/held-undo.md).
 
 Hold a direction to step immediately, then repeat after 350 ms and every 100 ms thereafter. The D-pad or arrow keys take priority over the movement stick. Small stick movements around a diagonal or the activation threshold keep the current direction steady. After Select+Start, release the direction and center the stick before navigating again. See the [menu timing diagnostic](evidence/menu-navigation.md).

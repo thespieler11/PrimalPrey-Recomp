@@ -532,6 +532,27 @@ void virtualHost() {
     CHECK(gameplayPrompts(host.menu().draft(), Action::LegacyQ).at(0).button == Control::East);
     CHECK(gameplayPrompts(host.profile(), Action::LegacyQ).at(0).button == Control::South);
     std::cout << "Virtual SDL preserved the swap preview across Select+Start and held Confirm\n";
+    ChangedRows swapped;
+    swapped.set(index(SettingsRow::FirstBinding)).set(index(SettingsRow::FirstBinding) + 1);
+    CHECK(host.menu().changedRows(host.profile()) == swapped && host.menu().defaultsRows() == swapped);
+    for (auto i = index(SettingsRow::FirstBinding); i < index(SettingsRow::Defaults); ++i)
+        tapPaused(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    CHECK(host.menu().row() == index(SettingsRow::Defaults));
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().changedRows(host.profile()).none() && host.menu().undoRows() == swapped);
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    CHECK(!tick() && host.menu().undoRows() == swapped);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH); // repeat Defaults after releasing the pair
+    CHECK(host.menu().defaultsRows().none() && host.menu().undoRows() == swapped);
+    tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().draft().bindings == swap.profile.bindings && host.menu().undoRows().none());
+    CHECK(host.menu().changedRows(host.profile()) == swapped && !host.menu().savedGeneration());
+    std::cout << "Virtual SDL restored both bindings after Select+Start and repeated Defaults\n";
     tapPaused(SDL_GAMEPAD_BUTTON_EAST);
     tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);
     CHECK(host.menu().page() == Page::Pause && host.menu().row() == index(PauseRow::Resume));

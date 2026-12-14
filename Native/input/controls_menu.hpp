@@ -16,6 +16,9 @@ enum class SettingsRow {
 };
 enum class ConflictRow { Cancel, Share, Swap, Count };
 
+// One bit per editable row, including each binding in logical route order.
+using ChangedRows = std::bitset<index(SettingsRow::Test)>;
+
 enum class BindingEdit { Assign, Swap }; // Assign also covers Share and Unbound
 struct BindingPreview {
     ControllerProfile profile;
@@ -114,6 +117,9 @@ public:
     Page page() const { return page_; }
     std::size_t row() const { return row_; }
     const ControllerProfile& draft() const { return draft_; }
+    ChangedRows changedRows(const ControllerProfile& reference) const;
+    ChangedRows defaultsRows() const { return changedRows(ControllerProfile{}); }
+    ChangedRows undoRows() const { return undo_ ? changedRows(*undo_) : ChangedRows{}; }
     const std::optional<AnalogTest>& analogTest() const { return test_; }
     bool canUndo() const { return undo_.has_value(); }
     // On Binding and Conflict, position identifies the edited source.

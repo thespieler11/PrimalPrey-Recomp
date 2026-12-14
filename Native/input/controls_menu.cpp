@@ -142,6 +142,31 @@ void ControlsMenu::open(Page page, std::size_t row) {
     row_ = row;
 }
 
+ChangedRows ControlsMenu::changedRows(const ControllerProfile& reference) const {
+    // Compare stored values directly. Fractional settings can look identical
+    // at the editor's displayed precision but still change the response.
+    const auto& a = draft_.sticks;
+    const auto& b = reference.sticks;
+    ChangedRows rows;
+    rows.set(index(SettingsRow::MoveDeadzone), a.moveDeadzone != b.moveDeadzone);
+    rows.set(index(SettingsRow::LookDeadzone), a.lookDeadzone != b.lookDeadzone);
+    rows.set(index(SettingsRow::Yaw), a.yawPerSecond != b.yawPerSecond);
+    rows.set(index(SettingsRow::Pitch), a.pitchPerSecond != b.pitchPerSecond);
+    rows.set(index(SettingsRow::InvertY), a.invertStickY != b.invertStickY);
+    rows.set(index(SettingsRow::SwapSticks), a.swapSticks != b.swapSticks);
+    rows.set(index(SettingsRow::MoveCurve), a.moveCurve != b.moveCurve);
+    rows.set(index(SettingsRow::LookCurve), a.lookCurve != b.lookCurve);
+    rows.set(index(SettingsRow::LTRelease), draft_.triggers.left.release != reference.triggers.left.release);
+    rows.set(index(SettingsRow::LTPress), draft_.triggers.left.press != reference.triggers.left.press);
+    rows.set(index(SettingsRow::RTRelease), draft_.triggers.right.release != reference.triggers.right.release);
+    rows.set(index(SettingsRow::RTPress), draft_.triggers.right.press != reference.triggers.right.press);
+    rows.set(index(SettingsRow::WalkMode), draft_.toggleWalk != reference.toggleWalk);
+    rows.set(index(SettingsRow::CrouchMode), draft_.toggleCrouch != reference.toggleCrouch);
+    for (std::size_t i = 0; i < routeCount; ++i)
+        rows.set(first + i, draft_.bindings[i] != reference.bindings[i]);
+    return rows;
+}
+
 void ControlsMenu::adjust(bool increase, bool repeat) {
     auto& sticks = draft_.sticks;
     const auto set = [this, repeat](auto& target, auto value) {
@@ -315,6 +340,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
             if (undo_) draft_ = *undo_;
             undo_.reset();
         } else if (row_ == index(SettingsRow::Defaults)) {
+            if (defaultsRows().none()) return; // keep the previous Undo point
             undo_ = draft_;
             draft_ = ControllerProfile{};
         } else if (row_ == index(SettingsRow::Apply)) {
