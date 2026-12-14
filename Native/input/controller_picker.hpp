@@ -18,11 +18,13 @@ public:
     void reset();
     // Returns a single pulse on release of an isolated South press.
     std::optional<Device> update(const std::vector<PadSource>& sources);
+    // Button-down events can veto a pick, never complete one.
+    void observePress(Device device, bool south);
     bool ambiguous() const { return ambiguous_; }
 private:
     Backend backend_;
     std::vector<std::uint32_t> ids_;
-    std::optional<Device> pending_;
+    std::optional<Device> pending_, observed_;
     bool ready_ = false, ambiguous_ = false;
 };
 

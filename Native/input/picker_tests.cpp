@@ -120,6 +120,14 @@ void trial() {
     TrialPicker duplicate(Backend::SDL3);
     CHECK(!duplicate.update(read(false, false)));
     refused([&] { duplicate.update(read(true, true)); });
+    TrialPicker hidden(Backend::SDL3);
+    CHECK(!hidden.update(read(false, false)));
+    CHECK(!hidden.update(read(false, true)));
+    SDL_Event tap{};
+    tap.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    tap.gbutton.which = owner.virtualId;
+    tap.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+    refused([&] { hidden.observe(tap); });
     TrialPicker picker(Backend::SDL3);
     CHECK(!picker.update(read(false, false)));
     CHECK(!picker.update(read(false, true)));

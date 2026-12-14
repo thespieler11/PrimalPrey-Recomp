@@ -9,6 +9,9 @@ void SDLDriver::setInterrupted(Interruption reason, bool present) {
 }
 
 bool SDLDriver::handleEvent(const SDL_Event& event) {
+    if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+        host_.notePickPress({Backend::SDL3, event.gbutton.which},
+                            event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
     const bool lost = handleSDLInputEvent(host_, event);
     if (lost || event.type == SDL_EVENT_GAMEPAD_REMOVED ||
         event.type == SDL_EVENT_GAMEPAD_REMAPPED || event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)

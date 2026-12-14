@@ -23,6 +23,9 @@ public:
     void setInterrupted(Interruption reason, bool present);
     // Only while unselected. Never pass the same sample on to update().
     std::optional<Device> pick(const std::vector<PadSource>& pads);
+    void notePickPress(Device device, bool south) {
+        if (!blocked() && !selected()) picker_.observePress(device, south);
+    }
     // Forward button and mapping events before sampling the selected pad.
     void notePairPress(Device device, Control button);
     bool invalidate(Device device);

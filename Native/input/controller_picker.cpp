@@ -6,8 +6,20 @@ namespace pp::input {
 
 void ControllerPicker::reset() {
     ids_.clear();
+    observed_.reset();
     pending_.reset();
     ready_ = ambiguous_ = false;
+}
+
+void ControllerPicker::observePress(Device device, bool south) {
+    if (device.backend != backend_ || !device.valid()) return;
+    if (!south || (pending_ && pending_->id != device.id) ||
+        (observed_ && observed_->id != device.id)) {
+        pending_.reset();
+        ready_ = false;
+        ambiguous_ = true;
+    }
+    observed_ = device;
 }
 
 std::optional<Device> ControllerPicker::update(const std::vector<PadSource>& sources) {
@@ -38,11 +50,14 @@ std::optional<Device> ControllerPicker::update(const std::vector<PadSource>& sou
         for (const auto& source : sources) ids_.push_back(source.device.id);
     }
 
+    const auto observed = observed_;
+    observed_.reset();
     std::optional<Device> pressed;
     for (const auto& source : sources) {
         const auto buttons = source.pad.buttons;
         if (buttons.none()) continue;
-        if (pressed || (pending_ && pending_->id != source.device.id) ||
+        if (pressed || (observed && observed->id != source.device.id) ||
+            (pending_ && pending_->id != source.device.id) ||
             buttons.count() != 1 || !buttons[index(Control::South)]) {
             pending_.reset();
             ready_ = false;

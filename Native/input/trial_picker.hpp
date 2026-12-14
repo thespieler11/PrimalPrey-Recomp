@@ -70,13 +70,18 @@ public:
         }
         return chosen_;
     }
-    void observe(const SDL_Event& event) const {
+    void observe(const SDL_Event& event) {
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED || event.type == SDL_EVENT_GAMEPAD_REMAPPED ||
             event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
             throw std::runtime_error("SDL endpoint changed during selection or trial");
-        if (chosen_ && event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-            event.gbutton.which != roster_[*chosen_].id)
+        if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return;
+        if (!chosen_) {
+            picker_.observePress({Backend::SDL3, event.gbutton.which},
+                                 event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
+            if (picker_.ambiguous()) throw std::runtime_error("Ambiguous button events during selection");
+        } else if (event.gbutton.which != roster_[*chosen_].id) {
             throw std::runtime_error("Another controller sent a button event during trial");
+        }
     }
     const char* phase() const { return phase_.c_str(); }
 private:

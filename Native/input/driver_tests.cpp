@@ -119,6 +119,20 @@ void virtualPads() {
     attach(owner);
     attach(second);
     CHECK(!tick());
+    // The mirrored South tap ends before either selection snapshot.
+    press(owner, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    press(owner, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.ambiguous());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && !host.selected());
+    // A brief reserved button on the same device also cancels a pending pick.
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick());
+    press(second, SDL_GAMEPAD_BUTTON_START, true);
+    press(second, SDL_GAMEPAD_BUTTON_START, false);
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && !host.selected());
     // Relinquish the fixture's first handle. The driver owns the remaining
     // reference while choosing and must drop it when the other pad wins.
     SDL_CloseGamepad(owner.device);
