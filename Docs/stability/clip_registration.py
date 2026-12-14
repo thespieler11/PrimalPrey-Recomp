@@ -3,6 +3,60 @@ from collections import Counter
 from math import isfinite
 from struct import pack, unpack
 
+from capstone import CS_AC_WRITE
+from capstone.x86_const import X86_OP_MEM, X86_REG_EBP
+
+from clip_records import submission_edges
+
+
+def normal_returns(ops, blocked=()):
+    """Reachable normal returns with both branch outcomes and opaque returning calls."""
+    edges = submission_edges(ops)
+    seen = set(blocked)
+    pending = [ops[0].address]
+    exits = set()
+    while pending:
+        pc = pending.pop()
+        if pc in seen:
+            continue
+        if pc not in edges:
+            raise ValueError('Unreviewed descriptor callback exit')
+        seen.add(pc)
+        if not edges[pc]:
+            exits.add(pc)
+        pending.extend(edges[pc])
+    return exits
+
+
+def check_overrides(decode, callbacks):
+    # The base result is held in a frame local across the conditional edits.
+    wrappers = ((0x4CCB36, 0x4CCB53, 0x4CCC46, 0x4CCC56),
+                (0x4BCE82, 0x4BCEA2, 0x4BCFA3, 0x4BCFB3),
+                (0x4CC3F3, 0x4CC40D, 0x4CC4BF, 0x4CC4CF))
+    expected = Counter({0x40B584: 15, 0x4D93A0: 1, 0x4DB581: 1})
+    expected.update(a for a, _, _, _ in wrappers)
+    if callbacks != expected:
+        raise ValueError('Review descriptor overrides')
+    for start, call, reload, end in wrappers:
+        ops = decode(start, end+1)
+        sites = {i.address: i.mnemonic+' '+i.op_str for i in ops}
+        stores = {i.address for i in ops if i.address > call for op in i.operands
+                  if op.type == X86_OP_MEM and op.access & CS_AC_WRITE
+                  and op.mem.base == X86_REG_EBP and -4-op.size < op.mem.disp < 0}
+        if (sites.get(call) != 'call 0x40b584' or stores != {call+5}
+                or sites.get(call+5) != 'mov dword ptr [ebp - 4], eax'
+                or sites.get(reload) != 'mov eax, dword ptr [ebp - 4]'
+                or normal_returns(ops) != {end}
+                or any(normal_returns(ops, (pc,)) for pc in (call, call+5, reload))):
+            raise ValueError(f'Review base descriptor result at {start:08X}')
+    other = decode(0x4D93A0, 0x4D97F6)
+    alternate = {i.address for i in other if i.mnemonic == 'mov'
+                 and i.op_str == 'word ptr [eax + 0x58], 1'}
+    if (alternate != {0x4D94CF, 0x4D95CE} or normal_returns(other) != {0x4D97F5}
+            or normal_returns(other, alternate)):
+        raise ValueError('Review alternate descriptor selection')
+    print('Three wrappers reload the base result. A fourth sets +58 to 1 on both routes.')
+
 
 def face_route(index, first, second, selector=-1):
     """Model the finite-input case from 004BF4B5 through the 00504366 gate.
@@ -29,8 +83,7 @@ def check_registration(decode, word):
            for t in tables):
         raise ValueError('Review object list dispatch')
     callbacks = Counter(word(t+0x24) for t in tables)
-    if callbacks[0x40B584] != 15 or len(callbacks) != 6:
-        raise ValueError('Review descriptor overrides')
+    check_overrides(decode, callbacks)
 
     def verify(start, end, expected):
         ops = decode(start, end)
@@ -47,6 +100,7 @@ def check_registration(decode, word):
         0x413CFA: 'push 1', 0x413CFF: 'call 0x40e9c6'})
     verify(0x424F10, 0x424F61, {
         0x424F2B: 'and eax, 2', 0x424F42: 'call dword ptr [edx + 0x24]'})
+    verify(0x4DB581, 0x4DB595, {0x4DB58F: 'xor eax, eax'})
     verify(0x40D46C, 0x40D5BD, {
         0x40D4FF: 'push 0', 0x40D50E: 'call 0x59ac8a', 0x40D515: 'jne 0x40d58e',
         0x40D524: 'call 0x40f950', 0x40D530: 'call 0x40ee14',

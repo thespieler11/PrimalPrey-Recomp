@@ -16,7 +16,17 @@ These are static paths in the pinned image, using the matching x86 libraries on 
 | Descriptor | The base constructor at 00409BC4–C05 requests 6C bytes and stores the result of descriptor initialization at object +110. The base +24 method 0040B584 returns that pointer through 0040B9C6–F6. It is reused across calls while the field stays fixed. |
 | Queue key | 00509CF9 places the returned descriptor in packet +0 before top-level submission. The first submission arm publishes the descriptor as queue +6C and its child pointer array as +74. The resolver compares these descriptor addresses. See [queue provenance](EVE_QUEUE.md). |
 
-The [static checker](clip_registration.py) examines 20 candidate tables sharing initializer 00409C4A at +80. All 20 point to 0040D46C at +44 and 0040D7E4 at +50. Fifteen use 0040B584 at +24. The other five require separate checks. This count does not identify either runtime object.
+The [static checker](clip_registration.py) examines 20 candidate tables sharing initializer 00409C4A at +80. All 20 point to 0040D46C at +44 and 0040D7E4 at +50. Fifteen use 0040B584 at +24. The other five have these effects. This count does not identify either runtime object.
+
+| +24 implementation | Return and submission consequences |
+| --- | --- |
+| 004CCB36 | Calls the base at 004CCB53. When object +1AC is 1, sets descriptor +58 to 1 and +5A to 0. This moves the object to the alternate arm. |
+| 004BCE82 | Calls the base at 004BCEA2. When object +1CC is 1, writes +5A = 1 at 004BCF76. A descriptor still on the ordinary arm then needs the static gate. |
+| 004CC3F3 | Calls the base at 004CC40D. With signed object +1C8 above −1, sets +58 and +5A to 1. |
+| 004D93A0 | Every local normal return passes 004D94CF or 004D95CE. Both set +58 to 1 through the descriptor getter. The two +5A values are 1 and 3. The final getter call is 004D97E1. |
+| 004DB581 | Returns zero. The top-level loop skips null results. |
+
+For each of the first three, removing the base call, its immediate result store or the final reload independently cuts every normal return path. The only explicit frame-relative write overlapping that local after the base call is the result store. This supports a shared key even when the wrapper edits the descriptor. It assumes returning calls, ordinary stack checks and no indirect replacement. The [alternate arm](EVE_QUEUE.md#alternate-arm-and-packet-lifetime) can forward descendants even though it lacks the reviewed append.
 
 ### How attachment affects duplicates
 

@@ -138,3 +138,5 @@ No actual duplicate, removal failure, live callback, child ID, weights or dimens
 ### Assumptions
 
 The identity exclusion needs unchanged scratch attribution, uncached submission, marks and box. It does not exclude an earlier nested submission. Started checking the five +24 overrides. Three contain direct calls to 0040B584. Next distinguish which preserve the returned descriptor, scale and child list, and which bypass the base path.
+
+Follow-up to 85f54ca. Three overrides must reload the base pointer on ordinary local returns. The fourth sets +58 to 1 and the fifth returns null. The static and runtime checks and 157 tests passed. The actual class and any indirect field changes remain unknown. Next trace the input record behind the attachment weights and face index at 004BF4B5.

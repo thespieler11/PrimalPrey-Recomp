@@ -1,11 +1,21 @@
 """Synthetic inputs for the attachment selector and top-level control."""
 from unittest import TestCase
 
-from clip_registration import face_route
+from clip_image import decoder
+from clip_registration import face_route, normal_returns
 from Docs.stability.clip_stream import top_level_control
 
 
 class RegistrationChecks(TestCase):
+    def test_both_arms_must_be_blocked_to_exclude_return(self):
+        # Two conditional routes converge on RET at byte 6.
+        ops = list(decoder().disasm(bytes.fromhex('7403 90 eb01 90 c3'), 0))
+        self.assertEqual(normal_returns(ops, (2,)), {6})
+        self.assertEqual(normal_returns(ops, (5,)), {6})
+        self.assertEqual(normal_returns(ops, (2, 5)), set())
+        with self.assertRaisesRegex(ValueError, 'exit'):
+            normal_returns(list(decoder().disasm(bytes.fromhex('7403 c3'), 0)))
+
     def test_zero_pair_only_changes_first_weight(self):
         (first, second), selected = face_route(0, -0.0, 0.0)
         self.assertAlmostEqual(first, 0.001)
