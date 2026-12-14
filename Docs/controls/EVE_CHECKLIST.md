@@ -2,7 +2,7 @@
 
 ## Verified
 
-The [nine-run reviewer](../../Native/input/check_trials.py) passed synthetic XInput and SDL sets on Mac. Virtual SDL pads exercised selection, Pause and reconnect. Recovery review checks raw axes even while paused. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate.
+The [nine-run reviewer](../../Native/input/check_trials.py) checked both synthetic sets together on Mac and refused a second XInput set in place of SDL. Virtual SDL pads exercised selection, Pause and reconnect. Recovery review checks raw axes even while paused. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate.
 
 ## Not verified
 
@@ -15,5 +15,5 @@ Windows builds of these changes, actual pad identity, effective Steam bindings a
 - [ ] **Five launches** — Select alone, Start alone, Select then add Start, Start then add Select, both together. Hold each pair for about two seconds. Expect Mission once on standalone Select release, Pause once for every Start trial and no other session action. Watch Steam throughout.
 - [ ] **Three launches** — Slowly squeeze LT, add RT, release LT then RT. Separately sweep each stick from center to up, clockwise around the rim back to up, then center. Keep the other controls at rest.
 - [ ] **Recovery** — Switch to [`--xinput --recover "H:\Controls Trials"`](MONITOR.md#integrated-host-recovery). Keep sticks and triggers at rest throughout. Tap south twice with a pause between taps for pick and Resume. Hold Select, add Start for two seconds, release, then tap south. Disconnect at rest for two seconds and reconnect. Repeat the two south taps, then tap Select alone.
-- [ ] Record `absent`, `seen` or `unobserved` for every run, including recovery. Use the same build for recording and review. Check all nine with `python Native/input/check_trials.py "H:\Controls Trials\trials.csv"`. Repeat in a separate folder with `--sdl` and the same pad and layout.
+- [ ] Record `absent`, `seen` or `unobserved` for every run, including recovery. Use the same build for recording and review. Check all nine with `python Native/input/check_trials.py "H:\Controls Trials\trials.csv"`. Repeat with `--sdl` in `H:\SDL Trials` on the same pad and layout. Append `--sdl "H:\SDL Trials\trials.csv"` to the review command for the [18-run comparison](MONITOR.md#reviewing-the-complete-set).
 - [ ] Restore the saved layout, override and launch options even after a failure. Report build, pad model, connection, layout, backend, slot or ordinal, run IDs and first failure. Retain partial runs locally. Launcher transitions and gameplay still need a separately approved test.

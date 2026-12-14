@@ -1,5 +1,7 @@
 """All data and visibility observations here are synthetic."""
+from contextlib import redirect_stdout
 import csv
+import io
 from pathlib import Path
 import tempfile
 import unittest
@@ -90,6 +92,27 @@ class ReviewTests(unittest.TestCase):
             trigger.write_text(data)
             with self.assertRaisesRegex(ValueError, "triggers .*different backend"):
                 review(path)
+
+    def test_both_backends(self):
+        def sheet(sdl):
+            return fixture(Path(tempfile.mkdtemp(prefix="backend ", dir=Path.cwd())), sdl)
+        first, second = sheet(False), sheet(True)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            review(first, sdl=second)
+        self.assertIn("keyboard absent on all 18", out.getvalue())
+        self.assertEqual(out.getvalue().count("1.520 s"), 6)
+        for left, right, why in [(first, first, "separate"), (second, first, "expected XInput"),
+                                 (first, sheet(False), "expected SDL")]:
+            with self.assertRaisesRegex(ValueError, why):
+                review(left, sdl=right)
+        # No successful first-set output if the other sheet reports a popup.
+        first.write_text(first.read_text().replace("pad-0", "pad-999"))
+        second.write_text(second.read_text().replace("pad-8,absent", ",seen"))
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaisesRegex(ValueError, "recovery keyboard seen"):
+            review(first, sdl=second)
+        self.assertEqual(out.getvalue(), "")
 
     def test_recovery_contract(self):
         parent = Path(tempfile.mkdtemp(prefix="synthetic recovery set ", dir=Path.cwd()))

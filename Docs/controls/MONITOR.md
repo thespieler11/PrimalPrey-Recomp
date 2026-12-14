@@ -38,7 +38,7 @@ The recorder now includes the selection method and session movement and rotation
 
 The recovery fixture held slight movement-stick X, camera-stick Y and LT input inside neutral for all 65 paired samples. Raw values remained visible while gameplay was suspended. The synthetic XInput driver agreed with the SDL virtual data within .0001 on sticks and .0021 on triggers. The reviewer rejected injected stick drift and trigger pressure on Pause and Resume.
 
-The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. It rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
+The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. The two-sheet command matched 18 synthetic trials and rejected a second XInput set in the SDL position. A synthetic popup on the second sheet stopped the review before any trial results printed. Single-sheet review rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
 
 ## Not verified
 
@@ -129,6 +129,14 @@ python Native/input/check_trials.py 'H:\Controls Trials\trials.csv'
 ```
 
 Only the full review checks all nine observations and requires a distinct recovery folder, a matching backend and the same initial XInput slot. A different slot after reconnect is allowed. The reviewer does not compare SDL instance IDs between processes. Check pad identity and the effective Steam layout directly. Both commands reject a reported keyboard popup before reading recordings.
+
+After both backends finish, check the two sheets together. Supply XInput first. The following command prints the run folders and results side by side. It requires both full sheets in separate folders and checks for the expected backend in each recording before printing results.
+
+```powershell
+python Native/input/check_trials.py 'H:\Controls Trials\trials.csv' --sdl 'H:\SDL Trials\trials.csv'
+```
+
+The two sets must satisfy the same gesture checks independently. Timings, measured travel and endpoint numbers can differ. Record the actual device and layout separately. The command cannot tell whether Steam loaded the same layout twice.
 
 ### Clint's eyes-on Play-Test
 

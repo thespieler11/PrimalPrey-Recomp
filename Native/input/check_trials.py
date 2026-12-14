@@ -32,24 +32,27 @@ def check_run(trial, rows, *, virtual=False):
     return endpoint, result
 
 
-def review(path, *, before_recovery=False):
+def load_sheet(path, before_recovery=False):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         expected = ALL_TRIALS if before_recovery else (*ALL_TRIALS, "recovery")
-        runs = review_paths(path.parent, stream, expected, before_recovery=before_recovery)
+        return review_paths(path.parent, stream, expected, before_recovery=before_recovery)
+
+
+def check_set(runs, expected_source=None):
     endpoint = None
+    results = {}
     for trial in ALL_TRIALS:
         run = runs[trial]
         try:
             current, result = check_run(trial, read_rows(run))
+            if expected_source:
+                require(current[0] == expected_source, f"expected {expected_source}, got {current[0]}")
             require(endpoint in (None, current), "different backend or selection across trials")
             endpoint = current
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
             raise ValueError(f"{trial} ({run.parent.name}): {exc}") from exc
-        print(run.parent.name, trial, result)
-    print("All eight picked trials and session motion matched on", *endpoint)
-    if before_recovery:
-        print("Partial review only. Recovery and its keyboard observation are still due.")
-    else:
+        results[trial] = result
+    if "recovery" in runs:
         run = runs["recovery"]
         try:
             source, picks, overlap = check_live(run)
@@ -60,8 +63,39 @@ def review(path, *, before_recovery=False):
                 require(endpoint[1] == f"slot_{picks[0]}", "initial slot changed before recovery")
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
             raise ValueError(f"recovery ({run.parent.name}): {exc}") from exc
-        print(run.parent.name, f"recovery IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s")
-        print("Nine trials matched. Observer marked keyboard absent on all nine.")
+        results["recovery"] = f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s"
+    return endpoint, results
+
+
+def review(path, *, before_recovery=False, sdl=None):
+    require(not (before_recovery and sdl), "both backends need full observation sheets")
+    # Check both observation sheets before opening any recording or printing
+    # results. A reported keyboard popup stops the whole handoff.
+    runs = load_sheet(path, before_recovery)
+    if sdl:
+        other = load_sheet(sdl)
+        require(path.parent.resolve() != sdl.parent.resolve(), "use separate backend folders")
+        reports = []
+        for source, files in (("XInput_live", runs), ("SDL_live", other)):
+            try:
+                reports.append(check_set(files, source))
+            except ValueError as exc:
+                raise ValueError(f"{source} sheet: {exc}") from exc
+        (endpoint, first), (second, last) = reports
+        print(f"Trial | XInput {endpoint[1]} | SDL {second[1]}")
+        for trial in first:
+            print(trial, runs[trial].parent.name + " " + first[trial],
+                  other[trial].parent.name + " " + last[trial], sep=" | ")
+        print("Both backends matched all nine trials. Observer marked keyboard absent on all 18.")
+    else:
+        endpoint, results = check_set(runs)
+        for trial, result in results.items():
+            print(runs[trial].parent.name, trial, result)
+        print("All eight picked trials and session motion matched on", *endpoint)
+        if before_recovery:
+            print("Partial review only. Recovery and its keyboard observation are still due.")
+        else:
+            print("Nine trials matched. Observer marked keyboard absent on all nine.")
     print("Confirm Steam routing, pad identity and physical disconnect separately.")
     return endpoint
 
@@ -69,9 +103,11 @@ def review(path, *, before_recovery=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("observations", type=Path, help="filled trials.csv beside the run directories")
-    parser.add_argument("--before-recovery", action="store_true", help="check only the initial eight runs")
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--sdl", type=Path, help="second full sheet for SDL, with XInput first")
+    options.add_argument("--before-recovery", action="store_true", help="check only the initial eight runs")
     args = parser.parse_args()
     try:
-        review(args.observations, before_recovery=args.before_recovery)
+        review(args.observations, before_recovery=args.before_recovery, sdl=args.sdl)
     except (OSError, ValueError, csv.Error) as exc:
         sys.exit(str(exc))
