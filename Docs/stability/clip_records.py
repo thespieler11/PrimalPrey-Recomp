@@ -66,8 +66,8 @@ def check_records(decode):
         print(f'{name} writes {len(writes)} record bytes, none at +228..+22F.')
 
 
-def copy_fields(block):
-    """Recover adjacent dword load/store pairs between two record bases."""
+def copy_fields(block, width=4):
+    """Recover adjacent matched-width load/store pairs between two record bases."""
     result = {}
     for load, store in zip(block, block[1:]):
         if load.mnemonic != 'mov' or store.mnemonic != 'mov':
@@ -76,7 +76,7 @@ def copy_fields(block):
         dest, value = store.operands
         if (reg.type != X86_OP_REG or src.type != X86_OP_MEM
                 or dest.type != X86_OP_MEM or value.type != X86_OP_REG
-                or value.reg != reg.reg or src.size != 4 or dest.size != 4):
+                or value.reg != reg.reg or src.size != width or dest.size != width):
             continue
         if any(m.index or m.segment or not m.base for m in (src.mem, dest.mem)):
             continue
@@ -92,10 +92,13 @@ def check_settings(decode, read):
     """Join key names to their destination fields on the mode-2 copy path."""
     packet = copy_fields(decode(0x525FF3, 0x52600E))
     receiver = copy_fields(decode(0x4DC3F8, 0x4DC413))
+    packet.update(copy_fields(decode(0x52600E, 0x526019), 2))
+    receiver.update(copy_fields(decode(0x4DC413, 0x4DC41E), 2))
     for va, name, field, out, dest in (
             (0x52485C, 'gfx_shadowstatics', 0x9C, 0x70, 0x4284),
             (0x524881, 'gfx_shadowactors', 0x98, 0x74, 0x4288),
-            (0x5248A6, 'gfx_shadowtree', 0xA0, 0x78, 0x428C)):
+            (0x5248A6, 'gfx_shadowtree', 0xA0, 0x78, 0x428C),
+            (0x5248CB, 'gfx_shadowquality', 0xA4, 0x68, 0x427C)):
         load, _, addr = decode(va, va+14)
         key = load.operands[1]
         arg = addr.operands[1]

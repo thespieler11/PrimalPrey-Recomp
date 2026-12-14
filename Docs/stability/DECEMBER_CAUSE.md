@@ -14,6 +14,8 @@ Write M(a) for a four-byte load. A slot s contains the address of an (X,Y) pair.
 | Saved EDI | 00000260, independently 001AF840's value 1C80 divided by 12 decimal |
 | Fault | EIP 00528DCA, EDX and read address both 00000260 |
 
+The two outer direct returns identify the [2× gather](SHADOW_QUEUE.md#why-another-shadow-quality-can-change-the-fault-address). The base and 4× gathers use the same helper with different saved values.
+
 The loop has **628 submitted faces**. Face 608 is legal. The first edge has both X values above an ordinary limit. The second crosses it in decreasing order, placing the low slot on the right. With increasing order it is the other copy at 00528DDF that would use the saved ordinal, assuming the first succeeds. The same defect can therefore give two fault PCs. [Edge order](CLIP_REPLAY.md#edge-order-rules-out-equality-without-relying-on-the-setter) and [producer evidence](VERTEX_PRODUCER.md) explain why an ordinary 64 × 64 point set should miss this code.
 
 ## Not verified

@@ -6,7 +6,7 @@
 
 ### From key to receiver
 
-These are preferred hex addresses and offsets in the [pinned image](CLIP_IMAGE.md). Run `clip_image.py --trace` as described there. [The checker](clip_records.py) reads each NUL-terminated key through its pointer, checks the field address and joins the two sets of dword copies. Capstone and Ghidra agreed on 39 key-block, 53 export and 48 receiver instruction starts.
+These are preferred hex addresses and offsets in the [pinned image](CLIP_IMAGE.md). Run `clip_image.py --trace` as described there. [The checker](clip_records.py) reads each NUL-terminated key through its pointer, checks the field address and joins the two sets of dword copies. Capstone and Ghidra agreed on 52 key-block, 53 export and 48 receiver instruction starts.
 
 | Key | Pointer cell | Settings field | Mode 2 packet | Receiver | Test in queue |
 | --- | --- | --- | --- | --- | --- |
@@ -17,6 +17,22 @@ These are preferred hex addresses and offsets in the [pinned image](CLIP_IMAGE.m
 1. At `0052606F–90`, the outer object installs table 005C5598 and stores the result of the constructor at 00524260 in +8 on successful allocation. The member uses table 005C555C. Its +04 method pairs the key and field address at `0052485C–BA`. Slot +20 → 00524060 compares the name through 005739B0 (KERNEL32 lstrcmpiA). On equality it stores the MSVCRT atoi result through the fourth argument at 00524089. The adjacent +2C method formats a value in the opposite direction.
 2. `0047BA6A–85` passes 2 and the function's first argument to slot +14. The matching outer method 005263B0 forwards both to member +8's slot +14 → 00525F60. For mode 2 the copies at `00525FF3–0052600B` give the packet offsets above. The outer method can subsequently dispatch to a second member at +10 with the same arguments.
 3. `0047BA91–A3` also passes the packet to another receiver's +18. Then `0047BAC7–CE` forwards the same first argument to 0047AC71. At `0047AE38–48`, the arguments to +28 are 2, packet, 0. Table 005C4AE4 maps +28 to 004DC300. Mode 2 sets receiver +10 to 2. Case zero in table 004DC818 selects 004DC347. The stores at `004DC3F8–004DC40D` give the receiver fields. These are static table matches. Both intervening dispatches matter when checking for overrides.
+
+### Why another shadow quality can change the fault address
+
+All three renderers reach the **same** horizontal helper. The [saved settings](SETTINGS.md) have `gfx_shadowquality` = 1 in both profiles. This predicts the 2× table and both direct returns in the incident. It adds an independent explanation for the selected caller. It does not explain the extreme points.
+
+The key at pointer cell 00600054 is paired with settings +A4 at 005248CB–DF. The compare and parse method writes a dword. At 0052600E/15 the mode 2 exporter forwards only the low word to packet +68. At 004DC413/17 the parser copies that word to +427C. The selection at 004DC492–547 constructs the renderer stored at parser +472A0. The names below come from the PE type descriptors reached via each table's preceding dword. Addresses and displacements are hex.
+
+| Selector | Constructor → table | Class | Gather → fill | Fill return from polygon / gather return from fill | Word beside the right slot |
+| --- | --- | --- | --- | --- | --- |
+| 0 or fallback | 00528A80 → 005C5674 | CTexRen | 005296D3 → 00529310 | 0052932C / 0052981A | 12 × i + 8 |
+| 1 | 00528AD0 → 005C56A4 | CTex2XAARen | 00529933 → 00529457 | 00529473 / 00529A65 | i |
+| 2 | 00528BC0 → 005C56D4 | CTex4XAARen | 00529B53 → 00529595 | 005295B1 / 00529C86 | X of point two |
+
+Each fill reserves 5C bytes and saves EBX, ESI, EDI before calling 00528E70. Hence the neighbor is always **saved EDI** at fault ESP+40 for these calls. The caller determines its meaning. The base gather sets EDI to 8 at 005297B5, uses offsets −8, −4 and 0 to address the face, and adds 12 decimal at 00529824. For i = 608 this predicts 00001C88. The 2× gather [counts in EDI](CLIP_IMAGE.md). The 4× gather counts in **ESI** and keeps its offset at loop frame −8. At 00529C58/5B it loads X₂ into EDI and stores it in the point copy. EDI remains unchanged through the call at 00529C81. Thus even an apparently large read address could have this origin. It could also be readable.
+
+For an existing matching exception, check M(ESP+34) and M(ESP+AC) against the two return columns **before** interpreting EDX. On the 4× path use saved ESI at ESP+44 for i. On the base path use M(loop frame −4). Read the loop frame from ESP+A8. The [December offsets and 52-byte decision](DECEMBER_CAUSE.md#smallest-read-only-decision-on-eve) are specific to the 2× frame. The scale getters and limits also vary with the renderer, so no alternate outcome follows from replaying unchanged coordinates. A quality switch would leave the common defect in place. Keep the planned settings unchanged.
 
 ### From receiver to shadow pass
 

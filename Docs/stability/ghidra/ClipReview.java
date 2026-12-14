@@ -11,6 +11,7 @@ public class ClipReview extends GhidraScript {
     private static final Set<Integer> DETAIL = Set.of(
         0x528d14, 0x528d21, 0x528d3c, 0x528d44, 0x528db3, 0x528dc2, 0x528dca,
         0x528ddc, 0x528ddf, 0x5290ed, 0x5290f4, 0x529105, 0x529107,
+        0x5297b5, 0x529824, 0x529c40, 0x529c58, 0x529c8f, 0x529c90,
         0x528fc8, 0x529473, 0x52948b, 0x5299a6, 0x5299b5, 0x529faf, 0x529fbc);
 
     private int reviewBlock(String label, int pc, int end) throws Exception {
@@ -51,9 +52,17 @@ public class ClipReview extends GhidraScript {
         reviewBlock("Height", 0x529fa0, 0x529fc5);
         reviewBlock("Constructor", 0x513ca0, 0x513ce3);
         reviewBlock("Queue", 0x502dcc, 0x503073);
-        reviewBlock("Keys", 0x52485c, 0x5248cb);
+        reviewBlock("Keys", 0x52485c, 0x5248f0);
         reviewBlock("Packet", 0x525f60, 0x52602a);
         reviewBlock("Receiver", 0x4dc347, 0x4dc41e);
+        reviewBlock("Quality", 0x4dc41e, 0x4dc55a);
+        reviewBlock("BaseCtor", 0x528a80, 0x528ab5);
+        reviewBlock("DoubleCtor", 0x528ad0, 0x528b42);
+        reviewBlock("QuadCtor", 0x528bc0, 0x528c32);
+        reviewBlock("BaseGather", 0x5297a4, 0x52982e);
+        reviewBlock("BaseSave", 0x529310, 0x52932c);
+        reviewBlock("QuadGather", 0x529b53, 0x529c9a);
+        reviewBlock("QuadSave", 0x529595, 0x5295b1);
         reviewBlock("Root", 0x512e30, 0x5131e8);
         reviewBlock("Fill", 0x529457, 0x529595);
         reviewBlock("Scan", 0x50aa89, 0x50ac17);
