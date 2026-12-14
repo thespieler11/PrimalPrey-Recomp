@@ -2,6 +2,10 @@
 
 ## Verified
 
+### Gameplay prompt data
+
+The [controller prompt diagnostic](evidence/controller-prompts.md) followed each prompt through synthetic XInput and virtual SDL. Both the default and remapped profiles produced the expected action or direction on all 37 ledger rows. This covers the data consumed by a future renderer. No glyphs or overlays were drawn.
+
 ### Controller selection
 
 The [XInput read failure diagnostic](evidence/xinput-slot-errors.md) covers a failed poll during selection and play. Any unreadable slot cancels discovery for that tick. A failed read of the chosen slot pauses play, clears the sample and requires selection and Resume again. The driver never switches to a second controller automatically.
@@ -106,6 +110,20 @@ Use [ControllerHost](../../Native/input/controller_host.hpp) directly when the e
 2. On the input thread, call `host.switchBackend(destination)`. A change returns true, clears selection and leaves the session paused. Requesting the current backend returns false without resetting the draft. An invalid enum throws before any change.
 3. Continue forwarding interruption reasons. While blocked, skip discovery and gameplay. Use `host.backend()` to route the next complete device list and subsequent samples through one adapter. Ignore old device events. Never forward a selection sample to gameplay.
 4. Wait for all digital controls to be released. Require a fresh south press and release to select the controller, resolve any outstanding recovery choice and require a separate Resume. The applied profile and its saved generation stay with the player. If the new pad has different drift, repeat [idle calibration](CONTROLLER_PROFILES.md#checking-idle-drift).
+
+### Resolving gameplay prompts
+
+Include [controller_prompts.hpp](../../Native/input/controller_prompts.hpp) and call `gameplayPrompts(host.profile(), action)` for the applied profile. Refresh cached prompts after profile selection or Apply. Resolve the physical positions to the player's chosen glyphs and localized labels separately. Keep paused menu navigation and controller selection on their own fixed controls.
+
+| Gesture | Information for the renderer |
+| --- | --- |
+| Button | Use the indicated physical button or trigger. Its gameplay duration depends on the action. |
+| Hold or Toggle | Show the active Walk or Crouch behavior alongside the assigned button. |
+| Release | Mission fires when Select is released. Start takes priority during overlap. |
+| Stick | Use the indicated stick and physical direction. Positive Y means up. Inversion is already accounted for. |
+| WheelRelease | Hold the indicated shoulder, aim the indicated stick at the one-based sector, then release the shoulder. Sectors start at the top and increase clockwise. Use the supplied sector count. |
+
+Keep all returned alternatives available. An empty list can mean an unbound action or a disabled camera axis. If yaw or pitch speed is zero, explain that setting instead of suggesting a rebind. The selector stick still works on the wheels. The lookup never polls devices, changes routing or emits a desktop command.
 
 ### Lower-level session
 

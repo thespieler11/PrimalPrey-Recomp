@@ -82,6 +82,8 @@ The [route table](../../Native/input/controller_profile.hpp) separates 11 direct
 
 ### Binding preview
 
+Use the [gameplay prompt lookup](CONTROLLER_SESSION.md#resolving-gameplay-prompts) with `preview.profile` to show proposed controls, `menu.draft()` to show accepted edits, and `host.profile()` for gameplay. Keep active hints unchanged until Apply.
+
 On Binding or Conflict, call `menu.previewBinding(BindingEdit::Assign)` for assignment, Share or Unbound. Use `BindingEdit::Swap` for Swap. An empty result means the choice changes nothing or is unavailable. Cancel leaves the current draft alone. Recompute when the selection changes.
 
 Use `changedSources` to highlight affected rows. For each index compare `menu.draft().bindings[i]` with `preview.profile.bindings[i]`. Resolve swapped stick clicks with `preview.profile.physical(i)`. The `lost` action bits identify actions losing their last controller source. The `restored` bits identify actions becoming available again. For a full summary before Apply, use `menu.draft().unassignedActions()`.

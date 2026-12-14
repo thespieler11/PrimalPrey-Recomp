@@ -2,11 +2,13 @@
 // The ledger is restricted to unquoted ASCII fields by the layout contract.
 #include "xinput_pad.hpp"
 #include "desktop_input.hpp"
+#include "controller_prompts.hpp"
 #ifdef PREY_INPUT_SDL
 #include "diagnostic_sdl.hpp"
 #include "sdl_desktop.hpp"
 #include "sdl_pad.hpp"
 #endif
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -63,7 +65,7 @@ std::string desktopOutput(Frame frame) {
     return output(result);
 }
 
-void checkDesktop(const std::string& original, const std::string& expected) {
+Action checkDesktop(const std::string& original, const std::string& expected) {
     struct Input {
         const char* name;
         Control key;
@@ -95,7 +97,8 @@ void checkDesktop(const std::string& original, const std::string& expected) {
         direct.begin({});
         direct.update(dt);
         direct.button(input.key, true);
-        const auto actual = desktopOutput(direct.update(dt));
+        const auto first = direct.update(dt);
+        const auto actual = desktopOutput(first);
         if (actual != expected) throw std::runtime_error("desktop received " + actual);
 #ifdef PREY_INPUT_SDL
         // Local values only. No event is posted to SDL or the system.
@@ -117,7 +120,9 @@ void checkDesktop(const std::string& original, const std::string& expected) {
         const auto result = desktopOutput(window.update(dt));
         if (result != expected) throw std::runtime_error("SDL desktop received " + result);
 #endif
-        return;
+        for (std::size_t i = 0; i < first.pressed.size(); ++i)
+            if (first.pressed[i]) return static_cast<Action>(i);
+        throw std::runtime_error("no action for prompt lookup");
     }
     throw std::runtime_error("unrecognized original input");
 }
@@ -175,6 +180,61 @@ ControllerFrame virtualSDL(DiagnosticSDL& fixture, ControllerSession& session, c
     return pollSDL(session, fixture.device, dt);
 }
 #endif
+
+// Follow the physical prompt and compare the resulting action with the
+// original ledger. No controller or desktop input leaves the test process.
+template<class Poll>
+void checkPrompts(Action action, const std::string& expected, Device device, Poll poll) {
+    for (bool remapped : {false, true}) {
+        ControllerProfile profile;
+        if (remapped) {
+            profile.sticks.swapSticks = profile.sticks.invertStickY = true;
+            profile.toggleWalk = profile.toggleCrouch = true;
+            auto first = profile.bindings.begin(), wheel = first + firstSlot;
+            std::rotate(first, first + 1, wheel);
+            std::rotate(wheel, wheel + 1, profile.bindings.end());
+        }
+        ControllerSession session(device);
+        session.setProfile(profile);
+        Pad pad;
+        pad.connected = true;
+        const auto tick = [&] { return poll(session, pad); };
+        tick();
+        if (!session.resume()) throw std::runtime_error("prompt fixture could not Resume");
+        tick();
+        const auto prompts = gameplayPrompts(session.profile(), action);
+        if (prompts.size() != 1) throw std::runtime_error("expected one physical prompt");
+        const auto& p = prompts.front();
+        if (p.button == Control::LT) pad.lt = 1;
+        else if (p.button == Control::RT) pad.rt = 1;
+        else if (p.button != Control::Count) pad.buttons.set(index(p.button));
+        const bool radial = p.gesture == PromptGesture::WheelRelease;
+        if (p.stick != PromptStick::None) {
+            auto& stick = p.stick == PromptStick::Left ? pad.left : pad.right;
+            stick = p.direction;
+            if (radial) {
+                if (!p.sector || p.sector > p.sectors) throw std::runtime_error("invalid wheel prompt");
+                const float angle = 6.28318530718f * (p.sector - 1) / p.sectors;
+                stick = {std::sin(angle), std::cos(angle)};
+            }
+        }
+        auto frame = tick();
+        if (radial || p.gesture == PromptGesture::Release) {
+            if (frame.gameplay.pressed.any() || frame.highlight != p.sector)
+                throw std::runtime_error("wrong highlight or early action");
+            pad.buttons.reset();
+            frame = tick();
+        }
+        if (output(frame) != expected) throw std::runtime_error("prompt led to the wrong output");
+        if (action == Action::Walk || action == Action::Crouch) {
+            pad.buttons.reset();
+            pad.lt = pad.rt = 0;
+            if (p.gesture != (remapped ? PromptGesture::Toggle : PromptGesture::Hold) ||
+                tick().gameplay.held[index(action)] != remapped)
+                throw std::runtime_error("wrong hold or toggle prompt");
+        }
+    }
+}
 
 template<class Poll>
 ControllerFrame perform(const std::string& intent, Device device, Poll poll) {
@@ -247,12 +307,14 @@ int main(int argc, char** argv) try {
             const auto start = line.find(',') + 1;
             const auto intent = line.substr(start, line.find(',', start) - start);
             const auto expected = line.substr(line.rfind(',') + 1);
-            checkDesktop(line.substr(0, start - 1), expected);
+            const auto action = checkDesktop(line.substr(0, start - 1), expected);
             const auto actual = output(perform(intent, slot, syntheticXInput));
             if (actual != expected) throw std::runtime_error("XInput received " + actual);
+            checkPrompts(action, expected, slot, syntheticXInput);
 #ifdef PREY_INPUT_SDL
             const auto other = output(perform(intent, instance, poll));
             if (other != expected) throw std::runtime_error("SDL received " + other);
+            checkPrompts(action, expected, instance, poll);
 #endif
         } catch (const std::exception& e) {
             std::cerr << line << " - " << e.what() << '\n';
@@ -264,7 +326,7 @@ int main(int argc, char** argv) try {
 #ifdef PREY_INPUT_SDL
     std::cout << ", SDL virtual gamepad and in-memory SDL desktop events";
 #endif
-    std::cout << '\n';
+    std::cout << "\n" << count * 2 << " default and remapped prompts followed per controller backend\n";
     return count == 37 && file.eof() ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

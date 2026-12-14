@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "controller_prompts.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -51,8 +52,17 @@ void remapEveryRoute() {
             CHECK(tick().pressed.none());
             Actions expected;
             if (action != Action::None) expected.set(id);
+            const auto hints = gameplayPrompts(s.profile(), action);
+            const bool unchanged = routes[position].initial == action;
+            CHECK(hints.size() == (action == Action::None ? 0u : unchanged ? 1u : 2u));
+            CHECK(gameplayPrompts(s.profile(), routes[position].initial).empty() == !unchanged);
+            unsigned matches = 0;
             if (direct) {
                 const auto control = routes[position].control;
+                for (const auto& hint : hints) {
+                    CHECK(hint.stick == PromptStick::None);
+                    if (hint.button == control) ++matches;
+                }
                 if (index(control) < index(Control::LT)) {
                     s.noteButtonPress(device, control);
                     s.noteButtonPress(device, control);
@@ -75,6 +85,11 @@ void remapEveryRoute() {
             } else {
                 const bool slots = position < firstExtra;
                 const auto sector = position - (slots ? firstSlot : firstExtra);
+                for (const auto& hint : hints) {
+                    CHECK(hint.gesture == PromptGesture::WheelRelease && hint.stick == PromptStick::Right);
+                    if (hint.button == (slots ? Control::LB : Control::RB) &&
+                        hint.sector == sector + 1 && hint.sectors == (slots ? 10u : 5u)) ++matches;
+                }
                 const auto angle = 6.28318530718f * static_cast<float>(sector) / (slots ? 10 : 5);
                 pad.buttons.set(index(slots ? Control::LB : Control::RB));
                 pad.right = {std::sin(angle), std::cos(angle)};
@@ -83,6 +98,7 @@ void remapEveryRoute() {
                 const auto release = tick();
                 CHECK(release.pressed == expected && release.held.none() && tick().pressed.none());
             }
+            CHECK(matches == expected.count());
             pad = centered();
             tick();
             pad.buttons.set(index(Control::Back)).set(index(Control::Start));
@@ -97,6 +113,45 @@ void remapEveryRoute() {
     }
     CHECK(accepted == 11 * 12 + 15 * 16);
     std::cout << accepted << " valid bindings, " << refused << " refused\n";
+    std::cout << "Prompts checked against " << accepted << " individual binding choices\n";
+}
+
+void promptCoverage() {
+    ControllerProfile p;
+    const auto prompts = [&](Action action) { return gameplayPrompts(p, action); };
+    for (auto action : {Action::None, Action::Confirm, Action::Cancel, Action::Count})
+        CHECK(prompts(action).empty());
+    CHECK(prompts(Action::Mission).at(0).button == Control::Back &&
+          prompts(Action::Mission).at(0).gesture == PromptGesture::Release);
+    CHECK(prompts(Action::Pause).at(0).button == Control::Start);
+    CHECK(prompts(Action::Settings).at(0).button == Control::Down);
+    p.sticks.yawPerSecond = 0;
+    CHECK(prompts(Action::LookLeft).empty() && prompts(Action::LookRight).empty());
+    CHECK(prompts(Action::LookUp).size() == 1 && prompts(Action::LookDown).size() == 1);
+    p.sticks.pitchPerSecond = 0;
+    CHECK(prompts(Action::LookUp).empty() && prompts(Action::LookDown).empty());
+    p.sticks.swapSticks = true;
+    for (std::size_t i = 0; i < routeCount; ++i)
+        p.bindings[i] = i < firstSlot ? Action::Walk : Action::Slot1;
+    p.validate();
+    const auto walk = prompts(Action::Walk), slots = prompts(Action::Slot1);
+    CHECK(walk.size() == firstSlot && slots.size() == routeCount - firstSlot);
+    for (std::size_t i = 0; i < walk.size(); ++i) {
+        CHECK(walk[i].gesture == PromptGesture::Hold && walk[i].button == p.physical(i));
+        CHECK(walk[i].stick == PromptStick::None);
+    }
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        const bool leftWheel = i < 10;
+        CHECK(slots[i].gesture == PromptGesture::WheelRelease && slots[i].stick == PromptStick::Left);
+        CHECK(slots[i].button == (leftWheel ? Control::LB : Control::RB));
+        CHECK(slots[i].sectors == (leftWheel ? 10u : 5u) && slots[i].sector == i % 10 + 1);
+    }
+    for (const auto& route : routes)
+        CHECK(prompts(route.initial).empty() == p.unassignedActions()[index(route.initial)]);
+    p.bindings.fill(Action::None);
+    for (const auto& route : routes) CHECK(prompts(route.initial).empty());
+    CHECK(prompts(Action::None).empty() && prompts(Action::Pause).size() == 1);
+    std::cout << "Prompt aliases, zero camera speeds, fixed controls and unbinding passed\n";
 }
 
 void thresholdRanges() {
@@ -306,6 +361,7 @@ void sharedAction() {
 
 int main() {
     remapEveryRoute();
+    promptCoverage();
     thresholdRanges();
     triggerEvents();
     toggles();

@@ -1,4 +1,5 @@
 #include "controller_host.hpp"
+#include "controller_prompts.hpp"
 #include "xinput_pad.hpp"
 #ifdef PREY_INPUT_SDL
 #include "diagnostic_sdl.hpp"
@@ -340,6 +341,9 @@ void virtualHost() {
     const auto share = host.menu().previewBinding(BindingEdit::Assign).value();
     const auto swap = host.menu().previewBinding(BindingEdit::Swap).value();
     CHECK(share.lost[index(Action::LegacyQ)] && swap.lost.none());
+    CHECK(gameplayPrompts(share.profile, Action::LegacyQ).empty());
+    CHECK(gameplayPrompts(share.profile, Action::Crouch).size() == 2);
+    CHECK(gameplayPrompts(swap.profile, Action::LegacyQ).at(0).button == Control::East);
     press(SDL_GAMEPAD_BUTTON_BACK, true);
     press(SDL_GAMEPAD_BUTTON_START, true);
     press(SDL_GAMEPAD_BUTTON_SOUTH, true);
@@ -353,6 +357,8 @@ void virtualHost() {
     tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(host.menu().draft().bindings == swap.profile.bindings);
     CHECK(host.profile().bindings[0] == Action::LegacyQ && !host.menu().canSwap());
+    CHECK(gameplayPrompts(host.menu().draft(), Action::LegacyQ).at(0).button == Control::East);
+    CHECK(gameplayPrompts(host.profile(), Action::LegacyQ).at(0).button == Control::South);
     std::cout << "Virtual SDL preserved the swap preview across Select+Start and held Confirm\n";
     tapPaused(SDL_GAMEPAD_BUTTON_EAST);
     tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);

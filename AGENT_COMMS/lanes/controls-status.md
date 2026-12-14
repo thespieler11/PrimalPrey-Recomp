@@ -162,6 +162,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Reproduced a false Swap offer and added [binding previews](../../Docs/controls/evidence/binding-preview.md). All 666 changes matched their previews and Undo restored the bindings. Virtual SDL kept a swap pending across Select+Start with Confirm held. Passed 25 default and 27 SDL CTest cases plus two timing and seven virtual recording tests.
 - Local diagnostics under ignored `Native/input/build/eve-sdl/` include `timed recordings fosz0yjd/diagnostic.md` and `binding-preview-after-4ece88a3c035468f9efb6d114054261e.txt`. No visual capture.
 
+### Overnight controller prompt follow-up
+
+- Started 23 commits ahead of main and zero behind. Archived offline review passed 18 trials and 1,552 paired samples. No physical input, Steam edit or game launch.
+- Added [gameplay prompt data](../../Docs/controls/evidence/controller-prompts.md). Synthetic XInput and virtual SDL each followed 74 default and remapped prompts. Profile tests covered 372 legal binding choices. Passed 12 targeted default and 14 targeted SDL checks.
+- Local diagnostic captures under ignored `Native/input/build/` include `eve-default/controller-prompts-b25b44f395ed4a9fba0a6717f0a6bac0.txt`, `eve-sdl/controller-prompts-70fc517aee594bafa5213e0f25485c17.txt` and `eve-sdl/replay-46d9c231a9724e01a399ddc8fe6cd5ea.md`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
