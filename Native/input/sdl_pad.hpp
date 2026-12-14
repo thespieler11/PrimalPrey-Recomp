@@ -5,6 +5,17 @@
 
 namespace pp::input {
 
+inline constexpr SDL_GamepadButton sdlButtons[] = {
+    SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
+    SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
+    SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
+    SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK,
+    SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+    SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+    SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT
+};
+static_assert(sizeof(sdlButtons) / sizeof(*sdlButtons) == index(Control::LT));
+
 template<class ReadAxis, class ReadButton>
 Pad decodeSDL(ReadAxis read, ReadButton pressed) {
     Pad p;
@@ -13,18 +24,8 @@ Pad decodeSDL(ReadAxis read, ReadButton pressed) {
     p.right = {axis(read(SDL_GAMEPAD_AXIS_RIGHTX)), -axis(read(SDL_GAMEPAD_AXIS_RIGHTY))};
     p.lt = read(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 32767.f;
     p.rt = read(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 32767.f;
-    constexpr SDL_GamepadButton buttons[] = {
-        SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST,
-        SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
-        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
-        SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK,
-        SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
-        SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN,
-        SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT
-    };
-    static_assert(sizeof(buttons) / sizeof(*buttons) == index(Control::LT));
     for (std::size_t i = 0; i < index(Control::LT); ++i)
-        p.buttons.set(i, pressed(buttons[i]));
+        p.buttons.set(i, pressed(sdlButtons[i]));
     return p;
 }
 

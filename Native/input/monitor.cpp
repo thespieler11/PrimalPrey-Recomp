@@ -60,19 +60,26 @@ public:
 };
 
 // The CSV is a snapshot format. Reject SDL recordings that would hide
-// transitions of either trial button, even if the final mask looks correct.
-struct PairAudit {
+// transitions or additional buttons, even if the final mask looks correct.
+struct ButtonAudit {
     Buttons downs, ups;
+    bool unsupported = false;
     void observe(Device device, const SDL_Event& event) {
         if (device.backend != Backend::SDL3 ||
             (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) ||
             event.gbutton.which != device.id) return;
         auto& seen = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? downs : ups;
-        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) seen.set(index(Control::Back));
-        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) seen.set(index(Control::Start));
+        for (std::size_t i = 0; i < index(Control::LT); ++i) {
+            if (event.gbutton.button == sdlButtons[i]) {
+                seen.set(i);
+                return;
+            }
+        }
+        unsupported = true; // includes Guide, never bind or forward it
     }
-    bool matches(const Pad& snapshot) {
-        const bool ok = (downs & ~snapshot.buttons).none() && (ups & snapshot.buttons).none();
+    bool matches(const Buttons& buttons) {
+        const bool ok = !unsupported && (downs & ~buttons).none() && (ups & buttons).none();
+        unsupported = false;
         downs.reset();
         ups.reset();
         return ok;
@@ -85,7 +92,7 @@ class Monitor {
     bool record;
     std::optional<ControllerSession> session;
     Device endpoint{};
-    PairAudit audit;
+    ButtonAudit audit;
     double elapsed = 0;
 public:
     Reading peak{};
@@ -118,7 +125,7 @@ public:
     }
 
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
-        require(audit.matches(pad), "Select or Start changed between samples. Repeat the trial more slowly.");
+        require(audit.matches(pad.buttons), "Unexpected SDL button or hidden transition. Review the layout.");
         Sample s;
         s.pad = pad;
         const auto f = mapper.update(s, seconds);
@@ -260,7 +267,7 @@ void exerciseController(DiagnosticSDL& fixture) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {} // clear any fixture setup events
     // Down and up both occur before polling. Only SDL's event queue sees them.
-    PairAudit audit;
+    ButtonAudit audit;
     auto transient = [&](SDL_GamepadButton key, bool down) {
         button(key, down);
         SDL_UpdateGamepads();
@@ -273,17 +280,41 @@ void exerciseController(DiagnosticSDL& fixture) {
         }
         require(saw, "Missing transient SDL button event");
     };
+    transient(SDL_GAMEPAD_BUTTON_WEST, true);
+    transient(SDL_GAMEPAD_BUTTON_WEST, false);
+    require(!audit.matches(readSDL(device).buttons), "Recorder missed an extra face button between snapshots");
+    require(poll().gameplay.pressed.none(), "Unexpected sampled face button");
+    SDL_Event extra{};
+    extra.gbutton.which = source.id;
+    for (auto type : {SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP}) {
+        extra.type = type;
+        for (std::size_t i = 0; i < index(Control::LT); ++i) {
+            extra.gbutton.button = static_cast<Uint8>(sdlButtons[i]);
+            Buttons visible;
+            visible.set(i, type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+            audit.observe(source, extra);
+            require(audit.matches(visible), "Recorder rejected visible SDL button");
+            visible.flip(i);
+            audit.observe(source, extra);
+            require(!audit.matches(visible), "Recorder missed a hidden SDL transition");
+        }
+        for (auto key : {SDL_GAMEPAD_BUTTON_GUIDE, SDL_GAMEPAD_BUTTON_MISC1}) {
+            extra.gbutton.button = static_cast<Uint8>(key);
+            audit.observe(source, extra);
+            require(!audit.matches({}), "Recorder accepted unsupported button");
+        }
+    }
     transient(SDL_GAMEPAD_BUTTON_BACK, true);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
     require(!readSDL(device).buttons.any(), "Expected neutral snapshot");
-    require(!audit.matches(readSDL(device)), "Recording would hide transient Select");
+    require(!audit.matches(readSDL(device).buttons), "Recording would hide transient Select");
     require(poll().gameplay.pressed[index(Action::Mission)], "Missed transient Select");
     require(poll().gameplay.pressed.none(), "Duplicated transient Select");
     transient(SDL_GAMEPAD_BUTTON_BACK, true);
     transient(SDL_GAMEPAD_BUTTON_START, true);
     transient(SDL_GAMEPAD_BUTTON_START, false);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
-    require(!audit.matches(readSDL(device)), "Recording would hide transient pair");
+    require(!audit.matches(readSDL(device).buttons), "Recording would hide transient pair");
     const auto fast = poll().gameplay;
     require(fast.requestPause && fast.pressed.count() == 1 && fast.pressed[index(Action::Pause)],
             "Missed transient Start or leaked Mission");
@@ -295,7 +326,7 @@ void exerciseController(DiagnosticSDL& fixture) {
     transient(SDL_GAMEPAD_BUTTON_START, true);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
     transient(SDL_GAMEPAD_BUTTON_START, false);
-    require(!audit.matches(readSDL(device)), "Recording would hide pair during drift");
+    require(!audit.matches(readSDL(device).buttons), "Recording would hide pair during drift");
     const auto recovery = poll().gameplay;
     require(recovery.requestPause && recovery.pressed.count() == 1 &&
             recovery.pressed[index(Action::Pause)], "Missed transient pair during drift");
@@ -306,9 +337,9 @@ void exerciseController(DiagnosticSDL& fixture) {
     require(session.resume(), "Drift recovery failed");
     poll();
     transient(SDL_GAMEPAD_BUTTON_START, true);
-    require(audit.matches(readSDL(device)) && poll().gameplay.requestPause, "Visible Start lost");
+    require(audit.matches(readSDL(device).buttons) && poll().gameplay.requestPause, "Visible Start lost");
     transient(SDL_GAMEPAD_BUTTON_START, false);
-    require(audit.matches(readSDL(device)), "Visible Start release rejected");
+    require(audit.matches(readSDL(device).buttons), "Visible Start release rejected");
     poll();
     require(session.resume(), "Visible Start recovery failed");
     poll();
@@ -466,13 +497,24 @@ void virtualPicked(Monitor& monitor) {
             "Expected one complete virtual Select-first recording");
 }
 
-void pumpRecovery(SDLDriver& driver) {
+std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
     SDL_UpdateGamepads();
     SDL_Event event{};
+    ButtonAudit audit;
+    const auto selected = driver.host().selected();
     while (SDL_PollEvent(&event)) {
+        if (selected) {
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                require(event.gbutton.which == selected->id, "Another controller active during recovery");
+            audit.observe(*selected, event);
+        }
         if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
             throw std::runtime_error("SDL mapping changed during recovery");
     }
+    const auto frame = driver.tick(seconds);
+    require(audit.matches(driver.host().sampledButtons().value_or(Buttons{})),
+            "Unexpected SDL button or hidden transition during recovery");
+    return frame;
 }
 
 void virtualRecovery(std::ostream& output) {
@@ -502,8 +544,7 @@ void virtualRecovery(std::ostream& output) {
                     SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, during(40,105)),
                     "Virtual recovery press failed");
         }
-        pumpRecovery(driver);
-        const auto frame = driver.tick(.020f);
+        const auto frame = tickRecovery(driver, .020f);
         const bool finished = trial.sample(driver.host(), frame, now);
         require(finished == (i == 245), "Unexpected virtual recovery result");
         now += std::chrono::milliseconds(20);
@@ -511,15 +552,14 @@ void virtualRecovery(std::ostream& output) {
 }
 
 #ifdef _WIN32
-template<class Driver, class Pump>
-void liveRecovery(std::ostream& output, const char* source, Driver& driver, Pump pump) {
+template<class Driver, class Tick>
+void liveRecovery(std::ostream& output, const char* source, Driver& driver, Tick tick) {
     using Clock = RecoveryCapture::Clock;
     auto previous = Clock::now();
     RecoveryCapture trial(output, source, previous);
     for (;;) {
-        pump();
         const auto now = Clock::now();
-        const auto frame = driver.tick(std::chrono::duration<float>(now - previous).count());
+        const auto frame = tick(driver, std::chrono::duration<float>(now - previous).count());
         previous = now;
         if (trial.sample(driver.host(), frame, Clock::now())) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
@@ -534,10 +574,11 @@ void recovery(const char* directory, bool fixture, bool sdl) {
     else if (sdl) {
         DiagnosticSDL session(true);
         SDLDriver driver;
-        liveRecovery(recording.file, "SDL_live", driver, [&] { pumpRecovery(driver); });
+        liveRecovery(recording.file, "SDL_live", driver, tickRecovery);
     } else {
         XInputDriver driver;
-        liveRecovery(recording.file, "XInput_live", driver, [] {});
+        liveRecovery(recording.file, "XInput_live", driver,
+                     [](XInputDriver& input, float seconds) { return input.tick(seconds); });
     }
 #else
     (void)sdl;
