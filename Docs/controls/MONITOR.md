@@ -22,6 +22,8 @@ On Mac, the SDL virtual run also saved [shortcut recordings](../../Native/input/
 
 The separate virtual session exercised LT, both triggers, RT and release. LT remained active at .50 after crossing its press threshold. [Trigger tests](../../Native/input/test_triggers.py) checked synthetic XInput and SDL rows, including dropped overlap, repeated edges, missing intermediate travel and hysteresis. The CLI accepted a synthetic sweep and rejected the archived virtual run as live evidence.
 
+The [SDL session fixture](CONTROLLER_SESSION.md) recovered short Select and Start taps from queued events when the snapshot was already neutral. The recorder separately checks whether the snapshots can represent those events. Its check rejected both hidden taps and accepted a visible Start press and release.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. No original game input or stability claim.
@@ -65,7 +67,7 @@ For the lead after approval, set the private monitor shortcut's launch options t
 --sdl --record "H:\Controls Trials" 0
 ```
 
-Each launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete run. SDL recording aborts on a selected-device removal, remap or Steam handle change event. Reconfirm the device and layout before starting a fresh trial. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
+Each launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete run. SDL recording aborts on a selected-device removal, remap or Steam handle change event. It also aborts if a queued Select or Start down or up contradicts the next snapshot. This includes a tap completed between samples. Repeat more slowly. The CSV remains a snapshot record. XInput has no event cross-check here. Reconfirm the device and layout before starting a fresh trial. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
 
 The extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
 

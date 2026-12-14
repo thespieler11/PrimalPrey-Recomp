@@ -85,12 +85,33 @@ public:
     }
 };
 
+// The CSV is a snapshot format. Reject SDL recordings that would hide
+// transitions of either trial button, even if the final mask looks correct.
+struct PairAudit {
+    Buttons downs, ups;
+    void observe(Device device, const SDL_Event& event) {
+        if (device.backend != Backend::SDL3 ||
+            (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) ||
+            event.gbutton.which != device.id) return;
+        auto& seen = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? downs : ups;
+        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) seen.set(index(Control::Back));
+        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START) seen.set(index(Control::Start));
+    }
+    bool matches(const Pad& snapshot) {
+        const bool ok = (downs & ~snapshot.buttons).none() && (ups & snapshot.buttons).none();
+        downs.reset();
+        ups.reset();
+        return ok;
+    }
+};
+
 class Monitor {
     Mapper mapper;
     std::ostream& output;
     bool record;
     std::optional<ControllerSession> session;
     Device endpoint{};
+    PairAudit audit;
 public:
     Reading peak{};
     int received = 0, edges = 0, pauses = 0;
@@ -118,9 +139,11 @@ public:
     void handleEvent(const SDL_Event& event) {
         if (session && handleSDLDeviceEvent(*session, event))
             throw std::runtime_error("Selected SDL device changed during recording");
+        if (session) audit.observe(endpoint, event);
     }
 
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
+        require(audit.matches(pad), "Select or Start changed between samples. Repeat the trial more slowly.");
         Sample s;
         s.pad = pad;
         const auto f = mapper.update(s, seconds);
@@ -259,6 +282,7 @@ void exerciseController(Session& fixture) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {} // clear any fixture setup events
     // Down and up both occur before polling. Only SDL's event queue sees them.
+    PairAudit audit;
     auto transient = [&](SDL_GamepadButton key, bool down) {
         button(key, down);
         SDL_UpdateGamepads();
@@ -267,23 +291,33 @@ void exerciseController(Session& fixture) {
             if (event.type == (down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP) &&
                 event.gbutton.which == source.id && event.gbutton.button == key) saw = true;
             handleSDLInputEvent(session, event);
+            audit.observe(source, event);
         }
         require(saw, "Missing transient SDL button event");
     };
     transient(SDL_GAMEPAD_BUTTON_BACK, true);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
     require(!readSDL(device).buttons.any(), "Expected neutral snapshot");
+    require(!audit.matches(readSDL(device)), "Recording would hide transient Select");
     require(poll().gameplay.pressed[index(Action::Mission)], "Missed transient Select");
     require(poll().gameplay.pressed.none(), "Duplicated transient Select");
     transient(SDL_GAMEPAD_BUTTON_BACK, true);
     transient(SDL_GAMEPAD_BUTTON_START, true);
     transient(SDL_GAMEPAD_BUTTON_START, false);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
+    require(!audit.matches(readSDL(device)), "Recording would hide transient pair");
     const auto fast = poll().gameplay;
     require(fast.requestPause && fast.pressed.count() == 1 && fast.pressed[index(Action::Pause)],
             "Missed transient Start or leaked Mission");
     poll();
     require(session.resume(), "Transient pause recovery failed");
+    poll();
+    transient(SDL_GAMEPAD_BUTTON_START, true);
+    require(audit.matches(readSDL(device)) && poll().gameplay.requestPause, "Visible Start lost");
+    transient(SDL_GAMEPAD_BUTTON_START, false);
+    require(audit.matches(readSDL(device)), "Visible Start release rejected");
+    poll();
+    require(session.resume(), "Visible Start recovery failed");
     poll();
     require(pair(true, false).pressed.none(), "Select not deferred");
     std::unique_ptr<char, decltype(&SDL_free)> raw(SDL_GetGamepadMapping(device), SDL_free);
