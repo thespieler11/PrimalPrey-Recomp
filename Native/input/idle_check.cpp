@@ -11,11 +11,10 @@ constexpr int beyondEditor = 101;
 
 int stickStep(float radius, float current) {
     if (radius <= current) return 0;
-    // Follow the editor's one-point increments. Equality is centered.
-    for (int percent = static_cast<int>(std::round(current * 100)) + 1; percent <= 95; ++percent) {
-        if (radius <= percent / 100.f) return percent;
-    }
-    return beyondEditor;
+    // Equality is centered. Pick the smallest editor step covering the
+    // measured radius, even if the saved setting is just below that step.
+    const auto step = std::lower_bound(deadzoneSteps.begin(), deadzoneSteps.end(), radius);
+    return step == deadzoneSteps.end() ? beyondEditor : static_cast<int>(step - deadzoneSteps.begin());
 }
 
 int triggerStep(float travel, TriggerThresholds thresholds) {

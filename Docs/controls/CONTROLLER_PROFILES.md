@@ -72,7 +72,7 @@ Press South alone to confirm a menu choice. A direction or another button presse
 | Gameplay | Start opens Pause. D-pad down opens Controls. Select stays fixed on Mission release. Start wins the pair. |
 | Pause | Up or down chooses Resume, Controls or Change Controller. South confirms. East keeps the game paused. |
 | Change Controller | Release all buttons, pick with south on the intended controller, then confirm Resume separately. The applied profile stays with the player. |
-| Controls | Up or down wraps. Left and right adjust deadzones by .01, camera speeds by 5 degrees per second, or turn inversion and stick swap off and on. South on a binding opens its choices. East discards the draft. |
+| Controls | Up or down wraps. Left and right move deadzones to the next whole percentage in that direction, adjust camera speeds by 5 degrees per second, or turn inversion and stick swap off and on. South on a binding opens its choices. East discards the draft. |
 | Test | West starts an idle check. North previews eligible suggestions in the draft. South resets the meters and clears advice. East returns to the same row. |
 | Binding | Cycle with directions. South accepts a candidate or previews a conflict. East backs out. Unbound appears after the last action. |
 | Conflict | Cancel is selected first. Share adds another source. Swap is offered for one existing source. East returns to the candidate. |
@@ -115,6 +115,8 @@ Choose Test in Controls, just after the last binding. From Move Deadzone, five U
 - Press east to return. Existing edits and Undo survive. Adjust and retest or choose Apply or Discard. Raw measurements stay out of the profile file.
 
 ### Checking idle drift
+
+If a saved deadzone falls between whole percentages, the editor preserves it until you make a change. From 31.6%, Left selects 31% and Right selects 32%. Undo restores 31.6%. When the stick needs a larger deadzone, calibration looks for the smallest whole percentage that covers the measured radius, including 95%. See the [fractional deadzone diagnostic](evidence/fractional-deadzones.md).
 
 An ordinary digital tap delivered between samples also interrupts idle sampling. A second button tapped alongside North blocks the calibration preview. Release the buttons and try again.
 

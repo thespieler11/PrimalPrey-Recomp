@@ -138,6 +138,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Reproduced [unintended Apply and interrupted idle sampling](../../Docs/controls/evidence/isolated-confirm.md). All 20 mixed-button cases left the test directory empty until a separate Apply. Passed 24 default and 26 SDL CTest cases, two timing tests and seven virtual recording tests.
 - Local diagnostics under ignored `Native/input/build/eve-sdl/` include `timed recordings 0fonpzd6/diagnostic.md`, `digital-before-6182a3c55e22433395fb9951582051f0.txt` and `digital-after-81b5820a91c34b5693525d87ddefefba.txt`. No visual capture.
 
+### Overnight fractional deadzone follow-up
+
+- Started nineteen commits ahead of main and zero behind. Archived and rebuilt offline reviews each passed 18/18 with 1,552 matching sample pairs and unchanged CSV hashes. No physical input, Steam edit or game launch.
+- Reproduced three [fractional deadzone failures](../../Docs/controls/evidence/fractional-deadzones.md). The editor and calibration now use the same steps. Both backend directions saved and reloaded 32% and 21% while retaining the original profile. Passed 24 default and 26 SDL checks, two timing tests and seven virtual recording tests.
+- Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `timed recordings fao0091s/diagnostic.md`, `fractional-before-b1671ef6d3614149b884dfffee2bcd99.txt` and `fractional-after-7f07b3374c00402baccde7f9012da937.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

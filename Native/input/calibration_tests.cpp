@@ -58,6 +58,28 @@ void boundaries() {
     std::cout << "96 stick and 91 trigger boundaries passed, including editor limits\n";
 }
 
+void fractionalBoundaries() {
+    ControllerProfile profile;
+    Pad pad;
+    pad.connected = true;
+    for (int percent = 95; percent > 0; --percent) {
+        const auto limit = percent / 100.f;
+        profile.sticks.moveDeadzone = std::nextafter(limit, 0.f);
+        profile.sticks.lookDeadzone = limit - .001f;
+        pad.left.x = pad.right.y = limit;
+        auto check = measure(pad, profile);
+        require(check.left.suggestedPercent == percent && check.right.suggestedPercent == percent,
+                "Fractional profile skipped a reachable deadzone");
+        pad.left.x = pad.right.y = std::nextafter(limit, 1.f);
+        check = measure(pad, profile);
+        for (const auto* reading : {&check.left, &check.right})
+            require(percent == 95 ? reading->advice == IdleAdvice::Limit
+                                  : reading->suggestedPercent == percent + 1,
+                    "Suggested deadzone would not center the stick");
+    }
+    std::cout << "95 fractional deadzone boundaries passed on both sticks at and above each limit\n";
+}
+
 void noise() {
     ControllerProfile profile;
     for (const int rate : {30, 60, 120, 240}) {
@@ -254,6 +276,7 @@ void previewSubsets() {
 int main() try {
     reservedCalibration();
     boundaries();
+    fractionalBoundaries();
     noise();
     invalid();
     previewSubsets();

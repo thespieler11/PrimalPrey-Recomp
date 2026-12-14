@@ -135,6 +135,31 @@ struct Fixture {
     }
 };
 
+void fractionalProfile(DiagnosticSDL& pad, const fs::path& root, Backend first) {
+    require(fs::create_directory(root), "Expected fresh player directory");
+    ControllerProfile initial;
+    initial.sticks.swapSticks = true;
+    initial.sticks.moveDeadzone = .316f;
+    initial.sticks.lookDeadzone = .206f;
+    initial.toggleCrouch = true;
+    saveProfile(root, initial);
+    const auto original = root / "pad-profile-1" / "controls.txt";
+    const auto before = contents(original);
+    Fixture f(pad, first, openControllerSettings(root));
+    f.pick();
+    f.preview();
+    f.tap(Control::East);
+    for (int i = 0; i < 3; ++i) f.tap(Control::Down);
+    f.tap(Control::South);
+    require(f.host.menu().savedGeneration() == 2 && contents(original) == before,
+            "Fractional calibration changed the original generation");
+    f.resumeCalibrated();
+    Fixture restored(pad, first == X ? S : X, openControllerSettings(root));
+    restored.pick();
+    restored.resumeCalibrated();
+    std::cout << root.filename() << " fractional profile calibrated to 32% and 21% and reloaded\n";
+}
+
 void run(DiagnosticSDL& pad, const fs::path& root, Backend first) {
     const auto second = first == X ? S : X;
     require(fs::create_directory(root), "Expected fresh player directory");
@@ -233,6 +258,8 @@ int main() try {
     pad.attach();
     run(pad, root / "XInput_synthetic-to-SDL_virtual", X);
     run(pad, root / "SDL_virtual-to-XInput_synthetic", S);
+    fractionalProfile(pad, root / "fractional-XInput-to-SDL", X);
+    fractionalProfile(pad, root / "fractional-SDL-to-XInput", S);
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

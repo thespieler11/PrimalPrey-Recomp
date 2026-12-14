@@ -319,6 +319,33 @@ void triggerRecovery() {
     CHECK(d.session.resume());
 }
 
+void fractionalDeadzones() {
+    for (int i = 0; i < 95; ++i) {
+        const float low = i / 100.f, high = (i + 1) / 100.f;
+        for (bool increase : {false, true}) {
+            Driver d;
+            ControllerProfile initial;
+            initial.sticks.moveDeadzone = increase ? high - .001f : low + .001f;
+            initial.sticks.lookDeadzone = increase ? std::nextafter(high, low) : std::nextafter(low, high);
+            d.session.setProfile(initial);
+            d.poll();
+            d.tap(Control::Down);
+            d.tap(confirm);
+            const auto key = increase ? Control::Right : Control::Left;
+            const auto expected = increase ? high : low;
+            d.tap(key);
+            CHECK(d.menu.draft().sticks.moveDeadzone == expected);
+            d.tap(Control::Down);
+            d.tap(key);
+            CHECK(d.menu.draft().sticks.lookDeadzone == expected);
+            d.choose(SettingsRow::Undo);
+            CHECK(d.menu.draft().sticks.lookDeadzone == initial.sticks.lookDeadzone);
+            CHECK(d.session.sticks().moveDeadzone == initial.sticks.moveDeadzone);
+        }
+    }
+    std::cout << "190 fractional profile edits reached both adjacent steps and preserved Undo\n";
+}
+
 void driftAndRetry(const fs::path& root) {
     Driver d{ControlsMenu(root)};
     d.pad.left.x = .22f;
@@ -353,6 +380,7 @@ int main() {
         cancelBeforeConfirm();
         isolatedApply(root / "isolated");
         triggerRecovery();
+        fractionalDeadzones();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";
     } catch (const std::exception& error) {

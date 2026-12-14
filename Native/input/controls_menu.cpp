@@ -123,8 +123,8 @@ void ControlsMenu::previewCalibration() {
         if (reading->advice == IdleAdvice::Keep) continue;
         const int percent = reading->suggestedPercent.value();
         switch (reading->setting) {
-        case SettingsRow::MoveDeadzone: candidate.sticks.moveDeadzone = percent / 100.f; break;
-        case SettingsRow::LookDeadzone: candidate.sticks.lookDeadzone = percent / 100.f; break;
+        case SettingsRow::MoveDeadzone: candidate.sticks.moveDeadzone = deadzoneSteps.at(percent); break;
+        case SettingsRow::LookDeadzone: candidate.sticks.lookDeadzone = deadzoneSteps.at(percent); break;
         case SettingsRow::LTRelease: candidate.triggers.left.release = percent; break;
         case SettingsRow::RTRelease: candidate.triggers.right.release = percent; break;
         default: throw std::logic_error("Unexpected calibration setting");
@@ -150,7 +150,13 @@ void ControlsMenu::adjust(bool increase) {
         target = value;
     };
     const auto deadzone = [increase](float value) {
-        return std::clamp(std::round(value * 100) + (increase ? 1 : -1), 0.f, 95.f) / 100;
+        const auto begin = deadzoneSteps.begin(), end = deadzoneSteps.end();
+        if (increase) {
+            const auto above = std::upper_bound(begin, end, value);
+            return above == end ? deadzoneSteps.back() : *above;
+        }
+        const auto atOrAbove = std::lower_bound(begin, end, value);
+        return atOrAbove == begin ? deadzoneSteps.front() : *(atOrAbove - 1);
     };
     const auto speed = [increase](float value) {
         return std::clamp(value + (increase ? 5 : -5), 0.f, 1080.f);

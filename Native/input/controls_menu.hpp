@@ -1,6 +1,7 @@
 #pragma once
 #include "controller.hpp"
 #include "profile_store.hpp"
+#include <array>
 #include <stdexcept>
 
 namespace pp::input {
@@ -14,6 +15,14 @@ enum class SettingsRow {
     WalkMode, CrouchMode, FirstBinding, Test = FirstBinding + routeCount, Undo, Defaults, Apply, Discard, Count
 };
 enum class ConflictRow { Cancel, Share, Swap, Count };
+
+// Profiles preserve arbitrary float deadzones. Compare against the same
+// values the editor writes, including at the two neighboring float values.
+inline constexpr auto deadzoneSteps = [] {
+    std::array<float, 96> steps{};
+    for (std::size_t i = 0; i < steps.size(); ++i) steps[i] = static_cast<float>(i) / 100.f;
+    return steps;
+}();
 
 // Physical ranges are independent of stick swap. The predicted response
 // uses the draft. No measurements are persisted or applied automatically.
