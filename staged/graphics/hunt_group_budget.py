@@ -9,15 +9,16 @@ from hunt_faces import camera_space, clip, in_map, origins, planes, unselected
 from hunt_groups import check_conversion
 from hunt_mesh import read_mesh
 from hunt_pitch import footprint, read_scene
+from hunt_placements import check_placement_path, summarize
 from hunt_sampling import sample_grid
-from hunt_shared import Entry, check_writers, margins, measure
+from hunt_shared import Entry, margins, measure, split_quads
 from hunt_view import View, tiles, verify_image
 from projection import BASE, REF
 
 
 def check_queue(data):
     check_conversion(data)
-    check_writers(data)
+    check_placement_path(data)
     for site, target in ((0x4faf07, 0x4eade0), (0x4fafcc, 0x4ead30), (0x4fb7ae, 0x4ead30),
                          (0x4fb10d, 0x4f30f0), (0x4fb8ef, 0x4f30f0),
                          (0x50a314, 0x500d40), (0x501303, 0x4f3370)):
@@ -102,7 +103,7 @@ def compare(mesh, result, links, columns, eye, pitch, yaw, direction, target,
     return flags, sorted(residual)
 
 
-def verify_peak(sizes):
+def verify_peak(sizes, split_sources=0):
     """Exercise the two terrain paths separately with one synthetic texture key."""
     indexed = measure((Entry(0, 0x37, v, 3*t) for v, t in sizes), indexed=True)
 
@@ -112,14 +113,18 @@ def verify_peak(sizes):
             for _ in range(triangles):
                 yield Entry(0, 1, 3, 3, start)
                 start += 3
+        # These use +4734C and do not advance the +47358 terrain base.
+        for source in range(split_sources):
+            yield from split_quads(0, source, .5, indexed=False)
 
     output = measure(expanded(), indexed=False)
-    if indexed.indices > index_bound(sizes) or output.indices != 3*sum(t for _, t in sizes):
+    expected = 3*sum(t for _, t in sizes)+12*split_sources
+    if indexed.indices > index_bound(sizes) or output.indices != expected:
         raise ValueError("unexpected terrain index peak")
     return indexed, output
 
 
-def replay(scene, direction, mesh, result, links, aspect):
+def replay(scene, direction, mesh, result, links, aspect, placements):
     view = View(scene.fov, aspect)
     target = planes(view, scene)
     eligible = {i for code, ids in zip(mesh.face_codes, result.faces) if code & 1 for i in ids}
@@ -175,6 +180,9 @@ def replay(scene, direction, mesh, result, links, aspect):
         if limit.records != peak[column]:
             raise ValueError("terrain peak disagrees with queued records")
         print(label, "peak pose XZ/pitch/yaw", origin, pitch, yaw, "single texture", limit)
+        if column == 3:
+            _, mixed = verify_peak(tuple(result.sizes[i] for i in ids), placements.direct)
+            print("Expanded terrain plus full-map split stress", mixed)
 
 
 def main():
@@ -184,7 +192,9 @@ def main():
     args = parser.parse_args()
     check_queue(verify_image(args.image))
     scene, direction = read_scene(args.image, args.dump)
-    mesh = read_mesh(args.image.parent/"Home/maps/cretaceous13.zon", keep_face_data=True)
+    path = args.image.parent/"Home/maps/cretaceous13.zon"
+    mesh = read_mesh(path, keep_face_data=True)
+    placements = summarize(path)
     if scene.size != mesh.size or mesh.size != (64, 64) or mesh.step*16 != scene.spacing:
         raise ValueError("unrecognized map-camera scaling")
     result = convert(mesh)
@@ -193,7 +203,7 @@ def main():
     print("Setup model. Peaks: visited, bit-0 groups, local vertices, triangles, expanded vertices")
     print("Thresholds: growth, signed base, queue length. Misses: raw old/merged, eligible old/merged")
     for aspect in (REF, 16/9, 3440/1440, 32/9):
-        replay(scene, direction, mesh, result, links, aspect)
+        replay(scene, direction, mesh, result, links, aspect, placements)
 
 
 if __name__ == "__main__":
