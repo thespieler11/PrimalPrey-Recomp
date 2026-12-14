@@ -94,6 +94,8 @@ Compare repeated reference runs first to establish normal variation. Hold any ca
 
 ### 6. Lighting, post and acceptance
 
+Preserve cell order for [fallback shadow contacts](SHADOW_FALLBACK.md). The traced setup places the 600-unit endpoint 37.5 map units away at 16× scale. Confirm effective scale and the first accepted layer before judging a native shadow comparison. The contact study found no change to final row weights from selecting the highest layer in its synthetic boxes.
+
 The engine already includes a [4×4 shadow sampling path](SHADOW_QUALITY.md). The held [G1 versus Q2 comparison](../../staged/graphics/SHADOW_Q2.md) keeps the original texture tiers. Check edge stability, contact shape, shadow density and frame pacing together before any promotion. Both antialiased paths skip their resolve above a 64-pixel output side.
 
 Match the original palette, black level, sky gradients, fog falloff, terrain blend, shadow opacity and translucent layering first. Keep the neutral wrapper controls. Test a higher-precision intermediate color buffer only after matching the final transfer and checking 16-bit effects. Compare subtle gradient dithering separately for banding. Evaluate shadow edge filtering at the existing extent and opacity without losing contact detail. Keep post off by default, exclude HUD from scene processing and avoid global sharpening, bloom, grading or darkening that changes visibility.

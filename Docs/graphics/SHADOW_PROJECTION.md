@@ -66,7 +66,7 @@ An independent triangle check keeps X and Y+Z fixed along each signed line. It s
 | Each hunt | 1,878 | 183 | 573 | 22 | 0 | 1 |
 | Gallery | 3,138 | 2,298 | 360 | 61 | 3 | 0 |
 
-For the next fallback comparison, hunt target 7342 has no such alternative in cell 3844. Conditional endpoint cell 1476 contains 18 file faces. Check XZ containment and plane height there before interpreting any result as a contact.
+Hunt target 7342 has no such alternative in cell 3844. Conditional endpoint cell 1476 contains 18 file faces at unit scale. The [fallback comparison](SHADOW_FALLBACK.md) checks XZ containment and plane height there and in cell 3716 at the traced constructor scale of 16.
 
 ### Reproduction
 

@@ -45,6 +45,8 @@
 
 - Overnight · [Shadow projection](../../Docs/graphics/SHADOW_PROJECTION.md) checked 1,505 animal frames at two orientations and two light directions. In the incident-direction flat-plane model, 13 versus 774 frames had no extra Q2 values at side 64. The starting cell omitted 2,657 of 36,399 synthetic centroid targets in each hunt. Of those, 779 had other geometric intersections in that cell. Traced the conditional endpoint Y output and kept the Q2 card held. Passed 143 graphics and 3 STX tests. No launch, capture or deployment. Began the fallback comparison at hunt face 7342 and endpoint cell 1476.
 
+- Overnight · [Shadow fallback](../../Docs/graphics/SHADOW_FALLBACK.md) checked raw and constructor scales across both hunts and the gallery. Target 7342 selects face 33672 at scale 16. The highest-face alternative changed individual contacts but zero final factors in 4,312 synthetic box evaluations. Passed 152 graphics and 3 STX tests. Local numeric chart at `Docs/graphics/samples/shadow-fallback.png`. No game or Unity launch, game capture, config change or promotion. Began comparing the direct scan's ±1e−9 edge threshold with the fallback's ±0.001.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

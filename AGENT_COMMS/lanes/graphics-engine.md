@@ -100,6 +100,10 @@ The [lighting trace](../../Docs/graphics/SHADOW_LIGHT.md) links getter +154 to t
 
 The [projection diagnostic](../../Docs/graphics/SHADOW_PROJECTION.md) separates caster bounds +194/+1A0 from receiver bounds +17C/+188. The saved vector has zero X. For the 360000 caller this skips grid continuation at 00511179. A miss can still take the separate endpoint route through 004DEBE0. Compare the +20/+24 first-layer list with the raw hunt witness, face 1356 at cell 1200 and absent at 1136. Preserve signed intersection parameters and distinguish the two paths when checking the first +210 record. Hold origin-relative fitting as an offline comparison until world input precision is known.
 
+### Shadow endpoint scale and order
+
+The [fallback comparison](../../Docs/graphics/SHADOW_FALLBACK.md) connects the +A4 multiplier in the mode 2 vertex loop with the +260 endpoint. At scale 16, hunt target 7342 moves from the unit-scale probe's cell 1476 to cell 3716 and selects face 33672. Preserve first-layer order and clear the +210 collection per corner. For gallery target 2295 check the ±0.001 edge fractions at 004DEF02 and 004DEF0F. The direct scan at 00510454 and 00510461 uses ±1e−9. Do not combine those predicates. A higher face changes contact Y in 358 probes per hunt, but all eight-corner row factors matched in this sample.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

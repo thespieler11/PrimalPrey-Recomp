@@ -125,6 +125,24 @@ def scaled(mesh, scale):
                    vertices=tuple(tuple(single(q*scale) for q in v[:3]) for v in mesh.vertices))
 
 
+def endpoint(mesh, origin):
+    """Ideal 600 horizontal parser units in -Z, with float input and output."""
+    x, _, z = origin
+    ex, ez = single(x), single(single(z)-600.)
+    end = cell(mesh, ex, ez)
+    candidates = mesh.cells[end] if end is not None else ()
+    hits, control = [], []
+    for fid in candidates:
+        triangle = mesh.points(fid)
+        h = height_at(triangle, ex, ez)
+        if h is not None:
+            hits.append((fid, h))
+        ref = exact_height(triangle, ex, ez)
+        if ref is not None:
+            control.append((fid, ref))
+    return end, ex, ez, tuple(hits), tuple(control)
+
+
 def probes(mesh, height):
     """Restrict the study to absent targets without another geometric line hit."""
     if not isfinite(height) or height < 0 or height**2*2 >= 360000:
@@ -137,20 +155,7 @@ def probes(mesh, height):
         origin = (x, y+height, z-height)
         if next(intersections(mesh, start, origin), None) is not None:
             continue
-        # Ideal 600 horizontal parser units in -Z, with float input and output.
-        ex, ez = single(x), single(single(z-height)-600.)
-        end = cell(mesh, ex, ez)
-        candidates = mesh.cells[end] if end is not None else ()
-        hits, control = [], []
-        for fid in candidates:
-            triangle = mesh.points(fid)
-            h = height_at(triangle, ex, ez)
-            if h is not None:
-                hits.append((fid, h))
-            ref = exact_height(triangle, ex, ez)
-            if ref is not None:
-                control.append((fid, ref))
-        yield Probe(face, start, origin, end, ex, ez, tuple(hits), tuple(control))
+        yield Probe(face, start, origin, *endpoint(mesh, origin))
 
 
 def summarize(mesh, rows):
