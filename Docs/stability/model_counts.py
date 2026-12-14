@@ -28,6 +28,22 @@ def compare(label, counts):
         print(f'{n} entries: {matches} size matches, {with_animal} with an animal size')
 
 
+def mark_bounds(counts, grouped):
+    """Check modeled IDs before visibility filtering or tuple deduplication."""
+    vertices, faces = counts
+    corners = 0
+    last = -1
+    for group in grouped:
+        for triple in group:
+            if len(triple) != 3 or any(not 0 <= v < vertices for v in triple):
+                raise ValueError('Prepared ID outside modeled prepass flags')
+            last = max(last, *triple)
+            corners += 3
+    if corners != 3*faces:
+        raise ValueError('Prepared group and face counts disagree')
+    return corners, 4*(last+1), 4*vertices, max((3*len(g) for g in grouped), default=0)
+
+
 def audit(lab, submitted=None):
     manifest = json.loads((lab/'manifest.json').read_text())
     if not isinstance(manifest, dict):
@@ -36,6 +52,7 @@ def audit(lab, submitted=None):
     groups = {'animal': [0, 0, 0], 'other': [0, 0, 0]}
     records, masks = {}, {}
     variants = Counter()
+    marks = Counter()
     incomplete = 0
     with zipfile.ZipFile(lab/'original.zip') as archive:
         members = [name for name in manifest if name.lower().endswith('.ssm')]
@@ -67,16 +84,26 @@ def audit(lab, submitted=None):
             try:
                 masks[name] = set()
                 result, extra, ordered = prepare(data, faces, cursor, hidden_masks=masks[name])
+                corners, end, size, max_group = mark_bounds(result, ordered)
             except ValueError as exc:
                 print('Count prediction excluded', name, exc)
                 incomplete += 1
                 continue
             records[name] = result, ordered
+            marks['corners'] += corners
+            marks['generated'] += 3*(result[1]-raw[1])
+            marks['last'] += int(end == size and size > 0)
+            marks['max_bytes'] = max(size, marks['max_bytes'])
+            marks['max_group'] = max(max_group, marks['max_group'])
             variants[(raw != result, extra)] += 1
             predicted[result] = predicted.get(result, False) or animal
     print('Manifest-matched members', len(members), 'incomplete predictions', incomplete)
     print('Parsed models, faces, out-of-range index words', groups)
     print('Modeled members by (totals changed, added PreShell faces)', dict(variants))
+    print('Prepared corner IDs within modeled prepass flags', marks['corners'],
+          'including generated', marks['generated'], 'models using last slot', marks['last'],
+          'largest flag allocation in bytes', marks['max_bytes'],
+          'largest group before tuple reuse', marks['max_group'])
     # Compare with the earlier header-only census in VERTEX_PRODUCER.md.
     # Matching a truncated manifest alone would overstate negative evidence.
     census = (len(members), sum(g[1] for g in groups.values()), *groups['animal'][:2])

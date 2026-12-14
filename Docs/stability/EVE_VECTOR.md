@@ -27,7 +27,11 @@ Both intersection and collection have only stack destinations among the reviewed
 
 At 00512BD7–00512C08, the prepass allocates four bytes per vertex from signed model +8A and clears the flags. For each selected 12-byte tuple it writes a dword 1 at the slot for its first ID (00512C62). It releases the flags at 00512D9C before descending to the child at 00512DEF. The original output pointers are 001AFB30, 001AFB3C and the first-point flag at 001AFB27. The two boxes on the stack agree in the [projection checks](PROJECTION_STACK.md).
 
-With dword alignment, neither a zero clear nor a mark of 1 could be the final full write supplying 4C575342–4C5753C0 or 5F505B42–5F505BC0. This value test is independent of the flag array address. It cannot rule out indirect effects of incorrect IDs, partial writes elsewhere or different runtime data. The archive census checks source indices. The prepared tuple buffer is absent.
+With dword alignment, neither a zero clear nor a mark of 1 could be the final full write supplying 4C575342–4C5753C0 or 5F505B42–5F505BC0. This value test is independent of the flag array address. It cannot rule out indirect effects of incorrect IDs, partial writes elsewhere or different runtime data.
+
+The [archive reader](model_counts.py) now checks the modeled IDs after merging and PreShell handling, before any visibility filtering. Across 113 verified members, all 84,486 corners are within the corresponding flag array. In 111 models at least one corner reaches the last valid slot. The largest predicted flag allocation is 3,248 bytes. No archive member added PreShell faces under this model, so this run gives no direct coverage of generated groups.
+
+The largest group has 4,608 corners. Even assigning one tuple to every corner would fit the signed 16-bit count stored at 0051D0FF and read at 00512C6F. [Tuple reuse](MODEL_REMAP.md) can only reduce this bound under the reviewed construction. A count overflow from ordinary group size therefore fits poorly. Prepared tuple contents at the crash are unknown.
 
 ### Capacity and offsets
 

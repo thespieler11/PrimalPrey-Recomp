@@ -258,3 +258,17 @@ No heap confirmation, child ID, first bad write or fix. The 144-byte surface out
 ### Assumptions
 
 With current loop residues and default growth, the input uses 64 of 160 bytes. The prepass flag values 0 and 1 cannot directly supply either fitted dimension. Next check the model preparation predictions for vertex marks beyond each flag allocation, including generated groups.
+
+## EVE prepared vertex flags
+
+### Verified
+
+Receiver checks committed in 3d7bb59. All 84,486 predicted corners fit their flag arrays. Largest group 4,608 corners, largest flag array 3,248 bytes. All 200 tests passed.
+
+### Not verified
+
+No runtime tuple contents or first writer. No generated faces predicted in the archive. No fix, game launch or capture.
+
+### Assumptions
+
+The group bound assumes at most one tuple per corner. The count store at 0051D0FF and the prepass read at 00512C6F fit. Next trace the temporary tuple allocation and copy lengths before the +1C publication.

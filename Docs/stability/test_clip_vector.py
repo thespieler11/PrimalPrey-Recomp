@@ -4,10 +4,18 @@ from unittest import TestCase
 
 from clip_image import decoder
 from clip_vector_image import branch_calls
+from model_counts import mark_bounds
 from Docs.stability.clip_vector import branch_two, capacity, check_spans, compare_vector
 
 
 class VectorTests(TestCase):
+    def test_prepass_end_exclusive_and_count(self):
+        self.assertEqual(mark_bounds((4, 2), [[(0, 1, 2)], [(3, 2, 1)]]), (6, 16, 16, 3))
+        self.assertEqual(mark_bounds((4, 0), [[]]), (0, 0, 16, 0))
+        for faces in ([], [[(0, 1, 4)]], [[(-1, 1, 2)]], [[(0, 1)]]):
+            with self.assertRaises(ValueError):
+                mark_bounds((4, 1), faces)
+
     def test_default_growth(self):
         self.assertEqual([capacity(n) for n in range(7)], [0, 1, 5, 5, 5, 5, 9])
         self.assertEqual(capacity(483), 518)
