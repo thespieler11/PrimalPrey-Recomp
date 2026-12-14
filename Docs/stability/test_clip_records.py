@@ -1,7 +1,7 @@
 """Synthetic operand and span checks, without Windows execution."""
 import unittest
 from clip_image import decoder
-from clip_records import record_writes, check_records, DIMENSIONS
+from clip_records import copy_fields, record_writes, check_records, DIMENSIONS
 
 
 def sample(code):
@@ -9,6 +9,12 @@ def sample(code):
 
 
 class RecordTests(unittest.TestCase):
+    def test_copy_requires_same_register_and_width(self):
+        self.assertEqual(copy_fields(sample('8b 51 18 89 50 24')), {0x18: 0x24})
+        for code in ('8b 51 18 89 58 24', '8b 51 18 66 89 50 24',
+                     '8b 51 18 89 52 24', '8b 51 18 90 89 50 24'):
+            self.assertEqual(copy_fields(sample(code)), {})
+
     def test_partial_overlap_and_read(self):
         self.assertEqual(record_writes(sample('8b 90 28 02 00 00'), False), set())
         writes = record_writes(sample('89 90 26 02 00 00'), False)

@@ -2,7 +2,7 @@
 
 ## Verified
 
-The manager supplied `~/Projects/PP-bin/PrimalPrey.exe` outside Git. The file has 2,240,597 bytes and SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`. [The checker](clip_image.py) matched the PE32 x86 header, timestamp, preferred base, image size, seven direct calls and 13 candidate virtual slots. Capstone and [Ghidra headless](ghidra/ClipReview.java) agreed on all 145 instruction starts in `00528CB0–00528E62`. The six mnemonic differences were JE/JZ and JNE/JNZ synonyms. I checked the addressing and flag operations in Ghidra P-code. Addresses are preferred VAs in hex.
+The manager supplied `~/Projects/PP-bin/PrimalPrey.exe` outside Git. The file has 2,240,597 bytes and SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`. [The checker](clip_image.py) matched the PE32 x86 header, timestamp, preferred base, image size, seven direct calls and 18 candidate virtual slots. Capstone and [Ghidra headless](ghidra/ClipReview.java) agreed on all 145 instruction starts in `00528CB0–00528E62`. The six mnemonic differences were JE/JZ and JNE/JNZ synonyms. I checked the addressing and flag operations in Ghidra P-code. Addresses are preferred VAs in hex.
 
 ### Why 608 becomes an address
 
@@ -43,4 +43,4 @@ review=$(mktemp -d)
   -scriptPath "$(pwd -P)/Docs/stability/ghidra" -postScript ClipReview.java
 ```
 
-The Python checker accepts another path as a positional argument. Verify the Ghidra completion line for 145 instructions and the discarded read-only import. A successful process exit alone can hide a script error.
+The Python checker accepts another path as a positional argument. Verify the Ghidra completion line for 145 instructions and the discarded read-only import. The [record](CHILD_PROJECTION.md) and [settings](SHADOW_QUEUE.md) checks also print completion lines for 13 constructor, 156 queue, 39 key, 53 packet and 48 receiver instructions. A successful process exit alone can hide a script error.

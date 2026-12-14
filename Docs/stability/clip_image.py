@@ -15,7 +15,7 @@ from capstone.x86_const import (
 import pefile
 
 from clip_flags import trace_flags
-from clip_records import check_records
+from clip_records import check_records, check_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
@@ -25,7 +25,9 @@ BASE = 0x400000
 
 # Static candidates from incident.py and the Mac image review. Runtime receivers are unknown.
 TABLES = {
-    0x5C4AE4: {0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
+    0x5C555C: {0x04: 0x524470, 0x14: 0x525F60, 0x20: 0x524060},
+    0x5C5598: {0x14: 0x5263B0},
+    0x5C4AE4: {0x28: 0x4DC300, 0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
                0x284: 0x512BB0, 0x288: 0x5124E0, 0x28C: 0x512570},
     0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
                0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x529933},
@@ -40,6 +42,22 @@ WINDOWS = (
     ('vertical helper through upper coordinate copies', 0x528FE0, 0x529112),
     ('fill frame and call', 0x529457, 0x529473),
     ('gather and ordinal advance', 0x529933, 0x529A79),
+    ('settings constructor', 0x524260, 0x524353),
+    ('settings member allocation', 0x52606A, 0x526093),
+    ('key comparison and integer conversion', 0x524060, 0x524098),
+    ('comparison import', 0x5739B0, 0x5739C1),
+    ('shadow key and field arguments', 0x52485C, 0x5248CB),
+    ('mode 2 export', 0x525F60, 0x52602A),
+    ('settings dispatch', 0x5263B0, 0x5263DB),
+    ('packet forwarding', 0x47BA6A, 0x47BAD3),
+    ('packet to receiver', 0x47AE36, 0x47AE4B),
+    ('mode and case selection', 0x4DC300, 0x4DC347),
+    ('renderer fields', 0x4DC347, 0x4DC41E),
+    ('first submission path', 0x509CEF, 0x509D0B),
+    ('second submission path', 0x4FDD94, 0x4FDDB7),
+    ('object key and depth', 0x501660, 0x5016F8),
+    ('child key selection', 0x503FB4, 0x503FDE),
+    ('recursive submission', 0x504B9B, 0x504BD2),
     ('first record allocation and status loop', 0x4F3630, 0x4F36A1),
     ('second record allocation and status loop', 0x50D24C, 0x50D2BC),
     ('constructor loop', 0x59B21E, 0x59B239),
@@ -184,6 +202,7 @@ def inspect_image(pe, data, trace):
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')
 
     check_records(decode)
+    check_settings(decode, lambda va, size: read_va(pe, data, va, size))
     helper = decode(0x528CB0, 0x528E63)
     if len(helper) != 145 or helper[-1].address + helper[-1].size != 0x528E63:
         raise ValueError('Review helper extent')
@@ -204,6 +223,7 @@ def inspect_image(pe, data, trace):
                 raise ValueError(f'Table mismatch at {table:08X}+{slot:X}')
 
     for va, fmt, expected in (
+            (0x4DC818, '<I', (0x4DC347,)),
             (0x5FCE24, '<3I', (64, 32, 16)), (0x5C1630, '<f', (2.0,)),
             (0x5C0EE0, '<d', (1.0,)), (0x5C0BF8, '<d', (0.0,)),
             (0x5C5258, '<d', (0.99,)), (0x51262D, '<I', (0x3F7D70A4,)),
@@ -213,12 +233,18 @@ def inspect_image(pe, data, trace):
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
     imports = {(lib.dll.lower(), sym.name): sym.address
                for lib in pe.DIRECTORY_ENTRY_IMPORT for sym in lib.imports}
+    for va, lib, name in ((0x5739B8, b'kernel32.dll', b'lstrcmpiA'),
+                          (0x52407C, b'msvcrt.dll', b'atoi')):
+        call, = decode(va, va+6)
+        if (call.id != X86_INS_CALL or call.operands[0].type != X86_OP_MEM
+                or call.operands[0].mem.disp != imports.get((lib, name))):
+            raise ValueError(f'Review setting import at {va:08X}')
     thunk = decode(0x59B058, 0x59B05E)
     if (len(thunk) != 1 or thunk[0].mnemonic != 'jmp'
             or thunk[0].operands[0].type != X86_OP_MEM
             or thunk[0].operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_ftol'))):
         raise ValueError('Review the imported conversion at 0059B058')
-    print('PE32 x86 header, five clip calls, two conversion calls and 13 static slots match.')
+    print(f'PE32 x86 header, {len(CALLS)} direct calls and {sum(map(len, TABLES.values()))} static slots match.')
     print('Size table, projection constants and MSVCRT _ftol import match.')
     for site, dest in CALLS:
         print(f'{site:08X} calls {dest:08X}, return {site+5:08X}')

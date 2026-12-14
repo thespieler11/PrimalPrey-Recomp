@@ -64,3 +64,48 @@ def check_records(decode):
         if writes & DIMENSIONS:
             raise ValueError(f'{name} touched a dimension')
         print(f'{name} writes {len(writes)} record bytes, none at +228..+22F.')
+
+
+def copy_fields(block):
+    """Recover adjacent dword load/store pairs between two record bases."""
+    result = {}
+    for load, store in zip(block, block[1:]):
+        if load.mnemonic != 'mov' or store.mnemonic != 'mov':
+            continue
+        reg, src = load.operands
+        dest, value = store.operands
+        if (reg.type != X86_OP_REG or src.type != X86_OP_MEM
+                or dest.type != X86_OP_MEM or value.type != X86_OP_REG
+                or value.reg != reg.reg or src.size != 4 or dest.size != 4):
+            continue
+        if any(m.index or m.segment or not m.base for m in (src.mem, dest.mem)):
+            continue
+        if dest.mem.base == reg.reg or src.mem.base == dest.mem.base:
+            continue
+        if src.mem.disp in result:
+            raise ValueError('Ambiguous source field')
+        result[src.mem.disp] = dest.mem.disp
+    return result
+
+
+def check_settings(decode, read):
+    """Join key names to their destination fields on the mode-2 copy path."""
+    packet = copy_fields(decode(0x525FF3, 0x52600E))
+    receiver = copy_fields(decode(0x4DC3F8, 0x4DC413))
+    for va, name, field, out, dest in (
+            (0x52485C, 'gfx_shadowstatics', 0x9C, 0x70, 0x4284),
+            (0x524881, 'gfx_shadowactors', 0x98, 0x74, 0x4288),
+            (0x5248A6, 'gfx_shadowtree', 0xA0, 0x78, 0x428C)):
+        load, table, addr = decode(va, va+14)
+        key = load.operands[1]
+        arg = addr.operands[1]
+        if (load.mnemonic != 'mov' or key.type != X86_OP_MEM
+                or key.mem.index or key.mem.base or addr.mnemonic != 'lea'
+                or arg.type != X86_OP_MEM or arg.mem.disp != field or arg.mem.index
+                or addr.reg_name(arg.mem.base) != 'esi'
+                or packet.get(field) != out or receiver.get(out) != dest):
+            raise ValueError(f'Review field chain for {name}')
+        string = int.from_bytes(read(key.mem.disp, 4), 'little')
+        if read(string, len(name)+1) != name.encode('ascii') + b'\0':
+            raise ValueError(f'Review key at {string:08X}')
+        print(f'{name} +{field:X} -> packet +{out:X} -> receiver +{dest:X}')

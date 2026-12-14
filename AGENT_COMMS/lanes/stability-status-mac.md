@@ -20,6 +20,7 @@
 ### Turn 3
 
 - Resumed at `0710bf0` on `mac/stability`. The untracked manager inbox identifies the private EXE. Rechecked its full digest. [Record lifetime](../../Docs/stability/CHILD_PROJECTION.md#what-writes-the-dimensions-before-recursion) shows two allocation sequences, a counter reset and an append path. Constructor and append writes cover 40 and 122 record bytes respectively, leaving both child dimensions untouched. Capstone and Ghidra agreed on 145 helper, 13 constructor and 156 queue instruction starts. The read-only import was discarded. All 38 tests passed.
+- [Mapped the shadow keys](../../Docs/stability/SHADOW_QUEUE.md) through the mode 2 packet. On the reviewed path, unchanged incident values admit type 0 through the setting checks. S1 would close both type gates. Two intervening dispatches can receive the packet. Capstone and Ghidra agreed on another 140 instruction starts. All 39 tests passed.
 
 ## Not verified
 

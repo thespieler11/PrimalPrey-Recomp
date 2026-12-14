@@ -48,6 +48,9 @@ public class ClipReview extends GhidraScript {
         println("Complete helper with " + count + " instructions");
         reviewBlock("Constructor", 0x513ca0, 0x513ce3);
         reviewBlock("Queue", 0x502dcc, 0x503073);
+        reviewBlock("Keys", 0x52485c, 0x5248cb);
+        reviewBlock("Packet", 0x525f60, 0x52602a);
+        reviewBlock("Receiver", 0x4dc347, 0x4dc41e);
         println("Not verified");
         println("Runtime inputs, taken branches and execution history");
         println("Assumptions");

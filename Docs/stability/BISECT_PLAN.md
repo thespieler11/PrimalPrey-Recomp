@@ -51,7 +51,7 @@ Use rank order below. Staged IDs and hashes stay unchanged. The [producer trace]
 
 | Rank | Card | Sole change from incident | Why this comparison |
 | ---: | --- | --- | --- |
-| 1 | S1 | `gfx_shadowactors` 1 → 0 | Direct switch for the suspected shadow pass. The static and tree switches are already off. |
+| 1 | S1 | `gfx_shadowactors` 1 → 0 | With statics already off, the [decoded gate](SHADOW_QUEUE.md) would admit neither type if the change reached it. |
 | 2 | S2 | `ambient_animals` 1 → 0 | With shadows restored, vary the potential caster population. Record encounters. A match rules out needing ambient animals if the change took effect. |
 | 3 | S3 | `game_res_width` and `game_res_height` 1152×864 → 640×480 | Test screen-size dependence against the separate 64 × 64 target hypothesis. One 4:3 request. Never mix dimensions. Check rewrites. Bounds alone cannot prove internal size. |
 | 4 | S6 | `gfx_treedensity` 3 → 1 | Change scene population with animal settings fixed. A contrast could reflect visibility or workload. Tree shadows remain off. |
