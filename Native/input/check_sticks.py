@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import sys
 
-from monitor_csv import check_endpoint, read_rows, require
+from monitor_csv import check_endpoint, read_rows, require, within_deadzone
 
 ORDER = ("up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left", "up")
 
@@ -56,9 +56,10 @@ def check_stick(rows, side, *, virtual=False):
         x, y = sticks[active]
         radius = math.hypot(x, y)
         resting = math.hypot(*sticks[1 - active])
-        require(resting <= limits[1 - active], f"step {i} other stick outside deadzone")
+        require(within_deadzone(*sticks[1 - active], limits[1 - active]),
+                f"step {i} other stick outside deadzone")
         if i == 0 or i == len(rows) - 1:
-            require(radius <= limits[active], "start and finish centered")
+            require(within_deadzone(x, y, limits[active]), "start and finish centered")
         interval = None
         if i and "elapsed_us" in row:
             interval = (int(row["elapsed_us"]) - int(rows[i-1]["elapsed_us"])) / 1e6

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from check_sticks import check_files, check_stick
+from monitor_csv import within_deadzone
 from test_pairs import recorded
 
 
@@ -28,6 +29,13 @@ def sweep(side, dt=.016):
 
 
 class StickTests(unittest.TestCase):
+    def test_float_deadzone(self):
+        for x, y, limit in [(795, 6505, .20), (1327, 5072, .16)]:
+            self.assertTrue(within_deadzone(x / 32767, y / 32767, limit))
+            self.assertFalse(within_deadzone(x / 32767, (y + 1) / 32767, limit))
+            self.assertFalse(within_deadzone(float("inf"), 0, limit))
+            self.assertFalse(within_deadzone(float("nan"), 0, limit))
+
     def test_sweeps(self):
         for side in ("left", "right"):
             for dt in (.001, .016, .05):

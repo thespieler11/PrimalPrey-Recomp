@@ -2,6 +2,7 @@
 import csv
 import math
 import re
+import struct
 
 
 def require(condition, why):
@@ -27,10 +28,21 @@ def read_rows(path):
         return list(reader)
 
 
+def f32(value):
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def within_deadzone(x, y, limit):
+    # The native mapper compares a float radius with a float limit.
+    # A double-precision recomputation can disagree by a fraction of an ulp.
+    return (-1 <= x <= 1 and -1 <= y <= 1 and
+            f32(math.hypot(f32(x), f32(y))) <= f32(limit))
+
+
 def centered(row):
     return (all(float(row[key]) == 0 for key in ("move_x", "move_y", "yaw_deg", "pitch_deg"))
-            and math.hypot(float(row["lx"]), float(row["ly"])) <= .20
-            and math.hypot(float(row["rx"]), float(row["ry"])) <= .16)
+            and within_deadzone(float(row["lx"]), float(row["ly"]), .20)
+            and within_deadzone(float(row["rx"]), float(row["ry"]), .16))
 
 
 def check_endpoint(rows, require_session, *, virtual=False, button_sweep=False):

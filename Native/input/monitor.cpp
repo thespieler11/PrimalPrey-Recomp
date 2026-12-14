@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <iostream>
 #include <stdexcept>
@@ -169,8 +170,10 @@ public:
         const float score = float(pad.connected) + std::hypot(pad.left.x, pad.left.y)
             + std::hypot(pad.right.x, pad.right.y) + pad.lt + pad.rt + .1f * pad.buttons.count();
         output << source << ',' << step << ',' << phase << ',' << count << ',' << pad.connected
-                  << ',' << row.armed << ',' << pad.left.x << ',' << pad.left.y << ','
-                  << pad.right.x << ',' << pad.right.y << ',' << std::setprecision(record ? 6 : 4)
+                  << ',' << row.armed << ',';
+        if (record) output << std::defaultfloat << std::setprecision(std::numeric_limits<float>::max_digits10);
+        output << pad.left.x << ',' << pad.left.y << ',' << pad.right.x << ',' << pad.right.y << ','
+                  << std::fixed << std::setprecision(record ? 6 : 4)
                   << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ulong() << std::dec << ','
                   << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
                   << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
@@ -627,6 +630,20 @@ void VirtualTrials::record(Monitor& monitor, const std::string& pattern) {
         if (south) raw.wButtons |= 0x1000;
         if (back) raw.wButtons |= 0x0020;
         if (menu) raw.wButtons |= 0x0010;
+        // Raw code pairs just inside both radial deadzones. Rounding the
+        // components to four decimals would place both sticks outside.
+        if (pattern == "together" && i >= 0) {
+            const bool near = back && menu;
+            raw.sThumbLX = near ? 6546 : 0;
+            raw.sThumbLY = near ? -300 : 0;
+            raw.sThumbRX = near ? 5232 : 0;
+            raw.sThumbRY = near ? -320 : 0;
+            require(SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, raw.sThumbLX) &&
+                    SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTY, -raw.sThumbLY) &&
+                    SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTX, raw.sThumbRX) &&
+                    SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTY, -raw.sThumbRY),
+                    "Virtual pair deadzone test failed");
+        }
         if (sweep && i >= 0) {
             // Independent physical codes. Pick was a separate south press.
             constexpr struct { SDL_GamepadButton sdl; std::uint16_t mask; } buttons[] = {

@@ -1,5 +1,6 @@
 """Exercise the shortcut recorder headlessly with the local SDL fixture."""
 import csv
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -158,6 +159,11 @@ class RecordingTests(unittest.TestCase):
                 self.assertEqual(len(rows), 250)
                 for key in ("lt", "rt"):
                     self.assertTrue(all(len(row[key].split(".")[1]) == 6 for row in rows))
+                if trial == "together":
+                    for prefix, limit in (("l", .2), ("r", .16)):
+                        xy = [float(rows[25][prefix + key]) for key in ("x", "y")]
+                        self.assertLess(math.hypot(*xy), limit)
+                        self.assertGreater(math.hypot(*(round(v, 4) for v in xy)), limit)
                 endpoint, _ = check_run(trial, rows, virtual=True)
                 self.assertEqual(endpoint, ("SDL_virtual", "sdl_1"))
                 with self.assertRaisesRegex(ValueError, "pinned live"):

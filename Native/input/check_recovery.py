@@ -1,13 +1,12 @@
 """Review one integrated host run and a separate eyes-on keyboard observation."""
 import argparse
 import csv
-import math
 from itertools import groupby
 from pathlib import Path
 import sys
 
 from check_pairs import SELECT, START, BOTH, MISSION
-from monitor_csv import require
+from monitor_csv import require, within_deadzone
 
 AXES = "lx ly rx ry lt rt".split()
 COLUMNS = "source elapsed_us device_id buttons_hex paused page frame pressed_hex held_hex wheel motion".split() + AXES
@@ -53,7 +52,7 @@ def check_sequence(rows, source):
             # Pausing filters gameplay motion and holds. Inspect the raw
             # sample, including on the exact Pause and Resume ticks.
             lx, ly, rx, ry, lt, rt = (float(row[k]) for k in AXES)
-            require(math.hypot(lx, ly) <= .2000001 and math.hypot(rx, ry) <= .1600001,
+            require(within_deadzone(lx, ly, .20) and within_deadzone(rx, ry, .16),
                     f"sample {i} sticks outside neutral")
             require(0 <= lt < .40 and 0 <= rt < .40, f"sample {i} triggers outside neutral")
         if key == WAIT:
