@@ -4,7 +4,9 @@ import io
 from pathlib import Path
 import unittest
 
-from check_pairs import check_trial, review_paths
+from unittest.mock import patch
+
+from check_pairs import check_trial, review_paths, check_files
 
 FIXTURE = Path(__file__).resolve().parents[2] / "Docs/controls/evidence/virtual.csv"
 STEPS = {
@@ -36,7 +38,38 @@ def recorded(trial):
     return rows
 
 
+def timed(trial, extra=75):
+    rows = recorded(trial)
+    # The penultimate frame of every pair fixture is a quiet held pair.
+    if trial not in ("select", "start"):
+        rows[-1:-1] = [rows[-2]] * extra
+    rows = [rows[0]] * 25 + rows
+    rows += [dict(rows[-1], session_pressed_hex="0")] * (250 - len(rows))
+    return [dict(row, step=str(i), elapsed_us=str(i * 20_000)) for i, row in enumerate(rows)]
+
+
 class PairTests(unittest.TestCase):
+    def test_timed_review(self):
+        for trial in STEPS:
+            check_trial(trial, timed(trial), require_session=True)
+            if trial in ("select", "start"):
+                continue
+            check_trial(trial, timed(trial, 49))  # exactly one second
+            with self.assertRaisesRegex(ValueError, "one second"):
+                check_trial(trial, timed(trial, 48))
+        with patch("check_pairs.read_rows", return_value=recorded("select")):
+            with self.assertRaisesRegex(ValueError, "timed shortcut"):
+                check_files({"select": "untimed.csv"}, review=True)
+
+    def test_clock(self):
+        for step, stamp in ((0, 1), (1, 0), (2, 19_000), (2, 120_001)):
+            rows = timed("together")
+            rows[step]["elapsed_us"] = str(stamp)
+            with self.assertRaisesRegex(ValueError, "clock"):
+                check_trial("together", rows)
+        with self.assertRaisesRegex(ValueError, "five-second"):
+            check_trial("select", timed("select")[:-5])
+
     def test_shortcut_session(self):
         for trial in STEPS:
             with self.subTest(trial=trial):

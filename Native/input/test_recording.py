@@ -45,6 +45,7 @@ class RecordingTests(unittest.TestCase):
                     else:
                         self.assertEqual(row[key], value)
                 self.assertEqual(row["device_id"], device)
+                self.assertEqual(int(row["elapsed_us"]), round(i * 1_000_000 / 60))
                 self.assertEqual(row["session_pressed_hex"], {1: "180", 5: "800"}.get(i, "0"))
                 self.assertEqual(row["session_held_hex"], {1: "180", 2: "180", 5: "800"}.get(i, "0"))
                 self.assertEqual(row["session_pause_request"], str(int(i == 5)))

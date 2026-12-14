@@ -28,6 +28,7 @@ def check_trial(trial, rows, require_session=False):
     previous = None
     paused = False
     pair_samples = 0
+    first_pair = last_pair = None
     for step, row in enumerate(rows):
         mask = int(row["buttons_hex"], 16)
         require(mask in (0, SELECT, START, BOTH) and row["select"] == str(int(bool(mask & SELECT)))
@@ -36,7 +37,12 @@ def check_trial(trial, rows, require_session=False):
                 f"step {step} sticks or triggers outside neutral")
         if mask != previous:
             changes.append(mask)
-        pair_samples += mask == BOTH
+        if mask == BOTH:
+            pair_samples += 1
+            if "elapsed_us" in row:
+                last_pair = int(row["elapsed_us"])
+                if first_pair is None:
+                    first_pair = last_pair
         # The raw monitor emits Mission on the Select edge. Pause disarms it
         # until neutral, including during a staggered release of the pair.
         action = 0
@@ -70,6 +76,8 @@ def check_trial(trial, rows, require_session=False):
         valid = valid or changes in (expected[:-1] + [SELECT, 0], expected[:-1] + [START, 0])
     require(valid, f"expected one {trial} trial between neutral samples, got masks {changes}")
     require(trial != "together" or pair_samples >= 2, "hold both for at least two samples")
+    if first_pair is not None:
+        require(last_pair - first_pair >= 1_000_000, "hold both buttons together for at least one second")
     return endpoint
 
 
@@ -96,11 +104,16 @@ def check_files(paths, review):
         try:
             rows = read_rows(path)
             current = check_trial(trial, rows, require_session=review)
+            if review:
+                require("elapsed_us" in rows[0], "keyboard review needs a timed shortcut recording")
             require(endpoint in (None, current), "different backend or selection across trials")
             endpoint = current
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
             raise ValueError(f"{trial} ({path}): {exc}") from exc
-        print(f"{trial} matched ({len(rows)} samples)")
+        times = [int(row["elapsed_us"]) for row in rows
+                 if "elapsed_us" in row and row["select"] == row["start"] == "1"]
+        duration = f", both held across {(times[-1] - times[0]) / 1e6:.3f} s" if times else ""
+        print(f"{trial} matched ({len(rows)} samples{duration})")
     print("All five input patterns matched on", *endpoint)
     if review:
         print("Session outputs matched. Observer recorded keyboard absent for all five trials.")

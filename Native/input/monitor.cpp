@@ -84,6 +84,7 @@ class Monitor {
     std::optional<ControllerSession> session;
     Device endpoint{};
     PairAudit audit;
+    double elapsed = 0;
 public:
     Reading peak{};
     int received = 0, edges = 0, pauses = 0;
@@ -96,7 +97,7 @@ public:
                   "select,start,move_x,move_y,yaw_deg,pitch_deg,pressed_hex,pause_request";
         if (record)
             output << ",device_id,session_pressed_hex,session_held_hex,session_pause_request,"
-                      "session_paused,session_menu,session_wheel";
+                      "session_paused,session_menu,session_wheel,elapsed_us";
         output << '\n' << std::fixed << std::setprecision(4);
     }
 
@@ -136,13 +137,16 @@ public:
                   << ',' << f.requestPause;
         if (record) {
             require(session || !pad.connected, "Missing device selection");
+            // Sum the same uncapped intervals passed to the mapper. Live runs use
+            // steady_clock, the virtual fixture uses its deterministic 60 Hz step.
+            if (step) elapsed += seconds;
             const auto route = session ? session->update(endpoint, pad, seconds) : ControllerFrame{};
             const auto& g = route.gameplay;
             output << ',';
             if (session) output << endpoint.id;
             output << ',' << std::hex << g.pressed.to_ullong() << ',' << g.held.to_ullong()
                    << std::dec << ',' << g.requestPause << ',' << (session && session->paused())
-                   << ',' << index(route.menu) << ',' << index(route.wheel);
+                   << ',' << index(route.menu) << ',' << index(route.wheel) << ',' << std::llround(elapsed * 1e6);
         }
         output << std::endl;
         return row;

@@ -15,10 +15,13 @@ SESSION = ("device_id session_pressed_hex session_held_hex session_pause_request
            "session_menu session_wheel").split()
 
 
+TIMED = RAW + SESSION + ["elapsed_us"]
+
+
 def read_rows(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
-        require(reader.fieldnames in (RAW, RAW + SESSION), "unexpected monitor CSV header")
+        require(reader.fieldnames in (RAW, RAW + SESSION, TIMED), "unexpected monitor CSV header")
         return list(reader)
 
 
@@ -35,7 +38,9 @@ def check_endpoint(rows, require_session):
     require(prefix and re.fullmatch(prefix + "[0-3]", endpoint[1]), "expected pinned live monitor")
     recorded = "device_id" in rows[0]
     require(recorded or not require_session, "review needs a shortcut recording with session data")
-    columns = RAW + SESSION if recorded else RAW
+    timed = "elapsed_us" in rows[0]
+    columns = TIMED if timed else RAW + SESSION if recorded else RAW
+    elapsed = 0
     if recorded:
         device = int(rows[0]["device_id"])
         require(device == int(endpoint[1][-1]) if prefix == "slot_" else 0 < device <= 0xffffffff,
@@ -45,6 +50,13 @@ def check_endpoint(rows, require_session):
         require(int(row["step"]) == step and (row["source"], row["phase"]) == endpoint
                 and row["connected"] == "1" and int(row["devices"]) > 0,
                 f"step {step} missing, disconnected or changed source")
+        if timed:
+            value = int(row["elapsed_us"])
+            require(value == 0 if step == 0 else 0 < value - elapsed <= 100_000,
+                    f"step {step} invalid clock or sampling gap over 100 ms")
+            elapsed = value
         if recorded:
             require(int(row["device_id"]) == device, f"step {step} device changed")
+    if timed:
+        require(4_900_000 <= elapsed <= 5_100_000, "expected a complete five-second trial")
     return endpoint

@@ -40,6 +40,20 @@ class StickTests(unittest.TestCase):
                     row.update(source="SDL_live", phase="sdl_0", device_id="53")
                 check_stick(rows, side)
 
+    def test_recorded_camera_rate(self):
+        for dt in (.02, .08):
+            rows = sweep("right", min(dt, .05))
+            rows += [rows[-1]] * (round(5 / dt) - len(rows) + 1)
+            rows = [dict(row, step=str(i), elapsed_us=str(round(i * dt * 1e6)))
+                    for i, row in enumerate(rows)]
+            check_stick(rows, "right")
+            # A plausible but halved camera speed used to fit an inferred dt.
+            for row in rows:
+                for key in ("yaw_deg", "pitch_deg"):
+                    row[key] = str(float(row[key]) / 2)
+            with self.assertRaisesRegex(ValueError, "camera"):
+                check_stick(rows, "right")
+
     def test_invalid_output(self):
         for side, i, key, value in (
             ("left", 3, "move_x", "1"), ("left", 3, "ry", ".17"),

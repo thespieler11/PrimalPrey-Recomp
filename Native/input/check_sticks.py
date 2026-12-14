@@ -18,19 +18,19 @@ def radial(x, y, deadzone):
     return x * scale, y * scale
 
 
-def check_motion(row, left, right, step):
+def check_motion(row, left, right, step, interval=None):
     move = radial(*left, .20)
     look = radial(*right, .16)
     require(all(abs(float(row[key]) - expected) <= .0003
                 for key, expected in zip(("move_x", "move_y"), move)),
             f"step {step} movement disagrees with left stick")
-    # The CSV omits elapsed time. Check for a common positive time step
-    # along both axes, bounded by the mapper's 50 ms ceiling.
+    # Older recordings only allow inference of a common positive interval.
+    # Timed recordings can also check the actual camera rate after clamping.
     vx, vy = look[0] * 180, look[1] * 120
     yaw, pitch = float(row["yaw_deg"]), float(row["pitch_deg"])
     square = vx * vx + vy * vy
     dt = (yaw * vx + pitch * vy) / square if square else 0.
-    bounded = min(.05, max(0., dt))
+    bounded = min(.05, max(0., dt if interval is None else interval))
     require(math.hypot(yaw - bounded * vx, pitch - bounded * vy) <= .002
             and (square < 1 or dt > 0), f"step {step} camera disagrees with right stick")
 
@@ -59,7 +59,10 @@ def check_stick(rows, side):
         require(resting <= limits[1 - active], f"step {i} other stick outside deadzone")
         if i == 0 or i == len(rows) - 1:
             require(radius <= limits[active], "start and finish centered")
-        check_motion(row, *sticks, i)
+        interval = None
+        if i and "elapsed_us" in row:
+            interval = (int(row["elapsed_us"]) - int(rows[i-1]["elapsed_us"])) / 1e6
+        check_motion(row, *sticks, i, interval)
         peak = max(peak, radius)
         resting_peak = max(resting_peak, resting)
         partial |= .30 <= radius <= .70

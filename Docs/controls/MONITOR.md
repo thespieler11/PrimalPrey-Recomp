@@ -28,6 +28,8 @@ The [SDL session fixture](CONTROLLER_SESSION.md) recovered short Select and Star
 
 [Selection tests](../../Native/input/picker_tests.cpp) opened two local SDL virtual gamepads in one process. The second controller was selected on south release. Mirrored responses, secondary button or analog activity, a changed device list and detachment failed the trial checks. Synthetic XInput fields preserved slot 3 when only slots 0 and 3 responded.
 
+The Mac virtual recorder wrote elapsed microseconds at its fixed 60 Hz step. Five timed synthetic recordings passed the observation review with synthetic absent entries and 1.52 s sampled overlap for each pair. A synthetic popup report stopped the review. Tests rejected short holds, incomplete captures, clock gaps and halved camera speed.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The Windows shortcut loop and physical controller selection have no Mac verification. No original game input or stability claim.
@@ -77,7 +79,9 @@ With `pick`, connect the intended pad before launch. Release every button, wait 
 
 The numeric mode skips selection and observes only the pinned pad for actions. Neither mode establishes physical identity or rules out activity between samples. Each successful launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete run. SDL recording aborts on a selected-device removal, remap or Steam handle change event. It also aborts if a queued Select or Start down or up contradicts the next snapshot. This includes a tap completed between samples. Repeat more slowly. The CSV remains a snapshot record. XInput has no event cross-check here. Reconfirm the device and layout before starting a fresh trial. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
 
-The extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
+Shortcut recordings append `elapsed_us`, starting at zero and summing the intervals between samples before any camera time clamp. Live mode uses a monotonic clock. Timed live checks require 4.9–5.1 seconds of samples with increasing timestamps and gaps no larger than 100 ms. A gap failure needs a new recording.
+
+The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
 
 ### Clint's eyes-on Play-Test
 
@@ -91,7 +95,7 @@ Use two separate five-second default shortcut recordings on the same chosen endp
 python Native/input/check_sticks.py 'H:\Controls Trials\pad-101\input.csv' 'H:\Controls Trials\pad-102\input.csv'
 ```
 
-The [checker](../../Native/input/check_sticks.py) requires sampled travel through .30–.70 and ordered visits within 18 degrees of the eight directions and back to up at radius .80 or greater. It checks neutral endpoints, the resting stick against the default deadzone, trigger values below .05 and no buttons or actions. It compares raw mapper movement against the radial curve and looks for a common positive time step for yaw and pitch at appreciable travel. The CSV has no per-sample elapsed time. This cannot verify the actual camera speed, exact path between samples, full physical range or any custom profile. Report both peak radii and the first failed check if applicable. Keep trials separate from the trigger and keyboard observations.
+The [checker](../../Native/input/check_sticks.py) requires sampled travel through .30–.70 and ordered visits within 18 degrees of the eight directions and back to up at radius .80 or greater. It checks neutral endpoints, the resting stick against the default deadzone, trigger values below .05 and no buttons or actions. It compares raw mapper movement against the radial curve. Timed recordings also check yaw and pitch against the recorded interval, default rates and 50 ms clamp. Older files only support an inferred common time step. No recording establishes the in-game camera response, exact path between samples, full physical range or any custom profile. Report both peak radii and the first failed check if applicable. Keep trials separate from the trigger and keyboard observations.
 
 ### Independent trigger trial
 
@@ -120,9 +124,9 @@ together,,unobserved
 python Native/input/check_pairs.py --review 'H:\Controls Trials\eyes.csv'
 ```
 
-Review requires five distinct completed recordings and five explicit `absent` observations. It checks raw and session masks on every step, including Mission on standalone release only, one Pause on the first Start, pause retained through release and no menu or wheel activity. The tool accepts the observer's account and cannot independently see Steam. The Mac tests used synthetic observations only.
+Review requires five distinct completed **timed** recordings and five explicit `absent` observations. In each of the three pair trials, hold both for about two seconds. At least one second must separate the first and last samples showing both down. It checks raw and session masks on every step, including Mission on standalone release only, one Pause on the first Start, pause retained through release and no menu or wheel activity. The tool accepts the observer's account and cannot independently see Steam. The Mac tests used synthetic observations only.
 
-For a separate input-only check, the lead can review saved CSVs from the private monitor shortcut. Use the same selected device and backend for all five. Keep sticks centered and triggers released. Take one trial per file. Begin and end at neutral. For each ordered pair, hold the first button until the other joins it. For the final trial, press together and hold both across multiple samples. Record the keyboard observation separately for each file. Stop if the keyboard appears.
+For a separate input-only check, including older untimed recordings, the lead can review saved CSVs from the private monitor shortcut. Use the same selected device and backend for all five. Keep sticks centered and triggers released. Take one trial per file. Begin and end at neutral. For each ordered pair, hold the first button until the other joins it. For the final trial, press together. Hold each pair for about two seconds. Untimed files cannot establish duration. Record the keyboard observation separately for each file. Stop if the keyboard appears.
 
 ```powershell
 python Native/input/check_pairs.py --select select.csv --start start.csv --select-first select-start.csv --start-first start-select.csv --together together.csv
