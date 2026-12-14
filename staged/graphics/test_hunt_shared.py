@@ -38,6 +38,14 @@ class SharedQueueTests(TestCase):
         entries = (Entry(0, 2, 8, 12, 0), Entry(0, 3, 4, 4, 8), Entry(0, 4, 6, 6))
         self.assertEqual(measure(entries, indexed=True), Peak(3, 1, 18, 22))
 
+    def test_later_producers_require_observed_declarations(self):
+        for tag, v, i in ((1, 4, 6), (6, 4, 6), (0x47, 3, 3)):
+            for declared in (None, 0, v-1, v+1):
+                with self.assertRaisesRegex(ValueError, "declaration"):
+                    measure([Entry(2, tag, v, i, 0, declared=declared)], indexed=True)
+            entry = Entry(2, tag, v, i, 0, declared=v)
+            self.assertEqual(measure([entry], indexed=True), Peak(1, 1, v, i))
+
     def test_expanded_order_and_repeated_texture(self):
         entries = (Entry(1, 1, 3, 3, 0), Entry(1, 2, 4, 6, 3), Entry(2, 3, 2, 2, 7),
                    Entry(1, 4, 4, 6, 0), Entry(1, 0, 4, 6, 1))

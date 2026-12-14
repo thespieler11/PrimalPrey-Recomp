@@ -16,6 +16,8 @@ def check_writers(data):
                          (0x50a2e3, 0x509aa0), (0x509d06, 0x501660),
                          (0x504bad, 0x501660), (0x509a7a, 0x501660),
                          (0x5023c7, 0x4f30f0), (0x503168, 0x4f32d0),
+                         (0x50a2ea, 0x4fd2c0), (0x4fddb2, 0x501660),
+                         (0x50a2f1, 0x50a660), (0x50ac9f, 0x4f30f0),
                          (0x50a2f8, 0x4fe480), (0x50a2ff, 0x4fe9a0),
                          (0x50a306, 0x4feb90), (0x50a314, 0x500d40)):
         op, rel = unpack_from("<Bi", data, site-BASE)
@@ -28,7 +30,8 @@ def check_writers(data):
         if unpack_from("<I", data, site-BASE)[0] != value:
             raise ValueError(f"unexpected queue operand at {site:X}")
     for site, tag in ((0x502242, 0), (0x5032b5, 7), (0x5039a4, 8), (0x505344, 2),
-                      (0x505fc7, 4), (0x509449, 3)):
+                      (0x505fc7, 4), (0x509449, 3), (0x4fd96d, 1), (0x4fd9cd, 6),
+                      (0x50ac9c, 0x47)):
         if data[site-BASE] != tag:
             raise ValueError(f"unexpected object tag at {site:X}")
 
@@ -73,6 +76,7 @@ class Entry:
     indices: int
     source: int | None = None
     part: int | None = None
+    declared: int | None = None  # indexed +2, required when the producer store is unresolved
 
 
 @dataclass(frozen=True)
@@ -90,12 +94,19 @@ def validate(entry, indexed):
     if natural(entry.texture) > MAX_BASE or min(v, i) == 0:
         raise ValueError("invalid texture or empty record")
     if indexed:
+        if entry.declared is not None or t in (1, 6, 0x47):
+            if entry.declared is None or natural(entry.declared) != v:
+                raise ValueError("unverified indexed vertex declaration")
         if v > BATCH:
             raise ValueError("oversize indexed record would be skipped")
         if t in (0, 7, 8, 0x37):
             valid = i % 3 == 0 and v >= 3
             if t == 0x37:
                 valid &= i <= 39 and v <= i//3+2
+        elif t in (1, 6):
+            valid = (v, i) == (4, 6)
+        elif t == 0x47:
+            valid = (v, i) == (3, 3)
         elif t == 2:
             valid = v % 4 == 0 and i == 6*(v//4)
         elif t == 3:
@@ -105,6 +116,8 @@ def validate(entry, indexed):
         else:
             raise ValueError("unreviewed indexed tag")
     else:
+        if entry.declared is not None:
+            raise ValueError("expanded queue has no vertex declaration")
         # Tags 0 and 4 expand a separate source record into a quad.
         valid = (v, i) == {0: (4, 6), 1: (3, 3), 2: (4, 6), 3: (2, 2), 4: (4, 6)}.get(t)
     if not valid:

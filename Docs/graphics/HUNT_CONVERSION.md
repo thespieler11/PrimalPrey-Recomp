@@ -41,6 +41,8 @@ Those three extensions fit 187 slots. **Keep 32:9 on hold.** Another 258 sampled
 
 ### Buffer limits
 
+The [shared queue analysis](HUNT_SHARED.md) follows object writes after terrain, checks the peak poses and separates frame-level source offsets from batch index storage.
+
 The frame resets counters at 0050A2BC through 004FE420, then calls 004FAF00 for mode 2. These are separate maximum loads from that call alone, assuming successful texture resolution. Wider rows use the complete column extension under the setup allocation. The 4:3 row bypasses the extension.
 
 | Aspect | Visited groups | Eligible groups | Sum of local vertices | Triangles | Expanded vertices | Poses reaching 8,192 expanded vertices |

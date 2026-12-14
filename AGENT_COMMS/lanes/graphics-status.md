@@ -31,6 +31,8 @@
 
 - Overnight · [Mode 2 conversion and budgets](../../Docs/graphics/HUNT_CONVERSION.md) assigned all 105,657 layers per hunt and 7,789 in the gallery once each in the offline model. Across 3,456 wider poses, three combined-sweep gaps survived group and flag checks, all at 32:9. Face 43764 was already grouped into the 16:9 selection. Terrain alone stayed within the signed vertex-base range. Object writers also use both queues. 66 graphics and 3 STX tests passed. No capture or application.
 
+- Overnight · [Shared queue replay](../../Docs/graphics/HUNT_SHARED.md) cross-checked the peak terrain poses and traced object tags, batch resets and camera allocation tiers. The 32:9 all-expanded case leaves space for 2,995 more consecutive triangles by signed offset. Actual object demand and the declarations for three later tags remain unknown. All 78 graphics and 3 STX tests passed. No capture or deployment.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

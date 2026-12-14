@@ -70,6 +70,12 @@ The [offline replay](../../Docs/graphics/HUNT_CONVERSION.md) predicts 17,736 gro
 
 The frame resets counters at 0050A2BC. The object traversal can append to both +4728C and +47290 after terrain. Check total occupancy, signed starting vertices at record +8 and batch-local index counts through both consumers. Keep the original view if evidence is missing.
 
+### Mixed object and terrain queues
+
+The [shared queue replay](../../Docs/graphics/HUNT_SHARED.md) checks both consumers independently. At the modeled 32:9 all-expanded peak, 24,840 queue records remain but the signed +47358 base allows only 2,995 further consecutive triangles. Indexed object tags 2 and 3 can also use +47358. At the next approved observation, record producer counts before and after object traversal, post-sort batch lengths, actual source allocations and capacity fields across camera transitions. All reviewed routes request 65,536 words at +71DC. A larger queue leaves the signed limit unchanged.
+
+Include the calls at 0050A2EA and 0050A2F1 before sorting. For indexed tags 1, 6 and 0x47, compare record +2 with the resolved vertex counts 4, 4 and 3. The reviewed append sites did not establish how +2 is populated.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

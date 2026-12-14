@@ -6,6 +6,8 @@
 
 ### Allocation trace
 
+The [queue storage table](HUNT_SHARED.md#camera-transitions) gives the other allocation sizes for setup, override and restore. The larger override queues still share a 65,536-word index array.
+
 Preferred virtual addresses refer to the private build validated by [hunt_capacity.py](../../staged/graphics/hunt_capacity.py). The script checks the hash, vtable, shifts, scale factors, allocation calls and pointer destinations. The following control flow is a static reading.
 
 - Parser table 005C4AE4 slot +BC resolves to 004FDE20. The call at 00434EF5 follows a comparison against the SHOT label. The supplied help identifies an overhead screenshot operation. Its default span argument at 00434E17 is 200. The slot checks parser state 2. This path is distinct from resizing the display.
