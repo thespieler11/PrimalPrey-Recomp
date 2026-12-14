@@ -38,12 +38,22 @@ struct DiagnosticPad {
 
 // Additional virtual devices must be destroyed before the SDL owner.
 struct DiagnosticSDL : DiagnosticPad {
-    explicit DiagnosticSDL(bool events = false) {
-#ifdef __APPLE__
-        // Restrict this process to the virtual fixture on Mac.
-        for (const auto hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_MFI})
-            require(SDL_SetHintWithPriority(hint, "0", SDL_HINT_OVERRIDE), "Driver hint failed");
+    enum class Input { Fixture, Live };
+    inline static constexpr const char* fixtureHints[] = {
+        SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_MFI,
+        SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_GAMEINPUT,
+        SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_WGI
+    };
+    explicit DiagnosticSDL(bool events = false, Input input = Input::Fixture) {
+#ifndef _WIN32
+        require(input == Input::Fixture, "Live diagnostics require Windows");
 #endif
+        // Each monitor process runs one mode. Disable hardware backends
+        // before SDL initialization in tests, including on Windows.
+        if (input == Input::Fixture) {
+            for (const auto hint : fixtureHints)
+                require(SDL_SetHintWithPriority(hint, "0", SDL_HINT_OVERRIDE), "Driver hint failed");
+        }
         if (!SDL_Init(SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
         SDL_SetGamepadEventsEnabled(events);
     }

@@ -2,7 +2,7 @@
 
 ## Verified
 
-The standalone target runs without a game, viewer, Steam or Unity. The Mac monitor accepts only `--virtual`. It disables the SDL HIDAPI, IOKit and MFi joystick drivers for this process, attaches a local SDL virtual gamepad and emits CSV to stdout by default. With `--record <existing-directory>` it saves raw and session data together in a fresh run folder. With `--recover <existing-directory>` it exercises the integrated host and writes a separate `recovery.csv`. Live enumeration and PNG output stay Windows-only.
+The standalone target runs without a game, viewer, Steam or Unity. The Mac monitor accepts only `--virtual`. It sets process-local hints to disable SDL HIDAPI, IOKit, MFi, DirectInput, XInput, GameInput, Raw Input and Windows.Gaming.Input in fixture mode, attaches a local SDL virtual gamepad and emits CSV to stdout by default. With `--record <existing-directory>` it saves raw and session data together in a fresh run folder. With `--recover <existing-directory>` it exercises the integrated host and writes a separate `recovery.csv`. Live enumeration and PNG output stay Windows-only.
 
 The shared decoder tests enumerate all 65,536 XInput button masks, including both reserved bits. In SDL builds the corresponding synthetic SDL button callbacks must also match the expected 14 gamepad bits. Guide and Misc1 are deliberately ignored. Both triggers run through 256 opposing values. Windows builds additionally compare the numeric masks with the SDK constants at compile time.
 
@@ -31,6 +31,8 @@ A separate disposable harness compiled copies of the Windows series and recovery
 The [timing test](../../Native/input/test_timing.py) now runs the same [polling loops](../../Native/input/monitor_recording.hpp) as the Windows shortcut in CTest. It injects a clock and slot reader and uses two local virtual SDL pads. At simulated 16–63 ms intervals the eight gestures and recovery produced 1,552 samples per backend, with 1.938 seconds of sampled overlap during recovery. The live checks rejected all 18 fixture files. Both runs also left only partial files for the ten-second pick timeout, mirrored recovery input and 60-second recovery timeout. Each simulated recovery starts with a fresh SDL lifetime, as it would in a separate launch.
 
 The [retry tests](../../Native/input/test_retry.py) simulated an early pair and a timed-out fourth pick. The planner retained two validated rows and requested six fresh observations of each kind. The joint reviewer accepted the replacement set after all synthetic entries were filled. A separate virtual launch repeated rows 3, 5 and 8 and preserved the original files byte for byte. A wrong backend, altered observation, missing retained run or reused retry path stopped the launch.
+
+The timing fixture checked that SDL reported all eight hardware hints disabled on Mac. A CMake 3.31.6 configuration with both required and disabled Python discovery failed as intended. The [Windows offline preflight](MONITOR.md#repeat-offline) uses the required flag and keeps live hardware polling separate.
 
 ## Not verified
 

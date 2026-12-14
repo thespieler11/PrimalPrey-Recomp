@@ -16,6 +16,10 @@ struct Fields {
 struct Pads {
     DiagnosticSDL first{true};
     DiagnosticPad second;
+    Pads() {
+        for (const auto hint : DiagnosticSDL::fixtureHints)
+            require(!SDL_GetHintBoolean(hint, true), "Hardware hint enabled in fixture");
+    }
     static void set(DiagnosticPad& pad, const Fields& raw) {
         if (!pad.device) pad.attach();
         auto* j = SDL_GetGamepadJoystick(pad.device);

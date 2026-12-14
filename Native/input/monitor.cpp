@@ -593,7 +593,7 @@ void recovery(const char* directory, bool fixture, bool sdl) {
     if (fixture) virtualRecovery(recording.file);
 #ifdef _WIN32
     else if (sdl) {
-        DiagnosticSDL session(true);
+        DiagnosticSDL session(true, DiagnosticSDL::Input::Live);
         SDLDriver driver;
         RestingSDL others(SDLDriver::Discovery::All);
         recordRecovery(recording.file, "SDL_live", driver, timing,
@@ -617,7 +617,7 @@ struct LiveTrials {
     SDLTrialPads handles;
     TrialPicker picker;
     explicit LiveTrials(bool useSDL) : picker(useSDL ? Backend::SDL3 : Backend::XInput) {
-        if (useSDL) session = std::make_unique<DiagnosticSDL>(true);
+        if (useSDL) session = std::make_unique<DiagnosticSDL>(true, DiagnosticSDL::Input::Live);
     }
     void record(Monitor& monitor, bool sweep) {
         LiveTiming timing;
@@ -630,7 +630,7 @@ void live(Monitor& monitor, bool useSDL, int selected) {
     // No virtual input is created here. An OS-visible device may itself be emulated.
     using Clock = std::chrono::steady_clock;
     std::unique_ptr<DiagnosticSDL> session;
-    if (useSDL) session = std::make_unique<DiagnosticSDL>(monitor.recording());
+    if (useSDL) session = std::make_unique<DiagnosticSDL>(monitor.recording(), DiagnosticSDL::Input::Live);
     else if (selected >= 0) monitor.pin({Backend::XInput, static_cast<std::uint32_t>(selected)});
     auto previous = Clock::now();
     const auto end = previous + std::chrono::seconds(5);

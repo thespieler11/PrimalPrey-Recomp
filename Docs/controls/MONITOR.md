@@ -54,7 +54,7 @@ The combined reviewer passed nine synthetic XInput trials with initial slot 1 an
 
 ## Not verified
 
-Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The Windows shortcut loop and physical controller selection have no Mac verification. No original game input or stability claim.
+Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Mac fixture coverage. Windows execution and physical controller selection remain unverified. No original game input or stability claim.
 
 ## Assumptions
 
@@ -62,7 +62,7 @@ Use the [short EVE checklist](EVE_CHECKLIST.md) for the eight isolated runs and 
 
 ### Repeat offline
 
-Use the existing ignored SDK path or an approved equivalent. Run from the lane root. Each invocation needs a fresh output name. A live exit code 2 means zero connected samples, 1 means an error, 0 means samples received or fixture passed. Run only while the gaming check permits it. These are console diagnostics with no game or viewer dependency.
+Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. Check for **18 default tests and 21 SDL tests**, including `controller_trials`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
 
 ```powershell
 function Confirm-ControlsIdle {
@@ -70,13 +70,31 @@ function Confirm-ControlsIdle {
     if ($LASTEXITCODE -ne 0 -or $state -ne 'NOT_GAMING') { throw "$state" }
 }
 Confirm-ControlsIdle
-$sdk = (Resolve-Path 'Native/input/build/sdk/SDL3-3.2.28').Path
+$sdk = (Resolve-Path 'Native/input/build/sdk/SDL3-3.2.28' -ErrorAction Stop).Path
+foreach ($variant in 'default','sdl') {
+    $build = "Native/input/build/$variant"
+    $options = @('-DPREY_INPUT_SDL=OFF')
+    if ($variant -eq 'sdl') {
+        $options = @('-DPREY_INPUT_SDL=ON', "-DSDL3_DIR=$sdk\cmake")
+    }
+    Confirm-ControlsIdle
+    cmake -S Native/input -B $build -G "Visual Studio 17 2022" -A x64 -DCMAKE_REQUIRE_FIND_PACKAGE_Python3=ON @options
+    if ($LASTEXITCODE -ne 0) { throw "Configure failed for $variant" }
+    Confirm-ControlsIdle
+    cmake --build $build --config Release
+    if ($LASTEXITCODE -ne 0) { throw "Build failed for $variant" }
+    Confirm-ControlsIdle
+    ctest --test-dir $build -C Release --output-on-failure --no-tests=error
+    if ($LASTEXITCODE -ne 0) { throw "Tests failed for $variant" }
+}
+```
+
+### Optional diagnostic captures
+
+Skip this historical comparison for the 18-trial handoff. It polls live endpoints outside the shortcut and cannot establish Steam routing. For a separately approved diagnostic only, use the same idle check and fresh output names. A live exit code 2 means zero connected samples, 1 means an error and 0 means samples received or fixture passed.
+
+```powershell
 $build = 'Native/input/build/sdl'
-cmake -S Native/input -B $build -G "Visual Studio 17 2022" -A x64 -DPREY_INPUT_SDL=ON "-DSDL3_DIR=$sdk\cmake"
-Confirm-ControlsIdle
-cmake --build $build --config Release
-Confirm-ControlsIdle
-ctest --test-dir $build -C Release --output-on-failure
 foreach ($mode in 'xinput','sdl','virtual') {
     Confirm-ControlsIdle
     $base = "$build/$mode-$(Get-Date -Format yyyyMMdd-HHmmssfff)"
