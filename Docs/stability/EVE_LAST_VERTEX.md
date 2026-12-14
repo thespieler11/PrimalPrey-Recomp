@@ -48,6 +48,8 @@ For a common Y scale, the box extrema bound the last Y before narrowing to **115
 
 The [archive reader](model_counts.py) gives one conditional two-visit candidate after the rejected-607 filters. At child start 592 the first 16 emitted faces are exactly the first 16 of group 1, since 592 + 16 = 608. None references local ID 30, which maps to point 371 with base 341. The root uses a separate range. Thus the previous faces cannot constrain this point's sign by [earlier connectivity](CLIP_REPLAY.md#a-necessary-test-for-earlier-submitted-faces). The predicted face itself uses 357, 358 and 359, consistent with the exclusion. This does not confirm that candidate.
 
+The [selection follow-up](EVE_SELECTION.md) uses marked positions from later faces as well. Three later faces reference the last point. Under one affine transform within 1/128 unit per coordinate, the box permits only three of the 26 last-X predictions.
+
 ### Optional comparison on existing evidence
 
 Only for a fuller copy of **this exact exception**, add `--last-point` to the [existing --heap command](EVE_DECEMBER.md). The normal comparison still uses at most 52 distinct heap bytes. The option requires the same binding, three distinct in-range indices and three matching stored pairs before testing **0EC59EE0** = 0EC59348 + 8 × 371, for at most 56 distinct heap bytes total. The archived dump stops at the missing binding. Synthetic comparisons exercised every fit, an incompatible X, missing bytes and rejected lookups.

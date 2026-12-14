@@ -877,7 +877,7 @@ def conversion_evidence(dump, modules, captured):
            f'{covered}/64 leading bytes captured, conversion width unknown')
 
 
-def analyze(lab=LAB, heap=None, last_point=False):
+def analyze(lab=LAB, heap=None, last_point=False, selection=False):
     from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
     from Docs.stability.clip_tail import compare_tail, corner_sources, predict, report, residues
 
@@ -976,6 +976,15 @@ def analyze(lab=LAB, heap=None, last_point=False):
             print('No independent XMM1..6 receiver match')
     else:
         print('No corroborated stack copy of the exception context')
+    if selection:
+        from Docs.stability.clip_selection import selected_group, selection_report
+        if prediction is None:
+            raise ValueError('Selection comparison requires the final vertex reconstruction')
+        with zipfile.ZipFile(lab/'original.zip') as archive:
+            points, group = selected_group(archive, ref)
+        print('Conditional two-visit selection check, require the separate archive census')
+        for line in selection_report(points, group, active[1], terms, prediction, triples):
+            print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
     heap_error = None
@@ -1004,6 +1013,8 @@ def analyze(lab=LAB, heap=None, last_point=False):
         print('Additional dump check incomplete', heap_error)
     print('The conversion import and module identity cannot establish overflow behavior.')
     print('Actual virtual dispatch, dimensions at production and cause of the extreme points.')
+    if selection:
+        print('The candidate owner, actual transform, per-axis error and uniformity are unknown.')
     print('The archived dump alone cannot supply the face indices or point values.')
     print('Assumptions')
     if heap is not None:
@@ -1018,6 +1029,9 @@ def analyze(lab=LAB, heap=None, last_point=False):
     print('matrix and checked lanes. The XMM1..6 check does not depend on XMM0.')
     print('Point 371 assumes intact empty-tag payloads, balanced x87 with initial TOP zero,')
     print('last vertex in the box, and unchanged storage and emitter scale shared with 608.')
+    if selection:
+        print('Selection requires the conditional archive candidate, stable group marks and one')
+        print('affine map within each stated error. The uniform test also assumes a similarity.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
@@ -1042,11 +1056,13 @@ if __name__ == '__main__':
     parser.add_argument('--heap', type=Path, help='Optional existing second dump of the exact same AV')
     parser.add_argument('--last-point', action='store_true',
                         help='With --heap, also test four bytes at the final projected X')
+    parser.add_argument('--selection', action='store_true',
+                        help='Read one more archive member to test the conditional two-visit geometry')
     args = parser.parse_args()
     if args.last_point and args.heap is None:
         parser.error('--last-point requires --heap')
     try:
-        status = analyze(args.lab, args.heap, args.last_point)
+        status = analyze(args.lab, args.heap, args.last_point, args.selection)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)

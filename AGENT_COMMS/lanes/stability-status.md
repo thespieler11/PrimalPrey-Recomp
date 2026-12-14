@@ -64,3 +64,17 @@ The live binding, actual payload writers, scale and index triplet are unobserved
 ### Assumptions
 
 With intact final-vertex residue and common scales, ID 371 cannot be on face 608. Checked earlier connectivity for the conditional two-visit result. None of its 16 earlier child faces uses that point, so its sign remains open. Only two of 108 Y scales reach signed overflow at the last vertex's modeled upper bound. An ordinary final Y would contradict this model.
+
+## EVE marked vertex selection
+
+### Verified
+
+NOT_GAMING. Branch already contained main. Repeated the user install and both requested commands in 21a93f4. Ran both readers again, the [selection check](../../Docs/stability/EVE_SELECTION.md), static image trace, runtime check, clip replay and 137 tests successfully. The numerical example matches all six inputs and earlier child rejections. Same positions at 64 × 64 give 53–84. Updated ENGINE handoff.
+
+### Not verified
+
+No live transform, selected record, actual dimension pair or first bad write. No game launch, capture, configuration change or fix. The second lookup failure remains a prediction.
+
+### Assumptions
+
+The three-scale result needs stable marks, the two-visit candidate and shared affine transformation within 1/128 per axis. The tighter pair counts also need uniform scaling. Started tracing parser +47364. The growth block copies the stream before republishing it at 004F321A. The producer at 00501E46 computes a 24-byte destination and branches on +BC and +6C. Next check the transform and subsequent writes on those branches.

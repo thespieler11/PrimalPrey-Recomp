@@ -2,6 +2,7 @@
 
 ## Verified
 
+- The [offline selection example](../../Docs/stability/EVE_SELECTION.md) reproduces all six corner values and rejects the previous 16 child faces. Keeping the source positions fixed and using 64 × 64 instead places all components at 53–84. The example uses fitted scales and is not a live observation.
 - [Point binding and x87 residue](../../Docs/stability/EVE_LAST_VERTEX.md) confirm the point setter receives capacity, the face setter receives the emitted count, and both point counts are 372. Empty-tag slots 4 minus 3 reproduce Tx exactly.
 - The [EVE allocator trace](../../Docs/stability/EVE_CONTEXT.md#does-allocation-clear-the-queue) joins the two AF04 requests to MFC42 ordinal 823 and MSVCRT malloc. At the recorded selector of 1 the successful path requests no zero fill. The queue page containing all four candidate dimension pairs is absent.
 - [EVE incident results](../../Docs/stability/EVE_DECEMBER.md#results) select the zero-counter branch for 607. [Exception stack and arithmetic](../../Docs/stability/EVE_CONTEXT.md) show x87 007F twice and an independent XMM1–6 receiver match. The offline replay predicts that a first-only change leaves the second lookup reading through 608 on the closing edge.
@@ -16,6 +17,8 @@
 The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
 
 ## Assumptions
+
+If the two-visit candidate and shared affine transform hold within 1/128 source unit, last X must be 81A58780, 8CED2980 or 7E5A6880. The forward example gives 7E5A6880. The deciding static question is whether the +47364 stream built around 00501E46–0050211C uses one affine transform for the marked group and whether any later path alters XYZ. Nonuniform scaling retains the affine check but invalidates the tighter uniform test.
 
 If the final vertex shares the scale of 608, all 26 predictions for X at ID 371 differ from all three fault corners. On matching evidence only, compare the final X after checking the binding and all three corners. A hit selects one rounded X scale and three source X predictions for comparison with the +98 stream. No change to capture settings is requested.
 
