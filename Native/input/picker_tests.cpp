@@ -117,6 +117,19 @@ void trial() {
         SDL_UpdateGamepads();
         return handles.read(ids, 2);
     };
+    // Guide can already be held when the diagnostic starts, with no
+    // new down event. It stays outside the gameplay button mask.
+    {
+        DiagnosticPad held;
+        held.attach();
+        auto* joystick = SDL_GetGamepadJoystick(held.device);
+        CHECK(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_GUIDE, true));
+        SDL_UpdateGamepads();
+        CHECK(SDL_GetGamepadButton(held.device, SDL_GAMEPAD_BUTTON_GUIDE));
+        CHECK(readSDL(held.device).buttons.none());
+        SDLTrialPads trialPads;
+        refused([&] { trialPads.read(&held.virtualId, 1); });
+    }
     // Motion hidden by the release snapshot must invalidate the pick.
     TrialPicker picking(Backend::SDL3);
     auto during = read(false, false);

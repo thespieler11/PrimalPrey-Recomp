@@ -376,7 +376,16 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
     std::vector<PadSource> candidates;
     const auto frame = driver.tick(seconds, &candidates);
     others.picking.sample(candidates);
-    others.sample(driver.host().selected());
+    // On a successful pick the driver has already closed the unused
+    // handles. RestingSDL checks those pads through its own references.
+    const auto current = driver.host().selected();
+    if (current) {
+        requireMappedButtons(SDL_GetGamepadFromID(current->id));
+    } else {
+        for (const auto& candidate : candidates)
+            requireMappedButtons(SDL_GetGamepadFromID(candidate.device.id));
+    }
+    others.sample(current);
     require(audit.matches(driver.host().sampledPad().value_or(Pad{})),
             "Unexpected SDL button or hidden transition during recovery");
     return frame;

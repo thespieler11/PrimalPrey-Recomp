@@ -7,6 +7,21 @@
 
 namespace pp::input {
 
+// Ignore Guide and extra buttons in gameplay, but reject a diagnostic if
+// one is already held when polling begins and no new down event arrives.
+inline void requireMappedButtons(SDL_Gamepad* device) {
+    if (!device) throw TrialError("Missing SDL handle during recording");
+    static constexpr auto mapped = [] {
+        std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> buttons{};
+        for (auto key : sdlButtons) buttons[key] = true;
+        return buttons;
+    }();
+    for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
+        if (!mapped[i] && SDL_GetGamepadButton(device, static_cast<SDL_GamepadButton>(i)))
+            throw TrialError("Unsupported SDL button held during recording");
+    }
+}
+
 // Diagnostic only. Hold one reference per SDL endpoint through selection
 // and recording. The host sends only the chosen pad to the session.
 class SDLTrialPads {
@@ -26,6 +41,7 @@ public:
             auto* pad = pads_[i].get();
             if (SDL_GetGamepadID(pad) != ids[i])
                 throw TrialError("SDL device order changed during trial");
+            requireMappedButtons(pad);
             samples.push_back({{Backend::SDL3, ids[i]}, readSDL(pad)});
         }
         return samples;

@@ -70,6 +70,7 @@ public:
             if (!other.handle) other.handle.reset(SDL_OpenGamepad(id));
             other.previous = readSDL(other.handle.get());
             if (!other.previous.connected) throw TrialError("Cannot check secondary SDL controller");
+            requireMappedButtons(other.handle.get());
             requireRestingPad(other.previous);
         }
         others_ = std::move(current);

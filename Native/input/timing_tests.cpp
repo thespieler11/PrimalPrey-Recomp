@@ -44,6 +44,9 @@ struct Timing {
     auto now() const {
         return std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(elapsed);
     }
+    bool guideTest() const {
+        return name == "guide-before" || name == "guide-pair" || name == "guide-other";
+    }
     bool mappingTest() const {
         return name == "remap-before" || name == "steam-reconnect" || name == "remap-other";
     }
@@ -89,7 +92,7 @@ struct Timing {
         return r;
     }
     bool losesSelection() const {
-        return mappingTest() || name == "loss-gap" || name == "loss-error" || name == "recovery" ||
+        return mappingTest() || guideTest() || name == "loss-gap" || name == "loss-error" || name == "recovery" ||
                name == "no-repick" || name == "held-final";
     }
     bool disconnected() const { return losesSelection() && during(5600,8000); }
@@ -126,6 +129,18 @@ struct Timing {
         if (name == "tail-gap" && before < 7400 && elapsed >= 7400) elapsed = before + 350;
         if (name == "loss-gap" && before < 5600 && elapsed >= 5600) elapsed = before + 101;
         update();
+        if (pads && guideTest()) {
+            const int when = name == "guide-before" ? 250 : 3000;
+            if (before < when && elapsed >= when) {
+                auto& pad = name == "guide-other" ? pads->first : pads->second;
+                auto* j = SDL_GetGamepadJoystick(pad.device);
+                require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_GUIDE, true), "Guide fixture failed");
+                SDL_UpdateGamepads();
+                // Simulate an already-held button with no fresh event.
+                SDL_FlushEvent(SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+                require(SDL_GetGamepadButton(pad.device, SDL_GAMEPAD_BUTTON_GUIDE), "Expected Guide held");
+            }
+        }
         // Inject a device notification into this process's virtual SDL queue
         // before South, during the pair on the other pad, or before re-pick.
         if (pads && mappingTest()) {
@@ -200,7 +215,8 @@ void exercise(const char* directory, bool sdl) {
         recoveries.push_back({"loss-error", 27});
     }
     if (sdl) recoveries.insert(recoveries.end(), {
-        {"remap-before", 20}, {"steam-reconnect", 21}, {"remap-other", 22}
+        {"remap-before", 20}, {"steam-reconnect", 21}, {"remap-other", 22},
+        {"guide-before", 28}, {"guide-pair", 29}, {"guide-other", 30}
     });
     for (const auto& trial : recoveries) {
         std::unique_ptr<Pads> pads;
@@ -229,6 +245,7 @@ void exercise(const char* directory, bool sdl) {
                 reason == "XInput slot read failed, cannot establish controller presence") continue;
             if (time.name == "loss-gap" && time.disconnected() &&
                 reason == "Sampling gap over 100 ms during recovery") continue;
+            if (time.guideTest() && reason == "Unsupported SDL button held during recording") continue;
             if (time.mappingTest() && reason == "SDL mapping changed during recovery") continue;
             if (time.name == "pick-motion" && time.during(400,600) &&
                 reason == (sdl ? "Unexpected trigger motion on a resting controller" :

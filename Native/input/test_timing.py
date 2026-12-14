@@ -100,6 +100,11 @@ class TimingTests(unittest.TestCase):
                 expected["pad-19"] = "All controllers disappeared before the pick deadline"
                 self.assertEqual(read_rows(folder / "pad-19/input.partial"), [])
             else:
+                for number in (28, 29, 30):
+                    run = folder / f"pad-{number}"
+                    expected[run.name] = "Unsupported SDL button held during recording"
+                    last = (run / "recovery.partial").read_text().splitlines()[-1].split(",")
+                    self.assertEqual(last[3], "" if number == 28 else "30")
                 for number, lower, upper in [(20, 0, 400), (21, 8000, 8500), (22, 2300, 4300)]:
                     run = folder / f"pad-{number}"
                     expected[run.name] = "SDL mapping changed during recovery"

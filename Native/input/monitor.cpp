@@ -655,6 +655,7 @@ void live(Monitor& monitor, bool useSDL, int selected) {
             }
             SDL_free(ids);
             require(!pinned || session->device, "SDL open failed");
+            if (monitor.recording() && session->device) requireMappedButtons(session->device);
             pad = readSDL(session->device);
         } else {
             count = 0;
