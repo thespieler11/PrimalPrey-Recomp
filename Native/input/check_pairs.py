@@ -81,23 +81,37 @@ def check_trial(trial, rows, require_session=False, *, virtual=False):
     return endpoint
 
 
-def review_paths(parent, stream, trials=TRIALS, *, before_recovery=False):
+def observations_from(stream, *, routing=False):
     reader = csv.DictReader(stream, strict=True)
-    require(reader.fieldnames == ["trial", "run", "keyboard"], "expected trial,run,keyboard")
-    paths = {}
+    fields = ["trial", "run", "keyboard"]
+    if routing:
+        fields.append("routing")
+    require(reader.fieldnames == fields, "expected " + ",".join(fields))
     observations = list(reader)
+    # Check adverse observations even on unfinished runs without a folder.
     for row in observations:
         require(row["keyboard"] != "seen", f"{row['trial']} keyboard seen, stop testing")
+    if routing:
+        for row in observations:
+            require(row["routing"] != "changed", f"{row['trial']} mode changed, stop testing")
+            require(row["routing"] != "duplicate", f"{row['trial']} duplicate input, stop testing")
+    return observations
+
+
+def review_paths(parent, observations, trials=TRIALS, *, before_recovery=False, routing=False):
+    paths = {}
     if before_recovery:
         recovery = [row for row in observations if row["trial"] == "recovery"]
         if recovery:
-            require(recovery == [{"trial": "recovery", "run": "", "keyboard": "unobserved"}],
-                    "recovery entered, review the full sheet")
-            observations.remove(recovery[0])
+            blank = {"trial": "recovery", "run": "", "keyboard": "unobserved", "routing": "unobserved"}
+            require(recovery == [blank], "recovery entered, review the full sheet")
+            observations = [row for row in observations if row["trial"] != "recovery"]
     for row in observations:
         trial, run = row["trial"], row["run"]
         require(None not in row and trial in trials and trial not in paths, "unknown or repeated trial")
         require(row["keyboard"] == "absent", f"{trial} needs an explicit keyboard observation")
+        if routing:
+            require(row["routing"] == "controller", f"{trial} needs an explicit controller routing observation")
         require(run and re.fullmatch(r"pad-[0-9]+", run), f"{trial} invalid run directory")
         folder = parent / run
         require(all(other.parent != folder for other in paths.values()), "run directory reused")
@@ -141,7 +155,7 @@ def main():
         if any(paths.values()):
             parser.error("--review uses the run directories listed in the observation file")
         with review.open(encoding="utf-8-sig", newline="") as stream:
-            paths = review_paths(review.parent, stream)
+            paths = review_paths(review.parent, observations_from(stream))
     elif not all(paths.values()):
         parser.error("provide --review or all five input paths")
     check_files(paths, review is not None)

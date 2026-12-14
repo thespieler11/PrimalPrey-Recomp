@@ -6,7 +6,7 @@ import unittest
 
 from unittest.mock import patch
 
-from check_pairs import check_trial, review_paths, check_files
+from check_pairs import check_trial, observations_from, review_paths, check_files
 
 FIXTURE = Path(__file__).resolve().parents[2] / "Docs/controls/evidence/virtual.csv"
 STEPS = {
@@ -104,7 +104,7 @@ class PairTests(unittest.TestCase):
         header = "trial,run,keyboard\n"
         lines = [f"{trial},pad-{i},absent\n" for i, trial in enumerate(STEPS)]
         def review(data):
-            return review_paths(Path("trials"), io.StringIO(header + data))
+            return review_paths(Path("trials"), observations_from(io.StringIO(header + data)))
         content = "".join(lines)
         self.assertEqual(review(content)["select"], Path("trials/pad-0/input.csv"))
         for bad in ("".join(lines[:-1]), content + lines[0], content.replace("pad-1", "pad-0"),

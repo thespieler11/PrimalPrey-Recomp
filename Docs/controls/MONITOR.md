@@ -38,7 +38,7 @@ The recorder now includes the selection method and session movement and rotation
 
 The recovery fixture held slight movement-stick X, camera-stick Y and LT input inside neutral for all 65 paired samples. Raw values remained visible while gameplay was suspended. The synthetic XInput driver agreed with the SDL virtual data within .0001 on sticks and .0021 on triggers. The reviewer rejected injected stick drift and trigger pressure on Pause and Resume.
 
-The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. The two-sheet command matched 18 synthetic trials and rejected a second XInput set in the SDL position. A synthetic popup on the second sheet stopped the review before any trial results printed. Single-sheet review rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
+The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. The two-sheet command matched 18 synthetic trials and rejected a second XInput set in the SDL position. A synthetic popup on the second sheet stopped the review before any trial results printed. The four-column review also stopped on a reported change of mode or duplicate input during recovery, including when the other sheet was incomplete. Single-sheet review rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
 
 ## Not verified
 
@@ -121,7 +121,16 @@ The [checker](../../Native/input/check_recovery.py) requires two picks separated
 
 ### Reviewing the complete set
 
-Use one fresh copy of the sheet per backend. After every trial enter its folder name and observed keyboard result immediately. If the keyboard appears, enter `seen` and stop even if no recording finished. Leave unknown results as `unobserved`. For an interim check while recovery is still blank, use the first command. Use the second command after recording the ninth result.
+Use one fresh [four-column sheet](../../staged/controls/steam/trials.csv) per backend. Record the folder name and both observations after each trial. Leave an unknown observation as `unobserved`. A missing observation blocks a pass. Keep any older three-column sheets as historical evidence.
+
+| Column | Passing observation | Stop immediately, even if no file finished |
+| --- | --- | --- |
+| keyboard | `absent` throughout the run | `seen` for any keyboard popup |
+| routing | `controller` for controller mode throughout with no duplicate response | `changed` for any mode switch or pointer response, `duplicate` for a doubled response |
+
+The monitor cannot see Steam or the desktop. Record what the observer actually saw. Check the active per-game layout separately and never assume a quiet trace rules out pointer or keyboard output. The older five-button command below reviews only the keyboard observation.
+
+For an interim check while recovery is still blank, use the first command. Use the second command after recording the ninth result.
 
 ```powershell
 python Native/input/check_trials.py --before-recovery 'H:\Controls Trials\trials.csv'

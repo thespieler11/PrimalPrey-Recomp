@@ -34,13 +34,13 @@ def fixture(parent, sdl=False):
     assert tuple(row["trial"] for row in trials) == (*ALL_TRIALS, "recovery")
     path = parent / "trials.csv"
     with path.open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["trial", "run", "keyboard"])
+        writer = csv.DictWriter(stream, fieldnames=["trial", "run", "keyboard", "routing"])
         writer.writeheader()
         for i, row in enumerate(trials):
-            assert row["keyboard"] == "unobserved" and not row["run"]
+            assert row["keyboard"] == row["routing"] == "unobserved" and not row["run"]
             run = parent / f"pad-{i}"
             run.mkdir()
-            writer.writerow(dict(row, run=run.name, keyboard="absent"))
+            writer.writerow(dict(row, run=run.name, keyboard="absent", routing="controller"))
             if row["trial"] == "recovery":
                 with (run / "recovery.csv").open("w", newline="") as data:
                     fields = csv.DictWriter(data, fieldnames=COLUMNS)
@@ -114,11 +114,33 @@ class ReviewTests(unittest.TestCase):
             review(first, sdl=second)
         self.assertEqual(out.getvalue(), "")
 
+    def test_routing_observations(self):
+        first = fixture(Path(tempfile.mkdtemp(prefix="mode ", dir=Path.cwd())))
+        second = fixture(Path(tempfile.mkdtemp(prefix="mode ", dir=Path.cwd())), True)
+        content = second.read_text()
+        first.write_text(TEMPLATE.read_text())  # unfinished cannot hide a stop on the other sheet
+        for value, why in (("changed", "mode changed"), ("duplicate", "duplicate input")):
+            for trial, run in (("together", "pad-4"), ("recovery", "pad-8")):
+                second.write_text(content.replace(run + ",absent,controller", ",unobserved," + value))
+                out = io.StringIO()
+                with redirect_stdout(out), self.assertRaisesRegex(ValueError, trial + " " + why):
+                    review(first, sdl=second)
+                self.assertEqual(out.getvalue(), "")
+                with self.assertRaisesRegex(ValueError, why):
+                    review(second, before_recovery=True)
+        for bad in ("unobserved", "", "mouse", "CONTROLLER"):
+            second.write_text(content.replace("pad-8,absent,controller", "pad-8,absent," + bad))
+            with self.assertRaisesRegex(ValueError, "explicit controller"):
+                review(second)
+        second.write_text(content.replace(",routing", "").replace(",controller", ""))
+        with self.assertRaisesRegex(ValueError, "expected trial,run,keyboard,routing"):
+            review(second)
+
     def test_recovery_contract(self):
         parent = Path(tempfile.mkdtemp(prefix="synthetic recovery set ", dir=Path.cwd()))
         path = fixture(parent)
         filled = path.read_text()
-        path.write_text(filled.replace("pad-8,absent", ",unobserved"))
+        path.write_text(filled.replace("pad-8,absent,controller", ",unobserved,unobserved"))
         self.assertEqual(review(path, before_recovery=True), ("XInput_live", "slot_1"))
         path.write_text(filled.replace("pad-8,absent", ",seen"))
         with self.assertRaisesRegex(ValueError, "keyboard seen"):

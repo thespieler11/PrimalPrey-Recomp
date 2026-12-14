@@ -1,10 +1,10 @@
-"""Review one controller's eight Windows trials, host recovery and keyboard observations."""
+"""Review one controller's eight Windows trials, host recovery and keyboard and routing observations."""
 import argparse
 import csv
 from pathlib import Path
 import sys
 
-from check_pairs import TRIALS, check_trial, review_paths
+from check_pairs import TRIALS, check_trial, observations_from, review_paths
 from check_recovery import check_live
 from check_sticks import check_stick
 from check_triggers import check_sweep
@@ -32,10 +32,9 @@ def check_run(trial, rows, *, virtual=False):
     return endpoint, result
 
 
-def load_sheet(path, before_recovery=False):
+def load_sheet(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        expected = ALL_TRIALS if before_recovery else (*ALL_TRIALS, "recovery")
-        return review_paths(path.parent, stream, expected, before_recovery=before_recovery)
+        return observations_from(stream, routing=True)
 
 
 def check_set(runs, expected_source=None):
@@ -71,9 +70,13 @@ def review(path, *, before_recovery=False, sdl=None):
     require(not (before_recovery and sdl), "both backends need full observation sheets")
     # Check both observation sheets before opening any recording or printing
     # results. A reported keyboard popup stops the whole handoff.
-    runs = load_sheet(path, before_recovery)
+    first_sheet = load_sheet(path)
+    second_sheet = load_sheet(sdl) if sdl else None
+    full = (*ALL_TRIALS, "recovery")
+    runs = review_paths(path.parent, first_sheet, ALL_TRIALS if before_recovery else full,
+                        before_recovery=before_recovery, routing=True)
     if sdl:
-        other = load_sheet(sdl)
+        other = review_paths(sdl.parent, second_sheet, full, routing=True)
         require(path.parent.resolve() != sdl.parent.resolve(), "use separate backend folders")
         reports = []
         for source, files in (("XInput_live", runs), ("SDL_live", other)):
@@ -96,7 +99,8 @@ def review(path, *, before_recovery=False, sdl=None):
             print("Partial review only. Recovery and its keyboard observation are still due.")
         else:
             print("Nine trials matched. Observer marked keyboard absent on all nine.")
-    print("Confirm Steam routing, pad identity and physical disconnect separately.")
+    print("Observer reported controller mode without duplicate responses on all reviewed runs.")
+    print("Confirm the active Steam layout, pad identity and physical disconnect separately.")
     return endpoint
 
 
