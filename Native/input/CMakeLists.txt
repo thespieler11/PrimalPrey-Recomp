@@ -58,3 +58,7 @@ add_executable(route_tests route_tests.cpp)
 target_link_libraries(route_tests PRIVATE prey_input)
 add_test(NAME staged_routes COMMAND route_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../staged/controls/steam/bindings.csv")
+
+add_executable(profile_tests profile_tests.cpp)
+target_link_libraries(profile_tests PRIVATE prey_input)
+add_test(NAME controller_profiles COMMAND profile_tests)

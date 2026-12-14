@@ -1,21 +1,13 @@
 #include "controller.hpp"
 #include <cmath>
-#include <iterator>
 #include <stdexcept>
-#include <utility>
 
 namespace pp::input {
 namespace {
-Profile controllerProfile(StickSettings sticks) {
-    Profile profile(sticks);
-    auto& b = profile.bindings;
-    b[index(Control::West)] = Action::LegacyR;
-    b[index(Control::South)] = Action::LegacyQ;
-    b[index(Control::R3)] = Action::LegacyF;
-    b[index(Control::North)] = Action::LegacyE;
-    b[index(Control::Left)] = Action::LegacyM;
-    b[index(Control::Right)] = Action::LegacyB;
-    if (sticks.swapSticks) std::swap(b[index(Control::L3)], b[index(Control::R3)]);
+Profile gameplayProfile(const ControllerProfile& config) {
+    Profile profile(config.sticks);
+    for (std::size_t i = 0; i < firstSlot; ++i)
+        profile.bindings[index(config.physical(i))] = config.bindings[i];
     return profile;
 }
 
@@ -25,33 +17,39 @@ void validate(Device d) {
     if (!valid) throw std::invalid_argument("Invalid controller slot or instance ID");
 }
 
-constexpr Action slots[] = {
-    Action::Slot1, Action::Slot2, Action::Slot3, Action::Slot4, Action::Slot5,
-    Action::Slot6, Action::Slot7, Action::Slot8, Action::Slot9, Action::Slot10
-};
-constexpr Action extras[] = {
-    Action::LegacyC, Action::LegacyX, Action::LegacyI, Action::LegacyT, Action::LegacyN
-};
-
 unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings) {
     const Vec stick = settings.swapSticks ? pad.left : pad.right;
     const auto radius = std::hypot(stick.x, stick.y);
     if (!std::isfinite(radius) || radius < .55f || radius <= settings.lookDeadzone) return 0;
     constexpr double tau = 6.283185307179586;
-    const unsigned count = page == Wheel::Slots ? std::size(slots) : std::size(extras);
+    const unsigned count = page == Wheel::Slots ? firstExtra - firstSlot : routeCount - firstExtra;
     const auto turns = std::atan2(stick.x, stick.y) / tau;
     return 1 + static_cast<unsigned>((1 + turns) * count + .5) % count;
 }
 } // namespace
 
+void ControllerProfile::validate() const {
+    for (std::size_t i = 0; i < routeCount; ++i)
+        if (!allows(i, bindings[i])) throw std::invalid_argument("Unsupported controller binding");
+    (void)Mapper(Profile(sticks)); // reuse the mapper's tuning limits
+}
+
 ControllerSession::ControllerSession(Device device, StickSettings sticks)
-    : selected_(device), mapper_(controllerProfile(sticks)), menu_(sticks) {
+    : selected_(device), profile_(sticks), mapper_(gameplayProfile(profile_)), menu_(sticks) {
     validate(device);
 }
 
 void ControllerSession::setSticks(StickSettings sticks) {
-    const Mapper gameplay(controllerProfile(sticks));
-    const Menu menu(sticks);
+    auto config = profile_;
+    config.sticks = sticks;
+    setProfile(config);
+}
+
+void ControllerSession::setProfile(const ControllerProfile& config) {
+    config.validate();
+    const Mapper gameplay(gameplayProfile(config));
+    const Menu menu(config.sticks);
+    profile_ = config;
     mapper_ = gameplay;
     menu_ = menu;
     interrupt();
@@ -164,8 +162,9 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         if (!cancel) {
             const auto choice = sector(wheel_, pad, mapper_.sticks());
             if (choice) {
-                const auto action = (wheel_ == Wheel::Slots ? slots : extras)[choice - 1];
-                out.gameplay.pressed.set(index(action));
+                const auto base = wheel_ == Wheel::Slots ? firstSlot : firstExtra;
+                const auto action = profile_.bindings[base + choice - 1];
+                if (action != Action::None) out.gameplay.pressed.set(index(action));
             }
         }
         wheel_ = Wheel::None;

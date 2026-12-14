@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input.hpp"
+#include "controller_profile.hpp"
 #include <optional>
 
 namespace pp::input {
@@ -23,7 +23,9 @@ struct ControllerFrame {
 class ControllerSession {
 public:
     explicit ControllerSession(Device selected, StickSettings sticks = {});
-    StickSettings sticks() const { return mapper_.sticks(); }
+    StickSettings sticks() const { return profile_.sticks; }
+    const ControllerProfile& profile() const { return profile_; }
+    void setProfile(const ControllerProfile& profile);
     // Apply as one change. Invalid settings throw without disturbing the session.
     // Successful changes pause and require fresh neutral input before Resume.
     void setSticks(StickSettings sticks);
@@ -41,6 +43,7 @@ private:
     void interrupt();
     bool active_ = true;
     std::optional<Device> selected_;
+    ControllerProfile profile_;
     Mapper mapper_;
     Menu menu_;
     Wheel wheel_ = Wheel::None;
