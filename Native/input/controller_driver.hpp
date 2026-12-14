@@ -52,7 +52,9 @@ public:
     const ControllerHost& host() const { return host_; }
     void setInterrupted(Interruption reason, bool present);
     bool handleEvent(const SDL_Event& event);
-    std::optional<ControllerFrame> tick(float seconds);
+    // Optional diagnostic output for the otherwise unrecorded selection
+    // samples. These are the exact candidates used for the pick.
+    std::optional<ControllerFrame> tick(float seconds, std::vector<PadSource>* discoverySamples = nullptr);
 private:
     using Handle = std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>;
     ControllerHost host_;

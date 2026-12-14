@@ -295,7 +295,8 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
     SDL_Event event{};
     InputAudit audit;
     const auto selected = driver.host().selected();
-    auto resting = driver.host().sampledPad().value_or(Pad{});
+    auto resting = driver.host().sampledPad().value_or(
+        selected ? others.picking.previous(selected->id) : Pad{});
     while (SDL_PollEvent(&event)) {
         if (selected) {
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
@@ -305,12 +306,16 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
                 else others.observe(event.gaxis);
             }
             audit.observe(*selected, event);
+        } else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            others.picking.observe(event.gaxis);
         }
         if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
             throw std::runtime_error("SDL mapping changed during recovery");
         require(!driver.host().ambiguous(), "Ambiguous SDL events during recovery pick");
     }
-    const auto frame = driver.tick(seconds);
+    std::vector<PadSource> candidates;
+    const auto frame = driver.tick(seconds, &candidates);
+    others.picking.sample(candidates);
     others.sample(driver.host().selected());
     require(audit.matches(driver.host().sampledPad().value_or(Pad{})),
             "Unexpected SDL button or hidden transition during recovery");

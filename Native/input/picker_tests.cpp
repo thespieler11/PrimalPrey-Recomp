@@ -117,6 +117,28 @@ void trial() {
         SDL_UpdateGamepads();
         return handles.read(ids, 2);
     };
+    // Motion hidden by the release snapshot must invalidate the pick.
+    TrialPicker picking(Backend::SDL3);
+    auto during = read(false, false);
+    during[1].pad.left.x = .15f;
+    CHECK(!picking.update(during));
+    SDL_Event change{};
+    change.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    change.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTY;
+    change.gaxis.value = 4915;
+    change.gaxis.which = owner.virtualId;
+    picking.observe(change); // no diagonal across devices
+    change.gaxis.which = second.virtualId;
+    refused([&] { picking.observe(change); });
+    for (const auto id : ids) {
+        for (int channel = 0; channel < SDL_GAMEPAD_AXIS_COUNT; ++channel) {
+            change.gaxis.which = id;
+            change.gaxis.axis = static_cast<Uint8>(channel);
+            change.gaxis.value = 24576;
+            auto copy = picking;
+            refused([&] { copy.observe(change); });
+        }
+    }
     TrialPicker duplicate(Backend::SDL3);
     CHECK(!duplicate.update(read(false, false)));
     refused([&] { duplicate.update(read(true, true)); });
@@ -201,6 +223,8 @@ void trial() {
         refused([&] { picker.observe(event); });
     }
     picker.repick();
+    change.gaxis.which = second.virtualId;
+    refused([&] { picker.observe(change); });
     refused([&] { picker.observe(tap); }); // secondary pad during the next pick
     CHECK(!picker.update(read(false, false)));
     CHECK(!picker.update(read(false, true)));
@@ -212,12 +236,22 @@ void trial() {
 
     TrialPicker slots(Backend::XInput);
     std::vector<PadSource> pads{{{Backend::XInput, 0}, buttons(0)}, {{Backend::XInput, 3}, buttons(0)}};
+    for (auto& source : pads) {
+        source.pad.lt = .40f;
+        refused([&] { slots.update(pads); });
+        source.pad.lt = .39f;
+        source.pad.right.x = .17f;
+        refused([&] { slots.update(pads); });
+        source.pad.right.x = .15f;
+    }
     CHECK(!slots.update(pads));
     pads[1].pad = buttons(xinputMasks[index(Control::South)]);
     CHECK(!slots.update(pads));
     pads[1].pad = buttons(0);
     CHECK(slots.update(pads) == 1 && std::string(slots.phase()) == "slot_3");
     slots.repick();
+    pads[1].pad.rt = .4f;
+    refused([&] { slots.update(pads); });
     pads[1].pad = buttons(xinputMasks[index(Control::South)]);
     CHECK(!slots.update(pads)); // held through the boundary cannot start a new recording
     pads[1].pad = buttons(0);

@@ -19,7 +19,8 @@ bool SDLDriver::handleEvent(const SDL_Event& event) {
     return lost;
 }
 
-std::optional<ControllerFrame> SDLDriver::tick(float seconds) {
+std::optional<ControllerFrame> SDLDriver::tick(float seconds, std::vector<PadSource>* discoverySamples) {
+    if (discoverySamples) discoverySamples->clear();
     if (const auto selected = host_.selected()) {
         const auto it = handles_.find(selected->id);
         auto result = pollSDL(host_, it == handles_.end() ? nullptr : it->second.get(), seconds);
@@ -49,7 +50,8 @@ std::optional<ControllerFrame> SDLDriver::tick(float seconds) {
         }
     }
     handles_ = std::move(current);
-    std::vector<PadSource> candidates;
+    std::vector<PadSource> local;
+    auto& candidates = discoverySamples ? *discoverySamples : local;
     for (const auto& entry : handles_)
         candidates.push_back({{Backend::SDL3, entry.first}, readSDL(entry.second.get())});
     if (const auto chosen = host_.pick(candidates)) {

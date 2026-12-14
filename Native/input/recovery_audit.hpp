@@ -1,5 +1,6 @@
 #pragma once
 #include "controller_driver.hpp"
+#include "pick_audit.hpp"
 #ifdef PREY_INPUT_SDL
 #include "trial_picker.hpp"
 #endif
@@ -24,8 +25,13 @@ std::optional<ControllerFrame> tickXInputRecovery(XInputDriver& driver, float se
             const auto pad = read(id);
             if (pad.connected) requireRestingPad(pad);
         }
+        return driver.tickWithReader(seconds, read);
     }
-    return driver.tickWithReader(seconds, read);
+    return driver.tickWithReader(seconds, [&](std::uint32_t id) {
+        const auto pad = read(id);
+        if (pad.connected) requirePickRest(pad);
+        return pad;
+    });
 }
 
 #ifdef PREY_INPUT_SDL
@@ -37,6 +43,7 @@ class RestingSDL {
     std::map<SDL_JoystickID, Other> others_;
     SDLDriver::Discovery discovery_;
 public:
+    PickAxes picking;
     explicit RestingSDL(SDLDriver::Discovery discovery) : discovery_(discovery) {}
 
     // While a selection exists, keep one independent state per other

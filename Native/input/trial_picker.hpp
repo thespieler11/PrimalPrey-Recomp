@@ -1,6 +1,7 @@
 #pragma once
-#include "controller_picker.hpp"
+#include "pick_audit.hpp"
 #include "sdl_pad.hpp"
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -55,6 +56,28 @@ inline void checkRestingAxis(Pad& previous, const SDL_GamepadAxisEvent& event) {
         throw std::runtime_error("Unexpected stick motion on a resting controller");
 }
 
+// Keep a separate pair of axes for every endpoint even before selection.
+// Replace the event state with each snapshot so unrelated pads or vanished
+// instance IDs cannot contribute to a diagonal.
+class PickAxes {
+    std::map<std::uint32_t, Pad> last_;
+public:
+    void observe(const SDL_GamepadAxisEvent& event) {
+        checkRestingAxis(last_[event.which], event);
+    }
+    void sample(const std::vector<PadSource>& pads) {
+        last_.clear();
+        for (const auto& source : pads) {
+            requirePickRest(source.pad);
+            if (source.device.backend == Backend::SDL3) last_[source.device.id] = source.pad;
+        }
+    }
+    Pad previous(std::uint32_t id) const {
+        const auto it = last_.find(id);
+        return it == last_.end() ? Pad{} : it->second;
+    }
+};
+
 // Fail the trial on ambiguity. Other pads are observed for duplicate input,
 // never used as alternate sources of actions.
 class TrialPicker {
@@ -66,6 +89,7 @@ public:
     void repick() {
         if (!chosen_) throw std::runtime_error("No controller picked in previous trial");
         picker_.reset();
+        axes_.sample(roster_);
         waiting_ = true;
     }
 
@@ -73,6 +97,7 @@ public:
         if (pads.size() > 4) throw std::runtime_error("Trial supports at most four endpoints");
         for (const auto& source : pads)
             if (!source.pad.connected) throw std::runtime_error("Disconnected trial endpoint");
+        if (!chosen_ || waiting_) axes_.sample(pads);
         if (!chosen_) {
             const auto result = picker_.update(pads);
             if (picker_.ambiguous())
@@ -89,9 +114,9 @@ public:
         for (std::size_t i = 0; i < pads.size(); ++i) {
             if (pads[i].device.backend != roster_[i].device.backend || pads[i].device.id != roster_[i].device.id)
                 throw std::runtime_error("Device changed during trial");
-            if (i == *chosen_) continue;
             const auto& p = pads[i].pad;
-            if (p.buttons.any() || !sticksCentered(p, {}) || !TriggerSettings{}.released(p.lt, p.rt))
+            if (i != *chosen_ && (p.buttons.any() || !sticksCentered(p, {}) ||
+                                  !TriggerSettings{}.released(p.lt, p.rt)))
                 throw std::runtime_error("Another controller active during trial");
             roster_[i].pad = p;
         }
@@ -109,10 +134,14 @@ public:
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED || event.type == SDL_EVENT_GAMEPAD_REMAPPED ||
             event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
             throw std::runtime_error("SDL endpoint changed during selection or trial");
-        if (chosen_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            if (!chosen_ || waiting_) {
+                axes_.observe(event.gaxis);
+                if (!chosen_) return;
+            }
             for (auto& source : roster_) {
                 if (source.device.id != event.gaxis.which) continue;
-                if (source.device.id != roster_[*chosen_].device.id)
+                if (!waiting_ && source.device.id != roster_[*chosen_].device.id)
                     checkRestingAxis(source.pad, event.gaxis);
                 return;
             }
@@ -129,6 +158,7 @@ public:
     }
     const char* phase() const { return phase_.c_str(); }
 private:
+    PickAxes axes_;
     ControllerPicker picker_;
     bool waiting_ = false;
     std::optional<std::size_t> chosen_;

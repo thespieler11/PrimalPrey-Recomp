@@ -17,6 +17,7 @@ template<class F> void expectRecoveryStop(F run) {
     try { run(); }
     catch (const std::runtime_error& error) {
         CHECK(std::string(error.what()).find("Another controller active") != std::string::npos ||
+              std::string(error.what()).find("during controller pick") != std::string::npos ||
               std::string(error.what()).find("Unexpected stick motion") != std::string::npos);
         return;
     }
@@ -36,8 +37,14 @@ void checkRecoverySlots() {
         for (auto count : reads) CHECK(count == 1);
         CHECK(!result);
     };
+    pads[1].rt = .40f;
+    expectRecoveryStop(tick);
+    pads[1].rt = .39f;
     tick();
     pads[3].buttons.set(index(Control::South));
+    pads[3].right.x = .17f;
+    expectRecoveryStop(tick);
+    pads[3].right.x = .15f;
     tick();
     pads[3].buttons.reset();
     tick();
@@ -59,6 +66,9 @@ void checkRecoverySlots() {
     pads[3] = {};
     tick();
     CHECK(!driver.host().selected());
+    pads[2].connected = true;
+    pads[2].left.x = .21f;
+    expectRecoveryStop(tick);
 }
 
 #ifdef PREY_INPUT_SDL

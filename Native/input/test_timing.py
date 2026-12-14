@@ -70,10 +70,15 @@ class TimingTests(unittest.TestCase):
             self.assertEqual(read_rows(folder / "pad-9/input.partial"), [])
             self.assertEqual((folder / "pad-9/pick.timeout").read_text(), f"{label},idle\n")
             self.assertEqual(len(list(folder.glob("pad-*/pick.timeout"))), 1)
-            for index in (10, 11):
+            for index in (10, 11, 13):
                 path = folder / f"pad-{index}/recovery.partial"
                 self.assertFalse(path.with_suffix(".csv").exists())
-                self.assertGreater(len(path.read_bytes()), 1000)
+                self.assertGreater(len(path.read_bytes()), 100 if index == 13 else 1000)
+                if index == 13:
+                    # An extra squeeze during the pick stopped the recording
+                    # before either controller could become selected.
+                    lines = path.read_text().splitlines()[1:]
+                    self.assertTrue(lines and all(line.split(",")[2] == "" for line in lines))
             print(label, count + len(rows), "samples, picks", ids, "pair us", overlap)
 
 
