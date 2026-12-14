@@ -2,7 +2,7 @@
 #include "xinput_pad.hpp"
 #include "sdl_pad.hpp"
 #include "controls_menu.hpp"
-#include <SDL3/SDL.h>
+#include "diagnostic_sdl.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -32,35 +32,6 @@ namespace {
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
-
-struct Session {
-    SDL_JoystickID virtualId = 0;
-    SDL_Gamepad* device = nullptr;
-
-    explicit Session(bool events = false) {
-        if (!SDL_Init(SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
-        SDL_SetGamepadEventsEnabled(events);
-    }
-    void close() {
-        if (device) SDL_CloseGamepad(device);
-        device = nullptr;
-        if (virtualId) SDL_DetachVirtualJoystick(virtualId);
-        virtualId = 0;
-    }
-    ~Session() { close(); SDL_Quit(); }
-    void attach() {
-        SDL_VirtualJoystickDesc desc{};
-        SDL_INIT_INTERFACE(&desc);
-        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
-        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
-        desc.nbuttons = SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1;
-        desc.name = "Controls lane virtual fixture";
-        virtualId = SDL_AttachVirtualJoystick(&desc);
-        require(virtualId != 0 && SDL_IsJoystickVirtual(virtualId), "Virtual attachment failed");
-        device = SDL_OpenGamepad(virtualId);
-        require(device != nullptr, "Virtual gamepad open failed");
-    }
-};
 
 // A shortcut has no shell redirection. Reserve a fresh directory for each
 // launch and publish the CSV only after an error-free close.
@@ -179,7 +150,7 @@ public:
 
 // Exercise the host route separately so its deferred Mission and pause latch
 // never change the low-level diagnostic CSV.
-void exerciseController(Session& fixture) {
+void exerciseController(DiagnosticSDL& fixture) {
     auto* device = fixture.device;
     const Device source{Backend::SDL3, fixture.virtualId};
     ControllerSession session(source);
@@ -352,12 +323,7 @@ void exerciseController(Session& fixture) {
 }
 
 void exercise(Monitor& monitor) {
-#ifdef __APPLE__
-    // Restrict this process to the virtual fixture on Mac.
-    for (const auto hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_MFI})
-        require(SDL_SetHintWithPriority(hint, "0", SDL_HINT_OVERRIDE), "Driver hint failed");
-#endif
-    Session session;
+    DiagnosticSDL session;
     session.attach();
     monitor.pin({Backend::SDL3, session.virtualId});
     int step = 0;
@@ -411,8 +377,8 @@ void live(Monitor& monitor, bool useSDL, int selected) {
     // Pin the first responding slot or the explicitly requested ordinal for this run.
     // No virtual input is created here. An OS-visible device may itself be emulated.
     using Clock = std::chrono::steady_clock;
-    std::unique_ptr<Session> session;
-    if (useSDL) session = std::make_unique<Session>(monitor.recording());
+    std::unique_ptr<DiagnosticSDL> session;
+    if (useSDL) session = std::make_unique<DiagnosticSDL>(monitor.recording());
     else if (selected >= 0) monitor.pin({Backend::XInput, static_cast<std::uint32_t>(selected)});
     auto previous = Clock::now();
     const auto end = previous + std::chrono::seconds(5);
