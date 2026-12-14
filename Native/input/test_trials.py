@@ -4,8 +4,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_trials import ALL_TRIALS, review
-from monitor_csv import TIMED
+from check_trials import ALL_TRIALS, check_run, review
+from monitor_csv import MOTION, ROUTED
 from test_pairs import STEPS, timed
 from test_sticks import sweep as stick
 from test_triggers import sweep as triggers
@@ -19,6 +19,10 @@ def samples(trial):
     rows = triggers() if trial == "triggers" else stick(trial, .02)
     rows += [rows[-1]] * (250 - len(rows))
     return [dict(row, step=str(i), elapsed_us=str(i * 20_000)) for i, row in enumerate(rows)]
+
+
+def routed(sample):
+    return dict(sample, selection="pick", **{"session_" + key: sample[key] for key in MOTION})
 
 
 def fixture(parent, sdl=False):
@@ -35,12 +39,12 @@ def fixture(parent, sdl=False):
             run.mkdir()
             writer.writerow(dict(row, run=run.name, keyboard="absent"))
             with (run / "input.csv").open("w", newline="") as data:
-                fields = csv.DictWriter(data, fieldnames=TIMED)
+                fields = csv.DictWriter(data, fieldnames=ROUTED)
                 fields.writeheader()
                 for sample in samples(row["trial"]):
                     if sdl:
                         sample.update(source="SDL_live", phase="sdl_2", device_id=str(100+i), devices="3")
-                    fields.writerow(sample)
+                    fields.writerow(routed(sample))
     return path
 
 
@@ -69,6 +73,25 @@ class ReviewTests(unittest.TestCase):
             trigger.write_text(data)
             with self.assertRaisesRegex(ValueError, "triggers .*different backend"):
                 review(path)
+
+    def test_picked_session(self):
+        for trial in ALL_TRIALS:
+            before = samples(trial)
+            with self.assertRaisesRegex(ValueError, "pick"):
+                check_run(trial, before)
+            rows = [routed(row) for row in before]
+            with self.assertRaisesRegex(ValueError, "pick"):
+                check_run(trial, [dict(row, selection="fixed") for row in rows])
+            for key, value in (("selection", "fixed"), ("devices", "2"),
+                               ("session_move_x", "5"), ("session_pitch_deg", "nan")):
+                with self.subTest(trial=trial, key=key), self.assertRaises(ValueError):
+                    changed = rows.copy()
+                    changed[2] = dict(rows[2], **{key: value})
+                    check_run(trial, changed)
+            if trial in ("left", "right"):
+                with self.assertRaisesRegex(ValueError, "session"):
+                    check_run(trial, [dict(row, **{"session_" + key: "0" for key in MOTION})
+                                      for row in rows])
 
     def test_template(self):
         with self.assertRaisesRegex(ValueError, "explicit keyboard"):

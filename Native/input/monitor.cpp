@@ -90,6 +90,7 @@ class Monitor {
     Mapper mapper;
     std::ostream& output;
     bool record;
+    bool picked = false;
     std::optional<ControllerSession> session;
     Device endpoint{};
     ButtonAudit audit;
@@ -106,15 +107,17 @@ public:
                   "select,start,move_x,move_y,yaw_deg,pitch_deg,pressed_hex,pause_request";
         if (record)
             output << ",device_id,session_pressed_hex,session_held_hex,session_pause_request,"
-                      "session_paused,session_menu,session_wheel,elapsed_us";
+                      "session_paused,session_menu,session_wheel,elapsed_us,selection,"
+                      "session_move_x,session_move_y,session_yaw_deg,session_pitch_deg";
         output << '\n' << std::fixed << std::setprecision(4);
     }
 
-    void pin(Device device) {
+    void pin(Device device, bool byButton = false) {
         if (!record) return;
         require(!session, "Cannot switch devices during a recording");
         session.emplace(device);
         endpoint = device;
+        picked = byButton;
     }
 
     bool recording() const { return record; }
@@ -155,7 +158,9 @@ public:
             if (session) output << endpoint.id;
             output << ',' << std::hex << g.pressed.to_ullong() << ',' << g.held.to_ullong()
                    << std::dec << ',' << g.requestPause << ',' << (session && session->paused())
-                   << ',' << index(route.menu) << ',' << index(route.wheel) << ',' << std::llround(elapsed * 1e6);
+                   << ',' << index(route.menu) << ',' << index(route.wheel) << ',' << std::llround(elapsed * 1e6)
+                   << ',' << (picked ? "pick" : "fixed") << ',' << g.movement.x << ',' << g.movement.y
+                   << ',' << g.lookDegrees.x << ',' << g.lookDegrees.y;
         }
         output << std::endl;
         return row;
@@ -470,7 +475,7 @@ public:
         if (!chosen) return;
         const auto& source = pads[*chosen];
         if (!step) {
-            monitor.pin(source.device);
+            monitor.pin(source.device, true);
             end = now + std::chrono::seconds(5);
             previous = now;
         }

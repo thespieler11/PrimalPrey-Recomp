@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from check_trials import check_run
+from monitor_csv import MOTION, ROUTED
 from check_recovery import check_sequence, read_capture, review
 
 MONITOR = None
@@ -65,6 +66,8 @@ class RecordingTests(unittest.TestCase):
         path, = parent.glob("pad-*/input.csv")
         rows = read(path)
         self.assertEqual(len(rows), 250)
+        self.assertEqual(list(rows[0]), ROUTED)
+        self.assertTrue(all(row["selection"] == "pick" for row in rows))
         for i, row in enumerate(rows):
             self.assertEqual((row["source"], row["phase"], row["devices"]),
                              ("SDL_virtual", "sdl_1", "2"))
@@ -109,6 +112,9 @@ class RecordingTests(unittest.TestCase):
                         self.assertAlmostEqual(float(row[key]), float(value), delta=.0003)
                     else:
                         self.assertEqual(row[key], value)
+                self.assertEqual(row["selection"], "fixed")
+                for key in MOTION:
+                    self.assertEqual(float(row["session_" + key]), float(row[key]))
                 self.assertEqual(row["device_id"], device)
                 self.assertEqual(int(row["elapsed_us"]), round(i * 1_000_000 / 60))
                 self.assertEqual(row["session_pressed_hex"], {1: "180", 5: "800"}.get(i, "0"))

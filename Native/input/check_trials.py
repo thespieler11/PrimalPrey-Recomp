@@ -26,6 +26,8 @@ def check_run(trial, rows):
     else:
         endpoint, peak, resting = check_stick(rows, trial)
         result = f"clockwise, peak {peak:.4f}, other stick peak {resting:.4f}"
+    require(rows[0].get("selection") == "pick",
+            "need a current --record directory pick run with session motion")
     return endpoint, result
 
 
@@ -42,7 +44,7 @@ def review(path):
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
             raise ValueError(f"{trial} ({run.parent.name}): {exc}") from exc
         print(run.parent.name, trial, result)
-    print("All eight timed trials matched on", *endpoint)
+    print("All eight picked trials and session motion matched on", *endpoint)
     print("Observer marked keyboard absent throughout. Steam routing and physical identity need manual confirmation.")
     return endpoint
 
