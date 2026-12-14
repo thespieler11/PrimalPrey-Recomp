@@ -28,6 +28,17 @@ def header_sample():
 
 
 class ImageTests(TestCase):
+    def test_private_build_when_available(self):
+        if not check.DEFAULT.is_file():
+            self.skipTest('Private December image absent')
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(check.main(['--trace']), 0)
+        report = out.getvalue()
+        self.assertNotIn('Undecoded tail', report)
+        self.assertIn('ZF=0\nNo modelled path', report)
+        self.assertIn('ZF=1 (published flag)\n00528DB3  xor     ebx, ebx', report)
+
     def test_recorded_build(self):
         baseline = (check.ROOT / 'baseline.py').read_text(encoding='utf-8')
         self.assertIn(f"BUILD = '{check.SHA256}'", baseline)

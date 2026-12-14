@@ -10,13 +10,15 @@
 
 ### Turn 2
 
-- Resumed clean at `2f3ba44` on `mac/stability`. No inbox or manager note here. A fresh Spotlight query, reachable Git name/size check and local Data volume search found no matching EXE. The filesystem search emitted 286 diagnostics, so coverage is incomplete. The ignored default path still fails the image check before parsing.
+- Resumed clean at `2f3ba44` on `mac/stability`. No inbox or manager note at intake. A fresh Spotlight query, reachable Git name/size check and local Data volume search found no matching EXE. The filesystem search emitted 286 diagnostics, so coverage is incomplete. The original ignored default path failed the image check before parsing.
 - Added [branch-aware ZF review](../../Docs/stability/CLIP_IMAGE.md#zero-flag-cross-check) to `clip_image.py --trace`. All 22 tests passed, including eight synthetic flag tests. Paths that exit the helper by RET end there. Unsupported paths are reported as incomplete.
+
+- The 18:01 manager inbox subsequently supplied `~/Projects/PP-bin/PrimalPrey.exe`. Verified the full SHA-256, header, direct calls and slots. [Capstone and Ghidra](../../Docs/stability/CLIP_IMAGE.md) agree on 145 instruction starts. Both upper operands select adjacent slots. The later one is beyond the reported crash. Self-XOR at `00528DB3` explains ZF=1 and EBX=0 independently of the limit. Corrected lower equality in the replay. All 25 tests passed including the private build.
 
 ## Not verified
 
-The actual last ZF writer is unknown. Some filesystem paths were inaccessible. BOARD.md and PROTOCOL.md under AGENT_COMMS, root AGENTS.md and the stability inbox are absent here. No local check of original instructions, dump or heap. No game launch, patch or gameplay evidence.
+Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. No game launch, patch or gameplay evidence.
 
 ## Assumptions
 
-Next mission after the [single-file handoff](stability-proposals.md) is to run `clip_image.py --trace`, verify the last ZF writer, endpoint ordering and the second upper read, then compare projection stores, face indices and the gather. Keep the EXE private. No settings or gameplay changes are proposed.
+The stack values are from the recorded December frame. Next compare the parent size setters with the child projection inputs and the gather. Keep the EXE private. No settings or gameplay changes are proposed.

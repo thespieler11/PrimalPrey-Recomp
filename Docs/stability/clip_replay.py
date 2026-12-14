@@ -17,19 +17,19 @@ def slots(sp):
 
 
 def edge_path(a, b, bound):
-    """Model only the signed X decisions recorded in incident.py."""
+    """Model only the signed X decisions decoded at 00528CF4..00528DAA."""
     low, high = sorted((a, b))
     if low > bound or high < 0:
         return 'reject'
     return '+'.join(name for name, active in
-                    [('lower', low < 0), ('upper', high >= bound)] if active) or 'inside'
+                    [('lower', low <= 0), ('upper', high >= bound)] if active) or 'inside'
 
 
 def lower_steps(lo, hi, wrap=True):
-    """Bisect a strict zero crossing. Yield the pre-shift sums and midpoints."""
-    if not lo[0] < 0 < hi[0]:
-        raise ValueError('Expected ordered endpoints across zero')
-    # Opposite X signs preclude X overflow. Each iteration halves the
+    """Bisect through zero when the high X is positive. Yield the pre-shift sums and midpoints."""
+    if not lo[0] <= 0 < hi[0]:
+        raise ValueError('Expected low X <= 0 and high X > 0')
+    # The low X is nonpositive and high X positive. Each iteration halves the
     # interval (rounding up at worst), so 32 suffice for signed dwords.
     for _ in range(32):
         sums = tuple(a + b for a, b in zip(lo, hi))

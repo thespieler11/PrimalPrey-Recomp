@@ -1,44 +1,46 @@
-# Static review of PrimalPrey.exe 1.0.0.1 on Mac
+# December edge helper · static review of build 1.0.0.1
 
 ## Verified
 
-The Mac has Python 3.9.6, pefile 2024.8.26 and Capstone 5.0.7 in the reverse engineering environment. The [checker](clip_image.py) opens a single file for reading. It checks size and SHA-256 before parsing, then checks the x86 PE32 header and maps preferred virtual addresses through the section table. It never loads the program into a process as executable code.
+The manager supplied `~/Projects/PP-bin/PrimalPrey.exe` outside Git. The file has 2,240,597 bytes and SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`. [The checker](clip_image.py) matched the PE32 x86 header, timestamp, preferred base, image size, five direct calls and candidate virtual slots. Capstone and [Ghidra headless](ghidra/ClipReview.java) agreed on all 145 instruction starts in `00528CB0–00528E62`. The six mnemonic differences were JE/JZ and JNE/JNZ synonyms. I checked the addressing and flag operations in Ghidra P-code. Addresses are preferred VAs in hex.
 
-The missing-file and wrong-length runs returned 1. [Unit tests](test_clip_image.py) also exercise a wrong hash, an artificial in-memory header with different raw and virtual offsets, unmapped spans, a relative call, and synthetic x86 operands. These fixtures contain no recovered instruction listing. The [flag tests](test_clip_flags.py) use invented instruction sequences to check branching, loops, an early return, an incoming flag, a jump back from beyond the stop address and incomplete paths. The [arithmetic replay](CLIP_REPLAY.md) works without the image.
+### Why 608 becomes an address
 
-## Not verified
+[The December frame](../../TRIAGE.md) supplies the stack and register values. The following instructions are from the local image.
 
-No matching image was located here. The positive check against the game and the review below remain pending. The labels, disassembly starts and expected values come from [triage](../../TRIAGE.md), [the producer notes](VERTEX_PRODUCER.md) and [incident.py](../../incident.py). A file check cannot recover live stack or heap words, confirm a particular shadow setting, establish an Alt-Tab trigger or validate a fix.
+1. At `00529A00` EDI starts at zero. At `00529A6E–74` EDI advances by one and the byte offset by twelve. The fill frame reserves 5C bytes and saves EBX, ESI, EDI at `0052945A–5F`. Saved EDI is therefore at frame −68, or `001AF794`. The documented offset 1C80 divided by 12 gives 608.
+2. `00528EF1/F5` forms two slot addresses. The pushes and stores through `00528F08` pass the addresses of the slots for points two and three. The helper compares signed X at `00528CD1`. When X₂ ≥ X₃, it stores 1 at ESP+18, puts the right slot in EBP and keeps the left slot in ECX. This matches the reported ordering bit.
+3. The lower path loads a point pointer from EBP at `00528D14`, then its Y at `00528D21`. The other Y follows the same pattern at `00528D3C/44`. `00528D92` replaces the low slot's contents with the scratch pointer. Its slot address stays in EBP.
+4. The upper path takes X through the pointer at `00528DB0/BA`. For Y, `00528DC2` instead loads EDX from **old EBP + 4**. That is `001AF790 + 4 = 001AF794`. The saved word is `00000260`. `00528DC5` replaces EBP with `00792D48` and preserves EDX. `00528DCA` reads through EDX with no displacement. This accounts for the reported read address. [The replay](CLIP_REPLAY.md) tracks the two address calculations separately.
+5. The later pair at `00528DDC/DF` also loads a neighbor, this time via ECX + 4. On this ordering that would select the right slot and fetch the clipped low X (zero) as the other Y if the same state persisted. **Execution stopped earlier.** The equality test at `00528DE7` follows both reads. Equality at the upper limit would still enter the copy sequence.
 
-## Assumptions
-
-### Input and commands for the next Mac pass
-
-The [handoff](../../AGENT_COMMS/lanes/stability-proposals.md) needs only `H:\Primal Prey Recomp\Primal Prey\PrimalPrey.exe` from EVE. The default local path is `~/Projects/PP-lanes/stability/Primal Prey/PrimalPrey.exe`. Keep the original private and outside Git. No Lab files are needed. From the worktree root run
-
-```sh
-~/.local/re-venv/bin/python -B -m unittest discover -s Docs/stability -p 'test_clip*.py' -v
-~/.local/re-venv/bin/python -B Docs/stability/clip_image.py
-~/.local/re-venv/bin/python -B Docs/stability/clip_image.py --trace
-```
-
-A different local location can be passed as a quoted path argument. Keep listings local. A mismatch calls for review of the input or the published interpretation. Keep the build pin unchanged. After successful header validation, `--trace` prints linear windows before checking the operands, so an unexpected operand can still be inspected. A window can end between instructions. Check reported undecoded tails and branch targets before inferring control flow. The exit code covers the explicit checks only.
-
-### Checks and decisions
-
-| Step | Machine check | Manual review |
-| --- | --- | --- |
-| 1. Edge | Decode from `00528CB0` to the fault. Check the `[EBP+4]` load into EDX at `00528DC2`, intervening EBP write preserving EDX and `8B 12` at `00528DCA`. | Trace old EBP to the endpoint slot. Verify scratch reassignment, the lower second-component path at `00528D14/21`, slot update at `00528D92` and both upper reads through `00528DDC/DF`. Separate the later read from the fault. |
-| 2. Frame | Resolve calls at `00528F08`, `0052946E` and `00529A60` to the documented helpers. | Count saves and pushes, recover both LEAs before the second edge, locate the EDI save in the fill frame and check the 12-byte record advance. Compare with the [slot calculation](CLIP_REPLAY.md). |
-| 3. Projection | Check the two calls at `005126B3/C4` to `0059B058` and ten candidate table entries. | Trace clamp order, dimension operands, scaling, conversion result stores and widths. Check for any intervening write between the integer outputs and the caller's local copies. Record which conclusions depend on dynamic values. |
-| 4. Counts and gather | The listing includes count and emission windows and the triangle loop. | Compare child conditions at `00512524/43` and `0051286B`, signed index loads, cursor additions, and point and face strides. Distinguish static checks from the unknown record at `0EB76CA0`. |
+The vertical helper called from `005291C8` provides a useful independent comparison. Its upper copies at `005290ED/F4` and `00529105/07` follow each slot to a point before adding four. That agrees with the lower horizontal copy and the two-word point layout.
 
 ### Zero flag cross-check
 
-The linear listing marks possible ZF writers. After the operand checks, [the path check](clip_flags.py) starts at the published slot update at `00528D92` and stops **before** `00528DCA`. It follows direct branches within the decoded helper, including jumps beyond the fault address. A return ends that invocation. Each state records the address, the latest writer and one possible value of ZF. Both incoming bits are possible. Each supported integer write allows either result. JE and JNE select one successor per bit. With ZF set, JG and JA fall through and JLE and JBE jump. Other flag conditions remain unconstrained.
+At `00528DA8/AA`, signed high X below the limit exits the clip. Every local path from the lower slot update to the fault passes **`00528DB3 XOR EBX, EBX`**. This forces EBX = 0 and ZF = 1. Only MOV instructions follow through the read. Both values match the recorded context. **The saved ZF tells us nothing about equality to the upper limit.**
 
-Read the list for **ZF=1** against the saved flags. A writer listed only for ZF=0 cannot explain the saved bit on a covered path. An incoming flag requires tracing earlier than the slot update. A call, indirect branch, undecoded target or unsupported instruction leaves a gap. In trace mode any such gap or an empty ZF=1 list produces a nonzero exit after printing the evidence. Resolve gaps before excluding a writer. Even a single candidate needs a manual operand and path check because this analysis permits impossible combinations of register values and other flags.
+[The path checker](clip_flags.py) tracks PC, possible ZF and last writer. It follows direct branches, treats RET as the end of this invocation and stops before the fault. Self-XOR sets ZF. Other supported writes allow both bits. JE and JNE select one successor per bit. With ZF set, JG and JA fall through and JLE and JBE jump. Other conditions remain unconstrained. Unsupported operations and unknown targets report gaps. In trace mode a gap or no ZF=1 path produces a nonzero exit. This build produced no gap and just one writer.
 
-Compare the candidate operands with the [limit partition](CLIP_REPLAY.md). If a later instruction sets ZF, the saved bit does not constrain the earlier comparison. If an unchanged direct X₂ versus U comparison supplied ZF, recheck the assumed setter and endpoint data.
+### Lower boundary correction
 
-If the operands and frame agree, retain the saved-ordinal explanation and prioritize the first point where the producer and gather contracts can diverge. Report discrepancies by VA in the Mac status. No binary modification, gameplay, or changes to the existing Phase 1 comparisons are part of this review.
+`00528D06/08` skips lower clipping only for **strictly positive** low X. The earlier Mac model missed equality. With low X = 0 and high X > 0, midpoint work still occurs and can change Y. With high X = 0, `00528D52/54` goes straight to the slot update. The earlier 32-step crossing and the count of ordinary pairs reaching upper are unchanged.
+
+## Not verified
+
+The Mac has no December dump or live heap. All runtime values come from the existing notes. No branch execution, setting, focus transition, upstream write or fix was observed. Ghidra's native mac_arm_64 decompiler was unavailable. The independent check used Ghidra's decoder and P-code without native decompilation.
+
+## Assumptions
+
+The address reconstruction assumes the recorded frame layout and unmodified preferred image. Reproduce locally from the worktree root with the private EXE. The scripts only read it. Keep logs and the temporary Ghidra project outside Git.
+
+```sh
+~/.local/re-venv/bin/python -B -m unittest discover -s Docs/stability -p 'test_clip*.py' -v
+~/.local/re-venv/bin/python -B Docs/stability/clip_image.py --trace
+review=$(mktemp -d)
+~/.local/bin/ghidra-headless "$review" ClipChain \
+  -import "$HOME/Projects/PP-bin/PrimalPrey.exe" -readOnly -noanalysis -max-cpu 2 \
+  -scriptPath "$(pwd -P)/Docs/stability/ghidra" -postScript ClipReview.java
+```
+
+The Python checker accepts another path as a positional argument. Verify the Ghidra completion line for 145 instructions and the discarded read-only import. A successful process exit alone can hide a script error.

@@ -40,9 +40,14 @@ class ReplayTests(TestCase):
         with self.assertRaises(ValueError):
             list(lower_steps(POINTS[1], POINTS[2]))
 
+    def test_zero_low_still_bisects(self):
+        self.assertEqual([p for _, p in lower_steps((0, 10), (4, 26))],
+                         [(2, 18), (1, 14), (0, 12)])
+
     def test_upper_predicate(self):
         for a, b, result in [
-            (-2, -1, 'reject'), (128, 129, 'reject'), (0, 126, 'inside'),
+            (-2, -1, 'reject'), (128, 129, 'reject'), (0, 126, 'lower'), (1, 126, 'inside'),
+            (0, 0, 'lower'), (0, 127, 'lower+upper'),
             (-1, 126, 'lower'), (1, 127, 'upper'), (-1, 128, 'lower+upper'),
         ]:
             self.assertEqual(edge_path(a, b, 127), result)

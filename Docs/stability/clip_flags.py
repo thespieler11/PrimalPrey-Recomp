@@ -1,7 +1,7 @@
 """Bound the last ZF writer between the published slot store and fault."""
 from collections import deque
 
-from capstone.x86_const import X86_OP_IMM
+from capstone.x86_const import X86_OP_IMM, X86_OP_REG
 
 
 # In this small integer window, accept only operations with known ZF effects.
@@ -20,6 +20,10 @@ def successors(insn, zf):
         return []  # This invocation ended without reaching the observed fault.
     if op in KEEP:
         return [(after, zf)]
+    if op == 'xor':
+        a, b = insn.operands
+        if a.type == b.type == X86_OP_REG and a.reg == b.reg:
+            return [(after, True)]
     if op in WRITE:
         return [(after, False), (after, True)]
     if op not in OTHER_JCC | {'jmp', 'je', 'jne', 'jg', 'jle', 'ja', 'jbe'}:

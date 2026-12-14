@@ -48,7 +48,7 @@ Write U for a nonnegative signed upper limit. The original X coordinates satisfy
 
 Edge two spans zero, so it passes the outside checks for every U in the table. Its high endpoint is unchanged after the lower clip. The upper comparison therefore reduces to U ≤ X₂. If the setter produced `2 × dimension − 1`, U must be odd. **Equality is then impossible because X₂ is even.** For any such nonnegative U consistent with reaching the upper branch on edge two, edge one would be rejected. This conclusion does not depend on choosing 64, 32 or 16.
 
-The [reported EFLAGS](../../TRIAGE.md) are `00210246`, with bit 6 (ZF) set. This alone cannot establish equality at the upper comparison. If a direct integer comparison of X₂ and an odd U supplied ZF, it would clear ZF. Check for a later flag write, different operands or a different limit before using the flags to refine the bound. The [image review](CLIP_IMAGE.md) includes that check.
+The [reported EFLAGS](../../TRIAGE.md) are `00210246`, with bit 6 (ZF) set. This alone cannot establish equality at the upper comparison. If a direct integer comparison of X₂ and an odd U supplied ZF, it would clear ZF. The [image review](CLIP_IMAGE.md) now confirms that a later self-XOR sets ZF unconditionally. The same review corrects the lower test to include X = 0.
 
 ### Constraints on the upstream explanation
 
@@ -62,4 +62,4 @@ No original bytes or runtime data were read for this review. The upper limit, li
 
 ## Assumptions
 
-The replay adopts the published x86 frame sizes and signed X predicate. For the other endpoint, adding four to the **left slot address** would select the right slot and potentially supply its pointed-to X instead of the left point's Y. Check the exact upper operands and intervening stores before extending the explanation past the fault. Review the projection and gather separately from the slot calculation.
+The replay uses the published frame sizes and the signed X tests checked in the [image review](CLIP_IMAGE.md). The later load through the left slot plus four is present in the image. Its predicted value depends on retaining the same state past the recorded fault.

@@ -6,13 +6,13 @@ The current Play-Test launcher checks the same incident hashes for A and B. The 
 
 ### Mac static analysis input
 
-The [historical inventory](../../STABILITY-PLAN.md) and [baseline](../../baseline.py) pin the build. For a later private handoff, copy only `H:\Primal Prey Recomp\Primal Prey\PrimalPrey.exe` from EVE to `~/Projects/PP-lanes/stability/Primal Prey/PrimalPrey.exe` on the Mac. The destination is ignored by Git. Keep it out of commits and bundles. No Lab, dump, archive, DLLs, saves or installation tree are requested.
+The manager supplied the single requested file from `H:\Primal Prey Recomp\Primal Prey\PrimalPrey.exe` at `~/Projects/PP-bin/PrimalPrey.exe` outside Git. [The Mac check](../../Docs/stability/CLIP_IMAGE.md) matched the build. No further file transfer is requested.
 
 Expected length is 2,240,597 bytes and SHA-256 is `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`.
 
 ## Not verified
 
-The matching image has not been located on the Mac. An image alone cannot establish heap contents or runtime dispatch.
+An image alone cannot establish heap contents or runtime dispatch.
 
 No setting variant has launcher support verified in this checkout. No gameplay outcome or fix has been demonstrated.
 

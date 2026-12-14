@@ -34,6 +34,12 @@ class FlagTests(TestCase):
             self.assertEqual({b for b in result if None in result[b]}, bits, op)
             self.assertEqual(result[True] - {None}, {0x1002})
 
+    def test_self_xor_overwrites_comparison(self):
+        result, gaps = graph('39 f2 31 db 8b 12')
+        self.assertEqual(result, {False: set(), True: {0x1002}})
+        self.assertFalse(gaps)
+        self.assertEqual(graph('31 cb 90')[0], {False: {0x1000}, True: {0x1000}})
+
     def test_loop_merges_states(self):
         result, gaps = graph('49 75 fd 90')  # dec / jne back
         self.assertEqual(result, {False: set(), True: {0x1000}})

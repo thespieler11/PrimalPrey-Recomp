@@ -17,7 +17,7 @@ import pefile
 from clip_flags import trace_flags
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT = ROOT / 'Primal Prey' / 'PrimalPrey.exe'
+DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
 SHA256 = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
 LENGTH = 2240597
 BASE = 0x400000
@@ -33,13 +33,13 @@ CALLS = ((0x528F08, 0x528CB0), (0x52946E, 0x528E70), (0x529A60, 0x529457),
          (0x5126B3, 0x59B058), (0x5126C4, 0x59B058))
 # Start at published instruction boundaries. Stop *before* the second VA.
 WINDOWS = (
-    ('edge helper through documented end', 0x528CB0, 0x528E65),
-    ('triangle setup and second edge arguments', 0x528E70, 0x528F0D),
+    ('edge helper through documented end', 0x528CB0, 0x528E63),
+    ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),
     ('fill frame and call', 0x529457, 0x529473),
     ('gather and ordinal advance', 0x529933, 0x529A79),
     ('count and child selection', 0x5124E0, 0x512570),
-    ('projection and integer stores', 0x5125CA, 0x5126DB),
-    ('face indices, cursor and child selection', 0x512781, 0x5128B1),
+    ('projection and integer stores', 0x512570, 0x5126E8),
+    ('face indices, cursor and child selection', 0x5126E8, 0x5128C8),
 )
 
 
@@ -133,7 +133,7 @@ def listing(insns):
 def flag_review(insns):
     start, stop = 0x528D92, 0x528DCA
     writers, gaps = trace_flags(insns, start, stop)
-    print(f'Local paths from {start:08X} to {stop:08X}, ignoring operand values')
+    print(f'Local paths from {start:08X} to {stop:08X}, allowing unknown operand values')
     for bit in (False, True):
         label = ' (published flag)' if bit else ''
         print(f'Candidate last writers for ZF={int(bit)}{label}')
@@ -167,7 +167,10 @@ def inspect_image(pe, data, trace):
             if stop < end:
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')
 
-    edge = check_edge(decode(0x528CB0, 0x528DCC))
+    helper = decode(0x528CB0, 0x528E63)
+    if len(helper) != 145 or helper[-1].address + helper[-1].size != 0x528E63:
+        raise ValueError('Review helper extent')
+    edge = check_edge(helper)
     for site, dest in CALLS:
         insns = decode(site, site+5)
         if len(insns) != 1 or not direct_call(insns[0], dest):
@@ -182,7 +185,7 @@ def inspect_image(pe, data, trace):
         print(f'{site:08X} calls {dest:08X}, return {site+5:08X}')
     listing(edge)
     if trace:
-        flag_review(decode(0x528CB0, 0x528E65))
+        flag_review(helper)
 
 
 def main(argv=None):
