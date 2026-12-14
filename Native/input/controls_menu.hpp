@@ -8,6 +8,7 @@ enum class Page { Gameplay, Pause, Controls, Binding, Conflict };
 enum class PauseRow { Resume, Controls, Count };
 enum class SettingsRow {
     MoveDeadzone, LookDeadzone, Yaw, Pitch, InvertY, SwapSticks,
+    LTRelease, LTPress, RTRelease, RTPress,
     FirstBinding, Undo = FirstBinding + routeCount, Defaults, Apply, Discard, Count
 };
 enum class ConflictRow { Cancel, Share, Swap, Count };

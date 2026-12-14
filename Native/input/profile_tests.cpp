@@ -86,6 +86,27 @@ void remapEveryRoute() {
     std::cout << accepted << " valid bindings, " << refused << " refused\n";
 }
 
+void thresholdRanges() {
+    ControllerSession s(device);
+    for (int release = 0; release <= 105; release += 5) {
+        for (int press = 0; press <= 105; press += 5) {
+            const bool valid = release > 0 && release < press && press <= 100;
+            auto draft = s.profile();
+            draft.triggers.left = {release, press};
+            try {
+                s.setProfile(draft);
+                CHECK(valid);
+            } catch (const std::invalid_argument&) {
+                CHECK(!valid);
+            }
+        }
+    }
+    auto bad = s.profile();
+    bad.triggers.right = {41, 45};
+    try { s.setProfile(bad); CHECK(false); } catch (const std::invalid_argument&) {}
+    CHECK(s.profile().triggers.right.release == 40);
+}
+
 void sharedAction() {
     ControllerSession s(device);
     auto config = s.profile();
@@ -118,6 +139,7 @@ void sharedAction() {
 
 int main() {
     remapEveryRoute();
+    thresholdRanges();
     sharedAction();
     return failures ? 1 : 0;
 }

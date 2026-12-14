@@ -138,6 +138,53 @@ void conflictAndInterruption() {
     CHECK(!d.session.selected() && d.session.paused());
 }
 
+void triggerRecovery() {
+    Driver d;
+    d.pad.rt = .47f;
+    d.poll();
+    d.tap(Control::Down);
+    CHECK(d.menu.page() == Page::Controls && !d.session.resume());
+    d.go(index(SettingsRow::RTRelease));
+    for (int i = 0; i < 5; ++i) d.tap(Control::Right);
+    CHECK(d.menu.draft().triggers.right.release == 50); // clamped below press
+    d.choose(SettingsRow::Undo);
+    CHECK(d.menu.draft().triggers.right.release == 45);
+    d.go(index(SettingsRow::RTRelease));
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::RTPress));
+    for (int i = 0; i < 5; ++i) d.tap(Control::Right);
+    d.go(index(SettingsRow::LTRelease));
+    for (int i = 0; i < 5; ++i) d.tap(Control::Left);
+    d.go(index(SettingsRow::LTPress));
+    for (int i = 0; i < 5; ++i) d.tap(Control::Left);
+    d.choose(SettingsRow::Apply);
+    CHECK(d.session.paused() && d.session.profile().triggers.right.press == 80);
+    d.tap(confirm);
+    CHECK(!d.session.paused());
+    d.pad.lt = .30f;
+    d.pad.rt = .79f;
+    const auto left = d.poll().gameplay;
+    CHECK(left.pressed.count() == 1 && left.pressed[index(Action::Secondary)]);
+    d.pad.lt = .15f;
+    d.pad.rt = .80f;
+    const auto both = d.poll().gameplay;
+    CHECK(both.held.count() == 2 && both.pressed.count() == 1 && both.pressed[index(Action::Primary)]);
+    d.pad.rt = .50f;
+    d.pad.lt = .149f;
+    const auto right = d.poll().gameplay;
+    CHECK(right.held.count() == 1 && right.held[index(Action::Primary)] && right.pressed.none());
+    d.pad.rt = .499f;
+    CHECK(d.poll().gameplay.held.none());
+    d.session.setActive(false);
+    d.session.setActive(true);
+    d.pad.lt = .15f;
+    d.poll();
+    CHECK(!d.session.resume()); // LT must release below its own threshold
+    d.pad.lt = .14f;
+    d.poll();
+    CHECK(d.session.resume());
+}
+
 void driftAndRetry(const fs::path& root) {
     Driver d{ControlsMenu(root)};
     d.pad.left.x = .22f;
@@ -168,6 +215,7 @@ int main() {
         CHECK(fs::create_directory(root));
         editAndRestart(root);
         conflictAndInterruption();
+        triggerRecovery();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";
     } catch (const std::exception& error) {

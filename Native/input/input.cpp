@@ -43,7 +43,8 @@ Vec radial(Vec v, float deadzone) {
 
 Mapper::Mapper(Profile profile) : profile_(profile) {
     const auto valid = [](float n, float limit) { return n >= 0 && n <= limit; };
-    if (!valid(profile.moveDeadzone, .95f) || !valid(profile.lookDeadzone, .95f) ||
+    if (!profile.triggers.left.valid() || !profile.triggers.right.valid() ||
+        !valid(profile.moveDeadzone, .95f) || !valid(profile.lookDeadzone, .95f) ||
         !valid(profile.yawPerSecond, 1080) || !valid(profile.pitchPerSecond, 1080) ||
         !valid(profile.mouseDegreesPerCount, 10))
         throw std::invalid_argument("Input tuning outside supported range");
@@ -71,13 +72,13 @@ Frame Mapper::update(const Sample& s, float seconds) {
     const Vec look = radial(profile_.swapSticks ? pad.left : pad.right, profile_.lookDeadzone);
     Buttons buttons = s.desktop | pad.buttons;
     // Separate press and release points prevent chatter near threshold.
-    lt_ = pad.lt >= (lt_ ? .40f : .55f);
-    rt_ = pad.rt >= (rt_ ? .40f : .55f);
+    lt_ = profile_.triggers.left.down(pad.lt, lt_);
+    rt_ = profile_.triggers.right.down(pad.rt, rt_);
     buttons.set(index(Control::LT), lt_);
     buttons.set(index(Control::RT), rt_);
 
     neutral_ = buttons.none() && !move.x && !move.y && !look.x && !look.y
-               && pad.lt < .40f && pad.rt < .40f;
+               && profile_.triggers.released(pad.lt, pad.rt);
     if (!armed_) {
         armed_ = neutral_;
         return out; // discard stale mouse deltas as well as held controls

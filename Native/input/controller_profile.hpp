@@ -40,6 +40,7 @@ static_assert(sizeof(routes) / sizeof(*routes) == routeCount);
 
 struct ControllerProfile {
     StickSettings sticks;
+    TriggerSettings triggers;
     std::array<Action, routeCount> bindings{};
 
     explicit ControllerProfile(StickSettings tuning = {}) : sticks(tuning) {

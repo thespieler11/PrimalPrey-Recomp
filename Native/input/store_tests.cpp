@@ -46,13 +46,31 @@ void run(const fs::path& root) {
     const auto original = root / "pad-profile-1" / "controls.txt";
     const auto bytes = read(original);
     check(bytes.find("South LegacyQ\n") != std::string::npos, "Missing named bindings");
+    // Reconstruct the previous default file using its original Mac checksum.
+    const auto legacy = root / "legacy";
+    check(fs::create_directories(legacy / "pad-profile-1"), "Legacy path collision");
+    auto v1 = bytes;
+    v1.replace(0, 15, "PP-Controller 1");
+    v1.erase(v1.find("LTRelease"), v1.find("South") - v1.find("LTRelease"));
+    v1.replace(v1.find("FNV1a"), std::string::npos, "FNV1a 1523378162\n");
+    const auto older = legacy / "pad-profile-1" / "controls.txt";
+    write(older, v1);
+    const auto restored = loadProfile(legacy, 1);
+    check(restored.profile.triggers.left.press == 55 && restored.profile.triggers.right.release == 40,
+          "Wrong legacy defaults");
+    saveProfile(legacy, restored.profile);
+    check(read(older) == v1 && read(legacy / "pad-profile-2" / "controls.txt") == bytes,
+          "Migration changed legacy data");
     draft.sticks = {.31111112f, .95f, 1079.775f, 0, true, true};
+    draft.triggers = {{15, 35}, {65, 90}};
     draft.bindings[3] = Action::Secondary;
     std::swap(draft.bindings[firstSlot], draft.bindings[firstExtra]);
     saveProfile(root, draft);
     auto scan = scanProfiles(root);
     check(scan.latest && scan.latest->generation == 2 && !scan.skipped, "Wrong generation after restart");
     const auto& p = scan.latest->profile;
+    check(p.triggers.left.release == 15 && p.triggers.left.press == 35 &&
+          p.triggers.right.release == 65 && p.triggers.right.press == 90, "Thresholds changed");
     check(p.bindings == draft.bindings && p.sticks.swapSticks && p.sticks.invertStickY &&
           p.sticks.moveDeadzone == draft.sticks.moveDeadzone && p.sticks.lookDeadzone == .95f &&
           p.sticks.yawPerSecond == draft.sticks.yawPerSecond && p.sticks.pitchPerSecond == 0,
@@ -74,7 +92,9 @@ void run(const fs::path& root) {
         edited.replace(edited.find(before), before.size(), after);
         corrupt(edited);
     };
-    change("PP-Controller 1", "PP-Controller 2");
+    change("PP-Controller 2", "PP-Controller 3");
+    change("RTRelease 40", "RTRelease 55");
+    change("LTPress 55", "LTPress -2147483648");
     change("Yaw 180", "Yaw 181"); // valid value with stale checksum
     change("Yaw 180", "Yaw 1081");
     change("Swap 0", "Swap 2");

@@ -36,8 +36,20 @@ struct StickSettings {
     bool invertStickY = false, swapSticks = false;
 };
 
+struct TriggerThresholds {
+    int release = 40, press = 55; // percentages, at least five points apart
+    bool valid() const { return release >= 5 && press >= 10 && press <= 100 && release <= press - 5; }
+    bool down(float travel, bool held) const { return travel >= (held ? release : press) / 100.f; }
+};
+
+struct TriggerSettings {
+    TriggerThresholds left, right;
+    bool released(float lt, float rt) const { return lt < left.release / 100.f && rt < right.release / 100.f; }
+};
+
 struct Profile : StickSettings {
     Bindings bindings{};
+    TriggerSettings triggers;
     float mouseDegreesPerCount = .08f;
     bool invertMouseY = false;
     Profile() : Profile(StickSettings{}) {}

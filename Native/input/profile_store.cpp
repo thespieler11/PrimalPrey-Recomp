@@ -52,18 +52,23 @@ std::uint32_t checksum(std::string_view bytes) {
     return value;
 }
 
-std::string encode(const ControllerProfile& p) {
+std::string encode(const ControllerProfile& p, int version = 2) {
     p.validate();
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
     stream << std::setprecision(std::numeric_limits<float>::max_digits10)
-           << "PP-Controller 1\n"
+           << "PP-Controller " << version << '\n'
            << "MoveDeadzone " << p.sticks.moveDeadzone << '\n'
            << "LookDeadzone " << p.sticks.lookDeadzone << '\n'
            << "Yaw " << p.sticks.yawPerSecond << '\n'
            << "Pitch " << p.sticks.pitchPerSecond << '\n'
            << "InvertY " << p.sticks.invertStickY << '\n'
            << "Swap " << p.sticks.swapSticks << '\n';
+    if (version == 2)
+        stream << "LTRelease " << p.triggers.left.release << '\n'
+               << "LTPress " << p.triggers.left.press << '\n'
+               << "RTRelease " << p.triggers.right.release << '\n'
+               << "RTPress " << p.triggers.right.press << '\n';
     for (std::size_t i = 0; i < routeCount; ++i)
         stream << routes[i].name << ' ' << label(p.bindings[i]) << '\n';
     const auto body = stream.str();
@@ -85,7 +90,7 @@ ControllerProfile readFile(const fs::path& file) {
     };
     int version;
     field("PP-Controller", version);
-    require(version == 1, "Unsupported controller profile version");
+    require(version == 1 || version == 2, "Unsupported controller profile version");
     ControllerProfile p;
     field("MoveDeadzone", p.sticks.moveDeadzone);
     field("LookDeadzone", p.sticks.lookDeadzone);
@@ -93,6 +98,12 @@ ControllerProfile readFile(const fs::path& file) {
     field("Pitch", p.sticks.pitchPerSecond);
     field("InvertY", p.sticks.invertStickY);
     field("Swap", p.sticks.swapSticks);
+    if (version == 2) {
+        field("LTRelease", p.triggers.left.release);
+        field("LTPress", p.triggers.left.press);
+        field("RTRelease", p.triggers.right.release);
+        field("RTPress", p.triggers.right.press);
+    }
     for (std::size_t i = 0; i < routeCount; ++i) {
         std::string name;
         field(routes[i].name, name);
@@ -104,7 +115,7 @@ ControllerProfile readFile(const fs::path& file) {
         p.bindings[i] = action;
     }
     // Canonical re-encoding checks field order, checksum and end of file.
-    require(encode(p) == bytes, "Profile checksum or format mismatch");
+    require(encode(p, version) == bytes, "Profile checksum or format mismatch");
     return p;
 }
 } // namespace

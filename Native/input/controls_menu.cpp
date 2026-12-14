@@ -16,25 +16,36 @@ void ControlsMenu::open(Page page, std::size_t row) {
 }
 
 void ControlsMenu::adjust(bool increase) {
-    auto edited = draft_;
-    auto& sticks = edited.sticks;
+    auto& sticks = draft_.sticks;
+    const auto set = [this](auto& target, auto value) {
+        if (target == value) return; // a held direction at the limit must preserve Undo
+        undo_ = draft_;
+        target = value;
+    };
     const auto deadzone = [increase](float value) {
         return std::clamp(std::round(value * 100) + (increase ? 1 : -1), 0.f, 95.f) / 100;
     };
     const auto speed = [increase](float value) {
         return std::clamp(value + (increase ? 5 : -5), 0.f, 1080.f);
     };
+    const auto threshold = [increase, &set](TriggerThresholds& t, bool press) {
+        const int change = increase ? 5 : -5;
+        if (press) set(t.press, std::clamp(t.press + change, t.release + 5, 100));
+        else set(t.release, std::clamp(t.release + change, 5, t.press - 5));
+    };
     switch (static_cast<SettingsRow>(row_)) {
-    case SettingsRow::MoveDeadzone: sticks.moveDeadzone = deadzone(sticks.moveDeadzone); break;
-    case SettingsRow::LookDeadzone: sticks.lookDeadzone = deadzone(sticks.lookDeadzone); break;
-    case SettingsRow::Yaw: sticks.yawPerSecond = speed(sticks.yawPerSecond); break;
-    case SettingsRow::Pitch: sticks.pitchPerSecond = speed(sticks.pitchPerSecond); break;
-    case SettingsRow::InvertY: sticks.invertStickY = increase; break;
-    case SettingsRow::SwapSticks: sticks.swapSticks = increase; break;
+    case SettingsRow::MoveDeadzone: set(sticks.moveDeadzone, deadzone(sticks.moveDeadzone)); break;
+    case SettingsRow::LookDeadzone: set(sticks.lookDeadzone, deadzone(sticks.lookDeadzone)); break;
+    case SettingsRow::Yaw: set(sticks.yawPerSecond, speed(sticks.yawPerSecond)); break;
+    case SettingsRow::Pitch: set(sticks.pitchPerSecond, speed(sticks.pitchPerSecond)); break;
+    case SettingsRow::InvertY: set(sticks.invertStickY, increase); break;
+    case SettingsRow::SwapSticks: set(sticks.swapSticks, increase); break;
+    case SettingsRow::LTRelease: threshold(draft_.triggers.left, false); break;
+    case SettingsRow::LTPress: threshold(draft_.triggers.left, true); break;
+    case SettingsRow::RTRelease: threshold(draft_.triggers.right, false); break;
+    case SettingsRow::RTPress: threshold(draft_.triggers.right, true); break;
     default: return;
     }
-    undo_ = draft_;
-    draft_ = edited;
 }
 
 void ControlsMenu::cycle(bool increase) {

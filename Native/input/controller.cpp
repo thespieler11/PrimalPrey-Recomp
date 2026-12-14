@@ -6,6 +6,7 @@ namespace pp::input {
 namespace {
 Profile gameplayProfile(const ControllerProfile& config) {
     Profile profile(config.sticks);
+    profile.triggers = config.triggers;
     for (std::size_t i = 0; i < firstSlot; ++i)
         profile.bindings[index(config.physical(i))] = config.bindings[i];
     return profile;
@@ -31,7 +32,7 @@ unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings) {
 void ControllerProfile::validate() const {
     for (std::size_t i = 0; i < routeCount; ++i)
         if (!allows(i, bindings[i])) throw std::invalid_argument("Unsupported controller binding");
-    (void)Mapper(Profile(sticks)); // reuse the mapper's tuning limits
+    (void)Mapper(gameplayProfile(*this)); // reuse the mapper's tuning limits
 }
 
 ControllerSession::ControllerSession(Device device, StickSettings sticks)
@@ -116,18 +117,21 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     sample.pad = pad;
     if (paused_) {
         out.pauseEpoch = pauseEpoch_;
-        // Let the player correct stick drift using the D-pad. Never invent
+        // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
         if (digitalMenu_) {
             const auto& sticks = mapper_.sticks();
             const auto move = sticks.swapSticks ? pad.right : pad.left;
             const auto look = sticks.swapSticks ? pad.left : pad.right;
-            if (pad.buttons.none() && pad.lt < .40f && pad.rt < .40f &&
+            if (pad.buttons.none() && profile_.triggers.released(pad.lt, pad.rt) &&
                 std::hypot(move.x, move.y) <= sticks.moveDeadzone &&
                 std::hypot(look.x, look.y) <= sticks.lookDeadzone)
                 digitalMenu_ = false;
             else sample.pad.left = sample.pad.right = {};
         }
+        // Trigger thresholds apply to the real neutral check above. They
+        // cannot navigate, confirm or lock out the digital recovery menu.
+        sample.pad.lt = sample.pad.rt = 0;
         out.menu = menu_.update(sample, seconds);
         canResume_ = canResume_ || (!digitalMenu_ && menu_.armed());
         if (!menu_.armed()) digitalMenu_ = true;
@@ -137,9 +141,9 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     const bool ready = mapper_.armed();
     auto frame = mapper_.update(sample, seconds);
     if (!ready) {
-        // A stick outside the configured deadzone must not lock out Settings.
+        // Analog drift must not lock out Settings.
         // Require a fresh digital press even on attachment or resume.
-        if (pad.buttons.none() && pad.lt < .40f && pad.rt < .40f) pauseReady_ = true;
+        if (pad.buttons.none()) pauseReady_ = true;
         const bool settings = pad.buttons[index(Control::Down)];
         if (pauseReady_ && (settings || pad.buttons[index(Control::Start)])) {
             interrupt();
