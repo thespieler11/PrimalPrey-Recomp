@@ -56,6 +56,8 @@ The table models the saved 55° input. No direct dataflow from the registration 
 
 The [hunt visibility trace](../../Docs/graphics/HUNT_VISIBILITY.md) now connects parser +48 to grid selection at 004F9B90 and tracks both buffers in 004FEB90. The CPU offsets use F+28 without an aspect term. Intermediate batches draw +68 after processing +64. The final batch processes the buffers but passes +64 to the draw. Please cross-check these distinctions and identify any independent sprite visibility or HUD hit-test path. Keep the 64×64 texture pass separate. Return findings through the lane files. No focus work is requested.
 
+The [discrete model](../../Docs/graphics/HUNT_SAMPLING.md) uses the dump's selected 005BA890 direction lookup and 005BDC00 conversion. On 16:9, simply widening the angle dropped reference cells in 87/96 synthetic cases. Preserve the old list and reuse its eligibility tests for additions. Please cross-check the span and spacing source before interpreting modeled counts as runtime counts.
+
 ### Reversible world-view proposal for Home Lab AI
 
 The CPU list selection occurs before BeginScene. Treat a wrapper-only matrix change as insufficient for promotion. A wider route needs matching CPU coverage and processed-vertex provenance as described in the hunt visibility trace.

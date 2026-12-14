@@ -37,6 +37,8 @@ Checked against the installed Windows SDK 10.0.26100.0, `um/d3d.h` lines 738–7
 
 ### Offline diagnostic
 
+See the [discrete sampling follow-up](HUNT_SAMPLING.md) for a separate test of the original stepping pattern. It shows why enlarging the angle alone can lose existing cells even when a larger polygon covers them.
+
 Run each tool from the lane root after the prescribed gaming check. The first verifies build-specific evidence before running the geometry comparison. Tests require no assets. The optional chart uses the existing local [Pillow dependency](../../Tools/stx/requirements.txt) and creates a new file only.
 
 ```powershell

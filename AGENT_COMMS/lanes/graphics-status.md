@@ -11,6 +11,7 @@
 - Follow-up · Both Windows Vulkan builds completed on GPU 0, RTX 5090, with `NOT_GAMING` before each invocation. [Private sheet and review](../../Docs/graphics/samples/README.md) cover eight waifu2x results, a separate Real-ESRGAN mud test, tile seams and authored mip differences. No image promoted.
 - Follow-up · Read ENGINE on main at `fdb0c83` and checked the pinned frame for saved 55, 55, 1, 1267 values and 1152×864 rectangles. [Graphics → ENGINE](graphics-engine.md) traces parser forwarding, raster projection and viewport calls and proposes a reversible world-only change. Offline center-framing checks passed at five viewport sizes. No launch or deployment.
 - Overnight · Started on `a217683`, already containing main `b942209`. Gaming check returned `NOT_GAMING`. [Hunt visibility](../../Docs/graphics/HUNT_VISIBILITY.md) traces the CPU selection and the two draw-buffer arguments. Six offline tests passed including 1,152 modeled coverage comparisons. Created the local diagnostic `Docs/graphics/samples/hunt-grid.png`. No game, Unity, live capture or configuration change.
+- Overnight · [Discrete sampling](../../Docs/graphics/HUNT_SAMPLING.md) uses the recorded direction table and conversion dispatch on synthetic grids. The 16:9 angle-only sweep dropped cells in 87 of 96 views. The ordered union retained all original entries. Five sampling tests passed. Local diagnostic `Docs/graphics/samples/hunt-cells.png` shows one matched comparison. No gameplay inference.
 
 ## Not verified
 
