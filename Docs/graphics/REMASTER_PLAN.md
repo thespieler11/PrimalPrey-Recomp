@@ -85,6 +85,8 @@ Compare repeated reference runs first to establish normal variation. Hold any ca
 
 ### 5. Local texture pipeline
 
+The [distance and movement review](MIP_REVIEW.md) preserves all authored levels for the wall and cracked mud 2 pilots in memory. Near-camera sample changes increased under small pans. Keep the originals active. Compare the detail layer and mapped movement before advancing either pilot. Cretaceous 13 uses a separate mud texture.
+
 1. **Inventory and select.** Tie each relative path to the manifest hash, format, dimensions, levels, region and tag counts, intended use, tiling and review status. The private sheet exercises region-bearing sources and UI at image level only. Keep region data, fonts, masks, particles and sky seams untouched in the game.
 2. **Extract losslessly.** On approved private working copies validate all lengths and ranges first. Preserve every tag, unknown byte, descriptor, region, pitch, original mip and plane. Export reversible raw planes plus a lossless review image and metadata. Test channel order, packed bits and separate alpha against synthetic fixtures and in-game references. Never bake the viewer's alpha cutoff into source data.
 3. **Prove repacking first.** Require byte-identical unchanged round trips for every supported layout, including all mips. Reject overlaps, truncation, unexpected sentinels and unknown layouts. Re-read independent output and compare hashes. Block resized region textures until pixel versus normalized coordinates, gutters and UV behavior are verified.

@@ -12,29 +12,38 @@ from hunt_view import verify_image
 CORNER = Struct("<ffB")
 
 
-def intermediates(mesh):
-    """Enumerate validated type 23 records in face then layer order."""
+def layer_records(mesh):
+    """Yield file face, layer index, texture and per-corner RGB bytes, alpha, U, V."""
     if not mesh.face_data:
         raise ValueError("need validated face payload")
     data = mesh.face_data
     p = 4
-    vertices = {}
     for face, ids in enumerate(mesh.layers):
         rgb = [data[p+10+7*j:p+13+7*j] for j in range(3)]
         p += TRIANGLE.size
         for layer, texture in enumerate(ids):
             p += 2
             triangle = []
-            for j, index in enumerate(mesh.faces[face]):
+            for j in range(3):
                 u, v, alpha = CORNER.unpack_from(data, p)
                 if not isfinite(u) or not isfinite(v):
                     raise ValueError("nonfinite UV")
-                key = mesh.vertices[index], rgb[j], alpha, u, v
-                triangle.append(vertices.setdefault(key, len(vertices)))
+                triangle.append((rgb[j], alpha, u, v))
                 p += CORNER.size
-            yield (mesh.face_codes[face], layer == 0, texture), tuple(triangle)
+            yield face, layer, texture, tuple(triangle)
     if p != len(data)-1:
         raise ValueError("layer walk out of sync")
+
+
+def intermediates(mesh):
+    """Enumerate validated type 23 records in face then layer order."""
+    vertices = {}
+    for face, layer, texture, corners in layer_records(mesh):
+        triangle = []
+        for index, attributes in zip(mesh.faces[face], corners, strict=True):
+            key = (mesh.vertices[index], *attributes)
+            triangle.append(vertices.setdefault(key, len(vertices)))
+        yield (mesh.face_codes[face], layer == 0, texture), tuple(triangle)
 
 
 def adjacency(records):

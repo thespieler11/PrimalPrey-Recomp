@@ -32,6 +32,8 @@ The [endpoint reader](../../staged/graphics/shadow_fallback.py) checks the priva
 
 ### Conditional sample
 
+The subsequent [direct scan comparison](SHADOW_DIRECT.md) isolates the starting cell's tighter diagonal test. Its gallery results also show sensitivity to rounding at flat surfaces. Keep the geometric control below separate from that reconstruction.
+
 Start from the same synthetic T. rex frame-zero height and centroid offsets used in the projection study. Keep cases with the intended file face absent from the starting list and no other eligible geometric line intersection there. Recompute eligibility at each scale. The 360000 squared-distance limit stays in parser units. Hunt targets 7518 and 20093 lose all starting alternatives at 16×, increasing the sample by two.
 
 | Map | Scale | Probes | Outside grid | Empty list | Listed but no hit | One hit | Multiple hits |

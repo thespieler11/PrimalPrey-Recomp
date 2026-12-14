@@ -47,6 +47,8 @@
 
 - Overnight · [Shadow fallback](../../Docs/graphics/SHADOW_FALLBACK.md) checked raw and constructor scales across both hunts and the gallery. Target 7342 selects face 33672 at scale 16. The highest-face alternative changed individual contacts but zero final factors in 4,312 synthetic box evaluations. Passed 152 graphics and 3 STX tests. Local numeric chart at `Docs/graphics/samples/shadow-fallback.png`. No game or Unity launch, game capture, config change or promotion. Began comparing the direct scan's ±1e−9 edge threshold with the fallback's ±0.001.
 
+- Overnight · [Direct scan](../../Docs/graphics/SHADOW_DIRECT.md) isolated edge tolerance changes in 20 starts per hunt and five in the gallery. [Mip review](../../Docs/graphics/MIP_REVIEW.md) retained every authored wall and mud level. All 88,851 mapped samples matched at seven native or more distant LODs. Increased near-camera pan response keeps both pilots held. Passed 159 graphics and 11 texture tests plus 307 exact file round trips. No game, capture, repack or deployment. Started following TXT-DetailID from 004F1706 to texture +524.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

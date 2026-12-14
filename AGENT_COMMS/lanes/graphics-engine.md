@@ -104,6 +104,12 @@ The [projection diagnostic](../../Docs/graphics/SHADOW_PROJECTION.md) separates 
 
 The [fallback comparison](../../Docs/graphics/SHADOW_FALLBACK.md) connects the +A4 multiplier in the mode 2 vertex loop with the +260 endpoint. At scale 16, hunt target 7342 moves from the unit-scale probe's cell 1476 to cell 3716 and selects face 33672. Preserve first-layer order and clear the +210 collection per corner. For gallery target 2295 check the ±0.001 edge fractions at 004DEF02 and 004DEF0F. The direct scan at 00510454 and 00510461 uses ±1e−9. Do not combine those predicates. A higher face changes contact Y in 358 probes per hunt, but all eight-corner row factors matched in this sample.
 
+### Direct shadow cases and material sampling
+
+The [direct scan](../../Docs/graphics/SHADOW_DIRECT.md) found that replacing ±1e−9 with ±0.001 on diagonal edges can change the receiver list at hunt face 24863 and the 64-side table length at face 28631. Keep the unpadded XYZ check separate from the endpoint test. Gallery face 2 exercises a one-float-step height miss on face 237 in the model.
+
+The [mip review](../../Docs/graphics/MIP_REVIEW.md) keeps all seven source levels for wall_sides and cracked_mud2. The latter is a later layer in Cretaceous 24. Keep Cretaceous 13's cracked_mud independent. Preserve texture +524 and check the detail pass before considering a native magnification override. Both pilots remain private, offline and held.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.
