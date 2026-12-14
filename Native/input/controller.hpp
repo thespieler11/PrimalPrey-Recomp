@@ -40,6 +40,7 @@ private:
     Mapper mapper_;
     Menu menu_;
     Wheel wheel_ = Wheel::None;
+    bool recentering_ = false;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
 };
 

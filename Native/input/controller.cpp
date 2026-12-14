@@ -47,7 +47,7 @@ ControllerSession::ControllerSession(Device device) : selected_(device), mapper_
 
 void ControllerSession::interrupt() {
     paused_ = true;
-    canResume_ = pendingMission_ = false;
+    canResume_ = pendingMission_ = recentering_ = false;
     wheel_ = Wheel::None;
     mapper_.reset();
     menu_.reset();
@@ -105,6 +105,11 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         return out;
     }
 
+    if (recentering_) {
+        recentering_ = !mapper_.neutral();
+        return out;
+    }
+
     const auto down = [&](Control key) { return pad.buttons[index(key)]; };
     const bool lb = down(Control::LB), rb = down(Control::RB);
     if (lb || rb || wheel_ != Wheel::None) {
@@ -125,10 +130,9 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             }
         }
         wheel_ = Wheel::None;
-        // Consume a neutral release now. Otherwise wait for neutral so selection
-        // cannot turn into camera movement or a trigger press.
-        mapper_.reset();
-        mapper_.update(sample, 0);
+        // Keep Pause and Settings available while waiting for neutral.
+        // All other outputs, including camera and trigger edges, stay muted.
+        recentering_ = !mapper_.neutral();
         return out;
     }
 

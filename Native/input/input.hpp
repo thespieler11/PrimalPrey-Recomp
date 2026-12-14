@@ -68,11 +68,13 @@ public:
     // between samples. The host owns pause and explicit resume.
     void reset();
     bool armed() const { return armed_; }
+    // Whether the latest sample satisfies the rearm gate.
+    bool neutral() const { return neutral_; }
     Frame update(const Sample& sample, float seconds);
 private:
     Profile profile_;
     Actions held_;
-    bool armed_ = false, wasFocused_ = true, wasConnected_ = false;
+    bool armed_ = false, neutral_ = false, wasFocused_ = true, wasConnected_ = false;
     bool lt_ = false, rt_ = false;
 };
 

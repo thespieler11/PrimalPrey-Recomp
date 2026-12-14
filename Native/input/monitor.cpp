@@ -193,6 +193,17 @@ void exerciseController(Session& fixture) {
     button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false);
     require(poll().gameplay.pressed[index(Action::Slot1)], "SDL wheel release failed");
 
+    // A selection leaves the stick deflected. Start must still work, even
+    // with Select held, without forwarding the stick as camera motion.
+    require(pair(true, false).pressed.none(), "Select leaked after wheel");
+    const auto pause = pair(true, true);
+    require(session.paused() && pause.requestPause && pause.pressed.count() == 1 &&
+            pause.pressed[index(Action::Pause)] && !pause.lookDegrees.y, "Pause blocked after wheel");
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY, 0), "Stick center failed");
+    pair(false, false);
+    require(session.resume(), "Resume after wheel failed");
+    poll();
+
     // Observe loss through an open handle before closing it.
     require(SDL_DetachVirtualJoystick(fixture.virtualId), "Virtual removal failed");
     fixture.virtualId = 0;

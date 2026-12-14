@@ -137,6 +137,35 @@ void recovery() {
     CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Settings)]);
 }
 
+void wheelPause() {
+    for (bool cancel : {false, true}) {
+        for (bool settings : {false, true}) {
+            ControllerSession s(slot);
+            auto p = press(Control::LB);
+            p.right.y = p.rt = 1;
+            s.update(slot, neutral(), dt);
+            CHECK(s.update(slot, p, dt).wheel == Wheel::Slots);
+            p.buttons.reset();
+            p.buttons.set(index(Control::East), cancel);
+            const auto edge = s.update(slot, p, dt);
+            CHECK(cancel ? quiet(edge) : edge.gameplay.pressed[index(Action::Slot1)]);
+            p.buttons.set(index(Control::Back));
+            CHECK(quiet(s.update(slot, p, dt)));
+            p.buttons.set(index(Control::Start));
+            p.buttons.set(index(Control::Down), settings);
+            const auto pause = s.update(slot, p, dt).gameplay;
+            CHECK(s.paused() && pause.requestPause && pause.pressed.count() == 1 &&
+                  pause.pressed[index(settings ? Action::Settings : Action::Pause)] &&
+                  pause.held == pause.pressed && !pause.lookDegrees.y);
+            CHECK(quiet(s.update(slot, p, dt)));
+            CHECK(quiet(s.update(slot, neutral(), dt)) && s.resume());
+            CHECK(quiet(s.update(slot, p, dt))); // held on resume still suppressed
+            CHECK(quiet(s.update(slot, neutral(), dt)));
+            CHECK(s.update(slot, press(Control::South), dt).gameplay.pressed[index(Action::LegacyQ)]);
+        }
+    }
+}
+
 void wheels() {
     constexpr Action routes[] = {
         Action::Slot1, Action::Slot2, Action::Slot3, Action::Slot4, Action::Slot5,
@@ -192,6 +221,7 @@ int main() {
     selectStart();
     recovery();
     wheels();
+    wheelPause();
     std::cout << "Controller session failures: " << failures << '\n';
     return failures ? 1 : 0;
 }

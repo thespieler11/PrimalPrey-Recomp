@@ -54,7 +54,7 @@ Mapper::Mapper(Profile profile) : profile_(profile) {
 
 void Mapper::reset() {
     held_.reset();
-    armed_ = lt_ = rt_ = false;
+    armed_ = neutral_ = lt_ = rt_ = false;
 }
 
 Frame Mapper::update(const Sample& s, float seconds) {
@@ -76,9 +76,10 @@ Frame Mapper::update(const Sample& s, float seconds) {
     buttons.set(index(Control::LT), lt_);
     buttons.set(index(Control::RT), rt_);
 
+    neutral_ = buttons.none() && !move.x && !move.y && !look.x && !look.y
+               && pad.lt < .40f && pad.rt < .40f;
     if (!armed_) {
-        armed_ = buttons.none() && !move.x && !move.y && !look.x && !look.y
-                 && pad.lt < .40f && pad.rt < .40f;
+        armed_ = neutral_;
         return out; // discard stale mouse deltas as well as held controls
     }
 
