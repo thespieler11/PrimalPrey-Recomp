@@ -118,6 +118,10 @@ The [mip review](../../Docs/graphics/MIP_REVIEW.md) keeps all seven source level
 
 The [terrain shading study](../../Docs/graphics/TERRAIN_SHADE.md) traces a cell search, strict 3D distance filter and finite-segment falloff. Retain all three. Use +472D8 indexed by the primary choice. At the synthetic radius of 120, hunt face 15274 corner 1 changes the weight-128 color factor when using ordinary square root for the falloff. This is a reproducible CPU comparison. Actual placement radii and rendered differences remain open.
 
+### Model radii and a strict distance boundary
+
+The [model study](../../Docs/graphics/TERRAIN_MODELS.md) ties terrain shading to frame-zero file Z after the loader's (−Y, Z, X) transform. Use zero as the initial maximum for group mask 0x02. Divide parser scale by the Normal group's shared edge length. Preserve the double 1/255 constant and strict comparison. In the single-source hunt probes, sabal size 252 on face 13015 corner 1 gave vertex byte 250 using EVE's list distance versus 255 for the square-root control. Verify the actual instance table and placement before treating this as a visible difference.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

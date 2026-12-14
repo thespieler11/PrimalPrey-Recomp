@@ -53,6 +53,8 @@
 
 - 2026-12-14 · [Terrain shading](../../Docs/graphics/TERRAIN_SHADE.md) checked the saved SSE math choices and two synthetic radii across 56,514 probes per hunt and 14,634 in the gallery per radius. Ordinary square root changed zero list decisions and 46 record bytes across both radii and all three maps. Passed 173 graphics and 17 STX tests. Local numerical diagnostic at `Docs/graphics/samples/terrain-shade.png`. No game, Unity, deployment or config change. Started tracing the model height table from 004F633D to 004F64CB.
 
+- 2026-12-14 · [Model radii](../../Docs/graphics/TERRAIN_MODELS.md) joined 14 tree-folder models and 16 frames to the map definitions. Checked 1,460 model and size pairs per hunt and 556 in the gallery. In each synthetic hunt sweep sabal size 252 changed five list decisions and two modeled record bytes compared with ordinary square root. Passed 180 graphics and 17 STX tests. Local diagnostic at `Docs/graphics/samples/terrain-models.png`. No live capture, game launch, deployment or profile change. Started tracing direct-sprite height from texture +2A through 0052D989 to source +16.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.
