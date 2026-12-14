@@ -94,7 +94,7 @@ Use the [short EVE checklist](EVE_CHECKLIST.md) for the eight isolated runs and 
 
 ### Repeat offline
 
-Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. With the [host route diagnostic](CONTROLLER_SESSION.md#windows-host-dispatch), expect **20 default tests and 23 SDL tests**, including `host_routes`, `controller_trials`, `recovery_watch`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
+Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. With the [local package check](PACKAGING_PLAN.md#offline-package-check), expect **25 default tests and 29 SDL tests**, including `host_routes`, `launcher_package`, `controller_trials`, `recovery_watch`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
 
 ```powershell
 function Confirm-ControlsIdle {

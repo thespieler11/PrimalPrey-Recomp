@@ -144,6 +144,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Reproduced three [fractional deadzone failures](../../Docs/controls/evidence/fractional-deadzones.md). The editor and calibration now use the same steps. Both backend directions saved and reloaded 32% and 21% while retaining the original profile. Passed 24 default and 26 SDL checks, two timing tests and seven virtual recording tests.
 - Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `timed recordings fao0091s/diagnostic.md`, `fractional-before-b1671ef6d3614149b884dfffee2bcd99.txt` and `fractional-after-7f07b3374c00402baccde7f9012da937.txt`. No visual capture.
 
+### Overnight local package follow-up
+
+- Started twenty commits ahead of main and zero behind. The offline reviewer passed all 18 archived trials and 1,552 sample pairs. Separate Select and Start assignments matched the staged layout. No physical input, Steam edit or game launch.
+- Added a [read-only local package check](../../Docs/controls/evidence/launcher-package.md) and tested both proposed package shapes in memory. Six package tests passed. Six targeted CTest cases passed in each Release configuration. No private package was created or extracted.
+- Local diagnostic logs under ignored `Native/input/build/eve-sdl/` include `package-9fe00319a59d48df93fbb5c4671e0984.txt` and `replay-9c589b4345874cda869a121952ac3102.md`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

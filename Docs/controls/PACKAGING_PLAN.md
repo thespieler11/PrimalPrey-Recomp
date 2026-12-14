@@ -9,6 +9,8 @@
 - [Play-Test.cmd](../../Play-Test.cmd) offers A/B through the existing diagnostic path. [Phase 1](../../PHASE-1.md) describes Clint's eyes-on route. The updated main-tree lane rules allow automated Play-Test captures when the gaming lock permits. [Native](../../Native/main.cpp) currently locates Home by traversing parent directories. It is a model viewer. Its directory search and test modes are unsuitable as the packaged launch contract.
 - The [staged local manifest](../../staged/controls/recomplauncher.json) passed PowerShell Test-Json against the [upstream schema](https://github.com/elripalda/RecompLauncher/blob/main/docs/recomplauncher.schema.json) downloaded 13 December 2026, SHA-256 `475D28C99BF72580C8CD6D4904D338587FEA9CCE3F8D2EF1670E4E02CE47916F`. The schema permits a named local build without a repository. [Apply and rollback notes](../../staged/controls/README.md) accompany it.
 
+- The [offline package check](evidence/launcher-package.md) matched the staged local launcher draft, 37 controller routes and seven Steam sources. The package tests used inert bytes in memory.
+
 ## Not verified
 
 No installed remaster, profile picker, launch executable, validated release ZIP, live RecompLauncher entry, Steam shortcut, independent recovery copy or restored save. The listing draft passes structural checks only. Its future program and arguments do not exist. No public repository, distribution permission, listing eligibility or approval to publish is assumed. No upload or submission has occurred.
@@ -31,6 +33,20 @@ No installed remaster, profile picker, launch executable, validated release ZIP,
 | Native viewer | Development tool with separate asset assumptions. | Excluded from player builds. |
 
 Use the same approved visuals and content for all three native profiles. Never lower resolution, detail, shadows, filtering or effects to accommodate a controller, power state, startup error or fallback. Profile changes must show a field-level diff. Only controls, accessibility and explicitly chosen save slots may vary here. Preserve the last known good profile after a failed update. Keep diagnostic progress separate from every player profile.
+
+### Offline package check
+
+From the lane root after the gaming check, run `python Native/input/check_package.py` for the staged files alone. It checks the local manifest against the reviewed draft with line endings normalized. Keep the separate schema review for any new draft. Running the check never updates the expected digest.
+
+For a future private candidate, use `python Native/input/check_package.py --package <candidate.zip> --checksums <independent-SHA256SUMS>` with both paths supplied as separate arguments. The lead reviews the build outputs and keeps the hash record outside the ZIP before packaging. Never derive the reference from the ZIP under review.
+
+The first local rehearsal assumes these root filenames. Revise the prototype inventory with the lead when the native runtime dependencies are known.
+
+- `PrimalPreyRecomp.exe`, `recomplauncher.json`, `README.txt`, `THIRD-PARTY-NOTICES.txt` and `defaults.json`
+- `SDL3.dll` only for the SDL variant
+- `SHA256SUMS`, an exact copy of the external record. Each line contains a 64-digit SHA-256, two spaces and a root filename. List every other payload once. Use plain ASCII and keep the record within 4 KiB.
+
+Use ordinary nonempty stored or deflated files without comments. Keep individual profiles, original files and the staged Steam layout outside the archive. The checker reads each member without extracting it. A failure leaves the candidate untouched. Retain it for diagnosis and prepare a separate corrected build. A pass still requires review of the actual payloads, notices, version, controller defaults and runtime behavior.
 
 ### State, updates and recovery
 

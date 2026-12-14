@@ -63,6 +63,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME monitor_pairs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_pairs.py")
     add_test(NAME binding_inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_inventory.py")
     add_test(NAME steam_layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_layout.py")
+    add_test(NAME launcher_package COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_package.py")
 endif()
 
 add_executable(controller_tests controller_tests.cpp)
