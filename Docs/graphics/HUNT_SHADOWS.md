@@ -30,6 +30,8 @@ Calls at 00512A46 and 00512A9B traverse linked geometry through +288 and +28C. T
 
 ### Marker reuse
 
+The [receiver replay](HUNT_RECEIVERS.md) follows the remaining reset callers, checks the cache timer boundary and measures both marker policies on adjacent map cells. It also records the saved bypass and padding values.
+
 At 00511FE2 the test-and-mark call precedes the plane tests. A previously marked ID skips to 00512110. The cleanup at 00512159 calls 004EAC50, which uses +471FC. The mark at 004EAE60 uses +47230. A separate route after submission runs from 0050A34B through 0050B1A0. The conditional call at 0050B501 dispatches +1BC to 004EACD0. When +10 and +47268 both equal two it reaches 004EAEB0 and clears the recorded +47230 bytes. This establishes a possible reset later in the frame. It does not prove a reset between shadow builds.
 
 ### Map measurements

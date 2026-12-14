@@ -84,6 +84,10 @@ The [count audit](../../Docs/graphics/HUNT_PLACEMENTS.md) found no direct +2 wri
 
 The [shadow study](../../Docs/graphics/HUNT_SHADOWS.md) traces 56 descriptor visits, a 483-triangle limit per fresh build and three requested texture sizes. In any future approved observation, compare +47350 and +4732C before and after emission at 0050AC19–0050B143 with the sum of active referenced +30 counts. Expect three source vertices and one indexed record per triangle. Preserve repeated +94 references. Check +4723C between builds for overlapping receivers and across the conditional +1BC reset at 0050B501. A marker set before plane rejection may affect a later build if it persists. Keep the existing tiers and view until observed counts, coverage and quality agree.
 
+### Receiver lifetime and cache timing
+
+The [receiver study](../../Docs/graphics/HUNT_RECEIVERS.md) confirms that +190 and +194 clear the mode 2 markers before marking. The +1C0 path clears them before returning from a scan that reached the mark. The +264 shadow scan cleans up a different set. For a future approved observation, compare +4723C immediately before and after successive +264 calls. Record any intervening clear, descriptor kind and age, +214 and slot +30. The saved age thresholds are zero ticks for kind zero and 100 for nonzero kinds. Equality retains a slot. Separate cached visits and linked descriptors from new builds. Avoid a global reset or any reduction in reserved geometry based on the overlap model.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

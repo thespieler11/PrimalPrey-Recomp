@@ -37,6 +37,8 @@
 
 - Overnight · [Shadow tiers and geometry](../../Docs/graphics/HUNT_SHADOWS.md) traced the three shadow texture requests, refresh routes, conditional marker reset and 483-triangle ceiling per fresh build. The synthetic 56-visit single-cell stress exceeded signed source capacity in 26 of 1,152 poses at 32:9. All 26 also exceeded the restore grid. The other three aspects had zero exceedances in this stress case. Passed 93 graphics and 3 STX tests. No game launch, capture, profile change or deployment.
 
+- Overnight · [Receiver lifetime](../../Docs/graphics/HUNT_RECEIVERS.md) checked the remaining mode 2 clear callers and replayed 36,224 directed neighbor pairs. With carried markers a nonempty second selection became empty for 175 pairs in each hunt and 574 in the gallery. These are synthetic probes. The dump records zero bypass and padding and age thresholds of zero and 100 ticks. Passed 102 graphics and 3 STX tests. No launch, capture or deployment. Started tracing the setup inputs at +70 and +74 to the graphics options.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

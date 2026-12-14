@@ -1,7 +1,7 @@
 from unittest import TestCase, main
 
 from hunt_mesh import Mesh
-from hunt_receivers import build, cell_probe, pairs, reachable, study
+from hunt_receivers import Controls, build, cell_probe, expired, pairs, reachable, study
 from hunt_shadows import LIMIT
 
 
@@ -15,6 +15,24 @@ def fixture(cells=((0, 1, 2), (0, 2))):
 
 
 class ReceiverTests(TestCase):
+    def test_timer_threshold_is_strict_and_kind_specific(self):
+        controls = Controls(0, 0, 0, 100)
+        self.assertFalse(expired(0, 8, 8, controls))
+        self.assertTrue(expired(0, 8, 9, controls))
+        for kind in (1, 2):
+            self.assertFalse(expired(kind, 8, 108, controls))
+            self.assertTrue(expired(kind, 8, 109, controls))
+
+    def test_signed_timer_wrap_and_invalid_inputs(self):
+        controls = Controls(0, 0, 0, 100)
+        self.assertTrue(expired(0, 0xffffffff, 0, controls))
+        self.assertFalse(expired(1, 0xfffffff0, 84, controls))
+        self.assertTrue(expired(1, 0xfffffff0, 85, controls))
+        self.assertFalse(expired(0, 0, 0x80000000, controls))
+        for args in ((3, 0, 1), (False, 0, 1), (0, -1, 1), (1, 0, 2**32)):
+            with self.assertRaises(ValueError):
+                expired(*args, controls)
+
     def test_mark_before_plane_rejection_and_explicit_reset(self):
         mesh = fixture()
         a, b = (cell_probe(mesh, i, 1.) for i in range(2))

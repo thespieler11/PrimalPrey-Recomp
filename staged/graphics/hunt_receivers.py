@@ -12,19 +12,42 @@ from hunt_view import verify_image
 from projection import BASE, DUMP
 
 
+@dataclass(frozen=True)
+class Controls:
+    bypass: int
+    padding: int
+    zero_age: int
+    other_age: int
+
+
 def incident_controls(path):
-    """Read just the two graphics globals in the pinned MemoryListStream."""
+    """Read only the receiver controls and two cache timers from the pinned dump."""
     data = path.read_bytes()
     if sha256(data).hexdigest() != DUMP:
         raise ValueError("unexpected incident dump")
     count, directory = unpack_from("<II", data, 8)
     memory, = (rva for kind, _, rva in (unpack_from("<III", data, directory+12*i)
                                         for i in range(count)) if kind == 5)
-    for i in range(unpack_from("<I", data, memory)[0]):
-        va, size, pos = unpack_from("<QII", data, memory+4+16*i)
-        if va <= 0x792464 and 0x79246c <= va+size:
-            return unpack_from("<B3xi", data, pos+0x792464-va)
-    raise ValueError("missing receiver globals")
+    def field(addr, fmt="i"):
+        for i in range(unpack_from("<I", data, memory)[0]):
+            va, size, pos = unpack_from("<QII", data, memory+4+16*i)
+            if va <= addr and addr+4 <= va+size:
+                return unpack_from("<"+fmt, data, pos+addr-va)[0]
+        raise ValueError("missing receiver globals")
+
+    return Controls(field(0x792464, "B"), field(0x792468), field(0x792460), field(0x5fce50))
+
+
+def expired(kind, stamp, now, controls):
+    """Timer decision for an existing owner slot, before linkage or allocation."""
+    if type(kind) is not int or kind not in (0, 1, 2):
+        raise ValueError("unknown descriptor kind")
+    if any(type(t) is not int or not 0 <= t < 2**32 for t in (stamp, now)):
+        raise ValueError("expected unsigned ticks")
+    delta = (now-stamp) & 0xffffffff
+    if delta >= 2**31:
+        delta -= 2**32
+    return delta > (controls.zero_age if kind == 0 else controls.other_age)
 
 
 def audit(data):
@@ -49,6 +72,15 @@ def audit(data):
             raise ValueError(f"unexpected receiver operand at {va:X}")
     if read(0x5c0bf8, "d") != 0:
         raise ValueError("changed plane threshold")
+    for site, raw in ((0x4dc3f8, "8b 57 70 89 96 84 42 00 00 8b 47 74 89 86 88 42 00 00"),
+                      (0x502e35, "66 89 54 08 10"), (0x50a6cb, "ff 15 30 0a 5c 00"),
+                      (0x50a6d1, "8b 93 90 00 00 00 8b 0d 50 ce 5f 00"),
+                      (0x50a6dd, "2b c2 3b c1 7e 06 66 39 7b 10 75 0e"),
+                      (0x50a6e9, "3b 05 60 24 79 00 7e 49 66 39 7b 10 75 43"),
+                      (0x50aba9, "ff 15 30 0a 5c 00 8b 54 24 28 89 83 90 00 00 00")):
+        code = bytes.fromhex(raw)
+        if data[site-BASE:site-BASE+len(code)] != code:
+            raise ValueError(f"unexpected cache operand at {site:X}")
 
     # Cut the clear call out of each control-flow graph. Before-scan routes
     # must lose every path to the mark. After-scan routes must lose every
@@ -210,7 +242,11 @@ def main():
     audit(verify_image(image))
     print("Verified local reset ordering at +190, +194, +1C0 and +264")
     if args.dump:
-        print("Incident plane bypass byte and cell padding", incident_controls(args.dump))
+        controls = incident_controls(args.dump)
+        print("Incident", controls)
+        for kind in (0, 1, 2):
+            print("Kind", kind, "expired at elapsed 0, 1, 100, 101 ticks",
+                  tuple(expired(kind, 0, t, controls) for t in (0, 1, 100, 101)))
     print("Synthetic ordered neighbors / changed / after rejection / became empty /",
           "peak (rejected first, skipped, fresh count) / cell IDs")
     for name in LAYOUT:
