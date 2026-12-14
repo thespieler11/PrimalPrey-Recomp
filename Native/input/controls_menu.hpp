@@ -5,7 +5,7 @@
 namespace pp::input {
 
 enum class Page { Gameplay, Pause, Controls, Binding, Conflict, Test };
-enum class PauseRow { Resume, Controls, Count };
+enum class PauseRow { Resume, Controls, ChangeController, Count };
 enum class SettingsRow {
     MoveDeadzone, LookDeadzone, Yaw, Pitch, InvertY, SwapSticks,
     LTRelease, LTPress, RTRelease, RTPress, MoveCurve, LookCurve,

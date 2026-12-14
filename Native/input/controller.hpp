@@ -38,6 +38,7 @@ public:
     void setActive(bool active);
     // On removal the session forgets its selection. Reconfirm before polling again.
     void select(Device device);
+    void clearSelection(); // explicit handoff or loss, always stays paused
     bool accepts(Device device) const;
     bool invalidate(Device device) {
         if (!accepts(device)) return false;

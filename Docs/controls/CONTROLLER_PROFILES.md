@@ -37,7 +37,8 @@ There is no rendered settings screen, physical controller test, approved gamepla
 | Context | Input and result |
 | --- | --- |
 | Gameplay | Start opens Pause. D-pad down opens Controls. Select stays fixed on Mission release. Start wins the pair. |
-| Pause | Up or down chooses Resume or Controls. South confirms. East keeps the game paused. |
+| Pause | Up or down chooses Resume, Controls or Change Controller. South confirms. East keeps the game paused. |
+| Change Controller | Release all buttons, pick with south on the intended controller, then confirm Resume separately. The applied profile stays with the player. |
 | Controls | Up or down wraps. Left and right adjust deadzones by .01, camera speeds by 5 degrees per second, or turn inversion and stick swap off and on. South on a binding opens its choices. East discards the draft. |
 | Test | Inspect raw sticks, triggers and draft response. South restarts range measurement. East returns to the same row. |
 | Binding | Cycle with directions. South accepts a candidate or previews a conflict. East backs out. Unbound appears after the last action. |

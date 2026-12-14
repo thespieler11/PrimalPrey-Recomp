@@ -160,7 +160,10 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
     }
     if (page_ == Page::Pause) {
         if (row_ == index(PauseRow::Controls)) open(Page::Controls);
-        else if (session.resume()) open(Page::Gameplay);
+        else if (row_ == index(PauseRow::ChangeController)) {
+            session.clearSelection();
+            open(Page::Pause);
+        } else if (row_ == index(PauseRow::Resume) && session.resume()) open(Page::Gameplay);
     } else if (page_ == Page::Conflict) {
         if (row_ == index(ConflictRow::Cancel)) open(Page::Binding);
         else changeBinding(row_ == index(ConflictRow::Swap));

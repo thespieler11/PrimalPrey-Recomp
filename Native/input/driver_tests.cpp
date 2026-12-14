@@ -55,6 +55,53 @@ void preview() {
     CHECK(!host.selected() && !host.menu().analogTest() && host.paused());
 }
 
+void handoff() {
+    ControllerProfile profile;
+    profile.sticks.swapSticks = true;
+    XInputDriver driver({}, profile);
+    const auto& host = driver.host();
+    std::array<Pad, 4> pads{};
+    pads[1].connected = pads[3].connected = true;
+    auto tick = [&] {
+        return driver.tickWithReader(dt, [&](std::uint32_t id) { return pads.at(id); });
+    };
+    auto tap = [&](unsigned id, Control key) {
+        pads[id].buttons.set(index(key));
+        CHECK(!tick());
+        pads[id].buttons.reset();
+        CHECK(!tick());
+    };
+    CHECK(!tick());
+    tap(1, Control::South);
+    CHECK(!tick() && host.selected().value().id == 1);
+    tap(1, Control::Up);
+    CHECK(host.menu().row() == index(PauseRow::ChangeController));
+    // A reserved pair cannot confirm the change. The unselected pad
+    // cannot take over, even while holding South on entry to discovery.
+    pads[3].buttons.set(index(Control::South));
+    pads[1].buttons.set(index(Control::Back)).set(index(Control::Start));
+    tap(1, Control::South);
+    pads[1].buttons.reset();
+    CHECK(!tick() && host.selected().value().id == 1);
+    pads[1].buttons.set(index(Control::South));
+    CHECK(!tick() && host.paused() && !host.selected() && !host.sampledPad());
+    CHECK(!tick() && !host.selected());
+    pads[1].buttons.reset();
+    CHECK(!tick() && !host.selected());
+    pads[3].buttons.reset();
+    CHECK(!tick() && !host.selected());
+    tap(3, Control::South);
+    CHECK(!tick() && host.selected().value().id == 3 && host.paused());
+    CHECK(host.menu().row() == index(PauseRow::Resume) && host.profile().sticks.swapSticks);
+    pads[1].buttons.set(index(Control::Start));
+    pads[3].buttons.set(index(Control::South));
+    CHECK(!tick() && !host.paused());
+    pads[3].buttons.reset();
+    CHECK(tick().value().gameplay.pressed.none());
+    pads[3].buttons.set(index(Control::R3));
+    CHECK(tick().value().gameplay.pressed[index(Action::Walk)]);
+}
+
 void slots() {
     XInputDriver driver;
     const auto& host = driver.host();
@@ -316,8 +363,31 @@ void virtualPads() {
     CHECK(!tick() && host.paused());
     resume(second);
     CHECK(tick().value().gameplay.held.none());
+    // Both pads stay attached. Explicit change must relinquish the
+    // selected handle, preserve settings and require a new gesture.
+    tap(SDL_GAMEPAD_BUTTON_START);
+    CHECK(!tick() && host.paused());
+    CHECK(!tick());
+    menuTap(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK(host.menu().row() == index(PauseRow::ChangeController));
+    // Give the fixture a reference to the other attached virtual pad.
+    owner.device = SDL_OpenGamepad(owner.virtualId);
+    CHECK(owner.device);
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && !host.selected() && !host.sampledPad() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    SDL_CloseGamepad(second.device);
+    second.device = nullptr;
+    CHECK(!SDL_GetGamepadFromID(second.virtualId));
+    choose(owner);
+    CHECK(host.profile().toggleWalk && host.profile().toggleCrouch);
+    resume(owner);
+    press(owner, SDL_GAMEPAD_BUTTON_EAST, true);
+    press(owner, SDL_GAMEPAD_BUTTON_EAST, false);
+    CHECK(tick().value().gameplay.held[index(Action::Crouch)]);
+    CHECK(tick().value().gameplay.held[index(Action::Crouch)]);
     // Fallback if removal events were not delivered before the next poll.
-    second.close();
+    owner.close();
     CHECK(!driver.tick(dt) && !host.selected() && host.paused());
 }
 #endif
@@ -326,6 +396,7 @@ void virtualPads() {
 int main() try {
     preview();
     slots();
+    handoff();
     std::cout << "Sparse XInput discovery, pinning and reselection passed\n";
 #ifdef PREY_INPUT_SDL
     virtualPads();

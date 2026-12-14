@@ -83,6 +83,11 @@ void ControllerSession::select(Device device) {
     selected_ = device;
 }
 
+void ControllerSession::clearSelection() {
+    interrupt();
+    selected_.reset();
+}
+
 bool ControllerSession::accepts(Device d) const {
     return selected_ && selected_->backend == d.backend && selected_->id == d.id;
 }
@@ -120,8 +125,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     if (!accepts(source)) return out;
     if (!pad.connected) {
         out.gameplay.requestPause = !paused_;
-        interrupt();
-        selected_.reset();
+        clearSelection();
         return out;
     }
     if (!active_) return out;

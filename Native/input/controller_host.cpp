@@ -64,6 +64,7 @@ std::optional<ControllerFrame> ControllerHost::update(Device source, Pad pad, fl
     const bool wasPaused = session_->paused();
     const auto frame = session_->update(source, pad, seconds);
     menu_.update(*session_, frame);
+    if (!selected()) sampledPad_.reset(); // menu may have released the selected pad
     if (wasPaused || paused()) return {};
     return frame;
 }

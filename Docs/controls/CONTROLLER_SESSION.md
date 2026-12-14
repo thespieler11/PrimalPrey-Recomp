@@ -45,6 +45,8 @@ A virtual SDL West tap that finished between polls now produces one LegacyR pres
 
 The [SDL driver test](../../Native/input/driver_tests.cpp) lost two trigger presses before the event fix. LT completed between polls and RT returned to half travel. Both presses now arrive once. Only RT stays held. After dropping below release, returning to the same half travel leaves RT up. Profile tests exercised asymmetric thresholds, shared bindings, unbound triggers, interruption and ignored events from another pad.
 
+[Driver tests](../../Native/input/driver_tests.cpp) changed from synthetic XInput slot 1 to 3 and between two attached virtual SDL pads using Pause. Select and Start blocked an attempted switch. A held south on the destination pad could not take over. The SDL driver dropped the old handle, retained the applied toggle preferences and required a fresh pick and Resume.
+
 ## Not verified
 
 The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
@@ -76,6 +78,10 @@ For automatic discovery, use one [XInputDriver or SDLDriver](../../Native/input/
 5. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Ordinary controls wait for neutral after release or cancellation. Start and Settings remain available while the stick recenters. This is input logic only.
 
 ### Controller-only selection and reconnect
+
+To change pads without disconnecting, press Start on the current pad. From Resume, go up once to Change Controller and confirm with south. Both [drivers](#driver-entry-point) return to discovery on the next tick. Release the buttons on all controllers, then press and release south on the desired pad. Wait for neutral and confirm Resume separately. No gameplay tick runs during the change. The applied profile carries over. Active toggles and pending actions clear.
+
+Show the picker whenever `host.selected()` is empty, including after a menu action. If managing handles directly, release the old handle when the selection clears. This route requires input on the current controller. It cannot detect a physically disconnected pad that still appears connected to Steam. For the [recovery trial](MONITOR.md#integrated-host-recovery), use a physical disconnect and record what happened. A menu change cannot stand in for a disconnect.
 
 Use [ControllerPicker](../../Native/input/controller_picker.hpp) on an active selection screen. Feed one complete vector of connected pads per poll in stable order on one backend. Use the slot or SDL instance ID in each Device. Call `reset()` on focus loss or remapping, even if the endpoint list appears unchanged. Never reuse background input. After all digital buttons are up, press and release south alone on one pad. An ambiguous gesture requires a fresh release and retry. Ignore analog drift during selection so digital recovery stays accessible. Selection requires sampled buttons. The SDL driver also forwards button-down events to veto a mirrored or extra press even if it ends before the next sample. A short tap alone cannot select a device. XInput sees snapshots only.
 
