@@ -2,6 +2,20 @@
 
 ## Verified
 
+### Offline replay without a controller
+
+On 13 December, Windows x64 Release passed 19/19 default and 22/22 SDL CTests using MSVC 19.44 and SDL 3.2.28. The joint reviewer accepted the simulated observer fixtures and rejected a keyboard popup, routing change or duplicate on each of 18 rows. The [native timing replay](evidence/windows-offline.md) separately checked 18 captures using the actual synthetic and virtual source names. It does not read or populate any observer sheet. Both backends produced one Pause for each Select/Start pair. Only standalone Select generated Mission on release.
+
+To repeat from a completed `recording_timing` run, choose one `timed recordings ...` folder under the SDL build directory. Use its `slot` and `sdl` subfolders from the same invocation. Run the gaming check first. From the lane root, with `$recordings` set to that directory, run the read-only command below.
+
+```powershell
+python Native/input/replay_trials.py "$recordings/slot" "$recordings/sdl"
+```
+
+[The replay tool](../../Native/input/replay_trials.py) rejects live sources. It prints a diagnostic only after both sets pass. The fixture also creates deliberately interrupted runs. The replay checks only the nine completed captures per backend. Use the full CTest suite for interruption cases. Keep the separate [real controller checklist](EVE_CHECKLIST.md) for live use.
+
+### Historical live samples and mapper diagnostic
+
 The [native monitor](../../Native/input/monitor.cpp) ran separately from the game. Windows x64 Release, MSVC 19.44, SDL3 3.2.28. The lock reported NOT_GAMING before builds and captures. It polled each live backend separately for five seconds. No window opened, key was sent, Steam setting changed or game launched. Each PNG is a bright offscreen rendering of the strongest sample and run totals. The CSV contains every sample. These are diagnostic captures, separate from game visuals.
 
 | Source | Observed | Evidence |
@@ -66,7 +80,7 @@ With Guide already held on a virtual SDL pad and the button-down event removed f
 
 ## Not verified
 
-Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Mac fixture coverage. Windows execution and physical controller selection remain unverified. No original game input or stability claim.
+Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Windows and Mac fixture coverage. No original game input or stability claim.
 
 ## Assumptions
 

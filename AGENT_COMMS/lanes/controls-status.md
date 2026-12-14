@@ -28,6 +28,13 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Standalone native monitor](../../Docs/controls/MONITOR.md) built Release x64. Fixed a test assumption about desktop rearming after detach. CTest passed 2/2. Live XInput and SDL each saw two endpoints. One selected device per run supplied 168 and 305 samples respectively. Small axis variations produced no movement. A separate SDL virtual controller exercised both triggers and three Select/Start combinations. PNG and CSV evidence is linked in the monitor card. No test windows or background monitor remained.
 - [Staged Steam template](../../staged/controls/steam/README.md) covers seven gamepad groups. The mapping ledger matched all 37 legacy inputs in order. The offline check rejected keyboard, mouse and Show Keyboard mutations. No Steam files changed.
 
+### Overnight Windows review · 13 December
+
+- Started clean and level with main at `b942209`. No merge needed. No filled live sheets at the two checklist paths. Skipped physical collection and left Steam and the game unchanged.
+- Ran the two-sheet reviewer on synthetic fixtures. All 18 matched. The suite's 54 adverse observations blocked review before any success output. The original config and stock layout matched all 37 inputs and seven gamepad groups. The staged VDF showed 16 regular bindings, separate Start and Select and zero flagged command strings. The read-only inventory found only Enter and Mouse1 shared the same quoted fields and output. Mouse2 retained its additional field.
+- MSVC's first build lacked the declaration of std::to_string in consumers of the profile store. Added the standard string header there. No tests changed. Release CTest passed 19/19 default and 22/22 SDL under ignored `Native/input/build/eve-default` and `eve-sdl`. Checked the gaming lock before each CTest invocation. Reran timing and shortcut recording with a build-local guard that also recognizes child executables named in Windows command lines.
+- Added [offline replay](../../Native/input/replay_trials.py) for the native timing fixture. [Diagnostic results](../../Docs/controls/evidence/windows-offline.md) came from `Native/input/build/eve-sdl/timed recordings ktmumk2b`. Checks rejected reused folders, reversed order, a missing set, a live-labelled input and a stopped recovery with no success output. No live controller test, game launch, desktop capture or Unity run.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

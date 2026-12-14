@@ -4,9 +4,11 @@
 
 Mac tests used virtual SDL and synthetic XInput. Both [Windows x64 cross-builds](MAC_TESTS.md#windows-x64-cross-build-on-mac) linked. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate. The joint review stopped on simulated keyboard popups, mode changes and duplicate responses.
 
+EVE ran the MSVC x64 Release suites on 13 December. Default passed 19/19 and SDL passed 22/22. The [offline diagnostic](evidence/windows-offline.md) covers 18 simulated trials. It supplies no operator observations. [Replay from existing recordings](MONITOR.md#offline-replay-without-a-controller) requires no controller press.
+
 ## Not verified
 
-MSVC builds, Windows execution, physical inputs and effective Steam routing remain open. **Stop on any keyboard popup, duplicate input or mode change.** Keep controller mode throughout. No game or Phase 1 run.
+Physical inputs and effective Steam routing remain open. **Stop on any keyboard popup, duplicate input or mode change.** Keep controller mode throughout. No game or Phase 1 run.
 
 ## Assumptions
 

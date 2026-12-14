@@ -2,6 +2,7 @@
 #include "controller_profile.hpp"
 #include <filesystem>
 #include <optional>
+#include <string>
 
 namespace pp::input {
 
