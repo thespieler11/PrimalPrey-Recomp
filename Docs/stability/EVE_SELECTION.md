@@ -13,7 +13,7 @@ python -B incident.py --lab "H:\Primal Prey Recomp\Lab" --selection
 python -B -m unittest discover -s Docs/stability -p 'test_*.py'
 ```
 
-The [additional check](clip_selection.py) reads one hash-pinned archive member into memory. It checks the header, visibility byte, grouped faces and merged count again. No asset or transformed vertex list is exported.
+The [additional check](clip_selection.py) reads the two hash-pinned candidate archive members into memory. It checks the child header, visibility byte, grouped faces and merged count again. The [SSE follow-up](EVE_STREAM.md) uses the root's 171 frames for a separate bound. No asset or transformed vertex list is exported.
 
 ### Which vertices have to fit?
 

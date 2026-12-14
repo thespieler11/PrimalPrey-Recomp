@@ -16,7 +16,7 @@ import pefile
 
 from clip_axis import SSE_METHODS
 from clip_flags import trace_flags
-from clip_records import check_records, check_resolver, check_settings, check_submission_order
+from clip_records import check_records, check_resolver, check_settings, check_stream, check_submission_order
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
@@ -142,6 +142,9 @@ WINDOWS = (
     ('first submission path', 0x509CEF, 0x509D0B),
     ('second submission path', 0x4FDD94, 0x4FDDB7),
     ('object key, depth and frame selection', 0x501660, 0x50186E),
+    ('position stream growth', 0x4F3190, 0x4F3225),
+    ('position matrices and vertex loops', 0x50186E, 0x50211C),
+    ('extra stream reservation and source addresses', 0x503073, 0x503158),
     ('child key selection', 0x503FB4, 0x503FDE),
     ('recursive submission', 0x504B9B, 0x504BD2),
     ('first record allocation and status loop', 0x4F3630, 0x4F36A1),
@@ -468,6 +471,7 @@ def inspect_image(pe, data, trace):
     check_upper_scratch(pe, data)
     check_binding_fields(pe, data, decode)
     check_tail_writers(decode)
+    check_stream(decode)
     check_submission_order(decode)
     check_records(decode)
     check_resolver(decode)

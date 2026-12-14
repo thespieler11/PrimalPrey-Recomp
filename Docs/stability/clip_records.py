@@ -2,14 +2,106 @@
 
 The base and index roles are from manual review, not inferred across calls.
 """
+from collections import Counter
+
 from capstone import CS_AC_WRITE, CS_GRP_JUMP, CS_GRP_RET
 from capstone.x86_const import (
     X86_OP_MEM, X86_OP_REG, X86_OP_IMM, X86_REG_EAX, X86_REG_EBP,
-    X86_REG_ECX, X86_REG_EDI, X86_REG_EDX,
+    X86_REG_ECX, X86_REG_EDI, X86_REG_EDX, X86_REG_ESP,
 )
 
 STRIDE = 0x230
 DIMENSIONS = set(range(0x228, STRIDE))
+
+
+def group_destinations(ops):
+    """Track direct parser-field loads in straight-line code only.
+
+    Conservatively drop register provenance at branch targets, calls, jumps
+    and partial writes. Count explicit stores, not transitive callee writes.
+    """
+    targets = {i.operands[0].imm for i in ops if i.group(CS_GRP_JUMP)
+               and i.operands[0].type == X86_OP_IMM}
+    aliases = {part: 'e'+reg+'x' for reg in 'abcd'
+               for part in (reg+'l', reg+'h', reg+'x')}
+    aliases.update({reg: 'e'+reg for reg in ('si', 'di', 'bp', 'sp')})
+    origins, counts, other = {}, Counter(), set()
+    for i in ops:
+        if i.address in targets:
+            origins.clear()
+        for arg in i.operands:
+            if arg.type != X86_OP_MEM or not arg.access & CS_AC_WRITE:
+                continue
+            base = arg.mem.base
+            if base in (0, X86_REG_EBP, X86_REG_ESP):
+                continue
+            name = i.reg_name(base)
+            if name in origins:
+                counts[origins[name]] += 1
+            else:
+                other.add(i.address)
+        if i.mnemonic == 'call' or i.group(CS_GRP_JUMP) or i.group(CS_GRP_RET):
+            origins.clear()
+        for r in i.regs_access()[1]:
+            name = i.reg_name(r)
+            origins.pop(aliases.get(name, name), None)
+        if i.mnemonic == 'mov':
+            dst, src = i.operands
+            if (dst.type == X86_OP_REG and dst.size == 4 and src.type == X86_OP_MEM
+                    and src.mem.base == X86_REG_EBP and not src.mem.index):
+                origins[i.reg_name(dst.reg)] = src.mem.disp
+    return counts, other
+
+
+def check_stream(decode):
+    """Validate the position calls, stride, later store origins and arithmetic order."""
+    ops = decode(0x501660, 0x503F8B)
+    if len(ops) != 2584 or ops[-1].address+ops[-1].size != 0x503F8B:
+        raise ValueError('Review the submission extent')
+    actual = {i.address: i.mnemonic+' '+i.op_str for i in ops}
+    expected = {
+        0x501693: 'mov ecx, dword ptr [ebp + 0x47218]', 0x501699: 'shl eax, 8',
+        0x50169C: 'lea ebx, [ecx + eax]', 0x501E37: 'call 0x4f3190',
+        0x501E40: 'mov eax, dword ptr [ebp + 0x4735c]',
+        0x501E46: 'mov ecx, dword ptr [ebp + 0x47364]',
+        0x501E4C: 'mov dword ptr [esp + 0x3c], eax', 0x501E5F: 'lea ecx, [ecx + eax*8]',
+        0x501EED: 'push ebx', 0x501FC7: 'push ebx', 0x502061: 'push ebx',
+        0x501F74: 'add edx, 0x18', 0x50202D: 'add eax, 0x18', 0x502101: 'add edx, 0x18',
+        0x502ED5: 'lea esi, [eax + 4]', 0x502EED: 'lea edi, [edx + ecx + 0x14]',
+        0x502FEE: 'mov eax, dword ptr [esp + 0x3c]',
+        0x502FF5: 'mov dword ptr [ecx + edx + 0x98], eax',
+        0x50308C: 'mov dword ptr [ebp + 0x4735c], edx',
+        0x503124: 'call 0x4f3190', 0x503129: 'mov ecx, dword ptr [ebp + 0x4735c]',
+        0x50312F: 'mov eax, dword ptr [ebp + 0x47364]',
+        0x503138: 'lea ecx, [eax + edx*8]', 0x503155: 'mov dword ptr [ecx + 0xc], edx',
+    }
+    for site in (0x501EF3, 0x501F57, 0x502004, 0x50209B, 0x5020E4):
+        expected[site] = 'call dword ptr [0x79e0c4]'
+    for start in (0x501A72, 0x501C94):
+        for j, (a, b, c) in enumerate(((0xAC0, 0xA80, 0x980), (0x980, 0xA40, 0x940),
+                                       (0xA00, 0x9C0, 0x900), (0x940, 0x900, 0x8C0))):
+            pos = start+j*21
+            expected[pos] = f'push {0x7AE000+a:#x}'
+            expected[pos+5] = f'mov edx, {0x7AE000+b:#x}'
+            expected[pos+10] = f'mov ecx, {0x7AE000+c:#x}'
+            expected[pos+15] = 'call dword ptr [0x79e060]'
+    for site, op in expected.items():
+        if actual.get(site) != op:
+            raise ValueError(f'Review source stream instruction {site:08X}')
+    for start, end, fields, exceptions in (
+            (0x50211C, 0x502DCC, (66, 6, 6, 3), set()),
+            (0x503155, 0x503F8B, (66, 10, 6, 5), {0x503155})):
+        counts, other = group_destinations([i for i in ops if start <= i.address < end])
+        if counts != dict(zip((0x47358, 0x47290, 0x4728C, 0x47340), fields)) or other != exceptions:
+            raise ValueError(f'Review indexed writes at {start:08X}: {counts}, {other}')
+    adds = [(i.address, i.op_str) for i in decode(0x5BB840, 0x5BB88D) if i.mnemonic == 'addps']
+    if adds != [(0x5BB876, 'xmm0, xmm1'), (0x5BB879, 'xmm2, xmm3'), (0x5BB87C, 'xmm0, xmm2')]:
+        raise ValueError('Review the point transform sum order')
+    sums = [i.op_str for i in decode(0x5BCAD0, 0x5BCBA6) if i.mnemonic == 'addps']
+    if sums != ['xmm0, xmm2', 'xmm0, xmm7', 'xmm6, xmm7', 'xmm6, xmm0',
+                'xmm7, xmm2', 'xmm7, xmm6', 'xmm1, xmm3', 'xmm4, xmm1', 'xmm5, xmm4']:
+        raise ValueError('Review the matrix product sum order')
+    print('Source stream: three position loops, 24-byte stride and both group store checks match.')
 
 
 def record_writes(block, queue):
@@ -153,6 +245,22 @@ def check_submission_order(decode):
             or recurse in reachable(start, (0x504BA7,))
             or append in reachable(0x504BB2)):
         raise ValueError('Review parent append and recursive child order')
+    # One mandatory advance and one optional advance, neither in a local
+    # cycle. Stop at the first child call. Calls are opaque here.
+    cursor = {i.address: i.mnemonic+' '+i.op_str for i in block
+              if any(op.type == X86_OP_MEM and op.mem.disp == 0x4735C
+                     and op.access & CS_AC_WRITE for op in i.operands)}
+    if cursor != {0x50308C: 'mov dword ptr [ebp + 0x4735c], edx',
+                  0x503320: 'add dword ptr [ebp + 0x4735c], ecx'}:
+        raise ValueError('Review source cursor writes')
+    if (append in reachable(start, (0x501E4C,))
+            or recurse in reachable(append, (0x50308C,))
+            or recurse not in reachable(append, (0x503320,))
+            or 0x503320 not in reachable(append, (recurse,))
+            or recurse not in reachable(0x503320)
+            or any(site in reachable(edges[site][0], (recurse,)) for site in cursor)):
+        raise ValueError('Review cursor paths before recursion')
+    print('Before the first child call an appended parent advances the source cursor once or twice.')
     print(f'{len(block)} instructions in the first submission arm. An append can precede')
     print('the child call or be skipped. No local path returns from that call to append.')
 

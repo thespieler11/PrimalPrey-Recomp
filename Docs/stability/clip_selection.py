@@ -13,17 +13,46 @@ from .ssm_counts import prepare, source
 
 
 MEMBER = '94ee5bc3874a1943937896156f885ed326ada95899103c5684b5c9a11693a2c5'
+ROOT_MEMBER = '35bc13f62ba847328b9a359a5854b0b404985ec95aa242cb57879e65a7eba780'
+
+
+def verified_member(archive, manifest, digest):
+    names = [n for n, h in manifest.items()
+             if n.lower().endswith('.ssm') and h.lower() == digest]
+    if len(names) != 1 or archive.namelist().count(names[0]) != 1:
+        raise ValueError('Missing or ambiguous December candidate')
+    data = archive.read(names[0])
+    if sha256(data).hexdigest() != digest:
+        raise ValueError('Different December candidate')
+    return data
+
+
+def root_diameter(archive, manifest):
+    """A loose upper bound on any pair distance within one frame or convex blend."""
+    data = verified_member(archive, manifest, ROOT_MEMBER)
+    _, invalid, faces, cursor = source(data)
+    sizes, extra, groups = prepare(data, faces, cursor)
+    kind, _, nv, _, skins, frames, _, ng, _ = unpack_from('<9h', data, 4)
+    if (invalid or extra or sizes != (341, 594) or (kind, frames) != (1, 171)
+            or list(map(len, groups)) != [36, 476, 2, 80]):
+        raise ValueError('Review root frame bounds')
+    cursor = source(data)[3]
+    for _ in range(skins):
+        cursor.take(4)
+        cursor.name()
+    largest = 0
+    for _ in range(frames):
+        cursor.take(8)
+        cursor.name()
+        cursor.take(ng)
+        axes = zip(*iter_unpack('<3f', cursor.take(12*nv)))
+        largest = max(largest, hypot(*(max(v)-min(v) for v in axes)))
+    return largest
 
 
 def selected_group(archive, manifest):
     """Recheck the single-frame candidate independently of its file name."""
-    names = [n for n, h in manifest.items()
-             if n.lower().endswith('.ssm') and h.lower() == MEMBER]
-    if len(names) != 1 or archive.namelist().count(names[0]) != 1:
-        raise ValueError('Missing or ambiguous December candidate')
-    data = archive.read(names[0])
-    if sha256(data).hexdigest() != MEMBER:
-        raise ValueError('Different December candidate')
+    data = verified_member(archive, manifest, MEMBER)
     _, invalid, faces, cursor = source(data)
     sizes, extra, groups = prepare(data, faces, cursor)
     kind, _, nv, _, skins, frames, _, ng, _ = unpack_from('<9h', data, 4)
@@ -181,17 +210,11 @@ def projected(position, terms, scales):
                  for n, k in zip((nx, ny), scales))
 
 
-def witness(basis, faces, box, terms, last_z, anchors, scales, target_y, sign):
-    """Sufficient example only. Try a common transform, no independent point adjustments.
-
-    X is fixed by four anchors. Solve for Q = (Y-Z)/sqrt(2) from two face
-    differences and orthogonality to X. Enforce equal lengths, then vary
-    only the two shared translations within a small finite search.
-    """
+def transverse_rows(basis, triangle, terms, x, target_y, sign):
+    """Solve for Q = (Y-Z)/sqrt(2) perpendicular to X, then complete the frame."""
     sy, ty = terms[0][1], terms[1][1]
-    x = basis.row(anchors)
     length = hypot(*x)
-    a, b, c = (tuple(map(float, basis.delta[i])) for i in faces[16])
+    a, b, c = (tuple(map(float, basis.delta[i])) for i in triangle)
     u, v = sub(a, c), sub(b, c)
     det = dot(u, cross(v, x))
     if not det:
@@ -204,7 +227,16 @@ def witness(basis, faces, box, terms, last_z, anchors, scales, target_y, sign):
             or max(abs(hypot(*row)-length) for row in (q, w)) > length*1e-12):
         raise ValueError('Review similarity construction')
     offsets = [value-dot(q, d) for value, d in zip(q_targets, (a, b, c))]
-    origin = (min(offsets)+max(offsets))/2
+    return q, w, (min(offsets)+max(offsets))/2
+
+
+def witness(basis, faces, box, terms, last_z, anchors, scales, target_y, sign):
+    """Try a common transform, varying only the two shared translations."""
+    x = basis.row(anchors)
+    frame = transverse_rows(basis, faces[16], terms, x, target_y, sign)
+    if frame is None:
+        return None
+    q, w, origin = frame
     marked = {i for face in faces for i in face}
     base = {}
     for i in marked:

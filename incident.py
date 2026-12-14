@@ -977,13 +977,17 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False):
     else:
         print('No corroborated stack copy of the exception context')
     if selection:
-        from Docs.stability.clip_selection import selected_group, selection_report
+        from Docs.stability.clip_selection import root_diameter, selected_group, selection_report
+        from Docs.stability.clip_stream import stream_report
         if prediction is None:
             raise ValueError('Selection comparison requires the final vertex reconstruction')
         with zipfile.ZipFile(lab/'original.zip') as archive:
             points, group = selected_group(archive, ref)
+            diameter = root_diameter(archive, ref)
         print('Conditional two-visit selection check, require the separate archive census')
         for line in selection_report(points, group, active[1], terms, prediction, triples):
+            print(line)
+        for line in stream_report(captured, points, group, active[1], terms, prediction, triples, diameter):
             print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
@@ -1015,6 +1019,7 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False):
     print('Actual virtual dispatch, dimensions at production and cause of the extreme points.')
     if selection:
         print('The candidate owner, actual transform, per-axis error and uniformity are unknown.')
+        print('The scratch may belong to another submission. Incoming matrices are fitted.')
     print('The archived dump alone cannot supply the face indices or point values.')
     print('Assumptions')
     if heap is not None:
@@ -1032,6 +1037,8 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False):
     if selection:
         print('Selection requires the conditional archive candidate, stable group marks and one')
         print('affine map within each stated error. The uniform test also assumes a similarity.')
+        print('The root bound needs only these two visits, both box extrema from the root,')
+        print('one frame or convex interpolation, and the recorded local matrix on this child.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
@@ -1057,7 +1064,7 @@ if __name__ == '__main__':
     parser.add_argument('--last-point', action='store_true',
                         help='With --heap, also test four bytes at the final projected X')
     parser.add_argument('--selection', action='store_true',
-                        help='Read one more archive member to test the conditional two-visit geometry')
+                        help='Read the two candidate archive members to test the conditional geometry')
     args = parser.parse_args()
     if args.last_point and args.heap is None:
         parser.error('--last-point requires --heap')

@@ -2,6 +2,7 @@
 
 ## Verified
 
+- [Submission and SSE follow-up](../../Docs/stability/EVE_STREAM.md) checked all three position loops. Queue +14 copies the incoming matrix. The three loops use EBX for XYZ. Five scratch products match byte for byte, including a local scale of 16. Both fitted SSE examples still reproduce the six inputs and the 16 preceding child rejections.
 - The [offline selection example](../../Docs/stability/EVE_SELECTION.md) reproduces all six corner values and rejects the previous 16 child faces. Keeping the source positions fixed and using 64 × 64 instead places all components at 53–84. The example uses fitted scales and is not a live observation.
 - [Point binding and x87 residue](../../Docs/stability/EVE_LAST_VERTEX.md) confirm the point setter receives capacity, the face setter receives the emitted count, and both point counts are 372. Empty-tag slots 4 minus 3 reproduce Tx exactly.
 - The [EVE allocator trace](../../Docs/stability/EVE_CONTEXT.md#does-allocation-clear-the-queue) joins the two AF04 requests to MFC42 ordinal 823 and MSVCRT malloc. At the recorded selector of 1 the successful path requests no zero fill. The queue page containing all four candidate dimension pairs is absent.
@@ -18,7 +19,9 @@ The model, three live indices, renderer object fields, first bad write, exact ac
 
 ## Assumptions
 
-If the two-visit candidate and shared affine transform hold within 1/128 source unit, last X must be 81A58780, 8CED2980 or 7E5A6880. The forward example gives 7E5A6880. The deciding static question is whether the +47364 stream built around 00501E46–0050211C uses one affine transform for the marked group and whether any later path alters XYZ. Nonuniform scaling retains the affine check but invalidates the tighter uniform test.
+The [root-frame bound](../../Docs/stability/EVE_STREAM.md#assumptions) separates a direct parent matrix copy from scaled child submission. With only these two prepass visits, common affine error at most 1/128, convex frame blending and the recorded local matrix on this uncached child, the root X column needs length at least 16.83642. Every incoming child candidate needs at most 9.37039. Check the ratio branches at 00504258, 00504865 and 00504A66 before the unchanged-copy case.
+
+If the two-visit candidate and shared affine transform hold within 1/128 source unit, last X must be 81A58780, 8CED2980 or 7E5A6880. The forward example gives 7E5A6880. If the captured local matrix also belongs to that child, the incoming X column must have length at least 1.22673. Check +14/+24/+34 only after verifying the resolved record and excluding a cache hit. A fresh direct append after root 4 predicts slot 5 and a +98 cursor difference of 341 or 682 under the recorded counts. An earlier duplicate key breaks the fresh-append assumption. Nonuniform scaling retains the affine check but invalidates the tighter uniform test.
 
 If the final vertex shares the scale of 608, all 26 predictions for X at ID 371 differ from all three fault corners. On matching evidence only, compare the final X after checking the binding and all three corners. A hit selects one rounded X scale and three source X predictions for comparison with the +98 stream. No change to capture settings is requested.
 

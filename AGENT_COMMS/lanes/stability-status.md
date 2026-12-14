@@ -78,3 +78,17 @@ No live transform, selected record, actual dimension pair or first bad write. No
 ### Assumptions
 
 The three-scale result needs stable marks, the two-visit candidate and shared affine transformation within 1/128 per axis. The tighter pair counts also need uniform scaling. Started tracing parser +47364. The growth block copies the stream before republishing it at 004F321A. The producer at 00501E46 computes a 24-byte destination and branches on +BC and +6C. Next check the transform and subsequent writes on those branches.
+
+## EVE source stream and SSE replay
+
+### Verified
+
+NOT_GAMING. No incoming main commits. Repeated the user install and both requested readers in 349b230. Traced three position loops, cursor advances and later group writes. Nine dispatch cells and five complete scratch products match. [Both SSE examples](../../Docs/stability/EVE_STREAM.md) reproduce all six inputs and earlier child rejections. Reran the readers, selection check, static trace, runtime check, replay and all 143 tests successfully.
+
+### Not verified
+
+No evidence tying scratch to a specific queue record, no live dimensions or incoming transform, and no first bad write or fix claim. No game launch, capture, game or Lab write.
+
+### Assumptions
+
+The conditional incoming scale and cursor bounds require the same candidate, stable storage, applicable transform path and no intervening submission. Checked the direct parent copy against 171 root frames. The bound excludes that case under the stated assumptions. Three branches build ratio-based scales. Next distinguish their parent-frame and attachment inputs.
