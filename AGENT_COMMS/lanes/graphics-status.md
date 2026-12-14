@@ -33,6 +33,8 @@
 
 - Overnight · [Shared queue replay](../../Docs/graphics/HUNT_SHARED.md) cross-checked the peak terrain poses and traced object tags, batch resets and camera allocation tiers. The 32:9 all-expanded case leaves space for 2,995 more consecutive triangles by signed offset. Actual object demand and the declarations for three later tags remain unknown. All 78 graphics and 3 STX tests passed. No capture or deployment.
 
+- Overnight · [Count audit and split placements](../../Docs/graphics/HUNT_PLACEMENTS.md) checked three late append paths against terrain and found no direct vertex-count write for those tags. Both hunt maps allow up to 320 direct sources from type 13. The 32:9 terrain plus 640 expanded quad stress case used 27,624 index words. Separate objects and 0x47 remain outside the estimate. All 87 graphics and 3 STX tests passed. No capture or deployment.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

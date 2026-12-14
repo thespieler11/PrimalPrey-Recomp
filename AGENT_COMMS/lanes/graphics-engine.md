@@ -76,6 +76,10 @@ The [shared queue replay](../../Docs/graphics/HUNT_SHARED.md) checks both consum
 
 Include the calls at 0050A2EA and 0050A2F1 before sorting. For indexed tags 1, 6 and 0x47, compare record +2 with the resolved vertex counts 4, 4 and 3. The reviewed append sites did not establish how +2 is populated.
 
+### Split-quad observation
+
+The [count audit](../../Docs/graphics/HUNT_PLACEMENTS.md) found no direct +2 write in any of the three append sequences. The terrain control writes +2 and the two reviewed sort routines move whole records. For a future approved comparison, record the count after append, after sort and before submission. A fraction strictly between zero and one can produce two records sharing a +4734C source. Check both, including a batch boundary between halves. The type 13 bound of 640 direct quad records per hunt excludes the separate object route and 0x47.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

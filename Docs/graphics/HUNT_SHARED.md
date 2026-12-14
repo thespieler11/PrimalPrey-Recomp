@@ -31,6 +31,8 @@ Addresses refer to the pinned private build. The [shared queue diagnostic](../..
 
 ### Later producers
 
+The [declaration audit and placement study](HUNT_PLACEMENTS.md) checks direct writes to the indexed count field and accounts for two quads sharing a single source slot.
+
 Two further calls occur before sorting. Record their contributions separately.
 
 | Call | Indexed tag | Source at +8 | Resolved vertices / indices |
