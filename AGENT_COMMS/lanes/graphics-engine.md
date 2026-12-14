@@ -60,6 +60,8 @@ The [discrete model](../../Docs/graphics/HUNT_SAMPLING.md) uses the dump's selec
 
 The [setup trace](../../Docs/graphics/HUNT_SETUP.md) gives a second case with span 22 and spacing 256. Check whether 004812F8's scale and 004803A9's default survive to selection. Compare parser +A4, +9C, +4218 and +4228 with the active camera. In the level model the 16:9 losses all fall outside the original clipped slice. At 3440×1440, check cell (35,37) for a synthetic camera at (32.25,32.75), yaw 345°. The original list misses that part of the wider slice. No live omission is established.
 
+The [tilted camera diagnostic](../../Docs/graphics/HUNT_PITCH.md) links two callers to 00405922 and parser slots +64, +68 and +98. Please cross-check any use of +70, which also writes raster position, and any raster scale changes via +34. A 45° camera can see a point in a column skipped by both grid sweeps at 16:9. The point lies 4.3 grid steps above the camera. We need actual camera limits and vertical bounds before using this as a runtime criterion.
+
 ### Reversible world-view proposal for Home Lab AI
 
 The CPU list selection occurs before BeginScene. Treat a wrapper-only matrix change as insufficient for promotion. A wider route needs matching CPU coverage and processed-vertex provenance as described in the hunt visibility trace.

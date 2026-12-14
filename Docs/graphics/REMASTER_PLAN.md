@@ -20,6 +20,7 @@ Follow-up work established four further results.
 - The [eight-sample study](samples/README.md) compares waifu2x with the original art and a Lanczos control, plus a Real-ESRGAN comparison for mud. Keep the originals in use.
 - The [ENGINE handoff](../../AGENT_COMMS/lanes/graphics-engine.md) traces the parser to a Direct3D7 projection path. Saved incident camera parameters read 55, 55, 1, 1267. Both saved rectangles are 1152×864.
 - The [hunt visibility trace](HUNT_VISIBILITY.md) locates a CPU grid selection before BeginScene and a processed world draw using XYZRHW. At 55° the modeled outer bearings sit inside the proposed 3440×1440 view by 1.505° on each side. Preserve the wider grid and track vertex provenance before considering any matrix change.
+- The [pitch and roll study](HUNT_PITCH.md) found a synthetic tilted view where the original and wider grid sweeps together miss an elevated point. Check the full tilted view against terrain and object bounds before approving any wider projection.
 
 Recheck the layout without reading pixel values or exporting assets from the graphics root:
 
