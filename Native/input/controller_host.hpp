@@ -41,6 +41,9 @@ public:
     void noteTrigger(Device device, Control trigger, float travel) {
         if (session_) session_->noteTrigger(device, trigger, travel);
     }
+    void noteStick(Device device, StickAxis axis, float value) {
+        if (session_) session_->noteStick(device, axis, value);
+    }
     bool invalidate(Device device);
 
     // No value means do not step the simulation. Includes the entire

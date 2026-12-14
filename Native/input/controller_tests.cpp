@@ -263,6 +263,49 @@ void driftRecovery() {
     }
 }
 
+void resumeConflicts() {
+    for (bool swap : {false, true}) {
+        for (auto axis : {StickAxis::LeftX, StickAxis::RightY}) {
+            ControllerProfile config;
+            config.sticks.swapSticks = swap;
+            ControllerSession s(instance);
+            s.setProfile(config);
+            s.update(instance, neutral(), dt);
+            s.noteStick(slot, axis, 1.f);
+            s.noteStick(instance, axis, .18f); // between the two deadzones
+            s.noteStick(instance, axis, 0.f);
+            s.update(instance, press(Control::South), dt);
+            CHECK(s.resume() == ((axis == StickAxis::LeftX) != swap));
+        }
+    }
+    for (std::size_t i = 1; i < index(Control::LT); ++i) {
+        ControllerSession s(instance);
+        s.setProfile(ControllerProfile{});
+        s.update(instance, neutral(), dt);
+        const auto button = static_cast<Control>(i);
+        s.noteButtonPress(instance, button);
+        s.noteButtonRelease(instance, button);
+        s.update(instance, press(Control::South), dt);
+        CHECK(!s.resume());
+    }
+    for (auto key : {Control::LT, Control::RT}) {
+        ControllerProfile config;
+        config.triggers.left = {20, 40};
+        config.triggers.right = {65, 90};
+        const float threshold = key == Control::LT ? .20f : .65f;
+        for (bool active : {false, true}) {
+            ControllerSession s(instance);
+            s.setProfile(config);
+            s.update(instance, neutral(), dt);
+            s.noteTrigger(slot, key, 1);
+            s.noteTrigger(instance, key, active ? threshold : threshold - .01f);
+            s.noteTrigger(instance, key, 0);
+            s.update(instance, press(Control::South), dt);
+            CHECK(s.resume() == !active);
+        }
+    }
+}
+
 void stickSettings() {
     StickSettings settings;
     settings.swapSticks = settings.invertStickY = true;
@@ -415,6 +458,7 @@ int main() {
     wheels();
     wheelPause();
     driftRecovery();
+    resumeConflicts();
     stickSettings();
     std::cout << "Controller session failures: " << failures << '\n';
     return failures ? 1 : 0;

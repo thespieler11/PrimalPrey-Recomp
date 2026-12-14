@@ -59,9 +59,19 @@ inline Control sdlTrigger(Uint8 axisId) {
 template<class Target>
 bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
     if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
-        const auto trigger = sdlTrigger(event.gaxis.axis);
-        if (trigger != Control::Count)
-            session.noteTrigger({Backend::SDL3, event.gaxis.which}, trigger, event.gaxis.value / 32767.f);
+        const Device source{Backend::SDL3, event.gaxis.which};
+        const auto value = axis(event.gaxis.value);
+        switch (event.gaxis.axis) {
+        case SDL_GAMEPAD_AXIS_LEFTX:  session.noteStick(source, StickAxis::LeftX, value); break;
+        case SDL_GAMEPAD_AXIS_LEFTY:  session.noteStick(source, StickAxis::LeftY, -value); break;
+        case SDL_GAMEPAD_AXIS_RIGHTX: session.noteStick(source, StickAxis::RightX, value); break;
+        case SDL_GAMEPAD_AXIS_RIGHTY: session.noteStick(source, StickAxis::RightY, -value); break;
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+            session.noteTrigger(source, sdlTrigger(event.gaxis.axis), event.gaxis.value / 32767.f);
+            break;
+        default: break;
+        }
         return false;
     }
     const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;

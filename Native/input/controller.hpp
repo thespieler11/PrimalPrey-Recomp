@@ -14,6 +14,7 @@ struct Device {
     }
 };
 
+enum class StickAxis { LeftX, LeftY, RightX, RightY };
 enum class Wheel { None, Slots, Extras };
 struct ControllerFrame {
     Frame gameplay;
@@ -55,6 +56,9 @@ public:
     void noteButtonPress(Device source, Control button);
     void noteButtonRelease(Device source, Control button);
     void noteTrigger(Device source, Control trigger, float travel);
+    // While paused, delivered excursions can veto Resume even if both
+    // snapshots are centered. Stick values use the normalized Pad signs.
+    void noteStick(Device source, StickAxis axis, float value);
     ControllerFrame update(Device source, Pad pad, float seconds);
 private:
     void interrupt();
@@ -69,6 +73,8 @@ private:
     bool recentering_ = false;
     bool pauseReady_ = false, digitalMenu_ = true;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
+    bool resumeConflict_ = false;
+    Pad pausedAxes_{};
     Buttons queued_;
     Actions toggled_; // Walk and Crouch only, never persisted
 };

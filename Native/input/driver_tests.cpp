@@ -408,6 +408,31 @@ void virtualPads() {
     CHECK(!tick());
     tap(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(!tick() && host.paused());
+    // The final snapshot is South alone. Extra activity delivered since
+    // the last neutral poll must still prevent this Resume.
+    auto blockedConfirm = [&] {
+        press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(!tick() && host.paused() && host.menu().row() == index(PauseRow::Resume));
+        CHECK(!tick() && host.paused());
+        press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(!tick() && host.paused());
+    };
+    tap(SDL_GAMEPAD_BUTTON_WEST);
+    blockedConfirm();
+    for (auto axis : {lt, rt, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
+                       SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY}) {
+        const bool trigger = axis == lt || axis == rt;
+        press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        travel(axis, trigger ? 0 : 12000);
+        travel(axis, trigger ? SDL_JOYSTICK_AXIS_MIN : 0);
+        blockedConfirm();
+    }
+    travel(SDL_GAMEPAD_AXIS_LEFTX, 5000);
+    CHECK(!tick() && host.paused());
+    travel(SDL_GAMEPAD_AXIS_LEFTY, 5000);
+    travel(SDL_GAMEPAD_AXIS_LEFTY, 0);
+    blockedConfirm();
+    travel(SDL_GAMEPAD_AXIS_LEFTX, 0);
     // Rechecking rest at confirmation matters even after a neutral poll.
     travel(lt, 0);
     press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);

@@ -68,7 +68,8 @@ void ControllerSession::interrupt() {
 void ControllerSession::resetMenuInput() {
     queued_.reset();
     digitalMenu_ = true;
-    canResume_ = false;
+    canResume_ = resumeConflict_ = false;
+    pausedAxes_ = {};
     menu_.reset();
 }
 
@@ -93,7 +94,7 @@ bool ControllerSession::accepts(Device d) const {
 }
 
 bool ControllerSession::resume() {
-    if (!paused_ || !canResume_ || !selected_) return false;
+    if (!paused_ || !canResume_ || resumeConflict_ || !selected_) return false;
     mapper_.reset();
     menu_.reset();
     paused_ = canResume_ = false;
@@ -101,7 +102,21 @@ bool ControllerSession::resume() {
 }
 
 void ControllerSession::noteTrigger(Device source, Control trigger, float travel) {
-    if (accepts(source) && active_ && !paused_) mapper_.noteTrigger(trigger, travel);
+    if (!accepts(source) || !active_) return;
+    if (!paused_) mapper_.noteTrigger(trigger, travel);
+    else if (trigger == Control::LT) resumeConflict_ |= profile_.triggers.left.down(travel, true);
+    else if (trigger == Control::RT) resumeConflict_ |= profile_.triggers.right.down(travel, true);
+}
+
+void ControllerSession::noteStick(Device source, StickAxis axis, float value) {
+    if (!accepts(source) || !active_ || !paused_) return;
+    switch (axis) {
+    case StickAxis::LeftX:  pausedAxes_.left.x = value; break;
+    case StickAxis::LeftY:  pausedAxes_.left.y = value; break;
+    case StickAxis::RightX: pausedAxes_.right.x = value; break;
+    case StickAxis::RightY: pausedAxes_.right.y = value; break;
+    }
+    resumeConflict_ |= !sticksCentered(pausedAxes_, profile_.sticks);
 }
 
 void ControllerSession::noteButtonRelease(Device source, Control button) {
@@ -111,6 +126,7 @@ void ControllerSession::noteButtonRelease(Device source, Control button) {
 void ControllerSession::noteButtonPress(Device source, Control button) {
     if (!accepts(source) || !active_ || index(button) >= index(Control::LT)) return;
     if (paused_) {
+        if (button != Control::South) resumeConflict_ = true;
         if (button == Control::Start || button == Control::Back) resetMenuInput();
         else if (button == Control::East && menu_.armed()) queued_.set(index(button));
         return;
@@ -148,6 +164,12 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             resetMenuInput();
             return out;
         }
+        // Track both axes from this sample through the next event batch.
+        // A short extra input only vetoes Resume, leaving drift tuning usable.
+        pausedAxes_.left = pad.left;
+        pausedAxes_.right = pad.right;
+        const bool conflict = resumeConflict_;
+        resumeConflict_ = false;
         // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
         const bool atRest = profile_.triggers.released(pad.lt, pad.rt) &&
@@ -167,7 +189,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // A previous neutral poll arms navigation, not a future Resume
         // while another control is active. Confirm itself resets the menu.
         const bool confirmAlone = out.menu == MenuEvent::Confirm && pad.buttons.count() == 1;
-        canResume_ = !digitalMenu_ && atRest &&
+        canResume_ = !digitalMenu_ && atRest && !conflict &&
                      (confirmAlone || (pad.buttons.none() && menu_.armed()));
         if (!menu_.armed()) digitalMenu_ = true;
         return out;
