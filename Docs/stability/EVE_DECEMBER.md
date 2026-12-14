@@ -22,7 +22,8 @@ Both commands exited 0 on EVE at `b942209` with Capstone 5.0.7 and pefile 2024.8
 
 - **Incident.** The saved ordinal at 001AF794 and the loop byte offset agree on 608. All 256 code bytes match. The lower clip replay matched three scratch pairs after 32 midpoints. The texture renderer is CTex2XAARen. The parser rectangles are 1152 × 864 and the separate target is 64 × 64. Both display flags were clear at capture.
 - **Earlier face.** 001AF7A4 and 001AF7EC are both **zero**. Use the rejected-607 branch. The +4020 spill is 128 decimal. Both pairs of upper scratch words are zero. 001AF7D0 is nonzero, excluding the proposed polygon overwrite of 001AF7D4. The last row test requires an earlier accepted row above 75 under its stated conditions.
-- **Projection.** All 12 captured method pointers match the SSE setup. No consistent stack translation or independent X reconstruction survived. The conditional active-box calculation retained one translation (−41.4652863) after the receiver check and 26 of 75 rounded scales after the binary32 box test. No usable exception x87 control word or conversion import cell was available.
+- **Projection.** All 12 captured method pointers match the SSE setup. The old matrix locals were inconsistent. The conditional active-box calculation retained one translation (−41.4652863) after the receiver check and 26 of 75 rounded scales after the binary32 box test. The primary exception stream lacks usable x87 controls. The conversion import cell is absent.
+- **EVE follow-up.** A [matching exception copy on the thread stack](EVE_CONTEXT.md) preserves x87 control 007F twice. Independently checked XMM1–6 against all three receiver outputs. The matching local x86 runtime stores a 64-bit integer and returns the low dword in EAX. The replay tests each upper copy independently across 127 limits.
 - **Queue.** The candidate root is 4 of IDs 0–5, slot 4, class 0, size 64. The child-list position is zero. No X or Y dimension words survived for the four eligible positive nonroot IDs.
 - **Archive.** All 113 manifest-matched members parsed with zero incomplete predictions and zero invalid index words. Merging changed 45 totals. No predicted PreShell additions. The whole-group search retained 75 possible owners. The two-visit, rejected-607 and distinct-final-root-ID filters retained one candidate.
 
@@ -31,6 +32,8 @@ Both commands exited 0 on EVE at `b942209` with Capstone 5.0.7 and pefile 2024.8
 The dump lacks the live face record, point array, projection matrix and child dimensions. The model names and vertex IDs below are predictions. The output does not establish a focus event, runtime overflow behavior or a fix.
 
 ### Assumptions
+
+With the recovered precision and projection terms held fixed, 26 signed X and 108 positive Y rounded scales survive separate checks. None are equal. This excludes identical child dimensions under the model. [No aligned signed word](EVE_CONTEXT.md#does-any-captured-word-fit-a-dimension) in the captured ranges fits either set. The live child words remain unknown.
 
 With uninterrupted calls and intact saves, face 607 was fully rejected in X. The published nonempty polygon, if from this draw, is from 606 or earlier. The active-box test separates it from face 608 under both modeled precisions. With a current nested return, stable traversal and an ordinary root, exactly two visits fit. After modeled merging the only surviving pair is `gastonia.SSM` (341 points, 594 faces of capacity) and `dart.SSM` (31, 38). The child starts at **592**, so 608 is group 1, zero-based face 16, with predicted IDs **357, 358, 359**. No two-visit candidate starts at 608. Do not apply the reconstructed-607 filter or pass predicted IDs as observations.
 

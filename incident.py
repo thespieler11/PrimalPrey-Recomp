@@ -868,6 +868,8 @@ def conversion_evidence(dump, modules, captured):
 
 
 def analyze(lab=LAB, heap=None):
+    from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
+
     print('Verified')
     incident = lab / 'incidents' / INCIDENT.name
     dump = (incident / 'PrimalPrey.exe.160164.dmp').read_bytes()
@@ -936,7 +938,24 @@ def analyze(lab=LAB, heap=None):
         if digest(data) != ref[name]:
             raise ValueError(f'Archive mismatch for {name}')
     frame = check_frames(regs, captured, baseline[EXE], base)
+    print('Primary exception stream and active frame checks')
     check_projection(*frame, regs, captured, ranges, baseline[EXE], base, dump[ctx:ctx+size])
+    copy = dispatch_copy(dump, streams.get(3), thread, dump[ctx:ctx+size], captured)
+    if copy is not None:
+        print('Stack exception copy 001AECAC matches fault thread, record and registers')
+        lines, _ = exception_math(copy, captured, None)
+        for line in lines:
+            print('Stack copy:', line)
+        active = axis_frame(0x1AF850, captured)
+        terms = receiver_terms(copy, captured, active[1] if active else None)
+        if terms is not None:
+            print('Independent XMM1..6 check matches receiver XYZ. Candidate translation', terms[1])
+            for line in scale_report(active[1], terms, dump, ranges):
+                print(line)
+        else:
+            print('No independent XMM1..6 receiver match')
+    else:
+        print('No corroborated stack copy of the exception context')
     for line in conversion_evidence(dump, modules, captured):
         print(line)
     heap_error = None
@@ -972,7 +991,8 @@ def analyze(lab=LAB, heap=None):
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
     print('Older polygon inference requires a nonempty X polygon earlier in this draw.')
     print('Last row check assumes the standard aligned 128-wide target and intact row tables.')
-    print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
+    print('Exception controls describe only the fault. SSE residue requires unchanged source,')
+    print('matrix and checked lanes. The XMM1..6 check does not depend on XMM0.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')

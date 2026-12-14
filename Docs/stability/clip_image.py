@@ -20,6 +20,9 @@ from clip_records import check_records, check_resolver, check_settings, check_su
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
+if not DEFAULT.is_file() and ROOT.parent.name.casefold() == 'pp-lanes':
+    # EVE's linked worktrees share the read-only reference installation.
+    DEFAULT = ROOT.parent.parent / 'Primal Prey Recomp' / 'Primal Prey' / 'PrimalPrey.exe'
 SHA256 = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
 LENGTH = 2240597
 BASE = 0x400000

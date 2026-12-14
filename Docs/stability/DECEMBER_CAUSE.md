@@ -4,6 +4,8 @@
 
 **The address is predictable from the triangle counter.** The [pinned image](CLIP_IMAGE.md) has a pointer-level error in both upper horizontal Y copies. The [reported incident](../../TRIAGE.md) stopped at the first. No damage to the saved counter is needed. All addresses and offsets here are x86 hex. Counts are decimal.
 
+The [EVE follow-up](EVE_CONTEXT.md) independently varies the two Y reads over limits 1 through 127. Correcting only the first predicts a wrong Y on edge two followed by another ordinal read at 00528DDF on edge three. The same report checks the stack copy of the floating-point state and tests which dimensions could have led to this branch.
+
 Write M(a) for a four-byte load. A slot s contains the address of an (X,Y) pair. The lower horizontal and upper vertical copies use M(M(s) + 4) for Y. The upper horizontal copies use **M(M(s + 4))**. Ghidra headless decoded 145 instructions in the horizontal helper. In its raw P-code the addition at 00528DC2 consumes EBP, then a LOAD feeds EDX. The LOAD at 00528DCA uses EDX directly. The second chain starts with ECX at 00528DDC and ends at 00528DDF. [Reproduction commands](CLIP_IMAGE.md#assumptions) use the decoder with `-noanalysis` and explicitly request instruction P-code.
 
 | December edge two | Recorded or derived value |

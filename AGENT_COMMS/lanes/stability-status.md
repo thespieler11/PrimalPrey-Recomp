@@ -20,3 +20,19 @@ No gameplay, focus audit, change to the game or Lab, or claimed fix. The trigger
 ## Assumptions
 
 Next evidence task is to compare the ENGINE loader mapping to the candidate face layout and use actual submitted indices when heap coverage is available. When a Phase 1 result exists, classify by run ID, matched fault and configuration drift. B follows only after a clean A. If the December fault repeats, S1 is the first proposed settings comparison. See the [launcher proposal](stability-proposals.md).
+
+## EVE December rerun and upper clip follow-up
+
+### Verified
+
+- Started level with main at b942209. Lock reported NOT_GAMING. Installed Capstone 5.0.7 and pefile 2024.8.26 for the user. Both requested readers passed. Recorded [results](../../Docs/stability/EVE_DECEMBER.md#results) in 0dd32e2.
+- The [exception stack](../../Docs/stability/EVE_CONTEXT.md) corroborates the register context, both 007F control words and the receiver calculation using XMM1–6. The pinned x86 runtime has a wide conversion with a low-dword return. Both X sign reconstructions reproduce the three stored words.
+- Read-only image trace passed. The replay covers four lookup choices at 127 limits. First-only predicts a wrong Y followed by 00528DDF on edge three. All 126 stability tests passed. Updated the [ENGINE handoff](stability-to-engine.md).
+
+### Not verified
+
+Only 00528DCA was observed. Missing heap, import cell, actual dimension values and last writers prevent a live root-cause or fix claim. No game launch, capture, game or Lab write, or configuration change.
+
+### Assumptions
+
+With the precision, projection and source-box assumptions, no X and Y rounded scale is shared and none of 5,617,339 captured aligned words fit either set. The two-visit prediction puts the child start at 592. Checked coverage of its proposed face and point addresses. All are absent. Next, distinguish the dimension hypothesis from a stale binding by tracing the lifetime of those fields across queue reuse.

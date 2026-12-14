@@ -85,6 +85,49 @@ def original_edges(bound):
             for a, b in zip(POINTS, POINTS[1:] + POINTS[:1])]
 
 
+def upper_midpoint(left, right, limit, wrap):
+    """00528E03..2F for the December crossings, with a bounded iteration check."""
+    for _ in range(64):
+        sums = tuple(a+b for a, b in zip(left, right))
+        if wrap:
+            sums = tuple((n+2**31) % 2**32 - 2**31 for n in sums)
+        mid = tuple(n >> 1 for n in sums)
+        if mid[0] == limit:
+            return mid
+        if mid[0] < limit:
+            left = mid
+        else:
+            right = mid
+    raise ValueError('Upper midpoint did not converge')
+
+
+def december_copies(limit, point_reads):
+    """Model each upper Y lookup separately. No addresses are followed.
+
+    Return the stopped edge and PC, if any, and completed upper midpoints.
+    An unchanged read at the left slot obtains the right point's X. At
+    the right slot it would instead consume the saved ordinal.
+    """
+    if not 1 <= limit <= 127 or len(point_reads) != 2:
+        raise ValueError('Expected a December limit and two copy choices')
+    done = []
+    for edge, pair in enumerate(zip(POINTS, POINTS[1:]+POINTS[:1]), 1):
+        if edge_path(pair[0][0], pair[1][0], limit) == 'reject':
+            continue
+        slots_now = list(pair)
+        low = int(pair[0][0] >= pair[1][0])
+        high = 1-low
+        slots_now[low] = list(lower_steps(pair[low], pair[high]))[-1][1]
+        copied = []
+        for slot, use_point, pc in zip((low, high), point_reads, (0x528DCA, 0x528DDF)):
+            if not use_point and slot == 1:
+                return (edge, pc), tuple(done)
+            x, y = slots_now[slot]
+            copied.append((x, y if use_point else slots_now[1][0]))
+        done.append(upper_midpoint(*copied, limit, True))
+    return None, tuple(done)
+
+
 def december_polygon(limit, wrap):
     """Counterfactual arithmetic only. Both upper Y values come from the points.
 
@@ -96,22 +139,7 @@ def december_polygon(limit, wrap):
     polygon = []
     for high in (POINTS[1], POINTS[0]):
         low = list(lower_steps(POINTS[2], high, wrap))[-1][1]
-        left, right = low, high
-        # Upper X midpoint from 00528E03..2F. Use small positive
-        # limits through the 64-row case. Guard the offline calculation separately.
-        for _ in range(64):
-            sums = tuple(a+b for a, b in zip(left, right))
-            if wrap:
-                sums = tuple((n+2**31) % 2**32 - 2**31 for n in sums)
-            mid = tuple(n >> 1 for n in sums)
-            if mid[0] == limit:
-                break
-            if mid[0] < limit:
-                left = mid
-            else:
-                right = mid
-        else:
-            raise ValueError('Upper midpoint did not converge')
+        mid = upper_midpoint(low, high, limit, wrap)
         # Both crossings set +402C. The builder emits both points in
         # original edge order, decreasing on edge two, increasing on three.
         polygon.extend((mid, low) if not polygon else (low, mid))
@@ -149,6 +177,11 @@ def main():
         print(f'Size {size}: {hits}/{count} ordinary pairs reach upper. '
               f'Original edge predictions: {", ".join(paths)}')
         bound = size*2-1
+        for policy in ((False, False), (True, False), (False, True), (True, True)):
+            stop, completed = december_copies(bound, policy)
+            where = f'edge {stop[0]} at {stop[1]:08X}' if stop else 'none'
+            print('  Point reads', policy, 'predicted ordinal read', where,
+                  'completed upper midpoints', completed)
         print(f'  Pre-clip minimum signed Y = {min(y for x, y in POINTS)} > {bound}')
         for wrap in (True, False):
             polygon = december_polygon(bound, wrap)
