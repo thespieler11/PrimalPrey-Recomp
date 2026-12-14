@@ -239,6 +239,26 @@ def prior_polygon(regs, loop_bp, index, word):
     return result, (a, b, c)
 
 
+GROWTH_FIELD = '001AFBA8 excludes multiple root requests'
+GROWTH_ALLOC = '001AFBA4 excludes multiple root requests'
+
+
+def growth_exclusions(root, following, field, allocation):
+    """A second request forces a resize at this root or a later record.
+
+    The two saved values can be stale if no list grew. Only mismatches
+    constrain the request count. Do not follow either value.
+    """
+    evidence = {}
+    if field is not None:
+        offset = field - (root + 0x84)
+        if offset < 0 or offset % 0x230 or offset // 0x230 > following:
+            evidence[GROWTH_FIELD] = True
+    if allocation == 0:
+        evidence[GROWTH_ALLOC] = True
+    return evidence
+
+
 def shadow_slots(caller, root, triangles, word):
     """Optional December frame evidence. A missing or reused slot is inconclusive."""
     # 5128D0's RET 10, then 512E30's three saves, 3C locals and RET 14.
@@ -275,6 +295,18 @@ def shadow_slots(caller, root, triangles, word):
                     offset = ptr-0x7C-base
                     if 0 <= offset < extent and offset % 0x230 == 0:
                         checks['candidate last requester'] = offset//0x230
+        if sample(saved+8) == root == sample(caller-12):
+            # +30 holds the capacity field of the last record with >=2
+            # requests. +2C is the result of its last reallocation.
+            r = checks.get('root ordinal', 0)
+            following = checks.get('candidate queue count', 80) - 1 - r
+            requester = checks.get('candidate last requester')
+            if requester is not None and requester >= r:
+                following = requester - r
+            elif (sample(scan+0x14), sample(scan+0x18)) == (root+0x7C, root+0x80):
+                following = 0
+            checks.update(growth_exclusions(root, following, sample(scan+0x30),
+                                            sample(scan+0x2C)))
         if (slot is not None and slot < 56 and sample(saved+4) == slot*0x3C
                 and sample(outer_return+0x14) == slot):
             checks['surface slot'] = slot
@@ -298,7 +330,13 @@ def child_scales(checks, parser, word):
     # The caller has already checked the nested conversion return. A
     # grandchild would have replaced it with the forwarded matrix pointer.
     result = []
-    if checks.get('candidate child list position') == 0:
+    position = checks.get('candidate child list position')
+    one_request = checks.get(GROWTH_FIELD) or checks.get(GROWTH_ALLOC)
+    if one_request and position not in (None, 0):
+        return ['Resolver growth conflicts with positive child position, recheck stack lifetime']
+    if one_request:
+        result.append('Resolver growth limits the root to one request if nested return is current')
+    if one_request or position == 0:
         result.append('If nested return and saves are current, exactly two visits, root and one leaf')
         result.append('Compare the two-visit child candidates from model_counts.py')
     if 'candidate queue count' not in checks:
@@ -328,7 +366,7 @@ def child_scales(checks, parser, word):
     # ID zero (skipped by count) or a recursive visit to the root.
     candidates = [i for i in range(1, count) if i != root]
     if not candidates:
-        return result + ['No positive nonroot ID. Recheck current nested emission.']
+        return ['No positive nonroot ID. Recheck current nested emission.']
     from Docs.stability.clip_inverse import fit
     fields = {}
     for i in candidates:
@@ -766,6 +804,7 @@ def analyze(lab=LAB, heap=None):
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
+    print('Growth exclusions require intact scan locals, normal list resets and successful allocation.')
     print('The size prediction uses image tables. The stale child position cannot identify face 608.')
     return int(heap_error is not None)
 

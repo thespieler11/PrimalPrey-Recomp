@@ -4,7 +4,8 @@ from unittest import TestCase
 
 from clip_replay import edge_path
 
-from incident import child_scales, hunt_globals, prior_polygon, shadow_slots
+from incident import (GROWTH_ALLOC, GROWTH_FIELD, child_scales, growth_exclusions,
+                      hunt_globals, prior_polygon, shadow_slots)
 
 
 class ShadowStackTests(TestCase):
@@ -74,6 +75,59 @@ class ShadowStackTests(TestCase):
         for extent in (16*560, 18*560-1, 81*560):
             self.words[0x1AFB94] = extent
             self.assertNotIn('candidate queue count', self.read())
+
+    def test_growth_slots_without_child_position(self):
+        del self.words[0x1AF7D8]
+        # No extent or requester required for a null allocation or off-grid field.
+        for slot, value, key in ((0x1AFBA4, 0, GROWTH_ALLOC),
+                                 (0x1AFBA8, 0x10002380, GROWTH_FIELD)):
+            self.words[slot] = value
+            checks = self.read()
+            self.assertTrue(checks[key])
+            self.assertIn('exactly two visits', ' '.join(child_scales(checks, 0, None)))
+            del self.words[slot]
+        # A non-null allocation and matching address might both be stale.
+        self.words.update({0x1AFBA4: 42, 0x1AFBA8: 0x10002384})
+        self.assertNotIn('two visits', ' '.join(child_scales(self.read(), 0, None)))
+        self.words[0x1AFBA8] += 560
+        self.assertNotIn(GROWTH_FIELD, self.read())
+        self.words.update({0x1AFB8C: 0x1000237C, 0x1AFB90: 0x10002380})
+        self.assertTrue(self.read()[GROWTH_FIELD])
+        self.words[0x1AFB60] = 0
+        self.assertNotIn(GROWTH_FIELD, self.read())
+
+    def test_growth_conflict_and_upper_limit(self):
+        self.words.update({0x1AFB94: 18*560, 0x1AFBA8: 0x10002384+560})
+        self.assertNotIn(GROWTH_FIELD, self.read())
+        self.words[0x1AFBA8] += 560
+        self.assertTrue(self.read()[GROWTH_FIELD])
+        report = child_scales(self.read(), 0, None)
+        self.assertIn('conflicts with positive child position', report[0])
+        self.assertNotIn('two visits', ' '.join(report))
+
+    def test_growth_exclusions_against_list_updates(self):
+        # Simulate each fresh list from empty, retaining the last two spills.
+        # Try empty and stale locals before the first growth.
+        base = 0x10000000
+        for lengths in product((0, 1, 2, 5, 6), repeat=4):
+            for field, allocation in ((0, 0), (base+0x84, 42)):
+                for i, requests in enumerate(lengths):
+                    capacity = 0
+                    for j in range(requests):
+                        if j == 0:
+                            capacity = 1
+                        else:
+                            field = base + i*560 + 0x84
+                            if j == capacity:
+                                capacity += 4
+                                allocation = 0x20000000 + i*128 + j*8
+                for r, n in enumerate(lengths):
+                    if not n:
+                        continue
+                    last = max(i for i, k in enumerate(lengths) if k)
+                    for bound in (last-r, 3-r, 79):
+                        if growth_exclusions(base+r*560, bound, field, allocation):
+                            self.assertEqual(n, 1)
 
     def test_optional_dimension_coverage(self):
         checks = {'candidate record base': 0x10000000, 'candidate queue count': 2,

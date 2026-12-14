@@ -2,9 +2,9 @@
 
 ## Verified
 
-**Face 608 was legal. Its number became an address.** The [image and recorded frame](DECEMBER_CAUSE.md) explain the read at 00528DCA. The upper X clip follows the word beside a point pointer. At 001AF794 that word is saved EDI = 00000260. The independent offset at 001AF840 is 00001C80, or 608 × 12 bytes. There were 628 submitted faces. Addresses and dwords below are hex. Counts are decimal.
+**Face 608 was legal. Its number became an address.** At 00528DCA the upper X clip follows the word beside a point pointer. The [recorded frame](DECEMBER_CAUSE.md) has saved EDI = 00000260 at 001AF794. The independent offset at 001AF840 is 00001C80, or 608 × 12 bytes. There were 628 submitted faces.
 
-**Run locally in PowerShell** with this revision in the stability checkout. Both commands read existing files only. Keep the output private. No launch, new capture or upload is needed.
+**Run locally in PowerShell** with this revision in the stability checkout. These commands only read existing files. Keep the output private. No launch, new capture or upload is needed.
 
 ```powershell
 Set-Location -LiteralPath 'H:\PP-lanes\stability'
@@ -12,22 +12,25 @@ python -B incident.py --lab "H:\Primal Prey Recomp\Lab"
 python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"
 ```
 
-Stop interpreting a failed check. The first command requires the preserved 160164 dump, incident settings, manifest and original ZIP. The second audits the archived models. Require **zero incomplete predictions** before using an empty candidate list.
+Stop on failed checks. Require zero incomplete model predictions before interpreting an empty candidate list.
 
 ## Not verified
 
-**Did one child project all three extreme points into valid slots using stale dimensions?** Confidence is low. The preserved dump lacks the face, point and renderer binding bytes. Start with the stack.
+**Did one child project all three extreme points into valid slots using stale dimensions?** Confidence is low. Start with the preserved 160164 dump. Addresses and dwords are hex. Counts are decimal.
 
-| Evidence | Decision |
+| Check | Decision |
 | --- | --- |
-| 001AF7D4 = 005126C9, 001AF7D8 = 0, then 001AF7DC/E0/E4 = 001AF860 / 001AF870 / 0EB75020 | If current, expect `exactly two visits`. Check `Conditional two-visit child candidates`. Zero challenges this traversal plus the [archive model](MODEL_REMAP.md). A positive position or missing saves leave the wider search open. |
-| 001AF7A4 and 001AF7EC both 3 | Only if the reader also recovers face 607 as (26,74), (25,74), (34,75) with X limit above 34, compare the separate 607 subset. |
-| Queue extent at 001AFB94 and each eligible record's signed Y/X at +228/+22C | Read the two `scale test` summaries. Zero fits **and** zero unresolved exclude that arithmetic model. A fit allows the scale. It cannot identify the emitter. Ordinary dimensions at production exclude this cause. |
-| Only in an existing second dump of **this same exception**, append `--heap "actual-file.dmp"` to the first Python command | Require 115A134C through 115A135B = 0EC59348, 372 decimal, 0EB75020, 628 decimal. Stop on mismatch. Check signed IDs at 0EB76CA0/A4/A8. Any ID outside 0–371 falsifies the all-valid hypothesis. |
-| For valid ID j, compare the pair at 0EC59348 + 8 × j with its copy at 001AF818/20/28 | Third corner first, expect 80222100 / 4224AB00. One match excludes purely out-of-array reads. Three distinct matches confirm the extremes were in the array. A mismatch challenges storage or timing. Later writes remain possible. |
+| 001AF7D4 = 005126C9 and either saved position 001AF7D8 = 0 with matching saves, or [list growth](CHILD_PROJECTION.md#can-the-root-have-requested-more-than-one-child) excludes a second request, e.g. 001AFBA4 = 0 | Look for `exactly two visits`. A conflict cancels this inference. Zero `Conditional two-visit child candidates` challenges that traversal plus the [archive model](MODEL_REMAP.md). |
+| 001AF7A4 and 001AF7EC both 3 | Use the separate 607 subset only if the reader also recovers (26,74), (25,74), (34,75) with X limit above 34. |
+| Queue extent 001AFB94 and each eligible record's signed Y/X at +228/+22C | Zero fits **and** zero unresolved exclude that scale model. A fit cannot identify the emitter. Ordinary dimensions at production exclude this cause. |
+
+**Only if another dump of this exact exception already exists**, append `--heap "actual-file.dmp"` to the first Python command. The preserved dump lacks these bytes.
+
+1. Require four dwords at 115A134C equal to 0EC59348, 372 decimal, 0EB75020, 628 decimal. Stop on mismatch.
+2. Check signed IDs at 0EB76CA0/A4/A8. Any outside 0–371 falsifies the all-valid hypothesis. For valid j, compare the pair at 0EC59348 + 8 × j with its stack copy at 001AF818/20/28. Third corner first, expect 80222100 / 4224AB00. One match excludes purely out-of-array reads. Three distinct matches confirm extreme points in the array. A mismatch challenges storage or timing.
 
 ## Assumptions
 
-These tests assume intact saves and unchanged storage. Confirming the cause also needs the owning child, compatible dimensions **when emitted** and a conversion retaining the low 32 bits on overflow. Missing bytes are inconclusive. Keep only the counts, match outcomes and unresolved checks for the local handoff.
+Saves and storage stayed intact. Missing bytes are inconclusive. Confirming the cause also needs the owning child's dimensions at emission and a conversion retaining the low 32 bits on overflow. Later writes remain possible.
 
-**Source proposal only.** Validate all three signed IDs before gathering. Before horizontal clipping, for a verified inclusive Y range [0,V], skip and report a triangle if every Y is below zero or every Y exceeds V. Preserve equality. The smallest recorded Y is 1,081,390,848. For crossing triangles, read Y through the updated point pointer at **both** upper copies. A first-only correction [predicts another read through 608 at 00528DDF](CLIP_REPLAY.md). No patch applied.
+**Source proposal only.** Validate all three signed IDs before gathering. Before horizontal clipping, skip and report triangles with every Y below zero or every Y above the verified inclusive limit. Keep equality. The smallest recorded Y is 1,081,390,848. Read Y through the updated point pointer at **both** upper copies. A first-only correction [predicts another read through 608 at 00528DDF](CLIP_REPLAY.md). No patch applied.

@@ -120,7 +120,7 @@ if __name__ == '__main__':
     print('Reviewed SSMO path, finite triples, +94 zero and unchanged flags. Sizes allow repeats.')
     print('Owner search assumes consistent visits and bindings, complete group partitions,')
     print('stable X values and unreadable earlier ordinals. It allows arbitrary repeated models.')
-    print('Two-visit subset requires a current nested conversion and position zero,')
+    print('Two-visit subset assumes a current nested conversion and one direct leaf,')
     print('with 608 in the child. Predicted IDs are conditional, never observed values.')
     print('The separate 607 subset assumes the three reported pairs in gather order,')
     print('stable point addresses and an unchanged X limit above 34.')
