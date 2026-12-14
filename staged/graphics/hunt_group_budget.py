@@ -12,6 +12,7 @@ from hunt_pitch import footprint, read_scene
 from hunt_placements import check_placement_path, summarize
 from hunt_sampling import sample_grid
 from hunt_shared import Entry, margins, measure, split_quads
+from hunt_shadows import LIMIT, SLOTS, capacity, check_shadow_path, receiver_masks
 from hunt_view import View, tiles, verify_image
 from projection import BASE, REF
 
@@ -19,6 +20,7 @@ from projection import BASE, REF
 def check_queue(data):
     check_conversion(data)
     check_placement_path(data)
+    check_shadow_path(data)
     for site, target in ((0x4faf07, 0x4eade0), (0x4fafcc, 0x4ead30), (0x4fb7ae, 0x4ead30),
                          (0x4fb10d, 0x4f30f0), (0x4fb8ef, 0x4f30f0),
                          (0x50a314, 0x500d40), (0x501303, 0x4f3370)):
@@ -133,7 +135,12 @@ def replay(scene, direction, mesh, result, links, aspect, placements):
     witnesses = {}
     misses = (0,)*4
     over = [0]*3
-    capacity = slots(scene.span, "setup")
+    grid_capacity = slots(scene.span, "setup")
+    restore = slots(scene.span, "restore")
+    # Charge each visit the densest single cell. These need not be distinct.
+    # Terrain is entirely expanded, so its writes do not use indexed records.
+    stress = SLOTS*min(LIMIT, max(mask.bit_count() for mask in receiver_masks(mesh)))
+    short = restore_short = 0
     for yaw in range(0, 360, 45):
         shapes = {p: footprint(view, scene, direction, p, yaw, 0, None) for p in PITCHES}
         for eye in poses:
@@ -141,12 +148,12 @@ def replay(scene, direction, mesh, result, links, aspect, placements):
             args = scene.span, scene.size, origin, yaw
             old = sample_grid(direction, scene.fov, *args)
             sweep = sample_grid(direction, 2*view.half_angle, *args) if aspect != REF else ()
-            merged = preflight(old, sweep, (), scene.size, capacity)
+            merged = preflight(old, sweep, (), scene.size, grid_capacity)
             old_set, merged_set = set(old), set(merged)
             original_ids, merged_ids = selected(result, old), selected(result, merged)
             for pitch, shape in shapes.items():
                 columns = tiles(shape, *scene.size, origin, 0) if aspect != REF else set()
-                full = preflight(old, sweep, columns, scene.size, capacity)
+                full = preflight(old, sweep, columns, scene.size, grid_capacity)
                 full_ids = merged_ids | selected(result, columns-merged_set)
                 if not original_ids <= merged_ids <= full_ids:
                     raise ValueError("selection lost an earlier group")
@@ -158,6 +165,9 @@ def replay(scene, direction, mesh, result, links, aspect, placements):
                 over[0] += row[4] >= 8192
                 over[1] += not signed_bases_fit(row[3])
                 over[2] += max(row[1], row[3]) > 32768
+                if stress > capacity(row[4], 0):
+                    short += 1
+                    restore_short += len(full) <= restore
                 flags, residual = compare(mesh, result, links, columns, eye, pitch, yaw, direction,
                                           target, old_set, merged_set, original_ids, merged_ids, full_ids)
                 misses = tuple(a+b for a, b in zip(misses, flags))
@@ -173,6 +183,10 @@ def replay(scene, direction, mesh, result, links, aspect, placements):
     print(f"{aspect:.3f}", "peaks", peak, "expanded capacity", vertex_capacity(peak[4]),
           "threshold counts", over, "misses", misses if aspect != REF else "bypass")
     print("Independent margins after terrain only", margins(peak[1], peak[3]))
+    room = capacity(peak[4], 0)
+    print("Tag 0x47 after expanded peak", room, "triangles, full slots and remainder",
+          divmod(room, LIMIT), "single-cell stress", stress, "over budget", short,
+          "of which fit restore grid", restore_short)
     for column, label in ((1, "indexed"), (3, "expanded")):
         origin, pitch, yaw, ids = witnesses[column]
         indexed, expanded = verify_peak(tuple(result.sizes[i] for i in ids))
