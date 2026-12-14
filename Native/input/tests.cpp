@@ -1,4 +1,5 @@
 #include "input.hpp"
+#include "desktop_input.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -6,6 +7,7 @@
 #include "xinput_pad.hpp"
 #ifdef PREY_INPUT_SDL
 #include "sdl_pad.hpp"
+#include "sdl_desktop.hpp"
 #endif
 
 using namespace pp::input;
@@ -281,6 +283,208 @@ void analogAndDesktop() {
     CHECK(f.movement.x == 1 && closeEnough(f.lookDegrees.y, -1.2f));
 }
 
+void desktopEvents() {
+    DesktopSession input;
+    auto tick = [&] { return input.update(.01f); };
+    auto tap = [&](Control key) { input.button(key, true); input.button(key, false); };
+    input.motion(100, -100);
+    tap(Control::Esc);
+    CHECK(!input.active() && !tick().requestPause);
+    Buttons held;
+    held.set(index(Control::Enter)).set(index(Control::Start));
+    input.begin(held);
+    CHECK(idle(tick()) && !input.armed());
+    input.motion(500, 500);
+    input.button(Control::Enter, false);
+    CHECK(idle(tick()) && input.armed());
+    // Neither a controller control nor a stale key repeat can create input.
+    for (std::size_t i = 0; i < index(Control::W); ++i)
+        input.button(static_cast<Control>(i), true);
+    tap(Control::Count);
+    input.button(Control::Shift, true, true);
+    auto f = tick();
+    CHECK(idle(f) && !f.requestPause && input.active());
+
+    tap(Control::Tab);
+    tap(Control::F1);
+    tap(Control::Mouse2);
+    f = tick();
+    CHECK(f.pressed.count() == 3 && f.held.none() && f.pressed[index(Action::Mission)] &&
+          f.pressed[index(Action::Help)] && f.pressed[index(Action::Secondary)]);
+    CHECK(idle(tick()));
+    input.button(Control::Enter, true);
+    CHECK(tick().pressed[index(Action::Primary)]);
+    input.button(Control::Mouse1, true);
+    input.button(Control::Enter, false);
+    f = tick();
+    CHECK(f.pressed.none() && f.held[index(Action::Primary)]);
+    input.button(Control::Mouse1, false);
+    tap(Control::Enter);
+    f = tick();
+    CHECK(f.pressed[index(Action::Primary)] && f.held.none());
+
+    input.button(Control::Shift, true);
+    CHECK(tick().held[index(Action::Walk)]);
+    input.button(Control::Shift, true, true);
+    input.button(Control::Shift, true);
+    input.button(Control::Shift, false);
+    f = tick();
+    CHECK(f.pressed.none() && f.held[index(Action::Walk)]);
+    input.button(Control::Ctrl, true);
+    CHECK(tick().held[index(Action::Crouch)]);
+    input.button(Control::Ctrl, false);
+    CHECK(!tick().held[index(Action::Crouch)]);
+    input.motion(20, 30);
+    tap(Control::Mouse1);
+    tap(Control::Esc);
+    f = tick();
+    CHECK(f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)] &&
+          !f.lookDegrees.x && !f.lookDegrees.y && !input.active());
+    tap(Control::Tab);
+    input.motion(100, 100);
+    CHECK(idle(tick()));
+    input.begin({});
+    CHECK(idle(tick()) && idle(tick()));
+    input.motion(40, 25);
+    tap(Control::Mouse2);
+    input.stop();
+    input.begin({});
+    CHECK(idle(tick()) && idle(tick()));
+}
+
+void desktopLook() {
+    DesktopProfile p;
+    p.mapping.mouseDegreesPerCount = .25f;
+    p.mapping.mousePitchDegreesPerCount = .5f;
+    p.mapping.invertMouseY = true;
+    p.toggleCrouch = true;
+    p.toggleWalk = false;
+    p.mapping.bindings[index(Control::F1)] = Action::Settings;
+    for (const int hz : {30, 60, 120, 240}) {
+        DesktopSession input(p);
+        input.begin({});
+        CHECK(idle(input.update(0)) && input.armed());
+        input.button(Control::ArrowRight, true);
+        input.button(Control::ArrowUp, true);
+        input.motion(2000000000, -2000000000);
+        input.motion(8, 6);
+        input.motion(-2000000000, 2000000000);
+        Vec total;
+        for (int i = 0; i < hz; ++i) {
+            const auto f = input.update(1.f / hz);
+            total.x += f.lookDegrees.x;
+            total.y += f.lookDegrees.y;
+        }
+        CHECK(closeEnough(total.x, 182) && closeEnough(total.y, 117));
+        input.button(Control::ArrowLeft, true);
+        input.button(Control::ArrowDown, true);
+        const auto canceled = input.update(.01f);
+        CHECK(!canceled.lookDegrees.x && !canceled.lookDegrees.y);
+        input.button(Control::ArrowRight, false);
+        input.button(Control::ArrowUp, false);
+        const auto capped = input.update(1.f);
+        CHECK(closeEnough(capped.lookDegrees.x, -9) && closeEnough(capped.lookDegrees.y, -6));
+        input.button(Control::Ctrl, true);
+        input.button(Control::Ctrl, false);
+        input.button(Control::Shift, true);
+        input.button(Control::Shift, false);
+        const auto toggled = input.update(0);
+        CHECK(toggled.held[index(Action::Crouch)] && !toggled.held[index(Action::Walk)]);
+        input.button(Control::F1, true);
+        input.button(Control::F1, false);
+        const auto settings = input.update(0);
+        CHECK(settings.requestPause && settings.pressed[index(Action::Settings)] && !input.active());
+    }
+    for (float bad : {-1.f, 11.f, std::numeric_limits<float>::quiet_NaN()}) {
+        p.mapping.mousePitchDegreesPerCount = bad;
+        try { DesktopSession input(p); CHECK(false); } catch (const std::invalid_argument&) {}
+    }
+    p.mapping.mousePitchDegreesPerCount.reset();
+    p.mapping.bindings[index(Control::Esc)] = Action::None;
+    try { DesktopSession input(p); CHECK(false); } catch (const std::invalid_argument&) {}
+}
+
+#ifdef PREY_INPUT_SDL
+void desktopWindow() {
+    // These event values stay in process. Never enqueue input or open a window.
+    try { SDLDesktopSession invalid(0); CHECK(false); } catch (const std::invalid_argument&) {}
+    SDLDesktopSession input(7);
+    auto tick = [&] { return input.update(.01f); };
+    auto key = [&](SDL_Scancode code, bool down, SDL_WindowID id = 7, bool repeat = false) {
+        SDL_Event e{};
+        e.key.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        e.key.scancode = code;
+        e.key.repeat = repeat;
+        e.key.windowID = id;
+        input.handleEvent(e);
+    };
+    auto button = [&](bool down, SDL_WindowID id = 7, SDL_MouseID source = 1) {
+        SDL_Event e{};
+        e.button.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.windowID = id;
+        e.button.which = source;
+        input.handleEvent(e);
+    };
+    SDLDesktopSession::Keys held;
+    held.set(SDL_SCANCODE_LCTRL).set(SDL_SCANCODE_RCTRL);
+    input.begin(held, SDL_BUTTON_LMASK);
+    key(SDL_SCANCODE_RCTRL, false);
+    button(false, 8);
+    CHECK(idle(tick()) && !input.armed());
+    button(false);
+    CHECK(idle(tick()) && !input.armed());
+    key(SDL_SCANCODE_LCTRL, false);
+    CHECK(idle(tick()) && input.armed());
+    key(SDL_SCANCODE_ESCAPE, true, 9);
+    key(SDL_SCANCODE_LSHIFT, true, 7, true);
+    button(true, 7, SDL_TOUCH_MOUSEID);
+    button(true, 7, SDL_PEN_MOUSEID);
+    button(true, 0);
+    SDL_Event e{};
+    e.gbutton.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    for (auto pad : {SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START}) {
+        e.gbutton.button = pad;
+        input.handleEvent(e);
+    }
+    CHECK(idle(tick()) && input.active());
+    e = {};
+    e.motion.type = SDL_EVENT_MOUSE_MOTION;
+    e.motion.xrel = .25f;
+    e.motion.yrel = -.5f;
+    e.motion.windowID = 8;
+    input.handleEvent(e);
+    e.motion.windowID = 7;
+    e.motion.which = SDL_TOUCH_MOUSEID;
+    input.handleEvent(e);
+    e.motion.which = 1;
+    for (int i = 0; i < 4; ++i) input.handleEvent(e);
+    e.motion.yrel = std::numeric_limits<float>::infinity();
+    input.handleEvent(e);
+    const auto look = tick().lookDegrees;
+    CHECK(closeEnough(look.x, .08f) && closeEnough(look.y, .16f) && idle(tick()));
+    key(SDL_SCANCODE_RETURN, true);
+    key(SDL_SCANCODE_KP_ENTER, true);
+    CHECK(tick().pressed[index(Action::Primary)]);
+    key(SDL_SCANCODE_RETURN, false);
+    button(true);
+    key(SDL_SCANCODE_KP_ENTER, false);
+    auto f = tick();
+    CHECK(f.held[index(Action::Primary)] && !f.pressed.any());
+    button(false);
+    CHECK(idle(tick()));
+    key(SDL_SCANCODE_W, true);
+    CHECK(tick().movement.y == 1);
+    input.stop();
+    key(SDL_SCANCODE_W, true);
+    input.begin({}, 0);
+    CHECK(idle(tick()) && idle(tick()));
+    key(SDL_SCANCODE_ESCAPE, true);
+    key(SDL_SCANCODE_ESCAPE, false);
+    CHECK(tick().requestPause && !input.active());
+}
+#endif
+
 void edgesAndRemap() {
     Profile profile;
     profile.bindings[index(Control::South)] = Action::Mission;
@@ -396,6 +600,11 @@ int main() {
     curves();
     adapters();
     analogAndDesktop();
+    desktopEvents();
+    desktopLook();
+#ifdef PREY_INPUT_SDL
+    desktopWindow();
+#endif
     edgesAndRemap();
     transitions();
     menus();

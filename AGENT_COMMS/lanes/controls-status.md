@@ -96,6 +96,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Reproduced two [SDL selection failures](../../Docs/controls/evidence/controller-discovery.md). The direct host missed a second pad's tap between samples and ignored held Guide on another pad. Both candidate orders now reject those gestures and accept an isolated retry while paused. The virtual remap test followed the actual Guide binding. All 24 default and 26 targeted SDL checks passed.
 - Local diagnostic captures under ignored `Native/input/build/` include `eve-sdl/discovery-replay-08fe624a07cf4b11a2eed0a01feb6e9c/diagnostic.md`, `eve-sdl/discovery-regression-2668730a517e49d799a6ab04885297db.txt` and `eve-default/discovery-regression-06aa0564ca394cd889c2bd237572954f.txt`. No visual capture.
 
+### Overnight desktop input follow-up
+
+- Started twelve commits ahead of main and zero behind. Both archived and fresh offline reviews passed 18/18 with matching CSV hashes. Select+Start yielded one Pause on both simulated backends in all three orders. The staged bindings remain separate. No physical input, Steam changes or game launches.
+- Added a [separate desktop session and SDL window adapter](../../Docs/controls/evidence/desktop-input.md). Synthetic tests covered relative motion across four update rates, short presses, shared keys, toggle settings, pause and rejection of gamepad events. All 24 default and 26 targeted SDL checks passed.
+- Diagnostic logs under ignored `Native/input/build/` include `eve-sdl/desktop-replay-e6c9977329134261bfb4417bbc0bf5fb/diagnostic.md`, `eve-sdl/desktop-regression-af7dd126bf4343fa952eb8c0ffd170e1.txt` and `eve-default/desktop-regression-8c2fd0b0c5ac4a169404a9cb1a88f741.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

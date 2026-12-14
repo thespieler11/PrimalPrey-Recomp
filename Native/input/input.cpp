@@ -11,6 +11,10 @@ Profile::Profile(StickSettings sticks) : StickSettings(sticks) {
     bind(Control::S, Action::Backward);
     bind(Control::A, Action::Left);
     bind(Control::D, Action::Right);
+    bind(Control::ArrowLeft, Action::LookLeft);
+    bind(Control::ArrowRight, Action::LookRight);
+    bind(Control::ArrowUp, Action::LookUp);
+    bind(Control::ArrowDown, Action::LookDown);
     bind(Control::Shift, Action::Walk);
     bind(Control::L3, Action::Walk);
     bind(Control::Ctrl, Action::Crouch);
@@ -69,7 +73,8 @@ Mapper::Mapper(Profile profile) : profile_(profile) {
         index(profile.lookCurve) > index(StickCurve::Cubic) ||
         !valid(profile.moveDeadzone, .95f) || !valid(profile.lookDeadzone, .95f) ||
         !valid(profile.yawPerSecond, 1080) || !valid(profile.pitchPerSecond, 1080) ||
-        !valid(profile.mouseDegreesPerCount, 10))
+        !valid(profile.mouseDegreesPerCount, 10) ||
+        !valid(profile.mousePitchDegreesPerCount.value_or(profile.mouseDegreesPerCount), 10))
         throw std::invalid_argument("Input tuning outside supported range");
     for (auto action : profile.bindings)
         if (index(action) >= index(Action::Count))
@@ -103,6 +108,10 @@ void Mapper::transition(Control control, bool down) {
 
 void Mapper::noteButton(Control button, bool down) {
     if (armed_ && index(button) < index(Control::LT)) transition(button, down);
+}
+
+void Mapper::noteDesktopButton(Control button, bool down) {
+    if (armed_ && button >= Control::W && button < Control::Count) transition(button, down);
 }
 
 void Mapper::noteTrigger(Control trigger, float travel) {
@@ -166,11 +175,13 @@ Frame Mapper::update(const Sample& s, float seconds) {
     out.movement = digital.x || digital.y ? radial(digital, 0) : sticks.movement;
 
     const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .05f) : 0.f;
-    const float mouse = profile_.mouseDegreesPerCount;
+    const float yaw = (down(Action::LookRight) - down(Action::LookLeft)) * profile_.yawPerSecond;
+    const float pitch = (down(Action::LookUp) - down(Action::LookDown)) * profile_.pitchPerSecond;
+    const float mouseX = profile_.mouseDegreesPerCount;
+    const float mouseY = profile_.mousePitchDegreesPerCount.value_or(mouseX);
     out.lookDegrees = {
-        sticks.lookPerSecond.x * dt + s.mouse.x * mouse,
-        sticks.lookPerSecond.y * dt
-            + s.mouse.y * mouse * (profile_.invertMouseY ? -1 : 1)
+        (sticks.lookPerSecond.x + yaw) * dt + s.mouse.x * mouseX,
+        (sticks.lookPerSecond.y + pitch) * dt + s.mouse.y * mouseY * (profile_.invertMouseY ? -1 : 1)
     };
     return out;
 }

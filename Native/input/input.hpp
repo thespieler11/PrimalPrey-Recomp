@@ -4,6 +4,7 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace pp::input {
 
@@ -20,7 +21,8 @@ enum class Action {
     // Opaque legacy binding IDs. The controller shim emits actions, never keys.
     LegacyR, LegacyQ, LegacyF, LegacyE, LegacyM, LegacyB,
     Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9, Slot10,
-    LegacyC, LegacyX, LegacyI, LegacyT, LegacyN, Count
+    LegacyC, LegacyX, LegacyI, LegacyT, LegacyN,
+    LookLeft, LookRight, LookUp, LookDown, Count
 };
 
 template<class T> constexpr std::size_t index(T value) {
@@ -55,6 +57,7 @@ struct Profile : StickSettings {
     Bindings bindings{};
     TriggerSettings triggers;
     float mouseDegreesPerCount = .08f;
+    std::optional<float> mousePitchDegreesPerCount; // defaults to the horizontal sensitivity
     bool invertMouseY = false;
     Profile() : Profile(StickSettings{}) {}
     explicit Profile(StickSettings sticks);
@@ -108,6 +111,7 @@ public:
     // Optional ordered gamepad events between snapshots. Only update()
     // emits actions and supplies the final held state and neutral check.
     void noteButton(Control button, bool down);
+    void noteDesktopButton(Control button, bool down);
     void noteTrigger(Control trigger, float travel);
     Frame update(const Sample& sample, float seconds);
 private:

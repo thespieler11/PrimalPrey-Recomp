@@ -25,6 +25,8 @@ The reference uses WASD movement, arrow turn/look, Shift walktoggle, Ctrl crouch
 
 ### Prototype and evidence boundary
 
+The [desktop input diagnostic](evidence/desktop-input.md) covers a separate keyboard and mouse session. Controller mode remains on the controller host. The desktop session consumes relative motion once, supports independent pitch sensitivity, preserves arrow look and offers separate Walk and Crouch toggle settings. The SDL adapter filters by window and physical scancode. Neither adapter sends keys or edits Steam.
+
 [Native/input](../../Native/input) builds independently of PreyNative. Its [tests](../../Native/input/tests.cpp) use synthetic structures and call no live controller APIs with valid devices. [Run details](../../AGENT_COMMS/lanes/controls-status.md) distinguish builds and results.
 
 | Input | Native prototype |
