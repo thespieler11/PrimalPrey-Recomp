@@ -155,3 +155,69 @@ def check_submission_order(decode):
         raise ValueError('Review parent append and recursive child order')
     print(f'{len(block)} instructions in the first submission arm. An append can precede')
     print('the child call or be skipped. No local path returns from that call to append.')
+
+
+def resolver_accesses(block, cleanup):
+    """Track explicit ESP references to the two surviving resolver locals.
+
+    Targets in cleanup are returning calls with manually checked stack pops.
+    Both conditional successors are visited. No heap aliases are inferred.
+    """
+    from capstone.x86_const import X86_REG_ESP
+    instructions = {i.address: i for i in block}
+    pending = [(block[0].address, 0)]
+    offsets, accesses = {}, {}
+    while pending:
+        pc, delta = pending.pop()
+        if pc in offsets:
+            if delta != offsets[pc]:
+                raise ValueError(f'Inconsistent resolver stack at {pc:08X}')
+            continue
+        offsets[pc] = delta
+        if pc not in instructions:
+            if delta or pc not in (0x50AC17, 0x50AC19):
+                raise ValueError(f'Unexpected resolver exit at {pc:08X}')
+            continue
+        i = instructions[pc]
+        args = i.operands
+        for op in args:
+            if op.type != X86_OP_MEM or op.mem.base != X86_REG_ESP:
+                continue
+            offset = delta + op.mem.disp
+            if op.mem.index or op.mem.segment:
+                raise ValueError(f'Unknown resolver stack address at {pc:08X}')
+            if offset < 0x34 and offset + op.size > 0x2C:
+                if (i.mnemonic != 'mov' or offset not in (0x2C, 0x30) or op.size != 4):
+                    raise ValueError(f'Unexpected resolver access at {pc:08X}')
+                accesses[pc] = offset, bool(op.access & CS_AC_WRITE)
+        if i.mnemonic == 'push' and args[0].size == 4:
+            delta -= 4
+        elif i.mnemonic == 'call' and pc in cleanup:
+            delta += cleanup[pc]
+        elif (i.mnemonic == 'add' and args[0].type == X86_OP_REG
+              and args[0].reg == X86_REG_ESP and args[1].type == X86_OP_IMM):
+            delta += args[1].imm
+        elif X86_REG_ESP in i.regs_access()[1]:
+            raise ValueError(f'Unreviewed stack effect at {pc:08X}')
+        if i.group(CS_GRP_JUMP):
+            if args[0].type != X86_OP_IMM:
+                raise ValueError(f'Unknown resolver jump at {pc:08X}')
+            pending.append((args[0].imm, delta))
+        if i.mnemonic != 'jmp':
+            pending.append((pc+i.size, delta))
+    if instructions.keys() - offsets.keys():
+        raise ValueError('Unvisited resolver instructions')
+    return accesses
+
+
+def check_resolver(decode):
+    block = decode(0x50A7B0, 0x50AC17)
+    cleanup = dict.fromkeys((0x50A7E0, 0x50A876, 0x50A8B2, 0x50A987, 0x50A9D4, 0x50ABA9), 0)
+    cleanup[0x50ABA3] = 0x14
+    if len(block) != 326 or {i.address for i in block if i.mnemonic == 'call'} != cleanup.keys():
+        raise ValueError('Review resolver extent or calls')
+    if resolver_accesses(block, cleanup) != {
+            0x50A872: (0x30, True), 0x50A8F3: (0x30, True), 0x50A930: (0x30, True),
+            0x50A996: (0x2C, True), 0x50A9D9: (0x30, False), 0x50A9DD: (0x2C, False)}:
+        raise ValueError('Review resolver growth slots')
+    print('326 resolver and scan instructions, four possible stores and two reloads at +2C/+30.')

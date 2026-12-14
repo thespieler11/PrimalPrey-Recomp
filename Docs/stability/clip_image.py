@@ -15,7 +15,7 @@ from capstone.x86_const import (
 import pefile
 
 from clip_flags import trace_flags
-from clip_records import check_records, check_settings, check_submission_order
+from clip_records import check_records, check_resolver, check_settings, check_submission_order
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
@@ -380,6 +380,7 @@ def inspect_image(pe, data, trace):
     check_binding_fields(pe, data, decode)
     check_submission_order(decode)
     check_records(decode)
+    check_resolver(decode)
     check_settings(decode, lambda va, size: read_va(pe, data, va, size))
     helper = decode(0x528CB0, 0x528E63)
     if len(helper) != 145 or helper[-1].address + helper[-1].size != 0x528E63:

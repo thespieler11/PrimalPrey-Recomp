@@ -31,3 +31,21 @@ class RecordTests(unittest.TestCase):
                 record_writes(sample(code), True)
         with self.assertRaisesRegex(ValueError, 'Incomplete'):
             check_records(lambda start, end: [])
+
+
+class ResolverTests(unittest.TestCase):
+    def accesses(self, code):
+        from clip_records import resolver_accesses
+        data = bytes.fromhex(code)
+        block = list(decoder().disasm(data, 0x50AC17-len(data)))
+        return list(resolver_accesses(block, {}).values())
+
+    def test_same_displacement_with_pending_push(self):
+        # Store at +30, push, store at +30, reload at +34, release one argument.
+        self.assertEqual(self.accesses('89 44 24 30 50 89 44 24 30 8b 44 24 34 83 c4 04'),
+                         [(0x30, True), (0x2C, True), (0x30, False)])
+
+    def test_stack_conflicts_and_overlaps(self):
+        for code in ('74 01 50 90', '89 44 24 2b', '89 44 24 31', '8b 04 8c', '5c'):
+            with self.assertRaises(ValueError):
+                self.accesses(code)
