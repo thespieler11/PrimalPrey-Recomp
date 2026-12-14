@@ -2,6 +2,10 @@
 
 ## Verified
 
+### Radial selection
+
+The [wheel boundary diagnostic](evidence/wheel-edges.md) checked both approaches to all 15 boundaries. After the first highlight, the stick must travel more than three degrees into a neighboring sector to switch, including on the release poll. Returning below the activation radius or inside the look deadzone clears the highlight immediately. Reopening the wheel starts with the nearest sector.
+
 ### Gameplay prompt data
 
 The [controller prompt diagnostic](evidence/controller-prompts.md) followed each prompt through synthetic XInput and virtual SDL. Both the default and remapped profiles produced the expected action or direction on all 37 ledger rows. This covers the data consumed by a future renderer. No glyphs or overlays were drawn.

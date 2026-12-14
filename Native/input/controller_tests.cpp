@@ -400,6 +400,51 @@ void wheelPause() {
     }
 }
 
+void wheelReset() {
+    // 17 and 19 degrees straddle the first slot boundary. Once the preview
+    // clears, 19 must start on slot two without inheriting the old margin.
+    const auto point = [](float degrees, float radius = 1.f) {
+        auto pad = press(Control::LB);
+        const float angle = degrees * (6.28318530718f / 360);
+        pad.right = {radius * std::sin(angle), radius * std::cos(angle)};
+        return pad;
+    };
+    for (bool highDeadzone : {false, true}) {
+        StickSettings sticks;
+        if (highDeadzone) sticks.lookDeadzone = .75f;
+        ControllerSession s(slot, sticks);
+        const auto tick = [&](Pad pad) { return s.update(slot, pad, dt); };
+        CHECK(quiet(tick(neutral())));
+        CHECK(tick(point(17)).highlight == 1);
+        auto inside = point(19, highDeadzone ? .70f : .54f);
+        CHECK(!tick(inside).highlight);
+        CHECK(tick(point(19)).highlight == 2);
+        inside.buttons.reset();
+        CHECK(quiet(tick(inside)));
+        CHECK(quiet(tick(neutral())));
+        CHECK(tick(point(17)).highlight == 1);
+        auto released = point(23); // a deliberate turn on release still counts
+        released.buttons.reset();
+        CHECK(tick(released).gameplay.pressed[index(Action::Slot2)]);
+        CHECK(quiet(tick(neutral())));
+        CHECK(tick(point(19)).highlight == 2);
+        auto cancel = point(19);
+        cancel.buttons.set(index(Control::East));
+        CHECK(quiet(tick(cancel)));
+        CHECK(quiet(tick(neutral())));
+        CHECK(tick(point(17)).highlight == 1);
+        auto pair = point(19);
+        pair.buttons.set(index(Control::Back)).set(index(Control::Start));
+        const auto pause = tick(pair);
+        CHECK(pause.gameplay.requestPause && pause.gameplay.pressed.count() == 1 &&
+              pause.gameplay.pressed[index(Action::Pause)] && !pause.highlight && pause.wheel == Wheel::None);
+        CHECK(quiet(tick(pair)));
+        CHECK(quiet(tick(neutral())) && s.resume());
+        CHECK(quiet(tick(neutral())));
+        CHECK(tick(point(19)).highlight == 2);
+    }
+}
+
 void wheels() {
     constexpr Action routes[] = {
         Action::Slot1, Action::Slot2, Action::Slot3, Action::Slot4, Action::Slot5,
@@ -456,6 +501,7 @@ int main() {
     betweenPolls();
     recovery();
     wheels();
+    wheelReset();
     wheelPause();
     driftRecovery();
     resumeConflicts();

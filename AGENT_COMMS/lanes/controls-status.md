@@ -174,6 +174,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Menu navigation evidence](../../Docs/controls/evidence/menu-navigation.md) records 27 repeats in three seconds at all seven tested rates and zero extra stick-noise events. Both paused hosts waited for neutral after Select+Start. Passed 25 default and 27 SDL CTest checks plus nine SDL timing and recording tests.
 - Diagnostic logs include `Native/input/build/eve-sdl/timed recordings qc0ohok5/diagnostic.md` and `Native/input/build/eve-sdl/menu-navigation-after-be4ec05b18264081bc188bd7043ea112.txt`. No visual capture.
 
+### Overnight radial selection follow-up
+
+- Started 25 commits ahead of main and zero behind. The offline reviewer passed 18 trials and 1,552 sample pairs on archived and fresh data. Staged gamepad scan found separate Select and Start outputs. No physical input, Steam edits or game launch.
+- [Wheel boundary diagnostic](../../Docs/controls/evidence/wheel-edges.md) reproduced 120 wrong releases per backend under deliberate one-degree wobble. With a three-degree margin each backend recorded zero wrong releases and previews. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
+- Local captures include `Native/input/build/eve-sdl/timed recordings o72liyei/diagnostic.md` and `Native/input/build/eve-sdl/wheel-edges-after-ce57f0d8efd44d98b092caf62b96bcd6.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

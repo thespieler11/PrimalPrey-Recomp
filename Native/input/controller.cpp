@@ -16,13 +16,21 @@ void validate(Device d) {
     if (!d.valid()) throw std::invalid_argument("Invalid controller slot or instance ID");
 }
 
-unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings) {
+unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings, unsigned previous) {
     const Vec stick = settings.swapSticks ? pad.left : pad.right;
     const auto radius = std::hypot(stick.x, stick.y);
     if (!std::isfinite(radius) || radius < .55f || radius <= settings.lookDeadzone) return 0;
     constexpr double tau = 6.283185307179586;
     const unsigned count = page == Wheel::Slots ? firstExtra - firstSlot : routeCount - firstExtra;
-    const auto turns = std::atan2(stick.x, stick.y) / tau;
+    const double turns = std::atan2(stick.x, stick.y) / tau;
+    // Keep the preview through small angular changes, including on release.
+    // Measure the shortest arc so the margin also works across the wrap.
+    if (previous) {
+        constexpr double margin = 3.0 / 360;
+        const double center = (previous - 1.0) / count;
+        if (std::abs(std::remainder(turns - center, 1.0)) <= .5 / count + margin)
+            return previous;
+    }
     return 1 + static_cast<unsigned>((1 + turns) * count + .5) % count;
 }
 } // namespace
@@ -61,6 +69,7 @@ void ControllerSession::interrupt() {
     pendingMission_ = recentering_ = false;
     toggled_.reset();
     wheel_ = Wheel::None;
+    highlight_ = 0;
     mapper_.reset();
     resetMenuInput();
 }
@@ -247,11 +256,11 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             (held == Wheel::None && wheel_ == Wheel::None);
         if (!cancel && held != Wheel::None) {
             out.wheel = wheel_ = held;
-            out.highlight = sector(held, pad, mapper_.sticks());
+            out.highlight = highlight_ = sector(held, pad, mapper_.sticks(), highlight_);
             return out;
         }
         if (!cancel) {
-            const auto choice = sector(wheel_, pad, mapper_.sticks());
+            const auto choice = sector(wheel_, pad, mapper_.sticks(), highlight_);
             if (choice) {
                 const auto base = wheel_ == Wheel::Slots ? firstSlot : firstExtra;
                 const auto action = profile_.bindings[base + choice - 1];
@@ -259,6 +268,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             }
         }
         wheel_ = Wheel::None;
+        highlight_ = 0;
         // Keep Pause and Settings available while waiting for neutral.
         // All other outputs, including camera and trigger edges, stay muted.
         recentering_ = !mapper_.neutral();

@@ -236,6 +236,68 @@ void checkPrompts(Action action, const std::string& expected, Device device, Pol
     }
 }
 
+// Approach every sector boundary from both sides, including the wrap at up.
+// The release poll can drift across the boundary even when the preview was steady.
+template<class Poll>
+bool checkWheelEdges(Device device, Poll poll) {
+    unsigned trials = 0, wrongPreviews = 0, wrongReleases = 0;
+    for (bool swap : {false, true}) {
+        ControllerProfile profile;
+        profile.sticks.swapSticks = swap;
+        if (swap) std::reverse(profile.bindings.begin() + firstSlot, profile.bindings.end());
+        ControllerSession session(device);
+        session.setProfile(profile);
+        Pad pad;
+        pad.connected = true;
+        const auto tick = [&] { return poll(session, pad); };
+        tick();
+        if (!session.resume()) throw std::runtime_error("wheel fixture could not Resume");
+        tick();
+        auto& stick = swap ? pad.left : pad.right;
+        for (bool slots : {true, false}) {
+            const unsigned count = slots ? 10 : 5;
+            const float step = 360.f / count;
+            for (unsigned i = 0; i < count; ++i) {
+                for (float sign : {-1.f, 1.f}) {
+                    const auto point = [&](float pastEdge) {
+                        const float degrees = i * step + sign * (.5f * step + pastEdge);
+                        const float angle = degrees * (6.28318530718f / 360);
+                        stick = {std::sin(angle), std::cos(angle)};
+                    };
+                    const unsigned adjacent = (i + (sign > 0 ? 1 : count - 1)) % count;
+                    for (bool turn : {false, true}) {
+                        ++trials;
+                        pad.buttons.set(index(slots ? Control::LB : Control::RB));
+                        point(-5);
+                        if (tick().highlight != i + 1) throw std::runtime_error("wrong initial sector");
+                        for (float wobble : {1.f, -1.f, 1.f, -1.f}) {
+                            point(wobble);
+                            const auto held = tick();
+                            if (held.highlight != i + 1 || held.gameplay.pressed.any()) ++wrongPreviews;
+                        }
+                        if (turn) {
+                            point(5);
+                            if (tick().highlight != adjacent + 1) throw std::runtime_error("deliberate turn lost");
+                        }
+                        point(turn ? -1.f : 1.f);
+                        pad.buttons.reset();
+                        const auto action = profile.bindings[(slots ? firstSlot : firstExtra) + (turn ? adjacent : i)];
+                        const auto release = tick().gameplay;
+                        if (release.pressed.count() != 1 || !release.pressed[index(action)] || release.held.any())
+                            ++wrongReleases;
+                        stick = {};
+                        if (tick().gameplay.pressed.any()) throw std::runtime_error("duplicate wheel action");
+                    }
+                }
+            }
+        }
+    }
+    std::cout << (device.backend == Backend::SDL3 ? "Virtual SDL" : "Synthetic XInput")
+              << " wheel trials " << trials << ", wrong previews " << wrongPreviews
+              << ", wrong releases " << wrongReleases << '\n';
+    return !wrongPreviews && !wrongReleases;
+}
+
 template<class Poll>
 ControllerFrame perform(const std::string& intent, Device device, Poll poll) {
     ControllerSession session(device);
@@ -327,7 +389,11 @@ int main(int argc, char** argv) try {
     std::cout << ", SDL virtual gamepad and in-memory SDL desktop events";
 #endif
     std::cout << "\n" << count * 2 << " default and remapped prompts followed per controller backend\n";
-    return count == 37 && file.eof() ? 0 : 1;
+    bool edges = checkWheelEdges(slot, syntheticXInput);
+#ifdef PREY_INPUT_SDL
+    edges &= checkWheelEdges(instance, poll);
+#endif
+    return count == 37 && file.eof() && edges ? 0 : 1;
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

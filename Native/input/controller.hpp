@@ -72,6 +72,7 @@ private:
     Mapper mapper_;
     Menu menu_;
     Wheel wheel_ = Wheel::None;
+    unsigned highlight_ = 0; // only valid during this shoulder hold
     bool recentering_ = false;
     bool pauseReady_ = false, digitalMenu_ = true;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
