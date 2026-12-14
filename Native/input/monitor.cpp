@@ -392,25 +392,89 @@ void exercise(Monitor& monitor) {
             && lost.frame.pressed.none(), "Detach failed");
 }
 
+// The Windows shortcut and the local two-pad fixture share selection,
+// timing, event auditing and CSV publication. Only the fixture supplies time.
+class PickedRecording {
+    using Clock = std::chrono::steady_clock;
+    Monitor& monitor;
+    TrialPicker picker;
+    Clock::time_point previous, end;
+    int step = 0;
+public:
+    PickedRecording(Monitor& output, Backend backend, Clock::time_point now)
+        : monitor(output), picker(backend), previous(now), end(now + std::chrono::seconds(10)) {}
+    bool pending(Clock::time_point now) const { return now < end; }
+    void handleEvent(const SDL_Event& event) {
+        picker.observe(event);
+        monitor.handleEvent(event);
+    }
+    void update(const std::vector<PadSource>& pads, Clock::time_point now) {
+        if (!pending(now)) return;
+        const auto chosen = picker.update(pads);
+        if (!chosen) return;
+        const auto& source = pads[*chosen];
+        if (!step) {
+            monitor.pin(source.device);
+            end = now + std::chrono::seconds(5);
+            previous = now;
+        }
+        monitor.sample(source.pad, static_cast<int>(pads.size()), step++, picker.phase(),
+                       std::chrono::duration<float>(now - previous).count());
+        previous = now;
+    }
+    void finish() const {
+        require(step > 0, "No isolated South press and release within ten seconds");
+    }
+};
+
+void drainTrial(PickedRecording& trial) {
+    SDL_UpdateGamepads();
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) trial.handleEvent(event);
+}
+
+void virtualPicked(Monitor& monitor) {
+    DiagnosticSDL first(true);
+    DiagnosticPad second;
+    first.attach();
+    second.attach();
+    const SDL_JoystickID ids[] = {first.virtualId, second.virtualId};
+    SDLTrialPads handles;
+    auto now = std::chrono::steady_clock::time_point{};
+    PickedRecording trial(monitor, Backend::SDL3, now);
+    for (auto* pad : {first.device, second.device}) {
+        auto* j = SDL_GetGamepadJoystick(pad);
+        require(j && SDL_IsJoystickVirtual(SDL_GetJoystickID(j)), "Expected a virtual gamepad");
+        for (int axis : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+            require(SDL_SetJoystickVirtualAxis(j, axis, SDL_JOYSTICK_AXIS_MIN), "Trigger rest failed");
+    }
+    auto* j = SDL_GetGamepadJoystick(second.device);
+    // Release South at zero. Select at .5 s, add Start at 1 s, release
+    // Start at 3 s and Select at 3.5 s. Finish at five simulated seconds.
+    for (int i = -10; trial.pending(now); ++i, now += std::chrono::milliseconds(20)) {
+        require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, i >= -5 && i < 0) &&
+                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK, i >= 25 && i < 175) &&
+                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, i >= 50 && i < 150),
+                "Virtual trial button failed");
+        drainTrial(trial);
+        trial.update(handles.read(ids, 2), now);
+    }
+    trial.finish();
+    require(monitor.received == 250 && monitor.pauses == 1 && monitor.edges == 2,
+            "Expected one complete virtual Select-first recording");
+}
+
 #ifdef _WIN32
 void recordPicked(Monitor& monitor, bool useSDL) {
     using Clock = std::chrono::steady_clock;
     std::unique_ptr<DiagnosticSDL> session;
     if (useSDL) session = std::make_unique<DiagnosticSDL>(true);
     SDLTrialPads handles;
-    TrialPicker picker(useSDL ? Backend::SDL3 : Backend::XInput);
-    auto previous = Clock::now();
-    auto end = previous + std::chrono::seconds(10);
-    int step = 0;
-    do {
+    PickedRecording trial(monitor, useSDL ? Backend::SDL3 : Backend::XInput, Clock::now());
+    while (trial.pending(Clock::now())) {
         std::vector<PadSource> samples;
         if (useSDL) {
-            SDL_UpdateGamepads();
-            SDL_Event event{};
-            while (SDL_PollEvent(&event)) {
-                picker.observe(event);
-                monitor.handleEvent(event);
-            }
+            drainTrial(trial);
             int count = 0;
             std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
             require(ids != nullptr && count <= 4, "Expected up to four SDL endpoints");
@@ -421,22 +485,10 @@ void recordPicked(Monitor& monitor, bool useSDL) {
                 if (pad.connected) samples.push_back({{Backend::XInput, static_cast<std::uint32_t>(slot)}, pad});
             }
         }
-        const auto chosen = picker.update(samples);
-        const auto now = Clock::now();
-        if (chosen) {
-            const auto& source = samples[*chosen];
-            if (!step) {
-                monitor.pin(source.device);
-                end = now + std::chrono::seconds(5);
-                previous = now;
-            }
-            monitor.sample(source.pad, static_cast<int>(samples.size()), step++, picker.phase(),
-                           std::chrono::duration<float>(now - previous).count());
-            previous = now;
-        }
+        trial.update(samples, Clock::now());
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
-    } while (Clock::now() < end);
-    require(step > 0, "No isolated South press and release within ten seconds");
+    }
+    trial.finish();
 }
 
 void live(Monitor& monitor, bool useSDL, int selected) {
@@ -495,25 +547,27 @@ int main(int argc, char** argv) {
         const bool fixture = mode == "--virtual";
         const bool record = argc >= 3 && std::string(argv[2]) == "--record";
         const bool sdl = mode == "--sdl";
+        const bool pick = record && argc == 5 && std::string(argv[4]) == "pick";
 #ifdef _WIN32
         require(fixture || sdl || mode == "--xinput", "Expected --virtual, --sdl or --xinput");
-        require(record ? argc == (fixture ? 4 : 5) : (argc <= (fixture ? 3 : 4)),
+        require(record ? argc == (fixture && !pick ? 4 : 5) : (argc <= (fixture ? 3 : 4)),
                 "Expected [new.png [device]] or --record directory [device required for live]");
         int selected = sdl ? 0 : -1;
-        const bool pick = record && !fixture && std::string(argv[4]) == "pick";
         if (!fixture && !pick && (record || argc == 4)) {
             const std::string id = argv[argc - 1];
             require(id.size() == 1 && id[0] >= '0' && id[0] <= '3', "Expected a device index 0-3 or pick with --record");
             selected = id[0] - '0';
         }
 #else
-        require(fixture && (argc == 2 || (record && argc == 4)), "pad_monitor --virtual [--record directory]");
+        require(fixture && (argc == 2 || (record && argc == 4) || pick),
+                "pad_monitor --virtual [--record directory [pick]]");
 #endif
         std::optional<Recording> recording;
         if (record) recording.emplace(argv[3]);
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live",
                         record ? &*recording : nullptr);
-        if (fixture) exercise(monitor);
+        if (fixture && pick) virtualPicked(monitor);
+        else if (fixture) exercise(monitor);
 #ifdef _WIN32
         else if (pick) recordPicked(monitor, sdl);
         else live(monitor, sdl, selected);

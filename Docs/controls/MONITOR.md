@@ -28,7 +28,7 @@ The [SDL session fixture](CONTROLLER_SESSION.md) recovered short Select and Star
 
 [Selection tests](../../Native/input/picker_tests.cpp) opened two local SDL virtual gamepads in one process. The second controller was selected on south release. Mirrored responses, secondary button or analog activity, a changed device list and detachment failed the trial checks. Synthetic XInput fields preserved slot 3 when only slots 0 and 3 responded.
 
-The Mac virtual recorder wrote elapsed microseconds at its fixed 60 Hz step. Five timed synthetic recordings passed the observation review with synthetic absent entries and 1.52 s sampled overlap for each pair. A synthetic popup report stopped the review. Tests rejected short holds, incomplete captures, clock gaps and halved camera speed.
+The original Mac virtual recorder wrote elapsed microseconds at its fixed 60 Hz step. The two-pad shortcut fixture selected the second device on south release and wrote 250 samples at simulated 20 ms intervals through the same selection and timing code as the Windows recorder. Select first, both held, Start released first and then Select released produced one session Pause with no Mission. The reviewer rejected this file as live evidence. Five timed synthetic recordings passed the observation review with synthetic absent entries and 1.52 s sampled overlap for each pair. A synthetic popup report stopped the review. Tests rejected short holds, incomplete captures, clock gaps and halved camera speed.
 
 ## Not verified
 
@@ -83,7 +83,7 @@ The numeric mode skips selection and observes only the pinned pad for actions. N
 
 Shortcut recordings append `elapsed_us`, starting at zero and summing the intervals between samples before any camera time clamp. Live mode uses a monotonic clock. Timed live checks require 4.9–5.1 seconds of samples with increasing timestamps and gaps no larger than 100 ms. A gap failure needs a new recording.
 
-The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
+The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index. Append `pick` for the two-pad virtual trial. Both outputs are labeled `SDL_virtual`.
 
 ### Clint's eyes-on Play-Test
 
