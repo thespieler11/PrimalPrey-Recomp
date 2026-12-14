@@ -30,6 +30,11 @@ public class ClipReview extends GhidraScript {
         0x50a7be, 0x50a7dc, 0x50a7fd, 0x50a803, 0x50a84f, 0x50a858,
         0x50a85c, 0x50a8a2, 0x50a8a8, 0x50a9f8, 0x50a9ff, 0x50aa73,
         0x50aa7f, 0x50aa83, 0x50aaa5, 0x50aaa9, 0x50ab53, 0x50ab60,
+        0x4822ef, 0x482322, 0x482330, 0x4823c9, 0x482421, 0x410be1, 0x41c6e9,
+        0x4dc34d, 0x4dc6bc, 0x4dc6bf, 0x4dbbe6, 0x4dd8c0, 0x50a2f1,
+        0x48240b, 0x48241c, 0x4829d5, 0x4ddb60, 0x4ddb66, 0x4ddb6c,
+        0x4812c4, 0x481310, 0x4709bf, 0x408dc1, 0x4dbb5c, 0x4dbb65, 0x4dbbb6,
+        0x41c6da, 0x41cc31, 0x4dd8d3, 0x47ae48, 0x4dc46e, 0x4f367a, 0x4dcdd8,
         0x528fc8, 0x529473, 0x52948b, 0x5299a6, 0x5299b5, 0x529faf, 0x529fbc);
 
     private int reviewBlock(String label, int pc, int end) throws Exception {
@@ -120,6 +125,32 @@ public class ClipReview extends GhidraScript {
         reviewBlock("GroupIndex", 0x51ce88, 0x51d155);
         reviewBlock("Prepass", 0x512bb0, 0x512c9d);
         reviewBlock("EmitFaces", 0x5126e8, 0x512857);
+        reviewBlock("DisplayGate", 0x482182, 0x4821fd);
+        reviewBlock("OtherDisplay", 0x482282, 0x482370);
+        reviewBlock("DisplayObject", 0x487020, 0x487038);
+        reviewBlock("GetDisplay", 0x410bd0, 0x410be8);
+        reviewBlock("ParserDelete", 0x513a80, 0x513a9e);
+        reviewBlock("HuntEnable", 0x46e4af, 0x46e4c0);
+        reviewBlock("ModeReady", 0x4dc6b0, 0x4dc6ce);
+        reviewBlock("HuntPass", 0x50a280, 0x50a2f6);
+        reviewBlock("Cooperative", 0x482370, 0x482461);
+        reviewBlock("Restore", 0x482927, 0x4829f3);
+        reviewBlock("ParserRestore", 0x4ddb60, 0x4ddb70);
+        reviewBlock("ModeRelease", 0x48105b, 0x481063);
+        reviewBlock("DisplayCleanup", 0x480cca, 0x480cf3);
+        reviewBlock("ParserRelease", 0x405b7f, 0x405c25);
+        reviewBlock("ModeParser", 0x4811fd, 0x4814f3);
+        reviewBlock("SetParser", 0x4709aa, 0x4709cb);
+        reviewBlock("GetParser", 0x408db0, 0x408dc8);
+        reviewBlock("ParserCtor", 0x4db710, 0x4dbd8e);
+        reviewBlock("HuntRead", 0x41c68d, 0x41c6ec);
+        reviewBlock("HuntCall", 0x41cc27, 0x41cc34);
+        reviewBlock("HuntDispatch", 0x4dd8c0, 0x4dd8de);
+        reviewBlock("ModeReceiver", 0x47aca7, 0x47acb6);
+        reviewBlock("ModeSubmit", 0x47ae36, 0x47ae4b);
+        reviewBlock("ModeSelect", 0x4dc300, 0x4dc347);
+        reviewBlock("HuntAllocate", 0x4f3630, 0x4f36a1);
+        reviewBlock("HuntFree", 0x4dcdab, 0x4dcdde);
         println("Not verified");
         println("Runtime inputs, taken branches and execution history");
         println("Assumptions");

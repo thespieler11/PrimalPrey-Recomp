@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from clip_replay import edge_path
 
-from incident import child_scales, prior_polygon, shadow_slots
+from incident import child_scales, hunt_globals, prior_polygon, shadow_slots
 
 
 class ShadowStackTests(TestCase):
@@ -24,6 +24,24 @@ class ShadowStackTests(TestCase):
                 raise ValueError('not captured')
             return self.words[address]
         return shadow_slots(0x1AF850, 0x10002300, 0x20000000, word)
+
+    def test_hunt_global_coverage_and_mismatch(self):
+        words = {0x78EFD8: 41, 0x78EFD4: 73, 0x1AFC80: 73, 0x78F29C: 1, 0x78F2A0: 0}
+        def read(address):
+            if address not in words:
+                raise ValueError('absent')
+            return words[address]
+
+        lines = list(hunt_globals(42, read))
+        self.assertEqual(lines, ['Published parser vs hunt differs',
+                                 'Published display vs hunt matches',
+                                 'Display flag 0078F29C set', 'Display flag 0078F2A0 clear'])
+        words.clear()
+        self.assertTrue(all('unavailable' in line for line in hunt_globals(42, read)))
+        words.update({0x78EFD8: 0, 0x78F238: 44, 0x78F240: 81, 0x1AFC80: 73})
+        lines = list(hunt_globals(42, read))
+        self.assertIn('includes null', lines[0])
+        self.assertEqual(lines[2], 'Display setup packet vs hunt differs')
 
     def test_preceding_clip_writes_stop_before_saved_edi(self):
         # For a returning triangle with no upper copies, a rejected edge

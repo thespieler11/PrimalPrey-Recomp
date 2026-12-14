@@ -79,6 +79,32 @@ def check_frames(regs, captured, image, base):
     return loop_bp, index, points[:3]
 
 
+def hunt_globals(parser, word):
+    """Compare published objects to the active hunt without following any pointer."""
+    def optional(address):
+        try:
+            return word(address)
+        except ValueError:
+            return None
+
+    def relation(label, expected, actual):
+        if expected is None or actual is None:
+            return f'{label} unavailable'
+        if not expected or not actual:
+            return f'{label} includes null'
+        return f'{label} ' + ('matches' if actual == expected else 'differs')
+
+    display = optional(0x1AFC80)
+    yield relation('Published parser vs hunt', parser, optional(0x78EFD8))
+    yield relation('Published display vs hunt', display, optional(0x78EFD4))
+    if optional(0x78F238) == 0x2C:
+        yield relation('Display setup packet vs hunt', display, optional(0x78F240))
+    for address in (0x78F29C, 0x78F2A0):
+        value = optional(address)
+        state = {None: 'unavailable', 0: 'clear', 1: 'set'}.get(value, 'unexpected value')
+        yield f'Display flag {address:08X} {state}'
+
+
 def upper_history(word):
     """Check surviving global coordinates before the December faulting read."""
     def values(*addresses):
@@ -493,6 +519,8 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         raise ValueError('Producer residue mismatch')
     print(f'Projection matrix {matrix:08X}, nested producer residue at {residue:08X}')
 
+    for line in hunt_globals(renderer, word):
+        print(line)
     for line in upper_history(word):
         print(line)
     prior, previous = prior_polygon(regs, loop_bp, index, word)
@@ -649,6 +677,7 @@ def analyze(lab=LAB, heap=None):
     if heap is not None:
         print('Additional evidence must belong to this same exception with unchanged storage.')
     print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
+    print('Display comparisons assume intact hunt locals and globals. No focus timeline is inferred.')
     print('Upper history requires zero-fill, positive limits, completed prior calls and no other writers.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
     print('Exception controls describe only the fault. SSE residue requires unchanged registers.')

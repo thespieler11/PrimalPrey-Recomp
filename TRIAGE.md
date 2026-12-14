@@ -105,7 +105,7 @@ Read `Report.wer` under `C:\ProgramData\Microsoft\Windows\WER\ReportArchive\AppC
 
 ## Not verified
 
-No foreground timeline exists for this crash. Alt-Tab or another app stealing focus is Clint's recollection, unconfirmed. The dump lacks the clipping object's limit and the upstream vertex buffers. The origin of the extreme coordinates, runtime virtual dispatch, exact shadow type, active mission, render resolution and exclusive presentation mode remain open. No symbols identify source names. Older WER signatures alone cannot supply access direction, caller chain, historical settings or binary hash equality. The old menu session provides no gameplay evidence.
+No foreground timeline exists for this crash. The [display recovery review](Docs/stability/DISPLAY_RECOVERY.md) separates a pending restore from parser replacement and identifies a four-byte check for changed publication. Alt-Tab or another app stealing focus is Clint's recollection, unconfirmed. The dump lacks the clipping object's limit and the upstream vertex buffers. The origin of the extreme coordinates, runtime virtual dispatch, exact shadow type, active mission, render resolution and exclusive presentation mode remain open. No symbols identify source names. Older WER signatures alone cannot supply access direction, caller chain, historical settings or binary hash equality. The old menu session provides no gameplay evidence.
 
 ## Assumptions
 
