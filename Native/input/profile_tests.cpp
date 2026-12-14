@@ -158,6 +158,70 @@ void triggerEvents() {
     CHECK(tick().pressed.none());
 }
 
+void toggles() {
+    const auto walk = index(Action::Walk), crouch = index(Action::Crouch);
+    for (unsigned mask = 0; mask < 4; ++mask) {
+        ControllerSession s(device);
+        ControllerProfile draft;
+        draft.toggleWalk = (mask & 1) != 0;
+        draft.toggleCrouch = (mask & 2) != 0;
+        draft.sticks.swapSticks = true;
+        draft.bindings[0] = Action::Walk; // shared with R3
+        draft.bindings[9] = Action::Crouch; // shared with east
+        s.setProfile(draft);
+        auto pad = centered();
+        const auto tick = [&] { return s.update(device, pad, dt).gameplay; };
+        tick();
+        CHECK(s.resume());
+        tick();
+        pad.buttons.set(index(Control::R3)).set(index(Control::East));
+        const auto first = tick();
+        CHECK(first.pressed[walk] && first.pressed[crouch] && first.held == first.pressed);
+        pad.buttons.set(index(Control::South));
+        pad.lt = 1;
+        CHECK(tick().pressed.none());
+        pad.buttons.reset();
+        pad.lt = 0;
+        const auto released = tick();
+        CHECK(released.held[walk] == draft.toggleWalk && released.held[crouch] == draft.toggleCrouch);
+        s.noteButtonPress(device, Control::South);
+        s.noteTrigger(device, Control::LT, 1);
+        s.noteTrigger(device, Control::LT, 0);
+        const auto second = tick();
+        CHECK(second.pressed[walk] && second.pressed[crouch] && second.held.none());
+        CHECK(tick().held.none());
+        s.noteButtonPress(device, Control::South);
+        s.noteButtonPress(device, Control::East);
+        tick();
+        pad.buttons.set(index(Control::LB));
+        CHECK(tick().held.none());
+        pad.buttons.reset();
+        s.noteButtonPress(device, Control::East); // cancel wheel, never toggle
+        CHECK(tick().pressed.none());
+        CHECK(tick().held == released.held);
+        pad.buttons.set(index(Control::Back)).set(index(Control::Start));
+        const auto pause = tick();
+        CHECK(pause.requestPause && pause.held.count() == 1 && pause.held[index(Action::Pause)]);
+        pad.buttons.reset();
+        tick();
+        CHECK(s.resume());
+        tick();
+        CHECK(tick().held.none());
+        for (int reason = 0; reason < 3; ++reason) {
+            s.noteButtonPress(device, Control::R3);
+            s.noteButtonPress(device, Control::East);
+            CHECK(tick().held == released.held);
+            if (reason == 0) { s.setActive(false); s.setActive(true); }
+            if (reason == 1) { s.invalidate(device); s.select(device); }
+            if (reason == 2) s.setProfile(draft);
+            tick();
+            CHECK(s.resume());
+            tick();
+            CHECK(tick().held.none());
+        }
+    }
+}
+
 void sharedAction() {
     ControllerSession s(device);
     auto config = s.profile();
@@ -199,6 +263,7 @@ int main() {
     remapEveryRoute();
     thresholdRanges();
     triggerEvents();
+    toggles();
     sharedAction();
     return failures ? 1 : 0;
 }

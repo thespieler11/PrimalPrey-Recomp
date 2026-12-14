@@ -52,7 +52,7 @@ std::uint32_t checksum(std::string_view bytes) {
     return value;
 }
 
-std::string encode(const ControllerProfile& p, int version = 3) {
+std::string encode(const ControllerProfile& p, int version = 4) {
     p.validate();
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
@@ -72,6 +72,9 @@ std::string encode(const ControllerProfile& p, int version = 3) {
     if (version >= 3)
         stream << "MoveCurve " << index(p.sticks.moveCurve) << '\n'
                << "LookCurve " << index(p.sticks.lookCurve) << '\n';
+    if (version >= 4)
+        stream << "ToggleWalk " << p.toggleWalk << '\n'
+               << "ToggleCrouch " << p.toggleCrouch << '\n';
     for (std::size_t i = 0; i < routeCount; ++i)
         stream << routes[i].name << ' ' << label(p.bindings[i]) << '\n';
     const auto body = stream.str();
@@ -93,7 +96,7 @@ ControllerProfile readFile(const fs::path& file) {
     };
     int version;
     field("PP-Controller", version);
-    require(version >= 1 && version <= 3, "Unsupported controller profile version");
+    require(version >= 1 && version <= 4, "Unsupported controller profile version");
     ControllerProfile p;
     field("MoveDeadzone", p.sticks.moveDeadzone);
     field("LookDeadzone", p.sticks.lookDeadzone);
@@ -113,6 +116,10 @@ ControllerProfile readFile(const fs::path& file) {
         field("LookCurve", look);
         p.sticks.moveCurve = static_cast<StickCurve>(move);
         p.sticks.lookCurve = static_cast<StickCurve>(look);
+    }
+    if (version >= 4) {
+        field("ToggleWalk", p.toggleWalk);
+        field("ToggleCrouch", p.toggleCrouch);
     }
     for (std::size_t i = 0; i < routeCount; ++i) {
         std::string name;

@@ -16,6 +16,8 @@ The synthetic menu recovered from RT resting at .47. After adjusting LT to 30% p
 
 The [virtual SDL test](../../Native/input/monitor.cpp) measured a drifting left stick near .30, predicted zero movement with the draft .35 deadzone, and measured full upward look and LT before Apply. [Synthetic XInput](../../Native/input/driver_tests.cpp) reached Test during drift and lost the readings on slot loss. Menu tests checked trigger hysteresis, peak reset, inverted and swapped draft response, Select and Start blocking reset, and interruption.
 
+[Profile tests](../../Native/input/profile_tests.cpp) exercised all four Walk and Crouch mode combinations, shared sources, swapped clicks, brief trigger presses, wheel cancellation and reset on interruption. A version 3 migration fixture matched a previous default Mac save byte for byte.
+
 ## Not verified
 
 There is no rendered settings screen, physical controller test, approved gameplay integration or Steam observation here. File tests ran on Mac. A simulated interrupted write does not establish power-loss durability or Windows filesystem behavior. No process crash or real loss of power was induced. The checksum detects accidental changes and offers no authentication. Legacy action IDs still await review on EVE.
@@ -44,6 +46,12 @@ There is no rendered settings screen, physical controller test, approved gamepla
 
 The [route table](../../Native/input/controller_profile.hpp) separates 11 direct controls with held state from 15 radial release positions. The two radial pages can exchange assignments. Held and one-shot actions cannot exchange timing. Multiple direct controls bound to one action produce one edge until all release. Swapping sticks moves the click bindings with their functions. East always cancels a wheel. The menu keeps fixed inputs even when the gameplay bindings change.
 
+### Walk and Crouch
+
+Hold follows physical input. Toggle keeps the action active until the next press. Both default to Hold. The mode belongs to the action, so it follows a remap. Multiple bindings still produce just one press until released. When consuming the session frame, use `gameplay.held` as the requested state. The `pressed` bit still marks each accepted physical press, including a press to turn a toggle off. Do not toggle again in the game.
+
+Wheels and recentering suppress output. They leave an existing toggle unchanged, and east cancelling the wheel cannot change Crouch. Pause, opening Controls, an interruption, changing profiles and losing selection clear both active states. Only the preferences persist. The original game's treatment of Walk and Crouch still needs a separate review.
+
 ### Stick response
 
 Move Curve and Look Curve use left and right to choose Linear, Quadratic or Cubic independently. Both default to Linear. After the deadzone, the chosen curve uses the remaining fraction of travel, its square or its cube. At half travel this gives 50%, 25% or 12.5% output. All three preserve direction and full speed. Curves follow movement and camera when swapping sticks. Menu navigation stays linear and the wheel uses the stick’s physical radius. A zero camera speed still requires centering the camera stick before arming.
@@ -65,6 +73,6 @@ Release all digital buttons to enable Start and Settings on attachment. Stick or
 
 ### Storage and rollback
 
-Version 3 adds MoveCurve and LookCurve (0 linear, 1 quadratic, 2 cubic) to the six stick settings, four trigger percentages and 26 named assignments. Versions 1 and 2 load with linear response. Version 1 also uses the original trigger defaults. The next Apply publishes version 3 in a new generation. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
+Version 4 adds ToggleWalk and ToggleCrouch (0 Hold, 1 Toggle). Versions 1–3 read as Hold. Version 3 added MoveCurve and LookCurve (0 linear, 1 quadratic, 2 cubic) to the six stick settings, four trigger percentages and 26 named assignments. Versions 1 and 2 load with linear response. Version 1 also uses the original trigger defaults. The next Apply publishes version 4 in a new generation. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
 
 To restore an earlier generation, load it with `loadProfile(root, number)`, review the result, then use `saveProfile(root, older.profile)` and `session.setProfile(saved.profile)` on the returned copy. This preserves the later generation for reversal. Never point the profile store at legacy configuration files.

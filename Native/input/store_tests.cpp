@@ -74,6 +74,20 @@ void run(const fs::path& root) {
     saveProfile(legacy, migrated.profile);
     check(read(previous) == v2 && read(legacy / "pad-profile-4" / "controls.txt") == bytes,
           "Migration changed version 2 data");
+    auto v3 = bytes;
+    v3.replace(0, 15, "PP-Controller 3");
+    v3.erase(v3.find("ToggleWalk"), v3.find("South") - v3.find("ToggleWalk"));
+    v3.replace(v3.find("FNV1a"), std::string::npos, "FNV1a 3315060862\n");
+    const auto curves = legacy / "pad-profile-5" / "controls.txt";
+    check(fs::create_directory(curves.parent_path()), "Legacy path collision");
+    write(curves, v3);
+    const auto prior = loadProfile(legacy, 5);
+    for (const auto& olderProfile : {restored.profile, migrated.profile, prior.profile})
+        check(!olderProfile.toggleWalk && !olderProfile.toggleCrouch, "Legacy profile enabled toggles");
+    saveProfile(legacy, prior.profile);
+    check(read(curves) == v3 && read(legacy / "pad-profile-6" / "controls.txt") == bytes,
+          "Migration changed version 3 data");
+    draft.toggleWalk = true;
     draft.sticks = {.31111112f, .95f, 1079.775f, 0, true, true, StickCurve::Quadratic, StickCurve::Cubic};
     draft.triggers = {{15, 35}, {65, 90}};
     draft.bindings[3] = Action::Secondary;
@@ -82,6 +96,7 @@ void run(const fs::path& root) {
     auto scan = scanProfiles(root);
     check(scan.latest && scan.latest->generation == 2 && !scan.skipped, "Wrong generation after restart");
     const auto& p = scan.latest->profile;
+    check(p.toggleWalk && !p.toggleCrouch, "Walk and Crouch settings changed");
     check(p.triggers.left.release == 15 && p.triggers.left.press == 35 &&
           p.triggers.right.release == 65 && p.triggers.right.press == 90, "Thresholds changed");
     check(p.sticks.moveCurve == StickCurve::Quadratic && p.sticks.lookCurve == StickCurve::Cubic,
@@ -107,7 +122,9 @@ void run(const fs::path& root) {
         edited.replace(edited.find(before), before.size(), after);
         corrupt(edited);
     };
-    change("PP-Controller 3", "PP-Controller 4");
+    change("PP-Controller 4", "PP-Controller 5");
+    change("ToggleWalk 0", "ToggleWalk 2");
+    change("ToggleCrouch 0", "ToggleCrouch 1");
     change("MoveCurve 0", "MoveCurve -1");
     change("LookCurve 0", "LookCurve 3");
     change("RTRelease 40", "RTRelease 55");

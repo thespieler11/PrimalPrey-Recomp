@@ -59,6 +59,7 @@ void ControllerSession::interrupt() {
     paused_ = true;
     pauseReady_ = false;
     pendingMission_ = recentering_ = false;
+    toggled_.reset();
     queued_.reset();
     wheel_ = Wheel::None;
     mapper_.reset();
@@ -221,6 +222,16 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     frame.pressed.set(mission, pendingMission_ && !down(Control::Back));
     frame.held.reset(mission);
     pendingMission_ = down(Control::Back);
+
+    // Only routed gameplay presses can change a toggle. Keep the mapper's
+    // physical edges intact so shared controls still require release.
+    const auto toggle = [&](Action action) {
+        const auto bit = index(action);
+        if (frame.pressed[bit]) toggled_.flip(bit);
+        frame.held.set(bit, toggled_[bit]);
+    };
+    if (profile_.toggleWalk) toggle(Action::Walk);
+    if (profile_.toggleCrouch) toggle(Action::Crouch);
     out.gameplay = frame;
     return out;
 }

@@ -68,6 +68,7 @@ private:
     bool pauseReady_ = false, digitalMenu_ = true;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
     Buttons queued_;
+    Actions toggled_; // Walk and Crouch only, never persisted
 };
 
 } // namespace pp::input
