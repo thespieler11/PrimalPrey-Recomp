@@ -1,0 +1,51 @@
+# Testing the child scale from two matrix words
+
+## Verified
+
+The game explicitly selects 24-bit x87 arithmetic during initialization. This gives the [single-precision model](CHILD_PROJECTION.md#how-large-would-the-dimensions-have-to-be) a basis in the image. Under that model the six recorded words constrain **both translation components**, even without knowing the child, its dimensions or its input vertices.
+
+### Which precision does the image request?
+
+The first-use path at 0047094F checks bit zero at 0078EF00 and calls 0046F9B7 with ECX = 0078EFC8. The call at 0046FA4F goes to 00470C0B. It calls CPU detection at 005B8060, uses its result to select math routines at 005B8490, then calls 005BA320.
+
+- The return path at 005B833D initializes the FPU, stores the control word, clears bits 8 and 9 with FCFF at 005B8349 and reloads it at 005B834E.
+- At 005BA33A the sine table routine saves the incoming control word before resetting the FPU. At 005BA422/28 it clears those same bits in the saved word and reloads it. This chooses a 24-bit significand. The second mask leaves rounding control intact. The first reset supplies nearest-even rounding on the reviewed path.
+- This occurs separately from the earlier CRT call through 0059B582 to the imported MSVCRT `_controlfp`. A startup default alone does not settle the precision during projection.
+
+[Headless P-code](ghidra/ClipReview.java) confirms the mask, loads and two final floating additions. Ghidra grouped four WAIT prefixes with FNINIT or FNSTCW where Capstone decoded separate instructions. After accounting for those four splits, all 3,256 Ghidra starts across 41 blocks matched. This checks operand selection, without simulating x87 runtime state.
+
+### Two more dwords if the point data matches
+
+Only after the [first decision](DECEMBER_CAUSE.md#smallest-read-only-decision-on-eve), and only with matching coverage, use the matrix pointer at 001AFB14 = 0E8B79B0. Read **0E8B79E0 and 0E8B79E4** as little-endian binary32 translations Tx and Ty. On another occurrence derive the matrix from the validated frame. The producer adds these at 005125DC/F6. Recursion forwards the matrix unchanged. The archived December dump lacks these eight bytes.
+
+| Dimension sign | Coarsest compatible grid for normalized inputs | Fitting rounded dimension minus one on that grid | Necessary translation interval |
+| --- | --- | --- | --- |
+| Positive X | 2⁻¹⁷ | 1416560896, 1416575232, 1835623040 | −128 < Tx < 129 |
+| Negative X | 2⁻¹⁶ | −1303384832 | −256 < Tx < 257 |
+| Positive Y | 2⁻¹⁵ | 611074944 | −512 < Ty < 513 |
+| Negative Y | None | Already excluded by Y₁ spacing | None |
+
+An out-of-interval value rejects that row. In particular **Tx ≤ −256 or Tx ≥ 257, or Ty ≤ −512 or Ty ≥ 513** rules out one unchanged emitter under this model. Values inside both intervals leave the question open. The listed scales apply only on the coarsest compatible grid. Finer grids admit many more. No scale here was recovered from memory.
+
+### Why translation matters
+
+Immediately before either final addition the running dot product has already been rounded to a 24-bit significand. Translation comes from a binary32 word. For a power of two B, any such operand of magnitude at least B is a multiple of B × 2⁻²³. If translation is at most −B or at least B+1, the other operand must also have magnitude at least B to yield a positive result below one. The sum then lies on that grid. Rounding cannot introduce finer bits. A larger result can still be clamped, so the check always permits the exact stored clamp separately. Zero fails all six words.
+
+Run `~/.local/re-venv/bin/python -B Docs/stability/clip_grid.py`. The [checker](clip_grid.py) intersects the first output's rounding interval with every candidate grid input to enumerate rounded scales. For each scale it intersects the other two intervals with the grid and clamp. It checks the next coarser grid is empty, which excludes all coarser subsets, then forward-evaluates each fit. For example a positive X with B = 128 would require a 2⁻¹⁶ grid. That grid has no fit. An independent local C calculation scanned the 16,777,217 binary32 scales from 2²⁹ through 2³¹ for each row with a fit. It tried the floor and ceiling of each target-to-scale ratio on the given grid and the clamp. It returned the same five scales and zero coarser fits. No game code ran.
+
+### A much tighter check if face 607 is confirmed
+
+If the [two counters and closure](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) assign the published scratch to 607, ask if **both faces** could have come from one unchanged scale. This requires the positive X row. A negative product would need to reach almost 2³² in magnitude to leave a small positive low word, beyond the clamp. The small X values 25 and 26 require normalized components below 2⁻²⁴. The small Y values 74 and 75 require components below 2⁻²³.
+
+- For X, if Tx ≤ −1/128 or Tx ≥ 1/128 + 2⁻²⁴, the two operands have magnitudes at least 1/128. The input spacing is at least 2⁻³⁰. The minimum compatible positive scale after doubling exceeds 2.17 billion, so distinct products differ by more than 2.02. Rounding at 25–27 changes each by less than 0.000002. Two truncations cannot give 25 and 26.
+- For Y, use Ty ≤ −1/64 or Ty ≥ 1/64 + 2⁻²³. The grid is at least 2⁻²⁹ and the doubled scale exceeds 1.12 billion. Distinct products differ by more than 2.08 before rounding. This excludes 74 and 75 together.
+
+Either failed condition separates the two faces under the projection assumptions. A change of emitter is one explanation. Changed storage, indices or stale scratch could also break the premise.
+
+## Not verified
+
+No local dump, runtime control word, historical thread identity, matrix translation, face 607 attribution, actual dimensions or vertex data. Other initialization, callbacks or libraries might change precision or rounding. The reported exception floating save area was filled with AA. A control word from another thread or later context cannot establish precision during conversion.
+
+## Assumptions
+
+One unchanged emitter per comparison, ordinary 2× getters, finite arithmetic, 24-bit nearest-even x87 operations, the reviewed clamp and wide truncation followed by the low dword store. This constrains the child-scale explanation. A failed check alone cannot establish invalid indices.

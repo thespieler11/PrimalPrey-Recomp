@@ -12,6 +12,8 @@ public class ClipReview extends GhidraScript {
         0x528d14, 0x528d21, 0x528d3c, 0x528d44, 0x528db3, 0x528dc2, 0x528dca,
         0x528ddc, 0x528ddf, 0x5290ed, 0x5290f4, 0x529105, 0x529107,
         0x5297b5, 0x529824, 0x529c40, 0x529c58, 0x529c8f, 0x529c90,
+        0x5b8349, 0x5b834e, 0x5ba33b, 0x5ba422, 0x5ba428,
+        0x5125dc, 0x5125f6, 0x512678, 0x51269d, 0x5126ab,
         0x528fc8, 0x529473, 0x52948b, 0x5299a6, 0x5299b5, 0x529faf, 0x529fbc);
 
     private int reviewBlock(String label, int pc, int end) throws Exception {
@@ -63,6 +65,12 @@ public class ClipReview extends GhidraScript {
         reviewBlock("BaseSave", 0x529310, 0x52932c);
         reviewBlock("QuadGather", 0x529b53, 0x529c9a);
         reviewBlock("QuadSave", 0x529595, 0x5295b1);
+        reviewBlock("FirstUse", 0x47094f, 0x470994);
+        reviewBlock("InitCall", 0x46f9b7, 0x46fa54);
+        reviewBlock("MathSetup", 0x470c0b, 0x470c49);
+        reviewBlock("Precision", 0x5b833d, 0x5b8358);
+        reviewBlock("Sine", 0x5ba320, 0x5ba434);
+        reviewBlock("Project", 0x512570, 0x5126e8);
         reviewBlock("Root", 0x512e30, 0x5131e8);
         reviewBlock("Fill", 0x529457, 0x529595);
         reviewBlock("Scan", 0x50aa89, 0x50ac17);
