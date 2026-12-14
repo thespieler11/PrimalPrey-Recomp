@@ -138,6 +138,18 @@ class RetryTests(unittest.TestCase):
             prepare(path, "xinput")
         self.assertFalse(list(path.parent.glob("retry-*.csv")))
 
+    def test_mixed_capture_cannot_be_retained_or_retried(self):
+        path = create()
+        timeout(path)
+        for run in ("pad-2", "pad-3"):  # retained and timed out
+            for name in ("buttons.partial", "recovery.partial", "buttons.csv", "recovery.csv"):
+                flag = path.parent / run / name
+                flag.write_bytes(b"fixture")
+                with self.subTest(run=run, name=name), self.assertRaisesRegex(ValueError, name):
+                    prepare(path, "xinput")
+                flag.rename(path.parent / (run + "-" + name))
+        self.assertFalse(list(path.parent.glob("retry-*.csv")))
+
     def test_block_unsafe_or_incomplete_attempts(self):
         path = create()
         timeout(path)

@@ -4,6 +4,8 @@
 
 ### Offline replay without a controller
 
+The [recording integrity checks](evidence/capture-integrity.md) reject a completed trial if its folder also contains a stop, timeout, pending pick, partial recording or another monitor mode's capture. Keep each original run directory intact. A conflicting folder needs investigation before a new trial.
+
 The [series marker checks](evidence/series-markers.md) compare each available `pick.ready` with the recording backend and the trial on the observation sheet. Offline timing fixtures require a marker on every isolated trial. Human reviews label individual recordings without one.
 
 The [paired replay diagnostic](evidence/paired-replay.md) now compares the two synthetic recordings sample by sample after each passes its own checks. Use matching fixture runs only. Independent human trials use the observation sheets and have separate clocks.

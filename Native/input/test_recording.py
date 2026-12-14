@@ -181,14 +181,15 @@ class RecordingTests(unittest.TestCase):
         self.assertIn(b"retained pick.ready", result.stderr)
         self.assertEqual(len(list(directory.glob("pad-*"))), 8)
         sheet.write_bytes(content)
-        for marker in ("stop.txt", "pick.timeout", "pick.pending"):
+        for marker in ("stop.txt", "pick.timeout", "pick.pending", "input.partial",
+                       "recovery.partial", "buttons.partial", "recovery.csv", "buttons.csv"):
             flag = directory / "pad-1" / marker
             flag.write_text("fixture")
             result = subprocess.run(command, capture_output=True)
             self.assertEqual(result.returncode, 1)
             self.assertIn(b"incomplete retained run", result.stderr)
             self.assertEqual(len(list(directory.glob("pad-*"))), 8)
-            flag.rename(directory / marker)
+            flag.rename(directory / (marker + ".fixture"))
         wrong = directory / sheet.name.replace("virtual", "xinput")
         wrong.write_bytes(content)
         self.assertEqual(subprocess.run(command[:-1] + [wrong], capture_output=True).returncode, 1)

@@ -5,7 +5,7 @@ from itertools import groupby
 from pathlib import Path
 import sys
 
-from monitor_csv import centered, check_endpoint, read_rows, require
+from monitor_csv import centered, check_endpoint, read_rows, require, require_completed_capture
 
 # Control and Action bit positions from input.hpp, in physical trial order.
 # The raw mapper handles only Crouch, Walk, Help and Settings on this route.
@@ -64,6 +64,7 @@ def review(path, keyboard, routing):
     require(routing not in ("changed", "duplicate"), "mode change or duplicate input, stop testing")
     require(keyboard == "absent" and routing == "controller", "need both observations")
     require(path.name == "buttons.csv", "use a completed buttons.csv")
+    require_completed_capture(path)
     endpoint = check_buttons(read_rows(path))
     print(path.parent.name, *endpoint, "12 positions matched, both wheels cancelled, Settings last.")
     print("Observer reported controller mode, no duplicates and no keyboard popup.")

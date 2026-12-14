@@ -28,6 +28,17 @@ class TimingTests(unittest.TestCase):
         self.assertIn("paired samples matched", out.getvalue())
         self.assertIn("Physical gestures, live Steam routing", out.getvalue())
 
+        # A partial from another monitor mode invalidates this folder even
+        # when both complete CSVs still agree. Leave the recording untouched.
+        exists = Path.exists
+        for marker in (x / "pad-5/buttons.partial", s / "pad-12/input.partial"):
+            out = io.StringIO()
+            with self.subTest(marker=marker.name), redirect_stdout(out), \
+                    patch.object(Path, "exists", lambda path: path == marker or exists(path)):
+                with self.assertRaisesRegex(ValueError, marker.name):
+                    replay_trials.main(x, s)
+                self.assertEqual(out.getvalue(), "")
+
         for trial, field, value, reason in (
             (5, "elapsed_us", None, "together sample .*elapsed_us"),
             (1, "rx", ".11", "select sample .*rx"),

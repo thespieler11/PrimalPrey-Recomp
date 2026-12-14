@@ -7,7 +7,7 @@ import sys
 
 from check_recovery import check_sequence, read_capture
 from check_trials import ALL_TRIALS, check_run
-from monitor_csv import MOTION, read_pick_marker, read_rows, require
+from monitor_csv import MOTION, read_pick_marker, read_rows, require, require_completed_capture
 
 
 @dataclass
@@ -67,10 +67,11 @@ def replay(folder, source):
     device = None
     for capture in captures:
         run = capture.parent
-        for marker in ("pick.timeout", "stop.txt", "input.partial", "recovery.partial"):
-            require(not (run / marker).exists(), f"{source} {run.name} has {marker}")
+        try:
+            require_completed_capture(capture)
+        except ValueError as error:
+            raise ValueError(f"{source} {run.name} {error}") from error
         if capture.name == "recovery.csv":
-            read_pick_marker(run, source, ())
             require("recovery" not in results, f"{source} repeated recovery")
             samples = read_capture(capture)
             picks, overlap = check_sequence(samples, source)

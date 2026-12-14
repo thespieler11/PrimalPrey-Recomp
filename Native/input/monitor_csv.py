@@ -32,6 +32,28 @@ def read_rows(path):
         return list(reader)
 
 
+def require_single_capture(path):
+    """Recording creates a fresh folder for each input, button or recovery run."""
+    for stem in ("input", "buttons", "recovery"):
+        if stem != path.stem:
+            for suffix in (".csv", ".partial"):
+                name = stem + suffix
+                require(not (path.parent / name).exists(), f"conflicting capture {name}")
+
+
+def require_completed_capture(path):
+    folder = path.parent
+    require(not (folder / "stop.txt").exists(), "audit stopped, inspect stop.txt")
+    require(not (folder / "pick.timeout").exists(), "south pick timed out, inspect pick.timeout")
+    require(not (folder / "pick.pending").exists(), "unfinished pick.pending")
+    if path.stem != "input":
+        require(not (folder / "pick.ready").exists(), f"unexpected pick.ready during {path.stem}")
+    partial = path.with_suffix(".partial")
+    require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
+    require_single_capture(path)
+    require(path.suffix == ".csv" and path.is_file(), f"missing {path.stem}.csv")
+
+
 def read_pick_marker(folder, source, trials, *, timeout=False):
     """Check the cue from Recording::pickReady. Standalone picks have no cue."""
     require(not (folder / "pick.pending").exists(), f"{folder.name} has unfinished pick.pending")

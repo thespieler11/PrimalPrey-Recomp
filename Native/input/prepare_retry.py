@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from check_trials import ALL_TRIALS, BACKENDS, check_run, load_sheet
-from monitor_csv import GestureError, ROUTED, read_pick_marker, read_rows, require
+from monitor_csv import GestureError, ROUTED, read_pick_marker, read_rows, require, require_single_capture
 
 
 def prepare(path, backend):
@@ -38,6 +38,7 @@ def prepare(path, backend):
         partial = folder / "input.partial"
         marker = folder / "pick.timeout"
         capture = folder / "input.csv"
+        require_single_capture(capture)
         read_pick_marker(folder, source, (name,), timeout=marker.exists())
         if partial.exists() or marker.exists():
             require(not timeout and not capture.exists() and marker.is_file() and partial.is_file()

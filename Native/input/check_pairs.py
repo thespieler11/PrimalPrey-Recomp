@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 import sys
 
-from monitor_csv import GestureError, check_endpoint, centered, read_pick_marker, read_rows, require
+from monitor_csv import (GestureError, check_endpoint, centered, read_pick_marker, read_rows,
+                         require, require_completed_capture)
 
 # Control and Action positions in input.hpp, serialized by monitor.cpp.
 SELECT, START = 0x20, 0x10
@@ -156,6 +157,7 @@ def check_files(paths, review):
             current = check_trial(trial, rows, require_session=review)
             if review:
                 require("elapsed_us" in rows[0], "keyboard review needs a timed shortcut recording")
+                require_completed_capture(path)
                 read_pick_marker(path.parent, current[0], (trial,))
             require(endpoint in (None, current), "different backend or selection across trials")
             endpoint = current

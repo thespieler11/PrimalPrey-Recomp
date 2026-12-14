@@ -7,7 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from check_buttons import review as review_buttons
 from check_pairs import check_files
+from check_recovery import check_live
 from check_trials import ALL_TRIALS, check_run, review
 from monitor_csv import MOTION, ROUTED
 from test_pairs import STEPS, timed
@@ -66,6 +68,38 @@ def fixture(parent, sdl=False):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_conflicting_recording_files_never_pass_review(self):
+        sheet = fixture(Path(tempfile.mkdtemp(prefix="mixed captures ", dir=Path.cwd())))
+        paths = {trial: sheet.parent / f"pad-{i}/input.csv" for i, trial in enumerate(STEPS)}
+        pair = paths["together"]
+        recovery_run = sheet.parent / "pad-8/recovery.csv"
+        buttons = sheet.parent / "pad-9/buttons.csv"
+        buttons.parent.mkdir()
+        buttons.write_bytes(b"")  # reject markers before parsing any button samples
+        for run, check, markers in (
+            (pair, lambda: check_files(paths, review=True),
+             ("stop.txt", "pick.timeout", "input.partial", "recovery.partial", "buttons.csv")),
+            (pair, lambda: review(sheet), ("buttons.partial", "recovery.csv")),
+            (recovery_run, lambda: check_live(recovery_run),
+             ("pick.timeout", "pick.pending", "pick.ready", "input.csv", "buttons.partial")),
+            (buttons, lambda: review_buttons(buttons, "absent", "controller"),
+             ("stop.txt", "pick.timeout", "pick.pending", "pick.ready", "buttons.partial", "input.csv")),
+        ):
+            for marker in markers:
+                flag = run.parent / marker
+                flag.write_bytes(b"PRIVATE")
+                out = io.StringIO()
+                with self.subTest(run=run.name, marker=marker), redirect_stdout(out):
+                    with self.assertRaisesRegex(ValueError, marker) as caught:
+                        check()
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertNotIn("PRIVATE", str(caught.exception))
+                flag.rename(sheet.parent / (run.parent.name + "-" + marker))
+        # The untouched standalone inputs still qualify without a series cue.
+        with redirect_stdout(io.StringIO()):
+            check_files(paths, review=True)
+            review(sheet)
+
     def test_series_cues_match_both_sheets_before_reporting(self):
         first = fixture(Path(tempfile.mkdtemp(prefix="cue x ", dir=Path.cwd())))
         second = fixture(Path(tempfile.mkdtemp(prefix="cue s ", dir=Path.cwd())), True)

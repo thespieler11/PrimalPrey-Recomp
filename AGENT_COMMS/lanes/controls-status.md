@@ -180,6 +180,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Wheel boundary diagnostic](../../Docs/controls/evidence/wheel-edges.md) reproduced 120 wrong releases per backend under deliberate one-degree wobble. With a three-degree margin each backend recorded zero wrong releases and previews. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
 - Local captures include `Native/input/build/eve-sdl/timed recordings o72liyei/diagnostic.md` and `Native/input/build/eve-sdl/wheel-edges-after-ce57f0d8efd44d98b092caf62b96bcd6.txt`. No visual capture.
 
+### Overnight recording integrity follow-up
+
+- Started 26 commits ahead of main and zero behind. Archived and fresh offline reviews each passed 18 trials and 1,552 paired samples. All 18 CSV hashes matched. No physical input, Steam edits or game launch.
+- [Recording integrity diagnostic](../../Docs/controls/evidence/capture-integrity.md) covers 12 previously accepted conflicts and six button-sweep diagnostics. The reviewers now reject all 18 conflicts. Retry planning and native retry startup also reject mixed folders. Passed 10 default and 11 SDL CTest checks plus nine timing and virtual recording tests.
+- Local diagnostics include `Native/input/build/eve-sdl/timed recordings ytu2rler/diagnostic.md` and `Native/input/build/eve-sdl/capture-integrity-recording-7a2a02a03c6a439ea4eba7f467d99907.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
