@@ -60,6 +60,36 @@ class ShadowStackTests(TestCase):
             self.assertLessEqual(0x1AF7A8 + 8*(emitted+1), 0x1AF7D8)
         self.assertEqual(max(counts), 5)
 
+    def test_closure_and_nonempty_polygon_classes(self):
+        # Two negatives, zero, two inside values, equality and above.
+        # Equality and greater-than are distinct at both X boundaries.
+        counts = set()
+        for xs in product((-2, -1, 0, 1, 2, 3, 4), repeat=3):
+            out = []
+            for a, b in zip(xs, xs[1:]+xs[:1]):
+                path = edge_path(a, b, 3)
+                if 'upper' in path:
+                    break
+                if path == 'lower':
+                    out.append(0)
+                    if a < b:
+                        out.append(b)
+                elif path == 'inside':
+                    out.append(b)
+            else:
+                count = len(out)
+                counts.add(count)
+                if count == 5:
+                    self.assertEqual(out[0], 0)
+                if count:
+                    # Anything shorter would copy its first X into the
+                    # second or third slot. Longer polygons include zero.
+                    writes = out + out[:1]
+                    if all(writes[:4]) and len(set(writes[:3])) == 3:
+                        self.assertEqual(count, 3)
+                        self.assertEqual(out, [xs[1], xs[2], xs[0]])
+        self.assertEqual(counts, {0, 3, 4, 5})
+
     def test_matches(self):
         self.assertEqual(self.read(), {
             'root ordinal': 16, 'candidate record base': 0x10000000,
@@ -230,6 +260,25 @@ class PriorFaceTests(TestCase):
         self.assertIn('607 candidate fully rejected', self.read())
         self.assertNotIn('gather order', self.read())
 
+    def test_older_polygon_and_five_point_closure(self):
+        self.words[0x1AF7A4] = self.words[0x1AF7EC] = 0
+        self.assertIn('at or before 606', self.read())
+        self.assertIn('start before 608', self.read())
+        for self.words[0x1AF7D0] in (0, 1, 0xFFFFFFFF):
+            self.assertEqual('excludes a polygon overwrite' in self.read(),
+                             bool(self.words[0x1AF7D0]))
+        self.words[0x1AF83C] = 32
+        self.assertIn('conflicts with standard', self.read())
+        self.assertNotIn('at or before 606', self.read())
+        self.words[0x1AF83C] = 128
+        for k in (1, 2, 4, 5):
+            self.words[0x1AF7A4] = self.words[0x1AF7EC] = k
+            self.assertIn('Count conflicts', self.read())
+        self.words[0x1AF7A4] = self.words[0x1AF7EC] = 0
+        self.words.update({0x1AF7E8: 128, 0x1AF7F0: 30, 0x1AF7F4: 35, 0x1AF7F8: 30})
+        self.assertIn('Withholding', self.read())
+        self.assertNotIn('at or before 606', self.read())
+
     def test_last_row_and_persistent_maximum(self):
         row = 0x12345000
         self.words.update({0x1AF7E8: row+128, 0x1AF7F0: row+30, 0x1AF7F4: 34, 0x1AF7F8: 30})
@@ -319,6 +368,9 @@ class MatrixStackTests(TestCase):
         self.assertNotIn('607', report(0, 0, True))
         self.assertNotIn('607', report(1, 1))
         self.assertIn('607', report(1, 1, True))
+        earlier = list(translation_checks(1, 1, True, None))
+        self.assertIn('Last nonempty polygon and 608', earlier[-2])
+        self.assertIn('distinct final root IDs', earlier[-1])
 
 
 class ExceptionMathTests(TestCase):

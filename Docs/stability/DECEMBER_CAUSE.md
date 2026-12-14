@@ -48,6 +48,18 @@ Run `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"` locally on EVE aga
 
 The [queue extent check](CHILD_PROJECTION.md#can-the-original-stack-bound-every-possible-child) uses 001AFB94, 001AFB8C and 001AFB90 to constrain the child set and tests any surviving dimension words. The [stack matrix check](PROJECTION_STACK.md) in the same command can also test H1 if former operands survive. It excludes the overwritten matrix and checks the earlier operands against the active box copies. Only if those checks pass, compare the inferred translations against the six extreme values and, separately, the candidate preceding face.
 
+### What if both counters are zero?
+
+**The published scratch admits only 0 or 3 for face 607** under intact consecutive calls with no earlier upper copies. No counter value was available on the Mac. The pairs starting at 001AF7A8 have X values 25, 34, 26, 25. Every accepted lower clip appends a zero X. A nonempty output shorter than three would close by repeating the first X in the second or third slot. Four or five outputs would require a lower clip and include a zero within the first four slots. With three outputs, only an unclipped triangle can match. The three possible nonempty counts are 3, 4 and 5. The [test](test_clip_stack.py) checks the signed boundary classes, including ties.
+
+Zero still tells us something. The builder at 00528FBD–CA copies the first pair **onto itself**. At 0052948E the scan skips all edges. A previous fill exited with minimum row greater than maximum row (005294DD–EF and 00529572–87), or the initial sentinels still hold. The test at 005294B0–B6 therefore skips the row loop too. Any number of consecutive empty calls preserves **both** the earlier polygon and the [last row locals](#four-surviving-words-from-the-last-row). If this submission emitted even one nonempty X polygon, the published triangle is the **last such polygon at or before 606**. It could instead predate this draw if all earlier faces were rejected. A normally projected root with even one submitted face guarantees a nonempty polygon.
+
+On a verified 128-row square target the reader checks the same endpoints and [translation exclusion](PROJECTION_PRECISION.md#a-much-tighter-check-if-face-607-is-confirmed) in the zero case. A contradictory row suppresses the comparison. Missing rows cannot confirm the attribution. With an ordinary root and just one child, a rejected 607 places the start of the child **before 608**. If the earlier polygon and 608 also require different scales, the polygon has to be the last emitted root face. Every earlier child face then had to be rejected in X. This conclusion requires unchanged valid local indices, fixed scale within each visit and at least one emitted root face.
+
+### Can a polygon imitate the conversion return?
+
+**A nonzero dword at 001AF7D0 excludes this particular overwrite.** With no upper copies, only a five-point output reaches the [conversion return](MODEL_REMAP.md#a-four-byte-test-for-exactly-two-visits) at 001AF7D4. Five requires three accepted edges, two strictly increasing lower clips and one decreasing edge. In cyclic order their inputs must be negative, zero, positive. The middle value is nonnegative to accept the first edge and nonpositive to clip the second. Each of these three edges begins its output with X zero, including the first edge whichever rotation was used. The closing stores at 00528FC3/CA must therefore write zero at 001AF7D0 before writing the first Y at 001AF7D4. Shorter outputs cannot touch either dword. A zero is inconclusive. A nonzero value still permits an old call or another writer. The check requires intact stack storage and the same no-upper premise.
+
 ### Could an earlier shadow fill have painted the bad pairs?
 
 **A direct overwrite by the earlier byte fills alone cannot explain even one pair in ordinary point storage.** At 00529A53/59 every face receives the same argument from loop frame +8 (001AF84C). At 00529555/61 the fill loads its low byte and repeats it. Each ordinary 0–125 coordinate starts with three zero high bytes. Even allowing arbitrary coverage and overlap, the only possible high bytes are zero and that one color. X₃ alone requires three different nonzero bytes, 21, 22 and 80 hex. I checked all 256 colors at all four byte alignments for each published pair. None fits. This argument assumes a stable argument and ordinary initial points. It does not exclude an indirect change to an index, pointer or other state.
@@ -60,7 +72,7 @@ There is also a geometric bound on the reviewed 2× path, **even if earlier vert
 
 ### Four surviving words from the last row
 
-The [reader](../../incident.py) now checks another consequence of the proposed 607 reconstruction. It requires the earlier saves, both counters, the published polygon with closure and a 128-row spill. This check uses the **original stack**, with no new heap reads.
+The [reader](../../incident.py) checks the last nonempty polygon. It requires the earlier saves, both counters equal to three or both zero, the published polygon with closure and a 128-row spill. This check uses the **original stack**, with no new heap reads.
 
 | December address | Meaning after the last row iteration | Last store |
 | --- | --- | --- |

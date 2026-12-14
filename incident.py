@@ -160,7 +160,7 @@ DECEMBER_PREVIOUS = ((26, 74), (25, 74), (34, 75))
 
 
 def prior_span(fill, rows, sample):
-    """Check the last loop iteration if the published 607 polygon ran on 128 rows.
+    """Check the last loop iteration if the published polygon ran on 128 rows.
 
     Return a contradiction only under the standard square, consecutive-fill
     assumptions. A sentinel pair is possible because +4008 persists across faces.
@@ -179,7 +179,7 @@ def prior_span(fill, rows, sample):
         return 'Last row matches X 30..33 at Y 75, no earlier accepted row above 75', True
     if (left, right) == (0x7FFFFFFF, 0x80000000):
         return 'Last row untouched, an earlier accepted row above 75 is required', True
-    return 'Last row extrema conflict with face 607 on the 128-wide target', False
+    return 'Last row extrema conflict with the published polygon on the 128-wide target', False
 
 
 def prior_polygon(regs, loop_bp, index, word):
@@ -213,30 +213,48 @@ def prior_polygon(regs, loop_bp, index, word):
             (sp+12, loop_bp-0x1C), (sp+16, receiver), (fill-0x64, receiver),
             (fill-0x5C, receiver), (fill-0x68, index))):
         return result + ['First edge saves absent or inconsistent, previous polygon unknown'], None
+    # A fifth output pushes the closing copy onto the old conversion
+    # return. Five outputs force the first (thus closing) X to zero.
+    closing_x = sample(polygon+5*8)
+    if closing_x is not None and closing_x != 0:
+        result.append('001AF7D0 nonzero excludes a polygon overwrite of the nested return')
     count, end = sample(fill-0x58), sample(fill-0x10)
     if count is None or end is None:
         return result + ['Previous polygon counters unavailable'], None
     result.append(f'Prior output count and final scan cursor = {count}, {end}')
     if count != end or count > 5:
         return result + ['Review counters before assigning prior points'], None
-    if count == 0:
-        return result + [f'Face {index-1} candidate fully rejected in X, scratch may be older'], None
-    if count != 3:
-        return result + ['No three-point reconstruction'], None
+    rejected = count == 0
+    if rejected:
+        result.append(f'Face {index-1} candidate fully rejected in X, scratch may be older')
+        result.append('With two visits and an ordinary root, the child must start before 608')
     words = [sample(polygon+4*i) for i in range(8)]
     if None in words or words[:2] != words[6:] or not all(0 < x < 2**31 for x in words[::2]):
         return result + ['Missing closure or nonpositive X, prior inputs unknown'], None
     signed = [x if x < 2**31 else x-2**32 for x in words]
     b, c, a = zip(signed[:6:2], signed[1:6:2])
-    if index == 608 and (a, b, c) == DECEMBER_PREVIOUS:
+    published = index == 608 and (a, b, c) == DECEMBER_PREVIOUS
+    if count not in (0, 3):
+        if published:
+            result.append('Count conflicts with three distinct positive X values and no upper copies')
+        return result + ['No three-point reconstruction'], None
+    if rows in (32, 64, 128) and max(a[0], b[0], c[0]) >= rows-1:
+        return result + ['Prior X conflicts with standard square target and no earlier upper copy'], None
+    if published:
         message, matches = prior_span(fill, rows, sample)
         result.append(message)
         if matches is False:
-            return result + ['Withholding common-scale comparison for 607'], None
+            return result + ['Withholding common-scale comparison for prior polygon'], None
+    if rejected:
+        # Empty calls copy the first pair onto itself. They also skip the
+        # row loop because the preceding fill left minRow > maxRow.
+        if not published or rows != 128:
+            return result, None
+        result.append('If this draw emitted an earlier polygon, the published pairs belong '
+                      'to its last nonempty X polygon at or before 606')
+        return result, (None, (a, b, c))
     result.append(f'Face {index-1} candidate inputs in gather order {a}, {b}, {c}')
-    if rows in (32, 64, 128) and max(a[0], b[0], c[0]) >= rows-1:
-        result.append('Prior X conflicts with standard square target and no earlier upper copy')
-    return result, (a, b, c)
+    return result, (index-1, (a, b, c))
 
 
 GROWTH_FIELD = '001AFBA8 excludes multiple root requests'
@@ -517,7 +535,7 @@ def exception_math(context, captured, stack):
     return lines, stack
 
 
-def translation_checks(tx, ty, prior_matches):
+def translation_checks(tx, ty, prior_matches, ordinal=607):
     """Necessary conditions only, specific to the six published words."""
     rows = []
     if -512 < ty < 513:
@@ -529,7 +547,11 @@ def translation_checks(tx, ty, prior_matches):
     yield '608 single-emitter rows still possible with positive Y: ' + (', '.join(rows) or 'none')
     if prior_matches and not (-1/128 < tx < 1/128 + 2**-24
                               and -1/64 < ty < 1/64 + 2**-23):
-        yield '607 and 608 require different scales or a failed projection assumption'
+        label = 'Last nonempty polygon' if ordinal is None else str(ordinal)
+        yield f'{label} and 608 require different scales or a failed projection assumption'
+        if ordinal is None:
+            yield ('If two visits with an ordinary emitting root, compare the rejected 607 '
+                   'subset with distinct final root IDs')
 
 
 def check_projection(loop_bp, index, points, regs, captured, ranges, image, base, context):
@@ -611,8 +633,8 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
                                       (-2145246976, 1109699328)]:
             raise ValueError('Recheck projection bounds for changed points')
-        prior_matches = previous == DECEMBER_PREVIOUS
-        for line in translation_checks(*translation, prior_matches):
+        ordinal, pairs = previous or (None, None)
+        for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
             print(line)
     extra = shadow_slots(caller, obj, triangles, word)
     print('Additional shadow slot matches (conditional on frame and storage reuse)')
@@ -798,6 +820,7 @@ def analyze(lab=LAB, heap=None):
     print('Display comparisons assume intact hunt locals and globals. No focus timeline is inferred.')
     print('Upper history requires zero-fill, positive limits, completed prior calls and no other writers.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
+    print('Older polygon inference requires a nonempty X polygon earlier in this draw.')
     print('Last row check assumes the standard aligned 128-wide target and intact row tables.')
     print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
