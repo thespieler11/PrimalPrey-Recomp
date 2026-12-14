@@ -54,10 +54,21 @@ The [control-flow check](clip_records.py) examines 3,373 instructions from 00501
 
 For a finite traversal with unchanged nonnegative counts and no cursor wrap, an emission-only ID-zero **subtree** with even one positive vertex count anywhere would break the recorded 372/372 equality. The count traversal excludes the entire subtree at that link. Shared descendants reached on other paths do not cancel the extra visits. This makes a simple extra child less compelling than checking the dimensions and indices on a child visited by both passes.
 
+### Could an exhausted surface pool have supplied the dimensions?
+
+**No, assuming the reviewed scan and unchanged tables.** There is a separate boundary read when the pool fills. Neither outcome of that read can select a root or supply a fourth size to the December pass.
+
+- At 004F765C–7C the two allocation requests are D20 bytes for parser +47298 and B4 for +4729C. These are different from the [80 queued records](CHILD_PROJECTION.md). Each surface entry is 3C bytes. The first pool holds 56 slots and the second holds three class descriptors. The initialization loop uses counts **8, 16, 32** from 005FCE30 and increments its byte offset by 3C at 004F784E. The thresholds at 005FCE40 are the cumulative **8, 24, 56**. Capstone and Ghidra agreed on 147 initializer instructions. I also checked the scan's comparison order in P-code.
+- On the root path EDI starts at zero. At 0050AAE0 the code tests the status word at slot offset +10 against one. While occupied, 0050AAF3 checks the **old** index against 56, then 0050AAFC increments it and advances the address by 3C. At 0050AB08 it tests the **next** status before checking the new index against 56.
+- If it advances from occupied slot 55, this tests a two-byte word at pool offset D30, outside the requested D20 bytes. A later eligible root with the cursor still at 56 also reaches the initial test before a bound check. I have no evidence that this occurred. If a read succeeded and returned one, the old-index check would take 0050ABEE. Any other value reaches the check at 0050AB12 and takes 0050ABF2. Both skip the selection and dimension stores.
+- The only explicit EDI writes in 0050AA89–0050AC16 are the initial clear and the increment. Once exhausted, the scan cannot come back to a usable slot before its reset at 0050AC17. A call at **0050ABA3**, which the December return identifies, therefore precedes any such exhaustion in that scan. For every selectable index the class advances at 8 and 24 and cannot select class three. The stores at 0050AB53/60 supply the same ordinary size on both axes. [Child dimensions](CHILD_PROJECTION.md) remain independent.
+
+**Proposal only.** Check capacity before the first status access and again after advancing, before the next read. Preserve the existing skip on exhaustion. This is separate from the [triangle mitigation](DECEMBER_CAUSE.md#mitigation-proposal-only) and would not prevent the reported read through 608. No code in the game was changed.
+
 ## Not verified
 
-No live packet, receiver flags, object type, queue entry, model, settings rewrite or executed branch has been recovered. Other paths and callbacks could affect submission. No gameplay test, executable modification or visual change was made.
+No evidence of surface exhaustion or the contents of neighboring storage. No live packet, receiver flags, object type, queue entry, model, settings rewrite or executed branch has been recovered. Other paths and callbacks could affect submission. No gameplay test, executable modification or visual change was made.
 
 ## Assumptions
 
-The incident prediction assumes the candidate tables, unchanged values through forwarding, a zeroed count and this population path. A repeat with actor and static flags **verified zero at the gate** and the same call chain would challenge that explanation. Check other population paths, dispatch and timing before attributing it to the tree setting. A config file alone cannot establish the two receiver values. Keep the scheduled Phase 1 pair unchanged.
+The scan argument assumes EDI is preserved across calls, status changes follow the reviewed path and the size tables stay intact. The incident prediction assumes the candidate tables, unchanged values through forwarding, a zeroed count and this population path. A repeat with actor and static flags **verified zero at the gate** and the same call chain would challenge that explanation. Check other population paths, dispatch and timing before attributing it to the tree setting. A config file alone cannot establish the two receiver values. Keep the scheduled Phase 1 pair unchanged.
