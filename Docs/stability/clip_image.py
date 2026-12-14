@@ -34,13 +34,15 @@ TABLES = {
                0x26C: 0x5121B0, 0x274: 0x5128D0,
                0x284: 0x512BB0, 0x288: 0x5124E0, 0x28C: 0x512570},
     0x5C5674: {0x10: 0x529E90, 0x14: 0x529EA0, 0x18: 0x529EB0, 0x1C: 0x529EE0,
-               0x28: 0x5296D3},
+               0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x5296D3},
     0x5C56D4: {0x10: 0x529FD0, 0x14: 0x529FE0, 0x18: 0x529FF0, 0x1C: 0x52A020,
-               0x28: 0x529B53},
-    0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
+               0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x529B53},
+    0x5C56A4: {0x00: 0x529E20, 0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
                0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x529933},
 }
-CALLS = ((0x4F7661, 0x59AACE), (0x4F7671, 0x59AACE),
+CALLS = ((0x4DC790, 0x50D200), (0x50D257, 0x59AACE), (0x4DD571, 0x59B0FC),
+         (0x4DD577, 0x59A966), (0x529E23, 0x528B50), (0x529E30, 0x59A966),
+         (0x528B82, 0x59A966), (0x528BA0, 0x528AC0), (0x4F7661, 0x59AACE), (0x4F7671, 0x59AACE),
          (0x4821C3, 0x482282), (0x4821E5, 0x482370), (0x482322, 0x480F26),
          (0x41C6E4, 0x410BD0), (0x513A83, 0x4DBD90), (0x50A2F1, 0x50A660),
          (0x48240B, 0x480F26), (0x48241C, 0x482927), (0x4829C3, 0x408DB0),
@@ -56,6 +58,16 @@ CALLS = ((0x4F7661, 0x59AACE), (0x4F7671, 0x59AACE),
          (0x5126B3, 0x59B058), (0x5126C4, 0x59B058))
 # Start at published instruction boundaries. Stop *before* the second VA.
 WINDOWS = (
+    ('mode one setup', 0x4DC6CE, 0x4DC817),
+    ('mode one allocator entry', 0x50D200, 0x50D24C),
+    ('cleanup selection', 0x4DC8D0, 0x4DC8EF),
+    ('mode two renderer cleanup', 0x4DD46C, 0x4DD4DB),
+    ('mode one queue cleanup', 0x4DD4DB, 0x4DD585),
+    ('cleanup mode reset', 0x4DD809, 0x4DD821),
+    ('2x deleting destructor', 0x529E20, 0x529E3E),
+    ('2x destructor', 0x528B50, 0x528BB5),
+    ('base destructor', 0x528AC0, 0x528AC7),
+    ('post-scan status lookup', 0x50AC17, 0x50AC52),
     ('DisplayGate', 0x482182, 0x4821FD),
     ('OtherDisplay', 0x482282, 0x482370),
     ('DisplayObject', 0x487020, 0x487038),
@@ -292,6 +304,59 @@ def check_upper_scratch(pe, data):
     print('All 12 upper scratch dwords in zero-fill, literal addresses confined to clip helpers.')
 
 
+def check_binding_fields(pe, data, decode):
+    """Match literal offsets throughout executable sections to reviewed operands.
+
+    A literal census cannot see computed aliases or establish a live receiver.
+    """
+    writers = {
+        0x47294: {0x4DBBB6, 0x4DCDD8, 0x4DD57F, 0x4F367A, 0x50D296},
+        0x47330: {0x4FE44C, 0x50306D},
+        0x472A0: {0x4DC554},
+        0x403C: {0x528A9C, 0x529F18}, 0x4040: {0x528AA2, 0x529F1E},
+        0x4044: {0x528AA8, 0x529F38}, 0x4048: {0x528AAE, 0x529F3E},
+    }
+    # False matches checked separately in the pinned image. The first
+    # seven cross a +40 byte displacement and its immediate. The others
+    # are stack offsets except for a relative CALL at 004A88A7.
+    unrelated = {
+        0x4040: {0x43CF13, 0x43DC3B, 0x43E0C6, 0x47087B, 0x4BBA9C, 0x4BCF94,
+                 0x4D531D, 0x539CC8, 0x53A1AD},
+        0x4044: {0x4A88A8, 0x539BF5, 0x539D16, 0x53A200},
+    }
+    references = {field: {} for field in writers}
+    for _, start, end in WINDOWS:
+        for insn in decode(start, end):
+            if insn.disp_size != 4 or insn.disp not in writers:
+                continue
+            mem, = (op for op in insn.operands if op.type == X86_OP_MEM)
+            references[insn.disp][insn.address + insn.disp_offset] = (insn.address, mem.access)
+    for field, expected in writers.items():
+        sites = set()
+        for section in pe.sections:
+            if not section.Characteristics & 0x20000000:
+                continue
+            start = section.PointerToRawData
+            stop = start + section.SizeOfRawData
+            pos = start
+            while True:
+                pos = data.find(struct.pack('<I', field), pos, stop)
+                if pos < 0:
+                    break
+                sites.add(BASE + section.VirtualAddress + pos - start)
+                pos += 1
+        refs = references[field]
+        if sites != set(refs) | unrelated.get(field, set()):
+            raise ValueError(f'Unaccounted literal for +{field:X}')
+        if any(access not in (cs.CS_AC_READ, cs.CS_AC_WRITE) for _, access in refs.values()):
+            raise ValueError(f'Review operand access for +{field:X}')
+        actual = {pc for pc, access in refs.values() if access == cs.CS_AC_WRITE}
+        if actual != expected:
+            raise ValueError(f'Review direct writes at +{field:X}')
+        print(f'+{field:X} has {len(refs)} reviewed references, direct stores',
+              ' '.join(f'{pc:08X}' for pc in sorted(actual)))
+
+
 def inspect_image(pe, data, trace):
     check_header(pe)
     engine = decoder()
@@ -312,6 +377,7 @@ def inspect_image(pe, data, trace):
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')
 
     check_upper_scratch(pe, data)
+    check_binding_fields(pe, data, decode)
     check_submission_order(decode)
     check_records(decode)
     check_settings(decode, lambda va, size: read_va(pe, data, va, size))

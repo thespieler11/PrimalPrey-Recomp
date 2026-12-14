@@ -37,6 +37,32 @@ The existing [incident command](DECEMBER_CAUSE.md#what-can-the-original-minidump
 
 The [Ghidra script](ghidra/ClipReview.java) and Capstone agreed on 1,048 additional starts across 26 blocks. The image checker validates all five mode targets. The reader treats missing globals as unavailable and only compares pointer values.
 
+### Can the gather switch arrays during the face loop?
+
+**I found no ordinary rebind from the first face through 608.** This lowers the priority of a routine receiver change relative to checking the stored point values and actual indices. It does not rule out an earlier error, an indirect write, another thread or a receiver that was already wrong on entry.
+
+The [image checker](clip_image.py) searches every byte alignment of both executable sections for each four-byte displacement. It matches locations to the decoded operands in the review windows and checks writes separately. Counts below are decimal. Thirteen additional matches were unrelated. Seven cross a byte displacement and immediate, five address stack locals, and one is a CALL displacement. Computed addresses, copies and overlapping stores at other offsets are outside this test.
+
+| Field | Reviewed references | Direct stores, hex |
+| --- | ---: | --- |
+| Parser +47294, queue | 36 | 004DBBB6, 004DCDD8, 004DD57F, 004F367A, 0050D296 |
+| Parser +47330, queue count | 26 | 004FE44C reset and 0050306D append |
+| Parser +472A0, texture renderer | 13 | 004DC554 on the mode 2 setup path |
+| Renderer +403C / +4040, points / count | 5 / 2 | Constructor 00528A9C / 00528AA2, setter 00529F18 / 00529F1E |
+| Renderer +4044 / +4048, faces / count | 5 / 8 | Constructor 00528AA8 / 00528AAE, setter 00529F38 / 00529F3E |
+
+All three quality tables use **the same two binding methods**. The calls at 00512AAF and 00512AC0 pass the point and face allocations and their counts. The caller reloads the renderer for each. At 00512ACF/D5 it takes the table into EBX. After the imported conversion at 00512ADD it reloads the receiver into ECX at 00512AE2 and calls through **the earlier table** at 00512AE9. Thus saved table 005C56A4 and actual receiver 1159D310 are separate evidence. A receiver change across that call could make them disagree. There is no observed change.
+
+The gather puts ECX in ESI at 0052993B. The three indirect clears precede the first face. From 00529A09 to the back edge at 00529A77 the only call is the direct fill. Its descendants here are the polygon builder, horizontal clip, scan and vertical clip, all reached by direct calls. None calls a setter or any external routine. ESI is saved and restored by the fill. Both bases are loaded **once per triangle** at 00529A09 and 00529A15. All three point reads use that same EAX base, including the final Y load that replaces EAX. A switch between two corners cannot be explained by a normal reload. The [span bound](DECEMBER_CAUSE.md#could-an-earlier-shadow-fill-have-painted-the-bad-pairs) separately checks the indexed row writes.
+
+### Which allocation could reach this draw?
+
+- Mode 1 goes through 004DC31F → 004DC6CE, sets +10 to one and calls 0050D200 at 004DC790 on case zero. This accounts for the **second** queue allocation at 0050D257 and publication at 0050D296. Its normal +50 dispatch goes to 0050DE60. The December path instead requires mode 2, which allocates through 004F3430 and publishes at 004F367A. The other allocation alone cannot explain a second queue during this draw.
+- In the reviewed +34 cleanup, mode 1 clears the queue at 004DD57F and mode 2 at 004DCDD8. Mode 2 also passes one to the renderer's first virtual method at 004DD4C5. With table 005C56A4 this reaches 00529E20. It releases the span allocation at 00528B82, zeroes +404C/+4050, restores **base** table 005C5674 at 00528AC0 and releases the object at 00529E30. The reviewed path does not explicitly zero parser +472A0. It clears mode and the draw gate.
+- Consequently, a completed cleanup followed only by reopening the gate is a poor fit. It would leave the queue cleared, and the destructor would not leave the recorded 2× table on an unchanged object. Reinitialization or storage reuse changes the question. This does not show that cleanup happened or that a released object was used.
+
+**Only on a mismatch** in the [first heap decision](DECEMBER_CAUSE.md#smallest-read-only-decision-on-eve), two optional dwords in existing matching evidence can separate a publication change from a binding discrepancy. Compare parser +472A0 at **0F6C72E8** with 1159D310 and the first word of **1159D310** with the saved table at 001AF814, expected 005C56A4. Use the documented December parser and fault EAX directly. Do not follow a new pointer. Agreement cannot exclude same-address reuse or a transient switch. The published dump lacks the receiver and no new values were read. These optional words are outside the 52-byte comparison.
+
 ## Not verified
 
 No local incident dump, actual flag values, focus transition, lifetime change, runtime table selection or evidence of a reallocated queue. No observation of the branch results in the table. No launch, new capture, configuration change or patch.

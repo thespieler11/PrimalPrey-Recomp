@@ -38,6 +38,9 @@ public class ClipReview extends GhidraScript {
         0x48240b, 0x48241c, 0x4829d5, 0x4ddb60, 0x4ddb66, 0x4ddb6c,
         0x4812c4, 0x481310, 0x4709bf, 0x408dc1, 0x4dbb5c, 0x4dbb65, 0x4dbbb6,
         0x41c6da, 0x41cc31, 0x4dd8d3, 0x47ae48, 0x4dc46e, 0x4f367a, 0x4dcdd8,
+        0x4dc31f, 0x4dc6d6, 0x4dc790, 0x4dc554, 0x4dd4b7, 0x4dd4c5, 0x4dd57f,
+        0x4dd809, 0x4dd80f, 0x528b96, 0x528ac0, 0x4fe44c, 0x50306d,
+        0x512aa1, 0x512ab2, 0x512ae2, 0x529f18, 0x529f3e, 0x529a15,
         0x528b15, 0x529949, 0x529955, 0x529a53, 0x529a59, 0x529f7f, 0x529f8c,
         0x529219, 0x529235, 0x5292cc, 0x5292d2, 0x5292d6, 0x5294da, 0x529505,
         0x52950e, 0x529524, 0x529555, 0x529558, 0x52955e, 0x529572, 0x529584,
@@ -158,6 +161,18 @@ public class ClipReview extends GhidraScript {
         reviewBlock("ModeSelect", 0x4dc300, 0x4dc347);
         reviewBlock("HuntAllocate", 0x4f3630, 0x4f36a1);
         reviewBlock("HuntFree", 0x4dcdab, 0x4dcdde);
+        reviewBlock("ModeOne", 0x4dc6ce, 0x4dc817);
+        reviewBlock("ModeOneAllocate", 0x50d200, 0x50d2bc);
+        reviewBlock("ReleaseSelect", 0x4dc8d0, 0x4dc8ef);
+        reviewBlock("ReleaseRenderer", 0x4dd46c, 0x4dd4db);
+        reviewBlock("ModeOneFree", 0x4dd4db, 0x4dd585);
+        reviewBlock("ResetMode", 0x4dd809, 0x4dd821);
+        reviewBlock("DeleteDouble", 0x529e20, 0x529e3e);
+        reviewBlock("DestroyDouble", 0x528b50, 0x528bb5);
+        reviewBlock("DestroyBase", 0x528ac0, 0x528ac7);
+        reviewBlock("PostScan", 0x50ac17, 0x50ac52);
+        reviewBlock("ResetCount", 0x4fe420, 0x4fe453);
+        reviewBlock("Bind", 0x512a09, 0x512aec);
         println("Not verified");
         println("Runtime inputs, taken branches and execution history");
         println("Assumptions");
