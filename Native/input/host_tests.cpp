@@ -70,6 +70,36 @@ void resumeRequiresRest() {
     }
 }
 
+void repeatWhilePaused() {
+    ControllerHost host(Backend::XInput);
+    choose(host, slot);
+    const auto tick = [&](Pad pad) {
+        CHECK(!host.update(slot, pad, dt));
+        CHECK(host.paused() && host.menu().page() == Page::Pause);
+    };
+    tick(sample());
+    auto held = sample(Control::Down);
+    tick(held);
+    std::size_t row = index(PauseRow::Controls);
+    CHECK(host.menu().row() == row);
+    for (int frame = 1; frame <= 180; ++frame) {
+        tick(held);
+        if (frame >= 21 && (frame - 21) % 6 == 0) row = (row + 1) % index(PauseRow::Count);
+        CHECK(host.menu().row() == row);
+    }
+    auto pair = held;
+    pair.buttons.set(index(Control::Back)).set(index(Control::Start));
+    tick(pair);
+    for (int frame = 0; frame < 60; ++frame) {
+        tick(held);
+        CHECK(host.menu().row() == row);
+    }
+    tick(sample());
+    tick(held);
+    CHECK(host.menu().row() == (row + 1) % index(PauseRow::Count));
+    std::cout << "Synthetic XInput matched all 180 held polls and stopped repeats on Select+Start\n";
+}
+
 void reservedMenuButtons() {
     for (unsigned mask = 1; mask <= 3; ++mask) {
         for (auto key : {south, Control::Down, Control::East}) {
@@ -330,6 +360,31 @@ void virtualHost() {
     }
     tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(host.menu().page() == Page::Controls);
+    // A physical reading near .60 maps to .50 after the default .20
+    // deadzone. Dither around it, then hold through a reserved chord.
+    auto stick = [&](Sint16 x) {
+        CHECK(SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, x));
+        SDL_UpdateGamepads();
+        CHECK(!tick() && host.paused() && host.menu().page() == Page::Controls);
+    };
+    for (int i = 0; i < 12; ++i) stick(i % 2 ? 19333 : 19988);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .21f);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    stick(19988);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    for (int i = 0; i < 60; ++i) stick(19988);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .21f);
+    stick(0);
+    stick(19988);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .22f);
+    stick(0);
+    tapPaused(SDL_GAMEPAD_BUTTON_EAST);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().page() == Page::Controls && !host.menu().canUndo() &&
+          host.menu().draft().sticks.moveDeadzone == .20f);
+    std::cout << "Virtual SDL changed the draft once during noise and waited for center after Select+Start\n";
     for (std::size_t i = 0; i < index(SettingsRow::FirstBinding); ++i)
         tapPaused(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
@@ -398,6 +453,7 @@ void virtualHost() {
 
 int main() try {
     resumeRequiresRest();
+    repeatWhilePaused();
     reservedMenuButtons();
     protectedDraft();
     std::cout << "12 reserved menu combinations preserved the draft until a separate Apply\n";

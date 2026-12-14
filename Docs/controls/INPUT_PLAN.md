@@ -4,6 +4,8 @@
 
 ## Verified
 
+The [menu navigation diagnostic](evidence/menu-navigation.md) checked held directions at seven polling rates, stick jitter and Select+Start during a repeat. The native host waited for neutral before resuming navigation in both synthetic XInput and virtual SDL tests.
+
 Follow-up on 13 December 2026 — See the [original input decision](ORIGINAL_INPUT.md), [Steam Gamepad template](../../staged/controls/steam/README.md) and [live and virtual controller evidence](MONITOR.md). The standalone monitor reached two endpoints on each API and sampled one at a time. All active button combinations below remain to be tested through Steam.
 
 The [controller-only session](CONTROLLER_SESSION.md) handles device selection, pause latching and 21 additional controller routes. Its Select release behavior differs from the raw monitor. The [desktop and controller comparison](evidence/original-keys.md) matched all 37 original input rows to native outputs on Windows. [Mac tests](MAC_TESTS.md) cover earlier builds.

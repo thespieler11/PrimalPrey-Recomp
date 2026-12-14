@@ -168,6 +168,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [gameplay prompt data](../../Docs/controls/evidence/controller-prompts.md). Synthetic XInput and virtual SDL each followed 74 default and remapped prompts. Profile tests covered 372 legal binding choices. Passed 12 targeted default and 14 targeted SDL checks.
 - Local diagnostic captures under ignored `Native/input/build/` include `eve-default/controller-prompts-b25b44f395ed4a9fba0a6717f0a6bac0.txt`, `eve-sdl/controller-prompts-70fc517aee594bafa5213e0f25485c17.txt` and `eve-sdl/replay-46d9c231a9724e01a399ddc8fe6cd5ea.md`. No visual capture.
 
+### Overnight menu navigation follow-up
+
+- Started 24 commits ahead of main and zero behind. The archived and fresh offline reviews each passed 18 trials and 1,552 sample pairs. All 18 CSV hashes matched. No physical input, Steam edits or game launch.
+- [Menu navigation evidence](../../Docs/controls/evidence/menu-navigation.md) records 27 repeats in three seconds at all seven tested rates and zero extra stick-noise events. Both paused hosts waited for neutral after Select+Start. Passed 25 default and 27 SDL CTest checks plus nine SDL timing and recording tests.
+- Diagnostic logs include `Native/input/build/eve-sdl/timed recordings qc0ohok5/diagnostic.md` and `Native/input/build/eve-sdl/menu-navigation-after-be4ec05b18264081bc188bd7043ea112.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

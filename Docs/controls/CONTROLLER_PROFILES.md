@@ -65,6 +65,8 @@ The one-argument opener throws `ProfileRecoveryRequired` if it skips generations
 
 ### Default navigation
 
+Hold a direction to step immediately, then repeat after 350 ms and every 100 ms thereafter. The D-pad or arrow keys take priority over the movement stick. Small stick movements around a diagonal or the activation threshold keep the current direction steady. After Select+Start, release the direction and center the stick before navigating again. See the [menu timing diagnostic](evidence/menu-navigation.md).
+
 Press South alone to confirm a menu choice. A direction or another button pressed alongside South can block confirmation, even if SDL reports a quick tap between polls. Release both and confirm again. East still cancels. Select and Start still suppress menu actions. Analog drift can block Resume while leaving Controls available for adjustment. See the [mixed-button diagnostic](evidence/isolated-confirm.md).
 
 | Context | Input and result |

@@ -138,7 +138,8 @@ public:
 private:
     Mapper mapper_;
     MenuEvent direction_ = MenuEvent::None;
-    float repeatIn_ = 0;
+    bool stickHeld_ = false;
+    double repeatIn_ = 0;
 };
 
 } // namespace pp::input

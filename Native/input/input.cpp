@@ -233,6 +233,26 @@ Menu::Menu(StickSettings sticks) : mapper_(menuProfile(sticks)) {}
 void Menu::reset() {
     mapper_.reset();
     direction_ = MenuEvent::None;
+    stickHeld_ = false;
+    repeatIn_ = 0;
+}
+
+static MenuEvent stickDirection(Vec v, MenuEvent previous) {
+    // After entering a direction at half travel, tolerate small changes
+    // near the threshold and the diagonals. A reversal is immediate.
+    float along = 0;
+    switch (previous) {
+    case MenuEvent::Up: along = v.y; break;
+    case MenuEvent::Down: along = -v.y; break;
+    case MenuEvent::Left: along = -v.x; break;
+    case MenuEvent::Right: along = v.x; break;
+    default: break;
+    }
+    const float x = std::abs(v.x), y = std::abs(v.y);
+    if (along >= .4f && std::max(x, y) < along + .1f) return previous;
+    if (y >= x && y >= .5f) return v.y > 0 ? MenuEvent::Up : MenuEvent::Down;
+    if (x >= .5f) return v.x > 0 ? MenuEvent::Right : MenuEvent::Left;
+    return MenuEvent::None;
 }
 
 MenuEvent Menu::update(const Sample& sample, float seconds) {
@@ -242,23 +262,31 @@ MenuEvent Menu::update(const Sample& sample, float seconds) {
         return frame.pressed[index(Action::Cancel)] ? MenuEvent::Cancel : MenuEvent::Confirm;
     }
 
-    const auto v = frame.movement;
+    // Use digital navigation even when opposing directions cancel. A
+    // deflected stick must not take over until the D-pad or arrows release.
+    const bool up = frame.held[index(Action::Forward)], down = frame.held[index(Action::Backward)];
+    const bool left = frame.held[index(Action::Left)], right = frame.held[index(Action::Right)];
+    const bool digital = up || down || left || right;
     MenuEvent next = MenuEvent::None;
-    if (std::abs(v.y) >= std::abs(v.x) && std::abs(v.y) >= .5f)
-        next = v.y > 0 ? MenuEvent::Up : MenuEvent::Down;
-    else if (std::abs(v.x) >= .5f)
-        next = v.x > 0 ? MenuEvent::Right : MenuEvent::Left;
+    if (!digital) next = stickDirection(frame.movement, stickHeld_ ? direction_ : MenuEvent::None);
+    else if (up != down) next = up ? MenuEvent::Up : MenuEvent::Down;
+    else if (left != right) next = left ? MenuEvent::Left : MenuEvent::Right;
+    stickHeld_ = !digital && next != MenuEvent::None;
 
     if (next != direction_) {
         direction_ = next;
-        repeatIn_ = .35f;
+        repeatIn_ = .35;
         return next;
     }
     if (next == MenuEvent::None || !std::isfinite(seconds) || seconds <= 0)
         return MenuEvent::None;
+    // Carry ordinary frame overshoot to the next deadline. After a stall
+    // emit just one step and start a fresh interval without catching up.
+    constexpr double interval = .10;
+    constexpr double tolerance = 1e-6; // float frame times at an exact deadline
     repeatIn_ -= seconds;
-    if (repeatIn_ > 0) return MenuEvent::None;
-    repeatIn_ = .10f;
+    if (repeatIn_ > tolerance) return MenuEvent::None;
+    repeatIn_ = seconds > interval + tolerance ? interval : repeatIn_ + interval;
     return next;
 }
 

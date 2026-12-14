@@ -627,6 +627,82 @@ void transitions() {
     m.reset();
     CHECK(idle(m.update(s, 0)));
 }
+void menuRepeatTiming() {
+    for (int hz : {30, 60, 90, 120, 144, 165, 240}) {
+        Menu menu;
+        Sample s;
+        s.pad.connected = true;
+        menu.update(s, 0);
+        s.pad.buttons.set(index(Control::Down));
+        CHECK(menu.update(s, 0) == MenuEvent::Down);
+        int repeats = 0, nextMs = 350, wrong = 0;
+        for (int i = 1; i <= 3 * hz; ++i) {
+            const bool due = 1000 * i >= nextMs * hz;
+            if (due) nextMs += 100;
+            const auto event = menu.update(s, 1.f / hz);
+            if (event != (due ? MenuEvent::Down : MenuEvent::None)) ++wrong;
+            if (event == MenuEvent::Down) ++repeats;
+        }
+        std::cout << hz << " Hz, " << repeats << " repeats in three seconds, "
+                  << wrong << " mismatched polls\n";
+        CHECK(repeats == 27 && !wrong);
+    }
+    Menu menu;
+    Sample s;
+    menu.update(s, 0);
+    s.desktop.set(index(Control::ArrowLeft));
+    CHECK(menu.update(s, 0) == MenuEvent::Left);
+    int elapsed = 0, due = 350, wrong = 0;
+    for (int cycle = 0; cycle < 40; ++cycle) {
+        for (int ms : {11, 19, 25, 13}) {
+            elapsed += ms;
+            const bool repeat = elapsed >= due;
+            if (repeat) due += 100;
+            if (menu.update(s, ms / 1000.f) != (repeat ? MenuEvent::Left : MenuEvent::None)) ++wrong;
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(menu.update(s, 2) == MenuEvent::Left); // one repeat, no backlog
+    for (float dt : {0.f, -1.f, std::numeric_limits<float>::infinity(), .09f})
+        CHECK(menu.update(s, dt) == MenuEvent::None);
+    CHECK(menu.update(s, .01f) == MenuEvent::Left);
+}
+
+void menuStickNoise() {
+    for (bool swap : {false, true}) {
+        StickSettings tuning;
+        tuning.swapSticks = swap;
+        tuning.moveDeadzone = 0;
+        Menu menu(tuning);
+        Sample s;
+        s.pad.connected = true;
+        menu.update(s, 0);
+        auto& stick = swap ? s.pad.right : s.pad.left;
+        const auto tick = [&](float x, float y) {
+            stick = {x, y};
+            return menu.update(s, .005f);
+        };
+        CHECK(tick(0, .51f) == MenuEvent::Up);
+        int extra = 0;
+        for (int i = 0; i < 20; ++i) {
+            if (tick(0, i % 2 ? .51f : .49f) != MenuEvent::None) ++extra;
+            if (tick(i % 2 ? .70f : .69f, i % 2 ? .69f : .70f) != MenuEvent::None) ++extra;
+        }
+        std::cout << "Menu stick noise, swapped " << swap << ", extra events " << extra << '\n';
+        CHECK(!extra);
+        CHECK(tick(.9f, .3f) == MenuEvent::Right);
+        CHECK(tick(-.9f, 0) == MenuEvent::Left);
+        CHECK(tick(-.39f, 0) == MenuEvent::None);
+        CHECK(tick(-.51f, 0) == MenuEvent::Left);
+        s.pad.buttons.set(index(Control::Down));
+        CHECK(tick(-.9f, 0) == MenuEvent::Down);
+        s.pad.buttons.set(index(Control::Up));
+        CHECK(tick(-.9f, 0) == MenuEvent::None); // opposing digital inputs suppress the stick
+        s.pad.buttons.reset();
+        CHECK(tick(0, -.45f) == MenuEvent::None);
+    }
+}
+
 void menus() {
     Menu menu;
     Sample s;
@@ -674,6 +750,8 @@ int main() {
 #endif
     edgesAndRemap();
     transitions();
+    menuRepeatTiming();
+    menuStickNoise();
     menus();
     std::cout << "Synthetic input failures: " << failures << '\n';
     return failures ? 1 : 0;
