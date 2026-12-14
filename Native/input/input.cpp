@@ -5,7 +5,7 @@
 
 namespace pp::input {
 
-Profile::Profile() {
+Profile::Profile(StickSettings sticks) : StickSettings(sticks) {
     auto bind = [&](Control key, Action action) { bindings[index(key)] = action; };
     bind(Control::W, Action::Forward);
     bind(Control::S, Action::Backward);
@@ -114,8 +114,8 @@ Frame Mapper::update(const Sample& s, float seconds) {
     return out;
 }
 
-static Profile menuProfile() {
-    Profile p;
+static Profile menuProfile(StickSettings sticks) {
+    Profile p(sticks);
     p.bindings.fill(Action::None);
     auto pair = [&](Control pad, Control key, Action action) {
         p.bindings[index(pad)] = p.bindings[index(key)] = action;
@@ -129,7 +129,7 @@ static Profile menuProfile() {
     return p;
 }
 
-Menu::Menu() : mapper_(menuProfile()) {}
+Menu::Menu(StickSettings sticks) : mapper_(menuProfile(sticks)) {}
 
 void Menu::reset() {
     mapper_.reset();

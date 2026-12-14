@@ -23,11 +23,13 @@ The [ledger](../../staged/controls/steam/bindings.csv) labels 16 rows supported 
 
 On Mac the [virtual fixture](../../Native/input/monitor.cpp) passed through `pollSDL` and the session. It exercised Mission on release, Start priority in all three orders, a held pair, confirmation without gameplay leakage, one radial choice Pause with Select held and the stick still deflected after a radial choice, and virtual removal with an open handle. These additional checks run separately from CSV sampling.
 
+The table shows the defaults. Synthetic stick tests also exercised swapped movement and look, click actions, camera inversion, custom speed and deadzones, menu navigation and wheel orientation. An invalid change left a pending Select release intact. A valid change cleared pending input and required Resume.
+
 The [compiled route test](../../Native/input/route_tests.cpp) takes each controller intent from the ledger, applies it to a fresh session, and compares the result with `session_output`. All 37 passed on Mac. The [inventory reader](../../Native/input/binding_inventory.py) joined 37 synthetic bind lines with these routes. Its tests preserved empty and additional fields, aliases, non-ASCII bytes, trailing flags and original line endings. A file with the wrong SHA-256 was rejected.
 
 ## Not verified
 
-The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. There is no legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
+The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. Stick settings are in memory only. There is no settings UI, persistent profile or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
 
@@ -35,6 +37,12 @@ The inventory parser has not seen EVE’s config. The Windows SDK build, real co
 2. Call `setActive(false)` immediately on focus loss, minimize or overlay interruption and suspend simulation whenever `paused()` is true. Call `setActive(true)` only after all interruptions end. A removal clears selection. Close stale handles and use `select` after explicit reconfirmation. A focus return or device change leaves the session paused.
 3. Feed only the menu while paused through the same update method. Wait for neutral and an explicit Resume selection, then call `resume()`. Confirm can also activate other items. The host decides which item is selected. The first neutral gameplay sample rearms without emitting an action. Settings takes priority over Pause when both are requested.
 4. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Ordinary controls wait for neutral after release or cancellation. Start and Settings remain available while the stick recenters. This is input logic only.
+
+### Stick settings in the native host
+
+Pass a `StickSettings` value when creating a session or copy `session.sticks()` for a draft. Apply on confirmation with `session.setSticks(draft)`. Restore defaults with `session.setSticks({})`. Each successful apply pauses, clears pending actions and requires neutral and explicit Resume. Poll `paused()` after applying. Invalid deadzones outside 0–.95 or speeds outside 0–1080 degrees per second throw `std::invalid_argument` and preserve the previous state. Cancel by discarding the draft.
+
+With `swapSticks` enabled, the right stick moves, navigates menus and clicks for Walk. The left stick controls the camera, the wheel and the LegacyF click. The wheel requires at least .55 deflection outside the look deadzone. Y inversion changes camera pitch only. Start, Select, shoulders and D-pad stay fixed. No per-game Steam edit is required.
 
 ### Local command review for the lead
 

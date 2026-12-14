@@ -137,6 +137,71 @@ void recovery() {
     CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Settings)]);
 }
 
+void stickSettings() {
+    StickSettings settings;
+    settings.swapSticks = settings.invertStickY = true;
+    settings.moveDeadzone = .35f;
+    settings.lookDeadzone = .65f;
+    settings.yawPerSecond = 90;
+    settings.pitchPerSecond = 60;
+    ControllerSession s(slot, settings);
+    auto drift = neutral();
+    drift.left.y = .6f;
+    drift.right.x = .3f;
+    CHECK(quiet(s.update(slot, drift, dt)));
+    auto p = press(Control::R3);
+    p.left.y = p.right.x = 1;
+    auto frame = s.update(slot, p, dt).gameplay;
+    CHECK(frame.movement.x == 1 && std::abs(frame.lookDegrees.y + 1) < .001f);
+    CHECK(frame.pressed[index(Action::Walk)]);
+    p = press(Control::L3);
+    p.left.x = 1;
+    frame = s.update(slot, p, dt).gameplay;
+    CHECK(frame.pressed[index(Action::LegacyF)] && std::abs(frame.lookDegrees.x - 1.5f) < .001f);
+
+    p = press(Control::LB);
+    p.right.y = 1;
+    p.left.y = .6f;
+    CHECK(!s.update(slot, p, dt).highlight); // inside the tuned look deadzone
+    p.left.y = 1;
+    CHECK(s.update(slot, p, dt).highlight == 1); // inversion affects camera only
+    p.buttons.reset();
+    CHECK(s.update(slot, p, dt).gameplay.pressed[index(Action::Slot1)]);
+    CHECK(quiet(s.update(slot, drift, dt)));
+    CHECK(s.update(slot, press(Control::Start), dt).gameplay.requestPause);
+    CHECK(quiet(s.update(slot, drift, dt))); // menu uses same deadzones
+    p = neutral();
+    p.left.y = 1;
+    CHECK(quiet(s.update(slot, p, dt)));
+    p.right.y = 1;
+    CHECK(s.update(slot, p, dt).menu == MenuEvent::Up);
+    CHECK(quiet(s.update(slot, drift, dt)));
+    CHECK(s.resume());
+
+    s.update(slot, drift, dt);
+    s.update(slot, press(Control::Back), dt);
+    auto invalid = settings;
+    invalid.moveDeadzone = 1;
+    try { s.setSticks(invalid); CHECK(false); } catch (const std::invalid_argument&) {}
+    CHECK(!s.paused() && s.sticks().moveDeadzone == .35f);
+    CHECK(s.update(slot, drift, dt).gameplay.pressed[index(Action::Mission)]);
+    s.update(slot, press(Control::Back), dt);
+    s.setSticks({});
+    CHECK(s.paused() && !s.resume() && !s.sticks().swapSticks);
+    CHECK(quiet(s.update(slot, drift, dt)) && !s.resume()); // default deadzones
+    CHECK(quiet(s.update(slot, neutral(), dt)) && s.resume());
+    CHECK(quiet(s.update(slot, neutral(), dt))); // no deferred Mission
+    CHECK(s.update(slot, press(Control::L3), dt).gameplay.pressed[index(Action::Walk)]);
+    s.setActive(false);
+    s.setSticks(settings);
+    CHECK(quiet(s.update(slot, drift, dt)) && !s.resume());
+    s.setActive(true);
+    CHECK(quiet(s.update(slot, drift, dt)) && s.resume());
+    s.update(slot, {}, dt);
+    s.setSticks({});
+    CHECK(!s.selected() && !s.resume());
+}
+
 void wheelPause() {
     for (bool cancel : {false, true}) {
         for (bool settings : {false, true}) {
@@ -222,6 +287,7 @@ int main() {
     recovery();
     wheels();
     wheelPause();
+    stickSettings();
     std::cout << "Controller session failures: " << failures << '\n';
     return failures ? 1 : 0;
 }

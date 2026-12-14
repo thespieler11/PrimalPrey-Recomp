@@ -22,7 +22,11 @@ struct ControllerFrame {
 // Single-device host prototype. The host owns polling, focus events and simulation.
 class ControllerSession {
 public:
-    explicit ControllerSession(Device selected);
+    explicit ControllerSession(Device selected, StickSettings sticks = {});
+    StickSettings sticks() const { return mapper_.sticks(); }
+    // Apply as one change. Invalid settings throw without disturbing the session.
+    // Successful changes pause and require fresh neutral input before Resume.
+    void setSticks(StickSettings sticks);
     // Call immediately on focus loss, overlay open or minimize, even between ticks.
     void setActive(bool active);
     // On removal the session forgets its selection. Reconfirm before polling again.

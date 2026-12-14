@@ -30,13 +30,18 @@ using Buttons = std::bitset<index(Control::Count)>;
 using Actions = std::bitset<index(Action::Count)>;
 using Bindings = std::array<Action, index(Control::Count)>;
 
-struct Profile {
-    Bindings bindings{};
+struct StickSettings {
     float moveDeadzone = .20f, lookDeadzone = .16f;
     float yawPerSecond = 180, pitchPerSecond = 120;
+    bool invertStickY = false, swapSticks = false;
+};
+
+struct Profile : StickSettings {
+    Bindings bindings{};
     float mouseDegreesPerCount = .08f;
-    bool invertStickY = false, invertMouseY = false, swapSticks = false;
-    Profile();
+    bool invertMouseY = false;
+    Profile() : Profile(StickSettings{}) {}
+    explicit Profile(StickSettings sticks);
 };
 
 // One selected device per session. Positive Y means up, triggers are in [0,1].
@@ -68,6 +73,7 @@ public:
     // between samples. The host owns pause and explicit resume.
     void reset();
     bool armed() const { return armed_; }
+    const StickSettings& sticks() const { return profile_; }
     // Whether the latest sample satisfies the rearm gate.
     bool neutral() const { return neutral_; }
     Frame update(const Sample& sample, float seconds);
@@ -83,7 +89,7 @@ enum class MenuEvent { None, Up, Down, Left, Right, Confirm, Cancel };
 // Separate from gameplay so the input that opened a menu can't confirm an item.
 class Menu {
 public:
-    Menu();
+    explicit Menu(StickSettings sticks = {});
     void reset();
     bool armed() const { return mapper_.armed(); }
     MenuEvent update(const Sample& sample, float seconds);

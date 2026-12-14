@@ -2,11 +2,12 @@
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 
 namespace pp::input {
 namespace {
-Profile controllerProfile() {
-    Profile profile;
+Profile controllerProfile(StickSettings sticks) {
+    Profile profile(sticks);
     auto& b = profile.bindings;
     b[index(Control::West)] = Action::LegacyR;
     b[index(Control::South)] = Action::LegacyQ;
@@ -14,6 +15,7 @@ Profile controllerProfile() {
     b[index(Control::North)] = Action::LegacyE;
     b[index(Control::Left)] = Action::LegacyM;
     b[index(Control::Right)] = Action::LegacyB;
+    if (sticks.swapSticks) std::swap(b[index(Control::L3)], b[index(Control::R3)]);
     return profile;
 }
 
@@ -31,9 +33,10 @@ constexpr Action extras[] = {
     Action::LegacyC, Action::LegacyX, Action::LegacyI, Action::LegacyT, Action::LegacyN
 };
 
-unsigned sector(Wheel page, Vec stick) {
+unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings) {
+    const Vec stick = settings.swapSticks ? pad.left : pad.right;
     const auto radius = std::hypot(stick.x, stick.y);
-    if (!std::isfinite(radius) || radius < .55f) return 0;
+    if (!std::isfinite(radius) || radius < .55f || radius <= settings.lookDeadzone) return 0;
     constexpr double tau = 6.283185307179586;
     const unsigned count = page == Wheel::Slots ? std::size(slots) : std::size(extras);
     const auto turns = std::atan2(stick.x, stick.y) / tau;
@@ -41,8 +44,17 @@ unsigned sector(Wheel page, Vec stick) {
 }
 } // namespace
 
-ControllerSession::ControllerSession(Device device) : selected_(device), mapper_(controllerProfile()) {
+ControllerSession::ControllerSession(Device device, StickSettings sticks)
+    : selected_(device), mapper_(controllerProfile(sticks)), menu_(sticks) {
     validate(device);
+}
+
+void ControllerSession::setSticks(StickSettings sticks) {
+    const Mapper gameplay(controllerProfile(sticks));
+    const Menu menu(sticks);
+    mapper_ = gameplay;
+    menu_ = menu;
+    interrupt();
 }
 
 void ControllerSession::interrupt() {
@@ -119,11 +131,11 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             (wheel_ != Wheel::None && held != Wheel::None && held != wheel_);
         if (!cancel && held != Wheel::None) {
             out.wheel = wheel_ = held;
-            out.highlight = sector(held, pad.right);
+            out.highlight = sector(held, pad, mapper_.sticks());
             return out;
         }
         if (!cancel) {
-            const auto choice = sector(wheel_, pad.right);
+            const auto choice = sector(wheel_, pad, mapper_.sticks());
             if (choice) {
                 const auto action = (wheel_ == Wheel::Slots ? slots : extras)[choice - 1];
                 out.gameplay.pressed.set(index(action));
