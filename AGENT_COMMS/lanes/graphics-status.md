@@ -51,6 +51,8 @@
 
 - Overnight · [Ground detail](../../Docs/graphics/GROUND_DETAIL.md) traced the separate mode 2 detail and terrain blending controls. Both were off in the installed config and on in G0–G5 and Q2. Across 88,851 probes per distance the held pilots preserved native and more distant samples with detail matched. At LOD −3 switching original detail changed colors more than swapping either pilot, including two uniform vertex shading cases. Passed 162 graphics and 17 STX tests plus 307 byte-exact round trips. Local chart at `Docs/graphics/samples/ground-detail.png`. No live capture, config change or promotion. Began tracing per-vertex record construction through 004F8690 and 004DC150.
 
+- 2026-12-14 · [Terrain shading](../../Docs/graphics/TERRAIN_SHADE.md) checked the saved SSE math choices and two synthetic radii across 56,514 probes per hunt and 14,634 in the gallery per radius. Ordinary square root changed zero list decisions and 46 record bytes across both radii and all three maps. Passed 173 graphics and 17 STX tests. Local numerical diagnostic at `Docs/graphics/samples/terrain-shade.png`. No game, Unity, deployment or config change. Started tracing the model height table from 004F633D to 004F64CB.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

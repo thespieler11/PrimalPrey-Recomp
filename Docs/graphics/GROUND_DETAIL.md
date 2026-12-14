@@ -63,9 +63,9 @@ The constructor writes W = 128 at 004DBCA3. Other paths can change it. Even at L
 
 As a separate sensitivity check, set W to 128 and all vertex records to one endpoint at a time. At LOD −3, the detail and pilot changes were 4.272 and 0.972 for the wall at L = 0, then 8.544 and 1.944 at L = 255. For mud they were 0.960 and 0.252, then 1.919 and 0.504. These uniform cases preserve the ordering. They cannot predict the spatial lighting pattern. The chart uses stored colors throughout for comparison with the earlier mip review.
 
-### Next check for ENGINE
+### Follow-up for ENGINE
 
-The two calls to 004F8690 first count and then populate per-vertex lists. At 004F8750–87DC the cell search uses a 50.0 offset on both horizontal axes. At 004F881E–88D6 each 64-byte cell leads to records spaced 60 bytes apart. The comparison uses the result of passing squared XYZ distance to the function at [0079E094] and a threshold from table +472D8 indexed by record word +6, scaled by record byte +4 divided by 255. The branch requires a strict less-than for finite values. Next, cross-check the record mapping and saved distance function before reconstructing any nonuniform color field.
+The two calls to 004F8690 first count and then populate per-vertex lists. At 004F8750–87DC the cell search uses a 50.0 offset on both horizontal axes. At 004F881E–88D6 each 64-byte cell leads to records spaced 60 bytes apart. The [terrain shading study](TERRAIN_SHADE.md) checks the primary record key, saved distance functions and nonuniform shading on synthetic placements. Asset-specific radii remain open.
 
 ### Reproduce locally
 

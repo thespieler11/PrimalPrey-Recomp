@@ -114,6 +114,10 @@ The [mip review](../../Docs/graphics/MIP_REVIEW.md) keeps all seven source level
 
 [Ground detail](../../Docs/graphics/GROUND_DETAIL.md) traces two separate controls. Parser +42A0 gates the later cell list. Parser +4270 and capability checks gate a chained detail texture. For type 0x37 with bit 0x40 clear, retain two UV sets, multiply unwrapped corners by the material repeats before interpolation and preserve vertex alpha through 004FE9D0. Both held pilots reference the same 64² detail texture at 36 repeats per axis. Keep that footprint independent of base image upgrades. No shared renderer change requested.
 
+### Placement shading and numeric parity
+
+The [terrain shading study](../../Docs/graphics/TERRAIN_SHADE.md) traces a cell search, strict 3D distance filter and finite-segment falloff. Retain all three. Use +472D8 indexed by the primary choice. At the synthetic radius of 120, hunt face 15274 corner 1 changes the weight-128 color factor when using ordinary square root for the falloff. This is a reproducible CPU comparison. Actual placement radii and rendered differences remain open.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.
