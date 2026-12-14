@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from check_layout import GROUPS, VDF_TOKENS, expect
+from check_layout import GROUPS, VDF_TOKENS, check_candidate, expect
 
 # Output only fixed labels. Never print private titles, paths, keys or command arguments.
 SOURCES = {key for _, _, inputs in GROUPS.values() for key in inputs} | {"button_guide"}
@@ -65,22 +65,23 @@ def scan(data):
     for stack, key, value, line in properties(data):
         if key == "binding":
             commands += 1
-        if key not in ("binding", "mode") and "bindings" not in stack:
+        # Hints also apply to nonstandard command fields and numbered
+        # properties inside an input. Never scan title or preset values.
+        if key not in ("binding", "mode") and not any(
+                block in stack for block in ("inputs", "activators", "bindings")):
             continue
         source = label(stack, "inputs", SOURCES)
         press = label(stack, "activators", ACTIVATORS)
         for item in COMMANDS.finditer(value):
             command = " ".join(item[0].upper().split())
             hits.append((line + value.count("\n", 0, item.start()), source, press, command))
-        if key != "binding":
-            continue
         # Also show an assignment TO either output from some other source.
         # Never print an arbitrary binding, even a partly recognized one.
         match = re.search(r"\bxinput_button\s+(select|start)\b", value, re.I)
         if source in PAIR or match:
             output = match[1].lower() if match else "other"
-            regular = stack == ("controller_mappings", "group", "inputs", source,
-                                "activators", "full_press", "bindings")
+            regular = key == "binding" and stack == (
+                "controller_mappings", "group", "inputs", source, "activators", "full_press", "bindings")
             expected = regular and PAIR.get(source) == output and value == "xinput_button " + output
             pair.append((line, source, press, output, expected))
     expect(commands or hits, "no recognized binding properties")
@@ -105,11 +106,20 @@ def main(path, *, show_pair=False):
         for source, output in PAIR.items():
             count = sum(row[1] == source for row in pair)
             if count != 1:
-                print(source, "expected one binding for", output, "found", count)
+                print(source, "expected one input property for", output, "found", count)
         if len(pair) != 2 or not all(row[-1] for row in pair) or {row[1] for row in pair} != set(PAIR):
             print("Review Select and Start assignments before testing.")
             return 2
-        print("Found the two expected binding values. Check the full per-game file with check_layout.py.")
+        # Two plausible values can still be under an inactive switch,
+        # an unreferenced group or an extra layer. Validate this same copy
+        # before reporting a clean per-game trace. Plain global scans stay
+        # independent of the Xbox per-game contract.
+        try:
+            check_candidate(data)
+        except ValueError:
+            print("Per-game layout differs from the seven-source contract. Check the copy with check_layout.py.")
+            return 2
+        print("Both regular assignments and all seven per-game sources matched.")
     print("Read-only hints. Check the active mapping and keyboard visibility on the device.")
     return 2 if hits else 0
 

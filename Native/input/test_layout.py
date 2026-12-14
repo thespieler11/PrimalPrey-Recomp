@@ -91,6 +91,42 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(new=new):
                 self.assertIn(why, run(self.layout.replace(old, new), 2))
 
+    def test_hidden_pair_properties_and_inactive_switches(self):
+        for source, output in (("button_menu", "select"), ("button_escape", "start")):
+            head, rest = self.layout.split('"' + source + '"', 1)
+            for field in ('"command" "controller_action SHOW_KEYBOARD PRIVATE"',
+                          '"settings" { "value" "key_press PRIVATE" }',
+                          '"bindings" { "0" "xinput_button start" }',
+                          '"bindings" { "alternate" "PRIVATE" }', ''):
+                extra = '"Long_Press" { ' + field + ' }'
+                data = (head + '"' + source + '"' + rest.replace('"Full_Press"', extra + '\n"Full_Press"', 1))
+                path = Mock()
+                path.read_bytes.return_value = data.encode()
+                out = io.StringIO()
+                with self.subTest(source=source, field=field), redirect_stdout(out):
+                    self.assertEqual(inspect_copy(path, show_pair=True), 2)
+                self.assertNotIn("PRIVATE", out.getvalue())
+                self.assertIn(f"{source} full_press output {output} expected", out.getvalue())
+                if "command" in field:
+                    _, hits = inspect(path.read_bytes.return_value)
+                    line = data[:data.index("SHOW_KEYBOARD")].count("\n") + 1
+                    self.assertEqual(hits, [(line, source, "long_press", "SHOW_KEYBOARD")])
+                if "settings" in field:
+                    self.assertIn("long_press KEY_PRESS", out.getvalue())
+                if '"0"' in field:
+                    self.assertIn("long_press output start review", out.getvalue())
+        for old, new in [("switch active", "switch inactive"), ('"id" "7"', '"id" "17"'),
+                         ('"Full_Press"', '"Full_Press" {} "Full_Press"'),
+                         ('"Default"', '"Private name" "layer" {}')]:
+            path = Mock()
+            path.read_bytes.return_value = self.layout.replace(old, new).encode()
+            self.assertEqual(inspect(path.read_bytes.return_value), (16, []))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(inspect_copy(path, show_pair=True), 2)
+            self.assertIn("seven-source contract", out.getvalue())
+            self.assertNotIn("Private name", out.getvalue())
+
     def test_chord_privacy_and_format(self):
         text = self.layout.replace('"button_menu"', '"personal name"').replace(
             '"xinput_button select"', '"key_press PRIVATE" "binding" "mouse_button LEFT"')

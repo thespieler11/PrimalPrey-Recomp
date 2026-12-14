@@ -33,7 +33,7 @@ The Mac checker accepted a copy of the staged file and a synthetic version with 
 
 [inspect_chords.py](../../../Native/input/inspect_chords.py) counted 16 binding properties and zero suspect text matches in the staged layout. A synthetic second command on Select was reported at line 134 under `button_menu`, `full_press`, `SHOW_KEYBOARD`. The strict candidate validator rejected that same file. Tests covered long presses on the two menu buttons and X, repeated binding properties, private names, malformed groups and a UTF-8 BOM.
 
-The optional `--pair` scan reported Start at line 124 and Select at line 134 in the staged layout. A synthetic extra command with no listed keyboard or pointer token still triggered review on line 134. Tests also covered duplicate regular commands, an unknown activator and an extra Select output on X. The output withheld private command arguments.
+The optional `--pair` scan reported Start at line 124 and Select at line 134 in the staged layout. A synthetic extra command with no listed keyboard or pointer token still triggered review on line 134. Tests also covered duplicate regular commands, an unknown activator and an extra Select output on X. The output withheld private command arguments. Four more synthetic variants initially escaped the pair trace. It now flags a nested long-press SHOW_KEYBOARD command, an alternate chord property, an empty repeated activator and a numbered property assigning Start. An inactive switch also fails the per-game check.
 
 ## Not verified
 
@@ -51,7 +51,7 @@ If investigating a popup, stop live testing. For a separate local copy of a chor
 python Native/input/inspect_chords.py 'H:\Controls Trials\chord-copy.vdf'
 ```
 
-The scanner prints a digest and locations of selected keyboard, pointer and Guide tokens in binding or mode values. It keeps repeated commands and prints only recognized source and activator names. Exit 2 indicates matches, 1 a read or format error, and 0 no searched tokens. In the staged Xbox layout `button_menu` sends Select and `button_escape` sends Start. Check the actual source and activator in Steam. A hit may be unrelated or inactive. An empty scan cannot rule out other commands, files, global actions or external mappers. Keep global layouts untouched and use the strict per-game comparison separately.
+The scanner prints a digest and locations of selected keyboard, pointer and Guide tokens in binding or mode values and in properties nested under inputs, activators or bindings. It keeps repeated commands and prints only recognized source and activator names. Exit 2 indicates matches, 1 a read or format error, and 0 no searched tokens. In the staged Xbox layout `button_menu` sends Select and `button_escape` sends Start. Check the actual source and activator in Steam. A hit may be unrelated or inactive. An empty scan cannot rule out other commands, files, global actions or external mappers. Keep global layouts untouched and use the strict per-game comparison separately.
 
 For a private per-game copy in the same quoted Xbox One version 3 format, the lead can compare its routing before a live trial. The path below is an example. Keep the original private. The command only reads the supplied copy and staged files.
 
@@ -60,7 +60,7 @@ python Native/input/inspect_chords.py --pair 'H:\Controls Trials\private-copy.vd
 python Native/input/check_layout.py --candidate 'H:\Controls Trials\private-copy.vdf'
 ```
 
-Use `--pair` for a per-game Xbox copy. It lists binding properties under the two menu inputs and looks for Select or Start output tokens on other sources. A missing, repeated, redirected or nonstandard binding returns 2, as does any suspect text match. A separate global chord layout may have neither menu button, so use the plain scanner above for that layout. Pair tracing cannot resolve active layers, alternate syntax or hidden commands. Always run the full candidate check as well.
+Use `--pair` for a per-game Xbox copy. It lists properties under both menu inputs, looks for Select or Start output tokens on other sources and checks the same bytes against the seven-source per-game contract. A missing, repeated, redirected or nonstandard assignment, suspect text match or unsupported per-game structure returns 2 after a successful parse. A separate global chord layout may have neither menu button, so use the plain scanner above for that layout. Pair tracing cannot resolve active layers, alternate syntax or hidden commands. The separate candidate command also checks the staged files and ledger and can help diagnose a mismatch.
 
 Record the candidate SHA-256 with the trial. The check pairs groups by active physical source, allows a personal preset name and checks each source against the same fixed outputs. A mismatch may include line numbers for suspicious text such as SHOW_KEYBOARD. Review those lines locally. Text matches by themselves cannot establish an active binding. An unsupported format, additional metadata or another device family needs manual review. Do not strip fields to make the file pass. This tool cannot find the active layout, inspect Steam globals or establish that a shortcut loaded this copy.
 
