@@ -343,6 +343,29 @@ def shadow_slots(caller, root, triangles, word):
     return checks
 
 
+def minimum_retained(root, slot, child):
+    # At most one newly occupied slot per record preceding this root.
+    # A preceding child retained at -2 cannot occupy a new slot in the scan.
+    return max(0, slot-root+int(child < root))
+
+
+def surface_history(root, slot, candidates, sample):
+    """Necessary occupancy bound, independent of fresh parent/child append order."""
+    if slot is None or not candidates:
+        return []
+    required = {i: minimum_retained(root, slot, i) for i in candidates}
+    result = [f'Minimum preoccupied lower slots by positive child ID (stable scan): {required}']
+    later = [i for i, n in required.items() if n == 0]
+    result.append(f'If no lower slots were retained, possible positive child IDs: {later}')
+    for kind, addr in ((0, 0x792460), (1, 0x5FCE50)):
+        raw = sample(addr)
+        if raw is not None:
+            limit = raw if raw < 2**31 else raw-2**32
+            result.append(f'Captured type {kind} refresh threshold: {limit} ms')
+    result.append('No retained count inferred from thresholds. Need status and signed elapsed times.')
+    return result
+
+
 def child_scales(checks, parser, word, *, x_axis=None):
     """Test the December one-emitter hypothesis against any captured queue bytes."""
     # The caller has already checked the nested conversion return. A
@@ -385,6 +408,7 @@ def child_scales(checks, parser, word, *, x_axis=None):
     candidates = [i for i in range(1, count) if i != root]
     if not candidates:
         return ['No positive nonroot ID. Recheck current nested emission.']
+    result.extend(surface_history(root, checks.get('surface slot'), candidates, sample))
     from Docs.stability.clip_inverse import fit
     from Docs.stability.clip_axis import source_witness
     fields = {}

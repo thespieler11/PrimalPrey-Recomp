@@ -16,7 +16,8 @@ import pefile
 
 from clip_axis import SSE_METHODS
 from clip_flags import trace_flags
-from clip_records import check_records, check_resolver, check_settings, check_stream, check_submission_order
+from clip_records import (check_alternate, check_records, check_resolver, check_settings,
+                          check_stream, check_submission_order)
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
@@ -473,6 +474,7 @@ def inspect_image(pe, data, trace):
     check_tail_writers(decode)
     check_stream(decode)
     check_submission_order(decode)
+    check_alternate(decode)
     check_records(decode)
     check_resolver(decode)
     check_settings(decode, lambda va, size: read_va(pe, data, va, size))
@@ -523,11 +525,14 @@ def inspect_image(pe, data, trace):
         raise ValueError('Review the imported array allocator')
     print('Both AF04 requests use MFC42 ordinal 823.')
     for va, lib, name in ((0x5739B8, b'kernel32.dll', b'lstrcmpiA'),
-                          (0x52407C, b'msvcrt.dll', b'atoi')):
+                          (0x52407C, b'msvcrt.dll', b'atoi'),
+                          (0x50A6CB, b'winmm.dll', b'timeGetTime'),
+                          (0x50ABA9, b'winmm.dll', b'timeGetTime')):
         call, = decode(va, va+6)
         if (call.id != X86_INS_CALL or call.operands[0].type != X86_OP_MEM
                 or call.operands[0].mem.disp != imports.get((lib, name))):
-            raise ValueError(f'Review setting import at {va:08X}')
+            raise ValueError(f'Review import at {va:08X}')
+    print('Refresh age and post-draw timestamp both use WINMM timeGetTime.')
     asin, = decode(0x59B4BC, 0x59B4C2)
     if (asin.mnemonic != 'jmp' or asin.operands[0].type != X86_OP_MEM
             or asin.operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_CIasin'))):

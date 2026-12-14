@@ -34,7 +34,7 @@ Both intervening submission sites on the [recorded render path](SHADOW_QUEUE.md)
 | 00509D06 | ESP+24 | 00509B57 and 00509B61 | 00509B82 |
 | 004FDDB2 | ESP+E8 | 004FD393 and 004FD3A0 | 004FD3C1 |
 
-At the second site the temporary descriptor starts at ESP+7C. 004FDD15 and 004FDD23 copy the source record's +10 to ESP+C4, which is descriptor +48. The nearby literal 1 at ESP+C8 is **+4C**. At the first site the descriptor comes through EAX at 00509CF9. Neither initialization identifies the caller that supplied slot 4.
+At the second site the temporary descriptor starts at ESP+7C. 004FDD15 and 004FDD23 copy the source record's +10 to ESP+C4, which is descriptor +48. The nearby literal 1 at ESP+C8 is **+4C**. At the first site the descriptor comes through EAX at 00509CF9. The [queue gate follow-up](EVE_QUEUE.md) excludes the second site's temporary descriptor from direct append and recursion if its fields stay intact. Prioritize the first site's descriptor and descendants.
 
 **Packet reuse.** On the reviewed +58 zero arm, 00503F8B–B8 saves packet +4 and +44 in two 16-dword copies and +84 on the stack. 00504BD2–BF5 restores those fields after the child loop. A restored packet at the caller need not retain the child's incoming transform.
 

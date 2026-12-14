@@ -108,3 +108,17 @@ Scratch age, execution of the face route, the parent descriptor, live indices an
 With stable scratch, valid groups and length-preserving companion transforms, prioritize 00504885. The denominator cancels against the same parent local factor. Started the packet lifetime check. Both submission callers initialize identity and the reviewed arm restores its position matrix and scale. The second matrix save overlaps the next depth by one dword outside the position save. Next check whether either caller can bypass the normal restore or reuse a different position matrix before the root append.
 
 Follow-up to b259a3b. With ordinary returning calls the only normal exit reachable after 0050306D or 00504BB2 passes both restore sites. The trace now checks that property. Pre-append and alternate-arm reuse remain open.
+
+## EVE alternate submission and surface retention
+
+### Verified
+
+NOT_GAMING. No incoming main commits. Repeated the user install and committed both reader results in ffa76ce. [Queue follow-up](../../Docs/stability/EVE_QUEUE.md) checked 4,919 alternate-arm instructions, 65 direct packet reads and one direct packet store at +0. The temporary descriptor at 004FDDB2 has type 2 and zero children. Both timer calls import timeGetTime. Thresholds in the dump are 0 and 100 ms. The two readers, selection, static, runtime and offline replay checks passed along with all 153 tests.
+
+### Not verified
+
+The actual queued descriptor, callback result, child ID, prior surface occupants, timestamps, independent dimension words and first bad write remain unavailable. No game launch, capture, configuration change or fix. A one-lookup correction still predicts a closing-edge fault at 00528DDF.
+
+### Assumptions
+
+Unchanged descriptor fields exclude the temporary caller from direct append and recursion. Stable root 4 and slot 4 require one or more retained lower surfaces for child IDs 1–3. Only 5 fits without retention. Started checking earlier list reuse. 00509C89 reads a head from parser +71F0. 004E6537–5A prepends a node without a local duplicate test. Next check whether repeated cell visits or repeated registration could supply an earlier match before the direct child submission.

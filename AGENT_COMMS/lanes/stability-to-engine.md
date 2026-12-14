@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Submission and reuse](../../Docs/stability/EVE_QUEUE.md) narrows the two callers. 004FDDB2 supplies signed words (0, 2, 0) at +58/+5A/+5C. These miss the queue gate and child loop. In the alternate arm 00509A73 writes only packet +0 before 00509A7A. The dump contains the type-0 and type-1 refresh thresholds of 0 and 100 ms respectively.
+
 - [Attachment follow-up](../../Docs/stability/EVE_ATTACHMENT.md) found exactly one 007AEAF0 translation match in 3,376 records, the predicted child. 007AE440/400 together match a record outside the candidate pair. Only the face-based scale builder lacks direct references to both vector bases. Both earlier root packet builders initialize identity and +84 to 1.
 
 - [Submission and SSE follow-up](../../Docs/stability/EVE_STREAM.md) checked all three position loops. Queue +14 copies the incoming matrix. The three loops use EBX for XYZ. Five scratch products match byte for byte, including a local scale of 16. Both fitted SSE examples still reproduce the six inputs and the 16 preceding child rejections.
@@ -20,6 +22,8 @@
 The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
 
 ## Assumptions
+
+Prioritize the descriptor from 00509CF9 and its descendants over the temporary 004FDDB2 descriptor if fields remain stable. At root 4 and surface 4, a resolved child ID of 1–3 needs an occupied lower surface at root-scan entry. Without one only 5 fits. For any matching evidence distinguish queue +90 time from instance +5C status. Even with type 0, an equal tick or negative signed age can retain a slot. No live child ID recovered.
 
 With unchanged scratch after the predicted child and valid selected groups, check 00504885 first. Look for child descriptor signed +62 negative, +24/+28 nonzero, signed +60 nonnegative and parent instance +10 selecting group 2. Parent +B8 cancels when the same frame length is used in both stages. With the original identity packet and length-preserving rotations, compare root descriptor +48 to the incoming X norm intervals. For 004FDDB2 follow EBP+10 to ESP+C4. The neighboring 1 at ESP+C8 belongs to +4C. No heap or runtime confirmation yet.
 
