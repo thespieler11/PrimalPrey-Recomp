@@ -50,8 +50,8 @@ struct Timing {
     Fields gesture() const {
         Fields r{};
         if (name == "idle") return r;
-        if (mappingTest() || name == "loss-gap" || name == "recovery" || name == "mirror" || name == "pick-motion" ||
-            name == "still-present" || name == "no-repick" || name == "held-final") {
+        if (losesSelection() || name == "mirror" || name == "pick-motion" ||
+            name == "still-present") {
             if (name == "no-repick" && elapsed >= 8000) return r;
             if (name == "held-final" && elapsed >= 10500) r.wButtons |= 0x20;
             if (during(400,600) || during(1100,1300) || during(4800,5000) ||
@@ -89,7 +89,8 @@ struct Timing {
         return r;
     }
     bool losesSelection() const {
-        return mappingTest() || name == "loss-gap" || name == "recovery" || name == "no-repick" || name == "held-final";
+        return mappingTest() || name == "loss-gap" || name == "loss-error" || name == "recovery" ||
+               name == "no-repick" || name == "held-final";
     }
     bool disconnected() const { return losesSelection() && during(5600,8000); }
     // First launch can precede the endpoint by a second.
@@ -99,11 +100,14 @@ struct Timing {
     }
     Pad read(std::uint32_t id) const {
         require(!pads, "SDL run attempted to poll a slot");
-        if (!available()) return {};
-        if (id == 1) return decodeXInput(other());
-        if (disconnected()) return {};
+        // One failing read on an otherwise empty slot or the first poll
+        // at loss must invalidate the evidence, even if other slots work.
+        if (name == "pick-error" && id == 2 && during(2300,2600)) return trialXInput(5, Fields{});
+        if (name == "loss-error" && id == 3 && disconnected()) return trialXInput(5, Fields{});
+        if (available() && id == 1) return trialXInput(0, other());
         const auto chosen = losesSelection() && elapsed >= 8000 ? 0u : 3u;
-        return id == chosen ? decodeXInput(gesture()) : Pad{};
+        const bool present = available() && !disconnected() && id == chosen;
+        return trialXInput(present ? 0u : slotAbsent, gesture());
     }
     void update() {
         if (!pads || !available()) return;
@@ -191,6 +195,10 @@ void exercise(const char* directory, bool sdl) {
         {"mirror", 10}, {"idle", 11}, {"recovery", 12}, {"pick-motion", 13},
         {"still-present", 15}, {"no-repick", 16}, {"held-final", 17}, {"loss-gap", 25}
     };
+    if (!sdl) {
+        stopped("pick-error", 26, "XInput slot read failed, cannot establish controller presence");
+        recoveries.push_back({"loss-error", 27});
+    }
     if (sdl) recoveries.insert(recoveries.end(), {
         {"remap-before", 20}, {"steam-reconnect", 21}, {"remap-other", 22}
     });
@@ -217,6 +225,8 @@ void exercise(const char* directory, bool sdl) {
             });
         } catch (const std::runtime_error& error) {
             const std::string reason = error.what();
+            if (time.name == "loss-error" && time.disconnected() &&
+                reason == "XInput slot read failed, cannot establish controller presence") continue;
             if (time.name == "loss-gap" && time.disconnected() &&
                 reason == "Sampling gap over 100 ms during recovery") continue;
             if (time.mappingTest() && reason == "SDL mapping changed during recovery") continue;

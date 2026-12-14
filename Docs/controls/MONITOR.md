@@ -60,6 +60,8 @@ The timing fixture injected SDL mapping events before the first pick and on the 
 
 The [optional disconnect cue](#optional-disconnect-cue) ran against growing synthetic XInput and SDL files on Mac. It printed the cue after a valid pair and second Resume. A 900 ms pair or a simulated stop withheld the cue on both backends. All observations were simulated.
 
+A disposable Mac fixture treating every failed XInput read as an absent slot produced identical 336-sample recovery files for a disconnected slot and a simulated read error. With the current diagnostic, status 5 on the selected slot at loss or another slot during selection stopped recording with a partial and a note. Status 1167 still represented an absent slot. The Windows cross-build checked the numeric constants against its MinGW headers.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Mac fixture coverage. Windows execution and physical controller selection remain unverified. No original game input or stability claim.
@@ -137,6 +139,7 @@ Keep the entire run folder. When a controller check stops a picked series, retry
 | --- | --- |
 | `stop.txt` with another controller or ambiguous input | Check for a mirrored endpoint or another active controller. Verify the Steam Gamepad route. Do not select a numeric index to bypass the check. |
 | No controller detected, or all disappeared | Check that the chosen backend can see the pad and that the approved shortcut still has its Gamepad layout. No selective retry marker is issued. |
+| XInput slot read failed | An unexpected API error leaves controller presence unknown. Check the Windows input path. Do not count this as disconnect or as an idle slot. |
 | Sampling gap or recording ended short | The 100 ms limit was exceeded. Keep the partial. Check for stalls before another attempt. Do not use a pick timeout retry. |
 | SDL mapping changed during recovery | Check the Steam layout and all connected endpoints, even if the selected controller stayed connected. A remap or Steam handle change stops the recording even before selection or while reconnecting. |
 | Unexpected motion during selection | Check drifting sticks and both triggers on every pad. The recording checks the default .20 and .16 radial limits and trigger travel below .40. SDL also checks delivered motion between polls. |

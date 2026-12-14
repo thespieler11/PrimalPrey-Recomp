@@ -92,6 +92,11 @@ class TimingTests(unittest.TestCase):
             expected["pad-18"] = "No controller detected during the ten-second pick"
             self.assertEqual(read_rows(folder / "pad-18/input.partial"), [])
             if folder == x:
+                for number in (26, 27):
+                    expected[f"pad-{number}"] = "XInput slot read failed, cannot establish controller presence"
+                self.assertEqual(read_rows(folder / "pad-26/input.partial"), [])
+                last = (folder / "pad-27/recovery.partial").read_text().splitlines()[-1].split(",")
+                self.assertTrue(last[2] == "3" and int(last[1]) < 5_600_000)
                 expected["pad-19"] = "All controllers disappeared before the pick deadline"
                 self.assertEqual(read_rows(folder / "pad-19/input.partial"), [])
             else:

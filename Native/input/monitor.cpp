@@ -603,7 +603,7 @@ void recovery(const char* directory, bool fixture, bool sdl) {
             XInputDriver driver;
             recordRecovery(recording.file, "XInput_live", driver, timing,
                            [](XInputDriver& input, float seconds) {
-                               return tickXInputRecovery(input, seconds, readXInput);
+                               return tickXInputRecovery(input, seconds, readTrialSlot);
                            });
         }
 #else
@@ -623,7 +623,7 @@ struct LiveTrials {
     }
     void record(Monitor& monitor, bool sweep) {
         LiveTiming timing;
-        recordPicked(monitor, picker, session ? &handles : nullptr, sweep, timing, readXInput);
+        recordPicked(monitor, picker, session ? &handles : nullptr, sweep, timing, readTrialSlot);
     }
 };
 
@@ -659,7 +659,7 @@ void live(Monitor& monitor, bool useSDL, int selected) {
         } else {
             count = 0;
             for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
-                const auto value = readXInput(slot);
+                const auto value = readTrialSlot(slot);
                 if (!value.connected) continue;
                 ++count;
                 if (selected < 0) selected = static_cast<int>(slot);

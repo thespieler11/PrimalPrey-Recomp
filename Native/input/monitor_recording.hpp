@@ -35,6 +35,26 @@ void require(bool ok, const char (&message)[N]) {
     if (!ok) throw TrialError(message);
 }
 
+// The gameplay reader pauses on any failure. In a diagnostic, only an
+// explicitly absent slot may count as a missing controller or selection loss.
+inline constexpr std::uint32_t slotAbsent = 1167;
+template<class Gamepad>
+Pad trialXInput(std::uint32_t status, const Gamepad& fields) {
+    if (status == slotAbsent) return {};
+    require(status == 0, "XInput slot read failed, cannot establish controller presence");
+    return decodeXInput(fields);
+}
+
+#ifdef _WIN32
+static_assert(ERROR_SUCCESS == 0 && ERROR_DEVICE_NOT_CONNECTED == slotAbsent);
+inline Pad readTrialSlot(DWORD slot) {
+    require(slot < XUSER_MAX_COUNT, "Invalid XInput trial slot");
+    XINPUT_STATE state{};
+    const auto status = XInputGetState(slot, &state);
+    return trialXInput(status, state.Gamepad);
+}
+#endif
+
 // A shortcut has no shell redirection. Reserve a fresh directory for each
 // launch and publish the CSV only after an error-free close.
 class Recording {
