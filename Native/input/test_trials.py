@@ -93,6 +93,15 @@ class ReviewTests(unittest.TestCase):
                     check_run(trial, [dict(row, **{"session_" + key: "0" for key in MOTION})
                                       for row in rows])
 
+    def test_resolved_trigger_threshold(self):
+        rows = [routed(row) for row in samples("triggers")]
+        rows[6]["lt"] = "0.400000"
+        rows[7]["lt"] = "0.399976"
+        check_run("triggers", rows)
+        rows[7]["lt"] = "0.400000"
+        with self.assertRaisesRegex(ValueError, "lt disagrees"):
+            check_run("triggers", rows)
+
     def test_template(self):
         with self.assertRaisesRegex(ValueError, "explicit keyboard"):
             review(TEMPLATE)

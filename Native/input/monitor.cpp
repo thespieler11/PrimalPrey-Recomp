@@ -24,6 +24,7 @@ struct Reading {
     bool armed;
     int devices;
     int step;
+    ControllerFrame route{};
 };
 
 #ifdef _WIN32
@@ -138,11 +139,10 @@ public:
         pauses += f.requestPause;
         const float score = float(pad.connected) + std::hypot(pad.left.x, pad.left.y)
             + std::hypot(pad.right.x, pad.right.y) + pad.lt + pad.rt + .1f * pad.buttons.count();
-        if (score > best) { best = score; peak = row; }
         output << source << ',' << step << ',' << phase << ',' << count << ',' << pad.connected
                   << ',' << row.armed << ',' << pad.left.x << ',' << pad.left.y << ','
-                  << pad.right.x << ',' << pad.right.y << ',' << pad.lt << ',' << pad.rt << ','
-                  << std::hex << pad.buttons.to_ulong() << std::dec << ','
+                  << pad.right.x << ',' << pad.right.y << ',' << std::setprecision(record ? 6 : 4)
+                  << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ulong() << std::dec << ','
                   << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
                   << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
                   << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec
@@ -152,7 +152,8 @@ public:
             // Sum the same uncapped intervals passed to the mapper. Live runs use
             // steady_clock, the virtual fixture uses its deterministic 60 Hz step.
             if (step) elapsed += seconds;
-            const auto route = session ? session->update(endpoint, pad, seconds) : ControllerFrame{};
+            if (session) row.route = session->update(endpoint, pad, seconds);
+            const auto& route = row.route;
             const auto& g = route.gameplay;
             output << ',';
             if (session) output << endpoint.id;
@@ -162,6 +163,7 @@ public:
                    << ',' << (picked ? "pick" : "fixed") << ',' << g.movement.x << ',' << g.movement.y
                    << ',' << g.lookDegrees.x << ',' << g.lookDegrees.y;
         }
+        if (score > best) { best = score; peak = row; }
         output << std::endl;
         return row;
     }
@@ -469,19 +471,20 @@ public:
         picker.observe(event);
         monitor.handleEvent(event);
     }
-    void update(const std::vector<PadSource>& pads, Clock::time_point now) {
-        if (!pending(now)) return;
+    std::optional<Reading> update(const std::vector<PadSource>& pads, Clock::time_point now) {
+        if (!pending(now)) return {};
         const auto chosen = picker.update(pads);
-        if (!chosen) return;
+        if (!chosen) return {};
         const auto& source = pads[*chosen];
         if (!step) {
             monitor.pin(source.device, true);
             end = now + std::chrono::seconds(5);
             previous = now;
         }
-        monitor.sample(source.pad, static_cast<int>(pads.size()), step++, picker.phase(),
-                       std::chrono::duration<float>(now - previous).count());
+        const auto result = monitor.sample(source.pad, static_cast<int>(pads.size()), step++, picker.phase(),
+                                           std::chrono::duration<float>(now - previous).count());
         previous = now;
+        return result;
     }
     void finish() const {
         require(step > 0, "No isolated South press and release within ten seconds");
@@ -493,6 +496,40 @@ void drainTrial(PickedRecording& trial) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) trial.handleEvent(event);
 }
+
+// A separate synthetic XInput slot picks its own session. Compare unrounded
+// output before publishing the SDL fixture. This never calls XInputGetState.
+struct SyntheticSlot {
+    struct Fields {
+        std::uint16_t wButtons;
+        std::uint8_t bLeftTrigger, bRightTrigger;
+        std::int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+    };
+    TrialPicker picker{Backend::XInput};
+    std::optional<ControllerSession> session;
+    void compare(const Fields& fields, const std::optional<Reading>& row) {
+        constexpr Device slot{Backend::XInput, 3};
+        const Pad pad = decodeXInput(fields);
+        const auto chosen = picker.update({{{Backend::XInput, 1}, decodeXInput(Fields{})}, {slot, pad}});
+        require(chosen.has_value() == row.has_value(), "Virtual selection timing mismatch");
+        if (!chosen) return;
+        require(*chosen == 1, "Unexpected synthetic slot");
+        if (!session) session.emplace(slot);
+        const auto frame = session->update(slot, pad, .020f);
+        const auto& a = frame.gameplay;
+        const auto& b = row->route.gameplay;
+        auto close = [](float x, float y) { return std::abs(x - y) < .0003f; };
+        require(pad.buttons == row->pad.buttons &&
+                std::abs(pad.lt - row->pad.lt) < .0021f && std::abs(pad.rt - row->pad.rt) < .0021f &&
+                close(pad.left.x, row->pad.left.x) && close(pad.left.y, row->pad.left.y) &&
+                close(pad.right.x, row->pad.right.x) && close(pad.right.y, row->pad.right.y) &&
+                close(a.movement.x, b.movement.x) && close(a.movement.y, b.movement.y) &&
+                close(a.lookDegrees.x, b.lookDegrees.x) && close(a.lookDegrees.y, b.lookDegrees.y) &&
+                a.held == b.held && a.pressed == b.pressed && a.requestPause == b.requestPause &&
+                frame.pauseEpoch == row->route.pauseEpoch && frame.menu == row->route.menu &&
+                frame.wheel == row->route.wheel, "Synthetic slot and virtual SDL trial disagree");
+    }
+};
 
 void virtualPicked(Monitor& monitor, const std::string& pattern) {
     DiagnosticSDL first(true);
@@ -516,36 +553,54 @@ void virtualPicked(Monitor& monitor, const std::string& pattern) {
     const bool triggers = pattern == "triggers";
     const bool stick = pattern == "left" || pattern == "right";
     require(select || start || triggers || stick, "Unknown virtual trial");
+    SyntheticSlot slot;
+    auto quantize = [](double value) {
+        return static_cast<Sint16>(std::lround(value * (value < 0 ? 32768 : 32767)));
+    };
     auto axisValue = [&](int axis, double value) {
-        const auto raw = static_cast<Sint16>(std::lround(value * (value < 0 ? 32768 : 32767)));
-        require(SDL_SetJoystickVirtualAxis(j, axis, raw), "Virtual trial axis failed");
+        require(SDL_SetJoystickVirtualAxis(j, axis, quantize(value)), "Virtual trial axis failed");
     };
     // Release South at zero and keep both ends of every trial neutral.
     for (int i = -10; trial.pending(now); ++i, now += std::chrono::milliseconds(20)) {
-        require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, i >= -5 && i < 0) &&
-                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK,
-                    select && i >= (pattern == "start-first" ? 50 : 25) && i < 175) &&
-                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START,
-                    start && i >= (pattern == "select-first" ? 50 : 25) && i < 150),
+        const bool south = i >= -5 && i < 0;
+        const bool back = select && i >= (pattern == "start-first" ? 50 : 25) && i < 175;
+        const bool menu = start && i >= (pattern == "select-first" ? 50 : 25) && i < 150;
+        require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, south) &&
+                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK, back) &&
+                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, menu),
                 "Virtual trial button failed");
+        SyntheticSlot::Fields raw{};
+        if (south) raw.wButtons |= 0x1000;
+        if (back) raw.wButtons |= 0x0020;
+        if (menu) raw.wButtons |= 0x0010;
         if (triggers) {
+            // Compare away from rounding ties. A separate adapter test
+            // brackets the exact press and release thresholds on both APIs.
             const auto travel = [](int t) {
-                if (t < 0 || t >= 125) return -1.;
-                if (t < 25) return t / 12.5 - 1;
-                return t < 100 ? 1. : 1 - (t - 100) / 12.5;
+                if (t < 0 || t >= 124) return 0.;
+                if (t < 24) return t / 24.;
+                return t < 100 ? 1. : (124 - t) / 24.;
             };
-            axisValue(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, travel(i - 25));
-            axisValue(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, travel(i - 75));
+            const auto lt = travel(i - 25), rt = travel(i - 75);
+            raw.bLeftTrigger = static_cast<std::uint8_t>(std::lround(lt * 255));
+            raw.bRightTrigger = static_cast<std::uint8_t>(std::lround(rt * 255));
+            axisValue(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 2 * lt - 1);
+            axisValue(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 2 * rt - 1);
         } else if (stick) {
-            const double radius = i < 25 || i >= 200 ? 0 : i < 50 ? (i - 25) / 25. :
-                                  i < 175 ? 1 : (200 - i) / 25.;
+            double radius = 0;
+            if (i >= 25 && i < 50) radius = (i - 25) / 25.;
+            if (i >= 50 && i < 175) radius = 1;
+            if (i >= 175 && i < 200) radius = (200 - i) / 25.;
             const double angle = i < 50 || i >= 175 ? 0 : (i - 50) * 6.283185307179586 / 125;
             const bool left = pattern == "left";
-            axisValue(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX, radius * std::sin(angle));
-            axisValue(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY, -radius * std::cos(angle));
+            const double x = radius * std::sin(angle), y = radius * std::cos(angle);
+            (left ? raw.sThumbLX : raw.sThumbRX) = quantize(x);
+            (left ? raw.sThumbLY : raw.sThumbRY) = quantize(y);
+            axisValue(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX, x);
+            axisValue(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY, -y);
         }
         drainTrial(trial);
-        trial.update(handles.read(ids, 2), now);
+        slot.compare(raw, trial.update(handles.read(ids, 2), now));
     }
     trial.finish();
     const int edges = stick ? 0 : (triggers || pattern == "select-first") ? 2 : 1;
@@ -581,11 +636,7 @@ void compareRecovery(XInputDriver& slots, const ControllerHost& sdl,
     const std::uint32_t slot = reconnected ? 0 : 3;
     const auto frame = slots.tickWithReader(.020f, [&](std::uint32_t id) {
         if (!connected || id != slot) return Pad{};
-        struct {
-            std::uint16_t wButtons;
-            std::uint8_t bLeftTrigger, bRightTrigger;
-            std::int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
-        } raw{};
+        SyntheticSlot::Fields raw{};
         if (south) raw.wButtons |= 0x1000;
         if (back) raw.wButtons |= 0x0020;
         if (start) raw.wButtons |= 0x0010;

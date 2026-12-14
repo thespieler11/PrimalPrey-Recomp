@@ -135,7 +135,7 @@ Use one separate five-second shortcut recording with sticks centered and no butt
 python Native/input/check_triggers.py 'H:\Controls Trials\pad-123\input.csv'
 ```
 
-The [checker](../../Native/input/check_triggers.py) requires at least two samples with both actions held, independent press edges, the specified release order and at least one intermediate value between .05 and .95 per trigger. It checks .55 press and .40 release hysteresis. At an exact threshold the four-decimal recording may have rounded from either side. A pass describes sampled travel only. Keep this file separate from the five keyboard observations.
+The [checker](../../Native/input/check_triggers.py) requires at least two samples with both actions held, independent press edges, the specified release order and at least one intermediate value between .05 and .95 per trigger. It checks .55 press and .40 release hysteresis. Current shortcut recordings keep six decimal places on triggers and check the inclusive press and hold boundaries. Earlier four-decimal recordings can round to a threshold from either side. A pass describes sampled travel only. Keep this file separate from the five keyboard observations.
 
 ### Offline review of the five live button trials
 

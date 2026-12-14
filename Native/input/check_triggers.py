@@ -29,10 +29,11 @@ def check_sweep(rows, *, virtual=False):
             require(0 <= value <= 1, f"step {i} invalid {channel}")
             if i in (0, len(rows) - 1):
                 require(value < .40, "start and finish with both triggers released")
-            # Four-decimal CSV can round to exactly the hysteresis boundary
-            # from either side. Accept either state only at that value.
+            # Earlier four-decimal traces can round to a boundary from
+            # either side. Six decimals resolve both backends at .40 and .55.
             threshold = .40 if previous & bit else .55
-            require(value == threshold or (value > threshold) == bool(held & bit),
+            ambiguous = "selection" not in row and value == threshold
+            require(ambiguous or (value >= threshold) == bool(held & bit),
                     f"step {i} {channel} disagrees with held actions")
             if .05 < value < .95:
                 partial.add(channel)

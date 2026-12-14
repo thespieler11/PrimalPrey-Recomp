@@ -196,6 +196,35 @@ void adapters() {
         CHECK(other.buttons == expected);
 #endif
     }
+    // For each backend the first representable value at or above a
+    // threshold is inclusive. Four decimals can hide the difference.
+    const auto checkThresholds = [](Device device, auto read, int press, int release) {
+        ControllerSession session(device);
+        const auto step = [&](int value) {
+            return session.update(device, read(value), .02f).gameplay;
+        };
+        CHECK(idle(step(0)));
+        CHECK(idle(step(press - 1)));
+        const auto first = step(press);
+        CHECK(first.pressed.count() == 2 && first.held == first.pressed);
+        const auto held = step(release);
+        CHECK(held.held == first.held && held.pressed.none());
+        CHECK(idle(step(release - 1)));
+    };
+    raw.wButtons = 0;
+    raw.sThumbLX = raw.sThumbRY = 0;
+    checkThresholds({Backend::XInput, 0}, [&](int value) {
+        raw.bLeftTrigger = raw.bRightTrigger = static_cast<std::uint8_t>(value);
+        return decodeXInput(raw);
+    }, 141, 102); // 102 / 255 = .40
+#ifdef PREY_INPUT_SDL
+    checkThresholds({Backend::SDL3, 1}, [](int value) {
+        return decodeSDL([value](SDL_GamepadAxis a) -> Sint16 {
+            return a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER
+                ? static_cast<Sint16>(value) : 0;
+        }, [](SDL_GamepadButton) { return false; });
+    }, 18022, 13107); // 13106 / 32767 < .40 < 13107 / 32767
+#endif
     for (int n = 0; n <= 255; ++n) {
         raw.bLeftTrigger = static_cast<std::uint8_t>(n);
         raw.bRightTrigger = static_cast<std::uint8_t>(255 - n);

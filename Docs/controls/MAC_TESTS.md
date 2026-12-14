@@ -16,6 +16,10 @@ The [controller host](CONTROLLER_SESSION.md#integrated-host-entry-point) exercis
 
 The [shortcut tests](../../Native/input/test_recording.py) now run all eight trial patterns through two local virtual pads. Every 250-row recording passed the fixture checks and failed the live source check. The session produced Mission on standalone release, one Pause for each Start trial, independent trigger edges and clockwise movement and look sweeps. No synthetic keyboard observation was needed for the fixture checks.
 
+A second session picked synthetic XInput slot 3 while the SDL fixture selected its second virtual pad. All 2,000 recorded samples across eight patterns agreed on digital state, pressed and held actions, pause requests, menu and wheel state, movement and camera motion within .0003, and triggers within .0021. Comparison runs before CSV publication. A trial with a nominal .40 trigger release stopped at sample 140. XInput retained the action at 102/255 while the SDL fixture had already fallen below .40. Both values printed as .4000 in the old format.
+
+The paired trigger sweep now takes 24 steps per ramp to avoid sampling exactly on .40 or .55. A separate [adapter test](../../Native/input/tests.cpp) checks each threshold and the next lower value on both channels. The first active press codes were 141 and 18022, and the lowest held codes were 102 and 13107 for synthetic XInput and SDL respectively.
+
 ## Not verified
 
 Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).

@@ -70,6 +70,8 @@ class RecordingTests(unittest.TestCase):
                 path, = folder.glob("pad-*/input.csv")
                 rows = read(path)
                 self.assertEqual(len(rows), 250)
+                for key in ("lt", "rt"):
+                    self.assertTrue(all(len(row[key].split(".")[1]) == 6 for row in rows))
                 endpoint, _ = check_run(trial, rows, virtual=True)
                 self.assertEqual(endpoint, ("SDL_virtual", "sdl_1"))
                 with self.assertRaisesRegex(ValueError, "pinned live"):
