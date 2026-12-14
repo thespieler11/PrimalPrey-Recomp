@@ -25,6 +25,12 @@ The call to 005118F6 uses the translation by negative minima and the diagonal re
 
 [Read-only headless review](CLIP_IMAGE.md#assumptions) and Capstone agreed on 672 new instruction starts in Box, View, Ramp, MathSSE, ViewPoint and Matrix. P-code confirms the stack offsets, table indexing and final addition. Other math implementations exist in the image. This is a conditional arithmetic route.
 
+### Use on the existing incident only
+
+Run the usual `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"` on EVE. The [reader](../../incident.py) checks the pinned build and dump before using these addresses. It requires the outer return, completed corner loop and equal fraction copies at 001AFB10 and 001AFB64 in [0,1]. It verifies both boxes, corner seven and the affine last column. It transforms all eight corners, then requires exact agreement with the three surviving extrema and both stored scales. Degenerate spans and missing or inconsistent words suppress the inference. The code does not depend on the more exposed normalization matrix at 001AFAC8.
+
+A successful check reports conditional Tx and Ty and applies the [translation exclusions](PROJECTION_PRECISION.md#two-more-dwords-if-the-point-data-matches). The joint test for 607 and 608 runs only if the [prior polygon checks](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) recover the specified three pairs in order. A failed common-scale test, together with valid local indices and unchanged point storage, would place a record boundary immediately before 608. A group change inside one record cannot change the point scale. No negative conclusion follows from an unavailable stack translation.
+
 ## Not verified
 
 No stack bytes were available here. The ray and surface preparation calls through +264 and +26C, their callees and other stack reuse can disturb any of the former locals. The reported two tuples alone do not establish a view matrix, translation or emitter. No runtime math dispatch or precision was observed.

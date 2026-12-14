@@ -86,7 +86,7 @@ class PriorFaceTests(TestCase):
             if va not in self.words:
                 raise ValueError('absent')
             return self.words[va]
-        return '\n'.join(prior_polygon(self.regs, 0x1AF844, 608, word))
+        return '\n'.join(prior_polygon(self.regs, 0x1AF844, 608, word)[0])
 
     def test_rotation_and_rejection(self):
         self.assertIn('limits 127', self.read())
@@ -108,3 +108,60 @@ class PriorFaceTests(TestCase):
             self.words[va] -= 1
         self.words[0x1AF7B0] = 0
         self.assertNotIn('gather order', self.read())
+
+
+class MatrixStackTests(TestCase):
+    def setUp(self):
+        import struct
+        # Artificial axis permutation. World Y becomes negative view X.
+        # The box maps to [4, 8] x [-6, 2], before normalization.
+        self.data = {}
+        def put(address, fmt, *args):
+            self.data[address] = struct.pack('<'+fmt, *args)
+        put(0x1AFB60, 'I', 0x50ABA9)
+        put(0x1AFB68, 'I', 8)
+        for address in (0x1AFB10, 0x1AFB64):
+            put(address, 'f', 0.75)
+        for address in (0x1AFB30, 0x1AFB48):
+            put(address, '6f', -2, 2, 1, 6, 6, 3)
+        put(0x1AF994, '3f', 6, 6, 3)
+        put(0x1AFA08, '16f', 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, -4, 2, 1)
+        put(0x1AF988, 'd', 8)
+        put(0x1AF9A0, 'd', 4)
+        put(0x1AF9A8, 'd', -6)
+        put(0x1AF9C8, 'f', 0.25)
+        put(0x1AF9DC, 'f', 0.125)
+
+    def read(self):
+        from incident import stack_translation
+
+        def captured(address, length):
+            if address not in self.data:
+                raise ValueError('absent')
+            self.assertEqual(length, len(self.data[address]))
+            return self.data[address]
+        return stack_translation(0x1AF850, captured)
+
+    def test_matrix_from_operands_only(self):
+        self.assertEqual(self.read(), (1.5, 0.25))
+        for address in list(self.data):
+            old = self.data.pop(address)
+            self.assertIsNone(self.read())
+            self.data[address] = b'\xff'*len(old)
+            self.assertIsNone(self.read())
+            self.data[address] = old
+
+    def test_grid_thresholds(self):
+        from incident import translation_checks
+
+        def report(tx, ty, previous=False):
+            return '\n'.join(translation_checks(tx, ty, previous))
+
+        for tx, ty in ((-256, 0), (257, 0), (0, -512), (0, 513)):
+            self.assertIn('none', report(tx, ty))
+        for tx in (-128, 129):
+            self.assertNotIn('positive X', report(tx, 0))
+            self.assertIn('negative X', report(tx, 0))
+        self.assertNotIn('607', report(0, 0, True))
+        self.assertNotIn('607', report(1, 1))
+        self.assertIn('607', report(1, 1, True))

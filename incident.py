@@ -92,7 +92,7 @@ def prior_polygon(regs, loop_bp, index, word):
             return None
 
     if loop_bp != sp + 0xF0 or sample(fill) != loop_bp:
-        return ['Loop frame mismatch, previous face unknown']
+        return ['Loop frame mismatch, previous face unknown'], None
     result = []
     rows = sample(loop_bp - 8)
     if rows is not None:
@@ -102,33 +102,33 @@ def prior_polygon(regs, loop_bp, index, word):
         else:
             result.append('Outside standard doubled heights, check binding and setter assumptions')
     if not index:
-        return result
+        return result, None
     # EDI and ESI saved on entry to edge two are the first edge output
     # count and output cursor. Verify both before reading the reused buffer.
     if any(sample(addr) != expected for addr, expected in (
             (sp+0x14, 0x528F0D), (sp, 0), (sp+4, polygon), (sp+8, receiver),
             (sp+12, loop_bp-0x1C), (sp+16, receiver), (fill-0x64, receiver),
             (fill-0x5C, receiver), (fill-0x68, index))):
-        return result + ['First edge saves absent or inconsistent, previous polygon unknown']
+        return result + ['First edge saves absent or inconsistent, previous polygon unknown'], None
     count, end = sample(fill-0x58), sample(fill-0x10)
     if count is None or end is None:
-        return result + ['Previous polygon counters unavailable']
+        return result + ['Previous polygon counters unavailable'], None
     result.append(f'Prior output count and final scan cursor = {count}, {end}')
     if count != end or count > 5:
-        return result + ['Review counters before assigning prior points']
+        return result + ['Review counters before assigning prior points'], None
     if count == 0:
-        return result + [f'Face {index-1} candidate fully rejected in X, scratch may be older']
+        return result + [f'Face {index-1} candidate fully rejected in X, scratch may be older'], None
     if count != 3:
-        return result + ['No three-point reconstruction']
+        return result + ['No three-point reconstruction'], None
     words = [sample(polygon+4*i) for i in range(8)]
     if None in words or words[:2] != words[6:] or not all(0 < x < 2**31 for x in words[::2]):
-        return result + ['Missing closure or nonpositive X, prior inputs unknown']
+        return result + ['Missing closure or nonpositive X, prior inputs unknown'], None
     signed = [x if x < 2**31 else x-2**32 for x in words]
     b, c, a = zip(signed[:6:2], signed[1:6:2])
     result.append(f'Face {index-1} candidate inputs in gather order {a}, {b}, {c}')
     if rows in (32, 64, 128) and max(a[0], b[0], c[0]) >= rows-1:
         result.append('Prior X conflicts with standard square target and no earlier upper copy')
-    return result
+    return result, (a, b, c)
 
 
 def shadow_slots(caller, root, triangles, word):
@@ -171,6 +171,80 @@ def shadow_slots(caller, root, triangles, word):
         if position is not None and position < 0x7FFF:
             checks['candidate child list position'] = position
     return checks
+
+
+def stack_translation(caller, captured):
+    """Test stale operands against independent December frame evidence.
+
+    This is the SSE corner and matrix model with 24-bit span arithmetic.
+    Never interpret the overwritten result at builder ESP+28 as a matrix.
+    """
+    outer = caller + 0x2B4 + 4 + 0x10
+    builder = ((outer - 16) & ~7) - 0x1F8
+
+    def read(address, fmt):
+        return struct.unpack('<'+fmt, captured(address, struct.calcsize('<'+fmt)))
+
+    def rounded(value):
+        out, = struct.unpack('<f', struct.pack('<f', value))
+        if not math.isfinite(out) or 0 < abs(out) < 2**-126:
+            raise ValueError('Nonstandard component')
+        return out
+
+    try:
+        if (caller != 0x1AF850 or read(outer+0x48, 'I') != (0x50ABA9,)
+                or read(outer+0x50, 'I') != (8,)  # completed all corners
+                or read(outer-8, 'f') != read(outer+0x4C, 'f')):
+            return None
+        fraction, = read(outer-8, 'f')
+        if not 0 <= fraction <= 1:
+            return None
+        box = read(outer+0x18, '6f')
+        if (box != read(outer+0x30, '6f') or box[3:] != read(builder+0x84, '3f')
+                or any(low > high for low, high in zip(box, box[3:]))):
+            return None
+        view = read(builder+0xF8, '16f')
+        if view[3::4] != (0, 0, 0, 1):
+            return None
+        for v in box + view:
+            rounded(v)
+        # 005BB876..7C groups (x*a + y*b) and (z*c + t) separately.
+        def component(mask, axis):
+            x, y, z = (rounded(box[k + 3*((mask >> k) & 1)] * view[4*k+axis])
+                       for k in range(3))
+            return rounded(rounded(x+y) + rounded(z+view[12+axis]))
+
+        result = []
+        for axis in (0, 1):
+            values = [component(mask, axis) for mask in range(8)]
+            low, high = min(values), max(values)
+            if low == high or read(builder+0x90+8*axis, 'd') != (low,):
+                return None
+            if axis == 0 and read(builder+0x78, 'd') != (high,):
+                return None
+            scale = rounded(1 / rounded(high-low))
+            if read(builder+0xB8+20*axis, 'f') != (scale,):
+                return None
+            # Two separate matrix products. Do not fuse the translation.
+            result.append(rounded(rounded(view[12+axis]*scale) + rounded(-low*scale)))
+        return tuple(result)
+    except (ValueError, OverflowError, ZeroDivisionError, struct.error):
+        return None
+
+
+def translation_checks(tx, ty, prior_matches):
+    """Necessary conditions only, specific to the six published words."""
+    rows = []
+    if -512 < ty < 513:
+        if -128 < tx < 129:
+            rows.append('positive X')
+        if -256 < tx < 257:
+            rows.append('negative X')
+    yield f'Conditional stack translation Tx={tx:.9g}, Ty={ty:.9g}'
+    yield '608 single-emitter rows still possible with positive Y: ' + (', '.join(rows) or 'none')
+    if prior_matches and not (-1/128 < tx < 1/128 + 2**-24
+                              and -1/64 < ty < 1/64 + 2**-23):
+        yield '607 and 608 require different scales or a failed projection assumption'
 
 
 def check_projection(loop_bp, index, points, regs, captured, ranges, image, base):
@@ -232,8 +306,20 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         raise ValueError('Producer residue mismatch')
     print(f'Projection matrix {matrix:08X}, nested producer residue at {residue:08X}')
 
-    for line in prior_polygon(regs, loop_bp, index, word):
+    prior, previous = prior_polygon(regs, loop_bp, index, word)
+    for line in prior:
         print(line)
+    translation = stack_translation(caller, captured)
+    if translation is None:
+        print('No consistent stack translation under the SSE corner model')
+    else:
+        # The grid exclusions apply only to these exact incident values.
+        if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
+                                      (-2145246976, 1109699328)]:
+            raise ValueError('Recheck projection bounds for changed points')
+        prior_matches = previous == ((26, 74), (25, 74), (34, 75))
+        for line in translation_checks(*translation, prior_matches):
+            print(line)
     extra = shadow_slots(caller, obj, triangles, word)
     print('Additional shadow slot matches (conditional on frame and storage reuse)')
     for key, value in extra.items():
@@ -351,6 +437,8 @@ def analyze(lab=LAB):
     print('Assumptions')
     print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
+    print('A stack translation needs intact former locals, SSE corner order, 24-bit nearest-even')
+    print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('The size prediction uses image tables. The stale child position cannot identify face 608.')
 
 
