@@ -2,6 +2,7 @@
 
 ## Verified
 
+- The [EVE allocator trace](../../Docs/stability/EVE_CONTEXT.md#does-allocation-clear-the-queue) joins the two AF04 requests to MFC42 ordinal 823 and MSVCRT malloc. At the recorded selector of 1 the successful path requests no zero fill. The queue page containing all four candidate dimension pairs is absent.
 - [EVE incident results](../../Docs/stability/EVE_DECEMBER.md#results) select the zero-counter branch for 607. [Exception stack and arithmetic](../../Docs/stability/EVE_CONTEXT.md) show x87 007F twice and an independent XMM1–6 receiver match. The offline replay predicts that a first-only change leaves the second lookup reading through 608 on the closing edge.
 - Read ENGINE `fdb0c83`. Rechecked both type names, matching parser pointers, the outer return and both 1152 × 864 rectangles. The conservative 0–125 check includes your expected 0–124 interval. All 20,806 normal pairs across the three texture classes skip the upper branch.
 - [Producer trace and missing ranges](../../Docs/stability/VERTEX_PRODUCER.md) and [offline reproducer](../../incident.py) use the original 1.0.0.1 image at 00400000. Candidate sequence by VA is 00512E30 → 005115E0 (matrix), 005128D0 → 005124E0 (count), 00512570 (project and index), then 00529933 → 00529457 → 00528E70 → 00528CB0. These calls form successive stages. Only the rasterizer and its callers are active at the fault.

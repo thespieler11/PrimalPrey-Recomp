@@ -47,12 +47,31 @@ The incident reader tested 5,617,339 complete, four-byte-aligned words across 1,
 
 The [two-visit prediction](EVE_DECEMBER.md#results) would place IDs 357, 358, 359 at point addresses 0EC59E70, 0EC59E78, 0EC59E80. No descriptor overlaps those 24 bytes or the twelve bytes of face 608 at 0EB76CA0. In a more complete copy of this event, validate the binding and read the actual IDs before using any predicted address.
 
+### Does allocation clear the queue?
+
+The [image check](clip_image.py) verifies both AF04 requests and the jump at 0059AACE through 005C0534 to MFC42 ordinal 823. The x86 MFC42 file on EVE matches the dump's version 6.6.8063.0, image size 13C000, timestamp BC38BA7E and checksum 14026E. SHA-256 is 893811154DDEF2F99C2E91CCC46C942243AFB64573A079D64852348306545194. The [runtime check](clip_runtime.py) follows the first successful path in the two pinned files. Addresses below are module-relative.
+
+1. MFC42 ordinal 823 at 2D4A0 forwards the size to MSVCRT malloc at 2D4AF. A nonzero return takes the branch to 2D4F3 and returns the same pointer.
+2. The minidump contains **selector 1** at MSVCRT +BEBA4 and a nonzero heap handle at +BDB68. These are fault-time values. With that state, malloc at 48A30 passes the nonzero size unchanged through 48A79–88.
+3. At 48AB7–C0 the arguments to HeapAlloc are the heap handle, **flags zero**, and AF04 bytes. This path requests no zero fill. The successful branch at 48ACA returns without clearing the buffer.
+
+The [reviewed constructor, reset and append](CHILD_PROJECTION.md#what-writes-the-dimensions-before-recursion) leave +228 and +22C untouched. The normal root stores set them equal. For this event root 4 at 0E8B78D4 implies base 0E8B7014. The entire six-record span and the count prefix fit within 0E8B7000–0E8B7FFF. None of this page was captured.
+
+| Eligible child | Y at +228 | X at +22C |
+| --- | --- | --- |
+| 1 | 0E8B746C | 0E8B7470 |
+| 2 | 0E8B769C | 0E8B76A0 |
+| 3 | 0E8B78CC | 0E8B78D0 |
+| 5 | 0E8B7D2C | 0E8B7D30 |
+
+Use these addresses only for the same exception. Derive the queue again on a different occurrence. Resolve the root's list pointer and first signed ID before attributing any values to the emitter.
+
 ### Reproduce offline
 
 From the stability worktree use the [two EVE commands](EVE_DECEMBER.md), then run the following in PowerShell. The image reader also recognizes the shared installation from a PP-lanes checkout.
 
 ```powershell
-python -B Docs/stability/clip_runtime.py "$env:windir\SysWOW64\msvcrt.dll"
+python -B Docs/stability/clip_runtime.py "$env:windir\SysWOW64\msvcrt.dll" --mfc "$env:windir\SysWOW64\mfc42.dll"
 python -B Docs/stability/clip_image.py --trace
 python -B Docs/stability/clip_replay.py
 python -B -m unittest discover -s Docs/stability -p 'test_*.py'
@@ -62,10 +81,12 @@ python -B -m unittest discover -s Docs/stability -p 'test_*.py'
 
 The loaded import cell, live conversion target, actual projection matrix, face triplet and emitting dimensions remain missing. The register evidence cannot time the last writer of XMM1–6 or prove that precision was unchanged during vertex production. No live correction, display transition or gameplay was tested.
 
+The allocation-time selector, actual dispatch, initial contents and previous owners are unknown. An allocation without a clearing request can still return zeroed memory.
+
 ## Assumptions
 
 If these controls and surviving receiver terms apply to the emitting visit, both translations constrain the pre-clamp terms to a binary32 grid of 2⁻¹⁸. Under [the 24-bit product model](PROJECTION_PRECISION.md), the observed X triple leaves 26 signed rounded scales after the box check. The Y triple leaves 108 positive rounded scales before checking the actual source. Negative Y fails the spacing test. **The sets do not intersect.** This excludes a single shared scale, including an identical fill word in both dimension fields, under those conditions. Distinct stale dimensions remain possible. This is a necessary-condition test. No combination has been established as the original pair.
 
 The minimum separation between the two rounded scale sets is 9,349,120. For each of the 108 Y scales the checker found separate binary32 Y/Z points inside the recorded box that reproduce the three required normalized inputs. It tries each Z endpoint and their rounded midpoint, then searches Y monotonically. This establishes arithmetic feasibility within the box, without requiring the actual mesh to contain these points. The X and Y witnesses need not describe the same geometry.
 
-The next discriminating evidence would be the two signed dimensions at offsets +228 and +22C of the same emitting child, plus the submitted triplet. Compare the two dimensions separately, then check the indexed points against the caller copies. A bad binding or changed storage remains a competing explanation.
+The normal root history cannot supply these unequal scales without a later write. A never-sized child with distinct residual words remains possible. The next discriminating evidence would be the two signed dimensions at offsets +228 and +22C of the same emitting child, plus the submitted triplet. Compare the two dimensions separately, then check the indexed points against the caller copies. A bad binding or changed storage remains a competing explanation.

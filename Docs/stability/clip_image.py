@@ -447,8 +447,19 @@ def inspect_image(pe, data, trace):
         if struct.unpack(fmt, read_va(pe, data, va, struct.calcsize(fmt))) != expected:
             raise ValueError(f'Image constant mismatch at {va:08X}')
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
-    imports = {(lib.dll.lower(), sym.name): sym.address
+    imports = {(lib.dll.lower(), sym.name or sym.ordinal): sym.address
                for lib in pe.DIRECTORY_ENTRY_IMPORT for sym in lib.imports}
+    for va in (0x4F3630, 0x50D24C):
+        size, store, call = decode(va, va+16)
+        if (size.mnemonic != 'push' or size.op_str != '0xaf04'
+                or store.mnemonic != 'mov' or call.address != va+11):
+            raise ValueError('Review shadow array allocation size')
+    allocation, = decode(0x59AACE, 0x59AAD4)
+    if (allocation.mnemonic != 'jmp' or allocation.operands[0].type != X86_OP_MEM
+            or allocation.operands[0].mem.disp != 0x5C0534
+            or imports.get((b'mfc42.dll', 823)) != 0x5C0534):
+        raise ValueError('Review the imported array allocator')
+    print('Both AF04 requests use MFC42 ordinal 823.')
     for va, lib, name in ((0x5739B8, b'kernel32.dll', b'lstrcmpiA'),
                           (0x52407C, b'msvcrt.dll', b'atoi')):
         call, = decode(va, va+6)

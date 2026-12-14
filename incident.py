@@ -825,7 +825,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
 
 
 def conversion_evidence(dump, modules, captured):
-    """Identify the imported conversion in the pinned dump, without opening any DLL."""
+    """Identify the conversion and allocation runtimes without opening any DLL."""
     def read(fmt, pos):
         return struct.unpack_from('<' + fmt, dump, pos)
 
@@ -834,13 +834,23 @@ def conversion_evidence(dump, modules, captured):
         entry = modules + 4 + j*108
         base, length, checksum, stamp, name = read('QIIII', entry)
         path = dump[name+4:name+4+read('I', name)[0]].decode('utf-16-le', errors='replace')
-        if path.rsplit('\\', 1)[-1].lower() != 'msvcrt.dll':
+        name = path.rsplit('\\', 1)[-1].lower()
+        if name not in ('msvcrt.dll', 'mfc42.dll'):
             continue
         sig, _, ms, ls = read('4I', entry+24)
         version = (f'{ms >> 16}.{ms & 65535}.{ls >> 16}.{ls & 65535}'
                    if sig == 0xFEEF04BD else 'unavailable')
-        yield (f'MSVCRT.dll version {version}, base {base:08X}, size {length:X}, '
+        yield (f'{name[:-4].upper()}.dll version {version}, base {base:08X}, size {length:X}, '
                f'timestamp {stamp:08X}, checksum {checksum:08X}')
+        if name == 'mfc42.dll':
+            continue
+        if (version, length, stamp, checksum) == ('7.0.26100.9711', 0xC7000, 0xACFF24F7, 0xD0390):
+            try:
+                mode, = struct.unpack('<I', captured(base+0xBEBA4, 4))
+                handle, = struct.unpack('<I', captured(base+0xBDB68, 4))
+                yield f'MSVCRT malloc selector {mode}, heap handle nonzero {bool(handle)} at fault only'
+            except ValueError:
+                yield 'Allocation state incomplete'
         candidates.append((base, length))
     if len(candidates) != 1:
         yield 'No unique MSVCRT.dll module, conversion target unresolved'

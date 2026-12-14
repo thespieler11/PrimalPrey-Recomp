@@ -36,3 +36,17 @@ Only 00528DCA was observed. Missing heap, import cell, actual dimension values a
 ### Assumptions
 
 With the precision, projection and source-box assumptions, no X and Y rounded scale is shared and none of 5,617,339 captured aligned words fit either set. The two-visit prediction puts the child start at 592. Checked coverage of its proposed face and point addresses. All are absent. Next, distinguish the dimension hypothesis from a stale binding by tracing the lifetime of those fields across queue reuse.
+
+## EVE queue allocation follow-up to 6187974
+
+### Verified
+
+The [allocator trace](../../Docs/stability/EVE_CONTEXT.md#does-allocation-clear-the-queue) checks both AF04 requests, MFC42 ordinal 823, malloc and the successful selector-1 HeapAlloc path. The recorded selector is 1. This path passes flags zero. Checked all four candidate dimension pairs against coverage. The whole page is missing. Reran both readers, static image and DLL checks, replay and all 126 tests successfully.
+
+### Not verified
+
+No proof of allocation-time state, residual bytes or a stale binding. No game launch, new capture or fix.
+
+### Assumptions
+
+A slot last sized by a normal root retains equal dimensions unless overwritten. Under the recovered projection model that history fails. Distinct values in a never-sized slot remain possible. Next compare child-list binding and point submission lifetimes with ENGINE's ownership analysis.
