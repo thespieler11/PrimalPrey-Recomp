@@ -42,6 +42,21 @@ def main():
     print(f'Candidate face allocation {FACE_BASE:08X}..{end:08X} inclusive.')
     if not (end < low or FACE_BASE > high):
         raise ValueError('Review allocation overlap')
+    # MOVSX at 5127F8 plus the cursor at 512800. The union over every
+    # allowed cursor is contiguous, so enumerate distinct resulting IDs.
+    third = FACE_BASE + 608*12 + 8
+    outcomes = [set() for _ in range(256)]
+    for j in range(-32768, 32768+COUNT):
+        valid = 0 <= j < COUNT
+        if valid != ((j & 0xFFFF) < COUNT):
+            raise ValueError('Low word cannot classify all possible emitted IDs')
+        outcomes[(j >> 8) & 255].add(valid)
+    mixed = [b for b, decisions in enumerate(outcomes) if len(decisions) > 1]
+    if mixed != [1] or outcomes[0] != {True} or any(s != {False} for s in outcomes[2:]):
+        raise ValueError('Review partial index classification')
+    print(f'Third ID at {third:08X}. For an intact emitted ID, inspect {third+1:08X}.')
+    print(f'00 in range, 02..FF outside, 01 needs low byte below {COUNT-256:02X} hex.')
+    print('All', 65536+COUNT, 'possible emitted values checked. Confirm full ID before any point read.')
     for i, pair in enumerate(POINTS, 1):
         by_phase = [conflicts(pair, phase) for phase in range(4)]
         print(f'Pair {i}, minimum differing bytes by phase {by_phase}, '
