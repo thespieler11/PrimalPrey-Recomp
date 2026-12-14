@@ -1,8 +1,10 @@
-// Drive every documented controller intent against the compiled session.
+// Drive every original input and controller intent against the compiled sessions.
 // The ledger is restricted to unquoted ASCII fields by the layout contract.
 #include "xinput_pad.hpp"
+#include "desktop_input.hpp"
 #ifdef PREY_INPUT_SDL
 #include "diagnostic_sdl.hpp"
+#include "sdl_desktop.hpp"
 #include "sdl_pad.hpp"
 #endif
 #include <cmath>
@@ -39,6 +41,85 @@ std::string output(const ControllerFrame& frame) {
     MATCH(LegacyC); MATCH(LegacyX); MATCH(LegacyI); MATCH(LegacyT); MATCH(LegacyN);
     #undef MATCH
     throw std::runtime_error("no action");
+}
+
+std::string desktopOutput(Frame frame) {
+    if (frame.pressed.count() != 1 || frame.held != frame.pressed)
+        throw std::runtime_error("expected one desktop edge and matching hold");
+    // The ledger uses a direction for movement and look. Verify the digital
+    // action agrees with the axis before using the common output check.
+    const auto axis = [&](float value, Action negative, Action positive) {
+        if (value == 0) return;
+        const auto bit = index(value > 0 ? positive : negative);
+        if (!frame.pressed[bit]) throw std::runtime_error("desktop axis and action disagree");
+        frame.pressed.reset(bit);
+    };
+    axis(frame.movement.x, Action::Left, Action::Right);
+    axis(frame.movement.y, Action::Backward, Action::Forward);
+    axis(frame.lookDegrees.x, Action::LookLeft, Action::LookRight);
+    axis(frame.lookDegrees.y, Action::LookDown, Action::LookUp);
+    ControllerFrame result;
+    result.gameplay = frame;
+    return output(result);
+}
+
+void checkDesktop(const std::string& original, const std::string& expected) {
+    struct Input {
+        const char* name;
+        Control key;
+#ifdef PREY_INPUT_SDL
+        SDL_Scancode code;
+#define KEY(name, key, code) {name, Control::key, SDL_SCANCODE_##code}
+#else
+#define KEY(name, key, code) {name, Control::key}
+#endif
+    };
+    constexpr Input inputs[] = {
+        KEY("w", W, W), KEY("a", A, A), KEY("s", S, S), KEY("d", D, D),
+        KEY("up", ArrowUp, UP), KEY("down", ArrowDown, DOWN),
+        KEY("left", ArrowLeft, LEFT), KEY("right", ArrowRight, RIGHT),
+        KEY("lshift", Shift, LSHIFT), KEY("lctrl", Ctrl, LCTRL), KEY("return", Enter, RETURN),
+        KEY("mouse1", Mouse1, UNKNOWN), KEY("mouse2", Mouse2, UNKNOWN),
+        KEY("esc", Esc, ESCAPE), KEY("tab", Tab, TAB), KEY("f1", F1, F1),
+        KEY("r", R, R), KEY("q", Q, Q), KEY("f", F, F), KEY("e", E, E),
+        KEY("1", Digit1, 1), KEY("2", Digit2, 2), KEY("3", Digit3, 3), KEY("4", Digit4, 4),
+        KEY("5", Digit5, 5), KEY("6", Digit6, 6), KEY("7", Digit7, 7), KEY("8", Digit8, 8),
+        KEY("9", Digit9, 9), KEY("0", Digit0, 0),
+        KEY("m", M, M), KEY("c", C, C), KEY("x", X, X), KEY("i", I, I),
+        KEY("b", B, B), KEY("t", T, T), KEY("n", N, N)
+    };
+#undef KEY
+    for (const auto& input : inputs) {
+        if (original != input.name) continue;
+        DesktopSession direct;
+        direct.begin({});
+        direct.update(dt);
+        direct.button(input.key, true);
+        const auto actual = desktopOutput(direct.update(dt));
+        if (actual != expected) throw std::runtime_error("desktop received " + actual);
+#ifdef PREY_INPUT_SDL
+        // Local values only. No event is posted to SDL or the system.
+        SDLDesktopSession window(7);
+        window.begin({}, 0);
+        window.update(dt);
+        SDL_Event event{};
+        if (input.code == SDL_SCANCODE_UNKNOWN) {
+            event.button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            event.button.windowID = 7;
+            event.button.which = 1;
+            event.button.button = original == "mouse1" ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+        } else {
+            event.key.type = SDL_EVENT_KEY_DOWN;
+            event.key.windowID = 7;
+            event.key.scancode = input.code;
+        }
+        window.handleEvent(event);
+        const auto result = desktopOutput(window.update(dt));
+        if (result != expected) throw std::runtime_error("SDL desktop received " + result);
+#endif
+        return;
+    }
+    throw std::runtime_error("unrecognized original input");
 }
 
 std::int16_t quantize(float value) {
@@ -166,6 +247,7 @@ int main(int argc, char** argv) try {
             const auto start = line.find(',') + 1;
             const auto intent = line.substr(start, line.find(',', start) - start);
             const auto expected = line.substr(line.rfind(',') + 1);
+            checkDesktop(line.substr(0, start - 1), expected);
             const auto actual = output(perform(intent, slot, syntheticXInput));
             if (actual != expected) throw std::runtime_error("XInput received " + actual);
 #ifdef PREY_INPUT_SDL
@@ -178,9 +260,9 @@ int main(int argc, char** argv) try {
         }
         ++count;
     }
-    std::cout << count << " staged routes exercised via synthetic XInput";
+    std::cout << count << " staged routes exercised via synthetic XInput and desktop";
 #ifdef PREY_INPUT_SDL
-    std::cout << " and SDL virtual gamepad";
+    std::cout << ", SDL virtual gamepad and in-memory SDL desktop events";
 #endif
     std::cout << '\n';
     return count == 37 && file.eof() ? 0 : 1;

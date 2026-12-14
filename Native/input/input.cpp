@@ -31,6 +31,29 @@ Profile::Profile(StickSettings sticks) : StickSettings(sticks) {
     bind(Control::Esc, Action::Pause);
     bind(Control::Start, Action::Pause);
     bind(Control::Down, Action::Settings);
+    // Keep the remaining original bindings as opaque action IDs. The host
+    // decides which actions consume a press or continuous held state.
+    bind(Control::R, Action::LegacyR);
+    bind(Control::Q, Action::LegacyQ);
+    bind(Control::F, Action::LegacyF);
+    bind(Control::E, Action::LegacyE);
+    bind(Control::Digit1, Action::Slot1);
+    bind(Control::Digit2, Action::Slot2);
+    bind(Control::Digit3, Action::Slot3);
+    bind(Control::Digit4, Action::Slot4);
+    bind(Control::Digit5, Action::Slot5);
+    bind(Control::Digit6, Action::Slot6);
+    bind(Control::Digit7, Action::Slot7);
+    bind(Control::Digit8, Action::Slot8);
+    bind(Control::Digit9, Action::Slot9);
+    bind(Control::Digit0, Action::Slot10);
+    bind(Control::M, Action::LegacyM);
+    bind(Control::C, Action::LegacyC);
+    bind(Control::X, Action::LegacyX);
+    bind(Control::I, Action::LegacyI);
+    bind(Control::B, Action::LegacyB);
+    bind(Control::T, Action::LegacyT);
+    bind(Control::N, Action::LegacyN);
 }
 
 float axis(std::int16_t value) {
@@ -135,7 +158,10 @@ Frame Mapper::update(const Sample& s, float seconds) {
 
     const Pad pad = s.pad.connected ? s.pad : Pad{};
     const auto sticks = mapSticks(pad, profile_);
-    Buttons buttons = s.desktop | pad.buttons;
+    // Each input owns its own positions. A stray high bit in a controller
+    // snapshot must never become a desktop action, or vice versa.
+    Buttons buttons = s.desktop;
+    for (std::size_t i = 0; i < index(Control::LT); ++i) buttons[i] = pad.buttons[i];
     // Separate press and release points prevent chatter near threshold.
     lt_ = profile_.triggers.left.down(pad.lt, lt_);
     rt_ = profile_.triggers.right.down(pad.rt, rt_);

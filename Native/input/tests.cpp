@@ -352,6 +352,54 @@ void desktopEvents() {
     CHECK(idle(tick()) && idle(tick()));
 }
 
+void originalDesktopKeys() {
+    // All additional keys can be held on entry or tapped between ticks.
+    Buttons legacy;
+    for (auto i = index(Control::R); i < index(Control::Count); ++i) legacy.set(i);
+    DesktopSession input;
+    input.begin(legacy);
+    CHECK(idle(input.update(0)) && !input.armed());
+    for (auto i = index(Control::R); i < index(Control::Count); ++i)
+        input.button(static_cast<Control>(i), false);
+    CHECK(idle(input.update(0)) && input.armed());
+    for (auto i = index(Control::R); i < index(Control::Count); ++i) {
+        const auto key = static_cast<Control>(i);
+        input.button(key, true);
+        input.button(key, false);
+    }
+    const auto taps = input.update(0);
+    CHECK(taps.pressed.count() == 21 && taps.held.none() && idle(input.update(0)));
+    input.button(Control::Digit0, true);
+    input.button(Control::N, true);
+    input.button(Control::Esc, true);
+    const auto pause = input.update(0);
+    CHECK(pause.requestPause && pause.pressed.count() == 1 && pause.pressed[index(Action::Pause)]);
+
+    // A shared remap stays down until the final alias releases.
+    DesktopProfile custom;
+    custom.mapping.bindings[index(Control::N)] = Action::Slot10;
+    DesktopSession shared(custom);
+    shared.begin({});
+    shared.update(0);
+    shared.button(Control::Digit0, true);
+    CHECK(shared.update(0).pressed[index(Action::Slot10)]);
+    shared.button(Control::N, true);
+    shared.button(Control::Digit0, false);
+    const auto held = shared.update(0);
+    CHECK(held.pressed.none() && held.held.count() == 1 && held.held[index(Action::Slot10)]);
+    shared.button(Control::N, false);
+    CHECK(idle(shared.update(0)));
+
+    Mapper mapper;
+    Sample sample;
+    sample.pad.connected = true;
+    mapper.update(sample, 0);
+    sample.pad.buttons = legacy;
+    sample.desktop.set(index(Control::Back)).set(index(Control::Start));
+    const auto crossed = mapper.update(sample, 0);
+    CHECK(idle(crossed) && !crossed.requestPause && mapper.neutral());
+}
+
 void desktopLook() {
     DesktopProfile p;
     p.mapping.mouseDegreesPerCount = .25f;
@@ -479,6 +527,24 @@ void desktopWindow() {
     key(SDL_SCANCODE_W, true);
     input.begin({}, 0);
     CHECK(idle(tick()) && idle(tick()));
+    held.reset();
+    held.set(SDL_SCANCODE_N).set(SDL_SCANCODE_0);
+    input.begin(held, 0);
+    key(SDL_SCANCODE_N, false);
+    key(SDL_SCANCODE_0, false, 8);
+    CHECK(idle(tick()) && !input.armed());
+    key(SDL_SCANCODE_0, false);
+    CHECK(idle(tick()) && input.armed());
+    key(SDL_SCANCODE_N, true, 7, true);
+    key(SDL_SCANCODE_0, true, 8);
+    CHECK(idle(tick()));
+    key(SDL_SCANCODE_N, true);
+    key(SDL_SCANCODE_N, false);
+    key(SDL_SCANCODE_0, true);
+    key(SDL_SCANCODE_0, false);
+    f = tick();
+    CHECK(f.pressed.count() == 2 && f.pressed[index(Action::LegacyN)] &&
+          f.pressed[index(Action::Slot10)] && f.held.none() && idle(tick()));
     key(SDL_SCANCODE_ESCAPE, true);
     key(SDL_SCANCODE_ESCAPE, false);
     CHECK(tick().requestPause && !input.active());
@@ -601,6 +667,7 @@ int main() {
     adapters();
     analogAndDesktop();
     desktopEvents();
+    originalDesktopKeys();
     desktopLook();
 #ifdef PREY_INPUT_SDL
     desktopWindow();

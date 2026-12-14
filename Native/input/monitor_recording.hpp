@@ -280,7 +280,7 @@ public:
         if (record) output << std::defaultfloat << std::setprecision(std::numeric_limits<float>::max_digits10);
         output << pad.left.x << ',' << pad.left.y << ',' << pad.right.x << ',' << pad.right.y << ','
                   << std::fixed << std::setprecision(record ? 6 : 4)
-                  << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ulong() << std::dec << ','
+                  << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ullong() << std::dec << ','
                   << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
                   << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
                   << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec

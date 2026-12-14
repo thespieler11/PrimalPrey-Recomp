@@ -13,7 +13,9 @@ struct Vec { float x = 0, y = 0; };
 enum class Control {
     South, East, West, North, Start, Back, L3, R3, LB, RB, Up, Down, Left, Right, LT, RT,
     W, A, S, D, Shift, Ctrl, Esc, Tab, F1, Enter, Mouse1, Mouse2,
-    ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Count
+    ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
+    R, Q, F, E, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
+    M, C, X, I, B, T, N, Count
 };
 enum class Action {
     None, Forward, Backward, Left, Right, Walk, Crouch, Primary, Secondary,
@@ -29,6 +31,7 @@ template<class T> constexpr std::size_t index(T value) {
     return static_cast<std::size_t>(value);
 }
 using Buttons = std::bitset<index(Control::Count)>;
+static_assert(index(Control::Count) <= 64, "Monitor button masks use 64-bit integers");
 using Actions = std::bitset<index(Action::Count)>;
 using Bindings = std::array<Action, index(Control::Count)>;
 

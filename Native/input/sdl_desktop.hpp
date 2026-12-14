@@ -65,7 +65,18 @@ private:
         {SDL_SCANCODE_F1, Control::F1}, {SDL_SCANCODE_RETURN, Control::Enter},
         {SDL_SCANCODE_KP_ENTER, Control::Enter},
         {SDL_SCANCODE_UP, Control::ArrowUp}, {SDL_SCANCODE_DOWN, Control::ArrowDown},
-        {SDL_SCANCODE_LEFT, Control::ArrowLeft}, {SDL_SCANCODE_RIGHT, Control::ArrowRight}
+        {SDL_SCANCODE_LEFT, Control::ArrowLeft}, {SDL_SCANCODE_RIGHT, Control::ArrowRight},
+        {SDL_SCANCODE_R, Control::R}, {SDL_SCANCODE_Q, Control::Q},
+        {SDL_SCANCODE_F, Control::F}, {SDL_SCANCODE_E, Control::E},
+        {SDL_SCANCODE_1, Control::Digit1}, {SDL_SCANCODE_2, Control::Digit2},
+        {SDL_SCANCODE_3, Control::Digit3}, {SDL_SCANCODE_4, Control::Digit4},
+        {SDL_SCANCODE_5, Control::Digit5}, {SDL_SCANCODE_6, Control::Digit6},
+        {SDL_SCANCODE_7, Control::Digit7}, {SDL_SCANCODE_8, Control::Digit8},
+        {SDL_SCANCODE_9, Control::Digit9}, {SDL_SCANCODE_0, Control::Digit0},
+        {SDL_SCANCODE_M, Control::M}, {SDL_SCANCODE_C, Control::C},
+        {SDL_SCANCODE_X, Control::X}, {SDL_SCANCODE_I, Control::I},
+        {SDL_SCANCODE_B, Control::B}, {SDL_SCANCODE_T, Control::T},
+        {SDL_SCANCODE_N, Control::N}
     };
     void keyChange(SDL_Scancode code, bool down) {
         for (const auto& key : bindings) {
