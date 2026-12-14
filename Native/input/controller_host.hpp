@@ -24,6 +24,12 @@ public:
     bool paused() const { return !session_ || session_->paused(); }
     const ControlsMenu& menu() const { return menu_; }
     const ControllerProfile& profile() const { return session_ ? session_->profile() : initial_; }
+    // Show which physical inputs need release. This snapshot cannot authorize
+    // Resume, which also checks digital controls and intervening events.
+    std::optional<AnalogRest> pausedAnalog() const {
+        if (!paused() || !sampledPad_ || menu_.page() == Page::RecoveryCancelled) return {};
+        return analogRest(*sampledPad_, profile().sticks, profile().triggers);
+    }
     bool ambiguous() const { return picker_.ambiguous(); }
 
     // Set or clear only the reason reported by the platform event.

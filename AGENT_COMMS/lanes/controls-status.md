@@ -65,6 +65,13 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [controller recovery](../../Docs/controls/evidence/recovery-prompt.md). A new save during review required a fresh choice. The default and SDL Release builds each passed seven targeted tests covering recovery, conflicts, menu, storage, host routes, host and drivers. Both backends recovered without publishing. All six migration round trips passed.
 - Offline logs under ignored `Native/input/build/` are `eve-sdl/replay-715a127c430141a99a639eb43a1db4f7.md`, `eve-default/recovery-ab48ba4f23c940aaad06621c853601b0.txt`, `eve-sdl/recovery-f6ac15e9ff884e7fad39601670eb79cb.txt` and `eve-sdl/migration-cmw6qbsi/diagnostic.txt`. No visual capture.
 
+### Overnight drift recovery follow-up
+
+- Regenerated the recordings with the rebuilt timing fixture. All 18 corresponding CSV hashes matched the archived set and the replay summaries agreed. Fresh local report in `Native/input/build/eve-sdl/drift-replay-666446d3961748938d62ec4434832296/diagnostic.md`.
+- Started seven commits ahead of main and zero behind. All 18 simulated timing trials and the synthetic joint reviewer passed without physical presses. The staged VDF retained separate Select and Start assignments. No Steam or controller mode change.
+- Added [physical release hints and a drift diagnostic](../../Docs/controls/evidence/recovery-drift.md). Both drivers allowed D-pad recovery under drift and rejected interrupted Confirm. After recovery each physical stick and trigger independently blocked Resume. All targeted checks passed, 16 in the default Release build and 17 in SDL including drift. Six migration round trips passed.
+- Diagnostic logs under ignored `Native/input/build/` are `eve-sdl/replay-39e8a3b0164b421e846751e121b92560.md`, `eve-default/drift-22698c402d84488fa4534c514a7db11f.txt`, `eve-sdl/drift-1f9fdebf7f16405883fb23f5207736e9.txt`, `eve-default/regression-c07a671522114ac7bae2507fdf8b2d1d.txt`, `eve-sdl/regression-53bd573637234ad98860784f8f9b308a.txt` and `eve-sdl/migration-8hwz9sc2/diagnostic.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

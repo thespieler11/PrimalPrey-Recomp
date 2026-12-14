@@ -75,6 +75,7 @@ add_test(NAME staged_routes COMMAND route_tests
 add_executable(host_route_audit host_route_audit.cpp)
 target_link_libraries(host_route_audit PRIVATE prey_input)
 add_test(NAME host_routes COMMAND host_route_audit)
+add_test(NAME recovery_drift COMMAND host_route_audit --drift)
 if(WIN32 AND TARGET SDL3::SDL3-shared AND PREY_INPUT_SDL)
     add_dependencies(host_route_audit pad_monitor) # stages the SDL runtime for both
 endif()

@@ -44,11 +44,16 @@ Vec radial(Vec v, float deadzone, StickCurve curve) {
     return {v.x * scale, v.y * scale};
 }
 
+AnalogRest analogRest(const Pad& pad, const StickSettings& s, const TriggerSettings& triggers) {
+    const float left = s.swapSticks ? s.lookDeadzone : s.moveDeadzone;
+    const float right = s.swapSticks ? s.moveDeadzone : s.lookDeadzone;
+    return {std::hypot(pad.left.x, pad.left.y) <= left,
+            std::hypot(pad.right.x, pad.right.y) <= right,
+            triggers.left.released(pad.lt), triggers.right.released(pad.rt)};
+}
+
 bool sticksCentered(const Pad& pad, const StickSettings& s) {
-    const Vec move = s.swapSticks ? pad.right : pad.left;
-    const Vec look = s.swapSticks ? pad.left : pad.right;
-    return std::hypot(move.x, move.y) <= s.moveDeadzone &&
-           std::hypot(look.x, look.y) <= s.lookDeadzone;
+    return analogRest(pad, s, {}).centered();
 }
 
 StickOutput mapSticks(const Pad& pad, const StickSettings& s) {
@@ -128,8 +133,7 @@ Frame Mapper::update(const Sample& s, float seconds) {
     buttons.set(index(Control::LT), lt_);
     buttons.set(index(Control::RT), rt_);
 
-    neutral_ = buttons.none() && sticksCentered(pad, profile_) &&
-               profile_.triggers.released(pad.lt, pad.rt);
+    neutral_ = buttons.none() && analogRest(pad, profile_, profile_.triggers).atRest();
     if (!armed_) {
         armed_ = neutral_;
         return out; // discard stale mouse deltas as well as held controls

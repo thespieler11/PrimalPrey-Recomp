@@ -172,8 +172,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         resumeConflict_ = false;
         // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
-        const bool atRest = profile_.triggers.released(pad.lt, pad.rt) &&
-                            sticksCentered(pad, mapper_.sticks());
+        const bool atRest = analogRest(pad, profile_.sticks, profile_.triggers).atRest();
         if (digitalMenu_) {
             if (pad.buttons.none() && atRest)
                 digitalMenu_ = false;

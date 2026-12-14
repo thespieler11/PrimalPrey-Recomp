@@ -42,12 +42,13 @@ struct StickSettings {
 struct TriggerThresholds {
     int release = 40, press = 55; // percentages, at least five points apart
     bool valid() const { return release >= 5 && press >= 10 && press <= 100 && release <= press - 5; }
+    bool released(float travel) const { return travel < release / 100.f; }
     bool down(float travel, bool held) const { return travel >= (held ? release : press) / 100.f; }
 };
 
 struct TriggerSettings {
     TriggerThresholds left, right;
-    bool released(float lt, float rt) const { return lt < left.release / 100.f && rt < right.release / 100.f; }
+    bool released(float lt, float rt) const { return left.released(lt) && right.released(rt); }
 };
 
 struct Profile : StickSettings {
@@ -81,6 +82,14 @@ struct Frame {
 float axis(std::int16_t value);
 Vec radial(Vec stick, float deadzone, StickCurve curve = StickCurve::Linear);
 struct StickOutput { Vec movement, lookPerSecond; };
+// Physical sides, even when the player swaps movement and look.
+struct AnalogRest {
+    bool leftCentered, rightCentered, ltReleased, rtReleased;
+    bool centered() const { return leftCentered && rightCentered; }
+    bool released() const { return ltReleased && rtReleased; }
+    bool atRest() const { return centered() && released(); }
+};
+AnalogRest analogRest(const Pad& pad, const StickSettings& sticks, const TriggerSettings& triggers);
 bool sticksCentered(const Pad& pad, const StickSettings& settings);
 StickOutput mapSticks(const Pad& pad, const StickSettings& settings);
 

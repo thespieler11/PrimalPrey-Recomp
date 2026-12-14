@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [drift recovery diagnostic](evidence/recovery-drift.md) identified each physical stick and trigger that kept Resume blocked. Synthetic XInput and virtual SDL both allowed D-pad recovery while all four analog inputs were away from rest.
+
 The [recovery prompt diagnostic](evidence/recovery-prompt.md) verified that a save completed during review required a fresh controller choice. The session stayed paused through confirmation. Defaults wrote nothing until Apply.
 
 The [Windows conflict diagnostic](evidence/profile-conflicts.md) verified that a stale Apply preserves the paused draft and the active profile. Two writers in one process starting from the same generation produced one new save and one conflict.
@@ -75,6 +77,21 @@ Wheels and recentering suppress output. They leave an existing toggle unchanged,
 ### Stick response
 
 Move Curve and Look Curve use left and right to choose Linear, Quadratic or Cubic independently. Both default to Linear. After the deadzone, the chosen curve uses the remaining fraction of travel, its square or its cube. At half travel this gives 50%, 25% or 12.5% output. All three preserve direction and full speed. Curves follow movement and camera when swapping sticks. Menu navigation stays linear and the wheel uses the stick’s physical radius. A zero camera speed still requires centering the camera stick before arming.
+
+### Showing why Resume is blocked
+
+After polling, read `host.pausedAnalog()` for the selected controller. Omit the hints when the result is empty. Use the physical sides even if the player swaps movement and look. Show each applicable instruction together.
+
+| Reading | Instruction |
+| --- | --- |
+| `!leftCentered` | Center the left stick. |
+| `!rightCentered` | Center the right stick. |
+| `!ltReleased` | Release LT. |
+| `!rtReleased` | Release RT. |
+
+Use the active profile for Resume hints and the draft for the Test page. If drift persists, the player can navigate to Controls with the D-pad and adjust the affected deadzone or trigger release threshold. Stick travel at the deadzone counts as centered. Trigger travel must fall below the release threshold, even if the trigger has never crossed its press threshold.
+
+`atRest()` describes only the current analog sample. Release held buttons and wait for a fresh Resume confirmation. Keep checking the host's gameplay output because a short event between polls can also block Resume.
 
 ### Testing the draft while paused
 

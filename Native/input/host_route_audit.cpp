@@ -4,6 +4,7 @@
 #ifdef PREY_INPUT_SDL
 #include "diagnostic_sdl.hpp"
 #endif
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -190,6 +191,104 @@ void profileTrace(Driver& driver, Poll poll, bool save, bool migrate, bool recov
     checkOutput(tick().value(), Action::None, Action::Crouch);
 }
 
+// Start with movement strong enough to navigate the menu and both triggers
+// above release. Recovery must stay usable before the player can tune them.
+template<class Driver, class SamplePad>
+void driftTrace(Driver& driver, SamplePad sample, const char* name, std::ostream& log) {
+    const auto& host = driver.host();
+    const auto& menu = host.menu();
+    Pad p;
+    p.left.y = .72f;
+    p.right.x = -.31f;
+    p.lt = .47f;
+    p.rt = .62f;
+    auto tick = [&](Control key = Control::Count, bool pair = false) {
+        p.buttons.reset();
+        if (key != Control::Count) p.buttons.set(index(key));
+        if (pair) p.buttons.set(index(Control::Back));
+        require(!sample(p) && host.paused(), "Unexpected gameplay during recovery");
+    };
+    auto tap = [&](Control key) { tick(key); tick(); };
+    auto expect = [&](bool left, bool right, bool lt, bool rt) {
+        const auto rest = host.pausedAnalog();
+        require(rest && rest->leftCentered == left && rest->rightCentered == right &&
+                rest->ltReleased == lt && rest->rtReleased == rt, "Wrong physical release hint");
+    };
+    tick();
+    require(!host.pausedAnalog(), "Unselected input produced a hint");
+    tap(Control::South);
+    require(host.selected() && !host.pausedAnalog(), "Unexpected selection sample");
+    for (int i = 0; i < 48; ++i) {
+        tick();
+        require(menu.pendingRecovery() && menu.row() == index(RecoveryRow::Cancel),
+                "Drift navigated the recovery page");
+    }
+    expect(false, false, false, false);
+    const auto observed = host.sampledPad().value();
+    require(std::abs(observed.left.y - p.left.y) < .001f &&
+            std::abs(observed.right.x - p.right.x) < .001f &&
+            std::abs(observed.lt - p.lt) < .003f && std::abs(observed.rt - p.rt) < .003f,
+            "Drift did not reach the selected driver");
+    log << name << " sampled left Y " << observed.left.y << ", right X " << observed.right.x
+        << ", LT " << observed.lt << ", RT " << observed.rt << '\n';
+    tap(Control::Up);
+    require(menu.row() == index(RecoveryRow::LastVerified), "D-pad blocked by drift");
+    driver.setInterrupted(Interruption::Overlay, true);
+    driver.setInterrupted(Interruption::FocusLost, true);
+    tick(Control::South);
+    driver.setInterrupted(Interruption::Overlay, false);
+    tick(Control::South);
+    require(host.blocked() && !host.pausedAnalog(), "Stale hints while blocked");
+    driver.setInterrupted(Interruption::FocusLost, false);
+    tick(Control::South);
+    tick();
+    require(menu.pendingRecovery() && menu.row() == index(RecoveryRow::Cancel),
+            "Interrupted confirmation crossed a pause boundary");
+    tap(Control::Up);
+    tick(Control::Start, true);
+    tick();
+    require(menu.pendingRecovery() && menu.row() == index(RecoveryRow::LastVerified),
+            "Select+Start changed the recovery choice");
+    tap(Control::South);
+    require(menu.page() == Page::Pause && host.profile().sticks.swapSticks,
+            "D-pad recovery failed under drift");
+    expect(false, false, false, false);
+    tap(Control::South);
+
+    // The recovered profile swaps sticks and has asymmetric trigger releases.
+    // Each test leaves just one physical control outside its neutral range.
+    auto veto = [&](bool left, bool right, bool lt, bool rt) {
+        tick();
+        expect(left, right, lt, rt);
+        tap(Control::South);
+        require(menu.page() == Page::Pause && menu.row() == index(PauseRow::Resume),
+                "Expected Resume to stay selected");
+    };
+    p = {};
+    p.left.x = p.right.x = .18f;
+    veto(false, true, true, true);
+    p.left.x = 0;
+    p.right = {.24f, .20f};
+    veto(true, false, true, true);
+    p.right = {};
+    p.lt = p.rt = .32f;
+    veto(true, true, false, true);
+    p.lt = 0;
+    p.rt = .56f;
+    veto(true, true, true, false);
+    // Holding a rejected Confirm through centering cannot resume.
+    tick(Control::South);
+    p.rt = 0;
+    tick(Control::South);
+    tick();
+    expect(true, true, true, true);
+    p.buttons.set(index(Control::South));
+    require(!sample(p) && !host.paused() && !host.pausedAnalog(), "Fresh Resume failed");
+    checkOutput(sample(p).value());
+    checkOutput(sample(Pad{}).value());
+    log << name << " recovery, interruption, pair, four individual vetoes and fresh Resume passed\n";
+}
+
 std::int16_t quantize(float v) {
     return static_cast<std::int16_t>(std::lround(v * (v < 0 ? 32768.f : 32767.f)));
 }
@@ -200,10 +299,17 @@ int main(int argc, char** argv) try {
     const std::string mode = argc > 1 ? argv[1] : "";
     const bool save = mode == "--save", recover = mode == "--recover";
     const bool migrate = mode == "--migrate";
-    require(argc == 1 || (argc == 3 && (save || recover || migrate || mode == "--reload" ||
+    const bool drift = mode == "--drift" && argc == 2;
+    require(argc == 1 || drift || (argc == 3 && (save || recover || migrate || mode == "--reload" ||
                                          mode == "--no-valid")),
-            "Expected no arguments or --save|--reload|--recover|--migrate|--no-valid <diagnostic folder>");
-    const fs::path root = argc == 3 ? argv[2] : "";
+            "Expected no arguments, --drift or --save|--reload|--recover|--migrate|--no-valid <diagnostic folder>");
+    fs::path root = argc == 3 ? argv[2] : "";
+    if (drift) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = fs::current_path() / ("recovery drift " + std::to_string(stamp));
+        require(fs::create_directory(root), "Expected a fresh drift directory");
+        std::cout << "Offline drift diagnostic in " << root << '\n';
+    }
     if (save) require(fs::create_directory(root), "Save needs a fresh diagnostic folder");
     if (mode == "--no-valid") {
         bool stopped = false, unavailable = false;
@@ -222,6 +328,17 @@ int main(int argc, char** argv) try {
     auto setup = [&](const char* name) -> ControllerSetup {
         if (mode.empty()) return {ControlsMenu{}, ControllerProfile{}, {}, 0};
         const auto dir = root / name;
+        if (drift) {
+            require(fs::create_directory(dir), "Expected fresh drift settings");
+            ControllerProfile tuned;
+            tuned.sticks.swapSticks = true;
+            tuned.sticks.moveDeadzone = .30f;
+            tuned.sticks.lookDeadzone = .15f;
+            tuned.triggers = {{25, 45}, {50, 70}};
+            saveProfile(dir, tuned);
+            require(fs::create_directory(dir / "pad-profile-2"), "Expected new reservation");
+            return openControllerSettings(dir, ProfileRecovery::Prompt);
+        }
         if (save) require(fs::create_directory(dir), "Expected fresh settings directory");
         if (recover) {
             bool stopped = false;
@@ -244,7 +361,22 @@ int main(int argc, char** argv) try {
     };
     std::ostringstream log;
     if (mode.empty()) log << "source,controller_intent,session_output\n";
-    auto run = [&](auto& driver, auto poll, const char* name) {
+    auto run = [&](auto& driver, auto sample, const char* name) {
+        if (drift) {
+            driftTrace(driver, sample, name, log);
+            const auto scan = scanProfiles(root / name);
+            require(scan.newest == 2 && scan.skipped == 1 && scan.latest &&
+                    scan.latest->generation == 1 && fs::is_empty(root / name / "pad-profile-2"),
+                    "Drift diagnostic changed storage");
+            return;
+        }
+        auto poll = [&](Control button, Vec stick, bool pair = false) {
+            Pad p;
+            p.right = stick;
+            if (button != Control::Count) p.buttons.set(index(button));
+            if (pair) p.buttons.set(index(Control::Back));
+            return sample(p);
+        };
         if (mode.empty()) return trace(driver, poll, name, log);
         profileTrace(driver, poll, save, migrate, recover);
         const auto scan = scanProfiles(root / name);
@@ -257,16 +389,20 @@ int main(int argc, char** argv) try {
     };
     auto xs = setup("XInput_synthetic");
     XInputDriver x(xs.menu, xs.profile);
-    run(x, [&](Control button, Vec stick, bool pair = false) {
+    run(x, [&](const Pad& p) {
         struct {
             std::uint16_t wButtons{};
             std::uint8_t bLeftTrigger{}, bRightTrigger{};
             std::int16_t sThumbLX{}, sThumbLY{}, sThumbRX{}, sThumbRY{};
         } raw;
-        if (button != Control::Count) raw.wButtons = xinputMasks.at(index(button));
-        if (pair) raw.wButtons |= xinputMasks.at(index(Control::Back));
-        raw.sThumbRX = quantize(stick.x);
-        raw.sThumbRY = quantize(stick.y);
+        for (std::size_t i = 0; i < xinputMasks.size(); ++i)
+            if (p.buttons[i]) raw.wButtons |= xinputMasks[i];
+        raw.sThumbLX = quantize(p.left.x);
+        raw.sThumbLY = quantize(p.left.y);
+        raw.sThumbRX = quantize(p.right.x);
+        raw.sThumbRY = quantize(p.right.y);
+        raw.bLeftTrigger = static_cast<std::uint8_t>(std::lround(p.lt * 255));
+        raw.bRightTrigger = static_cast<std::uint8_t>(std::lround(p.rt * 255));
         return x.tickWithReader(dt, [&](std::uint32_t id) { return id == 2 ? decodeXInput(raw) : Pad{}; });
     }, "XInput_synthetic");
 #ifdef PREY_INPUT_SDL
@@ -276,14 +412,16 @@ int main(int argc, char** argv) try {
     SDLDriver sdl(ss.menu, ss.profile, SDLDriver::Discovery::VirtualOnly);
     auto* pad = SDL_GetGamepadJoystick(fixture.device);
     require(pad && SDL_IsJoystickVirtual(SDL_GetJoystickID(pad)), "Expected SDL fixture");
-    for (int axisId : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
-        require(SDL_SetJoystickVirtualAxis(pad, axisId, SDL_JOYSTICK_AXIS_MIN), "Trigger init failed");
-    run(sdl, [&](Control button, Vec stick, bool pair = false) {
+    run(sdl, [&](const Pad& p) {
         for (std::size_t i = 0; i < index(Control::LT); ++i)
-            require(SDL_SetJoystickVirtualButton(pad, sdlButtons[i],
-                    i == index(button) || (pair && i == index(Control::Back))), "Button failed");
-        require(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX, quantize(stick.x)) &&
-                SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY, quantize(-stick.y)), "Stick failed");
+            require(SDL_SetJoystickVirtualButton(pad, sdlButtons[i], p.buttons[i]), "Button failed");
+        require(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, quantize(p.left.x)) &&
+                SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTY, quantize(-p.left.y)) &&
+                SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX, quantize(p.right.x)) &&
+                SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY, quantize(-p.right.y)), "Stick failed");
+        require(SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, quantize(2*p.lt - 1)) &&
+                SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, quantize(2*p.rt - 1)),
+                "Trigger failed");
         SDL_UpdateGamepads();
         SDL_Event event{};
         while (SDL_PollEvent(&event)) sdl.handleEvent(event);

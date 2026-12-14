@@ -96,8 +96,9 @@ void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool res
     lt.sample(pad.lt, draft.triggers.left, reset);
     rt.sample(pad.rt, draft.triggers.right, reset);
     response = mapSticks(pad, draft.sticks);
-    centered = sticksCentered(pad, draft.sticks);
-    released = draft.triggers.released(pad.lt, pad.rt);
+    const auto rest = analogRest(pad, draft.sticks, draft.triggers);
+    centered = rest.centered();
+    released = rest.released();
 }
 
 void ControlsMenu::open(Page page, std::size_t row) {
