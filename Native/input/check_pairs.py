@@ -81,20 +81,22 @@ def check_trial(trial, rows, require_session=False):
     return endpoint
 
 
-def review_paths(parent, stream):
+def review_paths(parent, stream, trials=TRIALS):
     reader = csv.DictReader(stream, strict=True)
     require(reader.fieldnames == ["trial", "run", "keyboard"], "expected trial,run,keyboard")
     paths = {}
-    for row in reader:
+    observations = list(reader)
+    for row in observations:
+        require(row["keyboard"] != "seen", f"{row['trial']} keyboard seen, stop testing")
+    for row in observations:
         trial, run = row["trial"], row["run"]
-        require(None not in row and trial in TRIALS and trial not in paths, "unknown or repeated trial")
-        require(row["keyboard"] != "seen", f"{trial} keyboard seen, stop testing")
+        require(None not in row and trial in trials and trial not in paths, "unknown or repeated trial")
         require(row["keyboard"] == "absent", f"{trial} needs an explicit keyboard observation")
         require(run and re.fullmatch(r"pad-[0-9]+", run), f"{trial} invalid run directory")
         path = parent / run / "input.csv"
         require(path not in paths.values(), "run directory reused")
         paths[trial] = path
-    require(set(paths) == set(TRIALS), "need all five keyboard observations")
+    require(set(paths) == set(trials), f"need all {len(trials)} keyboard observations")
     return paths
 
 

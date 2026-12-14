@@ -1,0 +1,79 @@
+"""All data and visibility observations here are synthetic."""
+import csv
+from pathlib import Path
+import tempfile
+import unittest
+
+from check_trials import ALL_TRIALS, review
+from monitor_csv import TIMED
+from test_pairs import STEPS, timed
+from test_sticks import sweep as stick
+from test_triggers import sweep as triggers
+
+TEMPLATE = Path(__file__).resolve().parents[2] / "staged/controls/steam/trials.csv"
+
+
+def samples(trial):
+    if trial in STEPS:
+        return timed(trial)
+    rows = triggers() if trial == "triggers" else stick(trial, .02)
+    rows += [rows[-1]] * (250 - len(rows))
+    return [dict(row, step=str(i), elapsed_us=str(i * 20_000)) for i, row in enumerate(rows)]
+
+
+def fixture(parent, sdl=False):
+    with TEMPLATE.open(newline="") as stream:
+        trials = list(csv.DictReader(stream))
+    assert tuple(row["trial"] for row in trials) == ALL_TRIALS
+    path = parent / "trials.csv"
+    with path.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["trial", "run", "keyboard"])
+        writer.writeheader()
+        for i, row in enumerate(trials):
+            assert row["keyboard"] == "unobserved" and not row["run"]
+            run = parent / f"pad-{i}"
+            run.mkdir()
+            writer.writerow(dict(row, run=run.name, keyboard="absent"))
+            with (run / "input.csv").open("w", newline="") as data:
+                fields = csv.DictWriter(data, fieldnames=TIMED)
+                fields.writeheader()
+                for sample in samples(row["trial"]):
+                    if sdl:
+                        sample.update(source="SDL_live", phase="sdl_2", device_id=str(100+i), devices="3")
+                    fields.writerow(sample)
+    return path
+
+
+class ReviewTests(unittest.TestCase):
+    def test_windows_sets(self):
+        for sdl in (False, True):
+            parent = Path(tempfile.mkdtemp(prefix="synthetic trials ", dir=Path.cwd()))
+            path = fixture(parent, sdl)
+            self.assertEqual(review(path), ("SDL_live", "sdl_2") if sdl else ("XInput_live", "slot_1"))
+            content = path.read_text()
+            for bad, why in (
+                (content.replace("right,pad-7,absent", "right,pad-7,seen"), "keyboard seen"),
+                (content.replace("absent", "unobserved"), "explicit keyboard"),
+                (content.replace("pad-6", "pad-5"), "reused"),
+                (content.replace("pad-0", "pad-99"), "select .*pad-99"),
+            ):
+                path.write_text(bad)
+                with self.assertRaisesRegex(ValueError, why):
+                    review(path)
+            path.write_text(content)
+            # The trigger file alone is internally consistent but comes
+            # from a different endpoint than the pair trials.
+            trigger = parent / "pad-5/input.csv"
+            data = trigger.read_text().replace("sdl_2", "sdl_0") if sdl else \
+                trigger.read_text().replace("XInput_live", "SDL_live").replace("slot_1", "sdl_0")
+            trigger.write_text(data)
+            with self.assertRaisesRegex(ValueError, "triggers .*different backend"):
+                review(path)
+
+    def test_template(self):
+        with self.assertRaisesRegex(ValueError, "explicit keyboard"):
+            review(TEMPLATE)
+
+
+if __name__ == "__main__":
+    unittest.main()

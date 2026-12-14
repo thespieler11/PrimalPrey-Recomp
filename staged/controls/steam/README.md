@@ -35,6 +35,8 @@ No Steam import, save, shortcut change, gameplay binding or live keyboard-overla
 
 ## Assumptions
 
+Use the [short EVE checklist](../../../Docs/controls/EVE_CHECKLIST.md) for the complete eight-run set on each backend.
+
 **Apply only by Home Lab AI after Clint approves.**
 
 For a private per-game copy in the same quoted Xbox One version 3 format, the lead can compare its routing before a live trial. The path below is an example. Keep the original private. The command only reads the supplied copy and staged files.

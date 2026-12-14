@@ -36,6 +36,8 @@ Physical identity, which device Clint intends, deliberate live travel, simultane
 
 ## Assumptions
 
+Use the [short EVE checklist](EVE_CHECKLIST.md) for the complete eight-run set on each backend.
+
 ### Repeat offline
 
 Use the existing ignored SDK path or an approved equivalent. Run from the lane root. Each invocation needs a fresh output name. A live exit code 2 means zero connected samples, 1 means an error, 0 means samples received or fixture passed. Run only while the gaming check permits it. These are console diagnostics with no game or viewer dependency.
