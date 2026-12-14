@@ -57,15 +57,39 @@ The loader at 004F2C99 and 0051DE40–CF maps each archive triple to (−Y, Z, X
 
 Using the [previous fitted scales](EVE_SELECTION.md) 1599101824 and 1280791424, the new replay fits the missing incoming matrix, rounds it to binary32 and recomputes both stages with the recorded local matrix. Both orientation examples reproduce all six corner components, 16 earlier X rejections, the final source X and Z and the conditional last X word 7E5A6880. The two fitted incoming first-row lengths are 1.27334424 and 1.27325935. Changing only the modeled dimensions to 64 × 64 returns the 54 marked components to 53–84. These fits vary a shared matrix, with no individual vertex adjustment.
 
-Run the [two EVE readers](EVE_DECEMBER.md#results) first, then use the following from the lane root.
+### Discrete scale and parent box
+
+**Both examples survive the script scale constraint. Neither reproduces the parent box on a stored frame.** The first check asks whether the child alone can generate the recorded values. The second also requires the parent and child to agree on one attachment matrix. It is a stricter check of these two examples only.
+
+The [stream reader](clip_stream.py) reuses the original direction and translation search parameters. For each orientation it chooses the [archived scale](EVE_REGISTRATION.md#what-selects-the-scale-and-group) nearest the earlier incoming first-row length. It normalizes the target X gradient to 16 times this scale, solves the transverse directions again and inverts the local matrix. It then makes the incoming columns orthogonal, preserves handedness and applies the chosen scale **before** binary32 rounding. It recomputes translation using those rounded columns. No per-vertex offsets were fitted.
+
+| Synthetic draw | Scale | Determinant sign | Smallest child gap to any box side | Parent X fits | Parent X and Y fits | Smallest maximum span error |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30583 | 1.27333903 | + | 7.117188 | 15 | 0 | 0.0911489 |
+| 30576 | 1.27325368 | − | 5.641357 | 13 | 0 | 0.1387098 |
+
+Both child replays match six corner components, final source X and Z, all 16 earlier X rejections and final projected X 7E5A6880. Both 64 × 64 controls give 53–84. Since the marked child positions are strictly interior on **all three axes**, the parent must set every box limit under the two-visit assumption.
+
+The [optional parent check](clip_parent.py) covers 171 stored frames × 594 possible face selections per example. Leaving out the two-face group for the 592-face root visit gives 337 marked IDs. It tests even the two omitted faces as potential attachment choices. It uses the following constraints.
+
+1. The face builder normalizes N = (B−A) × (C−B). At 005046C0–72C it takes T along (Nz, 0, −Nx), or (0, 0, 1) if both horizontal components vanish. The three linear rows written through 005047F9 are T, N × T and N. All 101,574 rounded bases have determinants within 0.00001 of +1.
+2. 00504885–8E0 scales this basis F, adds the weighted attachment translation, then composes with the parent matrix P. For a unit frame numerator and parent +B8 of 16, the incoming linear block I satisfies I ≈ (F/16) P. The check reconstructs P ≈ 16 F⁻¹ I. It uses the rounded basis and a numerical inverse. Translation cancels from widths, so changing the two attachment weights alone cannot repair a width miss.
+3. For each axis compare the maximum minus minimum over marked parent points with the saved width. The tolerance is 1/64, allowing 1/128 per endpoint. The table minimizes the largest absolute axis mismatch. Early exit only skips axes that cannot improve that minimum or the cumulative pass counts.
+4. A change of length d in one column of I moves its predicted width by at most 5.82865 × 16 × 2 × d. The factors bound the parent diameter, inverse scale and inverse basis stretch respectively. The checker requires the Frobenius norm of every inverse to be at most 2. A stored-frame fit must change at least one column by more than 0.000404 or 0.000659 respectively under the same error allowance.
+
+The negative orientation is useful as a control. With identity root input, ordinary rotations and positive scales, the positive orientation is the one to pursue. The three axis builders at 005BBEE0, 005BBF20 and 005BBF60 place equal diagonal values and opposite off-diagonal values in their active planes. Their nondegenerate plane determinants are sums of squares. Transposition at 005BC200 preserves the sign. A negative incoming determinant would require a sign change elsewhere.
+
+Run the [two EVE readers](EVE_DECEMBER.md#results) first, then use the following from the lane root. The slower `--parent-fit` includes `--selection`.
 
 ```powershell
-python -B incident.py --lab "H:\Primal Prey Recomp\Lab" --selection
+python -B incident.py --lab "H:\Primal Prey Recomp\Lab" --parent-fit
 python -B Docs/stability/clip_image.py --trace
 python -B -m unittest discover -s Docs/stability -p 'test_*.py'
 ```
 
 ## Not verified
+
+The draws are synthetic. The parent check covers the two specific incoming matrices, ordinary face attachment and stored frames. It leaves open a different matrix, a blended parent frame, a different visit history or an earlier scratch owner. No failure in the archived geometry has been established.
 
 The scratch matrices have no owner or timestamp. They could belong to a different object. The parser's matrix pointer at 0F6C7260, cursor at 0F6C73A4, stream pointer at 0F6C73AC and queue page are absent. The examples do not establish the actual upstream matrix, child ID, stale fields or first bad write. No game execution, patch, capture or fix.
 

@@ -901,7 +901,8 @@ def conversion_evidence(dump, modules, captured):
            f'{covered}/64 leading bytes captured, conversion width unknown')
 
 
-def analyze(lab=LAB, heap=None, last_point=False, selection=False):
+def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False):
+    selection = selection or parent_fit
     from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
     from Docs.stability.clip_tail import compare_tail, corner_sources, predict, report, residues
 
@@ -1013,10 +1014,17 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False):
         print('Conditional two-visit selection check, require the separate archive census')
         for line in selection_report(points, group, active[1], terms, prediction, triples):
             print(line)
-        for line in stream_report(captured, points, group, active[1], terms, prediction, triples, diameter):
+        fits = [] if parent_fit else None
+        for line in stream_report(captured, points, group, active[1], terms, prediction,
+                                  triples, diameter, fits=fits):
             print(line)
         for line in attachment:
             print(line)
+        if parent_fit:
+            from Docs.stability.clip_parent import parent_report
+            with zipfile.ZipFile(lab/'original.zip') as archive:
+                for line in parent_report(archive, ref, active[1], fits):
+                    print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
     heap_error = None
@@ -1093,11 +1101,13 @@ if __name__ == '__main__':
                         help='With --heap, also test four bytes at the final projected X')
     parser.add_argument('--selection', action='store_true',
                         help='Read the two candidate archive members to test the conditional geometry')
+    parser.add_argument('--parent-fit', action='store_true',
+                        help='Include selection and test the fitted child matrices against stored parent frames')
     args = parser.parse_args()
     if args.last_point and args.heap is None:
         parser.error('--last-point requires --heap')
     try:
-        status = analyze(args.lab, args.heap, args.last_point, args.selection)
+        status = analyze(args.lab, args.heap, args.last_point, args.selection, args.parent_fit)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)

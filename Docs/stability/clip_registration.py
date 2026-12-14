@@ -208,6 +208,19 @@ def check_registration(decode, word):
         0x504572: 'fmul dword ptr [eax + 0x24]', 0x5045B8: 'fmul dword ptr [eax + 0x28]',
         0x5045EF: 'fsubr dword ptr [esp + 0xf8]', 0x504698: 'fsqrt',
         0x50469A: 'fdivr qword ptr [0x5c0ee0]'})
+    verify(0x5046A0, 0x5047FF, {
+        0x5046CB: 'je 0x5046f6', 0x5046DC: 'je 0x5046f6',
+        0x5046EC: 'mov dword ptr [esp + 0x60], 0x3f800000', 0x5046F8: 'fchs',
+        0x504714: 'fsqrt', 0x504716: 'fdivr qword ptr [0x5c0ee0]',
+        0x504748: 'fsubp st(1)', 0x504797: 'fsubp st(1)', 0x5047CB: 'fsubp st(1)',
+        0x5047E3: 'fstp dword ptr [0x7aeac0]', 0x5047F3: 'fstp dword ptr [0x7aeae0]'})
+    verify(0x504879, 0x5048E6, {
+        0x504885: 'call dword ptr [0x79e050]', 0x50488B: 'push 0x7aeac0',
+        0x50489A: 'call dword ptr [0x79e060]', 0x5048B4: 'call dword ptr [0x79e048]',
+        0x5048C9: 'call dword ptr [0x79e060]', 0x5048DB: 'mov edx, ebx',
+        0x5048DD: 'lea ecx, [esi + 4]', 0x5048E0: 'call dword ptr [0x79e060]'})
+    for base, flip in ((0x5BBEE0, 0x5BBF0A), (0x5BBF20, 0x5BBF48), (0x5BBF60, 0x5BBF88)):
+        verify(base, flip+6, {base: 'call dword ptr [0x79e044]', flip: 'xor edx, 0x80000000'})
     if word(0x5C0F10) != 0:
         raise ValueError('Review comparison constant')
     print('Registration: 20 candidate tables share list methods, 15 use the base descriptor callback.')

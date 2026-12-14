@@ -158,3 +158,17 @@ Applies to valid candidate faces and convex two-frame blends under the saved pre
 Follow-up to 85837bc. Verified the dump global 005ED758 is 16, the two archive group keys match and all four Gastonia Size ranges are 90–130. Both readers, selection, image, runtime, replay and 162 tests passed. Under the [documented binding assumptions](../../Docs/stability/EVE_REGISTRATION.md#assumptions), only the positive X case survives the initial scale cap. The actual draw, later setters and missing heap words remain unverified. Started tracing the global's source to 0078EFD8 → 0F680048. Its +A4 is absent. Next check the source's initialization and later writes against the binding order.
 
 The parser setup passes 16 to +B0 before publishing the pointer. Both frame copies and the global agree on the parser. The conditional X interval misses all 93 loaded module spans. Next check whether the two fitted orientations still pass with scale restricted to the script's discrete draws. Nearest draws to the printed first-row norms are 30583 and 30576. These are numerical starting points only.
+
+## EVE discrete draws and parent spans
+
+### Verified
+
+Lock checks returned NOT_GAMING. No incoming main commits at start. The per-user install and default readers passed, recorded in d7d4f74. Both constrained examples match all six child components. The [parent check](../../Docs/stability/EVE_STREAM.md#discrete-scale-and-parent-box) tested 101,574 cases per fit. Only 15 and 13 matched X. None also matched Y. Selection, parent fit, image, runtime, clip replay and 166 tests passed.
+
+### Not verified
+
+No runtime draw, matrix, parent frame, dimensions or initiating write identified. The second read at 00528DDF remains a replay prediction. No game or Unity run, deployment, capture or fix.
+
+### Assumptions
+
+Two visits, matching archive, local scratch and marks, common face attachment with parent +B8 = 16, stored frames and 1/128 error per endpoint. Next narrow the possible script draws using the final SSE point evaluation separately from matrix composition error.

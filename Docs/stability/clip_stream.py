@@ -1,7 +1,8 @@
-"""Check the December submission scratch and replay two fitted matrix examples."""
+"""Check the December submission scratch and replay fitted matrix examples."""
 from math import hypot, isfinite, sqrt
 from struct import pack, unpack
 
+from .clip_attachment import initial_scale
 from .clip_axis import coordinate, ordered
 from .clip_projection import f32
 from .clip_replay import POINTS
@@ -59,19 +60,33 @@ def scratch(captured):
     return matrix(0x7AE8C0)
 
 
-def fit_incoming(local, rows, translation):
-    """Solve local * incoming = target. Round the inferred incoming matrix first."""
+def fit_incoming(local, rows, translation, *, scale=None):
+    """Solve local * incoming = target, optionally enforcing a signed orientation."""
     a, b, c = (row[:3] for row in local[:3])
     det = dot(a, cross(b, c))
     if not det:
         raise ValueError('Singular local matrix')
     inverse = tuple(zip(cross(b, c), cross(c, a), cross(a, b)))
 
-    def column(row, shift):
-        v = tuple(f32(dot(row, q)/det) for q in inverse)
+    columns = [tuple(dot(row, q)/det for q in inverse) for row in rows]
+    if scale is not None:
+        # Fit on the rotation/reflection manifold before binary32 storage.
+        # Retain the X direction and the handedness of the unconstrained fit.
+        x, y, z = columns
+        volume = dot(cross(x, y), z)
+        if not isfinite(scale) or scale <= 0 or not isfinite(volume) or volume == 0:
+            raise ValueError('Invalid scale or singular target')
+        sign = 1 if volume > 0 else -1
+        x = normalized(x, 1)
+        z = normalized(cross(x, y), sign)
+        y = normalized(cross(z, x), sign)
+        columns = [tuple(scale*t for t in col) for col in (x, y, z)]
+
+    def column(values, shift):
+        v = tuple(map(f32, values))
         return (*v, f32(shift-dot(local[3][:3], v)))
 
-    cols = [column(r, t) for r, t in zip(rows, translation)]
+    cols = [column(r, t) for r, t in zip(columns, translation)]
     return tuple((*values, float(i == 3)) for i, values in enumerate(zip(*cols)))
 
 
@@ -92,8 +107,8 @@ def incoming_bounds(local, basis, marked, bounds, triples, last_x, error):
             yield scale, max(0, hypot(*basis.row(anchors))-margin)/upper
 
 
-def example(points, faces, box, terms, prediction, triple, local, sign):
-    """Two fixed numerical examples from a bounded fit. Never read a live matrix."""
+def example(points, faces, box, terms, prediction, triple, local, sign, *, draw=None):
+    """Fit one shared transform. A draw restricts the incoming scale before rounding."""
     # 004F2C99 and 0051DE40 permute and negate before vertex merging.
     source = [(-y, z, x) for x, y, z in points]
     triangle = faces[16]
@@ -106,6 +121,9 @@ def example(points, faces, box, terms, prediction, triple, local, sign):
     dx, tilt, y_steps = {1: (-0.002, 0, 0), -1: (0, 0.00005, -2)}[sign]
     a, b, c = basis.row(target)
     x = (a+dx, b, c)
+    scale = None if draw is None else initial_scale(draw)
+    if scale is not None:
+        x = normalized(x, 16*scale)
     q, w, _ = transverse_rows(basis, triangle, terms, x, y_values, sign)
     y0 = tuple((wi+qi)/sqrt(2) for wi, qi in zip(w, q))
     z0 = tuple((wi-qi)/sqrt(2) for wi, qi in zip(w, q))
@@ -119,7 +137,9 @@ def example(points, faces, box, terms, prediction, triple, local, sign):
     pz = transform(first, provisional)[2]
     required = (y_values[0]-ty+f32(pz*sy))/sy
     shift_y = coordinate(ordered(required-dot(first, y))+y_steps)
-    incoming = fit_incoming(local, (x, y, z), (tx, shift_y, tz))
+    incoming = fit_incoming(local, (x, y, z), (tx, shift_y, tz), scale=scale)
+    if sign*dot(incoming[0][:3], cross(incoming[1][:3], incoming[2][:3])) <= 0:
+        raise ValueError('Unexpected incoming orientation')
     matrix = compose(local, incoming)
     positions = [transform(p, matrix) for p in source]
     marked = {i for face in faces for i in face}
@@ -136,7 +156,9 @@ def example(points, faces, box, terms, prediction, triple, local, sign):
     normal = [n for i in marked for n in projected(positions[i], terms, (63, 63))]
     if not 0 <= min(normal) <= max(normal) <= 124:
         raise ValueError('Normal-size replay failed')
-    return min(normal), max(normal), hypot(*incoming[0][:3])
+    gaps = [min(min(positions[i][j]-box[j], box[j+3]-positions[i][j])
+                for i in marked) for j in range(3)]
+    return min(normal), max(normal), incoming, min(gaps)
 
 
 def direct_copy_bounds(local, basis, marked, bounds, triples, last_x, error, diameter):
@@ -173,7 +195,7 @@ def top_level_control(local, points, marks, box):
         yield all(box[j] <= position[j] <= box[j+3] for j in range(3))
 
 
-def stream_report(captured, points, faces, box, terms, prediction, triples, diameter):
+def stream_report(captured, points, faces, box, terms, prediction, triples, diameter, *, fits=None):
     local = scratch(captured)
     yield 'Stream scratch: 9 method cells and 5 complete matrix products match, local scale 16'
     basis = Basis(points, faces[16])
@@ -190,8 +212,16 @@ def stream_report(captured, points, faces, box, terms, prediction, triples, diam
         if low > 0 and high > 0:
             yield (f'Length-preserving attachment at {k} with unit numerator, '
                    f'absolute ratio <= {high/low:.8f}, abs(parent +B8) >= {low/high:.6f} (rounded)')
-    for sign in (1, -1):
-        low, high, norm = example(points, faces, box, terms, prediction, triples[1599101824],
-                                  local, sign)
-        yield (f'Fitted SSE orientation {sign:+}, incoming first-row norm {norm:.8f}, '
-               f'6/6 components, 16/16 earlier X rejects, last X 7E5A6880, control {low}..{high}')
+    for sign, draw in ((1, 30583), (-1, 30576)):
+        for candidate in (None, draw):
+            low, high, incoming, gap = example(points, faces, box, terms, prediction,
+                                               triples[1599101824], local, sign, draw=candidate)
+            if fits is not None and candidate is not None:
+                if gap <= 1/128:
+                    raise ValueError('A child position could set a box extremum')
+                fits.append((candidate, incoming))
+            label = ('Fitted' if candidate is None else
+                     f'Synthetic draw {candidate}, scale {initial_scale(candidate):.8f},')
+            yield (f'{label} SSE orientation {sign:+}, incoming first-row norm '
+                   f'{hypot(*incoming[0][:3]):.8f}, 6/6 components, 16/16 earlier X rejects, '
+                   f'last X 7E5A6880, control {low}..{high}, minimum box gap {gap:.6f}')

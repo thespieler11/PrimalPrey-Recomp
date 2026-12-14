@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Discrete draw controls](../../Docs/stability/EVE_STREAM.md#discrete-scale-and-parent-box) reproduced the child for 30583 and 30576. With those specific matrices and parent +B8 = 16, no stored parent frame matched both X and Y widths. The rounded face basis preserves orientation throughout the stored-frame census. Prioritize a positive determinant for an ordinary uncached positive-scale root.
+
 - [Scale binding](../../Docs/stability/EVE_REGISTRATION.md#what-selects-the-scale-and-group) found 16.0 in dump global 005ED758. All 20 +18 slots use 0040B381. Normal selects parent group 2 and child group 0 in the archive. The Gastonia Size property would initialize object +E4 between 0.90 and 1.30.
 
 - [Parent geometry](../../Docs/stability/EVE_ATTACHMENT.md#can-a-valid-parent-face-collapse-during-interpolation) clears the first normalization for all 594 candidate parent faces and 8,633,790 frame-pair intervals under the stated model. The [attachment record](../../Docs/stability/EVE_REGISTRATION.md#where-the-face-and-weights-come-from) goes through 005C44D4 slots +68, +9C, +AC. Check the parent face index at child descriptor +60 separately from combined ordinal 608.

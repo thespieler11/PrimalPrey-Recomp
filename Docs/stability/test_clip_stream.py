@@ -12,6 +12,20 @@ def diagonal(size, translation=(0, 0, 0)):
 
 
 class StreamTests(TestCase):
+    def test_scale_applies_before_translation_and_preserves_orientation(self):
+        local = diagonal(2, (1, 2, 3))
+        for sign in (1, -1):
+            # Unequal lengths and shear in a target to be orthogonalized.
+            columns = ((4, 0, 0), (1, 5, 0), (1, 0, sign*6))
+            fitted = stream.fit_incoming(local, columns, (7, 8, 9), scale=1.25)
+            self.assertEqual(fitted[:3], ((1.25, 0, 0, 0), (0, 1.25, 0, 0),
+                                          (0, 0, sign*1.25, 0)))
+            self.assertEqual(stream.compose(local, fitted)[3], (7, 8, 9, 1))
+        with self.assertRaises(ValueError):
+            stream.fit_incoming(local, [(0, 0, 0)]*3, (0, 0, 0), scale=1)
+        with self.assertRaises(ValueError):
+            stream.fit_incoming(local, columns, (0, 0, 0), scale=0)
+
     def test_two_different_sum_orders(self):
         # 2**24 + 1 rounds back down in binary32. Pairing the cancelling
         # third term with translation before adding changes the answer.
