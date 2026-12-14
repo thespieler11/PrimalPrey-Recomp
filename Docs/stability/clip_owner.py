@@ -92,3 +92,28 @@ def owners(records, submitted=None):
                 bases &= 1 << base
             if bases:
                 yield name, i, j, start, bases
+
+
+def paired_children(records, submitted=None):
+    """Conditional H1 search if the saved root list position is zero.
+
+    Exactly one root and one emitting leaf, with 608 assigned to the leaf.
+    Unlike owners(), there can be no other visits before or after this pair.
+    """
+    roots = {}
+    for name, ((v, f), groups) in records.items():
+        if v <= COUNT-3 and f <= CAPACITY-TAIL:
+            for drop in skips(groups):
+                roots.setdefault((v, f, drop), []).append(name)
+    for child, ((v, f), groups) in records.items():
+        if not (3 <= v <= COUNT and TAIL <= f <= CAPACITY):
+            continue
+        base = COUNT - v
+        for group, ordinal, ids, sent, remaining, lost in positions(groups):
+            if remaining != TAIL:
+                continue
+            triple = tuple(base+x for x in ids)
+            if submitted is not None and submitted != triple:
+                continue
+            for root in roots.get((base, CAPACITY-f, OMITTED-lost), ()):
+                yield root, child, group, ordinal, ORDINAL-sent, triple

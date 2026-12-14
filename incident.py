@@ -295,8 +295,14 @@ def shadow_slots(caller, root, triangles, word):
 
 def child_scales(checks, parser, word):
     """Test the December one-emitter hypothesis against any captured queue bytes."""
+    # The caller has already checked the nested conversion return. A
+    # grandchild would have replaced it with the forwarded matrix pointer.
+    result = []
+    if checks.get('candidate child list position') == 0:
+        result.append('If nested return and saves are current, exactly two visits, root and one leaf')
+        result.append('Compare the two-visit child candidates from model_counts.py')
     if 'candidate queue count' not in checks:
-        return ['Queue extent unavailable or inconsistent, no child scale inference']
+        return result + ['Queue extent unavailable or inconsistent, no child scale inference']
     base = checks['candidate record base']
     count = checks['candidate queue count']
     root = checks['root ordinal']
@@ -314,13 +320,10 @@ def child_scales(checks, parser, word):
         actual = sample(addr)
         if actual is not None and actual != expected:
             return [f'Queue conflict at {addr:08X}, no child scale inference']
-    result = []
     if last is not None and last < root:
         return ['Last requester precedes root, recheck nested residue and queue history']
     if last == root == 0:
         result.append('If current, only record zero requested children. All children are leaves.')
-        if checks.get('candidate child list position') == 0:
-            result.append('If final save is current, exactly one direct child visit')
     # Stable nonnegative totals exclude a positive contribution from
     # ID zero (skipped by count) or a recursive visit to the root.
     candidates = [i for i in range(1, count) if i != root]

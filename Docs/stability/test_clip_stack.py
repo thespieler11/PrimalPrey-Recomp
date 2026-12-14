@@ -86,7 +86,11 @@ class ShadowStackTests(TestCase):
                 return words[addr]
             return '\n'.join(child_scales(checks, 0xF680048, read))
 
-        self.assertIn('exactly one direct child', report())
+        self.assertIn('exactly two visits', report())
+        no_extent = {'candidate child list position': 0}
+        self.assertIn('exactly two visits', child_scales(no_extent, 0, words.get)[0])
+        no_extent['candidate child list position'] = 1
+        self.assertNotIn('exactly two visits', child_scales(no_extent, 0, words.get)[0])
         self.assertNotIn('excluded', report())
         words[0x1000045C] = (-1091252544) % 2**32
         self.assertIn('0 fit, 1 unresolved', report())

@@ -85,3 +85,21 @@ class OwnerChecks(TestCase):
                    'last': ((14, 12), [a*12])}
         self.assertEqual(list(owners(records, (340, 341, 342))),
                          [('owner', 1, 0, 608, 1 << 340), ('last', 0, 0, 608, 1 << 340)])
+
+    def test_two_visits_fix_the_root_cursor_and_leave_no_suffix(self):
+        from clip_owner import paired_children
+        a = [(0, 1, 2)]
+        records = {'root': ((360, 610), [a*608, a*2]),
+                   'leaf': ((12, 22), [a*2, a*20])}
+        expected = [('root', 'leaf', 1, 0, 608, (360, 361, 362))]
+        self.assertEqual(list(paired_children(records)), expected)
+        self.assertEqual(list(paired_children(records, (360, 361, 362))), expected)
+        self.assertFalse(list(paired_children(records, (359, 360, 361))))
+        # Moving both omitted faces to the root would require splitting
+        # the group of 608, which the emission loop cannot do.
+        records['leaf'] = ((12, 22), [a*22])
+        self.assertFalse(list(paired_children(records)))
+        records['root'] = ((360, 610), [a*606, a*4])
+        records['leaf'] = ((12, 22), [[(3, 4, 5)]*2+a*20])
+        self.assertEqual(list(paired_children(records)),
+                         [('root', 'leaf', 0, 2, 606, (360, 361, 362))])

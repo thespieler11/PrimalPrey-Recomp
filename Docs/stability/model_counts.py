@@ -9,7 +9,7 @@ import zipfile
 import zlib
 
 from ssm_counts import prepare, source
-from clip_owner import COUNT, ORDINAL, owners
+from clip_owner import COUNT, ORDINAL, owners, paired_children
 
 
 def compare(label, counts):
@@ -86,6 +86,12 @@ def audit(lab, submitted=None):
                   'visit starts at', start, 'first possible vertex base', (bases & -bases).bit_length()-1)
     print('Possible owners under count and mandatory connectivity checks', len(possible))
     print('Of these, possible first emitted face of a visit', len(boundary))
+    pairs = set(paired_children(records, submitted))
+    print('Conditional two-visit child candidates', len(pairs),
+          'with child starting at 608', sum(row[4] == ORDINAL for row in pairs))
+    for root, child, group, ordinal, start, triple in sorted(pairs):
+        print('Possible root', root, 'child', child, 'starts at', start,
+              'group', group, 'face in group', ordinal, 'predicted IDs', triple)
     if incomplete:
         print('Incomplete member coverage. Missing records can affect all combinations.')
     return incomplete
@@ -109,4 +115,6 @@ if __name__ == '__main__':
     print('Reviewed SSMO path, finite triples, +94 zero and unchanged flags. Sizes allow repeats.')
     print('Owner search assumes consistent visits and bindings, complete group partitions,')
     print('stable X values and unreadable earlier ordinals. It allows arbitrary repeated models.')
+    print('Two-visit subset requires a current nested conversion and position zero,')
+    print('with 608 in the child. Predicted IDs are conditional, never observed values.')
     raise SystemExit(int(failed))

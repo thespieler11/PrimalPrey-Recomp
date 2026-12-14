@@ -66,6 +66,24 @@ The [archive audit](model_counts.py) now tests those conditions even without ind
 
 An independent queue expansion matched 13,123 reachable totals across 74 artificial submissions. The search retained all 74 planted owners. A two-member artificial archive required five visits and had one matching first-face candidate. A separate case admitted two orders with the same IDs. Even a precise triple need not uniquely identify its owner.
 
+### A four-byte test for exactly two visits
+
+**Read 001AF7D8 in the existing dump.** If it is zero, and the conversion return and saved registers really belong to this submission, the producer visited exactly the root and one direct child. This does **not** require the resolver extent, a root ordinal of zero or knowing the last requester. It constrains the traversal of this root, not the number of records in the queue.
+
+The reason is a collision between two stores verified in Ghidra instruction P-code and Capstone.
+
+- The [nested frame](VERTEX_PRODUCER.md#additional-checks-for-the-existing-december-dump) has ESP = 001AF7D8 after the saves. The second conversion CALL at 005126C4 puts **005126C9** in 001AF7D4 on each vertex. That is the reported value. A nonpositive vertex count skips the conversion loop at 00512596.
+- After all vertices and faces, every resolved grandchild requires 00512871 to load the shared matrix from ESP+38. The first PUSH at 00512879 writes **0E8B79B0** to **the same 001AF7D4**. The remaining arguments and recursive call are below it. Returning restores ESP without restoring the old word. Unresolved FFFF entries skip that push. No subsequent conversion in this direct child can restore the earlier return PC.
+- At 00512842 the root starts EDI at zero, incrementing once per list position at 005128B5. Each direct child saves that EDI at 001AF7D8. Check 001AF7DC/E0/E4 against 001AF860, 001AF870 and 0EB75020. A final position of zero means no earlier direct child and no later successful call. The surviving conversion then implies this only direct child had vertices and made no recursive call. It may still have had unmatched requests.
+
+A positive final position is weaker. Earlier resolved children may have had descendants, and the last direct child could have skipped its own vertex loop. The return can also be stale from another submission or coincidentally reproduced by a polygon store. A missing or conflicting save is inconclusive. This is a conditional test, **not a recovered zero**.
+
+**Consequence for H1.** Under the [ordinary root bound](CHILD_PROJECTION.md#arithmetic-controls), unchanged valid indices and the child-scale explanation, 608 must belong to that last child. The child must emit **at least 20** faces. If independent evidence separates 607 from 608 it must emit **exactly 20**, have 20–24 prepared faces, and follow a root with 608–612 prepared faces. Their counts must sum to 632. With just two visits every predicted index at 608 equals the corresponding ordered child ID plus **372 minus the child's prepared vertex count**. No search over other cursors is needed.
+
+The [historical header audit](VERTEX_PRODUCER.md#offline-model-and-count-cross-check) found no two-entry fit. So this version requires a change from raw header totals or a failure of the archive or traversal assumptions. The standard archive command now prints a separate **conditional two-visit** subset. It uses prepared totals, whole-group omissions shared across the two visits, the earlier connectivity exclusions and optional exact indices. It reports predicted triples for comparison only. Zero candidates with complete coverage would exclude this combination of assumptions even without a heap. Other asset paths, a stale save or different preparation could still account for the discrepancy. No inference about a specific actor follows.
+
+I ran the full command with a two-member artificial archive, 610 and 22 prepared faces, two omissions each. It returned the planted pair and the expected ordered IDs. No real archive or new dump values were available.
+
 ## Not verified
 
 No game asset, dump or original archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, live group tuple contents and any other writers remain unverified. The alternate .FMF path is outside this model.

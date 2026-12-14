@@ -44,6 +44,8 @@ Run `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"` locally on EVE aga
 | 3 with published scratch and intact closure | The three emitted X values are positive. A lower clip would emit a zero X, including on equality. Each inside edge appends its second endpoint, so the polygon order is B,C,A,B. The corresponding inputs in gather order are **(26,74), (25,74), (34,75)**. All are plausible for 64 × 64. No unchanged gathered address can be shared with 608. This would locate a sharp change between consecutive faces, without proving an object boundary. |
 | Missing, inconsistent or other | Leave the published scratch unattributed. Recheck the saved cursor, earlier clipping, memory reuse and caller. |
 
+**Check 001AF7D8 even if the queue extent is missing.** A zero with current producer saves and the reported conversion return restricts this root to [one direct leaf and no grandchildren](MODEL_REMAP.md#a-four-byte-test-for-exactly-two-visits). Compare the two-visit subset from the archive command. The historical raw header totals alone give no two-model fit.
+
 The [queue extent check](CHILD_PROJECTION.md#can-the-original-stack-bound-every-possible-child) uses 001AFB94, 001AFB8C and 001AFB90 to constrain the child set and tests any surviving dimension words. The [stack matrix check](PROJECTION_STACK.md) in the same command can also test H1 if former operands survive. It excludes the overwritten matrix and checks the earlier operands against the active box copies. Only if those checks pass, compare the inferred translations against the six extreme values and, separately, the candidate preceding face.
 
 ### Could an earlier shadow fill have painted the bad pairs?
