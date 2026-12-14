@@ -66,6 +66,16 @@ The [archive audit](model_counts.py) now tests those conditions even without ind
 
 An independent queue expansion matched 13,123 reachable totals across 74 artificial submissions. The search retained all 74 planted owners. A two-member artificial archive required five visits and had one matching first-face candidate. A separate case admitted two orders with the same IDs. Even a precise triple need not uniquely identify its owner.
 
+### If 608 must start a visit
+
+Use **If 607 and 608 require a visit boundary** when the counters and scratch reconstruct 607 and the [active endpoints](PROJECTION_STACK.md#separate-the-polygons-without-estimating-the-origin) or another checked scale comparison separates the two visits. Unlike the two-visit search below, this line allows any number of earlier or later visits. A zero count challenges that combination of assumptions. It cannot identify which assumption failed. The broader first-face count does not require a distinct triple at 607.
+
+For the last visit that emitted faces before 608, the [search](clip_owner.py) forces the last selected group to end in three distinct merged IDs. It charges hidden groups, the entire skipped suffix and any earlier omissions in that same visit. For each feasible number of submitted faces s it joins the visit to an arbitrary prefix of exactly 608 − s submissions using the remaining budget. An intervening visit with points but no submitted faces can be moved before this final emitter without changing the cursor at 608 in this relaxed model. The method then joins the 608 owner and suffix as above, requiring the first submitted face in that owner. The suffix can consume up to 19 submissions.
+
+The [command](model_counts.py) counts distinct ordered triples over **all** remaining vertex cursors, printing them when at most twelve survive. With no supplied IDs these are predictions to compare with any later evidence. With verified IDs the search tests only that triple. One triple can describe several different models. Check the separate frame-restricted result when present.
+
+A synthetic example with four earlier visits and one final owner predicted (360,361,362). Repeating the last corner of the only possible 607 excluded that owner while the broader search still admitted it. I also compared the possible prefix totals with every three-visit sequence allowed in 50 seeded artificial cases. These tests exercised the count and order constraints without a real archive.
+
 ### Can the selected groups coexist in one frame?
 
 **A frame hiding five faces cannot participate anywhere in this submission.** Each visit uses one frame for the visibility test. A nonzero byte makes a group eligible for further checks. Zero forces every face in the group to count against the four omissions. A model may have each group visible somewhere and still lack a frame in which enough groups are visible together.

@@ -163,15 +163,40 @@ def positions(groups, *, prior=False, hidden=0):
         before += len(group)
 
 
-def owners(records, submitted=None):
+def boundary_prefix(models, table):
+    """Point totals for 608 faces ending in a distinct triple at 607.
+
+    A visit emitting zero faces can be moved before the final emitting
+    visit without changing the point cursor at 608 in this relaxed search.
+    """
+    allowed = [0]*(OMITTED+1)
+    for (v, f), groups in models.values():
+        hidden = mandatory(f, groups)
+        for drop in omissions(f, groups):
+            sent = f-drop
+            if not 1 <= sent <= ORDINAL or not any(last_groups(groups, drop-hidden)):
+                continue
+            for total in range(drop, OMITTED+1):
+                allowed[total] |= (table[ORDINAL-sent][total-drop] << v) & MASK
+    return allowed
+
+
+def owners(records, submitted=None, *, boundary=False):
     """Yield model, group, group ordinal, visit start and feasible vertex bases."""
     models = {name: (size, groups) for name, (size, groups) in records.items()
               if size[0] <= COUNT and size[1] <= CAPACITY}
     table = reachable(models)
+    if boundary:
+        # This changes only the prefix row. Suffixes have at most 19 faces.
+        table[ORDINAL] = boundary_prefix(models, table)
     # Suffix with v vertices starts at COUNT-v. Match to prefix end + owner size.
     ends = [[int(f'{bits:0{COUNT+1}b}'[::-1], 2) for bits in row] for row in table[:TAIL]]
     for name, ((v, f), groups) in models.items():
+        if boundary and f > TAIL+OMITTED:
+            continue
         for i, j, ids, sent, remaining, lost in positions(groups, hidden=mandatory(f, groups)):
+            if boundary and sent:
+                continue
             start = ORDINAL - sent
             bases = 0
             for d in range(OMITTED-lost+1):

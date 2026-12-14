@@ -353,6 +353,8 @@ class FrameVisibilityTests(TestCase):
                     self.assertIn('Conditional two-visit child candidates 1', out)
                     self.assertEqual('Conditional two-visit child candidates 0' in out, not shared)
                     self.assertEqual(out.count('predicted IDs (360, 361, 362)'), 1 + shared)
+                    self.assertEqual(out.count('Boundary ID prediction for 608 (360, 361, 362)'), 1 + shared)
+                    self.assertEqual('visit boundary, possible owners 0' in out, not shared)
 
     def test_partial_archive_never_supports_exclusion(self):
         import hashlib
@@ -377,3 +379,56 @@ class FrameVisibilityTests(TestCase):
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(reason, run.stdout)
                 self.assertIn('No candidate exclusion', run.stdout)
+
+
+class VisitBoundaryTests(TestCase):
+    def test_require_distinct_previous_and_first_emitted_owner_face(self):
+        from clip_owner import owners
+        a, repeated = [(0, 1, 2)], [(0, 0, 1)]
+        records = {'large': ((90, 153), [a*151+repeated, a]), 'small': ((12, 20), [a*20])}
+        self.assertTrue(list(owners(records)))
+        self.assertFalse(list(owners(records, boundary=True)))
+        records['large'] = ((90, 153), [a*152, repeated])
+        self.assertEqual(list(owners(records, boundary=True)), [('small', 0, 0, 608, 1 << 360)])
+        self.assertFalse(list(owners(records, (360, 362, 361), boundary=True)))
+        records = {'only': ((372, 632), [a*608, [(3, 4, 5)]*20, repeated*4])}
+        self.assertTrue(list(owners(records)))
+        self.assertFalse(list(owners(records, boundary=True)))
+
+    def test_include_empty_visits_hidden_groups_and_suffix(self):
+        from clip_owner import owners
+        a = [(0, 1, 2)]
+        records = {'before': ((350, 610), [a*608, ()]),
+                   'points': ((4, 0), []),
+                   'at': ((8, 10), [(), a*8]),
+                   'after': ((10, 12), [a*12])}
+        self.assertIn(('at', 1, 0, 608, 1 << 354),
+                      list(owners(records, (354, 355, 356), boundary=True)))
+        records['before'] = ((350, 610), [a*607+[(1, 1, 2)], ()])
+        self.assertFalse(list(owners(records, (354, 355, 356), boundary=True)))
+
+    def test_prefix_against_explicit_visit_sequences(self):
+        from itertools import product
+        from random import Random
+        from clip_owner import boundary_prefix, reachable
+        rng = Random(608)
+        for _ in range(50):
+            # Each visit emits >= 199 faces. At most three fit. Independently
+            # enumerate every ordered sequence, frame and group selection.
+            records = {}
+            choices = set()
+            for name, big in enumerate((199, 200, 202, 203)):
+                faces = [[(0, 1, rng.choice((1, 2)))]*n for n in (big, 1, 2)]
+                hidden = rng.randrange(3)
+                v = rng.randrange(80, 130)
+                records[name] = ((v, big+3+hidden), faces)
+                for flags in product((False, True), repeat=2):
+                    sent = faces[0] + [f for g, use in zip(faces[1:], flags) if use for f in g]
+                    choices.add((v, len(sent), big+3+hidden-len(sent), len(set(sent[-1])) == 3))
+            expected = [0]*5
+            for seq in product(choices, repeat=3):
+                if seq[-1][-1] and sum(c[1] for c in seq) == 608:
+                    v, d = sum(c[0] for c in seq), sum(c[2] for c in seq)
+                    if v <= 372 and d <= 4:
+                        expected[d] |= 1 << v
+            self.assertEqual(boundary_prefix(records, reachable(records)), expected)

@@ -125,6 +125,22 @@ def report_candidates(records, submitted, *, framed=False):
               'visit starts at', start, 'first possible vertex base', (bases & -bases).bit_length()-1)
     print('Possible owners under count and whole-group connectivity checks', len(possible))
     print('Of these, possible first emitted face of a visit', len(boundary))
+    # If 607 is reconstructed and cannot share the scale, its visit
+    # must end on a distinct triple. Do not require exactly two visits.
+    separated = set()
+    triples = set()
+    for name, group, ordinal, _, bases in owners(records, submitted, boundary=True):
+        ids = records[name][1][group][ordinal]
+        separated.add(name_of(name))
+        while bases:
+            base = (bases & -bases).bit_length()-1
+            triples.add(tuple(base+i for i in ids))
+            bases &= bases-1
+    print('If 607 and 608 require a visit boundary, possible owners', len(separated),
+          'distinct ordered ID predictions', len(triples))
+    if len(triples) <= 12:
+        for triple in sorted(triples):
+            print('Boundary ID prediction for 608', triple)
     all_pairs = set(paired_children(records, submitted))
     rejected, separate = map(unique, rejected_previous(records, all_pairs))
     pairs = unique(all_pairs)
@@ -165,6 +181,8 @@ if __name__ == '__main__':
     print('stable X values and unreadable earlier ordinals. It allows arbitrary repeated models.')
     print('Frame subset assumes intact frame visibility bytes and ordinals. Each visit may')
     print('use any one frame, even if animation playback would never select it.')
+    print('Boundary predictions require reconstructed 607 and a new visit at 608,')
+    print('with valid unchanged local IDs. Any number of visits is allowed.')
     print('Two-visit subset assumes a current nested conversion and one direct leaf,')
     print('with 608 in the child. Predicted IDs are conditional, never observed values.')
     print('The separate 607 subset assumes the three reported pairs in gather order,')
