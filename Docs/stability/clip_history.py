@@ -2,6 +2,7 @@
 from struct import iter_unpack, pack, unpack
 
 from .clip_axis import dimension_interval
+from .clip_vector import compare_vector, vector_report
 
 
 BASE = 0x0E8B7014
@@ -60,6 +61,7 @@ def original_report(dump, ranges, captured, shadow_slots):
     yield (f'Queue saved status pointer {STATUS:08X}, expected root +0C for types 0/1 '
            f'{STATUS-0x5C:08X}. Type 2 uses +8C directly.')
     yield 'Queue anchors cannot identify a child. Aligned values can be coincidences.'
+    yield from vector_report(captured, ranges, BASE, 80*STRIDE)
 
 
 def slot_result(marker, y, x):
@@ -120,6 +122,7 @@ def compare_queue(memory, captured):
             or any(scalar(last+k) not in (None, 0) for k in (0x7C, 0x80, 0x84))):
         return ['Queue slot 5 conflicts with last requester or reset, no slot comparison']
     result = ['Queue parser, cookie, root, status address and one-request shape agree']
+    result.append(compare_vector(memory, captured, PARSER, BASE, 80*STRIDE, r))
     root_cursor = scalar(r+0x98)
     keys = [scalar(BASE+i*STRIDE+0x6C) for i in range(COUNT)]
     for i in (1, 2, 3, 5):

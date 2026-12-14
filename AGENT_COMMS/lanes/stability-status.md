@@ -244,3 +244,17 @@ No live child ID, first bad write, evidence that the slot was never sized or fix
 ### Assumptions
 
 The lifetime inference assumes stable nonaliasing records and the same allocation. The fitted scales need unequal dimensions. A record previously sized as a root would need another writer to reach that state. Next trace writes through the root's embedded vector at +20C and its transform helpers to bound the remaining indirect writes near +228.
+
+## EVE receiver and prepass writes
+
+### Verified
+
+Both requested readers passed at 46067c7. Results committed in 42cbb9a. The [receiver review](../../Docs/stability/EVE_VECTOR.md) tracks both resets and the two append helpers. Direct header writes end before the dimensions. Six modeled spans are disjoint. Image, runtime, replay, pose, queue and 199 unit tests passed. The original dump used as a second input stopped at the missing binding.
+
+### Not verified
+
+No heap confirmation, child ID, first bad write or fix. The 144-byte surface output has no recovered base. No game launch or capture.
+
+### Assumptions
+
+With current loop residues and default growth, the input uses 64 of 160 bytes. The prepass flag values 0 and 1 cannot directly supply either fitted dimension. Next check the model preparation predictions for vertex marks beyond each flag allocation, including generated groups.

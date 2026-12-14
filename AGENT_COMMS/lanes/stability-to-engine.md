@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Receiver bounds](../../Docs/stability/EVE_VECTOR.md) narrow the dimension search. On matching evidence check root +210/+214/+218/+21C against 0EC232F0, 2, 5, 0. Surface 11DF01A8 predicts +30 = 2 and +38 = 0F12D470. Its +34 output needs 144 bytes at an unknown base. The predicted input capacity misses the queue. The prepass writes flags 0 and 1, outside both fitted intervals. Prioritize the child's slot history and the prepared tuple IDs. These heap predictions remain unconfirmed.
+
 - [Queue lifetime](../../Docs/stability/EVE_LIFETIME.md) identifies the saved status pointer at 001AFBA0. Under the actor path expect root +0C = 0E8C4718 and status at 0E8C4774 still −1 during the draw. The root's +94 is already 4. Its +90 timestamp has not yet been refreshed. Prioritize whether the same physical child slot ever received both ordinary root sizes in this allocation. Ordinary root reuse alone leaves equal dimensions. The post-draw pass has no direct store through the queue base. The original dump lacks all 44,804 allocation bytes.
 
 - [Table-based pose](../../Docs/stability/EVE_POSE.md) now matches all six box endpoints and the older polygon at 591. Its modeled child reproduces all six components of 608 and final X/Z. At normal dimensions the same child gives 53–84. Treat the synthetic angle indices and draw as a replay case only. With this pose, prioritize checking the same emitter's +228 then +22C against 4C575342–4C5753C0 and 5F505B42–5F505BC0. These fields are missing from the incident. No adjacent match in the archive or tested top-level texture conversions.
