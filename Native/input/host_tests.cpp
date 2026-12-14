@@ -41,6 +41,24 @@ void resume(ControllerHost& host, Device pad) {
     CHECK(host.update(pad, sample(), dt));
 }
 
+void reservedMenuButtons() {
+    for (unsigned mask = 1; mask <= 3; ++mask) {
+        for (auto key : {south, Control::Down, Control::East}) {
+            ControllerHost host(Backend::XInput);
+            choose(host, slot);
+            CHECK(!host.update(slot, sample(), dt));
+            auto combined = sample(key);
+            combined.buttons.set(index(Control::Start), mask & 1);
+            combined.buttons.set(index(Control::Back), mask & 2);
+            for (const auto& value : {combined, sample(key), sample()}) {
+                CHECK(!host.update(slot, value, dt) && host.paused());
+                CHECK(host.menu().row() == index(PauseRow::Resume));
+            }
+            CHECK(!host.update(slot, sample(south), dt) && !host.paused());
+        }
+    }
+}
+
 void overlaps() {
     std::array<Interruption, 3> start{Interruption::FocusLost, Interruption::Minimized, Interruption::Overlay};
     do {
@@ -112,6 +130,11 @@ void lifecycle() {
     tap(Control::Right);
     tap(Control::Up);
     tap(Control::Up);
+    auto unsafeApply = pair;
+    unsafeApply.buttons.set(index(south));
+    CHECK(!tick(unsafeApply) && !tick(sample(south)) && !tick(sample()));
+    CHECK(host.menu().page() == Page::Controls && host.menu().row() == index(SettingsRow::Apply));
+    CHECK(host.menu().draft().sticks.moveDeadzone == .21f && host.profile().sticks.moveDeadzone == .20f);
     CHECK(!tick(sample(south))); // Apply, still held on return to Pause
     CHECK(host.profile().sticks.moveDeadzone == .21f);
     resume(host, slot);
@@ -163,6 +186,15 @@ void virtualHost() {
     press(SDL_GAMEPAD_BUTTON_START, false);
     CHECK(!tick() && host.paused());
     CHECK(!tick());
+    // Short pair between snapshots must also consume a coincident Confirm.
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && host.paused());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.paused());
     press(SDL_GAMEPAD_BUTTON_SOUTH, true);
     CHECK(!tick() && !host.paused());
     press(SDL_GAMEPAD_BUTTON_SOUTH, false);
@@ -178,6 +210,7 @@ void virtualHost() {
 } // namespace
 
 int main() try {
+    reservedMenuButtons();
     overlaps();
     lifecycle();
 #ifdef PREY_INPUT_SDL

@@ -35,6 +35,8 @@ The [compiled route test](../../Native/input/route_tests.cpp) takes each control
 
 The integrated [ControllerHost](../../Native/input/controller_host.hpp) passed [36 interruption orders](../../Native/input/host_tests.cpp) covering focus loss, minimize and overlay, including duplicate notifications. A synthetic XInput reader polled only the selected slot. Interruption discarded an uncommitted draft and a pending Mission. Applied tuning survived reselection. The Mac SDL virtual pad picked itself on south release, required a second confirmation, paused on two short overlapping taps, resumed and detached while Select was pending. No simulation frame was returned for Pause or Resume.
 
+In Pause and Controls, either Select or Start suppresses simultaneous navigation and confirmation until release. The host tests checked a held south button during staggered release, a virtual SDL pair between polls with south pressed at the next poll, and an attempted Apply with both buttons held. The draft remained available for a fresh Apply.
+
 ## Not verified
 
 The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.

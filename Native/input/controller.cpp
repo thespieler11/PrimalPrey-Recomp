@@ -58,10 +58,15 @@ void ControllerSession::interrupt() {
     ++pauseEpoch_;
     paused_ = true;
     pauseReady_ = false;
-    digitalMenu_ = true;
-    canResume_ = pendingMission_ = queuedStart_ = recentering_ = false;
+    pendingMission_ = queuedStart_ = recentering_ = false;
     wheel_ = Wheel::None;
     mapper_.reset();
+    resetMenuInput();
+}
+
+void ControllerSession::resetMenuInput() {
+    digitalMenu_ = true;
+    canResume_ = false;
     menu_.reset();
 }
 
@@ -89,7 +94,11 @@ bool ControllerSession::resume() {
 }
 
 void ControllerSession::notePairPress(Device source, Control button) {
-    if (!accepts(source) || !active_ || paused_) return;
+    if (!accepts(source) || !active_) return;
+    if (paused_) {
+        if (button == Control::Start || button == Control::Back) resetMenuInput();
+        return;
+    }
     // Start shares the sampled digital recovery gate even during analog drift.
     // Select still needs full gameplay readiness.
     if (button == Control::Start && (mapper_.armed() || pauseReady_)) queuedStart_ = true;
@@ -117,6 +126,12 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     sample.pad = pad;
     if (paused_) {
         out.pauseEpoch = pauseEpoch_;
+        // A reserved button cannot confirm, navigate or apply an edit.
+        // Require release without changing the page or discarding a draft.
+        if (pad.buttons[index(Control::Start)] || pad.buttons[index(Control::Back)]) {
+            resetMenuInput();
+            return out;
+        }
         // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
         if (digitalMenu_) {

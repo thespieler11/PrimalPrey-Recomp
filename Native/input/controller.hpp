@@ -54,6 +54,7 @@ public:
     ControllerFrame update(Device source, Pad pad, float seconds);
 private:
     void interrupt();
+    void resetMenuInput();
     bool active_ = true;
     std::uint64_t pauseEpoch_ = 0;
     std::optional<Device> selected_;
