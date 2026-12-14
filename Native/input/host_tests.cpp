@@ -1,0 +1,254 @@
+#include "controller_host.hpp"
+#include "xinput_pad.hpp"
+#ifdef PREY_INPUT_SDL
+#include "diagnostic_sdl.hpp"
+#include "sdl_pad.hpp"
+#endif
+#include <algorithm>
+#include <iostream>
+#include <stdexcept>
+
+using namespace pp::input;
+namespace {
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error("Line " + \
+    std::to_string(__LINE__) + ": " #expr); } while (false)
+constexpr Device slot{Backend::XInput, 2}, other{Backend::XInput, 0};
+constexpr float dt = 1.f / 60;
+constexpr auto south = Control::South;
+Pad sample(Control key = Control::Count) {
+    struct {
+        std::uint16_t wButtons;
+        std::uint8_t bLeftTrigger, bRightTrigger;
+        std::int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+    } raw{};
+    if (key != Control::Count) raw.wButtons = xinputMasks[index(key)];
+    return decodeXInput(raw);
+}
+
+void choose(ControllerHost& host, Device pad) {
+    CHECK(!host.pick({{pad, sample()}}));
+    CHECK(!host.pick({{pad, sample(south)}}));
+    const auto picked = host.pick({{pad, sample()}});
+    CHECK(picked && picked->id == pad.id && host.paused() && host.menu().page() == Page::Pause);
+}
+
+void resume(ControllerHost& host, Device pad) {
+    CHECK(!host.update(pad, sample(south), dt) && host.paused()); // held on entry
+    CHECK(!host.update(pad, sample(), dt) && host.paused());
+    CHECK(!host.update(pad, sample(south), dt) && !host.paused());
+    const auto held = host.update(pad, sample(south), dt);
+    CHECK(held && held->gameplay.pressed.none() && held->gameplay.held.none());
+    CHECK(host.update(pad, sample(), dt));
+}
+
+void resumeRequiresRest() {
+    ControllerProfile profile;
+    profile.sticks.swapSticks = true;
+    profile.triggers.left.release = 25;
+    for (unsigned i = 0; i < 6; ++i) {
+        ControllerHost host(Backend::XInput, {}, profile);
+        choose(host, slot);
+        CHECK(!host.update(slot, sample(), dt)); // neutral once, then move again
+        auto combined = sample(south);
+        if (i == 0) combined.rt = .4f;
+        if (i == 1) combined.lt = .25f;
+        if (i == 2) combined.left.x = .17f;
+        if (i == 3) combined.right.y = -.21f;
+        if (i == 4) combined.buttons.set(index(Control::West));
+        if (i == 5) combined.buttons.set(index(Control::Down));
+        CHECK(!host.update(slot, combined, dt) && host.paused());
+        CHECK(host.menu().row() == index(PauseRow::Resume));
+        CHECK(!host.update(slot, sample(south), dt) && host.paused());
+        CHECK(!host.update(slot, sample(), dt) && host.paused());
+        auto relaxed = sample(south);
+        relaxed.rt = .39f;
+        relaxed.lt = .24f;
+        relaxed.left.x = .16f;
+        relaxed.right.y = .20f;
+        CHECK(!host.update(slot, relaxed, dt) && !host.paused());
+    }
+}
+
+void reservedMenuButtons() {
+    for (unsigned mask = 1; mask <= 3; ++mask) {
+        for (auto key : {south, Control::Down, Control::East}) {
+            ControllerHost host(Backend::XInput);
+            choose(host, slot);
+            CHECK(!host.update(slot, sample(), dt));
+            auto combined = sample(key);
+            combined.buttons.set(index(Control::Start), mask & 1);
+            combined.buttons.set(index(Control::Back), mask & 2);
+            for (const auto& value : {combined, sample(key), sample()}) {
+                CHECK(!host.update(slot, value, dt) && host.paused());
+                CHECK(host.menu().row() == index(PauseRow::Resume));
+            }
+            CHECK(!host.update(slot, sample(south), dt) && !host.paused());
+        }
+    }
+}
+
+void overlaps() {
+    std::array<Interruption, 3> start{Interruption::FocusLost, Interruption::Minimized, Interruption::Overlay};
+    do {
+        std::array<Interruption, 3> end{Interruption::FocusLost, Interruption::Minimized, Interruption::Overlay};
+        do {
+            ControllerHost host(Backend::XInput);
+            choose(host, slot);
+            resume(host, slot);
+            CHECK(host.update(slot, sample(Control::Back), dt).value().gameplay.pressed.none());
+            for (auto reason : start) {
+                host.setInterrupted(reason, true);
+                host.setInterrupted(reason, true);
+                CHECK(host.paused() && host.blocked());
+            }
+            for (auto reason : end) {
+                host.setInterrupted(reason, false);
+                host.setInterrupted(reason, false);
+                CHECK(host.paused() && host.blocked() == (reason != end.back()));
+                if (host.blocked()) {
+                    CHECK(!host.update(slot, sample(), dt));
+                    CHECK(!host.update(slot, sample(south), dt));
+                    CHECK(host.paused());
+                }
+            }
+            resume(host, slot);
+            CHECK(host.update(slot, sample(), dt).value().gameplay.pressed.none());
+        } while (std::next_permutation(end.begin(), end.end()));
+    } while (std::next_permutation(start.begin(), start.end()));
+}
+
+void lifecycle() {
+    ControllerHost host(Backend::XInput);
+    int polls = 0;
+    auto tick = [&](Pad pad) {
+        return pollXInputWithReader(host, dt, [&](std::uint32_t id) {
+            CHECK(id == slot.id);
+            ++polls;
+            return pad;
+        });
+    };
+    CHECK(host.paused() && !tick(sample()) && !polls);
+    CHECK(!host.pick({{slot, sample()}}));
+    CHECK(!host.pick({{slot, sample(south)}}));
+    host.setInterrupted(Interruption::Overlay, true);
+    CHECK(!host.pick({{slot, sample()}}));
+    host.setInterrupted(Interruption::Overlay, false);
+    CHECK(!host.pick({{slot, sample()}})); // no stale pick
+    choose(host, slot);
+    resume(host, slot);
+    CHECK(!host.invalidate(other) && !host.pick({{other, sample()}}));
+    CHECK(!host.update(other, sample(Control::Start), dt) && !host.paused());
+    CHECK(tick(sample(Control::Back)).value().gameplay.pressed.none() && polls == 1);
+    auto pair = sample(Control::Start);
+    pair.buttons.set(index(Control::Back));
+    CHECK(!tick(pair) && host.paused() && host.menu().page() == Page::Pause);
+    resume(host, slot);
+    const auto tap = [&](Control key) {
+        CHECK(!tick(sample(key)));
+        CHECK(!tick(sample()));
+    };
+    tap(Control::Down);
+    tap(Control::Right);
+    CHECK(host.menu().page() == Page::Controls && host.menu().draft().sticks.moveDeadzone == .21f);
+    host.setInterrupted(Interruption::FocusLost, true);
+    CHECK(host.menu().page() == Page::Pause && host.menu().draft().sticks.moveDeadzone == .20f);
+    host.setInterrupted(Interruption::FocusLost, false);
+    resume(host, slot);
+    tap(Control::Down);
+    tap(Control::Right);
+    tap(Control::Up);
+    tap(Control::Up);
+    auto unsafeApply = pair;
+    unsafeApply.buttons.set(index(south));
+    CHECK(!tick(unsafeApply) && !tick(sample(south)) && !tick(sample()));
+    CHECK(host.menu().page() == Page::Controls && host.menu().row() == index(SettingsRow::Apply));
+    CHECK(host.menu().draft().sticks.moveDeadzone == .21f && host.profile().sticks.moveDeadzone == .20f);
+    CHECK(!tick(sample(south))); // Apply, still held on return to Pause
+    CHECK(host.profile().sticks.moveDeadzone == .21f);
+    resume(host, slot);
+    CHECK(tick(sample(Control::Back)).value().gameplay.pressed.none());
+    host.setInterrupted(Interruption::Minimized, true);
+    CHECK(!tick({}) && !host.selected() && host.paused());
+    host.setInterrupted(Interruption::Minimized, false);
+    choose(host, other);
+    CHECK(host.profile().sticks.moveDeadzone == .21f);
+    resume(host, other);
+    const auto fresh = host.update(other, sample(south), dt);
+    CHECK(fresh && fresh->gameplay.pressed.count() == 1 && fresh->gameplay.pressed[index(Action::LegacyQ)]);
+}
+
+#ifdef PREY_INPUT_SDL
+void virtualHost() {
+    DiagnosticSDL fixture(true);
+    fixture.attach();
+    const Device device{Backend::SDL3, fixture.virtualId};
+    ControllerHost host(Backend::SDL3);
+    auto* j = SDL_GetGamepadJoystick(fixture.device);
+    CHECK(j && SDL_IsJoystickVirtual(device.id));
+    for (int axis : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+        CHECK(SDL_SetJoystickVirtualAxis(j, axis, SDL_JOYSTICK_AXIS_MIN));
+    auto press = [&](SDL_GamepadButton key, bool down) {
+        CHECK(SDL_SetJoystickVirtualButton(j, key, down));
+        SDL_UpdateGamepads();
+    };
+    const auto drain = [&] {
+        SDL_Event event{};
+        while (SDL_PollEvent(&event)) handleSDLInputEvent(host, event);
+    };
+    const auto pick = [&](bool down) {
+        press(SDL_GAMEPAD_BUTTON_SOUTH, down);
+        drain();
+        return host.pick({{device, readSDL(fixture.device)}});
+    };
+    CHECK(!pick(false) && !pick(true) && pick(false));
+    CHECK(!pollXInputWithReader(host, dt, [](std::uint32_t) { CHECK(false); return Pad{}; }));
+    const auto tick = [&] { drain(); return pollSDL(host, fixture.device, dt); };
+    CHECK(!tick() && host.paused());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && !host.paused());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(tick());
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    CHECK(!tick() && host.paused());
+    CHECK(!tick());
+    // Short pair between snapshots must also consume a coincident Confirm.
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && host.paused());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.paused());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && !host.paused());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(tick());
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    CHECK(tick().value().gameplay.pressed.none());
+    CHECK(SDL_DetachVirtualJoystick(fixture.virtualId));
+    fixture.virtualId = 0;
+    drain();
+    CHECK(host.paused() && !host.selected() && !tick());
+}
+#endif
+} // namespace
+
+int main() try {
+    resumeRequiresRest();
+    reservedMenuButtons();
+    overlaps();
+    lifecycle();
+#ifdef PREY_INPUT_SDL
+    virtualHost();
+    std::cout << "SDL virtual pick, Resume, queued pair and removal passed\n";
+#endif
+    std::cout << "36 interruption orders and synthetic XInput lifecycle passed\n";
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

@@ -1,0 +1,38 @@
+original_input,controller_intent,native_status,session_output
+w,Left stick up,mapper,move.up
+s,Left stick down,mapper,move.down
+a,Left stick left,mapper,move.left
+d,Left stick right,mapper,move.right
+left,Right stick left,mapper,look.left
+right,Right stick right,mapper,look.right
+down,Right stick down,mapper,look.down
+up,Right stick up,mapper,look.up
+lshift,Left stick click,mapper,Walk
+return,RT shared primary,mapper,Primary
+mouse1,RT shared primary,mapper,Primary
+mouse2,LT secondary,mapper,Secondary
+lctrl,B,mapper,Crouch
+esc,Start,mapper,Pause
+tab,Select,mapper,Mission
+f1,D-pad up,mapper,Help
+r,X,session,LegacyR
+q,A in gameplay,session,LegacyQ
+f,Right stick click,session,LegacyF
+e,Y,session,LegacyE
+1,LB held + radial slot 1,session,Slot1
+2,LB held + radial slot 2,session,Slot2
+3,LB held + radial slot 3,session,Slot3
+4,LB held + radial slot 4,session,Slot4
+5,LB held + radial slot 5,session,Slot5
+6,LB held + radial slot 6,session,Slot6
+7,LB held + radial slot 7,session,Slot7
+8,LB held + radial slot 8,session,Slot8
+9,LB held + radial slot 9,session,Slot9
+0,LB held + radial slot 10,session,Slot10
+m,D-pad left,session,LegacyM
+c,RB held + radial slot 1,session,LegacyC
+x,RB held + radial slot 2,session,LegacyX
+i,RB held + radial slot 3,session,LegacyI
+b,D-pad right,session,LegacyB
+t,RB held + radial slot 4,session,LegacyT
+n,RB held + radial slot 5,session,LegacyN

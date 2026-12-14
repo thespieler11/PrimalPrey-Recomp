@@ -1,0 +1,18 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Primal Prey Recomp (local development)",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your installed Primal Prey 1.0.0.1 folder",
+      "help": "Select the folder containing PrimalPrey.exe and Home. The remaster reads the original files in place.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "PrimalPrey.exe" }
+    }
+  ],
+  "start": {
+    "program": ["PrimalPreyRecomp.exe"],
+    "args": ["--game-dir", "{input:game}", "--play"]
+  }
+}
