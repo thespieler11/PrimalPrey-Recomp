@@ -14,12 +14,16 @@ SOUTH = 1
 WAIT, PICK = "wait", "pick"
 
 
-def read_capture(path):
-    require(path.name == "recovery.csv", "use a completed recovery.csv")
+def _read_rows(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, strict=True)
         require(reader.fieldnames == COLUMNS, "unexpected host recording header")
         return list(reader)
+
+
+def read_capture(path):
+    require(path.name == "recovery.csv", "use a completed recovery.csv")
+    return _read_rows(path)
 
 
 def gesture(row):
@@ -29,6 +33,57 @@ def gesture(row):
     if row["buttons_hex"] == "":
         return PICK
     return int(row["buttons_hex"], 16)
+
+
+def order_problem(groups):
+    # The same order drives both acceptance and explanations of short traces.
+    expected = [
+        (WAIT, "initial wait"), (PICK, "first pick"), (0, "neutral after pick"),
+        (SOUTH, "first Resume press"), (0, "south release"),
+        (SELECT, "Select first"), (BOTH, "Start while holding Select"),
+        (0, "release both"), (SOUTH, "Resume press after pair"), (0, "south release"),
+        (WAIT, "selection loss"), (PICK, "second pick"), (0, "neutral after second pick"),
+        (SOUTH, "Resume press after second pick"), (0, "south release"),
+        (SELECT, "standalone Select"), (0, "final Select release"),
+    ]
+    if len(groups) > 7 and groups[7][0] in (SELECT, START):
+        expected.insert(7, (groups[7][0], "staggered release"))
+    labels = {WAIT: "no selection", PICK: "pick", SOUTH: "south", 0: "neutral",
+              SELECT: "Select", START: "Start", BOTH: "both"}
+    for i, (key, group) in enumerate(groups):
+        target, stage = expected[i] if i < len(expected) else (None, "quiet after Mission")
+        if key != target:
+            when = int(group[0]["elapsed_us"]) / 1e6
+            return f"at {when:.3f} s expected {stage}, observed {labels.get(key, 'other buttons')}"
+    if len(groups) < len(expected):
+        return f"ended awaiting {expected[len(groups)][1]}"
+    return None
+
+
+def partial_progress(path):
+    # A timeout can include the sample at or just beyond 60 seconds.
+    # Describe transitions only. Never promote a partial to a completed run.
+    rows = _read_rows(path)
+    if not rows:
+        return "no samples"
+    source = rows[0]["source"]
+    require(source in ("XInput_live", "SDL_live", "XInput_synthetic", "SDL_virtual"), "unknown source")
+    previous = -1
+    resumes = missions = 0
+    for i, row in enumerate(rows):
+        require(list(row) == COLUMNS and None not in row.values() and row["source"] == source
+                and row["paused"] in ("0", "1"), f"malformed sample {i}")
+        stamp = int(row["elapsed_us"])
+        require(previous < stamp, f"invalid clock at sample {i}")
+        previous = stamp
+        resumes += int(i > 0 and rows[i-1]["paused"] == "1" and row["paused"] == "0")
+        missions += int(row["pressed_hex"], 16) == MISSION
+    groups = [(key, list(group)) for key, group in groupby(rows, gesture)]
+    keys = [key for key, group in groups]
+    detail = order_problem(groups) or "button order present, completion unverified"
+    losses = keys.count(WAIT) - int(keys[0] == WAIT)
+    return (f"{source} through {previous / 1e6:.3f} s, picks {keys.count(PICK)}, "
+            f"selection losses {losses}, unpauses {resumes}, Mission samples {missions}, {detail}")
 
 
 def check_sequence(rows, source):
@@ -73,13 +128,8 @@ def check_sequence(rows, source):
             mission = i
 
     groups = [(key, list(group)) for key, group in groupby(rows, gesture)]
-    # The two picks are separate from the three Resume confirmations.
-    expected = [WAIT, PICK, 0, SOUTH, 0, SELECT, BOTH, 0, SOUTH, 0,
-                WAIT, PICK, 0, SOUTH, 0, SELECT, 0]
-    if len(groups) > 7 and groups[7][0] in (SELECT, START):
-        expected.insert(7, groups[7][0])  # staggered pair release
-    actual = [key for key, group in groups]
-    require(actual == expected, f"unexpected button or selection order {actual}")
+    problem = order_problem(groups)
+    require(problem is None, f"unexpected button or selection order, {problem}")
     pair = groups[6][1]
     overlap = int(pair[-1]["elapsed_us"]) - int(pair[0]["elapsed_us"])
     require(overlap >= 1_000_000,
@@ -106,6 +156,17 @@ def check_sequence(rows, source):
 
 
 def check_live(path):
+    require(path.name in ("recovery.csv", "recovery.partial"), "use a completed recovery.csv")
+    partial = path.with_suffix(".partial")
+    stopped = (path.parent / "stop.txt").exists()
+    if partial.exists():
+        try:
+            detail = partial_progress(partial)
+        except (OSError, ValueError, csv.Error, TypeError, KeyError):
+            detail = "cannot interpret partial samples"
+        note = ", inspect stop.txt" if stopped else ""
+        raise ValueError(f"unfinished recovery.partial{note} — {detail}")
+    require(not stopped, "audit stopped, inspect stop.txt")
     rows = read_capture(path)
     require(rows and rows[0]["source"] in ("SDL_live", "XInput_live"), "expected a live host recording")
     source = rows[0]["source"]

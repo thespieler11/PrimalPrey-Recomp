@@ -78,6 +78,18 @@ class TimingTests(unittest.TestCase):
                 "pad-14": ("Another controller sent a button event during trial" if folder == s else
                            "Another controller active during trial"),
             }
+            for number, detail in (
+                (11, "picks 0, selection losses 0, unpauses 0, Mission samples 0, ended awaiting first pick"),
+                (15, "expected selection loss, observed south"),
+                (16, "picks 1, selection losses 1, unpauses 2, Mission samples 0, ended awaiting second pick"),
+                (17, "picks 2, selection losses 1, unpauses 3, Mission samples 0, ended awaiting final Select release"),
+            ):
+                expected[f"pad-{number}"] = "Recovery trial timed out"
+                run = folder / f"pad-{number}"
+                self.assertFalse((run / "recovery.csv").exists())
+                for path in (run / "recovery.partial", run / "recovery.csv"):
+                    with self.assertRaisesRegex(ValueError, "unfinished recovery.partial.*stop.txt.*" + detail):
+                        check_live(path)
             self.assertEqual({p.parent.name: p.read_text().strip() for p in folder.glob("*/stop.txt")}, expected)
             self.assertGreater(len(read_rows(folder / "pad-14/input.partial")), 10)
             for index in (10, 11, 13):

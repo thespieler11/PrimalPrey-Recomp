@@ -162,6 +162,27 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(a.read_bytes(), b_bytes)
         self.assertEqual(b.read_bytes(), a_bytes)
 
+    def test_partial_diagnosis_never_passes_or_hides_popups(self):
+        first = fixture(Path(tempfile.mkdtemp(prefix="partial x ", dir=Path.cwd())))
+        second = fixture(Path(tempfile.mkdtemp(prefix="partial s ", dir=Path.cwd())), True)
+        complete = first.parent / "pad-8/recovery.csv"
+        partial = complete.with_suffix(".partial")
+        partial.write_bytes(complete.read_bytes())  # even if the whole sequence is there
+        original = second.read_text()
+        for issue in ("seen,controller", "absent,duplicate", "absent,changed"):
+            second.write_text(original.replace("absent,controller", issue, 1))
+            with self.assertRaisesRegex(ValueError, "stop testing") as report:
+                review(first, sdl=second)
+            self.assertNotIn("partial", str(report.exception))
+        second.write_text(original)
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaisesRegex(ValueError, "completion unverified"):
+            review(first, sdl=second)
+        self.assertEqual(out.getvalue(), "")
+        partial.write_text("truncated")
+        with self.assertRaisesRegex(ValueError, "cannot interpret partial"):
+            review(first)
+
     def test_preflight_expected_backend(self):
         first = fixture(Path(tempfile.mkdtemp(prefix="backend check ", dir=Path.cwd())))
         first.write_text(first.read_text().replace("pad-8,absent,controller", ",unobserved,unobserved"))

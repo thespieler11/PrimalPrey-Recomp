@@ -68,6 +68,18 @@ class RecoveryTests(unittest.TestCase):
                 changed[step] = dict(rows[step], **fields)
                 check_sequence(changed, "XInput_live")
 
+    def test_first_divergence(self):
+        for release in ("", "10", "20"):
+            rows = fixture("SDL_live", release)
+            loss = next(i for i, row in enumerate(rows) if row["page"] == "1" and not row["device_id"])
+            for end, part in ((10, "first pick"), (loss, "selection loss"), (loss + 1, "second pick"),
+                              (loss + 31, "Resume press after second pick"), (len(rows)-26, "final Select release")):
+                with self.subTest(release=release, end=end), self.assertRaisesRegex(ValueError, "awaiting " + part):
+                    check_sequence(rows[:end], "SDL_live")
+            rows[35]["buttons_hex"] = "10"
+            with self.assertRaisesRegex(ValueError, "0.700 s expected Select first, observed Start"):
+                check_sequence(rows, "SDL_live")
+
     def test_no_substitutes(self):
         rows = fixture("XInput_live", "10")
         for changed in (rows[:10] + rows[11:], rows[:-1], rows + rows, rows[:120],

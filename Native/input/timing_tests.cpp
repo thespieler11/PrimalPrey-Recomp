@@ -47,7 +47,10 @@ struct Timing {
     Fields gesture() const {
         Fields r{};
         if (name == "idle") return r;
-        if (name == "recovery" || name == "mirror" || name == "pick-motion") {
+        if (name == "recovery" || name == "mirror" || name == "pick-motion" ||
+            name == "still-present" || name == "no-repick" || name == "held-final") {
+            if (name == "no-repick" && elapsed >= 8000) return r;
+            if (name == "held-final" && elapsed >= 10500) r.wButtons |= 0x20;
             if (during(400,600) || during(1100,1300) || during(4800,5000) ||
                 during(8500,8700) || during(9300,9500)) r.wButtons |= 0x1000;
             if (during(1800,4400) || during(10200,10500)) r.wButtons |= 0x20;
@@ -82,12 +85,15 @@ struct Timing {
         if (name == "extra" && during(3700,4000)) r.wButtons = 0x20;
         return r;
     }
-    bool disconnected() const { return name == "recovery" && during(5600,8000); }
+    bool losesSelection() const {
+        return name == "recovery" || name == "no-repick" || name == "held-final";
+    }
+    bool disconnected() const { return losesSelection() && during(5600,8000); }
     Pad read(std::uint32_t id) const {
         require(!pads, "SDL run attempted to poll a slot");
         if (id == 1) return decodeXInput(other());
         if (disconnected()) return {};
-        const auto chosen = name == "recovery" && elapsed >= 8000 ? 0u : 3u;
+        const auto chosen = losesSelection() && elapsed >= 8000 ? 0u : 3u;
         return id == chosen ? decodeXInput(gesture()) : Pad{};
     }
     void update() {
@@ -146,7 +152,9 @@ void exercise(const char* directory, bool sdl) {
     const char* label = sdl ? "SDL_virtual" : "XInput_synthetic";
     int id = 9;
     // Each recovery is a fresh shortcut launch with its own SDL event queue.
-    for (auto name : {"mirror", "idle", "recovery", "pick-motion"}) {
+    for (auto name : {"mirror", "idle", "recovery", "pick-motion",
+                      "still-present", "no-repick", "held-final"}) {
+        if (id == 13) ++id; // 14 is the interrupted series above
         std::unique_ptr<Pads> pads;
         if (sdl) pads = std::make_unique<Pads>();
         Timing time{pads.get(), name};
@@ -174,7 +182,9 @@ void exercise(const char* directory, bool sdl) {
                                  "Unexpected stick or trigger motion during controller pick")) continue;
             if (time.name == "mirror" && time.during(2300,4300) &&
                 reason == "Another controller active during recovery") continue;
-            if (time.name == "idle" && time.elapsed >= 60000 && reason == "Recovery trial timed out") continue;
+            if ((time.name == "idle" || time.name == "still-present" || time.name == "no-repick" ||
+                 time.name == "held-final") && time.elapsed >= 60000 && reason == "Recovery trial timed out")
+                continue;
             throw;
         }
         require(time.name == "recovery", "Completed invalid recovery");

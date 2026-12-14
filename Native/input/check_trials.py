@@ -49,11 +49,7 @@ def check_set(runs, expected_source=None):
             continue
         run = runs[trial]
         try:
-            require(not (run.parent / "stop.txt").exists(), "audit stopped, inspect stop.txt and partial")
             require(not (run.parent / "pick.timeout").exists(), "south pick timed out, inspect pick.timeout")
-            partial = run.with_suffix(".partial")
-            require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
-            require(run.is_file(), f"missing {run.name}")
             if trial == "recovery":
                 source, picks, overlap = check_live(run)
                 if expected_source:
@@ -66,6 +62,10 @@ def check_set(runs, expected_source=None):
                         require(endpoint[1] == f"slot_{picks[0]}", "initial slot changed before recovery")
                 results[trial] = f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s"
             else:
+                require(not (run.parent / "stop.txt").exists(), "audit stopped, inspect stop.txt and partial")
+                partial = run.with_suffix(".partial")
+                require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
+                require(run.is_file(), f"missing {run.name}")
                 current, result = check_run(trial, read_rows(run))
                 if expected_source:
                     require(current[0] == expected_source, f"expected {expected_source}, got {current[0]}")
