@@ -50,7 +50,7 @@ struct Timing {
     Fields gesture() const {
         Fields r{};
         if (name == "idle") return r;
-        if (mappingTest() || name == "recovery" || name == "mirror" || name == "pick-motion" ||
+        if (mappingTest() || name == "loss-gap" || name == "recovery" || name == "mirror" || name == "pick-motion" ||
             name == "still-present" || name == "no-repick" || name == "held-final") {
             if (name == "no-repick" && elapsed >= 8000) return r;
             if (name == "held-final" && elapsed >= 10500) r.wButtons |= 0x20;
@@ -89,7 +89,7 @@ struct Timing {
         return r;
     }
     bool losesSelection() const {
-        return mappingTest() || name == "recovery" || name == "no-repick" || name == "held-final";
+        return mappingTest() || name == "loss-gap" || name == "recovery" || name == "no-repick" || name == "held-final";
     }
     bool disconnected() const { return losesSelection() && during(5600,8000); }
     // First launch can precede the endpoint by a second.
@@ -115,6 +115,12 @@ struct Timing {
         constexpr int gaps[] = {16,31,22,49,63,18,29,26,55,34,19};
         const int before = elapsed;
         elapsed += gaps[step++ % std::size(gaps)];
+        // Keep a 100 ms interval just before a 101 ms miss, and a
+        // separate oversleep that bypasses the next loop iteration.
+        if (name == "gap" && before < 3800 && elapsed >= 3800) elapsed = before + 100;
+        if (name == "gap" && before < 4000 && elapsed >= 4000) elapsed = before + 101;
+        if (name == "tail-gap" && before < 7400 && elapsed >= 7400) elapsed = before + 350;
+        if (name == "loss-gap" && before < 5600 && elapsed >= 5600) elapsed = before + 101;
         update();
         // Inject a device notification into this process's virtual SDL queue
         // before South, during the pair on the other pad, or before re-pick.
@@ -162,31 +168,28 @@ void series(const char* directory, bool sdl, const std::vector<PlannedTrial>& pl
 
 void exercise(const char* directory, bool sdl) {
     auto plan = newSeries(directory);
-    const auto unavailable = [&](const char* name, int run, const char* reason) {
+    const auto stopped = [&](const char* name, int run, const char* reason) {
         try {
             series(directory, sdl, {{name, run}});
         } catch (const TrialError& error) {
-            require(std::string(error.what()) == reason, "Unexpected discovery failure");
+            require(std::string(error.what()) == reason, "Unexpected series failure");
             return;
         }
-        throw std::runtime_error("No endpoints mistaken for a missed South pick");
+        throw std::runtime_error("Series failed to stop");
     };
-    unavailable("absent", 18, "No controller detected during the ten-second pick");
-    if (!sdl) unavailable("vanished", 19, "All controllers disappeared before the pick deadline");
+    stopped("absent", 18, "No controller detected during the ten-second pick");
+    if (!sdl) stopped("vanished", 19, "All controllers disappeared before the pick deadline");
     plan.push_back({"idle", 9});
     series(directory, sdl, plan);
-    try {
-        series(directory, sdl, {{"extra", 14}});
-        throw std::runtime_error("Secondary input missed during pair");
-    } catch (const TrialError& error) {
-        require(std::string(error.what()) == (sdl ? "Another controller sent a button event during trial" :
-                                                     "Another controller active during trial"), "Wrong series stop");
-    }
+    stopped("extra", 14, sdl ? "Another controller sent a button event during trial" :
+                               "Another controller active during trial");
+    stopped("gap", 23, "Sampling gap over 100 ms during recording");
+    stopped("tail-gap", 24, "Recording ended more than 100 ms short");
     const char* label = sdl ? "SDL_virtual" : "XInput_synthetic";
     // Each recovery is a fresh shortcut launch with its own SDL event queue.
     std::vector<PlannedTrial> recoveries{
         {"mirror", 10}, {"idle", 11}, {"recovery", 12}, {"pick-motion", 13},
-        {"still-present", 15}, {"no-repick", 16}, {"held-final", 17}
+        {"still-present", 15}, {"no-repick", 16}, {"held-final", 17}, {"loss-gap", 25}
     };
     if (sdl) recoveries.insert(recoveries.end(), {
         {"remap-before", 20}, {"steam-reconnect", 21}, {"remap-other", 22}
@@ -214,6 +217,8 @@ void exercise(const char* directory, bool sdl) {
             });
         } catch (const std::runtime_error& error) {
             const std::string reason = error.what();
+            if (time.name == "loss-gap" && time.disconnected() &&
+                reason == "Sampling gap over 100 ms during recovery") continue;
             if (time.mappingTest() && reason == "SDL mapping changed during recovery") continue;
             if (time.name == "pick-motion" && time.during(400,600) &&
                 reason == (sdl ? "Unexpected trigger motion on a resting controller" :

@@ -27,6 +27,13 @@ public:
         if (selected) picked_ = true;
         else if (picked_) lost_ = true;
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - start_);
+        // Match the offline review, including the interval ending in
+        // selection loss. Waiting for discovery has no maximum gap.
+        if (previous_ && elapsed <= *previous_) throw TrialError("Recovery clock did not advance");
+        if (previous_ && wasSelected_ && elapsed - *previous_ > std::chrono::milliseconds(100))
+            throw TrialError("Sampling gap over 100 ms during recovery");
+        previous_ = elapsed;
+        wasSelected_ = selected.has_value();
         const auto& pad = host.sampledPad();
         const auto gameplay = frame ? frame->gameplay : Frame{};
         output_ << source_ << ',' << elapsed.count() << ',';
@@ -53,7 +60,8 @@ private:
     const char* source_;
     Clock::time_point start_;
     std::optional<Clock::time_point> mission_;
-    bool picked_ = false, lost_ = false;
+    std::optional<std::chrono::microseconds> previous_;
+    bool wasSelected_ = false, picked_ = false, lost_ = false;
 };
 
 } // namespace pp::input

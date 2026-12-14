@@ -181,6 +181,7 @@ class Monitor {
     Device endpoint{};
     InputAudit audit;
     double elapsed = 0;
+    std::int64_t stamp = 0;
 public:
     Reading peak{};
     int received = 0, edges = 0, pauses = 0;
@@ -216,6 +217,18 @@ public:
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
         require(audit.matches(pad),
                 "Unexpected SDL button or hidden button, stick or trigger transition. Review the layout.");
+        if (record) {
+            require(session || !pad.connected, "Missing device selection");
+            // Sum the same uncapped intervals passed to the mapper. Live runs use
+            // steady_clock, the virtual fixture uses its deterministic 60 Hz step.
+            if (step) elapsed += seconds;
+            const auto next = std::llround(elapsed * 1e6);
+            if (picked && step) {
+                require(next > stamp, "Recording clock did not advance");
+                require(next - stamp <= 100000, "Sampling gap over 100 ms during recording");
+            }
+            stamp = next;
+        }
         Sample s;
         s.pad = pad;
         const auto f = mapper.update(s, seconds);
@@ -236,10 +249,6 @@ public:
                   << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec
                   << ',' << f.requestPause;
         if (record) {
-            require(session || !pad.connected, "Missing device selection");
-            // Sum the same uncapped intervals passed to the mapper. Live runs use
-            // steady_clock, the virtual fixture uses its deterministic 60 Hz step.
-            if (step) elapsed += seconds;
             if (session) row.route = session->update(endpoint, pad, seconds);
             const auto& route = row.route;
             const auto& g = route.gameplay;
@@ -247,7 +256,7 @@ public:
             if (session) output << endpoint.id;
             output << ',' << std::hex << g.pressed.to_ullong() << ',' << g.held.to_ullong()
                    << std::dec << ',' << g.requestPause << ',' << (session && session->paused())
-                   << ',' << index(route.menu) << ',' << index(route.wheel) << ',' << std::llround(elapsed * 1e6)
+                   << ',' << index(route.menu) << ',' << index(route.wheel) << ',' << stamp
                    << ',' << (picked ? "pick" : "fixed") << ',' << g.movement.x << ',' << g.movement.y
                    << ',' << g.lookDegrees.x << ',' << g.lookDegrees.y;
         }
@@ -298,7 +307,12 @@ public:
         return result;
     }
     void finish() const {
-        if (step) return;
+        if (step) {
+            // An oversleep can skip the loop entirely at the deadline.
+            require(end - previous <= std::chrono::milliseconds(100),
+                    "Recording ended more than 100 ms short");
+            return;
+        }
         // A delayed first connection can still succeed. Only issue the
         // selective retry marker if a controller was available at timeout.
         if (!detected) throw TrialError("No controller detected during the ten-second pick");

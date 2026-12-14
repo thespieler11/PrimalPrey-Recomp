@@ -78,6 +78,17 @@ class TimingTests(unittest.TestCase):
                 "pad-14": ("Another controller sent a button event during trial" if folder == s else
                            "Another controller active during trial"),
             }
+            expected["pad-23"] = "Sampling gap over 100 ms during recording"
+            expected["pad-24"] = "Recording ended more than 100 ms short"
+            expected["pad-25"] = "Sampling gap over 100 ms during recovery"
+            mid = read_rows(folder / "pad-23/input.partial")
+            times = [int(row["elapsed_us"]) for row in mid]
+            self.assertEqual(max(b - a for a, b in zip(times, times[1:])), 100_000)
+            self.assertLess(times[-1], 2_000_000)
+            tail = read_rows(folder / "pad-24/input.partial")
+            self.assertLess(int(tail[-1]["elapsed_us"]), 4_900_000)
+            loss = (folder / "pad-25/recovery.partial").read_text().splitlines()[-1].split(",")
+            self.assertTrue(loss[2] and 5_400_000 < int(loss[1]) < 5_600_000)
             expected["pad-18"] = "No controller detected during the ten-second pick"
             self.assertEqual(read_rows(folder / "pad-18/input.partial"), [])
             if folder == x:
