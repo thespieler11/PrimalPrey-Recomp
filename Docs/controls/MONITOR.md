@@ -24,6 +24,8 @@ The separate virtual session exercised LT, both triggers, RT and release. LT rem
 
 The [SDL session fixture](CONTROLLER_SESSION.md) recovered short Select and Start taps from queued events when the snapshot was already neutral. The recorder separately checks whether the snapshots can represent those events. Its check rejected both hidden taps and accepted a visible Start press and release.
 
+[Stick tests](../../Native/input/test_sticks.py) exercised synthetic XInput and SDL recordings at three sample intervals including the 50 ms ceiling. The CLI accepted two synthetic sweeps and rejected swapped recordings and an archived virtual trace used in place of live evidence.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. No original game input or stability claim.
@@ -74,6 +76,16 @@ The extra columns identify the pinned slot or SDL instance within this run, pres
 ### Clint's eyes-on Play-Test
 
 After the lead applies the [approved monitor layout](../../staged/controls/steam/README.md) to a private test shortcut, repeat short captures as needed. Start centered, move each stick, then check both triggers simultaneously. In separate runs test Select alone, Start alone, both orders and a held simultaneous press. Release to neutral after every trial. Observe Steam directly for the keyboard. Stop on any keyboard popup or duplicated input. Report run name, device, connection, Steam layout, observed order and whether the keyboard appeared. A successful capture requires one chosen controller, expected values, no repeated edges on hold and no keyboard popup. Keep this exercise separate from Phase 1.
+
+### Independent stick trials
+
+Use two separate five-second default shortcut recordings on the same chosen endpoint. Keep buttons and triggers released. Start centered. On the first run slowly push the left stick to the top, rotate clockwise once around the rim through all diagonals back to the top, then center. Leave the other stick at rest. On the second run repeat with the right stick. Substitute the actual run directories in left then right order.
+
+```powershell
+python Native/input/check_sticks.py 'H:\Controls Trials\pad-101\input.csv' 'H:\Controls Trials\pad-102\input.csv'
+```
+
+The [checker](../../Native/input/check_sticks.py) requires sampled travel through .30–.70 and ordered visits within 18 degrees of the eight directions and back to up at radius .80 or greater. It checks neutral endpoints, the resting stick against the default deadzone, trigger values below .05 and no buttons or actions. It compares raw mapper movement against the radial curve and looks for a common positive time step for yaw and pitch at appreciable travel. The CSV has no per-sample elapsed time. This cannot verify the actual camera speed, exact path between samples, full physical range or any custom profile. Report both peak radii and the first failed check if applicable. Keep trials separate from the trigger and keyboard observations.
 
 ### Independent trigger trial
 
