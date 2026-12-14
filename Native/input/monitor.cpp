@@ -282,6 +282,21 @@ void exerciseController(DiagnosticSDL& fixture) {
             "Missed transient Start or leaked Mission");
     poll();
     require(session.resume(), "Transient pause recovery failed");
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 16384), "Drift failed");
+    poll();
+    transient(SDL_GAMEPAD_BUTTON_BACK, true);
+    transient(SDL_GAMEPAD_BUTTON_START, true);
+    transient(SDL_GAMEPAD_BUTTON_BACK, false);
+    transient(SDL_GAMEPAD_BUTTON_START, false);
+    require(!audit.matches(readSDL(device)), "Recording would hide pair during drift");
+    const auto recovery = poll().gameplay;
+    require(recovery.requestPause && recovery.pressed.count() == 1 &&
+            recovery.pressed[index(Action::Pause)], "Missed transient pair during drift");
+    poll();
+    require(!session.resume(), "Drift bypassed neutral");
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 0), "Drift reset failed");
+    poll();
+    require(session.resume(), "Drift recovery failed");
     poll();
     transient(SDL_GAMEPAD_BUTTON_START, true);
     require(audit.matches(readSDL(device)) && poll().gameplay.requestPause, "Visible Start lost");

@@ -189,6 +189,24 @@ void recovery() {
 }
 
 void driftRecovery() {
+    for (bool trigger : {false, true}) {
+        ControllerSession s(instance);
+        auto p = neutral();
+        if (trigger) p.rt = .48f;
+        else p.left.x = .3f;
+        // A stale down before the first digital release cannot pause.
+        s.notePairPress(instance, Control::Start);
+        CHECK(quiet(s.update(instance, p, dt)) && !s.paused());
+        s.notePairPress(instance, Control::Back);
+        CHECK(quiet(s.update(instance, p, dt)));
+        s.notePairPress(instance, Control::Back);
+        s.notePairPress(instance, Control::Start);
+        const auto f = s.update(instance, p, dt).gameplay;
+        CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)]);
+        CHECK(quiet(s.update(instance, p, dt)) && !s.resume());
+        CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
+        CHECK(quiet(s.update(instance, neutral(), dt)));
+    }
     for (auto key : {Control::Down, Control::Start}) {
         ControllerSession s(slot);
         auto p = press(key);

@@ -91,9 +91,11 @@ bool ControllerSession::resume() {
 }
 
 void ControllerSession::notePairPress(Device source, Control button) {
-    if (!accepts(source) || !active_ || paused_ || !mapper_.armed()) return;
-    if (button == Control::Start) queuedStart_ = true;
-    if (button == Control::Back && !recentering_ && wheel_ == Wheel::None)
+    if (!accepts(source) || !active_ || paused_) return;
+    // Start shares the sampled digital recovery gate even during analog drift.
+    // Select still needs full gameplay readiness.
+    if (button == Control::Start && (mapper_.armed() || pauseReady_)) queuedStart_ = true;
+    if (button == Control::Back && mapper_.armed() && !recentering_ && wheel_ == Wheel::None)
         pendingMission_ = true;
 }
 
