@@ -2,6 +2,8 @@
 
 ## Verified
 
+For the two read-only commands and the dump words that distinguish the upstream causes, see [Clint’s one-page EVE check](Docs/stability/EVE_DECEMBER.md).
+
 Windows Application event 1000 records the crash on 13 December 2026 at 16:10:14 Central, PID 160164. Event 1001 at 16:10:17 describes the same failure. Count it once. Local evidence is in Lab/incidents/20261213-161014. Reproduce the offline dump and complete config diff with `python incident.py`. No debugger required for these fields.
 
 | Dump field | Value |
