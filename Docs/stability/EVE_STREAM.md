@@ -20,7 +20,15 @@ The first branch uses the captured subtract, scalar multiply and add targets to 
 
 The two uncached attachment paths pass the same scalar three times to the scale builder at 00501A3A–3D or 00501C57–5F. The simpler branch does the same at 00501D86–89. An incoming matrix can still carry nonuniform scaling. The cache-hit path at 00501B45 can reuse an earlier matrix.
 
-The parent has multiple ways to supply that incoming matrix. Three branches use a ratio before the child call. The divisions at 00504258, 00504865 and 00504A66 precede equal-axis scale calls at 005042CC, 00504885 and 00504ADA. The corresponding products with the parent scale are stored in the submission packet at +84. Another branch at 00504B71 copies the parent matrices directly. Therefore the scale of an incoming matrix cannot be inferred from recursion depth alone.
+The parent has multiple ways to supply that incoming matrix. Three branches build an equal-axis scale before the child call. The frame scalar is at +24 within a 40-byte entry of the frame's +14 array. On the interpolating route the numerator is current + weight × (other − current), using frame pointers +68/+6C and weight +BC. The denominator is the object's +B8. The two columns below give the division sites, in hex.
+
+| Scale call | Current frame | Interpolated | Additional case |
+| --- | --- | --- | --- |
+| 005042CC | 00504258 | 0050412B | Uses the requested entry at +62 |
+| 00504885 | 00504865 | 00504849 | If the signed +10 index is −1, 00504871 supplies 1.0 directly |
+| 00504ADA | 00504A66 | 005049CA | The alternative jump at 00504915 goes to the direct copy |
+
+The corresponding products with the parent scale are stored in the submission packet at +84. The direct branch at 00504B71 copies the parent matrices. A literal unit scale going through a matrix builder and an unchanged matrix copy are separate paths. Recursion depth alone does not identify the scale.
 
 ### What survives to the shadow pass?
 

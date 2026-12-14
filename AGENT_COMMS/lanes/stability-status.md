@@ -91,4 +91,4 @@ No evidence tying scratch to a specific queue record, no live dimensions or inco
 
 ### Assumptions
 
-The conditional incoming scale and cursor bounds require the same candidate, stable storage, applicable transform path and no intervening submission. Checked the direct parent copy against 171 root frames. The bound excludes that case under the stated assumptions. Three branches build ratio-based scales. Next distinguish their parent-frame and attachment inputs.
+The conditional incoming scale and cursor bounds require the same candidate, stable storage, applicable transform path and no intervening submission. Checked the direct parent copy against 171 root frames. The bound excludes that case under the stated assumptions. Traced the three scale builders to six current or interpolated division sites plus a unit-scale fallback. Next bound the scale ratio on paths where the other factors preserve length.
