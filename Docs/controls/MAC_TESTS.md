@@ -30,6 +30,8 @@ A separate disposable harness compiled copies of the Windows series and recovery
 
 The [timing test](../../Native/input/test_timing.py) now runs the same [polling loops](../../Native/input/monitor_recording.hpp) as the Windows shortcut in CTest. It injects a clock and slot reader and uses two local virtual SDL pads. At simulated 16–63 ms intervals the eight gestures and recovery produced 1,552 samples per backend, with 1.938 seconds of sampled overlap during recovery. The live checks rejected all 18 fixture files. Both runs also left only partial files for the ten-second pick timeout, mirrored recovery input and 60-second recovery timeout. Each simulated recovery starts with a fresh SDL lifetime, as it would in a separate launch.
 
+The [retry tests](../../Native/input/test_retry.py) simulated an early pair and a timed-out fourth pick. The planner retained two validated rows and requested six fresh observations of each kind. The joint reviewer accepted the replacement set after all synthetic entries were filled. A separate virtual launch repeated rows 3, 5 and 8 and preserved the original files byte for byte. A wrong backend, altered observation, missing retained run or reused retry path stopped the launch.
+
 ## Not verified
 
 Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).

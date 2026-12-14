@@ -103,6 +103,23 @@ For each row press and release south alone. Wait half a second, perform the indi
 
 After the series, use direct observations for each row. Numbered folders are planned in advance, so check for a completed `input.csv` in each. An unfinished capture leaves a partial file and later folders may be missing. For an isolated timing or gesture mistake, retain the old run and use the [single recording](#private-shortcut-recording) with `pick` in the existing folder. Replace only that row’s run ID and record fresh observations. Keep the same pad, backend and layout. Never reuse observations. Review the first eight rows before starting recovery.
 
+### Retrying only missed rows
+
+Use this option **before recovery**, only after confirming an ordinary timing or gesture mistake. Stop on any keyboard popup, mode change, duplicate input or unexplained controller behavior. Leave the original sheet and recordings in place. Enter both observations for every attempted row, including a missed south pick. Leave rows that never started unobserved.
+
+```powershell
+python Native/input/prepare_retry.py --expect xinput 'H:\Controls Trials\trials.csv'
+python Native/input/prepare_retry.py --expect sdl 'H:\SDL Trials\trials.csv'
+```
+
+Use only the command for the affected backend. The [planner](../../Native/input/prepare_retry.py) reads all nine rows, checks the existing recordings and creates a separate `retry-<backend>-<milliseconds>.csv` beside the original. It prints the affected gestures in order and the exact shortcut options. A completed recording can qualify for a repeat when the pair order or duration missed the target, trigger overlap or intermediate travel was insufficient, or the clockwise sweep missed a direction or intermediate travel. A silent stick, inconsistent session actions, missing observations on an attempted row or a backend mismatch blocks the plan.
+
+A ten-second pick timeout in the current series leaves a header-only `input.partial` and a `pick.timeout` marker naming the trial and backend. The planner can include that row and later rows that never started. Other incomplete recordings need investigation. A timeout does not establish why the pick failed.
+
+1. Confirm the printed order, controller, routing and layout. Keep the generated sheet unchanged until recording ends. Use the printed `--xinput --retry "…"` or `--sdl --retry "…"` options on the same private shortcut.
+2. Perform **only** the listed gestures in a single launch. Pick again with south for each. Observe Steam continuously. The monitor checks the generated sheet before polling, creates new run folders and refuses to overwrite any old one.
+3. Record fresh keyboard and routing observations for the new IDs. The other rows retain their original IDs and observations. Use the new sheet in place of `trials.csv` for the [interim, full and joint checks](#reviewing-the-complete-set). Recovery still uses the original backend folder. If another gesture was missed, plan from the latest sheet. Keep every earlier sheet for diagnosis.
+
 ### Private shortcut recording
 
 For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory. Use `pick` to select the pad by button, or a confirmed slot or ordinal (0–3) to pin it by number. The numbers here are examples. This mode also supports eight separate launches if preferred.
