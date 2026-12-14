@@ -22,6 +22,18 @@ The render path ending in return 0050A2F6 calls the reset, optionally 004FBF70 o
 
 At 005016BA the temporary descriptor stays on the +58 zero arm. Both entries to 00502DD2 reload the saved descriptor, at 00502DCC or 0050332B. The reaching ESI definitions are zero clears at 00501E74, 00501F94 and 00502DD0. A type of 2 misses the type-1 equality at 00502DEC and takes the type-zero mismatch at 00502E01 if reached. The signed zero child count takes 00503FC6 past recursion. Following both successors of every other local conditional leaves no path to the append, the recursive call or the alternate arm. This does not exclude other drawing work by that descriptor. In particular, later work could still replace global scratch.
 
+### Repeated cells versus repeated keys
+
+Three list-building sequences check a marker byte at parser +471F4 indexed by EAX. A nonzero byte skips the append. In each interval below there is no call or write to EAX or its subregisters between the check and the mark. A nonempty head at +71F0 permits appending AX to the array at +47388.
+
+| Marker comparison | Cell index write | Marker set to 1 |
+| --- | --- | --- |
+| 004FA094 | 004FA101 | 004FA120 |
+| 004FA379 | 004FA3E6 | 004FA405 |
+| 004FA65E | 004FA6CB | 004FA6EA |
+
+With unchanged markers and cell IDs fitting 16 bits, revisiting the same cell through these sequences cannot by itself repeat the cell in that list. This does not establish unique descriptor keys. At 004E6537–5A a 12-byte node is allocated, pointed at the old head and published without a local comparison of existing keys. Multiple nodes, callback results or a descendant also submitted separately could still yield the same descriptor. No duplicate observed in live memory.
+
 ### Alternate arm and packet lifetime
 
 00504C05 accepts +58 equal to 1 and requires a nonnegative +1C. At 00504C1A–38 two 16-dword copies take packet +4 and +44 into the per-depth matrices. They read the packet. The trace covered 4,919 instructions before the common epilogue, including ten packet pointer loads. In addition to the two copy addresses it found 65 direct field reads, one store to +0 at 00509A73 and one push of that pointer at 00509A77. No explicit displacement addressed parser +47294, +47330, +4735C or +47364 on this arm.

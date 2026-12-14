@@ -122,3 +122,5 @@ The actual queued descriptor, callback result, child ID, prior surface occupants
 ### Assumptions
 
 Unchanged descriptor fields exclude the temporary caller from direct append and recursion. Stable root 4 and slot 4 require one or more retained lower surfaces for child IDs 1–3. Only 5 fits without retention. Started checking earlier list reuse. 00509C89 reads a head from parser +71F0. 004E6537–5A prepends a node without a local duplicate test. Next check whether repeated cell visits or repeated registration could supply an earlier match before the direct child submission.
+
+Follow-up to e8b6555. Verified all three reviewed cell-list sequences test and set the same marker index. With intact markers and 16-bit IDs, repeated cell visits alone cannot produce an earlier duplicate. Registration and callback key uniqueness remain unverified. Next trace the callers of the 004E6500 insertion routine for duplicate suppression.
