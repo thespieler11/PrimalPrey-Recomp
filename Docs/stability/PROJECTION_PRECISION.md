@@ -44,7 +44,7 @@ Either failed condition separates the two faces under the projection assumptions
 
 ## Not verified
 
-No local dump, runtime control word, historical thread identity, matrix translation, face 607 attribution, actual dimensions or vertex data. Other initialization, callbacks or libraries might change precision or rounding. The reported exception floating save area was filled with AA. A control word from another thread or later context cannot establish precision during conversion.
+No local dump, runtime control word, historical thread identity, matrix translation, face 607 attribution, actual dimensions or vertex data. Other initialization, callbacks or libraries might change precision or rounding. The reported exception floating save area was filled with AA. The [separate extension check](PROJECTION_STACK.md#a-second-check-in-the-exception-context) can test for a flagged second copy. A control word from another thread or later context cannot establish precision during conversion.
 
 ## Assumptions
 

@@ -232,6 +232,70 @@ def stack_translation(caller, captured):
         return None
 
 
+def exception_math(context, captured, stack):
+    """Check only the pinned exception context. No other thread or live reads."""
+    if len(context) != 716:
+        return ['Exception math context unavailable'], stack
+    flags, = struct.unpack_from('<I', context)
+    lines = [f'Exception ContextFlags {flags:08X}']
+    if flags & 0x00FF0000 != 0x10000:
+        return lines + ['Missing x86 context flags'], stack
+
+    controls = set()
+    for name, flag, pos in (('legacy', 8, 28), ('extended', 32, 204)):
+        if not flags & flag:
+            continue
+        cw, = struct.unpack_from('<H', context, pos)
+        pc = (cw >> 8) & 3
+        # Reject zero/uninitialized images, reserved bits and undefined PC.
+        if not cw & 0x40 or cw & 0xE080 or pc == 1:
+            lines.append(f'{name} x87 word unavailable or inconsistent')
+            continue
+        controls.add(cw)
+        precision = (24, None, 53, 64)[pc]
+        lines.append(f'{name} x87 {cw:04X}, precision {precision}, rounding bits {(cw >> 10) & 3}')
+    if not controls:
+        lines.append('No usable exception x87 control word')
+    elif len(controls) > 1 or any(cw & 0xF00 for cw in controls):
+        lines.append('Review 24-bit nearest assumption before using conditional grid results')
+    if not flags & 32:
+        return lines + ['Extended state not flagged'], stack
+    mxcsr, = struct.unpack_from('<I', context, 204+24)
+    if not 0 < mxcsr <= 0xFFFF:
+        return lines + ['Extended control state unavailable or inconsistent'], stack
+    lines.append(f'MXCSR {mxcsr:04X}, rounding bits {(mxcsr >> 13) & 3}, FTZ {mxcsr >> 15}')
+
+    # 005BB840 leaves a distinctive register pattern. XMM0 holds Z,W,Z,W
+    # after MOVHLPS. XMM4..6 each contain a broadcast source component.
+    regs = [struct.unpack_from('<4f', context, 204+160+16*i) for i in range(7)]
+    out, y, zt, translation = regs[:4]
+    if (not all(math.isfinite(x) for reg in regs for x in reg)
+            or out[:2] != out[2:] or (out[3], y[3], zt[3], translation[3]) != (1, 0, 1, 1)
+            or any(reg != (reg[0],)*4 for reg in regs[4:])):
+        return lines + ['No matching SSE receiver residue'], stack
+    candidate = translation[:2]
+    lines.append(f'SSE residue pattern, candidate XMM3 XY {candidate}')
+    try:
+        source = struct.unpack('<3f', captured(0x7AE5C0, 12))
+        result_z, = struct.unpack('<f', captured(0x7AE588, 4))
+        method, = struct.unpack('<I', captured(0x79E0C4, 4))
+    except (ValueError, struct.error):
+        lines.append('SSE global cross-check unavailable')
+    else:
+        if (source == tuple(reg[0] for reg in regs[4:]) and result_z == out[0]
+                and method == 0x5BB840):
+            lines.append('SSE dispatch, source XYZ and result Z match exception registers')
+            if stack is None:
+                return lines, candidate
+            if candidate != stack:
+                return lines + ['Stack and corroborated XMM3 disagree, withholding grid checks'], None
+        else:
+            lines.append('SSE globals do not corroborate the register pattern')
+    if stack == candidate:
+        lines.append('Stack and XMM3 translation candidates agree')
+    return lines, stack
+
+
 def translation_checks(tx, ty, prior_matches):
     """Necessary conditions only, specific to the six published words."""
     rows = []
@@ -240,14 +304,14 @@ def translation_checks(tx, ty, prior_matches):
             rows.append('positive X')
         if -256 < tx < 257:
             rows.append('negative X')
-    yield f'Conditional stack translation Tx={tx:.9g}, Ty={ty:.9g}'
+    yield f'Conditional translation Tx={tx:.9g}, Ty={ty:.9g}'
     yield '608 single-emitter rows still possible with positive Y: ' + (', '.join(rows) or 'none')
     if prior_matches and not (-1/128 < tx < 1/128 + 2**-24
                               and -1/64 < ty < 1/64 + 2**-23):
         yield '607 and 608 require different scales or a failed projection assumption'
 
 
-def check_projection(loop_bp, index, points, regs, captured, ranges, image, base):
+def check_projection(loop_bp, index, points, regs, captured, ranges, image, base, context):
     """Correlate the surviving caller frame with this build's static producer."""
     def word(va):
         return struct.unpack('<I', captured(va, 4))[0]
@@ -309,10 +373,15 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
     prior, previous = prior_polygon(regs, loop_bp, index, word)
     for line in prior:
         print(line)
-    translation = stack_translation(caller, captured)
-    if translation is None:
+    stack = stack_translation(caller, captured)
+    if stack is None:
         print('No consistent stack translation under the SSE corner model')
     else:
+        print('Former matrix inputs match corner extrema and scales', stack)
+    lines, translation = exception_math(context, captured, stack)
+    for line in lines:
+        print(line)
+    if translation is not None:
         # The grid exclusions apply only to these exact incident values.
         if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
                                       (-2145246976, 1109699328)]:
@@ -425,7 +494,7 @@ def analyze(lab=LAB):
         if digest(data) != ref[name]:
             raise ValueError(f'Archive mismatch for {name}')
     frame = check_frames(regs, captured, baseline[EXE], base)
-    check_projection(*frame, regs, captured, ranges, baseline[EXE], base)
+    check_projection(*frame, regs, captured, ranges, baseline[EXE], base, dump[ctx:ctx+size])
     for name in names:
         print(name, 'same as backup', (incident/name).read_bytes() == baseline[name])
     old = baseline['config.cfg'].decode('ascii').splitlines()
@@ -437,7 +506,8 @@ def analyze(lab=LAB):
     print('Assumptions')
     print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
-    print('A stack translation needs intact former locals, SSE corner order, 24-bit nearest-even')
+    print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
+    print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('The size prediction uses image tables. The stale child position cannot identify face 608.')
 

@@ -165,3 +165,48 @@ class MatrixStackTests(TestCase):
         self.assertNotIn('607', report(0, 0, True))
         self.assertNotIn('607', report(1, 1))
         self.assertIn('607', report(1, 1, True))
+
+
+class ExceptionMathTests(TestCase):
+    def setUp(self):
+        import struct
+        self.context = bytearray(716)
+        struct.pack_into('<I', self.context, 0, 0x1002F)
+        struct.pack_into('<H', self.context, 28, 0xAAAA)
+        struct.pack_into('<H', self.context, 204, 0x007F)
+        struct.pack_into('<I', self.context, 228, 0x9FC0)
+        for i, values in enumerate([(3, 1, 3, 1), (4, 5, 6, 0), (7, 8, 9, 1),
+                                    (10, 11, 12, 1), (2,)*4, (3,)*4, (4,)*4]):
+            struct.pack_into('<4f', self.context, 364+16*i, *values)
+        self.data = {0x7AE5C0: struct.pack('<3f', 2, 3, 4),
+                     0x7AE588: struct.pack('<f', 3),
+                     0x79E0C4: struct.pack('<I', 0x5BB840)}
+
+    def read(self, stack=None):
+        from incident import exception_math
+        def captured(address, size):
+            if address not in self.data:
+                raise ValueError('absent')
+            return self.data[address]
+        return exception_math(self.context, captured, stack)
+
+    def test_secondary_control_copy_and_register_join(self):
+        lines, pair = self.read()
+        self.assertEqual(pair, (10, 11))
+        self.assertIn('extended x87 007F, precision 24', '\n'.join(lines))
+        self.assertIsNone(self.read((1, 2))[1])
+        self.assertEqual(self.read(pair)[1], pair)
+        del self.data[0x7AE588]
+        self.assertIsNone(self.read()[1])
+        self.assertEqual(self.read((1, 2))[1], (1, 2))
+
+    def test_ignore_fill_and_unflagged_or_changed_state(self):
+        for index in (0, 231, 364, 448):
+            saved = self.context[index]
+            self.context[index] ^= 32
+            self.assertIsNone(self.read()[1])
+            self.context[index] = saved
+        self.context[204:] = bytes([0xAA])*512
+        lines, pair = self.read()
+        self.assertIsNone(pair)
+        self.assertIn('No usable exception x87 control word', lines)
