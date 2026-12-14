@@ -78,6 +78,11 @@ class TimingTests(unittest.TestCase):
                 "pad-14": ("Another controller sent a button event during trial" if folder == s else
                            "Another controller active during trial"),
             }
+            expected["pad-18"] = "No controller detected during the ten-second pick"
+            self.assertEqual(read_rows(folder / "pad-18/input.partial"), [])
+            if folder == x:
+                expected["pad-19"] = "All controllers disappeared before the pick deadline"
+                self.assertEqual(read_rows(folder / "pad-19/input.partial"), [])
             for number, detail in (
                 (11, "picks 0, selection losses 0, unpauses 0, Mission samples 0, ended awaiting first pick"),
                 (15, "expected selection loss, observed south"),

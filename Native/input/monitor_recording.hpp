@@ -270,6 +270,7 @@ class PickedRecording {
     Clock::time_point previous, end;
     const std::chrono::seconds duration;
     int step = 0;
+    bool detected = false, present = false;
 public:
     PickedRecording(Monitor& output, TrialPicker& selection, Clock::time_point now, bool sweep)
         : monitor(output), picker(selection), previous(now), end(now + std::chrono::seconds(10)),
@@ -281,6 +282,8 @@ public:
     }
     std::optional<Reading> update(const std::vector<PadSource>& pads, Clock::time_point now) {
         if (!pending(now)) return {};
+        present = !pads.empty();
+        detected |= present;
         const auto chosen = picker.update(pads);
         if (!chosen) return {};
         const auto& source = pads[*chosen];
@@ -295,7 +298,12 @@ public:
         return result;
     }
     void finish() const {
-        if (!step) throw PickTimeout{};
+        if (step) return;
+        // A delayed first connection can still succeed. Only issue the
+        // selective retry marker if a controller was available at timeout.
+        if (!detected) throw TrialError("No controller detected during the ten-second pick");
+        if (!present) throw TrialError("All controllers disappeared before the pick deadline");
+        throw PickTimeout{};
     }
 };
 

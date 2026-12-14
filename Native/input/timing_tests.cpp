@@ -89,15 +89,21 @@ struct Timing {
         return name == "recovery" || name == "no-repick" || name == "held-final";
     }
     bool disconnected() const { return losesSelection() && during(5600,8000); }
+    // First launch can precede the endpoint by a second.
+    bool available() const {
+        return name != "absent" && !(name == "select" && elapsed < 1000) &&
+               !(name == "vanished" && elapsed > 1000);
+    }
     Pad read(std::uint32_t id) const {
         require(!pads, "SDL run attempted to poll a slot");
+        if (!available()) return {};
         if (id == 1) return decodeXInput(other());
         if (disconnected()) return {};
         const auto chosen = losesSelection() && elapsed >= 8000 ? 0u : 3u;
         return id == chosen ? decodeXInput(gesture()) : Pad{};
     }
     void update() {
-        if (!pads) return;
+        if (!pads || !available()) return;
         Pads::set(pads->first, other());
         if (disconnected()) pads->second.close();
         else Pads::set(pads->second, gesture());
@@ -129,7 +135,7 @@ void series(const char* directory, bool sdl, const std::vector<PlannedTrial>& pl
                              [&](std::uint32_t slot) { return time.read(slot); }, true);
             });
         } catch (const PickTimeout&) {
-            if (time.name != "idle" || time.elapsed < 10000) throw;
+            if (time.elapsed < 10000) throw;
             recording.pickTimeout(label, trial.name);
             break;
         }
@@ -140,6 +146,17 @@ void series(const char* directory, bool sdl, const std::vector<PlannedTrial>& pl
 
 void exercise(const char* directory, bool sdl) {
     auto plan = newSeries(directory);
+    const auto unavailable = [&](const char* name, int run, const char* reason) {
+        try {
+            series(directory, sdl, {{name, run}});
+        } catch (const TrialError& error) {
+            require(std::string(error.what()) == reason, "Unexpected discovery failure");
+            return;
+        }
+        throw std::runtime_error("No endpoints mistaken for a missed South pick");
+    };
+    unavailable("absent", 18, "No controller detected during the ten-second pick");
+    if (!sdl) unavailable("vanished", 19, "All controllers disappeared before the pick deadline");
     plan.push_back({"idle", 9});
     series(directory, sdl, plan);
     try {
