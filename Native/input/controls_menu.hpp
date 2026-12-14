@@ -63,7 +63,11 @@ struct AnalogTest {
     StickOutput response;
     bool centered = false, released = false;
     IdleCheck idle;
+    bool previewed = false;
+    bool canPreview() const;
     void sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds);
+private:
+    bool buttonsReleased_ = false;
 };
 
 // Renderer-independent. One menu per session. Forward each poll result once.
@@ -91,6 +95,7 @@ public:
 private:
     void open(Page page, std::size_t row = 0);
     void reviewRecovery(ControllerSession& session, const ControllerFrame& frame);
+    void previewCalibration();
     void adjust(bool increase);
     void changeBinding(bool swap);
     void cycle(bool increase);

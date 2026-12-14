@@ -78,6 +78,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added the [optional idle check](../../Docs/controls/evidence/idle-calibration.md) to Test. Both drivers suggested the same values without editing settings. Tested 187 boundaries and noise at four rates. All 18 targeted default and 19 targeted SDL checks passed. Windows output names matched the revised cross-build inventory. The macOS build remains unverified this turn.
 - Local diagnostics under ignored `Native/input/build/` include `eve-sdl/calibration-replay-9c7d897426aa4319b0800655bb5c413b/diagnostic.md`, `eve-sdl/idle_calibration-7b7d86d1e6a443b08a9c939166679aa1.txt`, `eve-sdl/recovery_drift-35f07ef7aec740e08efbd0e08b9954f3.txt`, `eve-default/idle_calibration-04b56e58e24d483b8c872182c917df03.txt` and `eve-default/recovery_drift-07e80e10c9c54598a4d2c5a7aec80c3c.txt`.
 
+### Overnight calibration preview follow-up
+
+- Started nine commits ahead of main and zero behind. Both offline timing reviews passed 18/18. Fresh and archived CSV hashes matched. The staged controller layout retained separate Select and Start assignments. No physical input, Steam or game changes.
+- Added [explicit preview and grouped Undo](../../Docs/controls/evidence/calibration-preview.md). Verified 32 combinations, interruption, discard, Apply, both cross-backend restarts and six legacy migrations. All 18 targeted default and 19 targeted SDL checks passed. The monitor and tests used simulated inputs only.
+- Local captures under ignored `Native/input/build/eve-sdl/` include `preview-replay-5042fdac97024da0bffc98e195677b10/diagnostic.md`, `migration-i02w9or7/diagnostic.txt`, `idle_calibration-1a2ddb0257b34f06ab14b377eec8fc90.txt` and `recovery_drift-f09bb7cd48a34cc98eec1293b3416267.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

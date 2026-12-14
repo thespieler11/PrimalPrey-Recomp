@@ -134,12 +134,68 @@ void invalid() {
     retry(bad, .05f);
     std::cout << "Sweeps, invalid intervals, invalid axes, disconnection and reserved pair rejected\n";
 }
+
+void previewSubsets() {
+    const Device source{Backend::XInput, 0};
+    for (bool swap : {false, true}) for (unsigned mask = 0; mask < 16; ++mask) {
+        ControllerProfile initial;
+        initial.sticks.swapSticks = swap;
+        ControllerSession session(source);
+        session.setProfile(initial);
+        ControlsMenu menu;
+        Pad pad;
+        pad.connected = true;
+        pad.left.x = (mask & 1) ? .224f : .01f;
+        pad.right.y = (mask & 2) ? .274f : .01f;
+        pad.lt = (mask & 4) ? .42f : .1f;
+        pad.rt = (mask & 8) ? .46f : .1f;
+        auto tick = [&](Control button = Control::Count) {
+            pad.buttons.reset();
+            if (button != Control::Count) pad.buttons.set(index(button));
+            const auto frame = session.update(source, pad, .05f);
+            menu.update(session, frame);
+            require(session.paused() && frame.gameplay.pressed.none(), "Preview leaked gameplay");
+        };
+        auto tap = [&](Control button) { tick(button); tick(); };
+        tick();
+        tap(Control::Down);
+        tap(Control::South);
+        for (int i = 0; i < 5; ++i) tap(Control::Up);
+        tap(Control::South);
+        require(menu.page() == Page::Test, "Cannot enter Test");
+        tap(Control::West);
+        for (int i = 0; i < 40; ++i) tick();
+        require(menu.analogTest()->canPreview() == (mask != 0), "Incorrect preview eligibility");
+        // A delivered reserved press can fall entirely between two polls.
+        session.noteButtonPress(source, Control::Start);
+        session.noteButtonRelease(source, Control::Start);
+        tap(Control::North);
+        require(!menu.canUndo() && !menu.analogTest()->previewed, "Short Start allowed preview");
+        tap(Control::North);
+        const auto& draft = menu.draft();
+        const float move = swap ? ((mask & 2) ? .28f : .20f) : ((mask & 1) ? .23f : .20f);
+        const float look = swap ? ((mask & 1) ? .23f : .16f) : ((mask & 2) ? .28f : .16f);
+        require(draft.sticks.moveDeadzone == move && draft.sticks.lookDeadzone == look &&
+                draft.triggers.left.release == ((mask & 4) ? 45 : 40) &&
+                draft.triggers.right.release == ((mask & 8) ? 50 : 40) &&
+                menu.canUndo() == (mask != 0) && menu.analogTest()->centered && menu.analogTest()->released,
+                "Incorrect subset or swapped adjustment");
+        tap(Control::East);
+        tap(Control::East);
+        require(menu.page() == Page::Pause && !menu.canUndo() && !menu.savedGeneration() &&
+                menu.draft().sticks.moveDeadzone == .20f && menu.draft().sticks.lookDeadzone == .16f &&
+                session.profile().triggers.left.release == 40 && session.profile().triggers.right.release == 40,
+                "Discard retained preview settings");
+    }
+    std::cout << "All 32 drift subsets and stick orientations passed preview, short Start and discard\n";
+}
 } // namespace
 
 int main() try {
     boundaries();
     noise();
     invalid();
+    previewSubsets();
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

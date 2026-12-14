@@ -22,7 +22,7 @@ Synthetic XInput and virtual SDL reached Test through the paused recovery menu. 
 | LT release | 32% | 25% | 35% |
 | RT release | 56% | 50% | 60% |
 
-The audit found no automatic edit or save. An overlay interruption cleared Test. Both drivers still required a fresh Resume after centering. All [18 timing trials](windows-offline.md) passed before and after the build. All corresponding CSV files matched by SHA-256.
+The audit found no automatic edit or save. The [explicit preview](calibration-preview.md) checked the suggestions as one reversible draft edit. An overlay interruption cleared Test. Both drivers still required a fresh Resume after centering. All [18 timing trials](windows-offline.md) passed before and after the build. All corresponding CSV files matched by SHA-256.
 
 ## Not verified
 

@@ -90,7 +90,19 @@ void TriggerMeter::sample(float value, TriggerThresholds thresholds, bool reset)
     down = thresholds.down(raw, down); // clearing peaks must preserve hysteresis
 }
 
+bool AnalogTest::canPreview() const {
+    if (!buttonsReleased_ || idle.state != IdleState::Complete) return false;
+    bool changed = false;
+    for (const auto* reading : {&idle.left, &idle.right, &idle.lt, &idle.rt}) {
+        if (reading->advice == IdleAdvice::Keep) continue;
+        if (reading->advice != IdleAdvice::Increase || !reading->suggestedPercent) return false;
+        changed = true;
+    }
+    return changed;
+}
+
 void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds) {
+    buttonsReleased_ = pad.buttons.none();
     if (reset) idle = {};
     else idle.update(pad, draft, seconds);
     left.sample(pad.left, reset);
@@ -101,6 +113,27 @@ void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool res
     const auto rest = analogRest(pad, draft.sticks, draft.triggers);
     centered = rest.centered();
     released = rest.released();
+}
+
+void ControlsMenu::previewCalibration() {
+    // The complete set is one draft edit. A subsequent Apply is still required.
+    auto candidate = draft_;
+    const auto& idle = test_->idle;
+    for (const auto* reading : {&idle.left, &idle.right, &idle.lt, &idle.rt}) {
+        if (reading->advice == IdleAdvice::Keep) continue;
+        const int percent = reading->suggestedPercent.value();
+        switch (reading->setting) {
+        case SettingsRow::MoveDeadzone: candidate.sticks.moveDeadzone = percent / 100.f; break;
+        case SettingsRow::LookDeadzone: candidate.sticks.lookDeadzone = percent / 100.f; break;
+        case SettingsRow::LTRelease: candidate.triggers.left.release = percent; break;
+        case SettingsRow::RTRelease: candidate.triggers.right.release = percent; break;
+        default: throw std::logic_error("Unexpected calibration setting");
+        }
+    }
+    candidate.validate();
+    undo_ = draft_;
+    draft_ = candidate;
+    test_->previewed = true;
 }
 
 void ControlsMenu::open(Page page, std::size_t row) {
@@ -192,8 +225,13 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
     const auto event = frame.menu;
     if (page_ == Page::Test) {
         if (event == MenuEvent::Cancel) open(Page::Controls, index(SettingsRow::Test));
-        else if (frame.menuPad.connected)
-            test_->sample(frame.menuPad, draft_, event == MenuEvent::Confirm, frame.menuSeconds);
+        else if (frame.menuPad.connected) {
+            const auto& buttons = frame.menuPad.buttons;
+            const bool preview = frame.menuArmed && buttons.count() == 1 &&
+                                 buttons[index(Control::North)] && test_->canPreview();
+            if (preview) previewCalibration();
+            test_->sample(frame.menuPad, draft_, preview || event == MenuEvent::Confirm, frame.menuSeconds);
+        }
         return; // sweeping the sticks must never navigate or edit
     }
     if (event == MenuEvent::None) return;

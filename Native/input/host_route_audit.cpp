@@ -277,6 +277,42 @@ void driftTrace(Driver& driver, SamplePad sample, const char* name, std::ostream
     log << name << " suggested percentages for look, movement, LT and RT release "
         << *idle.left.suggestedPercent << ' ' << *idle.right.suggestedPercent << ' '
         << *idle.lt.suggestedPercent << ' ' << *idle.rt.suggestedPercent << '\n';
+    require(menu.analogTest()->canPreview(), "No eligible preview");
+    p.buttons.set(index(Control::North)).set(index(Control::Back)).set(index(Control::Start));
+    require(!sample(p) && host.paused(), "Chord left Test");
+    tick(Control::North);
+    tick();
+    require(!menu.canUndo() && menu.analogTest()->canPreview(), "Chord staged a preview");
+    tap(Control::North);
+    require(menu.analogTest()->previewed && menu.analogTest()->centered && menu.analogTest()->released &&
+            menu.draft().sticks.moveDeadzone == .32f && menu.draft().sticks.lookDeadzone == .21f &&
+            menu.draft().triggers.left.release == 35 && menu.draft().triggers.right.release == 60 &&
+            menu.canUndo() && !menu.savedGeneration(), "Preview failed");
+    expect(false, false, false, false); // Resume still checks the active profile
+    tap(Control::West);
+    for (int i = 0; i < 121; ++i) tick();
+    require(menu.analogTest()->idle.state == IdleState::Complete && !menu.analogTest()->canPreview(),
+            "Already neutral settings offered another preview");
+    tap(Control::North);
+    tap(Control::East);
+    tap(Control::Down);
+    require(menu.row() == index(SettingsRow::Undo), "Expected Undo");
+    tap(Control::South);
+    require(!menu.canUndo() && menu.draft().sticks.moveDeadzone == .30f &&
+            menu.draft().sticks.lookDeadzone == .15f && menu.draft().triggers.left.release == 25 &&
+            menu.draft().triggers.right.release == 50, "Undo did not restore all four settings");
+    tap(Control::Up);
+    tap(Control::South);
+    p.rt = .90f;
+    tap(Control::West);
+    for (int i = 0; i < 121; ++i) tick();
+    require(menu.analogTest()->idle.rt.advice == IdleAdvice::Limit &&
+            menu.analogTest()->idle.left.advice == IdleAdvice::Increase &&
+            !menu.analogTest()->canPreview(), "Offered a partial preview at a trigger limit");
+    tap(Control::North);
+    require(!menu.canUndo() && !menu.analogTest()->previewed, "Applied a partial preview");
+    log << name << " chord suppression, draft preview, neutral retest, grouped Undo and limit passed\n";
+    p.rt = .56f;
     tap(Control::West);
     tick(Control::Start, true);
     tick();
@@ -321,6 +357,87 @@ void driftTrace(Driver& driver, SamplePad sample, const char* name, std::ostream
     log << name << " recovery, interruption, pair, four individual vetoes and fresh Resume passed\n";
 }
 
+// Each invocation gets fresh driver state. The replay exchanges the two
+// complete profile histories before starting the read-only verification.
+template<class Driver, class SamplePad>
+void calibrationTrace(Driver& driver, SamplePad sample, bool reload) {
+    const auto& host = driver.host();
+    const auto& menu = host.menu();
+    Pad p;
+    p.left.y = .207f;
+    p.right.x = -.317f;
+    p.lt = .42f;
+    p.rt = .46f;
+    auto tick = [&](Control key = Control::Count) {
+        p.buttons.reset();
+        if (key != Control::Count) p.buttons.set(index(key));
+        require(!sample(p) && host.paused(), "Calibration leaked gameplay");
+    };
+    auto tap = [&](Control key) { tick(key); tick(); };
+    auto go = [&](SettingsRow target) {
+        for (auto n = index(SettingsRow::Count); n && menu.row() != index(target); --n)
+            tap(Control::Down);
+        require(menu.page() == Page::Controls && menu.row() == index(target), "Cannot reach calibration row");
+    };
+    auto preview = [&] {
+        go(SettingsRow::Test);
+        tap(Control::South);
+        tap(Control::West);
+        for (int i = 0; i < 121; ++i) tick();
+        require(menu.analogTest().value().canPreview(), "Missing complete calibration");
+        tap(Control::North);
+        require(menu.analogTest()->previewed && menu.analogTest()->centered &&
+                menu.analogTest()->released && !host.pausedAnalog().value().atRest() &&
+                !menu.savedGeneration(), "Expected draft-only preview");
+    };
+    tick();
+    tap(Control::South);
+    tick();
+    require(host.selected() && menu.page() == Page::Pause, "Calibration pick failed");
+    if (!reload) {
+        tap(Control::Down);
+        tap(Control::South);
+        preview();
+        driver.setInterrupted(Interruption::Overlay, true);
+        driver.setInterrupted(Interruption::Overlay, false);
+        tick();
+        require(menu.page() == Page::Pause && !menu.canUndo() && !menu.savedGeneration() &&
+                menu.draft().sticks.moveDeadzone == .20f, "Interrupted preview persisted");
+        tap(Control::Down);
+        tap(Control::South);
+        go(SettingsRow::InvertY);
+        tap(Control::Right);
+        preview();
+        tap(Control::East);
+        go(SettingsRow::Undo);
+        tap(Control::South);
+        require(!menu.canUndo() && menu.draft().sticks.invertStickY &&
+                menu.draft().sticks.moveDeadzone == .20f && menu.draft().sticks.lookDeadzone == .16f &&
+                menu.draft().triggers.left.release == 40 && menu.draft().triggers.right.release == 40,
+                "Undo did not preserve the previous draft");
+        preview();
+        tap(Control::East);
+        go(SettingsRow::Apply);
+        tap(Control::South);
+        require(menu.savedGeneration() == 2 && !menu.canUndo(), "Calibration Apply failed");
+    }
+    const auto& active = host.profile();
+    require(host.pausedAnalog().value().atRest() && active.sticks.swapSticks &&
+            active.sticks.invertStickY && active.sticks.lookDeadzone == .21f &&
+            active.sticks.moveDeadzone == .32f && active.triggers.left.release == 45 &&
+            active.triggers.right.release == 50 && active.triggers.left.press == 55 &&
+            active.triggers.right.press == 55 && active.toggleCrouch &&
+            active.bindings[0] == Action::Crouch && active.bindings[1] == Action::LegacyQ,
+            "Unexpected active calibration");
+    p.buttons.set(index(Control::South));
+    require(!sample(p) && !host.paused(), "Explicit Resume rejected calibrated idle");
+    checkOutput(sample(p).value());
+    p.buttons.reset();
+    checkOutput(sample(p).value());
+    p.buttons.set(index(Control::Start)).set(index(Control::Back));
+    require(!sample(p) && host.paused(), "Pair failed after calibration");
+}
+
 std::int16_t quantize(float v) {
     return static_cast<std::int16_t>(std::lround(v * (v < 0 ? 32768.f : 32767.f)));
 }
@@ -331,10 +448,13 @@ int main(int argc, char** argv) try {
     const std::string mode = argc > 1 ? argv[1] : "";
     const bool save = mode == "--save", recover = mode == "--recover";
     const bool migrate = mode == "--migrate";
+    const bool calibrated = mode == "--check-calibration";
+    const bool calibration = mode == "--calibrate" || calibrated;
     const bool drift = mode == "--drift" && argc == 2;
-    require(argc == 1 || drift || (argc == 3 && (save || recover || migrate || mode == "--reload" ||
+    require(argc == 1 || drift || (argc == 3 && (save || recover || migrate || calibration || mode == "--reload" ||
                                          mode == "--no-valid")),
-            "Expected no arguments, --drift or --save|--reload|--recover|--migrate|--no-valid <diagnostic folder>");
+            "Expected no arguments, --drift or --save|--reload|--recover|--migrate|--no-valid|"
+            "--calibrate|--check-calibration <diagnostic folder>");
     fs::path root = argc == 3 ? argv[2] : "";
     if (drift) {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -360,6 +480,14 @@ int main(int argc, char** argv) try {
     auto setup = [&](const char* name) -> ControllerSetup {
         if (mode.empty()) return {ControlsMenu{}, ControllerProfile{}, {}, 0};
         const auto dir = root / name;
+        if (calibration) {
+            auto settings = openControllerSettings(dir);
+            const bool xSource = (std::string(name) == "XInput_synthetic") != calibrated;
+            require(settings.generation == (calibrated ? 2 : 1) &&
+                    settings.profile.sticks.yawPerSecond == (xSource ? 215 : 245),
+                    "Unexpected calibration source");
+            return settings;
+        }
         if (drift) {
             require(fs::create_directory(dir), "Expected fresh drift settings");
             ControllerProfile tuned;
@@ -394,6 +522,13 @@ int main(int argc, char** argv) try {
     std::ostringstream log;
     if (mode.empty()) log << "source,controller_intent,session_output\n";
     auto run = [&](auto& driver, auto sample, const char* name) {
+        if (calibration) {
+            calibrationTrace(driver, sample, calibrated);
+            log << name << ' ' << mode << " generation 2, yaw " << driver.host().profile().sticks.yawPerSecond
+                << (calibrated ? ", cross-backend reload" : ", interruption, grouped Undo and Apply")
+                << ", neutral, Resume and pair passed\n";
+            return;
+        }
         if (drift) {
             driftTrace(driver, sample, name, log);
             const auto scan = scanProfiles(root / name);

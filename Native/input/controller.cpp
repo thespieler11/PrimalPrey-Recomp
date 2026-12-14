@@ -185,6 +185,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // Preserve a short Cancel against a sampled Confirm. Never queue
         // Confirm itself. Menu resets on Cancel until buttons release.
         if (taps[index(Control::East)]) sample.pad.buttons.set(index(Control::East));
+        out.menuArmed = menu_.armed();
         out.menu = menu_.update(sample, seconds);
         // A previous neutral poll arms navigation, not a future Resume
         // while another control is active. Confirm itself resets the menu.
