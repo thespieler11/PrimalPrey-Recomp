@@ -4,7 +4,7 @@
 
 **The two count-changing paths examined preserve valid local indices under the conditions below. They can change which models fit the observed capacities.** The earlier [header search](VERTEX_PRODUCER.md#offline-model-and-count-cross-check) cannot exclude a model on size alone. This finding concerns the [second upstream hypothesis](DECEMBER_CAUSE.md#confidence-and-falsifiers).
 
-Capstone and Ghidra agreed on 982 additional instruction starts in eight blocks of the [pinned EXE](CLIP_IMAGE.md). Addresses and offsets are hex. File offsets and array counts given as decimal are labeled. The following names describe observed operations.
+Capstone and Ghidra agreed on 1,400 additional instruction starts in eleven blocks of the [pinned EXE](CLIP_IMAGE.md). Addresses and offsets are hex. File offsets and array counts given as decimal are labeled. The following names describe observed operations.
 
 ### Archive to face lists
 
@@ -25,9 +25,35 @@ Following the success branch at 004F2C40, the same receiver passes through 0051D
 
 The implication for an intact submission is stronger than a count match. If the producing record starts at cursor B and has V points after these operations, every valid emitted index is in [B,B+V). With consistent nonnegative traversal totals, B+V ≤ 372. Thus **even one index outside [0,372) would require another explanation** such as a bad source or group lookup, a different conversion path, changing counts, a later write or a changed binding. The same argument cannot rule out a wrong but in-range ID.
 
+### A second representation of the corner IDs survives model preparation
+
+**A matching heap can distinguish a wrong original face lookup from a later change to the submitted indices.** The group stores a second route to each vertex ID. This goes further than re-reading the same three dwords through another base.
+
+After the count changes, 004F2CD5 calls 0051C120. In its tail, 0051CE88–0051CFAB creates a group-local list of unique vertex IDs at group +14, with count +0C. That list loses the original corner order. A separate loop at 0051CFE4–0051D126 builds the following ordered representation from the face list.
+
+- 0051D028–0051D05A reads the group's face ordinal and fetches the corner's signed ID and two floats from the 36-byte face. It iterates corners 0,1,2. The source offsets are 2 × corner for the ID, 8 + 8 × corner and 12 + 8 × corner for the floats, in decimal bytes.
+- 0051D062–0051D0B3 and the match arm 0051D141–50 reuse or append an (ID, float, float) tuple. Both arms write a **16-bit tuple index** into the group +20 array. At 0051D0FA–11A the tuple array is copied to group +1C with count at +10. The same ID can occur in several tuples.
+- The shadow prepass at 00512C19–77 tests group eligibility, walks the +1C tuples and marks the first dword of each as a vertex ID. Later 00512781–0051281B instead reads +18 and the original faces. This permits a consistency check. The two lists have a common source at preparation time.
+
+### Conditional follow-up after the 52-byte check
+
+Only if a matching heap exists and finer attribution is necessary, use the [record walk](DECEMBER_CAUSE.md#smallest-read-only-decision-on-eve) with one additional cursor for emitted faces. All additions below use byte offsets, with structure fields in hex and multipliers in decimal. M is a little-endian dword and S a signed 16-bit word. Stop at missing pointers, overflow or inconsistent counts.
+
+1. For each visited record C, let H = M(C+0C), O = M(H+4), V = S(O+8A) and B the point cursor before this record. Enumerate g in [0,M(H+28)) in ascending order. Require the group array count at O+0C to cover g. Let A = M(M(H+24) + 4g) and G = M(M(O+08) + 4g).
+2. At 005126FD–0051275C, selection requires bit 2 hex set and bit 800 hex clear in M(A), the byte at M(M(H+68)+18)+g nonzero, S(G+0E) positive and signed M(A+0C) nonnegative. The routine clears then conditionally sets bit 4000 hex in M(A). Emission uses that final bit. Compare the predicate with the bit. Shared or mutated state can invalidate reconstruction. Sum selected S(G+0E) values, then descend after advancing B by V. Check totals against 628 and 372. A match alone does not prove historical selection.
+3. At the group containing submitted ordinal 608 let q be 608 minus the total previously emitted. Read f = S(M(G+18)+2q). Require 0 ≤ f < S(O+8C). For each corner k, compare three IDs.
+
+| Copy | Address or expression |
+| --- | --- |
+| Prepared group | t = S(M(G+20) + 2 × (3q+k)). Require 0 ≤ t < S(G+10). Read signed M(M(G+1C) + 12t). |
+| Face source at emission | S(M(O+7C) + 36f + 2k) |
+| Submitted, rebased to local | Signed M(F + 12 × 608 + 4k) minus B. F is the checked live face base. |
+
+All should agree in [0,V). A face/tuple discrepancy puts group selection, indexing or changes since preparation in question. Agreement there with different submitted IDs points to the cursor, emission or subsequent changes. Agreement across all three with matching extreme pairs favors a point-side problem. The actual emitter now has a concrete C for the dimension check. An out-of-range tuple ID present at prepass time would already violate the earlier mark-array contract. The prepass skips ID zero, so that last inference requires a record visited by both traversals.
+
 ## Not verified
 
-No game asset, dump or archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, the later processing in 0051C120 and any other writers remain unverified. The alternate .FMF path is outside this model.
+No game asset, dump or archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, live group tuple contents and any other writers remain unverified. The alternate .FMF path is outside this model.
 
 ## Assumptions
 

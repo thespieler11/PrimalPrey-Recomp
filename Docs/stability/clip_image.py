@@ -43,6 +43,8 @@ WINDOWS = (
     ('archive dispatch', 0x51B760, 0x51B88C),
     ('model header through face copy', 0x51A402, 0x51A747),
     ('frames, animations, group lists and tags', 0x51A747, 0x51B4E5),
+    ('group vertex and corner maps', 0x51CE88, 0x51D155),
+    ('prepass vertex marks', 0x512BB0, 0x512C9D),
     ('vertex equality and face remap', 0x51DF00, 0x51E12E),
     ('vertex count write', 0x51E4B2, 0x51E4DC),
     ('PreShell gate, face and vertex selection', 0x51D160, 0x51D528),
