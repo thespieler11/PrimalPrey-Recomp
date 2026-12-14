@@ -1,4 +1,5 @@
 """Check the staged Gamepad layout offline, optionally also against EVE's originals."""
+import argparse
 import csv
 import hashlib
 from pathlib import Path
@@ -55,6 +56,7 @@ def expect(ok, why):
 
 def mappings(text):
     """Read the quoted KeyValues subset in the staged and stock Xbox templates."""
+    expect("\0" not in text, "Unexpected NUL in VDF")
     tokens = re.findall(r'"(?:[^"\\]|\\.)*"|[{}]|\S', text.lstrip("\ufeff"))
     stack = [{}]
     key = None
@@ -86,6 +88,46 @@ def mappings(text):
     expect(key is None and len(stack) == 1 and list(stack[0]) == ["controller_mappings"]
            and isinstance(stack[0]["controller_mappings"], dict), "Invalid controller_mappings root")
     return stack[0]["controller_mappings"]
+
+
+def candidate_groups(layout):
+    """Align per-game group numbers by active physical source, never by output."""
+    preset = layout.get("preset")
+    expect(isinstance(preset, dict) and set(preset) == {"id", "name", "group_source_bindings"}
+           and preset["id"] == "0" and isinstance(preset["name"], str), "Unsupported preset")
+    active = preset["group_source_bindings"]
+    by_source = {source + " active": gid for gid, (source, _, _) in GROUPS.items()}
+    expect(isinstance(active, dict) and len(active) == len(by_source)
+           and all(re.fullmatch(r"0|[1-9][0-9]*", gid) and isinstance(value, str)
+                   for gid, value in active.items())
+           and set(active.values()) == set(by_source), "Unexpected or repeated active source")
+    expect(isinstance(layout.get("group"), list), "Missing groups")
+    groups = []
+    for group in layout["group"]:
+        gid = group.get("id")
+        expect(isinstance(gid, str) and gid in active, "Unreferenced candidate group")
+        groups.append(dict(group, id=by_source[active[gid]]))
+    return dict(layout, group=groups, preset=dict(preset, name="Default",
+                group_source_bindings={by_source[source]: source for source in active.values()}))
+
+
+def check_candidate(data):
+    text = data.decode("utf-8-sig")
+    try:
+        validate(candidate_groups(mappings(text)))
+    except ValueError as error:
+        # Hints only. Even unparseable files and duplicate binding keys can
+        # contain useful locations. Never print the contents of a private file.
+        hits = []
+        for number, line in enumerate(text.splitlines(), 1):
+            match = re.search(r"SHOW_KEYBOARD|KEY_PRESS|MOUSE_BUTTON|JOYSTICK_MOUSE|"
+                              r"XINPUT_BUTTON\s+GUIDE|CHORD|LONG_PRESS|DOUBLE_PRESS", line, re.I)
+            if match:
+                hits.append(f"{match[0].upper()} on line {number}")
+        if hits:
+            raise ValueError(f"{error}. Inspect text matches including " + ", ".join(hits[:8])) from error
+        raise
+    return hashlib.sha256(data).hexdigest()
 
 
 def validate(layout, stock=None):
@@ -165,9 +207,18 @@ def main(cfg=None, template=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (1, 3):
-        sys.exit("check_layout.py [<original config.cfg> <stock controller_xboxone_gamepad_joystick.vdf>]")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--candidate", type=Path, help="read-only copy of a private per-game Xbox VDF")
+    parser.add_argument("config", nargs="?", type=Path)
+    parser.add_argument("stock", nargs="?", type=Path)
+    args = parser.parse_args()
+    if bool(args.config) != bool(args.stock):
+        parser.error("supply the original config and stock VDF together")
     try:
-        main(*(Path(arg) for arg in sys.argv[1:]))
+        main(args.config, args.stock)
+        if args.candidate:
+            digest = check_candidate(args.candidate.read_bytes())
+            print("Candidate matched seven gamepad sources with separate Select and Start. SHA-256", digest)
+            print("File check only. Active Steam routing and keyboard visibility need live observation.")
     except (ValueError, OSError, csv.Error) as error:
         sys.exit(str(error))

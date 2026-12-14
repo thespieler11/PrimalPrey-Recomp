@@ -25,6 +25,10 @@ The ledger's `session_output` column records the expected signed movement or loo
 
 The checker uses a fixed list of the seven sources, their modes, individual outputs, trigger sides and 37 input names. The tests exercise malformed layouts, duplicate commands, unexpected layers, Guide, Show Keyboard, keyboard and mouse assignments. The two-path command above additionally requires the reviewed config and stock file hashes. Recheck any new Steam version against the original before updating the contract.
 
+### Optional read-only per-game comparison
+
+The Mac checker accepted a copy of the staged file and a synthetic version with a renamed preset and changed group numbers. It rejected a substituted Show Keyboard binding and reported its line. The [tests](../../../Native/input/test_layout.py) also reject duplicate commands, unreferenced groups, inactive switches, repeated sources and Select redirected to Start.
+
 ## Not verified
 
 No Steam import, save, shortcut change, gameplay binding or live keyboard-overlay check. The Xbox One family is a template choice. Clint's physical device model was not established. The installed stock `controller_base/chord_xboxone.vdf` associates SHOW_KEYBOARD with button_x in a separate chord layout. It does not identify Clint's effective custom mappings. An app layout cannot guarantee suppression of a desktop, global Guide chord or third-party shortcut. [Original input decision](../../../Docs/controls/ORIGINAL_INPUT.md) explains why the unchanged original may ignore controller output.
@@ -32,6 +36,14 @@ No Steam import, save, shortcut change, gameplay binding or live keyboard-overla
 ## Assumptions
 
 **Apply only by Home Lab AI after Clint approves.**
+
+For a private per-game copy in the same quoted Xbox One version 3 format, the lead can compare its routing before a live trial. The path below is an example. Keep the original private. The command only reads the supplied copy and staged files.
+
+```powershell
+python Native/input/check_layout.py --candidate 'H:\Controls Trials\private-copy.vdf'
+```
+
+Record the candidate SHA-256 with the trial. The check pairs groups by active physical source, allows a personal preset name and checks each source against the same fixed outputs. A mismatch may include line numbers for suspicious text such as SHOW_KEYBOARD. Review those lines locally. Text matches by themselves cannot establish an active binding. An unsupported format, additional metadata or another device family needs manual review. Do not strip fields to make the file pass. This tool cannot find the active layout, inspect Steam globals or establish that a shortcut loaded this copy.
 
 1. Record the prior per-game layout name and Steam Input override. Save a private copy of that layout. Use an isolated controller-monitor shortcut first. Do not overwrite Steam stock files, userdata, other games' layouts or the installed game.
 2. In that shortcut's Steam controller layout editor, choose the Gamepad template for the actual controller. Use the staged VDF as the specification. Keep regular controller bindings only. Verify that the two stick outputs and trigger sides match. Keep Select and Start separate. Inspect extra, long, double and chorded commands on both inputs and remove any keyboard or Guide command from the proposed local layout. Save as a new personal per-game layout. Avoid direct writes to Steam's managed files.
