@@ -26,6 +26,18 @@ The path ending at the recorded return 0050A2F6 calls the [counter reset](CHILD_
 - A set bit 20 hex in the object's +0C byte or an existing count of at least 80 skips insertion. The object type is written at record +10. Type 2, though handled later by the shadow consumer, cannot pass this particular gate.
 - The record receives the submitted object pointer as its +6C key, the signed word at object +5C as its +70 count and the array at object +64 as +74. These are the [resolver inputs](CHILD_PROJECTION.md). A switch can therefore affect the available children as well as the roots.
 
+### When can the resolver choose child ID zero?
+
+**A first-time child appended by the queued parent's own recursive call cannot be record zero.** This narrows the [difference between count and emission](CHILD_PROJECTION.md#three-consumers-of-the-list). The resolver can still return zero for an earlier matching key.
+
+The [control-flow check](clip_records.py) examines 3,373 instructions from 00501660 up to 00504C05 on the object +58 = 0 arm. It follows both successors of conditional branches, lets calls return and stops at the other arm or the common exit. These are possible paths, without proving the branch predicates hold simultaneously.
+
+1. The entry saves the object pointer at ESP+30. The unsigned depth test at 0050168D excludes depths above three. At 0050301B the append copies the pointer as the key and at 0050306D it advances the queue count.
+2. The later child loop at 00503FB4 reads the same count and array fields (+5C, +64) used for the queued child requests. It selects a child at 00503FCC–D4. At 00504B9B–AD the code increments depth, writes the child pointer into the submitted structure and calls 00501660 again. Every local path to that call passes through 00503FD4 and 00504BA7. A parent can skip its own append and still reach the child loop. There is no local path from the call's return at 00504BB2 back to the parent append.
+3. With stable array order and a monotonically increasing count, if both items append in this parent-then-child traversal and the child key first appears there, the resolved ID is strictly larger than the parent's. For example, two fresh records A then B with A requesting B resolve to ID 1. With an earlier B then A then another B, the first match is ID 0. A previously submitted B could also be selected even if its later append is skipped. The depth check limits this submission traversal. It does not independently bound recursion through the later resolved list.
+
+For a finite traversal with unchanged nonnegative counts and no cursor wrap, an emission-only ID-zero **subtree** with even one positive vertex count anywhere would break the recorded 372/372 equality. The count traversal excludes the entire subtree at that link. Shared descendants reached on other paths do not cancel the extra visits. This makes a simple extra child less compelling than checking the dimensions and indices on a child visited by both passes.
+
 ## Not verified
 
 No live packet, receiver flags, object type, queue entry, model, settings rewrite or executed branch has been recovered. Other paths and callbacks could affect submission. No gameplay test, executable modification or visual change was made.

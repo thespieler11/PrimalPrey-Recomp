@@ -2,7 +2,7 @@
 
 The base and index roles are from manual review, not inferred across calls.
 """
-from capstone import CS_AC_WRITE
+from capstone import CS_AC_WRITE, CS_GRP_JUMP, CS_GRP_RET
 from capstone.x86_const import (
     X86_OP_MEM, X86_OP_REG, X86_OP_IMM, X86_REG_EAX, X86_REG_EBP,
     X86_REG_ECX, X86_REG_EDI, X86_REG_EDX,
@@ -96,7 +96,7 @@ def check_settings(decode, read):
             (0x52485C, 'gfx_shadowstatics', 0x9C, 0x70, 0x4284),
             (0x524881, 'gfx_shadowactors', 0x98, 0x74, 0x4288),
             (0x5248A6, 'gfx_shadowtree', 0xA0, 0x78, 0x428C)):
-        load, table, addr = decode(va, va+14)
+        load, _, addr = decode(va, va+14)
         key = load.operands[1]
         arg = addr.operands[1]
         if (load.mnemonic != 'mov' or key.type != X86_OP_MEM
@@ -109,3 +109,46 @@ def check_settings(decode, read):
         if read(string, len(name)+1) != name.encode('ascii') + b'\0':
             raise ValueError(f'Review key at {string:08X}')
         print(f'{name} +{field:X} -> packet +{out:X} -> receiver +{dest:X}')
+
+
+def check_submission_order(decode):
+    """Check the object +58 == 0 arm. Calls may return, branches may go either way."""
+    start, append, recurse = 0x501660, 0x50306D, 0x504BAD
+    block = decode(start, 0x504C05)
+    edges = {}
+    for i in block:
+        targets = []
+        if i.group(CS_GRP_JUMP):
+            if i.operands[0].type != X86_OP_IMM:
+                raise ValueError(f'Indirect jump at {i.address:08X}')
+            targets.append(i.operands[0].imm)
+        if i.mnemonic != 'jmp' and not i.group(CS_GRP_RET):
+            targets.append(i.address+i.size)
+        edges[i.address] = targets
+    exits = {pc for targets in edges.values() for pc in targets if pc not in edges}
+    if exits != {0x504C05, 0x509A88}:
+        raise ValueError('Unexpected exit from the reviewed arm')
+
+    def reachable(pc, skip=()):
+        seen = set()
+        pending = [pc]
+        while pending:
+            address = pending.pop()
+            if address not in seen and address not in skip:
+                seen.add(address)
+                pending.extend(edges.get(address, ()))
+        return seen
+
+    call = next((i for i in block if i.address == recurse), None)
+    if (call is None or call.mnemonic != 'call' or call.operands[0].type != X86_OP_IMM
+            or call.operands[0].imm != start or call.address+call.size != 0x504BB2
+            or not {append, recurse} <= reachable(start)
+            or append in reachable(start, (0x502DD2,))
+            or recurse not in reachable(append)
+            or recurse not in reachable(start, (append,))
+            or recurse in reachable(start, (0x503FD4,))
+            or recurse in reachable(start, (0x504BA7,))
+            or append in reachable(0x504BB2)):
+        raise ValueError('Review parent append and recursive child order')
+    print(f'{len(block)} instructions in the first submission arm. An append can precede')
+    print('the child call or be skipped. No local path returns from that call to append.')
