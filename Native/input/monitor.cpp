@@ -684,6 +684,11 @@ void compareRecovery(XInputDriver& slots, const ControllerHost& sdl,
         SyntheticSlot::Fields raw{};
         if (south) raw.wButtons |= 0x1000;
         if (back) raw.wButtons |= 0x0020;
+        if (back && start) {
+            raw.sThumbLX = 4096;
+            raw.sThumbRY = -2048;
+            raw.bLeftTrigger = 16;
+        }
         if (start) raw.wButtons |= 0x0010;
         return decodeXInput(raw);
     });
@@ -694,6 +699,14 @@ void compareRecovery(XInputDriver& slots, const ControllerHost& sdl,
             host.paused() == sdl.paused() && host.menu().page() == sdl.menu().page() &&
             host.menu().row() == sdl.menu().row() && frame.has_value() == result.has_value(),
             "Synthetic XInput and SDL recovery states differ");
+    if (host.sampledPad()) {
+        const auto& a = *host.sampledPad();
+        const auto& b = sdl.sampledPad().value();
+        require(std::abs(a.left.x - b.left.x) < .0001f && std::abs(a.left.y - b.left.y) < .0001f &&
+                std::abs(a.right.x - b.right.x) < .0001f && std::abs(a.right.y - b.right.y) < .0001f &&
+                std::abs(a.lt - b.lt) < .0021f && std::abs(a.rt - b.rt) < .0021f,
+                "Synthetic XInput and SDL recovery axes differ");
+    }
     if (frame) {
         const auto& game = frame->gameplay;
         require(game.held == result->gameplay.held && game.pressed == result->gameplay.pressed &&
@@ -727,6 +740,13 @@ void virtualRecovery(std::ostream& output) {
         const bool start = during(40,105);
         if (fixture.device) {
             auto* j = SDL_GetGamepadJoystick(fixture.device);
+            // Small nonzero values under the deadzones distinguish a real
+            // paused snapshot from the zeroed gameplay output.
+            require(SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, start ? 4096 : 0) &&
+                    SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTY, start ? 2048 : 0) &&
+                    SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                                               start ? -28672 : SDL_JOYSTICK_AXIS_MIN),
+                    "Virtual recovery axes failed");
             require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, south) &&
                     SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK, back) &&
                     SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, start),

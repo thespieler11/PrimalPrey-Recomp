@@ -2,6 +2,8 @@
 #include "controller_driver.hpp"
 #include <chrono>
 #include <ostream>
+#include <iomanip>
+#include <limits>
 #include <stdexcept>
 
 namespace pp::input {
@@ -15,7 +17,8 @@ public:
     RecoveryCapture(std::ostream& output, const char* source, Clock::time_point start)
         : output_(output), source_(source), start_(start) {
         output_ << "source,elapsed_us,device_id,buttons_hex,paused,page,frame,pressed_hex,held_hex,"
-                   "wheel,motion\n";
+                   "wheel,motion,lx,ly,rx,ry,lt,rt\n"
+                << std::setprecision(std::numeric_limits<float>::max_digits10);
     }
     bool sample(const ControllerHost& host, const std::optional<ControllerFrame>& frame,
                 Clock::time_point now) {
@@ -24,17 +27,22 @@ public:
         if (selected) picked_ = true;
         else if (picked_) lost_ = true;
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - start_);
-        const auto& buttons = host.sampledButtons();
+        const auto& pad = host.sampledPad();
         const auto gameplay = frame ? frame->gameplay : Frame{};
         output_ << source_ << ',' << elapsed.count() << ',';
         if (selected) output_ << selected->id;
         output_ << ',';
-        if (buttons) output_ << std::hex << buttons->to_ulong() << std::dec;
+        if (pad) output_ << std::hex << pad->buttons.to_ulong() << std::dec;
         output_ << ',' << host.paused() << ',' << index(host.menu().page()) << ',' << frame.has_value()
                 << ',' << std::hex << gameplay.pressed.to_ullong() << ',' << gameplay.held.to_ullong()
                 << std::dec << ',' << (frame && frame->wheel != Wheel::None)
                 << ',' << (gameplay.movement.x || gameplay.movement.y ||
-                           gameplay.lookDegrees.x || gameplay.lookDegrees.y) << std::endl;
+                           gameplay.lookDegrees.x || gameplay.lookDegrees.y);
+        if (pad)
+            output_ << ',' << pad->left.x << ',' << pad->left.y << ',' << pad->right.x << ','
+                    << pad->right.y << ',' << pad->lt << ',' << pad->rt;
+        else output_ << ",,,,,,";
+        output_ << std::endl;
         if (elapsed >= std::chrono::seconds(60))
             throw std::runtime_error("Recovery trial timed out");
         if (!mission_ && lost_ && selected && gameplay.pressed[index(Action::Mission)]) mission_ = now;

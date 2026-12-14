@@ -33,11 +33,17 @@ class RecordingTests(unittest.TestCase):
         devices, duration = check_sequence(rows, "SDL_virtual")
         self.assertNotEqual(*devices)
         self.assertEqual(duration, 1_280_000)
+        for row in rows[40:105]:
+            self.assertEqual(row["paused"], "1")
+            self.assertAlmostEqual(float(row["lx"]), .125, delta=.0001)
+            self.assertAlmostEqual(float(row["ry"]), -.0625, delta=.0001)
+            self.assertAlmostEqual(float(row["lt"]), .0625, delta=.0001)
         for keyboard, message in [("absent", "live host"), ("seen", "stop testing"),
                                   ("unobserved", "explicit keyboard")]:
             with self.assertRaisesRegex(ValueError, message):
                 review(path, keyboard)
         for step, key, bad in [
+            (10, "lt", "0"), (40, "rt", "1"), (50, "ly", "1"), (120, "rx", ".17"),
             (15, "frame", "1"), (40, "paused", "0"), (45, "frame", "1"),
             (49, "elapsed_us", "0"), (50, "pressed_hex", "200"),
             (60, "buttons_hex", "0"), (65, "buttons_hex", "31"),

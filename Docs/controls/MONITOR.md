@@ -36,6 +36,8 @@ The [host recovery test](../../Native/input/test_recording.py) recorded 246 virt
 
 The recorder now includes the selection method and session movement and rotation. [Synthetic trials](../../Native/input/test_trials.py) rejected fixed selection, a changing endpoint count, missing session motion, dropped movement and nonfinite output in the eight-run review.
 
+The recovery fixture held slight movement-stick X, camera-stick Y and LT input inside neutral for all 65 paired samples. Raw values remained visible while gameplay was suspended. The synthetic XInput driver agreed with the SDL virtual data within .0001 on sticks and .0021 on triggers. The reviewer rejected injected stick drift and trigger pressure on Pause and Resume.
+
 The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. It rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
 
 ## Not verified
@@ -115,7 +117,7 @@ Use the actual folder and observation (`absent`, `seen` or `unobserved`). A time
 python Native/input/check_recovery.py 'H:\Controls Trials\pad-123\recovery.csv' --keyboard absent
 ```
 
-The [checker](../../Native/input/check_recovery.py) requires two picks separated by loss, three explicit Resumes, no simulation on those confirmations or while paused, at least one second of sampled pair overlap, Mission only on the final release and half a second of quiet afterward. It checks the selected button snapshots and host outputs. Gaps over 100 ms while a pad is selected invalidate the recording. The device ID may change after loss. Observe physical disconnection and the effective layout separately. Some virtual endpoints may stay connected, in which case the trial cannot establish recovery. No trace establishes physical identity or keyboard visibility. The [combined reviewer](../../Native/input/check_trials.py) reads the recovery folder from the last row of [trials.csv](../../staged/controls/steam/trials.csv).
+The [checker](../../Native/input/check_recovery.py) requires two picks separated by loss, three explicit Resumes, no simulation on those confirmations or while paused, at least one second of sampled pair overlap, Mission only on the final release and half a second of quiet afterward. Use the current monitor and reviewer together. Recovery files now include raw lx, ly, rx, ry, lt and rt. Leave both sticks and triggers at rest throughout recovery. The reviewer checks each selected sample, even on Pause and Resume, against the default .20 and .16 stick deadzones and trigger travel below .40. It allows .0000001 for stick rounding. A pick or missing selection has no raw sample. Older files lack these columns and require a new recovery run. Gaps over 100 ms while a pad is selected invalidate the recording. The device ID may change after loss. Observe physical disconnection and the effective layout separately. Some virtual endpoints may stay connected, in which case the trial cannot establish recovery. No trace establishes physical identity or keyboard visibility. The [combined reviewer](../../Native/input/check_trials.py) reads the recovery folder from the last row of [trials.csv](../../staged/controls/steam/trials.csv).
 
 ### Reviewing the complete set
 

@@ -14,6 +14,7 @@ def fixture(source, release):
         for _ in range(count):
             fields = [source, len(rows) * 20000, device, buttons, int(paused), page, int(frame),
                       action, "0", 0, 0]
+            fields.extend([""] * 6 if buttons == "" else [.01, -.02, .02, 0, .01, 0])
             rows.append(dict(zip(COLUMNS, map(str, fields))))
 
     def resume(device):
@@ -54,6 +55,18 @@ class RecoveryTests(unittest.TestCase):
                 for result in ("seen", "unobserved"):
                     with self.assertRaises(ValueError):
                         review(path, result)
+
+    def test_analog_during_pause(self):
+        rows = fixture("XInput_live", "")
+        pair = next(i for i, row in enumerate(rows) if row["buttons_hex"] == "30")
+        for step, fields in [(0, dict(lt="0")), (10, dict(rx="0")),
+                             (pair, dict(lx=".15", ly=".15")), (pair + 1, dict(ry="-.17")),
+                             (pair + 2, dict(lt=".40")), (pair + 3, dict(rt="nan")),
+                             (pair + 4, dict(rx="")), (pair + 5, dict(lt="-.1"))]:
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                changed = rows.copy()
+                changed[step] = dict(rows[step], **fields)
+                check_sequence(changed, "XInput_live")
 
     def test_no_substitutes(self):
         rows = fixture("XInput_live", "10")

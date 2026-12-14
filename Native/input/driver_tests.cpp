@@ -49,7 +49,9 @@ void preview() {
     const auto& test = *host.menu().analogTest();
     CHECK(test.response.movement.x > .12f && test.response.lookPerSecond.y == -120 &&
           test.rt.down && !test.lt.down && !test.released);
+    CHECK(host.sampledPad() && host.sampledPad()->right.y == -1 && host.sampledPad()->rt == 1);
     driver.lostSlot(2);
+    CHECK(!host.sampledPad());
     CHECK(!host.selected() && !host.menu().analogTest() && host.paused());
 }
 
