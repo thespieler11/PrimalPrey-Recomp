@@ -56,6 +56,10 @@ The [Mac timing fixture](MAC_TESTS.md) reproduced a second pad sending a trigger
 
 Both fixture backends ran four simulated recovery timeouts. With no pick, the reviewer identified the missing first pick. With the endpoint still present, it reported a south press at 8.507 s where it expected selection loss. The remaining cases stopped after loss without a second pick or with the final Select still held. None passed. These were simulated inputs, times and observations.
 
+The timing fixture injected SDL mapping events before the first pick and on the other virtual pad during a held pair, plus a Steam handle notification before the second pick. Recovery now stops on all three. A separate test crossed the selection loss with a 101 ms gap. Both backends stopped and kept the partial, as they did on a missed interval mid-pair and a late wakeup that cut the recording short. A 100 ms interval was retained.
+
+The [optional disconnect cue](#optional-disconnect-cue) ran against growing synthetic XInput and SDL files on Mac. It printed the cue after a valid pair and second Resume. A 900 ms pair or a simulated stop withheld the cue on both backends. All observations were simulated.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Mac fixture coverage. Windows execution and physical controller selection remain unverified. No original game input or stability claim.
@@ -66,7 +70,7 @@ Use the [short EVE checklist](EVE_CHECKLIST.md) for the eight isolated runs and 
 
 ### Repeat offline
 
-Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. Check for **18 default tests and 21 SDL tests**, including `controller_trials`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
+Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. Check for **19 default tests and 22 SDL tests**, including `controller_trials`, `recovery_watch`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
 
 ```powershell
 function Confirm-ControlsIdle {
@@ -133,6 +137,8 @@ Keep the entire run folder. When a controller check stops a picked series, retry
 | --- | --- |
 | `stop.txt` with another controller or ambiguous input | Check for a mirrored endpoint or another active controller. Verify the Steam Gamepad route. Do not select a numeric index to bypass the check. |
 | No controller detected, or all disappeared | Check that the chosen backend can see the pad and that the approved shortcut still has its Gamepad layout. No selective retry marker is issued. |
+| Sampling gap or recording ended short | The 100 ms limit was exceeded. Keep the partial. Check for stalls before another attempt. Do not use a pick timeout retry. |
+| SDL mapping changed during recovery | Check the Steam layout and all connected endpoints, even if the selected controller stayed connected. A remap or Steam handle change stops the recording even before selection or while reconnecting. |
 | Unexpected motion during selection | Check drifting sticks and both triggers on every pad. The recording checks the default .20 and .16 radial limits and trigger travel below .40. SDL also checks delivered motion between polls. |
 | `pick.timeout` and a header-only `input.partial` | If the observer confirms a missed south pick and routing was clean, use the [retry planner](#retrying-only-missed-rows). A timeout cannot identify the cause on its own. |
 | `recovery.partial` | Record the run folder and both observations on row 9. Use the [full review](#reviewing-the-complete-set) to locate the first missing or unexpected step. |
@@ -222,6 +228,21 @@ python Native/input/check_recovery.py 'H:\Controls Trials\pad-123\recovery.csv' 
 ```
 
 The [checker](../../Native/input/check_recovery.py) requires two picks separated by loss, three explicit Resumes, no simulation on those confirmations or while paused, at least one second of sampled pair overlap, Mission only on the final release and half a second of quiet afterward. Use the current monitor and reviewer together. Recovery files now include raw lx, ly, rx, ry, lt and rt. Leave both sticks and triggers at rest throughout recovery. The reviewer checks each selected sample, even on Pause and Resume, against the default .20 and .16 stick deadzones and trigger travel below .40. It compares the stick radius and limit at the mapper’s single precision. A pick or missing selection has no raw sample. Older files lack these columns and require a new recovery run. Gaps over 100 ms while a pad is selected invalidate the recording. The device ID may change after loss. Observe physical disconnection and the effective layout separately. Some virtual endpoints may stay connected, in which case the trial cannot establish recovery. No trace establishes physical identity or keyboard visibility. The [combined reviewer](../../Native/input/check_trials.py) reads the recovery folder from the last row of [trials.csv](../../staged/controls/steam/trials.csv).
+
+### Optional disconnect cue
+
+If a second terminal can stay visible alongside Steam without switching focus, use the [read-only watcher](../../Native/input/watch_recovery.py) **instead of** the interim command just before the recovery launch. Use the latest sheet, including a retry sheet when applicable. Choose the matching line.
+
+```powershell
+python Native/input/watch_recovery.py --expect xinput 'H:\Controls Trials\trials.csv'
+python Native/input/watch_recovery.py --expect sdl 'H:\SDL Trials\trials.csv'
+```
+
+1. Wait for the eight-run review to succeed and the waiting message. Launch the indicated private shortcut within two minutes. The watcher ignores old folders. It prints the new run ID and checks the backend. Keep watching Steam directly.
+2. Perform recovery steps 1 and 2 above. After the second Resume leave the pad at rest. Wait for **disconnect now** before step 3. On any error, popup, mode change or duplicate input leave the pad connected and stop input, even if the cue appears. Let the monitor time out. Enter both observations and the run ID even on failure.
+3. The cue ends the watcher. Complete steps 3 and 4 within the original 60 seconds, then run the full review. Only a completed recording and both observations can pass.
+
+The watcher reads complete lines from one growing `recovery.partial` and closes it between checks. It checks order, timing, sampled overlap, raw axes, host output and initial XInput slot using the full review's checks through the second Resume. It waits for two growing snapshots after south release. A changed sheet, stop note, stalled file for two seconds or less than ten seconds remaining blocks the cue. The watcher cannot stop the monitor or detect a later failure. Concurrent file access on Windows and visibility beside Steam have no Mac verification. If using a single display where the terminal would obscure Steam, use the usual interim command and recovery instructions.
 
 ### Reviewing the complete set
 
