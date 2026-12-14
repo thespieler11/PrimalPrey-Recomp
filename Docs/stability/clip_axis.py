@@ -10,6 +10,31 @@ else:
     from clip_projection import CLAMP, f32, from_bits, x_spills
 
 
+# Consecutive MOV EAX, target / MOV [cell], EAX pairs in the SSE setup.
+SSE_METHODS = {
+    0x79E044: 0x5BBEA0, 0x79E048: 0x5BC0A0, 0x79E050: 0x5BC1B0,
+    0x79E060: 0x5BCAD0, 0x79E070: 0x5BD190, 0x79E080: 0x5BA6C0,
+    0x79E084: 0x5BA890, 0x79E0B4: 0x5BB470, 0x79E0BC: 0x5BB650,
+    0x79E0C4: 0x5BB840, 0x79E0E4: 0x5BDB10, 0x79E0E8: 0x5BDB80,
+}
+
+
+def dispatch_check(captured):
+    """Return number of matching captured cells and any contradictions."""
+    matches = 0
+    conflicts = []
+    for cell, expected in SSE_METHODS.items():
+        try:
+            target, = unpack('<I', captured(cell, 4))
+        except ValueError:
+            continue
+        if target == expected:
+            matches += 1
+        else:
+            conflicts.append(cell)
+    return matches, conflicts
+
+
 def ordered(value):
     """Consecutive integer keys from negative floats through both zeros to positive."""
     bits, = unpack('<I', pack('<f', value))

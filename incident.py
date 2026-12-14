@@ -600,6 +600,70 @@ def translation_checks(tx, ty, prior_matches, ordinal=607):
                    'subset with distinct final root IDs')
 
 
+def projection_evidence(caller, captured, context, index, points, previous):
+    """Return a checked source X transform only when corroborating checks permit it."""
+    from Docs.stability.clip_axis import SSE_METHODS, axis_report, box_report, dispatch_check
+    matches, conflicts = dispatch_check(captured)
+    print(f'Captured projection methods matching SSE setup {matches}/{len(SSE_METHODS)}')
+    if conflicts:
+        print('Other target at', ', '.join(f'{cell:08X}' for cell in conflicts))
+        print('Withholding SSE projection checks. Missing cells alone are inconclusive.')
+        lines, _ = exception_math(context, captured, None)
+        for line in lines:
+            print(line)
+        return None
+    stack = stack_translation(caller, captured)
+    if stack is None:
+        print('No consistent stack translation under the SSE corner model')
+    else:
+        print('Former matrix inputs match corner extrema and scales', stack)
+    lines, translation = exception_math(context, captured, stack)
+    for line in lines:
+        print(line)
+    axis = stack_x_axis(caller, captured)
+    fallback = None
+    if axis is None and stack is None and translation is None:
+        frame = axis_frame(caller, captured)
+        if frame is not None:
+            fallback = frame[1][0::3]
+    if axis is None:
+        print('No independent X reconstruction from direction, origin, box and spans')
+    elif ((stack is not None and translation is None)
+          or (translation is not None and translation[0] != axis[3])):
+        print('Projection evidence conflicts, withholding grid checks')
+        axis = translation = None
+    else:
+        print(f'Conditional pure X rotation, reciprocal span {axis[2]:.9g}, Tx={axis[3]:.9g}')
+    if translation is not None or axis is not None or fallback is not None:
+        # The grid exclusions apply only to these exact incident values.
+        if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
+                                      (-2145246976, 1109699328)]:
+            raise ValueError('Recheck projection bounds for changed points')
+        ordinal, pairs = previous or (None, None)
+        if axis is not None:
+            for line in axis_report(axis):
+                print(line)
+        elif fallback is not None:
+            prior_label = None
+            if pairs == DECEMBER_PREVIOUS:
+                prior_label = 'last nonempty polygon' if ordinal is None else '607'
+            for line in box_report(*fallback, prior_label):
+                print(line)
+        if translation is not None:
+            for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
+                print(line)
+        elif axis is not None:
+            tx = axis[3]
+            if not -256 < tx < 257:
+                print('X alone excludes both scale signs for 608 under the 24-bit model')
+            elif not -128 < tx < 129:
+                print('X alone excludes positive scale for 608 under the 24-bit model')
+            if pairs == DECEMBER_PREVIOUS and not -1/128 < tx < 1/128 + 2**-24:
+                label = 'Last nonempty polygon' if ordinal is None else str(ordinal)
+                print(f'{label} and 608 require different scales or a failed X assumption')
+    return axis
+
+
 def check_projection(loop_bp, index, points, regs, captured, ranges, image, base, context):
     """Correlate the surviving caller frame with this build's static producer."""
     def word(va):
@@ -666,57 +730,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
     prior, previous = prior_polygon(regs, loop_bp, index, word)
     for line in prior:
         print(line)
-    stack = stack_translation(caller, captured)
-    if stack is None:
-        print('No consistent stack translation under the SSE corner model')
-    else:
-        print('Former matrix inputs match corner extrema and scales', stack)
-    lines, translation = exception_math(context, captured, stack)
-    for line in lines:
-        print(line)
-    axis = stack_x_axis(caller, captured)
-    fallback = None
-    if axis is None and stack is None and translation is None:
-        frame = axis_frame(caller, captured)
-        if frame is not None:
-            fallback = frame[1][0::3]
-    if axis is None:
-        print('No independent X reconstruction from direction, origin, box and spans')
-    elif ((stack is not None and translation is None)
-          or (translation is not None and translation[0] != axis[3])):
-        print('Projection evidence conflicts, withholding grid checks')
-        axis = translation = None
-    else:
-        print(f'Conditional pure X rotation, reciprocal span {axis[2]:.9g}, Tx={axis[3]:.9g}')
-    if translation is not None or axis is not None or fallback is not None:
-        # The grid exclusions apply only to these exact incident values.
-        if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
-                                      (-2145246976, 1109699328)]:
-            raise ValueError('Recheck projection bounds for changed points')
-        ordinal, pairs = previous or (None, None)
-        if axis is not None:
-            from Docs.stability.clip_axis import axis_report
-            for line in axis_report(axis):
-                print(line)
-        elif fallback is not None:
-            from Docs.stability.clip_axis import box_report
-            prior_label = None
-            if pairs == DECEMBER_PREVIOUS:
-                prior_label = 'last nonempty polygon' if ordinal is None else '607'
-            for line in box_report(*fallback, prior_label):
-                print(line)
-        if translation is not None:
-            for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
-                print(line)
-        elif axis is not None:
-            tx = axis[3]
-            if not -256 < tx < 257:
-                print('X alone excludes both scale signs for 608 under the 24-bit model')
-            elif not -128 < tx < 129:
-                print('X alone excludes positive scale for 608 under the 24-bit model')
-            if pairs == DECEMBER_PREVIOUS and not -1/128 < tx < 1/128 + 2**-24:
-                label = 'Last nonempty polygon' if ordinal is None else str(ordinal)
-                print(f'{label} and 608 require different scales or a failed X assumption')
+    axis = projection_evidence(caller, captured, context, index, points, previous)
     extra = shadow_slots(caller, obj, triangles, word)
     print('Additional shadow slot matches (conditional on frame and storage reuse)')
     for key, value in extra.items():
@@ -912,7 +926,8 @@ def analyze(lab=LAB, heap=None):
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
-    print('pure X rotation, matching SSE dispatch and surviving origin and extrema.')
+    print('pure X rotation and matching SSE dispatch at projection. Missing cells cannot verify it.')
+    print('Only the four-word X reconstruction requires surviving origin and extrema.')
     print('X source tests also require the same marked vertices, box and source stream')
     print('at prepass and emission. Fitting ranges do not identify a live dimension.')
     print('Queue results require unchanged records, current saves, valid local IDs,')

@@ -14,6 +14,7 @@ from capstone.x86_const import (
 )
 import pefile
 
+from clip_axis import SSE_METHODS
 from clip_flags import trace_flags
 from clip_records import check_records, check_resolver, check_settings, check_submission_order
 
@@ -173,6 +174,10 @@ WINDOWS = (
     ('AxisX', 0x5BBEE0, 0x5BBF1C),
     ('Translate', 0x5BC0A0, 0x5BC0E4),
     ('Scale', 0x5BC1B0, 0x5BC1FA),
+    ('AxisMin', 0x5BDB10, 0x5BDB23),
+    ('AxisMax', 0x5BDB80, 0x5BDB93),
+    ('AxisTrig', 0x5BA890, 0x5BA918),
+    ('AxisTrigAlt', 0x5BA920, 0x5BA958),
     ('SSE affine product', 0x5BCAD0, 0x5BCBA6),
     ('count and child selection', 0x5124E0, 0x512570),
     ('projection and integer stores', 0x512570, 0x5126E8),
@@ -385,6 +390,19 @@ def inspect_image(pe, data, trace):
             if stop < end:
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')
 
+    setup = decode(0x5B9F0D, 0x5BA106)
+    methods = {}
+    for load, store in zip(setup, setup[1:]):
+        if (load.id == store.id == X86_INS_MOV and load.operands[1].type == X86_OP_IMM
+                and store.operands[0].type == X86_OP_MEM and store.operands[1].type == X86_OP_REG
+                and load.operands[0].type == X86_OP_REG
+                and load.operands[0].reg == store.operands[1].reg):
+            address = store.operands[0].mem
+            if not address.base and not address.index and address.disp in SSE_METHODS:
+                methods[address.disp] = load.operands[1].imm
+    if methods != SSE_METHODS:
+        raise ValueError('Check the SSE methods used by the projection reader')
+    print(f'{len(methods)} projection methods match the SSE initialization branch')
     check_upper_scratch(pe, data)
     check_binding_fields(pe, data, decode)
     check_submission_order(decode)

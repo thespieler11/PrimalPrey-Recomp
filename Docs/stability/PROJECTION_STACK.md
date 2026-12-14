@@ -31,6 +31,19 @@ Run the usual `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"` on EVE. 
 
 A successful check reports conditional Tx and Ty and applies the [translation exclusions](PROJECTION_PRECISION.md#two-more-dwords-if-the-point-data-matches). The joint test for 607 and 608 runs only if the [prior polygon checks](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) recover the specified three pairs in order. A failed common-scale test, together with valid local indices and unchanged point storage, would place a record boundary immediately before 608. A group change inside one record cannot change the point scale. No negative conclusion follows from an unavailable stack translation.
 
+### Check the math dispatch first
+
+**A pointer to another implementation suspends the SSE conclusions.** The [image check](clip_image.py) decodes the twelve address assignments in 005B9F0D–005BA105. The [incident command](../../incident.py) tests the following captured cells against them. It never follows the addresses. Missing cells leave the arithmetic conditional. Even twelve matches would only establish the saved selections at the fault.
+
+| Cells | Expected targets in order | Role |
+| --- | --- | --- |
+| 0079E044, 48, 50, 60 | 005BBEA0, 005BC0A0, 005BC1B0, 005BCAD0 | Identity, translation, scale, matrix product |
+| 0079E070, 80, 84 | 005BD190, 005BA6C0, 005BA890 | Rotation selection and angle helpers |
+| 0079E0B4, BC, C4 | 005BB470, 005BB650, 005BB840 | Vector subtraction, scalar product with a vector, point transform |
+| 0079E0E4, E8 | 005BDB10, 005BDB80 | Minimum and maximum |
+
+P-code confirms the cell writes. I checked the two conditional x87 moves selecting extrema and both branches writing the angle pair. A changed cell in each of twelve synthetic trials suppressed the full, X-only and active-box comparisons. The original saved ordinal and projection counts remain independent of this dispatch. No captured cell from this table has been read on the Mac.
+
 ### Recover X without the view matrix
 
 **Check 001AF9B0 even if the full view test fails.** The [reported direction](VERTEX_PRODUCER.md#call-path-and-producer) has zero X. Under the reviewed SSE dispatch, X then depends on just one source coordinate. Four old values outside the overwritten table suffice to try a reconstruction. Use the existing incident command. It compares the direction at 001AFBBC with **captured** 005FCE08. The private image on disk has a different initial vector, approximately (0.57735, 0.57735, 0.57735). Using that vector would invalidate this shortcut.
@@ -68,6 +81,8 @@ I compared the search with direct enumeration in synthetic boxes. Each of the fo
 | --- | ---: | --- |
 | [−400,−398] | 65,537 | All three reachable. Signed +22C must be −1,303,384,895 through −1,303,384,767 inclusive under these inputs. |
 | [−4200,−4179] | 43,009 | Only corners two and three reachable. The closest first spill misses by 39,680. |
+
+I independently scanned all 8,388,609 rounded scale magnitudes from 2³⁰ through 2³¹ for each sign in a local C arithmetic check. For each output I tried the floor and ceiling of the target divided by twice the scale on each grid, plus the clamp. Both implementations returned identical scale sets. For 15 through 20 fractional bits the positive counts were 0, 0, 3, 20, 208 and 1,541. The negative counts were 0, 1, 9, 55, 366 and 2,956. These counts precede the source test.
 
 A third case with [300,303] and Tx = −100 reduced twelve grid candidates to three across both signs. These are arithmetic controls. No December origin, scale or model has been recovered here.
 

@@ -233,18 +233,23 @@ class ScratchHistoryTests(TestCase):
         self.assertEqual(' '.join(upper_history(read)).count('missing'), 2)
 
 
+def prior_frame():
+    # Hypothetical counters and saves combined with the published scratch.
+    r = 0x1159D310
+    regs = {'ESP': 0x1AF754, 'EAX': r}
+    words = {
+        0x1AF754: 0, 0x1AF758: 0x1AF7A8, 0x1AF75C: r, 0x1AF760: 0x1AF828,
+        0x1AF764: r, 0x1AF768: 0x528F0D, 0x1AF794: 608, 0x1AF798: r,
+        0x1AF7A0: r, 0x1AF7A4: 3, 0x1AF7EC: 3, 0x1AF7FC: 0x1AF844, 0x1AF83C: 128,
+    }
+    for i, v in enumerate((25, 74, 34, 75, 26, 74, 25, 74)):
+        words[0x1AF7A8+4*i] = v
+    return regs, words
+
+
 class PriorFaceTests(TestCase):
     def setUp(self):
-        # Hypothetical counters and saves combined with the published scratch.
-        r = 0x1159D310
-        self.regs = {'ESP': 0x1AF754, 'EAX': r}
-        self.words = {
-            0x1AF754: 0, 0x1AF758: 0x1AF7A8, 0x1AF75C: r, 0x1AF760: 0x1AF828,
-            0x1AF764: r, 0x1AF768: 0x528F0D, 0x1AF794: 608, 0x1AF798: r,
-            0x1AF7A0: r, 0x1AF7A4: 3, 0x1AF7EC: 3, 0x1AF7FC: 0x1AF844, 0x1AF83C: 128,
-        }
-        for i, v in enumerate((25, 74, 34, 75, 26, 74, 25, 74)):
-            self.words[0x1AF7A8+4*i] = v
+        self.regs, self.words = prior_frame()
 
     def read(self):
         def word(va):
@@ -522,3 +527,139 @@ class AxisStackTests(TestCase):
         for address in (0x1AFBBC, 0x5FCE08):
             self.data[address] = struct.pack('<3f', 1e-6, 0.707107, -0.707107)
         self.assertIsNone(self.read())
+
+    def report(self):
+        from io import StringIO
+        from contextlib import redirect_stdout
+        from clip_replay import POINTS
+        from incident import DECEMBER_PREVIOUS, projection_evidence
+
+        def captured(address, size):
+            if address not in self.data:
+                raise ValueError('absent')
+            self.assertEqual(len(self.data[address]), size)
+            return self.data[address]
+
+        output = StringIO()
+        with redirect_stdout(output):
+            axis = projection_evidence(0x1AF850, captured, b'', 608, list(POINTS),
+                                       (607, DECEMBER_PREVIOUS))
+        return axis, output.getvalue()
+
+    def test_missing_dispatch_vs_changed_method(self):
+        import struct
+        from clip_axis import SSE_METHODS
+
+        axis, lines = self.report()
+        self.assertIsNotNone(axis)
+        self.assertIn('0/12', lines)
+        for cell, method in SSE_METHODS.items():
+            self.data[cell] = struct.pack('<I', method)
+        axis, lines = self.report()
+        self.assertIn('12/12', lines)
+        self.assertIn('1 after binary32 box test', lines)
+        self.assertIn('607 and 608 require different scales', lines)
+        for cell in SSE_METHODS:
+            saved = self.data[cell]
+            self.data[cell] = bytes(4)
+            axis, lines = self.report()
+            self.assertIsNone(axis)
+            self.assertIn(f'{cell:08X}', lines)
+            self.assertIn('Withholding SSE projection', lines)
+            self.assertNotIn('grid', lines)
+            self.assertNotIn('Active-box', lines)
+            self.data[cell] = saved
+
+    def test_active_box_survives_loss_of_all_builder_locals(self):
+        for address in [0x1AF9B0, 0x1AF988, 0x1AF9A0, 0x1AF9C8]:
+            del self.data[address]
+        axis, lines = self.report()
+        self.assertIsNone(axis)
+        self.assertIn('Active-box X retains 1 rounded', lines)
+        self.assertIn('607 and 608 cannot share', lines)
+        del self.data[0x1AFBBC]
+        self.assertNotIn('Active-box', self.report()[1])
+
+    def test_conflicting_full_view_suppresses_both_routes(self):
+        from unittest.mock import patch
+        with patch('incident.stack_translation', return_value=(201, 0)):
+            axis, lines = self.report()
+            self.assertIsNone(axis)
+            self.assertIn('withholding grid checks', lines)
+            self.assertNotIn('Active-box', lines)
+            self.assertNotIn('child +22C', lines)
+
+    def test_private_image_with_synthetic_frame_through_projection(self):
+        """Join both halves of the incident reader without copying the EXE or a dump."""
+        import struct
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from clip_axis import SSE_METHODS
+        from clip_image import BASE, DEFAULT, read_build
+        from clip_replay import POINTS, lower_scratch
+        from incident import check_frames, check_projection
+
+        if not DEFAULT.is_file():
+            self.skipTest('Private December image absent')
+        image = read_build(DEFAULT)
+        stack = bytearray(0x600)
+        start = 0x1AF700
+        regs, slots = prior_frame()
+        regs.update(EIP=0x528DCA, ECX=0x1AF78C, EDX=608)
+        slots.update({
+            0x1AF76C: 1, 0x1AF788: 0x529473, 0x1AF78C: 0x1AF820, 0x1AF790: 0x792D68,
+            0x1AF7D4: 0x5126C9, 0x1AF7D8: 0, 0x1AF7DC: 0x1AF860, 0x1AF7E0: 0x1AF870,
+            0x1AF7E4: 0xEB75020, 0x1AF7E8: 128, 0x1AF7F0: 30, 0x1AF7F4: 34, 0x1AF7F8: 30,
+            0x1AF800: 0x529A65, 0x1AF804: 0x1AF818, 0x1AF80C: 0xEC59348,
+            0x1AF810: 0xF680048, 0x1AF814: 0x5C56A4, 0x1AF840: 608*12,
+            0x1AF844: 0xE8B78D4, 0x1AF848: 0x512AEC, 0x1AFB04: 0x5131A0,
+            0x1AFB08: 0xE8B78D4, 0x1AFB14: 0xE8B79B0, 0x1AFB20: 0xE8B78D4,
+            0x1AFB94: 1120, 0x1AFBC8: 0x50A2F6, 0x1AFBD0: 0x41CC34, 0x1AFC98: 0xF680048,
+        })
+        for addr, value in slots.items():
+            struct.pack_into('<I', stack, addr-start, value)
+        for addr, data in self.data.items():
+            if start <= addr < start+len(stack):
+                stack[addr-start:addr-start+len(data)] = data
+        for i, pair in enumerate(POINTS + POINTS[:1]):
+            struct.pack_into('<ii', stack, 0x1AF818-start+8*i, *pair)
+        struct.pack_into('<5I', stack, 0x1AF860-start, 628, 372, 632, 0xEB75020, 372)
+        struct.pack_into('<II', stack, 0x1AF890-start, 64, 64)
+        for addr, pair in lower_scratch(POINTS[2], POINTS[1])[1].items():
+            self.data[addr] = struct.pack('<ii', *pair)
+        for addr, method in SSE_METHODS.items():
+            self.data[addr] = struct.pack('<I', method)
+
+        def captured(addr, size):
+            if start <= addr <= start+len(stack)-size:
+                return bytes(stack[addr-start:addr-start+size])
+            if addr in self.data:
+                self.assertEqual(len(self.data[addr]), size)
+                return self.data[addr]
+            if BASE <= addr <= BASE+len(image)-size:
+                return image[addr-BASE:addr-BASE+size]
+            raise ValueError('absent')
+
+        def report():
+            output = StringIO()
+            with redirect_stdout(output):
+                frame = check_frames(regs, captured, image, BASE)
+                check_projection(*frame, regs, captured, [], image, BASE, bytes(716))
+            return output.getvalue()
+
+        lines = report()
+        self.assertIn('saved EDI = 608', lines)
+        self.assertIn('12/12', lines)
+        self.assertIn('607 and 608 require different scales', lines)
+        self.assertIn('exactly two visits', lines)
+        self.assertIn('1 after binary32 box test', lines)
+        struct.pack_into('<f', stack, 0x1AF9B0-start, 0)
+        for addr in (0x1AF7A4, 0x1AF7EC):
+            struct.pack_into('<I', stack, addr-start, 0)
+        lines = report()
+        self.assertIn('last nonempty polygon and 608 cannot share', lines)
+        self.assertIn('Active-box X retains 1 rounded', lines)
+        self.data[0x79E070] = bytes(4)
+        lines = report()
+        self.assertIn('Withholding SSE', lines)
+        self.assertNotIn('Active-box', lines)
