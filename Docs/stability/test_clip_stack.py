@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from clip_replay import edge_path
 
-from incident import prior_polygon, shadow_slots
+from incident import child_scales, prior_polygon, shadow_slots
 
 
 class ShadowStackTests(TestCase):
@@ -46,6 +46,41 @@ class ShadowStackTests(TestCase):
             'root ordinal': 16, 'candidate record base': 0x10000000,
             'surface slot': 8, 'surface class': 1, 'candidate table size': 32,
             'candidate child list position': 3})
+
+    def test_resolver_end_and_last_requester(self):
+        self.words.update({0x1AFB8C: 0x1000237C, 0x1AFB90: 0x10002380, 0x1AFB94: 18*560})
+        self.assertEqual(self.read()['candidate last requester'], 16)
+        self.words[0x1AFB90] += 4
+        self.assertNotIn('candidate last requester', self.read())
+        self.assertEqual(self.read()['candidate queue count'], 18)
+        for extent in (16*560, 18*560-1, 81*560):
+            self.words[0x1AFB94] = extent
+            self.assertNotIn('candidate queue count', self.read())
+
+    def test_optional_dimension_coverage(self):
+        checks = {'candidate record base': 0x10000000, 'candidate queue count': 2,
+                  'candidate last requester': 0, 'root ordinal': 0, 'candidate child list position': 0}
+        words = {}
+        def report():
+            def read(addr):
+                if addr not in words:
+                    raise ValueError('absent')
+                return words[addr]
+            return '\n'.join(child_scales(checks, 0xF680048, read))
+
+        self.assertIn('exactly one direct child', report())
+        self.assertNotIn('excluded', report())
+        words[0x1000045C] = (-1091252544) % 2**32
+        self.assertIn('0 fit, 1 unresolved', report())
+        words[0x10000458] = 560454178
+        self.assertIn('24-bit scale fit for ID 1', report())
+        self.assertIn('Exact before X spill model excluded', report())
+        del words[0x10000458]
+        words[0x1000045C] = 64
+        self.assertEqual(report().count('model excluded'), 2)
+        words[0xF6C7378] = 3
+        self.assertIn('Queue conflict', report())
+        self.assertNotIn('excluded', report())
 
     def test_size_breaks(self):
         for slot, size_class in ((0, 0), (7, 0), (8, 1), (23, 1), (24, 2), (55, 2)):

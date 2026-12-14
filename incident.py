@@ -154,7 +154,19 @@ def shadow_slots(caller, root, triangles, word):
                 and ordinal is not None and ordinal < 80
                 and sample(scan+0x20) == ordinal*0x230 and root > ordinal*0x230):
             checks['root ordinal'] = ordinal
-            checks['candidate record base'] = root - ordinal*0x230
+            base = root - ordinal*0x230
+            checks['candidate record base'] = base
+            # 50AA7F leaves the resolver's final offset. The root scan
+            # reuses +10, +20 and +24, but leaves +14/+18/+1C alone.
+            extent = sample(scan+0x1C)
+            if (extent is not None and extent % 0x230 == 0
+                    and ordinal < extent//0x230 <= 80 and base+extent <= 2**32):
+                checks['candidate queue count'] = extent//0x230
+                ptr, length_ptr = sample(scan+0x14), sample(scan+0x18)
+                if ptr is not None and length_ptr == ptr+4:
+                    offset = ptr-0x7C-base
+                    if 0 <= offset < extent and offset % 0x230 == 0:
+                        checks['candidate last requester'] = offset//0x230
         if (slot is not None and slot < 56 and sample(saved+4) == slot*0x3C
                 and sample(outer_return+0x14) == slot):
             checks['surface slot'] = slot
@@ -171,6 +183,66 @@ def shadow_slots(caller, root, triangles, word):
         if position is not None and position < 0x7FFF:
             checks['candidate child list position'] = position
     return checks
+
+
+def child_scales(checks, parser, word):
+    """Test the December one-emitter hypothesis against any captured queue bytes."""
+    if 'candidate queue count' not in checks:
+        return ['Queue extent unavailable or inconsistent, no child scale inference']
+    base = checks['candidate record base']
+    count = checks['candidate queue count']
+    root = checks['root ordinal']
+    last = checks.get('candidate last requester')
+
+    def sample(address):
+        try:
+            return word(address)
+        except ValueError:
+            return None
+
+    # Never follow a pointer from the heap. Check the stack-derived extent
+    # against the parser cells and array cookie if any of them are present.
+    for addr, expected in ((parser+0x47294, base), (parser+0x47330, count), (base-4, 80)):
+        actual = sample(addr)
+        if actual is not None and actual != expected:
+            return [f'Queue conflict at {addr:08X}, no child scale inference']
+    result = []
+    if last is not None and last < root:
+        return ['Last requester precedes root, recheck nested residue and queue history']
+    if last == root == 0:
+        result.append('If current, only record zero requested children. All children are leaves.')
+        if checks.get('candidate child list position') == 0:
+            result.append('If final save is current, exactly one direct child visit')
+    # Stable nonnegative totals exclude a positive contribution from
+    # ID zero (skipped by count) or a recursive visit to the root.
+    candidates = [i for i in range(1, count) if i != root]
+    if not candidates:
+        return result + ['No positive nonroot ID. Recheck current nested emission.']
+    from Docs.stability.clip_inverse import fit
+    fields = {}
+    for i in candidates:
+        record = base + i*0x230
+        fields[i] = sample(record+0x22C), sample(record+0x228)
+    if all(pair == (None, None) for pair in fields.values()):
+        return result + [f'No X or Y dimension dwords captured for {len(fields)} positive nonroot IDs']
+    for single, label in ((True, '24-bit'), (False, 'Exact before X spill')):
+        missing = matches = 0
+        for i, pair in fields.items():
+            if any(raw is not None and fit(axis, raw if raw < 2**31 else raw-2**32, single) is None
+                   for axis, raw in enumerate(pair)):
+                continue
+            if None in pair:
+                missing += 1
+                continue
+            matches += 1
+            x, y = pair
+            result.append(f'{label} scale fit for ID {i}, Y/X at {base+i*0x230+0x228:08X} '
+                          f'= {y:08X}/{x:08X}')
+        result.append(f'{label} scale test, {len(fields)} positive nonroot IDs, '
+                      f'{matches} fit, {missing} unresolved')
+        if not matches and not missing:
+            result.append(f'{label} model excluded for a single unchanged child')
+    return result
 
 
 def stack_translation(caller, captured):
@@ -394,6 +466,8 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
     for key, value in extra.items():
         print(f'{key}: {value:08X}' if key.endswith('base') else f'{key}: {value}')
     print('Missing or inconsistent groups omitted. Child position is not a record ID.')
+    for line in child_scales(extra, renderer, word):
+        print(line)
 
     for label, start, size in (
         ('vertex allocation', vertex_base, capacity*8),
@@ -509,6 +583,8 @@ def analyze(lab=LAB):
     print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
+    print('Queue results require unchanged records, current saves, valid local IDs,')
+    print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('The size prediction uses image tables. The stale child position cannot identify face 608.')
 
 

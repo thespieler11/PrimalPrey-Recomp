@@ -2,7 +2,10 @@
 from fractions import Fraction
 from struct import pack, unpack
 
-from clip_replay import POINTS
+if __package__:
+    from .clip_replay import POINTS
+else:
+    from clip_replay import POINTS
 
 
 def f32(value):

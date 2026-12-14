@@ -1,6 +1,10 @@
 """Invert only the six December words under two explicit rounding models."""
-from clip_projection import CLAMP, f32
-from clip_replay import POINTS
+if __package__:
+    from .clip_projection import CLAMP, f32
+    from .clip_replay import POINTS
+else:
+    from clip_projection import CLAMP, f32
+    from clip_replay import POINTS
 
 GRID = 1 << 25
 MAX_N = int(CLAMP * GRID)

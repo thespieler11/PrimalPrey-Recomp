@@ -75,9 +75,25 @@ This is an existence test using fitted inputs. It shows why the sign change alon
 
 The tests forward-evaluate every reported fit using rational arithmetic. An independent binary search of binary32 input bit patterns checked the next smaller magnitudes and 428 combinations of axis, model and candidate dimension. These are arithmetic exclusions, not estimates of the actual fields.
 
+### Can the original stack bound every possible child?
+
+The resolver leaves a queue extent **in the active caller**, even if the parser is missing. This gives the [incident reader](../../incident.py) a second way to test the one-child scale explanation. Capstone and headless Ghidra agreed on all 311 instructions from 0050A660 to just before 0050AA89. P-code confirms three stack stores. With scan ESP = 001AFB78 the [root frame checks](VERTEX_PRODUCER.md#additional-checks-for-the-existing-december-dump) supply ordinal r and candidate array base B.
+
+| Stack word | Origin and conditional meaning |
+| --- | --- |
+| **001AFB94** | 0050A7BE starts the byte offset at zero. At 0050AA68–83 each record advances it by 230 hex, stores it at ESP+1C and tests the incremented ordinal against parser+47330. Divide the last offset by 230 hex with no remainder. Require r < count ≤ 80. |
+| **001AFB8C / 001AFB90** | For a positive request count, 0050A84F/58 and 0050A8A2/A8 save the **addresses of fields** C+80 and C+7C respectively. The lower stack slot should contain C+7C. Require the second address exactly four higher and C = B + 230 hex × j for a queued j. These are neither a child ID nor the list itself. |
+| **001AFBAC** | **Do not use as a final request ordinal.** At 0050A85C this is the old list length. A later record with an old allocation can overwrite it at 0050A7DC, where a push moves ESP+38 back to the original ESP+34. |
+
+The empty-list branch at 0050A803 bypasses both field-address stores. Thus **if any record requested children**, j identifies the last such record, including requests that never matched. If none did, both addresses can be stale. The root scan reuses +10, +20, +24 and +28, leaving the three useful slots untouched by direct stores before the call. The reader tests these implications without following the saved field pointers.
+
+- If the nested conversion belongs to this root, j cannot precede r. If j = r = 0, every other record has no requests. In that case the last direct child's saved list position of zero at 001AF7D8 would imply exactly **two visits** including the root, provided the save belongs to this invocation. Later unresolved requests cause no calls. A positive position alone cannot count successful matches.
+- Under stable finite traversal and valid local IDs, a contributing child cannot be the root or ID zero. Revisiting the root would recurse again. Skipping ID zero during count would break the reported point equality for any positive contribution. With just two records and r = 0, **only ID 1** remains. Its Y and X words would be at **0E8B7D2C and 0E8B7D30** respectively. These absolute addresses apply only under that condition.
+- For all positive nonroot IDs the reader checks any captured dimension words against [the six inverse intervals](clip_inverse.py), separately under both arithmetic models. One impossible axis suffices to eliminate a record. A missing axis with a compatible partner remains unresolved. Missing heap data never counts as elimination. If a parser cell or allocation count word contradicts the inferred extent, the reader suppresses the test. Even a full fit cannot establish which record was visited.
+
 ## Not verified
 
-No capture here establishes that a child supplied triangle 608, that its fields were stale or uninitialized, that ID zero occurred, or that any conversion exceeded signed range. Other initialization, prior use or copies outside these sequences can supply valid dimensions. The [nested conversion residue](VERTEX_PRODUCER.md) does not associate a particular face with that call. No gameplay or visual change was tested.
+The three resolver stack words and child field coverage have not been read on the Mac. No capture here establishes that a child supplied triangle 608, that its fields were stale or uninitialized, that ID zero occurred, or that any conversion exceeded signed range. Other initialization, prior use or copies outside these sequences can supply valid dimensions. The [nested conversion residue](VERTEX_PRODUCER.md) does not associate a particular face with that call. No gameplay or visual change was tested.
 
 ## Assumptions
 
