@@ -28,6 +28,7 @@ Both commands exited 0 on EVE at `b942209` with Capstone 5.0.7 and pefile 2024.8
 - **EVE follow-up.** A [matching exception copy on the thread stack](EVE_CONTEXT.md) preserves x87 control 007F twice. Independently checked XMM1–6 against all three receiver outputs. The matching local x86 runtime stores a 64-bit integer and returns the low dword in EAX. The replay tests each upper copy independently across 127 limits.
 - **Queue.** The candidate root is 4 of IDs 0–5, slot 4, class 0, size 64. The child-list position is zero. No X or Y dimension words survived for the four eligible positive nonroot IDs.
 - **Allocation.** Both AF04 requests use MFC42 ordinal 823. The [matching x86 allocator](EVE_CONTEXT.md#does-allocation-clear-the-queue) with the fault-time selector passes flags zero to HeapAlloc. Initial contents are unknown.
+- **Final vertex.** [Three empty-tag x87 payloads](EVE_LAST_VERTEX.md) agree across layouts. Two differ by the independently recovered X translation. Under the same-emitter assumptions, the 26 predicted final X words are distinct and none matches a corner of face 608. The optional `--last-point` check with `--heap` tests four more bytes only after all three corner comparisons match.
 - **Archive.** All 113 manifest-matched members parsed with zero incomplete predictions and zero invalid index words. Merging changed 45 totals. No predicted PreShell additions. The whole-group search retained 75 possible owners. The two-visit, rejected-607 and distinct-final-root-ID filters retained one candidate.
 
 ### Not verified

@@ -877,8 +877,9 @@ def conversion_evidence(dump, modules, captured):
            f'{covered}/64 leading bytes captured, conversion width unknown')
 
 
-def analyze(lab=LAB, heap=None):
+def analyze(lab=LAB, heap=None, last_point=False):
     from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
+    from Docs.stability.clip_tail import compare_tail, corner_sources, predict, report, residues
 
     print('Verified')
     incident = lab / 'incidents' / INCIDENT.name
@@ -950,6 +951,7 @@ def analyze(lab=LAB, heap=None):
     frame = check_frames(regs, captured, baseline[EXE], base)
     print('Primary exception stream and active frame checks')
     check_projection(*frame, regs, captured, ranges, baseline[EXE], base, dump[ctx:ctx+size])
+    prediction = None
     copy = dispatch_copy(dump, streams.get(3), thread, dump[ctx:ctx+size], captured)
     if copy is not None:
         print('Stack exception copy 001AECAC matches fault thread, record and registers')
@@ -962,6 +964,14 @@ def analyze(lab=LAB, heap=None):
             print('Independent XMM1..6 check matches receiver XYZ. Candidate translation', terms[1])
             for line in scale_report(active[1], terms, dump, ranges):
                 print(line)
+            prediction = predict(copy, captured, active[1], terms)
+            if prediction is not None:
+                print('Empty-tag x87 slots 3..5 agree across layouts', residues(copy))
+                triples = corner_sources(active[1], terms, prediction)
+                for line in report(prediction, triples):
+                    print(line)
+            else:
+                print('Last vertex register check inconclusive')
         else:
             print('No independent XMM1..6 receiver match')
     else:
@@ -975,6 +985,9 @@ def analyze(lab=LAB, heap=None):
             with heap.open('rb', buffering=0) as stream:
                 memory = matched_memory(stream, captured, thread, dump[ctx+156:ctx+204])
                 results = compare(memory, captured)
+                if last_point:
+                    results.append(compare_tail(memory, prediction, triples) if prediction is not None
+                                   else 'Point 371 check requires corroborated register evidence')
             print('Additional dump matches the December exception, registers, code and frames')
             for line in results:
                 print(line)
@@ -1003,6 +1016,8 @@ def analyze(lab=LAB, heap=None):
     print('Last row check assumes the standard aligned 128-wide target and intact row tables.')
     print('Exception controls describe only the fault. SSE residue requires unchanged source,')
     print('matrix and checked lanes. The XMM1..6 check does not depend on XMM0.')
+    print('Point 371 assumes intact empty-tag payloads, balanced x87 with initial TOP zero,')
+    print('last vertex in the box, and unchanged storage and emitter scale shared with 608.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
@@ -1025,9 +1040,13 @@ if __name__ == '__main__':
     parser.add_argument('--lab', type=Path, default=LAB,
                         help='External Lab directory (checks only the four archive members used)')
     parser.add_argument('--heap', type=Path, help='Optional existing second dump of the exact same AV')
+    parser.add_argument('--last-point', action='store_true',
+                        help='With --heap, also test four bytes at the final projected X')
     args = parser.parse_args()
+    if args.last_point and args.heap is None:
+        parser.error('--last-point requires --heap')
     try:
-        status = analyze(args.lab, args.heap)
+        status = analyze(args.lab, args.heap, args.last_point)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)

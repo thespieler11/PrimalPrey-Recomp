@@ -142,6 +142,16 @@ def report_candidates(records, submitted, *, framed=False):
         for triple in sorted(triples):
             print('Boundary ID prediction for 608', triple)
     all_pairs = set(paired_children(records, submitted))
+    # If the current group accounts for the entire emitted child prefix,
+    # no earlier group choice can change the final point's occurrence count.
+    final_uses = {}
+    for row in all_pairs:
+        _, child, group, ordinal, start, _ = row
+        if start + ordinal == ORDINAL:
+            (vertices, _), groups = records[child]
+            n = sum(vertices-1 in face for face in groups[group][:ordinal])
+            key = name_of(child), group, ordinal, start
+            final_uses.setdefault(key, set()).add(n)
     rejected, separate = map(unique, rejected_previous(records, all_pairs))
     pairs = unique(all_pairs)
     print('Conditional two-visit child candidates', len(pairs),
@@ -157,6 +167,10 @@ def report_candidates(records, submitted, *, framed=False):
               'group', group, 'face in group', ordinal, 'predicted IDs', triple,
               'compatible with reconstructed 607', row in prior,
               'rejected 607 and distinct final root IDs', row in separate)
+        key = child, group, ordinal, start
+        if key in final_uses:
+            print('Earlier child faces containing the final point, possible counts',
+                  sorted(final_uses[key]))
 
 
 if __name__ == '__main__':

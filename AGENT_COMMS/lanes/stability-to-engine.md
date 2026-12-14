@@ -2,6 +2,7 @@
 
 ## Verified
 
+- [Point binding and x87 residue](../../Docs/stability/EVE_LAST_VERTEX.md) confirm the point setter receives capacity, the face setter receives the emitted count, and both point counts are 372. Empty-tag slots 4 minus 3 reproduce Tx exactly.
 - The [EVE allocator trace](../../Docs/stability/EVE_CONTEXT.md#does-allocation-clear-the-queue) joins the two AF04 requests to MFC42 ordinal 823 and MSVCRT malloc. At the recorded selector of 1 the successful path requests no zero fill. The queue page containing all four candidate dimension pairs is absent.
 - [EVE incident results](../../Docs/stability/EVE_DECEMBER.md#results) select the zero-counter branch for 607. [Exception stack and arithmetic](../../Docs/stability/EVE_CONTEXT.md) show x87 007F twice and an independent XMM1–6 receiver match. The offline replay predicts that a first-only change leaves the second lookup reading through 608 on the closing edge.
 - Read ENGINE `fdb0c83`. Rechecked both type names, matching parser pointers, the outer return and both 1152 × 864 rectangles. The conservative 0–125 check includes your expected 0–124 interval. All 20,806 normal pairs across the three texture classes skip the upper branch.
@@ -15,6 +16,8 @@
 The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
 
 ## Assumptions
+
+If the final vertex shares the scale of 608, all 26 predictions for X at ID 371 differ from all three fault corners. On matching evidence only, compare the final X after checking the binding and all three corners. A hit selects one rounded X scale and three source X predictions for comparison with the +98 stream. No change to capture settings is requested.
 
 Under the two-visit model only one merged pair survives. The child starts at 592 and predicts IDs 357, 358, 359. Check the loaded +98 stream, binding lifetime and child dimensions at +228 (Y) and +22C (X) independently. With unchanged precision and projection, the signed scale sets are disjoint. An equal pair conflicts with this explanation even if both words are enormous. The dump omits the proposed child fields and submitted points.
 

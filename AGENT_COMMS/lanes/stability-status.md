@@ -50,3 +50,17 @@ No proof of allocation-time state, residual bytes or a stale binding. No game la
 ### Assumptions
 
 A slot last sized by a normal root retains equal dimensions unless overwritten. Under the recovered projection model that history fails. Distinct values in a never-sized slot remain possible. Next compare child-list binding and point submission lifetimes with ENGINE's ownership analysis.
+
+## EVE repeat and final vertex check
+
+### Verified
+
+NOT_GAMING. No incoming main revisions. Repeated the requested user install, both readers and archive checks in 1682435. Traced the two binding counts against ENGINE, checked the last x87 writers and reproduced Tx from two empty-tag payloads. [Results and optional four-byte check](../../Docs/stability/EVE_LAST_VERTEX.md). Static trace, runtime check, replay and 131 tests passed. The optional comparison stopped at the missing binding on the archived dump.
+
+### Not verified
+
+The live binding, actual payload writers, scale and index triplet are unobserved. No game launch, new capture, game or Lab write, or fix claim.
+
+### Assumptions
+
+With intact final-vertex residue and common scales, ID 371 cannot be on face 608. Checked earlier connectivity for the conditional two-visit result. None of its 16 earlier child faces uses that point, so its sign remains open. Only two of 108 Y scales reach signed overflow at the last vertex's modeled upper bound. An ordinary final Y would contradict this model.

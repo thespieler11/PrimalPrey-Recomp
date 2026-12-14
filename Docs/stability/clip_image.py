@@ -323,6 +323,63 @@ def check_upper_scratch(pe, data):
     print('All 12 upper scratch dwords in zero-fill, literal addresses confined to clip helpers.')
 
 
+def check_tail_writers(decode):
+    """Check the register lifetime assumptions on the pinned December path."""
+    def block(a, b):
+        ops = decode(a, b)
+        if not ops or ops[-1].address+ops[-1].size != b:
+            raise ValueError(f'Incomplete decode at {a:08X}')
+        return ops
+
+    # Track physical destinations assuming an empty x87 stack with TOP=0.
+    # FSTP and FADDP empty their old slot but do not write its payload.
+    depth = 0
+    last = {}
+    for op in block(0x5125B8, 0x5125FD):
+        name = op.mnemonic
+        if name == 'fld':
+            depth += 1
+        elif name in ('faddp', 'fstp'):
+            depth -= 1
+        elif name == 'fxch':
+            if op.op_str != 'st(1)':
+                raise ValueError('Review x87 exchange')
+            last[9-depth] = op.address
+        elif name not in ('fmul', 'fadd', 'mov', 'lea'):
+            raise ValueError('Review dot product')
+        if name.startswith('f') and name != 'fstp':
+            last[8-depth] = op.address
+    if depth or tuple(last.get(j) for j in (3, 4, 5)) != (0x5125D8, 0x5125DC, 0x5125EA):
+        raise ValueError('Review final dot-product writes')
+
+    post = block(0x5125FD, 0x5128C8) + block(0x512AA1, 0x512AEC)
+    if ([op.address for op in post if op.mnemonic == 'call'] !=
+            [0x51266D, 0x512696, 0x5126B3, 0x5126C4, 0x5128AB,
+             0x512AAF, 0x512AC0, 0x512ADD, 0x512AE9]
+            or [op.mnemonic for op in post if op.mnemonic.startswith('f')] !=
+            ['fld', 'fcomp', 'fnstsw']*4 +
+            'fild fsub fmulp fmul fstp fild fsub fmulp fmul fld fld fsubr fmul'.split()):
+        raise ValueError('Review calls and floating operations after projection')
+    calls = []
+    for a, b in ((0x529933, 0x529A79), (0x529457, 0x529595), (0x528E70, 0x528FD5),
+                 (0x528CB0, 0x528E63), (0x5291A0, 0x529309), (0x528FE0, 0x529198)):
+        for op in block(a, b):
+            if op.mnemonic.startswith('f') or 'mm' in op.op_str:
+                raise ValueError('Review gather register lifetime')
+            if op.mnemonic == 'call':
+                calls.append(op.op_str)
+    if calls != (['dword ptr [0x79e0d4]']*2 + ['dword ptr [0x79e0d0]', '0x529457',
+                 '0x528e70', '0x5291a0'] + ['0x528cb0']*3 + ['0x528fe0']):
+        raise ValueError('Review gather dispatch')
+    for a, b in ((0x5BD800, 0x5BD85F), (0x5BD8F0, 0x5BD951)):
+        ops = block(a, b)
+        mm = {op.reg_name(arg.reg) for op in ops for arg in op.operands
+              if arg.type == X86_OP_REG and 'mm' in op.reg_name(arg.reg)}
+        if mm != {'mm6', 'mm7'} or not any(op.mnemonic == 'emms' for op in ops):
+            raise ValueError('Review clear register use')
+    print('Final x87 slot writers 3/4/5 match. Gather clears use only MM6 and MM7.')
+
+
 def check_binding_fields(pe, data, decode):
     """Match literal offsets throughout executable sections to reviewed operands.
 
@@ -410,6 +467,7 @@ def inspect_image(pe, data, trace):
     print(f'{len(methods)} projection methods match the SSE initialization branch')
     check_upper_scratch(pe, data)
     check_binding_fields(pe, data, decode)
+    check_tail_writers(decode)
     check_submission_order(decode)
     check_records(decode)
     check_resolver(decode)
