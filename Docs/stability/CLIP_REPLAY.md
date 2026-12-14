@@ -60,6 +60,20 @@ At U = X₂, **edge one would already read through 608 at the same instruction**
 
 For any three X values with nonnegative U, an edge reaches upper exactly when its closed X interval contains U. The union of the first two intervals contains the entire triangle X range because both include X₂. The closing edge cannot be the first such edge. The tests compare this condition with the ordered model on 2,058 boundary cases including ties and signed extremes. This is a local diagnostic for interpreting a matching frame. It assumes valid input point reads and stable state between edges.
 
+### A necessary test for earlier submitted faces
+
+**In a stable submission the third address of face 608 must be disconnected from both of its other addresses in faces 0–607.** This is stronger than checking whether an earlier triangle shares one of the two crossing edges.
+
+The gather loop at `00529A00–77` starts at ordinal zero. Each pass calls 00529457 unconditionally before incrementing. That function calls 00528E70 before testing the output count. The first two edge calls occur even if the first edge is rejected. Assume that earlier reads through ordinals 0–607 would have failed too, and that the limit, point addresses and X values stayed fixed. The fault at 608 alone does not prove these assumptions.
+
+1. Each earlier face that returned must have had all three X values strictly below U or all strictly above U. Even one equal to U would invoke the upper copy.
+2. Treat each gathered address as a vertex. Join vertices used together in any **earlier** face. Sharing one vertex forces the same strict side throughout a connected component. No coordinates for the other vertices are needed.
+3. At 608 the first two X values are above U and the third is below. Any earlier chain from vertex 3 to vertex 1 or 2 contradicts the assumptions. A chain linking only 1 and 2 is fine. The final face itself must be excluded from the graph.
+
+[The prefix checker](clip_prefix.py) takes exactly 7,308 bytes of proposed submitted records 0 through 608 in order, three little-endian signed dwords per face. Run `python -B Docs/stability/clip_prefix.py /path/to/private-prefix` only where such data already exists. It reports a shortest chain and treats indices differing by multiples of 2²⁹ as aliases because the gather scales by eight in a 32-bit address. Source-model order, group filtering and local 16-bit indices are not interchangeable with submitted faces.
+
+I tested both outcomes on synthetic 609-record inputs. For all 1,225 ordered choices of two earlier unordered triangles on five vertex IDs (including repeats), the connectivity result agreed with assigning the two free vertices to the two sides of U = 127 and testing the actual edge predicates. A chain would require reviewing ordering, indexing, changing data or read accessibility. No chain means only that the earlier connectivity permits the recorded split. **The original dump lacks these faces.**
+
 ### Constraints on the upstream explanation
 
 - The three gathered pairs are distinct. If all came from one unchanged array with a single base and stride, they require three distinct source addresses. A single repeated bad index cannot explain all three pairs under those conditions.
