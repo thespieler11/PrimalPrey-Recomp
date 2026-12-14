@@ -20,6 +20,8 @@ CTest passed 2/2, synthetic_input and virtual_controller. The initial detach ass
 
 On Mac, the SDL virtual run also saved [shortcut recordings](../../Native/input/test_recording.py) to two separate directories. Each contained all 13 raw samples plus the same samples routed through one controller session. Select stayed pending on step 4, Start paused on step 5 and the session remained paused through disconnect. The diagnostic never chooses Resume. The original stdout format is unchanged.
 
+The separate virtual session exercised LT, both triggers, RT and release. LT remained active at .50 after crossing its press threshold. [Trigger tests](../../Native/input/test_triggers.py) checked synthetic XInput and SDL rows, including dropped overlap, repeated edges, missing intermediate travel and hysteresis. The CLI accepted a synthetic sweep and rejected the archived virtual run as live evidence.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. No original game input or stability claim.
@@ -70,6 +72,16 @@ The extra columns identify the pinned slot or SDL instance within this run, pres
 ### Clint's eyes-on Play-Test
 
 After the lead applies the [approved monitor layout](../../staged/controls/steam/README.md) to a private test shortcut, repeat short captures as needed. Start centered, move each stick, then check both triggers simultaneously. In separate runs test Select alone, Start alone, both orders and a held simultaneous press. Release to neutral after every trial. Observe Steam directly for the keyboard. Stop on any keyboard popup or duplicated input. Report run name, device, connection, Steam layout, observed order and whether the keyboard appeared. A successful capture requires one chosen controller, expected values, no repeated edges on hold and no keyboard popup. Keep this exercise separate from Phase 1.
+
+### Independent trigger trial
+
+Use one separate five-second shortcut recording with sticks centered and no buttons. Start with both triggers released. Slowly squeeze LT, add RT, hold both, release LT while keeping RT down, then release RT. Use the actual run directory in place of the example.
+
+```powershell
+python Native/input/check_triggers.py 'H:\Controls Trials\pad-123\input.csv'
+```
+
+The [checker](../../Native/input/check_triggers.py) requires at least two samples with both actions held, independent press edges, the specified release order and at least one intermediate value between .05 and .95 per trigger. It checks .55 press and .40 release hysteresis. At an exact threshold the four-decimal recording may have rounded from either side. A pass describes sampled travel only. Keep this file separate from the five keyboard observations.
 
 ### Offline review of the five live button trials
 

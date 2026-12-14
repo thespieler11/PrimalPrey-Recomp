@@ -1,0 +1,50 @@
+"""Common checks for isolated live monitor trials."""
+import csv
+import math
+import re
+
+
+def require(condition, why):
+    if not condition:
+        raise ValueError(why)
+
+
+RAW = ("source step phase devices connected armed lx ly rx ry lt rt buttons_hex select start "
+       "move_x move_y yaw_deg pitch_deg pressed_hex pause_request").split()
+SESSION = ("device_id session_pressed_hex session_held_hex session_pause_request session_paused "
+           "session_menu session_wheel").split()
+
+
+def read_rows(path):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        require(reader.fieldnames in (RAW, RAW + SESSION), "unexpected monitor CSV header")
+        return list(reader)
+
+
+def centered(row):
+    return (all(float(row[key]) == 0 for key in ("move_x", "move_y", "yaw_deg", "pitch_deg"))
+            and math.hypot(float(row["lx"]), float(row["ly"])) <= .20
+            and math.hypot(float(row["rx"]), float(row["ry"])) <= .16)
+
+
+def check_endpoint(rows, require_session):
+    require(bool(rows), "empty capture")
+    endpoint = rows[0]["source"], rows[0]["phase"]
+    prefix = {"XInput_live": "slot_", "SDL_live": "sdl_"}.get(endpoint[0])
+    require(prefix and re.fullmatch(prefix + "[0-3]", endpoint[1]), "expected pinned live monitor")
+    recorded = "device_id" in rows[0]
+    require(recorded or not require_session, "review needs a shortcut recording with session data")
+    columns = RAW + SESSION if recorded else RAW
+    if recorded:
+        device = int(rows[0]["device_id"])
+        require(device == int(endpoint[1][-1]) if prefix == "slot_" else 0 < device <= 0xffffffff,
+                "wrong device ID")
+    for step, row in enumerate(rows):
+        require(list(row) == columns, f"step {step} unexpected recording fields")
+        require(int(row["step"]) == step and (row["source"], row["phase"]) == endpoint
+                and row["connected"] == "1" and int(row["devices"]) > 0,
+                f"step {step} missing, disconnected or changed source")
+        if recorded:
+            require(int(row["device_id"]) == device, f"step {step} device changed")
+    return endpoint

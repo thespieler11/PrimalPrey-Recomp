@@ -40,6 +40,7 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME shortcut_recording COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/test_recording.py" "$<TARGET_FILE:pad_monitor>")
     endif()
+    add_test(NAME monitor_triggers COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_triggers.py")
     add_test(NAME monitor_pairs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_pairs.py")
     add_test(NAME binding_inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_inventory.py")
     add_test(NAME steam_layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_layout.py")

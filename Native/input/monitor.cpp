@@ -174,6 +174,25 @@ void exerciseController(Session& fixture) {
         return poll().gameplay;
     };
     pair(false, false);
+    // Independent signed virtual axes span the full joystick range. Check
+    // the session on both sides of the trigger hysteresis band.
+    auto squeeze = [&](Sint16 left, Sint16 right, bool lt, bool rt, bool edge) {
+        require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, left) &&
+                SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, right),
+                "Virtual trigger update failed");
+        const auto frame = poll().gameplay;
+        Actions expected;
+        expected.set(index(Action::Secondary), lt);
+        expected.set(index(Action::Primary), rt);
+        require(frame.held == expected && frame.pressed.count() == (edge ? 1u : 0u) &&
+                (!edge || frame.pressed[index(rt ? Action::Primary : Action::Secondary)]),
+                "Unexpected virtual trigger overlap or edge");
+    };
+    squeeze(16383, -32768, true, false, true);
+    squeeze(32767, 16383, true, true, true);
+    squeeze(0, 32767, true, true, false); // .50 still held
+    squeeze(-16384, 32767, false, true, false);
+    squeeze(-32768, -32768, false, false, false);
     require(pair(true, false).pressed.none(), "Premature Mission");
     require(pair(false, false).pressed[index(Action::Mission)], "No Mission on release");
     for (int order = 0; order < 3; ++order) {

@@ -1,10 +1,11 @@
 """Check isolated Select/Start trials and optional shortcut keyboard observations."""
 import argparse
 import csv
-import math
 from pathlib import Path
 import re
 import sys
+
+from monitor_csv import check_endpoint, centered, read_rows, require
 
 # Control and Action positions in input.hpp, serialized by monitor.cpp.
 SELECT, START = 0x20, 0x10
@@ -19,46 +20,19 @@ TRIALS = {
 }
 
 
-def require(condition, why):
-    if not condition:
-        raise ValueError(why)
-
-
-RAW = ("source step phase devices connected armed lx ly rx ry lt rt buttons_hex select start "
-       "move_x move_y yaw_deg pitch_deg pressed_hex pause_request").split()
-SESSION = ("device_id session_pressed_hex session_held_hex session_pause_request session_paused "
-           "session_menu session_wheel").split()
-
-
 def check_trial(trial, rows, require_session=False):
-    require(bool(rows), "empty capture")
-    endpoint = rows[0]["source"], rows[0]["phase"]
-    prefix = {"XInput_live": "slot_", "SDL_live": "sdl_"}.get(endpoint[0])
-    require(prefix and re.fullmatch(prefix + "[0-3]", endpoint[1]), "expected pinned live monitor")
+    endpoint = check_endpoint(rows, require_session)
     recorded = "device_id" in rows[0]
-    require(recorded or not require_session, "review needs a shortcut recording with session data")
-    columns = RAW + SESSION if recorded else RAW
-    if recorded:
-        device = int(rows[0]["device_id"])
-        require(device == int(endpoint[1][-1]) if prefix == "slot_" else 0 < device <= 0xffffffff,
-                "wrong device ID")
     latched = False
     changes = []
     previous = None
     paused = False
     pair_samples = 0
     for step, row in enumerate(rows):
-        require(list(row) == columns, f"step {step} unexpected recording fields")
-        require(int(row["step"]) == step and (row["source"], row["phase"]) == endpoint
-                and row["connected"] == "1" and int(row["devices"]) > 0,
-                f"step {step} missing, disconnected or changed source")
         mask = int(row["buttons_hex"], 16)
         require(mask in (0, SELECT, START, BOTH) and row["select"] == str(int(bool(mask & SELECT)))
                 and row["start"] == str(int(bool(mask & START))), f"step {step} unexpected buttons")
-        require(all(float(row[key]) == 0 for key in ("move_x", "move_y", "yaw_deg", "pitch_deg"))
-                and all(0 <= float(row[key]) < .40 for key in ("lt", "rt"))
-                and math.hypot(float(row["lx"]), float(row["ly"])) <= .20
-                and math.hypot(float(row["rx"]), float(row["ry"])) <= .16,
+        require(centered(row) and all(0 <= float(row[key]) < .40 for key in ("lt", "rt")),
                 f"step {step} sticks or triggers outside neutral")
         if mask != previous:
             changes.append(mask)
@@ -82,8 +56,7 @@ def check_trial(trial, rows, require_session=False):
             latched |= pause
             mission = not latched and previous == SELECT and mask == 0
             pressed = PAUSE if pause else MISSION if mission else 0
-            require(int(row["device_id"]) == device
-                    and int(row["session_pressed_hex"], 16) == pressed
+            require(int(row["session_pressed_hex"], 16) == pressed
                     and int(row["session_held_hex"], 16) == (PAUSE if pause else 0)
                     and row["session_pause_request"] == str(int(pause))
                     and row["session_paused"] == str(int(latched))
@@ -121,10 +94,7 @@ def check_files(paths, review):
     endpoint = None
     for trial, path in paths.items():
         try:
-            with path.open(encoding="utf-8-sig", newline="") as stream:
-                reader = csv.DictReader(stream, strict=True)
-                require(reader.fieldnames in (RAW, RAW + SESSION), "unexpected monitor CSV header")
-                rows = list(reader)
+            rows = read_rows(path)
             current = check_trial(trial, rows, require_session=review)
             require(endpoint in (None, current), "different backend or selection across trials")
             endpoint = current
