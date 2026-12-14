@@ -52,14 +52,14 @@ def plane(points):
     return nx, ny, nz, d
 
 
-def boundary(a, b, x, z):
+def boundary(a, b, x, z, epsilon=EPS):
     dx, dz = b[0]-a[0], b[2]-a[2]
     if dx == 0:
         return x == a[0] and dz != 0 and 0 < (z-a[2])/dz < 1
     if dz == 0:
         return z == a[2] and 0 < (x-a[0])/dx < 1
     tx = single((x-a[0])/dx)
-    return 0 < tx < 1 and -EPS < tx-(z-a[2])/dz < EPS
+    return 0 < tx < 1 and -epsilon < tx-(z-a[2])/dz < epsilon
 
 
 def height_at(points, x, z):
@@ -78,17 +78,23 @@ def height_at(points, x, z):
     y = single((-x*nx-z*nz-d)/ny)
     if not min(ys)-EPS <= y <= max(ys)+EPS:
         return None
-    if (x, y, z) in points:
-        return y
-    if any(boundary(a, b, x, z) for a, b in zip(points, points[1:]+points[:1])):
-        return y
+    return y if contains_xz(points, (x, y, z), EPS) else None
+
+
+def contains_xz(points, point, epsilon):
+    """Shared vertex, edge and parity stages. Each caller supplies its own tolerance."""
+    x, _, z = point
+    if point in points:
+        return True
+    if any(boundary(a, b, x, z, epsilon) for a, b in zip(points, points[1:]+points[:1])):
+        return True
     inside = False
     for i, a in enumerate(points):
         b = points[i-1]
         if (a[2] <= z < b[2] or b[2] <= z < a[2]):
             if a[0]+(b[0]-a[0])*(z-a[2])/(b[2]-a[2]) > x:
                 inside = not inside
-    return y if inside else None
+    return inside
 
 
 def exact_height(points, x, z):
