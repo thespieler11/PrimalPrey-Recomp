@@ -59,6 +59,12 @@ void remapEveryRoute() {
                     const auto pulse = tick();
                     CHECK(pulse.pressed == expected && pulse.held.none() && tick().pressed.none());
                     s.noteButtonPress(device, control); // coincident with the snapshot below
+                } else {
+                    s.noteTrigger(device, control, 1);
+                    s.noteTrigger(device, control, 0);
+                    const auto pulse = tick();
+                    CHECK(pulse.pressed == expected && pulse.held.none() && tick().pressed.none());
+                    s.noteTrigger(device, control, 1);
                 }
                 if (control == Control::LT) pad.lt = 1;
                 else if (control == Control::RT) pad.rt = 1;
@@ -114,6 +120,44 @@ void thresholdRanges() {
     CHECK(s.profile().triggers.right.release == 40);
 }
 
+void triggerEvents() {
+    constexpr Device source{Backend::SDL3, 12};
+    ControllerSession s(source);
+    auto config = s.profile();
+    config.triggers = {{15, 30}, {50, 80}};
+    s.setProfile(config);
+    auto pad = centered();
+    const auto tick = [&] { return s.update(source, pad, dt).gameplay; };
+    tick();
+    CHECK(s.resume());
+    s.noteTrigger(source, Control::RT, 1); // still waiting for neutral
+    tick();
+    s.noteTrigger(device, Control::LT, 1);
+    s.noteTrigger(source, Control::Start, 1);
+    s.noteTrigger(source, Control::RT, 1.1f);
+    s.noteTrigger(source, Control::LT, .299f);
+    s.noteTrigger(source, Control::RT, .799f);
+    CHECK(tick().pressed.none());
+    s.noteTrigger(source, Control::LT, .30f);
+    s.noteTrigger(source, Control::RT, .80f);
+    pad.lt = .15f;
+    pad.rt = .50f;
+    const auto both = tick();
+    CHECK(both.pressed.count() == 2 && both.held == both.pressed);
+    s.noteTrigger(source, Control::LT, .149f);
+    CHECK(tick().held.count() == 1);
+    s.noteTrigger(source, Control::RT, .499f);
+    CHECK(tick().held.none());
+    pad = centered();
+    s.noteTrigger(source, Control::RT, 1);
+    s.setActive(false);
+    s.setActive(true);
+    tick();
+    CHECK(s.resume());
+    tick();
+    CHECK(tick().pressed.none());
+}
+
 void sharedAction() {
     ControllerSession s(device);
     auto config = s.profile();
@@ -131,6 +175,8 @@ void sharedAction() {
     tick();
     s.noteButtonPress(device, Control::R3);
     s.noteButtonPress(device, Control::South);
+    s.noteTrigger(device, Control::RT, 1);
+    s.noteTrigger(device, Control::RT, 0);
     const auto shared = tick();
     CHECK(shared.pressed.count() == 1 && shared.pressed[index(Action::Primary)] && shared.held.none());
     pad.buttons.set(index(Control::R3));
@@ -152,6 +198,7 @@ void sharedAction() {
 int main() {
     remapEveryRoute();
     thresholdRanges();
+    triggerEvents();
     sharedAction();
     return failures ? 1 : 0;
 }

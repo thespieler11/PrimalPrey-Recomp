@@ -94,6 +94,11 @@ bool ControllerSession::resume() {
     return true;
 }
 
+void ControllerSession::noteTrigger(Device source, Control trigger, float travel) {
+    if (accepts(source) && active_ && !paused_ && mapper_.noteTrigger(trigger, travel))
+        queued_.set(index(trigger));
+}
+
 void ControllerSession::noteButtonPress(Device source, Control button) {
     if (!accepts(source) || !active_ || index(button) >= index(Control::LT)) return;
     if (paused_) {

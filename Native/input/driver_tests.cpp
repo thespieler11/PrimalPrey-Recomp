@@ -182,6 +182,26 @@ void virtualPads() {
     choose(second);
     CHECK(!SDL_GetGamepadFromID(owner.virtualId));
     resume(second);
+    const auto travel = [&](SDL_GamepadAxis trigger, Sint16 value) {
+        CHECK(SDL_SetJoystickVirtualAxis(SDL_GetGamepadJoystick(second.device), trigger, value));
+        SDL_UpdateGamepads();
+    };
+    const auto lt = SDL_GAMEPAD_AXIS_LEFT_TRIGGER, rt = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    travel(lt, 32767);
+    travel(rt, 32767);
+    travel(lt, -32768); // complete tap before the snapshot
+    travel(rt, 0);      // half travel after crossing the press threshold
+    const auto both = tick().value().gameplay;
+    CHECK(both.pressed.count() == 2 && both.pressed[index(Action::Primary)] &&
+          both.pressed[index(Action::Secondary)]);
+    CHECK(both.held.count() == 1 && both.held[index(Action::Primary)]);
+    CHECK(tick().value().gameplay.pressed.none());
+    travel(rt, -32768);
+    travel(rt, 0); // same final travel after crossing the release threshold
+    const auto released = tick().value().gameplay;
+    CHECK(released.held.none() && released.pressed.none());
+    travel(rt, -32768);
+    CHECK(tick().value().gameplay.pressed.none());
     const auto tap = [&](SDL_GamepadButton button) {
         press(second, button, true);
         press(second, button, false);
@@ -195,6 +215,8 @@ void virtualPads() {
         press(second, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
         CHECK(tick().value().highlight == 1);
         tap(cancel);
+        travel(rt, 32767);
+        travel(rt, -32768);
         press(second, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false);
         const auto cancelled = tick().value();
         CHECK(cancelled.gameplay.pressed.none() && cancelled.wheel == Wheel::None);
@@ -218,6 +240,8 @@ void virtualPads() {
     tap(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(!tick() && host.paused());
     resume(second);
+    travel(lt, 32767);
+    travel(lt, -32768);
     tap(SDL_GAMEPAD_BUTTON_NORTH);
     tap(SDL_GAMEPAD_BUTTON_BACK);
     tap(SDL_GAMEPAD_BUTTON_START);

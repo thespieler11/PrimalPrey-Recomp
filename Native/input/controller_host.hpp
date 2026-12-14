@@ -31,6 +31,9 @@ public:
     }
     // Forward button and mapping events before sampling the selected pad.
     void noteButtonPress(Device device, Control button);
+    void noteTrigger(Device device, Control trigger, float travel) {
+        if (session_) session_->noteTrigger(device, trigger, travel);
+    }
     bool invalidate(Device device);
 
     // No value means do not step the simulation. Includes the entire

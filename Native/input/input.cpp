@@ -76,6 +76,17 @@ void Mapper::reset() {
     armed_ = neutral_ = lt_ = rt_ = false;
 }
 
+bool Mapper::noteTrigger(Control trigger, float travel) {
+    if (!armed_ || !(travel >= 0 && travel <= 1) ||
+        (trigger != Control::LT && trigger != Control::RT)) return false;
+    const bool left = trigger == Control::LT;
+    auto& held = left ? lt_ : rt_;
+    const auto& thresholds = left ? profile_.triggers.left : profile_.triggers.right;
+    const bool before = held;
+    held = thresholds.down(travel, held);
+    return held && !before;
+}
+
 Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
     Frame out;
     const bool connectionChanged = wasConnected_ != s.pad.connected;

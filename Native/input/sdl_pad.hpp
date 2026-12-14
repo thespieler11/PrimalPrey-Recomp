@@ -48,10 +48,22 @@ bool handleSDLDeviceEvent(Target& session, const SDL_Event& event) {
     return session.invalidate(source);
 }
 
+inline Control sdlTrigger(Uint8 axisId) {
+    if (axisId == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) return Control::LT;
+    if (axisId == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) return Control::RT;
+    return Control::Count;
+}
+
 // For gameplay hosts, use this instead of the device-only helper. Coalesce
-// button downs with the next snapshot. Return true only on lost selection.
+// button downs and trigger travel with the next snapshot. Return true only on lost selection.
 template<class Target>
 bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
+    if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        const auto trigger = sdlTrigger(event.gaxis.axis);
+        if (trigger != Control::Count)
+            session.noteTrigger({Backend::SDL3, event.gaxis.which}, trigger, event.gaxis.value / 32767.f);
+        return false;
+    }
     if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return handleSDLDeviceEvent(session, event);
     const Device source{Backend::SDL3, event.gbutton.which};
     for (std::size_t i = 0; i < index(Control::LT); ++i) {

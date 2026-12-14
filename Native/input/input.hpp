@@ -94,6 +94,9 @@ public:
     const StickSettings& sticks() const { return profile_; }
     // Whether the latest sample satisfies the rearm gate.
     bool neutral() const { return neutral_; }
+    // Advance the same hysteresis latch as the next snapshot. Returns
+    // true on a new press so the caller can queue its edge until update.
+    bool noteTrigger(Control trigger, float travel);
     // Extra button downs contribute edges only. Held state and neutral
     // always come from the current snapshot.
     Frame update(const Sample& sample, float seconds, Buttons taps = {});
