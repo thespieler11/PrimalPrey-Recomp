@@ -308,6 +308,30 @@ void virtualHost() {
     CHECK(!pollXInputWithReader(host, dt, [](std::uint32_t) { CHECK(false); return Pad{}; }));
     const auto tick = [&] { drain(); return pollSDL(host, fixture.device, dt); };
     CHECK(!tick() && host.paused());
+    // Check the queued SDL path on a non-Resume row. A D-pad tap can
+    // finish between polls while South remains down in the snapshot.
+    const auto tapPaused = [&](SDL_GamepadButton button) {
+        press(button, true);
+        CHECK(!tick() && host.paused());
+        press(button, false);
+        CHECK(!tick() && host.paused());
+    };
+    tapPaused(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    CHECK(host.menu().row() == index(PauseRow::Controls));
+    for (bool southFirst : {false, true}) {
+        if (southFirst) press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+        press(SDL_GAMEPAD_BUTTON_DPAD_UP, true);
+        press(SDL_GAMEPAD_BUTTON_DPAD_UP, false);
+        if (!southFirst) press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(!tick() && !tick());
+        press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(!tick() && host.menu().page() == Page::Pause && host.menu().row() == index(PauseRow::Controls));
+    }
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().page() == Page::Controls);
+    tapPaused(SDL_GAMEPAD_BUTTON_EAST);
+    tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK(host.menu().page() == Page::Pause && host.menu().row() == index(PauseRow::Resume));
     press(SDL_GAMEPAD_BUTTON_SOUTH, true);
     CHECK(!tick() && !host.paused());
     press(SDL_GAMEPAD_BUTTON_SOUTH, false);

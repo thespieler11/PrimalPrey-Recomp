@@ -132,7 +132,7 @@ void ControllerSession::noteButtonPress(Device source, Control button) {
     if (paused_) {
         if (button != Control::South) resumeConflict_ = true;
         if (button == Control::Start || button == Control::Back) resetMenuInput();
-        else if (button == Control::East && menu_.armed()) queued_.set(index(button));
+        else if (menu_.armed()) queued_.set(index(button));
         return;
     }
     if (button == Control::Back) {
@@ -186,16 +186,20 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // Trigger thresholds apply to the real neutral check above. They
         // cannot navigate, confirm or lock out the digital recovery menu.
         sample.pad.lt = sample.pad.rt = 0;
-        // Preserve a short Cancel against a sampled Confirm. Never queue
-        // Confirm itself. Menu resets on Cancel until buttons release.
+        // Only Cancel can fire from a tap alone. Other delivered presses
+        // prevent an apparently isolated confirmation or idle reading.
         if (taps[index(Control::East)]) sample.pad.buttons.set(index(Control::East));
-        out.menuArmed = menu_.armed();
+        out.menuArmed = menu_.armed() && (taps & ~pad.buttons).none();
         out.menu = menu_.update(sample, seconds);
+        // Consume the Confirm edge before suppressing it so lifting only
+        // the other button cannot apply a draft on the following poll.
+        // Analog drift must still allow access to tuning and Apply.
+        if (out.menu == MenuEvent::Confirm && (!out.menuArmed || pad.buttons.count() != 1))
+            out.menu = MenuEvent::None;
         // A previous neutral poll arms navigation, not a future Resume
         // while another control is active. Confirm itself resets the menu.
-        const bool confirmAlone = out.menu == MenuEvent::Confirm && pad.buttons.count() == 1;
         canResume_ = !digitalMenu_ && atRest && !conflict &&
-                     (confirmAlone || (pad.buttons.none() && menu_.armed()));
+                     (out.menu == MenuEvent::Confirm || (pad.buttons.none() && menu_.armed()));
         if (!menu_.armed()) digitalMenu_ = true;
         return out;
     }

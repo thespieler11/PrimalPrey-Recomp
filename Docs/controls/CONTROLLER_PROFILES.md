@@ -65,6 +65,8 @@ The one-argument opener throws `ProfileRecoveryRequired` if it skips generations
 
 ### Default navigation
 
+Press South alone to confirm a menu choice. A direction or another button pressed alongside South can block confirmation, even if SDL reports a quick tap between polls. Release both and confirm again. East still cancels. Select and Start still suppress menu actions. Analog drift can block Resume while leaving Controls available for adjustment. See the [mixed-button diagnostic](evidence/isolated-confirm.md).
+
 | Context | Input and result |
 | --- | --- |
 | Gameplay | Start opens Pause. D-pad down opens Controls. Select stays fixed on Mission release. Start wins the pair. |
@@ -113,6 +115,8 @@ Choose Test in Controls, just after the last binding. From Move Deadzone, five U
 - Press east to return. Existing edits and Undo survive. Adjust and retest or choose Apply or Discard. Raw measurements stay out of the profile file.
 
 ### Checking idle drift
+
+An ordinary digital tap delivered between samples also interrupts idle sampling. A second button tapped alongside North blocks the calibration preview. Release the buttons and try again.
 
 The [paused menu diagnostic](evidence/paused-menu.md) covers reserved buttons during calibration. Press West alone to start. Select, Start or an extra SDL button such as Guide can block the start or interrupt sampling even when a tap ends before the next poll. If the check shows Retry, release the buttons and press West again. The existing draft stays available.
 

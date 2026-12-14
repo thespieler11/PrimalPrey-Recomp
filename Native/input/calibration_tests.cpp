@@ -168,6 +168,15 @@ void reservedCalibration() {
         tick();
         require(state() == IdleState::Retry, "Hidden tap did not interrupt calibration");
     }
+    for (auto button : {Control::South, Control::North, Control::Left, Control::RB, Control::R3}) {
+        tick();
+        tap(Control::West);
+        require(state() == IdleState::Sampling, "Clean West did not arm idle sampling");
+        session.noteButtonPress(source, button);
+        session.noteButtonRelease(source, button);
+        tick();
+        require(state() == IdleState::Retry, "Between-poll button tap counted as idle");
+    }
     tick(Control::West, true);
     tick(Control::West);
     tick();
@@ -218,6 +227,10 @@ void previewSubsets() {
         session.noteButtonRelease(source, Control::Start);
         tap(Control::North);
         require(!menu.canUndo() && !menu.analogTest()->previewed, "Short Start allowed preview");
+        session.noteButtonPress(source, Control::LB);
+        session.noteButtonRelease(source, Control::LB);
+        tap(Control::North);
+        require(!menu.canUndo() && !menu.analogTest()->previewed, "Short LB allowed preview");
         tap(Control::North);
         const auto& draft = menu.draft();
         const float move = swap ? ((mask & 2) ? .28f : .20f) : ((mask & 1) ? .23f : .20f);

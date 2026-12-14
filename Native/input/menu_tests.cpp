@@ -239,6 +239,39 @@ void cancelBeforeConfirm() {
     }
 }
 
+void isolatedApply(const fs::path& root) {
+    CHECK(fs::create_directory(root));
+    Driver d{ControlsMenu(root)};
+    d.poll();
+    d.tap(Control::Down);
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::Apply));
+    for (auto extra : {Control::Up, Control::Down, Control::Left, Control::Right, Control::L3,
+                       Control::R3, Control::West, Control::North, Control::LB, Control::RB}) {
+        for (bool between : {false, true}) {
+            if (between) {
+                d.session.noteButtonPress(source, extra);
+                d.session.noteButtonRelease(source, extra);
+            } else d.pad.buttons.set(index(extra));
+            d.pad.buttons.set(index(confirm));
+            const auto frame = d.poll();
+            CHECK(!d.menu.savedGeneration() && fs::is_empty(root));
+            CHECK(frame.menu == MenuEvent::None);
+            d.pad.buttons.reset(index(extra));
+            d.poll(); // holding South after the other button lifts cannot Apply
+            d.pad.buttons.reset();
+            d.poll();
+            CHECK(d.menu.page() == Page::Controls && d.menu.row() == index(SettingsRow::Apply));
+            CHECK(d.session.sticks().moveDeadzone == .20f && d.menu.draft().sticks.moveDeadzone == .21f);
+        }
+    }
+    CHECK(fs::is_empty(root));
+    d.session.noteButtonPress(source, confirm);
+    d.tap(confirm);
+    CHECK(d.menu.savedGeneration() == 1 && d.session.sticks().moveDeadzone == .21f);
+    std::cout << "20 mixed confirmations left storage empty until a separate Apply\n";
+}
+
 void triggerRecovery() {
     Driver d;
     d.pad.rt = .47f;
@@ -318,6 +351,7 @@ int main() {
         conflictAndInterruption();
         testDraft();
         cancelBeforeConfirm();
+        isolatedApply(root / "isolated");
         triggerRecovery();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";

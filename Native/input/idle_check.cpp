@@ -54,8 +54,8 @@ void IdleReading::finish(float spread) {
 }
 
 void IdleCheck::update(const Pad& pad, const ControllerProfile& draft, float seconds, bool menuArmed) {
-    // A reserved button can press and release entirely between snapshots.
-    // The session disarms the menu for that poll, even when the pad looks idle.
+    // A delivered button tap can fall entirely between snapshots.
+    // The session excludes that poll even when the pad looks idle.
     const bool eligible = menuArmed && !pad.unmappedButtonHeld;
     const bool westOnly = eligible && pad.buttons[index(Control::West)] && pad.buttons.count() == 1;
     const bool start = westReady_ && westOnly;

@@ -24,7 +24,7 @@ struct ControllerFrame {
     unsigned highlight = 0; // one-based clockwise from up, zero cancels
     std::uint64_t pauseEpoch = 0; // discard stale menu events after interruption
     float menuSeconds = 0; // elapsed poll interval for the paused idle check
-    bool menuArmed = false; // sampled shortcuts also honor the reserved-button release gate
+    bool menuArmed = false; // sampled shortcuts require armed input with no hidden digital tap
 };
 
 // Single-device host prototype. The host owns polling, focus events and simulation.
