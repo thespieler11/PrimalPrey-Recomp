@@ -34,9 +34,17 @@ The [retry tests](../../Native/input/test_retry.py) simulated an early pair and 
 
 The timing fixture checked that SDL reported all eight hardware hints disabled on Mac. A CMake 3.31.6 configuration with both required and disabled Python discovery failed as intended. The [Windows offline preflight](MONITOR.md#repeat-offline) uses the required flag and keeps live hardware polling separate.
 
+### Windows x64 cross-build on Mac
+
+[The cross-check](../../Native/input/cross_windows.py) compiled and linked ten default targets and twelve with SDL, including the monitor and timing fixture. CMake 3.31.6, LLVM-MinGW Clang 23.1.7 and the Windows SDL 3.2.28 VC SDK, Release with warnings as errors. The first syntax check exposed five errors from the Windows `near` macro and one two-argument GDI+ Save call. Renaming the local variable and passing a null encoder settings pointer resolved both.
+
+The Mac `llvm-readobj` tool identified all 22 files as COFF x86-64. Only the monitor directly imported `XInputGetState`. It also imported SDL gamepad enumeration, button and axis readers. No direct import matched the script's short list of desktop output functions. The copied x64 SDL DLL matched the VC SDK byte for byte. Four changes to a copy of the import listing caused the checker to reject a missing reader, SendInput, an incorrect architecture and a test importing the live slot reader.
+
 ## Not verified
 
-Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).
+Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the Microsoft SDK check under MSVC, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified.
+
+The cross-build used MinGW headers and import libraries. Its monitor references XINPUT1_3.dll, libc++.dll and libunwind.dll. Do not deploy these files. No Windows target was executed here. A direct import check cannot establish behavior inside SDL, Steam or dynamically loaded code. See the separate [live test card](MONITOR.md).
 
 ## Assumptions
 
@@ -71,3 +79,16 @@ ctest --test-dir build/mac/sanitized --output-on-failure
 The CSV comparison is a diagnostic for this SDK and fixture. Review differences in precision and line endings before treating a mismatch as a changed input.
 
 The optional last argument after `pick` in virtual mode is one of the first eight [trial names](../../staged/controls/steam/trials.csv). It defaults to `select-first`. For the separate recovery row use `--virtual --recover` as shown above. Live recordings never accept a scripted pattern. All scripted recordings retain the `SDL_virtual` label. The live reviewer has no command-line override for virtual sources.
+
+### Repeat the Windows link check without running Windows code
+
+From `Native/input` on Mac with CMake 3.22+ and Python 3.9+ on PATH, supply the two unpacked directories. Use the Mac universal LLVM-MinGW toolchain and the **Windows VC** SDL SDK here. Keep them under ignored build storage along with their notices. The script makes a new `build/mac/cross-*` folder, runs the Mac compiler and linker and reads the import tables. Never run CTest in these cross-build directories. The separate [MSVC preflight](MONITOR.md#repeat-offline) stays on EVE.
+
+```sh
+python3 cross_windows.py build/mac/cross-tools/llvm-mingw build/mac/cross-tools/SDL3-3.2.28
+```
+
+| Local dependency | Verified archive SHA-256 | License notes |
+| --- | --- | --- |
+| [LLVM-MinGW 20261202 UCRT macOS universal](https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-macos-universal.tar.xz) | `cbf33e0d169989c45f250c01e22f6db85471def1c53474a9b408419de2f2e4fa` | LLVM Apache 2.0 with LLVM exceptions, ISC wrapper, individual MinGW-w64 notices including public domain and LGPL 2.1 or later for xinput.h |
+| [SDL 3.2.28 VC SDK](https://github.com/libsdl-org/SDL/releases/download/release-3.2.28/SDL3-devel-3.2.28-VC.zip) | `dc8328a923643a19a53e54ca418e8e2ac49f3cf6c95e90bbebf758cd3a00c2fb` | zlib, LICENSE.txt retained |
