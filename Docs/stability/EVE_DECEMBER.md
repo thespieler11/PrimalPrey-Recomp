@@ -14,6 +14,26 @@ python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"
 
 Stop on errors. Require a December census match before interpreting empty lists.
 
+## Results
+
+### Verified
+
+Both commands exited 0 on EVE at `b942209` with Capstone 5.0.7 and pefile 2024.8.26. Dump and image checks passed. The archive matched the December census. No game launch.
+
+- **Incident.** The saved ordinal at 001AF794 and the loop byte offset agree on 608. All 256 code bytes match. The lower clip replay matched three scratch pairs after 32 midpoints. The texture renderer is CTex2XAARen. The parser rectangles are 1152 × 864 and the separate target is 64 × 64. Both display flags were clear at capture.
+- **Earlier face.** 001AF7A4 and 001AF7EC are both **zero**. Use the rejected-607 branch. The +4020 spill is 128 decimal. Both pairs of upper scratch words are zero. 001AF7D0 is nonzero, excluding the proposed polygon overwrite of 001AF7D4. The last row test requires an earlier accepted row above 75 under its stated conditions.
+- **Projection.** All 12 captured method pointers match the SSE setup. No consistent stack translation or independent X reconstruction survived. The conditional active-box calculation retained one translation (−41.4652863) after the receiver check and 26 of 75 rounded scales after the binary32 box test. No usable exception x87 control word or conversion import cell was available.
+- **Queue.** The candidate root is 4 of IDs 0–5, slot 4, class 0, size 64. The child-list position is zero. No X or Y dimension words survived for the four eligible positive nonroot IDs.
+- **Archive.** All 113 manifest-matched members parsed with zero incomplete predictions and zero invalid index words. Merging changed 45 totals. No predicted PreShell additions. The whole-group search retained 75 possible owners. The two-visit, rejected-607 and distinct-final-root-ID filters retained one candidate.
+
+### Not verified
+
+The dump lacks the live face record, point array, projection matrix and child dimensions. The model names and vertex IDs below are predictions. The output does not establish a focus event, runtime overflow behavior or a fix.
+
+### Assumptions
+
+With uninterrupted calls and intact saves, face 607 was fully rejected in X. The published nonempty polygon, if from this draw, is from 606 or earlier. The active-box test separates it from face 608 under both modeled precisions. With a current nested return, stable traversal and an ordinary root, exactly two visits fit. After modeled merging the only surviving pair is `gastonia.SSM` (341 points, 594 faces of capacity) and `dart.SSM` (31, 38). The child starts at **592**, so 608 is group 1, zero-based face 16, with predicted IDs **357, 358, 359**. No two-visit candidate starts at 608. Do not apply the reconstructed-607 filter or pass predicted IDs as observations.
+
 ## Not verified
 
 **Did stale child dimensions produce extreme points in valid slots?** Low confidence. Use dump 160164. Addresses and dwords are hex, counts decimal.
