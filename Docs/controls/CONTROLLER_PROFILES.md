@@ -10,6 +10,8 @@
 
 [Storage tests](../../Native/input/store_tests.cpp) exercised separate generations, stale checksums, partial writes, unsupported versions, invalid bindings and rollback in disposable build directories. Both original generations remained readable after publishing a restored copy.
 
+The synthetic menu recovered from RT resting at .47. After adjusting LT to 30% press and 15% release and RT to 80% press and 50% release, the test exercised independent edges, overlap, release and neutral after an interruption. The old default profile used in the migration test matched the earlier version 1 output byte for byte.
+
 ## Not verified
 
 There is no rendered settings screen, physical controller test, approved gameplay integration or Steam observation here. File tests ran on Mac. A simulated interrupted write does not establish power-loss durability or Windows filesystem behavior. No process crash or real loss of power was induced. The checksum detects accidental changes and offers no authentication. Legacy action IDs still await review on EVE.
@@ -37,8 +39,14 @@ There is no rendered settings screen, physical controller test, approved gamepla
 
 The [route table](../../Native/input/controller_profile.hpp) separates 11 direct controls with held state from 15 radial release positions. The two radial pages can exchange assignments. Held and one-shot actions cannot exchange timing. Multiple direct controls bound to one action produce one edge until all release. Swapping sticks moves the click bindings with their functions. East always cancels a wheel. The menu keeps fixed inputs even when the gameplay bindings change.
 
+### Trigger adjustment
+
+Use left and right on LT Release, LT Press, RT Release and RT Press to adjust by five percentage points. Both triggers start at 55% press and 40% release. A trigger becomes active at or above Press and stays active until below Release. Each release value must be at least 5%, with at least five percentage points between release and press. Press cannot exceed 100%. The editor clamps changes and preserves Undo at the limit. Thresholds stay with the physical trigger if its action changes.
+
+Release all digital buttons to enable Start and Settings on attachment. Stick or trigger drift cannot prevent digital menu navigation. After applying, both triggers must fall below their own release points and both sticks must satisfy their deadzones before Resume is available. The diagnostic monitor always uses default thresholds.
+
 ### Storage and rollback
 
-Version 1 stores six stick settings and 26 named assignments in a fixed order. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
+Version 2 stores six stick settings, four trigger percentages and 26 named assignments in a fixed order. Version 1 files load with the original trigger defaults. The next Apply publishes version 2 in a new generation. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
 
 To restore an earlier generation, load it with `loadProfile(root, number)`, review the result, then use `saveProfile(root, older.profile)` and `session.setProfile(saved.profile)` on the returned copy. This preserves the later generation for reversal. Never point the profile store at legacy configuration files.
