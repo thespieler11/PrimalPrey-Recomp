@@ -1,0 +1,173 @@
+#include "controller_driver.hpp"
+#ifdef PREY_INPUT_SDL
+#include "diagnostic_sdl.hpp"
+#endif
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+using namespace pp::input;
+namespace {
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error("Line " + \
+    std::to_string(__LINE__) + ": " #expr); } while (false)
+constexpr float dt = .016f;
+
+void slots() {
+    XInputDriver driver;
+    const auto& host = driver.host();
+    std::array<Pad, 4> pads{};
+    pads[0].connected = pads[3].connected = true;
+    auto tick = [&] {
+        const auto selected = host.selected();
+        std::bitset<4> seen;
+        const auto frame = driver.tickWithReader(dt, [&](std::uint32_t slot) {
+            CHECK(!seen.test(slot));
+            seen.set(slot);
+            return pads.at(slot);
+        });
+        if (selected) CHECK(seen.count() == 1 && seen[selected->id]);
+        else CHECK(host.blocked() ? seen.none() : seen.all());
+        return frame;
+    };
+    auto south = [&](unsigned slot, bool held) { pads[slot].buttons.set(index(Control::South), held); };
+    CHECK(!tick());
+    south(0, true);
+    south(3, true);
+    CHECK(!tick() && host.ambiguous());
+    south(0, false);
+    south(3, false);
+    CHECK(!tick());
+    south(3, true);
+    CHECK(!tick());
+    driver.setInterrupted(Interruption::Overlay, true);
+    south(3, false);
+    CHECK(!tick());
+    driver.setInterrupted(Interruption::Overlay, false);
+    CHECK(!tick() && !host.selected());
+    auto enter = [&](unsigned slot) {
+        south(slot, true);
+        CHECK(!tick());
+        south(slot, false);
+        CHECK(!tick() && host.selected().value().id == slot && host.paused());
+        CHECK(!tick());
+        south(slot, true);
+        CHECK(!tick() && !host.paused());
+        south(slot, false);
+        CHECK(tick().value().gameplay.pressed.none());
+    };
+    enter(3);
+    pads[0].buttons.set(index(Control::Start));
+    driver.lostSlot(0);
+    pads[3].buttons.set(index(Control::Back));
+    CHECK(tick().value().gameplay.pressed.none());
+    pads[3] = {};
+    CHECK(!tick() && !host.selected() && host.paused());
+    pads[0].buttons.reset();
+    CHECK(!tick());
+    enter(0);
+    driver.lostSlot(0);
+    CHECK(!host.selected() && host.paused());
+    CHECK(!tick());
+    enter(0);
+    pads[0].buttons.set(index(Control::Back));
+    CHECK(tick().value().gameplay.pressed.none());
+    pads[0].buttons.set(index(Control::Start));
+    CHECK(!tick() && host.paused());
+}
+
+#ifdef PREY_INPUT_SDL
+void virtualPads() {
+    DiagnosticSDL owner(true);
+    DiagnosticPad second;
+    SDLDriver driver({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
+    const auto& host = driver.host();
+    auto drain = [&] {
+        SDL_UpdateGamepads();
+        SDL_Event event{};
+        while (SDL_PollEvent(&event)) driver.handleEvent(event);
+    };
+    auto tick = [&] {
+        drain();
+        return driver.tick(dt);
+    };
+    auto attach = [](DiagnosticPad& pad) {
+        pad.attach();
+        auto* j = SDL_GetGamepadJoystick(pad.device);
+        CHECK(j && SDL_IsJoystickVirtual(pad.virtualId));
+        for (int axis : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+            CHECK(SDL_SetJoystickVirtualAxis(j, axis, SDL_JOYSTICK_AXIS_MIN));
+    };
+    auto press = [](DiagnosticPad& pad, SDL_GamepadButton key, bool held) {
+        CHECK(SDL_SetJoystickVirtualButton(SDL_GetGamepadJoystick(pad.device), key, held));
+        SDL_UpdateGamepads();
+    };
+    auto choose = [&](DiagnosticPad& pad) {
+        CHECK(!tick() && !host.selected());
+        press(pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(!tick());
+        press(pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(!tick() && host.selected().value().id == pad.virtualId && host.paused());
+    };
+    auto resume = [&](DiagnosticPad& pad) {
+        CHECK(!tick() && host.paused());
+        press(pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(!tick() && !host.paused());
+        press(pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(tick().value().gameplay.pressed.none());
+    };
+    CHECK(!tick() && !host.selected());
+    attach(owner);
+    attach(second);
+    CHECK(!tick());
+    // Relinquish the fixture's first handle. The driver owns the remaining
+    // reference while choosing and must drop it when the other pad wins.
+    SDL_CloseGamepad(owner.device);
+    owner.device = nullptr;
+    CHECK(SDL_GetGamepadFromID(owner.virtualId));
+    choose(second);
+    CHECK(!SDL_GetGamepadFromID(owner.virtualId));
+    resume(second);
+    press(second, SDL_GAMEPAD_BUTTON_BACK, true);
+    CHECK(tick().value().gameplay.pressed.none());
+    press(second, SDL_GAMEPAD_BUTTON_START, true);
+    press(second, SDL_GAMEPAD_BUTTON_START, false);
+    press(second, SDL_GAMEPAD_BUTTON_BACK, false);
+    CHECK(!tick() && host.paused());
+    resume(second);
+    SDL_Event change{};
+    change.type = SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED;
+    change.gdevice.which = owner.virtualId;
+    CHECK(!driver.handleEvent(change) && !host.paused());
+    change.gdevice.which = second.virtualId;
+    CHECK(driver.handleEvent(change) && host.paused() && !host.selected());
+    choose(second);
+    resume(second);
+    press(second, SDL_GAMEPAD_BUTTON_BACK, true);
+    CHECK(tick().value().gameplay.pressed.none());
+    const auto previous = second.virtualId;
+    second.close();
+    drain();
+    CHECK(!host.selected() && host.paused());
+    attach(second);
+    CHECK(second.virtualId != previous);
+    choose(second);
+    resume(second);
+    // Fallback if removal events were not delivered before the next poll.
+    second.close();
+    CHECK(!driver.tick(dt) && !host.selected() && host.paused());
+}
+#endif
+} // namespace
+
+int main() try {
+    slots();
+    std::cout << "Sparse XInput discovery, pinning and reselection passed\n";
+#ifdef PREY_INPUT_SDL
+    virtualPads();
+    std::cout << "SDL virtual discovery, handle release, invalidation and reconnect passed\n";
+#endif
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

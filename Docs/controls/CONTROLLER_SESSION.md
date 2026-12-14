@@ -37,11 +37,21 @@ The integrated [ControllerHost](../../Native/input/controller_host.hpp) passed [
 
 In Pause and Controls, either Select or Start suppresses simultaneous navigation and confirmation until release. The host tests checked a held south button during staggered release, a virtual SDL pair between polls with south pressed at the next poll, and an attempted Apply with both buttons held. The draft remained available for a fresh Apply.
 
+The [driver tests](../../Native/input/driver_tests.cpp) exercised sparse synthetic XInput slots, simultaneous presses, cancellation of an interrupted pick, poll loss and explicit slot loss. Only the selected slot was read after picking. Two SDL virtual pads exercised discovery, release of the unused handle, queued Start, simulated Steam handle changes, removal via events and via polling, and reselection on a new instance ID.
+
 ## Not verified
 
 The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
+
+### Driver entry point
+
+For automatic discovery, use one [XInputDriver or SDLDriver](../../Native/input/controller_driver.hpp) for the lifetime of a player. Both accept the same optional menu and initial profile as the host. Read the host through `driver.host()`. The drivers already call pick, update and the menu. Use the lower-level entry point below only if the embedding program manages its own polling.
+
+- Deliver interruptions immediately through `driver.setInterrupted(reason, present)`. Poll once with `driver.tick(seconds)` on the input thread after each event batch. Keep ticking in menus. Skip simulation for an empty result. Selection, reconnection and Resume each consume their tick.
+- XInput on Windows scans all four slots while choosing and polls only the chosen slot afterward. Forward known slot loss with `driver.lostSlot(slot)`. A replacement between polls without notification can look like the same pad.
+- For SDL, initialize gamepad support, enable gamepad events and forward the host's events in order with `driver.handleEvent(event)`. A true result means selection was lost. Window focus, minimize and overlay notifications still require explicit interruption calls. The [SDL driver](../../Native/input/sdl_driver.cpp) opens the candidates, retains the chosen handle, and releases it on loss. Enumeration or open failure throws and cancels the pending pick. Stay paused and retry discovery. Destroy the driver before SDL shutdown. The virtual-only discovery option is for headless tests.
 
 ### Integrated host entry point
 
