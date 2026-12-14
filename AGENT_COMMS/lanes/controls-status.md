@@ -126,6 +126,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Reproduced two [newer profile recovery failures](../../Docs/controls/evidence/newer-profile.md). Recognized newer files now prevent publication and invalidate stale choices. Repeated Apply preserved the paused draft. Both builds passed their targeted checks and six older-format migrations passed across backends.
 - Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `upgrade-replay-b893747afa1e4c7db760fa7879ca8325/diagnostic.md`, `migration-kozeyf1q/diagnostic.txt` and `upgrade-regression-74e50a1857f74e5e870a508c3968c14e.txt`. No visual capture.
 
+### Overnight series marker follow-up
+
+- Started seventeen commits ahead of main and zero behind. Archived and rebuilt offline runs each passed 18/18 with 1,552 matching sample pairs. All 18 CSV hashes matched. No physical input, Steam edit or game launch.
+- Reproduced four false accepts with synthetic files. [Series marker checks](../../Docs/controls/evidence/series-markers.md) now cover the observer review, pre-recovery check, retry planning and native retry startup. Eight targeted CTest suites, two timing tests and seven virtual recording tests passed.
+- Local diagnostics under ignored `Native/input/build/eve-sdl/` include `timed recordings e46ivykt/diagnostic.md`, `marker-regression-99f498c06e494ac7add8729f1b20c939.txt`, `marker-timing-a9d0f0c66c294e6fa6a15bb75470db23.txt` and `marker-recording-562843f3c0ad40daaebdb657988626f4.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

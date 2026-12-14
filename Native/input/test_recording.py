@@ -173,8 +173,15 @@ class RecordingTests(unittest.TestCase):
             sheet.write_bytes(content.replace(old, bad, 1))
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
             self.assertEqual(len(list(directory.glob("pad-*"))), 8)
+        # A pair of swapped folders still has unique IDs and valid files.
+        swapped = content.replace(b"pad-1,", b"temp,").replace(b"pad-2,", b"pad-1,").replace(b"temp,", b"pad-2,")
+        sheet.write_bytes(swapped)
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"retained pick.ready", result.stderr)
+        self.assertEqual(len(list(directory.glob("pad-*"))), 8)
         sheet.write_bytes(content)
-        for marker in ("stop.txt", "pick.timeout"):
+        for marker in ("stop.txt", "pick.timeout", "pick.pending"):
             flag = directory / "pad-1" / marker
             flag.write_text("fixture")
             result = subprocess.run(command, capture_output=True)

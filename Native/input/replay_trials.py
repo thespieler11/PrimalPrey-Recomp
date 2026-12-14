@@ -7,7 +7,7 @@ import sys
 
 from check_recovery import check_sequence, read_capture
 from check_trials import ALL_TRIALS, check_run
-from monitor_csv import MOTION, read_rows, require
+from monitor_csv import MOTION, read_pick_marker, read_rows, require
 
 
 @dataclass
@@ -67,9 +67,10 @@ def replay(folder, source):
     device = None
     for capture in captures:
         run = capture.parent
-        for marker in ("pick.pending", "pick.timeout", "stop.txt", "input.partial", "recovery.partial"):
+        for marker in ("pick.timeout", "stop.txt", "input.partial", "recovery.partial"):
             require(not (run / marker).exists(), f"{source} {run.name} has {marker}")
         if capture.name == "recovery.csv":
+            read_pick_marker(run, source, ())
             require("recovery" not in results, f"{source} repeated recovery")
             samples = read_capture(capture)
             picks, overlap = check_sequence(samples, source)
@@ -80,13 +81,10 @@ def replay(folder, source):
             results["recovery"] = f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s"
             continue
         require(capture.name == "input.csv", f"{source} unexpected capture")
-        fields = (run / "pick.ready").read_text(encoding="ascii").strip().split(",")
-        require(len(fields) == 3 and fields[0] == source and fields[1] in ALL_TRIALS,
-                f"{source} {run.name} invalid pick marker")
-        trial = fields[1]
+        cue = read_pick_marker(run, source, ALL_TRIALS)
+        require(cue is not None, f"{source} {run.name} missing pick.ready")
+        trial, remaining = cue
         require(trial not in results, f"{source} repeated {trial}")
-        require(fields[2].isdigit() and 0 < int(fields[2]) <= 10000,
-                f"{source} {trial} invalid pick clock")
         samples = read_rows(capture)
         current, result = check_run(trial, samples, virtual=True)
         # The eight picks share one process and the same two endpoints.
@@ -96,7 +94,7 @@ def replay(folder, source):
         require(device in (None, samples[0]["device_id"]), f"{source} {trial} changed fixture device")
         device = samples[0]["device_id"]
         report.samples[trial] = samples
-        report.ready_ms[trial] = int(fields[2])
+        report.ready_ms[trial] = remaining
         results[trial] = result
     require(set(results) == {*ALL_TRIALS, "recovery"}, f"{source} incomplete set")
     return report

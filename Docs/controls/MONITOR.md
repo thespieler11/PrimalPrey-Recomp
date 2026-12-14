@@ -4,6 +4,8 @@
 
 ### Offline replay without a controller
 
+The [series marker checks](evidence/series-markers.md) compare each available `pick.ready` with the recording backend and the trial on the observation sheet. Offline timing fixtures require a marker on every isolated trial. Human reviews label individual recordings without one.
+
 The [paired replay diagnostic](evidence/paired-replay.md) now compares the two synthetic recordings sample by sample after each passes its own checks. Use matching fixture runs only. Independent human trials use the observation sheets and have separate clocks.
 
 On 13 December, Windows x64 Release passed 19/19 default and 22/22 SDL CTests using MSVC 19.44 and SDL 3.2.28. The joint reviewer accepted the simulated observer fixtures and rejected a keyboard popup, routing change or duplicate on each of 18 rows. The [native timing replay](evidence/windows-offline.md) separately checked 18 captures using the actual synthetic and virtual source names. It does not read or populate any observer sheet. Both backends produced one Pause for each Select/Start pair. Only standalone Select generated Mission on release.
@@ -146,6 +148,8 @@ For the [EVE checklist](EVE_CHECKLIST.md), use one private shortcut launch per b
 ```
 
 The monitor creates `trials.csv` with planned folders `pad-1` through `pad-8`. Recovery has no run ID yet. Each line starts with both observations `unobserved`. Keep the trial order handy. Watch Steam throughout, including between trials. On a keyboard popup, mode change or duplicate response, stop touching the pad, let the monitor time out and record the problem. Retain the sheet and partial files. Never continue after an adverse observation.
+
+Keep each planned folder intact, including `pick.ready`. If a review reports a mismatch or unfinished `pick.pending`, stop and check the original sheet and folder together. Leave the evidence unchanged. A standalone `--record` pick has no planned cue. Check each “no series marker” row against your individual recording notes before proceeding. A missing marker on a planned run needs investigation.
 
 For each row press south alone for about a quarter second, then release. Keep both sticks centered and triggers released throughout selection on all pads, including between trials and on reconnect. Wait half a second, perform the indicated gesture, then center. Release starts a new five-second recording with a fresh mapper and controller session. The next pick opens when that recording closes. If the console is hidden, space south taps about eight seconds apart. Each pick has a ten-second timeout. A held button cannot start the next trial. The same endpoint must be picked each time and the enumerated controllers must stay in the same order. SDL retains its handles between trials.
 

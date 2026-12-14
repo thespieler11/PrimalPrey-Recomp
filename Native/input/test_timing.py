@@ -86,6 +86,18 @@ class TimingTests(unittest.TestCase):
                 (second.parent / f"pad-{j}/input.csv").read_bytes())
         plans = prepare(first, "xinput"), prepare(second, "sdl")
         folders = root / "slot", root / "sdl"
+        # A cue can change after preparation. Refuse it before creating
+        # either output directory or starting a synthetic retry.
+        cue = first.parent / "pad-0/pick.ready"
+        for invalid in (b"SDL_live,select,5000\n", b"XInput_live,select,0\n",
+                        b"XInput_live,select,10001\n", b"XInput_live,select,10\nextra\n"):
+            cue.write_bytes(invalid)
+            result = subprocess.run([FIXTURE, *folders, *plans], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"retained pick.ready", result.stderr)
+            self.assertFalse(any(folder.exists() for folder in folders))
+        cue.write_bytes(b"XInput_live,select,1\n")
+        (second.parent / "pad-0/pick.ready").write_bytes(b"SDL_live,select,10000\n")
         subprocess.run([FIXTURE, *folders, *plans], check=True)
         for plan, folder, count in zip(plans, folders, (5, 2)):
             self.assertEqual(len(list(folder.glob("*/input.csv"))), count)

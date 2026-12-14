@@ -32,6 +32,26 @@ def read_rows(path):
         return list(reader)
 
 
+def read_pick_marker(folder, source, trials, *, timeout=False):
+    """Check the cue from Recording::pickReady. Standalone picks have no cue."""
+    require(not (folder / "pick.pending").exists(), f"{folder.name} has unfinished pick.pending")
+    try:
+        with (folder / "pick.ready").open("rb") as marker:
+            data = marker.read(128)
+    except FileNotFoundError:
+        return None
+    require(trials, f"{folder.name} unexpected pick.ready during recovery")
+    match = re.fullmatch(rb"([A-Za-z_]{1,24}),([a-z-]{1,24}),(0|[1-9][0-9]{0,4})\n", data)
+    require(match, f"{folder.name} malformed pick.ready")
+    trial = match[2].decode("ascii")
+    require(match[1].decode("ascii") == source and trial in trials,
+            f"{folder.name} pick.ready backend or trial mismatch")
+    # A final sub-millisecond wait rounds down to zero on a missed pick.
+    remaining = int(match[3])
+    require((0 if timeout else 1) <= remaining <= 10000, f"{folder.name} invalid pick clock")
+    return trial, remaining
+
+
 def f32(value):
     return struct.unpack("f", struct.pack("f", value))[0]
 

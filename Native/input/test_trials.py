@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from check_pairs import check_files
 from check_trials import ALL_TRIALS, check_run, review
 from monitor_csv import MOTION, ROUTED
 from test_pairs import STEPS, timed
@@ -65,6 +66,44 @@ def fixture(parent, sdl=False):
 
 
 class ReviewTests(unittest.TestCase):
+    def test_series_cues_match_both_sheets_before_reporting(self):
+        first = fixture(Path(tempfile.mkdtemp(prefix="cue x ", dir=Path.cwd())))
+        second = fixture(Path(tempfile.mkdtemp(prefix="cue s ", dir=Path.cwd())), True)
+        for index, trial in enumerate(ALL_TRIALS):
+            marker = second.parent / f"pad-{index}/pick.ready"
+            marker.write_bytes(f"SDL_live,{trial},10000\n".encode("ascii"))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            review(first, sdl=second)
+        self.assertEqual(out.getvalue().count("no series marker"), 8)
+        folder = second.parent / "pad-4"
+        marker = folder / "pick.ready"
+        for data, reason in (
+            (b"XInput_live,together,10000\n", "mismatch"),
+            (b"SDL_live,start-first,10000\n", "mismatch"),
+            (b"SDL_live,together,0\n", "clock"),
+            (b"SDL_live,together,10001\n", "clock"),
+            (b"SDL_live,together,5", "malformed"),
+            (b"SDL_live,together,5\nunrelated_label\n", "malformed"),
+        ):
+            marker.write_bytes(data)
+            out = io.StringIO()
+            with redirect_stdout(out), self.assertRaisesRegex(ValueError, "together .*" + reason) as caught:
+                review(first, sdl=second)
+            self.assertEqual(out.getvalue(), "")
+            self.assertNotIn("unrelated_label", str(caught.exception))
+        marker.write_bytes(b"SDL_live,together,1\n")
+        (folder / "pick.pending").write_bytes(b"")
+        (second.parent / "pad-8/pick.ready").write_bytes(b"SDL_live,select,1\n")
+        with self.assertRaisesRegex(ValueError, "unfinished pick.pending") as caught:
+            review(second)
+        self.assertIn("unexpected pick.ready during recovery", str(caught.exception))
+        paths = {trial: second.parent / f"pad-{i}/input.csv" for i, trial in enumerate(ALL_TRIALS[:5])}
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaisesRegex(ValueError, "pick.pending"):
+            check_files(paths, review=True)
+        self.assertEqual(out.getvalue(), "")
+
     def test_windows_sets(self):
         for sdl in (False, True):
             parent = Path(tempfile.mkdtemp(prefix="synthetic trials ", dir=Path.cwd()))
