@@ -11,16 +11,64 @@ std::size_t next(std::size_t current, bool forward, std::size_t count) {
 }
 } // namespace
 
-ControllerSetup openControllerSettings(const std::filesystem::path& root, ProfileRecovery recovery) {
+ControllerSetup openControllerSettings(const std::filesystem::path& directory, ProfileRecovery recovery) {
+    if (directory.empty()) throw std::invalid_argument("Expected a controller settings directory");
+    const auto root = std::filesystem::absolute(directory);
     const auto scan = scanProfiles(root);
     if (scan.skipped && recovery == ProfileRecovery::RequireClean)
         throw ProfileRecoveryRequired(scan);
+    if (scan.skipped && recovery == ProfileRecovery::Prompt)
+        return {ControlsMenu::recovery(root, scan), ControllerProfile{}, std::nullopt, scan.skipped};
     if (!scan.latest && recovery == ProfileRecovery::LastVerified)
         throw std::runtime_error("No verified controller profile is available");
     if (scan.latest && recovery != ProfileRecovery::Defaults)
         return {ControlsMenu(root, scan), scan.latest->profile, scan.latest->generation, scan.skipped,
                 scan.latest->version};
     return {ControlsMenu(root, scan), ControllerProfile{}, std::nullopt, scan.skipped};
+}
+
+ControlsMenu ControlsMenu::recovery(const std::filesystem::path& root, const ProfileScan& scan) {
+    ControlsMenu menu(root, scan);
+    menu.open(Page::Recovery);
+    return menu;
+}
+
+void ControlsMenu::reviewRecovery(ControllerSession& session, const ControllerFrame& frame) {
+    if (epoch_ != session.pauseEpoch()) {
+        epoch_ = session.pauseEpoch();
+        row_ = index(RecoveryRow::Cancel);
+    }
+    if (frame.pauseEpoch != epoch_) return;
+    const auto event = frame.menu;
+    if (event == MenuEvent::Up || event == MenuEvent::Down) {
+        const auto count = baseline_.latest ? index(RecoveryRow::Count) : index(RecoveryRow::LastVerified);
+        row_ = next(row_, event == MenuEvent::Down, count);
+        return;
+    }
+    if (event == MenuEvent::Cancel) {
+        open(Page::RecoveryCancelled);
+        return;
+    }
+    if (event != MenuEvent::Confirm || !frame.menuPad.buttons[index(Control::South)] ||
+        frame.menuPad.buttons.count() != 1) return;
+    if (row_ == index(RecoveryRow::Cancel)) {
+        open(Page::RecoveryCancelled);
+        return;
+    }
+    const auto current = scanProfiles(*root_);
+    if (!baseline_.sameRevision(current)) {
+        // Never reinterpret a pending choice against a different list, even
+        // when a late publication has made the newest generation readable.
+        baseline_ = current;
+        recoveryChanged_ = true;
+        row_ = index(RecoveryRow::Cancel);
+        return;
+    }
+    session.setProfile(row_ == index(RecoveryRow::LastVerified)
+                       ? baseline_.latest->profile : ControllerProfile{});
+    draft_ = session.profile();
+    epoch_ = session.pauseEpoch();
+    open(Page::Pause);
 }
 
 void StickMeter::sample(Vec value, bool reset) {
@@ -120,6 +168,11 @@ void ControlsMenu::changeBinding(bool swap) {
 }
 
 void ControlsMenu::update(ControllerSession& session, const ControllerFrame& frame) {
+    if (page_ == Page::RecoveryCancelled) return; // host returns to launcher
+    if (page_ == Page::Recovery) {
+        reviewRecovery(session, frame);
+        return;
+    }
     if (!session.paused()) {
         open(Page::Gameplay);
         return;

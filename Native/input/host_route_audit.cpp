@@ -103,7 +103,7 @@ void trace(Driver& driver, Poll poll, const char* label, std::ostream& log) {
 
 // A new process reads each saved setup on --reload. No input crosses into the OS.
 template<class Driver, class Poll>
-void profileTrace(Driver& driver, Poll poll, bool save, bool migrate) {
+void profileTrace(Driver& driver, Poll poll, bool save, bool migrate, bool recover) {
     const auto& host = driver.host();
     const auto& menu = host.menu();
     auto tick = [&](Control key = Control::Count, bool pair = false) {
@@ -126,6 +126,17 @@ void profileTrace(Driver& driver, Poll poll, bool save, bool migrate) {
     require(!tick(), "Unexpected startup output");
     tap(Control::South);
     require(host.selected().has_value() && !tick(), "Pick failed");
+    if (recover) {
+        require(menu.pendingRecovery() && menu.pendingRecovery()->latest &&
+                menu.pendingRecovery()->latest->generation == 1 && !host.profile().toggleCrouch,
+                "Expected unconfirmed recovery");
+        go(index(RecoveryRow::LastVerified));
+        require(!tick(Control::Start, true) && !tick() && menu.pendingRecovery() &&
+                menu.row() == index(RecoveryRow::LastVerified), "Pair changed recovery");
+        require(!tick(Control::South) && !tick(Control::South) && !tick() &&
+                menu.page() == Page::Pause && host.paused() && host.profile().toggleCrouch,
+                "Expected recovery without Resume");
+    }
     if (migrate) {
         const auto& profile = host.profile();
         require(!profile.toggleCrouch && !profile.toggleWalk &&
@@ -228,20 +239,21 @@ int main(int argc, char** argv) try {
         require(settings.needsMigration() == migrate &&
                 (save ? !settings.sourceVersion : settings.sourceVersion.has_value()),
                 "Unexpected startup format");
+        if (recover) return openControllerSettings(dir, ProfileRecovery::Prompt);
         return settings;
     };
     std::ostringstream log;
     if (mode.empty()) log << "source,controller_intent,session_output\n";
     auto run = [&](auto& driver, auto poll, const char* name) {
         if (mode.empty()) return trace(driver, poll, name, log);
-        profileTrace(driver, poll, save, migrate);
+        profileTrace(driver, poll, save, migrate, recover);
         const auto scan = scanProfiles(root / name);
         const auto generation = migrate ? 2 : 1;
         require(scan.latest && scan.latest->generation == generation &&
                 scan.latest->version == currentProfileVersion && scan.latest->profile.toggleCrouch,
                 "Interrupted edit changed storage");
         log << name << ' ' << mode << " generation " << generation << ", skipped " << scan.skipped
-            << ", swap, toggle, pair and interruption passed\n";
+            << (recover ? ", controller recovery" : "") << ", swap, toggle, pair and interruption passed\n";
     };
     auto xs = setup("XInput_synthetic");
     XInputDriver x(xs.menu, xs.profile);

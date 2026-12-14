@@ -14,6 +14,7 @@ namespace pp::input {
 namespace {
 namespace fs = std::filesystem;
 constexpr std::string_view prefix = "pad-profile-";
+std::mutex publication;
 
 void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
@@ -137,14 +138,15 @@ StoredProfile readFile(const fs::path& file, std::uint64_t generation) {
     return {p, generation, version};
 }
 
-bool sameRevision(const ProfileScan& a, const ProfileScan& b) {
-    if (a.newest != b.newest || a.skipped != b.skipped ||
-        a.latest.has_value() != b.latest.has_value()) return false;
-    if (!a.latest) return true;
-    return a.latest->generation == b.latest->generation &&
-           encode(a.latest->profile, a.latest->version) == encode(b.latest->profile, b.latest->version);
-}
 } // namespace
+
+bool ProfileScan::sameRevision(const ProfileScan& other) const {
+    if (newest != other.newest || skipped != other.skipped ||
+        latest.has_value() != other.latest.has_value()) return false;
+    if (!latest) return true;
+    return latest->generation == other.latest->generation &&
+           encode(latest->profile, latest->version) == encode(other.latest->profile, other.latest->version);
+}
 
 StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
     const auto dir = directory(root, generation);
@@ -152,7 +154,7 @@ StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
     return readFile(dir / "controls.txt", generation);
 }
 
-ProfileScan scanProfiles(const fs::path& root) {
+static ProfileScan scanUnlocked(const fs::path& root) {
     ProfileScan scan;
     for (auto id : generations(root)) {
         if (!scan.newest) scan.newest = id;
@@ -168,15 +170,18 @@ ProfileScan scanProfiles(const fs::path& root) {
     return scan;
 }
 
+ProfileScan scanProfiles(const fs::path& root) {
+    // A recovery prompt should never see an in-process writer halfway through publication.
+    std::lock_guard<std::mutex> guard(publication);
+    return scanUnlocked(root);
+}
+
 StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile,
                           const ProfileScan* expected) {
     const auto bytes = encode(profile);
-    // Serialize in-process publishers through rename, including recovery from
-    // a scan taken while a writer had only created its reservation.
-    static std::mutex writer;
-    std::lock_guard<std::mutex> guard(writer);
-    const auto current = scanProfiles(root);
-    if (expected && !sameRevision(*expected, current)) throw ProfileConflict();
+    std::lock_guard<std::mutex> guard(publication);
+    const auto current = scanUnlocked(root);
+    if (expected && !expected->sameRevision(current)) throw ProfileConflict();
     // Reserve exactly the checked successor. Never retry against a newer head.
     const auto id = current.newest + 1;
     require(id != 0, "Profile generation exhausted");

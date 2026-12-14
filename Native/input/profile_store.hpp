@@ -23,6 +23,7 @@ struct ProfileScan {
     std::optional<StoredProfile> latest;
     std::size_t skipped = 0; // newer generations which could not be verified
     std::uint64_t newest = 0; // includes incomplete reservations and gaps in numbering
+    bool sameRevision(const ProfileScan& other) const;
 };
 ProfileScan scanProfiles(const std::filesystem::path& root);
 

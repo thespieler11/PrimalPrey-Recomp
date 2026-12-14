@@ -5,7 +5,8 @@
 
 namespace pp::input {
 
-enum class Page { Gameplay, Pause, Controls, Binding, Conflict, Test };
+enum class Page { Gameplay, Pause, Controls, Binding, Conflict, Test, Recovery, RecoveryCancelled };
+enum class RecoveryRow { Cancel, Defaults, LastVerified, Count };
 enum class PauseRow { Resume, Controls, ChangeController, Count };
 enum class SettingsRow {
     MoveDeadzone, LookDeadzone, Yaw, Pitch, InvertY, SwapSticks,
@@ -42,6 +43,9 @@ public:
     // A bare path expects empty storage. Use openControllerSettings for existing profiles.
     explicit ControlsMenu(const std::filesystem::path& root, const ProfileScan& baseline = {})
         : root_(root), baseline_(baseline) {}
+    static ControlsMenu recovery(const std::filesystem::path& root, const ProfileScan& scan);
+    const ProfileScan* pendingRecovery() const { return page_ == Page::Recovery ? &baseline_ : nullptr; }
+    bool recoveryChanged() const { return page_ == Page::Recovery && recoveryChanged_; }
     void update(ControllerSession& session, const ControllerFrame& frame);
     Page page() const { return page_; }
     std::size_t row() const { return row_; }
@@ -55,11 +59,13 @@ public:
     std::optional<std::uint64_t> savedGeneration() const { return saved_; }
 private:
     void open(Page page, std::size_t row = 0);
+    void reviewRecovery(ControllerSession& session, const ControllerFrame& frame);
     void adjust(bool increase);
     void changeBinding(bool swap);
     void cycle(bool increase);
     std::optional<std::filesystem::path> root_;
     ProfileScan baseline_;
+    bool recoveryChanged_ = false;
     std::optional<std::uint64_t> saved_;
     std::uint64_t epoch_ = 0;
     Page page_ = Page::Gameplay;
@@ -72,7 +78,8 @@ private:
 
 // Keep the profile used at startup and the destination for Apply together.
 // Opening a profile is read-only. Recovery never publishes a generation.
-enum class ProfileRecovery { RequireClean, LastVerified, Defaults };
+// Prompt is the interactive policy. LastVerified and Defaults are immediate choices.
+enum class ProfileRecovery { RequireClean, LastVerified, Defaults, Prompt };
 struct ProfileRecoveryRequired : std::runtime_error {
     explicit ProfileRecoveryRequired(const ProfileScan& scan)
         : std::runtime_error("Incomplete or unreadable controller settings. Choose a recovery profile."),

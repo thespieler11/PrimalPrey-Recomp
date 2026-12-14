@@ -59,6 +59,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [save conflict protection and diagnostics](../../Docs/controls/evidence/profile-conflicts.md). A stale Apply preserved the draft and active settings. Two threads starting from generation 14 produced one generation 15 and one conflict. A reviewed rollback preserved 15 and published 16. Keep one writing process.
 - Both Release builds passed `profile_conflicts`, `profile_storage`, `controls_menu`, `host_routes`, `controller_host` and `controller_drivers`. The SDL migration replay passed all six round trips. Logs under ignored `Native/input/build/` are `eve-default/conflicts-38cd0573a64340fd9dc061ae45734ff4.txt`, `eve-sdl/conflicts-4e1560fdbbac46b59dddd112ad22392a.txt` and `eve-sdl/migration-ts4nn1im/diagnostic.txt`.
 
+### Overnight recovery prompt follow-up
+
+- Started six commits ahead of main and zero behind. All 18 simulated trials passed from existing recordings. The synthetic joint reviewer passed. The staged Steam layout retained separate regular Select and Start assignments. No physical input or Steam changes.
+- Added [controller recovery](../../Docs/controls/evidence/recovery-prompt.md). A new save during review required a fresh choice. The default and SDL Release builds each passed seven targeted tests covering recovery, conflicts, menu, storage, host routes, host and drivers. Both backends recovered without publishing. All six migration round trips passed.
+- Offline logs under ignored `Native/input/build/` are `eve-sdl/replay-715a127c430141a99a639eb43a1db4f7.md`, `eve-default/recovery-ab48ba4f23c940aaad06621c853601b0.txt`, `eve-sdl/recovery-f6ac15e9ff884e7fad39601670eb79cb.txt` and `eve-sdl/migration-cmw6qbsi/diagnostic.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

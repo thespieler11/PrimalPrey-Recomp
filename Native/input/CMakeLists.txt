@@ -91,6 +91,10 @@ add_executable(profile_conflict_tests profile_conflict_tests.cpp)
 target_link_libraries(profile_conflict_tests PRIVATE prey_input)
 add_test(NAME profile_conflicts COMMAND profile_conflict_tests)
 
+add_executable(recovery_prompt_tests recovery_prompt_tests.cpp)
+target_link_libraries(recovery_prompt_tests PRIVATE prey_input)
+add_test(NAME recovery_prompt COMMAND recovery_prompt_tests)
+
 add_executable(menu_tests menu_tests.cpp)
 target_link_libraries(menu_tests PRIVATE prey_input)
 add_test(NAME controls_menu COMMAND menu_tests)

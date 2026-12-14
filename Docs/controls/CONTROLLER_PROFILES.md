@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [recovery prompt diagnostic](evidence/recovery-prompt.md) verified that a save completed during review required a fresh controller choice. The session stayed paused through confirmation. Defaults wrote nothing until Apply.
+
 The [Windows conflict diagnostic](evidence/profile-conflicts.md) verified that a stale Apply preserves the paused draft and the active profile. Two writers in one process starting from the same generation produced one new save and one conflict.
 
 The [Windows migration diagnostic](evidence/profile-migration.md) passed six migrations from formats 1 through 3 to format 4 across synthetic XInput and virtual SDL. Both drivers preserved the old generation and reloaded the upgraded remap.
@@ -34,12 +36,20 @@ There is no rendered settings screen, physical controller test, approved gamepla
 
 `ControllerSetup::sourceVersion` reports the verified format at startup. Defaults have no source version. If `needsMigration()` is true, explain that Apply will save a new generation in the current format. Opening or leaving the menu preserves the original. The startup metadata stays fixed for that session.
 
-1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writer. Call [openControllerSettings(root)](../../Native/input/controls_menu.hpp) and pass `setup.menu, setup.profile` to the chosen driver. Default construction remains memory-only. A fresh empty root starts with defaults. A clean restart selects the latest verified generation. The returned `generation` identifies the startup copy. The menu's `savedGeneration()` tracks later Apply operations.
-2. Catch `ProfileRecoveryRequired` for unreadable newer generations. Report `skipped` and offer `ProfileRecovery::LastVerified` only if `hasVerified` is true. Also offer `ProfileRecovery::Defaults` or cancel. Pass the chosen policy to `openControllerSettings` on the same root. Opening never writes. A missing or inaccessible root is a separate error. A selected controller still starts paused.
+1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writing process. Call [openControllerSettings(root, ProfileRecovery::Prompt)](../../Native/input/controls_menu.hpp) and pass `setup.menu, setup.profile` to the chosen driver. Default construction remains memory-only. A fresh empty root starts with defaults. A clean restart selects the latest verified generation. The returned `generation` identifies the startup copy. The menu's `savedGeneration()` tracks later Apply operations.
+2. For unreadable newer generations, render [controller recovery](#controller-recovery) from the live menu after selection. Startup uses temporary defaults with no source version or generation until the player chooses. A missing or inaccessible directory is a separate error. Stay paused.
 3. Forward every poll result once to `menu.update(session, frame)`, including empty results while paused. Continue delivering focus and SDL device events immediately. A changed pause epoch invalidates an outstanding draft and its menu events. Handle interruptions before acting on a frame. Suspend simulation while paused and discard the entire Resume sample. Do not also dispatch menu events elsewhere.
 4. Render `page()` and `row()` using the enums in the menu header. Preview `draft()`, `position()`, `candidate()`, `canUndo()` and `canSwap()`. Use `draft().sources(action)` to identify existing assignments, and `physical(i)` to resolve swapped stick clicks. Show the action that would lose a binding before accepting Share or Unbound. The player can deliberately leave a gameplay action unreachable. Recovery and menu controls remain reserved.
 5. Catch `ProfileConflict` at the host boundary. Keep the player paused and show that the saved settings changed. Keep the draft available for comparison. Let the player cancel or reopen settings and review the current copy before reapplying edits. Repeated Confirm on a stale draft cannot replace a newer save.
 6. For other storage errors, stay paused and offer retry or discard. An interruption that left a new reservation requires reopening and choosing recovery. Saving is synchronous on Apply. A successful Apply returns to Pause, including after recovery from drift.
+
+### Controller recovery
+
+On `Page::Recovery`, read `menu.pendingRecovery()` each frame. Show the skipped count and the generation and format of `latest` if present. For an older format explain the upgrade on Apply. The rows are Cancel, Defaults and, only with a verified copy, Last Verified. Start on Cancel. Up and down wrap. South alone confirms. East cancels. Interruptions and controller reselection return the highlight to Cancel.
+
+When `menu.recoveryChanged()` is true, explain that settings changed during review and ask the player to choose again. Show the refreshed choices even if the skipped count has fallen to zero. Confirmation checks the same revision as Apply. A valid choice loads the profile into the paused host without writing it. Release and confirm Resume separately. On `Page::RecoveryCancelled` return to the launcher and discard this host. Cancellation cannot start gameplay.
+
+The one-argument opener throws `ProfileRecoveryRequired` if it skips generations. The direct `LastVerified` and `Defaults` policies select immediately from the current scan. Use `Prompt` for interactive decisions so the player reviews the same save that gets loaded.
 
 ### Default navigation
 
