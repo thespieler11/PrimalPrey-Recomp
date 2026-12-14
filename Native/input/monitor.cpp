@@ -4,6 +4,7 @@
 #include "controls_menu.hpp"
 #include "diagnostic_sdl.hpp"
 #include "trial_picker.hpp"
+#include "recovery_capture.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -38,9 +39,10 @@ void require(bool ok, const char* message) {
 // launch and publish the CSV only after an error-free close.
 class Recording {
     std::filesystem::path run;
+    std::string name;
 public:
     std::ofstream file;
-    explicit Recording(const char* parent) {
+    explicit Recording(const char* parent, const char* stem = "input") : name(stem) {
         namespace fs = std::filesystem;
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
@@ -48,12 +50,12 @@ public:
         run = fs::path(parent) / ("pad-" + std::to_string(stamp));
         require(fs::create_directory(run), "Run directory already exists");
         file.exceptions(std::ios::badbit | std::ios::failbit);
-        file.open(run / "input.partial", std::ios::binary);
+        file.open(run / (name + ".partial"), std::ios::binary);
     }
     void finish() {
         file.close();
-        std::filesystem::rename(run / "input.partial", run / "input.csv");
-        std::cerr << "Recorded " << run / "input.csv" << '\n';
+        std::filesystem::rename(run / (name + ".partial"), run / (name + ".csv"));
+        std::cerr << "Recorded " << run / (name + ".csv") << '\n';
     }
 };
 
@@ -464,6 +466,85 @@ void virtualPicked(Monitor& monitor) {
             "Expected one complete virtual Select-first recording");
 }
 
+void pumpRecovery(SDLDriver& driver) {
+    SDL_UpdateGamepads();
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) {
+        if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
+            throw std::runtime_error("SDL mapping changed during recovery");
+    }
+}
+
+void virtualRecovery(std::ostream& output) {
+    DiagnosticSDL fixture(true);
+    SDLDriver driver({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
+    auto now = RecoveryCapture::Clock::time_point{};
+    RecoveryCapture trial(output, "SDL_virtual", now);
+    auto attach = [&] {
+        fixture.attach();
+        auto* j = SDL_GetGamepadJoystick(fixture.device);
+        require(j && SDL_IsJoystickVirtual(fixture.virtualId), "Expected virtual recovery pad");
+        for (int axis : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+            require(SDL_SetJoystickVirtualAxis(j, axis, SDL_JOYSTICK_AXIS_MIN), "Trigger rest failed");
+    };
+    attach();
+    for (int i = 0; i <= 245; ++i) {
+        if (i == 140) fixture.close();
+        if (i == 160) attach();
+        if (fixture.device) {
+            auto* j = SDL_GetGamepadJoystick(fixture.device);
+            const auto during = [i](int start, int end) { return start <= i && i < end; };
+            const bool south = during(5,10) || during(15,20) || during(120,125) ||
+                               during(165,170) || during(180,185);
+            require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, south) &&
+                    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK,
+                                                 during(30,110) || during(200,220)) &&
+                    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, during(40,105)),
+                    "Virtual recovery press failed");
+        }
+        pumpRecovery(driver);
+        const auto frame = driver.tick(.020f);
+        const bool finished = trial.sample(driver.host(), frame, now);
+        require(finished == (i == 245), "Unexpected virtual recovery result");
+        now += std::chrono::milliseconds(20);
+    }
+}
+
+#ifdef _WIN32
+template<class Driver, class Pump>
+void liveRecovery(std::ostream& output, const char* source, Driver& driver, Pump pump) {
+    using Clock = RecoveryCapture::Clock;
+    auto previous = Clock::now();
+    RecoveryCapture trial(output, source, previous);
+    for (;;) {
+        pump();
+        const auto now = Clock::now();
+        const auto frame = driver.tick(std::chrono::duration<float>(now - previous).count());
+        previous = now;
+        if (trial.sample(driver.host(), frame, Clock::now())) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
+}
+#endif
+
+void recovery(const char* directory, bool fixture, bool sdl) {
+    Recording recording(directory, "recovery");
+    if (fixture) virtualRecovery(recording.file);
+#ifdef _WIN32
+    else if (sdl) {
+        DiagnosticSDL session(true);
+        SDLDriver driver;
+        liveRecovery(recording.file, "SDL_live", driver, [&] { pumpRecovery(driver); });
+    } else {
+        XInputDriver driver;
+        liveRecovery(recording.file, "XInput_live", driver, [] {});
+    }
+#else
+    (void)sdl;
+#endif
+    recording.finish();
+}
+
 #ifdef _WIN32
 void recordPicked(Monitor& monitor, bool useSDL) {
     using Clock = std::chrono::steady_clock;
@@ -550,6 +631,15 @@ int main(int argc, char** argv) {
         const bool pick = record && argc == 5 && std::string(argv[4]) == "pick";
 #ifdef _WIN32
         require(fixture || sdl || mode == "--xinput", "Expected --virtual, --sdl or --xinput");
+#else
+        require(fixture, "Only --virtual is supported here");
+#endif
+        if (argc >= 3 && std::string(argv[2]) == "--recover") {
+            require(argc == 4, "Expected --recover directory");
+            recovery(argv[3], fixture, sdl);
+            return 0;
+        }
+#ifdef _WIN32
         require(record ? argc == (fixture && !pick ? 4 : 5) : (argc <= (fixture ? 3 : 4)),
                 "Expected [new.png [device]] or --record directory [device required for live]");
         int selected = sdl ? 0 : -1;

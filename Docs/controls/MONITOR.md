@@ -30,6 +30,8 @@ The [SDL session fixture](CONTROLLER_SESSION.md) recovered short Select and Star
 
 The original Mac virtual recorder wrote elapsed microseconds at its fixed 60 Hz step. The two-pad shortcut fixture selected the second device on south release and wrote 250 samples at simulated 20 ms intervals through the same selection and timing code as the Windows recorder. Select first, both held, Start released first and then Select released produced one session Pause with no Mission. The reviewer rejected this file as live evidence. Five timed synthetic recordings passed the observation review with synthetic absent entries and 1.52 s sampled overlap for each pair. A synthetic popup report stopped the review. Tests rejected short holds, incomplete captures, clock gaps and halved camera speed.
 
+The [host recovery test](../../Native/input/test_recording.py) recorded 246 virtual SDL samples including a 1.28 s pair overlap, one removal, selection on a new instance ID, three separate Resumes and a single final Mission. The offline reviewer rejected the virtual source as live evidence. [Synthetic Windows rows](../../Native/input/test_recovery.py) covered the same XInput slot after reconnection, changed SDL IDs and both staggered and simultaneous pair releases.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The Windows shortcut loop and physical controller selection have no Mac verification. No original game input or stability claim.
@@ -84,6 +86,28 @@ The numeric mode skips selection and observes only the pinned pad for actions. N
 Shortcut recordings append `elapsed_us`, starting at zero and summing the intervals between samples before any camera time clamp. Live mode uses a monotonic clock. Timed live checks require 4.9–5.1 seconds of samples with increasing timestamps and gaps no larger than 100 ms. A gap failure needs a new recording.
 
 The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index. Append `pick` for the two-pad virtual trial. Both outputs are labeled `SDL_virtual`.
+
+### Integrated host recovery
+
+After the [eight trials](EVE_CHECKLIST.md), use the same approved private shortcut for one additional run per backend. This mode exercises the [automatic drivers](CONTROLLER_SESSION.md#driver-entry-point) and the real headless pause menu. It does not launch a game. Allow up to 60 seconds. Change only the shortcut options, keeping the same controller, layout and backend-specific output folder.
+
+```text
+--xinput --recover "H:\Controls Trials"
+--sdl --recover "H:\SDL Trials"
+```
+
+1. Center the pad. Tap south once to pick it. Release fully and wait half a second. Tap south again for Resume. Leave a short neutral gap between gestures.
+2. Hold Select, add Start after half a second and keep both down for about two seconds. Release both. Tap south to Resume. Stop on any keyboard popup, mode change or duplicate input.
+3. With all controls at rest, disconnect the test pad only. Wait two seconds and reconnect it. Once it is ready, repeat the two separate south taps to pick and Resume.
+4. Tap Select alone, release and leave the pad centered. The monitor ends half a second after Mission. Record whether the keyboard appeared throughout. Restore the saved shortcut settings after testing or on failure.
+
+Use the actual folder and observation (`absent`, `seen` or `unobserved`). A timeout or recording error leaves `recovery.partial`. Keep it locally for diagnosis. A completed file still needs review.
+
+```powershell
+python Native/input/check_recovery.py 'H:\Controls Trials\pad-123\recovery.csv' --keyboard absent
+```
+
+The [checker](../../Native/input/check_recovery.py) requires two picks separated by loss, three explicit Resumes, no simulation on those confirmations or while paused, at least one second of sampled pair overlap, Mission only on the final release and half a second of quiet afterward. It checks the selected button snapshots and host outputs. Gaps over 100 ms while a pad is selected invalidate the recording. The device ID may change after loss. Observe physical disconnection and the effective layout separately. Some virtual endpoints may stay connected, in which case the trial cannot establish recovery. No trace establishes physical identity or keyboard visibility. The eight-run reviewer does not use this additional file.
 
 ### Clint's eyes-on Play-Test
 

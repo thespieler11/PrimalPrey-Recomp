@@ -20,6 +20,7 @@ void ControllerHost::setInterrupted(Interruption reason, bool present) {
     interruptions_.set(index(reason), present);
     if (blocked() == wasBlocked) return;
     picker_.reset();
+    sampledButtons_.reset();
     if (session_) {
         session_->setActive(!blocked());
         menu_.update(*session_, {}); // discard an interrupted draft immediately
@@ -58,6 +59,8 @@ bool ControllerHost::invalidate(Device device) {
 
 std::optional<ControllerFrame> ControllerHost::update(Device source, Pad pad, float seconds) {
     if (!session_ || !session_->accepts(source)) return {};
+    if (pad.connected && !blocked()) sampledButtons_ = pad.buttons;
+    else sampledButtons_.reset();
     const bool wasPaused = session_->paused();
     const auto frame = session_->update(source, pad, seconds);
     menu_.update(*session_, frame);

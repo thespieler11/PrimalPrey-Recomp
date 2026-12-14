@@ -2,7 +2,7 @@
 
 ## Verified
 
-The [eight-run reviewer](../../Native/input/check_trials.py) passed synthetic XInput and SDL sets on Mac. Two virtual SDL pads exercised the picker. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate.
+The [eight-run reviewer](../../Native/input/check_trials.py) passed synthetic XInput and SDL sets on Mac. Virtual SDL pads exercised selection, Pause and reconnect. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate.
 
 ## Not verified
 
@@ -15,4 +15,5 @@ Windows builds of these changes, actual pad identity, effective Steam bindings a
 - [ ] **Five launches** — Select alone, Start alone, Select then add Start, Start then add Select, both together. Hold each pair for about two seconds. Expect Mission once on standalone Select release, Pause once for every Start trial and no other session action. Watch Steam throughout.
 - [ ] **Three launches** — Slowly squeeze LT, add RT, release LT then RT. Separately sweep each stick from center to up, clockwise around the rim back to up, then center. Keep the other controls at rest.
 - [ ] Enter each `pad-…` folder and keyboard result (`absent`, `seen` or `unobserved`) immediately. Review with `python Native/input/check_trials.py "H:\Controls Trials\trials.csv"`. Repeat in a separate folder with `--sdl` and the same pad. Keep results separate.
-- [ ] Restore the saved layout, override and launch options even after a failure. Report build, pad model, connection, layout, backend, slot or ordinal, run IDs and first failure. Retain partial runs locally. Recheck launcher transitions and disconnect → pause → neutral → explicit Resume only in a future approved host.
+- [ ] **One recovery launch per backend** — Use [`--recover`](MONITOR.md#integrated-host-recovery). Tap south twice with a pause between taps for pick and Resume. Hold Select, add Start for two seconds, release, then tap south. Disconnect at rest and reconnect. Repeat the two south taps, then tap Select alone. Check `recovery.csv` with the actual keyboard observation.
+- [ ] Restore the saved layout, override and launch options even after a failure. Report build, pad model, connection, layout, backend, slot or ordinal, run IDs and first failure. Retain partial runs locally. Launcher transitions and gameplay still need a separately approved test.

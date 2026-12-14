@@ -13,6 +13,9 @@ public:
     explicit ControllerHost(Backend backend, ControlsMenu menu = {},
                             ControllerProfile profile = ControllerProfile{});
     std::optional<Device> selected() const;
+    // Selected pad's last digital snapshot for diagnostics. No sample on a
+    // pick, a lost selection or while blocked. Never use this for dispatch.
+    const std::optional<Buttons>& sampledButtons() const { return sampledButtons_; }
     bool blocked() const { return interruptions_.any(); }
     bool paused() const { return !session_ || session_->paused(); }
     const ControlsMenu& menu() const { return menu_; }
@@ -36,6 +39,7 @@ public:
 private:
     Backend backend_;
     ControllerPicker picker_;
+    std::optional<Buttons> sampledButtons_;
     ControlsMenu menu_;
     ControllerProfile initial_;
     std::optional<ControllerSession> session_;

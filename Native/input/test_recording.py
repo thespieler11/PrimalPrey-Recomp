@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from check_trials import check_run
+from check_recovery import check_sequence, read_capture, review
 
 MONITOR = None
 ARCHIVE = Path(__file__).resolve().parents[2] / "Docs/controls/evidence/virtual.csv"
@@ -18,6 +19,42 @@ def read(path):
 
 
 class RecordingTests(unittest.TestCase):
+    def test_integrated_recovery(self):
+        if MONITOR is None:
+            self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
+        parent = Path(tempfile.mkdtemp(prefix="recovery ", dir=Path.cwd()))
+        result = subprocess.run([MONITOR, "--virtual", "--recover", parent],
+                                check=True, capture_output=True)
+        self.assertEqual(result.stdout, b"")
+        path, = parent.glob("pad-*/recovery.csv")
+        rows = read_capture(path)
+        self.assertEqual(len(rows), 246)
+        devices, duration = check_sequence(rows, "SDL_virtual")
+        self.assertNotEqual(*devices)
+        self.assertEqual(duration, 1_280_000)
+        for keyboard, message in [("absent", "live host"), ("seen", "stop testing"),
+                                  ("unobserved", "explicit keyboard")]:
+            with self.assertRaisesRegex(ValueError, message):
+                review(path, keyboard)
+        for step, key, bad in [
+            (15, "frame", "1"), (40, "paused", "0"), (45, "frame", "1"),
+            (49, "elapsed_us", "0"), (50, "pressed_hex", "200"),
+            (60, "buttons_hex", "0"), (65, "buttons_hex", "31"),
+            (100, "held_hex", "800"), (110, "page", "2"), (120, "paused", "1"),
+            (130, "device_id", "33"), (141, "frame", "1"), (170, "buttons_hex", "1"),
+            (230, "pressed_hex", "200"), (230, "buttons_hex", "1"),
+            (180, "frame", "1"), (201, "motion", "1"), (220, "pressed_hex", "0"),
+        ]:
+            with self.subTest(step=step, key=key), self.assertRaises(ValueError):
+                changed = rows.copy()
+                changed[step] = dict(rows[step], **{key: bad})
+                check_sequence(changed, "SDL_virtual")
+        with self.assertRaisesRegex(ValueError, "half a second"):
+            check_sequence(rows[:-1], "SDL_virtual")
+        with self.assertRaisesRegex(ValueError, "one second"):
+            check_sequence([dict(row, elapsed_us=str(i * 10000)) for i, row in enumerate(rows)],
+                           "SDL_virtual")
+
     def test_two_pad_selection(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
