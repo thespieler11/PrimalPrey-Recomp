@@ -38,6 +38,10 @@ def landmarks(path):
 
 
 def saved_camera(path):
+    return saved_parameters(path)[0]
+
+
+def saved_parameters(path):
     """Only the known incident frame reconstructed by ENGINE, never a generic unwind."""
     data = path.read_bytes()
     if sha256(data).hexdigest() != DUMP:
@@ -59,7 +63,7 @@ def saved_camera(path):
             values = [local(k, "f")[0] for k in (0x24, 0x78, 0x7c, 0x84)]
             print("Saved parser rectangles and layout rectangle", rects)
             print("Saved four parser parameters", values, "layout angle", local(0x54, "f")[0])
-            return values[0]
+            return tuple(values)
     raise ValueError("layout frame unavailable")
 
 

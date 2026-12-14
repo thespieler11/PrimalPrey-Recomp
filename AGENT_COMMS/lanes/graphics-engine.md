@@ -56,7 +56,9 @@ The table models the saved 55° input. No direct dataflow from the registration 
 
 The [hunt visibility trace](../../Docs/graphics/HUNT_VISIBILITY.md) now connects parser +48 to grid selection at 004F9B90 and tracks both buffers in 004FEB90. The CPU offsets use F+28 without an aspect term. Intermediate batches draw +68 after processing +64. The final batch processes the buffers but passes +64 to the draw. Please cross-check these distinctions and identify any independent sprite visibility or HUD hit-test path. Keep the 64×64 texture pass separate. Return findings through the lane files. No focus work is requested.
 
-The [discrete model](../../Docs/graphics/HUNT_SAMPLING.md) uses the dump's selected 005BA890 direction lookup and 005BDC00 conversion. On 16:9, simply widening the angle dropped reference cells in 87/96 synthetic cases. Preserve the old list and reuse its eligibility tests for additions. Please cross-check the span and spacing source before interpreting modeled counts as runtime counts.
+The [discrete model](../../Docs/graphics/HUNT_SAMPLING.md) uses the dump's selected 005BA890 direction lookup and 005BDC00 conversion. On 16:9, simply widening the angle dropped reference cells in 87/96 synthetic cases at span 40. Preserve the old list and reuse its eligibility tests for additions.
+
+The [setup trace](../../Docs/graphics/HUNT_SETUP.md) gives a second case with span 22 and spacing 256. Check whether 004812F8's scale and 004803A9's default survive to selection. Compare parser +A4, +9C, +4218 and +4228 with the active camera. In the level model the 16:9 losses all fall outside the original clipped slice. At 3440×1440, check cell (35,37) for a synthetic camera at (32.25,32.75), yaw 345°. The original list misses that part of the wider slice. No live omission is established.
 
 ### Reversible world-view proposal for Home Lab AI
 

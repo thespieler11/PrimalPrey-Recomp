@@ -13,6 +13,8 @@
 - Overnight · Started on `a217683`, already containing main `b942209`. Gaming check returned `NOT_GAMING`. [Hunt visibility](../../Docs/graphics/HUNT_VISIBILITY.md) traces the CPU selection and the two draw-buffer arguments. Six offline tests passed including 1,152 modeled coverage comparisons. Created the local diagnostic `Docs/graphics/samples/hunt-grid.png`. No game, Unity, live capture or configuration change.
 - Overnight · [Discrete sampling](../../Docs/graphics/HUNT_SAMPLING.md) uses the recorded direction table and conversion dispatch on synthetic grids. The 16:9 angle-only sweep dropped cells in 87 of 96 views. The ordered union retained all original entries. Five sampling tests passed. Local diagnostic `Docs/graphics/samples/hunt-cells.png` shows one matched comparison. No gameplay inference.
 
+- Overnight · [Setup and depth](../../Docs/graphics/HUNT_SETUP.md) traces the scale setter and default span. Both hunt headers imply spacing 256 on this path. At span 22 none of the 75/96 modeled 16:9 losses touched the original level slice. The wider 3440×1440 slice needed an extra cell in one view. ENGINE has the position and yaw for cross-check. No deployment.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

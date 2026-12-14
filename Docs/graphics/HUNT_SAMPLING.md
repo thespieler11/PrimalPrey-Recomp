@@ -15,6 +15,8 @@ The [continuous model](HUNT_VISIBILITY.md) measured the area of a proposed enlar
 
 ### Comparison
 
+The [setup and depth check](HUNT_SETUP.md) repeats this experiment at the constructor-derived span of 22. It distinguishes losses anywhere in the grid from cells touching a level camera's near-to-far footprint.
+
 Use 55° from the saved parser values, synthetic span 40, the four positions (32,32), (32.25,32.75), (32.5,32.5), (32.99,32.01) and headings from 0° to 345° at 15° intervals. The reference produced 338–350 distinct cells. The comparison substitutes the [Hor+ angle](../../AGENT_COMMS/lanes/graphics-engine.md) at the grid calculation only. Each case compares its own reference and proposed sets.
 
 | Viewport | Cases dropping cells / 96 | Cases losing an original-angle center / 96 | Largest loss in one view | Peak retained union |

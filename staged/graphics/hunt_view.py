@@ -38,6 +38,7 @@ def verify_image(path):
     expect(read(0x4fed6d, "B"), 0x57, "mid-batch buffer argument")
     expect(read(0x500cf9, "B"), 0x56, "last-batch buffer argument")
     print("Verified parser dispatch, grid constants, buffer formats and submission sites.")
+    return data
 
 
 @dataclass(frozen=True)
