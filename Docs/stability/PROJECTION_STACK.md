@@ -86,6 +86,22 @@ I independently scanned all 8,388,609 rounded scale magnitudes from 2³⁰ throu
 
 A third case with [300,303] and Tx = −100 reduced twelve grid candidates to three across both signs. These are arithmetic controls. No December origin, scale or model has been recovered here.
 
+### Separate the polygons without estimating the origin
+
+**The X endpoints alone can force a visit boundary.** Require both active box copies to agree, especially X at 001AFB30 and 001AFB3C against 001AFB48 and 001AFB54. If both X endpoints have the same nonzero sign and the larger magnitude is at most 32 times the smaller, the [published prior polygon](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) and 608 cannot come from one unchanged emitter under the assumptions below. This test uses neither a former builder local nor a bound on the origin. The [reader](../../incident.py) checks the direction, frame and available math dispatch as before.
+
+- With **607 confirmed**, valid local IDs and separate unchanged visit ranges, 608 must begin a visit. This applies even with more than two visits. A group change in the same visit cannot change the dimension.
+- With **607 rejected**, the last nonempty polygon can be older. Do not infer a boundary at 608. If the polygon came from this draw with exactly two visits and 608 in the child, use the [distinct final root IDs](MODEL_REMAP.md#what-if-607-was-rejected-in-x) subset.
+- Missing or conflicting evidence, endpoints straddling zero or a ratio above 32 give no result from this test. The origin-based checks remain separate.
+
+**Why this works.** Assume a common dimension, the reviewed pure X rotation, binary32 source positions inside the prepass box for both polygons, normal finite arithmetic or exact zero, nearest-even x87 precision of 24, 53 or 64 bits, and wide conversion retaining the low dword. Put u = 2⁻²⁴. A negative scale cannot produce 25 by wrapping since even the largest clamped product falls short of 2³² − 25. A positive doubled scale K must reach the [third X spill](PROJECTION_PRECISION.md#one-conversion-test-can-exclude-both-x-dimension-signs), 2,149,720,320, and K ≤ 2³².
+
+Let p be the running product of source X and the matrix coefficient before adding Tx. The first two old outputs demand 25 and 26 after truncation. The third incident X needs a normalized value above 0.5005 even with maximal K. Clamping at the top can only increase the required pre-clamp input. Before rounding the addition, the two small p + Tx values differ by **less than 9.4 × 10⁻¹⁰**, and each differs from the large one by **more than 0.5**. To reproduce the bounds, enclose the small sums in [25 / (K(1+u)⁴), 27 / (K(1−u)⁴)] and the large one from below by 2,149,720,320 / (K(1+u)⁴). Four factors cover the addition, normalized spill, product and scaled spill. The [rational test](test_clip_axis.py) uses K ≥ 2,149,720,320 / (1+u)².
+
+Translation cancels in these differences. All p have the same sign with magnitude ratio at most 32(1+u)/(1−u). The smallest magnitude must exceed 0.5 / (32(1+u)/(1−u) − 1), greater than 1/64. At 24 bits distinct products here are spaced by at least 2⁻²⁹. At 53 or 64 bits the product of two binary32 values is exact. Distinct source magnitudes differ by at least u times the smaller, so the product gap exceeds 9.6 × 10⁻¹⁰. Both gaps are too large. Equal products cannot give two different truncations.
+
+I checked the inequalities with exact rational arithmetic and the reader with synthetic bounds [−32,−1] and [−33,−1] after removing the former origin. Only the first triggered this decision. The actual December bounds remain unknown here.
+
 ### If only the active box survives
 
 **The two copies at 001AFB30 and 001AFB48 can still test X without any old builder locals.** When both translation checks fail for lack of usable operands, the reader tests the active frame and direction again. The X endpoints a and b must have the same sign and lie within a factor of two of each other. The additional assumption is that the unknown origin O has their sign and lies within a factor of two of **each**. It may be outside the box. This assumption is unverified. No conflict between recovered translations is resolved by this fallback.

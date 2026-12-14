@@ -603,6 +603,7 @@ def translation_checks(tx, ty, prior_matches, ordinal=607):
 def projection_evidence(caller, captured, context, index, points, previous):
     """Return a checked source X transform only when corroborating checks permit it."""
     from Docs.stability.clip_axis import SSE_METHODS, axis_report, box_report, dispatch_check
+    from Docs.stability.clip_axis import separates_previous
     matches, conflicts = dispatch_check(captured)
     print(f'Captured projection methods matching SSE setup {matches}/{len(SSE_METHODS)}')
     if conflicts:
@@ -621,11 +622,9 @@ def projection_evidence(caller, captured, context, index, points, previous):
     for line in lines:
         print(line)
     axis = stack_x_axis(caller, captured)
-    fallback = None
-    if axis is None and stack is None and translation is None:
-        frame = axis_frame(caller, captured)
-        if frame is not None:
-            fallback = frame[1][0::3]
+    frame = axis_frame(caller, captured)
+    bounds = frame[1][0::3] if frame is not None else None
+    fallback = bounds if axis is None and stack is None and translation is None else None
     if axis is None:
         print('No independent X reconstruction from direction, origin, box and spans')
     elif ((stack is not None and translation is None)
@@ -640,6 +639,14 @@ def projection_evidence(caller, captured, context, index, points, previous):
                                       (-2145246976, 1109699328)]:
             raise ValueError('Recheck projection bounds for changed points')
         ordinal, pairs = previous or (None, None)
+        if bounds and pairs == DECEMBER_PREVIOUS and separates_previous(*bounds):
+            label = 'Last nonempty polygon' if ordinal is None else str(ordinal)
+            print(f'Active X endpoints {bounds} separate {label} from 608 without an origin '
+                  'estimate, under both 24-bit and wide projection assumptions')
+            if ordinal == 607:
+                print('Under those assumptions 608 must start a visit. Check the archive boundary subset.')
+            else:
+                print('Ordinal unknown. With two visits compare rejected 607 and distinct final root IDs.')
         if axis is not None:
             for line in axis_report(axis):
                 print(line)
@@ -930,6 +937,8 @@ def analyze(lab=LAB, heap=None):
     print('Only the four-word X reconstruction requires surviving origin and extrema.')
     print('X source tests also require the same marked vertices, box and source stream')
     print('at prepass and emission. Fitting ranges do not identify a live dimension.')
+    print('The endpoint separation test needs both polygons inside the same source box,')
+    print('normal binary32 inputs and nearest-even 24-bit or wider x87 arithmetic.')
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('Growth exclusions require intact scan locals, normal list resets and successful allocation.')

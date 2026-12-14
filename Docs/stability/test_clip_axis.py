@@ -115,3 +115,29 @@ class ActiveBoxTests(TestCase):
         self.assertIn('too fine', report(10, 11))
         for a, b in ((-1, 1), (0, 1), (1, 3), (1, 1)):
             self.assertIn('No active-box X bound', report(a, b))
+
+
+class EndpointSeparationTests(TestCase):
+    def test_only_one_sign_and_ratio_at_most_32(self):
+        from clip_axis import separates_previous
+        for a, b in ((1, 32), (-32, -1), (3, 4), (-400, -398), (2**-126, 2**-121)):
+            self.assertTrue(separates_previous(a, b))
+        for a, b in ((1, 32+2**-18), (-33, -1), (-1, 1), (0, 1), (1, 1),
+                     (2, 1), (2**-127, 2**-126), (1, float('inf'))):
+            self.assertFalse(separates_previous(a, b))
+
+    def test_required_spacing_with_rounding_slack(self):
+        # Independent rational bounds. Include an extra binary32 rounding
+        # at both the normalized spill and the scaled X spill.
+        from fractions import Fraction as F
+        u = F(1, 2**24)
+        scale_min = F(POINTS[2][0] % 2**32) / (1+u)**2
+        scale_max = F(2**32)
+        small_hi = 27 / (scale_min*(1-u)**4)
+        small_lo = 25 / (scale_min*(1+u)**4)
+        large_lo = (POINTS[2][0] % 2**32) / (scale_max*(1+u)**4)
+        self.assertGreater(large_lo-small_hi, F(1, 2))
+        minimum = F(1, 2) / (32*(1+u)/(1-u)-1)
+        self.assertGreater(minimum, F(1, 64))
+        self.assertLess(small_hi-small_lo, minimum*u)
+        self.assertLess(small_hi-small_lo, F(1, 2**29))

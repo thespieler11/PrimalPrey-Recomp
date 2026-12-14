@@ -137,6 +137,20 @@ def scale_ranges(scales):
             yield f'Possible signed child +22C for rounded scale {scale} is {lo}..{hi} inclusive'
 
 
+def separates_previous(a, b):
+    """A necessary spacing test for the published 25, 26 and corner three.
+
+    Under pure X rotation the products x*S have one common sign here.
+    To span more than 0.5 with a source ratio <= 32, the smaller
+    magnitude must exceed 0.5/31 (up to the product rounding). Then
+    distinct products are too far apart to truncate to both 25 and 26.
+    Neither the origin nor Tx is needed. See PROJECTION_STACK.md.
+    """
+    return (a < b and a*b > 0 and max(abs(a), abs(b)) <= 32*min(abs(a), abs(b))
+            and all(isfinite(v) and 2**-126 <= abs(v) <= from_bits(0x7f7fffff) and f32(v) == v
+                    for v in (a, b)))
+
+
 def box_translations(a, b):
     """Outer bound using only the two active X endpoints.
 

@@ -663,3 +663,16 @@ class AxisStackTests(TestCase):
         lines = report()
         self.assertIn('Withholding SSE', lines)
         self.assertNotIn('Active-box', lines)
+
+    def test_split_even_when_origin_fallback_and_old_locals_fail(self):
+        import struct
+        del self.data[0x1AF9B0]
+        for addr in (0x1AFB30, 0x1AFB48):
+            self.data[addr] = struct.pack('<6f', -32, 2, 1, -1, 6, 3)
+        axis, text = self.report()
+        self.assertIsNone(axis)
+        self.assertIn('608 must start a visit', text)
+        self.assertIn('No active-box X bound', text)
+        for addr in (0x1AFB30, 0x1AFB48):
+            self.data[addr] = struct.pack('<6f', -33, 2, 1, -1, 6, 3)
+        self.assertNotIn('608 must start a visit', self.report()[1])
