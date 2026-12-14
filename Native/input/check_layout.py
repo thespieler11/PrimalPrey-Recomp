@@ -54,10 +54,13 @@ def expect(ok, why):
         raise ValueError(why)
 
 
+VDF_TOKENS = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]|\S')
+
+
 def mappings(text):
     """Read the quoted KeyValues subset in the staged and stock Xbox templates."""
     expect("\0" not in text, "Unexpected NUL in VDF")
-    tokens = re.findall(r'"(?:[^"\\]|\\.)*"|[{}]|\S', text.lstrip("\ufeff"))
+    tokens = VDF_TOKENS.findall(text.lstrip("\ufeff"))
     stack = [{}]
     key = None
     for token in tokens:

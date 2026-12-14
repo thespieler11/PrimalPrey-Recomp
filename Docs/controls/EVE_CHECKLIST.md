@@ -6,7 +6,7 @@ The [eight-run reviewer](../../Native/input/check_trials.py) passed synthetic XI
 
 ## Not verified
 
-Windows builds of these changes, actual pad identity, effective Steam bindings and keyboard visibility remain open. **Stop on any keyboard popup, duplicate input or unexpected mode change.** Keep controller mode throughout. No game or Phase 1 run here.
+Windows builds of these changes, actual pad identity, effective Steam bindings and keyboard visibility remain open. **Stop on any keyboard popup, duplicate input or unexpected mode change.** For a popup, inspect [private layout copies](../../staged/controls/steam/README.md#locating-commands-in-a-separate-layout) offline. Keep controller mode throughout. No game or Phase 1 run here.
 
 ## Assumptions
 

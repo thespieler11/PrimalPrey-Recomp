@@ -3,6 +3,7 @@ import hashlib
 import io
 import unittest
 
+from inspect_chords import inspect
 from check_layout import STAGE, check_bindings, check_candidate, mappings, validate
 
 
@@ -45,6 +46,31 @@ class LayoutTests(unittest.TestCase):
                 check_candidate(text.encode())
             self.assertIn(f"{hint.upper()} on line {line}", str(caught.exception))
             self.assertNotIn("personal", str(caught.exception))
+
+    def test_chord_copy(self):
+        self.assertEqual(inspect(self.layout.encode()), (16, []))
+        for button in ("button_escape", "button_menu", "button_x"):
+            text = self.layout.replace('"button_menu"', f'"{button}"')
+            text = text.replace('"Full_Press"', '"Long_Press"').replace(
+                '"xinput_button select"', '"xinput_button select" "binding" "controller_action show_keyboard private"')
+            line = text[:text.index("show_keyboard")].count("\n") + 1
+            data = text.replace("\n", "\r\n").encode("utf-8-sig")
+            self.assertEqual(inspect(data), (17, [(line, button, "long_press", "SHOW_KEYBOARD")]))
+            with self.assertRaises(ValueError):
+                check_candidate(data)  # never relax the strict per-game check
+
+    def test_chord_privacy_and_format(self):
+        text = self.layout.replace('"button_menu"', '"personal name"').replace(
+            '"xinput_button select"', '"key_press PRIVATE" "binding" "mouse_button LEFT"')
+        text = text.replace('"Primal Prey"', '"SHOW_KEYBOARD in a title"')
+        count, hits = inspect(text.encode())
+        self.assertEqual(count, 17)
+        self.assertEqual([h[1:] for h in hits], [("unknown", "full_press", cmd)
+                                                for cmd in ("KEY_PRESS", "MOUSE_BUTTON")])
+        for bad in ('"controller_mappings" {}', '"private" {}', text + '}', text + ' "key"',
+                    text + '\0', text + ' "key" "value"', text + ' // comment'):
+            with self.assertRaises(ValueError):
+                inspect(bad.encode())
 
     def test_output_mutations(self):
         for original in ("select", "start", "A", "JOYSTICK_RIGHT", "TRIGGER_LEFT"):
