@@ -200,6 +200,11 @@ void trial() {
         event.type = type;
         refused([&] { picker.observe(event); });
     }
+    picker.repick();
+    refused([&] { picker.observe(tap); }); // secondary pad during the next pick
+    CHECK(!picker.update(read(false, false)));
+    CHECK(!picker.update(read(false, true)));
+    CHECK(picker.update(read(false, false)) == 1);
     const SDL_JoystickID reversed[] = {ids[1], ids[0]};
     refused([&] { handles.read(reversed, 2); });
     second.close();
@@ -212,6 +217,19 @@ void trial() {
     CHECK(!slots.update(pads));
     pads[1].pad = buttons(0);
     CHECK(slots.update(pads) == 1 && std::string(slots.phase()) == "slot_3");
+    slots.repick();
+    pads[1].pad = buttons(xinputMasks[index(Control::South)]);
+    CHECK(!slots.update(pads)); // held through the boundary cannot start a new recording
+    pads[1].pad = buttons(0);
+    CHECK(!slots.update(pads));
+    pads[0].pad = buttons(xinputMasks[index(Control::South)]);
+    refused([&] { slots.update(pads); });
+    pads[0].pad = buttons(0);
+    pads[1].pad = buttons(xinputMasks[index(Control::South)]);
+    CHECK(!slots.update(pads));
+    pads[1].pad = buttons(0);
+    CHECK(slots.update(pads) == 1);
+    slots.repick();
     pads[1].device.id = 2;
     refused([&] { slots.update(pads); });
     pads.pop_back();

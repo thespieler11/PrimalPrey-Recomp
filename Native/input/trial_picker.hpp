@@ -61,6 +61,14 @@ class TrialPicker {
 public:
     explicit TrialPicker(Backend backend) : picker_(backend) {}
 
+    // Between series trials retain the original roster and all checks on
+    // resting pads. Require another neutral, South down and South release.
+    void repick() {
+        if (!chosen_) throw std::runtime_error("No controller picked in previous trial");
+        picker_.reset();
+        waiting_ = true;
+    }
+
     std::optional<std::size_t> update(const std::vector<PadSource>& pads) {
         if (pads.size() > 4) throw std::runtime_error("Trial supports at most four endpoints");
         for (const auto& source : pads)
@@ -87,6 +95,14 @@ public:
                 throw std::runtime_error("Another controller active during trial");
             roster_[i].pad = p;
         }
+        if (waiting_) {
+            const auto result = picker_.update(pads);
+            if (picker_.ambiguous()) throw std::runtime_error("Expected South alone between trials");
+            if (!result) return {};
+            if (result->id != roster_[*chosen_].device.id)
+                throw std::runtime_error("Controller changed between trials");
+            waiting_ = false;
+        }
         return chosen_;
     }
     void observe(const SDL_Event& event) {
@@ -103,17 +119,18 @@ public:
             throw std::runtime_error("Unknown controller sent axis input during trial");
         }
         if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return;
-        if (!chosen_) {
+        if (chosen_ && event.gbutton.which != roster_[*chosen_].device.id)
+            throw std::runtime_error("Another controller sent a button event during trial");
+        if (!chosen_ || waiting_) {
             picker_.observePress({Backend::SDL3, event.gbutton.which},
                                  event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
             if (picker_.ambiguous()) throw std::runtime_error("Ambiguous button events during selection");
-        } else if (event.gbutton.which != roster_[*chosen_].device.id) {
-            throw std::runtime_error("Another controller sent a button event during trial");
         }
     }
     const char* phase() const { return phase_.c_str(); }
 private:
     ControllerPicker picker_;
+    bool waiting_ = false;
     std::optional<std::size_t> chosen_;
     std::vector<PadSource> roster_;
     std::string phase_;

@@ -43,12 +43,12 @@ class Recording {
     std::string name;
 public:
     std::ofstream file;
-    explicit Recording(const char* parent, const char* stem = "input") : name(stem) {
+    explicit Recording(const char* parent, const char* stem = "input", int sequence = 0) : name(stem) {
         namespace fs = std::filesystem;
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         require(fs::is_directory(parent), "Expected an existing recording directory");
-        run = fs::path(parent) / ("pad-" + std::to_string(stamp));
+        run = fs::path(parent) / ("pad-" + std::to_string(sequence ? sequence : stamp));
         require(fs::create_directory(run), "Run directory already exists");
         file.exceptions(std::ios::badbit | std::ios::failbit);
         file.open(run / (name + ".partial"), std::ios::binary);
@@ -503,13 +503,13 @@ void exercise(Monitor& monitor) {
 class PickedRecording {
     using Clock = std::chrono::steady_clock;
     Monitor& monitor;
-    TrialPicker picker;
+    TrialPicker& picker;
     Clock::time_point previous, end;
     const std::chrono::seconds duration;
     int step = 0;
 public:
-    PickedRecording(Monitor& output, Backend backend, Clock::time_point now, bool sweep)
-        : monitor(output), picker(backend), previous(now), end(now + std::chrono::seconds(10)),
+    PickedRecording(Monitor& output, TrialPicker& selection, Clock::time_point now, bool sweep)
+        : monitor(output), picker(selection), previous(now), end(now + std::chrono::seconds(10)),
           duration(sweep ? 20 : 5) {}
     bool pending(Clock::time_point now) const { return now < end; }
     void handleEvent(const SDL_Event& event) {
@@ -576,16 +576,23 @@ struct SyntheticSlot {
     }
 };
 
-void virtualPicked(Monitor& monitor, const std::string& pattern) {
-    DiagnosticSDL first(true);
+struct VirtualTrials {
+    DiagnosticSDL first{true};
     DiagnosticPad second;
-    first.attach();
-    second.attach();
-    const SDL_JoystickID ids[] = {first.virtualId, second.virtualId};
     SDLTrialPads handles;
+    TrialPicker picker{Backend::SDL3};
+    VirtualTrials() {
+        first.attach();
+        second.attach();
+    }
+    void record(Monitor& monitor, const std::string& pattern);
+};
+
+void VirtualTrials::record(Monitor& monitor, const std::string& pattern) {
+    const SDL_JoystickID ids[] = {first.virtualId, second.virtualId};
     auto now = std::chrono::steady_clock::time_point{};
     const bool sweep = pattern == "buttons";
-    PickedRecording trial(monitor, Backend::SDL3, now, sweep);
+    PickedRecording trial(monitor, picker, now, sweep);
     for (auto* pad : {first.device, second.device}) {
         auto* j = SDL_GetGamepadJoystick(pad);
         require(j && SDL_IsJoystickVirtual(SDL_GetJoystickID(j)), "Expected a virtual gamepad");
@@ -826,15 +833,22 @@ void recovery(const char* directory, bool fixture, bool sdl) {
 }
 
 #ifdef _WIN32
-void recordPicked(Monitor& monitor, bool useSDL, bool sweep) {
-    using Clock = std::chrono::steady_clock;
+struct LiveTrials {
     std::unique_ptr<DiagnosticSDL> session;
-    if (useSDL) session = std::make_unique<DiagnosticSDL>(true);
     SDLTrialPads handles;
-    PickedRecording trial(monitor, useSDL ? Backend::SDL3 : Backend::XInput, Clock::now(), sweep);
+    TrialPicker picker;
+    explicit LiveTrials(bool useSDL) : picker(useSDL ? Backend::SDL3 : Backend::XInput) {
+        if (useSDL) session = std::make_unique<DiagnosticSDL>(true);
+    }
+    void record(Monitor& monitor, bool sweep);
+};
+
+void LiveTrials::record(Monitor& monitor, bool sweep) {
+    using Clock = std::chrono::steady_clock;
+    PickedRecording trial(monitor, picker, Clock::now(), sweep);
     while (trial.pending(Clock::now())) {
         std::vector<PadSource> samples;
-        if (useSDL) {
+        if (session) {
             drainTrial(trial);
             int count = 0;
             std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
@@ -900,6 +914,48 @@ void live(Monitor& monitor, bool useSDL, int selected) {
     } while (Clock::now() < end);
 }
 #endif
+
+// One shortcut launch, eight independently armed sessions. The new folder
+// owns the numbered run IDs. Only an observer can fill in either verdict.
+void series(const char* directory, bool fixture, bool sdl) {
+    namespace fs = std::filesystem;
+    constexpr const char* names[] = {"select", "start", "select-first", "start-first",
+                                     "together", "triggers", "left", "right"};
+    require(fs::create_directory(directory), "Series needs a new directory");
+    std::ofstream sheet;
+    sheet.exceptions(std::ios::badbit | std::ios::failbit);
+    sheet.open(fs::path(directory) / "trials.csv");
+    sheet << "trial,run,keyboard,routing\n";
+    int sequence = 0;
+    for (auto name : names)
+        sheet << name << ",pad-" << ++sequence << ",unobserved,unobserved\n";
+    sheet << "recovery,,unobserved,unobserved\n";
+    sheet.close();
+
+    std::optional<VirtualTrials> scripted;
+    if (fixture) scripted.emplace();
+#ifdef _WIN32
+    std::optional<LiveTrials> liveTrials;
+    if (!fixture) liveTrials.emplace(sdl);
+#endif
+    sequence = 0;
+    for (auto name : names) {
+        Recording recording(directory, "input", ++sequence);
+        Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live", &recording);
+        std::cerr << name << " - press and release South alone within ten seconds\n";
+        if (scripted) {
+            if (sequence > 1) scripted->picker.repick();
+            scripted->record(monitor, name);
+        }
+#ifdef _WIN32
+        else {
+            if (sequence > 1) liveTrials->picker.repick();
+            liveTrials->record(monitor, false);
+        }
+#endif
+        recording.finish();
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -919,6 +975,11 @@ int main(int argc, char** argv) {
 #else
         require(fixture, "Only --virtual is supported here");
 #endif
+        if (argc >= 3 && std::string(argv[2]) == "--series") {
+            require(argc == 4, "Expected --series new-directory");
+            series(argv[3], fixture, sdl);
+            return 0;
+        }
         if (argc >= 3 && std::string(argv[2]) == "--recover") {
             require(argc == 4, "Expected --recover directory");
             recovery(argv[3], fixture, sdl);
@@ -935,16 +996,16 @@ int main(int argc, char** argv) {
         }
 #else
         require(fixture && (argc == 2 || (record && argc == 4) || pick),
-                "pad_monitor --virtual [--record directory [pick] | --buttons directory | --recover directory]");
+                "pad_monitor --virtual [--record directory [pick] | --buttons directory | --series new-directory | --recover directory]");
 #endif
         std::optional<Recording> recording;
         if (record) recording.emplace(argv[3], sweep ? "buttons" : "input");
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live",
                         record ? &*recording : nullptr);
-        if (fixture && pick) virtualPicked(monitor, sweep ? "buttons" : pattern);
+        if (fixture && pick) VirtualTrials{}.record(monitor, sweep ? "buttons" : pattern);
         else if (fixture) exercise(monitor);
 #ifdef _WIN32
-        else if (pick) recordPicked(monitor, sdl, sweep);
+        else if (pick) LiveTrials(sdl).record(monitor, sweep);
         else live(monitor, sdl, selected);
         if (!record && argc >= 3)
             capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);

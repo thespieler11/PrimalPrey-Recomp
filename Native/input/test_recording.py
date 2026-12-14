@@ -110,6 +110,38 @@ class RecordingTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
         self.assertEqual(list(parent.iterdir()), [path.parent])
 
+    def test_series(self):
+        if MONITOR is None:
+            self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
+        directory = Path(tempfile.mkdtemp(prefix="virtual series ", dir=Path.cwd())) / "new folder"
+        command = [MONITOR, "--virtual", "--series", directory]
+        for extra in (["pick"], ["select"], ["0"]):
+            self.assertEqual(subprocess.run(command + extra, capture_output=True).returncode, 1)
+            self.assertFalse(directory.exists())
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        sheet = directory / "trials.csv"
+        entries = read(sheet)
+        template = read(ARCHIVE.parents[3] / "staged/controls/steam/trials.csv")
+        self.assertEqual([dict(entry, run="") for entry in entries], template)
+        self.assertEqual(entries[-1]["run"], "")
+        self.assertEqual(len(set(entry["run"] for entry in entries)), 9)
+        ids = set()
+        for trial, entry in zip(ALL_TRIALS, entries):
+            self.assertEqual(entry["trial"], trial)
+            rows = read(directory / entry["run"] / "input.csv")
+            self.assertEqual(len(rows), 250)
+            self.assertEqual(check_run(trial, rows, virtual=True)[0], ("SDL_virtual", "sdl_1"))
+            ids.add(rows[0]["device_id"])
+            with self.assertRaisesRegex(ValueError, "pinned live"):
+                check_run(trial, rows)
+        self.assertEqual(len(ids), 1)
+        self.assertFalse(list(directory.rglob("*.partial")))
+        prior = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+        self.assertEqual(prior, {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()})
+
     def test_eight_patterns(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")

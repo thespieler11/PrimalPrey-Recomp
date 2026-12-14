@@ -42,6 +42,8 @@ The recovery fixture held slight movement-stick X, camera-stick Y and LT input i
 
 The [optional button sweep](#optional-button-sweep) compared 1,000 virtual SDL samples with synthetic XInput. Nine direct actions, two different wheel pages with centered cancellation and one Settings request matched. The [reviewer](../../Native/input/check_buttons.py) rejected a virtual file as live evidence. Mutation tests included a swapped wheel, action on centered release, repeated press, missing pause and an extra Start.
 
+The Mac `--virtual --series` fixture produced eight 250-sample recordings with the same SDL instance ID. Each passed its scripted gesture checks and failed live source validation. Tests also checked the generated sheet against the staged template and refused a second series in the same folder.
+
 The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. The two-sheet command matched 18 synthetic trials and rejected a second XInput set in the SDL position. A synthetic popup on the second sheet stopped the review before any trial results printed. The four-column review also stopped on a reported change of mode or duplicate input during recovery, including when the other sheet was incomplete. Single-sheet review rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
 
 ## Not verified
@@ -80,9 +82,24 @@ foreach ($mode in 'xinput','sdl','virtual') {
 
 For a specific live device append a zero-based XInput slot or SDL enumeration index (0–3) after the PNG path. Default XInput pins the first responding slot. Default SDL pins the first enumerated gamepad. Each invocation ends automatically. The native executable writes a new PNG only when given a filename. Redirect stdout to keep the CSV. `devices` is the observed live count or the fixture's presence in virtual mode. `armed` is mapper readiness. Button and action masks are hexadecimal bitsets indexed by [Control and Action](../../Native/input/input.hpp).
 
+### Eight trials in one launch
+
+For the [EVE checklist](EVE_CHECKLIST.md), use one private shortcut launch per backend for the eight five-second trials. Use a separate launch for recovery. Give each series a **new** folder under an existing parent. The monitor refuses any existing folder, even an empty one.
+
+```text
+--xinput --series "H:\Controls Trials"
+--sdl --series "H:\SDL Trials"
+```
+
+The monitor creates `trials.csv` with planned folders `pad-1` through `pad-8`. Recovery has no run ID yet. Each line starts with both observations `unobserved`. Keep the trial order handy. Watch Steam throughout, including between trials. On a keyboard popup, mode change or duplicate response, stop touching the pad, let the monitor time out and record the problem. Retain the sheet and partial files. Never continue after an adverse observation.
+
+For each row press and release south alone. Wait half a second, perform the indicated gesture, then center. Release starts a new five-second recording with a fresh mapper and controller session. The next pick opens when that recording closes. If the console is hidden, space south taps about eight seconds apart. Each pick has a ten-second timeout. A held button cannot start the next trial. The same endpoint must be picked each time and the enumerated controllers must stay in the same order. SDL retains its handles between trials.
+
+After the series, use direct observations for each row. Numbered folders are planned in advance, so check for a completed `input.csv` in each. An unfinished capture leaves a partial file and later folders may be missing. For an isolated timing or gesture mistake, retain the old run and use the [single recording](#private-shortcut-recording) with `pick` in the existing folder. Replace only that row’s run ID and record fresh observations. Keep the same pad, backend and layout. Never reuse observations. Review the first eight rows before starting recovery.
+
 ### Private shortcut recording
 
-For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory. Use `pick` to select the pad by button, or a confirmed slot or ordinal (0–3) to pin it by number. The numbers here are examples. Use the same shortcut and arguments for each of the eight isolated launches.
+For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory. Use `pick` to select the pad by button, or a confirmed slot or ordinal (0–3) to pin it by number. The numbers here are examples. This mode also supports eight separate launches if preferred.
 
 ```text
 --xinput --record "H:\Controls Trials" pick
