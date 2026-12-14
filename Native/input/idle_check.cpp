@@ -53,10 +53,13 @@ void IdleReading::finish(float spread) {
     }
 }
 
-void IdleCheck::update(const Pad& pad, const ControllerProfile& draft, float seconds) {
-    const bool westOnly = pad.buttons[index(Control::West)] && pad.buttons.count() == 1;
+void IdleCheck::update(const Pad& pad, const ControllerProfile& draft, float seconds, bool menuArmed) {
+    // A reserved button can press and release entirely between snapshots.
+    // The session disarms the menu for that poll, even when the pad looks idle.
+    const bool eligible = menuArmed && !pad.unmappedButtonHeld;
+    const bool westOnly = eligible && pad.buttons[index(Control::West)] && pad.buttons.count() == 1;
     const bool start = westReady_ && westOnly;
-    westReady_ = pad.buttons.none();
+    westReady_ = pad.buttons.none() && !pad.unmappedButtonHeld;
     if (start) {
         *this = {};
         state = IdleState::ReleaseWest;
@@ -66,7 +69,7 @@ void IdleCheck::update(const Pad& pad, const ControllerProfile& draft, float sec
     const bool first = state == IdleState::ReleaseWest;
     if (first && westOnly) return;
     const auto validStick = [](Vec v) { return std::abs(v.x) <= 1 && std::abs(v.y) <= 1; };
-    if (!pad.connected || pad.buttons.any() || !validStick(pad.left) || !validStick(pad.right) ||
+    if (!eligible || !pad.connected || pad.buttons.any() || !validStick(pad.left) || !validStick(pad.right) ||
         !(pad.lt >= 0 && pad.lt <= 1 && pad.rt >= 0 && pad.rt <= 1) ||
         !(seconds > 0 && seconds <= .1f)) {
         state = IdleState::Retry;

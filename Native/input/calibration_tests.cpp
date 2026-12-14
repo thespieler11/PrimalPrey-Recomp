@@ -135,6 +135,53 @@ void invalid() {
     std::cout << "Sweeps, invalid intervals, invalid axes, disconnection and reserved pair rejected\n";
 }
 
+void reservedCalibration() {
+    const Device source{Backend::SDL3, 1};
+    ControllerSession session(source);
+    session.setProfile(ControllerProfile{});
+    ControlsMenu menu;
+    auto tick = [&](Control button = Control::Count, bool extra = false) {
+        Pad pad;
+        pad.connected = true;
+        pad.unmappedButtonHeld = extra;
+        if (button != Control::Count) pad.buttons.set(index(button));
+        menu.update(session, session.update(source, pad, .05f));
+        require(session.paused(), "Unexpected Resume");
+    };
+    auto tap = [&](Control button) { tick(button); tick(); };
+    tick();
+    tap(Control::Down);
+    tap(Control::South);
+    for (int i = 0; i < 5; ++i) tap(Control::Up);
+    tap(Control::South);
+    require(menu.page() == Page::Test, "Test page unavailable");
+    auto state = [&] { return menu.analogTest()->idle.state; };
+    for (auto reserved : {Control::Back, Control::Start, Control::Count}) {
+        session.noteButtonPress(source, reserved);
+        session.noteButtonRelease(source, reserved);
+        tap(Control::West);
+        require(state() != IdleState::Sampling, "Reserved tap started idle calibration");
+        tap(Control::West);
+        require(state() == IdleState::Sampling, "Clean West did not start calibration");
+        session.noteButtonPress(source, reserved);
+        session.noteButtonRelease(source, reserved);
+        tick();
+        require(state() == IdleState::Retry, "Hidden tap did not interrupt calibration");
+    }
+    tick(Control::West, true);
+    tick(Control::West);
+    tick();
+    require(state() == IdleState::Retry, "Held extra button allowed calibration");
+    tap(Control::West);
+    tick(Control::Count, true);
+    require(state() == IdleState::Retry, "Held extra button counted as rest");
+    tick();
+    tap(Control::West);
+    for (int i = 0; i < 40; ++i) tick();
+    require(state() == IdleState::Complete, "Clean retry failed");
+    std::cout << "Reserved taps and held extra buttons excluded from idle calibration\n";
+}
+
 void previewSubsets() {
     const Device source{Backend::XInput, 0};
     for (bool swap : {false, true}) for (unsigned mask = 0; mask < 16; ++mask) {
@@ -192,6 +239,7 @@ void previewSubsets() {
 } // namespace
 
 int main() try {
+    reservedCalibration();
     boundaries();
     noise();
     invalid();

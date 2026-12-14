@@ -98,7 +98,8 @@ inline Control sdlTrigger(Uint8 axisId) {
 // button changes and trigger travel with the next snapshot. Return true only on lost selection.
 template<class Target>
 bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
-    if (!session.selected() && rawSDLGuidePress(event)) {
+    if (event.type == SDL_EVENT_JOYSTICK_BUTTON_DOWN &&
+        (!session.selected() || session.paused()) && rawSDLGuidePress(event)) {
         session.noteButtonPress({Backend::SDL3, event.jbutton.which}, Control::Count);
         return false;
     }
@@ -121,8 +122,8 @@ bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
     const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     if (!down && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) return handleSDLDeviceEvent(session, event);
     const Device source{Backend::SDL3, event.gbutton.which};
-    // Even an unmapped button (e.g. Guide) disqualifies an isolated South
-    // gesture. ControllerSession ignores controls outside its digital range.
+    // Unmapped buttons veto isolated picks and menu commands. They have
+    // no binding in gameplay.
     const auto id = event.gbutton.button;
     const auto button = id < sdlControls.size() ? sdlControls[id] : Control::Count;
     if (down) session.noteButtonPress(source, button);

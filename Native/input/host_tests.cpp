@@ -87,6 +87,49 @@ void reservedMenuButtons() {
     }
 }
 
+void protectedDraft() {
+    const Device selected{Backend::SDL3, 1}, secondary{Backend::SDL3, 2};
+    ControllerHost host(Backend::SDL3);
+    choose(host, selected);
+    auto tick = [&](Control key = Control::Count, bool extra = false) {
+        auto pad = sample(key);
+        pad.unmappedButtonHeld = extra;
+        CHECK(!host.update(selected, pad, dt) && host.paused());
+    };
+    auto tap = [&](Control key) { tick(key); tick(); };
+    tick();
+    tap(Control::Down);
+    tap(south);
+    tap(Control::Right);
+    tap(Control::Up);
+    tap(Control::Up);
+    auto unchanged = [&] {
+        CHECK(host.menu().page() == Page::Controls && host.menu().row() == index(SettingsRow::Apply));
+        CHECK(host.menu().draft().sticks.moveDeadzone == .21f && host.profile().sticks.moveDeadzone == .20f);
+    };
+    unchanged();
+    for (auto key : {south, Control::Down, Control::East}) {
+        tick(key, true);
+        tick(key); // letting go of Guide alone cannot confirm, navigate or discard
+        tick();
+        unchanged();
+        for (auto reserved : {Control::Start, Control::Back, Control::Count}) {
+            host.noteButtonPress(selected, reserved);
+            host.noteButtonRelease(selected, reserved);
+            tap(key);
+            unchanged();
+        }
+    }
+    // A different endpoint's event cannot block a deliberate clean Apply.
+    host.noteButtonPress(secondary, Control::Count);
+    tap(south);
+    CHECK(host.menu().page() == Page::Pause && host.profile().sticks.moveDeadzone == .21f);
+    // A fresh Guide + South on the new page must block Resume through
+    // Guide release. The helper keeps South held for the first sample.
+    tick(south, true);
+    resume(host, selected);
+}
+
 void overlaps() {
     std::array<Interruption, 3> start{Interruption::FocusLost, Interruption::Minimized, Interruption::Overlay};
     do {
@@ -301,6 +344,8 @@ void virtualHost() {
 int main() try {
     resumeRequiresRest();
     reservedMenuButtons();
+    protectedDraft();
+    std::cout << "12 reserved menu combinations preserved the draft until a separate Apply\n";
     overlaps();
     lifecycle();
 #ifdef PREY_INPUT_SDL

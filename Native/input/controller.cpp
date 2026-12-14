@@ -124,7 +124,11 @@ void ControllerSession::noteButtonRelease(Device source, Control button) {
 }
 
 void ControllerSession::noteButtonPress(Device source, Control button) {
-    if (!accepts(source) || !active_ || index(button) >= index(Control::LT)) return;
+    if (!accepts(source) || !active_) return;
+    // The SDL adapter reports an unmapped button (including Guide) as
+    // Count. It can block a menu gesture but must never index the bindings.
+    if (button == Control::Count && paused_) resetMenuInput();
+    if (index(button) >= index(Control::LT)) return;
     if (paused_) {
         if (button != Control::South) resumeConflict_ = true;
         if (button == Control::Start || button == Control::Back) resetMenuInput();
@@ -161,7 +165,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         out.menuSeconds = seconds;
         // A reserved button cannot confirm, navigate or apply an edit.
         // Require release without changing the page or discarding a draft.
-        if (pad.buttons[index(Control::Start)] || pad.buttons[index(Control::Back)]) {
+        if (pad.unmappedButtonHeld || pad.buttons[index(Control::Start)] || pad.buttons[index(Control::Back)]) {
             resetMenuInput();
             return out;
         }

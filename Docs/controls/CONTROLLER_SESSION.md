@@ -22,6 +22,8 @@ The [host route diagnostic](evidence/host-routes.md) matched the 21 additional a
 
 ### Session behavior
 
+The [paused menu diagnostic](evidence/paused-menu.md) covers Guide and other unmapped SDL buttons. Like Select and Start, they disarm paused menu actions until release. Keep forwarding both joystick and gamepad events while paused so the adapter can catch repeated Guide presses. An event from another pad cannot veto the selected pad's confirmation. No desktop output or change to Steam shortcuts is involved.
+
 [ControllerSession](../../Native/input/controller.hpp) takes a single selected device and normalized Pad. Its output contains native gameplay actions, menu events and radial selection state. It strips every non-gamepad bit before mapping and reads both triggers from analog channels. There is no key, cursor, Guide or keyboard-overlay output.
 
 [Session tests](../../Native/input/controller_tests.cpp) cover Select alone, Start priority across overlaps, a held pair, neutral gating, menu navigation boundaries, selection changes, focus loss between samples, disconnection, analog controls and all 15 radial choices. The raw [monitor](MONITOR.md) still reports Mapper edges on press for comparison. The session defers Mission until Select release. Overlapping Start cancels Mission in both orders, including the same sample. A Select release **sampled** before a later Start counts as a separate command. For the event-aware SDL path, a complete Select tap and a complete Start tap within one poll interval collapse to one Pause.

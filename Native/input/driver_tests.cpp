@@ -490,6 +490,20 @@ void virtualPads() {
     };
     tap(SDL_GAMEPAD_BUTTON_WEST);
     blockedConfirm();
+    // Guide is outside the gameplay button mask. Still require an isolated
+    // Resume when it ends between snapshots, repeats quickly or stays held.
+    for (int i = 0; i < 2; ++i) {
+        tap(SDL_GAMEPAD_BUTTON_GUIDE);
+        blockedConfirm();
+    }
+    press(second, SDL_GAMEPAD_BUTTON_GUIDE, true);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_GUIDE, false);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.paused());
     for (auto axis : {lt, rt, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
                        SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY}) {
         const bool trigger = axis == lt || axis == rt;

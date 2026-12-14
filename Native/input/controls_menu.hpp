@@ -51,7 +51,7 @@ struct IdleCheck {
     IdleState state = IdleState::Off;
     double elapsed = 0;
     IdleReading left, right, lt, rt;
-    void update(const Pad& pad, const ControllerProfile& draft, float seconds);
+    void update(const Pad& pad, const ControllerProfile& draft, float seconds, bool menuArmed = true);
 private:
     bool westReady_ = false;
     Vec leftLow_, leftHigh_, rightLow_, rightHigh_;
@@ -65,7 +65,7 @@ struct AnalogTest {
     IdleCheck idle;
     bool previewed = false;
     bool canPreview() const;
-    void sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds);
+    void sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds, bool menuArmed = true);
 private:
     bool buttonsReleased_ = false;
 };

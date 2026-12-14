@@ -22,7 +22,7 @@ The [Windows restart diagnostic](evidence/profile-restart.md) verified remaps, m
 
 [Menu tests](../../Native/input/menu_tests.cpp) drove a synthetic pad through a face-button swap, inversion, reset, undo, save, reload into a fresh session and explicit Resume. They also exercised shared actions, unbinding, cancel, a missing save directory, retry, removal and a focus loss between polling Confirm and handling it. The stale confirmation did not apply the edit.
 
-[Profile tests](../../Native/input/profile_tests.cpp) tried each action through the Count sentinel at all 26 editable positions. The session accepted 372 assignments and rejected 590. Every accepted combination kept Start plus Select on Pause and menu Confirm on south. Every refused edit preserved a pending Select release. All 37 default routes still passed the [staged table](../../staged/controls/steam/bindings.csv).
+[Profile tests](../../Native/input/profile_tests.cpp) tried each action through the Count sentinel at all 26 editable positions. The session accepted 372 assignments and rejected 694, including the four desktop look actions at each position. Every accepted combination kept Start plus Select on Pause and menu Confirm on south. Every refused edit preserved a pending Select release. All 37 default routes still passed the [staged table](../../staged/controls/steam/bindings.csv).
 
 [Storage tests](../../Native/input/store_tests.cpp) exercised separate generations, stale checksums, partial writes, unsupported versions, invalid bindings and rollback in disposable build directories. Both original generations remained readable after publishing a restored copy.
 
@@ -109,6 +109,8 @@ Choose Test in Controls, just after the last binding. From Move Deadzone, five U
 - Press east to return. Existing edits and Undo survive. Adjust and retest or choose Apply or Discard. Raw measurements stay out of the profile file.
 
 ### Checking idle drift
+
+The [paused menu diagnostic](evidence/paused-menu.md) covers reserved buttons during calibration. Press West alone to start. Select, Start or an extra SDL button such as Guide can block the start or interrupt sampling even when a tap ends before the next poll. If the check shows Retry, release the buttons and press West again. The existing draft stays available.
 
 On Test, release the buttons. Tap the west face button (X on an Xbox pad), then leave both sticks and triggers untouched for two seconds. A steadily held control can look like drift. Repeat the check if unsure. No setting changes automatically.
 

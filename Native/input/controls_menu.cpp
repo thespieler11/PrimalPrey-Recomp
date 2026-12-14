@@ -101,10 +101,10 @@ bool AnalogTest::canPreview() const {
     return changed;
 }
 
-void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds) {
-    buttonsReleased_ = pad.buttons.none();
+void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds, bool menuArmed) {
+    buttonsReleased_ = pad.buttons.none() && !pad.unmappedButtonHeld;
     if (reset) idle = {};
-    else idle.update(pad, draft, seconds);
+    else idle.update(pad, draft, seconds, menuArmed);
     left.sample(pad.left, reset);
     right.sample(pad.right, reset);
     lt.sample(pad.lt, draft.triggers.left, reset);
@@ -230,7 +230,8 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
             const bool preview = frame.menuArmed && buttons.count() == 1 &&
                                  buttons[index(Control::North)] && test_->canPreview();
             if (preview) previewCalibration();
-            test_->sample(frame.menuPad, draft_, preview || event == MenuEvent::Confirm, frame.menuSeconds);
+            test_->sample(frame.menuPad, draft_, preview || event == MenuEvent::Confirm,
+                          frame.menuSeconds, frame.menuArmed);
         }
         return; // sweeping the sticks must never navigate or edit
     }
