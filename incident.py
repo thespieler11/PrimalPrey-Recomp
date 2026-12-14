@@ -79,6 +79,58 @@ def check_frames(regs, captured, image, base):
     return loop_bp, index, points[:3]
 
 
+def prior_polygon(regs, loop_bp, index, word):
+    """Read optional December stack evidence without attributing stale points by default."""
+    sp, receiver = regs['ESP'], regs['EAX']
+    fill = sp + 0xA8
+    polygon = fill - 0x54
+
+    def sample(address):
+        try:
+            return word(address)
+        except ValueError:
+            return None
+
+    if loop_bp != sp + 0xF0 or sample(fill) != loop_bp:
+        return ['Loop frame mismatch, previous face unknown']
+    result = []
+    rows = sample(loop_bp - 8)
+    if rows is not None:
+        result.append(f'Rasterizer +4020 spill [{loop_bp-8:08X}] = {rows:08X}')
+        if rows in (32, 64, 128):
+            result.append(f'If standard square setters, size {rows//2}, X and Y limits {rows-1}')
+        else:
+            result.append('Outside standard doubled heights, check binding and setter assumptions')
+    if not index:
+        return result
+    # EDI and ESI saved on entry to edge two are the first edge output
+    # count and output cursor. Verify both before reading the reused buffer.
+    if any(sample(addr) != expected for addr, expected in (
+            (sp+0x14, 0x528F0D), (sp, 0), (sp+4, polygon), (sp+8, receiver),
+            (sp+12, loop_bp-0x1C), (sp+16, receiver), (fill-0x64, receiver),
+            (fill-0x5C, receiver), (fill-0x68, index))):
+        return result + ['First edge saves absent or inconsistent, previous polygon unknown']
+    count, end = sample(fill-0x58), sample(fill-0x10)
+    if count is None or end is None:
+        return result + ['Previous polygon counters unavailable']
+    result.append(f'Prior output count and final scan cursor = {count}, {end}')
+    if count != end or count > 5:
+        return result + ['Review counters before assigning prior points']
+    if count == 0:
+        return result + [f'Face {index-1} candidate fully rejected in X, scratch may be older']
+    if count != 3:
+        return result + ['No three-point reconstruction']
+    words = [sample(polygon+4*i) for i in range(8)]
+    if None in words or words[:2] != words[6:] or not all(0 < x < 2**31 for x in words[::2]):
+        return result + ['Missing closure or nonpositive X, prior inputs unknown']
+    signed = [x if x < 2**31 else x-2**32 for x in words]
+    b, c, a = zip(signed[:6:2], signed[1:6:2])
+    result.append(f'Face {index-1} candidate inputs in gather order {a}, {b}, {c}')
+    if rows in (32, 64, 128) and max(a[0], b[0], c[0]) >= rows-1:
+        result.append('Prior X conflicts with standard square target and no earlier upper copy')
+    return result
+
+
 def shadow_slots(caller, root, triangles, word):
     """Optional December frame evidence. A missing or reused slot is inconclusive."""
     # 5128D0's RET 10, then 512E30's three saves, 3C locals and RET 14.
@@ -180,6 +232,8 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         raise ValueError('Producer residue mismatch')
     print(f'Projection matrix {matrix:08X}, nested producer residue at {residue:08X}')
 
+    for line in prior_polygon(regs, loop_bp, index, word):
+        print(line)
     extra = shadow_slots(caller, obj, triangles, word)
     print('Additional shadow slot matches (conditional on frame and storage reuse)')
     for key, value in extra.items():
@@ -296,6 +350,7 @@ def analyze(lab=LAB):
     print('Actual virtual dispatch, live child dimensions, face indices and cause of the extreme points.')
     print('Assumptions')
     print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
+    print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
     print('The size prediction uses image tables. The stale child position cannot identify face 608.')
 
 

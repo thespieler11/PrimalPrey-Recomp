@@ -9,20 +9,26 @@ public class ClipReview extends GhidraScript {
     private static final String BUILD =
         "4fe6aeb880f424ba67b0a06dfe65e13bc359b21d5f4b3f549cfb9642bb1b6278";
     private static final Set<Integer> DETAIL = Set.of(
-        0x528d21, 0x528db3, 0x528dc2, 0x528dca, 0x528ddc, 0x528ddf);
+        0x528d14, 0x528d21, 0x528d3c, 0x528d44, 0x528db3, 0x528dc2, 0x528dca,
+        0x528ddc, 0x528ddf, 0x5290ed, 0x5290f4, 0x529105, 0x529107,
+        0x528fc8, 0x529473, 0x52948b, 0x5299a6, 0x5299b5, 0x529faf, 0x529fbc);
 
-    private void reviewBlock(String label, int pc, int end) throws Exception {
+    private int reviewBlock(String label, int pc, int end) throws Exception {
         disassemble(toAddr(pc));
         int count = 0;
         while (pc < end) {
             Instruction insn = getInstructionAt(toAddr(pc));
             if (insn == null) throw new IllegalStateException("Missing boundary " + toAddr(pc));
             println(label + " " + insn.getAddress() + " " + insn);
+            if (DETAIL.contains(pc)) {
+                for (PcodeOp op : insn.getPcode()) println("  " + op);
+            }
             pc += insn.getLength();
             count++;
         }
         if (pc != end) throw new IllegalStateException("Review extent for " + label);
         println("Complete " + label + " with " + count + " instructions");
+        return count;
     }
 
     @Override
@@ -32,20 +38,17 @@ public class ClipReview extends GhidraScript {
             throw new IllegalArgumentException("Expected the December PE at its preferred base");
         }
         println("Verified");
-        int pc = 0x528cb0, count = 0;
-        disassemble(toAddr(pc));
-        while (pc < 0x528e63) {
-            Instruction insn = getInstructionAt(toAddr(pc));
-            if (insn == null) throw new IllegalStateException("Missing boundary " + toAddr(pc));
-            println("Edge " + insn.getAddress() + " " + insn);
-            if (DETAIL.contains(pc)) {
-                for (PcodeOp op : insn.getPcode()) println("  " + op);
-            }
-            pc += insn.getLength();
-            count++;
+        if (reviewBlock("Edge", 0x528cb0, 0x528e63) != 145) {
+            throw new IllegalStateException("Review helper extent");
         }
-        if (pc != 0x528e63 || count != 145) throw new IllegalStateException("Review helper extent");
-        println("Complete helper with " + count + " instructions");
+        reviewBlock("Polygon", 0x528e70, 0x528fd5);
+        reviewBlock("Vertical", 0x528fe0, 0x529112);
+        reviewBlock("Gather", 0x529933, 0x529a79);
+        // Separate entries so padding after RET is never decoded as code.
+        reviewBlock("Points", 0x529f10, 0x529f27);
+        reviewBlock("Faces", 0x529f30, 0x529f47);
+        reviewBlock("Width", 0x529f70, 0x529f95);
+        reviewBlock("Height", 0x529fa0, 0x529fc5);
         reviewBlock("Constructor", 0x513ca0, 0x513ce3);
         reviewBlock("Queue", 0x502dcc, 0x503073);
         reviewBlock("Keys", 0x52485c, 0x5248cb);

@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from clip_replay import edge_path
 
-from incident import shadow_slots
+from incident import prior_polygon, shadow_slots
 
 
 class ShadowStackTests(TestCase):
@@ -66,3 +66,45 @@ class ShadowStackTests(TestCase):
         self.words[0x1AFBC8] = 0
         self.words[0x1AF7D8] = 0x8000
         self.assertEqual(self.read(), {})
+
+
+class PriorFaceTests(TestCase):
+    def setUp(self):
+        # Hypothetical counters and saves combined with the published scratch.
+        r = 0x1159D310
+        self.regs = {'ESP': 0x1AF754, 'EAX': r}
+        self.words = {
+            0x1AF754: 0, 0x1AF758: 0x1AF7A8, 0x1AF75C: r, 0x1AF760: 0x1AF828,
+            0x1AF764: r, 0x1AF768: 0x528F0D, 0x1AF794: 608, 0x1AF798: r,
+            0x1AF7A0: r, 0x1AF7A4: 3, 0x1AF7EC: 3, 0x1AF7FC: 0x1AF844, 0x1AF83C: 128,
+        }
+        for i, v in enumerate((25, 74, 34, 75, 26, 74, 25, 74)):
+            self.words[0x1AF7A8+4*i] = v
+
+    def read(self):
+        def word(va):
+            if va not in self.words:
+                raise ValueError('absent')
+            return self.words[va]
+        return '\n'.join(prior_polygon(self.regs, 0x1AF844, 608, word))
+
+    def test_rotation_and_rejection(self):
+        self.assertIn('limits 127', self.read())
+        self.assertIn('gather order (26, 74), (25, 74), (34, 75)', self.read())
+        self.words[0x1AF7A4] = self.words[0x1AF7EC] = 0
+        self.assertIn('607 candidate fully rejected', self.read())
+        self.assertNotIn('gather order', self.read())
+
+    def test_avoid_attribution(self):
+        for va in list(self.words):
+            if va == 0x1AF83C:
+                continue
+            old = self.words.pop(va)
+            self.assertNotIn('gather order', self.read())
+            self.words[va] = old
+        for va in (0x1AF754, 0x1AF758, 0x1AF7A4, 0x1AF7EC, 0x1AF7C0):
+            self.words[va] += 1
+            self.assertNotIn('gather order', self.read())
+            self.words[va] -= 1
+        self.words[0x1AF7B0] = 0
+        self.assertNotIn('gather order', self.read())

@@ -71,7 +71,7 @@ WINDOWS = (
     ('root saves and reused arguments', 0x512E30, 0x5131E8),
     ('projection caller cleanup', 0x512B96, 0x512BA3),
     ('size setters, allocation, emit and bind', 0x512A09, 0x512AEC),
-    ('scale getters and size setters', 0x529F50, 0x529FC5),
+    ('bindings, scale getters and size setters', 0x529F10, 0x529FC5),
     ('prepass child selection', 0x512DAC, 0x512E07),
     ('count and child selection', 0x5124E0, 0x512570),
     ('projection and integer stores', 0x512570, 0x5126E8),
