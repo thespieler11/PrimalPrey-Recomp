@@ -83,6 +83,15 @@ class TimingTests(unittest.TestCase):
             if folder == x:
                 expected["pad-19"] = "All controllers disappeared before the pick deadline"
                 self.assertEqual(read_rows(folder / "pad-19/input.partial"), [])
+            else:
+                for number, lower, upper in [(20, 0, 400), (21, 8000, 8500), (22, 2300, 4300)]:
+                    run = folder / f"pad-{number}"
+                    expected[run.name] = "SDL mapping changed during recovery"
+                    self.assertFalse((run / "recovery.csv").exists())
+                    with self.assertRaisesRegex(ValueError, "unfinished recovery.partial.*stop.txt"):
+                        check_live(run / "recovery.csv")
+                    last = (run / "recovery.partial").read_text().splitlines()[-1].split(",")
+                    self.assertTrue(lower <= int(last[1]) / 1000 < upper)
             for number, detail in (
                 (11, "picks 0, selection losses 0, unpauses 0, Mission samples 0, ended awaiting first pick"),
                 (15, "expected selection loss, observed south"),

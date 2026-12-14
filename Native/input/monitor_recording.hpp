@@ -332,7 +332,10 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
         } else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
             others.picking.observe(event.gaxis);
         }
-        if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
+        // The driver reports selection loss only. A remap can also change
+        // the pending pick or the routing of a secondary endpoint.
+        driver.handleEvent(event);
+        if (event.type == SDL_EVENT_GAMEPAD_REMAPPED || event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
             throw TrialError("SDL mapping changed during recovery");
         require(!driver.host().ambiguous(), "Ambiguous SDL events during recovery pick");
     }

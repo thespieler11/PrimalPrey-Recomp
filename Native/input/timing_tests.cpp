@@ -44,10 +44,13 @@ struct Timing {
     auto now() const {
         return std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(elapsed);
     }
+    bool mappingTest() const {
+        return name == "remap-before" || name == "steam-reconnect" || name == "remap-other";
+    }
     Fields gesture() const {
         Fields r{};
         if (name == "idle") return r;
-        if (name == "recovery" || name == "mirror" || name == "pick-motion" ||
+        if (mappingTest() || name == "recovery" || name == "mirror" || name == "pick-motion" ||
             name == "still-present" || name == "no-repick" || name == "held-final") {
             if (name == "no-repick" && elapsed >= 8000) return r;
             if (name == "held-final" && elapsed >= 10500) r.wButtons |= 0x20;
@@ -86,7 +89,7 @@ struct Timing {
         return r;
     }
     bool losesSelection() const {
-        return name == "recovery" || name == "no-repick" || name == "held-final";
+        return mappingTest() || name == "recovery" || name == "no-repick" || name == "held-final";
     }
     bool disconnected() const { return losesSelection() && during(5600,8000); }
     // First launch can precede the endpoint by a second.
@@ -110,8 +113,21 @@ struct Timing {
     }
     void wait() {
         constexpr int gaps[] = {16,31,22,49,63,18,29,26,55,34,19};
+        const int before = elapsed;
         elapsed += gaps[step++ % std::size(gaps)];
         update();
+        // Inject a device notification into this process's virtual SDL queue
+        // before South, during the pair on the other pad, or before re-pick.
+        if (pads && mappingTest()) {
+            const int when = name == "remap-before" ? 250 : name == "remap-other" ? 3000 : 8200;
+            if (before < when && elapsed >= when) {
+                SDL_Event event{};
+                event.type = name == "steam-reconnect" ? SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED
+                                                       : SDL_EVENT_GAMEPAD_REMAPPED;
+                event.gdevice.which = name == "remap-other" ? pads->first.virtualId : pads->second.virtualId;
+                require(event.gdevice.which && SDL_PushEvent(&event), "Missing test mapping notification");
+            }
+        }
     }
 };
 
@@ -167,16 +183,20 @@ void exercise(const char* directory, bool sdl) {
                                                      "Another controller active during trial"), "Wrong series stop");
     }
     const char* label = sdl ? "SDL_virtual" : "XInput_synthetic";
-    int id = 9;
     // Each recovery is a fresh shortcut launch with its own SDL event queue.
-    for (auto name : {"mirror", "idle", "recovery", "pick-motion",
-                      "still-present", "no-repick", "held-final"}) {
-        if (id == 13) ++id; // 14 is the interrupted series above
+    std::vector<PlannedTrial> recoveries{
+        {"mirror", 10}, {"idle", 11}, {"recovery", 12}, {"pick-motion", 13},
+        {"still-present", 15}, {"no-repick", 16}, {"held-final", 17}
+    };
+    if (sdl) recoveries.insert(recoveries.end(), {
+        {"remap-before", 20}, {"steam-reconnect", 21}, {"remap-other", 22}
+    });
+    for (const auto& trial : recoveries) {
         std::unique_ptr<Pads> pads;
         if (sdl) pads = std::make_unique<Pads>();
-        Timing time{pads.get(), name};
+        Timing time{pads.get(), trial.name};
         time.update();
-        Recording recording(directory, "recovery", ++id);
+        Recording recording(directory, "recovery", trial.number);
         try {
             recording.attempt([&] {
                 if (sdl) {
@@ -194,6 +214,7 @@ void exercise(const char* directory, bool sdl) {
             });
         } catch (const std::runtime_error& error) {
             const std::string reason = error.what();
+            if (time.mappingTest() && reason == "SDL mapping changed during recovery") continue;
             if (time.name == "pick-motion" && time.during(400,600) &&
                 reason == (sdl ? "Unexpected trigger motion on a resting controller" :
                                  "Unexpected stick or trigger motion during controller pick")) continue;
