@@ -2,7 +2,7 @@
 
 ## Verified
 
-The standalone target runs without a game, viewer, Steam or Unity. The Mac monitor accepts only `--virtual`. It disables the SDL HIDAPI, IOKit and MFi joystick drivers for this process, attaches a local SDL virtual gamepad and emits CSV to stdout by default. With `--record <existing-directory>` it saves raw and session data together in a fresh run folder. Live enumeration and PNG output stay Windows-only.
+The standalone target runs without a game, viewer, Steam or Unity. The Mac monitor accepts only `--virtual`. It disables the SDL HIDAPI, IOKit and MFi joystick drivers for this process, attaches a local SDL virtual gamepad and emits CSV to stdout by default. With `--record <existing-directory>` it saves raw and session data together in a fresh run folder. With `--recover <existing-directory>` it exercises the integrated host and writes a separate `recovery.csv`. Live enumeration and PNG output stay Windows-only.
 
 The shared decoder tests enumerate all 65,536 XInput button masks, including both reserved bits. In SDL builds the corresponding synthetic SDL button callbacks must also match the expected 14 gamepad bits. Guide and Misc1 are deliberately ignored. Both triggers run through 256 opposing values. Windows builds additionally compare the numeric masks with the SDK constants at compile time.
 
@@ -10,7 +10,9 @@ On Apple arm64 with Apple Clang 21, CMake 3.31.6 and SDL 3.2.28, the Mac fixture
 
 [Archived replay](../../Native/input/replay_tests.cpp) passed all 486 samples. Both idle recordings (168 XInput and 305 SDL) stayed quiet through the controller session. The lower-level mapper matched movement and look within .0003 for the four-decimal CSVs and matched action masks, readiness and pause flags exactly. Only the virtual run has a known fixed time step. Idle look stayed inside the deadzone throughout the other two traces.
 
-Turn 4 passed 15/15 in default Release and 17/17 each in SDL Release and sanitized SDL Debug. The [controller host](CONTROLLER_SESSION.md#integrated-host-entry-point) exercised 36 interruption orders, synthetic XInput polling and SDL virtual selection and removal. The [eight-trial review](EVE_CHECKLIST.md) used synthetic observations only. The two-pad virtual shortcut recorded 250 samples and one session Pause. It was rejected as live evidence. The [profile tests](CONTROLLER_PROFILES.md) cover bindings, storage recovery and the pause menu. The [stick checks](MONITOR.md#independent-stick-trials) use synthetic recordings. The extra SDL targets exercise the virtual device and shortcut recording. The default suite includes the [compiled ledger check](../../Native/input/route_tests.cpp) through synthetic XInput fields, inventory parser, five-trial review and trigger sweep. In the SDL builds every ledger row also runs through a virtual gamepad. The virtual monitor separately exercises short button taps delivered between snapshots and the digital drift recovery menu. Python is required to include all the checks. The [session notes](CONTROLLER_SESSION.md) cover remapping, tuning and pause recovery.
+The [automatic drivers](CONTROLLER_SESSION.md#driver-entry-point) exercise sparse XInput discovery and SDL virtual attachment, selection and reconnection. The [recovery recorder](MONITOR.md#integrated-host-recovery) compared all 246 SDL samples with a separate synthetic XInput driver moving from slot 3 to slot 0 after disconnect. The two sessions agreed on button snapshots, selection timing, pause, menu, simulation ticks and actions.
+
+The [controller host](CONTROLLER_SESSION.md#integrated-host-entry-point) exercised 36 interruption orders, synthetic XInput polling and SDL virtual selection and removal. The [eight-trial review](EVE_CHECKLIST.md) used synthetic observations only. The two-pad virtual shortcut recorded 250 samples and one session Pause. It was rejected as live evidence. The [profile tests](CONTROLLER_PROFILES.md) cover bindings, storage recovery and the pause menu. The [stick checks](MONITOR.md#independent-stick-trials) use synthetic recordings. The extra SDL targets exercise the virtual device and shortcut recording. The default suite includes the [compiled ledger check](../../Native/input/route_tests.cpp) through synthetic XInput fields, inventory parser, five-trial review and trigger sweep. In the SDL builds every ledger row also runs through a virtual gamepad. The virtual monitor separately exercises short button taps delivered between snapshots and the digital drift recovery menu. Python is required to include all the checks. The [session notes](CONTROLLER_SESSION.md) cover remapping, tuning and pause recovery.
 
 ## Not verified
 
@@ -34,6 +36,7 @@ build/mac/sdl/pad_monitor --virtual > build/mac/current.csv
 diff -u ../../Docs/controls/evidence/virtual.csv build/mac/current.csv
 python3 summarize_capture.py build/mac/current.csv
 build/mac/sdl/pad_monitor --virtual --record build/mac pick
+build/mac/sdl/pad_monitor --virtual --recover build/mac
 cmake -S . -B build/mac/sanitized -DCMAKE_BUILD_TYPE=Debug -DPREY_INPUT_SDL=ON \
   "-DSDL3_DIR=$PWD/build/mac/sdk/share/cmake/SDL3" \
   "-DCMAKE_CXX_FLAGS=$warnings -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"

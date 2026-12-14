@@ -517,9 +517,44 @@ std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
     return frame;
 }
 
+// Run the same scripted gestures through the compiled slot driver. This
+// reader only supplies synthetic XInput fields, including on Windows.
+void compareRecovery(XInputDriver& slots, const ControllerHost& sdl,
+                     const std::optional<ControllerFrame>& result,
+                     bool connected, bool reconnected, bool south, bool back, bool start) {
+    const std::uint32_t slot = reconnected ? 0 : 3;
+    const auto frame = slots.tickWithReader(.020f, [&](std::uint32_t id) {
+        if (!connected || id != slot) return Pad{};
+        struct {
+            std::uint16_t wButtons;
+            std::uint8_t bLeftTrigger, bRightTrigger;
+            std::int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+        } raw{};
+        if (south) raw.wButtons |= 0x1000;
+        if (back) raw.wButtons |= 0x0020;
+        if (start) raw.wButtons |= 0x0010;
+        return decodeXInput(raw);
+    });
+    const auto& host = slots.host();
+    require(host.selected().has_value() == sdl.selected().has_value() &&
+            (!host.selected() || host.selected()->id == slot) &&
+            host.sampledButtons() == sdl.sampledButtons() &&
+            host.paused() == sdl.paused() && host.menu().page() == sdl.menu().page() &&
+            host.menu().row() == sdl.menu().row() && frame.has_value() == result.has_value(),
+            "Synthetic XInput and SDL recovery states differ");
+    if (frame) {
+        const auto& game = frame->gameplay;
+        require(game.held == result->gameplay.held && game.pressed == result->gameplay.pressed &&
+                frame->wheel == result->wheel && !game.requestPause &&
+                !game.movement.x && !game.movement.y && !game.lookDegrees.x && !game.lookDegrees.y,
+                "Synthetic XInput and SDL recovery actions differ");
+    }
+}
+
 void virtualRecovery(std::ostream& output) {
     DiagnosticSDL fixture(true);
     SDLDriver driver({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
+    XInputDriver slots;
     auto now = RecoveryCapture::Clock::time_point{};
     RecoveryCapture trial(output, "SDL_virtual", now);
     auto attach = [&] {
@@ -533,18 +568,20 @@ void virtualRecovery(std::ostream& output) {
     for (int i = 0; i <= 245; ++i) {
         if (i == 140) fixture.close();
         if (i == 160) attach();
+        const auto during = [i](int start, int end) { return start <= i && i < end; };
+        const bool south = during(5,10) || during(15,20) || during(120,125) ||
+                           during(165,170) || during(180,185);
+        const bool back = during(30,110) || during(200,220);
+        const bool start = during(40,105);
         if (fixture.device) {
             auto* j = SDL_GetGamepadJoystick(fixture.device);
-            const auto during = [i](int start, int end) { return start <= i && i < end; };
-            const bool south = during(5,10) || during(15,20) || during(120,125) ||
-                               during(165,170) || during(180,185);
             require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, south) &&
-                    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK,
-                                                 during(30,110) || during(200,220)) &&
-                    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, during(40,105)),
+                    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK, back) &&
+                    SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, start),
                     "Virtual recovery press failed");
         }
         const auto frame = tickRecovery(driver, .020f);
+        compareRecovery(slots, driver.host(), frame, !during(140,160), i >= 160, south, back, start);
         const bool finished = trial.sample(driver.host(), frame, now);
         require(finished == (i == 245), "Unexpected virtual recovery result");
         now += std::chrono::milliseconds(20);
