@@ -57,6 +57,12 @@ At 608 the child group ordinal is 16 and the file face is 18. The predicted thre
 
 The preserved dump has no complete aligned match for either predicted array from either selected group within a single memory descriptor. A split array, missing pages, changed UVs or different construction can defeat this test.
 
+### Could old tuple bytes supply the two dimensions?
+
+The [reuse check](clip_tuples.py) reconstructs the written prefix of each model's temporary buffer. Each group starts at byte zero and can leave earlier bytes above its own length. Unwritten space stays unknown. Testing dword-aligned eight-byte windows found no fitted Y then X pair in 41,817 index windows, 76,821 tuple windows or 61,717 final scratch windows. The counts overlap by construction.
+
+One predicted scratch request was at least as large as the 44,804-byte queue. If the queue reused that exact start address, the dimension pairs for candidate records 1, 2, 3 and 5 would start 1,116, 1,676, 2,236 and 3,356 bytes from the block start, including the four-byte prefix. All four pairs would fall within written data. None fits. This tests intact contents only. It says nothing about allocator selection, intervening writes, partially overwritten pairs or unknown tail bytes.
+
 ### Reproduction on EVE
 
 Run the [two default readers](EVE_DECEMBER.md) and require a complete census. Then run these read-only checks in the stability worktree.

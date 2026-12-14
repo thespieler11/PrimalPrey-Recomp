@@ -14,7 +14,7 @@ from .clip_selection import (MEMBER, ROOT_MEMBER, projected, root_geometry, sele
                              sub, verified_member)
 from .clip_stream import compose, scratch, transform
 from .clip_tail import corner_sources
-from .clip_tuples import tuple_report
+from .clip_tuples import reuse_report, tuple_report
 from .ssm_counts import Cursor, prepare, source
 
 
@@ -404,4 +404,5 @@ def pose_report(archive, manifest, captured, copy, box, previous, prediction, du
     yield from tuple_report(archive, manifest, dump, ranges, pairs, POINTS)
     yield from axis_controls(emitted, root_pairs, child_faces, positions, terms, (xs[0], ys[0]))
     yield from archive_control(archive, manifest, xs[0], ys[0])
+    yield from reuse_report(archive, manifest)
     yield 'Assumes two visits, modeled groups, fitted pose, saved receiver context and unequal child scales.'

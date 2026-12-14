@@ -286,3 +286,17 @@ No complete aligned match for either selected group's two modeled arrays within 
 ### Assumptions
 
 The geometric test uses the same fitted pose, caller layout and X bound 127. Archive replay assumes intact group order and UVs. Next compare possible earlier allocation contents at the candidate slots against the fitted dimension words.
+
+## EVE prior tuple contents
+
+### Verified
+
+Tuple and axis replay committed in 12f5ac6. Zero fitted pairs in 41,817 index, 76,821 tuple and 61,717 scratch windows. One scratch request could cover the full queue. All four same-base candidate offsets were written and missed. The pose and queue checks and 210 tests passed.
+
+### Not verified
+
+No allocator history, untouched tail data or first writer confirmed. No fix, launch or capture.
+
+### Assumptions
+
+The reuse test requires intact reconstructed bytes. Next compare allocation order and neighboring block sizes for the two queue publication paths.

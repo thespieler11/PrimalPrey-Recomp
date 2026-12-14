@@ -73,6 +73,62 @@ def compare_points(indices, pairs, observed):
     return matches, alternatives
 
 
+def scratch_prefix(rows):
+    """Each group reuses the same start. Leave the untouched tail unknown."""
+    prefix = bytearray()
+    for row in rows:
+        _, data = row.buffers()
+        prefix[:len(data)] = data
+    return prefix
+
+
+def reuse_report(archive, manifest):
+    """Model only fully written bytes. Never inspect the process heap."""
+    from .clip_history import STRIDE, X_RANGE, Y_RANGE
+    from .ssm_counts import prepare, source
+    from hashlib import sha256
+
+    def matches(buf, pos):
+        y, x = unpack_from('<II', buf, pos)
+        return Y_RANGE[0] <= y <= Y_RANGE[1] and X_RANGE[0] <= x <= X_RANGE[1]
+
+    models = large = slot_checks = slot_hits = 0
+    totals = [0, 0, 0]
+    hits = [0, 0, 0]
+    for name, digest in manifest.items():
+        if not name.lower().endswith('.ssm'):
+            continue
+        data = archive.read(name)
+        if sha256(data).hexdigest() != digest.lower():
+            raise ValueError('Tuple archive digest mismatch')
+        _, invalid, faces, cursor = source(data)
+        _, extra, groups = prepare(data, faces, cursor)
+        if invalid or extra:
+            raise ValueError('Review tuple source before reuse test')
+        models += 1
+        rows = list(reconstruct(cursor.data, faces, groups))
+        prefix = scratch_prefix(rows)
+        for row in rows:
+            for k, buf in enumerate(row.buffers()):
+                for pos in range(0, len(buf)-7, 4):
+                    totals[k] += 1
+                    hits[k] += matches(buf, pos)
+        for pos in range(0, len(prefix)-7, 4):
+            totals[2] += 1
+            hits[2] += matches(prefix, pos)
+        if 36*len(faces) >= 4+80*STRIDE:
+            large += 1
+            for slot in (1, 2, 3, 5):
+                pos = 4+slot*STRIDE+0x228
+                if pos+8 <= len(prefix):
+                    slot_checks += 1
+                    slot_hits += matches(prefix, pos)
+    yield (f'Tuple reuse {models} models, aligned +20/+1C/scratch pairs {totals}, '
+           f'fitted Y then X hits {hits}')
+    yield (f'Tuple scratch requests at least queue size {large}, same-base slot pairs '
+           f'within written prefix {slot_checks}, hits {slot_hits}. Actual reuse unknown.')
+
+
 def tuple_report(archive, manifest, dump, ranges, pairs, observed):
     from .clip_selection import MEMBER, ROOT_MEMBER, verified_member
     from .ssm_counts import prepare, source

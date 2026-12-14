@@ -4,7 +4,7 @@ from unittest import TestCase
 
 from Docs.stability.clip_pose import intervals, upper_faces, width_bands
 from Docs.stability.clip_projection import signed_low
-from Docs.stability.clip_tuples import compare_points, occurrences, reconstruct
+from Docs.stability.clip_tuples import Group, compare_points, occurrences, reconstruct, scratch_prefix
 
 
 def record(*values):
@@ -12,6 +12,12 @@ def record(*values):
 
 
 class TupleTests(TestCase):
+    def test_scratch_restarts_at_zero_and_keeps_written_suffix(self):
+        long = Group([], [], [(1, 0., 0.), (2, 0., 0.)])
+        short = Group([], [], [(3, 0., 0.)])
+        self.assertEqual(scratch_prefix([long, short]), pack('<I8xI8x', 3, 2))
+        self.assertEqual(scratch_prefix([short, long]), long.buffers()[1])
+
     def test_reuse_within_group_and_restart_after_interleaving(self):
         a = record(0, 1, 1, 0, -0.0, 1)
         b = record(0, 1, 1, 0, 0, 2)
