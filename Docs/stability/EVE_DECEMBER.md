@@ -20,6 +20,8 @@ Stop on errors. Require a December census match before interpreting empty lists.
 
 Both commands exited 0 on EVE at `b942209` with Capstone 5.0.7 and pefile 2024.8.26. Dump and image checks passed. The archive matched the December census. No game launch.
 
+**Repeat at `762264c`.** Repeated the per-user install and both commands with the same package versions. Both exited 0. The updated reader matched both 007F control words and all three receiver components, and found zero dimension matches in 5,617,339 aligned words. The archive reader again matched 113 members with zero incomplete predictions and one conditional two-visit candidate starting at 592. This checks reproducibility on the same evidence. There was no new incident.
+
 - **Incident.** The saved ordinal at 001AF794 and the loop byte offset agree on 608. All 256 code bytes match. The lower clip replay matched three scratch pairs after 32 midpoints. The texture renderer is CTex2XAARen. The parser rectangles are 1152 × 864 and the separate target is 64 × 64. Both display flags were clear at capture.
 - **Earlier face.** 001AF7A4 and 001AF7EC are both **zero**. Use the rejected-607 branch. The +4020 spill is 128 decimal. Both pairs of upper scratch words are zero. 001AF7D0 is nonzero, excluding the proposed polygon overwrite of 001AF7D4. The last row test requires an earlier accepted row above 75 under its stated conditions.
 - **Projection.** All 12 captured method pointers match the SSE setup. The old matrix locals were inconsistent. The conditional active-box calculation retained one translation (−41.4652863) after the receiver check and 26 of 75 rounded scales after the binary32 box test. The primary exception stream lacks usable x87 controls. The conversion import cell is absent.
