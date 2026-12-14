@@ -32,6 +32,48 @@ def read_rows(path):
         return list(reader)
 
 
+def require_single_capture(path):
+    """Recording creates a fresh folder for each input, button or recovery run."""
+    for stem in ("input", "buttons", "recovery"):
+        if stem != path.stem:
+            for suffix in (".csv", ".partial"):
+                name = stem + suffix
+                require(not (path.parent / name).exists(), f"conflicting capture {name}")
+
+
+def require_completed_capture(path):
+    folder = path.parent
+    require(not (folder / "stop.txt").exists(), "audit stopped, inspect stop.txt")
+    require(not (folder / "pick.timeout").exists(), "south pick timed out, inspect pick.timeout")
+    require(not (folder / "pick.pending").exists(), "unfinished pick.pending")
+    if path.stem != "input":
+        require(not (folder / "pick.ready").exists(), f"unexpected pick.ready during {path.stem}")
+    partial = path.with_suffix(".partial")
+    require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
+    require_single_capture(path)
+    require(path.suffix == ".csv" and path.is_file(), f"missing {path.stem}.csv")
+
+
+def read_pick_marker(folder, source, trials, *, timeout=False):
+    """Check the cue from Recording::pickReady. Standalone picks have no cue."""
+    require(not (folder / "pick.pending").exists(), f"{folder.name} has unfinished pick.pending")
+    try:
+        with (folder / "pick.ready").open("rb") as marker:
+            data = marker.read(128)
+    except FileNotFoundError:
+        return None
+    require(trials, f"{folder.name} unexpected pick.ready during recovery")
+    match = re.fullmatch(rb"([A-Za-z_]{1,24}),([a-z-]{1,24}),(0|[1-9][0-9]{0,4})\n", data)
+    require(match, f"{folder.name} malformed pick.ready")
+    trial = match[2].decode("ascii")
+    require(match[1].decode("ascii") == source and trial in trials,
+            f"{folder.name} pick.ready backend or trial mismatch")
+    # A final sub-millisecond wait rounds down to zero on a missed pick.
+    remaining = int(match[3])
+    require((0 if timeout else 1) <= remaining <= 10000, f"{folder.name} invalid pick clock")
+    return trial, remaining
+
+
 def f32(value):
     return struct.unpack("f", struct.pack("f", value))[0]
 

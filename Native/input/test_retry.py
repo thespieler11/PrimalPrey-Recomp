@@ -46,6 +46,24 @@ def timeout(path):
 
 
 class RetryTests(unittest.TestCase):
+    def test_cues_checked_before_planning_or_starting_recovery(self):
+        path = create()
+        ready = path.parent / "pad-0/pick.ready"
+        ready.write_bytes(b"XInput_live,start,10000\n")
+        with self.assertRaisesRegex(ValueError, "select .*mismatch"):
+            review(path, before_recovery=True, expect="xinput")
+        timeout(path)
+        with self.assertRaisesRegex(ValueError, "pad-0 .*mismatch"):
+            prepare(path, "xinput")
+        ready.write_bytes(b"XInput_live,select,1\n")
+        timed_out = path.parent / "pad-3/pick.ready"
+        timed_out.write_bytes(b"SDL_live,start-first,5000\n")
+        with self.assertRaisesRegex(ValueError, "pad-3 .*mismatch"):
+            prepare(path, "xinput")
+        self.assertFalse(list(path.parent.glob("retry-*.csv")))
+        timed_out.write_bytes(b"XInput_live,start-first,0\n")
+        self.assertTrue(prepare(path, "xinput").is_file())
+
     def test_timeout_and_complete_joint_review(self):
         first, second = create(), create(True)
         timeout(first)
@@ -118,6 +136,18 @@ class RetryTests(unittest.TestCase):
         (path.parent / "pad-3/stop.txt").write_text("fixture")
         with self.assertRaisesRegex(ValueError, "audit stopped"):
             prepare(path, "xinput")
+        self.assertFalse(list(path.parent.glob("retry-*.csv")))
+
+    def test_mixed_capture_cannot_be_retained_or_retried(self):
+        path = create()
+        timeout(path)
+        for run in ("pad-2", "pad-3"):  # retained and timed out
+            for name in ("buttons.partial", "recovery.partial", "buttons.csv", "recovery.csv"):
+                flag = path.parent / run / name
+                flag.write_bytes(b"fixture")
+                with self.subTest(run=run, name=name), self.assertRaisesRegex(ValueError, name):
+                    prepare(path, "xinput")
+                flag.rename(path.parent / (run + "-" + name))
         self.assertFalse(list(path.parent.glob("retry-*.csv")))
 
     def test_block_unsafe_or_incomplete_attempts(self):

@@ -99,6 +99,26 @@ template<class F> void refused(F check) {
     throw std::runtime_error("Ambiguous trial accepted");
 }
 
+void remappedGuide() {
+    DiagnosticSDL pad(true);
+    pad.attach();
+    CHECK(SDL_IsJoystickVirtual(pad.virtualId));
+    // Swap the fixture's raw South and Guide numbers in this process.
+    CHECK(SDL_SetGamepadMapping(pad.virtualId, "*,Diagnostic,a:b5,guide:b0,"));
+    SDL_Event raw{};
+    raw.type = SDL_EVENT_JOYSTICK_BUTTON_DOWN;
+    raw.jbutton.which = pad.virtualId;
+    raw.jbutton.down = true;
+    TrialPicker picker(Backend::SDL3);
+    raw.jbutton.button = 5;
+    picker.observe(raw);
+    raw.jbutton.button = 0;
+    refused([&] { picker.observe(raw); });
+    raw.type = SDL_EVENT_JOYSTICK_BUTTON_UP;
+    raw.jbutton.down = false;
+    picker.observe(raw);
+}
+
 void trial() {
     DiagnosticSDL owner(true);
     owner.attach();
@@ -290,6 +310,8 @@ int main() try {
     pick(Backend::SDL3);
 #ifdef PREY_INPUT_SDL
     trial();
+    remappedGuide();
+    std::cout << "Virtual Guide veto followed the SDL binding after a raw button swap\n";
     std::cout << "Two SDL virtual endpoints and sparse synthetic XInput slots passed\n";
 #endif
     std::cout << "Selection and reconfirmation passed on both synthetic device lists\n";

@@ -30,6 +30,29 @@ std::string read(const fs::path& file) {
     check(input.good(), "Missing test file");
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
+void futureGeneration(const fs::path& root) {
+    const auto future = root / "pad-profile-4";
+    check(fs::create_directories(future) && fs::create_directory(root / "pad-profile-7"),
+          "Expected empty format test directory");
+    const std::string bytes = "PP-Controller 6\nAnotherSetting 3\nFNV1a 68335222\n";
+    write(future / "controls.txt", bytes);
+    const auto baseline = scanProfiles(root);
+    check(!baseline.latest && baseline.newest == 7 && baseline.skipped == 2, "Expected two unusable profiles");
+    check(baseline.newer && baseline.newer->generation == 4 && baseline.newer->version == 6,
+          "Lost protected generation behind a reservation");
+    try {
+        loadProfile(root, 4);
+        throw std::runtime_error("Loaded unknown bindings");
+    } catch (const ProfileUpgradeRequired& error) {
+        check(error.newer == *baseline.newer, "Inconsistent newer format identification");
+    }
+    rejects([&] { saveProfile(root, ControllerProfile{}, &baseline); });
+    rejects([&] { saveProfile(root, ControllerProfile{}); });
+    check(!fs::exists(root / "pad-profile-8") && fs::is_empty(root / "pad-profile-7") &&
+          read(future / "controls.txt") == bytes, "Newer profile was hidden by a rollback");
+    std::cout << "Newer version behind a partial blocked both guarded and direct saves\n";
+}
+
 void run(const fs::path& root) {
     check(!scanProfiles(root).latest, "Unexpected profile");
     ControllerProfile draft;
@@ -40,6 +63,7 @@ void run(const fs::path& root) {
     draft.sticks.lookDeadzone = std::numeric_limits<float>::quiet_NaN();
     rejects([&] { saveProfile(root, draft); });
     check(fs::is_empty(root), "Rejected draft wrote files");
+    futureGeneration(root / "future");
 
     const auto first = saveProfile(root, ControllerProfile{});
     check(first.generation == 1, "First generation");

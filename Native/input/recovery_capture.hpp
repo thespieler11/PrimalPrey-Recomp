@@ -39,7 +39,7 @@ public:
         output_ << source_ << ',' << elapsed.count() << ',';
         if (selected) output_ << selected->id;
         output_ << ',';
-        if (pad) output_ << std::hex << pad->buttons.to_ulong() << std::dec;
+        if (pad) output_ << std::hex << pad->buttons.to_ullong() << std::dec;
         output_ << ',' << host.paused() << ',' << index(host.menu().page()) << ',' << frame.has_value()
                 << ',' << std::hex << gameplay.pressed.to_ullong() << ',' << gameplay.held.to_ullong()
                 << std::dec << ',' << (frame && frame->wheel != Wheel::None)

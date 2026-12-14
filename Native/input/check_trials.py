@@ -8,7 +8,7 @@ from check_pairs import TRIALS, check_trial, observations_from, review_paths
 from check_recovery import check_live
 from check_sticks import check_stick
 from check_triggers import check_sweep
-from monitor_csv import read_rows, require
+from monitor_csv import read_pick_marker, read_rows, require, require_completed_capture
 
 BACKENDS = {"xinput": "XInput_live", "sdl": "SDL_live"}
 ALL_TRIALS = (*TRIALS, "triggers", "left", "right")
@@ -49,7 +49,6 @@ def check_set(runs, expected_source=None):
             continue
         run = runs[trial]
         try:
-            require(not (run.parent / "pick.timeout").exists(), "south pick timed out, inspect pick.timeout")
             if trial == "recovery":
                 source, picks, overlap = check_live(run)
                 if expected_source:
@@ -62,11 +61,10 @@ def check_set(runs, expected_source=None):
                         require(endpoint[1] == f"slot_{picks[0]}", "initial slot changed before recovery")
                 results[trial] = f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s"
             else:
-                require(not (run.parent / "stop.txt").exists(), "audit stopped, inspect stop.txt and partial")
-                partial = run.with_suffix(".partial")
-                require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
-                require(run.is_file(), f"missing {run.name}")
+                require_completed_capture(run)
                 current, result = check_run(trial, read_rows(run))
+                if read_pick_marker(run.parent, current[0], (trial,)) is None:
+                    result += " (no series marker)"
                 if expected_source:
                     require(current[0] == expected_source, f"expected {expected_source}, got {current[0]}")
                 if endpoint and endpoint != current:

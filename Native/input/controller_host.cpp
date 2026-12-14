@@ -3,12 +3,32 @@
 #include <utility>
 
 namespace pp::input {
+namespace {
+void validateBackend(Backend backend) {
+    if (backend != Backend::XInput && backend != Backend::SDL3)
+        throw std::invalid_argument("Unsupported controller backend");
+}
+} // namespace
 
 ControllerHost::ControllerHost(Backend backend, ControlsMenu menu, ControllerProfile profile)
     : backend_(backend), picker_(backend), menu_(std::move(menu)), initial_(profile) {
-    if (backend != Backend::XInput && backend != Backend::SDL3)
-        throw std::invalid_argument("Unsupported controller backend");
+    validateBackend(backend);
     initial_.validate();
+}
+
+bool ControllerHost::switchBackend(Backend backend) {
+    validateBackend(backend);
+    if (backend_ == backend) return false;
+    backend_ = backend;
+    picker_ = ControllerPicker(backend);
+    sampledPad_.reset();
+    // Keep any outstanding interruption reasons and the reviewed profile
+    // generation. Clear pending input, latched actions and uncommitted edits.
+    if (session_) {
+        session_->clearSelection();
+        menu_.update(*session_, {});
+    }
+    return true;
 }
 
 std::optional<Device> ControllerHost::selected() const {
@@ -43,7 +63,11 @@ std::optional<Device> ControllerHost::pick(const std::vector<PadSource>& pads) {
 }
 
 void ControllerHost::noteButtonPress(Device device, Control button) {
-    if (session_) session_->noteButtonPress(device, button);
+    if (!selected()) {
+        notePickPress(device, button == Control::South);
+        return;
+    }
+    session_->noteButtonPress(device, button);
 }
 
 bool ControllerHost::invalidate(Device device) {

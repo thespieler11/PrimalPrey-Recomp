@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(PreyInput LANGUAGES CXX)
 
-add_library(prey_input STATIC input.cpp controller.cpp controller_picker.cpp controller_host.cpp profile_store.cpp controls_menu.cpp)
+find_package(Threads REQUIRED)
+add_library(prey_input STATIC input.cpp controller.cpp controller_picker.cpp controller_host.cpp profile_store.cpp controls_menu.cpp idle_check.cpp)
+target_link_libraries(prey_input PUBLIC Threads::Threads)
 target_compile_features(prey_input PUBLIC cxx_std_17)
 target_include_directories(prey_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(WIN32)
@@ -33,6 +35,12 @@ if(PREY_INPUT_SDL)
             -E copy_if_different "$<TARGET_FILE:SDL3::SDL3-shared>" "$<TARGET_FILE_DIR:pad_monitor>")
     endif()
     add_test(NAME virtual_controller COMMAND pad_monitor --virtual)
+    add_executable(handoff_tests handoff_tests.cpp)
+    target_link_libraries(handoff_tests PRIVATE prey_input)
+    if(WIN32 AND TARGET SDL3::SDL3-shared)
+        add_dependencies(handoff_tests pad_monitor)
+    endif()
+    add_test(NAME calibration_handoff COMMAND handoff_tests)
 endif()
 
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
@@ -55,6 +63,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME monitor_pairs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_pairs.py")
     add_test(NAME binding_inventory COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_inventory.py")
     add_test(NAME steam_layout COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_layout.py")
+    add_test(NAME launcher_package COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_package.py")
 endif()
 
 add_executable(controller_tests controller_tests.cpp)
@@ -70,6 +79,14 @@ target_link_libraries(route_tests PRIVATE prey_input)
 add_test(NAME staged_routes COMMAND route_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../staged/controls/steam/bindings.csv")
 
+add_executable(host_route_audit host_route_audit.cpp)
+target_link_libraries(host_route_audit PRIVATE prey_input)
+add_test(NAME host_routes COMMAND host_route_audit)
+add_test(NAME recovery_drift COMMAND host_route_audit --drift)
+if(WIN32 AND TARGET SDL3::SDL3-shared AND PREY_INPUT_SDL)
+    add_dependencies(host_route_audit pad_monitor) # stages the SDL runtime for both
+endif()
+
 add_executable(profile_tests profile_tests.cpp)
 target_link_libraries(profile_tests PRIVATE prey_input)
 add_test(NAME controller_profiles COMMAND profile_tests)
@@ -78,9 +95,21 @@ add_executable(store_tests store_tests.cpp)
 target_link_libraries(store_tests PRIVATE prey_input)
 add_test(NAME profile_storage COMMAND store_tests)
 
+add_executable(profile_conflict_tests profile_conflict_tests.cpp)
+target_link_libraries(profile_conflict_tests PRIVATE prey_input)
+add_test(NAME profile_conflicts COMMAND profile_conflict_tests)
+
+add_executable(recovery_prompt_tests recovery_prompt_tests.cpp)
+target_link_libraries(recovery_prompt_tests PRIVATE prey_input)
+add_test(NAME recovery_prompt COMMAND recovery_prompt_tests)
+
 add_executable(menu_tests menu_tests.cpp)
 target_link_libraries(menu_tests PRIVATE prey_input)
 add_test(NAME controls_menu COMMAND menu_tests)
+
+add_executable(calibration_tests calibration_tests.cpp)
+target_link_libraries(calibration_tests PRIVATE prey_input)
+add_test(NAME idle_calibration COMMAND calibration_tests)
 
 add_executable(picker_tests picker_tests.cpp)
 target_link_libraries(picker_tests PRIVATE prey_input)

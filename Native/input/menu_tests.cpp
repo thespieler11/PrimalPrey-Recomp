@@ -42,6 +42,125 @@ struct Driver {
     }
 };
 
+void swapAvailability() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    d.choose(SettingsRow::FirstBinding);
+    CHECK(!d.menu.canSwap()); // candidate is the current assignment
+    d.tap(Control::Left);
+    CHECK(d.menu.candidate() == Action::None && !d.menu.canSwap());
+    d.tap(confirm);
+    CHECK(d.menu.page() == Page::Controls && !d.menu.canSwap());
+    d.tap(confirm);
+    CHECK(d.menu.candidate() == Action::None && !d.menu.canSwap());
+    d.tap(Control::Right);
+    CHECK(!d.menu.canSwap()); // the old action now has no source
+    d.tap(Control::Right);
+    CHECK(d.menu.canSwap());
+    d.tap(cancel);
+    CHECK(!d.menu.canSwap());
+}
+
+void previewEveryBinding() {
+    unsigned shares = 0, swaps = 0, unbinds = 0;
+    for (std::size_t sourceIndex = 0; sourceIndex < routeCount; ++sourceIndex) {
+        const auto begin = sourceIndex < firstSlot ? 0 : firstSlot;
+        const auto end = sourceIndex < firstSlot ? firstSlot : routeCount;
+        for (auto target = begin; target <= end; ++target) {
+            const auto action = target == end ? Action::None : routes[target].initial;
+            for (auto edit : {BindingEdit::Assign, BindingEdit::Swap}) {
+                Driver d;
+                ControllerProfile initial;
+                initial.sticks.swapSticks = true;
+                initial.toggleWalk = true;
+                d.session.setProfile(initial);
+                d.poll();
+                d.tap(Control::Down);
+                d.tap(confirm);
+                d.go(index(SettingsRow::FirstBinding) + sourceIndex);
+                d.tap(confirm);
+                for (auto step = begin; step < end && d.menu.candidate() != action; ++step)
+                    d.tap(Control::Right);
+                CHECK(d.menu.page() == Page::Binding && d.menu.candidate() == action);
+                const auto preview = d.menu.previewBinding(edit);
+                CHECK(d.menu.draft().bindings == initial.bindings && !d.menu.canUndo());
+                if (target == sourceIndex || (target == end && edit == BindingEdit::Swap)) {
+                    CHECK(!preview && !d.menu.canSwap());
+                    continue;
+                }
+                CHECK(preview && preview->restored.none());
+                CHECK(preview->profile.sticks.swapSticks && preview->profile.toggleWalk);
+                auto expected = initial.bindings;
+                expected[sourceIndex] = action;
+                std::bitset<routeCount> changed;
+                changed.set(sourceIndex);
+                Actions lost;
+                if (edit == BindingEdit::Swap) {
+                    expected[target] = initial.bindings[sourceIndex];
+                    changed.set(target);
+                    ++swaps;
+                } else {
+                    lost.set(index(initial.bindings[sourceIndex]));
+                    if (target == end) ++unbinds;
+                    else ++shares;
+                }
+                CHECK(preview->changedSources == changed && preview->lost == lost);
+                CHECK(preview->profile.bindings == expected);
+                d.tap(confirm);
+                if (target != end) {
+                    CHECK(d.menu.page() == Page::Conflict && d.menu.canSwap());
+                    d.go(index(edit == BindingEdit::Swap ? ConflictRow::Swap : ConflictRow::Share));
+                    CHECK(d.menu.previewBinding(edit).value().profile.bindings == expected);
+                    d.tap(confirm);
+                }
+                CHECK(d.menu.page() == Page::Controls && !d.menu.previewBinding(edit));
+                CHECK(d.menu.draft().bindings == expected && d.menu.draft().unassignedActions() == lost);
+                CHECK(d.session.profile().bindings == initial.bindings && !d.menu.savedGeneration());
+                d.choose(SettingsRow::Undo);
+                CHECK(d.menu.draft().bindings == initial.bindings && !d.menu.canUndo());
+            }
+        }
+    }
+    CHECK(shares == 320 && swaps == 320 && unbinds == 26);
+    std::cout << "Binding previews matched 320 shares, 320 swaps and 26 unbinds with Undo\n";
+}
+
+void previewSharedSources() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    d.choose(SettingsRow::FirstBinding);
+    d.tap(Control::Right);
+    d.tap(confirm);
+    d.go(index(ConflictRow::Share));
+    d.tap(confirm); // Crouch now has two sources and LegacyQ has none
+    d.tap(confirm);
+    d.tap(Control::Left);
+    const auto restore = d.menu.previewBinding(BindingEdit::Assign).value();
+    CHECK(restore.lost.none() && restore.restored.count() == 1 && restore.restored[index(Action::LegacyQ)]);
+    CHECK(restore.profile.unassignedActions().none() && !d.menu.canSwap());
+    d.tap(Control::Left);
+    const auto remove = d.menu.previewBinding(BindingEdit::Assign).value();
+    CHECK(remove.lost.none() && remove.restored.none()); // East still provides Crouch
+    d.tap(confirm);
+    d.tap(confirm);
+    d.tap(Control::Right);
+    d.tap(Control::Right);
+    const auto move = d.menu.previewBinding(BindingEdit::Swap).value();
+    CHECK(move.profile.bindings[0] == Action::Crouch && move.profile.bindings[1] == Action::None);
+    CHECK(move.lost.none() && move.restored.none());
+    d.tap(confirm);
+    d.go(index(ConflictRow::Swap));
+    d.tap(confirm);
+    CHECK(d.menu.draft().bindings == move.profile.bindings);
+    d.tap(confirm);
+    d.tap(Control::Left);
+    d.tap(confirm);
+    CHECK(d.menu.draft().unassignedActions().count() == 1);
+    CHECK(d.menu.draft().unassignedActions()[index(Action::Crouch)]);
+}
+
 void editAndRestart(const fs::path& root) {
     Driver d{ControlsMenu(root)};
     d.poll();
@@ -88,6 +207,7 @@ void editAndRestart(const fs::path& root) {
     CHECK(d.menu.draft().sticks.invertStickY && !d.menu.canUndo());
     d.choose(SettingsRow::Apply);
     CHECK(d.session.paused() && d.menu.page() == Page::Pause && d.menu.savedGeneration() == 1);
+    CHECK(d.menu.changedRows(d.session.profile()).none() && d.menu.undoRows().none());
     d.pad.buttons.set(index(confirm));
     d.poll();
     CHECK(!d.session.paused() && d.menu.page() == Page::Gameplay);
@@ -239,6 +359,39 @@ void cancelBeforeConfirm() {
     }
 }
 
+void isolatedApply(const fs::path& root) {
+    CHECK(fs::create_directory(root));
+    Driver d{ControlsMenu(root)};
+    d.poll();
+    d.tap(Control::Down);
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::Apply));
+    for (auto extra : {Control::Up, Control::Down, Control::Left, Control::Right, Control::L3,
+                       Control::R3, Control::West, Control::North, Control::LB, Control::RB}) {
+        for (bool between : {false, true}) {
+            if (between) {
+                d.session.noteButtonPress(source, extra);
+                d.session.noteButtonRelease(source, extra);
+            } else d.pad.buttons.set(index(extra));
+            d.pad.buttons.set(index(confirm));
+            const auto frame = d.poll();
+            CHECK(!d.menu.savedGeneration() && fs::is_empty(root));
+            CHECK(frame.menu == MenuEvent::None);
+            d.pad.buttons.reset(index(extra));
+            d.poll(); // holding South after the other button lifts cannot Apply
+            d.pad.buttons.reset();
+            d.poll();
+            CHECK(d.menu.page() == Page::Controls && d.menu.row() == index(SettingsRow::Apply));
+            CHECK(d.session.sticks().moveDeadzone == .20f && d.menu.draft().sticks.moveDeadzone == .21f);
+        }
+    }
+    CHECK(fs::is_empty(root));
+    d.session.noteButtonPress(source, confirm);
+    d.tap(confirm);
+    CHECK(d.menu.savedGeneration() == 1 && d.session.sticks().moveDeadzone == .21f);
+    std::cout << "20 mixed confirmations left storage empty until a separate Apply\n";
+}
+
 void triggerRecovery() {
     Driver d;
     d.pad.rt = .47f;
@@ -286,6 +439,183 @@ void triggerRecovery() {
     CHECK(d.session.resume());
 }
 
+void fractionalDeadzones() {
+    for (int i = 0; i < 95; ++i) {
+        const float low = i / 100.f, high = (i + 1) / 100.f;
+        for (bool increase : {false, true}) {
+            Driver d;
+            ControllerProfile initial;
+            initial.sticks.moveDeadzone = increase ? high - .001f : low + .001f;
+            initial.sticks.lookDeadzone = increase ? std::nextafter(high, low) : std::nextafter(low, high);
+            d.session.setProfile(initial);
+            d.poll();
+            d.tap(Control::Down);
+            d.tap(confirm);
+            const auto key = increase ? Control::Right : Control::Left;
+            const auto expected = increase ? high : low;
+            d.tap(key);
+            CHECK(d.menu.draft().sticks.moveDeadzone == expected);
+            d.tap(Control::Down);
+            d.tap(key);
+            CHECK(d.menu.draft().sticks.lookDeadzone == expected);
+            d.choose(SettingsRow::Undo);
+            CHECK(d.menu.draft().sticks.lookDeadzone == initial.sticks.lookDeadzone);
+            CHECK(d.session.sticks().moveDeadzone == initial.sticks.moveDeadzone);
+        }
+    }
+    std::cout << "190 fractional profile edits reached both adjacent steps and preserved Undo\n";
+}
+
+void changedRows() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    const auto& menu = d.menu;
+    const auto& applied = d.session.profile();
+    CHECK(menu.defaultsRows().none() && menu.undoRows().none());
+    for (std::size_t row = 0; row < index(SettingsRow::Test); ++row) {
+        d.go(row);
+        if (row < index(SettingsRow::FirstBinding)) {
+            d.tap(Control::Right);
+        } else {
+            d.tap(confirm);
+            for (std::size_t i = 0; i <= routeCount && menu.candidate() != Action::None; ++i)
+                d.tap(Control::Left);
+            CHECK(menu.candidate() == Action::None && menu.changedRows(applied).none());
+            d.tap(confirm);
+        }
+        ChangedRows expected;
+        expected.set(row);
+        CHECK(menu.changedRows(applied) == expected && menu.defaultsRows() == expected);
+        CHECK(menu.canUndo() && menu.undoRows() == expected);
+        d.choose(SettingsRow::Defaults);
+        CHECK(menu.changedRows(applied).none() && menu.defaultsRows().none() && menu.undoRows() == expected);
+        d.choose(SettingsRow::Defaults);
+        d.choose(SettingsRow::Undo);
+        CHECK(menu.changedRows(applied) == expected && !menu.canUndo() && menu.undoRows().none());
+        d.choose(SettingsRow::Discard);
+        CHECK(menu.changedRows(applied).none() && !menu.savedGeneration());
+        d.tap(confirm);
+        CHECK(menu.page() == Page::Controls);
+    }
+    ControllerProfile fractional;
+    fractional.sticks.moveDeadzone = std::nextafter(.20f, 1.f);
+    d.session.setProfile(fractional);
+    d.poll();
+    d.tap(Control::Down);
+    d.tap(confirm);
+    CHECK(menu.changedRows(applied).none() && menu.defaultsRows().count() == 1);
+    d.choose(SettingsRow::Defaults);
+    CHECK(menu.changedRows(applied)[index(SettingsRow::MoveDeadzone)]);
+    d.choose(SettingsRow::Defaults);
+    d.choose(SettingsRow::Undo);
+    CHECK(menu.draft().sticks.moveDeadzone == fractional.sticks.moveDeadzone && menu.changedRows(applied).none());
+    std::cout << index(SettingsRow::Test) << " editable rows matched Defaults, Undo and Discard, plus fractional reset\n";
+}
+
+void repeatedDefaults() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    d.choose(SettingsRow::Defaults);
+    const bool emptyUndo = d.menu.canUndo();
+    d.go(index(SettingsRow::MoveDeadzone));
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::WalkMode));
+    d.tap(Control::Right);
+    d.choose(SettingsRow::FirstBinding);
+    d.tap(Control::Left);
+    d.tap(confirm);
+    CHECK(d.menu.draft().bindings[0] == Action::None);
+    d.choose(SettingsRow::Defaults);
+    CHECK(d.menu.canUndo() && d.menu.draft().sticks.moveDeadzone == .20f &&
+          !d.menu.draft().toggleWalk && d.menu.draft().bindings[0] == Action::LegacyQ);
+    d.choose(SettingsRow::Defaults);
+    d.choose(SettingsRow::Undo);
+    const auto& restored = d.menu.draft();
+    const bool recovered = restored.sticks.moveDeadzone == .21f && restored.toggleWalk &&
+                           restored.bindings[0] == Action::None;
+    std::cout << "Defaults on unchanged profile offered Undo " << emptyUndo
+              << ", second Defaults preserved custom draft " << recovered << '\n';
+    CHECK(!emptyUndo && recovered && !d.menu.canUndo());
+    CHECK(!d.menu.savedGeneration() && d.session.profile().bindings[0] == Action::LegacyQ);
+
+    // Reaching defaults by hand can still leave a meaningful edit to undo.
+    d.choose(SettingsRow::Discard);
+    d.tap(confirm);
+    d.tap(Control::Right);
+    d.tap(Control::Left);
+    CHECK(d.menu.defaultsRows().none() && d.menu.undoRows()[index(SettingsRow::MoveDeadzone)]);
+    d.choose(SettingsRow::Defaults);
+    d.choose(SettingsRow::Undo);
+    CHECK(d.menu.draft().sticks.moveDeadzone == .21f && !d.menu.canUndo());
+}
+
+void heldAdjustments() {
+    unsigned trials = 0, missed = 0;
+    for (bool swap : {false, true}) for (bool stick : {false, true}) for (bool right : {false, true}) {
+        ControllerProfile initial;
+        initial.sticks.swapSticks = swap;
+        initial.sticks.moveDeadzone = .316f;
+        initial.sticks.lookDeadzone = .206f;
+        initial.sticks.moveCurve = initial.sticks.lookCurve = right ? StickCurve::Linear : StickCurve::Cubic;
+        initial.triggers.left = initial.triggers.right = {25, 65};
+        const auto sweep = [&](SettingsRow row, auto read) {
+            Driver d;
+            d.session.setProfile(initial);
+            d.poll();
+            d.tap(Control::Down);
+            d.tap(confirm);
+            d.go(index(SettingsRow::InvertY));
+            d.tap(Control::Right); // separate edit must survive Undo
+            d.go(index(row));
+            const auto before = read(d.menu.draft());
+            if (stick) (swap ? d.pad.right : d.pad.left).x = right ? 1.f : -1.f;
+            else d.pad.buttons.set(index(right ? Control::Right : Control::Left));
+            for (int i = 0; i <= 60; ++i) d.poll();
+            CHECK(read(d.menu.draft()) != before && d.menu.canUndo());
+            d.pad.left = d.pad.right = {};
+            d.pad.buttons.reset();
+            d.poll();
+            d.choose(SettingsRow::Undo);
+            ++trials;
+            if (read(d.menu.draft()) != before) ++missed;
+            CHECK(d.menu.draft().sticks.invertStickY && !d.menu.canUndo());
+            CHECK(!d.session.sticks().invertStickY && !d.menu.savedGeneration());
+        };
+        sweep(SettingsRow::MoveDeadzone, [](const auto& p) { return p.sticks.moveDeadzone; });
+        sweep(SettingsRow::LookDeadzone, [](const auto& p) { return p.sticks.lookDeadzone; });
+        sweep(SettingsRow::Yaw, [](const auto& p) { return p.sticks.yawPerSecond; });
+        sweep(SettingsRow::Pitch, [](const auto& p) { return p.sticks.pitchPerSecond; });
+        sweep(SettingsRow::MoveCurve, [](const auto& p) { return p.sticks.moveCurve; });
+        sweep(SettingsRow::LookCurve, [](const auto& p) { return p.sticks.lookCurve; });
+        sweep(SettingsRow::LTRelease, [](const auto& p) { return p.triggers.left.release; });
+        sweep(SettingsRow::RTRelease, [](const auto& p) { return p.triggers.right.release; });
+        sweep(SettingsRow::LTPress, [](const auto& p) { return p.triggers.left.press; });
+        sweep(SettingsRow::RTPress, [](const auto& p) { return p.triggers.right.press; });
+    }
+    std::cout << "Held adjustments: " << trials << " trials, " << missed << " incomplete Undo results\n";
+    CHECK(trials == 80 && missed == 0);
+
+    for (bool reverse : {false, true}) {
+        Driver d;
+        d.poll();
+        d.tap(Control::Down);
+        d.pad.buttons.set(index(Control::Right));
+        for (int i = 0; i <= 60; ++i) d.poll();
+        CHECK(d.menu.draft().sticks.moveDeadzone == .28f);
+        d.pad.buttons.reset();
+        if (!reverse) d.poll(); // same direction after a sampled release
+        d.pad.buttons.set(index(reverse ? Control::Left : Control::Right));
+        for (int i = 0; i <= 60; ++i) d.poll();
+        CHECK(d.menu.draft().sticks.moveDeadzone == (reverse ? .20f : .36f));
+        d.pad.buttons.reset();
+        d.poll();
+        d.choose(SettingsRow::Undo);
+        CHECK(d.menu.draft().sticks.moveDeadzone == .28f && !d.menu.canUndo());
+    }
+}
+
 void driftAndRetry(const fs::path& root) {
     Driver d{ControlsMenu(root)};
     d.pad.left.x = .22f;
@@ -314,11 +644,19 @@ int main() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto root = fs::current_path() / ("menu tests " + std::to_string(stamp));
         CHECK(fs::create_directory(root));
+        swapAvailability();
+        previewEveryBinding();
+        previewSharedSources();
         editAndRestart(root);
         conflictAndInterruption();
         testDraft();
         cancelBeforeConfirm();
+        isolatedApply(root / "isolated");
         triggerRecovery();
+        fractionalDeadzones();
+        heldAdjustments();
+        repeatedDefaults();
+        changedRows();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";
     } catch (const std::exception& error) {

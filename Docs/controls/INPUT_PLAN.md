@@ -4,9 +4,13 @@
 
 ## Verified
 
+The [held input diagnostic](evidence/held-recovery.md) covers access to Pause and Settings while gameplay waits for neutral. The controller and optional desktop paths handle their own shortcuts independently. The desktop session accepts a fresh Esc or an explicitly mapped Settings key even while a movement key or mouse button remains down.
+
+The [menu navigation diagnostic](evidence/menu-navigation.md) checked held directions at seven polling rates, stick jitter and Select+Start during a repeat. The native host waited for neutral before resuming navigation in both synthetic XInput and virtual SDL tests.
+
 Follow-up on 13 December 2026 — See the [original input decision](ORIGINAL_INPUT.md), [Steam Gamepad template](../../staged/controls/steam/README.md) and [live and virtual controller evidence](MONITOR.md). The standalone monitor reached two endpoints on each API and sampled one at a time. All active button combinations below remain to be tested through Steam.
 
-The [controller-only session](CONTROLLER_SESSION.md) adds device selection, pause latching and 21 additional binding IDs on top of the mapper. Its Select release behavior differs from the raw monitor. [Mac tests](MAC_TESTS.md) exercise this code independently.
+The [controller-only session](CONTROLLER_SESSION.md) handles device selection, pause latching and 21 additional controller routes. Its Select release behavior differs from the raw monitor. The [desktop and controller comparison](evidence/original-keys.md) matched all 37 original input rows to native outputs on Windows. [Mac tests](MAC_TESTS.md) cover earlier builds.
 
 ### What the supplied build exposes
 
@@ -25,6 +29,8 @@ The reference uses WASD movement, arrow turn/look, Shift walktoggle, Ctrl crouch
 
 ### Prototype and evidence boundary
 
+The [desktop input diagnostic](evidence/desktop-input.md) covers a separate keyboard and mouse session. Controller mode remains on the controller host. The desktop session consumes relative motion once, supports independent pitch sensitivity, preserves arrow look and offers separate Walk and Crouch toggle settings. The SDL adapter filters by window and physical scancode. Neither adapter sends keys or edits Steam.
+
 [Native/input](../../Native/input) builds independently of PreyNative. Its [tests](../../Native/input/tests.cpp) use synthetic structures and call no live controller APIs with valid devices. [Run details](../../AGENT_COMMS/lanes/controls-status.md) distinguish builds and results.
 
 | Input | Native prototype |
@@ -34,6 +40,8 @@ The reference uses WASD movement, arrow turn/look, Shift walktoggle, Ctrl crouch
 | Shift or L3 / Ctrl or east | Walk / crouch state and press edges. The [controller profile](CONTROLLER_PROFILES.md#walk-and-crouch) offers Hold and Toggle separately. |
 | Enter, Mouse1 or RT / Mouse2 or LT | Shared primary / secondary actions. Multiple bindings produce one rising edge. |
 | Tab or Back / F1 or D-pad up | Mission / help |
+| Top row 1 through 9, then 0 | Slot1 through Slot10, in the same order as the left shoulder wheel. |
+| R, Q, F, E, M, C, X, I, B, T, N | Corresponding legacy action IDs from the [ledger](../../staged/controls/steam/bindings.csv). Gameplay semantics remain open. |
 | Esc or Start / D-pad down | Pause / pause with Settings requested. A simultaneous Settings request wins. |
 | Menu | D-pad, left stick or arrows navigate. South or Enter confirms. East or Esc cancels. Cancel wins simultaneous presses. Direction repeats after 350 ms then every 100 ms at most once per update. Confirm and cancel require release. |
 
@@ -43,7 +51,7 @@ The initial radial response is zero inside radius d. Outside it, preserve direct
 
 ## Not verified
 
-- The [headless profile editor](CONTROLLER_PROFILES.md) and persistence were tested on Mac. No identified physical pad, deliberate live button activity, hardware hotplug, Steam Overlay, Steam shortcut, rendered remap UI, Windows profile persistence, keyboard/mouse capture, gameplay or controller-only startup test. Sampled states can miss very short taps. The mapper covers a subset of the 37 bindings.
+- No identified physical pad, deliberate live button activity, hardware hotplug, Steam Overlay, Steam shortcut, rendered remap UI, live keyboard/mouse capture, gameplay or controller-only startup test. Sampled states can miss very short taps. Windows [controller profile persistence](evidence/fractional-deadzones.md) has been exercised with isolated fixtures. Desktop preference storage remains unverified.
 - No verified DirectInput device order, useful analog path, live legacy rebinding behavior, pause on focus loss, mid-mission save API, subtitle track or voice coverage. No conclusion about the crash. The main thread owns its focus audit.
 - The mapper **requests** pause. No native simulation, menu renderer or save system consumes it yet. A held button or excessive drift can delay arming until neutral. No original file or visual setting is proposed for modification.
 

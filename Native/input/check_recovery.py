@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from check_pairs import SELECT, START, BOTH, MISSION
-from monitor_csv import require, within_deadzone
+from monitor_csv import require, require_completed_capture, within_deadzone
 
 AXES = "lx ly rx ry lt rt".split()
 COLUMNS = "source elapsed_us device_id buttons_hex paused page frame pressed_hex held_hex wheel motion".split() + AXES
@@ -199,15 +199,14 @@ def check_sequence(rows, source):
 def check_live(path):
     require(path.name in ("recovery.csv", "recovery.partial"), "use a completed recovery.csv")
     partial = path.with_suffix(".partial")
-    stopped = (path.parent / "stop.txt").exists()
     if partial.exists():
         try:
             detail = partial_progress(partial)
         except (OSError, ValueError, csv.Error, TypeError, KeyError):
             detail = "cannot interpret partial samples"
-        note = ", inspect stop.txt" if stopped else ""
+        note = ", inspect stop.txt" if (path.parent / "stop.txt").exists() else ""
         raise ValueError(f"unfinished recovery.partial{note} — {detail}")
-    require(not stopped, "audit stopped, inspect stop.txt")
+    require_completed_capture(path)
     rows = read_capture(path)
     require(rows and rows[0]["source"] in ("SDL_live", "XInput_live"), "expected a live host recording")
     source = rows[0]["source"]

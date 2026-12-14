@@ -55,8 +55,8 @@ std::optional<Device> ControllerPicker::update(const std::vector<PadSource>& sou
     std::optional<Device> pressed;
     for (const auto& source : sources) {
         const auto buttons = source.pad.buttons;
-        if (buttons.none()) continue;
-        if (pressed || (observed && observed->id != source.device.id) ||
+        if (buttons.none() && !source.pad.unmappedButtonHeld) continue;
+        if (source.pad.unmappedButtonHeld || pressed || (observed && observed->id != source.device.id) ||
             (pending_ && pending_->id != source.device.id) ||
             buttons.count() != 1 || !buttons[index(Control::South)]) {
             pending_.reset();

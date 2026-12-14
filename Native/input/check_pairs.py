@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 import sys
 
-from monitor_csv import GestureError, check_endpoint, centered, read_rows, require
+from monitor_csv import (GestureError, check_endpoint, centered, read_pick_marker, read_rows,
+                         require, require_completed_capture)
 
 # Control and Action positions in input.hpp, serialized by monitor.cpp.
 SELECT, START = 0x20, 0x10
@@ -149,12 +150,15 @@ def review_paths(parent, observations, trials=TRIALS, *, before_recovery=False, 
 
 def check_files(paths, review):
     endpoint = None
+    results = []
     for trial, path in paths.items():
         try:
             rows = read_rows(path)
             current = check_trial(trial, rows, require_session=review)
             if review:
                 require("elapsed_us" in rows[0], "keyboard review needs a timed shortcut recording")
+                require_completed_capture(path)
+                read_pick_marker(path.parent, current[0], (trial,))
             require(endpoint in (None, current), "different backend or selection across trials")
             endpoint = current
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
@@ -162,7 +166,9 @@ def check_files(paths, review):
         times = [int(row["elapsed_us"]) for row in rows
                  if "elapsed_us" in row and row["select"] == row["start"] == "1"]
         duration = f", both held across {(times[-1] - times[0]) / 1e6:.3f} s" if times else ""
-        print(f"{trial} matched ({len(rows)} samples{duration})")
+        results.append(f"{trial} matched ({len(rows)} samples{duration})")
+    for result in results:
+        print(result)
     print("All five input patterns matched on", *endpoint)
     if review:
         print("Session outputs matched. Observer recorded keyboard absent for all five trials.")

@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -13,6 +14,7 @@ namespace pp::input {
 namespace {
 namespace fs = std::filesystem;
 constexpr std::string_view prefix = "pad-profile-";
+std::mutex publication;
 
 void require(bool ok, const char* reason) {
     if (!ok) throw std::runtime_error(reason);
@@ -52,7 +54,7 @@ std::uint32_t checksum(std::string_view bytes) {
     return value;
 }
 
-std::string encode(const ControllerProfile& p, int version = 4) {
+std::string encode(const ControllerProfile& p, int version = currentProfileVersion) {
     p.validate();
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
@@ -81,7 +83,7 @@ std::string encode(const ControllerProfile& p, int version = 4) {
     return body + "FNV1a " + std::to_string(checksum(body)) + "\n";
 }
 
-ControllerProfile readFile(const fs::path& file) {
+StoredProfile readFile(const fs::path& file, std::uint64_t generation) {
     require(fs::is_regular_file(fs::symlink_status(file)), "Missing profile file");
     std::ifstream input(file, std::ios::binary);
     char buffer[4097];
@@ -96,7 +98,18 @@ ControllerProfile readFile(const fs::path& file) {
     };
     int version;
     field("PP-Controller", version);
-    require(version >= 1 && version <= 4, "Unsupported controller profile version");
+    if (version > currentProfileVersion) {
+        // Validate only the common header and checksum. A stale checksum
+        // (for example a damaged version digit) is still ordinary corruption.
+        const auto header = "PP-Controller " + std::to_string(version) + "\n";
+        const auto footer = bytes.rfind("\nFNV1a ");
+        if (bytes.compare(0, header.size(), header) == 0 && footer != std::string::npos) {
+            const auto digest = checksum(std::string_view(bytes).substr(0, footer + 1));
+            if (bytes.substr(footer + 1) == "FNV1a " + std::to_string(digest) + "\n")
+                throw ProfileUpgradeRequired({generation, version, digest});
+        }
+    }
+    require(version >= 1 && version <= currentProfileVersion, "Unsupported controller profile version");
     ControllerProfile p;
     field("MoveDeadzone", p.sticks.moveDeadzone);
     field("LookDeadzone", p.sticks.lookDeadzone);
@@ -133,22 +146,35 @@ ControllerProfile readFile(const fs::path& file) {
     }
     // Canonical re-encoding checks field order, checksum and end of file.
     require(encode(p, version) == bytes, "Profile checksum or format mismatch");
-    return p;
+    return {p, generation, version};
 }
+
 } // namespace
+
+bool ProfileScan::sameRevision(const ProfileScan& other) const {
+    if (newest != other.newest || skipped != other.skipped || !(newer == other.newer) ||
+        latest.has_value() != other.latest.has_value()) return false;
+    if (!latest) return true;
+    return latest->generation == other.latest->generation &&
+           encode(latest->profile, latest->version) == encode(other.latest->profile, other.latest->version);
+}
 
 StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
     const auto dir = directory(root, generation);
     require(generation && fs::is_directory(fs::symlink_status(dir)), "Missing profile generation");
-    return {readFile(dir / "controls.txt"), generation};
+    return readFile(dir / "controls.txt", generation);
 }
 
-ProfileScan scanProfiles(const fs::path& root) {
+static ProfileScan scanUnlocked(const fs::path& root) {
     ProfileScan scan;
     for (auto id : generations(root)) {
+        if (!scan.newest) scan.newest = id;
         try {
             scan.latest = loadProfile(root, id);
             break;
+        } catch (const ProfileUpgradeRequired& error) {
+            if (!scan.newer) scan.newer = error.newer;
+            ++scan.skipped;
         } catch (const std::runtime_error&) {
             ++scan.skipped;
         } catch (const std::invalid_argument&) {
@@ -158,22 +184,34 @@ ProfileScan scanProfiles(const fs::path& root) {
     return scan;
 }
 
-StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile) {
+ProfileScan scanProfiles(const fs::path& root) {
+    // A recovery prompt should never see an in-process writer halfway through publication.
+    std::lock_guard<std::mutex> guard(publication);
+    return scanUnlocked(root);
+}
+
+StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile,
+                          const ProfileScan* expected) {
     const auto bytes = encode(profile);
-    const auto ids = generations(root);
-    const auto id = ids.empty() ? std::uint64_t{1} : ids.front() + 1;
+    std::lock_guard<std::mutex> guard(publication);
+    const auto current = scanUnlocked(root);
+    if (expected && !expected->sameRevision(current)) throw ProfileConflict();
+    if (current.newer) throw ProfileUpgradeRequired(*current.newer);
+    // Reserve exactly the checked successor. Never retry against a newer head.
+    const auto id = current.newest + 1;
     require(id != 0, "Profile generation exhausted");
     const auto dir = directory(root, id);
-    require(fs::create_directory(dir), "Profile generation already reserved");
+    if (!fs::create_directory(dir)) throw ProfileConflict();
     const auto staging = dir / "controls.partial";
     std::ofstream file;
     file.exceptions(std::ios::failbit | std::ios::badbit);
     file.open(staging, std::ios::binary);
     file << bytes;
     file.close();
-    const auto checked = readFile(staging);
-    require(encode(checked) == bytes, "Controller profile readback failed");
+    const auto checked = readFile(staging, id);
+    require(checked.version == currentProfileVersion && encode(checked.profile) == bytes,
+            "Controller profile readback failed");
     fs::rename(staging, dir / "controls.txt");
-    return {checked, id};
+    return checked;
 }
 } // namespace pp::input

@@ -2,6 +2,26 @@
 
 ## Verified
 
+### Offline replay without a controller
+
+The [recording integrity checks](evidence/capture-integrity.md) reject a completed trial if its folder also contains a stop, timeout, pending pick, partial recording or another monitor mode's capture. Keep each original run directory intact. A conflicting folder needs investigation before a new trial.
+
+The [series marker checks](evidence/series-markers.md) compare each available `pick.ready` with the recording backend and the trial on the observation sheet. Offline timing fixtures require a marker on every isolated trial. Human reviews label individual recordings without one.
+
+The [paired replay diagnostic](evidence/paired-replay.md) now compares the two synthetic recordings sample by sample after each passes its own checks. Use matching fixture runs only. Independent human trials use the observation sheets and have separate clocks.
+
+On 13 December, Windows x64 Release passed 19/19 default and 22/22 SDL CTests using MSVC 19.44 and SDL 3.2.28. The joint reviewer accepted the simulated observer fixtures and rejected a keyboard popup, routing change or duplicate on each of 18 rows. The [native timing replay](evidence/windows-offline.md) separately checked 18 captures using the actual synthetic and virtual source names. It does not read or populate any observer sheet. Both backends produced one Pause for each Select/Start pair. Only standalone Select generated Mission on release.
+
+To repeat from a completed `recording_timing` run, choose one `timed recordings ...` folder under the SDL build directory. Use its `slot` and `sdl` subfolders from the same invocation. Run the gaming check first. From the lane root, with `$recordings` set to that directory, run the read-only command below.
+
+```powershell
+python Native/input/replay_trials.py "$recordings/slot" "$recordings/sdl"
+```
+
+[The replay tool](../../Native/input/replay_trials.py) rejects live sources. It prints a diagnostic only after both sets pass. The fixture also creates deliberately interrupted runs. The replay checks only the nine completed captures per backend. Use the full CTest suite for interruption cases. Keep the separate [real controller checklist](EVE_CHECKLIST.md) for live use.
+
+### Historical live samples and mapper diagnostic
+
 The [native monitor](../../Native/input/monitor.cpp) ran separately from the game. Windows x64 Release, MSVC 19.44, SDL3 3.2.28. The lock reported NOT_GAMING before builds and captures. It polled each live backend separately for five seconds. No window opened, key was sent, Steam setting changed or game launched. Each PNG is a bright offscreen rendering of the strongest sample and run totals. The CSV contains every sample. These are diagnostic captures, separate from game visuals.
 
 | Source | Observed | Evidence |
@@ -60,13 +80,15 @@ The timing fixture injected SDL mapping events before the first pick and on the 
 
 The [optional disconnect cue](#optional-disconnect-cue) ran against growing synthetic XInput and SDL files on Mac. It printed the cue after a valid pair and second Resume. A 900 ms pair or a simulated stop withheld the cue on both backends. All observations were simulated.
 
+On Windows, a separate writer thread kept a synthetic recovery partial open and flushed three chunks 350 ms apart. The watcher read the growing file and issued one cue per backend. When the sheet changed to report a keyboard popup before the final chunk, the watcher stopped without a cue on both backends. These four cases used Python file handles and real polling intervals. The native monitor's file sharing during a live Steam session remains unverified.
+
 A disposable Mac fixture treating every failed XInput read as an absent slot produced identical 336-sample recovery files for a disconnected slot and a simulated read error. With the current diagnostic, status 5 on the selected slot at loss or another slot during selection stopped recording with a partial and a note. Status 1167 still represented an absent slot. The Windows cross-build checked the numeric constants against its MinGW headers.
 
 With Guide already held on a virtual SDL pad and the button-down event removed from the fixture queue, the sampler previously finished recovery. New snapshot checks blocked an initial pick with Guide held and stopped during the pair when Guide was held on the selected or secondary pad. Guide still produced no gameplay button.
 
 ## Not verified
 
-Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Mac fixture coverage. Windows execution and physical controller selection remain unverified. No original game input or stability claim.
+Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The shared timing loops have Windows and Mac fixture coverage. No original game input or stability claim.
 
 ## Assumptions
 
@@ -74,7 +96,7 @@ Use the [short EVE checklist](EVE_CHECKLIST.md) for the eight isolated runs and 
 
 ### Repeat offline
 
-Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. Check for **19 default tests and 22 SDL tests**, including `controller_trials`, `recovery_watch`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
+Run from the lane root with the existing ignored SDK or an approved equivalent. This preflight uses CMake 3.22+ and requires Python 3.9+ so the reviewer tests cannot silently drop out. With the [local package check](PACKAGING_PLAN.md#offline-package-check), expect **25 default tests and 29 SDL tests**, including `host_routes`, `launcher_package`, `controller_trials`, `recovery_watch`, `retry_trials` and, in the SDL build, `recording_timing` and `shortcut_recording`. These commands use synthetic slots, archived data and virtual pads. The fixture sets process-local hints to disable the Windows and Mac hardware drivers before SDL initialization. No physical gestures or PNGs are required for this step.
 
 ```powershell
 function Confirm-ControlsIdle {
@@ -128,6 +150,8 @@ For the [EVE checklist](EVE_CHECKLIST.md), use one private shortcut launch per b
 ```
 
 The monitor creates `trials.csv` with planned folders `pad-1` through `pad-8`. Recovery has no run ID yet. Each line starts with both observations `unobserved`. Keep the trial order handy. Watch Steam throughout, including between trials. On a keyboard popup, mode change or duplicate response, stop touching the pad, let the monitor time out and record the problem. Retain the sheet and partial files. Never continue after an adverse observation.
+
+Keep each planned folder intact, including `pick.ready`. If a review reports a mismatch or unfinished `pick.pending`, stop and check the original sheet and folder together. Leave the evidence unchanged. A standalone `--record` pick has no planned cue. Check each “no series marker” row against your individual recording notes before proceeding. A missing marker on a planned run needs investigation.
 
 For each row press south alone for about a quarter second, then release. Keep both sticks centered and triggers released throughout selection on all pads, including between trials and on reconnect. Wait half a second, perform the indicated gesture, then center. Release starts a new five-second recording with a fresh mapper and controller session. The next pick opens when that recording closes. If the console is hidden, space south taps about eight seconds apart. Each pick has a ten-second timeout. A held button cannot start the next trial. The same endpoint must be picked each time and the enumerated controllers must stay in the same order. SDL retains its handles between trials.
 

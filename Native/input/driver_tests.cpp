@@ -24,6 +24,67 @@ template<class F> void expectRecoveryStop(F run) {
     throw std::runtime_error("Missed secondary recovery activity");
 }
 
+void slotReadFailures() {
+    struct Fields {
+        std::uint16_t wButtons = 0;
+        std::uint8_t bLeftTrigger = 0, bRightTrigger = 0;
+        std::int16_t sThumbLX = 0, sThumbLY = 0, sThumbRX = 0, sThumbRY = 0;
+    } raw;
+    constexpr auto south = xinputMasks[index(Control::South)];
+    constexpr auto select = xinputMasks[index(Control::Back)];
+    constexpr auto start = xinputMasks[index(Control::Start)];
+    raw.wButtons = south;
+    CHECK(!decodeXInputSlot(slotAbsent, raw).value().connected);
+    CHECK(!decodeXInputSlot(5, raw) && !decodeXInputSlot(1, raw));
+    CHECK(decodeXInputSlot(0, raw).value().buttons[index(Control::South)]);
+
+    for (unsigned chosen = 0; chosen < 4; ++chosen) {
+        for (unsigned failed = 0; failed < 4; ++failed) {
+            for (int phase = 0; phase < 3; ++phase) {
+                XInputDriver driver;
+                const auto& host = driver.host();
+                auto tick = [&](std::uint16_t keys, unsigned error = 4) {
+                    raw.wButtons = keys;
+                    const bool pinned = host.selected().has_value();
+                    unsigned reads = 0;
+                    auto frame = driver.tickWithReader(dt, [&](std::uint32_t id) {
+                        CHECK(id == (pinned ? chosen : reads));
+                        ++reads;
+                        return decodeXInputSlot(id == error ? 5u : id == chosen ? 0u : slotAbsent, raw);
+                    });
+                    CHECK(reads == (pinned ? 1u : error < 4 ? error + 1 : 4u));
+                    if (error < 4) CHECK(driver.failedSlot() == error);
+                    else CHECK(!driver.failedSlot());
+                    return frame;
+                };
+                // The bad read can precede, coincide with or follow South.
+                // All other slots are normally empty, so the visible roster
+                // would not change if an error were mistaken for absence.
+                for (int i = 0; i < 3; ++i) {
+                    CHECK(!tick(i == 1 ? south : 0, i == phase ? failed : 4));
+                    CHECK(!host.selected() && host.paused());
+                }
+                CHECK(!tick(0) && !host.selected());
+                auto enter = [&] {
+                    CHECK(!tick(south) && !tick(0));
+                    CHECK(host.selected().value().id == chosen && host.paused());
+                    CHECK(!tick(0) && !tick(south) && !host.paused());
+                    const auto first = tick(0).value();
+                    CHECK(first.gameplay.pressed.none() && first.gameplay.held.none());
+                };
+                enter();
+                CHECK(tick(select).value().gameplay.pressed.none());
+                CHECK(!tick(select | start, chosen));
+                CHECK(host.paused() && !host.selected() && !host.sampledPad());
+                CHECK(!tick(south) && !tick(0) && !host.selected());
+                enter();
+                CHECK(!tick(select | start) && host.paused());
+                CHECK(host.selected().value().id == chosen);
+            }
+        }
+    }
+}
+
 void checkRecoverySlots() {
     XInputDriver driver;
     std::array<Pad, 4> pads{};
@@ -429,6 +490,20 @@ void virtualPads() {
     };
     tap(SDL_GAMEPAD_BUTTON_WEST);
     blockedConfirm();
+    // Guide is outside the gameplay button mask. Still require an isolated
+    // Resume when it ends between snapshots, repeats quickly or stays held.
+    for (int i = 0; i < 2; ++i) {
+        tap(SDL_GAMEPAD_BUTTON_GUIDE);
+        blockedConfirm();
+    }
+    press(second, SDL_GAMEPAD_BUTTON_GUIDE, true);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_GUIDE, false);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.paused());
     for (auto axis : {lt, rt, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
                        SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY}) {
         const bool trigger = axis == lt || axis == rt;
@@ -557,6 +632,8 @@ void virtualPads() {
 } // namespace
 
 int main() try {
+    slotReadFailures();
+    std::cout << "48 XInput read failure cases passed, including fresh selection and Resume\n";
     checkRecoverySlots();
     preview();
     slots();

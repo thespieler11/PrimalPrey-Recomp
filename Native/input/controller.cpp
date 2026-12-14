@@ -16,13 +16,21 @@ void validate(Device d) {
     if (!d.valid()) throw std::invalid_argument("Invalid controller slot or instance ID");
 }
 
-unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings) {
+unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings, unsigned previous) {
     const Vec stick = settings.swapSticks ? pad.left : pad.right;
     const auto radius = std::hypot(stick.x, stick.y);
     if (!std::isfinite(radius) || radius < .55f || radius <= settings.lookDeadzone) return 0;
     constexpr double tau = 6.283185307179586;
     const unsigned count = page == Wheel::Slots ? firstExtra - firstSlot : routeCount - firstExtra;
-    const auto turns = std::atan2(stick.x, stick.y) / tau;
+    const double turns = std::atan2(stick.x, stick.y) / tau;
+    // Keep the preview through small angular changes, including on release.
+    // Measure the shortest arc so the margin also works across the wrap.
+    if (previous) {
+        constexpr double margin = 3.0 / 360;
+        const double center = (previous - 1.0) / count;
+        if (std::abs(std::remainder(turns - center, 1.0)) <= .5 / count + margin)
+            return previous;
+    }
     return 1 + static_cast<unsigned>((1 + turns) * count + .5) % count;
 }
 } // namespace
@@ -57,10 +65,11 @@ void ControllerSession::setProfile(const ControllerProfile& config) {
 void ControllerSession::interrupt() {
     ++pauseEpoch_;
     paused_ = true;
-    pauseReady_ = false;
+    releasedShortcuts_.reset();
     pendingMission_ = recentering_ = false;
     toggled_.reset();
     wheel_ = Wheel::None;
+    highlight_ = 0;
     mapper_.reset();
     resetMenuInput();
 }
@@ -124,11 +133,15 @@ void ControllerSession::noteButtonRelease(Device source, Control button) {
 }
 
 void ControllerSession::noteButtonPress(Device source, Control button) {
-    if (!accepts(source) || !active_ || index(button) >= index(Control::LT)) return;
+    if (!accepts(source) || !active_) return;
+    // The SDL adapter reports an unmapped button (including Guide) as
+    // Count. It can block a menu gesture but must never index the bindings.
+    if (button == Control::Count && paused_) resetMenuInput();
+    if (index(button) >= index(Control::LT)) return;
     if (paused_) {
         if (button != Control::South) resumeConflict_ = true;
         if (button == Control::Start || button == Control::Back) resetMenuInput();
-        else if (button == Control::East && menu_.armed()) queued_.set(index(button));
+        else if (menu_.armed()) queued_.set(index(button));
         return;
     }
     if (button == Control::Back) {
@@ -136,8 +149,7 @@ void ControllerSession::noteButtonPress(Device source, Control button) {
         return;
     }
     mapper_.noteButton(button, true);
-    const bool shortcut = button == Control::Start || button == Control::Down;
-    if (mapper_.armed() || (shortcut && pauseReady_)) queued_.set(index(button));
+    if (mapper_.armed() || releasedShortcuts_[index(button)]) queued_.set(index(button));
 }
 
 ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds) {
@@ -158,9 +170,10 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     if (paused_) {
         out.pauseEpoch = pauseEpoch_;
         out.menuPad = pad;
+        out.menuSeconds = seconds;
         // A reserved button cannot confirm, navigate or apply an edit.
         // Require release without changing the page or discarding a draft.
-        if (pad.buttons[index(Control::Start)] || pad.buttons[index(Control::Back)]) {
+        if (pad.unmappedButtonHeld || pad.buttons[index(Control::Start)] || pad.buttons[index(Control::Back)]) {
             resetMenuInput();
             return out;
         }
@@ -172,8 +185,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         resumeConflict_ = false;
         // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
-        const bool atRest = profile_.triggers.released(pad.lt, pad.rt) &&
-                            sticksCentered(pad, mapper_.sticks());
+        const bool atRest = analogRest(pad, profile_.sticks, profile_.triggers).atRest();
         if (digitalMenu_) {
             if (pad.buttons.none() && atRest)
                 digitalMenu_ = false;
@@ -182,15 +194,21 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // Trigger thresholds apply to the real neutral check above. They
         // cannot navigate, confirm or lock out the digital recovery menu.
         sample.pad.lt = sample.pad.rt = 0;
-        // Preserve a short Cancel against a sampled Confirm. Never queue
-        // Confirm itself. Menu resets on Cancel until buttons release.
+        // Only Cancel can fire from a tap alone. Other delivered presses
+        // prevent an apparently isolated confirmation or idle reading.
         if (taps[index(Control::East)]) sample.pad.buttons.set(index(Control::East));
+        out.menuArmed = menu_.armed() && (taps & ~pad.buttons).none();
         out.menu = menu_.update(sample, seconds);
+        out.menuRepeat = menu_.repeated();
+        // Consume the Confirm edge before suppressing it so lifting only
+        // the other button cannot apply a draft on the following poll.
+        // Analog drift must still allow access to tuning and Apply.
+        if (out.menu == MenuEvent::Confirm && (!out.menuArmed || pad.buttons.count() != 1))
+            out.menu = MenuEvent::None;
         // A previous neutral poll arms navigation, not a future Resume
         // while another control is active. Confirm itself resets the menu.
-        const bool confirmAlone = out.menu == MenuEvent::Confirm && pad.buttons.count() == 1;
         canResume_ = !digitalMenu_ && atRest && !conflict &&
-                     (confirmAlone || (pad.buttons.none() && menu_.armed()));
+                     (out.menu == MenuEvent::Confirm || (pad.buttons.none() && menu_.armed()));
         if (!menu_.armed()) digitalMenu_ = true;
         return out;
     }
@@ -198,17 +216,16 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     const bool ready = mapper_.armed();
     auto frame = mapper_.update(sample, seconds);
     if (!ready) {
-        // Analog drift must not lock out Settings.
-        // Require a fresh digital press even on attachment or resume.
-        if (pad.buttons.none()) pauseReady_ = true;
-        const auto shortcuts = pad.buttons | taps;
-        const bool settings = shortcuts[index(Control::Down)];
-        if (pauseReady_ && (settings || shortcuts[index(Control::Start)])) {
+        // Each shortcut needs its own sampled release after attachment or
+        // Resume. Holding Confirm or Select must not block a fresh Start.
+        const auto shortcuts = (pad.buttons | taps) & releasedShortcuts_;
+        if (shortcuts.any()) {
             interrupt();
             out.pauseEpoch = pauseEpoch_;
-            out.gameplay.requestPause = true;
-            out.gameplay.pressed.set(index(settings ? Action::Settings : Action::Pause));
-            out.gameplay.held = out.gameplay.pressed;
+            out.gameplay = Frame::pauseShortcut(shortcuts[index(Control::Down)]);
+        } else {
+            for (auto key : {Control::Start, Control::Down})
+                if (!pad.buttons[index(key)]) releasedShortcuts_.set(index(key));
         }
         return out;
     }
@@ -238,11 +255,11 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             (held == Wheel::None && wheel_ == Wheel::None);
         if (!cancel && held != Wheel::None) {
             out.wheel = wheel_ = held;
-            out.highlight = sector(held, pad, mapper_.sticks());
+            out.highlight = highlight_ = sector(held, pad, mapper_.sticks(), highlight_);
             return out;
         }
         if (!cancel) {
-            const auto choice = sector(wheel_, pad, mapper_.sticks());
+            const auto choice = sector(wheel_, pad, mapper_.sticks(), highlight_);
             if (choice) {
                 const auto base = wheel_ == Wheel::Slots ? firstSlot : firstExtra;
                 const auto action = profile_.bindings[base + choice - 1];
@@ -250,6 +267,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
             }
         }
         wheel_ = Wheel::None;
+        highlight_ = 0;
         // Keep Pause and Settings available while waiting for neutral.
         // All other outputs, including camera and trigger edges, stay muted.
         recentering_ = !mapper_.neutral();

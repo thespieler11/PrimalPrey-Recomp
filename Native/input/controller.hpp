@@ -23,6 +23,9 @@ struct ControllerFrame {
     Wheel wheel = Wheel::None;
     unsigned highlight = 0; // one-based clockwise from up, zero cancels
     std::uint64_t pauseEpoch = 0; // discard stale menu events after interruption
+    float menuSeconds = 0; // elapsed poll interval for the paused idle check
+    bool menuArmed = false; // sampled shortcuts require armed input with no hidden digital tap
+    bool menuRepeat = false; // continuation of a held menu direction
 };
 
 // Single-device host prototype. The host owns polling, focus events and simulation.
@@ -70,8 +73,10 @@ private:
     Mapper mapper_;
     Menu menu_;
     Wheel wheel_ = Wheel::None;
+    unsigned highlight_ = 0; // only valid during this shoulder hold
     bool recentering_ = false;
-    bool pauseReady_ = false, digitalMenu_ = true;
+    Buttons releasedShortcuts_;
+    bool digitalMenu_ = true;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
     bool resumeConflict_ = false;
     Pad pausedAxes_{};

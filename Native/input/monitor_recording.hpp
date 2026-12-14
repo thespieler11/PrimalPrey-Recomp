@@ -37,16 +37,14 @@ void require(bool ok, const char (&message)[N]) {
 
 // The gameplay reader pauses on any failure. In a diagnostic, only an
 // explicitly absent slot may count as a missing controller or selection loss.
-inline constexpr std::uint32_t slotAbsent = 1167;
 template<class Gamepad>
 Pad trialXInput(std::uint32_t status, const Gamepad& fields) {
-    if (status == slotAbsent) return {};
-    require(status == 0, "XInput slot read failed, cannot establish controller presence");
-    return decodeXInput(fields);
+    const auto sample = decodeXInputSlot(status, fields);
+    require(sample.has_value(), "XInput slot read failed, cannot establish controller presence");
+    return *sample;
 }
 
 #ifdef _WIN32
-static_assert(ERROR_SUCCESS == 0 && ERROR_DEVICE_NOT_CONNECTED == slotAbsent);
 inline Pad readTrialSlot(DWORD slot) {
     require(slot < XUSER_MAX_COUNT, "Invalid XInput trial slot");
     XINPUT_STATE state{};
@@ -282,7 +280,7 @@ public:
         if (record) output << std::defaultfloat << std::setprecision(std::numeric_limits<float>::max_digits10);
         output << pad.left.x << ',' << pad.left.y << ',' << pad.right.x << ',' << pad.right.y << ','
                   << std::fixed << std::setprecision(record ? 6 : 4)
-                  << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ulong() << std::dec << ','
+                  << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ullong() << std::dec << ','
                   << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
                   << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
                   << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec
@@ -382,6 +380,7 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
     auto resting = driver.host().sampledPad().value_or(
         selected ? others.picking.previous(selected->id) : Pad{});
     while (SDL_PollEvent(&event)) {
+        checkTrialRawButton(event);
         if (selected) {
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                 require(event.gbutton.which == selected->id, "Another controller active during recovery");

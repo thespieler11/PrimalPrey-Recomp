@@ -11,15 +11,16 @@ namespace pp::input {
 // one is already held when polling begins and no new down event arrives.
 inline void requireMappedButtons(SDL_Gamepad* device) {
     if (!device) throw TrialError("Missing SDL handle during recording");
-    static constexpr auto mapped = [] {
-        std::array<bool, SDL_GAMEPAD_BUTTON_COUNT> buttons{};
-        for (auto key : sdlButtons) buttons[key] = true;
-        return buttons;
-    }();
-    for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i) {
-        if (!mapped[i] && SDL_GetGamepadButton(device, static_cast<SDL_GamepadButton>(i)))
-            throw TrialError("Unsupported SDL button held during recording");
-    }
+    if (unmappedSDLButtonHeld(device))
+        throw TrialError("Unsupported SDL button held during recording");
+}
+
+inline void checkTrialRawButton(const SDL_Event& event) {
+    if (!rawSDLGuidePress(event)) return;
+    // Preserve the held-button diagnosis even when a raw event arrives
+    // first. A tap that ended before sampling still invalidates the trial.
+    requireMappedButtons(SDL_GetGamepadFromID(event.jbutton.which));
+    throw TrialError("Unexpected raw Guide press or unreadable mapping during trial");
 }
 
 // Diagnostic only. Hold one reference per SDL endpoint through selection
@@ -146,6 +147,7 @@ public:
         return chosen_;
     }
     void observe(const SDL_Event& event) {
+        checkTrialRawButton(event);
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED || event.type == SDL_EVENT_GAMEPAD_REMAPPED ||
             event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
             throw TrialError("SDL endpoint changed during selection or trial");

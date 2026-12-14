@@ -2,6 +2,40 @@
 
 ## Verified
 
+### Pause while another button remains held
+
+After attachment or Resume, the controller session waits to see Start and D-pad down released individually. Once a shortcut has been observed up, a new press can pause even while Confirm or Select remains held. A stale D-pad down cannot turn a fresh Start into Settings. Settings wins when both presses are fresh. Other gameplay actions still require full neutral. See the [held input diagnostic](evidence/held-recovery.md).
+
+### Radial selection
+
+The [wheel boundary diagnostic](evidence/wheel-edges.md) checked both approaches to all 15 boundaries. After the first highlight, the stick must travel more than three degrees into a neighboring sector to switch, including on the release poll. Returning below the activation radius or inside the look deadzone clears the highlight immediately. Reopening the wheel starts with the nearest sector.
+
+### Gameplay prompt data
+
+The [controller prompt diagnostic](evidence/controller-prompts.md) followed each prompt through synthetic XInput and virtual SDL. Both the default and remapped profiles produced the expected action or direction on all 37 ledger rows. This covers the data consumed by a future renderer. No glyphs or overlays were drawn.
+
+### Controller selection
+
+The [XInput read failure diagnostic](evidence/xinput-slot-errors.md) covers a failed poll during selection and play. Any unreadable slot cancels discovery for that tick. A failed read of the chosen slot pauses play, clears the sample and requires selection and Resume again. The driver never switches to a second controller automatically.
+
+The [two-pad diagnostic](evidence/controller-discovery.md) reproduced a missed tap in the direct SDL host. Both the driver and the direct host now pass button events to the picker through the same path. A second pad's brief South tap, a brief Select or Start press, or a Guide hold disqualified the pick in virtual tests. After release, an isolated South press and release selected the intended pad and left the menu paused.
+
+### Switching input backends
+
+The [Windows handoff diagnostic](evidence/calibration-handoff.md) switched a single host between synthetic XInput and virtual SDL in both directions. Applied calibration survived the switch and reconnect. Pending selection, uncommitted calibration, a latched toggle and a pending Select release cleared. A switch during recovery kept the choice pending.
+
+### Windows host dispatch
+
+The [host route diagnostic](evidence/host-routes.md) matched the 21 additional actions to lines 20–40 of the hash-checked original configuration. All 21 had different first command fields and empty second fields. The [native audit](../../Native/input/host_route_audit.cpp) exercised synthetic XInput in both Release builds and virtual SDL in the SDL build. Each trace used one continuous driver session, starting with controller selection and an explicit Resume.
+
+- Six direct controls emitted exactly one edge on press, kept the corresponding action held without repeating the edge and cleared it on release. Holding south through Resume emitted no gameplay action.
+- The 15 radial positions previewed the correct wheel and sector. Only shoulder release emitted the action. Keeping the stick deflected until recentering produced no repeat or camera movement. A simulated overlay interrupted an open wheel and left the host paused.
+- The [read-only comparison](../../Native/input/review_host_routes.py) joined the recorded gesture and action labels with the [binding inventory](../../Native/input/binding_inventory.py). It rejected a substituted action, a live source label, a duplicate and an incomplete trace without printing a passing result.
+
+### Session behavior
+
+The [paused menu diagnostic](evidence/paused-menu.md) covers Guide and other unmapped SDL buttons. Like Select and Start, they disarm paused menu actions until release. Keep forwarding both joystick and gamepad events while paused so the adapter can catch repeated Guide presses. An event from another pad cannot veto the selected pad's confirmation. No desktop output or change to Steam shortcuts is involved.
+
 [ControllerSession](../../Native/input/controller.hpp) takes a single selected device and normalized Pad. Its output contains native gameplay actions, menu events and radial selection state. It strips every non-gamepad bit before mapping and reads both triggers from analog channels. There is no key, cursor, Guide or keyboard-overlay output.
 
 [Session tests](../../Native/input/controller_tests.cpp) cover Select alone, Start priority across overlaps, a held pair, neutral gating, menu navigation boundaries, selection changes, focus loss between samples, disconnection, analog controls and all 15 radial choices. The raw [monitor](MONITOR.md) still reports Mapper edges on press for comparison. The session defers Mission until Select release. Overlapping Start cancels Mission in both orders, including the same sample. A Select release **sampled** before a later Start counts as a separate command. For the event-aware SDL path, a complete Select tap and a complete Start tap within one poll interval collapse to one Pause.
@@ -55,7 +89,7 @@ The [SDL driver test](../../Native/input/driver_tests.cpp) reproduced an unwante
 
 ## Not verified
 
-The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
+Physical gestures, the Steam shortcut and overlay, menu rendering and simulation remain unverified. The diagnostic checks native action identity. It does not execute the original commands or establish gameplay semantics. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
 
@@ -64,16 +98,40 @@ The inventory parser has not seen EVE’s config. The Windows SDK build, real co
 For automatic discovery, use one [XInputDriver or SDLDriver](../../Native/input/controller_driver.hpp) for the lifetime of a player. Both accept the same optional menu and initial profile as the host. Read the host through `driver.host()`. The drivers already call pick, update and the menu. Use the lower-level entry point below only if the embedding program manages its own polling.
 
 - Deliver interruptions immediately through `driver.setInterrupted(reason, present)`. Poll once with `driver.tick(seconds)` on the input thread after each event batch. Keep ticking in menus. Skip simulation for an empty result. Selection, reconnection and Resume each consume their tick.
-- XInput on Windows scans all four slots while choosing and polls only the chosen slot afterward. Forward known slot loss with `driver.lostSlot(slot)`. A replacement between polls without notification can look like the same pad.
+- XInput on Windows scans up to four slots while choosing and polls only the chosen slot afterward. Read `driver.failedSlot()` before the next tick to distinguish a failed poll from a known disconnect. Forward known slot loss with `driver.lostSlot(slot)`. A replacement between polls without notification can look like the same pad.
+- For manual discovery, use `readXInputSlot`. An empty optional means the roster is unknown. Call `host.pick({})` to discard the gesture and retry the full scan. A disconnected Pad inside the optional is an ordinary vacant slot. Reserve `readXInput` for the selected pad, where both outcomes suspend gameplay.
 - For SDL, initialize gamepad support, enable gamepad events and forward the host's events in order with `driver.handleEvent(event)`. A true result means selection was lost. Window focus, minimize and overlay notifications still require explicit interruption calls. The [SDL driver](../../Native/input/sdl_driver.cpp) opens the candidates, retains the chosen handle, and releases it on loss. Enumeration or open failure throws and cancels the pending pick. Stay paused and retry discovery. Destroy the driver before SDL shutdown. The virtual-only discovery option is for headless tests.
 
 ### Integrated host entry point
 
-1. Construct one `ControllerHost host(Backend::XInput)` or choose `Backend::SDL3`. The defaults are memory-only. For persistence, pass a fresh `ControlsMenu(root)` and the chosen validated profile as the second and third arguments. See [profile recovery](CONTROLLER_PROFILES.md#host-integration).
+1. Construct one `ControllerHost host(Backend::XInput)` or choose `Backend::SDL3`. The defaults are memory-only. For persistence, call `auto setup = openControllerSettings(root, ProfileRecovery::Prompt)` and pass `setup.menu` and `setup.profile` as the second and third arguments. See [profile recovery](CONTROLLER_PROFILES.md#controller-recovery).
 2. Forward each change immediately with `host.setInterrupted(reason, present)`. Use separate `Interruption::FocusLost`, `Minimized` and `Overlay` signals. Never infer overlay closure from focus return. Feed SDL events through `handleSDLInputEvent(host, event)` including while paused. A reported removal, remap or Steam handle change invalidates the affected selection. Use `host.invalidate(device)` for explicit platform loss notifications.
-3. While unselected and unblocked, call `host.pick(pads)` using the [selection instructions](#controller-only-selection-and-reconnect). On ambiguity ask for a fresh gesture. Close unused handles and end the tick on selection. Initial pick and reconnection both open Pause. Wait for neutral and a separate confirmation of Resume.
+3. While unselected and unblocked, call `host.pick(pads)` using the [selection instructions](#controller-only-selection-and-reconnect). On ambiguity ask for a fresh gesture. Close unused handles and end the tick on selection. Initial pick and reconnection stay paused. Resolve any pending Recovery page first. Wait for neutral and a separate confirmation of Resume.
 4. On subsequent ticks call exactly one of `pollXInput(host, seconds)` or `pollSDL(host, handle, seconds)`. An empty optional means skip the simulation step, including on Resume. Keep menu rendering active using `host.menu()` when paused with a selected controller. A value contains the gameplay frame and wheel presentation state. Consume it once, before processing the next event. Drop elapsed pause time. A profile storage exception leaves the host paused for retry.
-5. Use `host.paused()` for immediate interruption handling. The host already consumes menu events. The rules below describe its lower-level components for embedders using them separately.
+5. Use `host.paused()` for immediate interruption handling. Read [physical release hints](CONTROLLER_PROFILES.md#showing-why-resume-is-blocked) from `host.pausedAnalog()` without polling again. The host already consumes menu events. The rules below describe its lower-level components for embedders using them separately.
+
+### Changing the active adapter
+
+Use [ControllerHost](../../Native/input/controller_host.hpp) directly when the embedding application owns both adapters. The convenience drivers each own a fixed backend. The host has no device handles and cannot determine which adapters the application has initialized.
+
+1. Check that the destination adapter is available. Let the player finish or abandon any draft and stop polling the current adapter. Release old handles in the embedding application. Keep the controller in gamepad mode.
+2. On the input thread, call `host.switchBackend(destination)`. A change returns true, clears selection and leaves the session paused. Requesting the current backend returns false without resetting the draft. An invalid enum throws before any change.
+3. Continue forwarding interruption reasons. While blocked, skip discovery and gameplay. Use `host.backend()` to route the next complete device list and subsequent samples through one adapter. Ignore old device events. Never forward a selection sample to gameplay.
+4. Wait for all digital controls to be released. Require a fresh south press and release to select the controller, resolve any outstanding recovery choice and require a separate Resume. The applied profile and its saved generation stay with the player. If the new pad has different drift, repeat [idle calibration](CONTROLLER_PROFILES.md#checking-idle-drift).
+
+### Resolving gameplay prompts
+
+Include [controller_prompts.hpp](../../Native/input/controller_prompts.hpp) and call `gameplayPrompts(host.profile(), action)` for the applied profile. Refresh cached prompts after profile selection or Apply. Resolve the physical positions to the player's chosen glyphs and localized labels separately. Keep paused menu navigation and controller selection on their own fixed controls.
+
+| Gesture | Information for the renderer |
+| --- | --- |
+| Button | Use the indicated physical button or trigger. Its gameplay duration depends on the action. |
+| Hold or Toggle | Show the active Walk or Crouch behavior alongside the assigned button. |
+| Release | Mission fires when Select is released. Start takes priority during overlap. |
+| Stick | Use the indicated stick and physical direction. Positive Y means up. Inversion is already accounted for. |
+| WheelRelease | Hold the indicated shoulder, aim the indicated stick at the one-based sector, then release the shoulder. Sectors start at the top and increase clockwise. Use the supplied sector count. |
+
+Keep all returned alternatives available. An empty list can mean an unbound action or a disabled camera axis. If yaw or pitch speed is zero, explain that setting instead of suggesting a rebind. The selector stick still works on the wheels. The lookup never polls devices, changes routing or emits a desktop command.
 
 ### Lower-level session
 
@@ -84,6 +142,8 @@ For automatic discovery, use one [XInputDriver or SDLDriver](../../Native/input/
 5. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Ordinary controls wait for neutral after release or cancellation. Start and Settings remain available while the stick recenters. This is input logic only.
 
 ### Controller-only selection and reconnect
+
+For SDL, keep joystick button events as well as gamepad events in the pump. Pass the full queue once through `driver.handleEvent(event)` or `handleSDLInputEvent(host, event)` before each discovery poll. With the direct host, keep all candidate handles open and pass the full `readSDL` snapshots to `host.pick`. The snapshots carry held extra buttons separately from action bindings. A raw button mapped to Guide can veto selection if SDL omits a repeated gamepad press. It cannot select a device or emit an action. No input event here can change Steam's global shortcuts.
 
 To change pads without disconnecting, press Start on the current pad. From Resume, go up once to Change Controller and confirm with south. Both [drivers](#driver-entry-point) return to discovery on the next tick. Release the buttons on all controllers, then press and release south on the desired pad. Wait for neutral and confirm Resume separately. No gameplay tick runs during the change. The applied profile carries over. Active toggles and pending actions clear.
 
@@ -100,6 +160,20 @@ Use the [controller-only menu](CONTROLLER_PROFILES.md) for a complete draft, rem
 With `swapSticks` enabled, the right stick moves, navigates menus and clicks for Walk. The left stick controls the camera, the wheel and the LegacyF click. The wheel requires at least .55 deflection outside the look deadzone. Y inversion changes camera pitch only. Start, Select, shoulders and D-pad stay fixed. No per-game Steam edit is required.
 
 ### Local command review for the lead
+
+After compiling the default and SDL Release targets in the [offline build instructions](MONITOR.md#repeat-offline), use the following commands from the lane root. Use the same `Confirm-ControlsIdle` function. The native diagnostic only uses test devices. The Python comparison reads both traces and the pinned config and prints the reduced report above.
+
+```powershell
+foreach ($variant in 'default','sdl') {
+    $build = "Native/input/build/$variant"
+    Confirm-ControlsIdle
+    $rows = & "$build/Release/host_route_audit.exe"
+    if ($LASTEXITCODE) { throw "Host route audit failed for $variant" }
+    $rows | Set-Content -Encoding ascii "$build/host-routes.csv"
+}
+Confirm-ControlsIdle
+python Native/input/review_host_routes.py 'H:\Primal Prey Recomp\Primal Prey\config.cfg' Native/input/build/default/host-routes.csv Native/input/build/sdl/host-routes.csv
+```
 
 After integration, run from the lane root on EVE with the reviewed original available. This reads the config once, checks the [pinned digest](INPUT_PLAN.md), checks the staged table and prints JSON to stdout. Keep the output local and outside Git. No executable, configuration write or Steam change is involved.
 

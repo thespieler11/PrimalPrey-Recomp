@@ -56,6 +56,14 @@ struct ControllerProfile {
             result.set(i, bindings[i] == action);
         return result;
     }
+    // Only the editable action set belongs here. Fixed menu controls,
+    // Select, Start, movement and look never need a binding in this table.
+    Actions unassignedActions() const {
+        Actions missing;
+        for (const auto& route : routes) missing.set(index(route.initial));
+        for (auto action : bindings) missing.reset(index(action));
+        return missing;
+    }
     static bool allows(std::size_t position, Action action) {
         if (position >= routeCount) return false;
         if (action == Action::None) return true;

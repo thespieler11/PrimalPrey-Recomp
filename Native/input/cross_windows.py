@@ -8,7 +8,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 TESTS = {"input_tests", "controller_tests", "replay_tests", "route_tests", "profile_tests",
-         "store_tests", "menu_tests", "picker_tests", "host_tests", "driver_tests"}
+         "store_tests", "menu_tests", "picker_tests", "host_tests", "driver_tests",
+         "host_route_audit", "profile_conflict_tests", "recovery_prompt_tests", "calibration_tests"}
 OUTPUT_APIS = {"SendInput", "keybd_event", "mouse_event", "SetCursorPos", "SDL_StartTextInput",
                "SDL_WarpMouseInWindow", "SDL_WarpMouseGlobal", "SDL_SetWindowRelativeMouseMode"}
 
@@ -48,7 +49,7 @@ def build(tools, sdk):
         ], env=env, check=True)
         subprocess.run(["cmake", "--build", out, "--parallel", "4"], env=env, check=True)
         binaries = sorted(out.glob("*.exe"))
-        expected = TESTS | ({"pad_monitor", "timing_tests"} if sdl else set())
+        expected = TESTS | ({"pad_monitor", "timing_tests", "handoff_tests"} if sdl else set())
         if {p.stem for p in binaries} != expected:
             raise ValueError(f"Unexpected target set in {out}")
         for path in binaries:

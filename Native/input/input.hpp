@@ -4,6 +4,7 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace pp::input {
 
@@ -12,7 +13,9 @@ struct Vec { float x = 0, y = 0; };
 enum class Control {
     South, East, West, North, Start, Back, L3, R3, LB, RB, Up, Down, Left, Right, LT, RT,
     W, A, S, D, Shift, Ctrl, Esc, Tab, F1, Enter, Mouse1, Mouse2,
-    ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Count
+    ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
+    R, Q, F, E, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
+    M, C, X, I, B, T, N, Count
 };
 enum class Action {
     None, Forward, Backward, Left, Right, Walk, Crouch, Primary, Secondary,
@@ -20,13 +23,15 @@ enum class Action {
     // Opaque legacy binding IDs. The controller shim emits actions, never keys.
     LegacyR, LegacyQ, LegacyF, LegacyE, LegacyM, LegacyB,
     Slot1, Slot2, Slot3, Slot4, Slot5, Slot6, Slot7, Slot8, Slot9, Slot10,
-    LegacyC, LegacyX, LegacyI, LegacyT, LegacyN, Count
+    LegacyC, LegacyX, LegacyI, LegacyT, LegacyN,
+    LookLeft, LookRight, LookUp, LookDown, Count
 };
 
 template<class T> constexpr std::size_t index(T value) {
     return static_cast<std::size_t>(value);
 }
 using Buttons = std::bitset<index(Control::Count)>;
+static_assert(index(Control::Count) <= 64, "Monitor button masks use 64-bit integers");
 using Actions = std::bitset<index(Action::Count)>;
 using Bindings = std::array<Action, index(Control::Count)>;
 
@@ -42,18 +47,20 @@ struct StickSettings {
 struct TriggerThresholds {
     int release = 40, press = 55; // percentages, at least five points apart
     bool valid() const { return release >= 5 && press >= 10 && press <= 100 && release <= press - 5; }
+    bool released(float travel) const { return travel < release / 100.f; }
     bool down(float travel, bool held) const { return travel >= (held ? release : press) / 100.f; }
 };
 
 struct TriggerSettings {
     TriggerThresholds left, right;
-    bool released(float lt, float rt) const { return lt < left.release / 100.f && rt < right.release / 100.f; }
+    bool released(float lt, float rt) const { return left.released(lt) && right.released(rt); }
 };
 
 struct Profile : StickSettings {
     Bindings bindings{};
     TriggerSettings triggers;
     float mouseDegreesPerCount = .08f;
+    std::optional<float> mousePitchDegreesPerCount; // defaults to the horizontal sensitivity
     bool invertMouseY = false;
     Profile() : Profile(StickSettings{}) {}
     explicit Profile(StickSettings sticks);
@@ -65,6 +72,8 @@ struct Pad {
     Vec left, right;
     float lt = 0, rt = 0;
     Buttons buttons;
+    // Discovery and paused menus only. Extra buttons have no action binding.
+    bool unmappedButtonHeld = false;
 };
 struct Sample {
     Pad pad;
@@ -76,11 +85,27 @@ struct Frame {
     Vec movement, lookDegrees;
     Actions held, pressed;
     bool requestPause = false;
+
+    static Frame pauseShortcut(bool settings) {
+        Frame result;
+        result.requestPause = true;
+        result.pressed.set(index(settings ? Action::Settings : Action::Pause));
+        result.held = result.pressed;
+        return result;
+    }
 };
 
 float axis(std::int16_t value);
 Vec radial(Vec stick, float deadzone, StickCurve curve = StickCurve::Linear);
 struct StickOutput { Vec movement, lookPerSecond; };
+// Physical sides, even when the player swaps movement and look.
+struct AnalogRest {
+    bool leftCentered, rightCentered, ltReleased, rtReleased;
+    bool centered() const { return leftCentered && rightCentered; }
+    bool released() const { return ltReleased && rtReleased; }
+    bool atRest() const { return centered() && released(); }
+};
+AnalogRest analogRest(const Pad& pad, const StickSettings& sticks, const TriggerSettings& triggers);
 bool sticksCentered(const Pad& pad, const StickSettings& settings);
 StickOutput mapSticks(const Pad& pad, const StickSettings& settings);
 
@@ -91,12 +116,14 @@ public:
     // between samples. The host owns pause and explicit resume.
     void reset();
     bool armed() const { return armed_; }
+    Action binding(Control key) const { return profile_.bindings.at(index(key)); }
     const StickSettings& sticks() const { return profile_; }
     // Whether the latest sample satisfies the rearm gate.
     bool neutral() const { return neutral_; }
     // Optional ordered gamepad events between snapshots. Only update()
     // emits actions and supplies the final held state and neutral check.
     void noteButton(Control button, bool down);
+    void noteDesktopButton(Control button, bool down);
     void noteTrigger(Control trigger, float travel);
     Frame update(const Sample& sample, float seconds);
 private:
@@ -116,11 +143,14 @@ public:
     explicit Menu(StickSettings sticks = {});
     void reset();
     bool armed() const { return mapper_.armed(); }
+    bool repeated() const { return repeated_; } // last update emitted an auto-repeat
     MenuEvent update(const Sample& sample, float seconds);
 private:
     Mapper mapper_;
     MenuEvent direction_ = MenuEvent::None;
-    float repeatIn_ = 0;
+    bool stickHeld_ = false;
+    bool repeated_ = false;
+    double repeatIn_ = 0;
 };
 
 } // namespace pp::input

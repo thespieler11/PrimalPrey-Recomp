@@ -1,10 +1,14 @@
 """Replay both unevenly spaced shortcut sets. No live observations or label overrides."""
+from contextlib import redirect_stdout
+import io
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import replay_trials
 from check_recovery import before_disconnect, check_live, check_sequence, read_capture
 from check_trials import ALL_TRIALS, check_run, load_sheet
 from prepare_retry import prepare
@@ -15,6 +19,73 @@ FIXTURE = None
 
 
 class TimingTests(unittest.TestCase):
+    def check_offline_pair(self, x, s):
+        # Perturb one in-memory recording per case. Leave the native evidence
+        # intact and require the reviewer to fail before printing a pass.
+        out = io.StringIO()
+        with redirect_stdout(out):
+            replay_trials.main(x, s)
+        self.assertIn("paired samples matched", out.getvalue())
+        self.assertIn("Physical gestures, live Steam routing", out.getvalue())
+
+        # A partial from another monitor mode invalidates this folder even
+        # when both complete CSVs still agree. Leave the recording untouched.
+        exists = Path.exists
+        for marker in (x / "pad-5/buttons.partial", s / "pad-12/input.partial"):
+            out = io.StringIO()
+            with self.subTest(marker=marker.name), redirect_stdout(out), \
+                    patch.object(Path, "exists", lambda path: path == marker or exists(path)):
+                with self.assertRaisesRegex(ValueError, marker.name):
+                    replay_trials.main(x, s)
+                self.assertEqual(out.getvalue(), "")
+
+        for trial, field, value, reason in (
+            (5, "elapsed_us", None, "together sample .*elapsed_us"),
+            (1, "rx", ".11", "select sample .*rx"),
+            (6, "lt", ".001", "triggers sample .*lt"),
+            (7, "devices", "3", "unexpected fixture roster"),
+            (8, "device_id", "999", "changed fixture device"),
+            (12, "elapsed_us", None, "recovery sample .*elapsed_us"),
+            (12, "ly", ".02", "recovery sample .*ly"),
+        ):
+            reader = read_capture if trial == 12 else read_rows
+
+            def changed(path):
+                rows = reader(path)
+                if path.parent != s / f"pad-{trial}":
+                    return rows
+                if field in ("device_id", "devices"):
+                    for row in rows:
+                        row[field] = value
+                else:
+                    if trial == 12:
+                        row = next(r for r in rows if r["buttons_hex"] == "30")
+                    elif trial == 5:
+                        row = next(r for r in rows if r["start"] == "1")
+                    elif trial == 6:
+                        row = next(r for r in rows if .1 < float(r["lt"]) < .4)
+                    else:
+                        row = rows[25]
+                    row[field] = value if value is not None else str(int(row[field]) + 1000)
+                return rows
+
+            out = io.StringIO()
+            with self.subTest(trial=trial, field=field), redirect_stdout(out), \
+                    patch.object(replay_trials, reader.__name__, changed):
+                with self.assertRaisesRegex(ValueError, reason):
+                    replay_trials.main(x, s)
+                self.assertEqual(out.getvalue(), "")
+
+        left = replay_trials.replay(x, "XInput_synthetic")
+        right = replay_trials.replay(s, "SDL_virtual")
+        right.ready_ms["select"] -= 1
+        with self.assertRaisesRegex(ValueError, "select pick clocks"):
+            replay_trials.compare(left, right)
+        right.ready_ms["select"] += 1
+        right.samples["recovery"].pop()
+        with self.assertRaisesRegex(ValueError, "recovery sample counts"):
+            replay_trials.compare(left, right)
+
     def test_native_retry_plans(self):
         if FIXTURE is None:
             self.skipTest("Use CTest to supply the native fixture")
@@ -26,6 +97,18 @@ class TimingTests(unittest.TestCase):
                 (second.parent / f"pad-{j}/input.csv").read_bytes())
         plans = prepare(first, "xinput"), prepare(second, "sdl")
         folders = root / "slot", root / "sdl"
+        # A cue can change after preparation. Refuse it before creating
+        # either output directory or starting a synthetic retry.
+        cue = first.parent / "pad-0/pick.ready"
+        for invalid in (b"SDL_live,select,5000\n", b"XInput_live,select,0\n",
+                        b"XInput_live,select,10001\n", b"XInput_live,select,10\nextra\n"):
+            cue.write_bytes(invalid)
+            result = subprocess.run([FIXTURE, *folders, *plans], capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"retained pick.ready", result.stderr)
+            self.assertFalse(any(folder.exists() for folder in folders))
+        cue.write_bytes(b"XInput_live,select,1\n")
+        (second.parent / "pad-0/pick.ready").write_bytes(b"SDL_live,select,10000\n")
         subprocess.run([FIXTURE, *folders, *plans], check=True)
         for plan, folder, count in zip(plans, folders, (5, 2)):
             self.assertEqual(len(list(folder.glob("*/input.csv"))), count)
@@ -47,6 +130,7 @@ class TimingTests(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix="timed recordings ", dir=Path.cwd()))
         x, s = root / "slot", root / "sdl"
         subprocess.run([FIXTURE, x, s], check=True)
+        self.check_offline_pair(x, s)
         for folder, label, phase in [(x, "XInput_synthetic", "slot_3"), (s, "SDL_virtual", "sdl_1")]:
             count = 0
             for index, trial in enumerate(ALL_TRIALS, 1):
