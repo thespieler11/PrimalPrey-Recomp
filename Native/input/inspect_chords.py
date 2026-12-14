@@ -29,7 +29,7 @@ def properties(data):
     stack = []
     key = None
     root = False
-    line, last = 1, 0
+    line, last, key_line = 1, 0, 0
     for match in VDF_TOKENS.finditer(text):
         line += text.count("\n", last, match.start())
         last = match.start()
@@ -39,6 +39,8 @@ def properties(data):
             if not stack:
                 expect(not root and key == "controller_mappings", "unsupported layout root")
                 root = True
+            # Even an empty block can have a suspect command as its key.
+            yield tuple(stack), key, None, key_line, line
             stack.append(key)
             key = None
         elif token == "}":
@@ -49,9 +51,10 @@ def properties(data):
                    f"unsupported KeyValues syntax on line {line}")
             if key is None:
                 key = token[1:-1].lower()
+                key_line = line
                 continue
             expect(stack, "property outside layout")
-            yield tuple(stack), key, token[1:-1], line
+            yield tuple(stack), key, token[1:-1], key_line, line
             key = None
     expect(root and not stack and key is None, "incomplete layout")
 
@@ -62,19 +65,23 @@ PAIR = {"button_menu": "select", "button_escape": "start"}
 def scan(data):
     hits, pair = [], []
     commands = 0
-    for stack, key, value, line in properties(data):
-        if key == "binding":
-            commands += 1
-        # Hints also apply to nonstandard command fields and numbered
-        # properties inside an input. Never scan title or preset values.
-        if key not in ("binding", "mode") and not any(
-                block in stack for block in ("inputs", "activators", "bindings")):
-            continue
+    for stack, key, value, key_line, line in properties(data):
         source = label(stack, "inputs", SOURCES)
         press = label(stack, "activators", ACTIVATORS)
-        for item in COMMANDS.finditer(value):
-            command = " ".join(item[0].upper().split())
-            hits.append((line + value.count("\n", 0, item.start()), source, press, command))
+        # A separate chord copy may use other command fields. Inspect keys
+        # and block names too, but never echo unknown text or scan metadata.
+        metadata = (stack == ("controller_mappings",) and key in ("title", "description", "game")
+                    or stack == ("controller_mappings", "preset") and key == "name")
+        for text, start in ((key, key_line), (value, line)):
+            if text is None or metadata:
+                continue
+            for item in COMMANDS.finditer(text):
+                command = " ".join(item[0].upper().split())
+                hits.append((start + text.count("\n", 0, item.start()), source, press, command))
+        if value is None or metadata:
+            continue
+        if key == "binding":
+            commands += 1
         # Also show an assignment TO either output from some other source.
         # Never print an arbitrary binding, even a partly recognized one.
         match = re.search(r"\bxinput_button\s+(select|start)\b", value, re.I)

@@ -35,6 +35,8 @@ The Mac checker accepted a copy of the staged file and a synthetic version with 
 
 The optional `--pair` scan reported Start at line 124 and Select at line 134 in the staged layout. A synthetic extra command with no listed keyboard or pointer token still triggered review on line 134. Tests also covered duplicate regular commands, an unknown activator and an extra Select output on X. The output withheld private command arguments. Four more synthetic variants initially escaped the pair trace. It now flags a nested long-press SHOW_KEYBOARD command, an alternate chord property, an empty repeated activator and a numbered property assigning Start. An inactive switch also fails the per-game check.
 
+A plain scan originally missed eight synthetic command locations in quoted layouts. It now reports tokens used as a key, an empty block name or a command in a separate settings or layer block. The tests check the key's own line when the value starts on another line. No private argument appeared in those results.
+
 ## Not verified
 
 No Steam import, save, shortcut change, gameplay binding or live keyboard-overlay check. The Xbox One family is a template choice. Clint's physical device model was not established. The installed stock `controller_base/chord_xboxone.vdf` associates SHOW_KEYBOARD with button_x in a separate chord layout. It does not identify Clint's effective custom mappings. An app layout cannot guarantee suppression of a desktop, global Guide chord or third-party shortcut. [Original input decision](../../../Docs/controls/ORIGINAL_INPUT.md) explains why the unchanged original may ignore controller output.
@@ -51,7 +53,7 @@ If investigating a popup, stop live testing. For a separate local copy of a chor
 python Native/input/inspect_chords.py 'H:\Controls Trials\chord-copy.vdf'
 ```
 
-The scanner prints a digest and locations of selected keyboard, pointer and Guide tokens in binding or mode values and in properties nested under inputs, activators or bindings. It keeps repeated commands and prints only recognized source and activator names. Exit 2 indicates matches, 1 a read or format error, and 0 no searched tokens. In the staged Xbox layout `button_menu` sends Select and `button_escape` sends Start. Check the actual source and activator in Steam. A hit may be unrelated or inactive. An empty scan cannot rule out other commands, files, global actions or external mappers. Keep global layouts untouched and use the strict per-game comparison separately.
+The scanner prints a digest and locations of selected keyboard, pointer and Guide tokens in quoted keys, block names and values. It skips top-level title, description and game values and the preset name. It keeps repeated commands and prints only recognized source and activator names. Exit 2 indicates matches, 1 a read or format error, and 0 no searched tokens. In the staged Xbox layout `button_menu` sends Select and `button_escape` sends Start. Check the actual source and activator in Steam. A hit may be unrelated or inactive. An empty scan cannot rule out other commands, files, global actions or external mappers. Keep global layouts untouched and use the strict per-game comparison separately.
 
 For a private per-game copy in the same quoted Xbox One version 3 format, the lead can compare its routing before a live trial. The path below is an example. Keep the original private. The command only reads the supplied copy and staged files.
 

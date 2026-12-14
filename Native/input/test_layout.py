@@ -127,6 +127,36 @@ class LayoutTests(unittest.TestCase):
             self.assertIn("seven-source contract", out.getvalue())
             self.assertNotIn("Private name", out.getvalue())
 
+    def test_chord_commands_outside_binding_values(self):
+        # Locate text in a nonstandard global layout without assuming the
+        # file format or the current activation of any proposed command.
+        for snippet, keyword in (
+            ('"settings" { "extra" "controller_action SHOW_KEYBOARD PRIVATE" }', "SHOW_KEYBOARD"),
+            ('"settings" { "SHOW_KEYBOARD"\n "PRIVATE" }', "SHOW_KEYBOARD"),
+            ('"settings" { "SHOW_KEYBOARD" {} }', "SHOW_KEYBOARD"),
+            ('"command" "controller_action SHOW_KEYBOARD PRIVATE"', "SHOW_KEYBOARD"),
+            ('"layer" { "command" "mouse_button PRIVATE" }', "MOUSE_BUTTON"),
+            ('"layer" { "extra" "key_press PRIVATE" }', "KEY_PRESS"),
+            ('"layer" { "command" "xinput_button   GUIDE PRIVATE" }', "XINPUT_BUTTON GUIDE"),
+        ):
+            text = self.layout.replace('"mode" "switches"', '"mode" "switches"\n' + snippet)
+            position = text.index(snippet) + snippet.upper().index(keyword.split()[0])
+            expected = text[:position].count("\n") + 1
+            path = Mock()
+            path.read_bytes.return_value = text.replace("\n", "\r\n").encode("utf-8-sig")
+            out = io.StringIO()
+            with self.subTest(snippet=snippet), redirect_stdout(out):
+                self.assertEqual(inspect_copy(path), 2)
+                self.assertIn(f"line {expected} unknown unknown {keyword}", out.getvalue())
+                self.assertNotIn("PRIVATE", out.getvalue())
+        text = self.layout.replace(
+            '"xinput_button select"', '"xinput_button select"\n"show_keyboard"\n"PRIVATE"')
+        line = text[:text.index("show_keyboard")].count("\n") + 1
+        self.assertEqual(inspect(text.encode()), (16, [(line, "button_menu", "full_press", "SHOW_KEYBOARD")]))
+        for key in ("name", "title", "description", "game"):
+            text = self.layout.replace(f'"{key}" "', f'"{key}" "SHOW_KEYBOARD PRIVATE ')
+            self.assertEqual(inspect(text.encode()), (16, []))
+
     def test_chord_privacy_and_format(self):
         text = self.layout.replace('"button_menu"', '"personal name"').replace(
             '"xinput_button select"', '"key_press PRIVATE" "binding" "mouse_button LEFT"')
