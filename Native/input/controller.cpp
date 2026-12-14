@@ -13,9 +13,7 @@ Profile gameplayProfile(const ControllerProfile& config) {
 }
 
 void validate(Device d) {
-    const bool valid = (d.backend == Backend::XInput && d.id < 4) ||
-                       (d.backend == Backend::SDL3 && d.id != 0);
-    if (!valid) throw std::invalid_argument("Invalid controller slot or instance ID");
+    if (!d.valid()) throw std::invalid_argument("Invalid controller slot or instance ID");
 }
 
 unsigned sector(Wheel page, const Pad& pad, const StickSettings& settings) {

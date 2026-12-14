@@ -9,6 +9,9 @@ enum class Backend { XInput, SDL3 };
 struct Device {
     Backend backend;
     std::uint32_t id; // XInput slot or opened SDL instance ID, never an SDL ordinal
+    bool valid() const {
+        return (backend == Backend::XInput && id < 4) || (backend == Backend::SDL3 && id != 0);
+    }
 };
 
 enum class Wheel { None, Slots, Extras };

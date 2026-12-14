@@ -31,6 +31,8 @@ The Mac SDL fixture held the movement stick near .30 after Resume. A fresh D-pad
 
 The [compiled route test](../../Native/input/route_tests.cpp) takes each controller intent from the ledger, applies it to a fresh session, and compares the result with `session_output`. All 37 passed on Mac through synthetic XInput fields and again through an SDL virtual joystick, including analog directions and the 15 wheel sectors. The [inventory reader](../../Native/input/binding_inventory.py) joined 37 synthetic bind lines with these routes. Its tests preserved empty and additional fields, aliases, non-ASCII bytes, trailing flags and original line endings. A file with the wrong SHA-256 was rejected.
 
+[Controller selection tests](../../Native/input/picker_tests.cpp) used two synthetic endpoints per backend. Held startup buttons, mirrored presses, another button on either pad, a changed roster and interruption all prevented selection. After a successful pick on release, the session still required neutral and a separate Resume confirmation on reconnect.
+
 ## Not verified
 
 The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
@@ -42,6 +44,12 @@ The inventory parser has not seen EVE’s config. The Windows SDK build, real co
 3. Call `setActive(false)` immediately on focus loss, minimize or overlay interruption and suspend simulation whenever `paused()` is true. Call `setActive(true)` only after all interruptions end. A removal clears selection. Close stale handles and use `select` after explicit reconfirmation. A focus return or device change leaves the session paused.
 4. Feed only the menu while paused through the same update method. Wait for neutral and an explicit Resume selection, then call `resume()`. Confirm can also activate other items. The host decides which item is selected. The first neutral gameplay sample rearms without emitting an action. Settings takes priority over Pause when both are requested.
 5. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Ordinary controls wait for neutral after release or cancellation. Start and Settings remain available while the stick recenters. This is input logic only.
+
+### Controller-only selection and reconnect
+
+Use [ControllerPicker](../../Native/input/controller_picker.hpp) on an active selection screen. Feed one complete vector of connected pads per poll in stable order on one backend. Use the slot or SDL instance ID in each Device. Call `reset()` on focus loss or remapping, even if the endpoint list appears unchanged. Never reuse background input. After all digital buttons are up, press and release south alone on one pad. An ambiguous gesture requires a fresh release and retry. Ignore analog drift during selection so digital recovery stays accessible. The picker sees sampled buttons only.
+
+Use the returned Device to construct a new session at startup or call `session.select(device)` after removal. Stop selection polling and close the other handles. Discard picker events and do not forward the gesture into the menu or gameplay. Require a new neutral sample and a separate Resume after reconnection. Analog activity alone never chooses a device.
 
 ### Stick settings in the native host
 
