@@ -24,6 +24,10 @@ The optional [button sweep](MONITOR.md#optional-button-sweep) covered the twelve
 
 The selected SDL driver recovered a quick LT squeeze and an RT hold at half travel. The recorder rejected hidden trigger transitions. During recovery the raw stick and LT channels remained visible while the host returned no gameplay frame. The [joint review](MONITOR.md#reviewing-the-complete-set) exercised 18 synthetic observations and rejected two sets from the same backend. Driver tests also exercised short Cancel versus Confirm, both Walk and Crouch toggles through the menu, and changing between attached controllers while paused.
 
+One [series](MONITOR.md#eight-trials-in-one-launch) also ran all eight patterns in one process. The test compared the generated sheet with the staged template, verified that both observation fields stayed unobserved and checked all 2,000 samples. The same SDL instance was picked eight times. Both the single recording and the series exercised near-boundary drift on the simultaneous press. The original stdout archive remained unchanged.
+
+A separate disposable harness compiled copies of the Windows series and recovery loops on Mac with deterministic 16–63 ms simulated intervals, injected XInput fields and two virtual SDL controllers. A local reviewer copy recognizing only the simulation labels for those two backends checked 1,558 samples on each. The production reviewer rejected all 18 files. Holding still through the fourth pick timeout kept the first three recordings and left the fourth partial on both backends. This experiment used synthetic observations and is separate from CTest.
+
 ## Not verified
 
 Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).
@@ -47,6 +51,8 @@ diff -u ../../Docs/controls/evidence/virtual.csv build/mac/current.csv
 python3 summarize_capture.py build/mac/current.csv
 build/mac/sdl/pad_monitor --virtual --record build/mac pick
 build/mac/sdl/pad_monitor --virtual --record build/mac pick right
+series_parent=$(mktemp -d build/mac/series.XXXXXX)
+build/mac/sdl/pad_monitor --virtual --series "$series_parent/trials"
 build/mac/sdl/pad_monitor --virtual --recover build/mac
 build/mac/sdl/pad_monitor --virtual --buttons build/mac
 cmake -S . -B build/mac/sanitized -DCMAKE_BUILD_TYPE=Debug -DPREY_INPUT_SDL=ON \
