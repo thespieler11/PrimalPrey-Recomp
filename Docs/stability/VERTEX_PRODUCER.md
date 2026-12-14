@@ -112,6 +112,8 @@ Run `python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"`. The 
 
 No set of one to three header count pairs sums to the observed capacities of 372 points and 632 triangles, even allowing repeats. Seven distinct four-entry size combinations sum to those capacities. None includes an animal header size. This is a bounded arithmetic test only. It ignores runtime filtering, mesh conversion, other asset containers, larger groups and actual allowable attachments. A header match would not identify the rendered actor.
 
+**Mac follow-up.** The [model loader trace](MODEL_REMAP.md) confirms the face layout on the raw SSMO path and identifies a vertex merge and optional PreShell duplication before use. The counts above are historical header-only results. The revised audit also predicts counts after these transformations. No real archive was available for that second comparison on the Mac.
+
 The point cursor ended exactly at capacity. If counts were stable and nonnegative across both traversals, an extra positive-size child solely in the second pass would have exceeded that capacity. That simple explanation fits poorly. Four unfilled face slots are consistent with face filtering. They occur after submitted records if the cursor advanced normally. Record 608 is **inside** the emitted region, so those four unused slots alone do not explain it.
 
 ## Not verified

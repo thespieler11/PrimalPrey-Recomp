@@ -25,6 +25,7 @@ BASE = 0x400000
 
 # Static candidates from incident.py and the Mac image review. Runtime receivers are unknown.
 TABLES = {
+    0x5C52BC: {0x08: 0x5195A0},
     0x5C555C: {0x04: 0x524470, 0x14: 0x525F60, 0x20: 0x524060},
     0x5C5598: {0x14: 0x5263B0},
     0x5C4AE4: {0x28: 0x4DC300, 0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
@@ -32,11 +33,20 @@ TABLES = {
     0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
                0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x529933},
 }
-CALLS = ((0x528E9C, 0x528CB0), (0x528F08, 0x528CB0), (0x528F6E, 0x528CB0),
+CALLS = ((0x4F2C39, 0x51B760), (0x4F2CC7, 0x51DF00), (0x4F2CCE, 0x51D160),
+         (0x51A6BC, 0x5949E0), (0x528E9C, 0x528CB0), (0x528F08, 0x528CB0), (0x528F6E, 0x528CB0),
          (0x52946E, 0x528E70), (0x529A60, 0x529457),
          (0x5126B3, 0x59B058), (0x5126C4, 0x59B058))
 # Start at published instruction boundaries. Stop *before* the second VA.
 WINDOWS = (
+    ('model load and transforms', 0x4F2BF3, 0x4F2CDA),
+    ('archive dispatch', 0x51B760, 0x51B88C),
+    ('model header through face copy', 0x51A402, 0x51A747),
+    ('frames, animations, group lists and tags', 0x51A747, 0x51B4E5),
+    ('vertex equality and face remap', 0x51DF00, 0x51E12E),
+    ('vertex count write', 0x51E4B2, 0x51E4DC),
+    ('PreShell gate, face and vertex selection', 0x51D160, 0x51D528),
+    ('PreShell count updates', 0x51DDF0, 0x51DE3C),
     ('edge helper through documented end', 0x528CB0, 0x528E63),
     ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),
     ('vertical helper through upper coordinate copies', 0x528FE0, 0x529112),
@@ -226,6 +236,8 @@ def inspect_image(pe, data, trace):
                 raise ValueError(f'Table mismatch at {table:08X}+{slot:X}')
 
     for va, fmt, expected in (
+            (0x5FFB60, '<5s', (b'SSMO\0',)), (0x5FFB7C, '<9s', (b'PreShell\0',)),
+            (0x5C5360, '<d', (1/64,)),
             (0x5FCE40, '<3I', (8, 24, 56)),
             (0x4DC818, '<I', (0x4DC347,)),
             (0x5FCE24, '<3I', (64, 32, 16)), (0x5C1630, '<f', (2.0,)),
@@ -233,7 +245,7 @@ def inspect_image(pe, data, trace):
             (0x5C5258, '<d', (0.99,)), (0x51262D, '<I', (0x3F7D70A4,)),
             (0x512661, '<I', (0x3F7D70A4,))):
         if struct.unpack(fmt, read_va(pe, data, va, struct.calcsize(fmt))) != expected:
-            raise ValueError(f'Projection constant mismatch at {va:08X}')
+            raise ValueError(f'Image constant mismatch at {va:08X}')
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
     imports = {(lib.dll.lower(), sym.name): sym.address
                for lib in pe.DIRECTORY_ENTRY_IMPORT for sym in lib.imports}
