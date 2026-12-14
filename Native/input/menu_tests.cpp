@@ -221,6 +221,24 @@ void testDraft() {
     CHECK(!d.menu.draft().sticks.swapSticks && !d.menu.canUndo());
 }
 
+void cancelBeforeConfirm() {
+    for (int mask = 0; mask < 4; ++mask) {
+        Driver d;
+        d.poll();
+        d.tap(Control::Down);
+        d.tap(Control::Right);
+        d.go(index(SettingsRow::Apply));
+        if (mask & 1) d.session.noteButtonPress(source, Control::Start);
+        d.session.noteButtonPress(source, Control::East);
+        if (mask & 2) d.session.noteButtonPress(source, Control::Back);
+        d.tap(confirm);
+        CHECK(d.session.paused() && d.session.sticks().moveDeadzone == .20f);
+        // Reserved buttons suppress Cancel too. Keep the draft in that case.
+        CHECK(d.menu.page() == (mask ? Page::Controls : Page::Pause));
+        CHECK(d.menu.draft().sticks.moveDeadzone == (mask ? .21f : .20f));
+    }
+}
+
 void triggerRecovery() {
     Driver d;
     d.pad.rt = .47f;
@@ -299,6 +317,7 @@ int main() {
         editAndRestart(root);
         conflictAndInterruption();
         testDraft();
+        cancelBeforeConfirm();
         triggerRecovery();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";

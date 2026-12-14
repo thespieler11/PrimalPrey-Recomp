@@ -60,13 +60,13 @@ void ControllerSession::interrupt() {
     pauseReady_ = false;
     pendingMission_ = recentering_ = false;
     toggled_.reset();
-    queued_.reset();
     wheel_ = Wheel::None;
     mapper_.reset();
     resetMenuInput();
 }
 
 void ControllerSession::resetMenuInput() {
+    queued_.reset();
     digitalMenu_ = true;
     canResume_ = false;
     menu_.reset();
@@ -104,6 +104,7 @@ void ControllerSession::noteButtonPress(Device source, Control button) {
     if (!accepts(source) || !active_ || index(button) >= index(Control::LT)) return;
     if (paused_) {
         if (button == Control::Start || button == Control::Back) resetMenuInput();
+        else if (button == Control::East && menu_.armed()) queued_.set(index(button));
         return;
     }
     if (button == Control::Back) {
@@ -150,6 +151,9 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // Trigger thresholds apply to the real neutral check above. They
         // cannot navigate, confirm or lock out the digital recovery menu.
         sample.pad.lt = sample.pad.rt = 0;
+        // Preserve a short Cancel against a sampled Confirm. Never queue
+        // Confirm itself. Menu resets on Cancel until buttons release.
+        if (taps[index(Control::East)]) sample.pad.buttons.set(index(Control::East));
         out.menu = menu_.update(sample, seconds);
         canResume_ = canResume_ || (!digitalMenu_ && menu_.armed());
         if (!menu_.armed()) digitalMenu_ = true;

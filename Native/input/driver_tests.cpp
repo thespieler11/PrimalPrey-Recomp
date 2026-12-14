@@ -241,6 +241,12 @@ void virtualPads() {
     CHECK(!tick());
     tap(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(!tick() && host.paused());
+    // East ends between polls while Confirm is still down.
+    tap(SDL_GAMEPAD_BUTTON_EAST);
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick() && host.paused() && host.menu().page() == Page::Pause);
+    CHECK(!tick() && host.paused());
+    press(second, SDL_GAMEPAD_BUTTON_SOUTH, false);
     resume(second);
     travel(lt, 32767);
     travel(lt, -32768);
