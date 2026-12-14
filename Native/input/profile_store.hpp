@@ -6,9 +6,12 @@
 
 namespace pp::input {
 
+inline constexpr int currentProfileVersion = 4;
+
 struct StoredProfile {
     ControllerProfile profile;
     std::uint64_t generation;
+    int version;
 };
 
 // Caller supplies an existing, private per-player directory. These are

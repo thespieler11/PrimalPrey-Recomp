@@ -103,7 +103,7 @@ void trace(Driver& driver, Poll poll, const char* label, std::ostream& log) {
 
 // A new process reads each saved setup on --reload. No input crosses into the OS.
 template<class Driver, class Poll>
-void profileTrace(Driver& driver, Poll poll, bool save) {
+void profileTrace(Driver& driver, Poll poll, bool save, bool migrate) {
     const auto& host = driver.host();
     const auto& menu = host.menu();
     auto tick = [&](Control key = Control::Count, bool pair = false) {
@@ -126,22 +126,30 @@ void profileTrace(Driver& driver, Poll poll, bool save) {
     require(!tick(), "Unexpected startup output");
     tap(Control::South);
     require(host.selected().has_value() && !tick(), "Pick failed");
-    if (save) {
+    if (migrate) {
+        const auto& profile = host.profile();
+        require(!profile.toggleCrouch && !profile.toggleWalk &&
+                profile.bindings[0] == Action::Crouch && profile.bindings[1] == Action::LegacyQ,
+                "Legacy hold or remap missing before Apply");
+    }
+    if (save || migrate) {
         tap(Control::Down);
         tap(Control::South);
         require(menu.page() == Page::Controls, "Controls unavailable");
         go(index(SettingsRow::CrouchMode));
         tap(Control::Right);
-        go(index(SettingsRow::FirstBinding));
-        tap(Control::South);
-        tap(Control::Right);
-        tap(Control::South);
-        require(menu.page() == Page::Conflict && menu.canSwap(), "Swap unavailable");
-        go(index(ConflictRow::Swap));
-        tap(Control::South);
+        if (save) {
+            go(index(SettingsRow::FirstBinding));
+            tap(Control::South);
+            tap(Control::Right);
+            tap(Control::South);
+            require(menu.page() == Page::Conflict && menu.canSwap(), "Swap unavailable");
+            go(index(ConflictRow::Swap));
+            tap(Control::South);
+        }
         go(index(SettingsRow::Apply));
         tap(Control::South);
-        require(menu.savedGeneration() == 1, "Save failed");
+        require(menu.savedGeneration() == (migrate ? 2 : 1), "Save failed");
     }
     require(host.profile().bindings[0] == Action::Crouch &&
             host.profile().bindings[1] == Action::LegacyQ && host.profile().toggleCrouch,
@@ -180,10 +188,26 @@ int main(int argc, char** argv) try {
     namespace fs = std::filesystem;
     const std::string mode = argc > 1 ? argv[1] : "";
     const bool save = mode == "--save", recover = mode == "--recover";
-    require(argc == 1 || (argc == 3 && (save || recover || mode == "--reload")),
-            "Expected no arguments or --save|--reload|--recover <diagnostic folder>");
+    const bool migrate = mode == "--migrate";
+    require(argc == 1 || (argc == 3 && (save || recover || migrate || mode == "--reload" ||
+                                         mode == "--no-valid")),
+            "Expected no arguments or --save|--reload|--recover|--migrate|--no-valid <diagnostic folder>");
     const fs::path root = argc == 3 ? argv[2] : "";
     if (save) require(fs::create_directory(root), "Save needs a fresh diagnostic folder");
+    if (mode == "--no-valid") {
+        bool stopped = false, unavailable = false;
+        try { openControllerSettings(root); }
+        catch (const ProfileRecoveryRequired& error) { stopped = error.skipped && !error.hasVerified; }
+        require(stopped, "Expected explicit recovery without a valid generation");
+        try { openControllerSettings(root, ProfileRecovery::LastVerified); }
+        catch (const std::runtime_error&) { unavailable = true; }
+        const auto defaults = openControllerSettings(root, ProfileRecovery::Defaults);
+        require(unavailable && !defaults.generation && !defaults.sourceVersion &&
+                !defaults.needsMigration() && defaults.skipped &&
+                defaults.profile.bindings == ControllerProfile{}.bindings, "Invalid fallback");
+        std::cout << "No verified generation, explicit defaults only, skipped " << defaults.skipped << '\n';
+        return 0;
+    }
     auto setup = [&](const char* name) -> ControllerSetup {
         if (mode.empty()) return {ControlsMenu{}, ControllerProfile{}, {}, 0};
         const auto dir = root / name;
@@ -201,17 +225,22 @@ int main(int argc, char** argv) try {
                                                              ProfileRecovery::RequireClean);
         require((save ? !settings.generation : settings.generation == 1) &&
                 (settings.skipped != 0) == recover, "Unexpected startup generation");
+        require(settings.needsMigration() == migrate &&
+                (save ? !settings.sourceVersion : settings.sourceVersion.has_value()),
+                "Unexpected startup format");
         return settings;
     };
     std::ostringstream log;
     if (mode.empty()) log << "source,controller_intent,session_output\n";
     auto run = [&](auto& driver, auto poll, const char* name) {
         if (mode.empty()) return trace(driver, poll, name, log);
-        profileTrace(driver, poll, save);
+        profileTrace(driver, poll, save, migrate);
         const auto scan = scanProfiles(root / name);
-        require(scan.latest && scan.latest->generation == 1 && scan.latest->profile.toggleCrouch,
+        const auto generation = migrate ? 2 : 1;
+        require(scan.latest && scan.latest->generation == generation &&
+                scan.latest->version == currentProfileVersion && scan.latest->profile.toggleCrouch,
                 "Interrupted edit changed storage");
-        log << name << ' ' << mode << " generation 1, skipped " << scan.skipped
+        log << name << ' ' << mode << " generation " << generation << ", skipped " << scan.skipped
             << ", swap, toggle, pair and interruption passed\n";
     };
     auto xs = setup("XInput_synthetic");

@@ -47,6 +47,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added a shared read-only startup path for the driver menu and its initial profile. Checked five targeted CTests in each Release build and the [profile diagnostic](../../Docs/controls/evidence/profile-restart.md) in fresh processes. Each source kept the same first generation and left the incomplete second generation untouched. No live Steam observation or visual capture.
 - Final process logs are under ignored `Native/input/build/eve-default/remap-15eb0e21f816406dbb6c5558fd4339d3/diagnostic.txt` and `Native/input/build/eve-sdl/remap-ce569afcf8254bdc853e48008f58d9e8/diagnostic.txt`.
 
+### Overnight profile migration follow-up
+
+- Started four commits ahead of main and zero behind. Reran [18 offline trials](../../Docs/controls/evidence/windows-offline.md) and the SDL build's synthetic reviewer without physical input. All passed. Select+Start produced one Pause in each simulated order. Steam and controller mode stayed untouched.
+- Exposed the verified startup format. The [migration diagnostic](../../Docs/controls/evidence/profile-migration.md) passed six cross-backend migrations and six fresh reloads. Recovery skipped three unusable generations and preserved their contents. With no valid generation the loader required an explicit choice of defaults to continue.
+- Passed `profile_storage`, `controls_menu` and `host_routes` in both MSVC Release builds. Local diagnostic log in ignored `Native/input/build/eve-sdl/migration-70v2px_s/diagnostic.txt`. The legacy profiles were generated fixtures. No game or Steam capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

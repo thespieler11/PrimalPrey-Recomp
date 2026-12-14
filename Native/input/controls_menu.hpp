@@ -82,6 +82,10 @@ struct ControllerSetup {
     ControllerProfile profile;
     std::optional<std::uint64_t> generation;
     std::size_t skipped;
+    std::optional<int> sourceVersion{};
+    bool needsMigration() const {
+        return sourceVersion && *sourceVersion < currentProfileVersion;
+    }
 };
 ControllerSetup openControllerSettings(const std::filesystem::path& root,
                                       ProfileRecovery recovery = ProfileRecovery::RequireClean);

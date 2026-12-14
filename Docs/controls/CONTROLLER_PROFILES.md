@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [Windows migration diagnostic](evidence/profile-migration.md) passed six migrations from formats 1 through 3 to format 4 across synthetic XInput and virtual SDL. Both drivers preserved the old generation and reloaded the upgraded remap.
+
 The [Windows restart diagnostic](evidence/profile-restart.md) verified remaps, mode persistence, reserved buttons and nested interruptions across separate processes. Both builds preserved the verified generation when a newer save was incomplete.
 
 [ControlsMenu](../../Native/input/controls_menu.hpp) is a headless menu for the [native controller session](CONTROLLER_SESSION.md). On Mac a virtual SDL gamepad opened Controls at about .30 movement drift, increased the deadzone from .20 to .35, applied it and resumed through the menu. The original diagnostic CSV stayed byte-identical.
@@ -27,6 +29,8 @@ There is no rendered settings screen, physical controller test, approved gamepla
 ## Assumptions
 
 ### Host integration
+
+`ControllerSetup::sourceVersion` reports the verified format at startup. Defaults have no source version. If `needsMigration()` is true, explain that Apply will save a new generation in the current format. Opening or leaving the menu preserves the original. The startup metadata stays fixed for that session.
 
 1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writer. Call [openControllerSettings(root)](../../Native/input/controls_menu.hpp) and pass `setup.menu, setup.profile` to the chosen driver. Default construction remains memory-only. A fresh empty root starts with defaults. A clean restart selects the latest verified generation. The returned `generation` identifies the startup copy. The menu's `savedGeneration()` tracks later Apply operations.
 2. Catch `ProfileRecoveryRequired` for unreadable newer generations. Report `skipped` and offer `ProfileRecovery::LastVerified` only if `hasVerified` is true. Also offer `ProfileRecovery::Defaults` or cancel. Pass the chosen policy to `openControllerSettings` on the same root. Opening never writes. A missing or inaccessible root is a separate error. A selected controller still starts paused.

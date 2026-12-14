@@ -52,7 +52,7 @@ std::uint32_t checksum(std::string_view bytes) {
     return value;
 }
 
-std::string encode(const ControllerProfile& p, int version = 4) {
+std::string encode(const ControllerProfile& p, int version = currentProfileVersion) {
     p.validate();
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
@@ -81,7 +81,7 @@ std::string encode(const ControllerProfile& p, int version = 4) {
     return body + "FNV1a " + std::to_string(checksum(body)) + "\n";
 }
 
-ControllerProfile readFile(const fs::path& file) {
+StoredProfile readFile(const fs::path& file, std::uint64_t generation) {
     require(fs::is_regular_file(fs::symlink_status(file)), "Missing profile file");
     std::ifstream input(file, std::ios::binary);
     char buffer[4097];
@@ -96,7 +96,7 @@ ControllerProfile readFile(const fs::path& file) {
     };
     int version;
     field("PP-Controller", version);
-    require(version >= 1 && version <= 4, "Unsupported controller profile version");
+    require(version >= 1 && version <= currentProfileVersion, "Unsupported controller profile version");
     ControllerProfile p;
     field("MoveDeadzone", p.sticks.moveDeadzone);
     field("LookDeadzone", p.sticks.lookDeadzone);
@@ -133,14 +133,14 @@ ControllerProfile readFile(const fs::path& file) {
     }
     // Canonical re-encoding checks field order, checksum and end of file.
     require(encode(p, version) == bytes, "Profile checksum or format mismatch");
-    return p;
+    return {p, generation, version};
 }
 } // namespace
 
 StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
     const auto dir = directory(root, generation);
     require(generation && fs::is_directory(fs::symlink_status(dir)), "Missing profile generation");
-    return {readFile(dir / "controls.txt"), generation};
+    return readFile(dir / "controls.txt", generation);
 }
 
 ProfileScan scanProfiles(const fs::path& root) {
@@ -171,9 +171,10 @@ StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile
     file.open(staging, std::ios::binary);
     file << bytes;
     file.close();
-    const auto checked = readFile(staging);
-    require(encode(checked) == bytes, "Controller profile readback failed");
+    const auto checked = readFile(staging, id);
+    require(checked.version == currentProfileVersion && encode(checked.profile) == bytes,
+            "Controller profile readback failed");
     fs::rename(staging, dir / "controls.txt");
-    return {checked, id};
+    return checked;
 }
 } // namespace pp::input

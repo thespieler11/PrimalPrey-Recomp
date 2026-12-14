@@ -18,7 +18,8 @@ ControllerSetup openControllerSettings(const std::filesystem::path& root, Profil
     if (!scan.latest && recovery == ProfileRecovery::LastVerified)
         throw std::runtime_error("No verified controller profile is available");
     if (scan.latest && recovery != ProfileRecovery::Defaults)
-        return {ControlsMenu(root), scan.latest->profile, scan.latest->generation, scan.skipped};
+        return {ControlsMenu(root), scan.latest->profile, scan.latest->generation, scan.skipped,
+                scan.latest->version};
     return {ControlsMenu(root), ControllerProfile{}, std::nullopt, scan.skipped};
 }
 
