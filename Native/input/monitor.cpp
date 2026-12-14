@@ -66,8 +66,10 @@ public:
 // transitions or additional buttons, even if the final mask looks correct.
 struct TriggerAudit {
     bool sampled = false, current = false;
+    bool resting = true, excursion = false;
     unsigned changes = 0;
     void observe(float travel) {
+        excursion |= TriggerThresholds{}.down(travel, true);
         const bool next = TriggerThresholds{}.down(travel, current);
         if (next != current) ++changes;
         current = next;
@@ -76,21 +78,52 @@ struct TriggerAudit {
         // A snapshot can encode at most one change. It must also reach
         // the same side of the hysteresis band without intermediate events.
         observe(travel);
-        const bool ok = changes <= 1 && current == TriggerThresholds{}.down(travel, sampled);
+        const bool atRest = !TriggerThresholds{}.down(travel, true);
+        const bool ok = changes <= 1 && current == TriggerThresholds{}.down(travel, sampled) &&
+                        !(resting && excursion && atRest);
+        resting = atRest;
+        excursion = false;
         sampled = current;
         changes = 0;
         return ok;
     }
 };
 
+// A visible sweep can leave or enter the deadzone. Reject an excursion
+// entirely between two resting snapshots on the same stick.
+struct StickAudit {
+    float deadzone;
+    Vec latest{};
+    bool resting = true, excursion = false;
+    void observe(bool horizontal, float value) {
+        if (horizontal) latest.x = value;
+        else latest.y = -value;
+        excursion |= std::hypot(latest.x, latest.y) > deadzone;
+    }
+    bool matches(Vec snapshot) {
+        const bool atRest = std::hypot(snapshot.x, snapshot.y) <= deadzone;
+        const bool ok = !(resting && excursion && atRest);
+        latest = snapshot;
+        resting = atRest;
+        excursion = false;
+        return ok;
+    }
+};
+
 struct InputAudit {
+    StickAudit move{StickSettings{}.moveDeadzone}, look{StickSettings{}.lookDeadzone};
     TriggerAudit lt, rt;
     Buttons downs, ups;
     bool unsupported = false;
     void observe(Device device, const SDL_Event& event) {
         if (device.backend != Backend::SDL3) return;
         if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.which == device.id) {
-            const auto trigger = sdlTrigger(event.gaxis.axis);
+            const auto channel = event.gaxis.axis;
+            if (channel == SDL_GAMEPAD_AXIS_LEFTX || channel == SDL_GAMEPAD_AXIS_LEFTY)
+                move.observe(channel == SDL_GAMEPAD_AXIS_LEFTX, axis(event.gaxis.value));
+            if (channel == SDL_GAMEPAD_AXIS_RIGHTX || channel == SDL_GAMEPAD_AXIS_RIGHTY)
+                look.observe(channel == SDL_GAMEPAD_AXIS_RIGHTX, axis(event.gaxis.value));
+            const auto trigger = sdlTrigger(channel);
             if (trigger == Control::LT) lt.observe(event.gaxis.value / 32767.f);
             if (trigger == Control::RT) rt.observe(event.gaxis.value / 32767.f);
             return;
@@ -106,13 +139,15 @@ struct InputAudit {
         }
         unsupported = true; // includes Guide, never bind or forward it
     }
-    bool matches(const Buttons& buttons, float left = 0, float right = 0) {
-        const bool leftOk = lt.matches(left), rightOk = rt.matches(right);
+    bool matches(const Pad& pad) {
+        const auto& buttons = pad.buttons;
+        const bool moveOk = move.matches(pad.left), lookOk = look.matches(pad.right);
+        const bool leftOk = lt.matches(pad.lt), rightOk = rt.matches(pad.rt);
         const bool ok = !unsupported && (downs & ~buttons).none() && (ups & buttons).none();
         unsupported = false;
         downs.reset();
         ups.reset();
-        return ok && leftOk && rightOk;
+        return ok && leftOk && rightOk && moveOk && lookOk;
     }
 };
 
@@ -158,8 +193,8 @@ public:
     }
 
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
-        require(audit.matches(pad.buttons, pad.lt, pad.rt),
-                "Unexpected SDL button or hidden button or trigger transition. Review the layout.");
+        require(audit.matches(pad),
+                "Unexpected SDL button or hidden button, stick or trigger transition. Review the layout.");
         Sample s;
         s.pad = pad;
         const auto f = mapper.update(s, seconds);
@@ -333,8 +368,32 @@ void exerciseController(DiagnosticSDL& fixture) {
             SDL_UpdateGamepads();
             while (SDL_PollEvent(&event)) audit.observe(source, event);
         }
-        require(!audit.matches(readSDL(device).buttons), "Recorder hid a complete trigger tap");
+        require(!audit.matches(readSDL(device)), "Recorder hid a complete trigger tap");
     }
+    // A controller may move and recenter entirely between samples during
+    // a held pair. Neither resting snapshot should conceal that motion.
+    for (auto axisId : {SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
+                        SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY,
+                        SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}) {
+        const bool trigger = sdlTrigger(axisId) != Control::Count;
+        for (auto raw : {trigger ? 0 : 16000, trigger ? SDL_JOYSTICK_AXIS_MIN : 0}) {
+            require(SDL_SetJoystickVirtualAxis(joystick, axisId, static_cast<Sint16>(raw)),
+                    "Transient axis failed");
+            SDL_UpdateGamepads();
+            while (SDL_PollEvent(&event)) audit.observe(source, event);
+        }
+        require(!audit.matches(readSDL(device)), "Recorder hid a return to rest");
+    }
+    StickAudit diagonal{.20f};
+    require(diagonal.matches({.15f, 0}), "Resting stick rejected");
+    diagonal.observe(false, .15f);
+    diagonal.observe(false, 0);
+    require(!diagonal.matches({.15f, 0}), "Hidden diagonal accepted");
+    diagonal.observe(true, .8f);
+    require(diagonal.matches({.8f, 0}), "Visible stick motion rejected");
+    diagonal.observe(true, .5f);
+    diagonal.observe(true, 0);
+    require(diagonal.matches({}), "Visible return to center rejected");
     // Identical .50 snapshots can hide a press or a release.
     for (bool held : {false, true}) {
         TriggerAudit channel;
@@ -356,7 +415,7 @@ void exerciseController(DiagnosticSDL& fixture) {
     };
     transient(SDL_GAMEPAD_BUTTON_WEST, true);
     transient(SDL_GAMEPAD_BUTTON_WEST, false);
-    require(!audit.matches(readSDL(device).buttons), "Recorder missed an extra face button between snapshots");
+    require(!audit.matches(readSDL(device)), "Recorder missed an extra face button between snapshots");
     const auto tapFrame = poll().gameplay;
     require(tapFrame.pressed.count() == 1 && tapFrame.pressed[index(Action::LegacyR)] &&
             tapFrame.held.none(), "Lost transient West or fabricated a held state");
@@ -367,11 +426,11 @@ void exerciseController(DiagnosticSDL& fixture) {
         extra.type = type;
         for (std::size_t i = 0; i < index(Control::LT); ++i) {
             extra.gbutton.button = static_cast<Uint8>(sdlButtons[i]);
-            Buttons visible;
-            visible.set(i, type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+            Pad visible;
+            visible.buttons.set(i, type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
             audit.observe(source, extra);
             require(audit.matches(visible), "Recorder rejected visible SDL button");
-            visible.flip(i);
+            visible.buttons.flip(i);
             audit.observe(source, extra);
             require(!audit.matches(visible), "Recorder missed a hidden SDL transition");
         }
@@ -384,14 +443,14 @@ void exerciseController(DiagnosticSDL& fixture) {
     transient(SDL_GAMEPAD_BUTTON_BACK, true);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
     require(!readSDL(device).buttons.any(), "Expected neutral snapshot");
-    require(!audit.matches(readSDL(device).buttons), "Recording would hide transient Select");
+    require(!audit.matches(readSDL(device)), "Recording would hide transient Select");
     require(poll().gameplay.pressed[index(Action::Mission)], "Missed transient Select");
     require(poll().gameplay.pressed.none(), "Duplicated transient Select");
     transient(SDL_GAMEPAD_BUTTON_BACK, true);
     transient(SDL_GAMEPAD_BUTTON_START, true);
     transient(SDL_GAMEPAD_BUTTON_START, false);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
-    require(!audit.matches(readSDL(device).buttons), "Recording would hide transient pair");
+    require(!audit.matches(readSDL(device)), "Recording would hide transient pair");
     const auto fast = poll().gameplay;
     require(fast.requestPause && fast.pressed.count() == 1 && fast.pressed[index(Action::Pause)],
             "Missed transient Start or leaked Mission");
@@ -403,7 +462,7 @@ void exerciseController(DiagnosticSDL& fixture) {
     transient(SDL_GAMEPAD_BUTTON_START, true);
     transient(SDL_GAMEPAD_BUTTON_BACK, false);
     transient(SDL_GAMEPAD_BUTTON_START, false);
-    require(!audit.matches(readSDL(device).buttons), "Recording would hide pair during drift");
+    require(!audit.matches(readSDL(device)), "Recording would hide pair during drift");
     const auto recovery = poll().gameplay;
     require(recovery.requestPause && recovery.pressed.count() == 1 &&
             recovery.pressed[index(Action::Pause)], "Missed transient pair during drift");
@@ -414,9 +473,9 @@ void exerciseController(DiagnosticSDL& fixture) {
     require(session.resume(), "Drift recovery failed");
     poll();
     transient(SDL_GAMEPAD_BUTTON_START, true);
-    require(audit.matches(readSDL(device).buttons) && poll().gameplay.requestPause, "Visible Start lost");
+    require(audit.matches(readSDL(device)) && poll().gameplay.requestPause, "Visible Start lost");
     transient(SDL_GAMEPAD_BUTTON_START, false);
-    require(audit.matches(readSDL(device).buttons), "Visible Start release rejected");
+    require(audit.matches(readSDL(device)), "Visible Start release rejected");
     poll();
     require(session.resume(), "Visible Start recovery failed");
     poll();
@@ -723,7 +782,7 @@ std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds, Re
     }
     const auto frame = driver.tick(seconds);
     others.sample(driver.host().selected());
-    require(audit.matches(driver.host().sampledButtons().value_or(Buttons{})),
+    require(audit.matches(driver.host().sampledPad().value_or(Pad{})),
             "Unexpected SDL button or hidden transition during recovery");
     return frame;
 }
