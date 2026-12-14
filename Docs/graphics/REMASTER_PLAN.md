@@ -94,6 +94,8 @@ Compare repeated reference runs first to establish normal variation. Hold any ca
 
 ### 6. Lighting, post and acceptance
 
+The engine already includes a [4×4 shadow sampling path](SHADOW_QUALITY.md). The held [G1 versus Q2 comparison](../../staged/graphics/SHADOW_Q2.md) keeps the original texture tiers. Check edge stability, contact shape, shadow density and frame pacing together before any promotion. Both antialiased paths skip their resolve above a 64-pixel output side.
+
 Match the original palette, black level, sky gradients, fog falloff, terrain blend, shadow opacity and translucent layering first. Keep the neutral wrapper controls. Test a higher-precision intermediate color buffer only after matching the final transfer and checking 16-bit effects. Compare subtle gradient dithering separately for banding. Evaluate shadow edge filtering at the existing extent and opacity without losing contact detail. Keep post off by default, exclude HUD from scene processing and avoid global sharpening, bloom, grading or darkening that changes visibility.
 
 For every proposed improvement repeat the pair in reverse order. Then check both accessible hunts, gallery, menu transitions, dark and bright scenes, camera motion and clean exit. Combine only individually accepted changes, one addition at a time. Retest combined quality, memory, pacing and the lead's stability gates. Document missing evidence. Any downgrade blocks promotion. Retain the last accepted reference, all evidence and the [rollback procedure](../../staged/graphics/README.md).

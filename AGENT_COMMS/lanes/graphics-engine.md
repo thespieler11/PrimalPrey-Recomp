@@ -88,6 +88,10 @@ The [shadow study](../../Docs/graphics/HUNT_SHADOWS.md) traces 56 descriptor vis
 
 The [receiver study](../../Docs/graphics/HUNT_RECEIVERS.md) confirms that +190 and +194 clear the mode 2 markers before marking. The +1C0 path clears them before returning from a scan that reached the mark. The +264 shadow scan cleans up a different set. For a future approved observation, compare +4723C immediately before and after successive +264 calls. Record any intervening clear, descriptor kind and age, +214 and slot +30. The saved age thresholds are zero ticks for kind zero and 100 for nonzero kinds. Equality retains a slot. Separate cached visits and linked descriptors from new builds. Avoid a global reset or any reduction in reserved geometry based on the overlap model.
 
+### Settings and shadow resolution
+
+The [settings trace](../../Docs/graphics/SHADOW_QUALITY.md) links actors to parser +4288 and kind zero, statics to +4284 and kind one. Tree reaches +428C with no direct reader identified yet. Quality reaches +427C and selects CTexRen, CTex2XAARen or CTex4XAARen. Both AA paths return before resolve above 64 on either output axis. Preserve the original tier sizes. The incident uses gfx_landpop 18 via graphics +2C and setup +4, consistent with span 22. For an approved observation, verify these fields after any optional configuration handler and record the active renderer, tier and refresh count alongside frame timing.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

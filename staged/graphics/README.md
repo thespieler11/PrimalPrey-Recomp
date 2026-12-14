@@ -17,6 +17,8 @@ All keep VSync forced, mipmaps enabled, the incident detail, blending, fog and s
 
 ### Offline verification from the graphics root
 
+The [held Q2 shadow comparison](SHADOW_Q2.md) has its own in-memory builder and approval checklist. The six entries above and their hash file remain unchanged.
+
 ```powershell
 python -B staged/graphics/test_offline.py -v
 python -B staged/graphics/profiles.py 'H:\Primal Prey Recomp\Lab\incidents\20261213-161014'

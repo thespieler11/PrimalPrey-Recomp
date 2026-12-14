@@ -12,6 +12,8 @@ Neither the profile name nor monitor coverage proves exclusive fullscreen. None 
 
 ## Assumptions
 
+After G1 clearance and separate approval, consider the [held Q2 comparison](../../staged/graphics/SHADOW_Q2.md) for a future Graphics route. Independently pin both final hashes. Call `shadow_quality.q2(inputs)` on fresh verified incident inputs only. The installed config has different actor shadow and land distance settings. Keep Q2 out of Phase 1 and the G0–G5 registry.
+
 Proposed shared wording for the lead and stability owner, for any future reference to the old trial or a clarification under PHASE-1.md **Verified**:
 
 > The profile formerly labeled “windowed” is `legacy-fullscreen-request`. Both the game (`gfx_fullscreen 1`) and dgVoodoo (`FullScreenMode = true`, `AppControlledScreenMode = true`) request fullscreen. A and B use `incident-fullscreen-request` with the same settings. Actual presentation remains unverified.

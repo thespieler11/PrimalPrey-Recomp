@@ -39,6 +39,8 @@
 
 - Overnight · [Receiver lifetime](../../Docs/graphics/HUNT_RECEIVERS.md) checked the remaining mode 2 clear callers and replayed 36,224 directed neighbor pairs. With carried markers a nonempty second selection became empty for 175 pairs in each hunt and 574 in the gallery. These are synthetic probes. The dump records zero bypass and padding and age thresholds of zero and 100 ticks. Passed 102 graphics and 3 STX tests. No launch, capture or deployment. Started tracing the setup inputs at +70 and +74 to the graphics options.
 
+- Overnight · [Shadow settings](../../Docs/graphics/SHADOW_QUALITY.md) linked the four controls to parser fields and gfx_landpop to setup +4. The [held Q2 comparison](../../staged/graphics/SHADOW_Q2.md) changes one G1 config byte and preserves the wrapper hash. AA resolves skip outputs above 64 pixels on either axis. A full sweep would clear 229,376 intermediate bytes for G1 and 917,504 for Q2. Passed 110 graphics and 3 STX tests. No launch, capture, deployment or visual claim. Began tracing the +264 intensity value and the accessor for the record at +254.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

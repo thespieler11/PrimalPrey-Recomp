@@ -6,12 +6,14 @@
 
 ### Map and camera inputs
 
+The later [settings trace](SHADOW_QUALITY.md) connects gfx_landpop to setup +4. The pinned incident uses 18. That input and the constructor default of 25 both yield span 22.
+
 These are preferred virtual addresses in the private build checked by [hunt_setup.py](../../staged/graphics/hunt_setup.py). The diagnostic checks the hash, dispatch targets and setup constants. The instruction trace is a manual reading.
 
 - **Scale.** 004812C4 constructs a parser via 004DB710. At 004812EA–004812F8 the caller passes 16.0 from 005C2A18 to slot +B0. The table at 005C4AE4 resolves this to 00513920, which writes parser +A4. 004709AA publishes the pointer at owner +10. The getter at 00408DB0 reads that offset.
 - **Map.** 00531710 handles SMAP data. For the three local SMAP 02 02 headers, offsets 6 and 10 hold the grid dimensions. The float at 14 is the step. The three floats beginning at 18 give the origin. These offsets are decimal. The stores at 0053185B–0053192D set map +98, +9C, +AC, +B4, +B8 and +BC. Parser setup 004F3975–004F3A95 takes dimensions from the map, multiplies step by parser +A4 for spacing +9C and copies the origin without scaling it. Selection at 004F9BA2 uses +9C.
 - **Span.** Setup object constructor 00480390 initializes its +4 dword to 25. The pointer stored at owner +28 at 0047A076 passes through 0047A64D and 0047BACE to the stage call at 0047AE48. Parser slot +28 reads setup +4 at 004DC36F and copies it to +4218. At 004F34BC–004F3501 the span replaces that input. For every integer input from 0 through 255 the signed multiply and shift gives `20 + floor(30 × input / 255)`. The constructor default therefore yields span 22 and 559 modeled primary slots.
-- **Depth.** 004F3507–004F3533 computes `trunc(trunc(span × 128 × 0.5) × float32(0.9))` at +4228. At 004DC473–004DC48F it passes this far value to slot +6C with two 60° angles and near from +4C. For span 22 both tested intermediate precisions give 1267. The saved layout locals hold 55°, 55°, 1 and 1267. The angles already differ from initialization. If the far value persisted, inputs 17 through 25 all fit it. This cannot identify a unique input or establish a binding to `gfx_landpop`.
+- **Depth.** 004F3507–004F3533 computes `trunc(trunc(span × 128 × 0.5) × float32(0.9))` at +4228. At 004DC473–004DC48F it passes this far value to slot +6C with two 60° angles and near from +4C. For span 22 both tested intermediate precisions give 1267. The saved layout locals hold 55°, 55°, 1 and 1267. The angles already differ from initialization. If the far value persisted, inputs 17 through 25 all fit it. The far value alone cannot identify a unique input.
 
 | Local header | Dimensions | Step | Inferred spacing | X and Z extent from zero |
 |---|---:|---:|---:|---:|
