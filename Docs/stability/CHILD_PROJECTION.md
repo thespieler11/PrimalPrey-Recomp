@@ -58,6 +58,23 @@ All three child sizes give maximum truncated X of 124, 61 and 29 respectively. E
 
 This is an existence test using fitted inputs. It shows why the sign change alone cannot distinguish an extreme producer scale from a gather error. It provides **no estimate** of any actual dimension. The image identifies the imported function and store width. It does not supply the loaded runtime's implementation or precision state.
 
+### How large would the dimensions have to be?
+
+[The inverse check](clip_inverse.py) starts from the six recorded words. Each row below requires one dimension to produce all three values on its axis. It permits different dimensions on the other axis and different clamped binary32 components at each vertex. It assumes the 2× scale, truncation to a wide integer and retention of the low dword. Run `~/.local/re-venv/bin/python -B Docs/stability/clip_inverse.py` from the worktree root.
+
+| Product model | Axis | Smallest positive dimension fitting all three | Negative dimension closest to zero fitting all three |
+| --- | --- | ---: | ---: |
+| Exact before the X spill | X | 1,085,717,260 | −1,091,252,547 |
+| Exact before the X spill | Y | 561,150,376 | −1,625,095,766 |
+| 24-bit significand for the subtraction and products | X | 1,085,717,314 | −1,091,252,544 |
+| 24-bit significand for the subtraction and products | Y | 560,454,178 | No fit |
+
+**Both dimension words must be extreme** for a common-record explanation under either model. One extreme dimension plus one ordinary dimension cannot explain these pairs. A magnitude beyond the threshold is necessary but may still miss the required rounding intervals. For particular signed fields use `fit(0, x_dimension, single)` and `fit(1, y_dimension, single)` from the script. A return of `None` excludes that axis under the selected model. Under 24-bit precision a negative Y scale would need the first output to be −3,195,860,352 before narrowing. At that magnitude the spacing is 256 and the required magnitude leaves remainder 128. No such rounded product exists.
+
+**Method.** The largest magnitude after scaling and clamping is below 2³². Each nonzero output therefore has only one possible pre-narrowing integer for each sign. Every required magnitude exceeds 2³⁰ by more than a rounding step. Even at maximum scale all candidate inputs must exceed ¼. Binary32 inputs from ¼ through the clamp are multiples of 2⁻²⁵, with even numerators from ½ upward. For each target the checker intersects this grid with the product interval. It includes halfway endpoints only for even significands. For unspilled exact Y it uses the half-open truncation interval on absolute values. The dimension search starts at the clamp bound, backing up half the largest scale spacing for the 24-bit model. It tests consecutive magnitudes through the first joint fit.
+
+The tests forward-evaluate every reported fit using rational arithmetic. An independent binary search of binary32 input bit patterns checked the next smaller magnitudes and 428 combinations of axis, model and candidate dimension. These are arithmetic exclusions, not estimates of the actual fields.
+
 ## Not verified
 
 No capture here establishes that a child supplied triangle 608, that its fields were stale or uninitialized, that ID zero occurred, or that any conversion exceeded signed range. Other initialization, prior use or copies outside these sequences can supply valid dimensions. The [nested conversion residue](VERTEX_PRODUCER.md) does not associate a particular face with that call. No gameplay or visual change was tested.

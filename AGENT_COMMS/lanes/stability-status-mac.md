@@ -23,10 +23,11 @@
 - [Mapped the shadow keys](../../Docs/stability/SHADOW_QUEUE.md) through the mode 2 packet. On the reviewed path, unchanged incident values admit type 0 through the setting checks. S1 would close both type gates. Two intervening dispatches can receive the packet. Capstone and Ghidra agreed on another 140 instruction starts. All 39 tests passed.
 - [Checked the earlier face constraint](../../Docs/stability/CLIP_REPLAY.md#a-necessary-test-for-earlier-submitted-faces). Under stable inputs and unreadable low addresses, faces 0–607 cannot connect the third point of 608 to either of its first two, even indirectly. Tested both outcomes on synthetic prefixes. All 43 tests passed including 1,225 topology comparisons. No incident prefix is available.
 - [Extended the existing offline reader](../../Docs/stability/VERTEX_PRODUCER.md#additional-checks-for-the-existing-december-dump) to cross-check the root ordinal, candidate array base, surface class and stale child-list position. Excluded two reused slots. Verified the six-pair output bound before the stale saves. All 48 tests passed. Capstone and Ghidra agreed on 459 more instruction starts. These stack predictions have not been tested on the EVE dump.
+- [Inverted the projection](../../Docs/stability/CHILD_PROJECTION.md#how-large-would-the-dimensions-have-to-be) under exact products with an X spill and under 24-bit arithmetic. For one record to account for all three pairs, both signed dimensions must be extreme. Negative Y cannot fit the 24-bit model. All 51 tests passed including independent forward checks and 428 binary searches.
 
 ## Not verified
 
-Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. Actual child dimensions, conversion results and face indices remain unknown. The fitted example supplies no runtime evidence. No game launch, patch or gameplay evidence.
+Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. No new incident slot values or face prefix were available. Effective settings, actual child dimensions, conversion results and face indices remain unknown. The fitted example supplies no runtime evidence. No game launch, patch or gameplay evidence.
 
 ## Assumptions
 
