@@ -428,8 +428,8 @@ def check_alternate(decode):
           'only direct packet store is the child descriptor.')
 
 
-def resolver_accesses(block, cleanup):
-    """Track explicit ESP references to the two surviving resolver locals.
+def resolver_accesses(block, cleanup, offsets_to_check=(0x2C, 0x30)):
+    """Track explicit ESP references to the selected resolver locals.
 
     Targets in cleanup are returning calls with manually checked stack pops.
     Both conditional successors are visited. No heap aliases are inferred.
@@ -457,8 +457,8 @@ def resolver_accesses(block, cleanup):
             offset = delta + op.mem.disp
             if op.mem.index or op.mem.segment:
                 raise ValueError(f'Unknown resolver stack address at {pc:08X}')
-            if offset < 0x34 and offset + op.size > 0x2C:
-                if (i.mnemonic != 'mov' or offset not in (0x2C, 0x30) or op.size != 4):
+            if any(offset < k+4 and offset+op.size > k for k in offsets_to_check):
+                if i.mnemonic != 'mov' or offset not in offsets_to_check or op.size != 4:
                     raise ValueError(f'Unexpected resolver access at {pc:08X}')
                 accesses[pc] = offset, bool(op.access & CS_AC_WRITE)
         if i.mnemonic == 'push' and args[0].size == 4:
@@ -491,4 +491,8 @@ def check_resolver(decode):
             0x50A872: (0x30, True), 0x50A8F3: (0x30, True), 0x50A930: (0x30, True),
             0x50A996: (0x2C, True), 0x50A9D9: (0x30, False), 0x50A9DD: (0x2C, False)}:
         raise ValueError('Review resolver growth slots')
+    if resolver_accesses(block, cleanup, (0x28,)) != {
+            0x50A7F9: (0x28, True), 0x50A80B: (0x28, False), 0x50AA51: (0x28, False),
+            0x50AA5C: (0x28, True), 0x50AAC6: (0x28, True), 0x50ABAF: (0x28, False)}:
+        raise ValueError('Review root status pointer lifetime')
     print('326 resolver and scan instructions, four possible stores and two reloads at +2C/+30.')

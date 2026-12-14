@@ -16,6 +16,7 @@ import pefile
 
 from clip_axis import SSE_METHODS
 from clip_flags import trace_flags
+from clip_lifetime import check_lifetime
 from clip_registration import check_registration
 from clip_records import (check_alternate, check_records, check_resolver, check_settings,
                           check_stream, check_submission_order)
@@ -474,6 +475,7 @@ def inspect_image(pe, data, trace):
     print(f'{len(methods)} projection methods match the SSE initialization branch')
     check_upper_scratch(pe, data)
     check_binding_fields(pe, data, decode)
+    check_lifetime(decode)
     check_tail_writers(decode)
     check_stream(decode)
     check_submission_order(decode)

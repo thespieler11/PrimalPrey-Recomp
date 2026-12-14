@@ -230,3 +230,17 @@ No live pose, first bad write, allocator history, shadow toggle effect or fix es
 ### Assumptions
 
 The fitted pose uses two visits, the selected group order, an identity root packet, a shared fraction and attachment weights, matching scratch and saved receiver terms. Started a queue lifetime review. A preliminary search for the literal receiver displacement +47294 in executable sections found 36 candidate instruction references. Two stores at 004F367A and 0050D296 publish arrays. The other three candidate stores are 004DBBB6, 004DCDD8 and 004DD57F. Next check those three against complete instruction boundaries and register definitions. This scan does not cover computed aliases.
+
+## EVE queue lifetime
+
+### Verified
+
+The two default readers passed at 204a34f and their results were committed in d91c000. The [lifetime review](../../Docs/stability/EVE_LIFETIME.md) verifies the three clears and two publication paths. The post-draw pass has 36 explicit stores through other parser buffers. The saved status pointer predicts root +0C for the actor path. No part of the 80-record allocation is captured. The pose, image, runtime, replay and 192 unit tests passed. The original dump used as a negative control stops at the missing binding.
+
+### Not verified
+
+No live child ID, first bad write, evidence that the slot was never sized or fix established. The optional matching-heap path has synthetic positive tests only. No game launch or capture.
+
+### Assumptions
+
+The lifetime inference assumes stable nonaliasing records and the same allocation. The fitted scales need unequal dimensions. A record previously sized as a root would need another writer to reach that state. Next trace writes through the root's embedded vector at +20C and its transform helpers to bound the remaining indirect writes near +228.

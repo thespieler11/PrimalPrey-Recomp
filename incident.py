@@ -902,7 +902,7 @@ def conversion_evidence(dump, modules, captured):
 
 
 def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False, blend=None,
-            pose=False):
+            pose=False, queue=False):
     parent_fit = parent_fit or blend is not None
     selection = selection or parent_fit or pose
     from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
@@ -1044,6 +1044,10 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
                     print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
+    if queue:
+        from Docs.stability.clip_history import compare_queue, original_report
+        for line in original_report(dump, ranges, captured, shadow_slots):
+            print(line)
     heap_error = None
     if heap is not None:
         from Docs.stability.clip_heap import compare, matched_memory
@@ -1051,6 +1055,8 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
             with heap.open('rb', buffering=0) as stream:
                 memory = matched_memory(stream, captured, thread, dump[ctx+156:ctx+204])
                 results = compare(memory, captured)
+                if queue:
+                    results.extend(compare_queue(memory, captured))
                 if last_point:
                     results.append(compare_tail(memory, prediction, triples) if prediction is not None
                                    else 'Point 371 check requires corroborated register evidence')
@@ -1102,6 +1108,8 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
     print('at prepass and emission. Fitting ranges do not identify a live dimension.')
     print('The endpoint separation test needs both polygons inside the same source box,')
     print('normal binary32 inputs and nearest-even 24-bit or wider x87 arithmetic.')
+    if queue:
+        print('Slot comparison assumes stable status, one request and the specific fitted pose.')
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('Growth exclusions require intact scan locals, normal list resets and successful allocation.')
@@ -1114,6 +1122,8 @@ if __name__ == '__main__':
     parser.add_argument('--lab', type=Path, default=LAB,
                         help='External Lab directory (checks only the four archive members used)')
     parser.add_argument('--heap', type=Path, help='Optional existing second dump of the exact same AV')
+    parser.add_argument('--queue', action='store_true',
+                        help='Check queue coverage and status address. With --heap compare fixed slots.')
     parser.add_argument('--last-point', action='store_true',
                         help='With --heap, also test four bytes at the final projected X')
     parser.add_argument('--selection', action='store_true',
@@ -1132,7 +1142,7 @@ if __name__ == '__main__':
         parser.error('--last-point requires --heap')
     try:
         status = analyze(args.lab, args.heap, args.last_point, args.selection,
-                         args.parent_fit, args.blend, args.pose)
+                         args.parent_fit, args.blend, args.pose, args.queue)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)
