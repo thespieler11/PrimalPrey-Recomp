@@ -39,6 +39,15 @@ INTENTS = [
 ]
 
 
+OUTPUTS = [
+    "move.up", "move.down", "move.left", "move.right",
+    "look.left", "look.right", "look.down", "look.up",
+    "Walk", "Primary", "Primary", "Secondary", "Crouch", "Pause", "Mission", "Help",
+    "LegacyR", "LegacyQ", "LegacyF", "LegacyE", *(f"Slot{n}" for n in range(1, 11)),
+    "LegacyM", "LegacyC", "LegacyX", "LegacyI", "LegacyB", "LegacyT", "LegacyN",
+]
+
+
 def expect(ok, why):
     if not ok:
         raise ValueError(why)
@@ -122,14 +131,16 @@ def validate(layout, stock=None):
 
 def check_bindings(stream, keys=KEYS):
     reader = csv.DictReader(stream, strict=True)
-    expect(reader.fieldnames == ["original_input", "controller_intent", "native_status"],
+    expect(reader.fieldnames == ["original_input", "controller_intent", "native_status", "session_output"],
            "Unexpected ledger columns")
     rows = list(reader)
     expect([row["original_input"] for row in rows] == keys == KEYS, "Binding coverage or order mismatch")
     for i, row in enumerate(rows):
         expect(None not in row and row["controller_intent"] == INTENTS[i]
+               and row["session_output"] == OUTPUTS[i]
                and row["native_status"] == ("mapper" if i < 16 else "session"),
                f"Incorrect intent or routing status for {keys[i]}")
+    return rows
 
 
 def main(cfg=None, template=None):

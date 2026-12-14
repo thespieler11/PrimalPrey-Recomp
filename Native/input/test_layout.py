@@ -54,7 +54,9 @@ class LayoutTests(unittest.TestCase):
                                       ("lctrl,B", "lctrl,"), ("mapper", "proposed"),
                                       ("LB held + radial slot 1", "RB held + radial slot 1"),
                                       ("session", "mapper"), ("r,X", "r,Y"),
-                                      ("esc,Start", "esc,Start,extra")):
+                                      ("esc,Start", "esc,Start,extra"),
+                                      ("Mission", "Pause"), ("Slot10", "Slot1"),
+                                      ("move.up", "look.up"), ("LegacyN", "LegacyB")):
             with self.subTest(original=original):
                 with self.assertRaises(ValueError):
                     check_bindings(io.StringIO(self.ledger.replace(original, replacement, 1)))

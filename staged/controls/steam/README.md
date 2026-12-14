@@ -21,6 +21,8 @@ python3 Native/input/check_layout.py
 python3 Native/input/test_layout.py -v
 ```
 
+The ledger's `session_output` column records the expected signed movement or look direction, or the exact Action name. [staged_routes](../../../Native/input/route_tests.cpp) drove all 37 intents through the compiled controller session with synthetic input on Mac. A changed expectation of Pause on the Select row failed with Mission received. Keep the table in simple unquoted CSV form.
+
 The checker uses a fixed list of the seven sources, their modes, individual outputs, trigger sides and 37 input names. The tests exercise malformed layouts, duplicate commands, unexpected layers, Guide, Show Keyboard, keyboard and mouse assignments. The two-path command above additionally requires the reviewed config and stock file hashes. Recheck any new Steam version against the original before updating the contract.
 
 ## Not verified
