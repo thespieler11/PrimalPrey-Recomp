@@ -84,7 +84,7 @@ def audit(lab, submitted=None):
         if submitted is not None or start == ORDINAL:
             print('Candidate', name, 'group', group, 'face in group', ordinal,
                   'visit starts at', start, 'first possible vertex base', (bases & -bases).bit_length()-1)
-    print('Possible owners under count and mandatory connectivity checks', len(possible))
+    print('Possible owners under count and whole-group connectivity checks', len(possible))
     print('Of these, possible first emitted face of a visit', len(boundary))
     pairs = set(paired_children(records, submitted))
     print('Conditional two-visit child candidates', len(pairs),

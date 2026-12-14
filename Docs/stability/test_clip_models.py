@@ -103,3 +103,50 @@ class OwnerChecks(TestCase):
         records['leaf'] = ((12, 22), [[(3, 4, 5)]*2+a*20])
         self.assertEqual(list(paired_children(records)),
                          [('root', 'leaf', 0, 2, 606, (360, 361, 362))])
+
+
+class OmissionTests(TestCase):
+    def test_multiple_paths_share_one_budget(self):
+        from clip_owner import prefix_possible
+        target = [(0, 1, 2)]
+        # Each group can be omitted by itself. Keeping either one forces
+        # a crossing before 608. The full omission budget is four faces.
+        bridge = [(0, 2, 3)]
+        self.assertFalse(prefix_possible([bridge*3, bridge*3, [(4, 5, 6)]], target, 4))
+        self.assertTrue(prefix_possible([bridge*2, bridge*2], target, 4))
+        # One group can also break two chains with a single omission.
+        self.assertTrue(prefix_possible([[(2, 3, 4)], [(3, 0, 5)], [(4, 1, 6)]], target, 1))
+
+    def test_synthetic_owners_exclude_impossible_four_omissions(self):
+        from clip_owner import owners, paired_children
+        bridge = [(0, 2, 3)]
+        groups = [bridge*3, bridge*3, [(4, 5, 6)], [(0, 1, 2)]*20]
+        records = {'root': ((365, 605), [[(0, 1, 2)]*605]),
+                   'leaf': ((7, 27), groups)}
+        self.assertFalse(list(owners(records, (365, 366, 367))))
+        self.assertFalse(list(paired_children(records, (365, 366, 367))))
+
+    def test_omissions_against_enumerated_masks_and_x_assignments(self):
+        import random
+        from itertools import product
+        from clip_owner import prefix_possible
+        from clip_replay import first_ordinal_read, POINTS
+        rng = random.Random(608)
+        fixed = tuple(p[0] for p in POINTS)
+        choices = [fixed + rest for rest in product((126, 128), repeat=3)]
+        def random_group(size):
+            return [tuple(rng.choices(range(6), k=3)) for _ in range(size)]
+        for _ in range(200):
+            groups = [random_group(rng.randrange(4)) for _ in range(rng.randrange(7))]
+            current = random_group(rng.randrange(3)) + [(0, 1, 2)]
+            possible = set()
+            for keep in product((False, True), repeat=len(groups)):
+                dropped = sum(len(g) for g, k in zip(groups, keep) if not k)
+                if dropped > 4 or dropped in possible:
+                    continue
+                earlier = [f for g, k in zip(groups, keep) if k for f in g] + current[:-1]
+                if any(all(first_ordinal_read(tuple(x[v] for v in f), 127) is None
+                           for f in earlier) for x in choices):
+                    possible.add(dropped)
+            self.assertEqual({k for k in range(5) if prefix_possible(groups, current, k)},
+                             possible)

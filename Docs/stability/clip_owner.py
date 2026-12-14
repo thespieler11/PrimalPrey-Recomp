@@ -42,6 +42,38 @@ def reachable(models):
     return table
 
 
+def prefix_possible(groups, current, budget):
+    """Can whole earlier groups be dropped to separate the final corners?
+
+    current ends at the candidate fault and is mandatory. Every surviving
+    contradiction supplies a path. At least one group on it has to go.
+    """
+    seen = set()
+
+    def search(removed, left):
+        if removed in seen:
+            return False
+        seen.add(removed)
+        earlier = [(i, group) for i, group in enumerate(groups) if i not in removed]
+        if left not in skips(group for _, group in earlier):
+            return False
+        # An unbreakable path rules out every remaining choice at once.
+        fixed = [f for _, group in earlier if len(group) > left for f in group]
+        if earlier_connection(fixed + current):
+            return False
+        if left == 0:
+            return True
+        optional = [(i, f) for i, group in earlier if len(group) <= left for f in group]
+        chain = earlier_connection([f for _, f in optional] + fixed + current)
+        if chain is None:
+            # Deleting more edges cannot reconnect the separated corners.
+            return True
+        choices = {optional[k][0] for _, k, _ in chain if k < len(optional)}
+        return any(search(removed | {i}, left-len(groups[i])) for i in choices)
+
+    return search(frozenset(), budget)
+
+
 def positions(groups):
     """Candidate first fault inside this visit, with counts on both sides."""
     total = sum(map(len, groups))
@@ -59,10 +91,7 @@ def positions(groups):
                     sent = before+j-left
                     if sent > ORDINAL:
                         continue
-                    # Connections through optional earlier groups are ignored
-                    # unless the omission budget forces the group to remain.
-                    fixed = [face for g in groups[:i] if len(g) > left for face in g]
-                    if earlier_connection(fixed + group[:j+1]):
+                    if not prefix_possible(groups[:i], group[:j+1], left):
                         continue
                     for right in skips(groups[i+1:]):
                         remaining = total-before-j-right
