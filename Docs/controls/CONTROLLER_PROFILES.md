@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [idle calibration diagnostic](evidence/idle-calibration.md) covered 187 threshold settings and noise at four polling rates. Both controller drivers gave the same suggestions with swapped sticks. The check left the draft and saved profile unchanged.
+
 The [drift recovery diagnostic](evidence/recovery-drift.md) identified each physical stick and trigger that kept Resume blocked. Synthetic XInput and virtual SDL both allowed D-pad recovery while all four analog inputs were away from rest.
 
 The [recovery prompt diagnostic](evidence/recovery-prompt.md) verified that a save completed during review required a fresh controller choice. The session stayed paused through confirmation. Defaults wrote nothing until Apply.
@@ -61,7 +63,7 @@ The one-argument opener throws `ProfileRecoveryRequired` if it skips generations
 | Pause | Up or down chooses Resume, Controls or Change Controller. South confirms. East keeps the game paused. |
 | Change Controller | Release all buttons, pick with south on the intended controller, then confirm Resume separately. The applied profile stays with the player. |
 | Controls | Up or down wraps. Left and right adjust deadzones by .01, camera speeds by 5 degrees per second, or turn inversion and stick swap off and on. South on a binding opens its choices. East discards the draft. |
-| Test | Inspect raw sticks, triggers and draft response. South restarts range measurement. East returns to the same row. |
+| Test | Inspect raw sticks, triggers and draft response. West starts an idle check. South resets the meters and clears advice. East returns to the same row. |
 | Binding | Cycle with directions. South accepts a candidate or previews a conflict. East backs out. Unbound appears after the last action. |
 | Conflict | Cancel is selected first. Share adds another source. Swap is offered for one existing source. East returns to the candidate. |
 | End of Controls | Undo reverses one edit. Defaults resets the draft. Apply validates and selects it. Discard returns to Pause. Confirm again on Resume after neutral. |
@@ -101,6 +103,23 @@ Choose Test in Controls, just after the last binding. From Move Deadzone, five U
 - Read LT and RT travel, peaks and latched down states. Resetting ranges preserves trigger hysteresis. The indicators follow the draft thresholds. The centered and released flags describe the draft analog inputs only. They cannot authorize Resume.
 - Compare the predicted movement vector and camera degrees per second with the physical inputs. The prediction includes swap, deadzones, curves, speed and inversion. It has no simulation time step. Sweeps cannot navigate or change settings on this page.
 - Press east to return. Existing edits and Undo survive. Adjust and retest or choose Apply or Discard. Measurements never change a setting or enter the profile file.
+
+### Checking idle drift
+
+On Test, release the buttons. Tap the west face button (X on an Xbox pad), then leave both sticks and triggers untouched for two seconds. A steadily held control can look like drift. Repeat the check if unsure. No setting changes automatically.
+
+Use `menu.analogTest()->idle` while Test is open. Show progress from `elapsed` and `duration` during Sampling. ReleaseWest waits for the button to come up. Retry means the measurement was interrupted or invalid. Tap west again to start over. Only display results in Complete. They stay fixed during a subsequent sweep so the player can compare idle and full travel.
+
+Each physical input has a peak, time outside the draft's neutral range, and the relevant `SettingsRow`. Follow that row even when movement and look are swapped.
+
+| Result | Guidance |
+| --- | --- |
+| Keep | Leave the current setting in place. |
+| Increase | Try the suggested percentage on the named row. Repeat the idle check and test full travel before choosing Apply. |
+| Retest | Rest the controller on a stable surface and repeat. The signal varied too much or a larger adjustment was needed only briefly. |
+| Limit | No available increase covers the sample within the current limits. Retest before considering a different trigger press threshold or another controller. |
+
+Supply actual elapsed poll time while paused. The prototype rejects intervals over 100 ms. South clears measurements, east leaves Test, and an interruption or lost controller clears the test session. A sampled Select+Start during measurement invalidates the run. No keyboard command is involved.
 
 ### Trigger adjustment
 

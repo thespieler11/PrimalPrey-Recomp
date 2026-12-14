@@ -8,7 +8,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 TESTS = {"input_tests", "controller_tests", "replay_tests", "route_tests", "profile_tests",
-         "store_tests", "menu_tests", "picker_tests", "host_tests", "driver_tests"}
+         "store_tests", "menu_tests", "picker_tests", "host_tests", "driver_tests",
+         "host_route_audit", "profile_conflict_tests", "recovery_prompt_tests", "calibration_tests"}
 OUTPUT_APIS = {"SendInput", "keybd_event", "mouse_event", "SetCursorPos", "SDL_StartTextInput",
                "SDL_WarpMouseInWindow", "SDL_WarpMouseGlobal", "SDL_SetWindowRelativeMouseMode"}
 

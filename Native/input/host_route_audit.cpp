@@ -255,6 +255,38 @@ void driftTrace(Driver& driver, SamplePad sample, const char* name, std::ostream
     expect(false, false, false, false);
     tap(Control::South);
 
+    tap(Control::Down);
+    tap(Control::South);
+    for (int i = 0; i < 5; ++i) tap(Control::Up);
+    tap(Control::South);
+    require(menu.analogTest() && menu.analogTest()->idle.state == IdleState::Off,
+            "Test page should wait for explicit idle measurement");
+    p.left.y = .207f;
+    p.right.x = -.317f;
+    p.lt = .32f;
+    p.rt = .56f;
+    tap(Control::West);
+    for (int i = 0; i < 121; ++i) tick();
+    const auto idle = menu.analogTest().value().idle;
+    require(idle.state == IdleState::Complete && idle.left.setting == SettingsRow::LookDeadzone &&
+            idle.right.setting == SettingsRow::MoveDeadzone && idle.left.suggestedPercent == 21 &&
+            idle.right.suggestedPercent == 32 && idle.lt.suggestedPercent == 35 &&
+            idle.rt.suggestedPercent == 60, "Unexpected calibration advice");
+    require(!menu.canUndo() && !menu.savedGeneration() && menu.draft().sticks.lookDeadzone == .15f &&
+            host.profile().triggers.left.release == 25, "Idle check edited settings");
+    log << name << " suggested percentages for look, movement, LT and RT release "
+        << *idle.left.suggestedPercent << ' ' << *idle.right.suggestedPercent << ' '
+        << *idle.lt.suggestedPercent << ' ' << *idle.rt.suggestedPercent << '\n';
+    tap(Control::West);
+    tick(Control::Start, true);
+    tick();
+    require(menu.analogTest()->idle.state == IdleState::Retry, "Pair contaminated idle measurement");
+    tap(Control::West);
+    driver.setInterrupted(Interruption::Overlay, true);
+    driver.setInterrupted(Interruption::Overlay, false);
+    tick();
+    require(!menu.analogTest() && menu.page() == Page::Pause, "Interrupted calibration survived");
+
     // The recovered profile swaps sticks and has asymmetric trigger releases.
     // Each test leaves just one physical control outside its neutral range.
     auto veto = [&](bool left, bool right, bool lt, bool rt) {

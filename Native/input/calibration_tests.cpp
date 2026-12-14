@@ -1,0 +1,146 @@
+#include "controls_menu.hpp"
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace pp::input;
+namespace {
+void require(bool ok, const char* why) {
+    if (!ok) throw std::runtime_error(why);
+}
+
+void begin(IdleCheck& check, Pad pad, const ControllerProfile& profile, float dt) {
+    check.update(pad, profile, dt);
+    pad.buttons.set(index(Control::West));
+    for (int i = 0; i < 3; ++i) check.update(pad, profile, dt);
+    require(check.state == IdleState::ReleaseWest && !check.elapsed, "Counted West hold time");
+    pad.buttons.reset();
+    check.update(pad, profile, dt);
+    require(check.state == IdleState::Sampling && !check.elapsed, "Bad idle start");
+}
+
+IdleCheck measure(Pad pad, const ControllerProfile& profile) {
+    IdleCheck check;
+    begin(check, pad, profile, .05f);
+    for (int i = 0; i < 40; ++i) check.update(pad, profile, .05f);
+    require(check.state == IdleState::Complete && check.elapsed == 2, "Bad duration");
+    return check;
+}
+
+void boundaries() {
+    ControllerProfile profile;
+    Pad pad;
+    pad.connected = true;
+    for (int i = 0; i <= 95; ++i) {
+        const float threshold = i / 100.f;
+        profile.sticks.moveDeadzone = profile.sticks.lookDeadzone = threshold;
+        pad.left.x = threshold;
+        pad.right.x = std::nextafter(threshold, 1.f);
+        const auto result = measure(pad, profile);
+        require(result.left.advice == IdleAdvice::Keep && !result.left.suggestedPercent,
+                "Stick equality raised the deadzone");
+        require(i == 95 ? result.right.advice == IdleAdvice::Limit && !result.right.suggestedPercent
+                        : result.right.suggestedPercent == i + 1, "Bad stick step");
+    }
+    pad.left = pad.right = {};
+    for (int release = 5; release <= 95; ++release) {
+        profile.triggers.left = profile.triggers.right = {release, 100};
+        pad.lt = release / 100.f;
+        pad.rt = std::nextafter(pad.lt, 0.f);
+        const auto result = measure(pad, profile);
+        const int target = release > 90 ? 95 : release + 5;
+        require(release == 95 ? result.lt.advice == IdleAdvice::Limit && !result.lt.suggestedPercent
+                              : result.lt.suggestedPercent == target, "Bad trigger step");
+        require(result.rt.advice == IdleAdvice::Keep && !result.rt.suggestedPercent,
+                "Below-release travel produced advice");
+    }
+    std::cout << "96 stick and 91 trigger boundaries passed, including editor limits\n";
+}
+
+void noise() {
+    ControllerProfile profile;
+    for (const int rate : {30, 60, 120, 240}) {
+        const float dt = 1.f / rate;
+        IdleCheck check;
+        Pad pad;
+        pad.connected = true;
+        pad.left.x = .199f;
+        pad.right.x = .159f;
+        pad.lt = .401f;
+        pad.rt = .52f;
+        begin(check, pad, profile, dt);
+        for (int i = 1; i <= 2 * rate; ++i) {
+            pad.left.x = i % 2 ? .201f : .199f;
+            pad.right.x = i == 4 ? .161f : .159f;
+            pad.lt = i % 2 ? .401f : .399f;
+            check.update(pad, profile, dt);
+            if (i < 2 * rate) require(check.state == IdleState::Sampling, "Early result");
+        }
+        require(check.state == IdleState::Complete && check.left.suggestedPercent == 21 &&
+                check.lt.suggestedPercent == 45 && check.rt.advice == IdleAdvice::Limit &&
+                !check.rt.suggestedPercent, "Unstable rate-dependent suggestions");
+        require(check.right.advice == IdleAdvice::Retest && !check.right.suggestedPercent,
+                "One-sample spike became a recommendation");
+        pad.left = {1,1};
+        check.update(pad, profile, dt);
+        require(check.left.suggestedPercent == 21 && check.left.peak == .201f, "Frozen result changed");
+        pad.left = {.207f, 0};
+        pad.lt = .44f;
+        begin(check, pad, profile, dt);
+        for (int i = 1; i <= 2 * rate; ++i) {
+            pad.left.x = i == rate ? .223f : .207f;
+            pad.lt = i == rate ? .451f : .44f;
+            check.update(pad, profile, dt);
+        }
+        require(check.left.outsideSeconds == 2 && check.lt.outsideSeconds == 2 &&
+                check.left.advice == IdleAdvice::Retest && !check.left.suggestedPercent &&
+                check.lt.advice == IdleAdvice::Retest && !check.lt.suggestedPercent,
+                "Brief spike inflated a sustained adjustment");
+    }
+    std::cout << "Chatter, isolated and superimposed spikes and press-point limit passed at 30/60/120/240 Hz\n";
+}
+
+void invalid() {
+    ControllerProfile profile;
+    Pad pad;
+    pad.connected = true;
+    pad.left.y = .26f;
+    IdleCheck sweep;
+    begin(sweep, pad, profile, .05f);
+    pad.left.y = -.26f; // constant radius, changing direction
+    for (int i = 0; i < 40; ++i) sweep.update(pad, profile, .05f);
+    require(sweep.left.advice == IdleAdvice::Retest && !sweep.left.suggestedPercent,
+            "Mistook deliberate movement for drift");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    auto retry = [&](Pad bad, float dt) {
+        IdleCheck check;
+        begin(check, pad, profile, .05f);
+        check.update(bad, profile, dt);
+        require(check.state == IdleState::Retry && !check.left.suggestedPercent, "Invalid sample accepted");
+    };
+    for (float dt : {0.f, -.01f, .101f, nan}) retry(pad, dt);
+    Pad bad = pad;
+    bad.lt = nan;
+    retry(bad, .05f);
+    bad = pad;
+    bad.right.x = 1.01f;
+    retry(bad, .05f);
+    bad = pad;
+    bad.connected = false;
+    retry(bad, .05f);
+    bad = pad;
+    bad.buttons.set(index(Control::Back)).set(index(Control::Start));
+    retry(bad, .05f);
+    std::cout << "Sweeps, invalid intervals, invalid axes, disconnection and reserved pair rejected\n";
+}
+} // namespace
+
+int main() try {
+    boundaries();
+    noise();
+    invalid();
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

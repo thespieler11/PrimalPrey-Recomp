@@ -158,6 +158,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     if (paused_) {
         out.pauseEpoch = pauseEpoch_;
         out.menuPad = pad;
+        out.menuSeconds = seconds;
         // A reserved button cannot confirm, navigate or apply an edit.
         // Require release without changing the page or discarding a draft.
         if (pad.buttons[index(Control::Start)] || pad.buttons[index(Control::Back)]) {

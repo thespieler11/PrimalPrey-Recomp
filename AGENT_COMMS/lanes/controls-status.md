@@ -72,6 +72,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [physical release hints and a drift diagnostic](../../Docs/controls/evidence/recovery-drift.md). Both drivers allowed D-pad recovery under drift and rejected interrupted Confirm. After recovery each physical stick and trigger independently blocked Resume. All targeted checks passed, 16 in the default Release build and 17 in SDL including drift. Six migration round trips passed.
 - Diagnostic logs under ignored `Native/input/build/` are `eve-sdl/replay-39e8a3b0164b421e846751e121b92560.md`, `eve-default/drift-22698c402d84488fa4534c514a7db11f.txt`, `eve-sdl/drift-1f9fdebf7f16405883fb23f5207736e9.txt`, `eve-default/regression-c07a671522114ac7bae2507fdf8b2d1d.txt`, `eve-sdl/regression-53bd573637234ad98860784f8f9b308a.txt` and `eve-sdl/migration-8hwz9sc2/diagnostic.txt`. No visual capture.
 
+### Overnight idle calibration follow-up
+
+- Started eight commits ahead of main and zero behind. The [offline reviewer](../../Docs/controls/evidence/windows-offline.md) passed on archived and newly generated fixtures. All 18 CSV hashes matched. The staged Select and Start assignments stayed separate. No physical presses, Steam changes or game launch.
+- Added the [optional idle check](../../Docs/controls/evidence/idle-calibration.md) to Test. Both drivers suggested the same values without editing settings. Tested 187 boundaries and noise at four rates. All 18 targeted default and 19 targeted SDL checks passed. Windows output names matched the revised cross-build inventory. The macOS build remains unverified this turn.
+- Local diagnostics under ignored `Native/input/build/` include `eve-sdl/calibration-replay-9c7d897426aa4319b0800655bb5c413b/diagnostic.md`, `eve-sdl/idle_calibration-7b7d86d1e6a443b08a9c939166679aa1.txt`, `eve-sdl/recovery_drift-35f07ef7aec740e08efbd0e08b9954f3.txt`, `eve-default/idle_calibration-04b56e58e24d483b8c872182c917df03.txt` and `eve-default/recovery_drift-07e80e10c9c54598a4d2c5a7aec80c3c.txt`.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

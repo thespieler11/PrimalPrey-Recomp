@@ -90,7 +90,9 @@ void TriggerMeter::sample(float value, TriggerThresholds thresholds, bool reset)
     down = thresholds.down(raw, down); // clearing peaks must preserve hysteresis
 }
 
-void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset) {
+void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds) {
+    if (reset) idle = {};
+    else idle.update(pad, draft, seconds);
     left.sample(pad.left, reset);
     right.sample(pad.right, reset);
     lt.sample(pad.lt, draft.triggers.left, reset);
@@ -191,7 +193,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
     if (page_ == Page::Test) {
         if (event == MenuEvent::Cancel) open(Page::Controls, index(SettingsRow::Test));
         else if (frame.menuPad.connected)
-            test_->sample(frame.menuPad, draft_, event == MenuEvent::Confirm);
+            test_->sample(frame.menuPad, draft_, event == MenuEvent::Confirm, frame.menuSeconds);
         return; // sweeping the sticks must never navigate or edit
     }
     if (event == MenuEvent::None) return;
@@ -242,7 +244,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
         } else if (row_ == index(SettingsRow::Test)) {
             if (!frame.menuPad.connected) return;
             open(Page::Test);
-            test_.emplace().sample(frame.menuPad, draft_, true);
+            test_.emplace().sample(frame.menuPad, draft_, true, frame.menuSeconds);
         } else if (row_ == index(SettingsRow::Undo)) {
             if (undo_) draft_ = *undo_;
             undo_.reset();

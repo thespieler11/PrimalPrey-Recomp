@@ -27,12 +27,43 @@ struct TriggerMeter {
     bool down = false;
     void sample(float value, TriggerThresholds thresholds, bool reset);
 };
+
+enum class IdleState { Off, ReleaseWest, Sampling, Complete, Retry };
+enum class IdleAdvice { Keep, Increase, Retest, Limit };
+struct IdleReading {
+    SettingsRow setting{};
+    float peak = 0;
+    double outsideSeconds = 0;
+    IdleAdvice advice = IdleAdvice::Keep;
+    std::optional<int> suggestedPercent;
+private:
+    friend struct IdleCheck;
+    int highestStep_ = 0;
+    double stepSeconds_ = 0;
+    void record(float value, int requiredStep, double interval);
+    void finish(float spread);
+};
+
+// Opt-in observation only. Results are valid only in Complete and disappear
+// on reset, departure or interruption. The draft is never edited here.
+struct IdleCheck {
+    static constexpr double duration = 2.0;
+    IdleState state = IdleState::Off;
+    double elapsed = 0;
+    IdleReading left, right, lt, rt;
+    void update(const Pad& pad, const ControllerProfile& draft, float seconds);
+private:
+    bool westReady_ = false;
+    Vec leftLow_, leftHigh_, rightLow_, rightHigh_;
+    float ltLow_ = 0, rtLow_ = 0;
+};
 struct AnalogTest {
     StickMeter left, right;
     TriggerMeter lt, rt;
     StickOutput response;
     bool centered = false, released = false;
-    void sample(const Pad& pad, const ControllerProfile& draft, bool reset);
+    IdleCheck idle;
+    void sample(const Pad& pad, const ControllerProfile& draft, bool reset, float seconds);
 };
 
 // Renderer-independent. One menu per session. Forward each poll result once.
