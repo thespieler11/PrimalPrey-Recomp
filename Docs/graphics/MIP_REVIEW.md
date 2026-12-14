@@ -65,6 +65,8 @@ foreach ($tool in 'Tools/stx/mip_review.py', 'staged/graphics/mapped_mips.py') {
 }
 ~~~
 
+The [ground detail follow-up](GROUND_DETAIL.md) repeats the comparison with the original second stage and measures sensitivity to vertex shading. Both candidates remain held.
+
 ## Not verified
 
 Runtime texture routing, blend state, detail pass, gamma, animated stability, region interpretation, memory overhead and image quality remain unverified. No game launch, GPU inference, capture, repack or deployment occurred in this comparison.

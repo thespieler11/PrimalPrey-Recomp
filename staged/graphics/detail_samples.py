@@ -82,7 +82,19 @@ class Layer:
     first: bool
 
 
-def mapped(mesh, stem, repeat):
+def vertex_rgb(rgb, weight, level):
+    """004FE9D0, uniform test values for +472F8 and the vertex record byte."""
+    if any(type(v) is not int or not 0 <= v <= 255 for v in (weight, level)):
+        raise ValueError("expected byte weight and vertex level")
+    source = np.asarray(rgb)
+    if (source.dtype.kind not in "ui" or source.shape[-1:] != (3,)
+            or np.any(source < 0) or np.any(source > 255)):
+        raise ValueError("expected byte RGB triples")
+    factor = 255-((weight*(255-level)) >> 8)
+    return (source.astype(np.uint16)*factor) >> 8
+
+
+def mapped(mesh, stem, repeat, attenuation=None):
     key = f"GroundTexture-{stem}--24-0"
     if key not in mesh.textures:
         return None
@@ -101,6 +113,8 @@ def mapped(mesh, stem, repeat):
     color = np.asarray(colors)
     if not np.all(color == color[..., :1]):
         raise ValueError("unexpected channel ordering dependency")
+    if attenuation is not None:
+        color = vertex_rgb(color, *attenuation)
     base_uv, detail_uv = coordinates(uv, repeat)
     return Layer(np.asarray(ids), base_uv, detail_uv, SITES @ color/255.,
                  (np.asarray(opacity) @ SITES.T)[..., None]/255., stem == "wall_sides")
@@ -175,6 +189,11 @@ def main():
             for lod in (-3., -2., -1., -.5, 0., 1., 2., 4., 6.):
                 result = measure(layer, pilot, detail, repeat, lod)
                 print(lod, {k: round(v, 5) if isinstance(v, float) else v for k, v in result.items()})
+            for level in (0, 255):
+                shaded = mapped(mesh, stem, repeat, (128, level))
+                result = measure(shaded, pilot, detail, repeat, -3.)
+                print("Uniform vertex byte", level, "LOD -3 detail / pilot",
+                      round(result["detail_only"], 5), round(result["pilot_detail"], 5))
 
 
 if __name__ == "__main__":

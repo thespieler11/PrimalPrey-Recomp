@@ -49,6 +49,8 @@
 
 - Overnight · [Direct scan](../../Docs/graphics/SHADOW_DIRECT.md) isolated edge tolerance changes in 20 starts per hunt and five in the gallery. [Mip review](../../Docs/graphics/MIP_REVIEW.md) retained every authored wall and mud level. All 88,851 mapped samples matched at seven native or more distant LODs. Increased near-camera pan response keeps both pilots held. Passed 159 graphics and 11 texture tests plus 307 exact file round trips. No game, capture, repack or deployment. Started following TXT-DetailID from 004F1706 to texture +524.
 
+- Overnight · [Ground detail](../../Docs/graphics/GROUND_DETAIL.md) traced the separate mode 2 detail and terrain blending controls. Both were off in the installed config and on in G0–G5 and Q2. Across 88,851 probes per distance the held pilots preserved native and more distant samples with detail matched. At LOD −3 switching original detail changed colors more than swapping either pilot, including two uniform vertex shading cases. Passed 162 graphics and 17 STX tests plus 307 byte-exact round trips. Local chart at `Docs/graphics/samples/ground-detail.png`. No live capture, config change or promotion. Began tracing per-vertex record construction through 004F8690 and 004DC150.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

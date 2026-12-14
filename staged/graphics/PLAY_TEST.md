@@ -4,6 +4,8 @@
 
 A and B both request fullscreen. They belong to [Phase 1](../../PHASE-1.md). **Only Phase 1 is scheduled.** The [graphics profiles](README.md) are staged separately.
 
+The [terrain controls](../../Docs/graphics/GROUND_DETAIL.md) differ between the installed config and G0. G0 and G1 request the same texture detail, terrain blending and land mip settings. Use only the named pair for a ground comparison. The lead can check those settings from the trial files without changing any options.
+
 ## Not verified
 
 The Graphics choice is proposed. A missing choice means stop. Never substitute A or B, launch an executable directly or alter an option to imitate a profile.

@@ -110,6 +110,10 @@ The [direct scan](../../Docs/graphics/SHADOW_DIRECT.md) found that replacing ±1
 
 The [mip review](../../Docs/graphics/MIP_REVIEW.md) keeps all seven source levels for wall_sides and cracked_mud2. The latter is a later layer in Cretaceous 24. Keep Cretaceous 13's cracked_mud independent. Preserve texture +524 and check the detail pass before considering a native magnification override. Both pilots remain private, offline and held.
 
+### Mode 2 terrain materials
+
+[Ground detail](../../Docs/graphics/GROUND_DETAIL.md) traces two separate controls. Parser +42A0 gates the later cell list. Parser +4270 and capability checks gate a chained detail texture. For type 0x37 with bit 0x40 clear, retain two UV sets, multiply unwrapped corners by the material repeats before interpolation and preserve vertex alpha through 004FE9D0. Both held pilots reference the same 64² detail texture at 36 repeats per axis. Keep that footprint independent of base image upgrades. No shared renderer change requested.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

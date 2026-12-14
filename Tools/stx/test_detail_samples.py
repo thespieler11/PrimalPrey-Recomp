@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "staged/graphics"))
 import stx
-from detail_samples import coordinates, detail_lod, mapped, measure, modulate
+from detail_samples import coordinates, detail_lod, mapped, measure, modulate, vertex_rgb
 from mip_review import Review
 from test_mapped_mips import fixture
 
@@ -45,6 +45,20 @@ class DetailTests(TestCase):
     def test_double_multiply_saturates(self):
         actual = modulate(np.array([170., 155., 93.]), np.array([255., 127.5, 0.]))
         np.testing.assert_allclose(actual, [255., 155., 0.])
+
+    def test_vertex_color_matches_packed_products(self):
+        rgb = np.array([[x, 255-x, x ^ 127] for x in range(256)], dtype="u1")
+        for weight, level in ((0, 0), (128, 0), (128, 127), (128, 255), (255, 0)):
+            factor = 255-weight*(255-level)//256
+            expected = []
+            for r, g, b in rgb.tolist():
+                value = ((((r << 16)*factor & 0xff0000ff) |
+                          ((g << 8)*factor & 0xff0000) | b*factor) >> 8)
+                expected.append([value >> 16, value >> 8 & 255, value & 255])
+            np.testing.assert_array_equal(vertex_rgb(rgb, weight, level), expected)
+        for invalid in ((-1, 0), (1, 256), (1., 1)):
+            with self.assertRaises(ValueError):
+                vertex_rgb(rgb, *invalid)
 
     def test_alpha_stays_separate_and_distance_stays_authored(self):
         mesh = fixture()
