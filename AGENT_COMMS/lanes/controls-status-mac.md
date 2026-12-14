@@ -20,9 +20,15 @@
 - `3acf819` exercised independent trigger overlap and staggered release via SDL. The [trigger checker](../../Docs/controls/MONITOR.md#independent-trigger-trial) accepted a synthetic three-sample overlap and refused the archived virtual trace as live evidence.
 - Fresh builds under ignored `Native/input/build/mac/continuation.4qKFhE` passed default Release **8/8**, SDL Release **10/10** and SDL Debug with ASan and UBSan **10/10**. Apple Clang 21 arm64, warnings as errors. Replayed all 486 archived rows, matched the 13-row virtual CSV byte for byte, checked seven Steam groups and ran `git diff --check`. No controls inbox or manager file appeared.
 
+### Turn 3 from clean `941b6fd`
+
+- `8799e6d` reproduced six failed assertions for drift at startup. Fixed digital Pause and Settings access. The SDL virtual fixture reached Settings with the movement stick held off center. Resume remained gated by neutral.
+- `e9eb090` exercised all 962 position and action combinations including invalid Count. 372 accepted, 590 rejected. `fdf957a` saved and recovered named profiles from isolated generations. Partial writes and invalid newer profiles left earlier choices readable.
+- `4cb0d45` added a [controller-operated pause and settings menu](../../Docs/controls/CONTROLLER_PROFILES.md). Tested swap, share, unbind, reset, undo, interruption, failed save, retry and reload into a new session. SDL virtual D-pad and south applied .35 movement deadzone and resumed from .30 drift. Release builds passed 11/11 default and 13/13 SDL. The virtual CSV still matched the archive byte for byte.
+
 ## Not verified
 
-No EVE source files, Windows build, live XInput polling, physical pad, Steam routing, keyboard visibility, gameplay or viewer tested here. No layout applied. The 21 added IDs are routing proposals with unverified game semantics. The offline checker cannot inspect global bindings or prove keyboard suppression. The new live recording options and Steam launch remain untested. The Unity binary and a local license file are present. License activation was not checked. This native worktree has no Unity project, visual target or binding art documents. No Editor or visual capture ran. Stick settings have no persistent storage or UI. The inventory parser has only seen synthetic config data.
+No EVE source files, Windows build, live XInput polling, physical pad, Steam routing, keyboard visibility, gameplay or viewer tested here. No layout applied. The 21 added IDs are routing proposals with unverified game semantics. The offline checker cannot inspect global bindings or prove keyboard suppression. The new live recording options and Steam launch remain untested. The Unity binary and a local license file are present. License activation was not checked. This native worktree has no Unity project, visual target or binding art documents. No Editor or visual capture ran. Profile storage and the headless menu have no Windows, power-loss, rendered UI or gameplay verification. The inventory parser has only seen synthetic config data.
 
 ## Assumptions
 

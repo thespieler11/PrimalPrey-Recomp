@@ -31,7 +31,7 @@ The [compiled route test](../../Native/input/route_tests.cpp) takes each control
 
 ## Not verified
 
-The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. Stick settings are in memory only. There is no settings UI, persistent profile or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
+The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
 
@@ -43,7 +43,7 @@ The inventory parser has not seen EVE’s config. The Windows SDK build, real co
 
 ### Stick settings in the native host
 
-Pass a `StickSettings` value when creating a session or copy `session.sticks()` for a draft. Apply on confirmation with `session.setSticks(draft)`. Restore defaults with `session.setSticks({})`. Each successful apply pauses, clears pending actions and requires neutral and explicit Resume. Poll `paused()` after applying. Invalid deadzones outside 0–.95 or speeds outside 0–1080 degrees per second throw `std::invalid_argument` and preserve the previous state. Cancel by discarding the draft.
+Use the [controller-only menu](CONTROLLER_PROFILES.md) for a complete draft, remapping and persistence. To change only tuning, pass a `StickSettings` value when creating a session or copy `session.sticks()` for a draft. Apply on confirmation with `session.setSticks(draft)`. Restore defaults with `session.setSticks({})`. Each successful apply pauses, clears pending actions and requires neutral and explicit Resume. Poll `paused()` after applying. Invalid deadzones outside 0–.95 or speeds outside 0–1080 degrees per second throw `std::invalid_argument` and preserve the previous state. Cancel by discarding the draft.
 
 With `swapSticks` enabled, the right stick moves, navigates menus and clicks for Walk. The left stick controls the camera, the wheel and the LegacyF click. The wheel requires at least .55 deflection outside the look deadzone. Y inversion changes camera pitch only. Start, Select, shoulders and D-pad stay fixed. No per-game Steam edit is required.
 

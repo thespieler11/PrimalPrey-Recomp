@@ -1,0 +1,44 @@
+# Gamepad profiles and pause menu
+
+## Verified
+
+[ControlsMenu](../../Native/input/controls_menu.hpp) is a headless menu for the [native controller session](CONTROLLER_SESSION.md). On Mac a virtual SDL gamepad opened Controls at about .30 movement drift, increased the deadzone from .20 to .35, applied it and resumed through the menu. The original diagnostic CSV stayed byte-identical.
+
+[Menu tests](../../Native/input/menu_tests.cpp) drove a synthetic pad through a face-button swap, inversion, reset, undo, save, reload into a fresh session and explicit Resume. They also exercised shared actions, unbinding, cancel, a missing save directory, retry, removal and a focus loss between polling Confirm and handling it. The stale confirmation did not apply the edit.
+
+[Profile tests](../../Native/input/profile_tests.cpp) tried each action through the Count sentinel at all 26 editable positions. The session accepted 372 assignments and rejected 590. Every accepted combination kept Start plus Select on Pause and menu Confirm on south. Every refused edit preserved a pending Select release. All 37 default routes still passed the [staged table](../../staged/controls/steam/bindings.csv).
+
+[Storage tests](../../Native/input/store_tests.cpp) exercised separate generations, stale checksums, partial writes, unsupported versions, invalid bindings and rollback in disposable build directories. Both original generations remained readable after publishing a restored copy.
+
+## Not verified
+
+There is no rendered settings screen, physical controller test, approved gameplay integration or Steam observation here. File tests ran on Mac. A simulated interrupted write does not establish power-loss durability or Windows filesystem behavior. No process crash or real loss of power was induced. The checksum detects accidental changes and offers no authentication. Legacy action IDs still await review on EVE.
+
+## Assumptions
+
+### Host integration
+
+1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writer. Construct one `ControlsMenu menu(root)` per session. Use `ControlsMenu menu` for memory-only previews. No directory is selected automatically.
+2. At startup use [scanProfiles(root)](../../Native/input/profile_store.hpp). With no files, keep the defaults. If `skipped` is nonzero, report the unreadable generations and offer the last verified profile or defaults. Pass the chosen profile to `session.setProfile`. This leaves the session paused. An absent or unreadable root is an error.
+3. Forward every poll result once to `menu.update(session, frame)`, including empty results while paused. Continue delivering focus and SDL device events immediately. A changed pause epoch invalidates an outstanding draft and its menu events. Handle interruptions before acting on a frame. Suspend simulation while paused and discard the entire Resume sample. Do not also dispatch menu events elsewhere.
+4. Render `page()` and `row()` using the enums in the menu header. Preview `draft()`, `position()`, `candidate()`, `canUndo()` and `canSwap()`. Use `draft().sources(action)` to identify existing assignments, and `physical(i)` to resolve swapped stick clicks. Show the action that would lose a binding before accepting Share or Unbound. The player can deliberately leave a gameplay action unreachable. Recovery and menu controls remain reserved.
+5. Catch storage errors at the host boundary. Stay paused, show the error and allow retry or discard. Saving is synchronous on Apply. A failure leaves the draft and active profile separate. A successful Apply returns to Pause, including after recovery from drift.
+
+### Default navigation
+
+| Context | Input and result |
+| --- | --- |
+| Gameplay | Start opens Pause. D-pad down opens Controls. Select stays fixed on Mission release. Start wins the pair. |
+| Pause | Up or down chooses Resume or Controls. South confirms. East keeps the game paused. |
+| Controls | Up or down wraps. Left and right adjust deadzones by .01, camera speeds by 5 degrees per second, or turn inversion and stick swap off and on. South on a binding opens its choices. East discards the draft. |
+| Binding | Cycle with directions. South accepts a candidate or previews a conflict. East backs out. Unbound appears after the last action. |
+| Conflict | Cancel is selected first. Share adds another source. Swap is offered for one existing source. East returns to the candidate. |
+| End of Controls | Undo reverses one edit. Defaults resets the draft. Apply validates and selects it. Discard returns to Pause. Confirm again on Resume after neutral. |
+
+The [route table](../../Native/input/controller_profile.hpp) separates 11 direct controls with held state from 15 radial release positions. The two radial pages can exchange assignments. Held and one-shot actions cannot exchange timing. Multiple direct controls bound to one action produce one edge until all release. Swapping sticks moves the click bindings with their functions. East always cancels a wheel. The menu keeps fixed inputs even when the gameplay bindings change.
+
+### Storage and rollback
+
+Version 1 stores six stick settings and 26 named assignments in a fixed order. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
+
+To restore an earlier generation, load it with `loadProfile(root, number)`, review the result, then use `saveProfile(root, older.profile)` and `session.setProfile(saved.profile)` on the returned copy. This preserves the later generation for reversal. Never point the profile store at legacy configuration files.

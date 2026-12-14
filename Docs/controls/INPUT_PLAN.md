@@ -43,7 +43,7 @@ The initial radial response is zero inside radius d. Outside it, preserve direct
 
 ## Not verified
 
-- No identified physical pad, deliberate live button activity, hardware hotplug, Steam Overlay, Steam shortcut, remap UI, profile persistence, keyboard/mouse capture, gameplay or controller-only startup test. Sampled states can miss very short taps. The mapper covers a subset of the 37 bindings.
+- The [headless profile editor](CONTROLLER_PROFILES.md) and persistence were tested on Mac. No identified physical pad, deliberate live button activity, hardware hotplug, Steam Overlay, Steam shortcut, rendered remap UI, Windows profile persistence, keyboard/mouse capture, gameplay or controller-only startup test. Sampled states can miss very short taps. The mapper covers a subset of the 37 bindings.
 - No verified DirectInput device order, useful analog path, live legacy rebinding behavior, pause on focus loss, mid-mission save API, subtitle track or voice coverage. No conclusion about the crash. The main thread owns its focus audit.
 - The mapper **requests** pause. No native simulation, menu renderer or save system consumes it yet. A held button or excessive drift can delay arming until neutral. No original file or visual setting is proposed for modification.
 
