@@ -8,7 +8,8 @@ from pathlib import Path
 import zipfile
 import zlib
 
-from ssm_counts import predict, source
+from ssm_counts import prepare, source
+from clip_owner import COUNT, ORDINAL, owners
 
 
 def compare(label, counts):
@@ -27,10 +28,11 @@ def compare(label, counts):
         print(f'{n} entries: {matches} size matches, {with_animal} with an animal size')
 
 
-def audit(lab):
+def audit(lab, submitted=None):
     manifest = json.loads((lab/'manifest.json').read_text())
     header, predicted = {}, {}
     groups = {'animal': [0, 0, 0], 'other': [0, 0, 0]}
+    records = {}
     variants = Counter()
     incomplete = 0
     with zipfile.ZipFile(lab/'original.zip') as archive:
@@ -58,11 +60,12 @@ def audit(lab):
                 incomplete += 1
                 continue
             try:
-                result, extra = predict(data, faces, cursor)
+                result, extra, ordered = prepare(data, faces, cursor)
             except ValueError as exc:
                 print('Count prediction excluded', name, exc)
                 incomplete += 1
                 continue
+            records[name] = result, ordered
             variants[(raw != result, extra)] += 1
             predicted[result] = predicted.get(result, False) or animal
     print('Manifest-matched members', len(members), 'incomplete predictions', incomplete)
@@ -70,16 +73,33 @@ def audit(lab):
     print('Modeled members by (totals changed, added PreShell faces)', dict(variants))
     compare('Original header sizes', header)
     compare('Predicted sizes after vertex merging and PreShell', predicted)
+    if submitted is not None and (len(set(submitted)) != 3 or not all(0 <= j < COUNT for j in submitted)):
+        print('Index triple contradicts distinct valid December point slots')
+        return incomplete
+    possible, boundary = set(), set()
+    for name, group, ordinal, start, bases in owners(records, submitted):
+        possible.add(name)
+        if start == ORDINAL:
+            boundary.add(name)
+        if submitted is not None or start == ORDINAL:
+            print('Candidate', name, 'group', group, 'face in group', ordinal,
+                  'visit starts at', start, 'first possible vertex base', (bases & -bases).bit_length()-1)
+    print('Possible owners under count and mandatory connectivity checks', len(possible))
+    print('Of these, possible first emitted face of a visit', len(boundary))
+    if incomplete:
+        print('Incomplete member coverage. Missing records can affect all combinations.')
     return incomplete
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('lab', type=Path)
+    parser.add_argument('--indices', type=int, nargs=3, metavar=('A', 'B', 'C'),
+                        help='Optional verified December face 608 IDs in signed decimal gather order')
     args = parser.parse_args()
     print('Verified')
     try:
-        failed = bool(audit(args.lab))
+        failed = bool(audit(args.lab, tuple(args.indices) if args.indices else None))
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         print('Incomplete audit', exc)
         failed = True
@@ -87,4 +107,6 @@ if __name__ == '__main__':
     print('Runtime model selection, group filtering, actual dispatch and incident indices.')
     print('Assumptions')
     print('Reviewed SSMO path, finite triples, +94 zero and unchanged flags. Sizes allow repeats.')
+    print('Owner search assumes consistent visits and bindings, complete group partitions,')
+    print('stable X values and unreadable earlier ordinals. It allows arbitrary repeated models.')
     raise SystemExit(int(failed))

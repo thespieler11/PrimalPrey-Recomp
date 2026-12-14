@@ -64,8 +64,8 @@ def source(data):
     return (nv, nf), invalid, faces, c
 
 
-def predict(data, faces, c):
-    """Model count changes only for valid source indices on the reviewed path."""
+def prepare(data, faces, c):
+    """Return counts and grouped ID triples in modeled emission order."""
     kind, _, nv, nf, skins, frames, animations, groups, properties = struct.unpack_from(
         '<9h', data, 4)
     for _ in range(skins):
@@ -111,4 +111,19 @@ def predict(data, faces, c):
     counts = len(set(ids)) + len(copied), nf + len(extra)
     if max(counts) > 32767:
         raise ValueError('Predicted count exceeds signed word')
-    return counts, bool(extra)
+    grouped = [[] for _ in range(groups)]
+    for a, b, d, g in faces:
+        if not 0 <= g < groups:
+            raise ValueError('Unassigned face, review group accounting')
+        grouped[g].append((ids[a], ids[b], ids[d]))
+    # Selected ordinals are collected in file order. Copied vertices are
+    # numbered by increasing merged ID, with the first two corners swapped.
+    remap = {v: len(classes)+i for i, v in enumerate(sorted(copied))}
+    for start in range(0, len(extra), 500):
+        grouped.append([(remap[ids[b]], remap[ids[a]], remap[ids[d]])
+                        for a, b, d, g in extra[start:start+500]])
+    return counts, bool(extra), grouped
+
+
+def predict(data, faces, c):
+    return prepare(data, faces, c)[:2]

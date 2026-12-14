@@ -51,9 +51,24 @@ Only if a matching heap exists and finer attribution is necessary, use the [reco
 
 All should agree in [0,V). A face/tuple discrepancy puts group selection, indexing or changes since preparation in question. Agreement there with different submitted IDs points to the cursor, emission or subsequent changes. Agreement across all three with matching extreme pairs favors a point-side problem. The actual emitter now has a concrete C for the dimension check. An out-of-range tuple ID present at prepass time would already violate the earlier mark-array contract. The prepass skips ID zero, so that last inference requires a record visited by both traversals.
 
+### How much of the model can contain face 608?
+
+**Only the last 24 faces of a record in unfiltered group order can contain 608.** The count loop adds the whole signed face count at 00512509–14. Emission tests each group's bit at 00512787, walks every selected list to its count at 00512817 and adds the number sent at 00512849–55 before descending at 005128AB. These visits therefore contribute contiguous blocks. The incident has 20 submitted faces left including 608, and only four omitted across all visits. If at least 24 faces followed the candidate in its own record, even dropping four would leave 20 after it. Only 19 were submitted after it. The bound assumes consistent visits and a partition of the prepared faces into groups.
+
+**A boundary immediately before 608 is more restrictive.** If the [two-face scale comparison](PROJECTION_STACK.md#use-on-the-existing-incident-only) requires a new emitter and the assumption of valid stable local indices holds, the entire owner has at most 24 prepared faces. The first submitted face must be first in a selected group. All skipped groups before it together account for at most four faces. An owner with 20 submitted faces takes the whole remaining submission. Smaller owners allow later visits. Either way a child with 25 or more prepared faces cannot *start* at 608.
+
+The [archive audit](model_counts.py) now tests those conditions even without indices. It retains the historical one-to-four size comparisons separately. The [owner search](clip_owner.py) allows **any number of visits**, including repeated models. It does not assume an actor or identify any model from counts alone.
+
+1. Reconstruct group lists in file order after merging. The PreShell copy list is built in increasing file order at 0051D2A7–BD. Copied IDs are assigned in increasing merged ID order at 0051D453–78. At 0051D8CA–DF, 0051D996, 0051D9E5–0051DA0D and 0051DD1E–36 the generated lists are appended in batches of up to 500. Capstone and headless Ghidra agreed on another 205 starts in Batch, Insert, Capacity and Descend.
+2. Compute the possible omissions as sums of entire group sizes up to four. For every combination of submitted and omitted totals, store a bit per achievable point total through 372. A visit advances all three counts. Unrestricted repetition deliberately admits trees the runtime could reject.
+3. For each candidate, require three distinct merged IDs. Apply the [earlier-face connectivity test](CLIP_REPLAY.md#a-necessary-test-for-earlier-submitted-faces) to earlier entries in its group and to earlier groups too large to omit. Relaxing other earlier groups can leave false positives. Join prefix and suffix totals around the owner to require exactly 372 points, 628 submitted and four omitted. This constrains the starting point cursor as well as the owner.
+4. With a verified [12-byte incident triple](DECEMBER_CAUSE.md#smallest-read-only-decision-on-eve), append `--indices A B C` to the archive command below, replacing A, B and C with the signed decimal IDs in gather order. All three must equal the modeled ordered corners plus **the same feasible cursor**. Without indices the audit lists first-face candidates and counts the wider set. With indices it prints every surviving position. Neither mode needs a dump transferred to the Mac.
+
+An independent queue expansion matched 13,123 reachable totals across 74 artificial submissions. The search retained all 74 planted owners. A two-member artificial archive required five visits and had one matching first-face candidate. A separate case admitted two orders with the same IDs. Even a precise triple need not uniquely identify its owner.
+
 ## Not verified
 
-No game asset, dump or archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, live group tuple contents and any other writers remain unverified. The alternate .FMF path is outside this model.
+No game asset, dump or original archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, live group tuple contents and any other writers remain unverified. The alternate .FMF path is outside this model.
 
 ## Assumptions
 

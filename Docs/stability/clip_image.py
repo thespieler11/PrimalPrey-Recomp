@@ -61,6 +61,8 @@ WINDOWS = (
     ('vertex equality and face remap', 0x51DF00, 0x51E12E),
     ('vertex count write', 0x51E4B2, 0x51E4DC),
     ('PreShell gate, face and vertex selection', 0x51D160, 0x51D528),
+    ('PreShell group batches', 0x51D8C0, 0x51DA10),
+    ('PreShell group insertion', 0x51DD0F, 0x51DD3C),
     ('PreShell count updates', 0x51DDF0, 0x51DE3C),
     ('edge helper through documented end', 0x528CB0, 0x528E63),
     ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),

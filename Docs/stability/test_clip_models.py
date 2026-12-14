@@ -42,3 +42,46 @@ class ModelCounts(TestCase):
                 predict(broken, faces, cursor)
         with self.assertRaises(ValueError):
             source(sample(2, 'packed', True)[:-1])
+
+
+class OwnerChecks(TestCase):
+    def test_order_after_merge_and_shell(self):
+        from ssm_counts import prepare
+        data = sample(1, 'plain', True)
+        # Last vertex becomes a distinct trajectory in frame two.
+        data = data[:22] + pack('<3h', 3, 1, 2) + data[28:]
+        _, _, faces, cursor = source(data)
+        self.assertEqual(prepare(data, faces, cursor),
+                         ((6, 2), True, [[(2, 0, 1)], [(3, 5, 4)]]))
+
+    def test_conditional_boundary_and_exact_indices(self):
+        from clip_owner import owners
+        a = [(0, 1, 2)]
+        # Five positive visits. Earlier model repeats four times.
+        records = {'large': ((90, 153), [a*152, a]), 'small': ((12, 20), [a*20])}
+        self.assertEqual(list(owners(records)), [('small', 0, 0, 608, 1 << 360)])
+        self.assertTrue(list(owners(records, (360, 361, 362))))
+        self.assertFalse(list(owners(records, (361, 360, 362))))
+        self.assertFalse(list(owners(records, (359, 360, 361))))
+        records['large'] = ((90, 153), [a*153])
+        self.assertFalse(list(owners(records)))
+
+    def test_last_24_and_chain_inside_group(self):
+        from clip_owner import owners
+        a = [(0, 1, 2)]
+        b = [(2, 3, 4)]
+        c = [(4, 5, 0)]
+        records = {'one': ((372, 632), [a*607+b+c*20, a*4])}
+        self.assertFalse(list(owners(records)))
+        records['one'] = ((372, 632), [a*607+b+[(4, 5, 6)]*20, a*4])
+        self.assertEqual(list(owners(records)), [('one', 0, 608, 0, 1)])
+
+    def test_omitted_earlier_group_and_suffix_cursor(self):
+        from clip_owner import owners
+        a = [(0, 1, 2)]
+        # The sole removable group connects the corners if left in.
+        records = {'start': ((340, 608), [a*608]),
+                   'owner': ((18, 12), [a*4, a*8]),
+                   'last': ((14, 12), [a*12])}
+        self.assertEqual(list(owners(records, (340, 341, 342))),
+                         [('owner', 1, 0, 608, 1 << 340), ('last', 0, 0, 608, 1 << 340)])

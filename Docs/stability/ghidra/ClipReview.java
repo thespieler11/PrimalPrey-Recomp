@@ -18,6 +18,8 @@ public class ClipReview extends GhidraScript {
         0x511803, 0x5118ca, 0x5118fc, 0x511903, 0x511908, 0x511a74,
         0x51290e, 0x51293b, 0x51295d, 0x51296c, 0x512970,
         0x5bb876, 0x5bb879, 0x5bb87c, 0x5bcb99, 0x5bcb9c, 0x5bcb9f,
+        0x512509, 0x512514, 0x512787, 0x512817, 0x512855,
+        0x51d8d4, 0x51d996, 0x51d9eb, 0x51dd1e,
         0x528fc8, 0x529473, 0x52948b, 0x5299a6, 0x5299b5, 0x529faf, 0x529fbc);
 
     private int reviewBlock(String label, int pc, int end) throws Exception {
@@ -91,6 +93,10 @@ public class ClipReview extends GhidraScript {
         reviewBlock("Remap", 0x51df00, 0x51e12e);
         reviewBlock("VertexCount", 0x51e4b2, 0x51e4dc);
         reviewBlock("PreShell", 0x51d160, 0x51d528);
+        reviewBlock("Batch", 0x51d8c0, 0x51da10);
+        reviewBlock("Insert", 0x51dd0f, 0x51dd3c);
+        reviewBlock("Capacity", 0x5124e0, 0x512569);
+        reviewBlock("Descend", 0x512857, 0x5128c8);
         reviewBlock("FinalCounts", 0x51ddf0, 0x51de3c);
         reviewBlock("GroupIndex", 0x51ce88, 0x51d155);
         reviewBlock("Prepass", 0x512bb0, 0x512c9d);
