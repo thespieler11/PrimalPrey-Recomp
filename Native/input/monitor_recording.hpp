@@ -30,8 +30,9 @@ struct Reading {
     ControllerFrame route{};
 };
 
-inline void require(bool ok, const char* message) {
-    if (!ok) throw std::runtime_error(message);
+template<std::size_t N>
+void require(bool ok, const char (&message)[N]) {
+    if (!ok) throw TrialError(message);
 }
 
 // A shortcut has no shell redirection. Reserve a fresh directory for each
@@ -50,6 +51,20 @@ public:
         require(fs::create_directory(run), "Run directory already exists");
         file.exceptions(std::ios::badbit | std::ios::failbit);
         file.open(run / (name + ".partial"), std::ios::binary);
+    }
+    // Steam can hide the console. Keep the audit reason beside the partial
+    // even when the event that stopped the trial never reached a CSV row.
+    template<class Capture>
+    void attempt(Capture capture) {
+        try {
+            capture();
+        } catch (const TrialError& error) {
+            std::ofstream note(run / "stop.txt", std::ios::binary);
+            note << error.what() << '\n';
+            note.close();
+            if (!note) std::cerr << "Could not save the recording stop reason\n";
+            throw;
+        }
     }
     // Preserve the partial. Only a clean wait for South reaching its
     // deadline gets a marker. Audit, roster and I/O failures never do.
@@ -194,7 +209,7 @@ public:
     bool recording() const { return record; }
     void handleEvent(const SDL_Event& event) {
         if (session && handleSDLInputEvent(*session, event))
-            throw std::runtime_error("Selected SDL device changed during recording");
+            throw TrialError("Selected SDL device changed during recording");
         if (session) audit.observe(endpoint, event);
     }
 
@@ -310,7 +325,7 @@ inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seco
             others.picking.observe(event.gaxis);
         }
         if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
-            throw std::runtime_error("SDL mapping changed during recovery");
+            throw TrialError("SDL mapping changed during recovery");
         require(!driver.host().ambiguous(), "Ambiguous SDL events during recovery pick");
     }
     std::vector<PadSource> candidates;

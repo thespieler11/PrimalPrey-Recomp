@@ -104,6 +104,22 @@ class RetryTests(unittest.TestCase):
                          ["together", "triggers", "left", "recovery"])
         self.assertTrue(all(r["routing"] == "unobserved" for r in result if r["keyboard"] == "unobserved"))
 
+    def test_stopped_recording_cannot_be_reused(self):
+        path = create()
+        for marker in ("stop.txt", "pick.timeout"):
+            flag = path.parent / "pad-2" / marker
+            flag.write_text("fixture")
+            with self.assertRaisesRegex(ValueError, marker):
+                review(path, before_recovery=True)
+            with self.assertRaisesRegex(ValueError, "audit stopped|inconsistent"):
+                prepare(path, "xinput")
+            flag.rename(path.parent / marker)
+        timeout(path)
+        (path.parent / "pad-3/stop.txt").write_text("fixture")
+        with self.assertRaisesRegex(ValueError, "audit stopped"):
+            prepare(path, "xinput")
+        self.assertFalse(list(path.parent.glob("retry-*.csv")))
+
     def test_block_unsafe_or_incomplete_attempts(self):
         path = create()
         timeout(path)

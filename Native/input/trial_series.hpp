@@ -71,7 +71,9 @@ inline std::vector<PlannedTrial> retrySeries(const std::filesystem::path& path, 
             require(used.insert(run).second, "Repeated retained run");
             const auto folder = path.parent_path() / ("pad-" + run);
             require(std::filesystem::is_regular_file(folder / "input.csv") &&
-                    !std::filesystem::exists(folder / "input.partial"), "Missing or incomplete retained run");
+                    !std::filesystem::exists(folder / "input.partial") &&
+                    !std::filesystem::exists(folder / "pick.timeout") &&
+                    !std::filesystem::exists(folder / "stop.txt"), "Missing or incomplete retained run");
         }
     }
     require(line() == pendingRecovery && sheet.peek() == std::char_traits<char>::eof() &&

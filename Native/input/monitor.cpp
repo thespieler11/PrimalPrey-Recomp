@@ -590,24 +590,26 @@ void recovery(const char* directory, bool fixture, bool sdl) {
 #ifdef _WIN32
     LiveTiming timing;
 #endif
-    if (fixture) virtualRecovery(recording.file);
+    recording.attempt([&] {
+        if (fixture) virtualRecovery(recording.file);
 #ifdef _WIN32
-    else if (sdl) {
-        DiagnosticSDL session(true, DiagnosticSDL::Input::Live);
-        SDLDriver driver;
-        RestingSDL others(SDLDriver::Discovery::All);
-        recordRecovery(recording.file, "SDL_live", driver, timing,
-                       [&](SDLDriver& input, float seconds) { return tickRecovery(input, seconds, others); });
-    } else {
-        XInputDriver driver;
-        recordRecovery(recording.file, "XInput_live", driver, timing,
-                       [](XInputDriver& input, float seconds) {
-                           return tickXInputRecovery(input, seconds, readXInput);
-                       });
-    }
+        else if (sdl) {
+            DiagnosticSDL session(true, DiagnosticSDL::Input::Live);
+            SDLDriver driver;
+            RestingSDL others(SDLDriver::Discovery::All);
+            recordRecovery(recording.file, "SDL_live", driver, timing,
+                           [&](SDLDriver& input, float seconds) { return tickRecovery(input, seconds, others); });
+        } else {
+            XInputDriver driver;
+            recordRecovery(recording.file, "XInput_live", driver, timing,
+                           [](XInputDriver& input, float seconds) {
+                               return tickXInputRecovery(input, seconds, readXInput);
+                           });
+        }
 #else
-    (void)sdl;
+        (void)sdl;
 #endif
+    });
     recording.finish();
 }
 
@@ -691,16 +693,18 @@ void series(const std::filesystem::path& path, bool fixture, bool sdl, bool retr
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live", &recording);
         std::cerr << trial.name << " - press and release South alone within ten seconds\n";
         try {
-            if (scripted) {
-                if (!first) scripted->picker.repick();
-                scripted->record(monitor, trial.name);
-            }
+            recording.attempt([&] {
+                if (scripted) {
+                    if (!first) scripted->picker.repick();
+                    scripted->record(monitor, trial.name);
+                }
 #ifdef _WIN32
-            else {
-                if (!first) liveTrials->picker.repick();
-                liveTrials->record(monitor, false);
-            }
+                else {
+                    if (!first) liveTrials->picker.repick();
+                    liveTrials->record(monitor, false);
+                }
 #endif
+            });
         } catch (const PickTimeout&) {
             recording.pickTimeout(monitor.source, trial.name);
             throw;
@@ -756,10 +760,15 @@ int main(int argc, char** argv) {
         if (record) recording.emplace(argv[3], sweep ? "buttons" : "input");
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live",
                         record ? &*recording : nullptr);
-        if (fixture && pick) VirtualTrials{}.record(monitor, sweep ? "buttons" : pattern);
-        else if (fixture) exercise(monitor);
+        if (pick) {
+            recording->attempt([&] {
+                if (fixture) VirtualTrials{}.record(monitor, sweep ? "buttons" : pattern);
 #ifdef _WIN32
-        else if (pick) LiveTrials(sdl).record(monitor, sweep);
+                else LiveTrials(sdl).record(monitor, sweep);
+#endif
+            });
+        } else if (fixture) exercise(monitor);
+#ifdef _WIN32
         else live(monitor, sdl, selected);
         if (!record && argc >= 3)
             capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);

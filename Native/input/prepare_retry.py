@@ -34,6 +34,7 @@ def prepare(path, backend):
             continue
         require(row["keyboard"] == "absent" and row["routing"] == "controller",
                 f"{name} needs both direct observations, even on a timeout")
+        require(not (folder / "stop.txt").exists(), f"{name} audit stopped, inspect {run}/stop.txt")
         partial = folder / "input.partial"
         marker = folder / "pick.timeout"
         capture = folder / "input.csv"

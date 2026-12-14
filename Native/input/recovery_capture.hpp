@@ -1,10 +1,10 @@
 #pragma once
 #include "controller_driver.hpp"
+#include "trial_error.hpp"
 #include <chrono>
 #include <ostream>
 #include <iomanip>
 #include <limits>
-#include <stdexcept>
 
 namespace pp::input {
 
@@ -22,7 +22,7 @@ public:
     }
     bool sample(const ControllerHost& host, const std::optional<ControllerFrame>& frame,
                 Clock::time_point now) {
-        if (host.ambiguous()) throw std::runtime_error("Ambiguous pick during recovery");
+        if (host.ambiguous()) throw TrialError("Ambiguous pick during recovery");
         const auto selected = host.selected();
         if (selected) picked_ = true;
         else if (picked_) lost_ = true;
@@ -44,7 +44,7 @@ public:
         else output_ << ",,,,,,";
         output_ << std::endl;
         if (elapsed >= std::chrono::seconds(60))
-            throw std::runtime_error("Recovery trial timed out");
+            throw TrialError("Recovery trial timed out");
         if (!mission_ && lost_ && selected && gameplay.pressed[index(Action::Mission)]) mission_ = now;
         return mission_ && now - *mission_ >= std::chrono::milliseconds(500);
     }

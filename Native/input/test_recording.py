@@ -172,6 +172,14 @@ class RecordingTests(unittest.TestCase):
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
             self.assertEqual(len(list(directory.glob("pad-*"))), 8)
         sheet.write_bytes(content)
+        for marker in ("stop.txt", "pick.timeout"):
+            flag = directory / "pad-1" / marker
+            flag.write_text("fixture")
+            result = subprocess.run(command, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"incomplete retained run", result.stderr)
+            self.assertEqual(len(list(directory.glob("pad-*"))), 8)
+            flag.rename(directory / marker)
         wrong = directory / sheet.name.replace("virtual", "xinput")
         wrong.write_bytes(content)
         self.assertEqual(subprocess.run(command[:-1] + [wrong], capture_output=True).returncode, 1)

@@ -4,7 +4,6 @@
 #ifdef PREY_INPUT_SDL
 #include "trial_picker.hpp"
 #endif
-#include <stdexcept>
 
 namespace pp::input {
 
@@ -12,7 +11,7 @@ namespace pp::input {
 // Secondary samples can veto evidence but never supply session input.
 inline void requireRestingPad(const Pad& pad) {
     if (pad.buttons.any() || !sticksCentered(pad, {}) || !TriggerSettings{}.released(pad.lt, pad.rt))
-        throw std::runtime_error("Another controller active during recovery");
+        throw TrialError("Another controller active during recovery");
 }
 
 template<class Reader>
@@ -59,7 +58,7 @@ public:
         }
         int count = 0;
         std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
-        if (!ids) throw std::runtime_error("Recovery enumeration failed");
+        if (!ids) throw TrialError("Recovery enumeration failed");
         decltype(others_) current;
         for (int i = 0; i < count; ++i) {
             const auto id = ids.get()[i];
@@ -70,7 +69,7 @@ public:
             if (prior != others_.end()) other.handle = std::move(prior->second.handle);
             if (!other.handle) other.handle.reset(SDL_OpenGamepad(id));
             other.previous = readSDL(other.handle.get());
-            if (!other.previous.connected) throw std::runtime_error("Cannot check secondary SDL controller");
+            if (!other.previous.connected) throw TrialError("Cannot check secondary SDL controller");
             requireRestingPad(other.previous);
         }
         others_ = std::move(current);

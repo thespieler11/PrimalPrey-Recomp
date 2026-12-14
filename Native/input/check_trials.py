@@ -49,6 +49,8 @@ def check_set(runs, expected_source=None):
             continue
         run = runs[trial]
         try:
+            require(not (run.parent / "stop.txt").exists(), "audit stopped, inspect stop.txt and partial")
+            require(not (run.parent / "pick.timeout").exists(), "south pick timed out, inspect pick.timeout")
             partial = run.with_suffix(".partial")
             require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
             require(run.is_file(), f"missing {run.name}")

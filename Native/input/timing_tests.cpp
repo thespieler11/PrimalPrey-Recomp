@@ -79,6 +79,7 @@ struct Timing {
         Fields r{};
         if (name == "mirror" && during(2300,4300)) return gesture();
         if (name == "pick-motion" && during(400,600)) r.bLeftTrigger = 153;
+        if (name == "extra" && during(3700,4000)) r.wButtons = 0x20;
         return r;
     }
     bool disconnected() const { return name == "recovery" && during(5600,8000); }
@@ -117,8 +118,10 @@ void series(const char* directory, bool sdl, const std::vector<PlannedTrial>& pl
         Recording recording(directory, "input", trial.number);
         Monitor monitor(label, &recording);
         try {
-            recordPicked(monitor, picker, sdl ? &handles : nullptr, false, time,
-                         [&](std::uint32_t slot) { return time.read(slot); }, true);
+            recording.attempt([&] {
+                recordPicked(monitor, picker, sdl ? &handles : nullptr, false, time,
+                             [&](std::uint32_t slot) { return time.read(slot); }, true);
+            });
         } catch (const PickTimeout&) {
             if (time.name != "idle" || time.elapsed < 10000) throw;
             recording.pickTimeout(label, trial.name);
@@ -133,6 +136,13 @@ void exercise(const char* directory, bool sdl) {
     auto plan = newSeries(directory);
     plan.push_back({"idle", 9});
     series(directory, sdl, plan);
+    try {
+        series(directory, sdl, {{"extra", 14}});
+        throw std::runtime_error("Secondary input missed during pair");
+    } catch (const TrialError& error) {
+        require(std::string(error.what()) == (sdl ? "Another controller sent a button event during trial" :
+                                                     "Another controller active during trial"), "Wrong series stop");
+    }
     const char* label = sdl ? "SDL_virtual" : "XInput_synthetic";
     int id = 9;
     // Each recovery is a fresh shortcut launch with its own SDL event queue.
@@ -143,18 +153,20 @@ void exercise(const char* directory, bool sdl) {
         time.update();
         Recording recording(directory, "recovery", ++id);
         try {
-            if (sdl) {
-                SDLDriver driver({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
-                RestingSDL others(SDLDriver::Discovery::VirtualOnly);
-                recordRecovery(recording.file, label, driver, time, [&](SDLDriver& input, float seconds) {
-                    return tickRecovery(input, seconds, others);
-                });
-            } else {
-                XInputDriver driver;
-                recordRecovery(recording.file, label, driver, time, [&](XInputDriver& input, float seconds) {
-                    return tickXInputRecovery(input, seconds, [&](std::uint32_t slot) { return time.read(slot); });
-                });
-            }
+            recording.attempt([&] {
+                if (sdl) {
+                    SDLDriver driver({}, ControllerProfile{}, SDLDriver::Discovery::VirtualOnly);
+                    RestingSDL others(SDLDriver::Discovery::VirtualOnly);
+                    recordRecovery(recording.file, label, driver, time, [&](SDLDriver& input, float seconds) {
+                        return tickRecovery(input, seconds, others);
+                    });
+                } else {
+                    XInputDriver driver;
+                    recordRecovery(recording.file, label, driver, time, [&](XInputDriver& input, float seconds) {
+                        return tickXInputRecovery(input, seconds, [&](std::uint32_t slot) { return time.read(slot); });
+                    });
+                }
+            });
         } catch (const std::runtime_error& error) {
             const std::string reason = error.what();
             if (time.name == "pick-motion" && time.during(400,600) &&
