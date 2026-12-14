@@ -74,7 +74,7 @@ For a specific live device append a zero-based XInput slot or SDL enumeration in
 
 ### Private shortcut recording
 
-For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory. Use `pick` to select the pad by button, or a confirmed slot or ordinal (0–3) to pin it by number. The numbers here are examples. Use the same shortcut and arguments for each of the five launches.
+For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory. Use `pick` to select the pad by button, or a confirmed slot or ordinal (0–3) to pin it by number. The numbers here are examples. Use the same shortcut and arguments for each of the eight isolated launches.
 
 ```text
 --xinput --record "H:\Controls Trials" pick
@@ -89,7 +89,7 @@ The numeric mode skips selection and observes only the pinned pad for actions. N
 
 Shortcut recordings append `elapsed_us`, starting at zero and summing the intervals between samples before any camera time clamp. Live mode uses a monotonic clock. Timed live checks require 4.9–5.1 seconds of samples with increasing timestamps and gaps no larger than 100 ms. A gap failure needs a new recording.
 
-The eight isolated trials require current recordings with `selection=pick`. It compares all four session motion fields against the default mapper on each row and checks the picked endpoint count. A numeric selection is labeled `fixed`. Older recordings and numeric choices can still use the individual button, stick and trigger checks.
+The eight isolated trials require current recordings with `selection=pick`. The reviewer compares all four session motion fields against the default mapper on each row and checks the picked endpoint count. A numeric selection is labeled `fixed`. Older recordings and numeric choices can still use the individual button, stick and trigger checks.
 
 The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index. Append `pick` for the two-pad virtual trial. Both outputs are labeled `SDL_virtual`.
 
