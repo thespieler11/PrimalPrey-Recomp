@@ -6,13 +6,39 @@ import tempfile
 import unittest
 
 from check_recovery import check_live, check_sequence, read_capture
-from check_trials import ALL_TRIALS, check_run
+from check_trials import ALL_TRIALS, check_run, load_sheet
+from prepare_retry import prepare
+from test_retry import create, timeout
 from monitor_csv import read_rows
 
 FIXTURE = None
 
 
 class TimingTests(unittest.TestCase):
+    def test_native_retry_plans(self):
+        if FIXTURE is None:
+            self.skipTest("Use CTest to supply the native fixture")
+        root = Path(tempfile.mkdtemp(prefix="timed retries ", dir=Path.cwd()))
+        first, second = create(), create(True)
+        timeout(first)
+        for i, j in ((2, 4), (4, 3)):
+            (second.parent / f"pad-{i}/input.csv").write_bytes(
+                (second.parent / f"pad-{j}/input.csv").read_bytes())
+        plans = prepare(first, "xinput"), prepare(second, "sdl")
+        folders = root / "slot", root / "sdl"
+        subprocess.run([FIXTURE, *folders, *plans], check=True)
+        for plan, folder, count in zip(plans, folders, (5, 2)):
+            self.assertEqual(len(list(folder.glob("*/input.csv"))), count)
+            for row in load_sheet(plan)[:-1]:
+                if row["keyboard"] == "unobserved":
+                    self.assertFalse((plan.parent / row["run"]).exists())
+                    samples = read_rows(folder / row["run"] / "input.csv")
+                    check_run(row["trial"], samples, virtual=True)
+                    with self.assertRaisesRegex(ValueError, "pinned live"):
+                        check_run(row["trial"], samples)
+                else:
+                    self.assertFalse((folder / row["run"]).exists())
+
     def test_both_loops(self):
         if FIXTURE is None:
             self.skipTest("Use CTest to supply the native fixture")

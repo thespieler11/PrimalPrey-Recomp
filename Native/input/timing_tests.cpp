@@ -1,6 +1,6 @@
 // Exercise the shortcut loops with synthetic slots and local virtual SDL pads.
 // No wall-clock sleeps, hardware polling or live recording labels.
-#include "monitor_recording.hpp"
+#include "trial_series.hpp"
 #include <iterator>
 
 using namespace pp::input;
@@ -97,26 +97,26 @@ struct Timing {
     }
 };
 
-void series(const char* directory, bool sdl) {
+void series(const char* directory, bool sdl, const std::vector<PlannedTrial>& plan) {
     const char* label = sdl ? "SDL_virtual" : "XInput_synthetic";
     std::unique_ptr<Pads> pads;
     if (sdl) pads = std::make_unique<Pads>();
     TrialPicker picker(sdl ? Backend::SDL3 : Backend::XInput);
     SDLTrialPads handles;
-    int id = 0;
-    for (auto name : {"select", "start", "select-first", "start-first", "together",
-                      "triggers", "left", "right", "idle"}) {
-        Timing time{pads.get(), name};
+    bool first = true;
+    for (const auto& trial : plan) {
+        Timing time{pads.get(), trial.name};
         time.update();
-        if (id) picker.repick();
-        Recording recording(directory, "input", ++id);
+        if (!first) picker.repick();
+        first = false;
+        Recording recording(directory, "input", trial.number);
         Monitor monitor(label, &recording);
         try {
             recordPicked(monitor, picker, sdl ? &handles : nullptr, false, time,
                          [&](std::uint32_t slot) { return time.read(slot); }, true);
         } catch (const PickTimeout&) {
             if (time.name != "idle" || time.elapsed < 10000) throw;
-            recording.pickTimeout(label, name);
+            recording.pickTimeout(label, trial.name);
             break;
         }
         require(time.name != "idle", "Unexpected pick during idle timeout");
@@ -125,7 +125,9 @@ void series(const char* directory, bool sdl) {
 }
 
 void exercise(const char* directory, bool sdl) {
-    series(directory, sdl);
+    auto plan = newSeries(directory);
+    plan.push_back({"idle", 9});
+    series(directory, sdl, plan);
     const char* label = sdl ? "SDL_virtual" : "XInput_synthetic";
     int id = 9;
     // Each recovery is a fresh shortcut launch with its own SDL event queue.
@@ -162,10 +164,17 @@ void exercise(const char* directory, bool sdl) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    require(argc == 3, "Expected two new test directories");
+    require(argc == 3 || argc == 5, "Expected two new test directories and optionally two retry sheets");
     for (int i = 1; i <= 2; ++i) {
-        require(std::filesystem::create_directory(argv[i]), "Expected a new directory");
-        exercise(argv[i], i == 2);
+        const bool sdl = i == 2;
+        if (argc == 3) exercise(argv[i], sdl);
+        else {
+            // Read the actual generated plans. Never publish synthetic
+            // samples into either observation sheet's evidence directory.
+            const auto plan = retrySeries(argv[i + 2], sdl ? "sdl" : "xinput");
+            require(std::filesystem::create_directory(argv[i]), "Expected a new directory");
+            series(argv[i], sdl, plan);
+        }
     }
     return 0;
 } catch (const std::exception& error) {
