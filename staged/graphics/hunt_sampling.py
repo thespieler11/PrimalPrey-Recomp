@@ -50,6 +50,7 @@ class Direction:
             checks.extend([(0x79e044, 0x5bbea0), (0x79e048, 0x5bc0a0),
                            (0x79e050, 0x5bc1b0), (0x79e060, 0x5bcad0),
                            (0x79e070, 0x5bd190), (0x79e080, 0x5ba6c0),
+                           (0x79e094, 0x5baf00), (0x79e09c, 0x5bb040), (0x79e0b0, 0x5bb400),
                            (0x79e0b4, 0x5bb470), (0x79e0bc, 0x5bb650),
                            (0x79e0c4, 0x5bb840), (0x5fd554, 0x40000000)])
             self.shadow_direction = field(0x5fce08, "3f")
