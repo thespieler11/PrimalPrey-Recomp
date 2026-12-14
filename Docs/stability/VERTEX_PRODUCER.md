@@ -74,6 +74,22 @@ The initializer at 004F786D–7B advances by 3C hex until B4, selecting three si
 
 The first pair repeats at 001AF830. The integer helper does no floating-point reinterpretation. The NaN bit pattern alone cannot establish a NaN in the source. The clamp's first x87 comparison tests C0 and selects zero on unordered under normal masked behavior. No repeated conventional debug fill word appears in the six components. Neither observation excludes stale storage. The exception context's floating-point save area is filled with AA. The separate thread context has a different instruction pointer, so its floating-point state cannot describe the producer at conversion time.
 
+### Mac follow-up on the three gather addresses
+
+Run `~/.local/re-venv/bin/python -B Docs/stability/clip_gather.py` from the worktree. [This check](clip_gather.py) combines the candidate bases above with the [Mac image](CLIP_IMAGE.md). It does not read the missing allocations.
+
+- At `005127B6`, `005127D7` and `005127F8`, MOVSX reads signed 16-bit local indices. Each receives the current point cursor before the 32-bit record store. At `00529A09–5D` the gather doubles each index and applies a ×4 address scale, reading X and Y at offsets 0 and 4. It copies the first point twice to close the triangle.
+- Allow **every** signed 16-bit local index, even an invalid one. With a cursor in [0,372] and unchanged emitted words, the resulting index range is [−32768,33139]. From the candidate point base the entire eight-byte reads fit within `0EC19348–0EC99EE7`. Even the end of the candidate face allocation, `0EB76DBF`, is below that interval. Reading face 608 itself as a point would require index −115925. A local face index error alone cannot redirect this gather into that face allocation under these assumptions.
+- Independently assume all 372 projected pairs are intact, with every component in [0,125]. Each little-endian word can have a nonzero low byte only. For each observed pair the checker tried all 2,983 byte offsets that overlap the allocation, from −7 through 2,975, allowing any value outside it. It also counted the fewest changed bytes needed for a fully contained match at each alignment.
+
+| Observed pair | Aligned | Offset 1 | Offset 2 | Offset 3 | Most bytes that could overlap intact data |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 7 | 6 | 7 | 5 | 1 of 8 |
+| 2 | 6 | 5 | 4 | 6 | 1 of 8 |
+| 3 | 6 | 5 | 4 | 5 | 1 of 8 |
+
+**Implication.** A stride or byte alignment change that stays inside ordinary point data cannot produce even one of the three pairs. The actual gather uses eight-byte steps. If the base is correct, all points are ordinary, copies are unchanged and indices alone explain the incident, **all three indices must be distinct and outside [0,372)**. Even one in-range index would defeat that combined explanation. This does not imply the array was ordinary. Extreme projected points, changed words, a different base or other storage beyond the candidate array remain possible. A modified 32-bit index after emission would also invalidate the signed-source range calculation.
+
 ### Offline model and count cross-check
 
 Run `python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"`. The [audit](model_counts.py) verifies all 113 archived SSM hashes against the manifest. Under the candidate SSMO layout (counts at offsets 8 and 10, signed index triples starting at byte 22 every 36 bytes), zero of 84,486 index words fall outside their own model's vertex range. The 29 animal files including trophies account for 18,609 of 28,162 candidate faces.
