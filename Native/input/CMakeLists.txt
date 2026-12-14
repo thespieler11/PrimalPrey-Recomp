@@ -70,6 +70,13 @@ target_link_libraries(route_tests PRIVATE prey_input)
 add_test(NAME staged_routes COMMAND route_tests
     "${CMAKE_CURRENT_SOURCE_DIR}/../../staged/controls/steam/bindings.csv")
 
+add_executable(host_route_audit host_route_audit.cpp)
+target_link_libraries(host_route_audit PRIVATE prey_input)
+add_test(NAME host_routes COMMAND host_route_audit)
+if(WIN32 AND TARGET SDL3::SDL3-shared AND PREY_INPUT_SDL)
+    add_dependencies(host_route_audit pad_monitor) # stages the SDL runtime for both
+endif()
+
 add_executable(profile_tests profile_tests.cpp)
 target_link_libraries(profile_tests PRIVATE prey_input)
 add_test(NAME controller_profiles COMMAND profile_tests)

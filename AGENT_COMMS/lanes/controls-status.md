@@ -36,6 +36,11 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [offline replay](../../Native/input/replay_trials.py) for the native timing fixture. [Diagnostic results](../../Docs/controls/evidence/windows-offline.md) came from `Native/input/build/eve-sdl/timed recordings ktmumk2b`. Checks rejected reused folders, reversed order, a missing set, a live-labelled input and a stopped recovery with no success output. No live controller test, game launch, desktop capture or Unity run.
 - After `b26615c`, checked the recovery watcher with real-time writes to synthetic partials on Windows. One cue per valid backend, zero cues on either simulated popup correction. This used a Python writer with the file open. The physical series and Steam checks remain deferred.
 
+### Overnight host dispatch follow-up
+
+- Started on `lane/controls` two commits ahead of main and zero behind. The [offline replay](../../Docs/controls/evidence/windows-offline.md) passed 18/18 again. Reran the SDL build's synthetic `controller_trials` test. No physical collection or layout change.
+- Added [host route verification](../../Docs/controls/CONTROLLER_SESSION.md#windows-host-dispatch). The new `host_routes` CTest passed in each MSVC x64 Release build. The default and SDL builds produced three traces across synthetic XInput and virtual SDL. All 63 observed route outputs matched the expected 21 per trace. The comparison rejected four deliberately invalid inputs. [Diagnostic table](../../Docs/controls/evidence/host-routes.md). The previous full-suite totals predate this new target.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

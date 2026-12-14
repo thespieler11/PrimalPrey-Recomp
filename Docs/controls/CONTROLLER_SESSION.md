@@ -2,6 +2,16 @@
 
 ## Verified
 
+### Windows host dispatch
+
+The [host route diagnostic](evidence/host-routes.md) matched the 21 additional actions to lines 20–40 of the hash-checked original configuration. All 21 had different first command fields and empty second fields. The [native audit](../../Native/input/host_route_audit.cpp) exercised synthetic XInput in both Release builds and virtual SDL in the SDL build. Each trace used one continuous driver session, starting with controller selection and an explicit Resume.
+
+- Six direct controls emitted exactly one edge on press, kept the corresponding action held without repeating the edge and cleared it on release. Holding south through Resume emitted no gameplay action.
+- The 15 radial positions previewed the correct wheel and sector. Only shoulder release emitted the action. Keeping the stick deflected until recentering produced no repeat or camera movement. A simulated overlay interrupted an open wheel and left the host paused.
+- The [read-only comparison](../../Native/input/review_host_routes.py) joined the recorded gesture and action labels with the [binding inventory](../../Native/input/binding_inventory.py). It rejected a substituted action, a live source label, a duplicate and an incomplete trace without printing a passing result.
+
+### Session behavior
+
 [ControllerSession](../../Native/input/controller.hpp) takes a single selected device and normalized Pad. Its output contains native gameplay actions, menu events and radial selection state. It strips every non-gamepad bit before mapping and reads both triggers from analog channels. There is no key, cursor, Guide or keyboard-overlay output.
 
 [Session tests](../../Native/input/controller_tests.cpp) cover Select alone, Start priority across overlaps, a held pair, neutral gating, menu navigation boundaries, selection changes, focus loss between samples, disconnection, analog controls and all 15 radial choices. The raw [monitor](MONITOR.md) still reports Mapper edges on press for comparison. The session defers Mission until Select release. Overlapping Start cancels Mission in both orders, including the same sample. A Select release **sampled** before a later Start counts as a separate command. For the event-aware SDL path, a complete Select tap and a complete Start tap within one poll interval collapse to one Pause.
@@ -55,7 +65,7 @@ The [SDL driver test](../../Native/input/driver_tests.cpp) reproduced an unwante
 
 ## Not verified
 
-The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. There is no rendered UI or legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
+Physical gestures, the Steam shortcut and overlay, menu rendering and simulation remain unverified. The diagnostic checks native action identity. It does not execute the original commands or establish gameplay semantics. The [profile menu and storage](CONTROLLER_PROFILES.md) run headlessly. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
 
@@ -100,6 +110,20 @@ Use the [controller-only menu](CONTROLLER_PROFILES.md) for a complete draft, rem
 With `swapSticks` enabled, the right stick moves, navigates menus and clicks for Walk. The left stick controls the camera, the wheel and the LegacyF click. The wheel requires at least .55 deflection outside the look deadzone. Y inversion changes camera pitch only. Start, Select, shoulders and D-pad stay fixed. No per-game Steam edit is required.
 
 ### Local command review for the lead
+
+After compiling the default and SDL Release targets in the [offline build instructions](MONITOR.md#repeat-offline), use the following commands from the lane root. Use the same `Confirm-ControlsIdle` function. The native diagnostic only uses test devices. The Python comparison reads both traces and the pinned config and prints the reduced report above.
+
+```powershell
+foreach ($variant in 'default','sdl') {
+    $build = "Native/input/build/$variant"
+    Confirm-ControlsIdle
+    $rows = & "$build/Release/host_route_audit.exe"
+    if ($LASTEXITCODE) { throw "Host route audit failed for $variant" }
+    $rows | Set-Content -Encoding ascii "$build/host-routes.csv"
+}
+Confirm-ControlsIdle
+python Native/input/review_host_routes.py 'H:\Primal Prey Recomp\Primal Prey\config.cfg' Native/input/build/default/host-routes.csv Native/input/build/sdl/host-routes.csv
+```
 
 After integration, run from the lane root on EVE with the reviewed original available. This reads the config once, checks the [pinned digest](INPUT_PLAN.md), checks the staged table and prints JSON to stdout. Keep the output local and outside Git. No executable, configuration write or Steam change is involved.
 
