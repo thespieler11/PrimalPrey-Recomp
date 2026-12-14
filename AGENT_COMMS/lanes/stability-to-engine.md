@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Table-based pose](../../Docs/stability/EVE_POSE.md) now matches all six box endpoints and the older polygon at 591. Its modeled child reproduces all six components of 608 and final X/Z. At normal dimensions the same child gives 53–84. Treat the synthetic angle indices and draw as a replay case only. With this pose, prioritize checking the same emitter's +228 then +22C against 4C575342–4C5753C0 and 5F505B42–5F505BC0. These fields are missing from the incident. No adjacent match in the archive or tested top-level texture conversions.
+
 - [Blended example](../../Docs/stability/EVE_BLEND.md) at 26 → 27, fraction 1463/2048 and file face 20 agrees with the fitted child matrix. Only ordinal 591 of the 592 modeled parent faces matches the saved older polygon. Parent box error reaches 0.005859375. Rebuilding the X projection fails. Two nearby samples reproduce four projected X words with different multipliers and translations. Require the actual endpoints as a separate check. Check +68, +6C, +BC and packet +A0 on matching evidence. The parser +4230 value is absent.
 
 - The [expanded parent check](../../Docs/stability/EVE_PARENT.md) retained 93 combinations through all three widths and the X attachment check. None passed Z placement with convex weights on a stored frame. First check instance +68/+6C and +BC, then child descriptor +24/+28. The current nonzero gate alone does not establish weights in [0,1].

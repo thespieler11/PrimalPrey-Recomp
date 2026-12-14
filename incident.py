@@ -901,9 +901,10 @@ def conversion_evidence(dump, modules, captured):
            f'{covered}/64 leading bytes captured, conversion width unknown')
 
 
-def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False, blend=None):
+def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False, blend=None,
+            pose=False):
     parent_fit = parent_fit or blend is not None
-    selection = selection or parent_fit
+    selection = selection or parent_fit or pose
     from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
     from Docs.stability.clip_tail import compare_tail, corner_sources, predict, report, residues
 
@@ -1021,18 +1022,25 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
             print(line)
         for line in attachment:
             print(line)
-        if parent_fit:
-            from Docs.stability.clip_envelope import Envelope
-            from Docs.stability.clip_parent import parent_report
-            from Docs.stability.clip_stream import scratch
-            envelope = Envelope(scratch(captured), points, group, active[1], terms, prediction, triples)
+        if parent_fit or pose:
             previous = tuple(struct.iter_unpack('<ii', captured(regs['ESP']+0x54, 32)))
             if (previous != (*DECEMBER_PREVIOUS[1:], *DECEMBER_PREVIOUS[:2])
                     or any(captured(regs['ESP']+off, 4) != bytes(4) for off in (0x50, 0x98))):
                 raise ValueError('Review older polygon and empty counters')
             with zipfile.ZipFile(lab/'original.zip') as archive:
-                for line in parent_report(archive, ref, active[1], fits, envelope, terms,
-                                          DECEMBER_PREVIOUS, blend, captured):
+                if pose:
+                    from Docs.stability.clip_pose import pose_report
+                    lines = pose_report(archive, ref, captured, copy, active[1],
+                                        DECEMBER_PREVIOUS, prediction)
+                else:
+                    from Docs.stability.clip_envelope import Envelope
+                    from Docs.stability.clip_parent import parent_report
+                    from Docs.stability.clip_stream import scratch
+                    envelope = Envelope(scratch(captured), points, group, active[1], terms,
+                                        prediction, triples)
+                    lines = parent_report(archive, ref, active[1], fits, envelope, terms,
+                                          DECEMBER_PREVIOUS, blend, captured)
+                for line in lines:
                     print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
@@ -1111,6 +1119,8 @@ if __name__ == '__main__':
     parser.add_argument('--selection', action='store_true',
                         help='Read the two candidate archive members to test the conditional geometry')
     poses = parser.add_mutually_exclusive_group()
+    poses.add_argument('--pose', action='store_true',
+                       help='Replay the fitted December pose with captured rotation tables')
     poses.add_argument('--parent-fit', action='store_true',
                        help='Include selection and check stored parent frames')
     poses.add_argument('--blend', type=float, metavar='FRACTION',
@@ -1121,7 +1131,8 @@ if __name__ == '__main__':
     if args.last_point and args.heap is None:
         parser.error('--last-point requires --heap')
     try:
-        status = analyze(args.lab, args.heap, args.last_point, args.selection, args.parent_fit, args.blend)
+        status = analyze(args.lab, args.heap, args.last_point, args.selection,
+                         args.parent_fit, args.blend, args.pose)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)

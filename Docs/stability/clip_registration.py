@@ -221,14 +221,26 @@ def check_registration(decode, word):
         0x5048DD: 'lea ecx, [esi + 4]', 0x5048E0: 'call dword ptr [0x79e060]'})
     for base, flip in ((0x5BBEE0, 0x5BBF0A), (0x5BBF20, 0x5BBF48), (0x5BBF60, 0x5BBF88)):
         verify(base, flip+6, {base: 'call dword ptr [0x79e044]', flip: 'xor edx, 0x80000000'})
+    if (word(0x5C2DC8), word(0x5C2DCC)) != (0, 0xBFF00000):
+        raise ValueError('Review attachment angle sign')
+    verify(0x5BC200, 0x5BC227, {
+        0x5BC206: 'mov dword ptr [ecx + 4], edx', 0x5BC209: 'mov dword ptr [ecx + 0x10], eax',
+        0x5BC212: 'mov dword ptr [ecx + 0x20], edx', 0x5BC215: 'mov dword ptr [ecx + 8], eax',
+        0x5BC21E: 'mov dword ptr [ecx + 0x24], edx', 0x5BC222: 'mov dword ptr [ecx + 0x18], eax'})
     verify(0x51CCD6, 0x51CDBA, {
+        0x51CCDA: 'fld qword ptr [esp + 0xa4]', 0x51CCE1: 'fld qword ptr [esp + 0xb4]',
+        0x51CCF3: 'fmul qword ptr [0x5c2dc8]', 0x51CD30: 'fsubp st(1)',
+        0x51CD49: 'fsubp st(1)', 0x51CD62: 'faddp st(1)', 0x51CD66: 'fld qword ptr [esp + 0xac]',
+        0x51CD76: 'fmul qword ptr [0x5c2dc8]', 0x51CDA6: 'fmul qword ptr [0x5c2dc8]',
+        0x51CDB0: 'fmul qword ptr [0x5c2dc8]',
         0x51CCE8: 'fpatan', 0x51CCF9: 'fstp dword ptr [eax + edx + 0x1c]',
         0x51CD74: 'fpatan', 0x51CD7C: 'fstp dword ptr [eax + 0x18]',
         0x51CDAE: 'fpatan', 0x51CDB7: 'fstp dword ptr [eax + 0x20]'})
     verify(0x501962, 0x501A64, {
         0x50196E: 'lea ecx, [edx + eax + 0x18]', 0x501986: 'fstp dword ptr [esi + 0x9c]',
         0x5019B4: 'fstp dword ptr [esi + 0xa0]', 0x5019CA: 'lea ecx, [edx + eax + 0x20]',
-        0x5019ED: 'fstp dword ptr [esi + 0xa4]', 0x501A18: 'call dword ptr [0x79e068]',
+        0x5019ED: 'fstp dword ptr [esi + 0xa4]', 0x501A13: 'fchs',
+        0x501A18: 'call dword ptr [0x79e068]',
         0x501A23: 'call dword ptr [0x79e054]', 0x501A5E: 'call dword ptr [0x79e068]'})
     verify(0x5BCE48, 0x5BCE9A, {
         0x5BCE52: 'call 0x5bbf60', 0x5BCE61: 'call 0x5bbf20', 0x5BCE70: 'call 0x5bbee0',

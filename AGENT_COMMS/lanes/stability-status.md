@@ -216,3 +216,17 @@ The combined orientation, actual angles and scale source remain open. No capture
 ### Assumptions
 
 This check isolates one rotation about each axis with a single uniform scale. The actual blended path contains two rotation calls. Traced the first back to the three group angle writes at 0051CCF9, 0051CD7C and 0051CDB7. Next reconstruct the group 2 angle calculation and apply the +54 method before testing descriptor angles.
+
+## EVE combined rotations and child projection
+
+### Verified
+
+Default readers at 107ef7c passed and were recorded in 3702df5. The [new pose replay](../../Docs/stability/EVE_POSE.md) reproduces the saved box, the older polygon at 591, X rejection of 592–607, the six signed components of 608 and the conditional final X/Z. The correction is a quarter turn followed by transpose. One of 81 nearby tick and size combinations matches all endpoints at fixed translation and fraction. One rounded scale per axis fits this example. The raw pair is absent from 1,063 verified archive members and the tested top-level texture conversions. Both readers, image, runtime, replay, stored-frame control, pose and 183 unit tests passed.
+
+### Not verified
+
+No live pose, first bad write, allocator history, shadow toggle effect or fix established. The game was never launched. No capture.
+
+### Assumptions
+
+The fitted pose uses two visits, the selected group order, an identity root packet, a shared fraction and attachment weights, matching scratch and saved receiver terms. Started a queue lifetime review. A preliminary search for the literal receiver displacement +47294 in executable sections found 36 candidate instruction references. Two stores at 004F367A and 0050D296 publish arrays. The other three candidate stores are 004DBBB6, 004DCDD8 and 004DD57F. Next check those three against complete instruction boundaries and register definitions. This scan does not cover computed aliases.

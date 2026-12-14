@@ -2,6 +2,8 @@
 
 ## Verified
 
+The later [table-based replay](EVE_POSE.md) matches all six endpoints with different fitted parameters. The controls below describe the earlier continuous fit.
+
 **One synthetic blend reproduces the fitted child matrix and predicts the older polygon.** Of 592 modeled parent faces, only the final one, ordinal 591, gave the ordered pairs (26, 74), (25, 74), (34, 75) at ordinary 64 × 64 dimensions. These match the [saved polygon](DECEMBER_CAUSE.md) after reversing the buffer's cyclic storage order. The fit used the box and the child constraints. It did not tune the weights to those six older integers.
 
 Run the [default readers](EVE_DECEMBER.md#results) first, then the following offline checks from the lane root.
