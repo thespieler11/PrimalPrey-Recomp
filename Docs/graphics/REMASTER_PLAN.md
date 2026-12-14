@@ -14,11 +14,12 @@ Preserve the 4:3 composition, artwork, visibility and motion. A change earns its
 | [Candidate checks](../../staged/graphics/README.md) | G0–G5 produce pinned config pairs in memory. Only G2 changes game config. No changes applied. |
 | [Native format notes](../../Native/README.md) and [metadata scanner](../../staged/graphics/stx_inventory.py) | 307 STEX v1 files passed header, pitch, successive color/alpha range and final size checks. Formats comprise 217 × 888, 87 × 8888, 1 × 555 and 2 × 5551. 213 have one level and 94 have multiple levels, up to seven. 72 have region records. |
 
-Follow-up work established three further results.
+Follow-up work established four further results.
 
 - The [PNG converter](../../Tools/stx/README.md) rebuilt all 307 STX files byte for byte across 765 mip levels. 210 files declare external storage.
 - The [eight-sample study](samples/README.md) compares waifu2x with the original art and a Lanczos control, plus a Real-ESRGAN comparison for mud. Keep the originals in use.
 - The [ENGINE handoff](../../AGENT_COMMS/lanes/graphics-engine.md) traces the parser to a Direct3D7 projection path. Saved incident camera parameters read 55, 55, 1, 1267. Both saved rectangles are 1152×864.
+- The [hunt visibility trace](HUNT_VISIBILITY.md) locates a CPU grid selection before BeginScene and a processed world draw using XYZRHW. At 55° the modeled outer bearings sit inside the proposed 3440×1440 view by 1.505° on each side. Preserve the wider grid and track vertex provenance before considering any matrix change.
 
 Recheck the layout without reading pixel values or exporting assets from the graphics root:
 

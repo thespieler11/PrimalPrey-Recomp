@@ -54,9 +54,11 @@ The table models the saved 55° input. No direct dataflow from the registration 
 
 ### Requested ENGINE cross-check
 
-Please cross-check the +6C → +30 forwarding above and confirm which rectangle drives terrain visibility, sprite placement and HUD hit tests. Trace consumers of the +68 pretransformed buffer separately from the +64 buffer. Return findings through the lane files. No focus work is requested.
+The [hunt visibility trace](../../Docs/graphics/HUNT_VISIBILITY.md) now connects parser +48 to grid selection at 004F9B90 and tracks both buffers in 004FEB90. The CPU offsets use F+28 without an aspect term. Intermediate batches draw +68 after processing +64. The final batch processes the buffers but passes +64 to the draw. Please cross-check these distinctions and identify any independent sprite visibility or HUD hit-test path. Keep the 64×64 texture pass separate. Return findings through the lane files. No focus work is requested.
 
-### Reversible wrapper-side proposal for Home Lab AI
+### Reversible world-view proposal for Home Lab AI
+
+The CPU list selection occurs before BeginScene. Treat a wrapper-only matrix change as insufficient for promotion. A wider route needs matching CPU coverage and processed-vertex provenance as described in the hunt visibility trace.
 
 1. Keep G0–G5 unchanged. Start with a future **observation-only** build in a disposable trial. Preserve the x86 wrapper chain and hashes. Obtain matched 4:3 menu, layout, gallery and hunt records of viewport, render target, transforms, pass order and vertex format. Confirm the perspective matrix against the above model. Do not rely on a single angle or caller address for pass selection.
 2. Require a genuine wider **world** viewport and validated pass boundaries before enabling any correction. If the engine only offers a 4:3 surface, keep proportional bars until ENGINE supports a wider surface. Avoid global hex edits to 55, π or the shared math helpers. A horizontal FOV edit alone would also alter vertical framing.

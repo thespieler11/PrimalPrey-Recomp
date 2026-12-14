@@ -10,6 +10,7 @@
 - Follow-up · [STX converter](../../Tools/stx/README.md) matched 307/307 files across 765 PNGs and four formats. Three synthetic codec tests passed. Verified external preview references against the manifest for 210 color and 52 alpha inputs.
 - Follow-up · Both Windows Vulkan builds completed on GPU 0, RTX 5090, with `NOT_GAMING` before each invocation. [Private sheet and review](../../Docs/graphics/samples/README.md) cover eight waifu2x results, a separate Real-ESRGAN mud test, tile seams and authored mip differences. No image promoted.
 - Follow-up · Read ENGINE on main at `fdb0c83` and checked the pinned frame for saved 55, 55, 1, 1267 values and 1152×864 rectangles. [Graphics → ENGINE](graphics-engine.md) traces parser forwarding, raster projection and viewport calls and proposes a reversible world-only change. Offline center-framing checks passed at five viewport sizes. No launch or deployment.
+- Overnight · Started on `a217683`, already containing main `b942209`. Gaming check returned `NOT_GAMING`. [Hunt visibility](../../Docs/graphics/HUNT_VISIBILITY.md) traces the CPU selection and the two draw-buffer arguments. Six offline tests passed including 1,152 modeled coverage comparisons. Created the local diagnostic `Docs/graphics/samples/hunt-grid.png`. No game, Unity, live capture or configuration change.
 
 ## Not verified
 
