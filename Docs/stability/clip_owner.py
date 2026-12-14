@@ -179,3 +179,23 @@ def paired_children(records, submitted=None, *, prior=False):
                     if not any(last_groups(records[root][1], OMITTED-lost)):
                         continue
                 yield root, child, group, ordinal, ORDINAL-sent, triple
+
+
+def rejected_previous(records, pairs):
+    """Return two nested subsets of existing two-visit candidates.
+
+    An ordinary root cannot be rejected in X. If the last nonempty
+    polygon needs a different scale from 608, only the root can supply
+    it. Its final submitted face must have three distinct vertices.
+    """
+    rejected = set()
+    separate = set()
+    for row in pairs:
+        root, _, _, _, start, _ = row
+        if start >= ORDINAL:
+            continue
+        rejected.add(row)
+        (_, faces), groups = records[root]
+        if start > 0 and any(last_groups(groups, faces-start)):
+            separate.add(row)
+    return rejected, separate

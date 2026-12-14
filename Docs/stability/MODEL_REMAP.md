@@ -100,6 +100,14 @@ Use the additional archive line **If 607 matches the reconstructed polygon** onl
 
 Within one group, 607 is the preceding entry. At a group boundary the search tries each possible last emitted group, charging every intervening omitted group against the same budget. If 608 starts the child visit, the preceding triple must be the last emitted root face with three distinct IDs. Root and child use separate point ranges. The output labels each proposed pair if any compatible selection exists. An independent [test](test_clip_models.py) compared 300 seeded synthetic arrangements across five budgets against exhaustive group masks and assignments of the remaining X coordinates. It also checks omission at the root boundary. This test can reject candidates without a translation estimate. It cannot establish which record was used.
 
+### What if 607 was rejected in X?
+
+The [two zero counters](DECEMBER_CAUSE.md#what-if-both-counters-are-zero) select a different subset. Keep the two-visit premise and an ordinary root. Its nonnegative X inputs lie strictly below the upper limit. Every emitted root triangle contributes a polygon, even with repeated vertices. Therefore the child must already have started by 607 and must have **at least 21 submitted faces**. The archive line **If 607 was rejected in X** excludes a child start at 608.
+
+Use the narrower **with distinct final root IDs** count only if the published polygon belongs to this draw and it cannot share the child's scale. Under those conditions the last nonempty polygon is the last submitted root triangle. The [filter](clip_owner.py) requires a nonempty root and tries each possible final group. Its last triple needs three distinct merged IDs. All later root groups must be omitted. The earlier groups must spend the rest of the root budget exactly, calculated as the prepared root count minus the child's start ordinal. This preserves the same split of four omissions across the two visits. A zero result challenges the combined assumptions.
+
+Each earlier child triangle would need all X values strictly negative or all above the upper limit. The existing connectivity test already permits such an assignment for each disconnected component, placing any component containing the third corner of 608 on the negative side. The archive has no evidence that a particular projection achieved those magnitudes. On 200 synthetic arrangements both filters agreed with enumerating all 64 root group masks per arrangement.
+
 ## Not verified
 
 No game asset, dump or original archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, live group tuple contents and any other writers remain unverified. The alternate .FMF path is outside this model.

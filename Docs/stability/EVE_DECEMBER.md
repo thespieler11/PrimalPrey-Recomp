@@ -12,7 +12,7 @@ python -B incident.py --lab "H:\Primal Prey Recomp\Lab"
 python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"
 ```
 
-Stop on failed checks. Require zero incomplete model predictions before interpreting an empty candidate list.
+Stop on failed checks. Require 113 matched models and zero incomplete predictions before interpreting an empty list.
 
 ## Not verified
 
@@ -21,7 +21,8 @@ Stop on failed checks. Require zero incomplete model predictions before interpre
 | Check | Decision |
 | --- | --- |
 | 001AF7D4 = 005126C9 and either saved position 001AF7D8 = 0 with matching saves, or [list growth](CHILD_PROJECTION.md#can-the-root-have-requested-more-than-one-child) excludes a second request, e.g. 001AFBA4 = 0 | Look for `exactly two visits`. A conflict cancels this inference. Zero `Conditional two-visit child candidates` challenges that traversal plus the [archive model](MODEL_REMAP.md). |
-| 001AF7A4 and 001AF7EC both 3 | Use the separate 607 subset only if the reader also recovers (26,74), (25,74), (34,75) with X limit above 34. |
+| 001AF7A4 and 001AF7EC both 3 | Use the reconstructed 607 subset if the reader recovers (26,74), (25,74), (34,75) with X limit above 34. |
+| Both zero | With two visits and an ordinary root use [rejected 607](MODEL_REMAP.md#what-if-607-was-rejected-in-x). Use its narrower count only if this draw produced the older polygon and it requires a different scale from 608. |
 | Queue extent 001AFB94 and each eligible record's signed Y/X at +228/+22C | Zero fits **and** zero unresolved exclude that scale model. A fit cannot identify the emitter. Ordinary dimensions at production exclude this cause. |
 
 **Only if another dump of this exact exception already exists**, append `--heap "actual-file.dmp"` to the first Python command. The preserved dump lacks these bytes.

@@ -9,7 +9,7 @@ import zipfile
 import zlib
 
 from ssm_counts import prepare, source
-from clip_owner import COUNT, ORDINAL, owners, paired_children
+from clip_owner import COUNT, ORDINAL, owners, paired_children, rejected_previous
 
 
 def compare(label, counts):
@@ -92,11 +92,15 @@ def audit(lab, submitted=None):
     prior = set(paired_children(records, submitted, prior=True))
     print('If 607 matches the reconstructed polygon, two-visit candidates', len(prior),
           'with child starting at 608', sum(row[4] == ORDINAL for row in prior))
+    rejected, separate = rejected_previous(records, pairs)
+    print('If 607 was rejected in X, two-visit candidates', len(rejected),
+          'with distinct final root IDs', len(separate))
     for row in sorted(pairs):
         root, child, group, ordinal, start, triple = row
         print('Possible root', root, 'child', child, 'starts at', start,
               'group', group, 'face in group', ordinal, 'predicted IDs', triple,
-              'compatible with reconstructed 607', row in prior)
+              'compatible with reconstructed 607', row in prior,
+              'rejected 607 and distinct final root IDs', row in separate)
     if incomplete:
         print('Incomplete member coverage. Missing records can affect all combinations.')
     return incomplete
@@ -124,4 +128,6 @@ if __name__ == '__main__':
     print('with 608 in the child. Predicted IDs are conditional, never observed values.')
     print('The separate 607 subset assumes the three reported pairs in gather order,')
     print('stable point addresses and an unchanged X limit above 34.')
+    print('Rejected 607 assumes an ordinary root. Use distinct final root IDs only if')
+    print('the last nonempty polygon belongs to this draw and needs a different scale.')
     raise SystemExit(int(failed))

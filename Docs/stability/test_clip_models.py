@@ -211,3 +211,45 @@ class PreviousFaceTests(TestCase):
                         break
             self.assertEqual({k for k in range(5) if with_previous(groups, current, k)},
                              possible)
+
+
+class RejectedPreviousTests(TestCase):
+    def test_exact_root_omissions_and_child_start(self):
+        from clip_owner import paired_children, rejected_previous
+        ok, repeated = [(0, 1, 2)], [(0, 0, 1)]
+        records = {'root': ((360, 610), [ok*606, repeated*4]),
+                   'leaf': ((12, 22), [[(3, 4, 5)]*2 + ok*20])}
+        pairs = set(paired_children(records))
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(rejected_previous(records, pairs), (pairs, pairs))
+        # Moving four omissions before a repeated final corner cannot
+        # preserve the published last nonempty polygon in this root.
+        records['root'] = ((360, 610), [ok*4, ok*605+repeated])
+        self.assertEqual(rejected_previous(records, paired_children(records)), (pairs, set()))
+        records['leaf'] = ((12, 22), [ok*2, ok*20])
+        records['root'] = ((360, 610), [ok*608, ok*2])
+        self.assertTrue(list(paired_children(records)))
+        self.assertEqual(rejected_previous(records, paired_children(records)), (set(), set()))
+
+    def test_both_subsets_against_explicit_masks(self):
+        from itertools import product
+        import random
+        from clip_owner import paired_children, rejected_previous
+        rng = random.Random(606)
+        for _ in range(200):
+            root = [[(0, 1, 2)]*599]
+            for n in (4, 3, 2, 1, 1):
+                root.append([tuple(rng.choices(range(4), k=3)) for _ in range(n)])
+            # Extra child faces can all be rejected above 127. Face 608
+            # has the only distinct triple in the first three positions.
+            cut = rng.randrange(3)
+            child = [[(3, 3, 3)]*cut + [(0, 1, 2)]*20, [(4, 4, 4)]*(2-cut)]
+            records = {'root': ((360, 610), root), 'leaf': ((12, 22), child)}
+            rejected, separate = rejected_previous(records, paired_children(records))
+            possibilities = []
+            for mask in product((True, False), repeat=len(root)):
+                kept = [f for g, use in zip(root, mask) if use for f in g]
+                if len(kept) + cut == 608 and cut:
+                    possibilities.append(len(set(kept[-1])) == 3)
+            self.assertEqual((bool(rejected), bool(separate)),
+                             (bool(possibilities), any(possibilities)))
