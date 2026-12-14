@@ -1,5 +1,5 @@
 // Windowless controller diagnostic. No game, keyboard, pointer, overlay or haptics.
-#include "monitor_recording.hpp"
+#include "trial_series.hpp"
 #include <thread>
 
 using namespace pp::input;
@@ -674,45 +674,39 @@ void live(Monitor& monitor, bool useSDL, int selected) {
 }
 #endif
 
-// One shortcut launch, eight independently armed sessions. The new folder
-// owns the numbered run IDs. Only an observer can fill in either verdict.
-void series(const char* directory, bool fixture, bool sdl) {
-    namespace fs = std::filesystem;
-    constexpr const char* names[] = {"select", "start", "select-first", "start-first",
-                                     "together", "triggers", "left", "right"};
-    require(fs::create_directory(directory), "Series needs a new directory");
-    std::ofstream sheet;
-    sheet.exceptions(std::ios::badbit | std::ios::failbit);
-    sheet.open(fs::path(directory) / "trials.csv");
-    sheet << "trial,run,keyboard,routing\n";
-    int sequence = 0;
-    for (auto name : names)
-        sheet << name << ",pad-" << ++sequence << ",unobserved,unobserved\n";
-    sheet << "recovery,,unobserved,unobserved\n";
-    sheet.close();
-
+// Every planned row gets a new picker gesture and a fresh session.
+void series(const std::filesystem::path& path, bool fixture, bool sdl, bool retry) {
+    const auto directory = retry ? path.parent_path() : path;
+    const auto plan = retry ? retrySeries(path, fixture ? "virtual" : sdl ? "sdl" : "xinput")
+                            : newSeries(directory);
     std::optional<VirtualTrials> scripted;
     if (fixture) scripted.emplace();
 #ifdef _WIN32
     std::optional<LiveTrials> liveTrials;
     if (!fixture) liveTrials.emplace(sdl);
 #endif
-    sequence = 0;
-    for (auto name : names) {
-        Recording recording(directory, "input", ++sequence);
+    bool first = true;
+    for (const auto& trial : plan) {
+        Recording recording(directory, "input", trial.number);
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live", &recording);
-        std::cerr << name << " - press and release South alone within ten seconds\n";
-        if (scripted) {
-            if (sequence > 1) scripted->picker.repick();
-            scripted->record(monitor, name);
-        }
+        std::cerr << trial.name << " - press and release South alone within ten seconds\n";
+        try {
+            if (scripted) {
+                if (!first) scripted->picker.repick();
+                scripted->record(monitor, trial.name);
+            }
 #ifdef _WIN32
-        else {
-            if (sequence > 1) liveTrials->picker.repick();
-            liveTrials->record(monitor, false);
-        }
+            else {
+                if (!first) liveTrials->picker.repick();
+                liveTrials->record(monitor, false);
+            }
 #endif
+        } catch (const PickTimeout&) {
+            recording.pickTimeout(monitor.source, trial.name);
+            throw;
+        }
         recording.finish();
+        first = false;
     }
 }
 } // namespace
@@ -734,9 +728,10 @@ int main(int argc, char** argv) {
 #else
         require(fixture, "Only --virtual is supported here");
 #endif
-        if (argc >= 3 && std::string(argv[2]) == "--series") {
-            require(argc == 4, "Expected --series new-directory");
-            series(argv[3], fixture, sdl);
+        const bool retry = argc >= 3 && std::string(argv[2]) == "--retry";
+        if (retry || (argc >= 3 && std::string(argv[2]) == "--series")) {
+            require(argc == 4, "Expected --series new-directory or --retry generated-sheet");
+            series(std::filesystem::absolute(argv[3]), fixture, sdl, retry);
             return 0;
         }
         if (argc >= 3 && std::string(argv[2]) == "--recover") {
@@ -755,7 +750,7 @@ int main(int argc, char** argv) {
         }
 #else
         require(fixture && (argc == 2 || (record && argc == 4) || pick),
-                "pad_monitor --virtual [--record directory [pick] | --buttons directory | --series new-directory | --recover directory]");
+                "pad_monitor --virtual [--record directory [pick] | --buttons directory | --series new-directory | --retry generated-sheet | --recover directory]");
 #endif
         std::optional<Recording> recording;
         if (record) recording.emplace(argv[3], sweep ? "buttons" : "input");

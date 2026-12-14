@@ -110,9 +110,9 @@ void series(const char* directory, bool sdl) {
         try {
             recordPicked(monitor, picker, sdl ? &handles : nullptr, false, time,
                          [&](std::uint32_t slot) { return time.read(slot); }, true);
-        } catch (const std::runtime_error& error) {
-            if (time.name != "idle" || time.elapsed < 10000 ||
-                std::string(error.what()).find("No isolated South") == std::string::npos) throw;
+        } catch (const PickTimeout&) {
+            if (time.name != "idle" || time.elapsed < 10000) throw;
+            recording.pickTimeout(label, name);
             break;
         }
         require(time.name != "idle", "Unexpected pick during idle timeout");

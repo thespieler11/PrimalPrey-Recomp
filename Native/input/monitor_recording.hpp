@@ -41,15 +41,25 @@ class Recording {
     std::string name;
 public:
     std::ofstream file;
-    explicit Recording(const char* parent, const char* stem = "input", int sequence = 0) : name(stem) {
+    explicit Recording(const std::filesystem::path& parent, const char* stem = "input", std::int64_t sequence = 0) : name(stem) {
         namespace fs = std::filesystem;
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         require(fs::is_directory(parent), "Expected an existing recording directory");
-        run = fs::path(parent) / ("pad-" + std::to_string(sequence ? sequence : stamp));
+        run = parent / ("pad-" + std::to_string(sequence ? sequence : stamp));
         require(fs::create_directory(run), "Run directory already exists");
         file.exceptions(std::ios::badbit | std::ios::failbit);
         file.open(run / (name + ".partial"), std::ios::binary);
+    }
+    // Preserve the partial. Only a clean wait for South reaching its
+    // deadline gets a marker. Audit, roster and I/O failures never do.
+    void pickTimeout(const char* source, const char* trial) {
+        file.close();
+        std::ofstream marker;
+        marker.exceptions(std::ios::badbit | std::ios::failbit);
+        marker.open(run / "pick.timeout", std::ios::binary);
+        marker << source << ',' << trial << '\n';
+        marker.close();
     }
     void finish() {
         file.close();
@@ -234,6 +244,10 @@ public:
 
 // The Windows shortcut and the local two-pad fixture share selection,
 // timing, event auditing and CSV publication. Only the fixture supplies time.
+struct PickTimeout : std::runtime_error {
+    PickTimeout() : std::runtime_error("No isolated South press and release within ten seconds") {}
+};
+
 class PickedRecording {
     using Clock = std::chrono::steady_clock;
     Monitor& monitor;
@@ -266,7 +280,7 @@ public:
         return result;
     }
     void finish() const {
-        require(step > 0, "No isolated South press and release within ten seconds");
+        if (!step) throw PickTimeout{};
     }
 };
 

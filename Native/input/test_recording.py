@@ -143,6 +143,53 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
         self.assertEqual(prior, {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()})
 
+    def test_retry(self):
+        if MONITOR is None:
+            self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
+        directory = Path(tempfile.mkdtemp(prefix="virtual retry ", dir=Path.cwd())) / "series"
+        subprocess.run([MONITOR, "--virtual", "--series", directory], check=True, capture_output=True)
+        original = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+        rows = read(directory / "trials.csv")
+        pending = (3, 5, 8)
+        for i, row in enumerate(rows[:-1], 1):
+            if i in pending:
+                row.update(run=f"pad-1797212413529{i}")
+            else:
+                row.update(keyboard="absent", routing="controller")
+        sheet = directory / "retry-virtual-1797212413529.csv"
+        with sheet.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        content = sheet.read_bytes()
+        command = [MONITOR, "--virtual", "--retry", sheet]
+        for old, bad in [(b"pad-17972124135298", b"pad-8"), (b"pad-1,", b"pad-2,"),
+                         (b"pad-6,", b"pad-999,"), (b"recovery,", b"right,"),
+                         (b"absent,controller", b"seen,controller"),
+                         (b"absent,controller", b"absent,duplicate"),
+                         (b"right,", b"left,"), (b"pad-7,", b"../pad-7,")]:
+            sheet.write_bytes(content.replace(old, bad, 1))
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+            self.assertEqual(len(list(directory.glob("pad-*"))), 8)
+        sheet.write_bytes(content)
+        wrong = directory / sheet.name.replace("virtual", "xinput")
+        wrong.write_bytes(content)
+        self.assertEqual(subprocess.run(command[:-1] + [wrong], capture_output=True).returncode, 1)
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sheet.read_bytes(), content)
+        self.assertEqual(len(list(directory.glob("pad-*"))), 11)
+        for i in pending:
+            row = rows[i-1]
+            samples = read(directory / row["run"] / "input.csv")
+            self.assertEqual(len(samples), 250)
+            check_run(row["trial"], samples, virtual=True)
+            with self.assertRaisesRegex(ValueError, "pinned live"):
+                check_run(row["trial"], samples)
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+        self.assertEqual(original, {p: p.read_bytes() for p in original})
+        self.assertFalse(list(directory.rglob("*.partial")))
+
     def test_eight_patterns(self):
         if MONITOR is None:
             self.skipTest("Pass pad_monitor via CTest for the SDL fixture")

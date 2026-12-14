@@ -42,6 +42,8 @@ class TimingTests(unittest.TestCase):
                 check_live(path)
             self.assertEqual(len(list(folder.glob("pad-*/*.csv"))), 9)
             self.assertEqual(read_rows(folder / "pad-9/input.partial"), [])
+            self.assertEqual((folder / "pad-9/pick.timeout").read_text(), f"{label},idle\n")
+            self.assertEqual(len(list(folder.glob("pad-*/pick.timeout"))), 1)
             for index in (10, 11):
                 path = folder / f"pad-{index}/recovery.partial"
                 self.assertFalse(path.with_suffix(".csv").exists())
