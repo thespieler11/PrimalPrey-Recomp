@@ -33,6 +33,25 @@ Immediately before either final addition the running dot product has already bee
 
 Run `~/.local/re-venv/bin/python -B Docs/stability/clip_grid.py`. The [checker](clip_grid.py) intersects the first output's rounding interval with every candidate grid input to enumerate rounded scales. For each scale it intersects the other two intervals with the grid and clamp. It checks the next coarser grid is empty, which excludes all coarser subsets, then forward-evaluates each fit. For example a positive X with B = 128 would require a 2⁻¹⁶ grid. That grid has no fit. An independent local C calculation scanned the 16,777,217 binary32 scales from 2²⁹ through 2³¹ for each row with a fit. It tried the floor and ceiling of each target-to-scale ratio on the given grid and the clamp. It returned the same five scales and zero coarser fits. No game code ran.
 
+### Could both child fields have held the same value?
+
+**If both Tx and Ty are outside (−8,9), the six incident words require different rounded scales under the 24-bit model.** The earlier separate tests permit some equal-looking cases. For example Tx = Ty = −8 allows 1,541 positive X scales and 6,280 positive Y scales on the permitted grids. The two sets are disjoint. This would exclude the same stale dword in both fields. Different stale dimensions remain possible. No such translation is claimed for December.
+
+For a single rounded scale, negative Y is already impossible, so only a shared positive scale needs testing. The following are the least demanding pairs of grid resolutions. Each axis needs **at least** the listed number of fractional bits in the same row. As before, permit the upper clamp separately. Counts refer to rounded scales at that row, before testing actual positions.
+
+| X bits | Y bits | Rounded scales |
+| ---: | ---: | ---: |
+| 17 | 24 | 2 |
+| 18 | 23 | 1 |
+| 19 | 22 | 1 |
+| 21 | 21 | 6 |
+| 22 | 17 | 1 |
+| 24 | 16 | 1 |
+
+The [grid calculation](clip_grid.py) enumerates X through 21 bits and Y through 17 bits. For each scale in their union, it finds the coarsest working grid on each axis from the exact rounding windows. The search permits steps of 2⁻²⁵ below one half, and enforces even numerators above it. Every combination outside those two searches has X ≥ 22 and Y ≥ 18, already covered by the verified 22/17 row. A separate local C forward scan over all 8,388,609 rounded positive magnitudes in [2³⁰,2³¹] returned the same six minimal pairs and counts. For each target it checked nearby binary32 inputs around the target divided by twice the magnitude, plus the clamp. Smaller magnitudes cannot reach X₃. The [reader](../../incident.py) applies the table to checked translations without repeating the scan.
+
+**An eight-byte uniform fill is more restrictive.** I tested every byte from 00 through FF repeated across child +228 and +22C. None fit the [exact product model](CHILD_PROJECTION.md#how-large-would-the-dimensions-have-to-be) with the X spill. Under the 24-bit model, 32 bytes can fit before testing the translations. All need at least 22 X bits and 24 Y bits. Thus **Tx ≤ −4 or Tx ≥ 5, or Ty ≤ −1 or Ty ≥ 2**, excludes all 256 uniform fills under that model. The [independent test](test_clip_inverse.py) used binary32 input bisection and rational forward products for both models. The AA observed in the exception floating save area says nothing about the contents of these child fields.
+
 ### A much tighter check if face 607 is confirmed
 
 If the [two counters and closure](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) assign the published scratch to 607, ask if **both faces** could have come from one unchanged scale. This requires the positive X row. A negative product would need to reach almost 2³² in magnitude to leave a small positive low word, beyond the clamp. The small X values 25 and 26 require normalized components below 2⁻²⁴. The small Y values 74 and 75 require components below 2⁻²³.

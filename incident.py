@@ -624,6 +624,7 @@ def projection_evidence(caller, captured, context, index, points, previous):
     from Docs.stability.clip_axis import SSE_METHODS, axis_report, box_report, dispatch_check
     from Docs.stability.clip_axis import separates_previous
     from Docs.stability.clip_receiver import receiver_sample
+    from Docs.stability.clip_grid import joint_report
     matches, conflicts = dispatch_check(captured)
     print(f'Captured projection methods matching SSE setup {matches}/{len(SSE_METHODS)}')
     if conflicts:
@@ -694,6 +695,9 @@ def projection_evidence(caller, captured, context, index, points, previous):
             if pairs == DECEMBER_PREVIOUS:
                 prior_label = 'last nonempty polygon' if ordinal is None else '607'
             for line in box_report(*fallback, prior_label, receiver=sample):
+                print(line)
+        if translation is not None or axis is not None:
+            for line in joint_report(*(translation if translation is not None else (axis[3],))):
                 print(line)
         if translation is not None:
             for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
