@@ -54,9 +54,17 @@ The fitted width exceeds the recorded width by 0.00830078125. Even a close match
 
 The same command sweeps 513 fractions j/4096 for j from 2670 through 3182 on 26 → 27. Each step holds face 20, the two fitted weights and target incoming matrix fixed. It recomputes the face basis, solves the parent matrix again, composes the child and evaluates all four child positions. Of the 513 samples, 23 put every endpoint within 1/128 and seven exactly regenerated the target incoming matrix. Only 2927/4096 and 2929/4096 admitted a translation producing all four X words with the rebuilt multiplier. **Neither matched the saved multiplier, translation or box.** The maximum endpoint error for both was 0.00634765625. The integer words alone cannot identify the pose. These counts cover this grid only.
 
+### Independent check against the captured angle table
+
+The 16,385 binary32 values at 0079E110 are monotone and agree with sin(iπ/32768) to within 5 × 10⁻⁸. The paired lookup at 005BA890 selects a quadrant with 0xC000 and an index with 0x3FFF. It reads from that table in forward and reverse order. The full three-axis path at 005BCE48 calls the Z, Y and X builders and multiplies twice. See the [image checks](clip_registration.py).
+
+For one product with each axis used once, there is an off-diagonal entry equal in magnitude to the middle rotation's sine. The first and last rotations leave the corresponding row and column untouched. This remains a necessary condition for any axis order, transpose or sign choice. With uniform scale 16 × initial_scale(30583), the [reader](clip_parent.py) checks the six magnitudes against the captured table multiplied by that scale and rounded once. **Zero of the 513 reconstructed parent matrices pass this narrow check.** The smallest absolute gap at 2926/4096 is 0.000084400177. At 2927 and 2929 it is 0.000027418137 and 0.000087738037 respectively.
+
+There is a reason to examine a second rotation. The loader uses FPATAN at 0051CCE8, 0051CD74 and 0051CDAE before storing group fields +1C, +18 and +20. The blended submission branch interpolates those fields into +9C, +A0 and +A4. The first rotation call at 00501A18 is followed by the +54 method. The second at 00501A5E takes descriptor +38, +3C and +40 with two sign changes. A combined product need not retain a pure sine. Reconstruct the group correction before using this control to filter object angles.
+
 ## Not verified
 
-The actual frame, activation of interpolation, face, weights, draw, object angles, dimensions and queue contents remain unknown. No proof that the fitted parent matrix is emitted by the game's angle tables. The earlier polygon could be stale. One matching face within this example does not establish uniqueness across all blends. No fix or gameplay reproduction.
+The actual frame, activation of interpolation, face, weights, draw, object angles, dimensions and queue contents remain unknown. The sine check excludes only the exact single-rotation construction above. The earlier polygon could be stale. One matching face within this example does not establish uniqueness across all blends. No fix or gameplay reproduction.
 
 ## Assumptions
 

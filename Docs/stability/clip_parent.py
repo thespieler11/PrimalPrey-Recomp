@@ -1,6 +1,9 @@
 """Conditional parent span checks for the two December child fits."""
-from math import hypot, isfinite, sqrt
+from bisect import bisect_left
+from math import hypot, isfinite, pi, sin, sqrt
+from struct import unpack
 
+from .clip_attachment import initial_scale
 from .clip_axis import box_translations
 from .clip_projection import f32
 from .clip_replay import POINTS
@@ -108,6 +111,22 @@ def blend(first, second, fraction):
 WITNESS_FRACTION = 1463/2048
 
 
+def scaled_quarter_wave(captured, scale):
+    table = unpack('<16385f', captured(0x79E110, 16385*4))
+    if (not all(isfinite(v) and abs(v-sin(i*pi/32768)) < 5e-8 for i, v in enumerate(table))
+            or any(a > b for a, b in zip(table, table[1:]))):
+        raise ValueError('Review captured quarter-wave table')
+    return [f32(scale*v) for v in table]
+
+
+def rotation_gap(parent, magnitudes):
+    """A single rotation about each distinct axis leaves one pure sine."""
+    def gap(v):
+        i = bisect_left(magnitudes, v)
+        return min(abs(v-m) for m in magnitudes[max(i-1, 0):i+1])
+    return min(gap(abs(parent[i][j])) for i in range(3) for j in range(3) if i != j)
+
+
 def attachment_matrices(face, incoming, first, second):
     """Invert the linear composition, then choose a single shared parent origin."""
     a, b, c = face
@@ -149,13 +168,13 @@ def reconstruct(row, faces, marks, incoming, envelope):
     world = [transform(p, parent) for p in points]
     axes = list(zip(*(world[i] for i in marks)))
     extrema = tuple(map(min, axes))+tuple(map(max, axes))
-    return composed, positions, world, extrema
+    return composed, positions, world, extrema, parent
 
 
-def witness(frames, faces, marks, emitted, incoming, box, terms, previous, envelope):
+def witness(frames, faces, marks, emitted, incoming, box, terms, previous, envelope, captured):
     """One fixed synthetic fit. The older polygon is held out of the solve."""
     row = blend(*frames, WITNESS_FRACTION)
-    composed, positions, world, extrema = reconstruct(row, faces, marks, incoming, envelope)
+    composed, positions, world, extrema, parent = reconstruct(row, faces, marks, incoming, envelope)
     if composed != incoming:
         raise ValueError('Parent did not reproduce the fitted child matrix')
     error = max(map(abs, sub(extrema, box)))
@@ -176,10 +195,14 @@ def witness(frames, faces, marks, emitted, incoming, box, terms, previous, envel
         yield (f'{label} box X multiplier {sx:.11g}, includes captured translation {compatible}, '
                f'ordinal 608 plus last X matched {count}/{total}')
 
-    close = exact = matching = joint = 0
+    scaled = scaled_quarter_wave(captured, 16*initial_scale(30583))
+    yield f'Single Euler rotation minimum sine gap {rotation_gap(parent, scaled):.10g}'
+    close = exact = matching = joint = grid = 0
     for j in range(2670, 3183):
         row = blend(*frames, j/4096)
-        composed, positions, _, extrema = reconstruct(row, faces, marks, incoming, envelope)
+        composed, positions, _, extrema, parent = reconstruct(row, faces, marks, incoming, envelope)
+        gap = rotation_gap(parent, scaled)
+        grid += gap == 0
         close += max(map(abs, sub(extrema, box))) <= 1/128
         exact += composed == incoming
         sx, translations = box_translations(extrema[0], extrema[3])
@@ -189,12 +212,14 @@ def witness(frames, faces, marks, emitted, incoming, box, terms, previous, envel
             joint += extrema == box
             yield (f'Four X control at {j}/4096: maximum box error '
                    f'{max(map(abs, sub(extrema, box))):.9f}, saved multiplier '
-                   f'{sx == terms[0][0]}, saved translation {terms[1][0] in matches}')
+                   f'{sx == terms[0][0]}, saved translation {terms[1][0] in matches}, '
+                   f'minimum sine gap {gap:.10g}')
     yield (f'Fixed weights, j/4096 for j=2670..3182: near boxes {close}, exact incoming '
-           f'matrices {exact}, four X matches {matching}, also exact box {joint}')
+           f'matrices {exact}, four X matches {matching}, also exact box {joint}, '
+           f'independent single Euler sine matches {grid}')
 
 
-def parent_report(archive, manifest, box, fits, envelope, terms, previous, fraction=None):
+def parent_report(archive, manifest, box, fits, envelope, terms, previous, fraction, captured):
     faces, rows = root_geometry(archive, manifest)
     data = verified_member(archive, manifest, ROOT_MEMBER)
     _, _, original, cursor = source(data)
@@ -235,5 +260,5 @@ def parent_report(archive, manifest, box, fits, envelope, terms, previous, fract
         if (26, 27) not in adjacent or fits[0][0] != 30583:
             raise ValueError('Review synthetic transition or draw')
         yield from witness(witness_frames, faces, marks, emitted, fits[0][1],
-                           box, terms, previous, envelope)
+                           box, terms, previous, envelope, captured)
     yield 'Other blend fractions remain open. No runtime frame or attachment confirmed.'

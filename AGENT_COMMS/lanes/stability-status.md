@@ -202,3 +202,17 @@ No live playback, queue dimensions, source of the extreme scales or fix establis
 ### Assumptions
 
 The same parent and child visits, positive scale, signed frame indices, shared blend and convex attachment apply. The earlier polygon may be stale. Started checking the rotation table to constrain the fitted parent orientation independently of its box.
+
+## EVE angle table
+
+### Verified
+
+The [single-rotation check](../../Docs/stability/EVE_BLEND.md#independent-check-against-the-captured-angle-table) found all 16,385 quarter-wave entries. None of the 513 reconstructed matrices retained a scaled pure sine. Both default readers, the 1463/2048 sample, image, runtime, replay and 177 tests passed.
+
+### Not verified
+
+The combined orientation, actual angles and scale source remain open. No capture or game launch.
+
+### Assumptions
+
+This check isolates one rotation about each axis with a single uniform scale. The actual blended path contains two rotation calls. Traced the first back to the three group angle writes at 0051CCF9, 0051CD7C and 0051CDB7. Next reconstruct the group 2 angle calculation and apply the +54 method before testing descriptor angles.

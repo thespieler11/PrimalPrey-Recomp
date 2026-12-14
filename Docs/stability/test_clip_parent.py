@@ -2,7 +2,7 @@
 from unittest import TestCase
 
 from Docs.stability.clip_parent import (attachment_matrices, blend, face_frame, fit_spans,
-                                        inverse_rows, spans, transitions, x_control)
+                                        inverse_rows, rotation_gap, spans, transitions, x_control)
 from Docs.stability.clip_stream import compose
 from Docs.stability.clip_envelope import shared_attachment
 
@@ -18,6 +18,12 @@ class ParentChecks(TestCase):
         self.assertEqual(child[3], (0.125, 0.375, 0, 1))
         self.assertEqual(parent[3], (8, 14, 30, 1))
         self.assertEqual(compose(child, parent), incoming)
+
+    def test_single_rotation_uses_an_off_diagonal_magnitude(self):
+        m = ((1, -0.125, 2), (2, 1, 2), (2, 2, 1))
+        self.assertEqual(rotation_gap(m, [0, 0.125, 1]), 0)
+        self.assertEqual(rotation_gap(m, [0, 0.5, 1]), 0.125)
+        self.assertEqual(rotation_gap(m, [0.375, 1]), 0.25)
 
     def test_rounded_endpoints_change_the_child_replay(self):
         xs = (4135.48876953125, 4135.2822265625, 4135.755859375, 4134.83935546875)

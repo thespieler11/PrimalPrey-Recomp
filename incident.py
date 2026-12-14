@@ -1032,7 +1032,7 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
                 raise ValueError('Review older polygon and empty counters')
             with zipfile.ZipFile(lab/'original.zip') as archive:
                 for line in parent_report(archive, ref, active[1], fits, envelope, terms,
-                                          DECEMBER_PREVIOUS, blend):
+                                          DECEMBER_PREVIOUS, blend, captured):
                     print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
