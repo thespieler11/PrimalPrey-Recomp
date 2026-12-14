@@ -221,6 +221,28 @@ def check_registration(decode, word):
         0x5048DD: 'lea ecx, [esi + 4]', 0x5048E0: 'call dword ptr [0x79e060]'})
     for base, flip in ((0x5BBEE0, 0x5BBF0A), (0x5BBF20, 0x5BBF48), (0x5BBF60, 0x5BBF88)):
         verify(base, flip+6, {base: 'call dword ptr [0x79e044]', flip: 'xor edx, 0x80000000'})
+    # Animated frame and weight sources. EBP advances past two distinct
+    # arrays, addressed via the track's +14 and +18 fields during submission.
+    if word(0x5C52BC+8) != 0x5195A0 or word(0x4DC818) != 0x4DC347:
+        raise ValueError('Review archive and parser dispatch')
+    verify(0x51AB97, 0x51ACF4, {
+        0x51ABF5: 'mov word ptr [eax + 0xc], cx', 0x51AC40: 'shl ecx, 1',
+        0x51AC42: 'mov dword ptr [esi + 0x14], eax', 0x51AC66: 'lea ebp, [ebp + eax*2]',
+        0x51AC74: 'shl ecx, 2', 0x51AC79: 'mov dword ptr [esi + 0x18], eax',
+        0x51ACA4: 'lea ebp, [ebp + ecx*4]', 0x51ACD9: 'mov dword ptr [eax + ecx*4], esi'})
+    verify(0x5016F8, 0x501806, {
+        0x501724: 'mov edx, dword ptr [ecx + 0x30]', 0x50173C: 'lea edx, [ecx + 1]',
+        0x50174A: 'movsx ecx, word ptr [edx + ecx*2]', 0x501758: 'mov dword ptr [esi + 0x68], ecx',
+        0x501768: 'test dl, 1', 0x50177F: 'xor ecx, ecx', 0x501791: 'jge 0x5017e1',
+        0x50179A: 'movsx ecx, word ptr [edx + ecx*2]', 0x5017A8: 'mov dword ptr [esi + 0x6c], ecx',
+        0x5017C5: 'fdiv dword ptr [edx + eax*4]', 0x5017C8: 'fstp dword ptr [esi + 0xbc]',
+        0x5017F5: 'cmp dword ptr [edx + 0xa0], ecx', 0x5017FD: 'mov dword ptr [esi + 0x6c], ecx',
+        0x501800: 'mov dword ptr [esi + 0xbc], ecx'})
+    verify(0x4803E2, 0x4803EC, {0x4803E5: 'mov dword ptr [eax + 0x1c], 1'})
+    verify(0x4DC381, 0x4DC38A, {0x4DC381: 'mov edx, dword ptr [edi + 0x1c]',
+                               0x4DC384: 'mov dword ptr [esi + 0x4230], edx'})
+    verify(0x509B67, 0x509B7A, {0x509B67: 'mov ecx, dword ptr [ebp + 0x4230]',
+                               0x509B73: 'mov dword ptr [esp + 0xc4], ecx'})
     if word(0x5C0F10) != 0:
         raise ValueError('Review comparison constant')
     print('Registration: 20 candidate tables share list methods, 15 use the base descriptor callback.')

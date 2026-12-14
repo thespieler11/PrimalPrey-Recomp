@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Blended example](../../Docs/stability/EVE_BLEND.md) at 26 → 27, fraction 1463/2048 and file face 20 agrees with the fitted child matrix. Only ordinal 591 of the 592 modeled parent faces matches the saved older polygon. Parent box error reaches 0.005859375. Rebuilding the X projection fails. Two nearby samples reproduce four projected X words with different multipliers and translations. Require the actual endpoints as a separate check. Check +68, +6C, +BC and packet +A0 on matching evidence. The parser +4230 value is absent.
+
 - The [expanded parent check](../../Docs/stability/EVE_PARENT.md) retained 93 combinations through all three widths and the X attachment check. None passed Z placement with convex weights on a stored frame. First check instance +68/+6C and +BC, then child descriptor +24/+28. The current nonzero gate alone does not establish weights in [0,1].
 
 - [Discrete draw controls](../../Docs/stability/EVE_STREAM.md#discrete-scale-and-parent-box) reproduced the child for 30583 and 30576. With those specific matrices and parent +B8 = 16, no stored parent frame matched both X and Y widths. The rounded face basis preserves orientation throughout the stored-frame census. Prioritize a positive determinant for an ordinary uncached positive-scale root.

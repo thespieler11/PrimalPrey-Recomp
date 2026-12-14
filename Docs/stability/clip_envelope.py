@@ -97,6 +97,16 @@ def axis_limits(points, face, inverse, column, low):
     return max(values)-base, min(limits), max(limits)
 
 
+def shared_attachment(projections, intervals):
+    """Constrain the same barycentric weights on all three axes."""
+    poly = [(0., 0.), (1., 0.), (0., 1.)]
+    for (a, b, c), (low, high) in zip(projections, intervals):
+        poly = cut(cut(poly, a-c, b-c, high-c), c-a, c-b, c-low)
+        if not poly:
+            return False
+    return True
+
+
 class Envelope:
     """Test a continuous neighborhood of incoming columns across stored parent poses."""
 
@@ -105,6 +115,8 @@ class Envelope:
         indices = (*faces[16], len(points)-1)
         anchors = [source[i] for i in indices]
         target = (*triples[1599101824], prediction[0])
+        self.anchors = anchors
+        self.local = local
         center = Basis(anchors, (0, 1, 2)).row(target)
         regions = list(x_regions(anchors, target))
         shifts = {i for i, _ in regions}
@@ -113,6 +125,8 @@ class Envelope:
             raise ValueError('Review SSE X coefficient radius')
         self.x_range = (float(min(shifts)*STEP), float(max(shifts)*STEP))
         self.counts = [0]*5
+        self.z_cases = set()
+        self.joint = []
         self.closest_z = float('inf')
         self.box = box
         self.widths = sub(box[3:], box[:3])
@@ -137,6 +151,7 @@ class Envelope:
         self.offsets = [tuple(dot(p, col)+t for col, t in zip(zip(*rows), local[3]))
                         for p in source]
         offsets = [self.offsets[i] for i in indices]
+        self.first_offset = offsets[0]
         self.last_z = prediction[1]
         self.sy, self.ty = terms[0][1], terms[1][1]
         self.ys = y_inputs()
@@ -159,7 +174,7 @@ class Envelope:
                             or max(values) >= box[j+3]-0.1):
                         raise ValueError('A child mark might supply an extremum')
 
-    def visit(self, points, face, inverse):
+    def visit(self, points, face, inverse, case=None):
         if stretch(inverse) > 1.00001:
             raise ValueError('Review face inverse bound')
         x, lo, hi = axis_limits(points, face, inverse, self.x, self.box[0])
@@ -169,7 +184,7 @@ class Envelope:
         if lo > self.x_range[1]+0.19 or hi < self.x_range[0]-0.19:
             return
         self.counts[1] += 1
-        for y, z, _ in self.angles:
+        for y, z, keys in self.angles:
             span, _, _ = axis_limits(points, face, inverse, y, self.box[1])
             if abs(span-self.widths[1]) > 0.23:
                 continue
@@ -183,12 +198,32 @@ class Envelope:
             self.closest_z = min(self.closest_z, gap)
             if gap <= 0.25:
                 self.counts[4] += 1
+                if case is None:
+                    continue
+                self.z_cases.add(case)
+                projections = []
+                for j, col in enumerate((self.x, y, z)):
+                    direction = [16*dot(r, col) for r in inverse]
+                    shift = self.box[j]-min(dot(p, direction) for p in points)
+                    projections.append([dot(p, direction)+shift for p in face])
+                for key in keys:
+                    ty = tz+(self.ys[key][0]-self.ty)/self.sy-dot(self.first_offset, sub(y, z))
+                    intervals = ((self.x_range[0]-0.19, self.x_range[1]+0.19),
+                                 (ty-0.27, ty+0.27), (tz-0.25, tz+0.25))
+                    if shared_attachment(projections, intervals):
+                        self.joint.append((case, key))
 
-    def report(self):
+    def report(self, label):
         yield self.summary
         yield f'Positive roll cover: {len(self.angles)} sectors, Y scales {self.keys}'
-        yield (f'Stored cases after X width and X attachment {self.counts[:2]}, '
+        yield (f'{label.capitalize()} cases after X width and X attachment {self.counts[:2]}, '
                f'case-sector pairs after Y width, Z width, Z attachment {self.counts[2:]}')
         if self.counts[3]:
             yield f'Closest Z attachment gap {self.closest_z:.7f}, allowance 0.25'
+        yield (f'Z placement cases {len(self.z_cases)}, common-weight case-sector-scale '
+               f'combinations {len(self.joint)}, unique cases {len({c for c, _ in self.joint})}')
+        if 0 < len(self.z_cases) <= 12:
+            yield f'Conditional Z placement (frame IDs, file face) {sorted(self.z_cases)}'
+        if self.joint:
+            yield f'Common-weight Y scales {sorted({k for _, k in self.joint})}'
         yield 'Requires convex attachment weights, a positive near-similarity and the stated error bounds.'

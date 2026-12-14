@@ -53,7 +53,7 @@ With both weights in [0,1], the [nested interpolation](EVE_ATTACHMENT.md#can-a-v
 
 ## Not verified
 
-No live frame pair, interpolation fraction, weight range, child dimensions or actual draw was recovered. The width test does not cover blended frames. A surviving sector would still need a common transform and the same two weights on all axes. The missing point and queue pages prevent identifying the first wrong value. The [second bad read](CLIP_REPLAY.md) remains a replay prediction. No game run, capture or repair.
+No live frame pair, interpolation fraction, weight range, child dimensions or actual draw was recovered. This stored-frame result does not apply to [blended poses](EVE_BLEND.md). A surviving sector would still need a common transform and the same two weights on all axes. The missing point and queue pages prevent identifying the first wrong value. The [second bad read](CLIP_REPLAY.md) remains a replay prediction. No game run, capture or repair.
 
 ## Assumptions
 

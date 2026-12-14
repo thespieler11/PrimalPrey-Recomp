@@ -188,3 +188,17 @@ No actual draw, frame blend, weight range or stale dimension established. Wider 
 The result depends on the stated precision, positive scale and transform bounds, a stored frame, convex weights, and correct scratch and last-point attribution. Began checking blend candidates. Reading the first signed-word array in each of eight animation records as frame IDs gives 164 distinct adjacent pairs, all consecutive. Next verify the key layout against the loader before interpreting interpolation results.
 
 The image dispatch at 0051B798 checks the .FMF extension. The other path calls slot +8 at 0051B889. Constructor 00519010 installs 005C52BC, whose +8 points to 005195A0. Continue at that archive reader's animation array copies.
+
+## EVE animated parent and projection controls
+
+### Verified
+
+Both requested readers passed at 94945ef. Results committed in 9fbf33c. The [blend analysis](../../Docs/stability/EVE_BLEND.md) traces the key and duration arrays into the playback fields. At 1463/2048, only 26 → 27 and face 20 passed the shared placement test. The synthetic fit predicts the older polygon at 591 using the saved projection. It fails to regenerate the X projection. Across 513 fixed-weight samples, two reproduce all four X words with rebuilt terms. Neither reproduces the saved terms or endpoints. Image, runtime, replay, stored-frame and sampled checks passed, with 176 unit tests passing. Correcting only the first point lookup still predicts a second ordinal read at 00528DDF.
+
+### Not verified
+
+No live playback, queue dimensions, source of the extreme scales or fix established. No game launch, capture or change to the installation.
+
+### Assumptions
+
+The same parent and child visits, positive scale, signed frame indices, shared blend and convex attachment apply. The earlier polygon may be stale. Started checking the rotation table to constrain the fitted parent orientation independently of its box.

@@ -901,7 +901,8 @@ def conversion_evidence(dump, modules, captured):
            f'{covered}/64 leading bytes captured, conversion width unknown')
 
 
-def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False):
+def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False, blend=None):
+    parent_fit = parent_fit or blend is not None
     selection = selection or parent_fit
     from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
     from Docs.stability.clip_tail import compare_tail, corner_sources, predict, report, residues
@@ -1025,8 +1026,13 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
             from Docs.stability.clip_parent import parent_report
             from Docs.stability.clip_stream import scratch
             envelope = Envelope(scratch(captured), points, group, active[1], terms, prediction, triples)
+            previous = tuple(struct.iter_unpack('<ii', captured(regs['ESP']+0x54, 32)))
+            if (previous != (*DECEMBER_PREVIOUS[1:], *DECEMBER_PREVIOUS[:2])
+                    or any(captured(regs['ESP']+off, 4) != bytes(4) for off in (0x50, 0x98))):
+                raise ValueError('Review older polygon and empty counters')
             with zipfile.ZipFile(lab/'original.zip') as archive:
-                for line in parent_report(archive, ref, active[1], fits, envelope):
+                for line in parent_report(archive, ref, active[1], fits, envelope, terms,
+                                          DECEMBER_PREVIOUS, blend):
                     print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
@@ -1104,13 +1110,18 @@ if __name__ == '__main__':
                         help='With --heap, also test four bytes at the final projected X')
     parser.add_argument('--selection', action='store_true',
                         help='Read the two candidate archive members to test the conditional geometry')
-    parser.add_argument('--parent-fit', action='store_true',
-                        help='Include selection and test the fitted child matrices against stored parent frames')
+    poses = parser.add_mutually_exclusive_group()
+    poses.add_argument('--parent-fit', action='store_true',
+                       help='Include selection and check stored parent frames')
+    poses.add_argument('--blend', type=float, metavar='FRACTION',
+                       help='Include selection and sample adjacent and loop transitions at one fraction')
     args = parser.parse_args()
+    if args.blend is not None and not 0 < args.blend < 1:
+        parser.error('--blend requires a fraction between 0 and 1, exclusive')
     if args.last_point and args.heap is None:
         parser.error('--last-point requires --heap')
     try:
-        status = analyze(args.lab, args.heap, args.last_point, args.selection, args.parent_fit)
+        status = analyze(args.lab, args.heap, args.last_point, args.selection, args.parent_fit, args.blend)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)
