@@ -2,7 +2,7 @@
 
 ## Verified
 
-**Face 608 was legal. Its number became an address.** At 00528DCA the upper X clip follows the word beside a point pointer. The [recorded frame](DECEMBER_CAUSE.md) has saved EDI = 00000260 at 001AF794. The independent offset at 001AF840 is 00001C80, or 608 × 12 bytes. There were 628 submitted faces.
+**Face 608 was legal. Its number became an address.** At 00528DC2 the upper X clip loads the word beside a point pointer. At 00528DCA it dereferences that word. The [recorded frame](DECEMBER_CAUSE.md) has saved EDI = 00000260 at 001AF794. The independent offset at 001AF840 is 00001C80, or 608 × 12 bytes. There were 628 submitted faces.
 
 **Run locally in PowerShell** with this revision in the stability checkout. These commands only read existing files. Keep the output private. No launch, new capture or upload is needed.
 
@@ -27,7 +27,15 @@ Stop on failed checks. Require zero incomplete model predictions before interpre
 **Only if another dump of this exact exception already exists**, append `--heap "actual-file.dmp"` to the first Python command. The preserved dump lacks these bytes.
 
 1. Require four dwords at 115A134C equal to 0EC59348, 372 decimal, 0EB75020, 628 decimal. Stop on mismatch.
-2. Check signed IDs at 0EB76CA0/A4/A8. Any outside 0–371 falsifies the all-valid hypothesis. For valid j, compare the pair at 0EC59348 + 8 × j with its stack copy at 001AF818/20/28. Third corner first, expect 80222100 / 4224AB00. One match excludes purely out-of-array reads. Three distinct matches confirm extreme points in the array. A mismatch challenges storage or timing.
+2. Read each signed ID j below. Any outside 0–371 falsifies the all-valid hypothesis. For valid j, compare the pair at 0EC59348 + 8 × j with its stack copy.
+
+| Corner | ID address | Stack | Expected X / Y |
+| --- | --- | --- | --- |
+| 3 first | 0EB76CA8 | 001AF828 | 80222100 / 4224AB00 |
+| 1 | 0EB76CA0 | 001AF818 | 7F9D3600 / 41830A80 |
+| 2 | 0EB76CA4 | 001AF820 | 7F36A300 / 4074B700 |
+
+One match excludes purely out-of-array reads. Three distinct matches confirm extreme points in the array. A mismatch challenges storage or timing. For verified IDs append `--indices A B C` to the archive command in **1, 2, 3** order using signed decimal values.
 
 ## Assumptions
 
