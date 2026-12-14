@@ -38,6 +38,8 @@ At the second site the temporary descriptor starts at ESP+7C. 004FDD15 and 004FD
 
 **Packet reuse.** On the reviewed +58 zero arm, 00503F8B–B8 saves packet +4 and +44 in two 16-dword copies and +84 on the stack. 00504BD2–BF5 restores those fields after the child loop. A restored packet at the caller need not retain the child's incoming transform.
 
+The static trace starts at the append call 0050306D and separately at the child return 00504BB2. From either point the only reachable normal exit is 00504C02. Removing either 00504BD2 or 00504BF5 from the control-flow graph cuts all paths to that exit. This assumes returning calls and says nothing about early exits before the append, exceptions, or the other submission arm.
+
 The depth stride at 00501699 is 100 hex. The two save destinations at 0050169F–A5 are depth base +80 and +C4. The second save therefore spans +C4 through +103 inclusive. Its last dword shares the next depth's first matrix cell. This can affect the restored **second** matrix's bottom-right element (packet +80). It misses the saved position matrix and the stack scale. In 005BCAD0 the right matrix's fourth column feeds only the fourth output column. The point helper 005BB840 stores only the first three lanes. This address overlap alone does not explain the observed XYZ inputs. Actual alias use and effects outside these helpers are unverified.
 
 ### Which parent path fits the scratch?

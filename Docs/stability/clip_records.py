@@ -261,6 +261,15 @@ def check_submission_order(decode):
             or any(site in reachable(edges[site][0], (recurse,)) for site in cursor)):
         raise ValueError('Review cursor paths before recursion')
     print('Before the first child call an appended parent advances the source cursor once or twice.')
+    # Only normal exits in this arm, with returning calls. A later observation
+    # of the packet can show restored values even when a child was submitted.
+    terminal = exits | {pc for pc, successors in edges.items() if not successors}
+    for entry in (append, 0x504BB2):
+        if (reachable(entry) & terminal != {0x504C02}
+                or reachable(entry, (0x504BD2,)) & terminal
+                or reachable(entry, (0x504BF5,)) & terminal):
+            raise ValueError('Review normal exits after submission')
+    print('After append or child return the only normal exit passes packet restoration.')
     # Check the direct address references on each route up to the *first*
     # child call. This does not exclude indirect aliases or callee writes.
     def scratch_refs(entry):
