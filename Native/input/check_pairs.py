@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from monitor_csv import check_endpoint, centered, read_rows, require
+from monitor_csv import GestureError, check_endpoint, centered, read_rows, require
 
 # Control and Action positions in input.hpp, serialized by monitor.cpp.
 SELECT, START = 0x20, 0x10
@@ -70,19 +70,26 @@ def check_trial(trial, rows, require_session=False, *, virtual=False):
                     f"step {step} unexpected session device, action or pause state")
         previous = mask
 
-    expected = [0, *TRIALS[trial], 0]
-    valid = changes == expected
-    if BOTH in expected:
-        valid = valid or changes in (expected[:-1] + [SELECT, 0], expected[:-1] + [START, 0])
-    if not valid:
+    def matches(order):
+        tails = ([], [SELECT], [START]) if BOTH in order else ([],)
+        return any(changes == [0, *order, *tail, 0] for tail in tails)
+
+    expected = TRIALS[trial]
+    if not matches(expected):
         labels = {0: "neutral", SELECT: "Select", START: "Start", BOTH: "both"}
         sequence = " -> ".join(labels[value] for value in changes[:12])
         if len(changes) > 12:
             sequence += " -> ..."
-        raise ValueError(f"expected one {trial} trial between neutral samples, observed {sequence}")
-    require(trial != "together" or pair_samples >= 2, "hold both for at least two samples")
-    if first_pair is not None:
-        require(last_pair - first_pair >= 1_000_000, "hold both buttons together for at least one second")
+        message = f"expected one {trial} trial between neutral samples, observed {sequence}"
+        # A contact one sample early can turn a together press into an
+        # ordered pair. Never reassign a run to a different trial.
+        if BOTH in expected and any(matches(order) for order in TRIALS.values() if BOTH in order):
+            raise GestureError(message)
+        raise ValueError(message)
+    if trial == "together" and pair_samples < 2:
+        raise GestureError("hold both for at least two samples")
+    if first_pair is not None and last_pair - first_pair < 1_000_000:
+        raise GestureError("hold both buttons together for at least one second")
     return endpoint
 
 

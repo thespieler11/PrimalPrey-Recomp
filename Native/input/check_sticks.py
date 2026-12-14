@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import sys
 
-from monitor_csv import check_endpoint, read_rows, require, within_deadzone
+from monitor_csv import GestureError, check_endpoint, read_rows, require, within_deadzone
 
 ORDER = ("up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left", "up")
 
@@ -73,9 +73,11 @@ def check_stick(rows, side, *, virtual=False):
             target = reached * math.pi / 4
             if (x * math.sin(target) + y * math.cos(target)) / radius >= math.cos(math.pi / 10):
                 reached += 1
-    require(partial, f"{side} stick needs intermediate travel")
+    require(peak >= .30, f"{side} stick needs intermediate travel, check routing")
+    if not partial:
+        raise GestureError(f"{side} stick needs intermediate travel")
     if reached < len(ORDER):
-        raise ValueError(f"{side} stick missing clockwise visit to {ORDER[reached]} at radius .80")
+        raise GestureError(f"{side} stick missing clockwise visit to {ORDER[reached]} at radius .80")
     return endpoint, peak, resting_peak
 
 

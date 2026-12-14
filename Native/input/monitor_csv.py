@@ -5,6 +5,10 @@ import re
 import struct
 
 
+class GestureError(ValueError):
+    """Sample and output checks passed, but the requested gesture was incomplete."""
+
+
 def require(condition, why):
     if not condition:
         raise ValueError(why)

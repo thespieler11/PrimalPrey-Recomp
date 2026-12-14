@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 import sys
 
-from monitor_csv import centered, check_endpoint, read_rows, require
+from monitor_csv import GestureError, centered, check_endpoint, read_rows, require
 
 # Native Action bits, independent of the raw button mask.
 LT, RT = 0x100, 0x80
@@ -43,9 +43,12 @@ def check_sweep(rows, *, virtual=False):
             changes.append(held)
         overlaps += held == BOTH
         previous = held
-    require(changes == [0, LT, BOTH, RT, 0] and overlaps >= 2,
+    require(changes == [0, LT, BOTH, RT, 0],
             "need LT alone, both across at least two samples, RT alone, then release")
-    require(len(partial) == 2, "need intermediate travel on each trigger, squeeze slowly")
+    if overlaps < 2:
+        raise GestureError("need both triggers held across at least two samples")
+    if len(partial) != 2:
+        raise GestureError("need intermediate travel on each trigger, squeeze slowly")
     return endpoint, overlaps
 
 
