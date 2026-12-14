@@ -66,7 +66,7 @@ WINDOWS = (
     ('PreShell count updates', 0x51DDF0, 0x51DE3C),
     ('edge helper through documented end', 0x528CB0, 0x528E63),
     ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),
-    ('vertical helper through upper coordinate copies', 0x528FE0, 0x529112),
+    ('vertical helper through final slot update and returns', 0x528FE0, 0x529198),
     ('fill frame and local writes', 0x529457, 0x529595),
     ('gather and ordinal advance', 0x529933, 0x529A79),
     ('settings constructor', 0x524260, 0x524353),
@@ -231,6 +231,34 @@ def flag_review(insns):
         raise ValueError('Review ZF paths before interpreting the saved flag')
 
 
+def check_upper_scratch(pe, data):
+    """Account for literal scratch addresses, including pointer initializers."""
+    region = pe.get_section_by_rva(0x792D48 - BASE)
+    if not (region and region.VirtualAddress + region.SizeOfRawData <= 0x792D48 - BASE
+            and region.VirtualAddress + region.Misc_VirtualSize >= 0x792D98 - BASE):
+        raise ValueError('Expected upper scratch in the zero-filled tail')
+    # Include every byte alignment in the file. These operand locations
+    # use the .text section's raw offsets, checked against their RVAs.
+    expected = {
+        0x792D48: (0x528DC6, 0x528DD8), 0x792D60: (0x528DB6, 0x528DBE),
+        0x792D90: (0x528DEE,), 0x792D50: (0x5290DD, 0x5290E9),
+        0x792D78: (0x5290F0, 0x529101), 0x792D80: (0x5290E2,),
+        0x792D4C: (0x528DE3,), 0x792D64: (0x528DCE,), 0x792D94: (),
+        0x792D54: (0x5290F8,), 0x792D7C: (0x52910E,), 0x792D84: (),
+    }
+    for va, sites in expected.items():
+        literal = struct.pack('<I', va)
+        cursor = 0
+        for site in sites:
+            if (data.find(literal, cursor) != site-BASE
+                    or read_va(pe, data, site, 4, code=True) != literal):
+                raise ValueError(f'Review scratch reference {va:08X} at {site:08X}')
+            cursor = site-BASE+1
+        if data.find(literal, cursor) >= 0:
+            raise ValueError(f'Additional literal reference to {va:08X}')
+    print('All 12 upper scratch dwords in zero-fill, literal addresses confined to clip helpers.')
+
+
 def inspect_image(pe, data, trace):
     check_header(pe)
     engine = decoder()
@@ -250,6 +278,7 @@ def inspect_image(pe, data, trace):
             if stop < end:
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')
 
+    check_upper_scratch(pe, data)
     check_submission_order(decode)
     check_records(decode)
     check_settings(decode, lambda va, size: read_va(pe, data, va, size))

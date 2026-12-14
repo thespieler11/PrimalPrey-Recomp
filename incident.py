@@ -79,6 +79,57 @@ def check_frames(regs, captured, image, base):
     return loop_bp, index, points[:3]
 
 
+def upper_history(word):
+    """Check surviving global coordinates before the December faulting read."""
+    def values(*addresses):
+        try:
+            return tuple((word(va)+2**31) % 2**32 - 2**31 for va in addresses)
+        except ValueError:
+            return None
+
+    def midpoint(a, b):
+        return ((a+b+2**31) % 2**32 - 2**31) >> 1
+
+    lines = []
+    # The current edge wrote the clipped X = 0 to the initial low slot.
+    # The high and midpoint slots still precede this invocation.
+    x = values(0x792D60, 0x792D48, 0x792D90)
+    if x is None or x[0] != 0:
+        lines.append('Upper X scratch missing or inconsistent with current low X')
+    elif x[1:] == (0, 0):
+        lines.append('Both surviving upper X words zero, excludes a prior completed positive-limit X clip')
+    elif max(x[1:]) > 0:
+        # The overwritten coordinate may have been either endpoint or
+        # the last midpoint. Equality always preserves the initial high.
+        a, b = x[1:]
+        candidates = {a, b, midpoint(a, b)}.intersection((31, 63, 127))
+        lines.append(f'Prior upper X activity indicated by high/mid slots {x[1:]}, '
+                     f'candidate standard 2x limits {sorted(candidates)}, timing unknown')
+    else:
+        lines.append(f'Upper X slots {x[1:]} conflict with zero-fill or completed positive-limit clips')
+
+    # On equality the midpoint can be stale. Otherwise the final three
+    # slots hold a lower endpoint, the exact limit and a higher endpoint.
+    y = values(0x792D54, 0x792D7C, 0x792D84)
+    if y is None:
+        lines.append('Upper Y scratch missing')
+    elif y == (0, 0, 0):
+        lines.append('Upper Y words zero, excludes a prior completed positive-limit Y clip')
+    else:
+        lo, mid, hi = sorted(y)
+        limits = set()
+        if 0 <= y[0] <= y[1] and y[1] > 0:
+            limits.add(y[1])
+        if 0 < mid < hi and midpoint(lo, hi) == mid:
+            limits.add(mid)
+        lines.append(f'Upper Y slots {y}, possible last positive limits {sorted(limits)}')
+        if not limits.intersection((31, 63, 127)):
+            lines.append('No standard 2x limit fits, review scratch history and renderer')
+        if max(y) > 124 or min(y) < 0:
+            lines.append('Outside the 0..124 envelope for ordinary 2x sizes and truncation')
+    return lines
+
+
 def prior_polygon(regs, loop_bp, index, word):
     """Read optional December stack evidence without attributing stale points by default."""
     sp, receiver = regs['ESP'], regs['EAX']
@@ -442,6 +493,8 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         raise ValueError('Producer residue mismatch')
     print(f'Projection matrix {matrix:08X}, nested producer residue at {residue:08X}')
 
+    for line in upper_history(word):
+        print(line)
     prior, previous = prior_polygon(regs, loop_bp, index, word)
     for line in prior:
         print(line)
@@ -579,6 +632,7 @@ def analyze(lab=LAB):
     print('Actual virtual dispatch, live child dimensions, face indices and cause of the extreme points.')
     print('Assumptions')
     print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
+    print('Upper history requires zero-fill, positive limits, completed prior calls and no other writers.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
     print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')

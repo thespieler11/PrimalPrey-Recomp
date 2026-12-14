@@ -103,6 +103,30 @@ class ShadowStackTests(TestCase):
         self.assertEqual(self.read(), {})
 
 
+class ScratchHistoryTests(TestCase):
+    def test_upper_residue(self):
+        from incident import upper_history
+
+        words = dict.fromkeys((0x792D60, 0x792D48, 0x792D90, 0x792D54, 0x792D7C, 0x792D84), 0)
+        def read(address):
+            if address not in words:
+                raise ValueError('missing')
+            return words[address]
+
+        self.assertEqual(' '.join(upper_history(read)).count('excludes'), 2)
+        words[0x792D90] = 127
+        words[0x792D54], words[0x792D7C], words[0x792D84] = 0, 127, 63
+        x, y, other = upper_history(read)
+        self.assertIn('Prior upper X', x)
+        self.assertIn('[63, 127]', y)
+        self.assertIn('Outside', other)
+        words[0x792D54] = 1  # now (1+127)/2 is 64, only equality survives
+        self.assertIn('[127]', upper_history(read)[1])
+        words[0x792D60] = 1
+        del words[0x792D84]
+        self.assertEqual(' '.join(upper_history(read)).count('missing'), 2)
+
+
 class PriorFaceTests(TestCase):
     def setUp(self):
         # Hypothetical counters and saves combined with the published scratch.
