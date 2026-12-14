@@ -131,6 +131,8 @@ class RecordingTests(unittest.TestCase):
         ids = set()
         for trial, entry in zip(ALL_TRIALS, entries):
             self.assertEqual(entry["trial"], trial)
+            marker = directory / entry["run"] / "pick.ready"
+            self.assertEqual(marker.read_bytes(), f"SDL_virtual,{trial},10000\n".encode("ascii"))
             rows = read(directory / entry["run"] / "input.csv")
             self.assertEqual(len(rows), 250)
             self.assertEqual(check_run(trial, rows, virtual=True)[0], ("SDL_virtual", "sdl_1"))

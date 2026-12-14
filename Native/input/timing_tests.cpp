@@ -173,7 +173,7 @@ void series(const char* directory, bool sdl, const std::vector<PlannedTrial>& pl
         if (!first) picker.repick();
         first = false;
         Recording recording(directory, "input", trial.number);
-        Monitor monitor(label, &recording);
+        Monitor monitor(label, &recording, trial.name);
         try {
             recording.attempt([&] {
                 recordPicked(monitor, picker, sdl ? &handles : nullptr, false, time,

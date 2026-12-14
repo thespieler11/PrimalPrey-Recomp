@@ -33,6 +33,8 @@ class TimingTests(unittest.TestCase):
                 if row["keyboard"] == "unobserved":
                     self.assertFalse((plan.parent / row["run"]).exists())
                     samples = read_rows(folder / row["run"] / "input.csv")
+                    expected = samples[0]["source"] + "," + row["trial"] + ",10000\n"
+                    self.assertEqual((folder / row["run"] / "pick.ready").read_text(), expected)
                     check_run(row["trial"], samples, virtual=True)
                     with self.assertRaisesRegex(ValueError, "pinned live"):
                         check_run(row["trial"], samples)
@@ -50,6 +52,14 @@ class TimingTests(unittest.TestCase):
             for index, trial in enumerate(ALL_TRIALS, 1):
                 path = folder / f"pad-{index}/input.csv"
                 rows = read_rows(path)
+                ready = (path.parent / "pick.ready").read_text().strip().split(",")
+                self.assertEqual(ready[:2], [label, trial])
+                # The first pad arrives one second late. Later trials have
+                # a fresh ten-second window despite the previous selection.
+                if index == 1:
+                    self.assertTrue(8937 <= int(ready[2]) <= 9000)
+                else:
+                    self.assertEqual(ready[2], "10000")
                 count += len(rows)
                 times = [int(row["elapsed_us"]) for row in rows]
                 gaps = {b - a for a, b in zip(times, times[1:])}
@@ -102,6 +112,10 @@ class TimingTests(unittest.TestCase):
                 expected[run.name] = "South still held at pick deadline"
                 self.assertEqual(read_rows(run / "input.partial"), [])
                 self.assertFalse((run / "pick.timeout").exists())
+            for number in (18, 31):
+                self.assertFalse((folder / f"pad-{number}/pick.ready").exists())
+            self.assertEqual((folder / "pad-32/pick.ready").read_text(), f"{label},late-south,10000\n")
+            self.assertFalse(list(folder.glob("pad-*/pick.pending")))
             expected["pad-18"] = "No controller detected during the ten-second pick"
             self.assertEqual(read_rows(folder / "pad-18/input.partial"), [])
             if folder == x:

@@ -691,8 +691,7 @@ void series(const std::filesystem::path& path, bool fixture, bool sdl, bool retr
     bool first = true;
     for (const auto& trial : plan) {
         Recording recording(directory, "input", trial.number);
-        Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live", &recording);
-        std::cerr << trial.name << " - press and release South alone within ten seconds\n";
+        Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live", &recording, trial.name);
         try {
             recording.attempt([&] {
                 if (scripted) {

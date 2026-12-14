@@ -86,6 +86,16 @@ public:
             throw;
         }
     }
+    // Publish a single cue only in a planned series, before any timed
+    // samples. The watcher never reads an unfinished marker.
+    void pickReady(const char* source, const char* trial, std::chrono::milliseconds remaining) {
+        std::ofstream marker;
+        marker.exceptions(std::ios::badbit | std::ios::failbit);
+        marker.open(run / "pick.pending", std::ios::binary);
+        marker << source << ',' << trial << ',' << remaining.count() << '\n';
+        marker.close();
+        std::filesystem::rename(run / "pick.pending", run / "pick.ready");
+    }
     // Preserve the partial. Only a clean wait for South reaching its
     // deadline gets a marker. Audit, roster and I/O failures never do.
     void pickTimeout(const char* source, const char* trial) {
@@ -195,7 +205,8 @@ struct InputAudit {
 class Monitor {
     Mapper mapper;
     std::ostream& output;
-    bool record;
+    Recording* record;
+    const char* planned;
     bool picked = false;
     std::optional<ControllerSession> session;
     Device endpoint{};
@@ -207,9 +218,9 @@ public:
     int received = 0, edges = 0, pauses = 0;
     float best = -1;
     const char* source;
-    Monitor(const char* name, Recording* recording)
+    Monitor(const char* name, Recording* recording, const char* trial = nullptr)
         : output(recording ? static_cast<std::ostream&>(recording->file) : std::cout),
-          record(recording != nullptr), source(name) {
+          record(recording), planned(trial), source(name) {
         output << "source,step,phase,devices,connected,armed,lx,ly,rx,ry,lt,rt,buttons_hex,"
                   "select,start,move_x,move_y,yaw_deg,pitch_deg,pressed_hex,pause_request";
         if (record)
@@ -227,7 +238,15 @@ public:
         picked = byButton;
     }
 
-    bool recording() const { return record; }
+    bool recording() const { return record != nullptr; }
+    void ready(std::chrono::steady_clock::duration remaining) {
+        if (!planned || !record) return;
+        record->pickReady(source, planned, std::chrono::duration_cast<std::chrono::milliseconds>(remaining));
+        if (remaining >= std::chrono::seconds(2) &&
+            (std::string(source) == "XInput_live" || std::string(source) == "SDL_live"))
+            std::cerr << planned << " - press and release South alone now\n";
+        planned = nullptr;
+    }
     void handleEvent(const SDL_Event& event) {
         if (session && handleSDLInputEvent(*session, event))
             throw TrialError("Selected SDL device changed during recording");
@@ -319,6 +338,7 @@ public:
             // anything except South. A stuck press is not an idle timeout.
             neutral = present && std::all_of(pads.begin(), pads.end(),
                 [](const PadSource& pad) { return pad.pad.buttons.none(); });
+            if (neutral) monitor.ready(end - now);
             return {};
         }
         const auto& source = pads[*chosen];
