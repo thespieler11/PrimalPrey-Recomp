@@ -56,6 +56,7 @@ void ControllerSession::setProfile(const ControllerProfile& config) {
 }
 
 void ControllerSession::interrupt() {
+    ++pauseEpoch_;
     paused_ = true;
     pauseReady_ = false;
     digitalMenu_ = true;
@@ -103,6 +104,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     Sample sample;
     sample.pad = pad;
     if (paused_) {
+        out.pauseEpoch = pauseEpoch_;
         // Let the player correct stick drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
         if (digitalMenu_) {
@@ -130,6 +132,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         const bool settings = pad.buttons[index(Control::Down)];
         if (pauseReady_ && (settings || pad.buttons[index(Control::Start)])) {
             interrupt();
+            out.pauseEpoch = pauseEpoch_;
             out.gameplay.requestPause = true;
             out.gameplay.pressed.set(index(settings ? Action::Settings : Action::Pause));
             out.gameplay.held = out.gameplay.pressed;
@@ -138,6 +141,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     }
     if (frame.requestPause) {
         interrupt();
+        out.pauseEpoch = pauseEpoch_;
         out.gameplay = frame;
         return out;
     }

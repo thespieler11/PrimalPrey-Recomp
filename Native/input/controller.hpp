@@ -17,6 +17,7 @@ struct ControllerFrame {
     MenuEvent menu = MenuEvent::None;
     Wheel wheel = Wheel::None;
     unsigned highlight = 0; // one-based clockwise from up, zero cancels
+    std::uint64_t pauseEpoch = 0; // discard stale menu events after interruption
 };
 
 // Single-device host prototype. The host owns polling, focus events and simulation.
@@ -36,12 +37,14 @@ public:
     bool accepts(Device device) const;
     std::optional<Device> selected() const { return selected_; }
     bool paused() const { return paused_; }
+    std::uint64_t pauseEpoch() const { return pauseEpoch_; }
     // Only call after choosing Resume in the menu. Requires a neutral menu sample.
     bool resume();
     ControllerFrame update(Device source, Pad pad, float seconds);
 private:
     void interrupt();
     bool active_ = true;
+    std::uint64_t pauseEpoch_ = 0;
     std::optional<Device> selected_;
     ControllerProfile profile_;
     Mapper mapper_;

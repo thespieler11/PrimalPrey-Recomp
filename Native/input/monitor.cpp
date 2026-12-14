@@ -1,6 +1,7 @@
 // Windowless controller diagnostic. No game, keyboard, pointer, overlay or haptics.
 #include "xinput_pad.hpp"
 #include "sdl_pad.hpp"
+#include "controls_menu.hpp"
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cmath>
@@ -230,18 +231,25 @@ void exerciseController(Session& fixture) {
     // A held stick after Resume blocks gameplay but leaves digital recovery.
     require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 9830), "Drift failed");
     poll();
-    button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, true);
-    require(poll().gameplay.pressed[index(Action::Settings)], "Drift blocked Settings");
-    button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, false);
-    poll();
-    button(SDL_GAMEPAD_BUTTON_SOUTH, true);
-    require(poll().menu == MenuEvent::Confirm && !session.resume(), "Bad digital recovery");
-    button(SDL_GAMEPAD_BUTTON_SOUTH, false);
-    auto sticks = session.sticks();
-    sticks.moveDeadzone = .35f;
-    session.setSticks(sticks);
-    poll();
-    require(session.resume(), "Adjusted deadzone did not permit Resume");
+    ControlsMenu menu;
+    auto tap = [&](SDL_GamepadButton key) {
+        button(key, true);
+        menu.update(session, poll());
+        button(key, false);
+        menu.update(session, poll());
+    };
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    require(menu.page() == Page::Controls && !session.resume(), "Drift blocked Settings");
+    for (int i = 0; i < 15; ++i) tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    require(menu.draft().sticks.moveDeadzone == .35f && session.sticks().moveDeadzone == .20f,
+            "Virtual settings preview failed");
+    tap(SDL_GAMEPAD_BUTTON_DPAD_UP); // wrap to Discard
+    tap(SDL_GAMEPAD_BUTTON_DPAD_UP); // Apply
+    tap(SDL_GAMEPAD_BUTTON_SOUTH);
+    require(menu.page() == Page::Pause && session.sticks().moveDeadzone == .35f && session.paused(),
+            "Virtual settings apply failed");
+    tap(SDL_GAMEPAD_BUTTON_SOUTH);
+    require(!session.paused() && menu.page() == Page::Gameplay, "Adjusted deadzone blocked Resume");
     require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 0), "Drift reset failed");
     poll();
 
