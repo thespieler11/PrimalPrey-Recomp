@@ -156,6 +156,32 @@ def upper_history(word):
     return lines
 
 
+DECEMBER_PREVIOUS = ((26, 74), (25, 74), (34, 75))
+
+
+def prior_span(fill, rows, sample):
+    """Check the last loop iteration if the published 607 polygon ran on 128 rows.
+
+    Return a contradiction only under the standard square, consecutive-fill
+    assumptions. A sentinel pair is possible because +4008 persists across faces.
+    These are arithmetic checks on stack words, never memory addresses to follow.
+    """
+    if rows != 128:
+        return 'Last row check needs the 128-row spill', None
+    after, start, right, left = (sample(fill-offset) for offset in (0x14, 0xC, 8, 4))
+    if None in (after, start, right, left):
+        return 'Last row locals unavailable', None
+    row = (start-left) & 0xFFFFFFFF
+    stride = (after-row) & 0xFFFFFFFF
+    if stride != 128 or row % 8:
+        return f'Last row conflicts with aligned 128-wide target (inferred stride {stride})', False
+    if (left, right) == (30, 34):
+        return 'Last row matches X 30..33 at Y 75, no earlier accepted row above 75', True
+    if (left, right) == (0x7FFFFFFF, 0x80000000):
+        return 'Last row untouched, an earlier accepted row above 75 is required', True
+    return 'Last row extrema conflict with face 607 on the 128-wide target', False
+
+
 def prior_polygon(regs, loop_bp, index, word):
     """Read optional December stack evidence without attributing stale points by default."""
     sp, receiver = regs['ESP'], regs['EAX']
@@ -202,6 +228,11 @@ def prior_polygon(regs, loop_bp, index, word):
         return result + ['Missing closure or nonpositive X, prior inputs unknown'], None
     signed = [x if x < 2**31 else x-2**32 for x in words]
     b, c, a = zip(signed[:6:2], signed[1:6:2])
+    if index == 608 and (a, b, c) == DECEMBER_PREVIOUS:
+        message, matches = prior_span(fill, rows, sample)
+        result.append(message)
+        if matches is False:
+            return result + ['Withholding common-scale comparison for 607'], None
     result.append(f'Face {index-1} candidate inputs in gather order {a}, {b}, {c}')
     if rows in (32, 64, 128) and max(a[0], b[0], c[0]) >= rows-1:
         result.append('Prior X conflicts with standard square target and no earlier upper copy')
@@ -539,7 +570,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
                                       (-2145246976, 1109699328)]:
             raise ValueError('Recheck projection bounds for changed points')
-        prior_matches = previous == ((26, 74), (25, 74), (34, 75))
+        prior_matches = previous == DECEMBER_PREVIOUS
         for line in translation_checks(*translation, prior_matches):
             print(line)
     extra = shadow_slots(caller, obj, triangles, word)
@@ -680,6 +711,7 @@ def analyze(lab=LAB, heap=None):
     print('Display comparisons assume intact hunt locals and globals. No focus timeline is inferred.')
     print('Upper history requires zero-fill, positive limits, completed prior calls and no other writers.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
+    print('Last row check assumes the standard aligned 128-wide target and intact row tables.')
     print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')

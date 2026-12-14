@@ -172,6 +172,25 @@ class PriorFaceTests(TestCase):
         self.assertIn('607 candidate fully rejected', self.read())
         self.assertNotIn('gather order', self.read())
 
+    def test_last_row_and_persistent_maximum(self):
+        row = 0x12345000
+        self.words.update({0x1AF7E8: row+128, 0x1AF7F0: row+30, 0x1AF7F4: 34, 0x1AF7F8: 30})
+        self.assertIn('X 30..33', self.read())
+        self.words[0x1AF7F4] = 35
+        self.assertIn('Withholding', self.read())
+        # A higher maximum from 0..606 survives. The final row has
+        # sentinel endpoints and a wrapped start that is never followed.
+        row = 0x90000000
+        self.words.update({0x1AF7E8: row+128, 0x1AF7F0: 0x0FFFFFFF,
+                           0x1AF7F4: 0x80000000, 0x1AF7F8: 0x7FFFFFFF})
+        self.assertIn('earlier accepted row above 75', self.read())
+        self.words[0x1AF7E8] -= 64
+        self.assertIn('inferred stride 64', self.read())
+        self.assertNotIn('gather order', self.read())
+        del self.words[0x1AF7F0]
+        self.assertIn('locals unavailable', self.read())
+        self.assertIn('gather order', self.read())
+
     def test_avoid_attribution(self):
         for va in list(self.words):
             if va == 0x1AF83C:

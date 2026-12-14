@@ -46,6 +46,36 @@ Run `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"` locally on EVE aga
 
 The [queue extent check](CHILD_PROJECTION.md#can-the-original-stack-bound-every-possible-child) uses 001AFB94, 001AFB8C and 001AFB90 to constrain the child set and tests any surviving dimension words. The [stack matrix check](PROJECTION_STACK.md) in the same command can also test H1 if former operands survive. It excludes the overwritten matrix and checks the earlier operands against the active box copies. Only if those checks pass, compare the inferred translations against the six extreme values and, separately, the candidate preceding face.
 
+### Could an earlier shadow fill have painted the bad pairs?
+
+**A direct overwrite by the earlier byte fills alone cannot explain even one pair in ordinary point storage.** At 00529A53/59 every face receives the same argument from loop frame +8 (001AF84C). At 00529555/61 the fill loads its low byte and repeats it. Each ordinary 0–125 coordinate starts with three zero high bytes. Even allowing arbitrary coverage and overlap, the only possible high bytes are zero and that one color. X₃ alone requires three different nonzero bytes, 21, 22 and 80 hex. I checked all 256 colors at all four byte alignments for each published pair. None fits. This argument assumes a stable argument and ordinary initial points. It does not exclude an indirect change to an index, pointer or other state.
+
+There is also a geometric bound on the reviewed 2× path, **even if earlier vertices were extreme**. Assume intact square setters, storage and calls, and [no earlier upper X copy](CLIP_REPLAY.md#a-necessary-test-for-earlier-submitted-faces).
+
+- The constructor requests 4020 hex bytes at 00528AF2–00528B05 and rounds the usable pointer up to an eight-byte boundary. This leaves at least 4000 hex bytes, enough for 128 × 128. The active point and face allocations are separate under ordinary allocator behavior.
+- At width W, edges accepted in X finish with 0 ≤ X < W−1. Negative endpoints are replaced by a zero crossing. Any extreme Y from lower clipping is still subject to the vertical rejection and clipping step. For returned vertical clips, X midpoints stay between their inputs and cannot overflow at these widths. Accepted rows are within 0..H−1. The scan at 0052923B–FD walks between endpoints, visiting both, without storing the step past the last one.
+- The fill stores bytes from the left endpoint up to **but excluding** the right. It resets the two row entries to signed maximum and minimum at 00529533/47. On an untouched row, the subtraction at 00529558 wraps to one, but the signed JLE at 0052955E takes overflow into account and skips the write. The span therefore stays within its row. This excludes the ordinary fill path as a writer into either live allocation. It cannot establish the allocator, pointers or limits from the stack.
+
+### Four surviving words from the last row
+
+The [reader](../../incident.py) now checks another consequence of the proposed 607 reconstruction. It requires the earlier saves, both counters, the published polygon with closure and a 128-row spill. This check uses the **original stack**, with no new heap reads.
+
+| December address | Meaning after the last row iteration | Last store |
+| --- | --- | --- |
+| 001AF7E8 | Next row address N | 00529584 |
+| 001AF7F0 | Row address plus left endpoint S, even when no bytes were written | 0052950E |
+| 001AF7F4 | Right endpoint R | 00529524 |
+| 001AF7F8 | Left endpoint L | 00529505 |
+
+The current fill has only reached 0052946E. The polygon starts at 001AF7A8 and edge one appended nothing. The inferred row address **S − L** must be eight-byte aligned. The independent width **N − S + L** modulo 2³² should be 128. Never follow these words as pointers.
+
+There are two possible results under standard 128 × 128 state. At 00529949/55 the gather initializes the row range **once before the face loop**. The scan increases the maximum at +4008, while the fill advances only +4004 past it. The maximum can therefore belong to an earlier triangle.
+
+1. **L = 30 and R = 34 decimal.** For (25,74) → (34,75) the first step on row 75 is at X 30. The return to (26,74) visits X 34 through 31 on row 75, stepping off on the tie at 30. The horizontal edge stays on row 74. If no earlier accepted row exceeded 75, the last span wrote X 30–33.
+2. **L = 7FFFFFFF and R = 80000000 hex.** An earlier face must have reached a higher row. The current polygon leaves that row untouched. The signed skip above explains why these two extreme values are legitimate here.
+
+Other endpoint pairs, a misaligned row or inconsistent width invalidate this joint reconstruction. The reader withholds the two-face scale comparison on a contradiction. Missing words leave the original counter test alone. Neither outcome proves that 607 and 608 belonged to different records. The Mac has no values for the four locals.
+
 ### Did an earlier upper clip finish?
 
 **Two surviving X words can rule out any earlier completed positive-limit upper X clip** under the assumptions below. This uses the archived dump, even without a heap. It tests the premise behind the [earlier-face connectivity check](CLIP_REPLAY.md#a-necessary-test-for-earlier-submitted-faces). It cannot assign activity to a particular draw or distinguish H1 and H2 by itself.
