@@ -1,0 +1,151 @@
+#include "profile_store.hpp"
+#include <algorithm>
+#include <charconv>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
+
+namespace pp::input {
+namespace {
+namespace fs = std::filesystem;
+constexpr std::string_view prefix = "pad-profile-";
+
+void require(bool ok, const char* reason) {
+    if (!ok) throw std::runtime_error(reason);
+}
+
+fs::path directory(const fs::path& root, std::uint64_t id) {
+    return root / (std::string(prefix) + std::to_string(id));
+}
+
+std::vector<std::uint64_t> generations(const fs::path& root) {
+    std::vector<std::uint64_t> ids;
+    for (const auto& entry : fs::directory_iterator(root)) {
+        const auto utf8 = entry.path().filename().u8string();
+        const std::string name(utf8.begin(), utf8.end());
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        const auto end = name.data() + name.size();
+        std::uint64_t id = 0;
+        const auto result = std::from_chars(name.data() + prefix.size(), end, id);
+        if (result.ec == std::errc{} && result.ptr == end && id &&
+            name[prefix.size()] != '0') ids.push_back(id);
+    }
+    std::sort(ids.rbegin(), ids.rend());
+    return ids;
+}
+
+std::string_view label(Action action) {
+    for (const auto& route : routes)
+        if (route.initial == action) return route.actionName;
+    if (action == Action::None) return "Unbound";
+    throw std::invalid_argument("Unsupported controller action");
+}
+
+// Detect accidental edits or partial data, not intended for authentication.
+std::uint32_t checksum(std::string_view bytes) {
+    std::uint32_t value = 2166136261u;
+    for (unsigned char c : bytes) value = (value ^ c) * 16777619u;
+    return value;
+}
+
+std::string encode(const ControllerProfile& p) {
+    p.validate();
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    stream << std::setprecision(std::numeric_limits<float>::max_digits10)
+           << "PP-Controller 1\n"
+           << "MoveDeadzone " << p.sticks.moveDeadzone << '\n'
+           << "LookDeadzone " << p.sticks.lookDeadzone << '\n'
+           << "Yaw " << p.sticks.yawPerSecond << '\n'
+           << "Pitch " << p.sticks.pitchPerSecond << '\n'
+           << "InvertY " << p.sticks.invertStickY << '\n'
+           << "Swap " << p.sticks.swapSticks << '\n';
+    for (std::size_t i = 0; i < routeCount; ++i)
+        stream << routes[i].name << ' ' << label(p.bindings[i]) << '\n';
+    const auto body = stream.str();
+    return body + "FNV1a " + std::to_string(checksum(body)) + "\n";
+}
+
+ControllerProfile readFile(const fs::path& file) {
+    require(fs::is_regular_file(fs::symlink_status(file)), "Missing profile file");
+    std::ifstream input(file, std::ios::binary);
+    char buffer[4097];
+    input.read(buffer, sizeof(buffer));
+    require(input.eof() && !input.bad(), "Profile unreadable or too large");
+    const std::string bytes(buffer, static_cast<std::size_t>(input.gcount()));
+    std::istringstream stream(bytes);
+    stream.imbue(std::locale::classic());
+    const auto field = [&](std::string_view key, auto& value) {
+        std::string name;
+        require((stream >> name >> value) && name == key, "Invalid profile field");
+    };
+    int version;
+    field("PP-Controller", version);
+    require(version == 1, "Unsupported controller profile version");
+    ControllerProfile p;
+    field("MoveDeadzone", p.sticks.moveDeadzone);
+    field("LookDeadzone", p.sticks.lookDeadzone);
+    field("Yaw", p.sticks.yawPerSecond);
+    field("Pitch", p.sticks.pitchPerSecond);
+    field("InvertY", p.sticks.invertStickY);
+    field("Swap", p.sticks.swapSticks);
+    for (std::size_t i = 0; i < routeCount; ++i) {
+        std::string name;
+        field(routes[i].name, name);
+        auto action = Action::Count;
+        if (name == "Unbound") action = Action::None;
+        for (const auto& route : routes)
+            if (route.actionName == name) action = route.initial;
+        require(ControllerProfile::allows(i, action), "Invalid saved action");
+        p.bindings[i] = action;
+    }
+    // Canonical re-encoding checks field order, checksum and end of file.
+    require(encode(p) == bytes, "Profile checksum or format mismatch");
+    return p;
+}
+} // namespace
+
+StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
+    const auto dir = directory(root, generation);
+    require(generation && fs::is_directory(fs::symlink_status(dir)), "Missing profile generation");
+    return {readFile(dir / "controls.txt"), generation};
+}
+
+ProfileScan scanProfiles(const fs::path& root) {
+    ProfileScan scan;
+    for (auto id : generations(root)) {
+        try {
+            scan.latest = loadProfile(root, id);
+            break;
+        } catch (const std::runtime_error&) {
+            ++scan.skipped;
+        } catch (const std::invalid_argument&) {
+            ++scan.skipped;
+        }
+    }
+    return scan;
+}
+
+StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile) {
+    const auto bytes = encode(profile);
+    const auto ids = generations(root);
+    const auto id = ids.empty() ? std::uint64_t{1} : ids.front() + 1;
+    require(id != 0, "Profile generation exhausted");
+    const auto dir = directory(root, id);
+    require(fs::create_directory(dir), "Profile generation already reserved");
+    const auto staging = dir / "controls.partial";
+    std::ofstream file;
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file.open(staging, std::ios::binary);
+    file << bytes;
+    file.close();
+    const auto checked = readFile(staging);
+    require(encode(checked) == bytes, "Controller profile readback failed");
+    fs::rename(staging, dir / "controls.txt");
+    return {checked, id};
+}
+} // namespace pp::input

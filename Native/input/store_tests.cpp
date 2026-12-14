@@ -1,0 +1,113 @@
+#include "profile_store.hpp"
+#include <chrono>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace pp::input;
+namespace fs = std::filesystem;
+
+namespace {
+void check(bool ok, const char* reason) {
+    if (!ok) throw std::runtime_error(reason);
+}
+template<class Operation>
+void rejects(Operation op) {
+    try { op(); } catch (const std::exception&) { return; }
+    throw std::runtime_error("Invalid operation succeeded");
+}
+void write(const fs::path& file, const std::string& bytes) {
+    check(!fs::exists(file), "Test path collision");
+    std::ofstream out;
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out.open(file, std::ios::binary);
+    out << bytes;
+    out.close();
+}
+std::string read(const fs::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    check(input.good(), "Missing test file");
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+void run(const fs::path& root) {
+    check(!scanProfiles(root).latest, "Unexpected profile");
+    ControllerProfile draft;
+    rejects([&] { saveProfile(root / "missing", draft); });
+    draft.bindings[0] = Action::Pause;
+    rejects([&] { saveProfile(root, draft); });
+    draft.bindings[0] = Action::None;
+    draft.sticks.lookDeadzone = std::numeric_limits<float>::quiet_NaN();
+    rejects([&] { saveProfile(root, draft); });
+    check(fs::is_empty(root), "Rejected draft wrote files");
+
+    const auto first = saveProfile(root, ControllerProfile{});
+    check(first.generation == 1, "First generation");
+    const auto original = root / "pad-profile-1" / "controls.txt";
+    const auto bytes = read(original);
+    check(bytes.find("South LegacyQ\n") != std::string::npos, "Missing named bindings");
+    draft.sticks = {.31111112f, .95f, 1079.775f, 0, true, true};
+    draft.bindings[3] = Action::Secondary;
+    std::swap(draft.bindings[firstSlot], draft.bindings[firstExtra]);
+    saveProfile(root, draft);
+    auto scan = scanProfiles(root);
+    check(scan.latest && scan.latest->generation == 2 && !scan.skipped, "Wrong generation after restart");
+    const auto& p = scan.latest->profile;
+    check(p.bindings == draft.bindings && p.sticks.swapSticks && p.sticks.invertStickY &&
+          p.sticks.moveDeadzone == draft.sticks.moveDeadzone && p.sticks.lookDeadzone == .95f &&
+          p.sticks.yawPerSecond == draft.sticks.yawPerSecond && p.sticks.pitchPerSecond == 0,
+          "Round trip changed data");
+
+    unsigned id = 2;
+    const auto corrupt = [&](const std::string& content, bool partial = false) {
+        const auto dir = root / ("pad-profile-" + std::to_string(++id));
+        check(fs::create_directory(dir), "Test collision");
+        write(dir / (partial ? "controls.partial" : "controls.txt"), content);
+        rejects([&] { loadProfile(root, id); });
+    };
+    corrupt(bytes, true); // interruption between readback and publication
+    corrupt(bytes.substr(0, bytes.size() / 2));
+    corrupt(bytes + "extra\n");
+    corrupt(std::string(4097, 'x'));
+    const auto change = [&](std::string before, std::string after) {
+        auto edited = bytes;
+        edited.replace(edited.find(before), before.size(), after);
+        corrupt(edited);
+    };
+    change("PP-Controller 1", "PP-Controller 2");
+    change("Yaw 180", "Yaw 181"); // valid value with stale checksum
+    change("Yaw 180", "Yaw 1081");
+    change("Swap 0", "Swap 2");
+    change("South LegacyQ", "South Pause");
+    change("South LegacyQ", "South Slot1");
+    change("South LegacyQ", "East LegacyQ");
+    change("LegacyQ", "Unknown");
+    scan = scanProfiles(root);
+    check(scan.latest && scan.latest->generation == 2 && scan.skipped == id - 2,
+          "Corruption masked previous generation");
+    const auto rollback = loadProfile(root, 1);
+    const auto saved = saveProfile(root, rollback.profile);
+    scan = scanProfiles(root);
+    check(saved.generation == id + 1 && scan.latest && scan.latest->generation == id + 1 &&
+          !scan.skipped && scan.latest->profile.bindings == ControllerProfile{}.bindings,
+          "Rollback publication");
+    check(read(original) == bytes && loadProfile(root, 2).profile.bindings == draft.bindings,
+          "Rollback damaged earlier files");
+    write(root / "pad-profile-18446744073709551615", "reserved");
+    rejects([&] { saveProfile(root, draft); });
+    check(scanProfiles(root).skipped == 1, "Overflow generation ignored");
+}
+} // namespace
+
+int main() {
+    try {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto root = fs::current_path() / ("profile tests " + std::to_string(stamp));
+        check(fs::create_directory(root), "Expected a fresh test directory");
+        run(root);
+        std::cout << "Controller profile readback and recovery passed in " << root << '\n';
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

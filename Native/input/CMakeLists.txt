@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(PreyInput LANGUAGES CXX)
 
-add_library(prey_input STATIC input.cpp controller.cpp)
+add_library(prey_input STATIC input.cpp controller.cpp profile_store.cpp)
 target_compile_features(prey_input PUBLIC cxx_std_17)
 target_include_directories(prey_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(WIN32)
@@ -62,3 +62,7 @@ add_test(NAME staged_routes COMMAND route_tests
 add_executable(profile_tests profile_tests.cpp)
 target_link_libraries(profile_tests PRIVATE prey_input)
 add_test(NAME controller_profiles COMMAND profile_tests)
+
+add_executable(store_tests store_tests.cpp)
+target_link_libraries(store_tests PRIVATE prey_input)
+add_test(NAME profile_storage COMMAND store_tests)
