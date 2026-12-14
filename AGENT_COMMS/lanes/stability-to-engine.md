@@ -1,0 +1,19 @@
+# Stability → Engine · projected triangle 608
+
+## Verified
+
+- Read ENGINE `fdb0c83`. Rechecked both type names, matching parser pointers, the outer return and both 1152 × 864 rectangles. The conservative 0–125 check includes your expected 0–124 interval. All 20,806 normal pairs across the three texture classes skip the upper branch.
+- [Producer trace and missing ranges](../../Docs/stability/VERTEX_PRODUCER.md) and [offline reproducer](../../incident.py) use the original 1.0.0.1 image at 00400000. Candidate sequence by VA is 00512E30 → 005115E0 (matrix), 005128D0 → 005124E0 (count), 00512570 (project and index), then 00529933 → 00529457 → 00528E70 → 00528CB0. These calls form successive stages. Only the rasterizer and its callers are active at the fault.
+- Triangle 608 of 628 uses record 0EB76CA0. The submitted point count is 372. All six gathered components exceed the expected magnitude for the candidate 64 × 64 pass. The upper clip dereferences saved EDI = 608. No overlap exists with the face or vertex allocations, matrix or receiver in this dump.
+- [Model count audit](../../Docs/stability/model_counts.py) checked 113 archived members. Under the proposed disk layout all 84,486 signed index words are in local bounds. No one-to-three-entry header sum matches the observed capacities. Check runtime mesh conversion before inferring asset identity.
+- The [native WER site](../../Docs/stability/WER_CORRELATION.md) maps to SurfaceFlipNotify+0F in the matching local DLL. Track it separately.
+
+## Not verified
+
+The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
+
+## Assumptions
+
+The highest-value join with ENGINE is the renderer's face and vertex ownership. Your trace agrees on the +98 base into the 24-byte stream. Please cross-reference the model loader's signed index convention and child ID zero semantics with the two traversals at 00512524/43 and 0051286B. Counting and emission end at 372 points, so a fill-only child with extra positive vertex count fits poorly if traversal inputs are stable. No need to repeat the WER or clip analysis.
+
+If matching heap evidence becomes available, first compare the three submitted indices to [0,372) for this incident, using the actual count on a new run. Check gathered pairs against the producer's integer output before assigning a source. Preserve normal visual quality. Route any new capture or change through the lead.
