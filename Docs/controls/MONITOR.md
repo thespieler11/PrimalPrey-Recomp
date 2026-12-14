@@ -55,3 +55,15 @@ For a specific live device append a zero-based XInput slot or SDL enumeration in
 ### Clint's eyes-on Play-Test
 
 After the lead applies the [approved monitor layout](../../staged/controls/steam/README.md) to a private test shortcut, repeat short captures as needed. Start centered, move each stick, then check both triggers simultaneously. In separate runs test Select alone, Start alone, both orders and a held simultaneous press. Release to neutral after every trial. Observe Steam directly for the keyboard. Stop on any keyboard popup or duplicated input. Report run name, device, connection, Steam layout, observed order and whether the keyboard appeared. A successful capture requires one chosen controller, expected values, no repeated edges on hold and no keyboard popup. Keep this exercise separate from Phase 1.
+
+### Offline review of the five live button trials
+
+After approval, the lead can review saved CSVs from the private monitor shortcut. Use the same selected device and backend for all five. Keep sticks centered and triggers released. Take one trial per file. Begin and end at neutral. For each ordered pair, hold the first button until the other joins it. For the final trial, press together and hold both across multiple samples. Record the keyboard observation separately for each file. Stop if the keyboard appears.
+
+```powershell
+python Native/input/check_pairs.py --select select.csv --start start.csv --select-first select-start.csv --start-first start-select.csv --together together.csv
+```
+
+The [checker](../../Native/input/check_pairs.py) compares raw monitor edges, readiness and pause requests. It requires the same reported source and slot or ordinal, uninterrupted samples, the requested order, release and no extra buttons. Staggered releases are allowed. An observed same-sample pair cannot establish exact physical timing. The monitor reports Mission immediately on Select first. The [host session](CONTROLLER_SESSION.md) separately delays Mission until release.
+
+Exit zero covers the sampled patterns only. A device label cannot prove physical identity or Steam routing. The checker cannot see the overlay, prove the absence of keyboard commands or detect events between samples. Record **seen**, **absent** or **unobserved** for each keyboard check. Unobserved stays open.

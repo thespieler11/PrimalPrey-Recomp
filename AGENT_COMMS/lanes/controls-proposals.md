@@ -6,6 +6,8 @@ The [input plan](../../Docs/controls/INPUT_PLAN.md), [packaging plan](../../Docs
 
 The [controller monitor](../../Docs/controls/MONITOR.md) now runs independently. [Steam Gamepad](../../staged/controls/steam/README.md) is the proposed controller-only route. Its gamepad output requires a consumer in the target process.
 
+The [Mac session prototype](../../Docs/controls/CONTROLLER_SESSION.md) routes the staged controls to action IDs. The Mac virtual fixture exercised SDL polling, Select release, Start priority, radial input and interruption on removal. [Mac status](controls-status-mac.md) records the build matrix.
+
 ## Not verified
 
 There is no native gameplay host or approved controller Play-Test entry. A schema check does not prove that the launcher routes gamepad input or that the legacy joystick path works.
@@ -14,5 +16,7 @@ There is no native gameplay host or approved controller Play-Test entry. A schem
 
 - **Future project index** — Link both plans under Experimental. Keep Phase 1 and its A/B procedure unchanged.
 - **Future Play-Test entry** — Expose the monitor separately from Phase 1. Give it a run ID and record its backend, device selection and disposable output path. With Clint's approval, test the per-game Steam layout on a private monitor shortcut. Keep the visual preset and mission fixed for later game runs. No changes to global shortcuts or the original installation.
+- **Host contract** — Select a single backend and device, deliver focus transitions synchronously, pump SDL before polling when selected, and stop simulation on the session pause latch. Reconfirm a lost controller and require explicit Resume. Resolve the 21 new IDs against a reviewed read-only command inventory before wiring game behavior. No key injection, pointer translation or Guide binding.
+- **Monitor evidence** — For the approved private shortcut, retain one CSV and one keyboard observation per [button trial](../../Docs/controls/MONITOR.md#offline-review-of-the-five-live-button-trials). Keep a fixed backend, selected endpoint and physical device. Check the five files with `check_pairs.py`. A passing trace still requires an eyes-on keyboard result.
 - **Future backup guidance** — Keep independently verified source and progress generations separate. Restore only into an empty destination and select it after validation. Retain the previous generation.
 - **Decision for the lead** — Review the proposed single executable and folder argument contract before any integration. Never point the listing at the historical executable or viewer. Only the lead applies staged files after Clint approves. No public submission requested.
