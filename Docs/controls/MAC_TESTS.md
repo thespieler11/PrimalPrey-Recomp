@@ -20,6 +20,8 @@ A second session picked synthetic XInput slot 3 while the SDL fixture selected i
 
 The paired trigger sweep now takes 24 steps per ramp to avoid sampling exactly on .40 or .55. A separate [adapter test](../../Native/input/tests.cpp) checks each threshold and the next lower value on both channels. The first active press codes were 141 and 18022, and the lowest held codes were 102 and 13107 for synthetic XInput and SDL respectively.
 
+The selected SDL driver recovered a quick LT squeeze and an RT hold at half travel. The recorder rejected hidden trigger transitions. During recovery the raw stick and LT channels remained visible while the host returned no gameplay frame. The [joint review](MONITOR.md#reviewing-the-complete-set) exercised 18 synthetic observations and rejected two sets from the same backend. Driver tests also exercised short Cancel versus Confirm, both Walk and Crouch toggles through the menu, and changing between attached controllers while paused.
+
 ## Not verified
 
 Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).
