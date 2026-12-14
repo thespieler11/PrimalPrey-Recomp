@@ -50,6 +50,10 @@ All 1,556 memory descriptors were checked for **any overlap**. Zero bytes cover 
 | 0F6C73AC–0F6C73AF | Renderer source-stream pointer |
 | 1159D310–115A1363 | Rasterizer instance, live table, limits and buffer fields |
 
+### Mac follow-up on recursive dimensions
+
+The [image follow-up](CHILD_PROJECTION.md) traces the child list back to a zero-based lookup and distinguishes two dimension sources. The limit is set from the root, while each producer invocation loads signed dimensions from its own record. Apply the numeric bound below only when the emitting record has the assumed dimensions. Inspect the emitting record alongside the indices if evidence becomes available.
+
 ### Numeric check
 
 Both scale getters at 00529F50/60 load 2.0 from 005C1630. The candidate producer scales by dimension minus 1.0 and clamps the normalized value to about 0.99. For 64 × 64 this gives at most about 124.74 before ordinary conversion. Even allowing rounding up to 125 leaves every component outside the range. The setter at 00529F70 would set the first clip limit to 127 for 64. Its actual stored value is missing.

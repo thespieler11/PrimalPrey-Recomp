@@ -25,8 +25,9 @@ BASE = 0x400000
 # Static candidate slots from incident.py. Runtime receivers are unknown.
 TABLES = {
     0x5C4AE4: {0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
-               0x288: 0x5124E0, 0x28C: 0x512570},
-    0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x20: 0x529F10,
+               0x284: 0x512BB0, 0x288: 0x5124E0, 0x28C: 0x512570},
+    0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
+               0x20: 0x529F10,
                0x24: 0x529F30, 0x28: 0x529933},
 }
 CALLS = ((0x528F08, 0x528CB0), (0x52946E, 0x528E70), (0x529A60, 0x529457),
@@ -35,8 +36,15 @@ CALLS = ((0x528F08, 0x528CB0), (0x52946E, 0x528E70), (0x529A60, 0x529457),
 WINDOWS = (
     ('edge helper through documented end', 0x528CB0, 0x528E63),
     ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),
+    ('vertical helper through upper coordinate copies', 0x528FE0, 0x529112),
     ('fill frame and call', 0x529457, 0x529473),
     ('gather and ordinal advance', 0x529933, 0x529A79),
+    ('child lookup by record key', 0x50A813, 0x50A846),
+    ('child list and shadow status', 0x50A9F2, 0x50AA47),
+    ('root eligibility, dimension stores and dispatch', 0x50AAAF, 0x50ABA9),
+    ('size setters, allocation, emit and bind', 0x512A09, 0x512AEC),
+    ('scale getters and size setters', 0x529F50, 0x529FC5),
+    ('prepass child selection', 0x512DAC, 0x512E07),
     ('count and child selection', 0x5124E0, 0x512570),
     ('projection and integer stores', 0x512570, 0x5126E8),
     ('face indices, cursor and child selection', 0x5126E8, 0x5128C8),
@@ -180,7 +188,23 @@ def inspect_image(pe, data, trace):
             if struct.unpack('<I', read_va(pe, data, table+slot, 4))[0] != dest:
                 raise ValueError(f'Table mismatch at {table:08X}+{slot:X}')
 
-    print('PE32 x86 header, three clip calls, two conversion calls and ten static slots match.')
+    for va, fmt, expected in (
+            (0x5FCE24, '<3I', (64, 32, 16)), (0x5C1630, '<f', (2.0,)),
+            (0x5C0EE0, '<d', (1.0,)), (0x5C0BF8, '<d', (0.0,)),
+            (0x5C5258, '<d', (0.99,)), (0x51262D, '<I', (0x3F7D70A4,)),
+            (0x512661, '<I', (0x3F7D70A4,))):
+        if struct.unpack(fmt, read_va(pe, data, va, struct.calcsize(fmt))) != expected:
+            raise ValueError(f'Projection constant mismatch at {va:08X}')
+    pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
+    imports = {(lib.dll.lower(), sym.name): sym.address
+               for lib in pe.DIRECTORY_ENTRY_IMPORT for sym in lib.imports}
+    thunk = decode(0x59B058, 0x59B05E)
+    if (len(thunk) != 1 or thunk[0].mnemonic != 'jmp'
+            or thunk[0].operands[0].type != X86_OP_MEM
+            or thunk[0].operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_ftol'))):
+        raise ValueError('Review the imported conversion at 0059B058')
+    print('PE32 x86 header, three clip calls, two conversion calls and 13 static slots match.')
+    print('Size table, projection constants and MSVCRT _ftol import match.')
     for site, dest in CALLS:
         print(f'{site:08X} calls {dest:08X}, return {site+5:08X}')
     listing(edge)

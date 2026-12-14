@@ -12,13 +12,14 @@
 
 - Resumed clean at `2f3ba44` on `mac/stability`. No inbox or manager note at intake. A fresh Spotlight query, reachable Git name/size check and local Data volume search found no matching EXE. The filesystem search emitted 286 diagnostics, so coverage is incomplete. The original ignored default path failed the image check before parsing.
 - Added [branch-aware ZF review](../../Docs/stability/CLIP_IMAGE.md#zero-flag-cross-check) to `clip_image.py --trace`. All 22 tests passed, including eight synthetic flag tests. Paths that exit the helper by RET end there. Unsupported paths are reported as incomplete.
-
 - The 18:01 manager inbox subsequently supplied `~/Projects/PP-bin/PrimalPrey.exe`. Verified the full SHA-256, header, direct calls and slots. [Capstone and Ghidra](../../Docs/stability/CLIP_IMAGE.md) agree on 145 instruction starts. Both upper operands select adjacent slots. The later one is beyond the reported crash. Self-XOR at `00528DB3` explains ZF=1 and EBX=0 independently of the limit. Corrected lower equality in the replay. All 25 tests passed including the private build.
+
+- [Traced child IDs and dimensions](../../Docs/stability/CHILD_PROJECTION.md). The resolver can emit zero for the first record. Count and prepass skip zero. Emission skips −1. The parent sets the limits and recursive projection reloads each child's own dimensions. Confirmed 13 slots, scale and clamp constants and the imported conversion. All 29 tests passed. No ordinary child size explains the six words. A fitted arithmetic example matches all six only under the stated conversion model.
 
 ## Not verified
 
-Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. No game launch, patch or gameplay evidence.
+Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. Actual child dimensions, conversion results and face indices remain unknown. The fitted example supplies no runtime evidence. No game launch, patch or gameplay evidence.
 
 ## Assumptions
 
-The stack values are from the recorded December frame. Next compare the parent size setters with the child projection inputs and the gather. Keep the EXE private. No settings or gameplay changes are proposed.
+The stack values are from the recorded December frame. Compare the emitting record’s dimensions and vertex range with the three face indices when available. Keep the EXE private. No settings or gameplay changes are proposed.
