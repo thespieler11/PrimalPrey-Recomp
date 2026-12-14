@@ -180,7 +180,7 @@ def box_translations(a, b):
     return span, candidates
 
 
-def box_report(a, b, prior=None):
+def box_report(a, b, prior=None, *, receiver=None):
     """Conditional tests without any old view, origin, extrema or reciprocal."""
     bounds = box_translations(a, b)
     if bounds is None:
@@ -191,8 +191,26 @@ def box_report(a, b, prior=None):
            'and is within a factor of two of each')
     yield (f'Active-box X allows at most {len(translations)} translations '
            f'from {min(translations):.9g} to {max(translations):.9g}')
+    if receiver:
+        try:
+            product = f32(receiver[2]*span)
+            possible = tuple(tx for tx in translations if f32(product+tx) == receiver[3])
+        except OverflowError:
+            possible = ()
+        if not possible:
+            yield 'Receiver X conflicts with active-box assumptions, withholding fallback'
+            return
+        yield f'If receiver residue is current, {len(possible)} active-box translations remain'
+        if len(possible) == 1:
+            yield f'Under both assumptions Tx={possible[0]:.9g}'
+            yield from axis_report((a, b, span, possible[0]))
+            if prior and not -1/128 < possible[0] < 1/128 + 2**-24:
+                yield f'Under both assumptions {prior} and 608 cannot share a 24-bit X scale'
+            return
+        translations = possible
+    premise = 'both assumptions' if receiver else 'that origin assumption'
     if prior and all(not -1/128 < tx < 1/128 + 2**-24 for tx in translations):
-        yield f'Under that origin assumption, {prior} and 608 cannot share a 24-bit X scale'
+        yield f'Under {premise}, {prior} and 608 cannot share a 24-bit X scale'
     # With several possible translations, use only coarse grids to keep the
     # source search bounded. Test each translation at its own binade break.
     widths = {tx: grid_width(tx) for tx in translations}
@@ -205,8 +223,8 @@ def box_report(a, b, prior=None):
             if any(source_witness((a, b, span, tx), scale) is not None
                    for tx, width in widths.items() if width == bits):
                 allowed.add(scale)
-    yield f'Active-box X retains {len(allowed)} rounded scales under that origin assumption'
+    yield f'Active-box X retains {len(allowed)} rounded scales under {premise}'
     if not allowed:
-        yield 'No common X dimension under the active-box, origin and 24-bit assumptions'
+        yield f'No common X dimension under {premise} and the 24-bit active-box model'
     else:
         yield from scale_ranges(allowed)

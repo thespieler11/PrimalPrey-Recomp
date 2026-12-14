@@ -112,6 +112,30 @@ For u = 2⁻²⁴, the sum of the two product errors is bounded by 3u × |a × S
 
 For the synthetic [−4200,−4179] box, all six candidate translations failed the X test. For [−4600,−4577] one rounded scale survived even though Tx = 200 alone would exclude it. I checked the bound against 6,000 seeded forward evaluations covering both signs, adjacent endpoints, origins outside the box and factor-of-two ties. These examples do not describe observed positions.
 
+### Recover X from a receiver point
+
+**A second way to recover Tx needs neither the old origin nor any XMM registers.** Look for `Receiver X cancellation gives Tx` in the same incident command. This checks one source and its projected X from the geometry receiving the shadow. That geometry need not belong to the actor. The receiver and emitter use the same matrix pointer under the reviewed dispatch. These are conditional checks on overwritten stack space and shared globals.
+
+**First require evidence of a completed receiver loop.** Slot +264 collects receiving faces after the root resets +214 at 0051307B. At 00511D1A, 00511E3D, 00511F97 and 00512104 the collector calls +290. Table 005C4AE4 maps that slot to 00510820. This method rejects an old count **above** 1E2 hex and otherwise increments it, admitting up to **483 decimal** entries of 32 bytes. The cap is unrelated to the 628 faces of the shadow caster.
+
+At 0051317E the call through +26C uses two arguments. From 001AFB18 subtract the arguments, return, 1C hex locals and four saves to get **001AFAE0**. Require saved EDI = 0, ESI = root and EBX = parser at +0, +4 and +C. The later call reuses 001AFB04 for its return, overwriting the old receiver count. The 64-row table ends below these saves. The [reader](clip_receiver.py) instead reconstructs n from the following five words. In this table all multiplicative factors and increments are decimal. A and B are inferred starts of separate input and output allocations, never dereferenced.
+
+| December address | Parser +47268 = 1 | Parser +47268 = 2 |
+| --- | --- | --- |
+| 001AFAF0 | B + 36n − 30 | B + 36n |
+| 001AFAF4 | A + 32n − 12 | 32n |
+| 001AFAF8 | 32n | A + 32n − 12 |
+| 001AFAFC | B + 36n | B + 36n − 30 |
+| 001AFB00 | 3(n − 1) | 3(n − 1) |
+
+Each inner iteration advances the ID cursor by two and the source cursor by four from input offset eight. It runs three times. The outer updates at 0051235D–6E or 005124B6–C7 advance the record cursors by 32 and 36. The last base ID stays at three times the zero-based ordinal. These are two possible receiver data layouts, independent of the mode in the hunt setup packet. Require aligned, nonzero and nonoverlapping candidate ranges.
+
+**Then read binary32 x at 007AE5C0 and q at 007AE580.** At 005122A3 or 005123FC the source X goes to the first global. At 00512310 or 00512468 the point call uses root+DC. Require captured method 0079E0C4 = 005BB840. At 005BB87F the low two output components go to the second global. A zero count skips the loops entirely. The earlier 005130F2–F8 store uses this same output location for the X coefficient of projected Y, zero for the pure X rotation. The checker declines zero and non-normal samples, including a genuine zero result. A nonzero match alone cannot date the globals.
+
+For R = nearest-even binary32, check the former extrema and stored reciprocal S at 001AF9A0, 001AF988 and 001AF9C8. With p = R(x × S), the receiver requires q = R(p + Tx). When 4|q| ≤ |p|, the two addends have opposite signs and magnitudes within a factor of two. The difference is exactly representable. Require a binary32 Tx with **p + Tx = q exactly**. Otherwise do not use this inverse. A conflicting forward check against the origin reconstruction suspends the grid checks. Without the extrema the active-box fallback can still compare each possible translation with the receiver, subject to its extra origin assumption. An empty intersection is a conflict between premises. It does not exclude child dimensions.
+
+Ghidra and Capstone agreed on 687 new starts. P-code confirmed the signed limit and final cursor stores. The [tests](test_clip_receiver.py) advanced both layouts independently for every count 1–483, rejected 484 and tested 5,000 seeded cancellation cases. Synthetic x = −399, q = 0.5 and S = 0.5 gave Tx = 200 after removing the origin. Changing q to 0.75 with the old origin present suppressed the inference. No actual receiver sample was available.
+
 ### A second check in the exception context
 
 The earlier [AA observation](VERTEX_PRODUCER.md#numeric-check) is reason to check both save areas separately. The reader uses only the pinned **exception** context. In the 716-byte x86 layout, byte offsets in this paragraph are decimal. [Microsoft's context layout](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-wow64_context) and [SDK flags and sizes](https://raw.githubusercontent.com/microsoft/win32metadata/main/generation/WinSDK/RecompiledIdlHeaders/um/winnt.h) put the legacy save at 28 and the extension at 204. The [x86 minidump description](https://raw.githubusercontent.com/google/breakpad/main/src/google_breakpad/common/minidump_cpu_x86.h) specifies [FXSAVE layout](https://www.felixcloutier.com/x86/fxsave) there. The extension can contain another x87 control word, MXCSR at 228 and XMM0 starting at 364. The reader requires the appropriate flags (08 and 20 hex), rejects fill patterns and reports disagreements. The 24-bit projection model requires precision and rounding fields both zero. Other exception values warrant reviewing that assumption. They cannot establish the earlier precision.

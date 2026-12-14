@@ -482,6 +482,25 @@ def stack_x_axis(caller, captured):
         return None
 
 
+def receiver_axis(frame, sample):
+    """Check a second X translation without reading the former origin."""
+    from Docs.stability.clip_receiver import invert_receiver
+    builder, box, read = frame
+    try:
+        low, = read(builder+0x90, 'd')
+        high, = read(builder+0x78, 'd')
+        if (box[0] >= box[3] or low >= high or rounded(low) != low or rounded(high) != high):
+            return None
+        scale = rounded(1 / rounded(high-low))
+        if read(builder+0xB8, 'f') != (scale,):
+            return None
+        tx = invert_receiver(scale, *sample[2:])
+        if tx is not None:
+            return box[0], box[3], scale, tx
+    except (ValueError, OverflowError, ZeroDivisionError, struct.error):
+        return None
+
+
 def stack_translation(caller, captured):
     """Check the full SSE view against both axes, including corner seven."""
     try:
@@ -604,6 +623,7 @@ def projection_evidence(caller, captured, context, index, points, previous):
     """Return a checked source X transform only when corroborating checks permit it."""
     from Docs.stability.clip_axis import SSE_METHODS, axis_report, box_report, dispatch_check
     from Docs.stability.clip_axis import separates_previous
+    from Docs.stability.clip_receiver import receiver_sample
     matches, conflicts = dispatch_check(captured)
     print(f'Captured projection methods matching SSE setup {matches}/{len(SSE_METHODS)}')
     if conflicts:
@@ -624,13 +644,32 @@ def projection_evidence(caller, captured, context, index, points, previous):
     axis = stack_x_axis(caller, captured)
     frame = axis_frame(caller, captured)
     bounds = frame[1][0::3] if frame is not None else None
-    fallback = bounds if axis is None and stack is None and translation is None else None
-    if axis is None:
-        print('No independent X reconstruction from direction, origin, box and spans')
-    elif ((stack is not None and translation is None)
-          or (translation is not None and translation[0] != axis[3])):
+    sample = receiver_sample(caller, captured) if frame else None
+    if sample:
+        print(f'Candidate receiver loop branch {sample[0]}, {sample[1]} entries')
+        recovered = receiver_axis(frame, sample)
+        if recovered is not None:
+            print(f'Receiver X cancellation gives Tx={recovered[3]:.9g} if residue is current')
+            if axis is not None and axis != recovered:
+                print('Receiver and origin disagree, withholding grid checks')
+                return None
+            axis = recovered
+        elif axis is not None:
+            try:
+                result = rounded(rounded(sample[2]*axis[2])+axis[3])
+            except (ValueError, OverflowError):
+                result = None
+            if result != sample[3]:
+                print('Receiver and origin disagree, withholding grid checks')
+                return None
+            print('Receiver X agrees with origin, no independent inverse')
+    if ((stack is not None and translation is None)
+            or (axis is not None and translation is not None and translation[0] != axis[3])):
         print('Projection evidence conflicts, withholding grid checks')
-        axis = translation = None
+        return None
+    fallback = bounds if axis is None and translation is None else None
+    if axis is None:
+        print('No independent X reconstruction from surviving operands')
     else:
         print(f'Conditional pure X rotation, reciprocal span {axis[2]:.9g}, Tx={axis[3]:.9g}')
     if translation is not None or axis is not None or fallback is not None:
@@ -654,7 +693,7 @@ def projection_evidence(caller, captured, context, index, points, previous):
             prior_label = None
             if pairs == DECEMBER_PREVIOUS:
                 prior_label = 'last nonempty polygon' if ordinal is None else '607'
-            for line in box_report(*fallback, prior_label):
+            for line in box_report(*fallback, prior_label, receiver=sample):
                 print(line)
         if translation is not None:
             for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
@@ -934,7 +973,8 @@ def analyze(lab=LAB, heap=None):
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
     print('pure X rotation and matching SSE dispatch at projection. Missing cells cannot verify it.')
-    print('Only the four-word X reconstruction requires surviving origin and extrema.')
+    print('Receiver X needs current loop saves and unchanged global input and output.')
+    print('The independent inverse uses the two former extrema and reciprocal span.')
     print('X source tests also require the same marked vertices, box and source stream')
     print('at prepass and emission. Fitting ranges do not identify a live dimension.')
     print('The endpoint separation test needs both polygons inside the same source box,')

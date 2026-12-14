@@ -676,3 +676,26 @@ class AxisStackTests(TestCase):
         for addr in (0x1AFB30, 0x1AFB48):
             self.data[addr] = struct.pack('<6f', -33, 2, 1, -1, 6, 3)
         self.assertNotIn('608 must start a visit', self.report()[1])
+
+    def test_receiver_reconstruction_and_conflicts(self):
+        import struct
+        from test_clip_receiver import sample_data
+        self.data.update(sample_data())
+        self.assertIn('Receiver X cancellation gives Tx=200', self.report()[1])
+        self.data[0x7AE580] = struct.pack('<f', 0.75)
+        axis, text = self.report()
+        self.assertIsNone(axis)
+        self.assertIn('Receiver and origin disagree', text)
+        self.assertNotIn('child +22C', text)
+        self.data[0x7AE580] = struct.pack('<f', 0.5)
+        del self.data[0x1AF9B0]
+        self.assertEqual(self.report()[0], (-400, -398, 0.5, 200))
+        del self.data[0x1AF988]
+        axis, text = self.report()
+        self.assertIsNone(axis)
+        self.assertIn('Under both assumptions Tx=200', text)
+        self.assertIn('1 after binary32 box test', text)
+        self.data[0x7AE580] = struct.pack('<f', 0.75)
+        self.assertIn('withholding fallback', self.report()[1])
+        del self.data[0x1AFB00]
+        self.assertNotIn('Receiver X', self.report()[1])
