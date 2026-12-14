@@ -1,6 +1,6 @@
 """Offline queue arithmetic for the reviewed mode 2 and object submission paths."""
 from dataclasses import dataclass
-from struct import unpack_from
+from struct import pack, unpack_from
 
 from projection import BASE
 
@@ -77,6 +77,29 @@ class Entry:
     source: int | None = None
     part: int | None = None
     declared: int | None = None  # indexed +2, required when the producer store is unresolved
+
+
+def split_quads(texture, source, fraction, *, indexed, declarations=()):
+    """Expand one eligible +4734C slot using the stored split fraction at 004FD94D.
+
+    Return producer order. A later sort can separate records sharing the slot.
+    """
+    if type(indexed) is not bool or type(fraction) not in (int, float) or not 0 <= fraction <= 1:
+        raise ValueError("expected a known route and finite split fraction in [0, 1]")
+    fraction, = unpack_from("<f", pack("<f", fraction))
+    tags = []
+    if fraction < 1:
+        tags.append(1 if indexed else 0)
+    if fraction > 0:
+        tags.append(6 if indexed else 4)
+    if len(declarations) != (len(tags) if indexed else 0):
+        raise ValueError("one observed count per indexed quad required")
+    entries = tuple(Entry(texture, tag, 4, 6, source,
+                          declared=declarations[i] if indexed else None)
+                    for i, tag in enumerate(tags))
+    for entry in entries:
+        validate(entry, indexed)
+    return entries
 
 
 @dataclass(frozen=True)
