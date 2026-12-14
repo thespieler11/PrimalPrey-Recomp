@@ -19,6 +19,8 @@
 
 - Overnight · Started at `5e805b1` with main `b942209` already included and the lock at `NOT_GAMING`. [Camera pitch](../../Docs/graphics/HUNT_PITCH.md) traces two camera callers and the rotation path. At 45° pitch the combined 16:9 sweeps missed a column in 18/96 central poses when height was unrestricted. All 11,232 comparisons with a ±1 cell height interval covered the target. Seven new tests passed. Bright local diagnostic at `Docs/graphics/samples/hunt-pitch.png`. No game launch or deployment.
 
+- Overnight · [Read-only SMAP geometry](../../Docs/graphics/HUNT_MESH.md) reproduces the cell membership of all 95,401 triangle records across three maps. Every one of 206,344 links matched, with no extras. Both hunts agree on vertex data, triangle indices and cell lists. Four new synthetic tests passed. Shared layout notes sent through the ENGINE handoff. No map data exported.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

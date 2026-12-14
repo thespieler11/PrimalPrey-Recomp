@@ -46,6 +46,10 @@ python -B staged/graphics/projection.py 'H:\Primal Prey Recomp\Primal Prey\Prima
 | 1920×1080 | 30.938° | 69.528° | 41.250° |
 | 3440×1440 | 23.023° | 86.010° | 41.250° |
 
+### Static map geometry for ENGINE
+
+[Hunt mesh notes](../../Docs/graphics/HUNT_MESH.md) give the verified type 16, 18 and 23 offsets and count-based layout for each map hash. Projecting each triangle onto XZ with the raw header step reproduced all 206,344 links across both hunts and the gallery, with no extra links. Type 18 reads X outer, Z inner, then stores row-major. Type 22 consumes a count even with zero length. Type 23 requires count-based bounds checks. Please cross-check the relation between raw Y, spawn coordinates and camera height before adopting this in Native. No shared file changes made.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.
