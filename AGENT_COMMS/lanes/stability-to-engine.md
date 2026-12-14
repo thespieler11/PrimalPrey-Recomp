@@ -2,7 +2,9 @@
 
 ## Verified
 
-- [Parent geometry](../../Docs/stability/EVE_ATTACHMENT.md#can-a-valid-parent-face-collapse-during-interpolation) clears the first normalization for all 594 candidate parent faces and 8,633,790 frame-pair intervals under the stated model. The [attachment record](../../Docs/stability/EVE_REGISTRATION.md#where-the-face-and-weights-come-from) goes through 005C44D4 slots +68, +9C, +AC. Check parent +60 face selection on the **child descriptor** separately from combined ordinal 608.
+- [Scale binding](../../Docs/stability/EVE_REGISTRATION.md#what-selects-the-scale-and-group) found 16.0 in dump global 005ED758. All 20 +18 slots use 0040B381. Normal selects parent group 2 and child group 0 in the archive. The Gastonia Size property would initialize object +E4 between 0.90 and 1.30.
+
+- [Parent geometry](../../Docs/stability/EVE_ATTACHMENT.md#can-a-valid-parent-face-collapse-during-interpolation) clears the first normalization for all 594 candidate parent faces and 8,633,790 frame-pair intervals under the stated model. The [attachment record](../../Docs/stability/EVE_REGISTRATION.md#where-the-face-and-weights-come-from) goes through 005C44D4 slots +68, +9C, +AC. Check the parent face index at child descriptor +60 separately from combined ordinal 608.
 
 - [Registration follow-up](../../Docs/stability/EVE_REGISTRATION.md) traced 005C4CEC to the mode-2 insertion wrapper. The flag-3 cell callback and the parent array both use object +24 virtual dispatch. Fifteen of 20 reviewed tables return the base descriptor at object +110 through 0040B584. Object +E4 feeds descriptor +48. The identity control with the same saved local matrix put 0/27 marked points inside the saved box.
 
@@ -26,6 +28,8 @@
 The model, three live indices, renderer object fields, first bad write, exact actor switch and any earlier focus transition remain unknown. No source symbol names, executable edits, instrumentation or gameplay results are implied.
 
 ## Assumptions
+
+If the unchanged Gastonia Size, identity root and scale cancellation tests apply, prioritize **child record +22C in 5F505B42–5F505BC0** and final X 7E5A6880. This interval is a prediction for this incident. Compare the live parent +E4, +1D8, +3A0 and +3A4 before excluding the other X scales. Do not confuse instance +B8 with queue dimensions.
 
 For an earlier match, distinguish a remaining top-level node from a prior nested submission. The former needs a different transform or a failed identity-control assumption. Check child descriptor +60 from input +B4 and +24/+28 from +A4/+A8 at 004BF4BC–E5. A zero pair becomes roughly (0.001, 0), still taking the fallback. These stores follow the parent +44 call. No runtime attachment or failed removal established.
 

@@ -80,7 +80,14 @@ def check(data):
         if entry.forwarder or entry.address != 0xA0B30:
             raise ValueError('Review conversion entry')
         code = pe.get_data(entry.address, 0x27)
+        draw, = (s for s in pe.DIRECTORY_ENTRY_EXPORT.symbols if s.name == b'rand')
+        if draw.forwarder or draw.address != 0x5E300:
+            raise ValueError('Review scale draw entry')
+        tail = pe.get_data(draw.address+0x18, 9)
     decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    if [(i.mnemonic, i.op_str) for i in decoder.disasm(tail, draw.address+0x18)] != [
+            ('and', 'ecx, 0x7fff'), ('mov', 'eax, ecx'), ('ret', '')]:
+        raise ValueError('Review scale draw mask')
     instructions = list(decoder.disasm(code, entry.address))
     if ([i.mnemonic for i in instructions] !=
             'push mov add wait fnstcw wait mov or mov fldcw fistp fldcw mov mov leave ret'.split()

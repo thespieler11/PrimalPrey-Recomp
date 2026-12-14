@@ -64,6 +64,26 @@ The record and the constructor argument have separate roles. With a nonnull firs
 
 For the proposed 594-face parent, a valid signed +60 is **0 through 593** on this route. It indexes the parent's 36-byte face records. **608** is the later ordinal in the combined emitted list, with a 12-byte stride. They need separate validation. The [blend check](EVE_ATTACHMENT.md#can-a-valid-parent-face-collapse-during-interpolation) covers every candidate parent face without assuming a particular index.
 
+### What selects the scale and group?
+
+**The crash dump holds 16.0 at 005ED758.** The disk initializer there is 8.0. The parser setup supplies a concrete source of 16.
+
+* 004812A7–C4 allocates 473A0 hex bytes and calls 004DB710. The constructor installs table 005C4AE4 at 004DBB5C. Before publishing the parser, 004812EA–F8 passes 16.0 from 005C2A18 to slot +B0. Its target 00513920 writes parser +A4.
+* 00481310 calls 004709AA. It publishes the pointer at 0078EFC8 +10 before installing callback 00424F10. The other direct caller at 00405C11 passes null.
+* 0047ACA7–B3 retrieves that pointer via 0047094F and 00408DB0. On the success path 0047AF77–80 copies parser +A4 to the global. The dump has the pointer 0F680048 but lacks 0F6800EC, so only the destination value is available. Parser +A4 belongs to a different structure from the attachment record.
+
+The [published pointer and two frame copies](DISPLAY_RECOVERY.md) at 0078EFD8, 001AFC98 and 001AF810 all equal 0F680048. This ties the parser lookup to the saved renderer address. It cannot date the model bindings.
+
+All 20 candidate tables share +18 → 0040B381. On a nonnull input, 0040B402/41A stores the model at object +12C and descriptor +0. The first lookup at 0040B437 uses 005EDA04 (`Normal`). On failure it tries 005ED9FC (`Camera`). 00517840 searches with `_stricmp`, and 00517D20 checks the index before writing instance +10. From the pinned archive the only Normal matches are **parent group 2 and child group 0**. Neither candidate has a Camera match. Both lookup paths converge at 0040B4E6, which passes the global to 00517930 for instance +B8. This agrees with the child's scratch scale if the child descriptor factor is one. It gives a conditional parent attachment ratio of 1/16 with the unit frame numerator.
+
+The parent descriptor has a separate scale source. Under table 005C1EA4 the +90 method 00449BA1 does the following.
+
+1. At 00449BF6–C0F it uses 00418E90 with limits 0 and 1. The reviewed x86 MSVCRT `rand` export masks the result with 7FFF. Division by 32767 gives an interpolation fraction at object +1D4.
+2. At 00449F63–76 it requests `Size` through 0044E875 and divides by 100. The property getter reaches a virtual call at 0044EC74. The nonempty path uses `strtok` and `atof`. The selected pair depends on object +1C0 and a comparison to 18 decimal. All four pairs in the archived Gastonia block of `Dinosaurs.sss` are 90 to 130. At 0044EB92–BAD the result is low + (high − low) × fraction.
+3. 00449F86 passes the result to 0040E986, writing object +E4. The getter 00425A70 reads it back for +1D8 and +3A0. The base +24 method uses +E4 for descriptor +48. A later +60 update at 0044AFCA–B009 subtracts +3A4 if current scale exceeds +3A0. The initial +3A4 at 00448E8E is about 0.01. The target +3A0 itself can change at 0044BF7B–FD8.
+
+Run the existing `--selection`, image and runtime checks below. The [reader](clip_attachment.py) checks the script digest, object and size pairs, then evaluates each 15-bit input with 24-bit nearest rounding. The initial scale range is **0.89999998 to 1.29999995**. This is a conditional lookup by matching object and model names. No script or model data was extracted to disk.
+
 ### Independent submission control
 
 The [stream reader](clip_stream.py) composed the captured local matrix with identity, then applied the reviewed loader axes and SSE point order to all 27 marked child positions. None lay inside the saved XYZ box. The control uses neither the fitted dimension pair nor the empty-tag x87 values. Both previously fitted incoming transforms still reproduce the six corner inputs and 16 preceding child rejections.
@@ -82,5 +102,11 @@ python -B -m unittest discover -s Docs/stability -p 'test_*.py'
 No runtime class, registration history, duplicate key, child ID, face attachment, weights or dimension words were recovered. A failed registration or removal is a possibility, not a finding. The immediate [saved ordinal fault](DECEMBER_CAUSE.md) and the predicted closing-edge failure at 00528DDF remain separate from the question of how the coordinates arose. No game execution, visual change or fix.
 
 ## Assumptions
+
+With the [scale cancellation assumptions](EVE_ATTACHMENT.md#assumptions), a correctly resolved Gastonia property and unchanged initial scale, only **Kx = 1599101824** intersects the three incoming X intervals. The two negative cases need at least 1.31869 and 9.27734 respectively. The positive case includes 6,003 of 32,768 draws in its outward-rounded interval (26765 through 32767). This is a filter, not a probability or a recovered draw. An update that only decreases a positive scale within the initial upper limit preserves the negative-case exclusion. An override, a different object or a non-unit incoming packet requires rechecking it.
+
+At 00512678/684 the signed child +22C value enters the subtraction exactly before rounding. The surviving Kx has spacing 128 and an odd significand, so both half-way endpoints round away. The resulting conditional raw range is **5F505B42–5F505BC0** inclusive (127 integers), and the [final X prediction](EVE_LAST_VERTEX.md) is **7E5A6880**. An ordinary value of 16 in +B8 would be consistent with this transform. It cannot explain the enormous +22C dimension by itself. Neither raw field is confirmed for the parent or child instance at submission.
+
+As a check on possible reuse, none of the 93 loaded module spans in dump stream 4 intersects that numeric range. A leftover address into one of those images would therefore fail the conditional X test. Stream 5 covers no address in the interval, and there is no stream 16 memory map. This says nothing about unrecorded allocations or non-pointer data.
 
 With the same uncached local transform, an intact identity packet, the candidate's marked vertices and the same prepass box, an earlier top-level copy cannot be the source of those marked positions. A different local transform, cached matrix, earlier **nested** submission or changed stream breaks that inference. An earlier ID still needs the [surface retention evidence](EVE_QUEUE.md#how-many-surfaces-were-already-occupied) under the stable scan. Prioritize an actual descriptor +60/+62 and +24/+28 comparison, then the parent +E4 and the child's independent dimension fields. Do not substitute the registration flag for a successful list lookup.

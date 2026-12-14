@@ -2,7 +2,7 @@
 from struct import pack
 from unittest import TestCase
 
-from Docs.stability.clip_attachment import attachment_report, endpoints, records
+from Docs.stability.clip_attachment import attachment_report, endpoints, initial_scale, records
 
 
 def synthetic(kind, flags=8):
@@ -18,11 +18,21 @@ def synthetic(kind, flags=8):
 
 
 class AttachmentTests(TestCase):
+    def test_scale_endpoints_and_lower_threshold(self):
+        self.assertAlmostEqual(initial_scale(0), 0.9)
+        self.assertAlmostEqual(initial_scale(32767), 1.3)
+        self.assertLess(initial_scale(26764), 1.22673)
+        self.assertGreater(initial_scale(26765), 1.22673)
+        with self.assertRaises(ValueError):
+            initial_scale(32768)
+
     def test_fixed_order_after_merge_and_coordinate_conversion(self):
         for kind in (1, 2):
-            self.assertEqual(list(records(synthetic(kind))),
+            names = []
+            self.assertEqual(list(records(synthetic(kind), names)),
                              [(0, 0, (2, 1, -1), (2, 1, -4)),
                               (0, 1, (2, 1, -6), (2, 1, -4))])
+            self.assertEqual(names, [b''])
             self.assertEqual(list(records(synthetic(kind, 0))), [])
 
     def test_ties_and_malformed_topology_stop_the_check(self):

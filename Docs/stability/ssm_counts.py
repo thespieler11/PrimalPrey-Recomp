@@ -64,7 +64,7 @@ def source(data):
     return (nv, nf), invalid, faces, c
 
 
-def prepare(data, faces, c, *, hidden_masks=None, group_flags=None):
+def prepare(data, faces, c, *, hidden_masks=None, group_flags=None, group_names=None):
     """Return counts and grouped ID triples in modeled emission order."""
     kind, _, nv, nf, skins, frames, animations, groups, properties = struct.unpack_from(
         '<9h', data, 4)
@@ -104,7 +104,9 @@ def prepare(data, faces, c, *, hidden_masks=None, group_flags=None):
         if flags & 0x400:
             flagged.add(group)
         c.take(4)
-        c.name()
+        name = c.name()
+        if group_names is not None:
+            group_names.append(name)
         for _ in range(c.count()):
             c.take(2)
             c.name()

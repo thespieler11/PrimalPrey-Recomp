@@ -1,11 +1,45 @@
 """December attachment scratch comparison. Only summary counts leave the reader."""
 from hashlib import sha256
 from math import isfinite, sqrt
+import re
 from struct import Struct, pack, unpack_from
 
 from .clip_projection import f32
 from .clip_selection import ROOT_MEMBER, MEMBER
 from .ssm_counts import prepare, source
+
+
+SIZE_SCRIPT = '31c36b1150025d58370634e933f4b95196f50f60209d9b0d577c8e42e3586f6b'
+
+
+def initial_scale(draw):
+    """00418E90, 0044EB92 and 00449F76 with nearest 24-bit operations."""
+    if not 0 <= draw <= 32767:
+        raise ValueError('Expected 15-bit draw')
+    return f32(f32(90+f32(40*f32(draw/32767)))/100)
+
+
+def size_report(archive, manifest):
+    name = 'Dinosaurs.sss'
+    if (archive.namelist().count(name) != 1 or manifest.get(name, '').lower() != SIZE_SCRIPT
+            or manifest.get('Home/models/animals/gastonia.SSM', '').lower() != ROOT_MEMBER):
+        raise ValueError('Review candidate parent and size script')
+    data = archive.read(name)
+    if sha256(data).hexdigest() != SIZE_SCRIPT:
+        raise ValueError('Different size script')
+    blocks = re.findall(rb'(?im)^object\s+gastonia:herbivore\s*\{([^{}]*)\}', data)
+    if len(blocks) != 1 or re.findall(rb'(?im)^\s*set\s+size\s+"([^"]+)"', blocks[0]) != [
+            b':'.join([b'00090:00130']*4)]:
+        raise ValueError('Review parent size ranges')
+    # Outward bounds from EVE_ATTACHMENT.md. Only the positive X case
+    # intersects the initial scale range. A later write breaks this test.
+    scales = [initial_scale(i) for i in range(32768)]
+    matches = sum(1.22673 <= x <= 1.31978 for x in scales)
+    kx = 1599101824
+    dimensions = [d for d in range(kx-128, kx+129) if f32(d-1) == kx]
+    return (f'Conditional Gastonia initial scale {min(scales):.8f}..{max(scales):.8f}, '
+            f'{matches}/{len(scales)} draws inside the rounded positive X interval, '
+            f'child +22C {min(dimensions):08X}..{max(dimensions):08X}')
 
 
 def anchor(point):
@@ -40,10 +74,10 @@ def endpoints(group, columns):
     return choices.pop()
 
 
-def records(data):
+def records(data, group_names=None):
     _, invalid, faces, cursor = source(data)
     flags = []
-    sizes, extra, groups = prepare(data, faces, cursor, group_flags=flags)
+    sizes, extra, groups = prepare(data, faces, cursor, group_flags=flags, group_names=group_names)
     if invalid or extra:
         raise ValueError('Review attachment preparation')
     kind, _, nv, _, skins, frames, _, ng, _ = unpack_from('<9h', data, 4)
@@ -79,6 +113,10 @@ def attachment_report(archive, manifest, captured):
     listed = [n for n in archive.namelist() if n.lower().endswith('.ssm')]
     if len(names) != 113 or sorted(names) != sorted(listed):
         raise ValueError('Review December attachment census')
+    keys = [captured(a, 8).split(b'\0', 1)[0].lower() for a in (0x5EDA04, 0x5ED9FC)]
+    global_scale, = unpack_from('<f', captured(0x5ED758, 4))
+    if keys != [b'normal', b'camera'] or global_scale != 16:
+        raise ValueError('Review December binding defaults')
     local, joint = [], []
     tags = total = 0
     candidates = {ROOT_MEMBER: [], MEMBER: []}
@@ -87,7 +125,8 @@ def attachment_report(archive, manifest, captured):
         digest = sha256(data).hexdigest()
         if digest != manifest[name].lower():
             raise ValueError('Attachment archive hash mismatch')
-        for group, frame, near, far in records(data):
+        group_names = []
+        for group, frame, near, far in records(data, group_names):
             tags += int(frame == 0)
             total += 1
             first, second = pack('<3f', *near), pack('<3f', *far)
@@ -99,6 +138,10 @@ def attachment_report(archive, manifest, captured):
                 candidates[digest].append((group, first, second))
                 if any(f32(sqrt(squared(near, far, r, length=True))) != 1 for r in (f32, float)):
                     raise ValueError('Review candidate length')
+        if digest in candidates:
+            hits = [[i for i, g in enumerate(group_names) if g.lower() == k] for k in keys]
+            if hits != ([[2], []] if digest == ROOT_MEMBER else [[0], []]):
+                raise ValueError('Review candidate binding keys')
     for digest, group, count in ((ROOT_MEMBER, 2, 171), (MEMBER, 0, 1)):
         rows = candidates[digest]
         if len(rows) != count or len(set(rows)) != 1 or rows[0][0] != group:
@@ -106,6 +149,8 @@ def attachment_report(archive, manifest, captured):
     _, near, far = candidates[ROOT_MEMBER][0]
     return [
         f'Attachment census: {len(names)} members, {tags} groups, {total} frame records',
+        size_report(archive, manifest),
+        f'005ED758 at fault {global_scale}, unique Normal groups 2 and 0, no Camera group',
         f'007AEAF0 near matches: {len(local)}, unique predicted child: {local == [MEMBER]}',
         f'007AE440 and 007AE400 joint matches: {len(joint)}, outside pair: '
         f'{len(joint) == 1 and joint[0] not in candidates}',

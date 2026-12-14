@@ -154,3 +154,7 @@ Live face selection, record contents, second normalization and projection dimens
 ### Assumptions
 
 Applies to valid candidate faces and convex two-frame blends under the saved precision. Next check the scale source. The 00449F86 setter receives the result of a Size lookup divided by 100.
+
+Follow-up to 85837bc. Verified the dump global 005ED758 is 16, the two archive group keys match and all four Gastonia Size ranges are 90–130. Both readers, selection, image, runtime, replay and 162 tests passed. Under the [documented binding assumptions](../../Docs/stability/EVE_REGISTRATION.md#assumptions), only the positive X case survives the initial scale cap. The actual draw, later setters and missing heap words remain unverified. Started tracing the global's source to 0078EFD8 → 0F680048. Its +A4 is absent. Next check the source's initialization and later writes against the binding order.
+
+The parser setup passes 16 to +B0 before publishing the pointer. Both frame copies and the global agree on the parser. The conditional X interval misses all 93 loaded module spans. Next check whether the two fitted orientations still pass with scale restricted to the script's discrete draws. Nearest draws to the printed first-row norms are 30583 and 30576. These are numerical starting points only.

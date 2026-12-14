@@ -517,6 +517,9 @@ def inspect_image(pe, data, trace):
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
     imports = {(lib.dll.lower(), sym.name or sym.ordinal): sym.address
                for lib in pe.DIRECTORY_ENTRY_IMPORT for sym in lib.imports}
+    if tuple(imports.get((b'msvcrt.dll', name)) for name in
+             (b'strtok', b'atof', b'rand', b'_stricmp')) != (0x5C07A4, 0x5C07AC, 0x5C07B0, 0x5C07C4):
+        raise ValueError('Review size lookup imports')
     for va in (0x4F3630, 0x50D24C):
         size, store, call = decode(va, va+16)
         if (size.mnemonic != 'push' or size.op_str != '0xaf04'

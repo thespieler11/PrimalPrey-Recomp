@@ -79,7 +79,8 @@ def check_registration(decode, word):
     tables = (0x5C0F1C, 0x5C1510, 0x5C15A8, 0x5C1A3C, 0x5C1CCC, 0x5C1DBC, 0x5C1EA4,
               0x5C2024, 0x5C21C8, 0x5C264C, 0x5C26D8, 0x5C2B10, 0x5C43A0, 0x5C44D4,
               0x5C4620, 0x5C46FC, 0x5C479C, 0x5C485C, 0x5C493C, 0x5C4A3C)
-    if any((word(t+0x44), word(t+0x50), word(t+0x80)) != (0x40D46C, 0x40D7E4, 0x409C4A)
+    if any((word(t+0x18), word(t+0x44), word(t+0x50), word(t+0x80)) !=
+           (0x40B381, 0x40D46C, 0x40D7E4, 0x409C4A)
            for t in tables):
         raise ValueError('Review object list dispatch')
     callbacks = Counter(word(t+0x24) for t in tables)
@@ -94,6 +95,55 @@ def check_registration(decode, word):
             if sites.get(pc) != instruction:
                 raise ValueError(f'Review registration site {pc:08X}')
 
+    if (word(0x5ED758), word(0x5C2A18), word(0x5C4AE4+0xB0)) != (
+            0x41000000, 0x41800000, 0x513920):
+        raise ValueError('Review image model scale')
+    verify(0x4812A7, 0x481315, {
+        0x4812C4: 'call 0x4db710', 0x4812EA: 'mov eax, dword ptr [0x5c2a18]',
+        0x4812EF: 'push eax', 0x4812F8: 'call dword ptr [edx + 0xb0]',
+        0x481309: 'call 0x47094f', 0x481310: 'call 0x4709aa'})
+    verify(0x4DB710, 0x4DBB62, {0x4DBB5C: 'mov dword ptr [esi], 0x5c4ae4'})
+    verify(0x513920, 0x51392D, {0x513924: 'mov dword ptr [ecx + 0xa4], eax'})
+    verify(0x4709AA, 0x4709E6, {
+        0x4709BF: 'mov dword ptr [eax + 0x10], ecx', 0x4709CD: 'push 0x424f10',
+        0x4709E0: 'call dword ptr [edx + 0x1f0]'})
+    verify(0x47ACA7, 0x47ACB6, {
+        0x47ACA7: 'call 0x47094f', 0x47ACAE: 'call 0x408db0', 0x47ACB3: 'mov dword ptr [ebp - 0x24], eax'})
+    verify(0x408DB0, 0x408DC8, {0x408DC1: 'mov eax, dword ptr [eax + 0x10]'})
+    verify(0x40B381, 0x40B4FA, {
+        0x40B39D: 'mov dword ptr [ebp - 8], 0x5ed9fc', 0x40B3A4: 'mov dword ptr [ebp - 0x10], 0x5eda04',
+        0x40B402: 'mov dword ptr [eax + 0x12c], ecx', 0x40B41A: 'mov dword ptr [eax], edx',
+        0x40B437: 'call 0x517840', 0x40B447: 'jle 0x40b482', 0x40B47B: 'call 0x517d20',
+        0x40B49D: 'call 0x517840', 0x40B4E1: 'call 0x517d20',
+        0x40B4E6: 'mov eax, dword ptr [0x5ed758]', 0x40B4EB: 'push eax', 0x40B4F5: 'call 0x517930'})
+    verify(0x517840, 0x517892, {
+        0x51786A: 'mov ebx, dword ptr [0x5c07c4]', 0x517881: 'call ebx', 0x517888: 'je 0x5178bb'})
+    verify(0x517D20, 0x517D44, {0x517D3D: 'mov word ptr [ecx + 0x10], ax'})
+    verify(0x517930, 0x51793D, {0x517934: 'mov dword ptr [ecx + 0xb8], eax'})
+    verify(0x47AF77, 0x47AF86, {
+        0x47AF7A: 'mov edx, dword ptr [ecx + 0xa4]', 0x47AF80: 'mov dword ptr [0x5ed758], edx'})
+    # The candidate parent's size setter and its descriptor callback.
+    if (tuple(word(0x5C1EA4+slot) for slot in (0x24, 0x60, 0x90)) !=
+            (0x40B584, 0x44A9A7, 0x449BA1)
+            or (word(0x5F2A28), word(0x5C1F64)) != (0x657A6953, 0x42C80000)
+            or (word(0x5C10F8), word(0x5C10FC)) != (0, 0x40DFFFC0)):
+        raise ValueError('Review parent scale constants')
+    verify(0x418E90, 0x418EE3, {
+        0x418EB0: 'call dword ptr [0x5c07b0]', 0x418EC3: 'fdiv qword ptr [0x5c10f8]'})
+    verify(0x449BA1, 0x449FBA, {
+        0x449BF6: 'push 0x3ff00000', 0x449BFB: 'push 0', 0x449BFD: 'push 0', 0x449BFF: 'push 0',
+        0x449C01: 'call 0x418e90', 0x449C0F: 'fstp dword ptr [eax + 0x1d4]',
+        0x449F63: 'push 0x5f2a28', 0x449F6E: 'call 0x44e875', 0x449F76: 'fdiv dword ptr [0x5c1f64]',
+        0x449F86: 'call 0x40e986', 0x449F91: 'call 0x425a70', 0x449F9C: 'fstp dword ptr [eax + 0x1d8]',
+        0x449FB4: 'mov dword ptr [ecx + 0x3a0], eax'})
+    verify(0x44E875, 0x44EBEA, {
+        0x44E8EB: 'call 0x44ebea', 0x44E986: 'call dword ptr [0x5c07a4]',
+        0x44E999: 'call dword ptr [0x5c07ac]', 0x44EB95: 'fsub dword ptr [ebp - 0x114]',
+        0x44EBA1: 'fmul dword ptr [edx + 0x1d4]', 0x44EBA7: 'fadd dword ptr [ebp - 0x114]'})
+    verify(0x40E986, 0x40E9A6, {0x40E99A: 'mov dword ptr [eax + 0xe4], ecx'})
+    verify(0x44AFCA, 0x44B00E, {
+        0x44AFDB: 'fcomp dword ptr [ecx + 0x3a0]', 0x44AFE6: 'jne 0x44b00e',
+        0x44AFF9: 'fsub dword ptr [edx + 0x3a4]', 0x44B009: 'call 0x40e986'})
     verify(0x413C0C, 0x413D15, {
         0x413C40: 'call 0x410aa0', 0x413C4C: 'jne 0x413d04',
         0x413CB8: 'push 3', 0x413CD5: 'call dword ptr [edx + 0x20c]',
