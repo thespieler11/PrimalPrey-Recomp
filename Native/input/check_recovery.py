@@ -14,11 +14,15 @@ SOUTH = 1
 WAIT, PICK = "wait", "pick"
 
 
+def parse_rows(stream):
+    reader = csv.DictReader(stream, strict=True)
+    require(reader.fieldnames == COLUMNS, "unexpected host recording header")
+    return list(reader)
+
+
 def _read_rows(path):
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        reader = csv.DictReader(stream, strict=True)
-        require(reader.fieldnames == COLUMNS, "unexpected host recording header")
-        return list(reader)
+        return parse_rows(stream)
 
 
 def read_capture(path):
@@ -35,7 +39,7 @@ def gesture(row):
     return int(row["buttons_hex"], 16)
 
 
-def order_problem(groups):
+def expected_order(groups):
     # The same order drives both acceptance and explanations of short traces.
     expected = [
         (WAIT, "initial wait"), (PICK, "first pick"), (0, "neutral after pick"),
@@ -48,6 +52,11 @@ def order_problem(groups):
     ]
     if len(groups) > 7 and groups[7][0] in (SELECT, START):
         expected.insert(7, (groups[7][0], "staggered release"))
+    return expected
+
+
+def order_problem(groups, *, allow_short=False):
+    expected = expected_order(groups)
     labels = {WAIT: "no selection", PICK: "pick", SOUTH: "south", 0: "neutral",
               SELECT: "Select", START: "Start", BOTH: "both"}
     for i, (key, group) in enumerate(groups):
@@ -55,7 +64,7 @@ def order_problem(groups):
         if key != target:
             when = int(group[0]["elapsed_us"]) / 1e6
             return f"at {when:.3f} s expected {stage}, observed {labels.get(key, 'other buttons')}"
-    if len(groups) < len(expected):
+    if not allow_short and len(groups) < len(expected):
         return f"ended awaiting {expected[len(groups)][1]}"
     return None
 
@@ -86,7 +95,7 @@ def partial_progress(path):
             f"selection losses {losses}, unpauses {resumes}, Mission samples {missions}, {detail}")
 
 
-def check_sequence(rows, source):
+def _check_samples(rows, source):
     require(rows, "empty recovery recording")
     previous = -1
     device = None
@@ -128,17 +137,10 @@ def check_sequence(rows, source):
             mission = i
 
     groups = [(key, list(group)) for key, group in groupby(rows, gesture)]
-    problem = order_problem(groups)
-    require(problem is None, f"unexpected button or selection order, {problem}")
-    pair = groups[6][1]
-    overlap = int(pair[-1]["elapsed_us"]) - int(pair[0]["elapsed_us"])
-    require(overlap >= 1_000_000,
-            f"need one second of sampled Select and Start overlap, recorded {overlap / 1000:.3f} ms")
-    require(mission == len(rows) - len(groups[-1][1]),
-            "expected Mission on the first Select release after reconnect")
-    require(previous - int(rows[mission]["elapsed_us"]) >= 500_000,
-            "need half a second of quiet after Mission")
+    return groups, picks, mission
 
+
+def _check_host(groups):
     paused = True
     for group_index, (key, group) in enumerate(groups):
         if key in (WAIT, PICK, BOTH):
@@ -152,6 +154,45 @@ def check_sequence(rows, source):
             require((row["paused"], row["page"], row["frame"]) ==
                     (str(int(paused)), str(page), str(int(frame))),
                     f"at {row['elapsed_us']} us unexpected pause, menu or simulation tick")
+
+
+def _check_overlap(groups):
+    pair = groups[6][1]
+    overlap = int(pair[-1]["elapsed_us"]) - int(pair[0]["elapsed_us"])
+    require(overlap >= 1_000_000,
+            f"need one second of sampled Select and Start overlap, recorded {overlap / 1000:.3f} ms")
+    return overlap
+
+
+def before_disconnect(rows, source, phase):
+    """Return the next expected step while observing a growing run. No pass."""
+    groups, picks, mission = _check_samples(rows, source)
+    problem = order_problem(groups, allow_short=True)
+    require(problem is None, f"unexpected button or selection order, {problem}")
+    require(mission is None, "unexpected Mission before reconnect")
+    if picks and source == "XInput_live":
+        require(phase == f"slot_{picks[0]}", "initial slot changed before recovery")
+    expected = expected_order(groups)
+    loss = expected.index((WAIT, "selection loss"))
+    require(len(groups) <= loss, "selection already lost")
+    if len(groups) > 7:
+        _check_overlap(groups)
+    _check_host(groups)
+    return expected[len(groups)][1]
+
+
+def check_sequence(rows, source):
+    groups, picks, mission = _check_samples(rows, source)
+    problem = order_problem(groups)
+    require(problem is None, f"unexpected button or selection order, {problem}")
+    overlap = _check_overlap(groups)
+    previous = int(rows[-1]["elapsed_us"])
+    require(mission == len(rows) - len(groups[-1][1]),
+            "expected Mission on the first Select release after reconnect")
+    require(previous - int(rows[mission]["elapsed_us"]) >= 500_000,
+            "need half a second of quiet after Mission")
+
+    _check_host(groups)
     return picks, overlap
 
 

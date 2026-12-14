@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_recovery import COLUMNS, check_sequence, review
+from check_recovery import COLUMNS, before_disconnect, check_sequence, review
 
 
 def fixture(source, release):
@@ -79,6 +79,39 @@ class RecoveryTests(unittest.TestCase):
             rows[35]["buttons_hex"] = "10"
             with self.assertRaisesRegex(ValueError, "0.700 s expected Select first, observed Start"):
                 check_sequence(rows, "SDL_live")
+
+    def test_before_disconnect(self):
+        for source in ("SDL_live", "XInput_live"):
+            for release in ("", "10", "20"):
+                rows = fixture(source, release)
+                loss = next(i for i, row in enumerate(rows) if row["page"] == "1" and not row["device_id"])
+                for end in range(1, loss + 1):
+                    with self.subTest(source=source, release=release, end=end):
+                        stage = before_disconnect(rows[:end], source, "slot_0")
+                        self.assertEqual(stage == "selection loss", end > loss - 10)
+                        with self.assertRaises(ValueError):
+                            check_sequence(rows[:end], source)
+                with self.assertRaisesRegex(ValueError, "already lost"):
+                    before_disconnect(rows[:loss+1], source, "slot_0")
+                if source == "XInput_live":
+                    with self.assertRaisesRegex(ValueError, "initial slot"):
+                        before_disconnect(rows[:loss], source, "slot_1")
+                else:
+                    before_disconnect(rows[:loss], source, "sdl_1")  # process-local IDs
+                prefix = rows[:loss]
+                for step, key, value in (
+                    (35, "buttons_hex", "10"), (35, "source", "SDL_virtual"),
+                    (45, "paused", "0"), (46, "held_hex", "800"), (47, "rt", ".41"),
+                    (48, "lx", ".21"), (49, "frame", "1"), (50, "elapsed_us", "2000000"),
+                    (-1, "pressed_hex", "200"), (-1, "page", "1"), (-1, "wheel", "1")
+                ):
+                    changed = prefix.copy()
+                    changed[step] = dict(changed[step], **{key: value})
+                    with self.subTest(step=step, key=key), self.assertRaises(ValueError):
+                        before_disconnect(changed, source, "slot_0")
+                fast = [dict(row, elapsed_us=str(i * 19000)) for i, row in enumerate(prefix)]
+                with self.assertRaisesRegex(ValueError, "950.000 ms"):
+                    before_disconnect(fast, source, "slot_0")
 
     def test_no_substitutes(self):
         rows = fixture("XInput_live", "10")
