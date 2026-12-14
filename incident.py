@@ -1021,9 +1021,12 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
         for line in attachment:
             print(line)
         if parent_fit:
+            from Docs.stability.clip_envelope import Envelope
             from Docs.stability.clip_parent import parent_report
+            from Docs.stability.clip_stream import scratch
+            envelope = Envelope(scratch(captured), points, group, active[1], terms, prediction, triples)
             with zipfile.ZipFile(lab/'original.zip') as archive:
-                for line in parent_report(archive, ref, active[1], fits):
+                for line in parent_report(archive, ref, active[1], fits, envelope):
                     print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)

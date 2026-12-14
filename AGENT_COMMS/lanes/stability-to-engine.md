@@ -2,6 +2,8 @@
 
 ## Verified
 
+- The [expanded parent check](../../Docs/stability/EVE_PARENT.md) retained 93 combinations through all three widths and the X attachment check. None passed Z placement with convex weights on a stored frame. First check instance +68/+6C and +BC, then child descriptor +24/+28. The current nonzero gate alone does not establish weights in [0,1].
+
 - [Discrete draw controls](../../Docs/stability/EVE_STREAM.md#discrete-scale-and-parent-box) reproduced the child for 30583 and 30576. With those specific matrices and parent +B8 = 16, no stored parent frame matched both X and Y widths. The rounded face basis preserves orientation throughout the stored-frame census. Prioritize a positive determinant for an ordinary uncached positive-scale root.
 
 - [Scale binding](../../Docs/stability/EVE_REGISTRATION.md#what-selects-the-scale-and-group) found 16.0 in dump global 005ED758. All 20 +18 slots use 0040B381. Normal selects parent group 2 and child group 0 in the archive. The Gastonia Size property would initialize object +E4 between 0.90 and 1.30.

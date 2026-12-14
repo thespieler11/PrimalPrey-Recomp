@@ -172,3 +172,19 @@ No runtime draw, matrix, parent frame, dimensions or initiating write identified
 ### Assumptions
 
 Two visits, matching archive, local scratch and marks, common face attachment with parent +B8 = 16, stored frames and 1/128 error per endpoint. Next narrow the possible script draws using the final SSE point evaluation separately from matrix composition error.
+
+## EVE attachment position
+
+### Verified
+
+The [extended parent test](../../Docs/stability/EVE_PARENT.md) found 15 shared X translations and 288 conditional script draws. It checked the positive orientation without choosing a fitted draw. After X placement and all three widths, 93 combinations remained. None cleared Z placement. Closest gap 4.0101 against 0.25 allowed. The full parent reader, image, runtime, replay and 171 tests passed.
+
+### Not verified
+
+No actual draw, frame blend, weight range or stale dimension established. Wider exploratory margins admit additional cases. No game launch, new capture or fix.
+
+### Assumptions
+
+The result depends on the stated precision, positive scale and transform bounds, a stored frame, convex weights, and correct scratch and last-point attribution. Began checking blend candidates. Reading the first signed-word array in each of eight animation records as frame IDs gives 164 distinct adjacent pairs, all consecutive. Next verify the key layout against the loader before interpreting interpolation results.
+
+The image dispatch at 0051B798 checks the .FMF extension. The other path calls slot +8 at 0051B889. Constructor 00519010 installs 005C52BC, whose +8 points to 005195A0. Continue at that archive reader's animation array copies.

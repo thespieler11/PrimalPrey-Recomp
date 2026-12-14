@@ -51,7 +51,7 @@ def spans(points, inverse, incoming, factor):
         yield max(values)-min(values)
 
 
-def fit_spans(rows, faces, marks, box, fits, *, factor=16, error=1/128):
+def fit_spans(rows, faces, marks, box, fits, *, factor=16, error=1/128, envelope=None):
     """Each bound is per endpoint. Stop on the first incompatible axis.
 
     Also finish any comparison that could improve the best maximum error.
@@ -63,7 +63,10 @@ def fit_spans(rows, faces, marks, box, fits, *, factor=16, error=1/128):
         vertices = [(-y, z, x) for x, y, z in row]
         selected = [vertices[i] for i in marks]
         for face in faces:
-            inverse = inverse_rows(face_frame(*(vertices[i] for i in face)))
+            corners = [vertices[i] for i in face]
+            inverse = inverse_rows(face_frame(*corners))
+            if envelope is not None:
+                envelope.visit(selected, corners, inverse)
             for k, incoming in enumerate(fits):
                 worst = 0
                 for axis, span in enumerate(spans(selected, inverse, incoming, factor)):
@@ -77,7 +80,7 @@ def fit_spans(rows, faces, marks, box, fits, *, factor=16, error=1/128):
     return list(zip(counts, best))
 
 
-def parent_report(archive, manifest, box, fits):
+def parent_report(archive, manifest, box, fits, envelope):
     faces, rows = root_geometry(archive, manifest)
     _, _, original, _ = source(verified_member(archive, manifest, ROOT_MEMBER))
     # Exactly 592 faces in the parent visit. Only group 2 has size two.
@@ -85,14 +88,17 @@ def parent_report(archive, manifest, box, fits):
     marks = sorted({i for face in emitted for i in face})
     if len(emitted) != 592 or len(marks) != 337 or len(fits) != 2:
         raise ValueError('Review parent selection and fit count')
-    results = fit_spans(rows, faces, marks, box, [m for _, m in fits])
+    diameter = max(hypot(*(max(v)-min(v) for v in zip(*row))) for row in rows)
+    if diameter > 5.82865:
+        raise ValueError('Review diameter for parent widths')
+    results = fit_spans(rows, faces, marks, box, [m for _, m in fits], envelope=envelope)
     yield (f'Parent span check: {len(rows)*len(faces)} stored frame and face pairs, '
            f'{len(marks)} marks, factor 16, per-axis span tolerance 1/64')
     for (draw, _), (counts, best) in zip(fits, results):
         # Width changes by at most diameter * factor * inverse stretch
         # times the change in one incoming linear column.
-        diameter = max(hypot(*(max(v)-min(v) for v in zip(*row))) for row in rows)
         delta = max(0, best-1/64)/(diameter*16*2)
         yield (f'Conditional draw {draw}, surviving X, XY, XYZ counts {counts}, '
                f'smallest worst span error {best:.7f}, minimum column change {delta:.8f}')
-    yield 'This tests only the fitted matrices and stored parent frames. Blends remain open.'
+    yield from envelope.report()
+    yield 'Both tests require stored parent frames. Blends remain open.'

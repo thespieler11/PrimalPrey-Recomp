@@ -79,6 +79,8 @@ The [optional parent check](clip_parent.py) covers 171 stored frames × 594 poss
 
 The negative orientation is useful as a control. With identity root input, ordinary rotations and positive scales, the positive orientation is the one to pursue. The three axis builders at 005BBEE0, 005BBF20 and 005BBF60 place equal diagonal values and opposite off-diagonal values in their active planes. Their nondegenerate plane determinants are sums of squares. Transposition at 005BC200 preserves the sign. A negative incoming determinant would require a sign change elsewhere.
 
+The [broader parent check](EVE_PARENT.md) uses the four X anchors to vary the incoming columns continuously within stated bounds. It tests whether the inferred attachment can lie on the face after the width checks.
+
 Run the [two EVE readers](EVE_DECEMBER.md#results) first, then use the following from the lane root. The slower `--parent-fit` includes `--selection`.
 
 ```powershell
