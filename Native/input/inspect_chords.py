@@ -21,15 +21,14 @@ def label(stack, parent, allowed):
     return "unknown"
 
 
-def inspect(data):
+def properties(data):
     # Retain repeated "binding" properties. The strict per-game validator
     # intentionally rejects repeats, so never use this scan as validation.
     text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     expect("\0" not in text, "NUL in VDF")
-    stack, hits = [], []
+    stack = []
     key = None
     root = False
-    commands = 0
     line, last = 1, 0
     for match in VDF_TOKENS.finditer(text):
         line += text.count("\n", last, match.start())
@@ -52,27 +51,65 @@ def inspect(data):
                 key = token[1:-1].lower()
                 continue
             expect(stack, "property outside layout")
-            if key == "binding":
-                commands += 1
-            if key in ("binding", "mode") or "bindings" in stack:
-                for item in COMMANDS.finditer(token):
-                    command = " ".join(item[0].upper().split())
-                    source = label(stack, "inputs", SOURCES)
-                    press = label(stack, "activators", ACTIVATORS)
-                    hits.append((line + token.count("\n", 0, item.start()), source, press, command))
+            yield tuple(stack), key, token[1:-1], line
             key = None
     expect(root and not stack and key is None, "incomplete layout")
+
+
+PAIR = {"button_menu": "select", "button_escape": "start"}
+
+
+def scan(data):
+    hits, pair = [], []
+    commands = 0
+    for stack, key, value, line in properties(data):
+        if key == "binding":
+            commands += 1
+        if key not in ("binding", "mode") and "bindings" not in stack:
+            continue
+        source = label(stack, "inputs", SOURCES)
+        press = label(stack, "activators", ACTIVATORS)
+        for item in COMMANDS.finditer(value):
+            command = " ".join(item[0].upper().split())
+            hits.append((line + value.count("\n", 0, item.start()), source, press, command))
+        if key != "binding":
+            continue
+        # Also show an assignment TO either output from some other source.
+        # Never print an arbitrary binding, even a partly recognized one.
+        match = re.search(r"\bxinput_button\s+(select|start)\b", value, re.I)
+        if source in PAIR or match:
+            output = match[1].lower() if match else "other"
+            regular = stack == ("controller_mappings", "group", "inputs", source,
+                                "activators", "full_press", "bindings")
+            expected = regular and PAIR.get(source) == output and value == "xinput_button " + output
+            pair.append((line, source, press, output, expected))
     expect(commands or hits, "no recognized binding properties")
+    return commands, hits, pair
+
+
+def inspect(data):
+    commands, hits, _ = scan(data)
     return commands, hits
 
 
-def main(path):
+def main(path, *, show_pair=False):
     data = path.read_bytes()
-    count, hits = inspect(data)
+    count, hits, pair = scan(data)
     print("SHA-256", hashlib.sha256(data).hexdigest())
     print(count, "binding properties,", len(hits), "text matches")
     for line, source, press, command in hits:
         print("line", line, source, press, command)
+    if show_pair:
+        for line, source, press, output, expected in pair:
+            print("line", line, source, press, "output", output, "expected" if expected else "review")
+        for source, output in PAIR.items():
+            count = sum(row[1] == source for row in pair)
+            if count != 1:
+                print(source, "expected one binding for", output, "found", count)
+        if len(pair) != 2 or not all(row[-1] for row in pair) or {row[1] for row in pair} != set(PAIR):
+            print("Review Select and Start assignments before testing.")
+            return 2
+        print("Found the two expected binding values. Check the full per-game file with check_layout.py.")
     print("Read-only hints. Check the active mapping and keyboard visibility on the device.")
     return 2 if hits else 0
 
@@ -80,8 +117,10 @@ def main(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("copy", type=Path, help="one local quoted controller_mappings VDF")
+    parser.add_argument("--pair", action="store_true", help="also trace per-game Select and Start bindings")
+    args = parser.parse_args()
     try:
-        sys.exit(main(parser.parse_args().copy))
+        sys.exit(main(args.copy, show_pair=args.pair))
     except OSError:
         sys.exit("Could not read the supplied file")
     except UnicodeError:

@@ -33,6 +33,8 @@ The Mac checker accepted a copy of the staged file and a synthetic version with 
 
 [inspect_chords.py](../../../Native/input/inspect_chords.py) counted 16 binding properties and zero suspect text matches in the staged layout. A synthetic second command on Select was reported at line 134 under `button_menu`, `full_press`, `SHOW_KEYBOARD`. The strict candidate validator rejected that same file. Tests covered long presses on the two menu buttons and X, repeated binding properties, private names, malformed groups and a UTF-8 BOM.
 
+The optional `--pair` scan reported Start at line 124 and Select at line 134 in the staged layout. A synthetic extra command with no listed keyboard or pointer token still triggered review on line 134. Tests also covered duplicate regular commands, an unknown activator and an extra Select output on X. The output withheld private command arguments.
+
 ## Not verified
 
 No Steam import, save, shortcut change, gameplay binding or live keyboard-overlay check. The Xbox One family is a template choice. Clint's physical device model was not established. The installed stock `controller_base/chord_xboxone.vdf` associates SHOW_KEYBOARD with button_x in a separate chord layout. It does not identify Clint's effective custom mappings. An app layout cannot guarantee suppression of a desktop, global Guide chord or third-party shortcut. [Original input decision](../../../Docs/controls/ORIGINAL_INPUT.md) explains why the unchanged original may ignore controller output.
@@ -54,8 +56,11 @@ The scanner prints a digest and locations of selected keyboard, pointer and Guid
 For a private per-game copy in the same quoted Xbox One version 3 format, the lead can compare its routing before a live trial. The path below is an example. Keep the original private. The command only reads the supplied copy and staged files.
 
 ```powershell
+python Native/input/inspect_chords.py --pair 'H:\Controls Trials\private-copy.vdf'
 python Native/input/check_layout.py --candidate 'H:\Controls Trials\private-copy.vdf'
 ```
+
+Use `--pair` for a per-game Xbox copy. It lists binding properties under the two menu inputs and looks for Select or Start output tokens on other sources. A missing, repeated, redirected or nonstandard binding returns 2, as does any suspect text match. A separate global chord layout may have neither menu button, so use the plain scanner above for that layout. Pair tracing cannot resolve active layers, alternate syntax or hidden commands. Always run the full candidate check as well.
 
 Record the candidate SHA-256 with the trial. The check pairs groups by active physical source, allows a personal preset name and checks each source against the same fixed outputs. A mismatch may include line numbers for suspicious text such as SHOW_KEYBOARD. Review those lines locally. Text matches by themselves cannot establish an active binding. An unsupported format, additional metadata or another device family needs manual review. Do not strip fields to make the file pass. This tool cannot find the active layout, inspect Steam globals or establish that a shortcut loaded this copy.
 

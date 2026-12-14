@@ -1,9 +1,12 @@
 """Negative controls for the offline Steam layout and source ledger."""
+from contextlib import redirect_stdout
 import hashlib
 import io
 import unittest
 
-from inspect_chords import inspect
+from unittest.mock import Mock
+
+from inspect_chords import inspect, main as inspect_copy
 from check_layout import STAGE, check_bindings, check_candidate, mappings, validate
 
 
@@ -58,6 +61,35 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(inspect(data), (17, [(line, button, "long_press", "SHOW_KEYBOARD")]))
             with self.assertRaises(ValueError):
                 check_candidate(data)  # never relax the strict per-game check
+
+    def test_select_start_trace(self):
+        def run(layout, code):
+            path = Mock()
+            path.read_bytes.return_value = layout.replace("\n", "\r\n").encode("utf-8-sig")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(inspect_copy(path, show_pair=True), code)
+            path.read_bytes.assert_called_once_with()
+            self.assertNotIn("PRIVATE", output.getvalue())
+            return output.getvalue()
+
+        result = run(self.layout, 0)
+        for source, output in (("button_menu", "select"), ("button_escape", "start")):
+            line = self.layout[:self.layout.index('"xinput_button ' + output + '"')].count("\n") + 1
+            self.assertIn(f"line {line} {source} full_press output {output} expected", result)
+        for old, new, why in (
+            ('"button_menu"', '"PRIVATE"', "found 0"),
+            ('"xinput_button select"', '"xinput_button start"', "button_menu full_press output start review"),
+            ('"xinput_button start"', '"PRIVATE action"', "button_escape full_press output other review"),
+            ('"xinput_button start"', '"xinput_button start" "binding" "PRIVATE"', "found 2"),
+            ('"xinput_button select"', '"xinput_button select" "binding" "xinput_button select"', "found 2"),
+            ('"Full_Press"', '"Chorded_Press"', "button_menu chorded_press"),
+            ('"Full_Press"', '"PRIVATE"', "button_escape unknown"),
+            ('"xinput_button X"', '"XINPUT_BUTTON SELECT, PRIVATE"', "button_x full_press output select review"),
+            ('"xinput_button Y"', '"controller_action SHOW_KEYBOARD PRIVATE"', "SHOW_KEYBOARD")
+        ):
+            with self.subTest(new=new):
+                self.assertIn(why, run(self.layout.replace(old, new), 2))
 
     def test_chord_privacy_and_format(self):
         text = self.layout.replace('"button_menu"', '"personal name"').replace(
