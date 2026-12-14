@@ -1,8 +1,10 @@
 """Regression checks on published numbers and arithmetic controls."""
+from itertools import product
 from pathlib import Path
 from unittest import TestCase, main
 
-from clip_replay import POINTS, edge_path, lower_steps, original_edges, slots, survey
+from clip_replay import (POINTS, edge_path, first_ordinal_read, lower_scratch,
+                         lower_steps, original_edges, slots, survey)
 
 
 class ReplayTests(TestCase):
@@ -66,6 +68,34 @@ class ReplayTests(TestCase):
             self.assertEqual(original_edges(limit), ['inside', 'lower', 'lower'])
         triage = Path(__file__).resolve().parents[2] / 'TRIAGE.md'
         self.assertIn('EFLAGS 00210246', triage.read_text(encoding='utf-8'))
+
+    def test_rotating_scratch_addresses(self):
+        dest, scratch = lower_scratch(POINTS[2], POINTS[1])
+        self.assertEqual(dest, 0x792D68)
+        self.assertEqual(scratch, {0x792DA0: (-1, -1046475112), 0x792D58: (1, -1046475110),
+                                   0x792D68: (0, -1046475111)})
+        dest, scratch = lower_scratch((-1, 2), (0, 7))
+        self.assertEqual(scratch[dest], (0, 7))
+        self.assertEqual(len(scratch), 2)
+
+    def test_first_read_uses_both_endpoints(self):
+        xs = tuple(p[0] for p in POINTS)
+        for bound in (0, 31, 63, 127, xs[1]-1):
+            self.assertEqual(first_ordinal_read(xs, bound), (2, 0x528DCA))
+        for bound in (xs[1], xs[1]+1, xs[0]):
+            self.assertEqual(first_ordinal_read(xs, bound), (1, 0x528DCA))
+        self.assertIsNone(first_ordinal_read(xs, xs[0]+1))
+        self.assertEqual(first_ordinal_read((1, 127, 0), 127), (1, 0x528DDF))
+        self.assertEqual(first_ordinal_read((127, 127, 0), 127), (1, 0x528DCA))
+
+    def test_triangle_extrema_suffice(self):
+        for bound in (0, 1, 31, 63, 127, 2**31-2):
+            coords = (-2**31, -1, 0, bound-1, bound, bound+1, 2**31-1)
+            for xs in product(coords, repeat=3):
+                read = first_ordinal_read(xs, bound)
+                self.assertEqual(bool(read), min(xs) <= bound <= max(xs))
+                if read:
+                    self.assertIn(read[0], (1, 2))
 
     def test_sizes_and_original_edges(self):
         for size, count in [(64, 15876), (32, 3969), (16, 961)]:

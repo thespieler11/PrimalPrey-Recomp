@@ -48,6 +48,38 @@ def lower_steps(lo, hi, wrap=True):
     raise ValueError('No zero midpoint within 32 steps')
 
 
+def lower_scratch(lo, hi):
+    """Track the three rotating scratch pointers on the published lower path."""
+    low, high, dest = 0x792DA0, 0x792D68, 0x792D58
+    scratch = {low: lo, high: hi}
+    if lo[0] <= 0 and hi[0] == 0:
+        return high, scratch
+    for _, pair in lower_steps(lo, hi):
+        scratch[dest] = pair
+        if pair[0] == 0:
+            return dest, scratch
+        if pair[0] < 0:
+            low, dest = dest, low
+        else:
+            high, dest = dest, high
+    raise ValueError('Incomplete scratch rotation')
+
+
+def first_ordinal_read(xs, bound):
+    """Return (one-based edge, read VA) under the documented slot layout.
+
+    All three calls reset the two slots. The low slot is on the right for
+    descending or tied X. On ascending X the high slot is on the right.
+    """
+    if len(xs) != 3 or bound < 0:
+        raise ValueError('Expected three X values and a nonnegative limit')
+    for i, a in enumerate(xs):
+        b = xs[(i+1) % 3]
+        if 'upper' in edge_path(a, b, bound):
+            return i+1, 0x528DCA if a >= b else 0x528DDF
+    return None
+
+
 def original_edges(bound):
     return [edge_path(a[0], b[0], bound)
             for a, b in zip(POINTS, POINTS[1:] + POINTS[:1])]
@@ -83,9 +115,18 @@ def main():
         count, hits, paths = survey(size)
         print(f'Size {size}: {hits}/{count} ordinary pairs reach upper. '
               f'Original edge predictions: {", ".join(paths)}')
-    high = POINTS[1][0]
+    dest, scratch = lower_scratch(POINTS[2], POINTS[1])
+    print(f'Lower slot becomes {dest:08X}. Rotating scratch pairs:')
+    for addr, pair in sorted(scratch.items()):
+        print(f'{addr:08X}  {pair}')
+    xs = tuple(p[0] for p in POINTS)
+    high = xs[1]
+    for bound in (0, 31, 63, 127, high-1, high, high+1, xs[0], xs[0]+1):
+        first = first_ordinal_read(xs, bound)
+        where = f'edge {first[0]} at {first[1]:08X}' if first else 'none'
+        print(f'U={bound}: first predicted ordinal read {where}')
     print(f'Edge two reaches upper for nonnegative limits through {high}. '
-          f'Largest odd limit there: {high - 1}.')
+          f'Largest limit consistent with edge one returning and a stable failed read: {high - 1}.')
     print(f'Published ZF: {(0x00210246 >> 6) & 1}. Equality of even X with an odd limit: impossible.')
     values = [v for pair in POINTS for v in pair]
     exact = sum(unpack('<f', pack('<f', v))[0] == v for v in values)
@@ -93,7 +134,7 @@ def main():
     print('Not verified')
     print('No original bytes, live limits, heap data or third edge execution checked.')
     print('Assumptions')
-    print('Uses the published frame layout, signed edge tests and 2x projection model.')
+    print('Assumes the published frame, unchanged slots between calls apart from endpoint resets, stable limit and read accessibility.')
 
 
 if __name__ == '__main__':

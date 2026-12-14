@@ -31,6 +31,8 @@ The first Y sum is 2,191,090,176 (`82996200` in hex). This is the **only** signe
 | Wrap the sum to 32 bits before arithmetic shift | (−5,479,936, −1,051,938,560) | (0, −1,046,475,111) | `C1A00E99` |
 | Keep the full sum before arithmetic shift | (−5,479,936, 1,095,545,088) | (0, 1,095,508,836) | `414C2364` |
 
+The image starts with low, high and destination at `00792DA0`, `00792D68` and `00792D58`. At each nonzero midpoint the previous low or high becomes the next destination. Replaying these swaps leaves `00792DA0` at (−1, −1046475112), `00792D58` at (1, −1046475110) and `00792D68` at (0, −1046475111). This matches the three addresses used by [incident.py](../../incident.py) and the published EDI.
+
 Only the first rule reproduces the published scratch result. Changing the midpoint width alone leaves the upper X decision and adjacent stack address unchanged in this model.
 
 For each candidate limit (127, 63, 31), both first-edge X values exceed the limit. The second edge spans both boundaries. The original closing pair also spans both boundaries when evaluated in isolation. The fault interrupted edge two. None of the 20,806 ordered pairs within the conservative projected intervals reaches the upper branch under the published predicate.
@@ -49,6 +51,14 @@ Write U for a nonnegative signed upper limit. The original X coordinates satisfy
 Edge two spans zero, so it passes the outside checks for every U in the table. Its high endpoint is unchanged after the lower clip. The upper comparison therefore reduces to U ≤ X₂. If the setter produced `2 × dimension − 1`, U must be odd. **Equality is then impossible because X₂ is even.** For any such nonnegative U consistent with reaching the upper branch on edge two, edge one would be rejected. This conclusion does not depend on choosing 64, 32 or 16.
 
 The [reported EFLAGS](../../TRIAGE.md) are `00210246`, with bit 6 (ZF) set. This alone cannot establish equality at the upper comparison. If a direct integer comparison of X₂ and an odd U supplied ZF, it would clear ZF. The [image review](CLIP_IMAGE.md) now confirms that a later self-XOR sets ZF unconditionally. The same review corrects the lower test to include X = 0.
+
+### Edge order rules out equality without relying on the setter
+
+The helper receives the same two slot addresses at `00528E9C`, `00528F08` and `00528F6E`. The caller resets their contents for pairs (1,2), (2,3), (3,1). At the first two calls X decreases, so the low slot is on the right. When an upper copy occurs, the right slot plus four selects the saved ordinal at `00528DCA`. For increasing X the low slot is on the left. In that case the first adjacent read gets the right point's X and the later read at `00528DDF` would use the saved ordinal. Tied X takes the first ordering.
+
+At U = X₂, **edge one would already read through 608 at the same instruction**. Its low X equals U, so the strict greater-than rejection fails. Its high X exceeds U. No lower clip changes this pair. With unchanged slot layout, ordinal, limit and read accessibility, that is inconsistent with the reported second-edge return PC. For nonnegative limits the first failure on edge two therefore requires **0 ≤ U ≤ 2,134,287,103**. The earlier inclusive upper threshold still describes edge two considered alone.
+
+For any three X values with nonnegative U, an edge reaches upper exactly when its closed X interval contains U. The union of the first two intervals contains the entire triangle X range because both include X₂. The closing edge cannot be the first such edge. The tests compare this condition with the ordered model on 2,058 boundary cases including ties and signed extremes. This is a local diagnostic for interpreting a matching frame. It assumes valid input point reads and stable state between edges.
 
 ### Constraints on the upstream explanation
 

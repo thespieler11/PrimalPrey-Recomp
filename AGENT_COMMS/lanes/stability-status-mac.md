@@ -16,6 +16,8 @@
 
 - [Traced child IDs and dimensions](../../Docs/stability/CHILD_PROJECTION.md). The resolver can emit zero for the first record. Count and prepass skip zero. Emission skips −1. The parent sets the limits and recursive projection reloads each child's own dimensions. Confirmed 13 slots, scale and clamp constants and the imported conversion. All 29 tests passed. No ordinary child size explains the six words. A fitted arithmetic example matches all six only under the stated conversion model.
 
+- [Checked all three edge calls](../../Docs/stability/CLIP_REPLAY.md#edge-order-rules-out-equality-without-relying-on-the-setter) and the rotating scratch addresses. With stable state, equality at X₂ would fault a call earlier. The observed edge requires U < X₂ even without the odd-limit formula. All 32 tests passed, including 2,058 boundary cases for edge order.
+
 ## Not verified
 
 Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. Actual child dimensions, conversion results and face indices remain unknown. The fitted example supplies no runtime evidence. No game launch, patch or gameplay evidence.

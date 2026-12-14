@@ -10,7 +10,7 @@ from capstone.x86_const import (
     X86_EFLAGS_MODIFY_ZF, X86_EFLAGS_RESET_ZF, X86_EFLAGS_SET_ZF,
     X86_EFLAGS_UNDEFINED_ZF, X86_REG_EFLAGS,
     X86_INS_CALL, X86_INS_MOV, X86_OP_IMM, X86_OP_MEM, X86_OP_REG,
-    X86_REG_EBP, X86_REG_EDX,
+    X86_REG_EBP, X86_REG_ECX, X86_REG_EDX,
 )
 import pefile
 
@@ -22,15 +22,15 @@ SHA256 = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
 LENGTH = 2240597
 BASE = 0x400000
 
-# Static candidate slots from incident.py. Runtime receivers are unknown.
+# Static candidates from incident.py and the Mac image review. Runtime receivers are unknown.
 TABLES = {
     0x5C4AE4: {0x25C: 0x512E30, 0x268: 0x5115E0, 0x274: 0x5128D0,
                0x284: 0x512BB0, 0x288: 0x5124E0, 0x28C: 0x512570},
     0x5C56A4: {0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
-               0x20: 0x529F10,
-               0x24: 0x529F30, 0x28: 0x529933},
+               0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x529933},
 }
-CALLS = ((0x528F08, 0x528CB0), (0x52946E, 0x528E70), (0x529A60, 0x529457),
+CALLS = ((0x528E9C, 0x528CB0), (0x528F08, 0x528CB0), (0x528F6E, 0x528CB0),
+         (0x52946E, 0x528E70), (0x529A60, 0x529457),
          (0x5126B3, 0x59B058), (0x5126C4, 0x59B058))
 # Start at published instruction boundaries. Stop *before* the second VA.
 WINDOWS = (
@@ -179,6 +179,12 @@ def inspect_image(pe, data, trace):
     if len(helper) != 145 or helper[-1].address + helper[-1].size != 0x528E63:
         raise ValueError('Review helper extent')
     edge = check_edge(helper)
+    by_va = {i.address: i for i in helper}
+    for va, reg, disp in ((0x528D14, X86_REG_EBP, 0), (0x528D21, X86_REG_EDX, 4),
+                          (0x528D3C, X86_REG_ECX, 0), (0x528D44, X86_REG_EDX, 4),
+                          (0x528DDC, X86_REG_ECX, 4), (0x528DDF, X86_REG_EDX, 0)):
+        if va not in by_va or not load_edx(by_va[va], reg, disp):
+            raise ValueError(f'Review endpoint load at {va:08X}')
     for site, dest in CALLS:
         insns = decode(site, site+5)
         if len(insns) != 1 or not direct_call(insns[0], dest):
@@ -203,7 +209,7 @@ def inspect_image(pe, data, trace):
             or thunk[0].operands[0].type != X86_OP_MEM
             or thunk[0].operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_ftol'))):
         raise ValueError('Review the imported conversion at 0059B058')
-    print('PE32 x86 header, three clip calls, two conversion calls and 13 static slots match.')
+    print('PE32 x86 header, five clip calls, two conversion calls and 13 static slots match.')
     print('Size table, projection constants and MSVCRT _ftol import match.')
     for site, dest in CALLS:
         print(f'{site:08X} calls {dest:08X}, return {site+5:08X}')
