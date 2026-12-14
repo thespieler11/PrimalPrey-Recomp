@@ -59,6 +59,14 @@ void editAndRestart(const fs::path& root) {
     d.go(index(SettingsRow::LookCurve));
     d.tap(Control::Right);
     CHECK(d.session.sticks().moveCurve == StickCurve::Linear);
+    d.go(index(SettingsRow::CrouchMode));
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::WalkMode));
+    d.tap(Control::Right);
+    d.tap(Control::Right); // at the limit, must preserve undo
+    d.choose(SettingsRow::Undo);
+    CHECK(!d.menu.draft().toggleWalk && d.menu.draft().toggleCrouch);
+    CHECK(!d.session.profile().toggleCrouch);
     d.go(index(SettingsRow::InvertY));
     d.tap(Control::Right);
     d.choose(SettingsRow::FirstBinding);
@@ -75,6 +83,7 @@ void editAndRestart(const fs::path& root) {
     CHECK(d.session.profile().bindings[0] == Action::LegacyQ);
     d.choose(SettingsRow::Defaults);
     CHECK(!d.menu.draft().sticks.invertStickY && d.menu.canUndo());
+    CHECK(!d.menu.draft().toggleCrouch);
     d.choose(SettingsRow::Undo);
     CHECK(d.menu.draft().sticks.invertStickY && !d.menu.canUndo());
     d.choose(SettingsRow::Apply);
@@ -101,6 +110,15 @@ void editAndRestart(const fs::path& root) {
     other.pad.right.y = 1;
     const auto afterRestart = other.poll().gameplay;
     CHECK(afterRestart.pressed[index(Action::LegacyQ)] && afterRestart.lookDegrees.y < 0);
+    CHECK(!other.session.profile().toggleWalk && other.session.profile().toggleCrouch);
+    CHECK(afterRestart.held.count() == 1);
+    other.pad = {};
+    other.pad.connected = true;
+    other.poll();
+    other.tap(confirm); // swapped south now toggles Crouch
+    CHECK(other.poll().gameplay.held[index(Action::Crouch)]);
+    other.tap(confirm);
+    CHECK(other.poll().gameplay.held.none());
 }
 
 void conflictAndInterruption() {

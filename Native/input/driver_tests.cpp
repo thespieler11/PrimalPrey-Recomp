@@ -275,6 +275,41 @@ void virtualPads() {
     CHECK(second.virtualId != previous);
     choose(second);
     resume(second);
+    // Set both preferences through the selected pad alone.
+    tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    CHECK(!tick() && host.menu().page() == Page::Controls);
+    CHECK(!tick()); // release before navigating the new page
+    const auto menuTap = [&](SDL_GamepadButton key) {
+        press(second, key, true);
+        CHECK(!tick());
+        press(second, key, false);
+        CHECK(!tick());
+    };
+    for (std::size_t i = 0; i < index(SettingsRow::WalkMode); ++i)
+        menuTap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    menuTap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    menuTap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    menuTap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    CHECK(host.menu().draft().toggleWalk && host.menu().draft().toggleCrouch);
+    CHECK(!host.profile().toggleWalk && !host.profile().toggleCrouch);
+    for (auto i = index(SettingsRow::CrouchMode); i > 0; --i)
+        menuTap(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    menuTap(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    menuTap(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK(host.menu().row() == index(SettingsRow::Apply));
+    menuTap(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.profile().toggleWalk && host.profile().toggleCrouch);
+    resume(second);
+    tap(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    tap(SDL_GAMEPAD_BUTTON_EAST);
+    const auto latched = tick().value().gameplay;
+    CHECK(latched.pressed.count() == 2 && latched.held == latched.pressed);
+    CHECK(tick().value().gameplay.held == latched.held);
+    tap(SDL_GAMEPAD_BUTTON_BACK);
+    tap(SDL_GAMEPAD_BUTTON_START);
+    CHECK(!tick() && host.paused());
+    resume(second);
+    CHECK(tick().value().gameplay.held.none());
     // Fallback if removal events were not delivered before the next poll.
     second.close();
     CHECK(!driver.tick(dt) && !host.selected() && host.paused());

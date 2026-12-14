@@ -70,6 +70,8 @@ void ControlsMenu::adjust(bool increase) {
     switch (static_cast<SettingsRow>(row_)) {
     case SettingsRow::MoveDeadzone: set(sticks.moveDeadzone, deadzone(sticks.moveDeadzone)); break;
     case SettingsRow::LookDeadzone: set(sticks.lookDeadzone, deadzone(sticks.lookDeadzone)); break;
+    case SettingsRow::WalkMode: set(draft_.toggleWalk, increase); break;
+    case SettingsRow::CrouchMode: set(draft_.toggleCrouch, increase); break;
     case SettingsRow::MoveCurve: set(sticks.moveCurve, curve(sticks.moveCurve)); break;
     case SettingsRow::LookCurve: set(sticks.lookCurve, curve(sticks.lookCurve)); break;
     case SettingsRow::Yaw: set(sticks.yawPerSecond, speed(sticks.yawPerSecond)); break;

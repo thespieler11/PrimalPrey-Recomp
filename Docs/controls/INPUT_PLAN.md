@@ -31,7 +31,7 @@ The reference uses WASD movement, arrow turn/look, Shift walktoggle, Ctrl crouch
 | --- | --- |
 | Left / right stick | Continuous move / look, optional swap. Positive X right and Y up. |
 | WASD / relative mouse | Digital motion wins while nonzero. Normalize diagonals. Add relative mouse counts once to stick rotation. |
-| Shift or L3 / Ctrl or east | Walk / crouch state and press edges. The host chooses hold or toggle. |
+| Shift or L3 / Ctrl or east | Walk / crouch state and press edges. The [controller profile](CONTROLLER_PROFILES.md#walk-and-crouch) offers Hold and Toggle separately. |
 | Enter, Mouse1 or RT / Mouse2 or LT | Shared primary / secondary actions. Multiple bindings produce one rising edge. |
 | Tab or Back / F1 or D-pad up | Mission / help |
 | Esc or Start / D-pad down | Pause / pause with Settings requested. A simultaneous Settings request wins. |

@@ -9,7 +9,7 @@ enum class PauseRow { Resume, Controls, Count };
 enum class SettingsRow {
     MoveDeadzone, LookDeadzone, Yaw, Pitch, InvertY, SwapSticks,
     LTRelease, LTPress, RTRelease, RTPress, MoveCurve, LookCurve,
-    FirstBinding, Test = FirstBinding + routeCount, Undo, Defaults, Apply, Discard, Count
+    WalkMode, CrouchMode, FirstBinding, Test = FirstBinding + routeCount, Undo, Defaults, Apply, Discard, Count
 };
 enum class ConflictRow { Cancel, Share, Swap, Count };
 

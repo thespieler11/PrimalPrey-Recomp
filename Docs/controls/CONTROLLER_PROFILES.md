@@ -16,7 +16,7 @@ The synthetic menu recovered from RT resting at .47. After adjusting LT to 30% p
 
 The [virtual SDL test](../../Native/input/monitor.cpp) measured a drifting left stick near .30, predicted zero movement with the draft .35 deadzone, and measured full upward look and LT before Apply. [Synthetic XInput](../../Native/input/driver_tests.cpp) reached Test during drift and lost the readings on slot loss. Menu tests checked trigger hysteresis, peak reset, inverted and swapped draft response, Select and Start blocking reset, and interruption.
 
-[Profile tests](../../Native/input/profile_tests.cpp) exercised all four Walk and Crouch mode combinations, shared sources, swapped clicks, brief trigger presses, wheel cancellation and reset on interruption. A version 3 migration fixture matched a previous default Mac save byte for byte.
+[Profile tests](../../Native/input/profile_tests.cpp) exercised all four Walk and Crouch mode combinations, shared sources, swapped clicks, brief trigger presses, wheel cancellation and reset on interruption. A version 3 migration fixture matched a previous default Mac save byte for byte. The virtual SDL driver used D-pad navigation to apply both toggles, latched them with brief taps and cleared them with Select and Start. The menu restart test moved Crouch to south and retained its mode after Undo, Apply and reload.
 
 ## Not verified
 
@@ -48,7 +48,7 @@ The [route table](../../Native/input/controller_profile.hpp) separates 11 direct
 
 ### Walk and Crouch
 
-Hold follows physical input. Toggle keeps the action active until the next press. Both default to Hold. The mode belongs to the action, so it follows a remap. Multiple bindings still produce just one press until released. When consuming the session frame, use `gameplay.held` as the requested state. The `pressed` bit still marks each accepted physical press, including a press to turn a toggle off. Do not toggle again in the game.
+In Controls, use Walk Mode or Crouch Mode just before the first binding. Left chooses Hold and right chooses Toggle. Hold follows physical input. Toggle keeps the action active until the next press. Both default to Hold. The mode belongs to the action, so it follows a remap. Multiple bindings still produce just one press until released. When consuming the session frame, use `gameplay.held` as the requested state. The `pressed` bit still marks each accepted physical press, including a press to turn a toggle off. Do not toggle again in the game.
 
 Wheels and recentering suppress output. They leave an existing toggle unchanged, and east cancelling the wheel cannot change Crouch. Pause, opening Controls, an interruption, changing profiles and losing selection clear both active states. Only the preferences persist. The original game's treatment of Walk and Crouch still needs a separate review.
 
