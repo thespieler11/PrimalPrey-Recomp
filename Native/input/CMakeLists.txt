@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 project(PreyInput LANGUAGES CXX)
 
+find_package(Threads REQUIRED)
 add_library(prey_input STATIC input.cpp controller.cpp controller_picker.cpp controller_host.cpp profile_store.cpp controls_menu.cpp)
+target_link_libraries(prey_input PUBLIC Threads::Threads)
 target_compile_features(prey_input PUBLIC cxx_std_17)
 target_include_directories(prey_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 if(WIN32)
@@ -84,6 +86,10 @@ add_test(NAME controller_profiles COMMAND profile_tests)
 add_executable(store_tests store_tests.cpp)
 target_link_libraries(store_tests PRIVATE prey_input)
 add_test(NAME profile_storage COMMAND store_tests)
+
+add_executable(profile_conflict_tests profile_conflict_tests.cpp)
+target_link_libraries(profile_conflict_tests PRIVATE prey_input)
+add_test(NAME profile_conflicts COMMAND profile_conflict_tests)
 
 add_executable(menu_tests menu_tests.cpp)
 target_link_libraries(menu_tests PRIVATE prey_input)

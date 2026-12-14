@@ -53,6 +53,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Exposed the verified startup format. The [migration diagnostic](../../Docs/controls/evidence/profile-migration.md) passed six cross-backend migrations and six fresh reloads. Recovery skipped three unusable generations and preserved their contents. With no valid generation the loader required an explicit choice of defaults to continue.
 - Passed `profile_storage`, `controls_menu` and `host_routes` in both MSVC Release builds. Local diagnostic log in ignored `Native/input/build/eve-sdl/migration-70v2px_s/diagnostic.txt`. The legacy profiles were generated fixtures. No game or Steam capture.
 
+### Overnight save conflict follow-up
+
+- Started five commits ahead of main and zero behind. All 18 simulated trials passed from the existing recordings. The offline observer, pair and layout tests passed. The staged VDF kept separate regular Select and Start assignments across seven controller-only sources. No physical presses or Steam changes.
+- Added [save conflict protection and diagnostics](../../Docs/controls/evidence/profile-conflicts.md). A stale Apply preserved the draft and active settings. Two threads starting from generation 14 produced one generation 15 and one conflict. A reviewed rollback preserved 15 and published 16. Keep one writing process.
+- Both Release builds passed `profile_conflicts`, `profile_storage`, `controls_menu`, `host_routes`, `controller_host` and `controller_drivers`. The SDL migration replay passed all six round trips. Logs under ignored `Native/input/build/` are `eve-default/conflicts-38cd0573a64340fd9dc061ae45734ff4.txt`, `eve-sdl/conflicts-4e1560fdbbac46b59dddd112ad22392a.txt` and `eve-sdl/migration-ts4nn1im/diagnostic.txt`.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

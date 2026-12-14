@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [Windows conflict diagnostic](evidence/profile-conflicts.md) verified that a stale Apply preserves the paused draft and the active profile. Two writers in one process starting from the same generation produced one new save and one conflict.
+
 The [Windows migration diagnostic](evidence/profile-migration.md) passed six migrations from formats 1 through 3 to format 4 across synthetic XInput and virtual SDL. Both drivers preserved the old generation and reloaded the upgraded remap.
 
 The [Windows restart diagnostic](evidence/profile-restart.md) verified remaps, mode persistence, reserved buttons and nested interruptions across separate processes. Both builds preserved the verified generation when a newer save was incomplete.
@@ -36,7 +38,8 @@ There is no rendered settings screen, physical controller test, approved gamepla
 2. Catch `ProfileRecoveryRequired` for unreadable newer generations. Report `skipped` and offer `ProfileRecovery::LastVerified` only if `hasVerified` is true. Also offer `ProfileRecovery::Defaults` or cancel. Pass the chosen policy to `openControllerSettings` on the same root. Opening never writes. A missing or inaccessible root is a separate error. A selected controller still starts paused.
 3. Forward every poll result once to `menu.update(session, frame)`, including empty results while paused. Continue delivering focus and SDL device events immediately. A changed pause epoch invalidates an outstanding draft and its menu events. Handle interruptions before acting on a frame. Suspend simulation while paused and discard the entire Resume sample. Do not also dispatch menu events elsewhere.
 4. Render `page()` and `row()` using the enums in the menu header. Preview `draft()`, `position()`, `candidate()`, `canUndo()` and `canSwap()`. Use `draft().sources(action)` to identify existing assignments, and `physical(i)` to resolve swapped stick clicks. Show the action that would lose a binding before accepting Share or Unbound. The player can deliberately leave a gameplay action unreachable. Recovery and menu controls remain reserved.
-5. Catch storage errors at the host boundary. Stay paused, show the error and allow retry or discard. Saving is synchronous on Apply. A failure leaves the draft and active profile separate. A successful Apply returns to Pause, including after recovery from drift.
+5. Catch `ProfileConflict` at the host boundary. Keep the player paused and show that the saved settings changed. Keep the draft available for comparison. Let the player cancel or reopen settings and review the current copy before reapplying edits. Repeated Confirm on a stale draft cannot replace a newer save.
+6. For other storage errors, stay paused and offer retry or discard. An interruption that left a new reservation requires reopening and choosing recovery. Saving is synchronous on Apply. A successful Apply returns to Pause, including after recovery from drift.
 
 ### Default navigation
 
@@ -84,4 +87,6 @@ For an offline repeat on EVE, build the Release `host_route_audit` target in bot
 
 Version 4 adds ToggleWalk and ToggleCrouch (0 Hold, 1 Toggle). Versions 1–3 read as Hold. Version 3 added MoveCurve and LookCurve (0 linear, 1 quadratic, 2 cubic) to the six stick settings, four trigger percentages and 26 named assignments. Versions 1 and 2 load with linear response. Version 1 also uses the original trigger defaults. The next Apply publishes version 4 in a new generation. No device index, identity, original key, Steam command or game progress is stored. Each Apply reserves a new `pad-profile-N` directory, closes `controls.partial`, parses and checks it, then renames it to `controls.txt`. Scanning examines generations in descending numeric order. It skips incomplete or invalid entries and reports how many newer entries it skipped. There is no automatic pruning.
 
-To restore an earlier generation, load it with `loadProfile(root, number)`, review the result, then use `saveProfile(root, older.profile)` and `session.setProfile(saved.profile)` on the returned copy. This preserves the later generation for reversal. Never point the profile store at legacy configuration files.
+The menu remembers the scan at open and updates it after successful Apply. Before a save, it checks the highest reserved generation, skipped count, verified generation and canonical contents of the verified profile. This also catches a late publication in an already reserved directory. A bare `ControlsMenu(root)` expects an empty directory. Use `openControllerSettings` for saved profiles.
+
+To restore an earlier generation, take `const auto reviewed = scanProfiles(root)` and load the candidate with `loadProfile(root, number)`. Review both copies, then use `saveProfile(root, older.profile, &reviewed)` and `session.setProfile(saved.profile)` on the returned copy. A conflict requires a fresh review. Omitting the scan requests an unconditional append. Never point the profile store at legacy configuration files.

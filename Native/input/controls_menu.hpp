@@ -39,7 +39,9 @@ struct AnalogTest {
 class ControlsMenu {
 public:
     ControlsMenu() = default; // in-memory only
-    explicit ControlsMenu(const std::filesystem::path& root) : root_(root) {}
+    // A bare path expects empty storage. Use openControllerSettings for existing profiles.
+    explicit ControlsMenu(const std::filesystem::path& root, const ProfileScan& baseline = {})
+        : root_(root), baseline_(baseline) {}
     void update(ControllerSession& session, const ControllerFrame& frame);
     Page page() const { return page_; }
     std::size_t row() const { return row_; }
@@ -57,6 +59,7 @@ private:
     void changeBinding(bool swap);
     void cycle(bool increase);
     std::optional<std::filesystem::path> root_;
+    ProfileScan baseline_;
     std::optional<std::uint64_t> saved_;
     std::uint64_t epoch_ = 0;
     Page page_ = Page::Gameplay;

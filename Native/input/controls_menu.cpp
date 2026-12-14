@@ -18,9 +18,9 @@ ControllerSetup openControllerSettings(const std::filesystem::path& root, Profil
     if (!scan.latest && recovery == ProfileRecovery::LastVerified)
         throw std::runtime_error("No verified controller profile is available");
     if (scan.latest && recovery != ProfileRecovery::Defaults)
-        return {ControlsMenu(root), scan.latest->profile, scan.latest->generation, scan.skipped,
+        return {ControlsMenu(root, scan), scan.latest->profile, scan.latest->generation, scan.skipped,
                 scan.latest->version};
-    return {ControlsMenu(root), ControllerProfile{}, std::nullopt, scan.skipped};
+    return {ControlsMenu(root, scan), ControllerProfile{}, std::nullopt, scan.skipped};
 }
 
 void StickMeter::sample(Vec value, bool reset) {
@@ -197,7 +197,8 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
             draft_ = ControllerProfile{};
         } else if (row_ == index(SettingsRow::Apply)) {
             if (root_) {
-                const auto saved = saveProfile(*root_, draft_);
+                const auto saved = saveProfile(*root_, draft_, &baseline_);
+                baseline_ = {saved, 0, saved.generation};
                 session.setProfile(saved.profile);
                 saved_ = saved.generation;
             } else session.setProfile(draft_);

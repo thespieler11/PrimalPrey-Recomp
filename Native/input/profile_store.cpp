@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -135,6 +136,14 @@ StoredProfile readFile(const fs::path& file, std::uint64_t generation) {
     require(encode(p, version) == bytes, "Profile checksum or format mismatch");
     return {p, generation, version};
 }
+
+bool sameRevision(const ProfileScan& a, const ProfileScan& b) {
+    if (a.newest != b.newest || a.skipped != b.skipped ||
+        a.latest.has_value() != b.latest.has_value()) return false;
+    if (!a.latest) return true;
+    return a.latest->generation == b.latest->generation &&
+           encode(a.latest->profile, a.latest->version) == encode(b.latest->profile, b.latest->version);
+}
 } // namespace
 
 StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
@@ -146,6 +155,7 @@ StoredProfile loadProfile(const fs::path& root, std::uint64_t generation) {
 ProfileScan scanProfiles(const fs::path& root) {
     ProfileScan scan;
     for (auto id : generations(root)) {
+        if (!scan.newest) scan.newest = id;
         try {
             scan.latest = loadProfile(root, id);
             break;
@@ -158,13 +168,20 @@ ProfileScan scanProfiles(const fs::path& root) {
     return scan;
 }
 
-StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile) {
+StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile,
+                          const ProfileScan* expected) {
     const auto bytes = encode(profile);
-    const auto ids = generations(root);
-    const auto id = ids.empty() ? std::uint64_t{1} : ids.front() + 1;
+    // Serialize in-process publishers through rename, including recovery from
+    // a scan taken while a writer had only created its reservation.
+    static std::mutex writer;
+    std::lock_guard<std::mutex> guard(writer);
+    const auto current = scanProfiles(root);
+    if (expected && !sameRevision(*expected, current)) throw ProfileConflict();
+    // Reserve exactly the checked successor. Never retry against a newer head.
+    const auto id = current.newest + 1;
     require(id != 0, "Profile generation exhausted");
     const auto dir = directory(root, id);
-    require(fs::create_directory(dir), "Profile generation already reserved");
+    if (!fs::create_directory(dir)) throw ProfileConflict();
     const auto staging = dir / "controls.partial";
     std::ofstream file;
     file.exceptions(std::ios::failbit | std::ios::badbit);
