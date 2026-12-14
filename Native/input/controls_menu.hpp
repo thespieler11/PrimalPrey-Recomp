@@ -68,7 +68,11 @@ struct IdleCheck {
     double elapsed = 0;
     IdleReading left, right, lt, rt;
     void update(const Pad& pad, const ControllerProfile& draft, float seconds, bool menuArmed = true);
+    void noteStick(StickAxis axis, float value, const ControllerProfile& draft);
+    void noteTrigger(Control trigger, float travel, const ControllerProfile& draft);
 private:
+    void measure(const Pad& pad, const ControllerProfile& draft, double interval);
+    Pad latest_{};
     bool westReady_ = false;
     Vec leftLow_, leftHigh_, rightLow_, rightHigh_;
     float ltLow_ = 0, rtLow_ = 0;
@@ -100,6 +104,13 @@ public:
     std::optional<NewerProfile> newerProfile() const { return baseline_.newer; }
     bool recoveryChanged() const { return page_ == Page::Recovery && recoveryChanged_; }
     void update(ControllerSession& session, const ControllerFrame& frame);
+    // Selected-device events during the idle test only. Never navigate here.
+    void noteStick(StickAxis axis, float value) {
+        if (test_) test_->idle.noteStick(axis, value, draft_);
+    }
+    void noteTrigger(Control trigger, float travel) {
+        if (test_) test_->idle.noteTrigger(trigger, travel, draft_);
+    }
     Page page() const { return page_; }
     std::size_t row() const { return row_; }
     const ControllerProfile& draft() const { return draft_; }

@@ -186,6 +186,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Recording integrity diagnostic](../../Docs/controls/evidence/capture-integrity.md) covers 12 previously accepted conflicts and six button-sweep diagnostics. The reviewers now reject all 18 conflicts. Retry planning and native retry startup also reject mixed folders. Passed 10 default and 11 SDL CTest checks plus nine timing and virtual recording tests.
 - Local diagnostics include `Native/input/build/eve-sdl/timed recordings ytu2rler/diagnostic.md` and `Native/input/build/eve-sdl/capture-integrity-recording-7a2a02a03c6a439ea4eba7f467d99907.txt`. No visual capture.
 
+### Overnight idle calibration follow-up
+
+- Started 27 commits ahead of main and zero behind. Archived and fresh offline reviews passed 18 trials and 1,552 sample pairs each. All CSV hashes matched. No hardware input, Steam edits or game launch.
+- [Idle calibration diagnostic](../../Docs/controls/evidence/idle-events.md) reproduced missed peaks. The SDL host now includes all six axes between polls without adding drift time. Short Select+Start interrupted calibration. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
+- Local diagnostics include `Native/input/build/eve-sdl/timed recordings 1jr9j297/diagnostic.md` and `Native/input/build/eve-sdl/idle-events-after-d452df57d6964edf8b8d6b4acc5f4d84.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

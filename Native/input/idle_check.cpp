@@ -88,6 +88,45 @@ void IdleCheck::update(const Pad& pad, const ControllerProfile& draft, float sec
     // The first sample establishes the start. Never count time spent holding West.
     const double interval = first ? 0 : std::min<double>(seconds, duration - elapsed);
     elapsed += interval;
+    latest_ = pad;
+    measure(pad, draft, interval);
+    if (elapsed < duration) return;
+    left.finish(std::hypot(leftHigh_.x - leftLow_.x, leftHigh_.y - leftLow_.y));
+    right.finish(std::hypot(rightHigh_.x - rightLow_.x, rightHigh_.y - rightLow_.y));
+    lt.finish(lt.peak - ltLow_);
+    rt.finish(rt.peak - rtLow_);
+    state = IdleState::Complete;
+}
+
+// Keep the other axis from the most recent snapshot or event. Events can
+// raise a peak or widen a range, but cannot establish sustained drift.
+void IdleCheck::noteStick(StickAxis axis, float value, const ControllerProfile& draft) {
+    if (state != IdleState::Sampling) return;
+    if (!(std::abs(value) <= 1)) {
+        state = IdleState::Retry;
+        return;
+    }
+    switch (axis) {
+    case StickAxis::LeftX:  latest_.left.x = value; break;
+    case StickAxis::LeftY:  latest_.left.y = value; break;
+    case StickAxis::RightX: latest_.right.x = value; break;
+    case StickAxis::RightY: latest_.right.y = value; break;
+    }
+    measure(latest_, draft, 0);
+}
+
+void IdleCheck::noteTrigger(Control trigger, float travel, const ControllerProfile& draft) {
+    if (state != IdleState::Sampling || (trigger != Control::LT && trigger != Control::RT)) return;
+    if (!(travel >= 0 && travel <= 1)) {
+        state = IdleState::Retry;
+        return;
+    }
+    if (trigger == Control::LT) latest_.lt = travel;
+    else latest_.rt = travel;
+    measure(latest_, draft, 0);
+}
+
+void IdleCheck::measure(const Pad& pad, const ControllerProfile& draft, double interval) {
     const auto stick = [&](IdleReading& reading, Vec raw, Vec& low, Vec& high, float deadzone) {
         low = {std::min(low.x, raw.x), std::min(low.y, raw.y)};
         high = {std::max(high.x, raw.x), std::max(high.y, raw.y)};
@@ -101,11 +140,5 @@ void IdleCheck::update(const Pad& pad, const ControllerProfile& draft, float sec
     rtLow_ = std::min(rtLow_, pad.rt);
     lt.record(pad.lt, triggerStep(pad.lt, draft.triggers.left), interval);
     rt.record(pad.rt, triggerStep(pad.rt, draft.triggers.right), interval);
-    if (elapsed < duration) return;
-    left.finish(std::hypot(leftHigh_.x - leftLow_.x, leftHigh_.y - leftLow_.y));
-    right.finish(std::hypot(rightHigh_.x - rightLow_.x, rightHigh_.y - rightLow_.y));
-    lt.finish(lt.peak - ltLow_);
-    rt.finish(rt.peak - rtLow_);
-    state = IdleState::Complete;
 }
 } // namespace pp::input

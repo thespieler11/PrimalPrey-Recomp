@@ -128,6 +128,8 @@ Choose Test in Controls, just after the last binding. From Move Deadzone, five U
 
 ### Checking idle drift
 
+During the two-second idle check, the SDL host includes stick and trigger events that arrive between polls. A brief movement can cause Retest even if the live meters are back at rest. Only poll intervals add to measured drift time. XInput still sees snapshots only. See the [calibration diagnostic](evidence/idle-events.md).
+
 If a saved deadzone falls between whole percentages, the editor preserves it until you make a change. From 31.6%, Left selects 31% and Right selects 32%. Undo restores 31.6%. When the stick needs a larger deadzone, calibration looks for the smallest whole percentage that covers the measured radius, including 95%. See the [fractional deadzone diagnostic](evidence/fractional-deadzones.md).
 
 An ordinary digital tap delivered between samples also interrupts idle sampling. A second button tapped alongside North blocks the calibration preview. Release the buttons and try again.

@@ -7,6 +7,7 @@
 #endif
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 using namespace pp::input;
@@ -67,6 +68,65 @@ void resumeRequiresRest() {
         relaxed.left.x = .16f;
         relaxed.right.y = .20f;
         CHECK(!host.update(slot, relaxed, dt) && !host.paused());
+    }
+}
+
+void betweenPollCalibration() {
+    constexpr Device pad{Backend::SDL3, 7}, bystander{Backend::SDL3, 8};
+    for (bool swap : {false, true}) {
+        ControllerProfile profile;
+        profile.sticks.swapSticks = swap;
+        ControllerHost host(Backend::SDL3, {}, profile);
+        choose(host, pad);
+        const auto tick = [&](Control key = Control::Count) {
+            auto reading = sample(key);
+            reading.left.x = .207f;
+            reading.rt = .44f;
+            CHECK(!host.update(pad, reading, .05f) && host.paused());
+        };
+        const auto tap = [&](Control key) { tick(key); tick(); };
+        tick();
+        tap(Control::Down);
+        tap(Control::South);
+        for (int i = 0; i < 5; ++i) tap(Control::Up);
+        tap(Control::South);
+        CHECK(host.menu().page() == Page::Test);
+        const auto& test = host.menu().analogTest().value();
+        tap(Control::West);
+        CHECK(test.idle.state == IdleState::Sampling);
+        // A brief excursion above a sustained drift cannot borrow its time.
+        // The diagonal only crosses .21 when both components are considered.
+        host.noteStick(pad, StickAxis::LeftY, .04f);
+        host.noteStick(pad, StickAxis::LeftY, 0);
+        host.noteTrigger(pad, Control::RT, .451f);
+        host.noteTrigger(pad, Control::RT, .44f);
+        CHECK(test.idle.elapsed == 0);
+        for (int i = 0; i < 40; ++i) tick();
+        const auto& idle = test.idle;
+        CHECK(idle.state == IdleState::Complete && idle.elapsed == 2);
+        std::cout << "Between polls, swap " << swap << ", left peak " << idle.left.peak
+                  << ", RT peak " << idle.rt.peak << ", preview " << test.canPreview() << '\n';
+        CHECK(idle.left.peak > .21f && idle.rt.peak == .451f);
+        CHECK(idle.left.advice == IdleAdvice::Retest && idle.rt.advice == IdleAdvice::Retest);
+        CHECK(!test.canPreview() && !host.menu().canUndo());
+        tap(Control::North);
+        CHECK(!test.previewed && !host.menu().canUndo());
+        tap(Control::West);
+        host.noteStick(bystander, StickAxis::LeftX, 1);
+        host.noteTrigger(bystander, Control::RT, 1);
+        for (int i = 0; i < 40; ++i) tick();
+        CHECK(test.canPreview() && idle.left.suggestedPercent == 21 && idle.rt.suggestedPercent == 45);
+        host.noteStick(pad, StickAxis::RightY, 1);
+        host.noteTrigger(pad, Control::LT, 1);
+        CHECK(test.canPreview() && idle.right.peak == 0 && idle.lt.peak == 0);
+        tap(Control::West);
+        host.noteStick(pad, StickAxis::LeftX, std::numeric_limits<float>::quiet_NaN());
+        tick();
+        CHECK(idle.state == IdleState::Retry);
+        tap(Control::West);
+        host.noteTrigger(pad, Control::RT, 1.1f);
+        tick();
+        CHECK(idle.state == IdleState::Retry && !test.canPreview());
     }
 }
 
@@ -360,6 +420,39 @@ void virtualHost() {
     }
     tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(host.menu().page() == Page::Controls);
+    for (int i = 0; i < 5; ++i) tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().page() == Page::Test);
+    tapPaused(SDL_GAMEPAD_BUTTON_WEST);
+    const auto& idle = host.menu().analogTest()->idle;
+    CHECK(idle.state == IdleState::Sampling);
+    // Deliver full travel and return through SDL without a host poll in between.
+    for (bool moved : {true, false}) {
+        for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
+            const Sint16 rest = axis >= SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? SDL_JOYSTICK_AXIS_MIN : 0;
+            CHECK(SDL_SetJoystickVirtualAxis(j, axis, moved ? SDL_JOYSTICK_AXIS_MAX : rest));
+        }
+        SDL_UpdateGamepads();
+    }
+    for (int i = 0; i < 120; ++i) CHECK(!tick() && host.paused());
+    CHECK(idle.state == IdleState::Complete && host.pausedAnalog()->atRest());
+    CHECK(idle.left.peak > 1.41f && idle.right.peak > 1.41f);
+    for (auto reading : {&idle.left, &idle.right, &idle.lt, &idle.rt})
+        CHECK(reading->advice == IdleAdvice::Retest && reading->peak >= .99f &&
+              reading->outsideSeconds == 0 && !reading->suggestedPercent);
+    tapPaused(SDL_GAMEPAD_BUTTON_WEST);
+    CHECK(idle.state == IdleState::Sampling && idle.left.peak == 0 && idle.rt.peak == 0);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    CHECK(!tick() && host.paused() && host.menu().page() == Page::Test);
+    CHECK(idle.state == IdleState::Retry && !host.menu().canUndo());
+    std::cout << "Virtual SDL caught all six axes between polls with zero added drift time"
+                 " and rejected Select+Start during calibration\n";
+    tapPaused(SDL_GAMEPAD_BUTTON_EAST);
+    for (int i = 0; i < 5; ++i) tapPaused(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    CHECK(host.menu().page() == Page::Controls && host.menu().row() == 0);
     // A physical reading near .60 maps to .50 after the default .20
     // deadzone. Dither around it, then hold through a reserved chord.
     auto stick = [&](Sint16 x) {
@@ -453,6 +546,7 @@ void virtualHost() {
 
 int main() try {
     resumeRequiresRest();
+    betweenPollCalibration();
     repeatWhilePaused();
     reservedMenuButtons();
     protectedDraft();

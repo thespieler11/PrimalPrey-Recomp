@@ -50,10 +50,14 @@ public:
         if (session_) session_->noteButtonRelease(device, button);
     }
     void noteTrigger(Device device, Control trigger, float travel) {
-        if (session_) session_->noteTrigger(device, trigger, travel);
+        if (!session_ || blocked() || !session_->accepts(device)) return;
+        session_->noteTrigger(device, trigger, travel);
+        menu_.noteTrigger(trigger, travel);
     }
     void noteStick(Device device, StickAxis axis, float value) {
-        if (session_) session_->noteStick(device, axis, value);
+        if (!session_ || blocked() || !session_->accepts(device)) return;
+        session_->noteStick(device, axis, value);
+        menu_.noteStick(axis, value);
     }
     bool invalidate(Device device);
 
