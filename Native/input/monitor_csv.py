@@ -33,11 +33,13 @@ def centered(row):
             and math.hypot(float(row["rx"]), float(row["ry"])) <= .16)
 
 
-def check_endpoint(rows, require_session):
+def check_endpoint(rows, require_session, *, virtual=False):
     require(bool(rows), "empty capture")
     endpoint = rows[0]["source"], rows[0]["phase"]
-    prefix = {"XInput_live": "slot_", "SDL_live": "sdl_"}.get(endpoint[0])
-    require(prefix and re.fullmatch(prefix + "[0-3]", endpoint[1]), "expected pinned live monitor")
+    sources = {"SDL_virtual": "sdl_"} if virtual else {"XInput_live": "slot_", "SDL_live": "sdl_"}
+    prefix = sources.get(endpoint[0])
+    require(prefix and re.fullmatch(prefix + "[0-3]", endpoint[1]),
+            "expected virtual fixture" if virtual else "expected pinned live monitor")
     recorded = "device_id" in rows[0]
     require(recorded or not require_session, "review needs a shortcut recording with session data")
     timed = "elapsed_us" in rows[0]

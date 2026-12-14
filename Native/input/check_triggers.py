@@ -11,8 +11,8 @@ LT, RT = 0x100, 0x80
 BOTH = LT | RT
 
 
-def check_sweep(rows):
-    endpoint = check_endpoint(rows, require_session=True)
+def check_sweep(rows, *, virtual=False):
+    endpoint = check_endpoint(rows, require_session=True, virtual=virtual)
     previous = 0
     changes = []
     partial = set()

@@ -14,6 +14,8 @@ The [automatic drivers](CONTROLLER_SESSION.md#driver-entry-point) exercise spars
 
 The [controller host](CONTROLLER_SESSION.md#integrated-host-entry-point) exercised 36 interruption orders, synthetic XInput polling and SDL virtual selection and removal. The [eight-trial review](EVE_CHECKLIST.md) used synthetic observations only. The two-pad virtual shortcut recorded 250 samples and one session Pause. It was rejected as live evidence. The [profile tests](CONTROLLER_PROFILES.md) cover bindings, storage recovery and the pause menu. The [stick checks](MONITOR.md#independent-stick-trials) use synthetic recordings. The extra SDL targets exercise the virtual device and shortcut recording. The default suite includes the [compiled ledger check](../../Native/input/route_tests.cpp) through synthetic XInput fields, inventory parser, five-trial review and trigger sweep. In the SDL builds every ledger row also runs through a virtual gamepad. The virtual monitor separately exercises short button taps delivered between snapshots and the digital drift recovery menu. Python is required to include all the checks. The [session notes](CONTROLLER_SESSION.md) cover remapping, tuning and pause recovery.
 
+The [shortcut tests](../../Native/input/test_recording.py) now run all eight trial patterns through two local virtual pads. Every 250-row recording passed the fixture checks and failed the live source check. The session produced Mission on standalone release, one Pause for each Start trial, independent trigger edges and clockwise movement and look sweeps. No synthetic keyboard observation was needed for the fixture checks.
+
 ## Not verified
 
 Mac tests exercise XInput field decoding with a synthetic struct. They cannot call Windows XInput, validate the SDK check on Windows, establish the physical pad model, or observe Steam routing or keyboard visibility. The CSV detach row uses a closed handle. The separate [session assertions](CONTROLLER_SESSION.md) also detach the virtual joystick while its gamepad handle is open. Hardware removal remains unverified. See the separate [live test card](MONITOR.md).
@@ -36,6 +38,7 @@ build/mac/sdl/pad_monitor --virtual > build/mac/current.csv
 diff -u ../../Docs/controls/evidence/virtual.csv build/mac/current.csv
 python3 summarize_capture.py build/mac/current.csv
 build/mac/sdl/pad_monitor --virtual --record build/mac pick
+build/mac/sdl/pad_monitor --virtual --record build/mac pick right
 build/mac/sdl/pad_monitor --virtual --recover build/mac
 cmake -S . -B build/mac/sanitized -DCMAKE_BUILD_TYPE=Debug -DPREY_INPUT_SDL=ON \
   "-DSDL3_DIR=$PWD/build/mac/sdk/share/cmake/SDL3" \
@@ -45,3 +48,5 @@ ctest --test-dir build/mac/sanitized --output-on-failure
 ```
 
 The CSV comparison is a diagnostic for this SDK and fixture. Review differences in precision and line endings before treating a mismatch as a changed input.
+
+The optional last argument after `pick` in virtual mode is one [trial name](../../staged/controls/steam/trials.csv). It defaults to `select-first`. Live recordings never accept a scripted pattern. All scripted recordings retain the `SDL_virtual` label. The live reviewer has no command-line override for virtual sources.

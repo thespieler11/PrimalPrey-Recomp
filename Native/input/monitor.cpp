@@ -494,7 +494,7 @@ void drainTrial(PickedRecording& trial) {
     while (SDL_PollEvent(&event)) trial.handleEvent(event);
 }
 
-void virtualPicked(Monitor& monitor) {
+void virtualPicked(Monitor& monitor, const std::string& pattern) {
     DiagnosticSDL first(true);
     DiagnosticPad second;
     first.attach();
@@ -510,19 +510,47 @@ void virtualPicked(Monitor& monitor) {
             require(SDL_SetJoystickVirtualAxis(j, axis, SDL_JOYSTICK_AXIS_MIN), "Trigger rest failed");
     }
     auto* j = SDL_GetGamepadJoystick(second.device);
-    // Release South at zero. Select at .5 s, add Start at 1 s, release
-    // Start at 3 s and Select at 3.5 s. Finish at five simulated seconds.
+    const bool select = pattern == "select" || pattern == "select-first" ||
+                        pattern == "start-first" || pattern == "together";
+    const bool start = pattern == "start" || (select && pattern != "select");
+    const bool triggers = pattern == "triggers";
+    const bool stick = pattern == "left" || pattern == "right";
+    require(select || start || triggers || stick, "Unknown virtual trial");
+    auto axisValue = [&](int axis, double value) {
+        const auto raw = static_cast<Sint16>(std::lround(value * (value < 0 ? 32768 : 32767)));
+        require(SDL_SetJoystickVirtualAxis(j, axis, raw), "Virtual trial axis failed");
+    };
+    // Release South at zero and keep both ends of every trial neutral.
     for (int i = -10; trial.pending(now); ++i, now += std::chrono::milliseconds(20)) {
         require(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, i >= -5 && i < 0) &&
-                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK, i >= 25 && i < 175) &&
-                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START, i >= 50 && i < 150),
+                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_BACK,
+                    select && i >= (pattern == "start-first" ? 50 : 25) && i < 175) &&
+                SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_START,
+                    start && i >= (pattern == "select-first" ? 50 : 25) && i < 150),
                 "Virtual trial button failed");
+        if (triggers) {
+            const auto travel = [](int t) {
+                if (t < 0 || t >= 125) return -1.;
+                if (t < 25) return t / 12.5 - 1;
+                return t < 100 ? 1. : 1 - (t - 100) / 12.5;
+            };
+            axisValue(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, travel(i - 25));
+            axisValue(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, travel(i - 75));
+        } else if (stick) {
+            const double radius = i < 25 || i >= 200 ? 0 : i < 50 ? (i - 25) / 25. :
+                                  i < 175 ? 1 : (200 - i) / 25.;
+            const double angle = i < 50 || i >= 175 ? 0 : (i - 50) * 6.283185307179586 / 125;
+            const bool left = pattern == "left";
+            axisValue(left ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_RIGHTX, radius * std::sin(angle));
+            axisValue(left ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_RIGHTY, -radius * std::cos(angle));
+        }
         drainTrial(trial);
         trial.update(handles.read(ids, 2), now);
     }
     trial.finish();
-    require(monitor.received == 250 && monitor.pauses == 1 && monitor.edges == 2,
-            "Expected one complete virtual Select-first recording");
+    const int edges = stick ? 0 : (triggers || pattern == "select-first") ? 2 : 1;
+    require(monitor.received == 250 && monitor.pauses == int(start) && monitor.edges == edges,
+            "Incomplete or unexpected virtual trial");
 }
 
 std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
@@ -734,7 +762,7 @@ int main(int argc, char** argv) {
         const bool fixture = mode == "--virtual";
         const bool record = argc >= 3 && std::string(argv[2]) == "--record";
         const bool sdl = mode == "--sdl";
-        const bool pick = record && argc == 5 && std::string(argv[4]) == "pick";
+        const bool pick = record && (argc == 5 || (fixture && argc == 6)) && std::string(argv[4]) == "pick";
 #ifdef _WIN32
         require(fixture || sdl || mode == "--xinput", "Expected --virtual, --sdl or --xinput");
 #else
@@ -746,7 +774,7 @@ int main(int argc, char** argv) {
             return 0;
         }
 #ifdef _WIN32
-        require(record ? argc == (fixture && !pick ? 4 : 5) : (argc <= (fixture ? 3 : 4)),
+        require(record ? (pick || argc == (fixture ? 4 : 5)) : (argc <= (fixture ? 3 : 4)),
                 "Expected [new.png [device]] or --record directory [device required for live]");
         int selected = sdl ? 0 : -1;
         if (!fixture && !pick && (record || argc == 4)) {
@@ -762,7 +790,7 @@ int main(int argc, char** argv) {
         if (record) recording.emplace(argv[3]);
         Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live",
                         record ? &*recording : nullptr);
-        if (fixture && pick) virtualPicked(monitor);
+        if (fixture && pick) virtualPicked(monitor, argc == 6 ? argv[5] : "select-first");
         else if (fixture) exercise(monitor);
 #ifdef _WIN32
         else if (pick) recordPicked(monitor, sdl);

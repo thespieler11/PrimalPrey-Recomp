@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from check_trials import check_run
+from check_trials import ALL_TRIALS, check_run
 from monitor_csv import MOTION, ROUTED
 from check_recovery import check_sequence, read_capture, review
 
@@ -55,6 +55,25 @@ class RecordingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one second"):
             check_sequence([dict(row, elapsed_us=str(i * 10000)) for i, row in enumerate(rows)],
                            "SDL_virtual")
+
+    def test_eight_patterns(self):
+        if MONITOR is None:
+            self.skipTest("Pass pad_monitor via CTest for the SDL fixture")
+        parent = Path(tempfile.mkdtemp(prefix="virtual trials ", dir=Path.cwd()))
+        for trial in ALL_TRIALS:
+            with self.subTest(trial=trial):
+                folder = parent / trial
+                folder.mkdir()
+                result = subprocess.run([MONITOR, "--virtual", "--record", folder, "pick", trial],
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                path, = folder.glob("pad-*/input.csv")
+                rows = read(path)
+                self.assertEqual(len(rows), 250)
+                endpoint, _ = check_run(trial, rows, virtual=True)
+                self.assertEqual(endpoint, ("SDL_virtual", "sdl_1"))
+                with self.assertRaisesRegex(ValueError, "pinned live"):
+                    check_run(trial, rows)
 
     def test_two_pad_selection(self):
         if MONITOR is None:

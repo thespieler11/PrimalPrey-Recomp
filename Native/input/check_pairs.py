@@ -20,8 +20,8 @@ TRIALS = {
 }
 
 
-def check_trial(trial, rows, require_session=False):
-    endpoint = check_endpoint(rows, require_session)
+def check_trial(trial, rows, require_session=False, *, virtual=False):
+    endpoint = check_endpoint(rows, require_session, virtual=virtual)
     recorded = "device_id" in rows[0]
     latched = False
     changes = []

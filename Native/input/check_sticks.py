@@ -35,8 +35,8 @@ def check_motion(row, left, right, step, interval=None):
             and (square < 1 or dt > 0), f"step {step} camera disagrees with right stick")
 
 
-def check_stick(rows, side):
-    endpoint = check_endpoint(rows, require_session=True)
+def check_stick(rows, side, *, virtual=False):
+    endpoint = check_endpoint(rows, require_session=True, virtual=virtual)
     require(side in ("left", "right"), "unknown stick")
     active = 0 if side == "left" else 1
     limits = (.20, .16)
