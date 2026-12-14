@@ -20,6 +20,7 @@ class Layout:
     tags: dict
     regions: int
     size: int
+    region_points: tuple
 
 
 def parse(blob, *, header_only=False):
@@ -48,9 +49,10 @@ def parse(blob, *, header_only=False):
     if not (0 < w <= 4096 and 0 < h <= 4096 and 0 < count <= 16):
         raise ValueError("dimensions or mip count out of range")
     pairs(nt)
+    region_points = []
     for _ in range(nr):
         points, tags = read("2xHH")
-        take(8 * points)
+        region_points.append(tuple(Struct("<2f").iter_unpack(take(8 * points))))
         pairs(tags)
     fmt = string().decode("ascii")
     if fmt not in ("555", "5551", "888", "8888") or read("II") != (w, h):
@@ -72,7 +74,7 @@ def parse(blob, *, header_only=False):
         mips.append((x, y, color, alpha))
     if len(blob) != (pos if header_only else end):
         raise ValueError("unexpected file length")
-    return Layout(fmt, blob[:pos], mips, tags, nr, end)
+    return Layout(fmt, blob[:pos], mips, tags, nr, end, tuple(region_points))
 
 
 def pixels(blob, layout, index):
