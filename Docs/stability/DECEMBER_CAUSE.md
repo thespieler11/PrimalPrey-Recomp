@@ -1,0 +1,43 @@
+# Why the December shadow clip reads address 608
+
+## Verified
+
+**The address is predictable from the triangle counter.** The [pinned image](CLIP_IMAGE.md) has a pointer-level error in both upper horizontal Y copies. The [reported incident](../../TRIAGE.md) stopped at the first. No damage to the saved counter is needed. All addresses and offsets here are x86 hex. Counts are decimal.
+
+Write M(a) for a four-byte load. A slot s contains the address of an (X,Y) pair. The lower horizontal and upper vertical copies use M(M(s) + 4) for Y. The upper horizontal copies use **M(M(s + 4))**. Ghidra headless decoded 145 instructions in the horizontal helper. In its raw P-code the addition at 00528DC2 consumes EBP, then a LOAD feeds EDX. The LOAD at 00528DCA uses EDX directly. The second chain starts with ECX at 00528DDC and ends at 00528DDF. [Reproduction commands](CLIP_IMAGE.md#assumptions) use the decoder with `-noanalysis` and explicitly request instruction P-code.
+
+| December edge two | Recorded or derived value |
+| --- | --- |
+| Low slot s before EBP changes at 00528DC5 | 001AF790, after lower clipping M(s) = 00792D68 |
+| Y address under the lower copy convention | 00792D6C, containing C1A00E99 |
+| Neighbor s + 4 | 001AF794, also fill frame 001AF7FC − 68, saved EDI |
+| Saved EDI | 00000260, independently 001AF840's value 1C80 divided by 12 decimal |
+| Fault | EIP 00528DCA, EDX and read address both 00000260 |
+
+The loop has **628 submitted faces**. Face 608 is legal. The first edge has both X values above an ordinary limit. The second crosses it in decreasing order, placing the low slot on the right. With increasing order it is the other copy at 00528DDF that would use the saved ordinal, assuming the first succeeds. The same defect can therefore give two fault PCs. [Edge order](CLIP_REPLAY.md#edge-order-rules-out-equality-without-relying-on-the-setter) and [producer evidence](VERTEX_PRODUCER.md) explain why an ordinary 64 × 64 point set should miss this code.
+
+## Not verified
+
+No local incident dump, live data, reproduction, source expression or fix. The native executable missing from the installed Ghidra 12.2 tree is `Ghidra/Features/Decompiler/os/mac_arm_64/decompile`. Only Linux and Windows x86-64 native directories were present. The Java P-code check ran without it. No installer or change to the shared toolchain is needed for that check.
+
+## Assumptions
+
+### Confidence and falsifiers
+
+- **Immediate cause, very high confidence.** On this caller layout the upper X path reads a neighboring slot when copying Y. A matching unmodified decreasing second-edge frame with the same instruction bytes but M(ESP+40) unequal to EDX, or an offset at the loop frame minus four unequal to 12 × saved EDI, would invalidate the ordinal reconstruction. A different frame or a fault on the other copy needs separate analysis. The disassembly cannot distinguish an original source typo from a code generation error.
+- **H1, leading upstream hypothesis, low confidence.** A recursively emitted record uses stale or never assigned dimensions. It projects extreme pairs into valid point slots. The [root writes both sizes, each child reads its own](CHILD_PROJECTION.md), nested conversion residue survives, and all six integers are exact multiples of 128. The three X words cluster around the signed boundary if viewed as unsigned. This fits a common large scale and narrowing, though it requires **two** extreme dimensions and a compatible conversion. An invalid index defeats the clean in-range version. Ordinary dimensions at production for the actual emitting record with normal scale and conversion defeat this specific scale explanation.
+- **H2, alternative, low confidence.** The gather addresses data outside an ordinary array through wrong indices or a changed binding. The gather never checks the point count. With the expected base and unchanged copies, this needs [three distinct out-of-range addresses](VERTEX_PRODUCER.md#mac-follow-up-on-the-three-gather-addresses). Even one valid matching extreme pair at the expected binding excludes a purely out-of-array explanation. The earlier model audit covers disk indices only. In-range matching data could also have been overwritten after projection.
+
+### Smallest read-only decision on EVE
+
+Use only an existing private dump from the same incident with heap coverage, or an already stopped matching exception context. No attachment, capture setting changes or new launch requested. Report.wer alone cannot answer this. The archived 160164 minidump **lacks the following heap ranges**. Do not read these absolute addresses in another process. For a repeat, validate the build, read AV, EIP, second-edge return at ESP+14 = 00528F0D, ECX = ESP+38, ordering word at ESP+18 = 1 and EDX = M(ESP+40). Use that thread's EAX as R, M(ESP+40) as i and M(ESP+A8) as the loop frame. Verify loop frame = ESP+F0 and M(loop frame − 4) = 12 × i.
+
+1. **First discriminating read, 12 bytes** if the December binding is trusted. Read three signed little-endian dwords at **0EB76CA0–0EB76CAB**, face base 0EB75020 + 12 × 608. Compare each with [0,372). One invalid index rejects the all-valid H1. One in-range index challenges H2 with unchanged binding and ordinary storage. A mixed result needs both checks below.
+2. **Verify binding first on a repeat.** Read 16 bytes at R+403C..404B (115A134C–115A135B). In order these are point base P, point count N, face base F, submitted count T. Compare against the saved P at ESP+B8 and the five words at ESP+10C (T, point capacity, face capacity, F, produced points). December predicts 0EC59348, 372, 0EB75020, 628 for the binding. A disagreement moves binding or timing ahead of both simple explanations. Require 0 ≤ i < T before reading F + 12 × i. Never follow a suspect index outside [0,N).
+3. **Read just eight bytes per valid index j at P + 8 × j**. Compare in submission order with ESP+C4..DB (001AF818–001AF82F). The expected hex pairs are (7F9D3600,41830A80), (7F36A300,4074B700), (80222100,4224AB00). At most **52 heap bytes** including the binding and face. All valid and matching puts the extreme values in the allocation. All invalid with a matching binding favors H2. Sane memory with extreme copies means recheck intervening changes or the frame. Missing pages are inconclusive.
+
+Only if H1 remains plausible, check the [emitter](CHILD_PROJECTION.md#the-two-inputs-to-the-rasterizer). The root at M(ESP+3B4) was 0E8B78D4. Its Y and X dimensions are at 0E8B7AFC and 0E8B7B00. The clip limits are at R+4024/+4028 (115A1334/115A1338). These do not establish the child sizes. For record C, read the signed vertex count at M(M(C+0C)+4)+8A as a 16-bit word. Accumulate vertex ranges in emission order, root before descendants. Use count M(C+70), signed 16-bit IDs at M(C+7C), skip −1. Bound each ID by the queue count at parser+47330 (0F6C7378) and 80. Descend at M(parser+47294) + ID × 230 (base cell 0F6C72DC). Stop on missing memory, cycles or inconsistent totals. Only for an owner consistent with all three indices, compare M(C+228) and M(C+22C) with the [inverse bounds](CHILD_PROJECTION.md#how-large-would-the-dimensions-have-to-be). Ownership by point range assumes valid local indices. Face ownership requires the filtered face walk.
+
+### Mitigation proposal only
+
+For a future source reconstruction, use the lower helper's point lookup for **both** upper Y reads after the lower slot update. Preserve endpoint ordering, equality and the updated scratch pointer. Separately validate all three indices before gathering and require projected pairs to meet the active surface contract before rasterization. If child scaling is confirmed, pass the root target dimensions explicitly through recursion. Decide how to report and contain an invalid submission with the lead. A bounds check on ordinal 608 passes here. An index check alone misses valid slots containing extreme pairs. Correcting only the reads leaves arithmetic and span safety unresolved. No patch, quality change or disabled shadow pass is proposed for the installed build.
