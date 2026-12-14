@@ -45,6 +45,7 @@ private:
     Menu menu_;
     Wheel wheel_ = Wheel::None;
     bool recentering_ = false;
+    bool pauseReady_ = false, digitalMenu_ = true;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
 };
 

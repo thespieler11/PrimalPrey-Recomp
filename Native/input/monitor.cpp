@@ -227,6 +227,22 @@ void exerciseController(Session& fixture) {
     require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY, 0), "Stick center failed");
     pair(false, false);
     require(session.resume(), "Resume after wheel failed");
+    // A held stick after Resume blocks gameplay but leaves digital recovery.
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 9830), "Drift failed");
+    poll();
+    button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, true);
+    require(poll().gameplay.pressed[index(Action::Settings)], "Drift blocked Settings");
+    button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, false);
+    poll();
+    button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    require(poll().menu == MenuEvent::Confirm && !session.resume(), "Bad digital recovery");
+    button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    auto sticks = session.sticks();
+    sticks.moveDeadzone = .35f;
+    session.setSticks(sticks);
+    poll();
+    require(session.resume(), "Adjusted deadzone did not permit Resume");
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 0), "Drift reset failed");
     poll();
 
     // Change only this process's virtual device. A live mapping change

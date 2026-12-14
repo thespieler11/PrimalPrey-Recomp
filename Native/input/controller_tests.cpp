@@ -137,6 +137,48 @@ void recovery() {
     CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Settings)]);
 }
 
+void driftRecovery() {
+    for (auto key : {Control::Down, Control::Start}) {
+        ControllerSession s(slot);
+        auto p = press(key);
+        p.left.x = .31f;
+        p.right.y = -.25f;
+        CHECK(quiet(s.update(slot, p, dt))); // held at startup
+        p.buttons.reset();
+        CHECK(quiet(s.update(slot, p, dt)));
+        p.buttons.set(index(Control::Back));
+        CHECK(quiet(s.update(slot, p, dt)));
+        p.buttons.set(index(key));
+        const auto f = s.update(slot, p, dt).gameplay;
+        CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 &&
+              f.pressed[index(key == Control::Start ? Action::Pause : Action::Settings)]);
+        CHECK(quiet(s.update(slot, p, dt)));
+        p.buttons.reset();
+        p.left.x = 1;
+        CHECK(quiet(s.update(slot, p, dt)) && !s.resume());
+        CHECK(quiet(s.update(slot, p, dt))); // do not navigate from drift
+        p.buttons.set(index(Control::Down));
+        CHECK(s.update(slot, p, dt).menu == MenuEvent::Down);
+        p.buttons.reset();
+        CHECK(quiet(s.update(slot, p, dt)));
+        p.buttons.set(index(Control::South));
+        CHECK(s.update(slot, p, dt).menu == MenuEvent::Confirm && !s.resume());
+        s.setActive(false);
+        s.setActive(true);
+        CHECK(quiet(s.update(slot, p, dt)) && !s.resume());
+        p.buttons.reset();
+        p.left.x = .31f;
+        auto tuning = s.sticks();
+        tuning.moveDeadzone = tuning.lookDeadzone = .35f;
+        s.setSticks(tuning);
+        CHECK(!s.resume());
+        CHECK(quiet(s.update(slot, p, dt)) && s.resume());
+        CHECK(quiet(s.update(slot, p, dt)));
+        p.buttons.set(index(Control::South));
+        CHECK(s.update(slot, p, dt).gameplay.pressed[index(Action::LegacyQ)]);
+    }
+}
+
 void stickSettings() {
     StickSettings settings;
     settings.swapSticks = settings.invertStickY = true;
@@ -287,6 +329,7 @@ int main() {
     recovery();
     wheels();
     wheelPause();
+    driftRecovery();
     stickSettings();
     std::cout << "Controller session failures: " << failures << '\n';
     return failures ? 1 : 0;

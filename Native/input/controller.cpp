@@ -59,6 +59,8 @@ void ControllerSession::setSticks(StickSettings sticks) {
 
 void ControllerSession::interrupt() {
     paused_ = true;
+    pauseReady_ = false;
+    digitalMenu_ = true;
     canResume_ = pendingMission_ = recentering_ = false;
     wheel_ = Wheel::None;
     mapper_.reset();
@@ -103,14 +105,39 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     Sample sample;
     sample.pad = pad;
     if (paused_) {
+        // Let the player correct stick drift using the D-pad. Never invent
+        // a neutral sample for Resume or navigate from a stick held on entry.
+        if (digitalMenu_) {
+            const auto& sticks = mapper_.sticks();
+            const auto move = sticks.swapSticks ? pad.right : pad.left;
+            const auto look = sticks.swapSticks ? pad.left : pad.right;
+            if (pad.buttons.none() && pad.lt < .40f && pad.rt < .40f &&
+                std::hypot(move.x, move.y) <= sticks.moveDeadzone &&
+                std::hypot(look.x, look.y) <= sticks.lookDeadzone)
+                digitalMenu_ = false;
+            else sample.pad.left = sample.pad.right = {};
+        }
         out.menu = menu_.update(sample, seconds);
-        canResume_ = canResume_ || menu_.armed();
+        canResume_ = canResume_ || (!digitalMenu_ && menu_.armed());
+        if (!menu_.armed()) digitalMenu_ = true;
         return out;
     }
 
     const bool ready = mapper_.armed();
     auto frame = mapper_.update(sample, seconds);
-    if (!ready) return out; // includes the first neutral sample
+    if (!ready) {
+        // A stick outside the configured deadzone must not lock out Settings.
+        // Require a fresh digital press even on attachment or resume.
+        if (pad.buttons.none() && pad.lt < .40f && pad.rt < .40f) pauseReady_ = true;
+        const bool settings = pad.buttons[index(Control::Down)];
+        if (pauseReady_ && (settings || pad.buttons[index(Control::Start)])) {
+            interrupt();
+            out.gameplay.requestPause = true;
+            out.gameplay.pressed.set(index(settings ? Action::Settings : Action::Pause));
+            out.gameplay.held = out.gameplay.pressed;
+        }
+        return out;
+    }
     if (frame.requestPause) {
         interrupt();
         out.gameplay = frame;
