@@ -50,6 +50,22 @@ All 1,556 memory descriptors were checked for **any overlap**. Zero bytes cover 
 | 0F6C73AC–0F6C73AF | Renderer source-stream pointer |
 | 1159D310–115A1363 | Rasterizer instance, live table, limits and buffer fields |
 
+### Additional checks for the existing December dump
+
+The extended [incident reader](../../incident.py) can test three independent groups of stack words on EVE with the same command above. **These are predicted slots, not additional recovered values.** The Mac check used synthetic frames and the private image. Capstone and Ghidra agreed on instruction starts in the 264-instruction root routine, 91-instruction fill routine and 104-instruction root scan.
+
+The caller at 001AF850 plus 2B4 reaches return slot 001AFB04. After the return word and four arguments, 001AFB18 is the saved EDI of 00512E30. The routine saves three registers and reserves 3C bytes. Its temporary EBP push at 00512EBC is balanced at 00513045. The outer return at 001AFB60 plus one word and five arguments places the scan's ESP at 001AFB78. Require the recorded returns at 001AFB60 and 001AFBC8 for both active-frame checks.
+
+| Candidate | Cross-check before reporting |
+| --- | --- |
+| Root ordinal and record array base | Saved EBX at 001AFB20 must agree with 001AF844 and 001AFB08. Ordinal 001AFB88 must be below 80 and multiplied by 230 hex must equal byte offset 001AFB98. Subtract that offset from the root pointer. **Do not use 001AFB64**. The original first argument is overwritten at 00513058 and reused for a float. |
+| Surface slot and class | Saved EDI at 001AFB18 must agree with argument five at 001AFB74 and be below 56. Saved ESI at 001AFB1C must be 3C hex times that slot. Compare local 001AFB9C with the image thresholds at 005FCE40. Slots 0–7, 8–23 and 24–55 predict 64, 32 and 16 respectively under unchanged tables. This is independent of the descriptor. |
+| Parent's child-list position | The stale conversion return at 001AF7D4 is followed by saved EDI, ESI, EBP and EBX. Require ESI at 001AF7DC to match the face cursor address 001AF860, EBP to match 001AF870 and EBX to match the triangle allocation. EDI at 001AF7D8 counts list positions at 00512842 and 005128B5. The resolved ID is in AX before the recursive call. The two numbers need not agree. |
+
+Why consider the stale saves? The polygon buffer starts at 001AF7A8. For [earlier faces returning without upper copies](CLIP_REPLAY.md#a-necessary-test-for-earlier-submitted-faces), rejected edges append zero points. Other edges append one, plus a second only for a lower clip in strictly increasing X order (00528D95–98). At most two edges of a closed triangle strictly increase. Five points plus the closing copy at 00528FBD–CA occupy at most 48 bytes, ending at 001AF7D7 inclusive. This **can** overwrite the old conversion return but stops before saved EDI. The fill's explicit scalar locals above the polygon begin at 001AF7E8. The former child receiver local at 001AF7F0 is reused by 0052950E and is excluded.
+
+The reader omits groups with missing or inconsistent words. A matching stale save can describe a different invocation than the conversion return. None of these matches alone assigns face 608 to a record. No additional file transfer is needed.
+
 ### Mac follow-up on recursive dimensions
 
 The [image follow-up](CHILD_PROJECTION.md) traces the child list back to a zero-based lookup and distinguishes two dimension sources. The limit is set from the root, while each producer invocation loads signed dimensions from its own record. Apply the numeric bound below only when the emitting record has the assumed dimensions. Inspect the emitting record alongside the indices if evidence becomes available.

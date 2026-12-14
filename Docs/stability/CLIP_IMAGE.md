@@ -43,4 +43,4 @@ review=$(mktemp -d)
   -scriptPath "$(pwd -P)/Docs/stability/ghidra" -postScript ClipReview.java
 ```
 
-The Python checker accepts another path as a positional argument. Verify the Ghidra completion line for 145 instructions and the discarded read-only import. The [record](CHILD_PROJECTION.md) and [settings](SHADOW_QUEUE.md) checks also print completion lines for 13 constructor, 156 queue, 39 key, 53 packet and 48 receiver instructions. A successful process exit alone can hide a script error.
+The Python checker accepts another path as a positional argument. Verify the Ghidra completion line for 145 instructions and the discarded read-only import. The [record](CHILD_PROJECTION.md) and [settings](SHADOW_QUEUE.md) checks also print completion lines for 13 constructor, 156 queue, 39 key, 53 packet, 48 receiver, 264 root, 91 fill and 104 scan instructions. A successful process exit alone can hide a script error.

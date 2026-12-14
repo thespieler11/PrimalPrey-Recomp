@@ -79,6 +79,48 @@ def check_frames(regs, captured, image, base):
     return loop_bp, index, points[:3]
 
 
+def shadow_slots(caller, root, triangles, word):
+    """Optional December frame evidence. A missing or reused slot is inconclusive."""
+    # 5128D0's RET 10, then 512E30's three saves, 3C locals and RET 14.
+    saved = caller + 0x2B4 + 4 + 0x10
+    outer_return = saved + 0x48
+    scan = outer_return + 4 + 0x14
+    child = caller - 2*60
+
+    def sample(address):
+        try:
+            return word(address)
+        except ValueError:  # Missing from the captured ranges
+            return None
+
+    checks = {}
+    if sample(outer_return) == 0x50ABA9 and sample(scan+0x50) == 0x50A2F6:
+        slot = sample(saved)
+        ordinal = sample(scan+0x10)
+        # The original root argument at outer_return+4 has been reused.
+        if (sample(saved+8) == root == sample(caller-12)
+                and ordinal is not None and ordinal < 80
+                and sample(scan+0x20) == ordinal*0x230 and root > ordinal*0x230):
+            checks['root ordinal'] = ordinal
+            checks['candidate record base'] = root - ordinal*0x230
+        if (slot is not None and slot < 56 and sample(saved+4) == slot*0x3C
+                and sample(outer_return+0x14) == slot):
+            checks['surface slot'] = slot
+            size_class = sample(scan+0x24)
+            if size_class == (slot >= 8) + (slot >= 24):
+                checks['surface class'] = size_class
+                checks['candidate table size'] = (64, 32, 16)[size_class]
+    # Saved EDI is the parent's loop position, not its resolved child ID.
+    # Check the other three saves. The child receiver local is later reused
+    # for a span pointer at 0052950E. Never follow a stale pointer here.
+    if (sample(child+4) == caller+0x10 and sample(child+8) == caller+0x20
+            and sample(child+12) == triangles):
+        position = sample(child)
+        if position is not None and position < 0x7FFF:
+            checks['candidate child list position'] = position
+    return checks
+
+
 def check_projection(loop_bp, index, points, regs, captured, ranges, image, base):
     """Correlate the surviving caller frame with this build's static producer."""
     def word(va):
@@ -138,6 +180,12 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
         raise ValueError('Producer residue mismatch')
     print(f'Projection matrix {matrix:08X}, nested producer residue at {residue:08X}')
 
+    extra = shadow_slots(caller, obj, triangles, word)
+    print('Additional shadow slot matches (conditional on frame and storage reuse)')
+    for key, value in extra.items():
+        print(f'{key}: {value:08X}' if key.endswith('base') else f'{key}: {value}')
+    print('Missing or inconsistent groups omitted. Child position is not a record ID.')
+
     for label, start, size in (
         ('vertex allocation', vertex_base, capacity*8),
         ('triangle allocation', triangles, allocated*12),
@@ -177,6 +225,7 @@ def analyze(lab=LAB):
     incident = lab / 'incidents' / INCIDENT.name
     dump = (incident / 'PrimalPrey.exe.160164.dmp').read_bytes()
     dump_hash = digest(dump)
+    print('Verified')
     print('SHA256', dump_hash)
     if dump[:4] != b'MDMP' or dump_hash != DUMP_HASH:
         raise ValueError('Expected the preserved December minidump')
@@ -242,6 +291,12 @@ def analyze(lab=LAB):
     old = baseline['config.cfg'].decode('ascii').splitlines()
     new = (incident/'config.cfg').read_text(encoding='ascii').splitlines()
     print('\n'.join(difflib.unified_diff(old, new, 'original', 'incident', n=0, lineterm='')))
+
+    print('Not verified')
+    print('Actual virtual dispatch, live child dimensions, face indices and cause of the extreme points.')
+    print('Assumptions')
+    print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
+    print('The size prediction uses image tables. The stale child position cannot identify face 608.')
 
 
 if __name__ == '__main__':

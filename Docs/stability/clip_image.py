@@ -40,7 +40,7 @@ WINDOWS = (
     ('edge helper through documented end', 0x528CB0, 0x528E63),
     ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),
     ('vertical helper through upper coordinate copies', 0x528FE0, 0x529112),
-    ('fill frame and call', 0x529457, 0x529473),
+    ('fill frame and local writes', 0x529457, 0x529595),
     ('gather and ordinal advance', 0x529933, 0x529A79),
     ('settings constructor', 0x524260, 0x524353),
     ('settings member allocation', 0x52606A, 0x526093),
@@ -67,7 +67,9 @@ WINDOWS = (
     ('queue gate and record append', 0x502DCC, 0x503073),
     ('child lookup by record key', 0x50A813, 0x50A846),
     ('child list and shadow status', 0x50A9F2, 0x50AA47),
-    ('root eligibility, dimension stores and dispatch', 0x50AAAF, 0x50ABA9),
+    ('root scan, dimension stores and dispatch', 0x50AA89, 0x50AC17),
+    ('root saves and reused arguments', 0x512E30, 0x5131E8),
+    ('projection caller cleanup', 0x512B96, 0x512BA3),
     ('size setters, allocation, emit and bind', 0x512A09, 0x512AEC),
     ('scale getters and size setters', 0x529F50, 0x529FC5),
     ('prepass child selection', 0x512DAC, 0x512E07),
@@ -223,6 +225,7 @@ def inspect_image(pe, data, trace):
                 raise ValueError(f'Table mismatch at {table:08X}+{slot:X}')
 
     for va, fmt, expected in (
+            (0x5FCE40, '<3I', (8, 24, 56)),
             (0x4DC818, '<I', (0x4DC347,)),
             (0x5FCE24, '<3I', (64, 32, 16)), (0x5C1630, '<f', (2.0,)),
             (0x5C0EE0, '<d', (1.0,)), (0x5C0BF8, '<d', (0.0,)),
