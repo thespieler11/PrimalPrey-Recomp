@@ -16,10 +16,18 @@ import pefile
 
 from clip_axis import SSE_METHODS
 from clip_flags import trace_flags
-from clip_records import check_records, check_resolver, check_settings, check_submission_order
+from clip_lifetime import check_lifetime
+from clip_tuple_image import check_tuples
+from clip_vector_image import check_vector
+from clip_registration import check_registration
+from clip_records import (check_alternate, check_records, check_resolver, check_settings,
+                          check_stream, check_submission_order)
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
+if not DEFAULT.is_file() and ROOT.parent.name.casefold() == 'pp-lanes':
+    # EVE's linked worktrees share the read-only reference installation.
+    DEFAULT = ROOT.parent.parent / 'Primal Prey Recomp' / 'Primal Prey' / 'PrimalPrey.exe'
 SHA256 = '4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278'
 LENGTH = 2240597
 BASE = 0x400000
@@ -31,7 +39,9 @@ TABLES = {
     0x5C5598: {0x14: 0x5263B0},
     0x5C4AE4: {0x04: 0x513A80, 0x14: 0x4E9BD0, 0x18: 0x4E9BE0, 0x1C: 0x4E9910,
                0x20: 0x4E9BA0, 0x28: 0x4DC300, 0x34: 0x4DC8D0, 0x50: 0x4DD8C0,
-               0x58: 0x4DDB60, 0x25C: 0x512E30, 0x264: 0x511A80, 0x268: 0x5115E0,
+               0x58: 0x4DDB60, 0x1F0: 0x513A50, 0x200: 0x4E6270, 0x204: 0x4E61A0,
+               0x208: 0x4E6500, 0x20C: 0x4E6310,
+               0x25C: 0x512E30, 0x264: 0x511A80, 0x268: 0x5115E0,
                0x26C: 0x5121B0, 0x274: 0x5128D0,
                0x284: 0x512BB0, 0x288: 0x5124E0, 0x28C: 0x512570, 0x290: 0x510820},
     0x5C5674: {0x10: 0x529E90, 0x14: 0x529EA0, 0x18: 0x529EB0, 0x1C: 0x529EE0,
@@ -139,6 +149,9 @@ WINDOWS = (
     ('first submission path', 0x509CEF, 0x509D0B),
     ('second submission path', 0x4FDD94, 0x4FDDB7),
     ('object key, depth and frame selection', 0x501660, 0x50186E),
+    ('position stream growth', 0x4F3190, 0x4F3225),
+    ('position matrices and vertex loops', 0x50186E, 0x50211C),
+    ('extra stream reservation and source addresses', 0x503073, 0x503158),
     ('child key selection', 0x503FB4, 0x503FDE),
     ('recursive submission', 0x504B9B, 0x504BD2),
     ('first record allocation and status loop', 0x4F3630, 0x4F36A1),
@@ -320,6 +333,63 @@ def check_upper_scratch(pe, data):
     print('All 12 upper scratch dwords in zero-fill, literal addresses confined to clip helpers.')
 
 
+def check_tail_writers(decode):
+    """Check the register lifetime assumptions on the pinned December path."""
+    def block(a, b):
+        ops = decode(a, b)
+        if not ops or ops[-1].address+ops[-1].size != b:
+            raise ValueError(f'Incomplete decode at {a:08X}')
+        return ops
+
+    # Track physical destinations assuming an empty x87 stack with TOP=0.
+    # FSTP and FADDP empty their old slot but do not write its payload.
+    depth = 0
+    last = {}
+    for op in block(0x5125B8, 0x5125FD):
+        name = op.mnemonic
+        if name == 'fld':
+            depth += 1
+        elif name in ('faddp', 'fstp'):
+            depth -= 1
+        elif name == 'fxch':
+            if op.op_str != 'st(1)':
+                raise ValueError('Review x87 exchange')
+            last[9-depth] = op.address
+        elif name not in ('fmul', 'fadd', 'mov', 'lea'):
+            raise ValueError('Review dot product')
+        if name.startswith('f') and name != 'fstp':
+            last[8-depth] = op.address
+    if depth or tuple(last.get(j) for j in (3, 4, 5)) != (0x5125D8, 0x5125DC, 0x5125EA):
+        raise ValueError('Review final dot-product writes')
+
+    post = block(0x5125FD, 0x5128C8) + block(0x512AA1, 0x512AEC)
+    if ([op.address for op in post if op.mnemonic == 'call'] !=
+            [0x51266D, 0x512696, 0x5126B3, 0x5126C4, 0x5128AB,
+             0x512AAF, 0x512AC0, 0x512ADD, 0x512AE9]
+            or [op.mnemonic for op in post if op.mnemonic.startswith('f')] !=
+            ['fld', 'fcomp', 'fnstsw']*4 +
+            'fild fsub fmulp fmul fstp fild fsub fmulp fmul fld fld fsubr fmul'.split()):
+        raise ValueError('Review calls and floating operations after projection')
+    calls = []
+    for a, b in ((0x529933, 0x529A79), (0x529457, 0x529595), (0x528E70, 0x528FD5),
+                 (0x528CB0, 0x528E63), (0x5291A0, 0x529309), (0x528FE0, 0x529198)):
+        for op in block(a, b):
+            if op.mnemonic.startswith('f') or 'mm' in op.op_str:
+                raise ValueError('Review gather register lifetime')
+            if op.mnemonic == 'call':
+                calls.append(op.op_str)
+    if calls != (['dword ptr [0x79e0d4]']*2 + ['dword ptr [0x79e0d0]', '0x529457',
+                 '0x528e70', '0x5291a0'] + ['0x528cb0']*3 + ['0x528fe0']):
+        raise ValueError('Review gather dispatch')
+    for a, b in ((0x5BD800, 0x5BD85F), (0x5BD8F0, 0x5BD951)):
+        ops = block(a, b)
+        mm = {op.reg_name(arg.reg) for op in ops for arg in op.operands
+              if arg.type == X86_OP_REG and 'mm' in op.reg_name(arg.reg)}
+        if mm != {'mm6', 'mm7'} or not any(op.mnemonic == 'emms' for op in ops):
+            raise ValueError('Review clear register use')
+    print('Final x87 slot writers 3/4/5 match. Gather clears use only MM6 and MM7.')
+
+
 def check_binding_fields(pe, data, decode):
     """Match literal offsets throughout executable sections to reviewed operands.
 
@@ -407,7 +477,14 @@ def inspect_image(pe, data, trace):
     print(f'{len(methods)} projection methods match the SSE initialization branch')
     check_upper_scratch(pe, data)
     check_binding_fields(pe, data, decode)
+    check_lifetime(decode)
+    check_tuples(decode)
+    check_vector(decode, lambda va: struct.unpack('<I', read_va(pe, data, va, 4))[0])
+    check_tail_writers(decode)
+    check_stream(decode)
     check_submission_order(decode)
+    check_alternate(decode)
+    check_registration(decode, lambda va: struct.unpack('<I', read_va(pe, data, va, 4))[0])
     check_records(decode)
     check_resolver(decode)
     check_settings(decode, lambda va, size: read_va(pe, data, va, size))
@@ -444,14 +521,35 @@ def inspect_image(pe, data, trace):
         if struct.unpack(fmt, read_va(pe, data, va, struct.calcsize(fmt))) != expected:
             raise ValueError(f'Image constant mismatch at {va:08X}')
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_IMPORT']])
-    imports = {(lib.dll.lower(), sym.name): sym.address
+    imports = {(lib.dll.lower(), sym.name or sym.ordinal): sym.address
                for lib in pe.DIRECTORY_ENTRY_IMPORT for sym in lib.imports}
+    if tuple(imports.get((b'msvcrt.dll', name)) for name in
+             (b'strtok', b'atof', b'rand', b'_stricmp')) != (0x5C07A4, 0x5C07AC, 0x5C07B0, 0x5C07C4):
+        raise ValueError('Review size lookup imports')
+    for va in (0x4F3630, 0x50D24C):
+        size, store, call = decode(va, va+16)
+        if (size.mnemonic != 'push' or size.op_str != '0xaf04'
+                or store.mnemonic != 'mov' or call.address != va+11):
+            raise ValueError('Review shadow array allocation size')
+    allocation, = decode(0x59AACE, 0x59AAD4)
+    if (allocation.mnemonic != 'jmp' or allocation.operands[0].type != X86_OP_MEM
+            or allocation.operands[0].mem.disp != 0x5C0534
+            or imports.get((b'mfc42.dll', 823)) != 0x5C0534):
+        raise ValueError('Review the imported array allocator')
+    print('Both AF04 requests use MFC42 ordinal 823.')
+    find, = decode(0x59AC8A, 0x59AC90)
+    if (find.mnemonic != 'jmp' or find.operands[0].type != X86_OP_MEM
+            or find.operands[0].mem.disp != imports.get((b'mfc42.dll', 2761))):
+        raise ValueError('Review MFC child search import')
     for va, lib, name in ((0x5739B8, b'kernel32.dll', b'lstrcmpiA'),
-                          (0x52407C, b'msvcrt.dll', b'atoi')):
+                          (0x52407C, b'msvcrt.dll', b'atoi'),
+                          (0x50A6CB, b'winmm.dll', b'timeGetTime'),
+                          (0x50ABA9, b'winmm.dll', b'timeGetTime')):
         call, = decode(va, va+6)
         if (call.id != X86_INS_CALL or call.operands[0].type != X86_OP_MEM
                 or call.operands[0].mem.disp != imports.get((lib, name))):
-            raise ValueError(f'Review setting import at {va:08X}')
+            raise ValueError(f'Review import at {va:08X}')
+    print('Refresh age and post-draw timestamp both use WINMM timeGetTime.')
     asin, = decode(0x59B4BC, 0x59B4C2)
     if (asin.mnemonic != 'jmp' or asin.operands[0].type != X86_OP_MEM
             or asin.operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_CIasin'))):

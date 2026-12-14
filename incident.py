@@ -343,6 +343,29 @@ def shadow_slots(caller, root, triangles, word):
     return checks
 
 
+def minimum_retained(root, slot, child):
+    # At most one newly occupied slot per record preceding this root.
+    # A preceding child retained at -2 cannot occupy a new slot in the scan.
+    return max(0, slot-root+int(child < root))
+
+
+def surface_history(root, slot, candidates, sample):
+    """Necessary occupancy bound, independent of fresh parent/child append order."""
+    if slot is None or not candidates:
+        return []
+    required = {i: minimum_retained(root, slot, i) for i in candidates}
+    result = [f'Minimum preoccupied lower slots by positive child ID (stable scan): {required}']
+    later = [i for i, n in required.items() if n == 0]
+    result.append(f'If no lower slots were retained, possible positive child IDs: {later}')
+    for kind, addr in ((0, 0x792460), (1, 0x5FCE50)):
+        raw = sample(addr)
+        if raw is not None:
+            limit = raw if raw < 2**31 else raw-2**32
+            result.append(f'Captured type {kind} refresh threshold: {limit} ms')
+    result.append('No retained count inferred from thresholds. Need status and signed elapsed times.')
+    return result
+
+
 def child_scales(checks, parser, word, *, x_axis=None):
     """Test the December one-emitter hypothesis against any captured queue bytes."""
     # The caller has already checked the nested conversion return. A
@@ -385,6 +408,7 @@ def child_scales(checks, parser, word, *, x_axis=None):
     candidates = [i for i in range(1, count) if i != root]
     if not candidates:
         return ['No positive nonroot ID. Recheck current nested emission.']
+    result.extend(surface_history(root, checks.get('surface slot'), candidates, sample))
     from Docs.stability.clip_inverse import fit
     from Docs.stability.clip_axis import source_witness
     fields = {}
@@ -825,7 +849,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
 
 
 def conversion_evidence(dump, modules, captured):
-    """Identify the imported conversion in the pinned dump, without opening any DLL."""
+    """Identify the conversion and allocation runtimes without opening any DLL."""
     def read(fmt, pos):
         return struct.unpack_from('<' + fmt, dump, pos)
 
@@ -834,13 +858,23 @@ def conversion_evidence(dump, modules, captured):
         entry = modules + 4 + j*108
         base, length, checksum, stamp, name = read('QIIII', entry)
         path = dump[name+4:name+4+read('I', name)[0]].decode('utf-16-le', errors='replace')
-        if path.rsplit('\\', 1)[-1].lower() != 'msvcrt.dll':
+        name = path.rsplit('\\', 1)[-1].lower()
+        if name not in ('msvcrt.dll', 'mfc42.dll'):
             continue
         sig, _, ms, ls = read('4I', entry+24)
         version = (f'{ms >> 16}.{ms & 65535}.{ls >> 16}.{ls & 65535}'
                    if sig == 0xFEEF04BD else 'unavailable')
-        yield (f'MSVCRT.dll version {version}, base {base:08X}, size {length:X}, '
+        yield (f'{name[:-4].upper()}.dll version {version}, base {base:08X}, size {length:X}, '
                f'timestamp {stamp:08X}, checksum {checksum:08X}')
+        if name == 'mfc42.dll':
+            continue
+        if (version, length, stamp, checksum) == ('7.0.26100.9711', 0xC7000, 0xACFF24F7, 0xD0390):
+            try:
+                mode, = struct.unpack('<I', captured(base+0xBEBA4, 4))
+                handle, = struct.unpack('<I', captured(base+0xBDB68, 4))
+                yield f'MSVCRT malloc selector {mode}, heap handle nonzero {bool(handle)} at fault only'
+            except ValueError:
+                yield 'Allocation state incomplete'
         candidates.append((base, length))
     if len(candidates) != 1:
         yield 'No unique MSVCRT.dll module, conversion target unresolved'
@@ -867,7 +901,13 @@ def conversion_evidence(dump, modules, captured):
            f'{covered}/64 leading bytes captured, conversion width unknown')
 
 
-def analyze(lab=LAB, heap=None):
+def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=False, blend=None,
+            pose=False, queue=False):
+    parent_fit = parent_fit or blend is not None
+    selection = selection or parent_fit or pose
+    from Docs.stability.clip_dispatch import dispatch_copy, receiver_terms, scale_report
+    from Docs.stability.clip_tail import compare_tail, corner_sources, predict, report, residues
+
     print('Verified')
     incident = lab / 'incidents' / INCIDENT.name
     dump = (incident / 'PrimalPrey.exe.160164.dmp').read_bytes()
@@ -936,9 +976,78 @@ def analyze(lab=LAB, heap=None):
         if digest(data) != ref[name]:
             raise ValueError(f'Archive mismatch for {name}')
     frame = check_frames(regs, captured, baseline[EXE], base)
+    print('Primary exception stream and active frame checks')
     check_projection(*frame, regs, captured, ranges, baseline[EXE], base, dump[ctx:ctx+size])
+    prediction = None
+    copy = dispatch_copy(dump, streams.get(3), thread, dump[ctx:ctx+size], captured)
+    if copy is not None:
+        print('Stack exception copy 001AECAC matches fault thread, record and registers')
+        lines, _ = exception_math(copy, captured, None)
+        for line in lines:
+            print('Stack copy:', line)
+        active = axis_frame(0x1AF850, captured)
+        terms = receiver_terms(copy, captured, active[1] if active else None)
+        if terms is not None:
+            print('Independent XMM1..6 check matches receiver XYZ. Candidate translation', terms[1])
+            for line in scale_report(active[1], terms, dump, ranges):
+                print(line)
+            prediction = predict(copy, captured, active[1], terms)
+            if prediction is not None:
+                print('Empty-tag x87 slots 3..5 agree across layouts', residues(copy))
+                triples = corner_sources(active[1], terms, prediction)
+                for line in report(prediction, triples):
+                    print(line)
+            else:
+                print('Last vertex register check inconclusive')
+        else:
+            print('No independent XMM1..6 receiver match')
+    else:
+        print('No corroborated stack copy of the exception context')
+    if selection:
+        from Docs.stability.clip_attachment import attachment_report
+        from Docs.stability.clip_selection import root_diameter, selected_group, selection_report
+        from Docs.stability.clip_stream import stream_report
+        if prediction is None:
+            raise ValueError('Selection comparison requires the final vertex reconstruction')
+        with zipfile.ZipFile(lab/'original.zip') as archive:
+            points, group = selected_group(archive, ref)
+            diameter = root_diameter(archive, ref)
+            attachment = attachment_report(archive, ref, captured)
+        print('Conditional two-visit selection check, require the separate archive census')
+        for line in selection_report(points, group, active[1], terms, prediction, triples):
+            print(line)
+        fits = [] if parent_fit else None
+        for line in stream_report(captured, points, group, active[1], terms, prediction,
+                                  triples, diameter, fits=fits):
+            print(line)
+        for line in attachment:
+            print(line)
+        if parent_fit or pose:
+            previous = tuple(struct.iter_unpack('<ii', captured(regs['ESP']+0x54, 32)))
+            if (previous != (*DECEMBER_PREVIOUS[1:], *DECEMBER_PREVIOUS[:2])
+                    or any(captured(regs['ESP']+off, 4) != bytes(4) for off in (0x50, 0x98))):
+                raise ValueError('Review older polygon and empty counters')
+            with zipfile.ZipFile(lab/'original.zip') as archive:
+                if pose:
+                    from Docs.stability.clip_pose import pose_report
+                    lines = pose_report(archive, ref, captured, copy, active[1],
+                                        DECEMBER_PREVIOUS, prediction, dump, ranges)
+                else:
+                    from Docs.stability.clip_envelope import Envelope
+                    from Docs.stability.clip_parent import parent_report
+                    from Docs.stability.clip_stream import scratch
+                    envelope = Envelope(scratch(captured), points, group, active[1], terms,
+                                        prediction, triples)
+                    lines = parent_report(archive, ref, active[1], fits, envelope, terms,
+                                          DECEMBER_PREVIOUS, blend, captured)
+                for line in lines:
+                    print(line)
     for line in conversion_evidence(dump, modules, captured):
         print(line)
+    if queue:
+        from Docs.stability.clip_history import compare_queue, original_report
+        for line in original_report(dump, ranges, captured, shadow_slots):
+            print(line)
     heap_error = None
     if heap is not None:
         from Docs.stability.clip_heap import compare, matched_memory
@@ -946,6 +1055,11 @@ def analyze(lab=LAB, heap=None):
             with heap.open('rb', buffering=0) as stream:
                 memory = matched_memory(stream, captured, thread, dump[ctx+156:ctx+204])
                 results = compare(memory, captured)
+                if queue:
+                    results.extend(compare_queue(memory, captured))
+                if last_point:
+                    results.append(compare_tail(memory, prediction, triples) if prediction is not None
+                                   else 'Point 371 check requires corroborated register evidence')
             print('Additional dump matches the December exception, registers, code and frames')
             for line in results:
                 print(line)
@@ -962,6 +1076,9 @@ def analyze(lab=LAB, heap=None):
         print('Additional dump check incomplete', heap_error)
     print('The conversion import and module identity cannot establish overflow behavior.')
     print('Actual virtual dispatch, dimensions at production and cause of the extreme points.')
+    if selection:
+        print('The candidate owner, actual transform, per-axis error and uniformity are unknown.')
+        print('The scratch may belong to another submission. Incoming matrices are fitted.')
     print('The archived dump alone cannot supply the face indices or point values.')
     print('Assumptions')
     if heap is not None:
@@ -972,7 +1089,15 @@ def analyze(lab=LAB, heap=None):
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
     print('Older polygon inference requires a nonempty X polygon earlier in this draw.')
     print('Last row check assumes the standard aligned 128-wide target and intact row tables.')
-    print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
+    print('Exception controls describe only the fault. SSE residue requires unchanged source,')
+    print('matrix and checked lanes. The XMM1..6 check does not depend on XMM0.')
+    print('Point 371 assumes intact empty-tag payloads, balanced x87 with initial TOP zero,')
+    print('last vertex in the box, and unchanged storage and emitter scale shared with 608.')
+    if selection:
+        print('Selection requires the conditional archive candidate, stable group marks and one')
+        print('affine map within each stated error. The uniform test also assumes a similarity.')
+        print('The root bound needs only these two visits, both box extrema from the root,')
+        print('one frame or convex interpolation, and the recorded local matrix on this child.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
@@ -983,6 +1108,8 @@ def analyze(lab=LAB, heap=None):
     print('at prepass and emission. Fitting ranges do not identify a live dimension.')
     print('The endpoint separation test needs both polygons inside the same source box,')
     print('normal binary32 inputs and nearest-even 24-bit or wider x87 arithmetic.')
+    if queue:
+        print('Slot comparison assumes stable status, one request and the specific fitted pose.')
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('Growth exclusions require intact scan locals, normal list resets and successful allocation.')
@@ -995,9 +1122,27 @@ if __name__ == '__main__':
     parser.add_argument('--lab', type=Path, default=LAB,
                         help='External Lab directory (checks only the four archive members used)')
     parser.add_argument('--heap', type=Path, help='Optional existing second dump of the exact same AV')
+    parser.add_argument('--queue', action='store_true',
+                        help='Check queue coverage and status address. With --heap compare fixed slots.')
+    parser.add_argument('--last-point', action='store_true',
+                        help='With --heap, also test four bytes at the final projected X')
+    parser.add_argument('--selection', action='store_true',
+                        help='Read the two candidate archive members to test the conditional geometry')
+    poses = parser.add_mutually_exclusive_group()
+    poses.add_argument('--pose', action='store_true',
+                       help='Replay the fitted December pose with captured rotation tables')
+    poses.add_argument('--parent-fit', action='store_true',
+                       help='Include selection and check stored parent frames')
+    poses.add_argument('--blend', type=float, metavar='FRACTION',
+                       help='Include selection and sample adjacent and loop transitions at one fraction')
     args = parser.parse_args()
+    if args.blend is not None and not 0 < args.blend < 1:
+        parser.error('--blend requires a fraction between 0 and 1, exclusive')
+    if args.last_point and args.heap is None:
+        parser.error('--last-point requires --heap')
     try:
-        status = analyze(args.lab, args.heap)
+        status = analyze(args.lab, args.heap, args.last_point, args.selection,
+                         args.parent_fit, args.blend, args.pose, args.queue)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
         print('Not verified')
         print('Incident check incomplete', exc)

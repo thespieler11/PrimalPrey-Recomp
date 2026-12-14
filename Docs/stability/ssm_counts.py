@@ -64,7 +64,7 @@ def source(data):
     return (nv, nf), invalid, faces, c
 
 
-def prepare(data, faces, c, *, hidden_masks=None):
+def prepare(data, faces, c, *, hidden_masks=None, group_flags=None, group_names=None, tracks=None):
     """Return counts and grouped ID triples in modeled emission order."""
     kind, _, nv, nf, skins, frames, animations, groups, properties = struct.unpack_from(
         '<9h', data, 4)
@@ -95,14 +95,24 @@ def prepare(data, faces, c, *, hidden_masks=None):
         c.take(8)
         keys = c.count()
         c.name()
-        c.take(6*keys)
+        if tracks is None:
+            c.take(6*keys)
+        else:
+            # 0051AC30..91 copies two arrays, not interleaved six-byte records.
+            order = struct.unpack(f'<{keys}h', c.take(2*keys))
+            durations = struct.unpack(f'<{keys}f', c.take(4*keys))
+            tracks.append((order, durations))
     flagged = set()
     for group in range(groups):
         flags, = struct.unpack('<I', c.take(4))
+        if group_flags is not None:
+            group_flags.append(flags)
         if flags & 0x400:
             flagged.add(group)
         c.take(4)
-        c.name()
+        name = c.name()
+        if group_names is not None:
+            group_names.append(name)
         for _ in range(c.count()):
             c.take(2)
             c.name()
