@@ -10,7 +10,7 @@ On Apple arm64 with Apple Clang 21, CMake 3.31.6 and SDL 3.2.28, the Mac fixture
 
 [Archived replay](../../Native/input/replay_tests.cpp) passed all 486 samples. Both idle recordings (168 XInput and 305 SDL) stayed quiet through the controller session. The lower-level mapper matched movement and look within .0003 for the four-decimal CSVs and matched action masks, readiness and pause flags exactly. Only the virtual run has a known fixed time step. Idle look stayed inside the deadzone throughout the other two traces.
 
-Turn 3 passed 12/12 in default Release and 14/14 each in SDL Release and sanitized SDL Debug. The [profile tests](CONTROLLER_PROFILES.md) cover bindings, storage recovery and the pause menu. The [stick checks](MONITOR.md#independent-stick-trials) use synthetic recordings. The extra SDL targets exercise the virtual device and shortcut recording. The default suite includes the [compiled ledger check](../../Native/input/route_tests.cpp) through synthetic XInput fields, inventory parser, five-trial review and trigger sweep. In the SDL builds every ledger row also runs through a virtual gamepad. The virtual monitor separately exercises short button taps delivered between snapshots and the digital drift recovery menu. Python is required to include all the checks. The [session notes](CONTROLLER_SESSION.md) cover remapping, tuning and pause recovery.
+Turn 4 passed 15/15 in default Release and 17/17 each in SDL Release and sanitized SDL Debug. The [controller host](CONTROLLER_SESSION.md#integrated-host-entry-point) exercised 36 interruption orders, synthetic XInput polling and SDL virtual selection and removal. The [eight-trial review](EVE_CHECKLIST.md) used synthetic observations only. The two-pad virtual shortcut recorded 250 samples and one session Pause. It was rejected as live evidence. The [profile tests](CONTROLLER_PROFILES.md) cover bindings, storage recovery and the pause menu. The [stick checks](MONITOR.md#independent-stick-trials) use synthetic recordings. The extra SDL targets exercise the virtual device and shortcut recording. The default suite includes the [compiled ledger check](../../Native/input/route_tests.cpp) through synthetic XInput fields, inventory parser, five-trial review and trigger sweep. In the SDL builds every ledger row also runs through a virtual gamepad. The virtual monitor separately exercises short button taps delivered between snapshots and the digital drift recovery menu. Python is required to include all the checks. The [session notes](CONTROLLER_SESSION.md) cover remapping, tuning and pause recovery.
 
 ## Not verified
 
@@ -33,6 +33,7 @@ ctest --test-dir build/mac/sdl --output-on-failure
 build/mac/sdl/pad_monitor --virtual > build/mac/current.csv
 diff -u ../../Docs/controls/evidence/virtual.csv build/mac/current.csv
 python3 summarize_capture.py build/mac/current.csv
+build/mac/sdl/pad_monitor --virtual --record build/mac pick
 cmake -S . -B build/mac/sanitized -DCMAKE_BUILD_TYPE=Debug -DPREY_INPUT_SDL=ON \
   "-DSDL3_DIR=$PWD/build/mac/sdk/share/cmake/SDL3" \
   "-DCMAKE_CXX_FLAGS=$warnings -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
