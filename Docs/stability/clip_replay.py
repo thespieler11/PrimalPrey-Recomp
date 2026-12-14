@@ -85,6 +85,39 @@ def original_edges(bound):
             for a, b in zip(POINTS, POINTS[1:] + POINTS[:1])]
 
 
+def december_polygon(limit, wrap):
+    """Counterfactual arithmetic only. Both upper Y values come from the points.
+
+    For this triangle only, edge one rejects and both other edges cross both
+    boundaries. The original run stopped before the first upper bisection.
+    """
+    if not 1 <= limit <= 127:
+        raise ValueError('Expected a positive 2x X limit through 127')
+    polygon = []
+    for high in (POINTS[1], POINTS[0]):
+        low = list(lower_steps(POINTS[2], high, wrap))[-1][1]
+        left, right = low, high
+        # Upper X midpoint from 00528E03..2F. Use small positive
+        # limits through the 64-row case. Guard the offline calculation separately.
+        for _ in range(64):
+            sums = tuple(a+b for a, b in zip(left, right))
+            if wrap:
+                sums = tuple((n+2**31) % 2**32 - 2**31 for n in sums)
+            mid = tuple(n >> 1 for n in sums)
+            if mid[0] == limit:
+                break
+            if mid[0] < limit:
+                left = mid
+            else:
+                right = mid
+        else:
+            raise ValueError('Upper midpoint did not converge')
+        # Both crossings set +402C. The builder emits both points in
+        # original edge order, decreasing on edge two, increasing on three.
+        polygon.extend((mid, low) if not polygon else (low, mid))
+    return tuple(polygon)
+
+
 def survey(size):
     bound = 2 * size - 1
     coords = range(ceil((size - 1) * 2 * 0.99) + 1)
@@ -115,6 +148,15 @@ def main():
         count, hits, paths = survey(size)
         print(f'Size {size}: {hits}/{count} ordinary pairs reach upper. '
               f'Original edge predictions: {", ".join(paths)}')
+        bound = size*2-1
+        print(f'  Pre-clip minimum signed Y = {min(y for x, y in POINTS)} > {bound}')
+        for wrap in (True, False):
+            polygon = december_polygon(bound, wrap)
+            ys = [y for x, y in polygon]
+            if not (max(ys) < 0 if wrap else min(ys) > bound):
+                raise ValueError('Vertical rejection prediction changed')
+            print('  Hypothetical correct Y reads,', 'wrapped' if wrap else 'wide',
+                  polygon, 'all vertical edges rejected')
     dest, scratch = lower_scratch(POINTS[2], POINTS[1])
     print(f'Lower slot becomes {dest:08X}. Rotating scratch pairs:')
     for addr, pair in sorted(scratch.items()):

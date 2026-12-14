@@ -67,6 +67,7 @@ WINDOWS = (
     ('edge helper through documented end', 0x528CB0, 0x528E63),
     ('triangle setup and second edge arguments', 0x528E70, 0x528FD5),
     ('vertical helper through final slot update and returns', 0x528FE0, 0x529198),
+    ('vertical return and span updates', 0x5291A0, 0x529309),
     ('fill frame and local writes', 0x529457, 0x529595),
     ('gather and ordinal advance', 0x529933, 0x529A79),
     ('settings constructor', 0x524260, 0x524353),

@@ -74,6 +74,25 @@ The gather loop at `00529A00–77` starts at ordinal zero. Each pass calls 00529
 
 I tested both outcomes on synthetic 609-record inputs. For all 1,225 ordered choices of two earlier unordered triangles on five vertex IDs (including repeats), the connectivity result agreed with assigning the two free vertices to the two sides of U = 127 and testing the actual edge predicates. A chain would require reviewing ordering, indexing, changing data or read accessibility. No chain means only that the earlier connectivity permits the recorded split. **The original dump lacks these faces.**
 
+### Where would the triangle go with both lookups corrected?
+
+This is an offline arithmetic comparison using the six published words. It assumes the [proposed point-level Y reads](DECEMBER_CAUSE.md#mitigation-proposal-only) and the reviewed square setters. The fault interrupted edge two before any upper bisection. No executable was modified.
+
+1. Edge one emits nothing. At 00528D95–98 the lower clip stores the inverse ordering bit at +402C. The upper path ORs in the ordering bit at 00528E41–46. Both crossing edges therefore set +402C regardless of direction. The builder adds two points at each of 00528F25 and 00528F8B. It copies them in input order, then repeats the first point for closure at 00528FBD–CA.
+2. For U = V = 127, the arithmetic gives the following four points before closure. Wrapped means the original 32-bit ADD then SAR for both axes. Wide means a full signed sum then floor division by two at every midpoint.
+
+| Edge | X | Y wrapped | Y wide |
+| --- | ---: | ---: | ---: |
+| 2 | 127 | −1,046,474,985 | 1,095,508,835 |
+| 2 | 0 | −1,046,475,111 | 1,095,508,836 |
+| 3 | 0 | −1,040,962,658 | 1,104,397,898 |
+| 3 | 127 | −1,040,962,531 | 1,104,397,897 |
+
+3. Every wrapped Y is negative. At 00529034–37 the vertical helper rejects when the higher Y is negative. Every wide Y exceeds V. At 0052902A–2C it rejects when the lower Y exceeds V. Either path returns zero. At 005291CD–CF the scan jumps directly to its epilogue before updating row bounds at 00529201 onward. This includes the edge back to the first point.
+4. At gather entry 00529949/55 set the row minimum above the maximum. The fill loop increments the minimum through the maximum at 00529563–87, exiting when minimum exceeds maximum. Assuming ordinary completed preceding fills, without a new row update the comparison at 005294B0–B6 skips the byte spans. Thus neither arithmetic model predicts a pixel contribution from this submitted triangle. This says nothing about the intended source triangle or the remaining 19 submissions.
+
+Run [the replay](clip_replay.py) for limits 31, 63 and 127. A separate three-slot rotation with ctypes signed arithmetic agreed on all four pairs for both widths for each X limit 1 through 127. The wrapped maximum Y was −1,040,962,531 and the wide minimum was 1,095,508,835. Ghidra and Capstone agreed on all 119 instructions from 005291A0 through 00529308, including the early return.
+
 ### Constraints on the upstream explanation
 
 - The three gathered pairs are distinct. If all came from one unchanged array with a single base and stride, they require three distinct source addresses. A single repeated bad index cannot explain all three pairs under those conditions.
