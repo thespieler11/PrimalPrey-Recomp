@@ -445,3 +445,31 @@ class ConversionTests(TestCase):
         data[0x5C07E0] = struct.pack('<I', 0x70000100)
         self.assertIn('1.2.3.4', report())
         self.assertIn('RVA 00000100, 1/64', report())
+
+
+class IncidentCommandTests(TestCase):
+    def test_missing_and_unrelated_dump_stop_before_archive(self):
+        from pathlib import Path
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        import incident
+
+        with TemporaryDirectory() as path:
+            lab = Path(path)
+            folder = lab/'incidents'/incident.INCIDENT.name
+            folder.mkdir(parents=True)
+            for payload in (None, b'MDMP'+bytes(128)):
+                if payload:
+                    (folder/'PrimalPrey.exe.160164.dmp').write_bytes(payload)
+                run = subprocess.run([sys.executable, '-B', incident.__file__, '--lab', path],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 1)
+                self.assertFalse(run.stderr)
+                self.assertEqual([line for line in run.stdout.splitlines()
+                                  if line in ('Verified', 'Not verified', 'Assumptions')],
+                                 ['Verified', 'Not verified', 'Assumptions'])
+                self.assertIn('Incident check incomplete', run.stdout)
+                self.assertNotIn('exactly two visits', run.stdout)
+                if payload:
+                    self.assertIn('Expected the preserved December minidump', run.stdout)

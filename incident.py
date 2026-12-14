@@ -723,10 +723,10 @@ def conversion_evidence(dump, modules, captured):
 
 
 def analyze(lab=LAB, heap=None):
+    print('Verified')
     incident = lab / 'incidents' / INCIDENT.name
     dump = (incident / 'PrimalPrey.exe.160164.dmp').read_bytes()
     dump_hash = digest(dump)
-    print('Verified')
     print('SHA256', dump_hash)
     if dump[:4] != b'MDMP' or dump_hash != DUMP_HASH:
         raise ValueError('Expected the preserved December minidump')
@@ -779,8 +779,13 @@ def analyze(lab=LAB, heap=None):
             raise ValueError('Use preserved baseline for diff')
     else:
         ref = json.loads((lab/'manifest.json').read_text())
+    if not isinstance(ref, dict) or ref.get(EXE) != BUILD:
+        raise ValueError('Manifest does not identify the December image')
     names = ('config.cfg', 'dgVoodoo.conf', 'trophies.txt')
     with zipfile.ZipFile(lab/'original.zip') as archive:
+        listed = archive.namelist()
+        if any(listed.count(name) != 1 for name in (EXE, *names)):
+            raise ValueError('Missing or duplicate incident baseline member')
         baseline = {name: archive.read(name) for name in (EXE, *names)}
     for name, data in baseline.items():
         if digest(data) != ref[name]:
@@ -838,4 +843,12 @@ if __name__ == '__main__':
                         help='External Lab directory (checks only the four archive members used)')
     parser.add_argument('--heap', type=Path, help='Optional existing second dump of the exact same AV')
     args = parser.parse_args()
-    raise SystemExit(analyze(args.lab, args.heap))
+    try:
+        status = analyze(args.lab, args.heap)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as exc:
+        print('Not verified')
+        print('Incident check incomplete', exc)
+        print('Assumptions')
+        print('Interpret the findings only after all checks pass on the preserved December files.')
+        status = 1
+    raise SystemExit(status)
