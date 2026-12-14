@@ -1,6 +1,6 @@
 """Inspect only the pinned local SMAP 02 02 geometry. No export or game writes."""
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path
@@ -17,7 +17,9 @@ LAYOUT = {
     "trophy_gallery.ZON": ("2deb9354265c622469d9b511e64adeb1bfcc891e198fdf28c6538d9d047c9296", 11928),
 }
 BLOCK, DWORD, WORD = Struct("<BBI"), Struct("<I"), Struct("<H")
-VERTEX, TRIANGLE = Struct("<6f"), Struct("<2xII3xI3xI3xB")
+TEXTURE_OFFSETS = {"cretaceous13.zon": 36182, "cretaceous24.zon": 36186,
+                   "trophy_gallery.ZON": 11467}
+VERTEX, TRIANGLE = Struct("<6f"), Struct("<xBII3xI3xI3xB")
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,9 @@ class Mesh:
     vertices: tuple
     faces: tuple
     cells: tuple
+    face_codes: tuple = field(default=(), compare=False)
+    textures: tuple = field(default=(), compare=False)
+    layers: tuple = field(default=(), compare=False)
 
     def points(self, face):
         return tuple(self.vertices[i][:3] for i in self.faces[face])
@@ -75,24 +80,54 @@ def read_cells(data, size):
 
 
 def read_faces(data, vertices):
+    return decode_faces(data, vertices)[0]
+
+
+def read_textures(data):
+    """Type 15 extends to the pinned type 16 boundary, excluding the block header."""
+    if len(data) < 2:
+        raise ValueError("missing texture count")
+    count, = WORD.unpack_from(data)
+    offset = 2
+    names = []
+    for _ in range(count):
+        if offset+2 > len(data):
+            raise ValueError("missing name size")
+        size, = WORD.unpack_from(data, offset)
+        offset += 2
+        if not size or offset+size > len(data):
+            raise ValueError("invalid name size")
+        names.append(bytes(data[offset:offset+size]).decode("ascii"))
+        offset += size
+    if offset != len(data):
+        raise ValueError("unexpected bytes after texture names")
+    return tuple(names)
+
+
+def decode_faces(data, vertices):
     if len(data) < 4:
         raise ValueError("missing face count")
     count, = DWORD.unpack_from(data)
-    faces = []
+    faces, codes, layer_ids = [], [], []
     offset = 4
     for _ in range(count):
         if offset+TRIANGLE.size > len(data):
             raise ValueError("short face record")
-        corners, i, j, k, layers = TRIANGLE.unpack_from(data, offset)
+        code, corners, i, j, k, layers = TRIANGLE.unpack_from(data, offset)
         if corners != 3 or max(i, j, k) >= vertices or len({i, j, k}) != 3:
             raise ValueError("unexpected face or vertex index")
         faces.append((i, j, k))
-        offset += TRIANGLE.size+layers*(2+3*9)
-        if offset > len(data):
+        codes.append(code)
+        offset += TRIANGLE.size
+        stride = 2+3*9
+        end = offset+layers*stride
+        if end > len(data):
             raise ValueError("short layer records")
+        layer_ids.append(tuple(WORD.unpack_from(data, p)[0] for p in range(offset, end, stride)))
+        offset = end
     if data[offset:] != b"\x02":
         raise ValueError("unexpected map trailer")
-    return tuple(faces)
+    return tuple(faces), tuple(codes), tuple(layer_ids)
 
 
 def read_mesh(path):
@@ -105,6 +140,10 @@ def read_mesh(path):
     if origin != (0., 0., 0.):
         raise ValueError("unexpected origin")
     pos = LAYOUT[key][1]
+    start = TEXTURE_OFFSETS[key]
+    if BLOCK.unpack_from(data, start)[:2] != (15, 0):
+        raise ValueError("unexpected texture section")
+    textures = read_textures(data[start+BLOCK.size:pos])
     sections = {}
     for expected in (16, 18, 20, 21, 22, 23):
         kind, version, length = BLOCK.unpack_from(data, pos)
@@ -131,10 +170,12 @@ def read_mesh(path):
     if not all(isfinite(v) for vertex in vertices for v in vertex):
         raise ValueError("nonfinite vertex")
     cells = read_cells(sections[18], size)
-    faces = read_faces(sections[23], count)
+    faces, codes, layers = decode_faces(sections[23], count)
+    if any(i >= len(textures) for ids in layers for i in ids):
+        raise ValueError("unknown texture index")
     if any(i >= len(faces) for cell in cells for i in cell):
         raise ValueError("cell references an unknown face")
-    return Mesh(size, step, vertices, faces, cells)
+    return Mesh(size, step, vertices, faces, cells, codes, textures, layers)
 
 
 def main():

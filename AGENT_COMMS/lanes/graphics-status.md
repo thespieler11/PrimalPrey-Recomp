@@ -25,6 +25,8 @@
 
 - Overnight · Started at `a34da0b` with main `b942209` already included. Lock reported `NOT_GAMING`. [Grid capacity](../../Docs/graphics/HUNT_CAPACITY.md) identifies a 187-slot restore path versus 559 at setup for span 22. Rejected 258/1,152 proposed 32:9 extensions on the smaller budget. Six new tests passed. No stock overflow or runtime fix claimed.
 
+- Overnight · [Map conversion and subsets](../../Docs/graphics/HUNT_SUBSETS.md) verifies 219,103 layer indices, including the water association on all 14,545 code 0x43 faces. The mode 2 path uses separate converted arrays. Mode 1 height comparisons leave 173 cells per hunt without local 0x07 data. No live flags or object links inferred. All 54 tests passed and the full mesh and 16:9 witness checks repeated successfully. No deployment.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

@@ -4,7 +4,7 @@
 
 **All 206,344 stored triangle-to-cell links match independent XZ overlap checks.** This includes 94,337 links in each hunt and 17,670 in the gallery. Both hunts have identical decoded six-float vertex records, triangle vertex indices and ordered cell lists. Materials, layers and scene objects were excluded from that equality check.
 
-The [read-only reader](../../staged/graphics/hunt_mesh.py) checks exact SHA-256 digests for the supplied three maps. It returns statistics only. No geometry, game files or executable are written. The goal is to distinguish skipped columns in the [pitch diagnostic](HUNT_PITCH.md) from potentially missing triangles. Some triangles appear in multiple cells.
+The [read-only reader](../../staged/graphics/hunt_mesh.py) checks exact SHA-256 digests for the supplied three maps. Its command line returns statistics only. No geometry, game files or executable are written. The goal is to distinguish skipped columns in the [pitch diagnostic](HUNT_PITCH.md) from potentially missing triangles. Some triangles appear in multiple cells. The [subset study](HUNT_SUBSETS.md) adds type 15 names, type 23 layer IDs and the two parser modes.
 
 | Field | Each hunt | Gallery |
 |---|---:|---:|
@@ -33,7 +33,7 @@ The existing [native reader](../../Native/assets.hpp) covers the start of the ma
 - **Type 16.** 00532CF7–00532D67 reads the dword count at payload start, allocates count × 24 bytes and reads them into map +400CC. Use six floats per record. The first three give the validated horizontal coordinates X and Z with Y between them. The remaining three are preserved in memory without assigning semantics.
 - **Type 18.** 0053310B–0053321F reads a dword followed by lists in X outer, Z inner order. The dword equals width × height. Each list has a u16 count and that many u32 face IDs. The engine computes Z × width + X for its 48-byte cell records at +400C4, with count and pointer at record +2A and +2C.
 - **Transition.** Skip types 20 and 21 by their recorded lengths. Type 22 reports zero length yet 005337D4 reads a dword count. All three maps have count zero, putting type 23 four bytes beyond the naive offset.
-- **Type 23.** 00533AE3–00533F08 reads the face count, then two bytes and a u32 corner count per face. All observed faces have three corners. Each corner carries a u32 vertex index plus three bytes. A u8 layer count follows, then a u16 and three nine-byte groups per layer. Skip these layer payloads. The declared section length exceeds remaining bytes. Count-based decoding consumes every face and leaves exactly one byte, 02. The reader rejects other trailers and malformed indices.
+- **Type 23.** 00533AE3–00533F08 reads the face count, then two bytes and a u32 corner count per face. All observed faces have three corners. Each corner carries a u32 vertex index plus three bytes. A u8 layer count follows, then a u16 index and three nine-byte groups per layer. The reader keeps the indices and skips the groups. The declared section length exceeds remaining bytes. Count-based decoding consumes every face and leaves exactly one byte, 02. The reader rejects other trailers and malformed indices.
 - **Integrity checks.** All lists are duplicate-free. Four synthetic tests cover file order on a rectangular grid, short and duplicate lists, layered records, unknown vertices, shared triangles and out-of-grid geometry. The full scans also verify every stored and every predicted link.
 
 After the lane lock reports `NOT_GAMING`, run from the lane root with the Python standard library.

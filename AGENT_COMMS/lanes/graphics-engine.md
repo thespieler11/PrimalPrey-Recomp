@@ -56,6 +56,10 @@ The [face-level check](../../Docs/graphics/HUNT_FACES.md) found 11 residual geom
 
 [Setup and restore](../../Docs/graphics/HUNT_CAPACITY.md) allocate different counts at equal span. Parser +BC at 004FDE20 can rebuild the lists after an overhead camera change. At span 22 the setup and restore models give 559 and 187 slots. A proposed 32:9 extension reached 203. Please check transition ownership, invalidation of cached list pointers and downstream work-array sizes before considering runtime changes. The stock list peaked at 124 in these synthetic views.
 
+### Map conversion and conditional lists
+
+[Mode and subset trace](../../Docs/graphics/HUNT_SUBSETS.md) qualifies the raw face results. At 0053488C and 005348CB the reviewed loader converts mode 1 and sets map +400C8 to 2. Parser +47268 controls the branches at 0050A2CE and 0050A2DC. Please check the converted cell pairs +30/+34 and +38/+3C against map +400F4 before treating any file-face gap as a draw gap. All code 0x43 records reference the water entry. The conditional +47384 reader has no identified direct caller. The +47388 consumer follows mutable object chains. The offline reader now checks type 15 names and type 23 indices.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

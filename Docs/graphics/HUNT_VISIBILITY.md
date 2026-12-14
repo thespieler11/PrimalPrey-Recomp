@@ -23,7 +23,7 @@ The two outer offsets are ±(F + 28)/2. The inner offsets are half of those. At 
 | Parser list / count | Selection condition after bounds and deduplication | Consumers in this build |
 |---|---|---|
 | +47380 / +47394 | Every selected cell | 004FAF6D and 004FBFDD on the two conditional branches at 0050A2CE/DC. 004FD519 also counts down over it, resolving a 64-byte record from +47288. |
-| +47384 / +47398 | Nonzero byte at cell record +18 | Read at 004FC93C and 004FC964. |
+| +47384 / +47398 | Nonzero byte at cell record +18 | Reader at 004FC93C and 004FC962. No direct caller to 004FC930 identified. See [mode-specific eligibility](HUNT_SUBSETS.md). |
 | +47388 / +4739C | Nonzero entry at parser +71F0 indexed by cell | 00509C65–00509D1B resolves cells and conditionally calls 00501660. |
 
 ### Vertex buffer provenance
