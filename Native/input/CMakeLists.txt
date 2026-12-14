@@ -38,6 +38,11 @@ endif()
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     if(PREY_INPUT_SDL)
+        add_executable(timing_tests timing_tests.cpp)
+        target_compile_definitions(timing_tests PRIVATE NOMINMAX)
+        target_link_libraries(timing_tests PRIVATE prey_input)
+        add_test(NAME recording_timing COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_timing.py" "$<TARGET_FILE:timing_tests>")
         add_test(NAME shortcut_recording COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/test_recording.py" "$<TARGET_FILE:pad_monitor>")
     endif()

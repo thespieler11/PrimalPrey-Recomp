@@ -1,0 +1,351 @@
+#pragma once
+// Windowless recording and audits shared by the Windows shortcut and timing tests.
+#include "xinput_pad.hpp"
+#include "sdl_pad.hpp"
+#include "controls_menu.hpp"
+#include "diagnostic_sdl.hpp"
+#include "trial_picker.hpp"
+#include "recovery_capture.hpp"
+#include "recovery_audit.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <memory>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+namespace pp::input::diagnostic {
+
+struct Reading {
+    Pad pad;
+    Frame frame;
+    bool armed;
+    int devices;
+    int step;
+    ControllerFrame route{};
+};
+
+inline void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+// A shortcut has no shell redirection. Reserve a fresh directory for each
+// launch and publish the CSV only after an error-free close.
+class Recording {
+    std::filesystem::path run;
+    std::string name;
+public:
+    std::ofstream file;
+    explicit Recording(const char* parent, const char* stem = "input", int sequence = 0) : name(stem) {
+        namespace fs = std::filesystem;
+        const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        require(fs::is_directory(parent), "Expected an existing recording directory");
+        run = fs::path(parent) / ("pad-" + std::to_string(sequence ? sequence : stamp));
+        require(fs::create_directory(run), "Run directory already exists");
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.open(run / (name + ".partial"), std::ios::binary);
+    }
+    void finish() {
+        file.close();
+        std::filesystem::rename(run / (name + ".partial"), run / (name + ".csv"));
+        std::cerr << "Recorded " << run / (name + ".csv") << '\n';
+    }
+};
+
+// The CSV is a snapshot format. Reject SDL recordings that would hide
+// transitions or additional buttons, even if the final mask looks correct.
+struct TriggerAudit {
+    bool sampled = false, current = false;
+    bool resting = true, excursion = false;
+    unsigned changes = 0;
+    void observe(float travel) {
+        excursion |= TriggerThresholds{}.down(travel, true);
+        const bool next = TriggerThresholds{}.down(travel, current);
+        if (next != current) ++changes;
+        current = next;
+    }
+    bool matches(float travel) {
+        // A snapshot can encode at most one change. It must also reach
+        // the same side of the hysteresis band without intermediate events.
+        observe(travel);
+        const bool atRest = !TriggerThresholds{}.down(travel, true);
+        const bool ok = changes <= 1 && current == TriggerThresholds{}.down(travel, sampled) &&
+                        !(resting && excursion && atRest);
+        resting = atRest;
+        excursion = false;
+        sampled = current;
+        changes = 0;
+        return ok;
+    }
+};
+
+// A visible sweep can leave or enter the deadzone. Reject an excursion
+// entirely between two resting snapshots on the same stick.
+struct StickAudit {
+    float deadzone;
+    Vec latest{};
+    bool resting = true, excursion = false;
+    void observe(bool horizontal, float value) {
+        if (horizontal) latest.x = value;
+        else latest.y = -value;
+        excursion |= std::hypot(latest.x, latest.y) > deadzone;
+    }
+    bool matches(Vec snapshot) {
+        const bool atRest = std::hypot(snapshot.x, snapshot.y) <= deadzone;
+        const bool ok = !(resting && excursion && atRest);
+        latest = snapshot;
+        resting = atRest;
+        excursion = false;
+        return ok;
+    }
+};
+
+struct InputAudit {
+    StickAudit move{StickSettings{}.moveDeadzone}, look{StickSettings{}.lookDeadzone};
+    TriggerAudit lt, rt;
+    Buttons downs, ups;
+    bool unsupported = false;
+    void observe(Device device, const SDL_Event& event) {
+        if (device.backend != Backend::SDL3) return;
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.which == device.id) {
+            const auto channel = event.gaxis.axis;
+            if (channel == SDL_GAMEPAD_AXIS_LEFTX || channel == SDL_GAMEPAD_AXIS_LEFTY)
+                move.observe(channel == SDL_GAMEPAD_AXIS_LEFTX, axis(event.gaxis.value));
+            if (channel == SDL_GAMEPAD_AXIS_RIGHTX || channel == SDL_GAMEPAD_AXIS_RIGHTY)
+                look.observe(channel == SDL_GAMEPAD_AXIS_RIGHTX, axis(event.gaxis.value));
+            const auto trigger = sdlTrigger(channel);
+            if (trigger == Control::LT) lt.observe(event.gaxis.value / 32767.f);
+            if (trigger == Control::RT) rt.observe(event.gaxis.value / 32767.f);
+            return;
+        }
+        if ((event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) ||
+            event.gbutton.which != device.id) return;
+        auto& seen = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? downs : ups;
+        for (std::size_t i = 0; i < index(Control::LT); ++i) {
+            if (event.gbutton.button == sdlButtons[i]) {
+                seen.set(i);
+                return;
+            }
+        }
+        unsupported = true; // includes Guide, never bind or forward it
+    }
+    bool matches(const Pad& pad) {
+        const auto& buttons = pad.buttons;
+        const bool moveOk = move.matches(pad.left), lookOk = look.matches(pad.right);
+        const bool leftOk = lt.matches(pad.lt), rightOk = rt.matches(pad.rt);
+        const bool ok = !unsupported && (downs & ~buttons).none() && (ups & buttons).none();
+        unsupported = false;
+        downs.reset();
+        ups.reset();
+        return ok && leftOk && rightOk && moveOk && lookOk;
+    }
+};
+
+class Monitor {
+    Mapper mapper;
+    std::ostream& output;
+    bool record;
+    bool picked = false;
+    std::optional<ControllerSession> session;
+    Device endpoint{};
+    InputAudit audit;
+    double elapsed = 0;
+public:
+    Reading peak{};
+    int received = 0, edges = 0, pauses = 0;
+    float best = -1;
+    const char* source;
+    Monitor(const char* name, Recording* recording)
+        : output(recording ? static_cast<std::ostream&>(recording->file) : std::cout),
+          record(recording != nullptr), source(name) {
+        output << "source,step,phase,devices,connected,armed,lx,ly,rx,ry,lt,rt,buttons_hex,"
+                  "select,start,move_x,move_y,yaw_deg,pitch_deg,pressed_hex,pause_request";
+        if (record)
+            output << ",device_id,session_pressed_hex,session_held_hex,session_pause_request,"
+                      "session_paused,session_menu,session_wheel,elapsed_us,selection,"
+                      "session_move_x,session_move_y,session_yaw_deg,session_pitch_deg";
+        output << '\n' << std::fixed << std::setprecision(4);
+    }
+
+    void pin(Device device, bool byButton = false) {
+        if (!record) return;
+        require(!session, "Cannot switch devices during a recording");
+        session.emplace(device);
+        endpoint = device;
+        picked = byButton;
+    }
+
+    bool recording() const { return record; }
+    void handleEvent(const SDL_Event& event) {
+        if (session && handleSDLInputEvent(*session, event))
+            throw std::runtime_error("Selected SDL device changed during recording");
+        if (session) audit.observe(endpoint, event);
+    }
+
+    Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
+        require(audit.matches(pad),
+                "Unexpected SDL button or hidden button, stick or trigger transition. Review the layout.");
+        Sample s;
+        s.pad = pad;
+        const auto f = mapper.update(s, seconds);
+        Reading row{pad, f, mapper.armed(), count, step};
+        received += pad.connected;
+        edges += static_cast<int>(f.pressed.count());
+        pauses += f.requestPause;
+        const float score = float(pad.connected) + std::hypot(pad.left.x, pad.left.y)
+            + std::hypot(pad.right.x, pad.right.y) + pad.lt + pad.rt + .1f * pad.buttons.count();
+        output << source << ',' << step << ',' << phase << ',' << count << ',' << pad.connected
+                  << ',' << row.armed << ',';
+        if (record) output << std::defaultfloat << std::setprecision(std::numeric_limits<float>::max_digits10);
+        output << pad.left.x << ',' << pad.left.y << ',' << pad.right.x << ',' << pad.right.y << ','
+                  << std::fixed << std::setprecision(record ? 6 : 4)
+                  << pad.lt << ',' << pad.rt << ',' << std::setprecision(4) << std::hex << pad.buttons.to_ulong() << std::dec << ','
+                  << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
+                  << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
+                  << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec
+                  << ',' << f.requestPause;
+        if (record) {
+            require(session || !pad.connected, "Missing device selection");
+            // Sum the same uncapped intervals passed to the mapper. Live runs use
+            // steady_clock, the virtual fixture uses its deterministic 60 Hz step.
+            if (step) elapsed += seconds;
+            if (session) row.route = session->update(endpoint, pad, seconds);
+            const auto& route = row.route;
+            const auto& g = route.gameplay;
+            output << ',';
+            if (session) output << endpoint.id;
+            output << ',' << std::hex << g.pressed.to_ullong() << ',' << g.held.to_ullong()
+                   << std::dec << ',' << g.requestPause << ',' << (session && session->paused())
+                   << ',' << index(route.menu) << ',' << index(route.wheel) << ',' << std::llround(elapsed * 1e6)
+                   << ',' << (picked ? "pick" : "fixed") << ',' << g.movement.x << ',' << g.movement.y
+                   << ',' << g.lookDegrees.x << ',' << g.lookDegrees.y;
+        }
+        if (score > best) { best = score; peak = row; }
+        output << std::endl;
+        return row;
+    }
+};
+
+// The Windows shortcut and the local two-pad fixture share selection,
+// timing, event auditing and CSV publication. Only the fixture supplies time.
+class PickedRecording {
+    using Clock = std::chrono::steady_clock;
+    Monitor& monitor;
+    TrialPicker& picker;
+    Clock::time_point previous, end;
+    const std::chrono::seconds duration;
+    int step = 0;
+public:
+    PickedRecording(Monitor& output, TrialPicker& selection, Clock::time_point now, bool sweep)
+        : monitor(output), picker(selection), previous(now), end(now + std::chrono::seconds(10)),
+          duration(sweep ? 20 : 5) {}
+    bool pending(Clock::time_point now) const { return now < end; }
+    void handleEvent(const SDL_Event& event) {
+        picker.observe(event);
+        monitor.handleEvent(event);
+    }
+    std::optional<Reading> update(const std::vector<PadSource>& pads, Clock::time_point now) {
+        if (!pending(now)) return {};
+        const auto chosen = picker.update(pads);
+        if (!chosen) return {};
+        const auto& source = pads[*chosen];
+        if (!step) {
+            monitor.pin(source.device, true);
+            end = now + duration;
+            previous = now;
+        }
+        const auto result = monitor.sample(source.pad, static_cast<int>(pads.size()), step++, picker.phase(),
+                                           std::chrono::duration<float>(now - previous).count());
+        previous = now;
+        return result;
+    }
+    void finish() const {
+        require(step > 0, "No isolated South press and release within ten seconds");
+    }
+};
+
+inline void drainTrial(PickedRecording& trial) {
+    SDL_UpdateGamepads();
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) trial.handleEvent(event);
+}
+
+inline std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds, RestingSDL& others) {
+    SDL_UpdateGamepads();
+    SDL_Event event{};
+    InputAudit audit;
+    const auto selected = driver.host().selected();
+    auto resting = driver.host().sampledPad().value_or(Pad{});
+    while (SDL_PollEvent(&event)) {
+        if (selected) {
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
+                require(event.gbutton.which == selected->id, "Another controller active during recovery");
+            if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+                if (event.gaxis.which == selected->id) checkRestingAxis(resting, event.gaxis);
+                else others.observe(event.gaxis);
+            }
+            audit.observe(*selected, event);
+        }
+        if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
+            throw std::runtime_error("SDL mapping changed during recovery");
+        require(!driver.host().ambiguous(), "Ambiguous SDL events during recovery pick");
+    }
+    const auto frame = driver.tick(seconds);
+    others.sample(driver.host().selected());
+    require(audit.matches(driver.host().sampledPad().value_or(Pad{})),
+            "Unexpected SDL button or hidden transition during recovery");
+    return frame;
+}
+
+
+// The sampler supplies only a clock, a wait and a slot reader. Both the
+// live and test loops timestamp each snapshot after enumeration and reads.
+template<class Timing, class Reader>
+void recordPicked(Monitor& monitor, TrialPicker& picker, SDLTrialPads* handles,
+                  bool sweep, Timing& timing, Reader readSlot, bool virtualOnly = false) {
+    PickedRecording trial(monitor, picker, timing.now(), sweep);
+    while (trial.pending(timing.now())) {
+        std::vector<PadSource> samples;
+        if (handles) {
+            drainTrial(trial);
+            int count = 0;
+            std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
+            require(ids != nullptr, "SDL enumeration failed");
+            if (virtualOnly) {
+                auto* end = std::remove_if(ids.get(), ids.get() + count,
+                    [](SDL_JoystickID id) { return !SDL_IsJoystickVirtual(id); });
+                count = static_cast<int>(end - ids.get());
+            }
+            require(count <= 4, "Expected up to four SDL endpoints");
+            samples = handles->read(ids.get(), count);
+        } else {
+            for (std::uint32_t slot = 0; slot < 4; ++slot) {
+                const auto pad = readSlot(slot);
+                if (pad.connected) samples.push_back({{Backend::XInput, slot}, pad});
+            }
+        }
+        trial.update(samples, timing.now());
+        timing.wait();
+    }
+    trial.finish();
+}
+
+template<class Driver, class Timing, class Tick>
+void recordRecovery(std::ostream& output, const char* source, Driver& driver, Timing& timing, Tick tick) {
+    auto previous = timing.now();
+    RecoveryCapture trial(output, source, previous);
+    for (;;) {
+        const auto now = timing.now();
+        const auto frame = tick(driver, std::chrono::duration<float>(now - previous).count());
+        previous = now;
+        if (trial.sample(driver.host(), frame, timing.now())) return;
+        timing.wait();
+    }
+}
+} // namespace pp::input::diagnostic

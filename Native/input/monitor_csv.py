@@ -48,7 +48,8 @@ def centered(row):
 def check_endpoint(rows, require_session, *, virtual=False, button_sweep=False):
     require(bool(rows), "empty capture")
     endpoint = rows[0]["source"], rows[0]["phase"]
-    sources = {"SDL_virtual": "sdl_"} if virtual else {"XInput_live": "slot_", "SDL_live": "sdl_"}
+    sources = ({"SDL_virtual": "sdl_", "XInput_synthetic": "slot_"} if virtual else
+               {"XInput_live": "slot_", "SDL_live": "sdl_"})
     prefix = sources.get(endpoint[0])
     require(prefix and re.fullmatch(prefix + "[0-3]", endpoint[1]),
             "expected virtual fixture" if virtual else "expected pinned live monitor")

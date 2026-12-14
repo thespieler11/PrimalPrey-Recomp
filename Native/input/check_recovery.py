@@ -60,7 +60,7 @@ def check_sequence(rows, source):
         elif key == PICK:
             require(device is None, f"sample {i} repeated pick")
             device = int(row["device_id"])
-            require(0 <= device < 4 if source == "XInput_live" else 0 < device <= 0xffffffff,
+            require(0 <= device < 4 if source in ("XInput_live", "XInput_synthetic") else 0 < device <= 0xffffffff,
                     f"sample {i} invalid device ID")
             picks.append(device)
         else:
