@@ -63,7 +63,7 @@ For the lead after approval, set the private monitor shortcut's launch options t
 --sdl --record "H:\Controls Trials" 0
 ```
 
-Each launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete write. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
+Each launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete run. SDL recording aborts on a selected-device removal, remap or Steam handle change event. Reconfirm the device and layout before starting a fresh trial. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
 
 The extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
 

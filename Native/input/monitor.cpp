@@ -36,9 +36,9 @@ struct Session {
     SDL_JoystickID virtualId = 0;
     SDL_Gamepad* device = nullptr;
 
-    Session() {
+    explicit Session(bool events = false) {
         if (!SDL_Init(SDL_INIT_GAMEPAD)) throw std::runtime_error(SDL_GetError());
-        SDL_SetGamepadEventsEnabled(false);
+        SDL_SetGamepadEventsEnabled(events);
     }
     void close() {
         if (device) SDL_CloseGamepad(device);
@@ -111,6 +111,12 @@ public:
         require(!session, "Cannot switch devices during a recording");
         session.emplace(device);
         endpoint = device;
+    }
+
+    bool recording() const { return record; }
+    void handleEvent(const SDL_Event& event) {
+        if (session && handleSDLDeviceEvent(*session, event))
+            throw std::runtime_error("Selected SDL device changed during recording");
     }
 
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
@@ -204,6 +210,36 @@ void exerciseController(Session& fixture) {
     require(session.resume(), "Resume after wheel failed");
     poll();
 
+    // Change only this process's virtual device. A live mapping change
+    // between polls must not commit a pending Select release.
+    SDL_SetGamepadEventsEnabled(true);
+    SDL_Event event{};
+    while (SDL_PollEvent(&event)) {} // clear any fixture setup events
+    require(pair(true, false).pressed.none(), "Select not deferred");
+    std::unique_ptr<char, decltype(&SDL_free)> raw(SDL_GetGamepadMapping(device), SDL_free);
+    require(raw != nullptr, "Missing virtual mapping");
+    std::string mapping(raw.get());
+    const auto south = mapping.find(",a:b0,");
+    const auto east = mapping.find(",b:b1,");
+    require(south != std::string::npos && east != std::string::npos, "Unexpected virtual mapping");
+    std::swap(mapping[south + 4], mapping[east + 4]);
+    require(SDL_SetGamepadMapping(fixture.virtualId, mapping.c_str()), "Virtual remap failed");
+    bool remapped = false;
+    while (SDL_PollEvent(&event)) {
+        if (handleSDLDeviceEvent(session, event))
+            remapped = event.type == SDL_EVENT_GAMEPAD_REMAPPED;
+    }
+    require(remapped && session.paused() && !session.selected(), "Remap did not clear selection");
+    require(pair(false, false).pressed.none() && !session.resume(), "Remap leaked Mission");
+    button(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    session.select(source);
+    require(poll().menu == MenuEvent::None && !session.resume(), "Held remapped button accepted");
+    require(readSDL(device).buttons[index(Control::East)], "Virtual button did not change");
+    button(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    poll();
+    require(session.resume(), "Remap reconfirmation failed");
+    poll();
+
     // Observe loss through an open handle before closing it.
     require(SDL_DetachVirtualJoystick(fixture.virtualId), "Virtual removal failed");
     fixture.virtualId = 0;
@@ -272,7 +308,7 @@ void live(Monitor& monitor, bool useSDL, int selected) {
     // No virtual input is created here. An OS-visible device may itself be emulated.
     using Clock = std::chrono::steady_clock;
     std::unique_ptr<Session> session;
-    if (useSDL) session = std::make_unique<Session>();
+    if (useSDL) session = std::make_unique<Session>(monitor.recording());
     else if (selected >= 0) monitor.pin({Backend::XInput, static_cast<std::uint32_t>(selected)});
     auto previous = Clock::now();
     const auto end = previous + std::chrono::seconds(5);
@@ -282,6 +318,10 @@ void live(Monitor& monitor, bool useSDL, int selected) {
         Pad pad;
         if (useSDL) {
             SDL_UpdateGamepads();
+            if (monitor.recording()) {
+                SDL_Event event{};
+                while (SDL_PollEvent(&event)) monitor.handleEvent(event);
+            }
             SDL_JoystickID* ids = SDL_GetGamepads(&count);
             require(ids != nullptr, "SDL enumeration failed");
             if (!pinned && count > selected) {

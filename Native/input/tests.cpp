@@ -65,6 +65,21 @@ void adapters() {
 #endif
 #ifdef PREY_INPUT_SDL
     CHECK(!readSDL(nullptr).connected);
+    for (const auto type : {SDL_EVENT_GAMEPAD_REMOVED, SDL_EVENT_GAMEPAD_REMAPPED,
+                            SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED}) {
+        ControllerSession xinput({Backend::XInput, 1}), sdl({Backend::SDL3, 1});
+        SDL_Event event{};
+        event.gdevice.which = 1;
+        event.gdevice.type = SDL_EVENT_GAMEPAD_ADDED;
+        CHECK(!handleSDLDeviceEvent(sdl, event));
+        event.gdevice.type = type;
+        CHECK(!handleSDLDeviceEvent(xinput, event) && !xinput.paused());
+        event.gdevice.which = 2;
+        CHECK(!handleSDLDeviceEvent(sdl, event) && !sdl.paused());
+        event.gdevice.which = 1;
+        CHECK(handleSDLDeviceEvent(sdl, event) && sdl.paused() && !sdl.selected());
+        CHECK(!handleSDLDeviceEvent(sdl, event) && !sdl.resume());
+    }
     const auto pad = decodeSDL([](SDL_GamepadAxis a) -> Sint16 {
         switch (a) {
         case SDL_GAMEPAD_AXIS_LEFTX:

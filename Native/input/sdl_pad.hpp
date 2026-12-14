@@ -1,6 +1,7 @@
 #pragma once
 #include "controller.hpp"
 #include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_events.h>
 
 namespace pp::input {
 
@@ -33,6 +34,18 @@ inline Pad readSDL(SDL_Gamepad* device) {
     return decodeSDL(
         [device](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(device, a); },
         [device](SDL_GamepadButton b) { return SDL_GetGamepadButton(device, b); });
+}
+
+// Forward events from the host pump before polling. A mapping or Steam
+// handle change can reinterpret a held button without disconnecting the pad.
+// Return true exactly when the host must stop and reconfirm the selection.
+inline bool handleSDLDeviceEvent(ControllerSession& session, const SDL_Event& event) {
+    if (event.type != SDL_EVENT_GAMEPAD_REMOVED && event.type != SDL_EVENT_GAMEPAD_REMAPPED &&
+        event.type != SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED) return false;
+    const Device source{Backend::SDL3, event.gdevice.which};
+    if (!session.accepts(source)) return false;
+    session.update(source, {}, 0);
+    return true;
 }
 
 // Call once for the selected device after pumping SDL events. A missing,
