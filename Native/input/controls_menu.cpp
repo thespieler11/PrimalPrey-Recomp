@@ -10,7 +10,37 @@ std::size_t next(std::size_t current, bool forward, std::size_t count) {
 }
 } // namespace
 
+void StickMeter::sample(Vec value, bool reset) {
+    raw = value;
+    radius = std::hypot(value.x, value.y);
+    if (reset) {
+        low = high = raw;
+        peak = radius;
+    } else {
+        low = {std::min(low.x, raw.x), std::min(low.y, raw.y)};
+        high = {std::max(high.x, raw.x), std::max(high.y, raw.y)};
+        peak = std::max(peak, radius);
+    }
+}
+
+void TriggerMeter::sample(float value, TriggerThresholds thresholds, bool reset) {
+    raw = value;
+    peak = reset ? raw : std::max(peak, raw);
+    down = thresholds.down(raw, down); // clearing peaks must preserve hysteresis
+}
+
+void AnalogTest::sample(const Pad& pad, const ControllerProfile& draft, bool reset) {
+    left.sample(pad.left, reset);
+    right.sample(pad.right, reset);
+    lt.sample(pad.lt, draft.triggers.left, reset);
+    rt.sample(pad.rt, draft.triggers.right, reset);
+    response = mapSticks(pad, draft.sticks);
+    centered = sticksCentered(pad, draft.sticks);
+    released = draft.triggers.released(pad.lt, pad.rt);
+}
+
 void ControlsMenu::open(Page page, std::size_t row) {
+    if (page != Page::Test) test_.reset();
     page_ = page;
     row_ = row;
 }
@@ -87,8 +117,15 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
                               frame.gameplay.pressed[index(Action::Settings)];
         open(settings ? Page::Controls : Page::Pause);
     }
-    if (frame.pauseEpoch != epoch_ || frame.menu == MenuEvent::None) return;
+    if (frame.pauseEpoch != epoch_) return;
     const auto event = frame.menu;
+    if (page_ == Page::Test) {
+        if (event == MenuEvent::Cancel) open(Page::Controls, index(SettingsRow::Test));
+        else if (frame.menuPad.connected)
+            test_->sample(frame.menuPad, draft_, event == MenuEvent::Confirm);
+        return; // sweeping the sticks must never navigate or edit
+    }
+    if (event == MenuEvent::None) return;
     const bool down = event == MenuEvent::Down;
     const bool confirm = event == MenuEvent::Confirm;
     if (event == MenuEvent::Cancel) {
@@ -130,6 +167,10 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
             position_ = row_ - first;
             candidate_ = draft_.bindings[position_];
             open(Page::Binding);
+        } else if (row_ == index(SettingsRow::Test)) {
+            if (!frame.menuPad.connected) return;
+            open(Page::Test);
+            test_.emplace().sample(frame.menuPad, draft_, true);
         } else if (row_ == index(SettingsRow::Undo)) {
             if (undo_) draft_ = *undo_;
             undo_.reset();

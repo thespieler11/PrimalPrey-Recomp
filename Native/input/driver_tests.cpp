@@ -12,6 +12,47 @@ namespace {
     std::to_string(__LINE__) + ": " #expr); } while (false)
 constexpr float dt = .016f;
 
+void preview() {
+    XInputDriver driver;
+    const auto& host = driver.host();
+    struct {
+        std::uint16_t wButtons;
+        std::uint8_t bLeftTrigger, bRightTrigger;
+        std::int16_t sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+    } raw{};
+    const auto tick = [&] {
+        CHECK(!driver.tickWithReader(dt, [&](std::uint32_t slot) {
+            return slot == 2 ? decodeXInput(raw) : Pad{};
+        }));
+        CHECK(host.paused());
+    };
+    const auto tap = [&](Control button) {
+        raw.wButtons = xinputMasks[index(button)];
+        tick();
+        raw.wButtons = 0;
+        tick();
+    };
+    raw.sThumbLX = 9830; // drift on entry
+    tick();
+    tap(Control::South);
+    tick();
+    tap(Control::Down);
+    tap(Control::South);
+    CHECK(host.menu().page() == Page::Controls);
+    for (auto i = index(SettingsRow::Count); i > index(SettingsRow::Test); --i)
+        tap(Control::Up);
+    tap(Control::South);
+    CHECK(host.menu().analogTest() && !host.menu().analogTest()->centered);
+    raw.sThumbRY = -32768;
+    raw.bRightTrigger = 255;
+    tick();
+    const auto& test = *host.menu().analogTest();
+    CHECK(test.response.movement.x > .12f && test.response.lookPerSecond.y == -120 &&
+          test.rt.down && !test.lt.down && !test.released);
+    driver.lostSlot(2);
+    CHECK(!host.selected() && !host.menu().analogTest() && host.paused());
+}
+
 void slots() {
     XInputDriver driver;
     const auto& host = driver.host();
@@ -216,6 +257,7 @@ void virtualPads() {
 } // namespace
 
 int main() try {
+    preview();
     slots();
     std::cout << "Sparse XInput discovery, pinning and reselection passed\n";
 #ifdef PREY_INPUT_SDL

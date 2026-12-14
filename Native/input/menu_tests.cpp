@@ -1,5 +1,6 @@
 #include "controls_menu.hpp"
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -150,6 +151,58 @@ void conflictAndInterruption() {
     CHECK(!d.session.selected() && d.session.paused());
 }
 
+void testDraft() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    for (auto row : {SettingsRow::SwapSticks, SettingsRow::InvertY, SettingsRow::MoveCurve,
+                     SettingsRow::LookCurve, SettingsRow::LookCurve, SettingsRow::LTPress}) {
+        d.go(index(row));
+        d.tap(Control::Right);
+    }
+    d.choose(SettingsRow::Test);
+    CHECK(d.menu.page() == Page::Test && d.menu.analogTest() && d.session.paused());
+    const auto& t = *d.menu.analogTest();
+    CHECK(t.centered && t.released && !t.lt.down && !t.rt.down);
+    d.pad.left.y = .58f;
+    d.pad.right.x = -.60f;
+    d.pad.lt = d.pad.rt = .56f;
+    const auto first = d.poll().gameplay;
+    CHECK(!t.centered && !t.released && !t.lt.down && t.rt.down);
+    CHECK(std::abs(t.response.movement.x + .25f) < .0001f &&
+          std::abs(t.response.lookPerSecond.y + 15) < .0001f);
+    CHECK(!first.movement.x && !first.lookDegrees.y && first.held.none() && first.pressed.none());
+    d.pad.left = {-1, 1};
+    d.pad.right = {1, -1};
+    d.pad.lt = .60f;
+    d.pad.rt = .40f;
+    d.tap(Control::Down);
+    CHECK(t.left.peak > 1.41f && t.right.peak > 1.41f && t.lt.down && t.rt.down);
+    d.pad.left = d.pad.right = {};
+    d.pad.lt = d.pad.rt = .47f;
+    d.pad.buttons.set(index(Control::Start)).set(index(Control::Back));
+    d.tap(confirm);
+    CHECK(d.menu.page() == Page::Test && t.left.low.x == -1 && t.right.high.x == 1);
+    CHECK(t.lt.peak == .60f && t.rt.peak == .56f);
+    d.pad.buttons.reset();
+    d.poll();
+    d.tap(confirm);
+    CHECK(t.lt.down && t.rt.down && t.centered && !t.released);
+    CHECK(!t.left.peak && !t.right.peak && t.lt.peak == .47f && t.rt.peak == .47f);
+    d.pad.lt = d.pad.rt = .39f;
+    d.poll();
+    CHECK(t.released && !t.lt.down && !t.rt.down && d.session.paused());
+    d.tap(cancel);
+    CHECK(!d.menu.analogTest() && d.menu.row() == index(SettingsRow::Test));
+    CHECK(d.menu.canUndo() && d.menu.draft().sticks.swapSticks && !d.session.sticks().swapSticks);
+    d.tap(confirm);
+    CHECK(d.menu.analogTest());
+    d.session.setActive(false);
+    d.poll();
+    CHECK(d.session.paused() && !d.menu.analogTest() && d.menu.page() == Page::Pause);
+    CHECK(!d.menu.draft().sticks.swapSticks && !d.menu.canUndo());
+}
+
 void triggerRecovery() {
     Driver d;
     d.pad.rt = .47f;
@@ -227,6 +280,7 @@ int main() {
         CHECK(fs::create_directory(root));
         editAndRestart(root);
         conflictAndInterruption();
+        testDraft();
         triggerRecovery();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";

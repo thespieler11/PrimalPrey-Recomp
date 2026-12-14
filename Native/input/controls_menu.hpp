@@ -4,14 +4,34 @@
 
 namespace pp::input {
 
-enum class Page { Gameplay, Pause, Controls, Binding, Conflict };
+enum class Page { Gameplay, Pause, Controls, Binding, Conflict, Test };
 enum class PauseRow { Resume, Controls, Count };
 enum class SettingsRow {
     MoveDeadzone, LookDeadzone, Yaw, Pitch, InvertY, SwapSticks,
     LTRelease, LTPress, RTRelease, RTPress, MoveCurve, LookCurve,
-    FirstBinding, Undo = FirstBinding + routeCount, Defaults, Apply, Discard, Count
+    FirstBinding, Test = FirstBinding + routeCount, Undo, Defaults, Apply, Discard, Count
 };
 enum class ConflictRow { Cancel, Share, Swap, Count };
+
+// Physical ranges are independent of stick swap. The predicted response
+// uses the draft. No measurements are persisted or applied automatically.
+struct StickMeter {
+    Vec raw, low, high;
+    float radius = 0, peak = 0;
+    void sample(Vec value, bool reset);
+};
+struct TriggerMeter {
+    float raw = 0, peak = 0;
+    bool down = false;
+    void sample(float value, TriggerThresholds thresholds, bool reset);
+};
+struct AnalogTest {
+    StickMeter left, right;
+    TriggerMeter lt, rt;
+    StickOutput response;
+    bool centered = false, released = false;
+    void sample(const Pad& pad, const ControllerProfile& draft, bool reset);
+};
 
 // Renderer-independent. One menu per session. Forward each poll result once.
 // A storage failure throws and leaves the paused draft available for retry.
@@ -23,6 +43,7 @@ public:
     Page page() const { return page_; }
     std::size_t row() const { return row_; }
     const ControllerProfile& draft() const { return draft_; }
+    const std::optional<AnalogTest>& analogTest() const { return test_; }
     bool canUndo() const { return undo_.has_value(); }
     // On Binding and Conflict, position identifies the edited source.
     std::size_t position() const { return position_; }
@@ -41,6 +62,7 @@ private:
     std::size_t row_ = 0, position_ = 0;
     ControllerProfile draft_;
     std::optional<ControllerProfile> undo_;
+    std::optional<AnalogTest> test_;
     Action candidate_ = Action::None;
 };
 

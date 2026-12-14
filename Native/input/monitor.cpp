@@ -251,8 +251,28 @@ void exerciseController(DiagnosticSDL& fixture) {
     for (int i = 0; i < 15; ++i) tap(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     require(menu.draft().sticks.moveDeadzone == .35f && session.sticks().moveDeadzone == .20f,
             "Virtual settings preview failed");
-    tap(SDL_GAMEPAD_BUTTON_DPAD_UP); // wrap to Discard
-    tap(SDL_GAMEPAD_BUTTON_DPAD_UP); // Apply
+    for (auto i = index(SettingsRow::Count); i > index(SettingsRow::Test); --i)
+        tap(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    tap(SDL_GAMEPAD_BUTTON_SOUTH);
+    require(menu.analogTest() && menu.analogTest()->centered &&
+            menu.analogTest()->left.radius > .29f && !menu.analogTest()->response.movement.x,
+            "Draft deadzone failed to preview the actual drifting stick");
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY, SDL_JOYSTICK_AXIS_MIN) &&
+            SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MAX),
+            "Virtual analog test failed");
+    menu.update(session, poll());
+    require(menu.analogTest()->response.lookPerSecond.y == 120 && menu.analogTest()->lt.down &&
+            !menu.analogTest()->rt.down && !session.resume(), "Preview bypassed drift or lost axes");
+    require(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHTY, 0) &&
+            SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN),
+            "Virtual analog reset failed");
+    menu.update(session, poll());
+    require(menu.analogTest()->right.peak == 1 && menu.analogTest()->released,
+            "Virtual analog peaks lost");
+    tap(SDL_GAMEPAD_BUTTON_EAST);
+    require(!menu.analogTest() && menu.page() == Page::Controls, "Analog test did not close");
+    for (auto i = index(SettingsRow::Test); i < index(SettingsRow::Apply); ++i)
+        tap(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     tap(SDL_GAMEPAD_BUTTON_SOUTH);
     require(menu.page() == Page::Pause && session.sticks().moveDeadzone == .35f && session.paused(),
             "Virtual settings apply failed");

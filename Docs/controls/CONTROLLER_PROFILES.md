@@ -14,6 +14,8 @@ The synthetic menu recovered from RT resting at .47. After adjusting LT to 30% p
 
 [Synthetic sweeps](../../Native/input/tests.cpp) checked 13,212 combinations of radius, deadzone and curve. A swapped, inverted profile gave .125 movement and −.30° pitch in 10 ms at half of each stick’s post-deadzone travel. The menu still navigated at half travel. The version 2 migration fixture matched a saved Mac profile from the previous build byte for byte.
 
+The [virtual SDL test](../../Native/input/monitor.cpp) measured a drifting left stick near .30, predicted zero movement with the draft .35 deadzone, and measured full upward look and LT before Apply. [Synthetic XInput](../../Native/input/driver_tests.cpp) reached Test during drift and lost the readings on slot loss. Menu tests checked trigger hysteresis, peak reset, inverted and swapped draft response, Select and Start blocking reset, and interruption.
+
 ## Not verified
 
 There is no rendered settings screen, physical controller test, approved gameplay integration or Steam observation here. File tests ran on Mac. A simulated interrupted write does not establish power-loss durability or Windows filesystem behavior. No process crash or real loss of power was induced. The checksum detects accidental changes and offers no authentication. Legacy action IDs still await review on EVE.
@@ -35,6 +37,7 @@ There is no rendered settings screen, physical controller test, approved gamepla
 | Gameplay | Start opens Pause. D-pad down opens Controls. Select stays fixed on Mission release. Start wins the pair. |
 | Pause | Up or down chooses Resume or Controls. South confirms. East keeps the game paused. |
 | Controls | Up or down wraps. Left and right adjust deadzones by .01, camera speeds by 5 degrees per second, or turn inversion and stick swap off and on. South on a binding opens its choices. East discards the draft. |
+| Test | Inspect raw sticks, triggers and draft response. South restarts range measurement. East returns to the same row. |
 | Binding | Cycle with directions. South accepts a candidate or previews a conflict. East backs out. Unbound appears after the last action. |
 | Conflict | Cancel is selected first. Share adds another source. Swap is offered for one existing source. East returns to the candidate. |
 | End of Controls | Undo reverses one edit. Defaults resets the draft. Apply validates and selects it. Discard returns to Pause. Confirm again on Resume after neutral. |
@@ -44,6 +47,15 @@ The [route table](../../Native/input/controller_profile.hpp) separates 11 direct
 ### Stick response
 
 Move Curve and Look Curve use left and right to choose Linear, Quadratic or Cubic independently. Both default to Linear. After the deadzone, the chosen curve uses the remaining fraction of travel, its square or its cube. At half travel this gives 50%, 25% or 12.5% output. All three preserve direction and full speed. Curves follow movement and camera when swapping sticks. Menu navigation stays linear and the wheel uses the stick’s physical radius. A zero camera speed still requires centering the camera stick before arming.
+
+### Testing the draft while paused
+
+Choose Test in Controls, just after the last binding. From Move Deadzone, five Up taps wrap to Test. While the page is open, read `menu.analogTest()` after each poll. No second poll or device is needed. The optional clears on leaving the page, interruption or device loss.
+
+- Rest the controller. Read each physical stick’s raw X/Y, radius and peak radius. South resets the ranges to the current sample. Leave it still to measure idle variation, then reset and sweep both sticks. The low and high X/Y values are per-axis extrema. Diagonal radii can exceed one.
+- Read LT and RT travel, peaks and latched down states. Resetting ranges preserves trigger hysteresis. The indicators follow the draft thresholds. The centered and released flags describe the draft analog inputs only. They cannot authorize Resume.
+- Compare the predicted movement vector and camera degrees per second with the physical inputs. The prediction includes swap, deadzones, curves, speed and inversion. It has no simulation time step. Sweeps cannot navigate or change settings on this page.
+- Press east to return. Existing edits and Undo survive. Adjust and retest or choose Apply or Discard. Measurements never change a setting or enter the profile file.
 
 ### Trigger adjustment
 

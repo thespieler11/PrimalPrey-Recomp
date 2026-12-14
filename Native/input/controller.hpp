@@ -18,6 +18,7 @@ enum class Wheel { None, Slots, Extras };
 struct ControllerFrame {
     Frame gameplay;
     MenuEvent menu = MenuEvent::None;
+    Pad menuPad; // unfiltered axes for the paused tuning page only
     Wheel wheel = Wheel::None;
     unsigned highlight = 0; // one-based clockwise from up, zero cancels
     std::uint64_t pauseEpoch = 0; // discard stale menu events after interruption
