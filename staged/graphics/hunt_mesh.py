@@ -32,6 +32,7 @@ class Mesh:
     face_codes: tuple = field(default=(), compare=False)
     textures: tuple = field(default=(), compare=False)
     layers: tuple = field(default=(), compare=False)
+    face_data: bytes = field(default=b"", compare=False, repr=False)
 
     def points(self, face):
         return tuple(self.vertices[i][:3] for i in self.faces[face])
@@ -130,7 +131,7 @@ def decode_faces(data, vertices):
     return tuple(faces), tuple(codes), tuple(layer_ids)
 
 
-def read_mesh(path):
+def read_mesh(path, *, keep_face_data=False):
     key = path.name
     raw = path.read_bytes()
     if key not in LAYOUT or sha256(raw).hexdigest() != LAYOUT[key][0]:
@@ -175,7 +176,8 @@ def read_mesh(path):
         raise ValueError("unknown texture index")
     if any(i >= len(faces) for cell in cells for i in cell):
         raise ValueError("cell references an unknown face")
-    return Mesh(size, step, vertices, faces, cells, codes, textures, layers)
+    return Mesh(size, step, vertices, faces, cells, codes, textures, layers,
+                bytes(sections[23]) if keep_face_data else b"")
 
 
 def main():
