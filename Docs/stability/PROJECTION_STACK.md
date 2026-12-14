@@ -51,6 +51,26 @@ Only on a match does it compute **Tx = R(R(−O × S) + R(−L × S))** and appl
 
 Ghidra and Capstone agreed on 138 more instruction starts. I checked the P-code for the scale, subtraction, mask branch and matrix writes. On a synthetic frame with no view and an X interval of [−400,−398], O = −399 reconstructed S = 0.5 and Tx = 200. Missing or inconsistent inputs suppressed the reconstruction. No new December words were available.
 
+### Which source X values can reach all three spills?
+
+**The same translation can permit one box and exclude another.** A common child dimension has to explain all three X values using binary32 source coordinates within the marked box. The normalized grid test alone can overstate what those coordinates can produce.
+
+The prepass marks signed IDs via group +1C at 00512C54–62. For each marked ID, 00512CA3–CD reads X from parser +47364 using record +98 and a 24-byte stride. The emitter at 0051259C–C3 uses the same base, offset and stride. This bound requires the [prepared and emitted IDs](MODEL_REMAP.md#conditional-follow-up-after-the-52-byte-check) to agree and unchanged selection, stream and visits. An unmarked source or an invalid local index could violate the premise.
+
+Under the pure X rotation above, define R, S and Tx as in the reconstruction. The other source terms vanish. At 005125D8–DF the emitter computes R(R(x × S) + Tx). Clamp that to [0,3F7D70A4 hex interpreted as binary32], giving u. For signed dimension D, let K = R(D − 1). The X spill is R(2 × K × u). On either sign, its absolute value is nondecreasing in source x. [The checker](clip_axis.py) orders binary32 bit patterns including negative numbers and searches for the first x reaching each [required magnitude](PROJECTION_PRECISION.md#one-conversion-test-can-exclude-both-x-dimension-signs). It requires exact equality for each corner. This admits any three coordinates in the box, even if the real mesh contains none of them.
+
+- For Tx ≤ −8 or Tx ≥ 9 the [grid enumeration](clip_grid.py) supplies a finite list of candidate K values for both signs. The reader tests each one, reporting raw signed +22C intervals when at most twelve survive. Intervals include halfway cases only for an even rounded significand and respect the signed dword endpoints. Zero survivors exclude the combined model without heap data.
+- On finer grids the reader makes no all-dimensions claim. A captured +22C can still be checked directly. The queue test applies the source restriction to the 24-bit calculation only. One missing X field with a possible Y stays unresolved.
+
+I compared the search with direct enumeration in synthetic boxes. Each of the following has Tx = 200, O = a and only one grid-compatible K of −1,303,384,832. Both have a positive reciprocal span.
+
+| Synthetic [a,b] | Binary32 X values tried | Result |
+| --- | ---: | --- |
+| [−400,−398] | 65,537 | All three reachable. Signed +22C must be −1,303,384,895 through −1,303,384,767 inclusive under these inputs. |
+| [−4200,−4179] | 43,009 | Only corners two and three reachable. The closest first spill misses by 39,680. |
+
+A third case with [300,303] and Tx = −100 reduced twelve grid candidates to three across both signs. These are arithmetic controls. No December origin, scale or model has been recovered here.
+
 ### A second check in the exception context
 
 The earlier [AA observation](VERTEX_PRODUCER.md#numeric-check) is reason to check both save areas separately. The reader uses only the pinned **exception** context. In the 716-byte x86 layout, byte offsets in this paragraph are decimal. [Microsoft's context layout](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-wow64_context) and [SDK flags and sizes](https://raw.githubusercontent.com/microsoft/win32metadata/main/generation/WinSDK/RecompiledIdlHeaders/um/winnt.h) put the legacy save at 28 and the extension at 204. The [x86 minidump description](https://raw.githubusercontent.com/google/breakpad/main/src/google_breakpad/common/minidump_cpu_x86.h) specifies [FXSAVE layout](https://www.felixcloutier.com/x86/fxsave) there. The extension can contain another x87 control word, MXCSR at 228 and XMM0 starting at 364. The reader requires the appropriate flags (08 and 20 hex), rejects fill patterns and reports disagreements. The 24-bit projection model requires precision and rounding fields both zero. Other exception values warrant reviewing that assumption. They cannot establish the earlier precision.

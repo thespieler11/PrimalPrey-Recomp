@@ -343,7 +343,7 @@ def shadow_slots(caller, root, triangles, word):
     return checks
 
 
-def child_scales(checks, parser, word):
+def child_scales(checks, parser, word, *, x_axis=None):
     """Test the December one-emitter hypothesis against any captured queue bytes."""
     # The caller has already checked the nested conversion return. A
     # grandchild would have replaced it with the forwarded matrix pointer.
@@ -386,6 +386,7 @@ def child_scales(checks, parser, word):
     if not candidates:
         return ['No positive nonroot ID. Recheck current nested emission.']
     from Docs.stability.clip_inverse import fit
+    from Docs.stability.clip_axis import source_witness
     fields = {}
     for i in candidates:
         record = base + i*0x230
@@ -398,6 +399,11 @@ def child_scales(checks, parser, word):
             if any(raw is not None and fit(axis, raw if raw < 2**31 else raw-2**32, single) is None
                    for axis, raw in enumerate(pair)):
                 continue
+            if single and x_axis is not None and pair[0] is not None:
+                x = pair[0] if pair[0] < 2**31 else pair[0]-2**32
+                if source_witness(x_axis, rounded(x-1)) is None:
+                    result.append(f'24-bit X source test rules out ID {i} under prepass assumptions')
+                    continue
             if None in pair:
                 missing += 1
                 continue
@@ -572,7 +578,7 @@ def translation_checks(tx, ty, prior_matches, ordinal=607):
         if -256 < tx < 257:
             rows.append('negative X')
     yield f'Conditional translation Tx={tx:.9g}, Ty={ty:.9g}'
-    yield '608 single-emitter rows still possible with positive Y: ' + (', '.join(rows) or 'none')
+    yield '608 translation-only rows with positive Y: ' + (', '.join(rows) or 'none')
     if prior_matches and not (-1/128 < tx < 1/128 + 2**-24
                               and -1/64 < ty < 1/64 + 2**-23):
         label = 'Last nonempty polygon' if ordinal is None else str(ordinal)
@@ -671,6 +677,10 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
                                       (-2145246976, 1109699328)]:
             raise ValueError('Recheck projection bounds for changed points')
         ordinal, pairs = previous or (None, None)
+        if axis is not None:
+            from Docs.stability.clip_axis import axis_report
+            for line in axis_report(axis):
+                print(line)
         if translation is not None:
             for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
                 print(line)
@@ -688,7 +698,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
     for key, value in extra.items():
         print(f'{key}: {value:08X}' if key.endswith('base') else f'{key}: {value}')
     print('Missing or inconsistent groups omitted. Child position is not a record ID.')
-    for line in child_scales(extra, renderer, word):
+    for line in child_scales(extra, renderer, word, x_axis=axis):
         print(line)
 
     for label, start, size in (
@@ -879,6 +889,8 @@ def analyze(lab=LAB, heap=None):
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
     print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
     print('pure X rotation, matching SSE dispatch and surviving origin and extrema.')
+    print('X source tests also require the same marked vertices, box and source stream')
+    print('at prepass and emission. Fitting ranges do not identify a live dimension.')
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('Growth exclusions require intact scan locals, normal list resets and successful allocation.')

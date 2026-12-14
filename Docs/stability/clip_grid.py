@@ -1,9 +1,14 @@
 """Find the coarsest affine input grid compatible with the six December words."""
 from itertools import chain
 
-from clip_inverse import GRID, MAX_N, windows
-from clip_projection import f32, signed_low
-from clip_replay import POINTS
+if __package__:
+    from .clip_inverse import GRID, MAX_N, windows
+    from .clip_projection import f32, signed_low
+    from .clip_replay import POINTS
+else:
+    from clip_inverse import GRID, MAX_N, windows
+    from clip_projection import f32, signed_low
+    from clip_replay import POINTS
 
 
 def multiple_at_least(value, step):
