@@ -101,8 +101,11 @@ bool ControllerSession::resume() {
 }
 
 void ControllerSession::noteTrigger(Device source, Control trigger, float travel) {
-    if (accepts(source) && active_ && !paused_ && mapper_.noteTrigger(trigger, travel))
-        queued_.set(index(trigger));
+    if (accepts(source) && active_ && !paused_) mapper_.noteTrigger(trigger, travel);
+}
+
+void ControllerSession::noteButtonRelease(Device source, Control button) {
+    if (accepts(source) && active_ && !paused_) mapper_.noteButton(button, false);
 }
 
 void ControllerSession::noteButtonPress(Device source, Control button) {
@@ -116,6 +119,7 @@ void ControllerSession::noteButtonPress(Device source, Control button) {
         if (mapper_.armed() && !recentering_ && wheel_ == Wheel::None) pendingMission_ = true;
         return;
     }
+    mapper_.noteButton(button, true);
     const bool shortcut = button == Control::Start || button == Control::Down;
     if (mapper_.armed() || (shortcut && pauseReady_)) queued_.set(index(button));
 }
@@ -170,7 +174,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     }
 
     const bool ready = mapper_.armed();
-    auto frame = mapper_.update(sample, seconds, taps);
+    auto frame = mapper_.update(sample, seconds);
     if (!ready) {
         // Analog drift must not lock out Settings.
         // Require a fresh digital press even on attachment or resume.

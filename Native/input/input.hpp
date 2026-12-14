@@ -94,15 +94,16 @@ public:
     const StickSettings& sticks() const { return profile_; }
     // Whether the latest sample satisfies the rearm gate.
     bool neutral() const { return neutral_; }
-    // Advance the same hysteresis latch as the next snapshot. Returns
-    // true on a new press so the caller can queue its edge until update.
-    bool noteTrigger(Control trigger, float travel);
-    // Extra button downs contribute edges only. Held state and neutral
-    // always come from the current snapshot.
-    Frame update(const Sample& sample, float seconds, Buttons taps = {});
+    // Optional ordered gamepad events between snapshots. Only update()
+    // emits actions and supplies the final held state and neutral check.
+    void noteButton(Control button, bool down);
+    void noteTrigger(Control trigger, float travel);
+    Frame update(const Sample& sample, float seconds);
 private:
     Profile profile_;
-    Actions held_;
+    void transition(Control control, bool down);
+    Buttons physical_;
+    Actions held_, pending_;
     bool armed_ = false, neutral_ = false, wasFocused_ = true, wasConnected_ = false;
     bool lt_ = false, rt_ = false;
 };

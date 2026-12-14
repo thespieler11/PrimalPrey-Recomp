@@ -55,7 +55,7 @@ inline Control sdlTrigger(Uint8 axisId) {
 }
 
 // For gameplay hosts, use this instead of the device-only helper. Coalesce
-// button downs and trigger travel with the next snapshot. Return true only on lost selection.
+// button changes and trigger travel with the next snapshot. Return true only on lost selection.
 template<class Target>
 bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
     if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
@@ -64,11 +64,13 @@ bool handleSDLInputEvent(Target& session, const SDL_Event& event) {
             session.noteTrigger({Backend::SDL3, event.gaxis.which}, trigger, event.gaxis.value / 32767.f);
         return false;
     }
-    if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return handleSDLDeviceEvent(session, event);
+    const bool down = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    if (!down && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) return handleSDLDeviceEvent(session, event);
     const Device source{Backend::SDL3, event.gbutton.which};
     for (std::size_t i = 0; i < index(Control::LT); ++i) {
         if (event.gbutton.button == sdlButtons[i]) {
-            session.noteButtonPress(source, static_cast<Control>(i));
+            if (down) session.noteButtonPress(source, static_cast<Control>(i));
+            else session.noteButtonRelease(source, static_cast<Control>(i));
             break;
         }
     }

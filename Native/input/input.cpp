@@ -73,21 +73,44 @@ Mapper::Mapper(Profile profile) : profile_(profile) {
 
 void Mapper::reset() {
     held_.reset();
+    physical_.reset();
+    pending_.reset();
     armed_ = neutral_ = lt_ = rt_ = false;
 }
 
-bool Mapper::noteTrigger(Control trigger, float travel) {
+void Mapper::transition(Control control, bool down) {
+    const auto key = index(control);
+    if (physical_[key] == down) return;
+    physical_.set(key, down);
+    const auto action = profile_.bindings[key];
+    if (action == Action::None) return;
+    const auto bit = index(action);
+    if (down) {
+        if (!held_[bit]) pending_.set(bit);
+        held_.set(bit);
+        return;
+    }
+    // An action can fire again only after its last alias goes up.
+    for (std::size_t i = 0; i < physical_.size(); ++i)
+        if (physical_[i] && profile_.bindings[i] == action) return;
+    held_.reset(bit);
+}
+
+void Mapper::noteButton(Control button, bool down) {
+    if (armed_ && index(button) < index(Control::LT)) transition(button, down);
+}
+
+void Mapper::noteTrigger(Control trigger, float travel) {
     if (!armed_ || !(travel >= 0 && travel <= 1) ||
-        (trigger != Control::LT && trigger != Control::RT)) return false;
+        (trigger != Control::LT && trigger != Control::RT)) return;
     const bool left = trigger == Control::LT;
     auto& held = left ? lt_ : rt_;
     const auto& thresholds = left ? profile_.triggers.left : profile_.triggers.right;
-    const bool before = held;
     held = thresholds.down(travel, held);
-    return held && !before;
+    transition(trigger, held);
 }
 
-Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
+Frame Mapper::update(const Sample& s, float seconds) {
     Frame out;
     const bool connectionChanged = wasConnected_ != s.pad.connected;
     out.requestPause = wasFocused_ && (!s.focused || (connectionChanged && wasConnected_));
@@ -116,9 +139,12 @@ Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
         const auto action = profile_.bindings[i];
         if (action == Action::None) continue;
         if (buttons[i]) out.held.set(index(action));
-        if (taps[i]) out.pressed.set(index(action));
     }
-    out.pressed = (out.pressed | out.held) & ~held_;
+    // Reconcile missing events as a single snapshot. Do not manufacture
+    // an up/down interval when two aliases simply trade places in a poll.
+    out.pressed = pending_ | (out.held & ~held_);
+    pending_.reset();
+    physical_ = buttons;
     held_ = out.held;
     if (out.pressed[index(Action::Pause)] || out.pressed[index(Action::Settings)]) {
         out.requestPause = true;

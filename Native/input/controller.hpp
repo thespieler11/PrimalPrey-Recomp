@@ -53,6 +53,7 @@ public:
     // Preserve short gameplay taps from the host event pump. Poll once
     // after draining events to resolve the pair against the latest state.
     void noteButtonPress(Device source, Control button);
+    void noteButtonRelease(Device source, Control button);
     void noteTrigger(Device source, Control trigger, float travel);
     ControllerFrame update(Device source, Pad pad, float seconds);
 private:

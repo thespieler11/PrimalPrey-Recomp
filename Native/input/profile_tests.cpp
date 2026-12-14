@@ -222,6 +222,51 @@ void toggles() {
     }
 }
 
+// Starting holds and ending snapshots vary independently. Exhaust every
+// four-event sequence on two controls sharing an action, including repeats.
+void orderedAliases() {
+    constexpr Device pad{Backend::SDL3, 7};
+    const auto sample = [](unsigned mask) {
+        auto p = centered();
+        p.buttons.set(index(Control::West), mask & 1);
+        p.rt = (mask & 2) ? 1.f : 0.f;
+        return p;
+    };
+    ControllerProfile profile;
+    profile.bindings[2] = Action::Primary;
+    for (unsigned initial = 0; initial < 4; ++initial) {
+        ControllerSession ready(pad);
+        ready.setProfile(profile);
+        ready.update(pad, centered(), dt);
+        CHECK(ready.resume());
+        ready.update(pad, centered(), dt);
+        ready.update(pad, sample(initial), dt);
+        for (unsigned sequence = 0; sequence < 256; ++sequence) {
+            auto s = ready;
+            unsigned held = initial;
+            bool edge = false;
+            for (unsigned shift = 0; shift < 8; shift += 2) {
+                const auto event = (sequence >> shift) & 3;
+                const bool down = event & 1;
+                const unsigned bit = event < 2 ? 1 : 2;
+                edge |= !held && down;
+                held = down ? held | bit : held & ~bit;
+                if (bit == 2) s.noteTrigger(pad, Control::RT, down ? 1.f : 0.f);
+                else if (down) s.noteButtonPress(pad, Control::West);
+                else s.noteButtonRelease(pad, Control::West);
+            }
+            for (unsigned final = 0; final < 4; ++final) {
+                auto trial = s;
+                const auto f = trial.update(pad, sample(final), dt).gameplay;
+                CHECK(f.pressed[index(Action::Primary)] == (edge || (!held && final)));
+                CHECK(f.held[index(Action::Primary)] == (final != 0));
+                CHECK(trial.update(pad, sample(final), dt).gameplay.pressed.none());
+            }
+        }
+    }
+    std::cout << "4096 ordered button and trigger alias checks\n";
+}
+
 void sharedAction() {
     ControllerSession s(device);
     auto config = s.profile();
@@ -264,6 +309,7 @@ int main() {
     thresholdRanges();
     triggerEvents();
     toggles();
+    orderedAliases();
     sharedAction();
     return failures ? 1 : 0;
 }

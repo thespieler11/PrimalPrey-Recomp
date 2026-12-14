@@ -236,6 +236,22 @@ void virtualPads() {
         SDL_UpdateGamepads();
     };
     const auto lt = SDL_GAMEPAD_AXIS_LEFT_TRIGGER, rt = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    // Release and press again between snapshots. Both final values
+    // match the previous snapshot, but each has one new press.
+    press(second, SDL_GAMEPAD_BUTTON_WEST, true);
+    travel(rt, 32767);
+    const auto first = tick().value().gameplay;
+    CHECK(first.held == first.pressed && first.pressed.count() == 2);
+    press(second, SDL_GAMEPAD_BUTTON_WEST, false);
+    travel(rt, -32768);
+    press(second, SDL_GAMEPAD_BUTTON_WEST, true);
+    travel(rt, 32767);
+    const auto repeated = tick().value().gameplay;
+    CHECK(repeated.pressed == first.pressed && repeated.held == first.held);
+    CHECK(tick().value().gameplay.pressed.none());
+    press(second, SDL_GAMEPAD_BUTTON_WEST, false);
+    travel(rt, -32768);
+    CHECK(tick().value().gameplay.held.none());
     travel(lt, 32767);
     travel(rt, 32767);
     travel(lt, -32768); // complete tap before the snapshot
