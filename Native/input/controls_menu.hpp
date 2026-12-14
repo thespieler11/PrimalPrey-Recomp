@@ -16,6 +16,13 @@ enum class SettingsRow {
 };
 enum class ConflictRow { Cancel, Share, Swap, Count };
 
+enum class BindingEdit { Assign, Swap }; // Assign also covers Share and Unbound
+struct BindingPreview {
+    ControllerProfile profile;
+    std::bitset<routeCount> changedSources;
+    Actions lost, restored; // relative to the draft immediately before this edit
+};
+
 // Profiles preserve arbitrary float deadzones. Compare against the same
 // values the editor writes, including at the two neighboring float values.
 inline constexpr auto deadzoneSteps = [] {
@@ -101,14 +108,16 @@ public:
     // On Binding and Conflict, position identifies the edited source.
     std::size_t position() const { return position_; }
     Action candidate() const { return candidate_; }
-    bool canSwap() const { return draft_.sources(candidate_).count() == 1; }
+    // Empty for a no-op, an unavailable swap or an unrelated menu page.
+    std::optional<BindingPreview> previewBinding(BindingEdit edit) const;
+    bool canSwap() const { return previewBinding(BindingEdit::Swap).has_value(); }
     std::optional<std::uint64_t> savedGeneration() const { return saved_; }
 private:
     void open(Page page, std::size_t row = 0);
     void reviewRecovery(ControllerSession& session, const ControllerFrame& frame);
     void previewCalibration();
     void adjust(bool increase);
-    void changeBinding(bool swap);
+    void changeBinding(BindingEdit edit);
     void cycle(bool increase);
     std::optional<std::filesystem::path> root_;
     ProfileScan baseline_;

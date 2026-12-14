@@ -199,13 +199,33 @@ void ControlsMenu::cycle(bool increase) {
     candidate_ = i == end ? Action::None : routes[i].initial;
 }
 
-void ControlsMenu::changeBinding(bool swap) {
-    undo_ = draft_;
-    if (swap) {
-        for (auto& action : draft_.bindings)
-            if (action == candidate_) action = draft_.bindings[position_];
+std::optional<BindingPreview> ControlsMenu::previewBinding(BindingEdit edit) const {
+    if (page_ != Page::Binding && page_ != Page::Conflict) return {};
+    if (candidate_ == draft_.bindings[position_]) return {};
+    BindingPreview result{draft_, {}, {}, {}};
+    auto& bindings = result.profile.bindings;
+    if (edit == BindingEdit::Swap) {
+        if (candidate_ == Action::None || draft_.sources(candidate_).count() != 1) return {};
+        const auto other = std::find(bindings.begin(), bindings.end(), candidate_);
+        result.changedSources.set(other - bindings.begin());
+        *other = bindings[position_];
+    } else if (edit != BindingEdit::Assign) {
+        return {};
     }
-    draft_.bindings[position_] = candidate_;
+    bindings[position_] = candidate_;
+    result.changedSources.set(position_);
+    const auto before = draft_.unassignedActions();
+    const auto after = result.profile.unassignedActions();
+    result.lost = after & ~before;
+    result.restored = before & ~after;
+    return result;
+}
+
+void ControlsMenu::changeBinding(BindingEdit edit) {
+    const auto preview = previewBinding(edit);
+    if (!preview) return;
+    undo_ = draft_;
+    draft_ = preview->profile;
     open(Page::Controls, first + position_);
 }
 
@@ -258,7 +278,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
         if (!confirm) cycle(down || event == MenuEvent::Right);
         else if (candidate_ == draft_.bindings[position_]) open(Page::Controls, first + position_);
         else if (candidate_ != Action::None && draft_.sources(candidate_).any()) open(Page::Conflict);
-        else changeBinding(false);
+        else changeBinding(BindingEdit::Assign);
         return;
     }
     if (event == MenuEvent::Up || down) {
@@ -280,7 +300,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
         } else if (row_ == index(PauseRow::Resume) && session.resume()) open(Page::Gameplay);
     } else if (page_ == Page::Conflict) {
         if (row_ == index(ConflictRow::Cancel)) open(Page::Binding);
-        else changeBinding(row_ == index(ConflictRow::Swap));
+        else changeBinding(row_ == index(ConflictRow::Swap) ? BindingEdit::Swap : BindingEdit::Assign);
     } else if (page_ == Page::Controls) {
         if (row_ >= first && row_ < first + routeCount) {
             position_ = row_ - first;

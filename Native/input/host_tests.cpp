@@ -329,6 +329,31 @@ void virtualHost() {
     }
     tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
     CHECK(host.menu().page() == Page::Controls);
+    for (std::size_t i = 0; i < index(SettingsRow::FirstBinding); ++i)
+        tapPaused(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    tapPaused(SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().page() == Page::Conflict);
+    tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP); // wrap from Cancel to Swap
+    CHECK(host.menu().row() == index(ConflictRow::Swap));
+    const auto share = host.menu().previewBinding(BindingEdit::Assign).value();
+    const auto swap = host.menu().previewBinding(BindingEdit::Swap).value();
+    CHECK(share.lost[index(Action::LegacyQ)] && swap.lost.none());
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(!tick());
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    CHECK(!tick());
+    press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(!tick() && host.menu().page() == Page::Conflict && !host.menu().canUndo());
+    CHECK(host.menu().previewBinding(BindingEdit::Swap).value().profile.bindings == swap.profile.bindings);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().draft().bindings == swap.profile.bindings);
+    CHECK(host.profile().bindings[0] == Action::LegacyQ && !host.menu().canSwap());
+    std::cout << "Virtual SDL preserved the swap preview across Select+Start and held Confirm\n";
     tapPaused(SDL_GAMEPAD_BUTTON_EAST);
     tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);
     CHECK(host.menu().page() == Page::Pause && host.menu().row() == index(PauseRow::Resume));

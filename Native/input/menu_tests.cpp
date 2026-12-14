@@ -42,6 +42,125 @@ struct Driver {
     }
 };
 
+void swapAvailability() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    d.choose(SettingsRow::FirstBinding);
+    CHECK(!d.menu.canSwap()); // candidate is the current assignment
+    d.tap(Control::Left);
+    CHECK(d.menu.candidate() == Action::None && !d.menu.canSwap());
+    d.tap(confirm);
+    CHECK(d.menu.page() == Page::Controls && !d.menu.canSwap());
+    d.tap(confirm);
+    CHECK(d.menu.candidate() == Action::None && !d.menu.canSwap());
+    d.tap(Control::Right);
+    CHECK(!d.menu.canSwap()); // the old action now has no source
+    d.tap(Control::Right);
+    CHECK(d.menu.canSwap());
+    d.tap(cancel);
+    CHECK(!d.menu.canSwap());
+}
+
+void previewEveryBinding() {
+    unsigned shares = 0, swaps = 0, unbinds = 0;
+    for (std::size_t sourceIndex = 0; sourceIndex < routeCount; ++sourceIndex) {
+        const auto begin = sourceIndex < firstSlot ? 0 : firstSlot;
+        const auto end = sourceIndex < firstSlot ? firstSlot : routeCount;
+        for (auto target = begin; target <= end; ++target) {
+            const auto action = target == end ? Action::None : routes[target].initial;
+            for (auto edit : {BindingEdit::Assign, BindingEdit::Swap}) {
+                Driver d;
+                ControllerProfile initial;
+                initial.sticks.swapSticks = true;
+                initial.toggleWalk = true;
+                d.session.setProfile(initial);
+                d.poll();
+                d.tap(Control::Down);
+                d.tap(confirm);
+                d.go(index(SettingsRow::FirstBinding) + sourceIndex);
+                d.tap(confirm);
+                for (auto step = begin; step < end && d.menu.candidate() != action; ++step)
+                    d.tap(Control::Right);
+                CHECK(d.menu.page() == Page::Binding && d.menu.candidate() == action);
+                const auto preview = d.menu.previewBinding(edit);
+                CHECK(d.menu.draft().bindings == initial.bindings && !d.menu.canUndo());
+                if (target == sourceIndex || (target == end && edit == BindingEdit::Swap)) {
+                    CHECK(!preview && !d.menu.canSwap());
+                    continue;
+                }
+                CHECK(preview && preview->restored.none());
+                CHECK(preview->profile.sticks.swapSticks && preview->profile.toggleWalk);
+                auto expected = initial.bindings;
+                expected[sourceIndex] = action;
+                std::bitset<routeCount> changed;
+                changed.set(sourceIndex);
+                Actions lost;
+                if (edit == BindingEdit::Swap) {
+                    expected[target] = initial.bindings[sourceIndex];
+                    changed.set(target);
+                    ++swaps;
+                } else {
+                    lost.set(index(initial.bindings[sourceIndex]));
+                    if (target == end) ++unbinds;
+                    else ++shares;
+                }
+                CHECK(preview->changedSources == changed && preview->lost == lost);
+                CHECK(preview->profile.bindings == expected);
+                d.tap(confirm);
+                if (target != end) {
+                    CHECK(d.menu.page() == Page::Conflict && d.menu.canSwap());
+                    d.go(index(edit == BindingEdit::Swap ? ConflictRow::Swap : ConflictRow::Share));
+                    CHECK(d.menu.previewBinding(edit).value().profile.bindings == expected);
+                    d.tap(confirm);
+                }
+                CHECK(d.menu.page() == Page::Controls && !d.menu.previewBinding(edit));
+                CHECK(d.menu.draft().bindings == expected && d.menu.draft().unassignedActions() == lost);
+                CHECK(d.session.profile().bindings == initial.bindings && !d.menu.savedGeneration());
+                d.choose(SettingsRow::Undo);
+                CHECK(d.menu.draft().bindings == initial.bindings && !d.menu.canUndo());
+            }
+        }
+    }
+    CHECK(shares == 320 && swaps == 320 && unbinds == 26);
+    std::cout << "Binding previews matched 320 shares, 320 swaps and 26 unbinds with Undo\n";
+}
+
+void previewSharedSources() {
+    Driver d;
+    d.poll();
+    d.tap(Control::Down);
+    d.choose(SettingsRow::FirstBinding);
+    d.tap(Control::Right);
+    d.tap(confirm);
+    d.go(index(ConflictRow::Share));
+    d.tap(confirm); // Crouch now has two sources and LegacyQ has none
+    d.tap(confirm);
+    d.tap(Control::Left);
+    const auto restore = d.menu.previewBinding(BindingEdit::Assign).value();
+    CHECK(restore.lost.none() && restore.restored.count() == 1 && restore.restored[index(Action::LegacyQ)]);
+    CHECK(restore.profile.unassignedActions().none() && !d.menu.canSwap());
+    d.tap(Control::Left);
+    const auto remove = d.menu.previewBinding(BindingEdit::Assign).value();
+    CHECK(remove.lost.none() && remove.restored.none()); // East still provides Crouch
+    d.tap(confirm);
+    d.tap(confirm);
+    d.tap(Control::Right);
+    d.tap(Control::Right);
+    const auto move = d.menu.previewBinding(BindingEdit::Swap).value();
+    CHECK(move.profile.bindings[0] == Action::Crouch && move.profile.bindings[1] == Action::None);
+    CHECK(move.lost.none() && move.restored.none());
+    d.tap(confirm);
+    d.go(index(ConflictRow::Swap));
+    d.tap(confirm);
+    CHECK(d.menu.draft().bindings == move.profile.bindings);
+    d.tap(confirm);
+    d.tap(Control::Left);
+    d.tap(confirm);
+    CHECK(d.menu.draft().unassignedActions().count() == 1);
+    CHECK(d.menu.draft().unassignedActions()[index(Action::Crouch)]);
+}
+
 void editAndRestart(const fs::path& root) {
     Driver d{ControlsMenu(root)};
     d.poll();
@@ -374,6 +493,9 @@ int main() {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto root = fs::current_path() / ("menu tests " + std::to_string(stamp));
         CHECK(fs::create_directory(root));
+        swapAvailability();
+        previewEveryBinding();
+        previewSharedSources();
         editAndRestart(root);
         conflictAndInterruption();
         testDraft();

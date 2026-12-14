@@ -156,6 +156,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added 21 missing desktop positions. The [compiled comparison](../../Docs/controls/evidence/original-keys.md) matched all 37 input rows on both desktop paths and both simulated controller backends. Passed 25 default and 27 SDL CTest cases, two timing tests and seven virtual recording tests.
 - Local diagnostics under ignored `Native/input/build/eve-sdl/` include `timed recordings e96v30p3/diagnostic.md`, `original-keys-883a92998a894c5abeecd715b52cdeff.txt` and `original-keys-recording-95e4a7053fcd49209eee84e8297143a3.txt`. No visual capture.
 
+### Overnight binding preview follow-up
+
+- Started 22 commits ahead of main and zero behind. Archived and rebuilt reviews each passed 18 trials and 1,552 paired samples. All 18 CSV hashes matched. No physical input, Steam edit or game launch.
+- Reproduced a false Swap offer and added [binding previews](../../Docs/controls/evidence/binding-preview.md). All 666 changes matched their previews and Undo restored the bindings. Virtual SDL kept a swap pending across Select+Start with Confirm held. Passed 25 default and 27 SDL CTest cases plus two timing and seven virtual recording tests.
+- Local diagnostics under ignored `Native/input/build/eve-sdl/` include `timed recordings fosz0yjd/diagnostic.md` and `binding-preview-after-4ece88a3c035468f9efb6d114054261e.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

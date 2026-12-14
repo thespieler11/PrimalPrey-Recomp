@@ -49,7 +49,7 @@ There is no rendered settings screen, physical controller test, approved gamepla
 1. Use a dedicated existing per-player settings directory outside the installation, Steam and save data. Keep one writing process. Call [openControllerSettings(root, ProfileRecovery::Prompt)](../../Native/input/controls_menu.hpp) and pass `setup.menu, setup.profile` to the chosen driver. Default construction remains memory-only. A fresh empty root starts with defaults. A clean restart selects the latest verified generation. The returned `generation` identifies the startup copy. The menu's `savedGeneration()` tracks later Apply operations.
 2. For unreadable newer generations, render [controller recovery](#controller-recovery) from the live menu after selection. Startup uses temporary defaults with no source version or generation until the player chooses. A missing or inaccessible directory is a separate error. Stay paused.
 3. Forward every poll result once to `menu.update(session, frame)`, including empty results while paused. Continue delivering focus and SDL device events immediately. A changed pause epoch invalidates an outstanding draft and its menu events. Handle interruptions before acting on a frame. Suspend simulation while paused and discard the entire Resume sample. Do not also dispatch menu events elsewhere.
-4. Render `page()` and `row()` using the enums in the menu header. Preview `draft()`, `position()`, `candidate()`, `canUndo()` and `canSwap()`. Use `draft().sources(action)` to identify existing assignments, and `physical(i)` to resolve swapped stick clicks. Show the action that would lose a binding before accepting Share or Unbound. The player can deliberately leave a gameplay action unreachable. Recovery and menu controls remain reserved.
+4. Render `page()` and `row()` using the enums in the menu header. Preview `draft()`, `position()`, `candidate()`, `canUndo()` and `canSwap()`. Use the [binding preview](#binding-preview) to show when a proposed change would remove the last controller source for an action. The player can deliberately leave a gameplay action unreachable. Recovery and menu controls remain reserved.
 5. Catch `ProfileConflict` at the host boundary. Keep the player paused and show that the saved settings changed. Keep the draft available for comparison. Let the player cancel or reopen settings and review the current copy before reapplying edits. Repeated Confirm on a stale draft cannot replace a newer save.
 6. For other storage errors, stay paused and offer retry or discard. An interruption that left a new reservation requires reopening and choosing recovery. Saving is synchronous on Apply. A successful Apply returns to Pause, including after recovery from drift.
 
@@ -79,6 +79,14 @@ Press South alone to confirm a menu choice. A direction or another button presse
 | End of Controls | Undo reverses one edit. Defaults resets the draft. Apply validates and selects it. Discard returns to Pause. Confirm again on Resume after neutral. |
 
 The [route table](../../Native/input/controller_profile.hpp) separates 11 direct controls with held state from 15 radial release positions. The two radial pages can exchange assignments. Held and one-shot actions cannot exchange timing. Multiple direct controls bound to one action produce one edge until all release. Swapping sticks moves the click bindings with their functions. East always cancels a wheel. The menu keeps fixed inputs even when the gameplay bindings change.
+
+### Binding preview
+
+On Binding or Conflict, call `menu.previewBinding(BindingEdit::Assign)` for assignment, Share or Unbound. Use `BindingEdit::Swap` for Swap. An empty result means the choice changes nothing or is unavailable. Cancel leaves the current draft alone. Recompute when the selection changes.
+
+Use `changedSources` to highlight affected rows. For each index compare `menu.draft().bindings[i]` with `preview.profile.bindings[i]`. Resolve swapped stick clicks with `preview.profile.physical(i)`. The `lost` action bits identify actions losing their last controller source. The `restored` bits identify actions becoming available again. For a full summary before Apply, use `menu.draft().unassignedActions()`.
+
+For example, assigning Crouch to South in the default profile leaves Crouch on East too. Share removes the only source for LegacyQ. Swap moves LegacyQ to East and keeps both actions available. The [headless diagnostic](evidence/binding-preview.md) covers these choices and Undo.
 
 ### Walk and Crouch
 
