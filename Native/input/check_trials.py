@@ -1,10 +1,11 @@
-"""Review one controller's eight timed Windows shortcut recordings and eyes-on observations."""
+"""Review one controller's eight Windows trials, host recovery and keyboard observations."""
 import argparse
 import csv
 from pathlib import Path
 import sys
 
 from check_pairs import TRIALS, check_trial, review_paths
+from check_recovery import check_live
 from check_sticks import check_stick
 from check_triggers import check_sweep
 from monitor_csv import read_rows, require
@@ -31,9 +32,10 @@ def check_run(trial, rows, *, virtual=False):
     return endpoint, result
 
 
-def review(path):
+def review(path, *, before_recovery=False):
     with path.open(encoding="utf-8-sig", newline="") as stream:
-        runs = review_paths(path.parent, stream, ALL_TRIALS)
+        expected = ALL_TRIALS if before_recovery else (*ALL_TRIALS, "recovery")
+        runs = review_paths(path.parent, stream, expected, before_recovery=before_recovery)
     endpoint = None
     for trial in ALL_TRIALS:
         run = runs[trial]
@@ -45,14 +47,31 @@ def review(path):
             raise ValueError(f"{trial} ({run.parent.name}): {exc}") from exc
         print(run.parent.name, trial, result)
     print("All eight picked trials and session motion matched on", *endpoint)
-    print("Observer marked keyboard absent throughout. Steam routing and physical identity need manual confirmation.")
+    if before_recovery:
+        print("Partial review only. Recovery and its keyboard observation are still due.")
+    else:
+        run = runs["recovery"]
+        try:
+            source, picks, overlap = check_live(run)
+            require(source == endpoint[0], "different backend during recovery")
+            # SDL instance IDs are local to one process. Only XInput has a
+            # comparable slot before loss. Both may change on reconnection.
+            if source == "XInput_live":
+                require(endpoint[1] == f"slot_{picks[0]}", "initial slot changed before recovery")
+        except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
+            raise ValueError(f"recovery ({run.parent.name}): {exc}") from exc
+        print(run.parent.name, f"recovery IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s")
+        print("Nine trials matched. Observer marked keyboard absent on all nine.")
+    print("Confirm Steam routing, pad identity and physical disconnect separately.")
     return endpoint
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("observations", type=Path, help="filled trials.csv beside the run directories")
+    parser.add_argument("--before-recovery", action="store_true", help="check only the initial eight runs")
+    args = parser.parse_args()
     try:
-        review(parser.parse_args().observations)
+        review(args.observations, before_recovery=args.before_recovery)
     except (OSError, ValueError, csv.Error) as exc:
         sys.exit(str(exc))

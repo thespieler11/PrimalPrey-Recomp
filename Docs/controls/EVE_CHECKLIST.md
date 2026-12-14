@@ -2,7 +2,7 @@
 
 ## Verified
 
-The [eight-run reviewer](../../Native/input/check_trials.py) passed synthetic XInput and SDL sets on Mac. Virtual SDL pads exercised selection, Pause and reconnect. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate.
+The [nine-run reviewer](../../Native/input/check_trials.py) passed synthetic XInput and SDL sets on Mac. Virtual SDL pads exercised selection, Pause and reconnect. The staged [Gamepad layout](../../staged/controls/steam/README.md) keeps Select and Start separate.
 
 ## Not verified
 
@@ -11,9 +11,9 @@ Windows builds of these changes, actual pad identity, effective Steam bindings a
 ## Assumptions
 
 - [ ] After gaming, the lead confirms idle, builds and tests [Windows Release](MONITOR.md#repeat-offline), then checks the original config and stock layout. After Clint approves, save the private monitor shortcut’s layout, override and options. Apply Gamepad only there. Check both buttons for extra, long, double and chord commands. Leave global settings alone.
-- [ ] Copy [trials.csv](../../staged/controls/steam/trials.csv) into a fresh local trials folder. Use [shortcut options](MONITOR.md#private-shortcut-recording) such as `--xinput --record "H:\Controls Trials" pick`. On each launch rest the pad, then press and release south alone within ten seconds. Wait half a second. Complete one trial within the next four seconds and finish centered.
+- [ ] Copy [trials.csv](../../staged/controls/steam/trials.csv) into a fresh local trials folder. Record each run folder and keyboard observation immediately. Use [shortcut options](MONITOR.md#private-shortcut-recording) such as `--xinput --record "H:\Controls Trials" pick`. On the first eight launches rest the pad, then press and release south alone within ten seconds. Wait half a second. Complete one trial within the next four seconds and finish centered.
 - [ ] **Five launches** — Select alone, Start alone, Select then add Start, Start then add Select, both together. Hold each pair for about two seconds. Expect Mission once on standalone Select release, Pause once for every Start trial and no other session action. Watch Steam throughout.
 - [ ] **Three launches** — Slowly squeeze LT, add RT, release LT then RT. Separately sweep each stick from center to up, clockwise around the rim back to up, then center. Keep the other controls at rest.
-- [ ] Enter each `pad-…` folder and keyboard result (`absent`, `seen` or `unobserved`) immediately. Review with `python Native/input/check_trials.py "H:\Controls Trials\trials.csv"`. Repeat in a separate folder with `--sdl` and the same pad. Keep results separate.
-- [ ] **One recovery launch per backend** — Use [`--recover`](MONITOR.md#integrated-host-recovery). Tap south twice with a pause between taps for pick and Resume. Hold Select, add Start for two seconds, release, then tap south. Disconnect at rest and reconnect. Repeat the two south taps, then tap Select alone. Check `recovery.csv` with the actual keyboard observation.
+- [ ] **Recovery** — Switch to [`--xinput --recover "H:\Controls Trials"`](MONITOR.md#integrated-host-recovery). Tap south twice with a pause between taps for pick and Resume. Hold Select, add Start for two seconds, release, then tap south. Disconnect at rest for two seconds and reconnect. Repeat the two south taps, then tap Select alone.
+- [ ] Record `absent`, `seen` or `unobserved` for every run, including recovery. Review all nine with `python Native/input/check_trials.py "H:\Controls Trials\trials.csv"`. Repeat in a separate folder with `--sdl` and the same pad and layout.
 - [ ] Restore the saved layout, override and launch options even after a failure. Report build, pad model, connection, layout, backend, slot or ordinal, run IDs and first failure. Retain partial runs locally. Launcher transitions and gameplay still need a separately approved test.

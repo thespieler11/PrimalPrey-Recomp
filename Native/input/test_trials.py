@@ -7,6 +7,7 @@ import unittest
 from check_trials import ALL_TRIALS, check_run, review
 from monitor_csv import MOTION, ROUTED
 from test_pairs import STEPS, timed
+from test_recovery import COLUMNS, fixture as recovery
 from test_sticks import sweep as stick
 from test_triggers import sweep as triggers
 
@@ -28,7 +29,7 @@ def routed(sample):
 def fixture(parent, sdl=False):
     with TEMPLATE.open(newline="") as stream:
         trials = list(csv.DictReader(stream))
-    assert tuple(row["trial"] for row in trials) == ALL_TRIALS
+    assert tuple(row["trial"] for row in trials) == (*ALL_TRIALS, "recovery")
     path = parent / "trials.csv"
     with path.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=["trial", "run", "keyboard"])
@@ -38,6 +39,18 @@ def fixture(parent, sdl=False):
             run = parent / f"pad-{i}"
             run.mkdir()
             writer.writerow(dict(row, run=run.name, keyboard="absent"))
+            if row["trial"] == "recovery":
+                with (run / "recovery.csv").open("w", newline="") as data:
+                    fields = csv.DictWriter(data, fieldnames=COLUMNS)
+                    fields.writeheader()
+                    reconnected = False
+                    for sample in recovery("SDL_live" if sdl else "XInput_live", "10"):
+                        if sample["device_id"] == "" and sample["page"] == "1":
+                            reconnected = True
+                        if not sdl and not reconnected and sample["device_id"] != "":
+                            sample.update(device_id="1")
+                        fields.writerow(sample)
+                continue
             with (run / "input.csv").open("w", newline="") as data:
                 fields = csv.DictWriter(data, fieldnames=ROUTED)
                 fields.writeheader()
@@ -59,6 +72,10 @@ class ReviewTests(unittest.TestCase):
                 (content.replace("right,pad-7,absent", "right,pad-7,seen"), "keyboard seen"),
                 (content.replace("absent", "unobserved"), "explicit keyboard"),
                 (content.replace("pad-6", "pad-5"), "reused"),
+                (content.replace("pad-8", "pad-5"), "reused"),
+                (content.replace("pad-8,absent", ",seen"), "recovery keyboard seen"),
+                (content.replace("pad-8,absent", ",unobserved"), "explicit keyboard"),
+                (content.split("recovery")[0], "need all 9"),
                 (content.replace("pad-0", "pad-99"), "select .*pad-99"),
             ):
                 path.write_text(bad)
@@ -72,6 +89,27 @@ class ReviewTests(unittest.TestCase):
                 trigger.read_text().replace("XInput_live", "SDL_live").replace("slot_1", "sdl_0")
             trigger.write_text(data)
             with self.assertRaisesRegex(ValueError, "triggers .*different backend"):
+                review(path)
+
+    def test_recovery_contract(self):
+        parent = Path(tempfile.mkdtemp(prefix="synthetic recovery set ", dir=Path.cwd()))
+        path = fixture(parent)
+        filled = path.read_text()
+        path.write_text(filled.replace("pad-8,absent", ",unobserved"))
+        self.assertEqual(review(path, before_recovery=True), ("XInput_live", "slot_1"))
+        path.write_text(filled.replace("pad-8,absent", ",seen"))
+        with self.assertRaisesRegex(ValueError, "keyboard seen"):
+            review(path, before_recovery=True)
+        path.write_text(filled)
+        with self.assertRaisesRegex(ValueError, "full sheet"):
+            review(path, before_recovery=True)
+        capture = parent / "pad-8/recovery.csv"
+        for source, reason in (("SDL_live", "different backend"), ("XInput_live", "initial slot")):
+            with capture.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=COLUMNS)
+                writer.writeheader()
+                writer.writerows(recovery(source, ""))
+            with self.assertRaisesRegex(ValueError, reason):
                 review(path)
 
     def test_picked_session(self):

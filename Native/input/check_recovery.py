@@ -94,13 +94,17 @@ def check_sequence(rows, source):
     return picks, overlap
 
 
-def review(path, keyboard):
-    require(keyboard != "seen", "keyboard seen, stop testing")
-    require(keyboard == "absent", "need an explicit keyboard observation")
+def check_live(path):
     rows = read_capture(path)
     require(rows and rows[0]["source"] in ("SDL_live", "XInput_live"), "expected a live host recording")
     source = rows[0]["source"]
-    picks, overlap = check_sequence(rows, source)
+    return source, *check_sequence(rows, source)
+
+
+def review(path, keyboard):
+    require(keyboard != "seen", "keyboard seen, stop testing")
+    require(keyboard == "absent", "need an explicit keyboard observation")
+    source, picks, overlap = check_live(path)
     print(path.parent.name, source, f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s")
     print("Pause, selection loss, three explicit Resumes and final Mission matched.")
     print("Observer marked keyboard absent. Confirm physical disconnect and Steam routing separately.")

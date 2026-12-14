@@ -34,13 +34,15 @@ The [host recovery test](../../Native/input/test_recording.py) recorded 246 virt
 
 The recorder now includes the selection method and session movement and rotation. [Synthetic trials](../../Native/input/test_trials.py) rejected fixed selection, a changing endpoint count, missing session motion, dropped movement and nonfinite output in the eight-run review.
 
+The combined reviewer passed nine synthetic XInput trials with initial slot 1 and reconnect on 0, and nine synthetic SDL trials with changing instance IDs. It rejected a different recovery backend, a different initial XInput slot, a reused folder, a missing keyboard observation and a reported recovery popup.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The Windows shortcut loop and physical controller selection have no Mac verification. No original game input or stability claim.
 
 ## Assumptions
 
-Use the [short EVE checklist](EVE_CHECKLIST.md) for the complete eight-run set on each backend.
+Use the [short EVE checklist](EVE_CHECKLIST.md) for the eight isolated runs and one recovery run per backend.
 
 ### Repeat offline
 
@@ -87,7 +89,7 @@ The numeric mode skips selection and observes only the pinned pad for actions. N
 
 Shortcut recordings append `elapsed_us`, starting at zero and summing the intervals between samples before any camera time clamp. Live mode uses a monotonic clock. Timed live checks require 4.9–5.1 seconds of samples with increasing timestamps and gaps no larger than 100 ms. A gap failure needs a new recording.
 
-The eight-run review requires current recordings with `selection=pick`. It compares all four session motion fields against the default mapper on each row and checks the picked endpoint count. A numeric selection is labeled `fixed`. Older recordings and numeric choices can still use the individual button, stick and trigger checks.
+The eight isolated trials require current recordings with `selection=pick`. It compares all four session motion fields against the default mapper on each row and checks the picked endpoint count. A numeric selection is labeled `fixed`. Older recordings and numeric choices can still use the individual button, stick and trigger checks.
 
 The other extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index. Append `pick` for the two-pad virtual trial. Both outputs are labeled `SDL_virtual`.
 
@@ -111,7 +113,18 @@ Use the actual folder and observation (`absent`, `seen` or `unobserved`). A time
 python Native/input/check_recovery.py 'H:\Controls Trials\pad-123\recovery.csv' --keyboard absent
 ```
 
-The [checker](../../Native/input/check_recovery.py) requires two picks separated by loss, three explicit Resumes, no simulation on those confirmations or while paused, at least one second of sampled pair overlap, Mission only on the final release and half a second of quiet afterward. It checks the selected button snapshots and host outputs. Gaps over 100 ms while a pad is selected invalidate the recording. The device ID may change after loss. Observe physical disconnection and the effective layout separately. Some virtual endpoints may stay connected, in which case the trial cannot establish recovery. No trace establishes physical identity or keyboard visibility. The eight-run reviewer does not use this additional file.
+The [checker](../../Native/input/check_recovery.py) requires two picks separated by loss, three explicit Resumes, no simulation on those confirmations or while paused, at least one second of sampled pair overlap, Mission only on the final release and half a second of quiet afterward. It checks the selected button snapshots and host outputs. Gaps over 100 ms while a pad is selected invalidate the recording. The device ID may change after loss. Observe physical disconnection and the effective layout separately. Some virtual endpoints may stay connected, in which case the trial cannot establish recovery. No trace establishes physical identity or keyboard visibility. The [combined reviewer](../../Native/input/check_trials.py) reads the recovery folder from the last row of [trials.csv](../../staged/controls/steam/trials.csv).
+
+### Reviewing the complete set
+
+Use one fresh copy of the sheet per backend. After every trial enter its folder name and observed keyboard result immediately. If the keyboard appears, enter `seen` and stop even if no recording finished. Leave unknown results as `unobserved`. For an interim check while recovery is still blank, use the first command. Use the second command after recording the ninth result.
+
+```powershell
+python Native/input/check_trials.py --before-recovery 'H:\Controls Trials\trials.csv'
+python Native/input/check_trials.py 'H:\Controls Trials\trials.csv'
+```
+
+Only the full review checks all nine observations and requires a distinct recovery folder, a matching backend and the same initial XInput slot. A different slot after reconnect is allowed. The reviewer does not compare SDL instance IDs between processes. Check pad identity and the effective Steam layout directly. Both commands reject a reported keyboard popup before reading recordings.
 
 ### Clint's eyes-on Play-Test
 

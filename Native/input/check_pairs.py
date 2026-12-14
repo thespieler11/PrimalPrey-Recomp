@@ -81,20 +81,27 @@ def check_trial(trial, rows, require_session=False, *, virtual=False):
     return endpoint
 
 
-def review_paths(parent, stream, trials=TRIALS):
+def review_paths(parent, stream, trials=TRIALS, *, before_recovery=False):
     reader = csv.DictReader(stream, strict=True)
     require(reader.fieldnames == ["trial", "run", "keyboard"], "expected trial,run,keyboard")
     paths = {}
     observations = list(reader)
     for row in observations:
         require(row["keyboard"] != "seen", f"{row['trial']} keyboard seen, stop testing")
+    if before_recovery:
+        recovery = [row for row in observations if row["trial"] == "recovery"]
+        if recovery:
+            require(recovery == [{"trial": "recovery", "run": "", "keyboard": "unobserved"}],
+                    "recovery entered, review the full sheet")
+            observations.remove(recovery[0])
     for row in observations:
         trial, run = row["trial"], row["run"]
         require(None not in row and trial in trials and trial not in paths, "unknown or repeated trial")
         require(row["keyboard"] == "absent", f"{trial} needs an explicit keyboard observation")
         require(run and re.fullmatch(r"pad-[0-9]+", run), f"{trial} invalid run directory")
-        path = parent / run / "input.csv"
-        require(path not in paths.values(), "run directory reused")
+        folder = parent / run
+        require(all(other.parent != folder for other in paths.values()), "run directory reused")
+        path = folder / ("recovery.csv" if trial == "recovery" else "input.csv")
         paths[trial] = path
     require(set(paths) == set(trials), f"need all {len(trials)} keyboard observations")
     return paths

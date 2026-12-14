@@ -39,7 +39,7 @@ No Steam import, save, shortcut change, gameplay binding or live keyboard-overla
 
 ## Assumptions
 
-Use the [short EVE checklist](../../../Docs/controls/EVE_CHECKLIST.md) for the complete eight-run set on each backend.
+Use the [short EVE checklist](../../../Docs/controls/EVE_CHECKLIST.md) for the eight isolated runs and recovery on each backend. Use a new [nine-row observation sheet](trials.csv) for each set.
 
 **Apply only by Home Lab AI after Clint approves.**
 
