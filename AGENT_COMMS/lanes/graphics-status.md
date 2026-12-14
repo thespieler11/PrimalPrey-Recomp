@@ -21,6 +21,8 @@
 
 - Overnight · [Read-only SMAP geometry](../../Docs/graphics/HUNT_MESH.md) reproduces the cell membership of all 95,401 triangle records across three maps. Every one of 206,344 links matched, with no extras. Both hunts agree on vertex data, triangle indices and cell lists. Four new synthetic tests passed. Shared layout notes sent through the ENGINE handoff. No map data exported.
 
+- Overnight · [Triangle clipping](../../Docs/graphics/HUNT_FACES.md) tested 3,456 synthetic views over measured map geometry. Combined sweeps left 11 views with a geometric omission, all at absolute pitch ≥60°. A full scan of 36,979 linked triangles confirmed one omission at +75° in 16:9. Appending nine columns covered that pose. Five new tests passed. No runtime fix or config change.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

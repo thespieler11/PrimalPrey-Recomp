@@ -50,6 +50,8 @@ python -B staged/graphics/projection.py 'H:\Primal Prey Recomp\Primal Prey\Prima
 
 [Hunt mesh notes](../../Docs/graphics/HUNT_MESH.md) give the verified type 16, 18 and 23 offsets and count-based layout for each map hash. Projecting each triangle onto XZ with the raw header step reproduced all 206,344 links across both hunts and the gallery, with no extra links. Type 18 reads X outer, Z inner, then stores row-major. Type 22 consumes a count even with zero length. Type 23 requires count-based bounds checks. Please cross-check the relation between raw Y, spawn coordinates and camera height before adopting this in Native. No shared file changes made.
 
+The [face-level check](../../Docs/graphics/HUNT_FACES.md) found 11 residual geometric omissions by view across 3,456 synthetic hunt poses after merging the two sweeps. A complete scan at +75° pitch confirms the 16:9 example for face 43764. Please verify the actual pitch limits, membership in the conditional lists at +47384/+47388 and whether any separate draw pass covers those faces. No live omission is established.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.
