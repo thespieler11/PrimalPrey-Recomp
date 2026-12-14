@@ -12,6 +12,10 @@ class ControllerHost {
 public:
     explicit ControllerHost(Backend backend, ControlsMenu menu = {},
                             ControllerProfile profile = ControllerProfile{});
+    Backend backend() const { return backend_; }
+    // For hosts owning both platform adapters. Stop polling the old source
+    // first. A change keeps the applied profile and requires a new pick.
+    bool switchBackend(Backend backend);
     std::optional<Device> selected() const;
     // Selected pad's last raw snapshot for diagnostics. No sample on a
     // pick, a lost selection or while blocked. Never use this for dispatch.

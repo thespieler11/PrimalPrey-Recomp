@@ -49,7 +49,7 @@ def build(tools, sdk):
         ], env=env, check=True)
         subprocess.run(["cmake", "--build", out, "--parallel", "4"], env=env, check=True)
         binaries = sorted(out.glob("*.exe"))
-        expected = TESTS | ({"pad_monitor", "timing_tests"} if sdl else set())
+        expected = TESTS | ({"pad_monitor", "timing_tests", "handoff_tests"} if sdl else set())
         if {p.stem for p in binaries} != expected:
             raise ValueError(f"Unexpected target set in {out}")
         for path in binaries:

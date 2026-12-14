@@ -2,6 +2,10 @@
 
 ## Verified
 
+### Switching input backends
+
+The [Windows handoff diagnostic](evidence/calibration-handoff.md) switched a single host between synthetic XInput and virtual SDL in both directions. Applied calibration survived the switch and reconnect. Pending selection, uncommitted calibration, a latched toggle and a pending Select release cleared. A switch during recovery kept the choice pending.
+
 ### Windows host dispatch
 
 The [host route diagnostic](evidence/host-routes.md) matched the 21 additional actions to lines 20–40 of the hash-checked original configuration. All 21 had different first command fields and empty second fields. The [native audit](../../Native/input/host_route_audit.cpp) exercised synthetic XInput in both Release builds and virtual SDL in the SDL build. Each trace used one continuous driver session, starting with controller selection and an explicit Resume.
@@ -84,6 +88,15 @@ For automatic discovery, use one [XInputDriver or SDLDriver](../../Native/input/
 3. While unselected and unblocked, call `host.pick(pads)` using the [selection instructions](#controller-only-selection-and-reconnect). On ambiguity ask for a fresh gesture. Close unused handles and end the tick on selection. Initial pick and reconnection stay paused. Resolve any pending Recovery page first. Wait for neutral and a separate confirmation of Resume.
 4. On subsequent ticks call exactly one of `pollXInput(host, seconds)` or `pollSDL(host, handle, seconds)`. An empty optional means skip the simulation step, including on Resume. Keep menu rendering active using `host.menu()` when paused with a selected controller. A value contains the gameplay frame and wheel presentation state. Consume it once, before processing the next event. Drop elapsed pause time. A profile storage exception leaves the host paused for retry.
 5. Use `host.paused()` for immediate interruption handling. Read [physical release hints](CONTROLLER_PROFILES.md#showing-why-resume-is-blocked) from `host.pausedAnalog()` without polling again. The host already consumes menu events. The rules below describe its lower-level components for embedders using them separately.
+
+### Changing the active adapter
+
+Use [ControllerHost](../../Native/input/controller_host.hpp) directly when the embedding application owns both adapters. The convenience drivers each own a fixed backend. The host has no device handles and cannot determine which adapters the application has initialized.
+
+1. Check that the destination adapter is available. Let the player finish or abandon any draft and stop polling the current adapter. Release old handles in the embedding application. Keep the controller in gamepad mode.
+2. On the input thread, call `host.switchBackend(destination)`. A change returns true, clears selection and leaves the session paused. Requesting the current backend returns false without resetting the draft. An invalid enum throws before any change.
+3. Continue forwarding interruption reasons. While blocked, skip discovery and gameplay. Use `host.backend()` to route the next complete device list and subsequent samples through one adapter. Ignore old device events. Never forward a selection sample to gameplay.
+4. Wait for all digital controls to be released. Require a fresh south press and release to select the controller, resolve any outstanding recovery choice and require a separate Resume. The applied profile and its saved generation stay with the player. If the new pad has different drift, repeat [idle calibration](CONTROLLER_PROFILES.md#checking-idle-drift).
 
 ### Lower-level session
 

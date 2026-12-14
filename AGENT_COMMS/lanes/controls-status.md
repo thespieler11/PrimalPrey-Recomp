@@ -84,6 +84,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Added [explicit preview and grouped Undo](../../Docs/controls/evidence/calibration-preview.md). Verified 32 combinations, interruption, discard, Apply, both cross-backend restarts and six legacy migrations. All 18 targeted default and 19 targeted SDL checks passed. The monitor and tests used simulated inputs only.
 - Local captures under ignored `Native/input/build/eve-sdl/` include `preview-replay-5042fdac97024da0bffc98e195677b10/diagnostic.md`, `migration-i02w9or7/diagnostic.txt`, `idle_calibration-1a2ddb0257b34f06ab14b377eec8fc90.txt` and `recovery_drift-f09bb7cd48a34cc98eec1293b3416267.txt`. No visual capture.
 
+### Overnight calibration handoff follow-up
+
+- Started ten commits ahead of main and zero behind. Both archived and new offline reviews passed 18/18 with matching CSV hashes. The staged layout kept Select and Start separate. No physical input, Steam change or game launch.
+- Added [same-session backend switching](../../Docs/controls/evidence/calibration-handoff.md) to ControllerHost. Both directions passed interrupted selection, preview loss, Apply, reconnect, blocked input, conflict and recovery checks. The earlier 32 calibration combinations concerned preview and discard. Apply and reload were separate tests. All 18 targeted default and 20 targeted SDL checks passed.
+- Local diagnostic captures under ignored `Native/input/build/` include `eve-sdl/handoff-replay-c1df1dfe49c84ba38c9dac0db9372404/diagnostic.md`, `eve-sdl/calibration_handoff-7de6edcaeeb64373930ae72b31ab9e0c.txt`, `eve-sdl/handoff-regression-46194600de38419995f8953a1233254d.txt` and `eve-default/handoff-regression-534c78b689e743c0829e2bd60dd52fef.txt`.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

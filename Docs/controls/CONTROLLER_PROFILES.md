@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [handoff diagnostic](evidence/calibration-handoff.md) exercised disconnects, backend changes and recovery with a complete but unpublished profile. The host kept applied calibration and discarded unfinished edits on controller loss.
+
 The [calibration preview diagnostic](evidence/calibration-preview.md) checked all 32 combinations of affected controls and stick orientation. One Undo restored the prior draft, including an earlier manual edit. Both calibrated saves reopened on the opposite backend.
 
 The [idle calibration diagnostic](evidence/idle-calibration.md) covered 187 threshold settings and noise at four polling rates. Both controller drivers gave the same suggestions with swapped sticks. The check left the draft and saved profile unchanged.
