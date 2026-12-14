@@ -143,11 +143,16 @@ def check_bindings(stream, keys=KEYS):
     return rows
 
 
+def reviewed_config(cfg):
+    data = cfg.read_bytes()
+    expect(hashlib.sha256(data).hexdigest().upper() == DIGEST, "Unreviewed config.cfg")
+    return data
+
+
 def main(cfg=None, template=None):
     keys, stock = KEYS, None
     if cfg is not None:
-        data = cfg.read_bytes()
-        expect(hashlib.sha256(data).hexdigest().upper() == DIGEST, "Unreviewed config.cfg")
+        data = reviewed_config(cfg)
         keys = [k.decode("ascii") for k in re.findall(rb"^bind\s+(\S+)", data, flags=re.MULTILINE)]
         raw = template.read_bytes()
         expect(hashlib.sha256(raw).hexdigest().upper() == STOCK_DIGEST, "Unreviewed stock layout")

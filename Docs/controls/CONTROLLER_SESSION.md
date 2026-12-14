@@ -23,9 +23,11 @@ The [ledger](../../staged/controls/steam/bindings.csv) labels 16 rows supported 
 
 On Mac the [virtual fixture](../../Native/input/monitor.cpp) passed through `pollSDL` and the session. It exercised Mission on release, Start priority in all three orders, a held pair, confirmation without gameplay leakage, one radial choice and virtual removal with an open handle. These additional checks run separately from CSV sampling.
 
+The [compiled route test](../../Native/input/route_tests.cpp) takes each controller intent from the ledger, applies it to a fresh session, and compares the result with `session_output`. All 37 passed on Mac. The [inventory reader](../../Native/input/binding_inventory.py) joined 37 synthetic bind lines with these routes. Its tests preserved empty and additional fields, aliases, non-ASCII bytes, trailing flags and original line endings. A file with the wrong SHA-256 was rejected.
+
 ## Not verified
 
-The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. There is no legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
+The inventory parser has not seen EVE’s config. The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer and simulation are untested here. No game command implementation or original binding semantics are inferred from a key name. There is no legacy shim DLL. A Steam global chord or external mapper can still display the keyboard. Use the [isolated Steam checklist](../../staged/controls/steam/README.md) before offering the layout.
 
 ## Assumptions
 
@@ -33,3 +35,15 @@ The Windows SDK build, real controller, Steam shortcut, overlay, menu renderer a
 2. Call `setActive(false)` immediately on focus loss, minimize or overlay interruption and suspend simulation whenever `paused()` is true. Call `setActive(true)` only after all interruptions end. A removal clears selection. Close stale handles and use `select` after explicit reconfirmation. A focus return or device change leaves the session paused.
 3. Feed only the menu while paused through the same update method. Wait for neutral and an explicit Resume selection, then call `resume()`. Confirm can also activate other items. The host decides which item is selected. The first neutral gameplay sample rearms without emitting an action. Settings takes priority over Pause when both are requested.
 4. Hold one shoulder, point the right stick at least .55 from center, then release the shoulder while pointing. Slot one is up. Subsequent sectors run clockwise in equal steps. Returning to center on release, pressing east, holding both shoulders or switching shoulders mid-selection cancels. Ordinary gameplay output is suppressed during selection. Pause or Settings interrupts it. Wait for neutral after release. This is input logic only.
+
+### Local command review for the lead
+
+After integration, run from the lane root on EVE with the reviewed original available. This reads the config once, checks the [pinned digest](INPUT_PLAN.md), checks the staged table and prints JSON to stdout. Keep the output local and outside Git. No executable, configuration write or Steam change is involved.
+
+```powershell
+python Native/input/binding_inventory.py 'H:\Primal Prey Recomp\Primal Prey\config.cfg'
+```
+
+Inspect each `session_ids_for_review` entry against the matching `line`, `original_input`, `quoted_fields` and `suffix`. The reader accepts an unquoted binding name and one or more quoted fields, preserving escapes. It leaves any subsequent unquoted flags uninterpreted. The `raw_line` string preserves each bind line byte for byte when encoded as Latin-1 after JSON decoding. Other lines stay in the original only. Unexpected order, hash or ambiguous quoting stops the review. Leave the original intact and report the failing check.
+
+Compare `identical_quoted_fields` with `shared_session_outputs`, particularly Return and Mouse1. Check Mouse2 and every other `nonempty_additional_fields` entry separately. Equal text alone does not establish runtime behavior. For each route record the reviewed action name, context, press/hold/release behavior and evidence or leave it unresolved. Share only approved conclusions. No raw game config is needed in Git.
