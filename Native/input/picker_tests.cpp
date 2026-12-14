@@ -135,7 +135,46 @@ void trial() {
     CHECK(std::string(picker.phase()) == "sdl_1");
     CHECK(picker.update(read(false, true)) == 1);
     refused([&] { picker.update(read(true, true)); });
+    // The other pad can move and return to center entirely between polls.
+    SDL_Event motion{};
+    while (SDL_PollEvent(&motion)) {} // isolate this trial from earlier pick fixtures
+    for (auto channel : {SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY,
+                         SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY}) {
+        auto* j = SDL_GetGamepadJoystick(owner.device);
+        for (int value : {24576, 0}) {
+            CHECK(SDL_SetJoystickVirtualAxis(j, channel, static_cast<Sint16>(value)));
+            SDL_UpdateGamepads();
+        }
+        auto hiddenMotion = picker;
+        bool blocked = false;
+        while (SDL_PollEvent(&motion)) {
+            if (motion.type != SDL_EVENT_GAMEPAD_AXIS_MOTION) continue;
+            if (motion.gaxis.which != owner.virtualId || motion.gaxis.axis != channel) continue;
+            if (motion.gaxis.value == 24576) {
+                refused([&] { hiddenMotion.observe(motion); });
+                blocked = true;
+                motion.gaxis.which = second.virtualId;
+                picker.observe(motion); // the chosen pad can perform a sweep
+            }
+        }
+        CHECK(blocked && picker.update(read(false, false)) == 1);
+    }
     auto samples = read(false, false);
+    // Each component is within .20, but the diagonal crosses the radius.
+    auto diagonal = picker;
+    samples[0].pad.left.x = .15f;
+    CHECK(diagonal.update(samples) == 1);
+    motion = {};
+    motion.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    motion.gaxis.which = owner.virtualId;
+    motion.gaxis.axis = SDL_GAMEPAD_AXIS_LEFTY;
+    motion.gaxis.value = 4915;
+    refused([&] { diagonal.observe(motion); });
+    samples[0].pad.left.x = 0;
+    CHECK(diagonal.update(samples) == 1);
+    diagonal.observe(motion);
+    motion.gaxis.which = 0;
+    refused([&] { diagonal.observe(motion); });
     for (auto value : {&samples[0].pad.left.x, &samples[0].pad.right.y, &samples[0].pad.rt}) {
         *value = .6f;
         refused([&] { picker.update(samples); });

@@ -1,7 +1,6 @@
 #pragma once
 #include "controller_picker.hpp"
 #include "sdl_pad.hpp"
-#include <cmath>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -36,11 +35,24 @@ private:
     std::vector<Handle> pads_;
 };
 
-inline bool activeTrigger(const SDL_Event& event) {
-    if (event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION) return false;
-    const auto trigger = sdlTrigger(event.gaxis.axis);
-    return trigger != Control::Count &&
-           TriggerThresholds{}.down(event.gaxis.value / 32767.f, true);
+// For endpoints expected to stay at rest, advance both components in SDL
+// delivery order. An excursion can disappear before the next snapshot.
+inline void checkRestingAxis(Pad& previous, const SDL_GamepadAxisEvent& event) {
+    const float value = axis(event.value);
+    switch (event.axis) {
+    case SDL_GAMEPAD_AXIS_LEFTX:  previous.left.x = value; break;
+    case SDL_GAMEPAD_AXIS_LEFTY:  previous.left.y = -value; break;
+    case SDL_GAMEPAD_AXIS_RIGHTX: previous.right.x = value; break;
+    case SDL_GAMEPAD_AXIS_RIGHTY: previous.right.y = -value; break;
+    case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+    case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+        if (TriggerThresholds{}.down(event.value / 32767.f, true))
+            throw std::runtime_error("Unexpected trigger motion on a resting controller");
+        return;
+    default: return;
+    }
+    if (!sticksCentered(previous, {}))
+        throw std::runtime_error("Unexpected stick motion on a resting controller");
 }
 
 // Fail the trial on ambiguity. Other pads are observed for duplicate input,
@@ -58,8 +70,8 @@ public:
             if (picker_.ambiguous())
                 throw std::runtime_error("Ambiguous selection. Check for mirrored pads and press only South.");
             if (!result) return {};
+            roster_ = pads;
             for (std::size_t i = 0; i < pads.size(); ++i) {
-                roster_.push_back(pads[i].device);
                 if (pads[i].device.id == result->id) chosen_ = i;
             }
             const bool sdl = result->backend == Backend::SDL3;
@@ -67,13 +79,13 @@ public:
         }
         if (pads.size() != roster_.size()) throw std::runtime_error("Device count changed during trial");
         for (std::size_t i = 0; i < pads.size(); ++i) {
-            if (pads[i].device.backend != roster_[i].backend || pads[i].device.id != roster_[i].id)
+            if (pads[i].device.backend != roster_[i].device.backend || pads[i].device.id != roster_[i].device.id)
                 throw std::runtime_error("Device changed during trial");
             if (i == *chosen_) continue;
             const auto& p = pads[i].pad;
-            if (p.buttons.any() || std::hypot(p.left.x, p.left.y) > .20f ||
-                std::hypot(p.right.x, p.right.y) > .16f || !TriggerSettings{}.released(p.lt, p.rt))
+            if (p.buttons.any() || !sticksCentered(p, {}) || !TriggerSettings{}.released(p.lt, p.rt))
                 throw std::runtime_error("Another controller active during trial");
+            roster_[i].pad = p;
         }
         return chosen_;
     }
@@ -81,14 +93,21 @@ public:
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED || event.type == SDL_EVENT_GAMEPAD_REMAPPED ||
             event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
             throw std::runtime_error("SDL endpoint changed during selection or trial");
-        if (chosen_ && activeTrigger(event) && event.gaxis.which != roster_[*chosen_].id)
-            throw std::runtime_error("Another controller sent trigger input during trial");
+        if (chosen_ && event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            for (auto& source : roster_) {
+                if (source.device.id != event.gaxis.which) continue;
+                if (source.device.id != roster_[*chosen_].device.id)
+                    checkRestingAxis(source.pad, event.gaxis);
+                return;
+            }
+            throw std::runtime_error("Unknown controller sent axis input during trial");
+        }
         if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return;
         if (!chosen_) {
             picker_.observePress({Backend::SDL3, event.gbutton.which},
                                  event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
             if (picker_.ambiguous()) throw std::runtime_error("Ambiguous button events during selection");
-        } else if (event.gbutton.which != roster_[*chosen_].id) {
+        } else if (event.gbutton.which != roster_[*chosen_].device.id) {
             throw std::runtime_error("Another controller sent a button event during trial");
         }
     }
@@ -96,7 +115,7 @@ public:
 private:
     ControllerPicker picker_;
     std::optional<std::size_t> chosen_;
-    std::vector<Device> roster_;
+    std::vector<PadSource> roster_;
     std::string phase_;
 };
 

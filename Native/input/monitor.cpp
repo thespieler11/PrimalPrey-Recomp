@@ -681,11 +681,16 @@ std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
     SDL_Event event{};
     InputAudit audit;
     const auto selected = driver.host().selected();
+    auto resting = driver.host().sampledPad().value_or(Pad{});
     while (SDL_PollEvent(&event)) {
         if (selected) {
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                 require(event.gbutton.which == selected->id, "Another controller active during recovery");
-            require(!activeTrigger(event), "Keep triggers released during recovery");
+            if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+                // No retained snapshot of unselected controllers in this driver.
+                Pad other;
+                checkRestingAxis(event.gaxis.which == selected->id ? resting : other, event.gaxis);
+            }
             audit.observe(*selected, event);
         }
         if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
