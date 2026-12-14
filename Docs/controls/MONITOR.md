@@ -18,6 +18,8 @@ The [native monitor](../../Native/input/monitor.cpp) ran separately from the gam
 
 CTest passed 2/2, synthetic_input and virtual_controller. The initial detach assertion incorrectly required the shared mapper to stay disarmed. A neutral desktop can immediately rearm it. The corrected test checks disconnected state, a pause request and no held or pressed actions. No mapper behavior was changed. The final detached sample uses a closed handle represented as null.
 
+On Mac, the SDL virtual run also saved [shortcut recordings](../../Native/input/test_recording.py) to two separate directories. Each contained all 13 raw samples plus the same samples routed through one controller session. Select stayed pending on step 4, Start paused on step 5 and the session remained paused through disconnect. The diagnostic never chooses Resume. The original stdout format is unchanged.
+
 ## Not verified
 
 Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. No original game input or stability claim.
@@ -51,6 +53,19 @@ foreach ($mode in 'xinput','sdl','virtual') {
 ```
 
 For a specific live device append a zero-based XInput slot or SDL enumeration index (0–3) after the PNG path. Default XInput pins the first responding slot. Default SDL pins the first enumerated gamepad. Each invocation ends automatically. The native executable writes a new PNG only when given a filename. Redirect stdout to keep the CSV. `devices` is the observed live count or the fixture's presence in virtual mode. `armed` is mapper readiness. Button and action masks are hexadecimal bitsets indexed by [Control and Action](../../Native/input/input.hpp).
+
+### Private shortcut recording
+
+For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory and a confirmed slot or ordinal (0–3). The numbers here are examples. Use the same shortcut and arguments for each of the five launches.
+
+```text
+--xinput --record "H:\Controls Trials" 1
+--sdl --record "H:\Controls Trials" 0
+```
+
+Each launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete write. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
+
+The extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
 
 ### Clint's eyes-on Play-Test
 

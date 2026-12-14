@@ -4,7 +4,10 @@
 #include <SDL3/SDL.h>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <memory>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -58,17 +61,56 @@ struct Session {
     }
 };
 
+// A shortcut has no shell redirection. Reserve a fresh directory for each
+// launch and publish the CSV only after an error-free close.
+class Recording {
+    std::filesystem::path run;
+public:
+    std::ofstream file;
+    explicit Recording(const char* parent) {
+        namespace fs = std::filesystem;
+        const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        require(fs::is_directory(parent), "Expected an existing recording directory");
+        run = fs::path(parent) / ("pad-" + std::to_string(stamp));
+        require(fs::create_directory(run), "Run directory already exists");
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file.open(run / "input.partial", std::ios::binary);
+    }
+    void finish() {
+        file.close();
+        std::filesystem::rename(run / "input.partial", run / "input.csv");
+        std::cerr << "Recorded " << run / "input.csv" << '\n';
+    }
+};
+
 class Monitor {
     Mapper mapper;
+    std::ostream& output;
+    bool record;
+    std::optional<ControllerSession> session;
+    Device endpoint{};
 public:
     Reading peak{};
     int received = 0, edges = 0, pauses = 0;
     float best = -1;
     const char* source;
-    explicit Monitor(const char* name) : source(name) {
-        std::cout << "source,step,phase,devices,connected,armed,lx,ly,rx,ry,lt,rt,buttons_hex,"
-                     "select,start,move_x,move_y,yaw_deg,pitch_deg,pressed_hex,pause_request\n"
-                  << std::fixed << std::setprecision(4);
+    Monitor(const char* name, Recording* recording)
+        : output(recording ? static_cast<std::ostream&>(recording->file) : std::cout),
+          record(recording != nullptr), source(name) {
+        output << "source,step,phase,devices,connected,armed,lx,ly,rx,ry,lt,rt,buttons_hex,"
+                  "select,start,move_x,move_y,yaw_deg,pitch_deg,pressed_hex,pause_request";
+        if (record)
+            output << ",device_id,session_pressed_hex,session_held_hex,session_pause_request,"
+                      "session_paused,session_menu,session_wheel";
+        output << '\n' << std::fixed << std::setprecision(4);
+    }
+
+    void pin(Device device) {
+        if (!record) return;
+        require(!session, "Cannot switch devices during a recording");
+        session.emplace(device);
+        endpoint = device;
     }
 
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
@@ -82,14 +124,25 @@ public:
         const float score = float(pad.connected) + std::hypot(pad.left.x, pad.left.y)
             + std::hypot(pad.right.x, pad.right.y) + pad.lt + pad.rt + .1f * pad.buttons.count();
         if (score > best) { best = score; peak = row; }
-        std::cout << source << ',' << step << ',' << phase << ',' << count << ',' << pad.connected
+        output << source << ',' << step << ',' << phase << ',' << count << ',' << pad.connected
                   << ',' << row.armed << ',' << pad.left.x << ',' << pad.left.y << ','
                   << pad.right.x << ',' << pad.right.y << ',' << pad.lt << ',' << pad.rt << ','
                   << std::hex << pad.buttons.to_ulong() << std::dec << ','
                   << pad.buttons[index(Control::Back)] << ',' << pad.buttons[index(Control::Start)]
                   << ',' << f.movement.x << ',' << f.movement.y << ',' << f.lookDegrees.x
                   << ',' << f.lookDegrees.y << ',' << std::hex << f.pressed.to_ullong() << std::dec
-                  << ',' << f.requestPause << std::endl;
+                  << ',' << f.requestPause;
+        if (record) {
+            require(session || !pad.connected, "Missing device selection");
+            const auto route = session ? session->update(endpoint, pad, seconds) : ControllerFrame{};
+            const auto& g = route.gameplay;
+            output << ',';
+            if (session) output << endpoint.id;
+            output << ',' << std::hex << g.pressed.to_ullong() << ',' << g.held.to_ullong()
+                   << std::dec << ',' << g.requestPause << ',' << (session && session->paused())
+                   << ',' << index(route.menu) << ',' << index(route.wheel);
+        }
+        output << std::endl;
         return row;
     }
 };
@@ -155,6 +208,7 @@ void exercise(Monitor& monitor) {
 #endif
     Session session;
     session.attach();
+    monitor.pin({Backend::SDL3, session.virtualId});
     int step = 0;
     auto read = [&](const char* phase, bool analog, bool select, bool start) {
         SDL_Joystick* j = SDL_GetGamepadJoystick(session.device);
@@ -208,6 +262,7 @@ void live(Monitor& monitor, bool useSDL, int selected) {
     using Clock = std::chrono::steady_clock;
     std::unique_ptr<Session> session;
     if (useSDL) session = std::make_unique<Session>();
+    else if (selected >= 0) monitor.pin({Backend::XInput, static_cast<std::uint32_t>(selected)});
     auto previous = Clock::now();
     const auto end = previous + std::chrono::seconds(5);
     int step = 0, count = 0;
@@ -220,6 +275,7 @@ void live(Monitor& monitor, bool useSDL, int selected) {
             require(ids != nullptr, "SDL enumeration failed");
             if (!pinned && count > selected) {
                 session->device = SDL_OpenGamepad(ids[selected]);
+                if (session->device) monitor.pin({Backend::SDL3, ids[selected]});
                 pinned = true;
             }
             SDL_free(ids);
@@ -250,26 +306,32 @@ int main(int argc, char** argv) {
     try {
         const std::string mode = argc > 1 ? argv[1] : "";
         const bool fixture = mode == "--virtual";
-#ifdef _WIN32
+        const bool record = argc >= 3 && std::string(argv[2]) == "--record";
         const bool sdl = mode == "--sdl";
-        require(argc >= 2 && argc <= 4 && (fixture || sdl || mode == "--xinput"),
-                "pad_monitor --virtual|--sdl|--xinput [new.png] [device 0-3]");
+#ifdef _WIN32
+        require(fixture || sdl || mode == "--xinput", "Expected --virtual, --sdl or --xinput");
+        require(record ? argc == (fixture ? 4 : 5) : (argc <= (fixture ? 3 : 4)),
+                "Expected [new.png [device]] or --record directory [device required for live]");
         int selected = sdl ? 0 : -1;
-        if (argc == 4) {
-            require(!fixture && std::string(argv[3]).size() == 1 && argv[3][0] >= '0' &&
-                    argv[3][0] <= '3', "Expected a device index 0-3");
-            selected = argv[3][0] - '0';
+        if (!fixture && (record || argc == 4)) {
+            const std::string id = argv[argc - 1];
+            require(id.size() == 1 && id[0] >= '0' && id[0] <= '3', "Expected a device index 0-3");
+            selected = id[0] - '0';
         }
-        Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live");
-        if (fixture) exercise(monitor);
-        else live(monitor, sdl, selected);
-        if (argc >= 3)
-            capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);
 #else
-        require(argc == 2 && fixture, "pad_monitor --virtual");
-        Monitor monitor("SDL_virtual");
-        exercise(monitor);
+        require(fixture && (argc == 2 || (record && argc == 4)), "pad_monitor --virtual [--record directory]");
 #endif
+        std::optional<Recording> recording;
+        if (record) recording.emplace(argv[3]);
+        Monitor monitor(fixture ? "SDL_virtual" : sdl ? "SDL_live" : "XInput_live",
+                        record ? &*recording : nullptr);
+        if (fixture) exercise(monitor);
+#ifdef _WIN32
+        else live(monitor, sdl, selected);
+        if (!record && argc >= 3)
+            capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);
+#endif
+        if (record) recording->finish();
         std::cerr << monitor.source << " connected samples=" << monitor.received
                   << " action edges=" << monitor.edges << " pause requests=" << monitor.pauses
                   << (fixture ? " virtual assertions passed" : "") << '\n';
