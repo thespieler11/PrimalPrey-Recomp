@@ -62,12 +62,38 @@ public:
 
 // The CSV is a snapshot format. Reject SDL recordings that would hide
 // transitions or additional buttons, even if the final mask looks correct.
-struct ButtonAudit {
+struct TriggerAudit {
+    bool sampled = false, current = false;
+    unsigned changes = 0;
+    void observe(float travel) {
+        const bool next = TriggerThresholds{}.down(travel, current);
+        if (next != current) ++changes;
+        current = next;
+    }
+    bool matches(float travel) {
+        // A snapshot can encode at most one change. It must also reach
+        // the same side of the hysteresis band without intermediate events.
+        observe(travel);
+        const bool ok = changes <= 1 && current == TriggerThresholds{}.down(travel, sampled);
+        sampled = current;
+        changes = 0;
+        return ok;
+    }
+};
+
+struct InputAudit {
+    TriggerAudit lt, rt;
     Buttons downs, ups;
     bool unsupported = false;
     void observe(Device device, const SDL_Event& event) {
-        if (device.backend != Backend::SDL3 ||
-            (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) ||
+        if (device.backend != Backend::SDL3) return;
+        if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && event.gaxis.which == device.id) {
+            const auto trigger = sdlTrigger(event.gaxis.axis);
+            if (trigger == Control::LT) lt.observe(event.gaxis.value / 32767.f);
+            if (trigger == Control::RT) rt.observe(event.gaxis.value / 32767.f);
+            return;
+        }
+        if ((event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN && event.type != SDL_EVENT_GAMEPAD_BUTTON_UP) ||
             event.gbutton.which != device.id) return;
         auto& seen = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? downs : ups;
         for (std::size_t i = 0; i < index(Control::LT); ++i) {
@@ -78,12 +104,13 @@ struct ButtonAudit {
         }
         unsupported = true; // includes Guide, never bind or forward it
     }
-    bool matches(const Buttons& buttons) {
+    bool matches(const Buttons& buttons, float left = 0, float right = 0) {
+        const bool leftOk = lt.matches(left), rightOk = rt.matches(right);
         const bool ok = !unsupported && (downs & ~buttons).none() && (ups & buttons).none();
         unsupported = false;
         downs.reset();
         ups.reset();
-        return ok;
+        return ok && leftOk && rightOk;
     }
 };
 
@@ -94,7 +121,7 @@ class Monitor {
     bool picked = false;
     std::optional<ControllerSession> session;
     Device endpoint{};
-    ButtonAudit audit;
+    InputAudit audit;
     double elapsed = 0;
 public:
     Reading peak{};
@@ -123,13 +150,14 @@ public:
 
     bool recording() const { return record; }
     void handleEvent(const SDL_Event& event) {
-        if (session && handleSDLDeviceEvent(*session, event))
+        if (session && handleSDLInputEvent(*session, event))
             throw std::runtime_error("Selected SDL device changed during recording");
         if (session) audit.observe(endpoint, event);
     }
 
     Reading sample(Pad pad, int count, int step, const char* phase, float seconds = 1.f / 60) {
-        require(audit.matches(pad.buttons), "Unexpected SDL button or hidden transition. Review the layout.");
+        require(audit.matches(pad.buttons, pad.lt, pad.rt),
+                "Unexpected SDL button or hidden button or trigger transition. Review the layout.");
         Sample s;
         s.pad = pad;
         const auto f = mapper.update(s, seconds);
@@ -294,7 +322,22 @@ void exerciseController(DiagnosticSDL& fixture) {
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {} // clear any fixture setup events
     // Down and up both occur before polling. Only SDL's event queue sees them.
-    ButtonAudit audit;
+    InputAudit audit;
+    for (auto axisId : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER}) {
+        for (auto raw : {SDL_JOYSTICK_AXIS_MAX, SDL_JOYSTICK_AXIS_MIN}) {
+            require(SDL_SetJoystickVirtualAxis(joystick, axisId, raw), "Transient trigger failed");
+            SDL_UpdateGamepads();
+            while (SDL_PollEvent(&event)) audit.observe(source, event);
+        }
+        require(!audit.matches(readSDL(device).buttons), "Recorder hid a complete trigger tap");
+    }
+    // Identical .50 snapshots can hide a press or a release.
+    for (bool held : {false, true}) {
+        TriggerAudit channel;
+        require(channel.matches(held ? 1.f : 0.f), "Visible trigger change rejected");
+        channel.observe(held ? 0.f : 1.f);
+        require(!channel.matches(.5f), "Recorder hid a trigger threshold crossing");
+    }
     auto transient = [&](SDL_GamepadButton key, bool down) {
         button(key, down);
         SDL_UpdateGamepads();
@@ -611,16 +654,18 @@ void virtualPicked(Monitor& monitor, const std::string& pattern) {
 std::optional<ControllerFrame> tickRecovery(SDLDriver& driver, float seconds) {
     SDL_UpdateGamepads();
     SDL_Event event{};
-    ButtonAudit audit;
+    InputAudit audit;
     const auto selected = driver.host().selected();
     while (SDL_PollEvent(&event)) {
         if (selected) {
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)
                 require(event.gbutton.which == selected->id, "Another controller active during recovery");
+            require(!activeTrigger(event), "Keep triggers released during recovery");
             audit.observe(*selected, event);
         }
         if (driver.handleEvent(event) && event.type != SDL_EVENT_GAMEPAD_REMOVED)
             throw std::runtime_error("SDL mapping changed during recovery");
+        require(!driver.host().ambiguous(), "Ambiguous SDL events during recovery pick");
     }
     const auto frame = driver.tick(seconds);
     require(audit.matches(driver.host().sampledButtons().value_or(Buttons{})),

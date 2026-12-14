@@ -147,6 +147,15 @@ void trial() {
     picker.observe(event);
     event.gbutton.which = owner.virtualId;
     refused([&] { picker.observe(event); });
+    event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    event.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    event.gaxis.which = second.virtualId;
+    event.gaxis.value = 32767;
+    picker.observe(event);
+    event.gaxis.which = owner.virtualId;
+    refused([&] { picker.observe(event); });
+    event.gaxis.value = 0;
+    picker.observe(event);
     for (auto type : {SDL_EVENT_GAMEPAD_REMOVED, SDL_EVENT_GAMEPAD_REMAPPED,
                       SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED}) {
         event.type = type;

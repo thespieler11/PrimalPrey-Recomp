@@ -36,6 +36,13 @@ private:
     std::vector<Handle> pads_;
 };
 
+inline bool activeTrigger(const SDL_Event& event) {
+    if (event.type != SDL_EVENT_GAMEPAD_AXIS_MOTION) return false;
+    const auto trigger = sdlTrigger(event.gaxis.axis);
+    return trigger != Control::Count &&
+           TriggerThresholds{}.down(event.gaxis.value / 32767.f, true);
+}
+
 // Fail the trial on ambiguity. Other pads are observed for duplicate input,
 // never used as alternate sources of actions.
 class TrialPicker {
@@ -74,6 +81,8 @@ public:
         if (event.type == SDL_EVENT_GAMEPAD_REMOVED || event.type == SDL_EVENT_GAMEPAD_REMAPPED ||
             event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
             throw std::runtime_error("SDL endpoint changed during selection or trial");
+        if (chosen_ && activeTrigger(event) && event.gaxis.which != roster_[*chosen_].id)
+            throw std::runtime_error("Another controller sent trigger input during trial");
         if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return;
         if (!chosen_) {
             picker_.observePress({Backend::SDL3, event.gbutton.which},
