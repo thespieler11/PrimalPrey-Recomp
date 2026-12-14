@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [newer profile diagnostic](evidence/newer-profile.md) reproduced a stale recovery choice and an older build publishing settings above a checksummed newer format. The native store now protects those generations. A player can still choose temporary defaults or the last verified controls.
+
 The [handoff diagnostic](evidence/calibration-handoff.md) exercised disconnects, backend changes and recovery with a complete but unpublished profile. The host kept applied calibration and discarded unfinished edits on controller loss.
 
 The [calibration preview diagnostic](evidence/calibration-preview.md) checked all 32 combinations of affected controls and stick orientation. One Undo restored the prior draft, including an earlier manual edit. Both calibrated saves reopened on the opposite backend.
@@ -52,6 +54,8 @@ There is no rendered settings screen, physical controller test, approved gamepla
 6. For other storage errors, stay paused and offer retry or discard. An interruption that left a new reservation requires reopening and choosing recovery. Saving is synchronous on Apply. A successful Apply returns to Pause, including after recovery from drift.
 
 ### Controller recovery
+
+Check `menu.newerProfile()` during recovery and after returning to Pause. If present, show the generation and format, disable Apply and explain that a compatible build is needed to save in this directory. Leave inspection, Undo, Discard and explicit Resume available. The warning takes precedence over a migration offer for an older verified copy. A controller-only session can continue with the selected recovery settings. Its draft cannot displace the newer file.
 
 On `Page::Recovery`, read `menu.pendingRecovery()` each frame. Show the skipped count and the generation and format of `latest` if present. For an older format explain the upgrade on Apply. The rows are Cancel, Defaults and, only with a verified copy, Last Verified. Start on Cancel. Up and down wrap. South alone confirms. East cancels. Interruptions and controller reselection return the highlight to Cancel.
 
@@ -148,4 +152,4 @@ Version 4 adds ToggleWalk and ToggleCrouch (0 Hold, 1 Toggle). Versions 1–3 re
 
 The menu remembers the scan at open and updates it after successful Apply. Before a save, it checks the highest reserved generation, skipped count, verified generation and canonical contents of the verified profile. This also catches a late publication in an already reserved directory. A bare `ControlsMenu(root)` expects an empty directory. Use `openControllerSettings` for saved profiles.
 
-To restore an earlier generation, take `const auto reviewed = scanProfiles(root)` and load the candidate with `loadProfile(root, number)`. Review both copies, then use `saveProfile(root, older.profile, &reviewed)` and `session.setProfile(saved.profile)` on the returned copy. A conflict requires a fresh review. Omitting the scan requests an unconditional append. Never point the profile store at legacy configuration files.
+To restore an earlier generation, take `const auto reviewed = scanProfiles(root)` and load the candidate with `loadProfile(root, number)`. If `reviewed.newer` is present, use a compatible build or a separate private profile directory. Otherwise review both copies, then use `saveProfile(root, older.profile, &reviewed)` and `session.setProfile(saved.profile)` on the returned copy. A conflict requires a fresh review. Omitting the scan skips the revision check. Both save paths throw `ProfileUpgradeRequired` when a recognized newer format protects the directory. Never point the profile store at legacy configuration files.

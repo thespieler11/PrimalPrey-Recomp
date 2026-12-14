@@ -1,5 +1,6 @@
 #include "controller_driver.hpp"
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -113,6 +114,71 @@ void missingProfile(const fs::path& root) {
     std::cout << "Missing profile hid LastVerified. Fresh Defaults confirmation stayed read-only until Apply.\n";
 }
 
+void newerFormat(const fs::path& root) {
+    require(fs::create_directory(root), "Expected fresh version fixture");
+    ControllerProfile profile;
+    profile.toggleWalk = true;
+    saveProfile(root, profile);
+    const auto pending = root / "pad-profile-2";
+    require(fs::create_directory(pending), "Expected new reservation");
+    Player player(openControllerSettings(root, ProfileRecovery::Prompt));
+    player.tap(Control::Up);
+    player.expect(RecoveryRow::LastVerified, 1, false);
+
+    // Publish a checksummed but unknown envelope after the recovery screen
+    // opens. Both scans skip one generation and retain the same latest v4.
+    const std::string future = "PP-Controller 5\nFutureField 7\nFNV1a 2402136905\n";
+    const auto file = pending / "controls.txt";
+    const auto old = scanProfiles(root);
+    std::ofstream(file, std::ios::binary) << future;
+    try {
+        saveProfile(root, profile, &old);
+        throw std::runtime_error("Stale recovery published over a newer format");
+    } catch (const ProfileConflict&) {}
+    try {
+        openControllerSettings(root);
+        throw std::runtime_error("Clean open skipped a newer format");
+    } catch (const ProfileRecoveryRequired& error) {
+        require(error.newer && error.newer->version == 5 && error.newer->generation == 2 &&
+                error.hasVerified && error.skipped == 1, "Missing format warning on startup");
+    }
+    for (auto choice : {ProfileRecovery::Defaults, ProfileRecovery::LastVerified}) {
+        const auto setup = openControllerSettings(root, choice);
+        require(setup.menu.newerProfile() && setup.menu.newerProfile()->version == 5 &&
+                setup.profile.toggleWalk == (choice == ProfileRecovery::LastVerified),
+                "Direct recovery lost the read-only warning or loaded the wrong profile");
+    }
+    player.tap(Control::South);
+    player.expect(RecoveryRow::Cancel, 1, true);
+    player.tap(Control::Up);
+    player.tick(Control::Start, Control::Back);
+    player.tick();
+    player.expect(RecoveryRow::LastVerified, 1, true);
+    player.tap(Control::South);
+    require(player.menu.page() == Page::Pause && player.host.profile().toggleWalk &&
+            player.menu.newerProfile() && player.menu.newerProfile()->generation == 2,
+            "Could not use verified controls read-only");
+    player.tap(Control::Down);
+    player.tap(Control::South);
+    player.tap(Control::Right);
+    player.tap(Control::Up);
+    player.tap(Control::Up);
+    for (int i = 0; i < 2; ++i) {
+        player.tap(Control::South);
+        require(player.menu.page() == Page::Controls && player.menu.row() == index(SettingsRow::Apply) &&
+                player.menu.draft().sticks.moveDeadzone == .21f && player.menu.canUndo() &&
+                player.host.profile().sticks.moveDeadzone == .20f && !player.menu.savedGeneration(),
+                "Apply displaced a newer profile or lost the paused draft");
+    }
+    player.tap(Control::East);
+    std::ifstream input(file, std::ios::binary);
+    const std::string retained{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    require(retained == future && !fs::exists(root / "pad-profile-3") &&
+            loadProfile(root, 1).profile.toggleWalk && player.menu.page() == Page::Pause,
+            "Changed profile history during recovery");
+    std::cout << "Newer format refreshed recovery and blocked repeated Apply without losing the draft\n";
+}
+
 void interrupted(const fs::path& root) {
     require(fs::create_directory(root / "pad-profile-4"), "Expected pending profile");
     Player player(openControllerSettings(root, ProfileRecovery::Prompt));
@@ -150,6 +216,7 @@ int main() try {
     require(fs::create_directory(root), "Expected fresh test directory");
     std::cout << "Offline recovery diagnostic in " << root << '\n';
     latePublication(root);
+    newerFormat(root / "newer");
     missingProfile(root / "empty");
     interrupted(root);
 } catch (const std::exception& error) {

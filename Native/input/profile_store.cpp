@@ -98,6 +98,17 @@ StoredProfile readFile(const fs::path& file, std::uint64_t generation) {
     };
     int version;
     field("PP-Controller", version);
+    if (version > currentProfileVersion) {
+        // Validate only the common header and checksum. A stale checksum
+        // (for example a damaged version digit) is still ordinary corruption.
+        const auto header = "PP-Controller " + std::to_string(version) + "\n";
+        const auto footer = bytes.rfind("\nFNV1a ");
+        if (bytes.compare(0, header.size(), header) == 0 && footer != std::string::npos) {
+            const auto digest = checksum(std::string_view(bytes).substr(0, footer + 1));
+            if (bytes.substr(footer + 1) == "FNV1a " + std::to_string(digest) + "\n")
+                throw ProfileUpgradeRequired({generation, version, digest});
+        }
+    }
     require(version >= 1 && version <= currentProfileVersion, "Unsupported controller profile version");
     ControllerProfile p;
     field("MoveDeadzone", p.sticks.moveDeadzone);
@@ -141,7 +152,7 @@ StoredProfile readFile(const fs::path& file, std::uint64_t generation) {
 } // namespace
 
 bool ProfileScan::sameRevision(const ProfileScan& other) const {
-    if (newest != other.newest || skipped != other.skipped ||
+    if (newest != other.newest || skipped != other.skipped || !(newer == other.newer) ||
         latest.has_value() != other.latest.has_value()) return false;
     if (!latest) return true;
     return latest->generation == other.latest->generation &&
@@ -161,6 +172,9 @@ static ProfileScan scanUnlocked(const fs::path& root) {
         try {
             scan.latest = loadProfile(root, id);
             break;
+        } catch (const ProfileUpgradeRequired& error) {
+            if (!scan.newer) scan.newer = error.newer;
+            ++scan.skipped;
         } catch (const std::runtime_error&) {
             ++scan.skipped;
         } catch (const std::invalid_argument&) {
@@ -182,6 +196,7 @@ StoredProfile saveProfile(const fs::path& root, const ControllerProfile& profile
     std::lock_guard<std::mutex> guard(publication);
     const auto current = scanUnlocked(root);
     if (expected && !expected->sameRevision(current)) throw ProfileConflict();
+    if (current.newer) throw ProfileUpgradeRequired(*current.newer);
     // Reserve exactly the checked successor. Never retry against a newer head.
     const auto id = current.newest + 1;
     require(id != 0, "Profile generation exhausted");

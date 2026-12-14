@@ -291,6 +291,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
             undo_ = draft_;
             draft_ = ControllerProfile{};
         } else if (row_ == index(SettingsRow::Apply)) {
+            if (baseline_.newer) return; // retain the paused draft for inspection or discard
             if (root_) {
                 const auto saved = saveProfile(*root_, draft_, &baseline_);
                 baseline_ = {saved, 0, saved.generation};

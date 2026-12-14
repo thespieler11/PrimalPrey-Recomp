@@ -120,6 +120,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - Reproduced and corrected [Guide overlap on Resume and reserved taps during calibration](../../Docs/controls/evidence/paused-menu.md). Twelve combinations preserved the settings draft until a separate Apply. Both builds passed their targeted checks, plus two timing and seven virtual recording tests.
 - Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `timed recordings _t8w0k8y/diagnostic.md`, `controller_host-e1d2577007514944a88e97abab0aa49b.txt` and `menu-regression-136dd2b47b214c52af11d6e8ac0f5c40.txt`. No visual capture.
 
+### Overnight newer settings recovery follow-up
+
+- Started sixteen commits ahead of main and zero behind. Archived and fresh offline reviews each passed all 18 trials and 1,552 sample pairs. All 18 CSV hashes matched. No physical input, Steam edit or game launch.
+- Reproduced two [newer profile recovery failures](../../Docs/controls/evidence/newer-profile.md). Recognized newer files now prevent publication and invalidate stale choices. Repeated Apply preserved the paused draft. Both builds passed their targeted checks and six older-format migrations passed across backends.
+- Local diagnostic captures under ignored `Native/input/build/eve-sdl/` include `upgrade-replay-b893747afa1e4c7db760fa7879ca8325/diagnostic.md`, `migration-kozeyf1q/diagnostic.txt` and `upgrade-regression-74e50a1857f74e5e870a508c3968c14e.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

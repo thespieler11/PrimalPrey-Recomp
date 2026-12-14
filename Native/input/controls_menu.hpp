@@ -80,6 +80,8 @@ public:
         : root_(root), baseline_(baseline) {}
     static ControlsMenu recovery(const std::filesystem::path& root, const ProfileScan& scan);
     const ProfileScan* pendingRecovery() const { return page_ == Page::Recovery ? &baseline_ : nullptr; }
+    // Expose the reason to disable Apply even after leaving recovery.
+    std::optional<NewerProfile> newerProfile() const { return baseline_.newer; }
     bool recoveryChanged() const { return page_ == Page::Recovery && recoveryChanged_; }
     void update(ControllerSession& session, const ControllerFrame& frame);
     Page page() const { return page_; }
@@ -118,10 +120,13 @@ private:
 enum class ProfileRecovery { RequireClean, LastVerified, Defaults, Prompt };
 struct ProfileRecoveryRequired : std::runtime_error {
     explicit ProfileRecoveryRequired(const ProfileScan& scan)
-        : std::runtime_error("Incomplete or unreadable controller settings. Choose a recovery profile."),
-          skipped(scan.skipped), hasVerified(scan.latest.has_value()) {}
+        : std::runtime_error(scan.newer
+              ? "Newer controller settings found. Recovery is read-only in this build."
+              : "Incomplete or unreadable controller settings. Choose a recovery profile."),
+          skipped(scan.skipped), hasVerified(scan.latest.has_value()), newer(scan.newer) {}
     std::size_t skipped;
     bool hasVerified;
+    std::optional<NewerProfile> newer;
 };
 struct ControllerSetup {
     ControlsMenu menu;
