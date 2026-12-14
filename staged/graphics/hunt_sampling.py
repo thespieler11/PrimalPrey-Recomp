@@ -112,7 +112,14 @@ def list_slots(span):
     """Model the count computed at 004F3530 for one word-index list."""
     if type(span) is not int or not 0 < span <= 256:
         raise ValueError("span must be an integer between 1 and 256")
-    return ceil((span+4)**2 * 3.141592 * .26315789803903855)
+    return allocation_slots(span)
+
+
+def allocation_slots(extent):
+    """The argument before adding four differs between setup and reallocation."""
+    if type(extent) is not int or not 0 <= extent <= 256:
+        raise ValueError("unsupported allocation extent")
+    return ceil((extent+4)**2 * 3.141592 * .26315789803903855)
 
 
 def compare(direction, view, span, size, origin, yaw):

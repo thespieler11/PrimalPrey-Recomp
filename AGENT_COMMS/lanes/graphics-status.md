@@ -23,6 +23,8 @@
 
 - Overnight · [Triangle clipping](../../Docs/graphics/HUNT_FACES.md) tested 3,456 synthetic views over measured map geometry. Combined sweeps left 11 views with a geometric omission, all at absolute pitch ≥60°. A full scan of 36,979 linked triangles confirmed one omission at +75° in 16:9. Appending nine columns covered that pose. Five new tests passed. No runtime fix or config change.
 
+- Overnight · Started at `a34da0b` with main `b942209` already included. Lock reported `NOT_GAMING`. [Grid capacity](../../Docs/graphics/HUNT_CAPACITY.md) identifies a 187-slot restore path versus 559 at setup for span 22. Rejected 258/1,152 proposed 32:9 extensions on the smaller budget. Six new tests passed. No stock overflow or runtime fix claimed.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

@@ -22,6 +22,7 @@ Follow-up work established four further results.
 - The [hunt visibility trace](HUNT_VISIBILITY.md) locates a CPU grid selection before BeginScene and a processed world draw using XYZRHW. At 55° the modeled outer bearings sit inside the proposed 3440×1440 view by 1.505° on each side. Preserve the wider grid and track vertex provenance before considering any matrix change.
 - The [pitch and roll study](HUNT_PITCH.md) found a synthetic tilted view where the original and wider grid sweeps together miss an elevated point. Check the full tilted view against terrain and object bounds before approving any wider projection.
 - The [mesh check](HUNT_MESH.md) verifies the spatial index for all three maps. The [triangle study](HUNT_FACES.md) found residual omissions only in steep synthetic poses after combining sweeps. Check reachable pitch, actual draw eligibility and projected column coverage before any wider route advances.
+- The [capacity study](HUNT_CAPACITY.md) found that the same span can have a smaller budget after camera restoration. Recheck list pointers and capacities at transitions. Reject the wider route as a whole if its full selection cannot fit.
 
 Recheck the layout without reading pixel values or exporting assets from the graphics root:
 

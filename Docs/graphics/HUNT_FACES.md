@@ -2,6 +2,8 @@
 
 ## Verified
 
+**Capacity update.** The [allocation trace](HUNT_CAPACITY.md) identifies a separate restore path with 187 modeled slots at the same span. The 559-slot result below applies only to setup. The conservative extension exceeds the smaller budget in 258 of the 1,152 modeled 32:9 views.
+
 **A horizontal angle change alone is insufficient in some modeled views.** The [triangle check](../../staged/graphics/hunt_faces.py) found 439 of 3,456 synthetic views with at least one triangle intersecting the wider camera volume and absent from the original grid list. Combining original and widened sweeps reduced that count to 11. Ten of those views had a missed triangle entirely outside the original 4:3 camera volume. The remaining case also touched the reference view.
 
 No gameplay was observed. A triangle can intersect the view and still be hidden or face away from the camera.

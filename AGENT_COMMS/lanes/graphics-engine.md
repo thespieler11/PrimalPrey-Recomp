@@ -52,6 +52,10 @@ python -B staged/graphics/projection.py 'H:\Primal Prey Recomp\Primal Prey\Prima
 
 The [face-level check](../../Docs/graphics/HUNT_FACES.md) found 11 residual geometric omissions by view across 3,456 synthetic hunt poses after merging the two sweeps. A complete scan at +75° pitch confirms the 16:9 example for face 43764. Please verify the actual pitch limits, membership in the conditional lists at +47384/+47388 and whether any separate draw pass covers those faces. No live omission is established.
 
+### Camera override and allocation
+
+[Setup and restore](../../Docs/graphics/HUNT_CAPACITY.md) allocate different counts at equal span. Parser +BC at 004FDE20 can rebuild the lists after an overhead camera change. At span 22 the setup and restore models give 559 and 187 slots. A proposed 32:9 extension reached 203. Please check transition ownership, invalidation of cached list pointers and downstream work-array sizes before considering runtime changes. The stock list peaked at 124 in these synthetic views.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.
