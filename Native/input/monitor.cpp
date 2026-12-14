@@ -258,6 +258,33 @@ void exerciseController(Session& fixture) {
     SDL_SetGamepadEventsEnabled(true);
     SDL_Event event{};
     while (SDL_PollEvent(&event)) {} // clear any fixture setup events
+    // Down and up both occur before polling. Only SDL's event queue sees them.
+    auto transient = [&](SDL_GamepadButton key, bool down) {
+        button(key, down);
+        SDL_UpdateGamepads();
+        bool saw = false;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == (down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP) &&
+                event.gbutton.which == source.id && event.gbutton.button == key) saw = true;
+            handleSDLInputEvent(session, event);
+        }
+        require(saw, "Missing transient SDL button event");
+    };
+    transient(SDL_GAMEPAD_BUTTON_BACK, true);
+    transient(SDL_GAMEPAD_BUTTON_BACK, false);
+    require(!readSDL(device).buttons.any(), "Expected neutral snapshot");
+    require(poll().gameplay.pressed[index(Action::Mission)], "Missed transient Select");
+    require(poll().gameplay.pressed.none(), "Duplicated transient Select");
+    transient(SDL_GAMEPAD_BUTTON_BACK, true);
+    transient(SDL_GAMEPAD_BUTTON_START, true);
+    transient(SDL_GAMEPAD_BUTTON_START, false);
+    transient(SDL_GAMEPAD_BUTTON_BACK, false);
+    const auto fast = poll().gameplay;
+    require(fast.requestPause && fast.pressed.count() == 1 && fast.pressed[index(Action::Pause)],
+            "Missed transient Start or leaked Mission");
+    poll();
+    require(session.resume(), "Transient pause recovery failed");
+    poll();
     require(pair(true, false).pressed.none(), "Select not deferred");
     std::unique_ptr<char, decltype(&SDL_free)> raw(SDL_GetGamepadMapping(device), SDL_free);
     require(raw != nullptr, "Missing virtual mapping");

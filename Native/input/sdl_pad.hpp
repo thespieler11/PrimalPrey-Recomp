@@ -48,6 +48,18 @@ inline bool handleSDLDeviceEvent(ControllerSession& session, const SDL_Event& ev
     return true;
 }
 
+// For gameplay hosts, use this instead of the device-only helper. Coalesce
+// button downs with the next snapshot. Return true only on lost selection.
+inline bool handleSDLInputEvent(ControllerSession& session, const SDL_Event& event) {
+    if (event.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN) return handleSDLDeviceEvent(session, event);
+    const Device source{Backend::SDL3, event.gbutton.which};
+    if (event.gbutton.button == SDL_GAMEPAD_BUTTON_START)
+        session.notePairPress(source, Control::Start);
+    else if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK)
+        session.notePairPress(source, Control::Back);
+    return false;
+}
+
 // Call once for the selected device after pumping SDL events. A missing,
 // disconnected or replaced handle loses selection and requires reconfirmation.
 inline ControllerFrame pollSDL(ControllerSession& session, SDL_Gamepad* device, float seconds) {

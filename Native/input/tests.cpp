@@ -65,6 +65,32 @@ void adapters() {
 #endif
 #ifdef PREY_INPUT_SDL
     CHECK(!readSDL(nullptr).connected);
+    {
+        const Device device{Backend::SDL3, 1};
+        ControllerSession session(device);
+        Pad connected;
+        connected.connected = true;
+        session.update(device, connected, 0);
+        SDL_Event event{};
+        event.gbutton.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        event.gbutton.which = 2;
+        event.gbutton.button = SDL_GAMEPAD_BUTTON_START;
+        CHECK(!handleSDLInputEvent(session, event));
+        event.gbutton.which = 1;
+        event.gbutton.button = SDL_GAMEPAD_BUTTON_GUIDE;
+        CHECK(!handleSDLInputEvent(session, event));
+        CHECK(session.update(device, connected, 0).gameplay.pressed.none());
+        event.gbutton.button = SDL_GAMEPAD_BUTTON_BACK;
+        CHECK(!handleSDLInputEvent(session, event));
+        event.gdevice.type = SDL_EVENT_GAMEPAD_REMAPPED;
+        event.gdevice.which = 1;
+        CHECK(handleSDLInputEvent(session, event) && session.paused() && !session.selected());
+        session.select(device);
+        session.update(device, connected, 0);
+        CHECK(session.resume());
+        session.update(device, connected, 0);
+        CHECK(session.update(device, connected, 0).gameplay.pressed.none());
+    }
     for (const auto type : {SDL_EVENT_GAMEPAD_REMOVED, SDL_EVENT_GAMEPAD_REMAPPED,
                             SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED}) {
         ControllerSession xinput({Backend::XInput, 1}), sdl({Backend::SDL3, 1});

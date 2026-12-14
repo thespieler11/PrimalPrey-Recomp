@@ -40,6 +40,9 @@ public:
     std::uint64_t pauseEpoch() const { return pauseEpoch_; }
     // Only call after choosing Resume in the menu. Requires a neutral menu sample.
     bool resume();
+    // Preserve short Select / Start taps from the host event pump. Poll once
+    // after draining events to resolve the pair against the latest state.
+    void notePairPress(Device source, Control button);
     ControllerFrame update(Device source, Pad pad, float seconds);
 private:
     void interrupt();
@@ -52,7 +55,7 @@ private:
     Wheel wheel_ = Wheel::None;
     bool recentering_ = false;
     bool pauseReady_ = false, digitalMenu_ = true;
-    bool paused_ = false, canResume_ = false, pendingMission_ = false;
+    bool paused_ = false, canResume_ = false, pendingMission_ = false, queuedStart_ = false;
 };
 
 } // namespace pp::input

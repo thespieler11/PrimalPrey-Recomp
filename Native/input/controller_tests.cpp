@@ -89,6 +89,57 @@ void selectStart() {
     CHECK(s.paused());
 }
 
+void betweenPolls() {
+    for (auto first : {Control::Back, Control::Start}) {
+        for (unsigned snapshot = 0; snapshot < 4; ++snapshot) {
+            ControllerSession s(instance);
+            s.notePairPress(instance, first); // ignored before arming
+            CHECK(quiet(s.update(instance, neutral(), dt)));
+            s.notePairPress(slot, first);
+            s.notePairPress(instance, Control::South);
+            CHECK(quiet(s.update(instance, neutral(), dt)));
+            s.notePairPress(instance, first);
+            s.notePairPress(instance, first == Control::Back ? Control::Start : Control::Back);
+            s.notePairPress(instance, first); // duplicate down
+            CHECK(quiet(s.update(slot, neutral(), dt))); // cannot consume
+            auto pad = neutral();
+            pad.buttons.set(index(Control::Start), (snapshot & 1) != 0);
+            pad.buttons.set(index(Control::Back), (snapshot & 2) != 0);
+            const auto f = s.update(instance, pad, dt).gameplay;
+            CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)]);
+            s.notePairPress(instance, first);
+            CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
+            CHECK(quiet(s.update(instance, neutral(), dt)));
+            CHECK(quiet(s.update(instance, neutral(), dt)));
+        }
+    }
+    ControllerSession s(instance);
+    s.update(instance, neutral(), dt);
+    s.notePairPress(instance, Control::Back);
+    CHECK(quiet(s.update(instance, press(Control::Back), dt)));
+    CHECK(s.update(instance, neutral(), dt).gameplay.pressed[index(Action::Mission)]);
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    s.notePairPress(instance, Control::Back);
+    s.notePairPress(instance, Control::Start);
+    s.setActive(false);
+    s.setActive(true);
+    CHECK(quiet(s.update(instance, neutral(), dt)) && s.resume());
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    auto wheel = press(Control::RB);
+    wheel.right.y = 1;
+    s.update(instance, wheel, dt);
+    s.notePairPress(instance, Control::Back);
+    wheel.buttons.reset();
+    CHECK(s.update(instance, wheel, dt).gameplay.pressed[index(Action::LegacyC)]);
+    s.notePairPress(instance, Control::Back);
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    CHECK(quiet(s.update(instance, neutral(), dt)));
+    s.notePairPress(instance, Control::Start);
+    CHECK(s.update(instance, {}, dt).gameplay.pressed.none());
+    CHECK(!s.selected() && s.paused());
+}
+
 void recovery() {
     for (Device d : {Device{Backend::XInput, 4}, Device{Backend::SDL3, 0}}) {
         try { ControllerSession s(d); CHECK(false); } catch (const std::invalid_argument&) {}
@@ -326,6 +377,7 @@ void wheels() {
 int main() {
     direct();
     selectStart();
+    betweenPolls();
     recovery();
     wheels();
     wheelPause();

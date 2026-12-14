@@ -60,7 +60,7 @@ void ControllerSession::interrupt() {
     paused_ = true;
     pauseReady_ = false;
     digitalMenu_ = true;
-    canResume_ = pendingMission_ = recentering_ = false;
+    canResume_ = pendingMission_ = queuedStart_ = recentering_ = false;
     wheel_ = Wheel::None;
     mapper_.reset();
     menu_.reset();
@@ -89,6 +89,13 @@ bool ControllerSession::resume() {
     return true;
 }
 
+void ControllerSession::notePairPress(Device source, Control button) {
+    if (!accepts(source) || !active_ || paused_ || !mapper_.armed()) return;
+    if (button == Control::Start) queuedStart_ = true;
+    if (button == Control::Back && !recentering_ && wheel_ == Wheel::None)
+        pendingMission_ = true;
+}
+
 ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds) {
     ControllerFrame out;
     if (!accepts(source)) return out;
@@ -99,6 +106,10 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         return out;
     }
     if (!active_) return out;
+    if (queuedStart_) {
+        pad.buttons.set(index(Control::Start));
+        queuedStart_ = false;
+    }
     // Only the 14 digital gamepad positions may enter. Triggers are analog.
     for (auto i = index(Control::LT); i < pad.buttons.size(); ++i) pad.buttons.reset(i);
     Sample sample;
