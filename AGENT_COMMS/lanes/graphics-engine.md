@@ -80,6 +80,10 @@ Include the calls at 0050A2EA and 0050A2F1 before sorting. For indexed tags 1, 6
 
 The [count audit](../../Docs/graphics/HUNT_PLACEMENTS.md) found no direct +2 write in any of the three append sequences. The terrain control writes +2 and the two reviewed sort routines move whole records. For a future approved comparison, record the count after append, after sort and before submission. A fraction strictly between zero and one can produce two records sharing a +4734C source. Check both, including a batch boundary between halves. The type 13 bound of 640 direct quad records per hunt excludes the separate object route and 0x47.
 
+### Shadow observation
+
+The [shadow study](../../Docs/graphics/HUNT_SHADOWS.md) traces 56 descriptor visits, a 483-triangle limit per fresh build and three requested texture sizes. In any future approved observation, compare +47350 and +4732C before and after emission at 0050AC19–0050B143 with the sum of active referenced +30 counts. Expect three source vertices and one indexed record per triangle. Preserve repeated +94 references. Check +4723C between builds for overlapping receivers and across the conditional +1BC reset at 0050B501. A marker set before plane rejection may affect a later build if it persists. Keep the existing tiers and view until observed counts, coverage and quality agree.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

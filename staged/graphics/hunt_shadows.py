@@ -51,6 +51,22 @@ def check_shadow_path(data):
         expect(site, f"{len(code)}s", code)
     expect(0x51082e, "I", LIMIT-1)
     expect(0x510834, "i", 0x5109f5-0x510838)
+    # Mode 2 marks before plane tests. The cleanup at the end of this traversal
+    # and the conditional call later in the frame address different marker sets.
+    for site, target in ((0x511fe2, 0x4eae60), (0x512159, 0x4eac50),
+                         (0x50a2f1, 0x50a660), (0x50a34b, 0x50b1a0),
+                         (0x4ead1a, 0x4eaeb0)):
+        expect(site, "B", 0xe8)
+        expect(site+1, "i", target-site-5)
+    for site, value in ((0x4eae62, 0x47230), (0x4eac6e, 0x471fc),
+                        (0x4eaec8, 0x47230), (0x5c4ae4+0x1bc, 0x4eacd0)):
+        expect(site, "I", value)
+    for site, raw in ((0x511fe7, "83 f8 01 0f 84 20 01 00 00"),
+                      (0x4eae7e, "c6 00 01"), (0x4eaed0, "88 14 3e"),
+                      (0x50b4fb, "75 0a 8b 16 8b ce ff 92 bc 01 00 00"),
+                      (0x4eacd3, "83 7e 10 02 75 46"), (0x4ead0c, "83 f8 02 75 0e")):
+        code = bytes.fromhex(raw)
+        expect(site, f"{len(code)}s", code)
     sizes = unpack_from("<3I", data, 0x5fce24-BASE)
     counts = unpack_from("<3I", data, 0x5fce30-BASE)
     ends = unpack_from("<3I", data, 0x5fce40-BASE)

@@ -35,6 +35,8 @@
 
 - Overnight · [Count audit and split placements](../../Docs/graphics/HUNT_PLACEMENTS.md) checked three late append paths against terrain and found no direct vertex-count write for those tags. Both hunt maps allow up to 320 direct sources from type 13. The 32:9 terrain plus 640 expanded quad stress case used 27,624 index words. Separate objects and 0x47 remain outside the estimate. All 87 graphics and 3 STX tests passed. No capture or deployment.
 
+- Overnight · [Shadow tiers and geometry](../../Docs/graphics/HUNT_SHADOWS.md) traced the three shadow texture requests, refresh routes, conditional marker reset and 483-triangle ceiling per fresh build. The synthetic 56-visit single-cell stress exceeded signed source capacity in 26 of 1,152 poses at 32:9. All 26 also exceeded the restore grid. The other three aspects had zero exceedances in this stress case. Passed 93 graphics and 3 STX tests. No game launch, capture, profile change or deployment.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.
