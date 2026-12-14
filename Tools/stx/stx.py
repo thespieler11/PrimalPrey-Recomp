@@ -1,7 +1,7 @@
 """STEX v1 <-> editable PNG mip bundles. Only creates new outputs."""
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -21,6 +21,7 @@ class Layout:
     regions: int
     size: int
     region_points: tuple
+    material_tags: dict = field(default_factory=dict)
 
 
 def parse(blob, *, header_only=False):
@@ -48,7 +49,7 @@ def parse(blob, *, header_only=False):
         raise ValueError("expected STEX v1")
     if not (0 < w <= 4096 and 0 < h <= 4096 and 0 < count <= 16):
         raise ValueError("dimensions or mip count out of range")
-    pairs(nt)
+    material_tags = pairs(nt)
     region_points = []
     for _ in range(nr):
         points, tags = read("2xHH")
@@ -74,7 +75,7 @@ def parse(blob, *, header_only=False):
         mips.append((x, y, color, alpha))
     if len(blob) != (pos if header_only else end):
         raise ValueError("unexpected file length")
-    return Layout(fmt, blob[:pos], mips, tags, nr, end, tuple(region_points))
+    return Layout(fmt, blob[:pos], mips, tags, nr, end, tuple(region_points), material_tags)
 
 
 def pixels(blob, layout, index):
