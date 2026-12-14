@@ -74,6 +74,8 @@ The timing fixture injected SDL mapping events before the first pick and on the 
 
 The [optional disconnect cue](#optional-disconnect-cue) ran against growing synthetic XInput and SDL files on Mac. It printed the cue after a valid pair and second Resume. A 900 ms pair or a simulated stop withheld the cue on both backends. All observations were simulated.
 
+On Windows, a separate writer thread kept a synthetic recovery partial open and flushed three chunks 350 ms apart. The watcher read the growing file and issued one cue per backend. When the sheet changed to report a keyboard popup before the final chunk, the watcher stopped without a cue on both backends. These four cases used Python file handles and real polling intervals. The native monitor's file sharing during a live Steam session remains unverified.
+
 A disposable Mac fixture treating every failed XInput read as an absent slot produced identical 336-sample recovery files for a disconnected slot and a simulated read error. With the current diagnostic, status 5 on the selected slot at loss or another slot during selection stopped recording with a partial and a note. Status 1167 still represented an absent slot. The Windows cross-build checked the numeric constants against its MinGW headers.
 
 With Guide already held on a virtual SDL pad and the button-down event removed from the fixture queue, the sampler previously finished recovery. New snapshot checks blocked an initial pick with Guide held and stopped during the pair when Guide was held on the selected or secondary pad. Guide still produced no gameplay button.
