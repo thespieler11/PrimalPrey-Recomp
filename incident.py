@@ -1031,7 +1031,7 @@ def analyze(lab=LAB, heap=None, last_point=False, selection=False, parent_fit=Fa
                 if pose:
                     from Docs.stability.clip_pose import pose_report
                     lines = pose_report(archive, ref, captured, copy, active[1],
-                                        DECEMBER_PREVIOUS, prediction)
+                                        DECEMBER_PREVIOUS, prediction, dump, ranges)
                 else:
                     from Docs.stability.clip_envelope import Envelope
                     from Docs.stability.clip_parent import parent_report

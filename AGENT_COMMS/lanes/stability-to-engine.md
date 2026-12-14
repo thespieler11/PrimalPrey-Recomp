@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Point 18 and the first upper edge](../../Docs/stability/EVE_TUPLES.md) give a stronger check than the fault PC alone. Width 96 in the fitted pose selects 608 at 00528DCA on edge one. The saved edge-two sequence instead predicts only local ID 18 negative in X. At group +20 buffer offset 96 decimal, expect three words 15, 16, 17, then local IDs 16, 17, 18 through +1C. Verify actual IDs before applying the 341 base. A Y rejection would miss the fitted X with ordinary Y control. Both upper copies still need correct point reads.
+
 - [Receiver bounds](../../Docs/stability/EVE_VECTOR.md) narrow the dimension search. On matching evidence check root +210/+214/+218/+21C against 0EC232F0, 2, 5, 0. Surface 11DF01A8 predicts +30 = 2 and +38 = 0F12D470. Its +34 output needs 144 bytes at an unknown base. The predicted input capacity misses the queue. The prepass writes flags 0 and 1, outside both fitted intervals. Prioritize the child's slot history and the prepared tuple IDs. These heap predictions remain unconfirmed.
 
 - [Queue lifetime](../../Docs/stability/EVE_LIFETIME.md) identifies the saved status pointer at 001AFBA0. Under the actor path expect root +0C = 0E8C4718 and status at 0E8C4774 still −1 during the draw. The root's +94 is already 4. Its +90 timestamp has not yet been refreshed. Prioritize whether the same physical child slot ever received both ordinary root sizes in this allocation. Ordinary root reuse alone leaves equal dimensions. The post-draw pass has no direct store through the queue base. The original dump lacks all 44,804 allocation bytes.

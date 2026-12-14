@@ -9,6 +9,7 @@ import zipfile
 import zlib
 
 from ssm_counts import prepare, source
+from clip_tuples import reconstruct
 from clip_owner import COUNT, ORDINAL, frame_views, owners, paired_children, rejected_previous
 
 
@@ -53,6 +54,7 @@ def audit(lab, submitted=None):
     records, masks = {}, {}
     variants = Counter()
     marks = Counter()
+    tuples = Counter()
     incomplete = 0
     with zipfile.ZipFile(lab/'original.zip') as archive:
         members = [name for name in manifest if name.lower().endswith('.ssm')]
@@ -85,6 +87,16 @@ def audit(lab, submitted=None):
                 masks[name] = set()
                 result, extra, ordered = prepare(data, faces, cursor, hidden_masks=masks[name])
                 corners, end, size, max_group = mark_bounds(result, ordered)
+                if not extra:
+                    rows = list(reconstruct(cursor.data, faces, ordered))
+                    flushed = list(reconstruct(cursor.data, faces, ordered, flush=True))
+                    tuples['models'] += 1
+                    for group, control in zip(rows, flushed):
+                        tuples['groups'] += 1
+                        tuples['count'] += len(group.tuples)
+                        tuples['largest'] = max(tuples['largest'], len(group.tuples))
+                        tuples['changed'] += group.indices != control.indices
+                        tuples['exact'] += 0 < len(group.tuples) == 3*len(faces)
             except ValueError as exc:
                 print('Count prediction excluded', name, exc)
                 incomplete += 1
@@ -104,6 +116,10 @@ def audit(lab, submitted=None):
           'including generated', marks['generated'], 'models using last slot', marks['last'],
           'largest flag allocation in bytes', marks['max_bytes'],
           'largest group before tuple reuse', marks['max_group'])
+    print('Finite UV replay excluding generated models', tuples['models'], 'groups', tuples['groups'],
+          'tuples', tuples['count'], 'largest group after reuse', tuples['largest'],
+          'groups filling scratch', tuples['exact'], 'index lists changed by flushing subnormals',
+          tuples['changed'])
     # Compare with the earlier header-only census in VERTEX_PRODUCER.md.
     # Matching a truncated manifest alone would overstate negative evidence.
     census = (len(members), sum(g[1] for g in groups.values()), *groups['animal'][:2])

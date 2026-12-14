@@ -8,12 +8,13 @@ from .clip_attachment import anchor, endpoints, initial_scale
 from .clip_dispatch import receiver_terms
 from .clip_grid import grid_fits
 from .clip_parent import blend, face_frame, rounded_cross, scaled_quarter_wave, transitions
-from .clip_projection import f32
-from .clip_replay import POINTS
+from .clip_projection import f32, signed_low
+from .clip_replay import POINTS, first_ordinal_read
 from .clip_selection import (MEMBER, ROOT_MEMBER, projected, root_geometry, selected_group,
                              sub, verified_member)
 from .clip_stream import compose, scratch, transform
 from .clip_tail import corner_sources
+from .clip_tuples import tuple_report
 from .ssm_counts import Cursor, prepare, source
 
 
@@ -219,7 +220,114 @@ def archive_control(archive, manifest, x, y):
            f'raw mask interleaves in both orders {masked}, combined pairs {hits}')
 
 
-def pose_report(archive, manifest, captured, copy, box, previous, prediction):
+def upper_faces(faces, pairs, offset, bound):
+    """Independent X decisions per triangle, ignoring any earlier termination."""
+    hits = []
+    for j, face in enumerate(faces, offset):
+        hit = first_ordinal_read([pairs[i][0] for i in face], bound)
+        if hit:
+            hits.append((j, *hit))
+    return hits
+
+
+def width_bands(faces, magnitude, *, maximum=2**31-1, bound=127, offset=592, negate=False):
+    """Partition increasing input keys using a monotone X magnitude below 2**32.
+
+    Values below, at, above the inclusive bound and past the sign bit are
+    sufficient. Two endpoints strictly above the bound reject. An upper
+    crossing fixes their order, including the tie at the bound.
+    """
+    vertices = sorted({v for f in faces for v in f})
+    cuts = {1, maximum+1}
+    # For negative scale, zero becomes negative at magnitude 1. INT_MIN is
+    # still negative. Larger magnitudes wrap into descending positive X.
+    limits = ((1, 2**31+1, 2**32-bound, 2**32-bound+1) if negate
+              else (bound, bound+1, 2**31))
+    for v in vertices:
+        for limit in limits:
+            low, high = 1, maximum+1
+            while low < high:
+                mid = (low+high)//2
+                if magnitude(v, mid) >= limit:
+                    high = mid
+                else:
+                    low = mid+1
+            cuts.add(low)
+    cuts = sorted(cuts)
+    for start, stop in zip(cuts, cuts[1:]):
+        sign = -1 if negate else 1
+        pairs = {v: (signed_low(sign*magnitude(v, start)), 0) for v in vertices}
+        hits = upper_faces(faces, pairs, offset, bound)
+        yield start, stop-1, hits, {v for v in vertices if pairs[v][0] < 0}
+
+
+def intervals(spans):
+    result = []
+    for start, end in spans:
+        if result and result[-1][1]+1 == start:
+            result[-1] = result[-1][0], end
+        else:
+            result.append((start, end))
+    return result
+
+
+def axis_controls(emitted, root_pairs, child_faces, positions, terms, scales):
+    """Keep the 64-wide target, geometry and caller slot convention fixed."""
+    if len(emitted) != 592 or len(child_faces) != 36:
+        raise ValueError('Unexpected face partition')
+    if upper_faces(emitted, root_pairs, 0, 127):
+        raise ValueError('Earlier root upper edge under the fitted pose')
+    x, y = scales
+    for a, b in ((63, 63), (63, y), (x, 63), (x, y)):
+        pairs = [projected(p, terms, (a, b)) for p in positions]
+        hits = upper_faces(child_faces, pairs, len(emitted), 127)
+        coordinates = [pairs[i] for i in child_faces[16]]
+        agreements = [sum(p[k] == q[k] for p, q in zip(coordinates, POINTS)) for k in (0, 1)]
+        first = 'none' if not hits else f'{hits[0][0]} edge {hits[0][1]} at {hits[0][2]:08X}'
+        yield (f'Axis scales {a}/{b}, matching components X/Y {agreements}, '
+               f'upper X faces {len(hits)}/628, first {first}')
+    yield f'Axis independent upper X ordinals for the fitted scales {[j for j, _, _ in hits]}'
+
+    def raw_x(v, width):
+        return projected(positions[v], terms, (f32(width-1), 63))[0] & 0xFFFFFFFF
+
+    bands = list(width_bands(child_faces, raw_x))
+    same_site = intervals((a, b) for a, b, h, _ in bands if h and h[0] == (608, 2, 0x528DCA))
+    only_18 = intervals((a, b) for a, b, _, negative in bands if negative == {18})
+    any_hit = intervals((a, b) for a, b, h, _ in bands if h)
+    yield f'Axis positive raw widths, {len(bands)} bands, any upper X {any_hit}'
+    yield f'Axis first 608 edge 2 at 00528DCA {same_site}, only ID 18 negative {only_18}'
+    # For raw width w <= 0 use key k = 1-w, with the sign applied after
+    # truncation. Round-to-nearest is symmetric and the maximum is clamped.
+    neg = list(width_bands(child_faces, lambda v, k: raw_x(v, k+1),
+                           maximum=2**31+1, negate=True))
+    any_neg = intervals((1-b, 1-a) for a, b, h, _ in reversed(neg) if h)
+    same_neg = intervals((1-b, 1-a) for a, b, h, _ in reversed(neg)
+                         if h and h[0] == (608, 2, 0x528DCA))
+    yield (f'Axis nonpositive raw widths, {len(neg)} bands, any upper X {any_neg}, '
+           f'first 608 edge 2 at 00528DCA {same_neg}')
+    used = sorted({v for face in child_faces for v in face})
+    # Cross-check the sign transformation against direct signed projection.
+    samples = total = 0
+    for rows, positive in ((bands, True), (neg, False)):
+        for a, b, expected, below in rows:
+            total += b-a+1
+            for key in {a, b, (a+b)//2}:
+                w = key if positive else 1-key
+                direct = {i: projected(positions[i], terms, (f32(w-1), y)) for i in used}
+                if (upper_faces(child_faces, direct, 592, 127) != expected
+                        or {i for i in used if direct[i][0] < 0} != below):
+                    raise ValueError('Signed projection differs from the X partition')
+                samples += 1
+    if total != 2**32:
+        raise ValueError('Incomplete signed dimension partition')
+    yield f'Axis direct signed checks at endpoints and midpoints {samples}'
+    negative = [v for v in used if pairs[v][0] < 0]
+    yield (f'Axis fitted negative IDs {negative}, ID 18 unsigned X {pairs[18][0] & 0xFFFFFFFF}, '
+           f'signed {pairs[18][0]}, minimum used child Y {min(pairs[i][1] for i in used)}')
+
+
+def pose_report(archive, manifest, captured, copy, box, previous, prediction, dump, ranges):
     table = scaled_quarter_wave(captured, 1)
     constants = tuple(unpack('<f', captured(a, 4))[0] for a in (0x7AE144, 0x7AE180))
     if (constants != (40.7436637878418, 49152.)
@@ -293,5 +401,7 @@ def pose_report(archive, manifest, captured, copy, box, previous, prediction):
         raise ValueError('Ordinary projection outside expected interval')
     yield ('Pose rejects 592..607 in X, matches 608 in 6/6 components, final source X/Z '
            f'and last X word agree. Ordinary 64x64 child range {min(normal)}..{max(normal)}')
+    yield from tuple_report(archive, manifest, dump, ranges, pairs, POINTS)
+    yield from axis_controls(emitted, root_pairs, child_faces, positions, terms, (xs[0], ys[0]))
     yield from archive_control(archive, manifest, xs[0], ys[0])
     yield 'Assumes two visits, modeled groups, fitted pose, saved receiver context and unequal child scales.'

@@ -272,3 +272,17 @@ No runtime tuple contents or first writer. No generated faces predicted in the a
 ### Assumptions
 
 The group bound assumes at most one tuple per corner. The count store at 0051D0FF and the prepass read at 00512C6F fit. Next trace the temporary tuple allocation and copy lengths before the +1C publication.
+
+## EVE tuple preparation and first crossing
+
+### Verified
+
+At 9aced5b the default readers passed, recorded in 74d205f. The [tuple and axis replay](../../Docs/stability/EVE_TUPLES.md) checks the scratch allocation, both corner paths and the group copy. No modeled group exhausted the scratch allocation. The fitted X alone reproduces the first upper lookup on 608 edge two. Point 18 is the only negative X among used child IDs. All 146 signed projection samples agreed with the interval calculation. Both readers, image, runtime, pose, queue, replay and 209 tests passed.
+
+### Not verified
+
+No complete aligned match for either selected group's two modeled arrays within one dump range. No live child dimensions, first writer or fix confirmed. No game launch or capture.
+
+### Assumptions
+
+The geometric test uses the same fitted pose, caller layout and X bound 127. Archive replay assumes intact group order and UVs. Next compare possible earlier allocation contents at the candidate slots against the fitted dimension words.
