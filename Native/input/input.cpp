@@ -229,6 +229,7 @@ void Menu::reset() {
     mapper_.reset();
     direction_ = MenuEvent::None;
     stickHeld_ = false;
+    repeated_ = false;
     repeatIn_ = 0;
 }
 
@@ -251,6 +252,7 @@ static MenuEvent stickDirection(Vec v, MenuEvent previous) {
 }
 
 MenuEvent Menu::update(const Sample& sample, float seconds) {
+    repeated_ = false;
     const auto frame = mapper_.update(sample, seconds);
     if (frame.pressed[index(Action::Cancel)] || frame.pressed[index(Action::Confirm)]) {
         reset();
@@ -282,6 +284,7 @@ MenuEvent Menu::update(const Sample& sample, float seconds) {
     repeatIn_ -= seconds;
     if (repeatIn_ > tolerance) return MenuEvent::None;
     repeatIn_ = seconds > interval + tolerance ? interval : repeatIn_ + interval;
+    repeated_ = true;
     return next;
 }
 

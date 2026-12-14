@@ -465,6 +465,71 @@ void fractionalDeadzones() {
     std::cout << "190 fractional profile edits reached both adjacent steps and preserved Undo\n";
 }
 
+void heldAdjustments() {
+    unsigned trials = 0, missed = 0;
+    for (bool swap : {false, true}) for (bool stick : {false, true}) for (bool right : {false, true}) {
+        ControllerProfile initial;
+        initial.sticks.swapSticks = swap;
+        initial.sticks.moveDeadzone = .316f;
+        initial.sticks.lookDeadzone = .206f;
+        initial.sticks.moveCurve = initial.sticks.lookCurve = right ? StickCurve::Linear : StickCurve::Cubic;
+        initial.triggers.left = initial.triggers.right = {25, 65};
+        const auto sweep = [&](SettingsRow row, auto read) {
+            Driver d;
+            d.session.setProfile(initial);
+            d.poll();
+            d.tap(Control::Down);
+            d.tap(confirm);
+            d.go(index(SettingsRow::InvertY));
+            d.tap(Control::Right); // separate edit must survive Undo
+            d.go(index(row));
+            const auto before = read(d.menu.draft());
+            if (stick) (swap ? d.pad.right : d.pad.left).x = right ? 1.f : -1.f;
+            else d.pad.buttons.set(index(right ? Control::Right : Control::Left));
+            for (int i = 0; i <= 60; ++i) d.poll();
+            CHECK(read(d.menu.draft()) != before && d.menu.canUndo());
+            d.pad.left = d.pad.right = {};
+            d.pad.buttons.reset();
+            d.poll();
+            d.choose(SettingsRow::Undo);
+            ++trials;
+            if (read(d.menu.draft()) != before) ++missed;
+            CHECK(d.menu.draft().sticks.invertStickY && !d.menu.canUndo());
+            CHECK(!d.session.sticks().invertStickY && !d.menu.savedGeneration());
+        };
+        sweep(SettingsRow::MoveDeadzone, [](const auto& p) { return p.sticks.moveDeadzone; });
+        sweep(SettingsRow::LookDeadzone, [](const auto& p) { return p.sticks.lookDeadzone; });
+        sweep(SettingsRow::Yaw, [](const auto& p) { return p.sticks.yawPerSecond; });
+        sweep(SettingsRow::Pitch, [](const auto& p) { return p.sticks.pitchPerSecond; });
+        sweep(SettingsRow::MoveCurve, [](const auto& p) { return p.sticks.moveCurve; });
+        sweep(SettingsRow::LookCurve, [](const auto& p) { return p.sticks.lookCurve; });
+        sweep(SettingsRow::LTRelease, [](const auto& p) { return p.triggers.left.release; });
+        sweep(SettingsRow::RTRelease, [](const auto& p) { return p.triggers.right.release; });
+        sweep(SettingsRow::LTPress, [](const auto& p) { return p.triggers.left.press; });
+        sweep(SettingsRow::RTPress, [](const auto& p) { return p.triggers.right.press; });
+    }
+    std::cout << "Held adjustments: " << trials << " trials, " << missed << " incomplete Undo results\n";
+    CHECK(trials == 80 && missed == 0);
+
+    for (bool reverse : {false, true}) {
+        Driver d;
+        d.poll();
+        d.tap(Control::Down);
+        d.pad.buttons.set(index(Control::Right));
+        for (int i = 0; i <= 60; ++i) d.poll();
+        CHECK(d.menu.draft().sticks.moveDeadzone == .28f);
+        d.pad.buttons.reset();
+        if (!reverse) d.poll(); // same direction after a sampled release
+        d.pad.buttons.set(index(reverse ? Control::Left : Control::Right));
+        for (int i = 0; i <= 60; ++i) d.poll();
+        CHECK(d.menu.draft().sticks.moveDeadzone == (reverse ? .20f : .36f));
+        d.pad.buttons.reset();
+        d.poll();
+        d.choose(SettingsRow::Undo);
+        CHECK(d.menu.draft().sticks.moveDeadzone == .28f && !d.menu.canUndo());
+    }
+}
+
 void driftAndRetry(const fs::path& root) {
     Driver d{ControlsMenu(root)};
     d.pad.left.x = .22f;
@@ -503,6 +568,7 @@ int main() {
         isolatedApply(root / "isolated");
         triggerRecovery();
         fractionalDeadzones();
+        heldAdjustments();
         driftAndRetry(root / "retry");
         std::cout << "Controller-only profile menu passed\n";
     } catch (const std::exception& error) {

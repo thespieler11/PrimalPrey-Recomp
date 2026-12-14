@@ -478,6 +478,30 @@ void virtualHost() {
     CHECK(host.menu().page() == Page::Controls && !host.menu().canUndo() &&
           host.menu().draft().sticks.moveDeadzone == .20f);
     std::cout << "Virtual SDL changed the draft once during noise and waited for center after Select+Start\n";
+    // A reserved chord must stop the first hold. The next deliberate hold
+    // owns a new Undo point, even when it continues in the same direction.
+    for (int i = 0; i <= 60; ++i) stick(19988);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .28f);
+    press(SDL_GAMEPAD_BUTTON_BACK, true);
+    press(SDL_GAMEPAD_BUTTON_START, true);
+    stick(19988);
+    press(SDL_GAMEPAD_BUTTON_START, false);
+    press(SDL_GAMEPAD_BUTTON_BACK, false);
+    for (int i = 0; i < 60; ++i) stick(19988);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .28f && host.menu().canUndo());
+    stick(0);
+    for (int i = 0; i <= 60; ++i) stick(19988);
+    stick(0);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .36f);
+    for (int i = 0; i < 4; ++i) tapPaused(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK(host.menu().row() == index(SettingsRow::Undo));
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().draft().sticks.moveDeadzone == .28f && !host.menu().canUndo());
+    CHECK(host.profile().sticks.moveDeadzone == .20f && !host.menu().savedGeneration());
+    tapPaused(SDL_GAMEPAD_BUTTON_EAST);
+    tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);
+    CHECK(host.menu().page() == Page::Controls && host.menu().draft().sticks.moveDeadzone == .20f);
+    std::cout << "Virtual SDL restored 28% after a second hold reached 36% across Select+Start\n";
     for (std::size_t i = 0; i < index(SettingsRow::FirstBinding); ++i)
         tapPaused(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
     tapPaused(SDL_GAMEPAD_BUTTON_SOUTH);

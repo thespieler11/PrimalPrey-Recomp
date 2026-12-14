@@ -142,11 +142,12 @@ void ControlsMenu::open(Page page, std::size_t row) {
     row_ = row;
 }
 
-void ControlsMenu::adjust(bool increase) {
+void ControlsMenu::adjust(bool increase, bool repeat) {
     auto& sticks = draft_.sticks;
-    const auto set = [this](auto& target, auto value) {
+    const auto set = [this, repeat](auto& target, auto value) {
         if (target == value) return; // a held direction at the limit must preserve Undo
-        undo_ = draft_;
+        // Undo the entire hold, including a fractional starting value.
+        if (!repeat) undo_ = draft_;
         target = value;
     };
     const auto deadzone = [increase](float value) {
@@ -289,7 +290,7 @@ void ControlsMenu::update(ControllerSession& session, const ControllerFrame& fra
         return;
     }
     if (!confirm) {
-        if (page_ == Page::Controls) adjust(event == MenuEvent::Right);
+        if (page_ == Page::Controls) adjust(event == MenuEvent::Right, frame.menuRepeat);
         return;
     }
     if (page_ == Page::Pause) {

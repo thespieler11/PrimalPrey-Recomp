@@ -199,6 +199,7 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         if (taps[index(Control::East)]) sample.pad.buttons.set(index(Control::East));
         out.menuArmed = menu_.armed() && (taps & ~pad.buttons).none();
         out.menu = menu_.update(sample, seconds);
+        out.menuRepeat = menu_.repeated();
         // Consume the Confirm edge before suppressing it so lifting only
         // the other button cannot apply a draft on the following poll.
         // Analog drift must still allow access to tuning and Apply.

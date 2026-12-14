@@ -127,7 +127,7 @@ private:
     void open(Page page, std::size_t row = 0);
     void reviewRecovery(ControllerSession& session, const ControllerFrame& frame);
     void previewCalibration();
-    void adjust(bool increase);
+    void adjust(bool increase, bool repeat);
     void changeBinding(BindingEdit edit);
     void cycle(bool increase);
     std::optional<std::filesystem::path> root_;

@@ -143,11 +143,13 @@ public:
     explicit Menu(StickSettings sticks = {});
     void reset();
     bool armed() const { return mapper_.armed(); }
+    bool repeated() const { return repeated_; } // last update emitted an auto-repeat
     MenuEvent update(const Sample& sample, float seconds);
 private:
     Mapper mapper_;
     MenuEvent direction_ = MenuEvent::None;
     bool stickHeld_ = false;
+    bool repeated_ = false;
     double repeatIn_ = 0;
 };
 

@@ -198,6 +198,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Held input diagnostic](../../Docs/controls/evidence/held-recovery.md) reproduced 48 missed controller shortcuts and 74 missed desktop shortcuts. All passed after independent release checks. Virtual SDL paused for all three Select+Start orders with Confirm held after Resume. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
 - Local captures include `Native/input/build/eve-sdl/timed recordings x8us5zey/diagnostic.md` and `Native/input/build/eve-sdl/held-recovery-after-9064cb7d6f064d1b98fa010f1e17e849.txt`. No visual capture.
 
+### Overnight held adjustment follow-up
+
+- Started 29 commits ahead of main and zero behind. Archived and fresh offline reviews each passed 18 trials and 1,552 paired samples. All CSV hashes matched. No physical input, Steam changes or game launch.
+- [Held adjustment diagnostic](../../Docs/controls/evidence/held-undo.md) reproduced incomplete Undo in 80 cases. All 80 now restore the starting value. Virtual SDL stopped a hold on Select+Start and restored 28% from 36% after a separate hold. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
+- Local captures include `Native/input/build/eve-sdl/timed recordings ylfk0eyi/diagnostic.md` and `Native/input/build/eve-sdl/held-undo-after-a7bff9ed39b5457ea6abebeaa4a395e6.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.

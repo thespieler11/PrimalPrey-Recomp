@@ -25,6 +25,7 @@ struct ControllerFrame {
     std::uint64_t pauseEpoch = 0; // discard stale menu events after interruption
     float menuSeconds = 0; // elapsed poll interval for the paused idle check
     bool menuArmed = false; // sampled shortcuts require armed input with no hidden digital tap
+    bool menuRepeat = false; // continuation of a held menu direction
 };
 
 // Single-device host prototype. The host owns polling, focus events and simulation.
