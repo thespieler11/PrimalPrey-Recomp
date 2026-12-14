@@ -74,6 +74,20 @@ def check_trial(trial, rows, require_session=False, *, virtual=False):
         tails = ([], [SELECT], [START]) if BOTH in order else ([],)
         return any(changes == [0, *order, *tail, 0] for tail in tails)
 
+    def timing():
+        # Only for one validated pair with a single overlap. These are the
+        # first reported samples, not estimates of physical contact times.
+        if first_pair is None:
+            return ""
+        first = next(row for row in rows if row["select"] == "1" or row["start"] == "1")
+        lead = first_pair - int(first["elapsed_us"])
+        if lead:
+            button = "Select" if first["select"] == "1" else "Start"
+            order = f"{button} sampled {lead / 1000:.3f} ms earlier"
+        else:
+            order = "both first seen in the same sample"
+        return f" ({order}, sampled overlap {(last_pair - first_pair) / 1000:.3f} ms)"
+
     expected = TRIALS[trial]
     if not matches(expected):
         labels = {0: "neutral", SELECT: "Select", START: "Start", BOTH: "both"}
@@ -84,12 +98,12 @@ def check_trial(trial, rows, require_session=False, *, virtual=False):
         # A contact one sample early can turn a together press into an
         # ordered pair. Never reassign a run to a different trial.
         if BOTH in expected and any(matches(order) for order in TRIALS.values() if BOTH in order):
-            raise GestureError(message)
+            raise GestureError(message + timing())
         raise ValueError(message)
     if trial == "together" and pair_samples < 2:
-        raise GestureError("hold both for at least two samples")
+        raise GestureError("hold both for at least two samples" + timing())
     if first_pair is not None and last_pair - first_pair < 1_000_000:
-        raise GestureError("hold both buttons together for at least one second")
+        raise GestureError("hold both buttons together for at least one second" + timing())
     return endpoint
 
 

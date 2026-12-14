@@ -61,6 +61,22 @@ class PairTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "timed shortcut"):
                 check_files({"select": "untimed.csv"}, review=True)
 
+    def test_sampled_order_diagnostics(self):
+        for trial, first in (("select-first", "Select"), ("start-first", "Start")):
+            rows = timed(trial)
+            rows[26]["elapsed_us"] = "507877"
+            with self.assertRaisesRegex(ValueError, first + r" sampled 32.123 ms earlier, sampled overlap 1520.000 ms"):
+                check_trial("together", rows)
+        with self.assertRaisesRegex(ValueError, "both first seen in the same sample"):
+            check_trial("start-first", timed("together"))
+        rows = timed("together", 49)
+        rows[76]["elapsed_us"] = "1519999"
+        with self.assertRaisesRegex(ValueError, r"one second.*999.999 ms"):
+            check_trial("together", rows)
+        with self.assertRaises(ValueError) as error:
+            check_trial("together", recorded("select-first"))
+        self.assertNotIn(" ms", str(error.exception))
+
     def test_clock(self):
         for step, stamp in ((0, 1), (1, 0), (2, 19_000), (2, 120_001)):
             rows = timed("together")

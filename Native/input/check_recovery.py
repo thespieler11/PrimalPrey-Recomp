@@ -82,7 +82,8 @@ def check_sequence(rows, source):
     require(actual == expected, f"unexpected button or selection order {actual}")
     pair = groups[6][1]
     overlap = int(pair[-1]["elapsed_us"]) - int(pair[0]["elapsed_us"])
-    require(overlap >= 1_000_000, "need one second of sampled Select and Start overlap")
+    require(overlap >= 1_000_000,
+            f"need one second of sampled Select and Start overlap, recorded {overlap / 1000:.3f} ms")
     require(mission == len(rows) - len(groups[-1][1]),
             "expected Mission on the first Select release after reconnect")
     require(previous - int(rows[mission]["elapsed_us"]) >= 500_000,
