@@ -50,6 +50,20 @@ The descriptor initializer sets signed +60 and +62 to −1. One later path at 00
 
 For finite weights, 004BF4F0–520 changes a pair of zeroes to approximately (0.001, 0). The second weight remains zero. At 00504366–396 **either zero** takes the fallback. For negative +62 and nonnegative +60, only the synthetic pair (0.5, 0.5) reaches the face route among the four tested pairs. A negative face index also bypasses it. This is a branch test, not evidence of any particular face or weight.
 
+### Where the face and weights come from
+
+On table 005C44D4 the same record pointer passes through three methods. The [image checker](clip_registration.py) verifies these slots and selected instruction sites.
+
+| Slot and target | Necessary conditions on this path |
+| --- | --- |
+| +68 → 004BD265 | Record present and record +0 different from object +1B4. For unchanged record +4, earlier masks 10, 02, 100 and 400 must all miss and 20 must hit. Equivalently `(flags & 0x532) == 0x20`. At 004BD50C–522 the record is argument two to +9C. |
+| +9C → 004BEB0D | Rechecks record +0 against object +1B4. At 004BF034–042 the getter 00416900 returns the address of object +12C. A null model skips +AC. Otherwise 004BF046–058 passes argument two as the sole argument to +AC. |
+| +AC → 004BF42E | Record +0 must be nonnull for parent +44 and the three descriptor writes. The local copy at 004BF080 via 004BFBB0 happens **after** +AC returns. It cannot supply the face or weights to this call. |
+
+The record and the constructor argument have separate roles. With a nonnull first argument, constructor 004BC51E stores it at object +1B0 and copies its +84 dword to object +1CC at 004BC5F2. The +24 override reads +1CC at 004BCEAD. A value of 1 there selects type 1, which would need the static gate even for a child. Check this field at callback time. The constructor value alone does not establish its lifetime. Calls between the pointer checks can also change the pointed-to record.
+
+For the proposed 594-face parent, a valid signed +60 is **0 through 593** on this route. It indexes the parent's 36-byte face records. **608** is the later ordinal in the combined emitted list, with a 12-byte stride. They need separate validation. The [blend check](EVE_ATTACHMENT.md#can-a-valid-parent-face-collapse-during-interpolation) covers every candidate parent face without assuming a particular index.
+
 ### Independent submission control
 
 The [stream reader](clip_stream.py) composed the captured local matrix with identity, then applied the reviewed loader axes and SSE point order to all 27 marked child positions. None lay inside the saved XYZ box. The control uses neither the fitted dimension pair nor the empty-tag x87 values. Both previously fitted incoming transforms still reproduce the six corner inputs and 16 preceding child rejections.

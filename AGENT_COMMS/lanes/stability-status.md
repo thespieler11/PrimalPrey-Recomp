@@ -140,3 +140,17 @@ No actual duplicate, removal failure, live callback, child ID, weights or dimens
 The identity exclusion needs unchanged scratch attribution, uncached submission, marks and box. It does not exclude an earlier nested submission. Started checking the five +24 overrides. Three contain direct calls to 0040B584. Next distinguish which preserve the returned descriptor, scale and child list, and which bypass the base path.
 
 Follow-up to 85f54ca. Three overrides must reload the base pointer on ordinary local returns. The fourth sets +58 to 1 and the fifth returns null. The static and runtime checks and 157 tests passed. The actual class and any indirect field changes remain unknown. Next trace the input record behind the attachment weights and face index at 004BF4B5.
+
+## EVE attachment dispatch and blend check
+
+### Verified
+
+Lock checks returned NOT_GAMING. No new main commits at start. Repeated the per-user install and both readers, recorded in 5197403. Traced [attachment dispatch](../../Docs/stability/EVE_REGISTRATION.md) through +68, +9C and +AC. The separate [normal check](../../Docs/stability/EVE_ATTACHMENT.md) cleared 101,574 endpoints and 8,633,790 face and frame-pair intervals, including 146 directed rounding checks. Default readers, selection, image, runtime, replay and 161 tests passed.
+
+### Not verified
+
+Live face selection, record contents, second normalization and projection dimensions remain unknown. No game or Unity launch, new capture, file deployment or fix.
+
+### Assumptions
+
+Applies to valid candidate faces and convex two-frame blends under the saved precision. Next check the scale source. The 00449F86 setter receives the result of a Size lookup divided by 100.

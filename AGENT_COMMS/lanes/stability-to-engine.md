@@ -2,6 +2,8 @@
 
 ## Verified
 
+- [Parent geometry](../../Docs/stability/EVE_ATTACHMENT.md#can-a-valid-parent-face-collapse-during-interpolation) clears the first normalization for all 594 candidate parent faces and 8,633,790 frame-pair intervals under the stated model. The [attachment record](../../Docs/stability/EVE_REGISTRATION.md#where-the-face-and-weights-come-from) goes through 005C44D4 slots +68, +9C, +AC. Check parent +60 face selection on the **child descriptor** separately from combined ordinal 608.
+
 - [Registration follow-up](../../Docs/stability/EVE_REGISTRATION.md) traced 005C4CEC to the mode-2 insertion wrapper. The flag-3 cell callback and the parent array both use object +24 virtual dispatch. Fifteen of 20 reviewed tables return the base descriptor at object +110 through 0040B584. Object +E4 feeds descriptor +48. The identity control with the same saved local matrix put 0/27 marked points inside the saved box.
 
 - [Submission and reuse](../../Docs/stability/EVE_QUEUE.md) narrows the two callers. 004FDDB2 supplies signed words (0, 2, 0) at +58/+5A/+5C. These miss the queue gate and child loop. In the alternate arm 00509A73 writes only packet +0 before 00509A7A. The dump contains the type-0 and type-1 refresh thresholds of 0 and 100 ms respectively.

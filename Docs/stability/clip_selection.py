@@ -27,27 +27,32 @@ def verified_member(archive, manifest, digest):
     return data
 
 
-def root_diameter(archive, manifest):
-    """A loose upper bound on any pair distance within one frame or convex blend."""
+def root_geometry(archive, manifest):
+    """Unmerged file indices and their corresponding source frames."""
     data = verified_member(archive, manifest, ROOT_MEMBER)
     _, invalid, faces, cursor = source(data)
     sizes, extra, groups = prepare(data, faces, cursor)
     kind, _, nv, _, skins, frames, _, ng, _ = unpack_from('<9h', data, 4)
-    if (invalid or extra or sizes != (341, 594) or (kind, frames) != (1, 171)
+    if (invalid or extra or sizes != (341, 594) or (kind, frames, nv) != (1, 171, 341)
             or list(map(len, groups)) != [36, 476, 2, 80]):
         raise ValueError('Review root frame bounds')
     cursor = source(data)[3]
     for _ in range(skins):
         cursor.take(4)
         cursor.name()
-    largest = 0
+    rows = []
     for _ in range(frames):
         cursor.take(8)
         cursor.name()
         cursor.take(ng)
-        axes = zip(*iter_unpack('<3f', cursor.take(12*nv)))
-        largest = max(largest, hypot(*(max(v)-min(v) for v in axes)))
-    return largest
+        rows.append(list(iter_unpack('<3f', cursor.take(12*nv))))
+    return [face[:3] for face in faces], rows
+
+
+def root_diameter(archive, manifest):
+    """A loose upper bound on any pair distance within one frame or convex blend."""
+    _, rows = root_geometry(archive, manifest)
+    return max(hypot(*(max(v)-min(v) for v in zip(*row))) for row in rows)
 
 
 def selected_group(archive, manifest):

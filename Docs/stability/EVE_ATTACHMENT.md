@@ -8,6 +8,7 @@ After the [two default readers](EVE_DECEMBER.md#results), repeat from the lane r
 
 ```powershell
 python -B incident.py --lab "H:\Primal Prey Recomp\Lab" --selection
+python -B -m Docs.stability.clip_normals "H:\Primal Prey Recomp\Lab"
 python -B Docs/stability/clip_image.py --trace
 python -B -m unittest discover -s Docs/stability -p 'test_*.py'
 ```
@@ -55,13 +56,36 @@ These offsets distinguish the child submission descriptor from the **parent inst
 
 The first and third predictions hold for current and interpolated frames because both root endpoints are constant. The first route's test needs +62 to select group 2. The third needs parent +10 to select that group. Treat 00504885 as the first path to check **only** with the assumptions below. Prior or later scratch reuse is a competing explanation.
 
+### Can a valid parent face collapse during interpolation?
+
+**No zero normal at the first normalization under the model below.** The [offline check](clip_normals.py) uses the hash-pinned parent and tests all pairs of stored frames, even transitions the game may never select. File axes differ by a signed permutation. No merge or extra face changes the 341 vertices or 594 faces here.
+
+| EVE check | Result |
+| --- | --- |
+| 594 faces × 171 stored frames | 101,574 cross products. Smallest length approximately 0.0007047932873. |
+| Each face × all distinct unordered frame pairs | 8,633,790 continuous intervals. All clear at zero in exact arithmetic. |
+| Intervals unresolved at the conservative 2⁻¹⁶ component margin | 73. This count measures the limit of the first check. |
+| Both directions of those 73 under the 24-bit rounding model | 146 checked, zero unresolved. |
+
+0050439C–3D3 loads three indices from the parent's +7C array at stride 36. 00504438–559 optionally interpolates their coordinates with one instance +BC fraction. The two descriptor weights then place the attachment at `lerp(lerp(C,B,+24),A,+28)`. The cross product at 005045EF–67A uses **B−A and C−B** independently of those weights. Length and reciprocal follow at 00504698–69A. This separates a possible translation error from the first normalization.
+
+For each frame let e and f be those two edges. Under a common blend fraction the normal is quadratic, with Bernstein controls e₀×f₀, (e₀×f₁ + e₁×f₀)/2 and e₁×f₁. If one component of all three controls is strictly beyond the same side of the margin, the whole segment clears it. Otherwise subdivide at the midpoint using integer arithmetic. Identical edge pairs share a certificate, with their multiplicities counted. The check requires every stored endpoint to clear the margin.
+
+The margin uses u = 2⁻²⁴ for nearest rounding, assuming the [saved precision](EVE_CONTEXT.md) also applied here. The reader checks |coordinate| ≤ 3 and |edge component| ≤ 1.25. Rounding the difference, multiply and add in the blend costs less than 16u per coordinate (6u, just over 6u, just over 3u). Subtracting rounded coordinates therefore costs less than 40u per edge component including the final rounding. Each product then differs by less than 102u including product rounding. Subtraction leaves less than 208u total component error, below the 256u margin.
+
+For the 73 exceptions, the second check keeps the original positions and tests each direction independently. Rounded scalar blends are monotone in the common fraction. Bound each coordinate by its values at the two interval ends, then bound differences and products with outward allowance for tiny x87 products. Subdivide until some component stays outside ±2⁻⁵⁰, or report unresolved after 24 splits. This leaves a nonzero squared length even at binary32 range. Synthetic tests include an interior collapse with two valid endpoints.
+
 ## Not verified
+
+The check does not identify the actual parent, face, blend or vertex storage. It does not test the second basis normalization, the weights' magnitude, or the final projection dimensions. There is no new runtime capture.
 
 The heap does not supply the live face ID, group selectors, weights, parent +B8, child dimensions or queue binding. A scratch match cannot date a submission. The face route has no positive execution marker here. No proof of stale dimensions, invalid geometry, focus loss or a fix follows. These checks concern the input to the upper clip. The [ordinal read](DECEMBER_CAUSE.md) is a separate defect. The offline replay still predicts 00528DDF on edge three after correcting only the first lookup.
 
 ## Assumptions
 
-Use the [stream bounds](EVE_STREAM.md#assumptions) with the same two uncached submissions, correct scratch attribution, intact group records and no intervening writes. For the ratio test also assume the attachment's other linear factors preserve length, with accumulated rounding covered by the error allowance. At 00504698 and 00504714 the face route derives normalized directions, with a special case for a vertical normal. A degenerate face or badly conditioned normalization needs separate review.
+The blend exclusion requires an in-range face, unchanged archived coordinates and corner order, finite common fraction in [0,1], and nearest 24-bit arithmetic. It permits either frame order. Extrapolation and modified vertices need a separate check.
+
+Use the [stream bounds](EVE_STREAM.md#assumptions) with the same two uncached submissions, correct scratch attribution, intact group records and no intervening writes. For the ratio test also assume the attachment's other linear factors preserve length, with accumulated rounding covered by the error allowance. At 00504698 and 00504714 the face route derives normalized directions, with a special case for a vertical normal. Poor conditioning still needs separate review.
 
 Let P be the parent's X column length and C the incoming child's. Translation has no effect. A length-preserving basis and equal-axis ratio r give C = |r| P. Divide the upper bound on C by the lower bound on P. With a unit frame numerator the reciprocal gives the minimum magnitude of parent +B8. The table rounds outward.
 
