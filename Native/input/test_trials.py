@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from check_trials import ALL_TRIALS, check_run, review
 from monitor_csv import MOTION, ROUTED
@@ -113,6 +114,28 @@ class ReviewTests(unittest.TestCase):
         with redirect_stdout(out), self.assertRaisesRegex(ValueError, "recovery keyboard seen"):
             review(first, sdl=second)
         self.assertEqual(out.getvalue(), "")
+
+    def test_each_observation_stops_both_sheets_before_reading_runs(self):
+        first = fixture(Path(tempfile.mkdtemp(prefix="observations x ", dir=Path.cwd())))
+        second = fixture(Path(tempfile.mkdtemp(prefix="observations s ", dir=Path.cwd())), True)
+        for path in (first, second):
+            original = path.read_text()
+            for i, trial in enumerate((*ALL_TRIALS, "recovery")):
+                for replacement, reason in (("seen,controller", "keyboard seen"),
+                                            ("absent,changed", "mode changed"),
+                                            ("absent,duplicate", "duplicate input")):
+                    with self.subTest(sheet=path.parent.name, trial=trial, issue=reason):
+                        changed = original.replace(f"{trial},pad-{i},absent,controller",
+                                                   f"{trial},pad-{i},{replacement}")
+                        self.assertNotEqual(changed, original)
+                        path.write_text(changed)
+                        out = io.StringIO()
+                        with patch("check_trials.check_set") as check, redirect_stdout(out), \
+                                self.assertRaisesRegex(ValueError, trial + " " + reason):
+                            review(first, sdl=second)
+                        check.assert_not_called()
+                        self.assertEqual(out.getvalue(), "")
+            path.write_text(original)
 
     def test_routing_observations(self):
         first = fixture(Path(tempfile.mkdtemp(prefix="mode ", dir=Path.cwd())))

@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from check_recovery import check_live, check_sequence, read_capture
+from check_recovery import before_disconnect, check_live, check_sequence, read_capture
 from check_trials import ALL_TRIALS, check_run, load_sheet
 from prepare_retry import prepare
 from test_retry import create, timeout
@@ -60,6 +60,14 @@ class TimingTests(unittest.TestCase):
             path = folder / "pad-12/recovery.csv"
             rows = read_capture(path)
             ids, overlap = check_sequence(rows, label)
+            # Replay the real diagnostic CSV at every growing prefix. The
+            # cue must become possible only on the second South release.
+            loss = next(i for i, row in enumerate(rows) if row["page"] == "1" and not row["device_id"])
+            for end in range(1, loss + 1):
+                stage = before_disconnect(rows[:end], label, phase)
+                self.assertEqual(stage == "selection loss", int(rows[end-1]["elapsed_us"]) >= 5_000_000)
+            with self.assertRaisesRegex(ValueError, "already lost"):
+                before_disconnect(rows[:loss+1], label, phase)
             self.assertNotEqual(*ids)
             if folder == x:
                 self.assertEqual(ids, [3, 0])
