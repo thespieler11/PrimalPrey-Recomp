@@ -1,0 +1,34 @@
+# Can the archived stack test the child scale?
+
+## Verified
+
+**Skip the old matrix at 001AF938.** For a 64-row root the next call writes through its entire former stack location. There is a second route to a *candidate* translation from the same stack. It uses earlier operands and checks them against the two copies of the bounding box reported in the [producer notes](VERTEX_PRODUCER.md). No heap bytes are needed for that cross-check. Addresses and offsets below are hex.
+
+### What gets overwritten
+
+At 00513083–87 the caller at 001AFB18 pushes two arguments and calls the matrix builder. Saving EBP leaves 001AFB08. Alignment to eight leaves it unchanged. Subtracting 1EC and saving three registers yields **B = 001AF910**. At 00511903–0F the product goes to B+28. The copy at 00511A70/74 transfers 16 dwords to root+DC.
+
+At 005128D0–00512970 the subsequent caller with ESP = 001AF850 builds a word table at ESP+B4 = **001AF904**. It writes the first k entries in a loop and clears the remaining height − k, with k obtained from root height times the fraction argument. For height 64 decimal and k in [0,64], the table covers 001AF904–001AF983. It consumes all of B+28..+67, including both translations, and the old maximum Y at B+68. A value looking like a float at 001AF968 is insufficient evidence even if nonzero. The heap copy remains absent from the archived dump.
+
+### Which inputs could still be there?
+
+| December addresses | Static source | Conditional use |
+| --- | --- | --- |
+| 001AFB30 and 001AFB48 | 00512E3D–00512EC7 | Two 24-byte copies of the prepass minima and maxima. The first tuple is built through 0079E0E4 and the second through 0079E0E8. |
+| 001AF994 | B+84 at 0051177F–005117AF | Last of eight input corners. Bits 0, 1 and 2 at 00512ED5–00512F1F select the second tuple for all three components on corner seven. |
+| 001AF988, 001AF9A0, 001AF9A8 | B+78, +90, +98 | Final maximum X, minimum X and minimum Y stored as binary64 from the corner loop. |
+| 001AF9C8, 001AF9DC | B+B8, +CC at 005118CA–DA | Two diagonal binary32 reciprocal spans. The matrix here replaces an earlier translation matrix. |
+| 001AFA08–001AFA47 | B+F8 at 00511704, 00511795 and 005118FC | View transform used for both the corner pass and final product. |
+| 001AFAC8–001AFB07 | B+1B8 at 005118EF–F6 | Intermediate normalization matrix. Its last row is close to later call arguments and especially suspect. |
+
+The call to 005118F6 uses the translation by negative minima and the diagonal reciprocal spans. The call at 0051190F passes the view on the stack and normalization in EDX. At both calls a push shifts the apparent +1BC back to +1B8. The SSE route through 005B9F0D places 005BB840 at 0079E0C4 and 005BCAD0 at 0079E060. At 005BB876–7C the two sums are (x·a + y·b) and (z·c + t). At 005BCB93–9F the final row is accumulated in a different order, with normalization translation last. For a diagonal normalization this gives, separately for each axis, **round(round(view translation × reciprocal span) + round(−minimum × reciprocal span))**. Combining the subtraction before the multiplications could change the result.
+
+[Read-only headless review](CLIP_IMAGE.md#assumptions) and Capstone agreed on 672 new instruction starts in Box, View, Ramp, MathSSE, ViewPoint and Matrix. P-code confirms the stack offsets, table indexing and final addition. Other math implementations exist in the image. This is a conditional arithmetic route.
+
+## Not verified
+
+No stack bytes were available here. The ray and surface preparation calls through +264 and +26C, their callees and other stack reuse can disturb any of the former locals. The reported two tuples alone do not establish a view matrix, translation or emitter. No runtime math dispatch or precision was observed.
+
+## Assumptions
+
+Pinned incident frame, matching static virtual targets, finite ordinary components, 24-bit nearest-even arithmetic and unchanged inputs between prepass and projection. A mismatch or missing data leaves the translation unknown. Even agreement cannot authenticate stale memory. Prefer direct matrix evidence if available. The [52-byte decision](DECEMBER_CAUSE.md#smallest-read-only-decision-on-eve) still distinguishes valid extreme points from invalid indices more directly.
