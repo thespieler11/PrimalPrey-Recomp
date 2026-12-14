@@ -557,7 +557,7 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
               f'normal pairs, incident edge {observed}')
 
 
-def analyze(lab=LAB):
+def analyze(lab=LAB, heap=None):
     incident = lab / 'incidents' / INCIDENT.name
     dump = (incident / 'PrimalPrey.exe.160164.dmp').read_bytes()
     dump_hash = digest(dump)
@@ -622,6 +622,18 @@ def analyze(lab=LAB):
             raise ValueError(f'Archive mismatch for {name}')
     frame = check_frames(regs, captured, baseline[EXE], base)
     check_projection(*frame, regs, captured, ranges, baseline[EXE], base, dump[ctx:ctx+size])
+    heap_error = None
+    if heap is not None:
+        from Docs.stability.clip_heap import compare, matched_memory
+        try:
+            with heap.open('rb', buffering=0) as stream:
+                memory = matched_memory(stream, captured, thread, dump[ctx+156:ctx+204])
+                results = compare(memory, captured)
+            print('Additional dump matches the December exception, registers, code and frames')
+            for line in results:
+                print(line)
+        except (OSError, ValueError) as exc:
+            heap_error = exc
     for name in names:
         print(name, 'same as backup', (incident/name).read_bytes() == baseline[name])
     old = baseline['config.cfg'].decode('ascii').splitlines()
@@ -629,8 +641,13 @@ def analyze(lab=LAB):
     print('\n'.join(difflib.unified_diff(old, new, 'original', 'incident', n=0, lineterm='')))
 
     print('Not verified')
-    print('Actual virtual dispatch, live child dimensions, face indices and cause of the extreme points.')
+    if heap_error is not None:
+        print('Additional dump check incomplete', heap_error)
+    print('Actual virtual dispatch, dimensions at production and cause of the extreme points.')
+    print('The archived dump alone cannot supply the face indices or point values.')
     print('Assumptions')
+    if heap is not None:
+        print('Additional evidence must belong to this same exception with unchanged storage.')
     print('Pinned build and December frame layout. Slot matches depend on unchanged values.')
     print('Upper history requires zero-fill, positive limits, completed prior calls and no other writers.')
     print('Prior face requires consecutive calls, intact stack and no earlier upper copies.')
@@ -640,10 +657,13 @@ def analyze(lab=LAB):
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('The size prediction uses image tables. The stale child position cannot identify face 608.')
+    return int(heap_error is not None)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lab', type=Path, default=LAB,
                         help='External Lab directory (checks only the four archive members used)')
-    analyze(parser.parse_args().lab)
+    parser.add_argument('--heap', type=Path, help='Optional existing second dump of the exact same AV')
+    args = parser.parse_args()
+    raise SystemExit(analyze(args.lab, args.heap))
