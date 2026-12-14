@@ -2,7 +2,7 @@
 
 ## Verified
 
-**Map conversion update.** These counts describe file geometry. The [loader and draw path](HUNT_SUBSETS.md) can convert that geometry before drawing. Check mode 2 cell groups separately before using the results to evaluate a runtime change.
+**Map conversion update.** These counts describe file geometry. The [mode 2 replay](HUNT_CONVERSION.md) finds group 17726 already selected for face 43764 and its code excluded by the pass. The three remaining modeled group gaps after combining sweeps were all at 32:9.
 
 **Capacity update.** The [allocation trace](HUNT_CAPACITY.md) identifies a separate restore path with 187 modeled slots at the same span. The 559-slot result below applies only to setup. The conservative extension exceeds the smaller budget in 258 of the 1,152 modeled 32:9 views.
 

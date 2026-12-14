@@ -64,6 +64,12 @@ The [face-level check](../../Docs/graphics/HUNT_FACES.md) found 11 residual geom
 
 The [group trace](../../Docs/graphics/HUNT_GROUPS.md) follows 00538921 into 00537390. Both passes compare the same group marker at +18 against the current cell index. Base-layer groups therefore take precedence over duplicates in the later pass. The parser's final +30/+34 and +38/+3C pairs correspond to converted record +10/+14 and +18/+1C. The input totals are upper bounds before the shared filter. Do not substitute texture indices for group IDs.
 
+### Mode 2 coverage and queue handoff
+
+The [offline replay](../../Docs/graphics/HUNT_CONVERSION.md) predicts 17,736 groups per hunt. Face 43764 belongs to group 17726, already selected, and code 2 fails the pass's bit-zero test. Prioritize the three 32:9 cases at grid XZ (8.25, 56.75) with pitch/yaw −75°/45°, −60°/45° and −75°/225°. Check reachability and group membership if a trial is approved. All three extended lists fit 187 slots individually. Other 32:9 poses still exceed that limit.
+
+The frame resets counters at 0050A2BC. The object traversal can append to both +4728C and +47290 after terrain. Check total occupancy, signed starting vertices at record +8 and batch-local index counts through both consumers. Keep the original view if evidence is missing.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

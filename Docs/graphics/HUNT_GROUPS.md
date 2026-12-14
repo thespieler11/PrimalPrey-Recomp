@@ -2,6 +2,8 @@
 
 ## Verified
 
+The [mode 2 reconstruction](HUNT_CONVERSION.md) now supplies predicted group IDs and follows them through selection, flags and buffer budgets. The input counts below remain useful for checking conversion.
+
 **The first layer takes precedence when two layers resolve to the same group in a cell.** The converted draw lists share a cell marker. A proposed renderer that deduplicates each list independently could submit a shared group twice. The [offline diagnostic](../../staged/graphics/hunt_groups.py) checks selected operands and models this rule with supplied group IDs. It reports counts before grouping for the actual maps.
 
 ### Conversion trace
@@ -47,8 +49,8 @@ python -B staged/graphics/test_hunt_groups.py -v
 
 ## Not verified
 
-The earlier conversion stages assign intermediate and group IDs. Their complete mapping, runtime group contents, active camera, object membership and final draw order remain unverified. Synthetic tests establish the filter behavior for supplied IDs only. No visual improvement or regression is claimed.
+Runtime group contents, active camera, object membership and final draw order remain unverified. Synthetic tests establish the filter behavior for supplied IDs only. No visual improvement or regression is claimed.
 
 ## Assumptions
 
-Maintain stable first-layer ordering and share the marker between passes only within each cell. Before a wider route advances, reconstruct the intermediate-to-group mapping, compare the resulting coverage with the file-level check and budget the downstream vertex and index arrays independently. Keep the original view if any required state is unknown. No install or rollback is required.
+Maintain stable first-layer ordering and share the conversion marker between passes only within each cell. Validate live group membership and shared queue loads before a wider route advances. Keep the original view if any required state is unknown. No install or rollback is required.

@@ -29,6 +29,8 @@
 
 - Overnight · [Mode 2 ordering](../../Docs/graphics/HUNT_GROUPS.md) traces shared per-cell duplicate suppression across first and later layers. Each hunt has 94,337 first-layer and 139,264 later-layer cell references before filtering. Four new tests passed. Actual group assignments and submission counts remain open.
 
+- Overnight · [Mode 2 conversion and budgets](../../Docs/graphics/HUNT_CONVERSION.md) assigned all 105,657 layers per hunt and 7,789 in the gallery once each in the offline model. Across 3,456 wider poses, three combined-sweep gaps survived group and flag checks, all at 32:9. Face 43764 was already grouped into the 16:9 selection. Terrain alone stayed within the signed vertex-base range. Object writers also use both queues. 66 graphics and 3 STX tests passed. No capture or application.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.
