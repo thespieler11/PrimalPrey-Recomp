@@ -136,6 +136,39 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected trial,run,keyboard,routing"):
             review(second)
 
+    def test_all_recording_failures_without_partial_pass(self):
+        first = fixture(Path(tempfile.mkdtemp(prefix="retry ", dir=Path.cwd())))
+        second = fixture(Path(tempfile.mkdtemp(prefix="retry ", dir=Path.cwd())), True)
+        original = first.read_text()
+        first.write_text(original.replace("pad-0", "pad-999"))
+        # Two gestures in the wrong order on one sheet plus an incomplete
+        # recovery on the other. Neither sheet should print passing rows.
+        a = first.parent / "pad-2/input.csv"
+        b = first.parent / "pad-4/input.csv"
+        a_bytes, b_bytes = a.read_bytes(), b.read_bytes()
+        a.write_bytes(b_bytes)
+        b.write_bytes(a_bytes)
+        capture = second.parent / "pad-8/recovery.csv"
+        capture.rename(capture.with_suffix(".partial"))
+        out = io.StringIO()
+        with redirect_stdout(out), self.assertRaises(ValueError) as report:
+            review(first, sdl=second)
+        self.assertEqual(out.getvalue(), "")
+        for fragment in ("XInput_live sheet", "select (pad-999)", "select-first (pad-2)",
+                         "together (pad-4)", "neutral -> Select -> both", "SDL_live sheet",
+                         "recovery (pad-8)", "recovery.partial"):
+            self.assertIn(fragment, str(report.exception))
+        self.assertNotIn("start (pad-1)", str(report.exception))
+        self.assertEqual(a.read_bytes(), b_bytes)
+        self.assertEqual(b.read_bytes(), a_bytes)
+
+    def test_preflight_expected_backend(self):
+        first = fixture(Path(tempfile.mkdtemp(prefix="backend check ", dir=Path.cwd())))
+        first.write_text(first.read_text().replace("pad-8,absent,controller", ",unobserved,unobserved"))
+        self.assertEqual(review(first, before_recovery=True, expect="xinput"), ("XInput_live", "slot_1"))
+        with self.assertRaisesRegex(ValueError, "expected SDL_live"):
+            review(first, before_recovery=True, expect="sdl")
+
     def test_recovery_contract(self):
         parent = Path(tempfile.mkdtemp(prefix="synthetic recovery set ", dir=Path.cwd()))
         path = fixture(parent)

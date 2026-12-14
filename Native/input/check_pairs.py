@@ -74,7 +74,12 @@ def check_trial(trial, rows, require_session=False, *, virtual=False):
     valid = changes == expected
     if BOTH in expected:
         valid = valid or changes in (expected[:-1] + [SELECT, 0], expected[:-1] + [START, 0])
-    require(valid, f"expected one {trial} trial between neutral samples, got masks {changes}")
+    if not valid:
+        labels = {0: "neutral", SELECT: "Select", START: "Start", BOTH: "both"}
+        sequence = " -> ".join(labels[value] for value in changes[:12])
+        if len(changes) > 12:
+            sequence += " -> ..."
+        raise ValueError(f"expected one {trial} trial between neutral samples, observed {sequence}")
     require(trial != "together" or pair_samples >= 2, "hold both for at least two samples")
     if first_pair is not None:
         require(last_pair - first_pair >= 1_000_000, "hold both buttons together for at least one second")

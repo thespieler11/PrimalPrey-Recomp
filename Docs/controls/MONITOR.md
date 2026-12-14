@@ -171,14 +171,15 @@ Use one fresh [four-column sheet](../../staged/controls/steam/trials.csv) per ba
 
 The monitor cannot see Steam or the desktop. Record what the observer actually saw. Check the active per-game layout separately and never assume a quiet trace rules out pointer or keyboard output. The older five-button command below reviews only the keyboard observation.
 
-For an interim check while recovery is still blank, use the first command. Use the second command after recording the ninth result.
+While recovery is blank, use the matching interim command to catch a wrong backend before disconnecting the controller. After recording the ninth result, review the full sheet.
 
 ```powershell
-python Native/input/check_trials.py --before-recovery 'H:\Controls Trials\trials.csv'
+python Native/input/check_trials.py --expect xinput --before-recovery 'H:\Controls Trials\trials.csv'
+python Native/input/check_trials.py --expect sdl --before-recovery 'H:\SDL Trials\trials.csv'
 python Native/input/check_trials.py 'H:\Controls Trials\trials.csv'
 ```
 
-Only the full review checks all nine observations and requires a distinct recovery folder, a matching backend and the same initial XInput slot. A different slot after reconnect is allowed. The reviewer does not compare SDL instance IDs between processes. Check pad identity and the effective Steam layout directly. Both commands reject a reported keyboard popup before reading recordings.
+Only the full review checks all nine observations and requires a distinct recovery folder, a matching backend and the same initial XInput slot. A different slot after reconnect is allowed. The reviewer does not compare SDL instance IDs between processes. Check pad identity and the effective Steam layout directly. A reported keyboard popup, mode change or duplicate response stops review before any recordings are read. Once the observation sheets pass, the reviewer lists the first recording error for each affected trial across both sheets. Check the run IDs and indicated button order before deciding which individual gestures need another recording. A selection mismatch needs a device and layout check. The first valid recording is the reference and may itself be wrong. No passing rows print on failure.
 
 After both backends finish, check the two sheets together. Supply XInput first. The following command prints the run folders and results side by side. It requires both full sheets in separate folders and checks for the expected backend in each recording before printing results.
 

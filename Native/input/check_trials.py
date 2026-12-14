@@ -10,6 +10,7 @@ from check_sticks import check_stick
 from check_triggers import check_sweep
 from monitor_csv import read_rows, require
 
+BACKENDS = {"xinput": "XInput_live", "sdl": "SDL_live"}
 ALL_TRIALS = (*TRIALS, "triggers", "left", "right")
 
 
@@ -38,36 +39,49 @@ def load_sheet(path):
 
 
 def check_set(runs, expected_source=None):
+    # Only called after all required human observations have passed. Collect
+    # independent recording errors so a second bad gesture is visible now.
     endpoint = None
     results = {}
-    for trial in ALL_TRIALS:
+    errors = []
+    for trial in (*ALL_TRIALS, "recovery"):
+        if trial == "recovery" and trial not in runs:
+            continue
         run = runs[trial]
         try:
-            current, result = check_run(trial, read_rows(run))
-            if expected_source:
-                require(current[0] == expected_source, f"expected {expected_source}, got {current[0]}")
-            require(endpoint in (None, current), "different backend or selection across trials")
-            endpoint = current
+            partial = run.with_suffix(".partial")
+            require(not partial.exists(), f"unfinished {partial.name}, keep for diagnosis")
+            require(run.is_file(), f"missing {run.name}")
+            if trial == "recovery":
+                source, picks, overlap = check_live(run)
+                if expected_source:
+                    require(source == expected_source, f"expected {expected_source}, got {source}")
+                if endpoint:
+                    require(source == endpoint[0], "different backend during recovery")
+                    # SDL instance IDs are local to one process. Only XInput
+                    # has a comparable slot before loss.
+                    if source == "XInput_live":
+                        require(endpoint[1] == f"slot_{picks[0]}", "initial slot changed before recovery")
+                results[trial] = f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s"
+            else:
+                current, result = check_run(trial, read_rows(run))
+                if expected_source:
+                    require(current[0] == expected_source, f"expected {expected_source}, got {current[0]}")
+                if endpoint and endpoint != current:
+                    raise ValueError(f"different backend or selection {current} from {reference} {endpoint}")
+                if not endpoint:
+                    endpoint, reference = current, trial
+                results[trial] = result
         except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
-            raise ValueError(f"{trial} ({run.parent.name}): {exc}") from exc
-        results[trial] = result
-    if "recovery" in runs:
-        run = runs["recovery"]
-        try:
-            source, picks, overlap = check_live(run)
-            require(source == endpoint[0], "different backend during recovery")
-            # SDL instance IDs are local to one process. Only XInput has a
-            # comparable slot before loss. Both may change on reconnection.
-            if source == "XInput_live":
-                require(endpoint[1] == f"slot_{picks[0]}", "initial slot changed before recovery")
-        except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
-            raise ValueError(f"recovery ({run.parent.name}): {exc}") from exc
-        results["recovery"] = f"IDs {picks[0]} then {picks[1]}, pair {overlap / 1e6:.3f} s"
+            errors.append(f"{trial} ({run.parent.name}): {exc}")
+    if errors:
+        raise ValueError("\n".join(errors))
     return endpoint, results
 
 
-def review(path, *, before_recovery=False, sdl=None):
+def review(path, *, before_recovery=False, sdl=None, expect=None):
     require(not (before_recovery and sdl), "both backends need full observation sheets")
+    require(not (expect and sdl), "use --expect only with one sheet")
     # Check both observation sheets before opening any recording or printing
     # results. A reported keyboard popup stops the whole handoff.
     first_sheet = load_sheet(path)
@@ -78,12 +92,14 @@ def review(path, *, before_recovery=False, sdl=None):
     if sdl:
         other = review_paths(sdl.parent, second_sheet, full, routing=True)
         require(path.parent.resolve() != sdl.parent.resolve(), "use separate backend folders")
-        reports = []
+        reports, errors = [], []
         for source, files in (("XInput_live", runs), ("SDL_live", other)):
             try:
                 reports.append(check_set(files, source))
             except ValueError as exc:
-                raise ValueError(f"{source} sheet: {exc}") from exc
+                errors.append(f"{source} sheet:\n{exc}")
+        if errors:
+            raise ValueError("\n".join(errors))
         (endpoint, first), (second, last) = reports
         print(f"Trial | XInput {endpoint[1]} | SDL {second[1]}")
         for trial in first:
@@ -91,7 +107,7 @@ def review(path, *, before_recovery=False, sdl=None):
                   other[trial].parent.name + " " + last[trial], sep=" | ")
         print("Both backends matched all nine trials. Observer marked keyboard absent on all 18.")
     else:
-        endpoint, results = check_set(runs)
+        endpoint, results = check_set(runs, BACKENDS.get(expect))
         for trial, result in results.items():
             print(runs[trial].parent.name, trial, result)
         print("All eight picked trials and session motion matched on", *endpoint)
@@ -110,8 +126,9 @@ if __name__ == "__main__":
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--sdl", type=Path, help="second full sheet for SDL, with XInput first")
     options.add_argument("--before-recovery", action="store_true", help="check only the initial eight runs")
+    parser.add_argument("--expect", choices=BACKENDS, help="require this backend for a single sheet")
     args = parser.parse_args()
     try:
-        review(args.observations, before_recovery=args.before_recovery, sdl=args.sdl)
+        review(args.observations, before_recovery=args.before_recovery, sdl=args.sdl, expect=args.expect)
     except (OSError, ValueError, csv.Error) as exc:
         sys.exit(str(exc))
