@@ -619,6 +619,49 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
               f'normal pairs, incident edge {observed}')
 
 
+def conversion_evidence(dump, modules, captured):
+    """Identify the imported conversion in the pinned dump, without opening any DLL."""
+    def read(fmt, pos):
+        return struct.unpack_from('<' + fmt, dump, pos)
+
+    candidates = []
+    for j in range(read('I', modules)[0]):
+        entry = modules + 4 + j*108
+        base, length, checksum, stamp, name = read('QIIII', entry)
+        path = dump[name+4:name+4+read('I', name)[0]].decode('utf-16-le', errors='replace')
+        if path.rsplit('\\', 1)[-1].lower() != 'msvcrt.dll':
+            continue
+        sig, _, ms, ls = read('4I', entry+24)
+        version = (f'{ms >> 16}.{ms & 65535}.{ls >> 16}.{ls & 65535}'
+                   if sig == 0xFEEF04BD else 'unavailable')
+        yield (f'MSVCRT.dll version {version}, base {base:08X}, size {length:X}, '
+               f'timestamp {stamp:08X}, checksum {checksum:08X}')
+        candidates.append((base, length))
+    if len(candidates) != 1:
+        yield 'No unique MSVCRT.dll module, conversion target unresolved'
+        return
+    base, length = candidates[0]
+    try:
+        target, = struct.unpack('<I', captured(0x5C07E0, 4))
+    except ValueError:
+        yield '_ftol import cell unavailable, conversion width unknown'
+        return
+    if not base <= target < base + length:
+        yield '_ftol import target outside recorded MSVCRT.dll, check dispatch before assuming conversion'
+        return
+    # Check only the contiguous prefix in this module. Coverage by itself
+    # cannot establish a return width or identify a jump to another routine.
+    covered = 0
+    for offset in range(min(64, base+length-target)):
+        try:
+            captured(target+offset, 1)
+        except ValueError:
+            break
+        covered += 1
+    yield (f'_ftol target MSVCRT.dll RVA {target-base:08X}, '
+           f'{covered}/64 leading bytes captured, conversion width unknown')
+
+
 def analyze(lab=LAB, heap=None):
     incident = lab / 'incidents' / INCIDENT.name
     dump = (incident / 'PrimalPrey.exe.160164.dmp').read_bytes()
@@ -684,6 +727,8 @@ def analyze(lab=LAB, heap=None):
             raise ValueError(f'Archive mismatch for {name}')
     frame = check_frames(regs, captured, baseline[EXE], base)
     check_projection(*frame, regs, captured, ranges, baseline[EXE], base, dump[ctx:ctx+size])
+    for line in conversion_evidence(dump, modules, captured):
+        print(line)
     heap_error = None
     if heap is not None:
         from Docs.stability.clip_heap import compare, matched_memory
@@ -705,6 +750,7 @@ def analyze(lab=LAB, heap=None):
     print('Not verified')
     if heap_error is not None:
         print('Additional dump check incomplete', heap_error)
+    print('The conversion import and module identity cannot establish overflow behavior.')
     print('Actual virtual dispatch, dimensions at production and cause of the extreme points.')
     print('The archived dump alone cannot supply the face indices or point values.')
     print('Assumptions')

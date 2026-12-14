@@ -425,6 +425,7 @@ def inspect_image(pe, data, trace):
     thunk = decode(0x59B058, 0x59B05E)
     if (len(thunk) != 1 or thunk[0].mnemonic != 'jmp'
             or thunk[0].operands[0].type != X86_OP_MEM
+            or thunk[0].operands[0].mem.disp != 0x5C07E0
             or thunk[0].operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_ftol'))):
         raise ValueError('Review the imported conversion at 0059B058')
     print(f'PE32 x86 header, {len(CALLS)} direct calls and {sum(map(len, TABLES.values()))} static slots match.')

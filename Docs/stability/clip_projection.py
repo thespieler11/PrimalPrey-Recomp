@@ -46,6 +46,17 @@ def signed_low(value):
     return (value + 2**31) % 2**32 - 2**31
 
 
+def x_spills(negative):
+    """Unique binary32 X spills if one sign and low-dword truncation explain 608."""
+    for x, _ in POINTS:
+        value = x % 2**32 - (2**32 if negative else 0)
+        # The clamp keeps either sign below 2^32 in magnitude. At the
+        # required |X| the binary32 spill is already an exact integer.
+        if not 2**30 < abs(value) < 2**32 or f32(value) != value or signed_low(value) != x:
+            raise ValueError('Review the incident X spill assumptions')
+        yield value, unpack('<I', pack('<f', value))[0]
+
+
 def example():
     return tuple((convert(from_bits(x), EXAMPLE_DIM, True),
                   convert(from_bits(y), EXAMPLE_DIM, False)) for x, y in EXAMPLE_BITS)
@@ -57,6 +68,11 @@ def main():
         bound = 2*size - 1
         hits = [child for child in SIZES if convert(CLAMP, child, True) >= bound]
         print(f'Parent {size}, limit {bound}, child sizes able to reach upper with low X=1: {hits}')
+    for negative in (False, True):
+        spills = list(x_spills(negative))
+        outside = [j for j, (value, _) in enumerate(spills, 1) if not -2**31 <= value < 2**31]
+        print('Required X spills for', 'negative' if negative else 'positive', 'scale',
+              ' '.join(f'{bits:08X}' for _, bits in spills), 'outside signed dword at corners', outside)
     full = example()
     print('Synthetic fit only, full integers:', full)
     reduced = tuple(tuple(signed_low(n) for n in pair) for pair in full)

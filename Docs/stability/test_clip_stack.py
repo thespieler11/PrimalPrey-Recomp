@@ -310,3 +310,32 @@ class ExceptionMathTests(TestCase):
         lines, pair = self.read()
         self.assertIsNone(pair)
         self.assertIn('No usable exception x87 control word', lines)
+
+
+class ConversionTests(TestCase):
+    def test_report_only_recorded_module_and_contiguous_prefix(self):
+        import struct
+        from incident import conversion_evidence
+
+        dump = bytearray(180)
+        struct.pack_into('<IQIIII', dump, 0, 1, 0x70000000, 0x20000, 0, 1, 112)
+        struct.pack_into('<4I', dump, 28, 0xFEEF04BD, 0, 0x10002, 0x30004)
+        name = r'C:\local\msvcrt.dll'.encode('utf-16-le')
+        struct.pack_into('<I', dump, 112, len(name))
+        dump[116:116+len(name)] = name
+        data = {0x70000100: b'x', 0x70000102: b'x'}
+        def read(address, size):
+            if address not in data:
+                raise ValueError('absent')
+            self.assertEqual(len(data[address]), size)
+            return data[address]
+
+        def report():
+            return ' '.join(conversion_evidence(dump, 0, read))
+
+        self.assertIn('cell unavailable', report())
+        data[0x5C07E0] = struct.pack('<I', 0x70020000)
+        self.assertIn('outside recorded', report())
+        data[0x5C07E0] = struct.pack('<I', 0x70000100)
+        self.assertIn('1.2.3.4', report())
+        self.assertIn('RVA 00000100, 1/64', report())

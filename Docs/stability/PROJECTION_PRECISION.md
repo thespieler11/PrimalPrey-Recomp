@@ -42,6 +42,23 @@ If the [two counters and closure](DECEMBER_CAUSE.md#what-can-the-original-minidu
 
 Either failed condition separates the two faces under the projection assumptions. A change of emitter is one explanation. Changed storage, indices or stale scratch could also break the premise.
 
+### One conversion test can exclude both X dimension signs
+
+**A conversion that saturates at signed 32-bit bounds or returns 80000000 hex on signed overflow cannot explain these X values from a single unchanged dimension.** This holds for either sign, even without choosing the x87 arithmetic precision. It does not address different emitters, changed points or bad indices.
+
+The [producer](CHILD_PROJECTION.md#the-two-inputs-to-the-rasterizer) clamps each normalized X to [0,0.99 approximately], multiplies by one signed scale for the entire visit and spills X to binary32 at 00512692. At 005126AF it reloads that spill and at 005126B3 calls the conversion. A common scale cannot give both signs before narrowing. The clamp and signed dimension bound keep the magnitude below 2³², even allowing rounding. At the required magnitudes above 2³⁰ every binary32 value is already integral. Under the low-dword model, there is therefore **exactly one possible spill triple per sign**.
+
+| Sign of X scale | Required numbers before conversion, in gather order | Required binary32 bits at 00512692 | Outside signed 32-bit range |
+| --- | --- | --- | --- |
+| Positive | 2,141,009,408 / 2,134,287,104 / 2,149,720,320 | 4EFF3A6C / 4EFE6D46 / 4F002221 | Third |
+| Negative | −2,153,957,888 / −2,160,680,192 / −2,145,246,976 | CF0062CA / CF00C95D / CEFFBBBE | First and second |
+
+Neither 80000000 nor 7FFFFFFF occurs among the recorded X values. Rounding toward zero versus nearest cannot explain this sign split. A sufficiently wide integer conversion retaining the low dword would permit both rows. The [offline arithmetic](clip_projection.py) derives the rows from the three incident words and checks binary32 representability and low-dword equality. They are predictions for three different vertex iterations. They are **not** three consecutive stack words.
+
+**Existing dump only.** The [image checker](clip_image.py) checks the loader import against the indirect jump at 0059B058 and requires the cell at **005C07E0**. Its on-disk value is not a loaded function address. The [incident reader](../../incident.py) reports the recorded MSVCRT.dll identity from ModuleList even when the cell is absent. If exactly one such module exists and the captured cell points inside it, the reader reports the target RVA and how many of the first 64 bytes are available contiguously. No DLL is opened, no bytes are exported and no additional heap evidence is required. I checked the field order against the installed Ghidra mdmp.Module parser. The local test exercised a missing cell, a target outside the module and a gap inside the prefix.
+
+If covered, the discriminating evidence is the conversion path **through the return of EAX**, including any conditional branch for magnitudes beyond signed range. A wide integer store with its low word returned unchanged supports the numerical possibility. A path that substitutes a signed endpoint or failure value excludes it. An entry jump, isolated opcode, module version or import name alone cannot decide. No loaded implementation or coverage at that address has been verified on the Mac.
+
 ## Not verified
 
 No local dump, runtime control word, historical thread identity, matrix translation, face 607 attribution, actual dimensions or vertex data. Other initialization, callbacks or libraries might change precision or rounding. The reported exception floating save area was filled with AA. The [separate extension check](PROJECTION_STACK.md#a-second-check-in-the-exception-context) can test for a flagged second copy. A control word from another thread or later context cannot establish precision during conversion.
