@@ -18,7 +18,7 @@ def single(x):
 class Direction:
     """Read only the fixed graphics math records from the hash-pinned MemoryList."""
 
-    def __init__(self, path, *, check_view=False, check_shadow=False):
+    def __init__(self, path, *, check_view=False, check_shadow=False, check_projection=False):
         data = path.read_bytes()
         if sha256(data).hexdigest() != DUMP:
             raise ValueError("unexpected dump")
@@ -46,6 +46,13 @@ class Direction:
                            (0x79e0fc, 0x5bdd70), (0x7ae1a0, 0x3f800000)])
         if check_shadow:
             checks.extend([(0x79e0a8, 0x5bb250), (0x79e0e4, 0x5bdb10), (0x79e0e8, 0x5bdb80)])
+        if check_projection:
+            checks.extend([(0x79e044, 0x5bbea0), (0x79e048, 0x5bc0a0),
+                           (0x79e050, 0x5bc1b0), (0x79e060, 0x5bcad0),
+                           (0x79e070, 0x5bd190), (0x79e080, 0x5ba6c0),
+                           (0x79e0b4, 0x5bb470), (0x79e0bc, 0x5bb650),
+                           (0x79e0c4, 0x5bb840), (0x5fd554, 0x40000000)])
+            self.shadow_direction = field(0x5fce08, "3f")
         for slot, expected in checks:
             if field(slot, "I") != (expected,):
                 raise ValueError(f"unexpected graphics dispatch at {slot:X}")

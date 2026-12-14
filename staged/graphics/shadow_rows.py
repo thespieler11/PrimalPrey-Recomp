@@ -1,5 +1,6 @@
 """Model the original per-row shadow weighting from supplied corner bounds."""
 import argparse
+from functools import lru_cache
 from itertools import product
 from math import isfinite
 from pathlib import Path
@@ -10,9 +11,9 @@ from projection import BASE
 from shadow_light import audit, codes, light
 
 
-def check_rows(data, dump):
+def check_rows(data, dump, *, check_projection=False):
     audit(data)
-    Direction(dump, check_shadow=True)
+    direction = Direction(dump, check_shadow=True, check_projection=check_projection)
     for site, raw in (
             (0x5bb250, "0f 10 39 0f 10 32 0f 59 fe"),
             (0x5bb263, "f3 0f 58 fd f3 0f 58 fe"),
@@ -30,6 +31,7 @@ def check_rows(data, dump):
         block = bytes.fromhex(raw)
         if data[site-BASE:site-BASE+len(block)] != block:
             raise ValueError(f"unexpected row operand at {site:X}")
+    return direction
 
 
 def factor(low, high, axis, bias):
@@ -56,16 +58,21 @@ def weights(side, scale):
     return tuple(int(i*255*scale/count) for i in reversed(range(count))) + (0,)*(side-count)
 
 
+@lru_cache(maxsize=256, typed=True)
+def word_counts(fill, weight):
+    g1, q2 = (codes(fill, weight, q) for q in (1, 2))
+    if q2[::4] != g1:
+        raise ValueError("equal sample fractions gave different words")
+    return len(set(g1)), len(set(q2))
+
+
 def study(side, scale, fill):
     """Compare possible lookup words per interior row with binary fill samples."""
     table = weights(side, scale)[1:-1]
     extra = 0
     peaks = [0, 0]
     for weight in table:
-        g1, q2 = (codes(fill, weight, q) for q in (1, 2))
-        if q2[::4] != g1:
-            raise ValueError("equal sample fractions gave different words")
-        counts = (len(set(g1)), len(set(q2)))
+        counts = word_counts(fill, weight)
         peaks = list(map(max, peaks, counts))
         extra += counts[1] > counts[0]
     return max(table), tuple(peaks), extra, len(table)
