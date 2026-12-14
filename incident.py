@@ -412,40 +412,68 @@ def child_scales(checks, parser, word):
     return result
 
 
-def stack_translation(caller, captured):
-    """Test stale operands against independent December frame evidence.
+def rounded(value):
+    out, = struct.unpack('<f', struct.pack('<f', value))
+    if not math.isfinite(out) or 0 < abs(out) < 2**-126:
+        raise ValueError('Nonstandard component')
+    return out
 
-    This is the SSE corner and matrix model with 24-bit span arithmetic.
-    Never interpret the overwritten result at builder ESP+28 as a matrix.
-    """
+
+def projection_frame(caller, captured):
+    """Check the active December frame before interpreting former builder slots."""
     outer = caller + 0x2B4 + 4 + 0x10
     builder = ((outer - 16) & ~7) - 0x1F8
 
     def read(address, fmt):
         return struct.unpack('<'+fmt, captured(address, struct.calcsize('<'+fmt)))
 
-    def rounded(value):
-        out, = struct.unpack('<f', struct.pack('<f', value))
-        if not math.isfinite(out) or 0 < abs(out) < 2**-126:
-            raise ValueError('Nonstandard component')
-        return out
+    if (caller != 0x1AF850 or read(outer+0x48, 'I') != (0x50ABA9,)
+            or read(outer+0x50, 'I') != (8,)  # completed all corners
+            or read(outer-8, 'f') != read(outer+0x4C, 'f')
+            or not 0 <= read(outer-8, 'f')[0] <= 1):
+        raise ValueError('Unconfirmed corner pass')
+    box = read(outer+0x18, '6f')
+    if (box != read(outer+0x30, '6f') or any(low > high for low, high in zip(box, box[3:]))):
+        raise ValueError('Inconsistent prepass bounds')
+    for v in box:
+        rounded(v)
+    return builder, box, read
 
+
+def stack_x_axis(caller, captured):
+    """Independent SSE X test for a pure X rotation, without the old view."""
     try:
-        if (caller != 0x1AF850 or read(outer+0x48, 'I') != (0x50ABA9,)
-                or read(outer+0x50, 'I') != (8,)  # completed all corners
-                or read(outer-8, 'f') != read(outer+0x4C, 'f')):
+        builder, box, read = projection_frame(caller, captured)
+        direction = read(0x1AFBBC, '3f')
+        if (direction != read(0x5FCE08, '3f') or direction[0] != 0
+                or not 0.70 < direction[1] < 0.71 or not -0.71 < direction[2] < -0.70):
             return None
-        fraction, = read(outer-8, 'f')
-        if not 0 <= fraction <= 1:
+        # 00511691 writes root.xyz - 256*direction to B+A0.
+        # For X the translation matrix gets exactly -origin.
+        origin = rounded(read(builder+0xA0, 'f')[0])
+        low, high = (rounded(x-origin) for x in box[0::3])
+        if (low >= high or read(builder+0x90, 'd') != (low,)
+                or read(builder+0x78, 'd') != (high,)):
             return None
-        box = read(outer+0x18, '6f')
-        if (box != read(outer+0x30, '6f') or box[3:] != read(builder+0x84, '3f')
-                or any(low > high for low, high in zip(box, box[3:]))):
+        scale = rounded(1 / rounded(high-low))
+        if read(builder+0xB8, 'f') != (scale,):
+            return None
+        tx = rounded(rounded(-origin*scale) + rounded(-low*scale))
+        return box[0], box[3], scale, tx
+    except (ValueError, OverflowError, ZeroDivisionError, struct.error):
+        return None
+
+
+def stack_translation(caller, captured):
+    """Check the full SSE view against both axes, including corner seven."""
+    try:
+        builder, box, read = projection_frame(caller, captured)
+        if box[3:] != read(builder+0x84, '3f'):
             return None
         view = read(builder+0xF8, '16f')
         if view[3::4] != (0, 0, 0, 1):
             return None
-        for v in box + view:
+        for v in view:
             rounded(v)
         # 005BB876..7C groups (x*a + y*b) and (z*c + t) separately.
         def component(mask, axis):
@@ -628,14 +656,33 @@ def check_projection(loop_bp, index, points, regs, captured, ranges, image, base
     lines, translation = exception_math(context, captured, stack)
     for line in lines:
         print(line)
-    if translation is not None:
+    axis = stack_x_axis(caller, captured)
+    if axis is None:
+        print('No independent X reconstruction from direction, origin, box and spans')
+    elif ((stack is not None and translation is None)
+          or (translation is not None and translation[0] != axis[3])):
+        print('Projection evidence conflicts, withholding grid checks')
+        axis = translation = None
+    else:
+        print(f'Conditional pure X rotation, reciprocal span {axis[2]:.9g}, Tx={axis[3]:.9g}')
+    if translation is not None or axis is not None:
         # The grid exclusions apply only to these exact incident values.
         if index != 608 or points != [(2141009408, 1099106944), (2134287104, 1081390848),
                                       (-2145246976, 1109699328)]:
             raise ValueError('Recheck projection bounds for changed points')
         ordinal, pairs = previous or (None, None)
-        for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
-            print(line)
+        if translation is not None:
+            for line in translation_checks(*translation, pairs == DECEMBER_PREVIOUS, ordinal):
+                print(line)
+        elif axis is not None:
+            tx = axis[3]
+            if not -256 < tx < 257:
+                print('X alone excludes both scale signs for 608 under the 24-bit model')
+            elif not -128 < tx < 129:
+                print('X alone excludes positive scale for 608 under the 24-bit model')
+            if pairs == DECEMBER_PREVIOUS and not -1/128 < tx < 1/128 + 2**-24:
+                label = 'Last nonempty polygon' if ordinal is None else str(ordinal)
+                print(f'{label} and 608 require different scales or a failed X assumption')
     extra = shadow_slots(caller, obj, triangles, word)
     print('Additional shadow slot matches (conditional on frame and storage reuse)')
     for key, value in extra.items():
@@ -830,6 +877,8 @@ def analyze(lab=LAB, heap=None):
     print('Exception controls describe only the fault. SSE residue requires unchanged registers.')
     print('Grid checks assume intact evidence, SSE corner order, 24-bit nearest-even')
     print('arithmetic, 2x scale and wide truncation followed by low-dword storage.')
+    print('Independent X assumes the recorded zero-X direction, finite nonzero cosine,')
+    print('pure X rotation, matching SSE dispatch and surviving origin and extrema.')
     print('Queue results require unchanged records, current saves, valid local IDs,')
     print('finite traversal and stable nonnegative counts. A scale fit alone cannot identify a child.')
     print('Growth exclusions require intact scan locals, normal list resets and successful allocation.')

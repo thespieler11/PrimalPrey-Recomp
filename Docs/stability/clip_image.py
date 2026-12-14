@@ -40,7 +40,8 @@ TABLES = {
     0x5C56A4: {0x00: 0x529E20, 0x10: 0x529F50, 0x14: 0x529F60, 0x18: 0x529F70, 0x1C: 0x529FA0,
                0x20: 0x529F10, 0x24: 0x529F30, 0x28: 0x529933},
 }
-CALLS = ((0x4DC790, 0x50D200), (0x50D257, 0x59AACE), (0x4DD571, 0x59B0FC),
+CALLS = ((0x5115F5, 0x59B4BC), (0x51165B, 0x59B4BC), (0x5BD296, 0x5BBEE0),
+         (0x4DC790, 0x50D200), (0x50D257, 0x59AACE), (0x4DD571, 0x59B0FC),
          (0x4DD577, 0x59A966), (0x529E23, 0x528B50), (0x529E30, 0x59A966),
          (0x528B82, 0x59A966), (0x528BA0, 0x528AC0), (0x4F7661, 0x59AACE), (0x4F7671, 0x59AACE),
          (0x4821C3, 0x482282), (0x4821E5, 0x482370), (0x482322, 0x480F26),
@@ -164,6 +165,14 @@ WINDOWS = (
     ('MMX fill', 0x5BD8F0, 0x5BD939),
     ('MMX fill tail', 0x5BD940, 0x5BD951),
     ('SSE corner transform', 0x5BB840, 0x5BB88D),
+    ('OffsetX', 0x5BB650, 0x5BB66E),
+    ('OriginX', 0x5BB470, 0x5BB48B),
+    ('RotateMask', 0x5BD190, 0x5BD25D),
+    ('RotateX', 0x5BD290, 0x5BD29E),
+    ('AxisIdentity', 0x5BBEA0, 0x5BBED6),
+    ('AxisX', 0x5BBEE0, 0x5BBF1C),
+    ('Translate', 0x5BC0A0, 0x5BC0E4),
+    ('Scale', 0x5BC1B0, 0x5BC1FA),
     ('SSE affine product', 0x5BCAD0, 0x5BCBA6),
     ('count and child selection', 0x5124E0, 0x512570),
     ('projection and integer stores', 0x512570, 0x5126E8),
@@ -423,6 +432,10 @@ def inspect_image(pe, data, trace):
         if (call.id != X86_INS_CALL or call.operands[0].type != X86_OP_MEM
                 or call.operands[0].mem.disp != imports.get((lib, name))):
             raise ValueError(f'Review setting import at {va:08X}')
+    asin, = decode(0x59B4BC, 0x59B4C2)
+    if (asin.mnemonic != 'jmp' or asin.operands[0].type != X86_OP_MEM
+            or asin.operands[0].mem.disp != imports.get((b'msvcrt.dll', b'_CIasin'))):
+        raise ValueError('Review the imported rotation helper at 0059B4BC')
     thunk = decode(0x59B058, 0x59B05E)
     if (len(thunk) != 1 or thunk[0].mnemonic != 'jmp'
             or thunk[0].operands[0].type != X86_OP_MEM

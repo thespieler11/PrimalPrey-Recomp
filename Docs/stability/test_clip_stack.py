@@ -473,3 +473,52 @@ class IncidentCommandTests(TestCase):
                 self.assertNotIn('exactly two visits', run.stdout)
                 if payload:
                     self.assertIn('Expected the preserved December minidump', run.stdout)
+
+
+class AxisStackTests(TestCase):
+    def setUp(self):
+        import struct
+        self.data = {}
+        def put(address, fmt, *args):
+            self.data[address] = struct.pack('<'+fmt, *args)
+
+        put(0x1AFB60, 'I', 0x50ABA9)
+        put(0x1AFB68, 'I', 8)
+        for address in (0x1AFB10, 0x1AFB64):
+            put(address, 'f', 0.75)
+        for address in (0x1AFB30, 0x1AFB48):
+            put(address, '6f', -400, 2, 1, -398, 6, 3)
+        for address in (0x1AFBBC, 0x5FCE08):
+            put(address, '3f', 0, 0.707107, -0.707107)
+        put(0x1AF9B0, 'f', -399)
+        put(0x1AF988, 'd', 1)
+        put(0x1AF9A0, 'd', -1)
+        put(0x1AF9C8, 'f', 0.5)
+
+    def read(self):
+        from incident import stack_x_axis
+
+        def captured(address, size):
+            if address not in self.data:
+                raise ValueError('absent')
+            self.assertEqual(len(self.data[address]), size)
+            return self.data[address]
+        return stack_x_axis(0x1AF850, captured)
+
+    def test_recover_without_view_or_y_extrema(self):
+        self.assertEqual(self.read(), (-400, -398, 0.5, 200))
+        for address in list(self.data):
+            old = self.data.pop(address)
+            self.assertIsNone(self.read())
+            self.data[address] = b'\xff'*len(old)
+            self.assertIsNone(self.read())
+            self.data[address] = old
+
+    def test_reject_changed_direction_and_extrema(self):
+        import struct
+        self.data[0x1AF988] = struct.pack('<d', 1.000001)
+        self.assertIsNone(self.read())
+        self.data[0x1AF988] = struct.pack('<d', 1)
+        for address in (0x1AFBBC, 0x5FCE08):
+            self.data[address] = struct.pack('<3f', 1e-6, 0.707107, -0.707107)
+        self.assertIsNone(self.read())

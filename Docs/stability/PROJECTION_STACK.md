@@ -31,6 +31,26 @@ Run the usual `python -B incident.py --lab "H:\Primal Prey Recomp\Lab"` on EVE. 
 
 A successful check reports conditional Tx and Ty and applies the [translation exclusions](PROJECTION_PRECISION.md#two-more-dwords-if-the-point-data-matches). The joint test for 607 and 608 runs only if the [prior polygon checks](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) recover the specified three pairs in order. A failed common-scale test, together with valid local indices and unchanged point storage, would place a record boundary immediately before 608. A group change inside one record cannot change the point scale. No negative conclusion follows from an unavailable stack translation.
 
+### Recover X without the view matrix
+
+**Check 001AF9B0 even if the full view test fails.** The [reported direction](VERTEX_PRODUCER.md#call-path-and-producer) has zero X. Under the reviewed SSE dispatch, X then depends on just one source coordinate. Four old values outside the overwritten table suffice to try a reconstruction. Use the existing incident command. It compares the direction at 001AFBBC with **captured** 005FCE08. The private image on disk has a different initial vector, approximately (0.57735, 0.57735, 0.57735). Using that vector would invalidate this shortcut.
+
+- At 005115F5 and 0051165B the two calls through 0059B4BC resolve to MSVCRT `_CIasin`. The second angle comes from direction X divided by the cosine of the first angle, with a clamp before the second arcsine. With zero X, ordinary arcsine and finite nonzero cosine, the second angle is zero. The last angle pushed first at 0051169B is also zero. The first is nonzero for the reported Y near 0.7071.
+- On the path selected at 005B9F0D, 0079E070 points to 005BD190. The three comparisons set mask 01000000 hex for the first angle only. The branch at 005BD1DE reaches 005BD290. Its call at 005BD296 initializes an identity through 0079E044 and changes the Y and Z entries at +14, +18, +24 and +28. The X column stays (1,0,0,0).
+- At 0051167A and 00511691, 005BB650 multiplies the direction by 256 and 005BB470 subtracts the result from the root's first three floats. The destination is B+A0, accounting for the pushed pointer. Call its X value **O**. Translation by the negated vector at 005116E8 followed by rotation at 00511704 gives view X = source X − O. The later diagonal scaling leaves the other two source coefficients zero.
+
+With R denoting one nearest-even binary32 rounding, the [reader](../../incident.py) requires the completed corner pass and both active box copies. Let a and b be their X endpoints. It then tests the following former builder locals.
+
+| Word | Required value |
+| --- | --- |
+| 001AF9B0 | O, finite binary32 origin |
+| 001AF9A0 and 001AF988 | L = R(a − O) and H = R(b − O), stored as doubles with L < H |
+| 001AF9C8 | S = R(1 / R(H − L)), the X reciprocal span |
+
+Only on a match does it compute **Tx = R(R(−O × S) + R(−L × S))** and apply the [X grid tests](PROJECTION_PRECISION.md#two-more-dwords-if-the-point-data-matches). A conflict with a recovered full translation or corroborated register result suppresses the combined inference. This route needs neither the old view nor the final matrix, last corner, Y extrema or extended register save. It still depends on surviving locals. A failed reconstruction is inconclusive.
+
+Ghidra and Capstone agreed on 138 more instruction starts. I checked the P-code for the scale, subtraction, mask branch and matrix writes. On a synthetic frame with no view and an X interval of [−400,−398], O = −399 reconstructed S = 0.5 and Tx = 200. Missing or inconsistent inputs suppressed the reconstruction. No new December words were available.
+
 ### A second check in the exception context
 
 The earlier [AA observation](VERTEX_PRODUCER.md#numeric-check) is reason to check both save areas separately. The reader uses only the pinned **exception** context. In the 716-byte x86 layout, byte offsets in this paragraph are decimal. [Microsoft's context layout](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-wow64_context) and [SDK flags and sizes](https://raw.githubusercontent.com/microsoft/win32metadata/main/generation/WinSDK/RecompiledIdlHeaders/um/winnt.h) put the legacy save at 28 and the extension at 204. The [x86 minidump description](https://raw.githubusercontent.com/google/breakpad/main/src/google_breakpad/common/minidump_cpu_x86.h) specifies [FXSAVE layout](https://www.felixcloutier.com/x86/fxsave) there. The extension can contain another x87 control word, MXCSR at 228 and XMM0 starting at 364. The reader requires the appropriate flags (08 and 20 hex), rejects fill patterns and reports disagreements. The 24-bit projection model requires precision and rounding fields both zero. Other exception values warrant reviewing that assumption. They cannot establish the earlier precision.
