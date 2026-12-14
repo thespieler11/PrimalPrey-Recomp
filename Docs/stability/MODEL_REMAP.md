@@ -66,6 +66,23 @@ The [archive audit](model_counts.py) now tests those conditions even without ind
 
 An independent queue expansion matched 13,123 reachable totals across 74 artificial submissions. The search retained all 74 planted owners. A two-member artificial archive required five visits and had one matching first-face candidate. A separate case admitted two orders with the same IDs. Even a precise triple need not uniquely identify its owner.
 
+### Can the selected groups coexist in one frame?
+
+**A frame hiding five faces cannot participate anywhere in this submission.** Each visit uses one frame for the visibility test. A nonzero byte makes a group eligible for further checks. Zero forces every face in the group to count against the four omissions. A model may have each group visible somewhere and still lack a frame in which enough groups are visible together.
+
+| Stage | Evidence in this build |
+| --- | --- |
+| Load | Both frame paths read model +86 bytes immediately after the frame name. At 0051A8C9–E8 and 0051AA5B–7A the copy goes to frame +18, one byte per group. The frame array is at model +1C. |
+| Append PreShell groups | 0051DD3C–EA walks the existing frames. 0051DD81/85 preserves the original visibility bytes. 0051DDA0–AF fills new bytes with 01 and 0051DDC1 publishes the new array. No generated group is forced hidden by this step. |
+| Choose | The submission arm at 005016C0/CE obtains H from the submitted object and the model from H+4. The animation path at 00501747–58 reads a signed frame ordinal from the sequence and indexes model +1C. The other path at 005017D0–DE uses H+0E directly. Both store the selected pointer in H+68. The next frame, when present, is at H+6C. |
+| Use | 00502EB2–CB copies H into record +0C. Both 00512C2A–34 and 0051271E–28 follow H+68, then frame +18, and test the indexed byte for zero. Neither uses the next frame for this test. The group loop at 005126FD–0051275C contains no calls. |
+
+Ghidra instruction P-code and Capstone agree on the added [review windows](CLIP_IMAGE.md), including 480 instruction starts. The [archive reader](ssm_counts.py) retains the zero bytes as sets of hidden group ordinals. The [search](clip_owner.py) keeps the original group numbers, point counts and prepared face totals, removes hidden groups from consideration and charges their cost exactly once. It can discard a frame hiding a superset of another frame's groups. Other eligibility tests can still omit any visible group. It admits different frames on repeated visits and allows unreachable animation frames. These relaxations can leave false positives.
+
+Compare the original candidate report with **one archived frame per visit**. The second report applies to all visits including those before and after 608. It repeats both 607 alternatives and the optional ordered ID test. If every model has a frame showing all populated groups, the two searches are equivalent and the tool prints only one list. A loss of candidates tests this specific visibility model, including the assumption that frame data and group ordering survived preparation. No current frame or active animation can be inferred from the archive.
+
+I ran the complete command with two artificial members. The root used all four omissions. The child had two groups of ten, each visible in a different frame. The original search admitted the pair and the frame check excluded it. Adding one frame with both groups visible retained the pair. The same results held with the predicted IDs supplied. The omission totals also agreed with all 64 group selections in each of 200 seeded four-frame cases.
+
 ### All earlier connections share four omissions
 
 At 00512787 a single group bit gates the whole face loop through 00512817. Only after that loop does the group cursor advance at 00512821–32. A single omitted group costs its full face count. **Two earlier groups of three faces each that independently connect corner three to corner one cannot both be suppressed.** Previously the audit ignored each when four omissions were available. That could list a model even though an earlier edge had to reach the bad lookup.

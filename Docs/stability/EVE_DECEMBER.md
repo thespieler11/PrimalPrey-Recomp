@@ -12,7 +12,7 @@ python -B incident.py --lab "H:\Primal Prey Recomp\Lab"
 python -B Docs/stability/model_counts.py "H:\Primal Prey Recomp\Lab"
 ```
 
-Stop on failed checks. Require 113 matched models and zero incomplete predictions before interpreting an empty list.
+Stop on failed checks. Require 113 matched models and zero incomplete predictions before interpreting an empty list. The [frame check](MODEL_REMAP.md#can-the-selected-groups-coexist-in-one-frame) assumes unchanged visibility bytes.
 
 ## Not verified
 

@@ -9,7 +9,7 @@ import zipfile
 import zlib
 
 from ssm_counts import prepare, source
-from clip_owner import COUNT, ORDINAL, owners, paired_children, rejected_previous
+from clip_owner import COUNT, ORDINAL, frame_views, owners, paired_children, rejected_previous
 
 
 def compare(label, counts):
@@ -32,7 +32,7 @@ def audit(lab, submitted=None):
     manifest = json.loads((lab/'manifest.json').read_text())
     header, predicted = {}, {}
     groups = {'animal': [0, 0, 0], 'other': [0, 0, 0]}
-    records = {}
+    records, masks = {}, {}
     variants = Counter()
     incomplete = 0
     with zipfile.ZipFile(lab/'original.zip') as archive:
@@ -60,7 +60,8 @@ def audit(lab, submitted=None):
                 incomplete += 1
                 continue
             try:
-                result, extra, ordered = prepare(data, faces, cursor)
+                masks[name] = set()
+                result, extra, ordered = prepare(data, faces, cursor, hidden_masks=masks[name])
             except ValueError as exc:
                 print('Count prediction excluded', name, exc)
                 incomplete += 1
@@ -76,23 +77,51 @@ def audit(lab, submitted=None):
     if submitted is not None and (len(set(submitted)) != 3 or not all(0 <= j < COUNT for j in submitted)):
         print('Index triple contradicts distinct valid December point slots')
         return incomplete
+    report_candidates(records, submitted)
+    views = frame_views(records, masks)
+    restricted = set(records) - {name for name, hidden in views if not hidden}
+    print('Models without a frame showing every populated group', len(restricted))
+    if restricted:
+        print('Additional condition for the following results, one archived frame per visit')
+        report_candidates(views, submitted, framed=True)
+    else:
+        print('One archived frame per visit leaves all reported candidates unchanged')
+    if incomplete:
+        print('Incomplete member coverage. Missing records can affect all combinations.')
+    return incomplete
+
+
+def report_candidates(records, submitted, *, framed=False):
+    """Unify identities only after checking all requirements in the same frame."""
+    def name_of(key):
+        return key[0] if framed else key
+
+    def unique(rows):
+        return {(name_of(root), name_of(child), *tail) for root, child, *tail in rows}
+
     possible, boundary = set(), set()
+    candidates = {}
     for name, group, ordinal, start, bases in owners(records, submitted):
+        name = name_of(name)
         possible.add(name)
         if start == ORDINAL:
             boundary.add(name)
         if submitted is not None or start == ORDINAL:
-            print('Candidate', name, 'group', group, 'face in group', ordinal,
-                  'visit starts at', start, 'first possible vertex base', (bases & -bases).bit_length()-1)
+            key = name, group, ordinal, start
+            candidates[key] = candidates.get(key, 0) | bases
+    for (name, group, ordinal, start), bases in sorted(candidates.items()):
+        print('Candidate', name, 'group', group, 'face in group', ordinal,
+              'visit starts at', start, 'first possible vertex base', (bases & -bases).bit_length()-1)
     print('Possible owners under count and whole-group connectivity checks', len(possible))
     print('Of these, possible first emitted face of a visit', len(boundary))
-    pairs = set(paired_children(records, submitted))
+    all_pairs = set(paired_children(records, submitted))
+    rejected, separate = map(unique, rejected_previous(records, all_pairs))
+    pairs = unique(all_pairs)
     print('Conditional two-visit child candidates', len(pairs),
           'with child starting at 608', sum(row[4] == ORDINAL for row in pairs))
-    prior = set(paired_children(records, submitted, prior=True))
+    prior = unique(paired_children(records, submitted, prior=True))
     print('If 607 matches the reconstructed polygon, two-visit candidates', len(prior),
           'with child starting at 608', sum(row[4] == ORDINAL for row in prior))
-    rejected, separate = rejected_previous(records, pairs)
     print('If 607 was rejected in X, two-visit candidates', len(rejected),
           'with distinct final root IDs', len(separate))
     for row in sorted(pairs):
@@ -101,9 +130,6 @@ def audit(lab, submitted=None):
               'group', group, 'face in group', ordinal, 'predicted IDs', triple,
               'compatible with reconstructed 607', row in prior,
               'rejected 607 and distinct final root IDs', row in separate)
-    if incomplete:
-        print('Incomplete member coverage. Missing records can affect all combinations.')
-    return incomplete
 
 
 if __name__ == '__main__':
@@ -124,6 +150,8 @@ if __name__ == '__main__':
     print('Reviewed SSMO path, finite triples, +94 zero and unchanged flags. Sizes allow repeats.')
     print('Owner search assumes consistent visits and bindings, complete group partitions,')
     print('stable X values and unreadable earlier ordinals. It allows arbitrary repeated models.')
+    print('Frame subset assumes intact frame visibility bytes and ordinals. Each visit may')
+    print('use any one frame, even if animation playback would never select it.')
     print('Two-visit subset assumes a current nested conversion and one direct leaf,')
     print('with 608 in the child. Predicted IDs are conditional, never observed values.')
     print('The separate 607 subset assumes the three reported pairs in gather order,')

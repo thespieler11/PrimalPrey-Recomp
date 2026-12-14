@@ -16,6 +16,39 @@ def skips(groups):
     return totals
 
 
+def frame_views(records, masks):
+    """Keep one possible current frame per visit. Preserve prepared counts.
+
+    Emptying hidden groups keeps original group numbers, with their faces
+    charged as mandatory omissions. A less restrictive frame permits every
+    subset of a more restrictive one, since other gates can still fail.
+    """
+    views = {}
+    for name, (size, groups) in records.items():
+        nonempty = {i for i, group in enumerate(groups) if group}
+        kept = []
+        for hidden in sorted({m & nonempty for m in masks[name]}, key=len):
+            if sum(len(groups[i]) for i in hidden) > OMITTED or any(h <= hidden for h in kept):
+                continue
+            kept.append(hidden)
+            visible = [() if i in hidden else g for i, g in enumerate(groups)]
+            views[name, hidden] = size, visible
+    return views
+
+
+def mandatory(faces, groups):
+    """Count faces that cannot be selected in this frame."""
+    hidden = faces - sum(map(len, groups))
+    if hidden < 0:
+        raise ValueError('Group lists exceed prepared face count')
+    return hidden
+
+
+def omissions(faces, groups):
+    hidden = mandatory(faces, groups)
+    return {hidden+d for d in skips(groups) if hidden+d <= OMITTED}
+
+
 def reachable(models):
     """table[sent][omitted] contains bit v for each possible vertex count.
 
@@ -23,7 +56,7 @@ def reachable(models):
     """
     steps = {(vertices, faces-drop, drop)
              for (vertices, faces), groups in models.values()
-             for drop in skips(groups)}
+             for drop in omissions(faces, groups)}
     table = [[0]*(OMITTED+1) for _ in range(SENT+1)]
     table[0][0] = 1
     for v, f, d in steps:
@@ -102,7 +135,7 @@ def with_previous(groups, current, budget):
             and prefix_possible(groups, current, budget, also_below=previous))
 
 
-def positions(groups, *, prior=False):
+def positions(groups, *, prior=False, hidden=0):
     """Candidate first fault inside this visit, with counts on both sides."""
     check = with_previous if prior else prefix_possible
     total = sum(map(len, groups))
@@ -124,8 +157,9 @@ def positions(groups, *, prior=False):
                         continue
                     for right in skips(groups[i+1:]):
                         remaining = total-before-j-right
-                        if left+right <= OMITTED and remaining <= TAIL:
-                            yield i, j, ids, sent, remaining, left+right
+                        lost = hidden+left+right
+                        if lost <= OMITTED and remaining <= TAIL:
+                            yield i, j, ids, sent, remaining, lost
         before += len(group)
 
 
@@ -137,7 +171,7 @@ def owners(records, submitted=None):
     # Suffix with v vertices starts at COUNT-v. Match to prefix end + owner size.
     ends = [[int(f'{bits:0{COUNT+1}b}'[::-1], 2) for bits in row] for row in table[:TAIL]]
     for name, ((v, f), groups) in models.items():
-        for i, j, ids, sent, remaining, lost in positions(groups):
+        for i, j, ids, sent, remaining, lost in positions(groups, hidden=mandatory(f, groups)):
             start = ORDINAL - sent
             bases = 0
             for d in range(OMITTED-lost+1):
@@ -161,13 +195,14 @@ def paired_children(records, submitted=None, *, prior=False):
     roots = {}
     for name, ((v, f), groups) in records.items():
         if v <= COUNT-3 and f <= CAPACITY-TAIL:
-            for drop in skips(groups):
+            for drop in omissions(f, groups):
                 roots.setdefault((v, f, drop), []).append(name)
     for child, ((v, f), groups) in records.items():
         if not (3 <= v <= COUNT and TAIL <= f <= CAPACITY):
             continue
         base = COUNT - v
-        for group, ordinal, ids, sent, remaining, lost in positions(groups, prior=prior):
+        options = positions(groups, prior=prior, hidden=mandatory(f, groups))
+        for group, ordinal, ids, sent, remaining, lost in options:
             if remaining != TAIL:
                 continue
             triple = tuple(base+x for x in ids)
@@ -176,7 +211,9 @@ def paired_children(records, submitted=None, *, prior=False):
             for root in roots.get((base, CAPACITY-f, OMITTED-lost), ()):
                 if prior and sent == 0:
                     # Separate point ranges, so no shared address is possible.
-                    if not any(last_groups(records[root][1], OMITTED-lost)):
+                    (_, total), root_groups = records[root]
+                    optional = OMITTED-lost-mandatory(total, root_groups)
+                    if not any(last_groups(root_groups, optional)):
                         continue
                 yield root, child, group, ordinal, ORDINAL-sent, triple
 
@@ -196,6 +233,7 @@ def rejected_previous(records, pairs):
             continue
         rejected.add(row)
         (_, faces), groups = records[root]
-        if start > 0 and any(last_groups(groups, faces-start)):
+        optional = faces-start-mandatory(faces, groups)
+        if start > 0 and any(last_groups(groups, optional)):
             separate.add(row)
     return rejected, separate

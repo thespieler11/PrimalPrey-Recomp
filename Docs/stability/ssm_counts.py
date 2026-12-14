@@ -64,7 +64,7 @@ def source(data):
     return (nv, nf), invalid, faces, c
 
 
-def prepare(data, faces, c):
+def prepare(data, faces, c, *, hidden_masks=None):
     """Return counts and grouped ID triples in modeled emission order."""
     kind, _, nv, nf, skins, frames, animations, groups, properties = struct.unpack_from(
         '<9h', data, 4)
@@ -81,7 +81,11 @@ def prepare(data, faces, c):
     for _ in range(frames):
         c.take(8)
         c.name()
-        c.take(groups)
+        visibility = c.take(groups)
+        if hidden_masks is not None:
+            # PreShell later appends bytes of 1, preserving all original
+            # bytes. No generated group belongs to this set of zeroes.
+            hidden_masks.add(frozenset(i for i, byte in enumerate(visibility) if not byte))
         classes = {}
         for i, xyz in enumerate(vertex.iter_unpack(c.take(nv*vertex.size))):
             if kind == 1 and not all(map(math.isfinite, xyz)):

@@ -253,3 +253,96 @@ class RejectedPreviousTests(TestCase):
                     possibilities.append(len(set(kept[-1])) == 3)
             self.assertEqual((bool(rejected), bool(separate)),
                              (bool(possibilities), any(possibilities)))
+
+
+def framed_model(vertices, sizes, masks):
+    """Artificial plain SSMO with one distinct trajectory per point."""
+    header = pack('<4s9h', b'SSMO', 1, 0, vertices, sum(sizes), 0, len(masks), 0, len(sizes), 0)
+    faces = b''.join(pack('<3h26xh2x', 0, 1, 2, g)*size for g, size in enumerate(sizes))
+    xyz = b''.join(pack('<3f', i, 0, 0) for i in range(vertices))
+    frames = b''.join(pack('<IIh', 0, 0, 0) + bytes(mask) + xyz for mask in masks)
+    return header + faces + frames + pack('<IIhhh', 2, 0, 0, 0, 0)*len(sizes)
+
+
+class FrameVisibilityTests(TestCase):
+    def test_frame_bytes_and_generated_groups(self):
+        from clip_owner import frame_views
+        from ssm_counts import prepare
+        for kind in (1, 2):
+            data = bytearray(sample(kind, 'plain', True))
+            # Both frame visibility bytes zero, original group hidden.
+            for offset in (74, 74 + 11 + (48 if kind == 1 else 24)):
+                data[offset] = 0
+            data = bytes(data)
+            _, _, faces, cursor = source(data)
+            masks = set()
+            size, shell, groups = prepare(data, faces, cursor, hidden_masks=masks)
+            self.assertTrue(shell)
+            self.assertEqual(masks, {frozenset({0})})
+            views = frame_views({'x': (size, groups)}, {'x': masks})
+            self.assertEqual(list(views.values()), [(size, [(), groups[1]])])
+
+    def test_disjoint_frames_and_charged_omissions(self):
+        from clip_owner import frame_views, owners, paired_children
+        a, b = [(0, 1, 2)], [(3, 4, 5)]
+        records = {'root': ((360, 610), [a*608, a*2]),
+                   'leaf': ((12, 22), [b*2, a*10, a*10])}
+        masks = {'root': {frozenset({1})}, 'leaf': {frozenset({1}), frozenset({2})}}
+        self.assertTrue(list(owners(records)))
+        self.assertFalse(list(owners(frame_views(records, masks))))
+        masks['leaf'].add(frozenset({0}))
+        views = frame_views(records, masks)
+        self.assertEqual(len(views), 2)
+        self.assertEqual([r[1:] for r in owners(views)], [(1, 0, 608, 1 << 360)])
+        self.assertEqual([r[2:] for r in paired_children(views, prior=True)],
+                         [(1, 0, 608, (360, 361, 362))])
+        masks['leaf'].add(frozenset())
+        self.assertEqual(len(frame_views(records, masks)), 2)
+
+    def test_possible_subsets_match_enumerated_frame_and_group_choices(self):
+        from itertools import product
+        import random
+        from clip_owner import frame_views, omissions
+        rng = random.Random(632)
+        for _ in range(200):
+            groups = [[(0, 1, 2)]*rng.randrange(7) for _ in range(6)]
+            masks = {frozenset(g for g in range(6) if rng.randrange(3) == 0)
+                     for _ in range(4)}
+            n = sum(map(len, groups))
+            expected = set()
+            for keep in product((False, True), repeat=6):
+                if not any(all(not keep[i] for i in hidden) for hidden in masks):
+                    continue
+                lost = sum(len(g) for g, use in zip(groups, keep) if not use)
+                if lost <= 4:
+                    expected.add(lost)
+            views = frame_views({'m': ((3, n), groups)}, {'m': masks})
+            self.assertEqual({d for _, visible in views.values() for d in omissions(n, visible)},
+                             expected)
+
+    def test_complete_archive_command(self):
+        from pathlib import Path
+        import hashlib
+        import json
+        import subprocess
+        import sys
+        from tempfile import TemporaryDirectory
+        import zipfile
+        with TemporaryDirectory() as path:
+            lab = Path(path)
+            for shared in (False, True):
+                masks = [(1, 0), (0, 1)] + ([(2, 255)] if shared else [])
+                files = {'root.ssm': framed_model(360, [608, 4], [(1, 0)]),
+                         'leaf.ssm': framed_model(12, [10, 10], masks)}
+                with zipfile.ZipFile(lab/'original.zip', 'w') as archive:
+                    for name, data in files.items():
+                        archive.writestr(name, data)
+                manifest = {k: hashlib.sha256(v).hexdigest().upper() for k, v in files.items()}
+                (lab/'manifest.json').write_text(json.dumps(manifest))
+                for extra in ([], ['--indices', '360', '361', '362']):
+                    out = subprocess.check_output([sys.executable, '-B',
+                         str(Path(__file__).with_name('model_counts.py')), path, *extra], text=True)
+                    self.assertIn('incomplete predictions 0', out)
+                    self.assertIn('Conditional two-visit child candidates 1', out)
+                    self.assertEqual('Conditional two-visit child candidates 0' in out, not shared)
+                    self.assertEqual(out.count('predicted IDs (360, 361, 362)'), 1 + shared)
