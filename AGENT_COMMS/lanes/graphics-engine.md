@@ -92,6 +92,10 @@ The [receiver study](../../Docs/graphics/HUNT_RECEIVERS.md) confirms that +190 a
 
 The [settings trace](../../Docs/graphics/SHADOW_QUALITY.md) links actors to parser +4288 and kind zero, statics to +4284 and kind one. Tree reaches +428C with no direct reader identified yet. Quality reaches +427C and selects CTexRen, CTex2XAARen or CTex4XAARen. Both AA paths return before resolve above 64 on either output axis. Preserve the original tier sizes. The incident uses gfx_landpop 18 via graphics +2C and setup +4, consistent with span 22. For an approved observation, verify these fields after any optional configuration handler and record the active renderer, tier and refresh count alongside frame timing.
 
+### Weather and shadow fill
+
+The [lighting trace](../../Docs/graphics/SHADOW_LIGHT.md) links getter +154 to the record at parser +254. Its +10 scalar feeds the shadow fill at 00512AC3. Capture that scalar at refresh, the active writer if known, the factor passed at 0051319A and the slot side in any future approved observation. Keep cached emission separate. A scalar of 0.25 gives fill 191 in the model, while other weather fields still vary. Compare equivalent rows before attributing any density change to Q2.
+
 ## Not verified
 
 The table models the saved 55° input. No direct dataflow from the registration to the active hunt view has been demonstrated. Upstream compensation, effective device viewport, CPU clipping/culling, transformed vertices, pointer mapping and final displayed angles remain unknown. An output-only rescale cannot produce additional world content. No patch is approved or applied.

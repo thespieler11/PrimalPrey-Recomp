@@ -41,6 +41,8 @@
 
 - Overnight · [Shadow settings](../../Docs/graphics/SHADOW_QUALITY.md) linked the four controls to parser fields and gfx_landpop to setup +4. The [held Q2 comparison](../../staged/graphics/SHADOW_Q2.md) changes one G1 config byte and preserves the wrapper hash. AA resolves skip outputs above 64 pixels on either axis. A full sweep would clear 229,376 intermediate bytes for G1 and 917,504 for Q2. Passed 110 graphics and 3 STX tests. No launch, capture, deployment or visual claim. Began tracing the +264 intensity value and the accessor for the record at +254.
 
+- Overnight · [Weather and shadow fill](../../Docs/graphics/SHADOW_LIGHT.md) traced parser +264, modeled 525,600 clock samples and checked the saved math dispatch for row weights. The constant branch spans 08:39–16:21 on every modeled day. At fill 191 and maximum scale, Q2 adds possible lookup words on 8/14, 18/30 and 36/62 interior rows for sides 16, 32 and 64. The held trial now checks lighting conditions. Passed 124 graphics and 3 STX tests. Local diagnostic only at `Docs/graphics/samples/shadow-light.png`. No game, profile application or promotion.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

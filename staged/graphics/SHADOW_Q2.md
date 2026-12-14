@@ -24,6 +24,7 @@
 ### Clint’s comparison
 
 - [ ] Follow the [90-second graphics card](PLAY_TEST.md) with G1 first, then Q2. Stop if either entry is unavailable. Keep settings and capture method identical.
+- [ ] Record in-game time and weather if visible. Match weather, light direction and camera distance. The [offline model](../../Docs/graphics/SHADOW_LIGHT.md) predicts a stable fill from 08:39 through 16:21 on all modeled days. Prefer comparable views there when available. Keep all settings fixed. If light or weather differs, mark shadow density inconclusive.
 - [ ] In a bright matched view, compare the same actor against sunlit terrain at the same apparent size. Inspect foot contact, moving limb edges and shadow density. If no comparable actor appears, report the pair as inconclusive.
 - [ ] During movement, check for crawling edges, a detached or missing shadow, rectangular borders, flicker, lag behind motion and abrupt changes with distance. Reject any regression.
 - [ ] Compare hitches and frame pacing during active shadows, including multiple actors if the same situation occurs in both runs. Retain existing approved timing records. Mark unmeasured timing as unknown.

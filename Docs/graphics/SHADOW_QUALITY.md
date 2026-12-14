@@ -25,6 +25,8 @@ The installed config would confound both shadow and distance comparisons. Use a 
 
 ### What quality changes
 
+The [lighting and row study](SHADOW_LIGHT.md) follows the fill and weight inputs to both renderers. It narrows the possible precision gain in the original three tiers and identifies time-of-day transitions to avoid in a matched comparison.
+
 At 004DC492–004DC554 the selector constructs the renderer stored at +472A0. Unrecognized selector words follow the base constructor. Q2 accepts only the reviewed change from one to two.
 
 | Selector | Constructor | RTTI name | Scale on each axis | Resolve at slot +28 |
