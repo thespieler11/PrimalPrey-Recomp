@@ -57,6 +57,11 @@ def expect(ok, why):
 VDF_TOKENS = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]|\S')
 
 
+# A private chord or desktop copy can use a mouse mode or a keyboard
+# setting without any button command. Keep the more specific labels first.
+DESKTOP_HINTS = r"SHOW_KEYBOARD|KEY_PRESS|MOUSE_BUTTON|JOYSTICK_MOUSE|XINPUT_BUTTON\s+GUIDE|KEYBOARD|MOUSE"
+
+
 def mappings(text):
     """Read the quoted KeyValues subset in the staged and stock Xbox templates."""
     expect("\0" not in text, "Unexpected NUL in VDF")
@@ -123,8 +128,7 @@ def check_candidate(data):
         # contain useful locations. Never print the contents of a private file.
         hits = []
         for number, line in enumerate(text.splitlines(), 1):
-            match = re.search(r"SHOW_KEYBOARD|KEY_PRESS|MOUSE_BUTTON|JOYSTICK_MOUSE|"
-                              r"XINPUT_BUTTON\s+GUIDE|CHORD|LONG_PRESS|DOUBLE_PRESS", line, re.I)
+            match = re.search(DESKTOP_HINTS + r"|CHORD|LONG_PRESS|DOUBLE_PRESS", line, re.I)
             if match:
                 hits.append(f"{match[0].upper()} on line {number}")
         if hits:

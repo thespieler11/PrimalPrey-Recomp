@@ -5,13 +5,13 @@ from pathlib import Path
 import re
 import sys
 
-from check_layout import GROUPS, VDF_TOKENS, check_candidate, expect
+from check_layout import DESKTOP_HINTS, GROUPS, VDF_TOKENS, check_candidate, expect
 
 # Output only fixed labels. Never print private titles, paths, keys or command arguments.
 SOURCES = {key for _, _, inputs in GROUPS.values() for key in inputs} | {"button_guide"}
 ACTIVATORS = {"full_press", "double_press", "long_press", "chord", "chorded_press",
               "start_press", "release_press"}
-COMMANDS = re.compile(r"SHOW_KEYBOARD|KEY_PRESS|MOUSE_BUTTON|JOYSTICK_MOUSE|XINPUT_BUTTON\s+GUIDE", re.I)
+COMMANDS = re.compile(DESKTOP_HINTS, re.I)
 
 
 def label(stack, parent, allowed):

@@ -157,6 +157,32 @@ class LayoutTests(unittest.TestCase):
             text = self.layout.replace(f'"{key}" "', f'"{key}" "SHOW_KEYBOARD PRIVATE ')
             self.assertEqual(inspect(text.encode()), (16, []))
 
+    def test_keyboard_and_mouse_text_in_other_modes(self):
+        for hint, token in (
+            ("mouse", "MOUSE"), ("mouse_region", "MOUSE"), ("gyro_mouse", "MOUSE"),
+            ("mouse_wheel", "MOUSE"), ("relative_mouse", "MOUSE"), ("show keyboard", "KEYBOARD"),
+            ("virtual_keyboard", "KEYBOARD"), ("toggle_KEYBOARD", "KEYBOARD"),
+        ):
+            for old in ('"xinput_button select"', '"xinput_button start"', '"joystick_move"'):
+                text = self.layout.replace(old, f'"{hint} PRIVATE"', 1)
+                number = text[:text.index(hint)].count("\n") + 1
+                data = text.replace("\n", "\r\n").encode("utf-8-sig")
+                path = Mock()
+                path.read_bytes.return_value = data
+                out = io.StringIO()
+                with self.subTest(hint=hint, old=old), redirect_stdout(out):
+                    self.assertEqual(inspect_copy(path), 2)
+                    self.assertIn(f"line {number} ", out.getvalue())
+                    self.assertIn(token, out.getvalue())
+                    self.assertNotIn("PRIVATE", out.getvalue())
+                    with self.assertRaisesRegex(ValueError, f"{token} on line {number}") as error:
+                        check_candidate(data)
+                    self.assertNotIn("PRIVATE", str(error.exception))
+        for key in ("name", "title", "description", "game"):
+            text = self.layout.replace(f'"{key}" "', f'"{key}" "keyboard and mouse PRIVATE ')
+            self.assertEqual(inspect(text.encode()), (16, []))
+            check_candidate(text.encode())
+
     def test_chord_privacy_and_format(self):
         text = self.layout.replace('"button_menu"', '"personal name"').replace(
             '"xinput_button select"', '"key_press PRIVATE" "binding" "mouse_button LEFT"')
