@@ -15,6 +15,8 @@
 
 - Overnight · [Setup and depth](../../Docs/graphics/HUNT_SETUP.md) traces the scale setter and default span. Both hunt headers imply spacing 256 on this path. At span 22 none of the 75/96 modeled 16:9 losses touched the original level slice. The wider 3440×1440 slice needed an extra cell in one view. ENGINE has the position and yaw for cross-check. No deployment.
 
+- Overnight · Repeated the level-camera check at eight edge and corner positions. The old list missed part of the wider slice in 3/192 modeled 3440×1440 cases. The ordered union missed none. Reproduce with `hunt_setup.py` and `--edges`.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.

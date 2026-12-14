@@ -1,11 +1,19 @@
 import unittest
 
-from hunt_setup import HEADER, compatible, far_values, footprint, map_geometry, setup_span
+from hunt_setup import HEADER, compatible, far_values, footprint, map_geometry, positions, setup_span
 from hunt_sampling import list_slots
 from hunt_view import tiles
 
 
 class SetupTests(unittest.TestCase):
+    def test_edge_positions_include_all_corners(self):
+        points = positions((64, 32), True)
+        self.assertEqual(len(set(points)), 8)
+        self.assertNotIn((32.25, 16.75), points)
+        for x in (.25, 63.25):
+            for z in (.75, 31.75):
+                self.assertIn((x, z), points)
+
     def test_span_against_signed_multiply_and_shift(self):
         for raw in range(256):
             numerator = raw*30

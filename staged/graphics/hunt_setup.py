@@ -51,12 +51,19 @@ def footprint(half_angle, near, far, spacing):
     return [(-a*slope, a), (-b*slope, b), (b*slope, b), (a*slope, a)]
 
 
-def probe(direction, view, span, size, spacing, near, far):
+def positions(size, edges):
+    w, h = size
+    if edges:
+        return [(x+.25, z+.75) for x in (0, w//2, w-1) for z in (0, h//2, h-1)
+                if (x, z) != (w//2, h//2)]
+    return [(w//2+dx, h//2+dz) for dx, dz in ((0., 0.), (.25, .75), (.5, .5), (.99, .01))]
+
+
+def probe(direction, view, span, size, spacing, near, far, edges=False):
     reference = footprint(view.fov/2, near, far, spacing)
     target = footprint(view.half_angle, near, far, spacing)
     w, h = size
-    for dx, dz in ((0., 0.), (.25, .75), (.5, .5), (.99, .01)):
-        origin = (w//2 + dx, h//2 + dz)
+    for origin in positions(size, edges):
         for yaw in range(0, 360, 15):
             args = (span, size, origin, yaw)
             old = sample_grid(direction, view.fov, *args)
@@ -89,6 +96,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("dump", type=Path)
+    parser.add_argument("--edges", action="store_true", help="sample four corners and four edge midpoints")
     args = parser.parse_args()
     scale, default = constants(verify_image(args.image))
     hunts = set()
@@ -111,9 +119,10 @@ def main():
     direction = Direction(args.dump)
     for size, spacing in sorted(hunts):
         print("Level camera diagnostic", size, "spacing", spacing, "default span", span)
-        print("Aspect  cases /96 with losses | in original slice | old gaps | target gaps before | after union")
+        count = 24*len(positions(size, args.edges))
+        print(f"Aspect  cases /{count} with losses | in original slice | old gaps | target gaps before | after union")
         for aspect in (REF, 16/10, 16/9, 2560/1080, 3440/1440, 32/9):
-            cases = probe(direction, View(fov, aspect), span, size, spacing, near, far)
+            cases = probe(direction, View(fov, aspect), span, size, spacing, near, far, args.edges)
             print(f"{aspect:.3f}", *(sum(n > 0 for n in column) for column in zip(*cases)))
 
 

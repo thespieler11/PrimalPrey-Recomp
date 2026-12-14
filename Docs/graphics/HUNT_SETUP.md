@@ -36,6 +36,10 @@ Use the [discrete sweep](HUNT_SAMPLING.md) with the same four subcell positions 
 
 For both intermediate ultrawide sizes the sole gap is cell (35,37) at grid position (32.25,32.75) with yaw 345°. That is a synthetic inspection case for ENGINE. No overlap failure was found in the old slice with the old list. The combined list preserves the old order and adds unseen IDs. These counts give no reason to change depth limits or reduce distance, texture quality or object density.
 
+### Edge and corner check
+
+The second sweep takes X from 0.25, 32.25 and 63.25, and Z from 0.75, 32.75 and 63.75. Exclude the center pair. The resulting eight positions and 24 headings give 192 cases, including views looking out of the map. Only cells within the grid count. The reference list covered its own clipped slice in every case. For the wider slice the old list missed coverage in 0 cases at 16:10 and 16:9, 3 each at 2560×1080 and 3440×1440, and 133 at 32:9. The ordered union missed none. This probe uses positions inside boundary cells and does not test a camera outside the grid.
+
 ### Reproduction
 
 After the lane gaming check returns `NOT_GAMING`, run from the lane root. The tools use the Python standard library and read only local inputs. They do not load executable code or write to the game.
@@ -44,6 +48,7 @@ After the lane gaming check returns `NOT_GAMING`, run from the lane root. The to
 $exe = 'H:\Primal Prey Recomp\Primal Prey\PrimalPrey.exe'
 $dump = 'H:\Primal Prey Recomp\Lab\incidents\20261213-161014\PrimalPrey.exe.160164.dmp'
 python -B staged/graphics/hunt_setup.py $exe $dump
+python -B staged/graphics/hunt_setup.py $exe $dump --edges
 python -B staged/graphics/hunt_sampling.py $exe $dump --span 22
 python -B staged/graphics/test_hunt_setup.py -v
 ```
