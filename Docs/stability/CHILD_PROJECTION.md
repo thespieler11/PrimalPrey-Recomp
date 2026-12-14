@@ -10,6 +10,22 @@
 - For a match, `0050AA1C–3C` writes −2 to the selected child's status location and to child +94. The status address depends on the type at +10. The later root path at `0050AAAF–CE` selects the corresponding location and requires −1. A child retaining −2 skips this root path.
 - At `0050AB4C–60` the selected root receives the table size at +228 and +22C. It is the record pushed at `0050ABA0`. The image table at `005FCE24` begins 64, 32, 16, 8 decimal. The [initializer review](VERTEX_PRODUCER.md) identifies the first three surface classes.
 
+### What writes the dimensions before recursion?
+
+**The allocation paths initialize status, and the append path fills the source fields. Neither reviewed sequence supplies dimensions for a new child.** Run [the image checker](CLIP_IMAGE.md) with `--trace` for the relevant windows. Capstone and Ghidra agreed on all 13 constructor and 156 gate/append instruction starts. Offsets in the table are inclusive and hexadecimal.
+
+| Stage | What the image shows |
+| --- | --- |
+| Allocate | `004F3630–369F` and `0050D24C–D2BA` request AF04 bytes through `0059AACE` (MFC42 ordinal 823). The first four bytes hold 50 hex. The remaining AF00 bytes fit 80 records of 230 hex. Both paths publish the address after the count at receiver +47294. |
+| Construct | `0059B21E–37` calls the supplied routine with the current record in ECX and advances by the stride. The routine at `00513CA0–E2` writes +78..+8B and +20C..+21F only. After construction the loops advance by 230 **before** storing −1 at displacement −19C, selecting +94 of each record. |
+| Reset | The path to the recorded outer return calls `004FE420` at `0050A2BC`, then reaches the shadow pass call at `0050A2F1` after intervening work. The reset zeroes eight receiver counters including +47330. It does not clear the array. |
+| Append | `00502E11–1A` skips the append when the signed count is already 80 or more. `00502E20–00503072` builds the record at base + count × 230. The indexed stores cover +00..+11, +14..+77 and +98..+9B, including a 16-dword forward copy starting at +14. The last store increments the receiver count. |
+| Select | Child resolution marks status −2 before the root scan. Only the root path through `0050AB53/60` writes the two sizes here. The recursive projection reads the child's final eight bytes, +228..+22F. |
+
+[Store coverage](clip_records.py) counts 40 constructor bytes and 122 append bytes. The checker uses the manually reviewed register roles for these two straight-line blocks. It checks the forward copy separately and excludes the receiver count. It does not track aliases across calls.
+
+There are two different histories to investigate. A reused slot last sized by a normal root could retain 16, 32 or 64. This could affect clipping on a smaller parent but fails the six-word magnitude test below. A slot never sized as a root has no dimension guarantee from these sequences. Zero-filled storage also fails the magnitude test. The imported allocator, any other initialization and the slot's previous occupants are unknown. **This is a gap in the observed initialization path, not proof of a bad runtime value.**
+
 ### Three consumers of the list
 
 | Pass | Child condition in this image |

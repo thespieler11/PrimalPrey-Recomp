@@ -17,6 +17,10 @@
 - [Checked all three edge calls](../../Docs/stability/CLIP_REPLAY.md#edge-order-rules-out-equality-without-relying-on-the-setter) and the rotating scratch addresses. With stable state, equality at X₂ would fault a call earlier. The observed edge requires U < X₂ even without the odd-limit formula. All 32 tests passed, including 2,058 boundary cases for edge order.
 - [Bounded the gather](../../Docs/stability/VERTEX_PRODUCER.md#mac-follow-up-on-the-three-gather-addresses) with the recorded candidate bases. Signed local indices plus a cursor in [0,372] cannot reach the face allocation. For each pair, all 2,983 overlapping byte offsets exclude a match of two or more bytes inside an intact ordinary array. Under the documented stride and unchanged copies, an index-only explanation needs three distinct out-of-range indices. All 35 tests passed.
 
+### Turn 3
+
+- Resumed at `0710bf0` on `mac/stability`. The untracked manager inbox identifies the private EXE. Rechecked its full digest. [Record lifetime](../../Docs/stability/CHILD_PROJECTION.md#what-writes-the-dimensions-before-recursion) shows two allocation sequences, a counter reset and an append path. Constructor and append writes cover 40 and 122 record bytes respectively, leaving both child dimensions untouched. Capstone and Ghidra agreed on 145 helper, 13 constructor and 156 queue instruction starts. The read-only import was discarded. All 38 tests passed.
+
 ## Not verified
 
 Ghidra native ARM decompilation was unavailable. The independent decoder and P-code check succeeded. No local dump or heap. Actual child dimensions, conversion results and face indices remain unknown. The fitted example supplies no runtime evidence. No game launch, patch or gameplay evidence.

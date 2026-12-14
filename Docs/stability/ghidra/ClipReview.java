@@ -11,6 +11,20 @@ public class ClipReview extends GhidraScript {
     private static final Set<Integer> DETAIL = Set.of(
         0x528d21, 0x528db3, 0x528dc2, 0x528dca, 0x528ddc, 0x528ddf);
 
+    private void reviewBlock(String label, int pc, int end) throws Exception {
+        disassemble(toAddr(pc));
+        int count = 0;
+        while (pc < end) {
+            Instruction insn = getInstructionAt(toAddr(pc));
+            if (insn == null) throw new IllegalStateException("Missing boundary " + toAddr(pc));
+            println(label + " " + insn.getAddress() + " " + insn);
+            pc += insn.getLength();
+            count++;
+        }
+        if (pc != end) throw new IllegalStateException("Review extent for " + label);
+        println("Complete " + label + " with " + count + " instructions");
+    }
+
     @Override
     public void run() throws Exception {
         if (!BUILD.equalsIgnoreCase(currentProgram.getExecutableSHA256()) ||
@@ -32,6 +46,8 @@ public class ClipReview extends GhidraScript {
         }
         if (pc != 0x528e63 || count != 145) throw new IllegalStateException("Review helper extent");
         println("Complete helper with " + count + " instructions");
+        reviewBlock("Constructor", 0x513ca0, 0x513ce3);
+        reviewBlock("Queue", 0x502dcc, 0x503073);
         println("Not verified");
         println("Runtime inputs, taken branches and execution history");
         println("Assumptions");

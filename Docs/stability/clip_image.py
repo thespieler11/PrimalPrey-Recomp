@@ -15,6 +15,7 @@ from capstone.x86_const import (
 import pefile
 
 from clip_flags import trace_flags
+from clip_records import check_records
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT = ROOT.parent.parent / 'PP-bin' / 'PrimalPrey.exe'
@@ -39,6 +40,13 @@ WINDOWS = (
     ('vertical helper through upper coordinate copies', 0x528FE0, 0x529112),
     ('fill frame and call', 0x529457, 0x529473),
     ('gather and ordinal advance', 0x529933, 0x529A79),
+    ('first record allocation and status loop', 0x4F3630, 0x4F36A1),
+    ('second record allocation and status loop', 0x50D24C, 0x50D2BC),
+    ('constructor loop', 0x59B21E, 0x59B239),
+    ('record constructor', 0x513CA0, 0x513CE3),
+    ('receiver count reset', 0x4FE420, 0x4FE453),
+    ('reset and shadow pass calls', 0x50A2BA, 0x50A2F6),
+    ('queue gate and record append', 0x502DCC, 0x503073),
     ('child lookup by record key', 0x50A813, 0x50A846),
     ('child list and shadow status', 0x50A9F2, 0x50AA47),
     ('root eligibility, dimension stores and dispatch', 0x50AAAF, 0x50ABA9),
@@ -175,6 +183,7 @@ def inspect_image(pe, data, trace):
             if stop < end:
                 print(f'Undecoded tail {stop:08X}..{end-1:08X}')
 
+    check_records(decode)
     helper = decode(0x528CB0, 0x528E63)
     if len(helper) != 145 or helper[-1].address + helper[-1].size != 0x528E63:
         raise ValueError('Review helper extent')
