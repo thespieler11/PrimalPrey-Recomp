@@ -3,6 +3,7 @@
 #include "sdl_pad.hpp"
 #include "controls_menu.hpp"
 #include "diagnostic_sdl.hpp"
+#include "trial_picker.hpp"
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -388,6 +389,52 @@ void exercise(Monitor& monitor) {
 }
 
 #ifdef _WIN32
+void recordPicked(Monitor& monitor, bool useSDL) {
+    using Clock = std::chrono::steady_clock;
+    std::unique_ptr<DiagnosticSDL> session;
+    if (useSDL) session = std::make_unique<DiagnosticSDL>(true);
+    SDLTrialPads handles;
+    TrialPicker picker(useSDL ? Backend::SDL3 : Backend::XInput);
+    auto previous = Clock::now();
+    auto end = previous + std::chrono::seconds(10);
+    int step = 0;
+    do {
+        std::vector<PadSource> samples;
+        if (useSDL) {
+            SDL_UpdateGamepads();
+            SDL_Event event{};
+            while (SDL_PollEvent(&event)) {
+                picker.observe(event);
+                monitor.handleEvent(event);
+            }
+            int count = 0;
+            std::unique_ptr<SDL_JoystickID, decltype(&SDL_free)> ids(SDL_GetGamepads(&count), SDL_free);
+            require(ids != nullptr && count <= 4, "Expected up to four SDL endpoints");
+            samples = handles.read(ids.get(), count);
+        } else {
+            for (DWORD slot = 0; slot < XUSER_MAX_COUNT; ++slot) {
+                const auto pad = readXInput(slot);
+                if (pad.connected) samples.push_back({{Backend::XInput, static_cast<std::uint32_t>(slot)}, pad});
+            }
+        }
+        const auto chosen = picker.update(samples);
+        const auto now = Clock::now();
+        if (chosen) {
+            const auto& source = samples[*chosen];
+            if (!step) {
+                monitor.pin(source.device);
+                end = now + std::chrono::seconds(5);
+                previous = now;
+            }
+            monitor.sample(source.pad, static_cast<int>(samples.size()), step++, picker.phase(),
+                           std::chrono::duration<float>(now - previous).count());
+            previous = now;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    } while (Clock::now() < end);
+    require(step > 0, "No isolated South press and release within ten seconds");
+}
+
 void live(Monitor& monitor, bool useSDL, int selected) {
     // Pin the first responding slot or the explicitly requested ordinal for this run.
     // No virtual input is created here. An OS-visible device may itself be emulated.
@@ -449,9 +496,10 @@ int main(int argc, char** argv) {
         require(record ? argc == (fixture ? 4 : 5) : (argc <= (fixture ? 3 : 4)),
                 "Expected [new.png [device]] or --record directory [device required for live]");
         int selected = sdl ? 0 : -1;
-        if (!fixture && (record || argc == 4)) {
+        const bool pick = record && !fixture && std::string(argv[4]) == "pick";
+        if (!fixture && !pick && (record || argc == 4)) {
             const std::string id = argv[argc - 1];
-            require(id.size() == 1 && id[0] >= '0' && id[0] <= '3', "Expected a device index 0-3");
+            require(id.size() == 1 && id[0] >= '0' && id[0] <= '3', "Expected a device index 0-3 or pick with --record");
             selected = id[0] - '0';
         }
 #else
@@ -463,6 +511,7 @@ int main(int argc, char** argv) {
                         record ? &*recording : nullptr);
         if (fixture) exercise(monitor);
 #ifdef _WIN32
+        else if (pick) recordPicked(monitor, sdl);
         else live(monitor, sdl, selected);
         if (!record && argc >= 3)
             capture(argv[2], monitor.source, monitor.peak, monitor.received, monitor.edges, monitor.pauses);

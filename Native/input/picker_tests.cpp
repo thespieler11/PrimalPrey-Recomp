@@ -1,6 +1,10 @@
 #include "controller_picker.hpp"
 #include "controls_menu.hpp"
 #include "xinput_pad.hpp"
+#ifdef PREY_INPUT_SDL
+#include "diagnostic_sdl.hpp"
+#include "trial_picker.hpp"
+#endif
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -89,11 +93,84 @@ void pick(Backend backend) {
     poll(buttons(0));
     CHECK(session.update(second, buttons(south), .016f).gameplay.pressed[index(Action::LegacyQ)]);
 }
+#ifdef PREY_INPUT_SDL
+template<class F> void refused(F check) {
+    try { check(); } catch (const std::runtime_error&) { return; }
+    throw std::runtime_error("Ambiguous trial accepted");
+}
+
+void trial() {
+    DiagnosticSDL owner(true);
+    owner.attach();
+    DiagnosticPad second;
+    second.attach();
+    const SDL_JoystickID ids[] = {owner.virtualId, second.virtualId};
+    SDLTrialPads handles;
+    auto read = [&](bool a, bool b) {
+        for (int i = 0; i < 2; ++i) {
+            auto* j = SDL_GetGamepadJoystick(i ? second.device : owner.device);
+            CHECK(j && SDL_IsJoystickVirtual(SDL_GetJoystickID(j)));
+            CHECK(SDL_SetJoystickVirtualButton(j, SDL_GAMEPAD_BUTTON_SOUTH, i ? b : a));
+            for (int axis : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+                CHECK(SDL_SetJoystickVirtualAxis(j, axis, SDL_JOYSTICK_AXIS_MIN));
+        }
+        SDL_UpdateGamepads();
+        return handles.read(ids, 2);
+    };
+    TrialPicker duplicate(Backend::SDL3);
+    CHECK(!duplicate.update(read(false, false)));
+    refused([&] { duplicate.update(read(true, true)); });
+    TrialPicker picker(Backend::SDL3);
+    CHECK(!picker.update(read(false, false)));
+    CHECK(!picker.update(read(false, true)));
+    CHECK(picker.update(read(false, false)) == 1);
+    CHECK(std::string(picker.phase()) == "sdl_1");
+    CHECK(picker.update(read(false, true)) == 1);
+    refused([&] { picker.update(read(true, true)); });
+    auto samples = read(false, false);
+    for (auto value : {&samples[0].pad.left.x, &samples[0].pad.right.y, &samples[0].pad.rt}) {
+        *value = .6f;
+        refused([&] { picker.update(samples); });
+        *value = 0;
+    }
+    SDL_Event event{};
+    event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    event.gbutton.which = second.virtualId;
+    picker.observe(event);
+    event.gbutton.which = owner.virtualId;
+    refused([&] { picker.observe(event); });
+    for (auto type : {SDL_EVENT_GAMEPAD_REMOVED, SDL_EVENT_GAMEPAD_REMAPPED,
+                      SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED}) {
+        event.type = type;
+        refused([&] { picker.observe(event); });
+    }
+    const SDL_JoystickID reversed[] = {ids[1], ids[0]};
+    refused([&] { handles.read(reversed, 2); });
+    second.close();
+    refused([&] { picker.update(handles.read(ids, 2)); });
+
+    TrialPicker slots(Backend::XInput);
+    std::vector<PadSource> pads{{{Backend::XInput, 0}, buttons(0)}, {{Backend::XInput, 3}, buttons(0)}};
+    CHECK(!slots.update(pads));
+    pads[1].pad = buttons(xinputMasks[index(Control::South)]);
+    CHECK(!slots.update(pads));
+    pads[1].pad = buttons(0);
+    CHECK(slots.update(pads) == 1 && std::string(slots.phase()) == "slot_3");
+    pads[1].device.id = 2;
+    refused([&] { slots.update(pads); });
+    pads.pop_back();
+    refused([&] { slots.update(pads); });
+}
+#endif
 } // namespace
 
 int main() try {
     pick(Backend::XInput);
     pick(Backend::SDL3);
+#ifdef PREY_INPUT_SDL
+    trial();
+    std::cout << "Two SDL virtual endpoints and sparse synthetic XInput slots passed\n";
+#endif
     std::cout << "Selection and reconfirmation passed on both synthetic device lists\n";
     return 0;
 } catch (const std::exception& e) {

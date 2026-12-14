@@ -26,9 +26,11 @@ The [SDL session fixture](CONTROLLER_SESSION.md) recovered short Select and Star
 
 [Stick tests](../../Native/input/test_sticks.py) exercised synthetic XInput and SDL recordings at three sample intervals including the 50 ms ceiling. The CLI accepted two synthetic sweeps and rejected swapped recordings and an archived virtual trace used in place of live evidence.
 
+[Selection tests](../../Native/input/picker_tests.cpp) opened two local SDL virtual gamepads in one process. The second controller was selected on south release. Mirrored responses, secondary button or analog activity, a changed device list and detachment failed the trial checks. Synthetic XInput fields preserved slot 3 when only slots 0 and 3 responded.
+
 ## Not verified
 
-Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. No original game input or stability claim.
+Physical identity, which device Clint intends, deliberate live travel, simultaneous live triggers, hardware disconnect, Steam routing and on-screen keyboard behavior are unverified. Two enumerated endpoints could include emulated devices. Polling intervals vary and can miss short taps. This monitor does not inspect desktop content. Only an eyes-on check establishes keyboard visibility. The Windows shortcut loop and physical controller selection have no Mac verification. No original game input or stability claim.
 
 ## Assumptions
 
@@ -62,14 +64,18 @@ For a specific live device append a zero-based XInput slot or SDL enumeration in
 
 ### Private shortcut recording
 
-For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory and a confirmed slot or ordinal (0–3). The numbers here are examples. Use the same shortcut and arguments for each of the five launches.
+For the lead after approval, set the private monitor shortcut's launch options to one of these forms. Substitute an existing disposable output directory. Use `pick` to select the pad by button, or a confirmed slot or ordinal (0–3) to pin it by number. The numbers here are examples. Use the same shortcut and arguments for each of the five launches.
 
 ```text
+--xinput --record "H:\Controls Trials" pick
+--sdl --record "H:\Controls Trials" pick
 --xinput --record "H:\Controls Trials" 1
 --sdl --record "H:\Controls Trials" 0
 ```
 
-Each launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete run. SDL recording aborts on a selected-device removal, remap or Steam handle change event. It also aborts if a queued Select or Start down or up contradicts the next snapshot. This includes a tap completed between samples. Repeat more slowly. The CSV remains a snapshot record. XInput has no event cross-check here. Reconfirm the device and layout before starting a fresh trial. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
+With `pick`, connect the intended pad before launch. Release every button, wait a moment, then deliberately press and release only the south face button (A on Xbox) within ten seconds. The five-second trial begins on release. Leave about half a second at neutral before the test input. No input from the selection press is routed to the session. Use one backend per set. A missing selection, ambiguous press, more than four endpoints, changed trial roster or sampled buttons, stick movement outside default deadzones or triggers at .40 or higher on another endpoint abort the run. SDL also rejects another pad's button-down event during recording. If the run fails, inspect the device list and mapping before retrying. Do not bypass an ambiguous result by guessing a number.
+
+The numeric mode skips selection and observes only the pinned pad for actions. Neither mode establishes physical identity or rules out activity between samples. Each successful launch records five seconds into a new `pad-<Unix milliseconds>` subdirectory. It refuses a directory collision. Use only the completed `input.csv`. A leftover `input.partial` indicates an incomplete run. SDL recording aborts on a selected-device removal, remap or Steam handle change event. It also aborts if a queued Select or Start down or up contradicts the next snapshot. This includes a tap completed between samples. Repeat more slowly. The CSV remains a snapshot record. XInput has no event cross-check here. Reconfirm the device and layout before starting a fresh trial. Record the directory name and keyboard observation after each trial. No stdout redirection or PNG path is needed. Restore the prior shortcut options after testing.
 
 The extra columns identify the pinned slot or SDL instance within this run, pressed and held session actions in hex, pause request and pause latch, and numeric menu and wheel state. An SDL ordinal is an enumeration position. The instance ID may change between runs. No session output is sent to a game or Steam. For a headless Mac check use `pad_monitor --virtual --record <existing-directory>` in the SDL build, with no index.
 

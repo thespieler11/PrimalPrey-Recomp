@@ -1,0 +1,89 @@
+#pragma once
+#include "controller_picker.hpp"
+#include "sdl_pad.hpp"
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace pp::input {
+
+// Diagnostic only. Hold one reference per SDL endpoint through selection
+// and recording. The host sends only the chosen pad to the session.
+class SDLTrialPads {
+public:
+    std::vector<PadSource> read(const SDL_JoystickID* ids, int count) {
+        if (pads_.empty()) {
+            for (int i = 0; i < count; ++i) {
+                Handle handle(SDL_OpenGamepad(ids[i]), SDL_CloseGamepad);
+                if (!handle) throw std::runtime_error("Could not open an SDL trial endpoint");
+                pads_.push_back(std::move(handle));
+            }
+        }
+        if (static_cast<int>(pads_.size()) != count)
+            throw std::runtime_error("SDL device count changed during trial");
+        std::vector<PadSource> samples;
+        for (int i = 0; i < count; ++i) {
+            auto* pad = pads_[i].get();
+            if (SDL_GetGamepadID(pad) != ids[i])
+                throw std::runtime_error("SDL device order changed during trial");
+            samples.push_back({{Backend::SDL3, ids[i]}, readSDL(pad)});
+        }
+        return samples;
+    }
+private:
+    using Handle = std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>;
+    std::vector<Handle> pads_;
+};
+
+// Fail the trial on ambiguity. Other pads are observed for duplicate input,
+// never used as alternate sources of actions.
+class TrialPicker {
+public:
+    explicit TrialPicker(Backend backend) : picker_(backend) {}
+
+    std::optional<std::size_t> update(const std::vector<PadSource>& pads) {
+        if (pads.size() > 4) throw std::runtime_error("Trial supports at most four endpoints");
+        for (const auto& source : pads)
+            if (!source.pad.connected) throw std::runtime_error("Disconnected trial endpoint");
+        if (!chosen_) {
+            const auto result = picker_.update(pads);
+            if (picker_.ambiguous())
+                throw std::runtime_error("Ambiguous selection. Check for mirrored pads and press only South.");
+            if (!result) return {};
+            for (std::size_t i = 0; i < pads.size(); ++i) {
+                roster_.push_back(pads[i].device);
+                if (pads[i].device.id == result->id) chosen_ = i;
+            }
+            const bool sdl = result->backend == Backend::SDL3;
+            phase_ = (sdl ? "sdl_" : "slot_") + std::to_string(sdl ? *chosen_ : result->id);
+        }
+        if (pads.size() != roster_.size()) throw std::runtime_error("Device count changed during trial");
+        for (std::size_t i = 0; i < pads.size(); ++i) {
+            if (pads[i].device.backend != roster_[i].backend || pads[i].device.id != roster_[i].id)
+                throw std::runtime_error("Device changed during trial");
+            if (i == *chosen_) continue;
+            const auto& p = pads[i].pad;
+            if (p.buttons.any() || std::hypot(p.left.x, p.left.y) > .20f ||
+                std::hypot(p.right.x, p.right.y) > .16f || !TriggerSettings{}.released(p.lt, p.rt))
+                throw std::runtime_error("Another controller active during trial");
+        }
+        return chosen_;
+    }
+    void observe(const SDL_Event& event) const {
+        if (event.type == SDL_EVENT_GAMEPAD_REMOVED || event.type == SDL_EVENT_GAMEPAD_REMAPPED ||
+            event.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
+            throw std::runtime_error("SDL endpoint changed during selection or trial");
+        if (chosen_ && event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+            event.gbutton.which != roster_[*chosen_].id)
+            throw std::runtime_error("Another controller sent a button event during trial");
+    }
+    const char* phase() const { return phase_.c_str(); }
+private:
+    ControllerPicker picker_;
+    std::optional<std::size_t> chosen_;
+    std::vector<Device> roster_;
+    std::string phase_;
+};
+
+} // namespace pp::input
