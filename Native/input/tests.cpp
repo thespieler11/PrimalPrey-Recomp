@@ -400,6 +400,47 @@ void originalDesktopKeys() {
     CHECK(idle(crossed) && !crossed.requestPause && mapper.neutral());
 }
 
+void desktopRecovery() {
+    DesktopProfile profile;
+    profile.mapping.bindings[index(Control::F1)] = Action::Settings;
+    DesktopSession input(profile);
+    unsigned trials = 0, missed = 0;
+    for (auto held = index(Control::W); held < index(Control::Count); ++held) {
+        for (auto key : {Control::Esc, Control::F1}) {
+            Buttons entry;
+            entry.set(held).set(index(key));
+            input.begin(entry);
+            input.button(key, true); // duplicate down from entry
+            CHECK(idle(input.update(0)) && !input.armed() && input.active());
+            input.button(key, false);
+            input.button(key, true, true); // stale repeat
+            input.motion(5, 6);
+            input.button(Control::Tab, true);
+            input.button(key, true);
+            input.button(key, false);
+            const auto f = input.update(.01f);
+            ++trials;
+            if (!f.requestPause || f.pressed.count() != 1 || f.held != f.pressed ||
+                !f.pressed[index(key == Control::Esc ? Action::Pause : Action::Settings)] ||
+                f.movement.x || f.movement.y || f.lookDegrees.x || f.lookDegrees.y || input.active()) ++missed;
+        }
+    }
+    std::cout << "Desktop recovery: " << trials << " trials, " << missed << " missed shortcuts\n";
+    CHECK(trials == 74 && !missed);
+    for (auto first : {Control::F1, Control::Esc}) {
+        input.begin({});
+        input.button(first, true);
+        input.button(first == Control::F1 ? Control::Esc : Control::F1, true);
+        const auto both = input.update(0);
+        CHECK(both.requestPause && both.pressed.count() == 1 && both.pressed[index(Action::Settings)]);
+    }
+    input.begin({});
+    input.button(Control::Esc, true);
+    input.stop();
+    input.begin({});
+    CHECK(idle(input.update(0)) && input.armed());
+}
+
 void desktopLook() {
     DesktopProfile p;
     p.mapping.mouseDegreesPerCount = .25f;
@@ -548,6 +589,21 @@ void desktopWindow() {
     key(SDL_SCANCODE_ESCAPE, true);
     key(SDL_SCANCODE_ESCAPE, false);
     CHECK(tick().requestPause && !input.active());
+    held.reset();
+    held.set(SDL_SCANCODE_ESCAPE);
+    input.begin(held, SDL_BUTTON_LMASK);
+    key(SDL_SCANCODE_ESCAPE, false, 8);
+    key(SDL_SCANCODE_ESCAPE, true);
+    CHECK(idle(tick()) && !input.armed() && input.active());
+    key(SDL_SCANCODE_ESCAPE, false);
+    key(SDL_SCANCODE_ESCAPE, true, 7, true);
+    key(SDL_SCANCODE_ESCAPE, true, 8);
+    CHECK(idle(tick()) && !input.armed() && input.active());
+    key(SDL_SCANCODE_ESCAPE, true);
+    key(SDL_SCANCODE_ESCAPE, false);
+    f = tick();
+    CHECK(f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Pause)] && !input.active());
+    std::cout << "SDL desktop ignored repeats and other windows, then paused with the mouse held\n";
 }
 #endif
 
@@ -745,6 +801,7 @@ int main() {
     desktopEvents();
     originalDesktopKeys();
     desktopLook();
+    desktopRecovery();
 #ifdef PREY_INPUT_SDL
     desktopWindow();
 #endif

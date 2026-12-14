@@ -530,6 +530,28 @@ void virtualHost() {
     CHECK(!tick() && host.paused());
     press(SDL_GAMEPAD_BUTTON_SOUTH, false);
     CHECK(!tick() && host.paused());
+    // A held Confirm must neither block a fresh pair nor resume again.
+    for (auto first : {SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_INVALID}) {
+        press(SDL_GAMEPAD_BUTTON_SOUTH, true);
+        CHECK(!tick() && !host.paused());
+        const auto held = tick();
+        CHECK(held && held->gameplay.pressed.none() && held->gameplay.held.none());
+        if (first != SDL_GAMEPAD_BUTTON_INVALID) {
+            press(first, true);
+            const auto interim = tick();
+            if (first == SDL_GAMEPAD_BUTTON_START) CHECK(!interim && host.paused());
+            else CHECK(interim && interim->gameplay.pressed.none() && !host.paused());
+        }
+        if (first != SDL_GAMEPAD_BUTTON_BACK) press(SDL_GAMEPAD_BUTTON_BACK, true);
+        if (first != SDL_GAMEPAD_BUTTON_START) press(SDL_GAMEPAD_BUTTON_START, true);
+        press(SDL_GAMEPAD_BUTTON_START, false);
+        press(SDL_GAMEPAD_BUTTON_BACK, false);
+        CHECK(!tick() && host.paused() && host.menu().page() == Page::Pause);
+        CHECK(!tick() && host.paused() && host.menu().row() == index(PauseRow::Resume));
+        press(SDL_GAMEPAD_BUTTON_SOUTH, false);
+        CHECK(!tick() && host.paused());
+    }
+    std::cout << "Virtual SDL paused for all three Select+Start orders with held Confirm after Resume\n";
     press(SDL_GAMEPAD_BUTTON_SOUTH, true);
     CHECK(!tick() && !host.paused());
     press(SDL_GAMEPAD_BUTTON_SOUTH, false);

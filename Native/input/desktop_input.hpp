@@ -35,6 +35,7 @@ public:
         mapper_.reset();
         sample_ = {};
         latched_.reset();
+        shortcut_ = Action::None;
         dx_ = dy_ = 0;
     }
     bool active() const { return active_; }
@@ -42,6 +43,13 @@ public:
 
     void button(Control key, bool down, bool repeat = false) {
         if (!active_ || key < Control::W || key >= Control::Count || (down && repeat)) return;
+        // begin() seeds the held keys. Only a new edge can escape the
+        // neutral wait, even if the entire tap falls between two updates.
+        if (!armed() && down && !sample_.desktop[index(key)]) {
+            const auto action = mapper_.binding(key);
+            if (action == Action::Settings || (action == Action::Pause && shortcut_ == Action::None))
+                shortcut_ = action;
+        }
         sample_.desktop.set(index(key), down);
         mapper_.noteDesktopButton(key, down);
     }
@@ -55,6 +63,11 @@ public:
     }
     Frame update(float seconds) {
         if (!active_) return {};
+        if (shortcut_ != Action::None) {
+            const bool settings = shortcut_ == Action::Settings;
+            stop();
+            return Frame::pauseShortcut(settings);
+        }
         sample_.mouse = {static_cast<float>(dx_), static_cast<float>(dy_)};
         dx_ = dy_ = 0;
         auto frame = mapper_.update(sample_, seconds);
@@ -68,6 +81,7 @@ public:
     }
 private:
     Mapper mapper_;
+    Action shortcut_ = Action::None;
     Sample sample_;
     Actions toggles_, latched_;
     double dx_ = 0, dy_ = 0;

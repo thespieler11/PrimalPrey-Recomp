@@ -4,6 +4,8 @@
 
 ## Verified
 
+The [held input diagnostic](evidence/held-recovery.md) covers access to Pause and Settings while gameplay waits for neutral. The controller and optional desktop paths handle their own shortcuts independently. The desktop session accepts a fresh Esc or an explicitly mapped Settings key even while a movement key or mouse button remains down.
+
 The [menu navigation diagnostic](evidence/menu-navigation.md) checked held directions at seven polling rates, stick jitter and Select+Start during a repeat. The native host waited for neutral before resuming navigation in both synthetic XInput and virtual SDL tests.
 
 Follow-up on 13 December 2026 — See the [original input decision](ORIGINAL_INPUT.md), [Steam Gamepad template](../../staged/controls/steam/README.md) and [live and virtual controller evidence](MONITOR.md). The standalone monitor reached two endpoints on each API and sampled one at a time. All active button combinations below remain to be tested through Steam.

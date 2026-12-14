@@ -85,6 +85,14 @@ struct Frame {
     Vec movement, lookDegrees;
     Actions held, pressed;
     bool requestPause = false;
+
+    static Frame pauseShortcut(bool settings) {
+        Frame result;
+        result.requestPause = true;
+        result.pressed.set(index(settings ? Action::Settings : Action::Pause));
+        result.held = result.pressed;
+        return result;
+    }
 };
 
 float axis(std::int16_t value);
@@ -108,6 +116,7 @@ public:
     // between samples. The host owns pause and explicit resume.
     void reset();
     bool armed() const { return armed_; }
+    Action binding(Control key) const { return profile_.bindings.at(index(key)); }
     const StickSettings& sticks() const { return profile_; }
     // Whether the latest sample satisfies the rearm gate.
     bool neutral() const { return neutral_; }

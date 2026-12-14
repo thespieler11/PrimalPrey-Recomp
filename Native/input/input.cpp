@@ -186,13 +186,8 @@ Frame Mapper::update(const Sample& s, float seconds) {
     physical_ = buttons;
     held_ = out.held;
     if (out.pressed[index(Action::Pause)] || out.pressed[index(Action::Settings)]) {
-        out.requestPause = true;
-        const bool settings = out.pressed[index(Action::Settings)];
-        out.pressed.reset();
-        out.pressed.set(index(settings ? Action::Settings : Action::Pause));
-        out.held = out.pressed;
         reset();
-        return out;
+        return Frame::pauseShortcut(out.pressed[index(Action::Settings)]);
     }
 
     const auto down = [&](Action a) { return out.held[index(a)] ? 1.f : 0.f; };

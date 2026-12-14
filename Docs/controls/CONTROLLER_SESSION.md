@@ -2,6 +2,10 @@
 
 ## Verified
 
+### Pause while another button remains held
+
+After attachment or Resume, the controller session waits to see Start and D-pad down released individually. Once a shortcut has been observed up, a new press can pause even while Confirm or Select remains held. A stale D-pad down cannot turn a fresh Start into Settings. Settings wins when both presses are fresh. Other gameplay actions still require full neutral. See the [held input diagnostic](evidence/held-recovery.md).
+
 ### Radial selection
 
 The [wheel boundary diagnostic](evidence/wheel-edges.md) checked both approaches to all 15 boundaries. After the first highlight, the stick must travel more than three degrees into a neighboring sector to switch, including on the release poll. Returning below the activation radius or inside the look deadzone clears the highlight immediately. Reopening the wheel starts with the nearest sector.

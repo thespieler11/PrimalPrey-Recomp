@@ -65,7 +65,7 @@ void ControllerSession::setProfile(const ControllerProfile& config) {
 void ControllerSession::interrupt() {
     ++pauseEpoch_;
     paused_ = true;
-    pauseReady_ = false;
+    releasedShortcuts_.reset();
     pendingMission_ = recentering_ = false;
     toggled_.reset();
     wheel_ = Wheel::None;
@@ -149,8 +149,7 @@ void ControllerSession::noteButtonPress(Device source, Control button) {
         return;
     }
     mapper_.noteButton(button, true);
-    const bool shortcut = button == Control::Start || button == Control::Down;
-    if (mapper_.armed() || (shortcut && pauseReady_)) queued_.set(index(button));
+    if (mapper_.armed() || releasedShortcuts_[index(button)]) queued_.set(index(button));
 }
 
 ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds) {
@@ -216,17 +215,16 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
     const bool ready = mapper_.armed();
     auto frame = mapper_.update(sample, seconds);
     if (!ready) {
-        // Analog drift must not lock out Settings.
-        // Require a fresh digital press even on attachment or resume.
-        if (pad.buttons.none()) pauseReady_ = true;
-        const auto shortcuts = pad.buttons | taps;
-        const bool settings = shortcuts[index(Control::Down)];
-        if (pauseReady_ && (settings || shortcuts[index(Control::Start)])) {
+        // Each shortcut needs its own sampled release after attachment or
+        // Resume. Holding Confirm or Select must not block a fresh Start.
+        const auto shortcuts = (pad.buttons | taps) & releasedShortcuts_;
+        if (shortcuts.any()) {
             interrupt();
             out.pauseEpoch = pauseEpoch_;
-            out.gameplay.requestPause = true;
-            out.gameplay.pressed.set(index(settings ? Action::Settings : Action::Pause));
-            out.gameplay.held = out.gameplay.pressed;
+            out.gameplay = Frame::pauseShortcut(shortcuts[index(Control::Down)]);
+        } else {
+            for (auto key : {Control::Start, Control::Down})
+                if (!pad.buttons[index(key)]) releasedShortcuts_.set(index(key));
         }
         return out;
     }

@@ -74,7 +74,8 @@ private:
     Wheel wheel_ = Wheel::None;
     unsigned highlight_ = 0; // only valid during this shoulder hold
     bool recentering_ = false;
-    bool pauseReady_ = false, digitalMenu_ = true;
+    Buttons releasedShortcuts_;
+    bool digitalMenu_ = true;
     bool paused_ = false, canResume_ = false, pendingMission_ = false;
     bool resumeConflict_ = false;
     Pad pausedAxes_{};

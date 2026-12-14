@@ -192,6 +192,58 @@ void recovery() {
     CHECK(s.paused() && f.requestPause && f.pressed.count() == 1 && f.pressed[index(Action::Settings)]);
 }
 
+void heldButtonRecovery() {
+    unsigned trials = 0, missed = 0;
+    for (auto device : {slot, instance}) {
+        for (std::size_t bit = 0; bit < index(Control::LT); ++bit) {
+            if (bit == index(Control::Start) || bit == index(Control::Down)) continue;
+            for (auto key : {Control::Start, Control::Down}) {
+                ControllerSession s(device);
+                auto held = press(static_cast<Control>(bit));
+                held.rt = .6f;
+                held.left.x = .4f;
+                CHECK(quiet(s.update(device, held, dt)));
+                held.buttons.set(index(Control::Back));
+                CHECK(quiet(s.update(device, held, dt)));
+                if (device.backend == Backend::SDL3) {
+                    s.noteButtonPress(slot, key); // unrelated device
+                    CHECK(quiet(s.update(device, held, dt)));
+                    s.noteButtonPress(device, key);
+                    s.noteButtonRelease(device, key);
+                } else held.buttons.set(index(key));
+                const auto out = s.update(device, held, dt);
+                const auto& f = out.gameplay;
+                ++trials;
+                if (!s.paused() || !f.requestPause || f.pressed.count() != 1 ||
+                    !f.pressed[index(key == Control::Start ? Action::Pause : Action::Settings)] ||
+                    f.held != f.pressed || f.movement.x || f.lookDegrees.x || out.wheel != Wheel::None)
+                    ++missed;
+                CHECK(quiet(s.update(device, held, dt)));
+                CHECK(quiet(s.update(device, neutral(), dt)));
+            }
+        }
+    }
+    std::cout << "Held-button recovery: " << trials << " trials, " << missed << " missed shortcuts\n";
+    CHECK(trials == 48 && !missed);
+    for (auto stale : {Control::Start, Control::Down}) {
+        ControllerSession s(slot);
+        auto p = press(stale);
+        CHECK(quiet(s.update(slot, p, dt)) && quiet(s.update(slot, p, dt)));
+        // A stale Settings must not upgrade a fresh Pause or vice versa.
+        p.buttons.set(index(Control::Down)).set(index(Control::Start));
+        const auto f = s.update(slot, p, dt).gameplay;
+        CHECK(f.requestPause && f.pressed.count() == 1 &&
+              f.pressed[index(stale == Control::Down ? Action::Pause : Action::Settings)]);
+        CHECK(quiet(s.update(slot, neutral(), dt)) && s.resume());
+        CHECK(quiet(s.update(slot, p, dt)) && !s.paused()); // fresh gate on every Resume
+        p.buttons.reset(index(Control::Down)).reset(index(Control::Start)).set(index(Control::South));
+        CHECK(quiet(s.update(slot, p, dt)));
+        p.buttons.set(index(Control::Down)).set(index(Control::Start));
+        const auto both = s.update(slot, p, dt).gameplay;
+        CHECK(both.requestPause && both.pressed.count() == 1 && both.pressed[index(Action::Settings)]);
+    }
+}
+
 void driftRecovery() {
     for (bool trigger : {false, true}) {
         ControllerSession s(instance);
@@ -504,6 +556,7 @@ int main() {
     wheelReset();
     wheelPause();
     driftRecovery();
+    heldButtonRecovery();
     resumeConflicts();
     stickSettings();
     std::cout << "Controller session failures: " << failures << '\n';

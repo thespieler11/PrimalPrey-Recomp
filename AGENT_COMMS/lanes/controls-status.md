@@ -192,6 +192,12 @@ ctest --test-dir Native/input/build/sdl -C Release -R '^synthetic_input$' --outp
 - [Idle calibration diagnostic](../../Docs/controls/evidence/idle-events.md) reproduced missed peaks. The SDL host now includes all six axes between polls without adding drift time. Short Select+Start interrupted calibration. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
 - Local diagnostics include `Native/input/build/eve-sdl/timed recordings 1jr9j297/diagnostic.md` and `Native/input/build/eve-sdl/idle-events-after-d452df57d6964edf8b8d6b4acc5f4d84.txt`. No visual capture.
 
+### Overnight held input recovery follow-up
+
+- Started 28 commits ahead of main and zero behind. Archived and fresh offline reviews each passed 18 trials and 1,552 sample pairs. All 18 CSV hashes matched. No physical input, Steam changes or game launch.
+- [Held input diagnostic](../../Docs/controls/evidence/held-recovery.md) reproduced 48 missed controller shortcuts and 74 missed desktop shortcuts. All passed after independent release checks. Virtual SDL paused for all three Select+Start orders with Confirm held after Resume. Passed 25 default and 27 SDL CTest cases plus nine timing and recording tests.
+- Local captures include `Native/input/build/eve-sdl/timed recordings x8us5zey/diagnostic.md` and `Native/input/build/eve-sdl/held-recovery-after-9064cb7d6f064d1b98fa010f1e17e849.txt`. No visual capture.
+
 ## Not verified
 
 Deliberate live pad actions, Steam routing, keyboard suppression, gameplay pause, save and subtitle behavior remain untested. No game, viewer, focus experiment or asset test launched. No remaster executable, live listing or restore tested. No fix claimed.
