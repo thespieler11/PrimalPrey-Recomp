@@ -29,7 +29,7 @@ The table shows the defaults. Synthetic stick tests also exercised swapped movem
 
 The Mac SDL fixture held the movement stick near .30 after Resume. A fresh D-pad down opened Settings and south confirmed while Resume remained blocked. A .35 movement deadzone then allowed neutral and Resume. The synthetic tests also exercised Start with Select held during drift. Buttons held on entry stay suppressed. Before initial neutral, release buttons and triggers to enable the digital pause shortcuts. While paused the D-pad and face buttons can work independently of drift. Stick navigation waits for neutral.
 
-The [compiled route test](../../Native/input/route_tests.cpp) takes each controller intent from the ledger, applies it to a fresh session, and compares the result with `session_output`. All 37 passed on Mac. The [inventory reader](../../Native/input/binding_inventory.py) joined 37 synthetic bind lines with these routes. Its tests preserved empty and additional fields, aliases, non-ASCII bytes, trailing flags and original line endings. A file with the wrong SHA-256 was rejected.
+The [compiled route test](../../Native/input/route_tests.cpp) takes each controller intent from the ledger, applies it to a fresh session, and compares the result with `session_output`. All 37 passed on Mac through synthetic XInput fields and again through an SDL virtual joystick, including analog directions and the 15 wheel sectors. The [inventory reader](../../Native/input/binding_inventory.py) joined 37 synthetic bind lines with these routes. Its tests preserved empty and additional fields, aliases, non-ASCII bytes, trailing flags and original line endings. A file with the wrong SHA-256 was rejected.
 
 ## Not verified
 
