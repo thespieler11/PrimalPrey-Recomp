@@ -10,12 +10,14 @@ from hunt_groups import check_conversion
 from hunt_mesh import read_mesh
 from hunt_pitch import footprint, read_scene
 from hunt_sampling import sample_grid
+from hunt_shared import Entry, check_writers, margins, measure
 from hunt_view import View, tiles, verify_image
 from projection import BASE, REF
 
 
 def check_queue(data):
     check_conversion(data)
+    check_writers(data)
     for site, target in ((0x4faf07, 0x4eade0), (0x4fafcc, 0x4ead30), (0x4fb7ae, 0x4ead30),
                          (0x4fb10d, 0x4f30f0), (0x4fb8ef, 0x4f30f0),
                          (0x50a314, 0x500d40), (0x501303, 0x4f3370)):
@@ -100,12 +102,30 @@ def compare(mesh, result, links, columns, eye, pitch, yaw, direction, target,
     return flags, sorted(residual)
 
 
+def verify_peak(sizes):
+    """Exercise the two terrain paths separately with one synthetic texture key."""
+    indexed = measure((Entry(0, 0x37, v, 3*t) for v, t in sizes), indexed=True)
+
+    def expanded():
+        start = 0
+        for _, triangles in sizes:
+            for _ in range(triangles):
+                yield Entry(0, 1, 3, 3, start)
+                start += 3
+
+    output = measure(expanded(), indexed=False)
+    if indexed.indices > index_bound(sizes) or output.indices != 3*sum(t for _, t in sizes):
+        raise ValueError("unexpected terrain index peak")
+    return indexed, output
+
+
 def replay(scene, direction, mesh, result, links, aspect):
     view = View(scene.fov, aspect)
     target = planes(view, scene)
     eligible = {i for code, ids in zip(mesh.face_codes, result.faces) if code & 1 for i in ids}
     poses = tuple(origins(mesh))
     peak = (0,)*5
+    witnesses = {}
     misses = (0,)*4
     over = [0]*3
     capacity = slots(scene.span, "setup")
@@ -126,6 +146,9 @@ def replay(scene, direction, mesh, result, links, aspect):
                 if not original_ids <= merged_ids <= full_ids:
                     raise ValueError("selection lost an earlier group")
                 row = load(result, full_ids, eligible)
+                for column in (1, 3):
+                    if row[column] > peak[column]:
+                        witnesses[column] = (origin, pitch, yaw, tuple(sorted(full_ids & eligible)))
                 peak = tuple(map(max, peak, row))
                 over[0] += row[4] >= 8192
                 over[1] += not signed_bases_fit(row[3])
@@ -144,6 +167,14 @@ def replay(scene, direction, mesh, result, links, aspect):
                           "cells", len(merged), len(full))
     print(f"{aspect:.3f}", "peaks", peak, "expanded capacity", vertex_capacity(peak[4]),
           "threshold counts", over, "misses", misses if aspect != REF else "bypass")
+    print("Independent margins after terrain only", margins(peak[1], peak[3]))
+    for column, label in ((1, "indexed"), (3, "expanded")):
+        origin, pitch, yaw, ids = witnesses[column]
+        indexed, expanded = verify_peak(tuple(result.sizes[i] for i in ids))
+        limit = indexed if column == 1 else expanded
+        if limit.records != peak[column]:
+            raise ValueError("terrain peak disagrees with queued records")
+        print(label, "peak pose XZ/pitch/yaw", origin, pitch, yaw, "single texture", limit)
 
 
 def main():
