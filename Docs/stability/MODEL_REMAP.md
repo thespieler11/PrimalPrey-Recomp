@@ -92,6 +92,14 @@ The [historical header audit](VERTEX_PRODUCER.md#offline-model-and-count-cross-c
 
 I ran the full command with a two-member artificial archive, 610 and 22 prepared faces, two omissions each. It returned the planted pair and the expected ordered IDs. No real archive or new dump values were available.
 
+### What changes if the previous polygon belongs to 607?
+
+Use the additional archive line **If 607 matches the reconstructed polygon** only when the [stack checks](DECEMBER_CAUSE.md#what-can-the-original-minidump-still-answer) support the three ordered pairs (26,74), (25,74), (34,75) with a stable X limit above 34. The two-visit assumptions still apply. The main search remains independent of that attribution.
+
+**All six IDs must be distinct. Even without a shared ID, an earlier chain from any vertex of 607 to either high-X vertex of 608 would contradict the fault order.** Each of the three previous X values is strictly below the upper limit. A path through earlier faces would put a high X in that same component. A path to corner three alone is allowed.
+
+Within one group, 607 is the preceding entry. At a group boundary the search tries each possible last emitted group, charging every intervening omitted group against the same budget. If 608 starts the child visit, the preceding triple must be the last emitted root face with three distinct IDs. Root and child use separate point ranges. The output labels each proposed pair if any compatible selection exists. An independent [test](test_clip_models.py) compared 300 seeded synthetic arrangements across five budgets against exhaustive group masks and assignments of the remaining X coordinates. It also checks omission at the root boundary. This test can reject candidates without a translation estimate. It cannot establish which record was used.
+
 ## Not verified
 
 No game asset, dump or original archive was available for this review. The original 113-member result is historical. The new count predictions have only been exercised on artificial records. Actual header variants, frame and group layouts, +94, tags, dispatch, live group tuple contents and any other writers remain unverified. The alternate .FMF path is outside this model.

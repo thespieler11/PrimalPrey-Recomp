@@ -42,7 +42,7 @@ def reachable(models):
     return table
 
 
-def prefix_possible(groups, current, budget):
+def prefix_possible(groups, current, budget, *, also_below=()):
     """Can whole earlier groups be dropped to separate the final corners?
 
     current ends at the candidate fault and is mandatory. Every surviving
@@ -59,12 +59,12 @@ def prefix_possible(groups, current, budget):
             return False
         # An unbreakable path rules out every remaining choice at once.
         fixed = [f for _, group in earlier if len(group) > left for f in group]
-        if earlier_connection(fixed + current):
+        if earlier_connection(fixed + current, also_below=also_below):
             return False
         if left == 0:
             return True
         optional = [(i, f) for i, group in earlier if len(group) <= left for f in group]
-        chain = earlier_connection([f for _, f in optional] + fixed + current)
+        chain = earlier_connection([f for _, f in optional] + fixed + current, also_below=also_below)
         if chain is None:
             # Deleting more edges cannot reconnect the separated corners.
             return True
@@ -74,8 +74,37 @@ def prefix_possible(groups, current, budget):
     return search(frozenset(), budget)
 
 
-def positions(groups):
+def last_groups(groups, budget):
+    """Force a final emitted group with a distinct last triple, omitting its suffix."""
+    for i in reversed(range(len(groups))):
+        group = groups[i]
+        if not group:
+            continue
+        if len(set(group[-1])) == 3 and budget in skips(groups[:i]):
+            yield i, budget
+        budget -= len(group)
+        if budget < 0:
+            break
+
+
+def with_previous(groups, current, budget):
+    """Require the three distinct low-X vertices reconstructed for face 607.
+
+    At a visit boundary the preceding record is checked separately.
+    """
+    if len(current) == 1:
+        if sum(map(len, groups)) == budget:
+            return True
+        return any(with_previous(groups[:i], groups[i] + current, left)
+                   for i, left in last_groups(groups, budget))
+    previous = current[-2]
+    return (len(set(previous)) == 3 and set(previous).isdisjoint(current[-1])
+            and prefix_possible(groups, current, budget, also_below=previous))
+
+
+def positions(groups, *, prior=False):
     """Candidate first fault inside this visit, with counts on both sides."""
+    check = with_previous if prior else prefix_possible
     total = sum(map(len, groups))
     before = 0
     for i, group in enumerate(groups):
@@ -91,7 +120,7 @@ def positions(groups):
                     sent = before+j-left
                     if sent > ORDINAL:
                         continue
-                    if not prefix_possible(groups[:i], group[:j+1], left):
+                    if not check(groups[:i], group[:j+1], left):
                         continue
                     for right in skips(groups[i+1:]):
                         remaining = total-before-j-right
@@ -123,7 +152,7 @@ def owners(records, submitted=None):
                 yield name, i, j, start, bases
 
 
-def paired_children(records, submitted=None):
+def paired_children(records, submitted=None, *, prior=False):
     """Conditional H1 search if the saved root list position is zero.
 
     Exactly one root and one emitting leaf, with 608 assigned to the leaf.
@@ -138,11 +167,15 @@ def paired_children(records, submitted=None):
         if not (3 <= v <= COUNT and TAIL <= f <= CAPACITY):
             continue
         base = COUNT - v
-        for group, ordinal, ids, sent, remaining, lost in positions(groups):
+        for group, ordinal, ids, sent, remaining, lost in positions(groups, prior=prior):
             if remaining != TAIL:
                 continue
             triple = tuple(base+x for x in ids)
             if submitted is not None and submitted != triple:
                 continue
             for root in roots.get((base, CAPACITY-f, OMITTED-lost), ()):
+                if prior and sent == 0:
+                    # Separate point ranges, so no shared address is possible.
+                    if not any(last_groups(records[root][1], OMITTED-lost)):
+                        continue
                 yield root, child, group, ordinal, ORDINAL-sent, triple

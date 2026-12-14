@@ -150,3 +150,64 @@ class OmissionTests(TestCase):
                     possible.add(dropped)
             self.assertEqual({k for k in range(5) if prefix_possible(groups, current, k)},
                              possible)
+
+
+class PreviousFaceTests(TestCase):
+    def test_intervening_omissions_and_indirect_high_connection(self):
+        from clip_owner import with_previous
+        target = [(0, 1, 2)]
+        prior = [(3, 4, 5)]
+        bridge = [(5, 6, 7), (6, 8, 0)]
+        # The previous face is disjoint but has a path to the high X of corner one.
+        self.assertFalse(with_previous([bridge], prior+target, 0))
+        self.assertTrue(with_previous([bridge], prior+target, 2))
+        self.assertFalse(with_previous([[(2, 4, 5)]], target, 0))
+        self.assertFalse(with_previous([[(3, 3, 4)]], target, 0))
+        # Skipping a whole trailing group changes which face is 607.
+        self.assertTrue(with_previous([prior, [], [(2, 4, 5)]], target, 1))
+        self.assertTrue(with_previous([[(2, 3, 4)]], prior+target, 0))
+
+    def test_root_leaf_boundary_requires_distinct_final_root_ids(self):
+        from clip_owner import paired_children
+        a, repeated = [(0, 1, 2)], [(0, 0, 1)]
+        records = {'root': ((360, 612), [a*607+repeated, a*4]),
+                   'leaf': ((12, 20), [a*20])}
+        self.assertTrue(list(paired_children(records)))
+        self.assertFalse(list(paired_children(records, prior=True)))
+        records['root'] = ((360, 612), [a*608, repeated*4])
+        self.assertEqual(list(paired_children(records, prior=True)),
+                         [('root', 'leaf', 0, 0, 608, (360, 361, 362))])
+
+    def test_against_exact_previous_ids_and_ordered_gathers(self):
+        import random
+        from itertools import product
+        from clip_owner import with_previous
+        from clip_replay import first_ordinal_read, POINTS
+        rng = random.Random(607)
+        def group(size):
+            return [tuple(rng.sample(range(8), 3)) for _ in range(size)]
+        for _ in range(300):
+            groups = [group(rng.randrange(4)) for _ in range(rng.randrange(6))]
+            current = group(rng.randrange(3)) + [(0, 1, 2)]
+            possible = set()
+            for keep in product((False, True), repeat=len(groups)):
+                dropped = sum(len(g) for g, k in zip(groups, keep) if not k)
+                if dropped > 4 or dropped in possible:
+                    continue
+                earlier = [f for g, k in zip(groups, keep) if k for f in g] + current[:-1]
+                if not earlier:
+                    possible.add(dropped)  # root would supply 607
+                    continue
+                known = {i: p[0] for i, p in enumerate(POINTS)}
+                known.update(zip(earlier[-1], (26, 25, 34)))
+                if len(known) != 6:
+                    continue
+                free = set(range(8)) - known.keys()
+                for xs in product((126, 128), repeat=len(free)):
+                    values = {**known, **dict(zip(free, xs))}
+                    if all(first_ordinal_read(tuple(values[v] for v in f), 127) is None
+                           for f in earlier):
+                        possible.add(dropped)
+                        break
+            self.assertEqual({k for k in range(5) if with_previous(groups, current, k)},
+                             possible)

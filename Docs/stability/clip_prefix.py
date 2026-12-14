@@ -19,8 +19,11 @@ def address_id(index):
     return index % (1 << 29)
 
 
-def earlier_connection(faces):
-    """Return a shortest earlier-face chain from final vertex 3 to 1 or 2.
+def earlier_connection(faces, *, also_below=()):
+    """Return a shortest earlier-face chain from a known low X to high X.
+
+    The third final vertex is low. Optional additional low vertices must
+    be disjoint from the two high vertices.
 
     Each step is (source address ID, earlier face ordinal, next address ID).
     None means no contradiction from connectivity alone.
@@ -36,13 +39,15 @@ def earlier_connection(faces):
         for u, v in ((x, y), (y, z), (z, x)):
             links[u].append((ordinal, v))
             links[v].append((ordinal, u))
-    prev = {c: None}
-    queue = deque([c])
+    prev = dict.fromkeys((c, *map(address_id, also_below)))
+    if a in prev or b in prev:
+        raise ValueError('An address cannot be strictly above and below the X limit')
+    queue = deque(prev)
     while queue:
         u = queue.popleft()
         if u in (a, b):
             steps = []
-            while u != c:
+            while prev[u] is not None:
                 v, ordinal = prev[u]
                 steps.append((v, ordinal, u))
                 u = v

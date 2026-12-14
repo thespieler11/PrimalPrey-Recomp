@@ -89,9 +89,14 @@ def audit(lab, submitted=None):
     pairs = set(paired_children(records, submitted))
     print('Conditional two-visit child candidates', len(pairs),
           'with child starting at 608', sum(row[4] == ORDINAL for row in pairs))
-    for root, child, group, ordinal, start, triple in sorted(pairs):
+    prior = set(paired_children(records, submitted, prior=True))
+    print('If 607 matches the reconstructed polygon, two-visit candidates', len(prior),
+          'with child starting at 608', sum(row[4] == ORDINAL for row in prior))
+    for row in sorted(pairs):
+        root, child, group, ordinal, start, triple = row
         print('Possible root', root, 'child', child, 'starts at', start,
-              'group', group, 'face in group', ordinal, 'predicted IDs', triple)
+              'group', group, 'face in group', ordinal, 'predicted IDs', triple,
+              'compatible with reconstructed 607', row in prior)
     if incomplete:
         print('Incomplete member coverage. Missing records can affect all combinations.')
     return incomplete
@@ -117,4 +122,6 @@ if __name__ == '__main__':
     print('stable X values and unreadable earlier ordinals. It allows arbitrary repeated models.')
     print('Two-visit subset requires a current nested conversion and position zero,')
     print('with 608 in the child. Predicted IDs are conditional, never observed values.')
+    print('The separate 607 subset assumes the three reported pairs in gather order,')
+    print('stable point addresses and an unchanged X limit above 34.')
     raise SystemExit(int(failed))

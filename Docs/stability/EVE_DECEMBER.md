@@ -21,6 +21,7 @@ Stop interpreting a failed check. The first command requires the preserved 16016
 | Evidence | Decision |
 | --- | --- |
 | 001AF7D4 = 005126C9, 001AF7D8 = 0, then 001AF7DC/E0/E4 = 001AF860 / 001AF870 / 0EB75020 | If current, expect `exactly two visits`. Check `Conditional two-visit child candidates`. Zero challenges this traversal plus the [archive model](MODEL_REMAP.md). A positive position or missing saves leave the wider search open. |
+| 001AF7A4 and 001AF7EC both 3 | Only if the reader also recovers face 607 as (26,74), (25,74), (34,75) with X limit above 34, compare the separate 607 subset. |
 | Queue extent at 001AFB94 and each eligible record's signed Y/X at +228/+22C | Read the two `scale test` summaries. Zero fits **and** zero unresolved exclude that arithmetic model. A fit allows the scale. It cannot identify the emitter. Ordinary dimensions at production exclude this cause. |
 | Only in an existing second dump of **this same exception**, append `--heap "actual-file.dmp"` to the first Python command | Require 115A134C through 115A135B = 0EC59348, 372 decimal, 0EB75020, 628 decimal. Stop on mismatch. Check signed IDs at 0EB76CA0/A4/A8. Any ID outside 0–371 falsifies the all-valid hypothesis. |
 | For valid ID j, compare the pair at 0EC59348 + 8 × j with its copy at 001AF818/20/28 | Third corner first, expect 80222100 / 4224AB00. One match excludes purely out-of-array reads. Three distinct matches confirm the extremes were in the array. A mismatch challenges storage or timing. Later writes remain possible. |
