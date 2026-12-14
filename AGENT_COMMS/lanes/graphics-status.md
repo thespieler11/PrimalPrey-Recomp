@@ -27,6 +27,8 @@
 
 - Overnight · [Map conversion and subsets](../../Docs/graphics/HUNT_SUBSETS.md) verifies 219,103 layer indices, including the water association on all 14,545 code 0x43 faces. The mode 2 path uses separate converted arrays. Mode 1 height comparisons leave 173 cells per hunt without local 0x07 data. No live flags or object links inferred. All 54 tests passed and the full mesh and 16:9 witness checks repeated successfully. No deployment.
 
+- Overnight · [Mode 2 ordering](../../Docs/graphics/HUNT_GROUPS.md) traces shared per-cell duplicate suppression across first and later layers. Each hunt has 94,337 first-layer and 139,264 later-layer cell references before filtering. Four new tests passed. Actual group assignments and submission counts remain open.
+
 ## Not verified
 
 No runtime presentation, graphics quality, stability, timing or crash fix is established.
