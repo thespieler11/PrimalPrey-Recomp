@@ -61,7 +61,20 @@ void run(const fs::path& root) {
     saveProfile(legacy, restored.profile);
     check(read(older) == v1 && read(legacy / "pad-profile-2" / "controls.txt") == bytes,
           "Migration changed legacy data");
-    draft.sticks = {.31111112f, .95f, 1079.775f, 0, true, true};
+    auto v2 = bytes;
+    v2.replace(0, 15, "PP-Controller 2");
+    v2.erase(v2.find("MoveCurve"), v2.find("South") - v2.find("MoveCurve"));
+    v2.replace(v2.find("FNV1a"), std::string::npos, "FNV1a 2437117893\n");
+    const auto previous = legacy / "pad-profile-3" / "controls.txt";
+    check(fs::create_directory(previous.parent_path()), "Legacy path collision");
+    write(previous, v2);
+    const auto migrated = loadProfile(legacy, 3);
+    check(migrated.profile.sticks.moveCurve == StickCurve::Linear &&
+          migrated.profile.sticks.lookCurve == StickCurve::Linear, "Wrong version 2 curves");
+    saveProfile(legacy, migrated.profile);
+    check(read(previous) == v2 && read(legacy / "pad-profile-4" / "controls.txt") == bytes,
+          "Migration changed version 2 data");
+    draft.sticks = {.31111112f, .95f, 1079.775f, 0, true, true, StickCurve::Quadratic, StickCurve::Cubic};
     draft.triggers = {{15, 35}, {65, 90}};
     draft.bindings[3] = Action::Secondary;
     std::swap(draft.bindings[firstSlot], draft.bindings[firstExtra]);
@@ -71,6 +84,8 @@ void run(const fs::path& root) {
     const auto& p = scan.latest->profile;
     check(p.triggers.left.release == 15 && p.triggers.left.press == 35 &&
           p.triggers.right.release == 65 && p.triggers.right.press == 90, "Thresholds changed");
+    check(p.sticks.moveCurve == StickCurve::Quadratic && p.sticks.lookCurve == StickCurve::Cubic,
+          "Curves changed");
     check(p.bindings == draft.bindings && p.sticks.swapSticks && p.sticks.invertStickY &&
           p.sticks.moveDeadzone == draft.sticks.moveDeadzone && p.sticks.lookDeadzone == .95f &&
           p.sticks.yawPerSecond == draft.sticks.yawPerSecond && p.sticks.pitchPerSecond == 0,
@@ -92,7 +107,9 @@ void run(const fs::path& root) {
         edited.replace(edited.find(before), before.size(), after);
         corrupt(edited);
     };
-    change("PP-Controller 2", "PP-Controller 3");
+    change("PP-Controller 3", "PP-Controller 4");
+    change("MoveCurve 0", "MoveCurve -1");
+    change("LookCurve 0", "LookCurve 3");
     change("RTRelease 40", "RTRelease 55");
     change("LTPress 55", "LTPress -2147483648");
     change("Yaw 180", "Yaw 181"); // valid value with stale checksum

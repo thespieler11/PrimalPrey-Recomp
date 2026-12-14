@@ -28,6 +28,10 @@ void ControlsMenu::adjust(bool increase) {
     const auto speed = [increase](float value) {
         return std::clamp(value + (increase ? 5 : -5), 0.f, 1080.f);
     };
+    const auto curve = [increase](StickCurve current) {
+        const int step = static_cast<int>(current) + (increase ? 1 : -1);
+        return static_cast<StickCurve>(std::clamp(step, 0, static_cast<int>(StickCurve::Cubic)));
+    };
     const auto threshold = [increase, &set](TriggerThresholds& t, bool press) {
         const int change = increase ? 5 : -5;
         if (press) set(t.press, std::clamp(t.press + change, t.release + 5, 100));
@@ -36,6 +40,8 @@ void ControlsMenu::adjust(bool increase) {
     switch (static_cast<SettingsRow>(row_)) {
     case SettingsRow::MoveDeadzone: set(sticks.moveDeadzone, deadzone(sticks.moveDeadzone)); break;
     case SettingsRow::LookDeadzone: set(sticks.lookDeadzone, deadzone(sticks.lookDeadzone)); break;
+    case SettingsRow::MoveCurve: set(sticks.moveCurve, curve(sticks.moveCurve)); break;
+    case SettingsRow::LookCurve: set(sticks.lookCurve, curve(sticks.lookCurve)); break;
     case SettingsRow::Yaw: set(sticks.yawPerSecond, speed(sticks.yawPerSecond)); break;
     case SettingsRow::Pitch: set(sticks.pitchPerSecond, speed(sticks.pitchPerSecond)); break;
     case SettingsRow::InvertY: set(sticks.invertStickY, increase); break;

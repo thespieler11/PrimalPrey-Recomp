@@ -30,10 +30,13 @@ using Buttons = std::bitset<index(Control::Count)>;
 using Actions = std::bitset<index(Action::Count)>;
 using Bindings = std::array<Action, index(Control::Count)>;
 
+enum class StickCurve { Linear, Quadratic, Cubic };
+
 struct StickSettings {
     float moveDeadzone = .20f, lookDeadzone = .16f;
     float yawPerSecond = 180, pitchPerSecond = 120;
     bool invertStickY = false, swapSticks = false;
+    StickCurve moveCurve = StickCurve::Linear, lookCurve = StickCurve::Linear;
 };
 
 struct TriggerThresholds {
@@ -76,7 +79,10 @@ struct Frame {
 };
 
 float axis(std::int16_t value);
-Vec radial(Vec stick, float deadzone);
+Vec radial(Vec stick, float deadzone, StickCurve curve = StickCurve::Linear);
+struct StickOutput { Vec movement, lookPerSecond; };
+bool sticksCentered(const Pad& pad, const StickSettings& settings);
+StickOutput mapSticks(const Pad& pad, const StickSettings& settings);
 
 class Mapper {
 public:

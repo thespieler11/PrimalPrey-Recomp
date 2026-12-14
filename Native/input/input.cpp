@@ -33,17 +33,35 @@ float axis(std::int16_t value) {
     return value / (value < 0 ? 32768.f : 32767.f);
 }
 
-Vec radial(Vec v, float deadzone) {
+Vec radial(Vec v, float deadzone, StickCurve curve) {
     const float length = std::hypot(v.x, v.y);
     if (!(deadzone >= 0 && deadzone < 1) || !std::isfinite(length) || length <= deadzone)
         return {};
-    const float scale = (std::min(length, 1.f) - deadzone) / (1.f - deadzone) / length;
+    const float amount = (std::min(length, 1.f) - deadzone) / (1.f - deadzone);
+    float scale = amount / length;
+    if (curve == StickCurve::Quadratic) scale *= amount;
+    if (curve == StickCurve::Cubic) scale *= amount * amount;
     return {v.x * scale, v.y * scale};
+}
+
+bool sticksCentered(const Pad& pad, const StickSettings& s) {
+    const Vec move = s.swapSticks ? pad.right : pad.left;
+    const Vec look = s.swapSticks ? pad.left : pad.right;
+    return std::hypot(move.x, move.y) <= s.moveDeadzone &&
+           std::hypot(look.x, look.y) <= s.lookDeadzone;
+}
+
+StickOutput mapSticks(const Pad& pad, const StickSettings& s) {
+    const Vec move = radial(s.swapSticks ? pad.right : pad.left, s.moveDeadzone, s.moveCurve);
+    const Vec look = radial(s.swapSticks ? pad.left : pad.right, s.lookDeadzone, s.lookCurve);
+    return {move, {look.x * s.yawPerSecond, look.y * s.pitchPerSecond * (s.invertStickY ? -1 : 1)}};
 }
 
 Mapper::Mapper(Profile profile) : profile_(profile) {
     const auto valid = [](float n, float limit) { return n >= 0 && n <= limit; };
     if (!profile.triggers.left.valid() || !profile.triggers.right.valid() ||
+        index(profile.moveCurve) > index(StickCurve::Cubic) ||
+        index(profile.lookCurve) > index(StickCurve::Cubic) ||
         !valid(profile.moveDeadzone, .95f) || !valid(profile.lookDeadzone, .95f) ||
         !valid(profile.yawPerSecond, 1080) || !valid(profile.pitchPerSecond, 1080) ||
         !valid(profile.mouseDegreesPerCount, 10))
@@ -68,8 +86,7 @@ Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
     if (!s.focused) return out;
 
     const Pad pad = s.pad.connected ? s.pad : Pad{};
-    const Vec move = radial(profile_.swapSticks ? pad.right : pad.left, profile_.moveDeadzone);
-    const Vec look = radial(profile_.swapSticks ? pad.left : pad.right, profile_.lookDeadzone);
+    const auto sticks = mapSticks(pad, profile_);
     Buttons buttons = s.desktop | pad.buttons;
     // Separate press and release points prevent chatter near threshold.
     lt_ = profile_.triggers.left.down(pad.lt, lt_);
@@ -77,8 +94,8 @@ Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
     buttons.set(index(Control::LT), lt_);
     buttons.set(index(Control::RT), rt_);
 
-    neutral_ = buttons.none() && !move.x && !move.y && !look.x && !look.y
-               && profile_.triggers.released(pad.lt, pad.rt);
+    neutral_ = buttons.none() && sticksCentered(pad, profile_) &&
+               profile_.triggers.released(pad.lt, pad.rt);
     if (!armed_) {
         armed_ = neutral_;
         return out; // discard stale mouse deltas as well as held controls
@@ -105,19 +122,20 @@ Frame Mapper::update(const Sample& s, float seconds, Buttons taps) {
     const auto down = [&](Action a) { return out.held[index(a)] ? 1.f : 0.f; };
     const Vec digital{down(Action::Right) - down(Action::Left),
                       down(Action::Forward) - down(Action::Backward)};
-    out.movement = digital.x || digital.y ? radial(digital, 0) : move;
+    out.movement = digital.x || digital.y ? radial(digital, 0) : sticks.movement;
 
     const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .05f) : 0.f;
     const float mouse = profile_.mouseDegreesPerCount;
     out.lookDegrees = {
-        look.x * profile_.yawPerSecond * dt + s.mouse.x * mouse,
-        look.y * profile_.pitchPerSecond * dt * (profile_.invertStickY ? -1 : 1)
+        sticks.lookPerSecond.x * dt + s.mouse.x * mouse,
+        sticks.lookPerSecond.y * dt
             + s.mouse.y * mouse * (profile_.invertMouseY ? -1 : 1)
     };
     return out;
 }
 
 static Profile menuProfile(StickSettings sticks) {
+    sticks.moveCurve = sticks.lookCurve = StickCurve::Linear;
     Profile p(sticks);
     p.bindings.fill(Action::None);
     auto pair = [&](Control pad, Control key, Action action) {

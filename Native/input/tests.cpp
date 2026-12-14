@@ -42,6 +42,47 @@ void ranges() {
     try { Mapper m(bad); CHECK(false); } catch (const std::invalid_argument&) {}
 }
 
+void curves() {
+    for (const auto curve : {StickCurve::Linear, StickCurve::Quadratic, StickCurve::Cubic}) {
+        for (const float deadzone : {0.f, .16f, .2f, .95f}) {
+            float previous = 0;
+            for (int step = 0; step <= 1100; ++step) {
+                const float r = step / 1000.f;
+                const Vec v = radial({.6f * r, -.8f * r}, deadzone, curve);
+                const auto amount = r <= deadzone ? 0.f : r >= 1 ? 1.f : (r - deadzone) / (1 - deadzone);
+                const float expected = std::pow(amount, float(index(curve) + 1));
+                CHECK(closeEnough(v.x, .6f * expected) && closeEnough(v.y, -.8f * expected));
+                CHECK(v.x + .00001f >= previous);
+                previous = v.x;
+            }
+        }
+    }
+    for (int invalid : {-1, 3}) {
+        Profile bad;
+        bad.moveCurve = static_cast<StickCurve>(invalid);
+        try { Mapper m(bad); CHECK(false); } catch (const std::invalid_argument&) {}
+    }
+    Profile profile;
+    profile.moveCurve = StickCurve::Cubic;
+    profile.lookCurve = StickCurve::Quadratic;
+    profile.swapSticks = profile.invertStickY = true;
+    Mapper mapper(profile);
+    Menu menu(profile);
+    Sample s;
+    s.pad.connected = true;
+    mapper.update(s, 0);
+    menu.update(s, 0);
+    s.pad.right.x = .6f;
+    s.pad.left.y = .58f;
+    const auto frame = mapper.update(s, .01f);
+    CHECK(closeEnough(frame.movement.x, .125f) && closeEnough(frame.lookDegrees.y, -.30f));
+    CHECK(menu.update(s, .01f) == MenuEvent::Right); // linear even with cubic gameplay
+    profile.yawPerSecond = profile.pitchPerSecond = 0;
+    Mapper muted(profile);
+    s.pad.right = {};
+    CHECK(idle(muted.update(s, .01f)) && !muted.armed()); // zero speed is not centered
+}
+
 void adapters() {
 #ifdef _WIN32
     XINPUT_GAMEPAD raw{};
@@ -323,6 +364,7 @@ void menus() {
 
 int main() {
     ranges();
+    curves();
     adapters();
     analogAndDesktop();
     edgesAndRemap();

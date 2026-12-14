@@ -135,12 +135,8 @@ ControllerFrame ControllerSession::update(Device source, Pad pad, float seconds)
         // Let the player correct analog drift using the D-pad. Never invent
         // a neutral sample for Resume or navigate from a stick held on entry.
         if (digitalMenu_) {
-            const auto& sticks = mapper_.sticks();
-            const auto move = sticks.swapSticks ? pad.right : pad.left;
-            const auto look = sticks.swapSticks ? pad.left : pad.right;
             if (pad.buttons.none() && profile_.triggers.released(pad.lt, pad.rt) &&
-                std::hypot(move.x, move.y) <= sticks.moveDeadzone &&
-                std::hypot(look.x, look.y) <= sticks.lookDeadzone)
+                sticksCentered(pad, mapper_.sticks()))
                 digitalMenu_ = false;
             else sample.pad.left = sample.pad.right = {};
         }

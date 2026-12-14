@@ -48,6 +48,16 @@ void editAndRestart(const fs::path& root) {
     CHECK(d.menu.page() == Page::Controls);
     d.tap(Control::Right);
     CHECK(d.menu.draft().sticks.moveDeadzone == .21f);
+    d.go(index(SettingsRow::MoveCurve));
+    d.tap(Control::Right);
+    d.go(index(SettingsRow::LookCurve));
+    for (int i = 0; i < 3; ++i) d.tap(Control::Right);
+    CHECK(d.menu.draft().sticks.lookCurve == StickCurve::Cubic);
+    d.choose(SettingsRow::Undo);
+    CHECK(d.menu.draft().sticks.lookCurve == StickCurve::Quadratic);
+    d.go(index(SettingsRow::LookCurve));
+    d.tap(Control::Right);
+    CHECK(d.session.sticks().moveCurve == StickCurve::Linear);
     d.go(index(SettingsRow::InvertY));
     d.tap(Control::Right);
     d.choose(SettingsRow::FirstBinding);
@@ -85,6 +95,8 @@ void editAndRestart(const fs::path& root) {
     other.tap(confirm);
     CHECK(!other.session.paused());
     other.pad.buttons.set(index(cancel));
+    CHECK(other.session.sticks().moveCurve == StickCurve::Quadratic &&
+          other.session.sticks().lookCurve == StickCurve::Cubic);
     other.pad.right.y = 1;
     const auto afterRestart = other.poll().gameplay;
     CHECK(afterRestart.pressed[index(Action::LegacyQ)] && afterRestart.lookDegrees.y < 0);
