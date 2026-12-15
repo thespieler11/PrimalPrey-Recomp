@@ -1,8 +1,10 @@
 #include <windows.h>
 #include "render.hpp"
 #include <chrono>
+#include <fstream>
 #include <memory>
 using namespace pp;
+using namespace std;
 using Clock=chrono::steady_clock;
 fs::path home;
 Canvas screen(1080,640);
@@ -123,7 +125,15 @@ LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM key,LPARAM data){
 int WINAPI wWinMain(HINSTANCE app,HINSTANCE,PWSTR args,int show){
     bool test=wstring(args)==L"--verify";
     try{
-        wchar_t path[32768];GetModuleFileNameW(nullptr,path,32768);
+        wchar_t path[32768];
+        const DWORD size = test ? GetEnvironmentVariableW(L"PREY_VERIFY_HOME", path, 32768) : 0;
+        if (size) {
+            require(size < 32768, "Verification path too long");
+            home = fs::path(path);
+            require(fs::is_directory(home), "Verification Home directory missing");
+            return verify();
+        }
+        GetModuleFileNameW(nullptr,path,32768);
         auto root=fs::path(path).parent_path();
         while(!fs::exists(root/"Primal Prey"/"Home")){
             require(root!=root.parent_path(),"Cannot locate installed Home directory");root=root.parent_path();

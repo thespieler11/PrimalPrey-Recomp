@@ -1,17 +1,25 @@
-# Primal Prey native reconstruction · first milestone
+# Primal Prey native core and viewer
 
 This experimental viewer is outside the current gameplay protocol. Keep the binary below the project root beside the existing Primal Prey folder. The viewer finds Home relative to the executable and reads installed assets in place. It uses no code from PrimalPrey.exe and does not modify game data. Progress and profiles are irrelevant to the viewer.
 
 Up and Down change animal. Left and Right rotate. Tab cycles animation clips. Space pauses and Esc exits. The viewer suspends its clock when inactive. Native x64 C++17, software rasterizer and Windows GDI presentation. No legacy DirectDraw device is created.
 
+## Targets
+
+`PreyCore` is a C++17 static library. It contains the asset readers and the first vector and tick helpers. The Windows-only `PreyNative` viewer links that library and owns the window and presentation code. The `core_synthetic` CTest has no game data dependency. It exercises malformed input, a synthetic mesh, the zone header boundary, vector arithmetic, transform order and tick rollover.
+
+Build in separate directories for each architecture. These commands are for a cleared build host. On EVE the lane hold and launch guard apply. Building the viewer is optional. The core and synthetic tests can also be built on a Mac with `-DPREY_BUILD_VIEWER=OFF` and the host's default generator.
+
 ## Rebuild from Native in PowerShell
 
 ~~~powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
+cmake -S . -B build/x64 -G "Visual Studio 17 2022" -A x64
+cmake --build build/x64 --config Release
+cmake -S . -B build/x86 -G "Visual Studio 17 2022" -A Win32
+cmake --build build/x86 --config Release
 ~~~
 
-CTest reads the supplied corpus, writes verification.txt and renders preview.bmp locally. It checks file counts, mesh references, frame and animation indices, texture payloads, zone starts, a truncated input, and a changing nonempty T. rex walk render. The historical smoke mode exercises window creation, clip selection, rotation, model changes and automatic shutdown. Do not publish game data or generated asset previews with source.
+The Windows `installed_assets` CTest runs the viewer in verification mode. In a linked worktree, set the CMake cache path `PREY_VERIFY_HOME` to a private copy of the Home directory at configure time. Verification uses the normal upward search when no override is present. The override is ignored during interactive use. Verification writes verification.txt and preview.bmp in the build directory. It checks file counts, mesh references, frame and animation indices, texture payloads, zone starts, a truncated input, and a changing nonempty T. rex walk render. Keep the build outside any game or save directory. Do not publish game data or generated asset previews with source.
 
 ## Architecture evidence
 
@@ -36,4 +44,4 @@ All numeric fields here are little-endian. Short strings use a 16-bit byte lengt
 
 ## Next milestone
 
-Trace the zone object sections and terrain records, validate shared edges and coordinate axes against PlayerStart, then render a fixed spawn view with the existing native models. Compare camera position and scale with the original before implementing collision. The original access violation remains a separate regression case. This viewer cannot establish its cause or validate gameplay stability.
+See the [native lane status](../Docs/native/STATUS.md) for current evidence, queued tests and blockers. The three helper comparisons precede terrain and gameplay work. The viewer cannot validate gameplay stability.

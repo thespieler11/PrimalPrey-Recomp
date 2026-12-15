@@ -7,6 +7,7 @@
 - [Export-NativeSymbols -Check](../../Tools/native/Export-NativeSymbols.ps1) reproduced both [SYMBOLS.csv](SYMBOLS.csv) and [VTABLES.md](VTABLES.md). Two scans agreed on 362 class and struct descriptors. An independent table-first pass matched all 329 table-to-descriptor pairs. All 17 requested types have local tables. The three slot checks are SD3D6Parser 005C4AE4 +50 and +28C, and CTex2XAARen 005C56A4 +28.
 - Compared all 433 name positions and 162 candidate push operands against the image. Examples include the labels at 005FF26D and 005FF2A5 with candidate references 0050A294 and 0050A362. No log text or original code is exported.
 - [Test-NativeEvidence](../../Tools/native/Test-NativeEvidence.ps1) additionally reproduced [259 clock and RNG rows](CLOCK-RNG.csv), checked the five time/srand pairs, the separate 004F6CE9 seed site and the tick operands at 0045D4E7 through 0045D565. Two counts agreed on 123 direct GetTickCount patterns for IAT 005C0084. See [the survey](DETERMINISM.md) for the discrepancy with the roadmap, all source addresses and limits.
+- A source comparison against 2845100 matched the relocated Model, Zone, texture and bind function bodies after normalizing whitespace and explicit empty pixel initialization. A separate check found no windows.h, user32 or gdi32 dependency in the core sources.
 
 ## Not verified
 
@@ -22,6 +23,7 @@ One symbol extractor and synthetic test assignment requested through agy-pp.ps1 
 
 ## Delivery
 
-- 8331061 added Tools/native/{NativeImage.ps1,Export-NativeSymbols.ps1} and Docs/native/{SYMBOLS.csv,VTABLES.md,STATUS.md}. The clock checkpoint extends the image reader and adds Export-NativeClocks.ps1, Test-NativeEvidence.ps1, CLOCK-RNG.csv and DETERMINISM.md.
-- Weekly usage was 89% at intake and 89% at the symbol checkpoint. The readings lagged the local clock. No captures.
-- Next step is isolating the portable core and preparing three oracle comparisons. QUEUED-FOR-MAC or a cleared build host with private inputs — native builds, CTest and oracle parity. The Windows viewer requires a cleared Windows host.
+- 8331061 added Tools/native/{NativeImage.ps1,Export-NativeSymbols.ps1} and Docs/native/{SYMBOLS.csv,VTABLES.md,STATUS.md}. 2845100 extended the image reader and added Export-NativeClocks.ps1, Test-NativeEvidence.ps1, CLOCK-RNG.csv and DETERMINISM.md.
+- The core split updates Native/{assets.hpp,assets.cpp,core/geometry.hpp,core/geometry.cpp,CMakeLists.txt,main.cpp,render.hpp,tests/core_tests.cpp,README.md}. The new targets have not been compiled.
+- Weekly usage was 89% at intake and 89% at the core checkpoint. The readings lagged the local clock. No captures.
+- Next step is preparing three oracle comparisons. QUEUED-FOR-MAC — build PreyCore and run core_synthetic on a cleared host. Windows x86 and x64 builds and installed_assets need a cleared Windows host with private inputs.

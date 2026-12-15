@@ -1,6 +1,8 @@
 #pragma once
 #include "assets.hpp"
+#include <algorithm>
 namespace pp {
+using namespace std;
 struct Canvas {
     int w,h;
     vector<unsigned> pixels;
