@@ -67,6 +67,11 @@ if(BUILD_TESTING)
 
     if(PREY_ORACLE_IMAGE)
         find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME clocks_synthetic COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/test_check_clocks.py")
+        add_test(NAME clock_sites COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/check_clocks.py" --image "${PREY_ORACLE_IMAGE}")
+        set_tests_properties(clocks_synthetic clock_sites PROPERTIES TIMEOUT 30)
         add_executable(PreyOracleVectors tests/oracle_vectors.cpp)
         target_link_libraries(PreyOracleVectors PRIVATE PreyCore)
         add_test(NAME oracle_vectors COMMAND PreyOracleVectors)

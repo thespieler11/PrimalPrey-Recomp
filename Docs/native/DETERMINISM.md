@@ -25,7 +25,7 @@
 
 The GetTickCount call at 0045D4E7 and the log reference at 0045D53F are in the same candidate update routine. On the subtraction path, 0045D51B uses 0070EDC0 as the previous tick. The unsigned comparison at 0045D524 and branch at 0045D52B leave deltas from 0 through 1000 unchanged. The assignment at 0045D54F substitutes 100 for a larger delta. The call at 0045D55D targets 0045D392, followed by a store to 0070EDC0 at 0045D565. A different path stores the reading minus one at 0045D509. The branch condition selecting that path has no tested semantic name yet.
 
-Five seed sites immediately follow time calls with the same intervening call to 0059B008 and a push of the returned register. This suggests wall-clock seeds. Whether that register is preserved still needs a trace.
+Five seed sites follow time calls with a zero argument. Each intervening call targets 0059B008, an import jump through MSVCRT.dll _chkesp at 005C07F8. Each sequence then pushes EAX. This suggests wall-clock seeds. Preservation of the return value across the imported helper still needs a trace.
 
 | time | srand |
 | --- | --- |
@@ -37,6 +37,21 @@ Five seed sites immediately follow time calls with the same intervening call to 
 
 The sixth srand at 004F6CE9 follows a stack-derived value loaded at 004F6CAE and pushed at 004F6CDA. Treat it as a separate seed path until its caller is established. Two nearby rand pointer loads are at 004F6D5E and 004F6E19.
 
+## Register paths
+
+[Test-NativeEvidence.ps1](../../Tools/native/Test-NativeEvidence.ps1) checked instruction lengths and destination registers between each of the 11 loads and its first candidate. These short paths contain no intervening calls. Ten are straight-line and one falls through the conditional branch at 00589146. The branch taken in a live run is unknown.
+
+| Source | Load VA to first call VA |
+| --- | --- |
+| rand | 004F6D5E to 004F6D64, 004F6E19 to 004F6E3B |
+| GetTickCount | 005263EB to 005263F6, 00569E03 to 00569E13, 00569EAA to 00569EB0 |
+| GetTickCount | 0056DB56 to 0056DB6A, 0056DF79 to 0056DF87, 0056EBB4 to 0056EBC6 |
+| GetTickCount | 0056EBF4 to 0056EC0B, 0056EC2B to 0056EC39, 00589137 to 00589148 |
+
+The [Capstone checker](../../Tools/native/check_clocks.py) is queued for all 26 sites, including the 15 later candidates. The PowerShell check compares its 11 window declarations with the exporter. With `PREY_ORACLE_IMAGE` configured, `clocks_synthetic` runs the in-memory fixture suite and `clock_sites` reads the pinned image. They require Python 3.9+, pefile and Capstone. A separate invocation on a cleared host is `python -B Tools/native/check_clocks.py --image <scratch.bin>`.
+
+The checker reports intact, redefined, ambiguous or unresolved within the bounded paths it can follow. Calls are assumed to preserve nonvolatile registers. Indirect jumps, out-of-window branches and undecodable instructions terminate a path. An intact result only covers paths traced from that load. It cannot rule out other entries, reconstruct spill slots or prove execution.
+
 ## Open checks
 
-The register candidates use matching register numbers in bounded ranges after each load. Control flow, register redefinitions, instruction boundaries and actual calls still need independent checks. Dynamic lookups, ordinal imports, library-internal clocks and nonstandard generators are outside this inventory. Record time calls, seeds and draw order separately before attempting a deterministic replay. Test the equality boundary at 1000, the first clamped delta at 1001 and unsigned tick wrap.
+Dynamic lookups, ordinal imports, library-internal clocks and nonstandard generators are outside this inventory. Record time calls, seeds and draw order separately before attempting a deterministic replay. Test the equality boundary at 1000, the first clamped delta at 1001 and unsigned tick wrap.

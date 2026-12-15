@@ -29,7 +29,7 @@ Use only verified private copies. All paths below are CMake cache entries. The p
 | PREY_CATALOG | Copied Dino.cat file | catalog_corpus |
 | PREY_ZONE_ROOT | Directory of three copied maps | zone_corpus |
 | PREY_WAVE_ROOT | Directory of 118 copied WAV files | wave_corpus |
-| PREY_ORACLE_IMAGE | Pinned scratch .bin plus Python dependencies described in [PARITY.md](../Docs/native/PARITY.md) | oracle_vectors, oracle_compare |
+| PREY_ORACLE_IMAGE | Pinned scratch .bin plus Python dependencies described in [PARITY.md](../Docs/native/PARITY.md) | clocks_synthetic, clock_sites, oracle_vectors, oracle_compare |
 | PREY_VERIFY_HOME | Copied Home directory | installed_assets |
 
 The Windows `installed_assets` CTest launches the viewer in verification mode. Verification uses the normal upward search when no override is present. The override is ignored during interactive use. Verification writes verification.txt and preview.bmp in the build directory. It checks file counts, mesh references, frame and animation indices, texture payloads, zone starts, a truncated input, and a changing nonempty T. rex walk render. Do not publish game data or generated asset previews with source.

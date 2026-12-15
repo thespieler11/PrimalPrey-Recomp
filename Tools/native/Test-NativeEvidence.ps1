@@ -47,10 +47,15 @@ foreach ($r in $labels) {
 $seed = @($clock | Where-Object { $_.source -ceq 'srand' -and $_.kind -eq 'IAT call' })
 $time = @($clock | Where-Object { $_.source -ceq 'time' -and $_.kind -eq 'IAT call' })
 if ($seed.Count -ne 6 -or $time.Count -ne 5) { throw 'Review seed inventory' }
+$stackCheck = Get-NativeImports | Where-Object Name -CEQ '_chkesp'
+if ($stackCheck.VA -ne 0x5C07F8 -or $stackCheck.Library -ine 'MSVCRT.dll' -or
+    [BitConverter]::ToUInt16($ImageBytes,0x59B008-$ImageBase) -ne 0x25FF -or
+    (Read-ImageWord 0x59B00A) -ne $stackCheck.VA) { throw 'Intervening clock helper changed' }
 for ($i = 0; $i -lt $time.Count; $i++) {
     $at = [Convert]::ToInt32($time[$i].site_va, 16)
     $pos = $at - $ImageBase
-    if ($seed[$i].site_va -ne (Format-ImageVA ($at + 19)) -or $ImageBytes[$pos + 11] -ne 0xE8 -or
+    if ([BitConverter]::ToUInt16($ImageBytes,$pos-2) -ne 0x6A -or
+        $seed[$i].site_va -ne (Format-ImageVA ($at + 19)) -or $ImageBytes[$pos + 11] -ne 0xE8 -or
         $at + 16 + [BitConverter]::ToInt32($ImageBytes, $pos + 12) -ne 0x59B008 -or
         $ImageBytes[$pos + 18] -ne 0x50) { throw 'Clock and seed pair mismatch' }
 }
@@ -63,6 +68,72 @@ if ((Read-ImageWord 0x45D4E9) -ne 0x5C0084 -or (Read-ImageWord 0x45D51D) -ne 0x7
     throw 'Tick operands changed'
 }
 "Checked $($pairs.Count) table pairs, $($labels.Count) labels, $references literal references, 6 seed paths and tick operands"
+
+# Narrow independent check of the first call after each named IAT load.
+# Only accept the operations observed on these short fall-through paths.
+# Stop at the first call to avoid assuming anything about register preservation.
+$registers = @{ ebx = 3; ebp = 5; esi = 6 }
+$groups = @($clock | Where-Object kind -EQ 'register candidate' | Group-Object load_va)
+if ($groups.Count -ne 11) { throw 'Register load count' }
+$conditional = 0
+foreach ($group in $groups) {
+    $first = $group.Group[0]
+    $reg = $registers[$first.register]
+    $start = [Convert]::ToInt32($first.load_va,16)
+    $call = [Convert]::ToInt32($first.site_va,16)
+    $iat = [Convert]::ToInt32($first.iat_va,16)
+    $p = $start - $ImageBase
+    if ($null -eq $reg -or $ImageBytes[$p] -ne 0x8B -or $ImageBytes[$p+1] -ne 5+8*$reg -or
+        (Read-ImageWord ($start+2)) -ne $iat -or $call-$start -gt 34) { throw "Load $start" }
+    $p += 6
+    while ($p -lt $call-$ImageBase) {
+        $op = $ImageBytes[$p]
+        if ($op -in 0x55,0x56,0x57,0x40) { $p++; continue } # pushes or inc eax
+        if ($op -eq 0x75 -and $p+$ImageBase -eq 0x589146) {
+            $conditional++
+            $p += 2
+            continue
+        }
+        if ($op -notin 0x33,0x84,0x88,0x89,0x8A,0x8B,0xC7,0xD8,0xD9) { throw "Review path $start" }
+        $mode = $ImageBytes[$p+1]
+        $dst = ($mode -shr 3) -band 7
+        $mem = $mode -band 7
+        $form = $mode -shr 6
+        if (($op -in 0x33,0x8B -and $dst -eq $reg) -or
+            ($op -eq 0x8A -and ($dst -band 3) -eq $reg)) { throw "Redefinition after $start" }
+        if ($form -eq 3 -and $op -notin 0x33,0x84,0x8A,0x8B) { throw 'Unexpected register destination' }
+        $p += 2
+        if ($form -ne 3 -and $mem -eq 4) {
+            $mem = $ImageBytes[$p] -band 7
+            $p++
+        }
+        if ($form -eq 1) { $p++ }
+        if ($form -eq 2 -or ($form -eq 0 -and $mem -eq 5)) { $p += 4 }
+        if ($op -eq 0xC7) { $p += 4 }
+    }
+    if ($p -ne $call-$ImageBase -or $ImageBytes[$p] -ne 0xFF -or $ImageBytes[$p+1] -ne 0xD0+$reg) {
+        throw "First call boundary or target mismatch $call"
+    }
+}
+if ($conditional -ne 1) { throw 'First-call branch count changed' }
+'First register calls: 10 straight paths and 1 conditional fall-through. MSVCRT _chkesp import matched.'
+
+# Reject drift between the two consumers of this build's clock windows.
+$checkSource = Get-Content -Raw -LiteralPath "$PSScriptRoot/check_clocks.py"
+$exportSource = Get-Content -Raw -LiteralPath "$PSScriptRoot/Export-NativeClocks.ps1"
+$windowPattern = '(0x[0-9A-F]{6})\s*[:=]\s*(0x[0-9A-F]{6})'
+$windows = [regex]::Matches($checkSource, $windowPattern)
+if ($windows.Count -ne 11 -or $checkSource -cnotmatch 'EXPECTED_CANDIDATE_COUNT = 26\b') {
+    throw 'Clock verification bounds changed'
+}
+foreach ($match in $windows) {
+    $low = $match.Groups[1].Value
+    $high = $match.Groups[2].Value
+    if (!$exportSource.Contains("$low = $high") -or (Format-ImageVA ([int]$low)) -notin $groups.Name) {
+        throw "Clock window mismatch $low"
+    }
+}
+'Checked 11 shared clock-window declarations against the CSV load groups'
 
 # Confirm that the oracle's declarations point at the same setup assignments
 # and callee-cleanup boundaries as the pinned image, without executing either.
