@@ -25,7 +25,7 @@ Use only verified private copies. All paths below are CMake cache entries. The p
 
 | Cache entry | Input | CTest |
 | --- | --- | --- |
-| PREY_SSS_ROOT | Directory of 14 copied scripts | sss_corpus |
+| PREY_SSS_ROOT | Directory of 14 copied scripts | sss_corpus, motion_corpus |
 | PREY_CATALOG | Copied Dino.cat file | catalog_corpus |
 | PREY_ZONE_ROOT | Directory of three copied maps | zone_corpus |
 | PREY_WAVE_ROOT | Directory of 118 copied WAV files | wave_corpus |
@@ -57,6 +57,7 @@ The binary formats use little-endian fields. SSMO, STEX and SMAP short strings u
 - [SSS](../Docs/native/SSS-SPEC.md) and [Dino.cat](../Docs/native/CATALOG.md) have read-only C++ readers. Their independent static checks are separate from the queued C++ corpus tests.
 - [WAVE](../Docs/native/AUDIO.md) retains byte spans and sample counts for mono PCM16 and Microsoft ADPCM. `wave_synthetic` exercises the reader with in-memory records. No audio device is involved.
 - [Save readers](../Docs/native/SAVES.md) take in-memory text. `saves_synthetic` uses invented fixtures only. No path to a live save directory is accepted.
+- [Animal motion fields](../Docs/native/PHYSICS.md) preserve all eight components of each tuning list. `motion_synthetic` includes threshold and interpolation checks.
 
 ## Next milestone
 
