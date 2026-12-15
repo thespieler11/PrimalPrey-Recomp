@@ -50,12 +50,14 @@ function Read-WaveSummary([byte[]]$Bytes) {
     $tag = [BitConverter]::ToUInt16($Bytes, $fmt.Start)
     $channels = [BitConverter]::ToUInt16($Bytes, $fmt.Start + 2)
     $rate = [BitConverter]::ToUInt32($Bytes, $fmt.Start + 4)
+    $byteRate = [BitConverter]::ToUInt32($Bytes, $fmt.Start + 8)
     $block = [BitConverter]::ToUInt16($Bytes, $fmt.Start + 12)
     $bits = [BitConverter]::ToUInt16($Bytes, $fmt.Start + 14)
-    if ($channels -ne 1 -or !$block -or $size % $block) { throw 'Unexpected channel or block layout' }
+    if ($channels -ne 1 -or !$block -or !$byteRate -or $size % $block) { throw 'Unexpected channel or block layout' }
     $padding = 0
     if ($tag -eq 1) {
-        if ($fmt.Size -ne 16 -or $bits -ne 16 -or $block -ne 2 -or $rate -notin 22050,44100) {
+        if ($fmt.Size -ne 16 -or $bits -ne 16 -or $block -ne 2 -or $rate -notin 22050,44100 -or
+            $byteRate -ne 2 * $rate -or $chunks.ContainsKey('fact')) {
             throw 'Unexpected PCM layout'
         }
         $frames = $size / $block
@@ -70,12 +72,30 @@ function Read-WaveSummary([byte[]]$Bytes) {
         $padding = $size / $block * 1012 - $frames
         if ($padding -lt 0 -or $padding -ge 1012) { throw 'Invalid last block frame count' }
     } else { throw "Unexpected WAVE format $tag" }
-    if ($chunks.ContainsKey('LIST') -and ($chunks.LIST.Size -lt 4 -or
-        $ascii.GetString($Bytes, $chunks.LIST.Start, 4) -cne 'INFO')) { throw 'Unexpected LIST type' }
+    $infoEntries = $oddEntries = $outerPad = 0
+    if ($chunks.ContainsKey('LIST')) {
+        $p = $chunks.LIST.Start
+        $end = $p + $chunks.LIST.Size
+        if ($end - $p -lt 4 -or $ascii.GetString($Bytes, $p, 4) -cne 'INFO') { throw 'Unexpected LIST type' }
+        $p += 4
+        while ($p -lt $end) {
+            if ($end - $p -lt 8) { throw 'Short INFO header' }
+            $n = [BitConverter]::ToUInt32($Bytes, $p + 4)
+            $p += 8
+            if ($n -gt $end - $p) { throw 'Short INFO payload' }
+            $p += $n
+            if ($n % 2) {
+                $oddEntries++
+                if ($p -lt $end) { $p++ } else { $outerPad++ }
+            }
+            $infoEntries++
+        }
+    }
     if ($chunks.ContainsKey('acid') -and $chunks.acid.Size -ne 24) { throw 'Unexpected acid size' }
     [pscustomobject]@{
         Tag = $tag; Rate = $rate; Bytes = $size; Frames = $frames; Padding = $padding
         Info = $chunks.ContainsKey('LIST'); Acid = $chunks.ContainsKey('acid')
+        Entries = $infoEntries; Odd = $oddEntries; Outer = $outerPad; ByteRate = $byteRate
     }
 }
 
@@ -176,6 +196,12 @@ foreach ($group in $audio | Group-Object Tag,Rate) {
     "WAVE tag,Hz=$($group.Name) files=$($group.Count) payload=$payload frames=$samples"
 }
 $tail = $audio | Where-Object Tag -EQ 2 | Measure-Object Padding -Sum -Minimum -Maximum
+if (($audio | Measure-Object Entries -Sum).Sum -ne 291 -or ($audio | Measure-Object Odd -Sum).Sum -ne 194 -or
+    ($audio | Measure-Object Outer -Sum).Sum -or @($audio | Where-Object { $_.Tag -eq 2 -and $_.ByteRate -ne 11155 }).Count) {
+    throw 'WAVE metadata layout changed'
+}
+"INFO fields=$(($audio | Measure-Object Entries -Sum).Sum) odd=$(($audio | Measure-Object Odd -Sum).Sum) outerPad=$(($audio | Measure-Object Outer -Sum).Sum)"
+"ADPCM byte rates=$(($audio | Where-Object Tag -EQ 2 | Select-Object -ExpandProperty ByteRate -Unique) -join ',')"
 "WAVE INFO=$(@($audio | Where-Object Info).Count) acid=$(@($audio | Where-Object Acid).Count) frame padding=$($tail.Sum) range=$($tail.Minimum)..$($tail.Maximum)"
 "Foot/splash matched=$named unique=$($sound.Count) none=$silent"
 "Loops matched=$namedLoops empty=$emptyLoops event suffixes unresolved=$unresolved/$events"

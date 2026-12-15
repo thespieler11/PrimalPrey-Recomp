@@ -14,7 +14,15 @@
 - For all 106 compressed entries, block capacity exceeds the fact count by 5 to 1,002 frames. Using block capacity as playback length would add 48,012 frames across the corpus. A decoder should trim the final block to fact and read the coefficient table from the file.
 - 97 files have LIST/INFO metadata. Three have a 24-byte acid chunk. No top-level cue, smpl or other chunk types appeared beyond fmt, data, fact, LIST and acid. Loop semantics of the acid metadata are unknown. All RIFF walks end at the stated file length.
 
-## Name resolution and open questions
+## Reader and independent checks
+
+The nested LIST walk counted 291 INFO fields. All 194 odd-sized fields include a pad byte inside their LIST. No field borrows the parent pad. All compressed files declare 11,155 bytes per second. These measurements come from the independent archive check.
+
+The [C++ reader](../../Native/core/wave.hpp) consumes a single RIFF record from the current cursor. The caller retains the input bytes. Sample counts use 64-bit arithmetic. A compressed last block contributes `samplesPerBlock - excessFrames`. Empty data, partial blocks, duplicate known chunks, missing in-list padding and impossible fact lengths are rejected. Data, INFO entries and optional metadata remain spans. The reader does not decompress samples or open an audio device.
+
+The queued [synthetic tests](../../Native/tests/wave_tests.cpp) include back-to-back records, every truncated prefix of a PCM record, invalid chunk lengths, mixed padding, optional metadata and final-block trimming. Setting `PREY_WAVE_ROOT` adds a separate private corpus test. Neither C++ test has run here.
+
+## Sound references
 
 The archive has 118 distinct WAV basenames. Dinosaurs.sss uses 28 FootSound and 20 SplashSound slots. Case-insensitive basename matching resolves 44 assignments to 10 distinct names. The remaining four at lines 675 through 678 contain the same token, none. Treating that token as silence is provisional.
 

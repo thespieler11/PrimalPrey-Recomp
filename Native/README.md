@@ -28,6 +28,7 @@ Use only verified private copies. All paths below are CMake cache entries. The p
 | PREY_SSS_ROOT | Directory of 14 copied scripts | sss_corpus |
 | PREY_CATALOG | Copied Dino.cat file | catalog_corpus |
 | PREY_ZONE_ROOT | Directory of three copied maps | zone_corpus |
+| PREY_WAVE_ROOT | Directory of 118 copied WAV files | wave_corpus |
 | PREY_ORACLE_IMAGE | Pinned scratch .bin plus Python dependencies described in [PARITY.md](../Docs/native/PARITY.md) | oracle_vectors, oracle_compare |
 | PREY_VERIFY_HOME | Copied Home directory | installed_assets |
 
@@ -54,6 +55,7 @@ The binary formats use little-endian fields. SSMO, STEX and SMAP short strings u
 - STEX v1 uses dimensions at offsets 16 and 20, mip count at 24 and tag and region counts at 32 and 36. After the second signature, tag pairs and regions comes a format string, 1112 bytes of descriptor data, additional tags and 36-byte mip entries. Base color and alpha offsets are at +28 and +32 in each entry. Formats 888, 8888, 555 and 5551 are supported. Only the highest resolution is decoded. Alpha uses a cutoff. Color, alpha and lighting parity remain unverified.
 - [SMAP 02 02](../Docs/native/ZON-SPEC.md) stores indexed terrain. The header verifier retains the stored PlayerStart order. Use `terrainStart()` for X, Y, Z in raw map units. No ground snapping is applied.
 - [SSS](../Docs/native/SSS-SPEC.md) and [Dino.cat](../Docs/native/CATALOG.md) have read-only C++ readers. Their independent static checks are separate from the queued C++ corpus tests.
+- [WAVE](../Docs/native/AUDIO.md) retains byte spans and sample counts for mono PCM16 and Microsoft ADPCM. `wave_synthetic` exercises the reader with in-memory records. No audio device is involved.
 
 ## Next milestone
 
