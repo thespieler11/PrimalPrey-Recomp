@@ -1,6 +1,7 @@
 #include "assets.hpp"
 #include "core/catalog.hpp"
 #include "core/geometry.hpp"
+#include "core/zone.hpp"
 #include <iostream>
 #include <limits>
 
@@ -102,6 +103,58 @@ void testZoneHeader() {
     require(input.pos == headerEnd && input.dword() == 42, "zone header boundary");
 }
 
+void testZoneMesh() {
+    Bytes b;
+    b.text("SMAP"); b.u16(0x202); b.u32(2); b.u32(2); b.real(1);
+    b.zero(26); b.u32(0);
+    const auto section = [&](unsigned tag, unsigned length) { b.u16(tag); b.u32(length); };
+    section(5, 66); b.u32(1); b.u16(11); b.text("PlayerStart");
+    b.real(1.25f); b.real(0.25f); b.real(4); b.zero(41);
+    section(7, 40); b.u32(1); b.zero(4); b.u16(1); b.text("a"); b.zero(40);
+    section(10, 4); b.u32(0);
+    section(12, 8); b.u32(0); b.u32(0);
+    section(13, 4); b.u32(0);
+    section(15, 7); b.u16(1); b.u16(1); b.text("b");
+    section(16, 76); b.u32(3);
+    for (Point v : {Point{1,2,0}, Point{2,4,0}, Point{1,6,1}}) {
+        b.real(v.x); b.real(v.y); b.real(v.z); b.zero(12);
+    }
+    section(18, 16); b.u32(4);
+    b.u16(0); b.u16(0); b.u16(1); // file order (0,0), (0,1), (1,0)
+    const auto cellIndex = b.bytes.size();
+    b.u32(0); b.u16(0);
+    section(20, 1); b.zero(1);
+    section(21, 1); b.zero(1);
+    section(22, 0); b.u32(0);
+    const auto faceLength = b.bytes.size() + 2;
+    section(23, 63); b.u32(1); b.u16(7 << 8); b.u32(3);
+    const auto vertexIndex = b.bytes.size();
+    for (unsigned i = 0; i < 3; ++i) { b.u32(i); b.zero(3); }
+    b.bytes.push_back(1);
+    const auto layerIndex = b.bytes.size();
+    b.u16(0); b.zero(27); b.bytes.push_back(2);
+    Reader reader(b.bytes);
+    const pp::ZoneMap map(reader);
+    const auto start = map.header.terrainStart();
+    expectPoint(start, {1.25f, 4.f, 0.25f});
+    expectPoint(map.actors.at(0).position, start);
+    require(map.sections.size() == 12 && map.cells.at(1).size() == 1 &&
+            map.cells.at(2).empty(), "zone file order");
+    const auto hits = map.surfaces(start.x, start.z);
+    require(hits.size() == 1 && hits[0].code == 7 && hits[0].y == 3.5, "zone surface");
+    require(map.surfaces(-1, 0).empty() && map.surfaces(2, 0).empty() &&
+            map.surfaces(1.9, 0.9).empty(), "zone bounds or outside triangle");
+    for (auto index : {cellIndex, faceLength, vertexIndex, layerIndex, b.bytes.size() - 1}) {
+        Reader bad(b.bytes);
+        bad.bytes.at(index) ^= 1;
+        expectInvalid([&] { pp::ZoneMap rejected(bad); });
+    }
+    for (const auto& part : map.sections) {
+        Reader prefix(std::vector<char>(b.bytes.begin(), b.bytes.begin() + part.end - 1));
+        expectInvalid([&] { pp::ZoneMap rejected(prefix); });
+    }
+}
+
 void testCatalog() {
     Bytes b;
     b.zero(4); b.u32(2); b.zero(1); b.zero(3); b.u16(0); b.u16(2);
@@ -162,6 +215,7 @@ int main() {
         testReader();
         testMesh();
         testZoneHeader();
+        testZoneMesh();
         testCatalog();
         testMath();
         return 0;

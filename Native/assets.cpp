@@ -60,13 +60,15 @@ Model::Model(Reader& r){
 
 Zone::Zone(Reader& r){
     r.magic("SMAP");require(r.word()==0x202,"unknown zone version");
-    width=r.dword();height=r.dword();scale=r.real();r.take(26);
+    width=r.dword();height=r.dword();scale=r.real();
+    origin={r.real(),r.real(),r.real()};r.take(14);
     auto n=r.dword();
     for(unsigned i=0;i<n;++i){
         auto a=r.word(),b=r.word();
         string key(r.take(a),a);
         tags.emplace_back(key,string(r.take(b),b));
     }
+    firstSection=r.pos;
     r.take(10);require(r.str()=="PlayerStart","unexpected first object");
     start={r.real(),r.real(),r.real()};
 }

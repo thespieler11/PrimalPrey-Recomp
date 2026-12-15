@@ -11,10 +11,11 @@
 - [Test-NativeEvidence](../../Tools/native/Test-NativeEvidence.ps1) matched the oracle's three dispatch assignments at 005BA02F, 005BA043 and 005BA057, and return boundaries at 005BB48B, 005BB66E and 005BB88D exclusive. [PARITY.md](PARITY.md) distinguishes the file checks from the 204 pending comparisons per host.
 - [Test-NativeCorpus](../../Tools/native/Test-NativeCorpus.ps1) checked 14 SSS and 118 WAV entries in the private Lab archive against the manifest. [SSS-SPEC.md](SSS-SPEC.md) records 83 objects, 1,851 fields and the three source anomalies. The local unknown-key report totals 475 names and 1,692 occurrences. [AUDIO.md](AUDIO.md) records 106 ADPCM files and 12 PCM files, exact chunk boundaries and 44 matching footstep/splash references.
 - [Test-NativeCatalog](../../Tools/native/Test-NativeCatalog.ps1) read 83,523 catalogue bytes sequentially, resolving 643 distinct roots, 1,018 objects and 213 dependency references with no trailing bytes. [CATALOG.md](CATALOG.md) lists the measured layouts and opaque regions.
+- [Test-NativeZones](../../Tools/native/Test-NativeZones.ps1) followed all 12 sections through the terminal byte in each of three hash-checked maps. Type 5 stores 00531CC7, 00531CF0 and 00531D19 support X,Z,Y file order. The [zone spec](ZON-SPEC.md) gives dispatch VAs, measured length adjustments and the spawn gap checks. All nine tested edge midpoints matched within 1e-7 file units.
 
 ## Not verified
 
-33 descriptors have no local table match. A string reference alone does not establish a function address. Register call targets, custom generators, live clock behavior, native SSS round trips and 3D audio parameters remain open. No native build, live run, capture, save access or parity result. Ghidra was absent from PATH and the common install locations checked. The static inventory uses the existing PowerShell host. Python and Capstone checks are pending.
+33 descriptors have no local table match. A string reference alone does not establish a function address. Register call targets, custom generators, live clock behavior, native SSS round trips, opaque catalogue and map fields, 3D audio parameters and spawn offsets remain open. The starts are above the terrain by 3.143102 and 10.357649 file units. No ground snap was inferred. No native build, live run, capture, save access or parity result. Ghidra was absent from PATH and the common install locations checked. The static inventory uses the existing PowerShell host. Python and Capstone checks are pending.
 
 ## Assumptions
 
@@ -30,6 +31,7 @@ One symbol extractor and synthetic test assignment requested through agy-pp.ps1 
 - 72ee657 updates Native/{assets.hpp,assets.cpp,core/geometry.hpp,core/geometry.cpp,CMakeLists.txt,main.cpp,render.hpp,tests/core_tests.cpp,README.md}. The new targets have not been compiled.
 - 22c38d6 added Native/tests/oracle_vectors.cpp, Tools/native/oracle.py and Docs/native/PARITY.md, with CMake and Test-NativeEvidence updates.
 - 7010b72 added Native/core/sss.{hpp,cpp}, Native/tests/sss_tests.cpp, Tools/native/Test-NativeCorpus.ps1, Docs/native/{AUDIO.md,SSS-SPEC.md} and extended Native/CMakeLists.txt.
-- The catalogue checkpoint adds Native/core/catalog.{hpp,cpp}, Native/tests/catalog_tests.cpp, Tools/native/Test-NativeCatalog.ps1, Docs/native/CATALOG.md and updates Native/CMakeLists.txt and tests/core_tests.cpp.
+- 1ebb5a7 added Native/core/catalog.{hpp,cpp}, Native/tests/catalog_tests.cpp, Tools/native/Test-NativeCatalog.ps1, Docs/native/CATALOG.md and updated Native/CMakeLists.txt and tests/core_tests.cpp.
+- The zone checkpoint adds Native/core/zone.{hpp,cpp}, Native/tests/zone_tests.cpp, Tools/native/Test-NativeZones.ps1 and Docs/native/ZON-SPEC.md. It also updates Native/{CMakeLists.txt,README.md,assets.hpp,assets.cpp,tests/core_tests.cpp}.
 - Weekly usage was 89% at intake and 89% at the 30-minute check. The last available sample still says 16:34:42 CT. No captures.
-- Next step is checking zone section boundaries. QUEUED-FOR-MAC — build PreyCore and run core_synthetic, sss_synthetic, sss_corpus, catalog_corpus and oracle_compare with approved private inputs. Windows x86 and x64 builds and installed_assets need a cleared Windows host.
+- QUEUED-FOR-MAC — build PreyCore and run core_synthetic, sss_synthetic, sss_corpus, catalog_corpus, zone_corpus and oracle_compare with approved private inputs. Windows x86 and x64 builds and installed_assets need a cleared Windows host.

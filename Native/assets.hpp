@@ -75,7 +75,9 @@ struct Zone {
     unsigned width, height;
     float scale;
     std::vector<std::pair<std::string, std::string>> tags;
-    Point start;
+    Point origin, start; // start retains the file order used by the header-only verifier.
+    std::size_t firstSection = 0;
+    Point terrainStart() const noexcept { return {start.x, start.z, start.y}; }
     explicit Zone(Reader& r);
 };
 

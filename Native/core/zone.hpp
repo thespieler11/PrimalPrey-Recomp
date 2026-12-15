@@ -1,0 +1,40 @@
+#pragma once
+#include "assets.hpp"
+#include <array>
+
+namespace pp {
+struct ZoneMap {
+    struct Section { unsigned type; std::size_t offset, end; unsigned declared; };
+    struct Actor { std::string name; Point position; std::size_t offset; };
+    struct NamedRecord { std::string name; std::size_t offset; unsigned points; };
+    struct Placement {
+        unsigned requests;
+        std::array<unsigned, 10> choices;
+        std::size_t offset;
+        unsigned points;
+    };
+    struct Vertex { Point position; std::array<float, 3> extra; };
+    struct Triangle {
+        std::size_t offset;
+        unsigned code;
+        std::array<unsigned, 3> vertices;
+        std::vector<unsigned> layers;
+    };
+    struct Crossing { unsigned face, code; double y; };
+
+    Zone header;
+    std::vector<Section> sections;
+    std::vector<Actor> actors;
+    std::vector<NamedRecord> records7, areas;
+    std::array<std::vector<std::string>, 2> placementNames;
+    std::vector<Placement> placements;
+    std::vector<std::string> textures;
+    std::vector<Vertex> vertices;
+    std::vector<std::vector<unsigned>> cells; // z * width + x
+    std::vector<Triangle> triangles;
+
+    explicit ZoneMap(Reader& reader);
+    // Raw map units. Keep all intersections, including water or stacked layers.
+    std::vector<Crossing> surfaces(double x, double z) const;
+};
+} // namespace pp

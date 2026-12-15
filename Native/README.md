@@ -30,7 +30,7 @@ Original build 1.0.0.1, PE x86, SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21D
 | Host | SApplicationFrame, SMsgHandler, MFC42, GetTickCount, timeGetTime | Independent window, monotonic animation clock |
 | Assets | SParser, SMesh, SModelFrame, SAnimation, STextureData | assets.hpp |
 | Display | SD3D6Parser, DirectDrawCreateEx | render.hpp implements a separate CPU preview renderer |
-| World | SMapDH3, SZoneActor, SActorWorldUpdater | Zone header, tags and first spawn |
+| World | SMapDH3, SZoneActor, SActorWorldUpdater | Zone header, actor positions, placement tables and indexed terrain reader |
 | Simulation | SClientPhysics, SAnimalWorld, SDinosaurBrain | Unimplemented |
 | Audio | SDXSound, SSoundEmitter, DSOUND | Unimplemented |
 
@@ -40,7 +40,8 @@ All numeric fields here are little-endian. Short strings use a 16-bit byte lengt
 
 - SSMO v1 has seven u16 counts starting at byte 8. They describe vertices, triangles, texture references, frames, clips, groups and model tags. Triangles start at byte 22 with a 36-byte stride. Three u16 indices start at +0, six floats at +8 and group at +32. Each frame has eight opaque bytes, a name, one byte per group, then XYZ float triples. Clips carry u16 frame lists and separate float durations. Group records bind named skins to textures. The viewer uses the first binding and interpolates frames. Group visibility and exact playback rules need comparison.
 - STEX v1 uses dimensions at offsets 16 and 20, mip count at 24 and tag and region counts at 32 and 36. After the second signature, tag pairs and regions comes a format string, 1112 bytes of descriptor data, additional tags and 36-byte mip entries. Base color and alpha offsets are at +28 and +32 in each entry. Formats 888, 8888, 555 and 5551 are supported. Only the highest resolution is decoded. Alpha uses a cutoff. Color, alpha and lighting parity remain unverified.
-- SMAP 02 02 starts with two u32 grid dimensions at +6, then a float at +14 treated provisionally as scale. At +44 a u32 counts metadata pairs whose two lengths precede both strings. Ten bytes later after the metadata comes the PlayerStart name and three floats. The grid dimensions do not establish terrain sample spacing.
+- [SMAP 02 02](../Docs/native/ZON-SPEC.md) stores indexed terrain. The header verifier retains the stored PlayerStart order. Use `terrainStart()` for X, Y, Z in raw map units. No ground snapping is applied.
+- [SSS](../Docs/native/SSS-SPEC.md) and [Dino.cat](../Docs/native/CATALOG.md) have read-only C++ readers. Their independent static checks are separate from the queued C++ corpus tests.
 
 ## Next milestone
 
