@@ -9,10 +9,11 @@
 - [Test-NativeEvidence](../../Tools/native/Test-NativeEvidence.ps1) additionally reproduced [259 clock and RNG rows](CLOCK-RNG.csv), checked the five time/srand pairs, the separate 004F6CE9 seed site and the tick operands at 0045D4E7 through 0045D565. Two counts agreed on 123 direct GetTickCount patterns for IAT 005C0084. See [the survey](DETERMINISM.md) for the discrepancy with the roadmap, all source addresses and limits.
 - A source comparison against 2845100 matched the relocated Model, Zone, texture and bind function bodies after normalizing whitespace and explicit empty pixel initialization. A separate check found no windows.h, user32 or gdi32 dependency in the core sources.
 - [Test-NativeEvidence](../../Tools/native/Test-NativeEvidence.ps1) matched the oracle's three dispatch assignments at 005BA02F, 005BA043 and 005BA057, and return boundaries at 005BB48B, 005BB66E and 005BB88D exclusive. [PARITY.md](PARITY.md) distinguishes the file checks from the 204 pending comparisons per host.
+- [Test-NativeCorpus](../../Tools/native/Test-NativeCorpus.ps1) checked 14 SSS and 118 WAV entries in the private Lab archive against the manifest. [SSS-SPEC.md](SSS-SPEC.md) records 83 objects, 1,851 fields and the three source anomalies. The local unknown-key report totals 475 names and 1,692 occurrences. [AUDIO.md](AUDIO.md) records 106 ADPCM files and 12 PCM files, exact chunk boundaries and 44 matching footstep/splash references.
 
 ## Not verified
 
-33 descriptors have no local table match. A string reference alone does not establish a function address. Register call targets, custom generators and live clock behavior remain open. No native build, live run, capture, save access or parity result. Ghidra was absent from PATH and the common install locations checked. The static inventory uses the existing PowerShell host. Python and Capstone checks are pending.
+33 descriptors have no local table match. A string reference alone does not establish a function address. Register call targets, custom generators, live clock behavior, native SSS round trips and 3D audio parameters remain open. No native build, live run, capture, save access or parity result. Ghidra was absent from PATH and the common install locations checked. The static inventory uses the existing PowerShell host. Python and Capstone checks are pending.
 
 ## Assumptions
 
@@ -26,6 +27,7 @@ One symbol extractor and synthetic test assignment requested through agy-pp.ps1 
 
 - 8331061 added Tools/native/{NativeImage.ps1,Export-NativeSymbols.ps1} and Docs/native/{SYMBOLS.csv,VTABLES.md,STATUS.md}. 2845100 extended the image reader and added Export-NativeClocks.ps1, Test-NativeEvidence.ps1, CLOCK-RNG.csv and DETERMINISM.md.
 - 72ee657 updates Native/{assets.hpp,assets.cpp,core/geometry.hpp,core/geometry.cpp,CMakeLists.txt,main.cpp,render.hpp,tests/core_tests.cpp,README.md}. The new targets have not been compiled.
-- The oracle checkpoint adds Native/tests/oracle_vectors.cpp, Tools/native/oracle.py and Docs/native/PARITY.md, with CMake and Test-NativeEvidence updates.
-- Weekly usage was 89% at intake and 89% at the core checkpoint. The readings lagged the local clock. No captures.
-- Next step is a static SSS corpus check. QUEUED-FOR-MAC — build PreyCore and run core_synthetic plus oracle_compare with approved private inputs. Windows x86 and x64 builds and installed_assets need a cleared Windows host.
+- 22c38d6 added Native/tests/oracle_vectors.cpp, Tools/native/oracle.py and Docs/native/PARITY.md, with CMake and Test-NativeEvidence updates.
+- The SSS checkpoint adds Native/core/sss.{hpp,cpp}, Native/tests/sss_tests.cpp, Tools/native/Test-NativeCorpus.ps1, Docs/native/{AUDIO.md,SSS-SPEC.md} and extends Native/CMakeLists.txt.
+- Weekly usage was 89% at intake and 89% at the SSS checkpoint. The readings lagged the local clock. No captures.
+- Next step is checking the catalogue boundaries. QUEUED-FOR-MAC — build PreyCore and run core_synthetic, sss_synthetic, sss_corpus and oracle_compare with approved private inputs. Windows x86 and x64 builds and installed_assets need a cleared Windows host.

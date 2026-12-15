@@ -1,0 +1,23 @@
+# Audio inventory | archived 1.0.0.1 corpus
+
+[Test-NativeCorpus.ps1](../../Tools/native/Test-NativeCorpus.ps1) verified 118 WAV entry hashes against the Lab manifest and checked each RIFF boundary, word-aligned chunk walk, format length and data block alignment. Every file is mono. Format tags follow Windows SDK 10.0.26100.0 shared/mmreg.h. The sample totals below use the fact count for compressed sound and the block count for PCM.
+
+| Format | Hz | Bits | Files | Data bytes | Sample frames |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Microsoft ADPCM, tag 2 | 22,050 | 4 | 106 | 4,268,032 | 8,388,020 |
+| PCM, tag 1 | 22,050 | 16 | 9 | 614,826 | 307,413 |
+| PCM, tag 1 | 44,100 | 16 | 3 | 9,979,710 | 4,989,855 |
+
+## Container boundaries
+
+- All PCM format chunks are 16 bytes with two-byte blocks. All ADPCM format chunks are 50 bytes with 32 extension bytes, 512-byte blocks, 1,012 samples per block and seven coefficient pairs.
+- For all 106 compressed entries, block capacity exceeds the fact count by 5 to 1,002 frames. Using block capacity as playback length would add 48,012 frames across the corpus. A decoder should trim the final block to fact and read the coefficient table from the file.
+- 97 files have LIST/INFO metadata. Three have a 24-byte acid chunk. No top-level cue, smpl or other chunk types appeared beyond fmt, data, fact, LIST and acid. Loop semantics of the acid metadata are unknown. All RIFF walks end at the stated file length.
+
+## Name resolution and open questions
+
+The archive has 118 distinct WAV basenames. Dinosaurs.sss uses 28 FootSound and 20 SplashSound slots. Case-insensitive basename matching resolves 44 assignments to 10 distinct names. The remaining four at lines 675 through 678 contain the same token, none. Treating that token as silence is provisional.
+
+One nonempty LoopSound in weather.sss matches a WAV basename after its colon, and the other is empty. Both LoopMinVolume entries are bare integers. A direct basename match on the final component of the 22 numbered Sound entries fails in all 22 cases. A catalogue lookup or another transformation may be needed. No missing asset is established by that failure.
+
+[The vtable inventory](VTABLES.md) links SDXSound to 005C7B24 and SSoundEmitter to 005C7C68. These are starting points for tracing volume, distance, rolloff and position units. None of those 3D parameters or audible playback has been verified. The current inventory reads metadata only.
