@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/NativeImage.ps1"
 Read-NativeImage $ScratchImage
+& "$PSScriptRoot/Test-PlayerStart.ps1" -ScratchImage $ScratchImage
 $dispatch = @{
     5 = 0x531C14; 7 = 0x531F64; 10 = 0x5322CF; 12 = 0x532678; 13 = 0x5327A8; 15 = 0x532C56
     16 = 0x532CF7; 18 = 0x53310B; 20 = 0x533220; 21 = 0x5335D3; 22 = 0x5337CD; 23 = 0x533AE3
@@ -76,7 +77,20 @@ function Test-MapData([string]$Name, [byte[]]$MapBytes) {
                 if ($actors -ne 28 -or (Read-MapU16 $p) -ne 11 -or
                     [Text.Encoding]::ASCII.GetString($MapBytes,$p+2,11) -cne 'PlayerStart') { throw 'Spawn record' }
                 $first = $p + 13
-                for ($i = 0; $i -lt $actors; $i++) { $p += 2 + (Read-MapU16 $p) + 53 }
+                $starts = 0
+                for ($i = 0; $i -lt $actors; $i++) {
+                    $len = Read-MapU16 $p
+                    $label = [Text.Encoding]::ASCII.GetString($MapBytes,$p+2,$len)
+                    if ($label.Contains('PlayerStart')) { $starts++ }
+                    $p += 2 + $len
+                    foreach ($off in 12,16,20) {
+                        $value = Read-MapFloat ($p+$off)
+                        if ([double]::IsNaN($value) -or [Math]::Abs($value) -ge 1e8) { throw 'Type 5 numeric field' }
+                    }
+                    $p += 53
+                }
+                if ($starts -ne 1 -or !(Read-MapFloat ($first+8)) -or (Read-MapFloat ($first+16)) -or
+                    !(Read-MapFloat ($first+20))) { throw 'PlayerStart fields or count changed' }
             }
             7 {
                 $n = Read-MapU32 $p
@@ -185,6 +199,7 @@ function Test-MapData([string]$Name, [byte[]]$MapBytes) {
     })
     if (@($neighbors | Sort-Object -Unique).Count -ne 3) { throw 'Repeated neighbor' }
     "$Name bytes=$($p+1) vertices=$vertexCount links=$links faces=$faceCount layers=$layers"
+    "PlayerStart matches=$starts actorY=nonzero parserField14=zero parserField18=nonzero"
     $sections -join ' '
     'cell={0} face={1} Y gap={2:F6} raw-order nearest gap={3:F6}' -f $xyz[0].Cell,$xyz[0].Face,$xyz[0].Gap,$other
     "Shared edge neighbors $($neighbors -join ',')"

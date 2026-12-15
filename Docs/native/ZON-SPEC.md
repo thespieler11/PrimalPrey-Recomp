@@ -23,9 +23,37 @@ The probe divides horizontal X and Z by the header step, visits the correspondin
 | Both hunts | 45, 16 | 12808 | 3.143102 | 192.445335 | 12803, 12809, 12815 |
 | Gallery | 22, 12 | 2308 | 10.357649 | 42.556194 | 2192, 2228, 2302 |
 
-All nine tested edge midpoints have two adjoining code-7 faces, each within 1e-7 of the interpolated endpoint height. Each neighbor shares exactly two indices with its spawn face. This check is local to the spawn triangles. The raw starts are **above the terrain**. Ground snapping, collision height and camera offsets remain open. Preserve the offsets until the relevant update path is traced.
+All nine tested edge midpoints have two adjoining code-7 faces, each within 1e-7 of the interpolated endpoint height. Each neighbor shares exactly two indices with its spawn face. This check is local to the spawn triangles. The stored starts are **above the terrain**. Keep the stored height separate from the initial gameplay position.
 
 All three map origins are zero. The [setup trace](../graphics/HUNT_SETUP.md) identifies 005C2A18 and 00513920 as the source and setter of a 16.0 scale and 004F3975 through 004F3A95 as the grid spacing setup. The probe works entirely in file units. No physical meter conversion is assumed.
+
+## PlayerStart construction
+
+[Test-PlayerStart.ps1](../../Tools/native/Test-PlayerStart.ps1) compares the following operands in the pinned image. [Test-NativeZones.ps1](../../Tools/native/Test-NativeZones.ps1) runs it along with the archive check. Field offsets below are hex. The six numbers after each type 5 name follow this path.
+
+| File displacement after name | Loader store | Stack field | Parser field | Copy pair begins |
+| --- | --- | --- | --- | --- |
+| +00 | 00531CC7 | +B0 | +04 | 004F3D35 |
+| +04 | 00531CF0 | +B8 | +0C | 004F3D41 |
+| +08 | 00531D19 | +B4 | +08 | 004F3D3B |
+| +0C | 00531D42 | +BC | +10 | 004F3D47 |
+| +10 | 00531D6B | +C0 | +14 | 004F3D4D |
+| +14 | 00531D94 | +C4 | +18 | 004F3D53 |
+
+00531E95 reserves 0x30 bytes for the outgoing record. The six loads from 00531EBC through 00531EEE use the adjusted stack offsets. Calls 00531F39 and 004F3D85 both target 00514250. The parser copy loop calls 00514330 at 004F3D1D. SD3D6Parser vtable 005C4AE4 points to 004DF710 at +144 and 004DF720 at +148. The former reads the count at +100. The latter addresses records with stride 0x30 from +FC.
+
+The call at 0047AFE5 enters 00478E06. The loop uses the two slots at 00478E5A and 00478E9A. It pushes the name at 005F5CB0 at 00478EB6 and calls 00573EC0 at 00478EBE. That helper uses strstr through IAT 005C08F4 at 00573EE1. The match is case-sensitive and may occur inside a longer label. The constructor call at 00478EE6 targets 004791A0, whose vtable assignment at 004791EF names SPlayerStart via 005C2928.
+
+| Builder call | Destination | Values in setter order |
+| --- | --- | --- |
+| 00478F20 | SPlayerStart +04 | Parser +04, literal zero at 00478F11, parser +0C |
+| 00478F3F | SPlayerStart +10 | Zero, parser +14 multiplied by the single at 005C2920, zero |
+
+Both calls use 00408BF0. The factor equals 180 divided by pi rounded to float. The second vector is interpreted as angles. Each archive has one matching actor. For all three, the stored Y is nonzero, parser field +14 is zero and its neighbor +18 is nonzero. Substituting the neighboring value would change the result. A nonzero synthetic angle checks the distinction in the queued C++ tests.
+
+Selection at 00472C81 calls 00478F8D. There is a rand fallback at 00478FEA through 005C07B0. Calls at 0047902D and 00479043 return destinations at +28 and +4C through 00408E10 and 004168E0. Calls 00479034 and 0047904A use 00408C60 to copy the two vectors.
+
+The C++ `ZoneMap::playerStarts()` returns all matching initial vectors in actor order without consuming RNG. `Zone::terrainStart()` still returns the stored actor position in terrain order. The later floor query, collision response, camera offset and runtime reachability still need comparison.
 
 ## Section grammar
 
@@ -35,7 +63,7 @@ Each block starts with u8 type, zero u8 and a u32 declared length. The relation 
 
 | Type | Loader VA | Observed payload and length rule |
 | ---: | --- | --- |
-| 5 | 00531C14 | u32 count, then a name and 53 bytes per actor. The count itself is excluded from the declared length. Each map has 28 records, beginning with PlayerStart. The first 12 bytes after each name hold the position. |
+| 5 | 00531C14 | u32 count, then a name and 53 bytes per actor. The count itself is excluded from the declared length. Each map has 28 records, beginning with PlayerStart. Six finite floats follow each name. The first three hold the position. The reader skips 29 bytes after the six fields. |
 | 7 | 00531F64 | u32 count. Per record, four bytes, string, 40 bytes. Actual payload exceeds the declaration by 11 × count. There are 17 entries per hunt and none in the gallery. |
 | 10 | 005322CF | u32 count. Each record holds a string, u16 metadata count, metadata pairs, eight bytes, u16 point count and eight bytes per point. Each hunt has 51 entries and 1,157 points. The gallery has none. |
 | 12 | 00532678 | Two placement tables. Each starts with a u32 count followed by strings. |

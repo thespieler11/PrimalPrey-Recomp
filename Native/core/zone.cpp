@@ -41,8 +41,9 @@ ZoneMap::ZoneMap(Reader& r) : header(r) {
                 const auto at = r.pos;
                 auto name = r.str();
                 const float x = r.real(), z = r.real(), y = r.real();
-                actors.push_back({std::move(name), {x, y, z}, at});
-                r.take(41);
+                const std::array<float, 3> fields{r.real(), r.real(), r.real()};
+                actors.push_back({std::move(name), {x, y, z}, at, fields});
+                r.take(29);
             }
             require(!actors.empty() && actors.front().name == "PlayerStart", "zone spawn missing");
             break;
@@ -174,6 +175,20 @@ ZoneMap::ZoneMap(Reader& r) : header(r) {
             seen[id] = i;
         }
     }
+}
+
+std::vector<ZoneMap::PlayerStart> ZoneMap::playerStarts() const {
+    // 00478EBE tests for a substring. 00478F20 and 00478F3F populate
+    // separate vectors. This stage does not query the terrain.
+    constexpr float toDegrees = 57.29577951308232f; // single at 005C2920
+    std::vector<PlayerStart> starts;
+    for (std::size_t i = 0; i < actors.size(); ++i) {
+        const auto& actor = actors[i];
+        if (actor.name.find("PlayerStart") == std::string::npos) continue;
+        starts.push_back({i, {actor.position.x, 0.f, actor.position.z},
+                             {0.f, actor.fields[1] * toDegrees, 0.f}});
+    }
+    return starts;
 }
 
 std::vector<ZoneMap::Crossing> ZoneMap::surfaces(double x, double z) const {

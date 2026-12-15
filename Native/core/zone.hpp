@@ -5,7 +5,17 @@
 namespace pp {
 struct ZoneMap {
     struct Section { unsigned type; std::size_t offset, end; unsigned declared; };
-    struct Actor { std::string name; Point position; std::size_t offset; };
+    struct Actor {
+        std::string name;
+        Point position;
+        std::size_t offset;
+        std::array<float, 3> fields{}; // parser record +10, +14, +18 (hex)
+    };
+    struct PlayerStart {
+        std::size_t actorIndex;
+        Point position;
+        Point angles;
+    };
     struct NamedRecord { std::string name; std::size_t offset; unsigned points; };
     struct Placement {
         unsigned requests;
@@ -34,6 +44,8 @@ struct ZoneMap {
     std::vector<Triangle> triangles;
 
     explicit ZoneMap(Reader& reader);
+    // Before selection or physics. The stored actor position remains unchanged.
+    std::vector<PlayerStart> playerStarts() const;
     // Raw map units. Keep all intersections, including water or stacked layers.
     std::vector<Crossing> surfaces(double x, double z) const;
 };

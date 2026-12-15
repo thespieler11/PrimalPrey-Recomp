@@ -109,7 +109,8 @@ void testZoneMesh() {
     b.zero(26); b.u32(0);
     const auto section = [&](unsigned tag, unsigned length) { b.u16(tag); b.u32(length); };
     section(5, 66); b.u32(1); b.u16(11); b.text("PlayerStart");
-    b.real(1.25f); b.real(0.25f); b.real(4); b.zero(41);
+    b.real(1.25f); b.real(0.25f); b.real(4);
+    b.real(-5.f); b.real(1.57079632679f); b.real(2.f); b.zero(29);
     section(7, 40); b.u32(1); b.zero(4); b.u16(1); b.text("a"); b.zero(40);
     section(10, 4); b.u32(0);
     section(12, 8); b.u32(0); b.u32(0);
@@ -138,6 +139,17 @@ void testZoneMesh() {
     const auto start = map.header.terrainStart();
     expectPoint(start, {1.25f, 4.f, 0.25f});
     expectPoint(map.actors.at(0).position, start);
+    const auto starts = map.playerStarts();
+    require(starts.size() == 1 && starts[0].actorIndex == 0, "zone start list");
+    expectPoint(starts[0].position, {1.25f, 0.f, 0.25f});
+    expectPoint(starts[0].angles, {0.f, 90.f, 0.f});
+    auto additional = map;
+    additional.actors.push_back({"playerstart", {}, 0, {}});
+    additional.actors.push_back({"TestPlayerStart2", {2.f, 9.f, 5.f}, 0, {1.f, 0.f, -3.f}});
+    const auto selected = additional.playerStarts();
+    require(selected.size() == 2 && selected[1].actorIndex == 2, "case-sensitive start substring");
+    expectPoint(selected[1].position, {2.f, 0.f, 5.f});
+    expectPoint(selected[1].angles, {0.f, 0.f, 0.f});
     require(map.sections.size() == 12 && map.cells.at(1).size() == 1 &&
             map.cells.at(2).empty(), "zone file order");
     const auto hits = map.surfaces(start.x, start.z);

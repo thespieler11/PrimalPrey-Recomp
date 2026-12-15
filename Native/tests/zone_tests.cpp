@@ -16,6 +16,13 @@ void check(const pp::fs::path& path, bool gallery) {
     pp::require(links == (gallery ? 17670u : 94337u) &&
                 layers == (gallery ? 7789u : 105657u), "zone links or layers");
     const auto spawn = map.header.terrainStart();
+    const auto starts = map.playerStarts();
+    pp::require(starts.size() == 1 && starts[0].actorIndex == 0, "PlayerStart selection candidates");
+    const auto& initial = starts.front();
+    pp::require(initial.position.x == spawn.x && initial.position.z == spawn.z &&
+                initial.position.y == 0.f && spawn.y != 0.f &&
+                initial.angles.x == 0.f && initial.angles.y == 0.f && initial.angles.z == 0.f,
+                "PlayerStart construction and stored height");
     const auto hits = map.surfaces(spawn.x, spawn.z);
     pp::require(hits.size() == 1 && hits[0].code == 7 &&
                 hits[0].face == (gallery ? 2308u : 12808u), "spawn triangle");
