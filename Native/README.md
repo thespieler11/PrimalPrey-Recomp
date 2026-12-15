@@ -6,7 +6,17 @@ Up and Down change animal. Left and Right rotate. Tab cycles animation clips. Sp
 
 ## Targets
 
-`PreyCore` is a C++17 static library. It contains the asset readers and the first vector and tick helpers. The Windows-only `PreyNative` viewer links that library and owns the window and presentation code. The `core_synthetic` and `sss_synthetic` tests have no game data dependency. They cover malformed input, a synthetic mesh, catalogue object identity, map boundaries, terrain interpolation, SSS round trips, vector arithmetic and tick rollover.
+`PreyCore` is a C++17 static library. It contains the asset readers and the first vector and tick helpers. The Windows-only `PreyNative` viewer links that library and owns the window and presentation code. The five C++ synthetic tests have no game data dependency. They cover malformed inputs, mesh and catalogue records, terrain and player starts, SSS round trips, motion parameters, audio metadata, save parsing, vector arithmetic and tick rollover.
+
+## Offline evidence
+
+From the repository root in an existing PowerShell session, the following command runs the static checks against a private archive, its matching manifest, a hash-pinned scratch image and the installed Windows SDK. All three variables must point to existing private copies. Supply `-SdkUm` if the SDK headers are in another directory.
+
+~~~powershell
+& ./Tools/native/Test-NativeLane.ps1 -Archive $archive -Manifest $manifest -ScratchImage $image
+~~~
+
+This checks symbols, clocks, [Direct3D 7 state and vertex submission](../Docs/native/RENDER-SPEC.md), saves, scripts, audio, motion parameters, catalogue and zone records. No game, build or emulator starts. It does not establish C++ parity.
 
 Build in separate directories for each architecture. These commands are for a cleared build host. On EVE the lane hold and launch guard apply. Building the viewer is optional. The core and synthetic tests can also be built on a Mac with `-DPREY_BUILD_VIEWER=OFF` and the host's default generator.
 
