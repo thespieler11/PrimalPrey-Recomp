@@ -56,6 +56,7 @@ The binary formats use little-endian fields. SSMO, STEX and SMAP short strings u
 - [SMAP 02 02](../Docs/native/ZON-SPEC.md) stores indexed terrain. The header verifier retains the stored PlayerStart order. Use `terrainStart()` for X, Y, Z in raw map units. No ground snapping is applied.
 - [SSS](../Docs/native/SSS-SPEC.md) and [Dino.cat](../Docs/native/CATALOG.md) have read-only C++ readers. Their independent static checks are separate from the queued C++ corpus tests.
 - [WAVE](../Docs/native/AUDIO.md) retains byte spans and sample counts for mono PCM16 and Microsoft ADPCM. `wave_synthetic` exercises the reader with in-memory records. No audio device is involved.
+- [Save readers](../Docs/native/SAVES.md) take in-memory text. `saves_synthetic` uses invented fixtures only. No path to a live save directory is accepted.
 
 ## Next milestone
 

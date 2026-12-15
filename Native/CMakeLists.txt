@@ -10,7 +10,7 @@ set(PREY_ZONE_ROOT "" CACHE PATH "Optional directory containing private copies o
 set(PREY_WAVE_ROOT "" CACHE PATH "Optional directory containing private copies of the 118 WAV files")
 
 add_library(PreyCore STATIC assets.cpp core/geometry.cpp core/sss.cpp core/catalog.cpp core/zone.cpp
-    core/wave.cpp)
+    core/wave.cpp core/saves.cpp)
 target_include_directories(PreyCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(PreyCore PUBLIC cxx_std_17)
 if(MSVC)
@@ -45,6 +45,9 @@ if(BUILD_TESTING)
     add_executable(PreyWaveTests tests/wave_tests.cpp)
     target_link_libraries(PreyWaveTests PRIVATE PreyCore)
     add_test(NAME wave_synthetic COMMAND PreyWaveTests)
+    add_executable(PreySaveTests tests/save_tests.cpp)
+    target_link_libraries(PreySaveTests PRIVATE PreyCore)
+    add_test(NAME saves_synthetic COMMAND PreySaveTests)
     if(PREY_WAVE_ROOT)
         add_test(NAME wave_corpus COMMAND PreyWaveTests "${PREY_WAVE_ROOT}")
     endif()
