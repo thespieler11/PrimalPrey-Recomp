@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "core/catalog.hpp"
 #include "core/geometry.hpp"
 #include <iostream>
 #include <limits>
@@ -101,6 +102,44 @@ void testZoneHeader() {
     require(input.pos == headerEnd && input.dword() == 42, "zone header boundary");
 }
 
+void testCatalog() {
+    Bytes b;
+    b.zero(4); b.u32(2); b.zero(1); b.zero(3); b.u16(0); b.u16(2);
+    const auto type = [&](unsigned schema, const std::string& name) {
+        b.u16(0xffff); b.u16(schema); b.u16(static_cast<unsigned>(name.size())); b.text(name);
+    };
+    const auto item = [&](unsigned kind) {
+        b.u32(0); b.u32(kind); b.zero(3); b.zero(14);
+    };
+    type(3, "SCatalogItem"); // class 1, object 2
+    item(24); b.u32(1); b.u16(1);
+    type(1, "STextureData"); // class 3, object 4
+    b.zero(1); b.zero(16); b.u32(1); b.zero(22);
+    b.u16(1); b.u16(0x8001); // new dependency of class 1, object 5
+    item(2); b.u16(0); b.u16(0);
+    b.u16(5); // the second root points to the same object
+    Reader input(b.bytes);
+    const pp::Catalog catalog(input);
+    require(catalog.roots.size() == 2 && catalog.records.size() == 3, "catalogue count");
+    require(catalog.roots.at(1) == 5 && catalog.records.at(2).dependencies.at(0) == 5,
+            "catalogue dependency identity");
+    require(catalog.records.at(2).children.at(0) == 4 &&
+            catalog.records.at(4).className == "STextureData", "catalogue child");
+    const auto last = b.bytes.size() - 2;
+    for (char bad : {0, 1, 4, 6}) {
+        Reader invalid(b.bytes);
+        invalid.bytes[last] = bad; // null, class, wrong instance class, forward reference
+        expectInvalid([&] { pp::Catalog rejected(invalid); });
+    }
+    for (std::size_t n = 0; n < b.bytes.size(); ++n) {
+        Reader shortInput(std::vector<char>(b.bytes.begin(), b.bytes.begin() + n));
+        expectInvalid([&] { pp::Catalog rejected(shortInput); });
+    }
+    b.zero(1);
+    Reader extra(b.bytes);
+    expectInvalid([&] { pp::Catalog rejected(extra); });
+}
+
 void testMath() {
     expectPoint(pp::subtract({2, -5, 8}, {5, 4, 0}), {-3, -9, 8});
     expectPoint(pp::scale({1, -2, 3}, -0.5f), {-0.5f, 1, -1.5f});
@@ -123,6 +162,7 @@ int main() {
         testReader();
         testMesh();
         testZoneHeader();
+        testCatalog();
         testMath();
         return 0;
     } catch (const std::exception& error) {

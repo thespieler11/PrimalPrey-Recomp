@@ -10,6 +10,7 @@
 - A source comparison against 2845100 matched the relocated Model, Zone, texture and bind function bodies after normalizing whitespace and explicit empty pixel initialization. A separate check found no windows.h, user32 or gdi32 dependency in the core sources.
 - [Test-NativeEvidence](../../Tools/native/Test-NativeEvidence.ps1) matched the oracle's three dispatch assignments at 005BA02F, 005BA043 and 005BA057, and return boundaries at 005BB48B, 005BB66E and 005BB88D exclusive. [PARITY.md](PARITY.md) distinguishes the file checks from the 204 pending comparisons per host.
 - [Test-NativeCorpus](../../Tools/native/Test-NativeCorpus.ps1) checked 14 SSS and 118 WAV entries in the private Lab archive against the manifest. [SSS-SPEC.md](SSS-SPEC.md) records 83 objects, 1,851 fields and the three source anomalies. The local unknown-key report totals 475 names and 1,692 occurrences. [AUDIO.md](AUDIO.md) records 106 ADPCM files and 12 PCM files, exact chunk boundaries and 44 matching footstep/splash references.
+- [Test-NativeCatalog](../../Tools/native/Test-NativeCatalog.ps1) read 83,523 catalogue bytes sequentially, resolving 643 distinct roots, 1,018 objects and 213 dependency references with no trailing bytes. [CATALOG.md](CATALOG.md) lists the measured layouts and opaque regions.
 
 ## Not verified
 
@@ -28,6 +29,7 @@ One symbol extractor and synthetic test assignment requested through agy-pp.ps1 
 - 8331061 added Tools/native/{NativeImage.ps1,Export-NativeSymbols.ps1} and Docs/native/{SYMBOLS.csv,VTABLES.md,STATUS.md}. 2845100 extended the image reader and added Export-NativeClocks.ps1, Test-NativeEvidence.ps1, CLOCK-RNG.csv and DETERMINISM.md.
 - 72ee657 updates Native/{assets.hpp,assets.cpp,core/geometry.hpp,core/geometry.cpp,CMakeLists.txt,main.cpp,render.hpp,tests/core_tests.cpp,README.md}. The new targets have not been compiled.
 - 22c38d6 added Native/tests/oracle_vectors.cpp, Tools/native/oracle.py and Docs/native/PARITY.md, with CMake and Test-NativeEvidence updates.
-- The SSS checkpoint adds Native/core/sss.{hpp,cpp}, Native/tests/sss_tests.cpp, Tools/native/Test-NativeCorpus.ps1, Docs/native/{AUDIO.md,SSS-SPEC.md} and extends Native/CMakeLists.txt.
-- Weekly usage was 89% at intake and 89% at the SSS checkpoint. The readings lagged the local clock. No captures.
-- Next step is checking the catalogue boundaries. QUEUED-FOR-MAC — build PreyCore and run core_synthetic, sss_synthetic, sss_corpus and oracle_compare with approved private inputs. Windows x86 and x64 builds and installed_assets need a cleared Windows host.
+- 7010b72 added Native/core/sss.{hpp,cpp}, Native/tests/sss_tests.cpp, Tools/native/Test-NativeCorpus.ps1, Docs/native/{AUDIO.md,SSS-SPEC.md} and extended Native/CMakeLists.txt.
+- The catalogue checkpoint adds Native/core/catalog.{hpp,cpp}, Native/tests/catalog_tests.cpp, Tools/native/Test-NativeCatalog.ps1, Docs/native/CATALOG.md and updates Native/CMakeLists.txt and tests/core_tests.cpp.
+- Weekly usage was 89% at intake and 89% at the 30-minute check. The last available sample still says 16:34:42 CT. No captures.
+- Next step is checking zone section boundaries. QUEUED-FOR-MAC — build PreyCore and run core_synthetic, sss_synthetic, sss_corpus, catalog_corpus and oracle_compare with approved private inputs. Windows x86 and x64 builds and installed_assets need a cleared Windows host.
