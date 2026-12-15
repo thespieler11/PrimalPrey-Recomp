@@ -1,0 +1,52 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Primal Prey Recomp",
+  "repo": "thespieler11/PrimalPrey-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your installed Primal Prey folder (PC, build 1.0.0.1): the folder that contains PrimalPrey.exe",
+      "help": "This is your own copy. It is copied, never changed: the fixed copy lives in the launcher's data folder.",
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ],
+      "check": {
+        "file": "PrimalPrey.exe"
+      }
+    },
+    {
+      "id": "dgvoodoo",
+      "label": "dgVoodoo2 for DirectDraw: the MS\\x86 folder from the official dgVoodoo2 download (v2.7.2 tested)",
+      "help": "Free, from the author (Dege): https://dege.fw.hu/ . It is not included here. Unzip it and pick the MS\\x86 folder (it contains DDraw.dll and D3DImm.dll).",
+      "role": "other",
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": [
+      "Prepare-PrimalPrey.cmd"
+    ],
+    "args": [
+      "--game={input:game}",
+      "--dgvoodoo={input:dgvoodoo}"
+    ],
+    "label": "Copying your game and applying the display and mouse fix",
+    "done": [
+      "{data}/PrimalPrey/PrimalPrey.exe",
+      "{data}/PrimalPrey/dinput.dll"
+    ]
+  },
+  "start": {
+    "program": [
+      "Play-PrimalPrey.cmd"
+    ],
+    "args": []
+  }
+}

@@ -1,0 +1,9 @@
+LIBRARY dinput
+EXPORTS
+    DirectInputCreateA
+    DirectInputCreateW
+    DirectInputCreateEx
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE
+    PPBridge_SetPadSource
+    PPBridge_Rumble

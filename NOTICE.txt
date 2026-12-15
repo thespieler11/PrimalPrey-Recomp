@@ -1,0 +1,13 @@
+Primal Prey Recomp - NOTICE
+
+Unofficial fan project. Not made, endorsed or supported by Sunstorm Interactive, ValuSoft, ARUSH Entertainment or any other rights holder.
+Primal Prey is (c) 2001 Sunstorm Interactive, Inc.; distributed by ValuSoft, Inc.; published by ARUSH Entertainment. All rights belong to their owners.
+
+NO GAME DATA: this repository and its releases contain no part of Primal Prey: no game executable, no models, textures, sounds, maps or other assets,
+and no screenshots or images made from them. You need your own legal copy of Primal Prey for PC (build 1.0.0.1). Nothing here modifies your original
+files on disk: the display/mouse fix is a replacement dinput.dll that patches the running game in memory only.
+
+dgVoodoo2 by Dege (https://dege.fw.hu/) is NOT included. It is a separate project with its own license. Players get it from the author.
+dgVoodoo.conf in the release is only a settings file written for it.
+
+AI assistance: code, documentation and test tooling were written with help from AI coding agents (OpenAI Codex / ChatGPT and Claude-family assistants) under the owner's direction.
