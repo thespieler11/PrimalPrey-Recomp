@@ -63,3 +63,20 @@ if ((Read-ImageWord 0x45D4E9) -ne 0x5C0084 -or (Read-ImageWord 0x45D51D) -ne 0x7
     throw 'Tick operands changed'
 }
 "Checked $($pairs.Count) table pairs, $($labels.Count) labels, $references literal references, 6 seed paths and tick operands"
+
+# Confirm that the oracle's declarations point at the same setup assignments
+# and callee-cleanup boundaries as the pinned image, without executing either.
+$source = Get-Content -LiteralPath "$PSScriptRoot/oracle.py" -Raw
+$decl = 'Helper\("(\w+)", (0x[0-9A-F]+), (0x[0-9A-F]+), (0x[0-9A-F]+), (0x[0-9A-F]+),'
+$helpers = [regex]::Matches($source, $decl)
+if ($helpers.Count -ne 3) { throw 'Expected three helper declarations' }
+foreach ($m in $helpers) {
+    $start, $end, $setup, $cell = 2..5 | ForEach-Object { [int]$m.Groups[$_].Value }
+    if ($ImageBytes[$setup - $ImageBase] -ne 0xB8 -or $ImageBytes[$setup - $ImageBase + 5] -ne 0xA3 -or
+        (Read-ImageWord ($setup + 1)) -ne $start -or (Read-ImageWord ($setup + 6)) -ne $cell -or
+        $ImageBytes[$end - $ImageBase - 3] -ne 0xC2 -or
+        [BitConverter]::ToUInt16($ImageBytes, $end - $ImageBase - 2) -ne 4) {
+        throw "Review dispatch assignment or return for $($m.Groups[1].Value)"
+    }
+}
+"Checked three oracle dispatch assignments and returns (static only)"
