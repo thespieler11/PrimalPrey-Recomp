@@ -64,6 +64,23 @@ function Get-WordPattern([int]$Value) {
     [regex]::Escape($ByteEncoding.GetString([BitConverter]::GetBytes($Value)))
 }
 
+function Get-NativeImports {
+    for ($d = $ImportVA; (Read-ImageWord ($d + 12)); $d += 20) {
+        $dll = Read-ImageString ($ImageBase + (Read-ImageWord ($d + 12)))
+        $iat = $ImageBase + (Read-ImageWord ($d + 16))
+        $lookup = $ImageBase + (Read-ImageWord $d)
+        if ($lookup -eq $ImageBase) { $lookup = $iat }
+        for ($offset = 0; $entry = Read-ImageWord ($lookup + $offset); $offset += 4) {
+            if ($entry -gt [int]::MaxValue) { continue } # Ordinals have no local names.
+            [pscustomobject]@{
+                Library = $dll
+                Name = Read-ImageString ($ImageBase + $entry + 2)
+                VA = $iat + $offset
+            }
+        }
+    }
+}
+
 function Write-NativeMap([string]$Name, [string[]]$Lines, [switch]$Check) {
     $path = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../Docs/native/$Name"))
     $text = ($Lines -join [char]10) + [char]10
