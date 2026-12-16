@@ -191,11 +191,15 @@ float4 shadeSceneColor(float4 texel, float4 color) {
     return outColor;
 }
 
-float3 applySceneFog(float3 rgb, float fogDepth, float extraFogFactor, bool forceFog) {
-    float fogFactor = 0.0f;
+float evaluateDistanceFogFactor(float fogDepth) {
     if (gFogParams.z > 0.5f) {
-        fogFactor = saturate((fogDepth - gFogParams.x) * gFogParams.y);
+        return saturate((fogDepth - gFogParams.x) * gFogParams.y);
     }
+    return 0.0f;
+}
+
+float3 applySceneFog(float3 rgb, float distanceFogFactor, float extraFogFactor, bool forceFog) {
+    float fogFactor = distanceFogFactor;
     if (forceFog) {
         fogFactor = max(fogFactor, extraFogFactor);
     }
@@ -219,7 +223,8 @@ PSInput VSMain(VSInput input) {
 float4 PSMain(PSInput input) : SV_TARGET {
     float4 texel = gTexture.Sample(gSampler, input.uv);
     float4 outColor = shadeSceneColor(texel, input.color);
-    outColor.rgb = applySceneFog(outColor.rgb, input.fogDepth, 0.0f, false);
+    float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
     return outColor;
 }
 
@@ -242,11 +247,13 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
         clip(gBoundaryParams.x - input.fogDepth);
     }
     float4 outColor = shadeSceneColor(texel, input.color);
+    float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     float wallOpacity = 0.0f;
-    if (boundaryEnabled) {
+    [branch]
+    if (boundaryEnabled && distanceFogFactor < 1.0f) {
         wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ);
     }
-    outColor.rgb = applySceneFog(outColor.rgb, input.fogDepth, wallOpacity, boundaryEnabled);
+    outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled);
     return outColor;
 }
 
