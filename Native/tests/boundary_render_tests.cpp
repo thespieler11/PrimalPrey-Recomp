@@ -1037,6 +1037,406 @@ void testMultiBatchDepthCoherenceWithBoundaryWall(WarpHarness& harness) {
                   "depth coherence: far exterior wall around near interior");
 }
 
+pp::Matrix makeTranslationMatrix(float tx, float ty, float tz) noexcept {
+    return pp::Matrix{{
+        {1.f, 0.f, 0.f, 0.f},
+        {0.f, 1.f, 0.f, 0.f},
+        {0.f, 0.f, 1.f, 0.f},
+        {tx,  ty,  tz,  1.f},
+    }};
+}
+
+pp::Matrix makeRotateY90ScaleTranslateMatrix(float scale, float tx, float ty, float tz) noexcept {
+    // Row-vector affine transform:
+    //   world.x = scale * local.z + tx
+    //   world.y = scale * local.y + ty
+    //   world.z = -scale * local.x + tz
+    return pp::Matrix{{
+        {0.f,   0.f,   -scale, 0.f},
+        {0.f,   scale, 0.f,    0.f},
+        {scale, 0.f,   0.f,    0.f},
+        {tx,    ty,    tz,     1.f},
+    }};
+}
+
+pp::DrawBatch makeTransformedQuadBatch(const std::array<pp::Point, 4>& localCorners,
+                                       const pp::Matrix& world,
+                                       const Rgb8& rgb,
+                                       const pp::Matrix& viewProjection,
+                                       const pp::FogParams& batchFog) {
+    pp::DrawBatch batch = makeWorldQuadBatch(localCorners, rgb, viewProjection, batchFog);
+    batch.world = world;
+    return batch;
+}
+
+void testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore(WarpHarness& harness) {
+    // Nonzero shifted square polygon: origin (0, 0) is strictly exterior.
+    const pp::BoundaryZonePolygon shiftedPoly({
+        {1000.f, 600.f},
+        {2000.f, 600.f},
+        {2000.f, 1600.f},
+        {1000.f, 1600.f},
+    });
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = pp::BoundaryFogRange{40.f, 100.f, 150.f};
+    cfg.custom = pp::BoundaryFogRange{200.f, 360.f, 440.f};
+    cfg.color = kPolicyFogColor;
+    cfg.blendWidth = 100.f;
+    const pp::BoundaryFogPolicy policy(shiftedPoly, cfg, 60.f);
+    BR_REQUIRE(policy.evaluateWallOpacity({0.f, 0.f}).opacity == 1.f);
+
+    const std::uint32_t rowY = kHeight / 2u;
+    const pp::FogParams decoyBatchFog{true, 1.f, 2.f, kLegacyFogColor};
+
+    // Nonzero camera deep inside shifted polygon (distance 120 to z=1600 > blendWidth 100
+    // -> extended custom view {200, 360, 440}).
+    const pp::Point eye{1500.f, 24.f, 1480.f};
+    const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+    const pp::BoundaryViewFogResult view = policy.evaluateViewFog(camXZ);
+    BR_REQUIRE(view.region == pp::BoundaryRegion::Interior);
+    BR_REQUIRE(view.blendFactor == 1.f);
+    BR_REQUIRE(view.fog.start == 200.f && view.fog.end == 360.f && view.farClip == 440.f);
+
+    const pp::CameraMatrices inwardCam = makeTestCamera(eye, pp::Point{0.f, 0.f, -1.f}, 1.f, 1000.f);
+    const pp::CameraMatrices outwardCam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const Rgb8 fullPolicyFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+    const Rgb8 halfPolicyFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 0.5f);
+
+    // Part A: Same nonzero camera and identical depth (d = 160 < custom.fogStart 200),
+    // comparing inward interior quad vs outward exterior-wall quad with opposite local-space
+    // vs world-space polygon classification via non-identity translated world matrices.
+    const float sharedDepth = 160.f;
+    const std::array<pp::Point, 4> localExteriorAtOrigin{{
+        {-80.f, -80.f, 0.f},
+        {80.f, -80.f, 0.f},
+        {80.f, 80.f, 0.f},
+        {-80.f, 80.f, 0.f},
+    }};
+    BR_REQUIRE(policy.evaluateWallOpacity({-80.f, 0.f}).opacity == 1.f);
+    BR_REQUIRE(policy.evaluateWallOpacity({80.f, 0.f}).opacity == 1.f);
+
+    const std::array<pp::Point, 4> localInteriorQuad{{
+        {1270.f, -70.f, 1100.f},
+        {1430.f, -70.f, 1100.f},
+        {1430.f, 90.f, 1100.f},
+        {1270.f, 90.f, 1100.f},
+    }};
+    BR_REQUIRE(policy.evaluateWallOpacity({1270.f, 1100.f}).opacity == 0.f);
+    BR_REQUIRE(policy.evaluateWallOpacity({1430.f, 1100.f}).opacity == 0.f);
+
+    const pp::Matrix inwardWorld = makeTranslationMatrix(1500.f, 24.f, 1320.f);
+    const pp::Matrix outwardWorld = makeTranslationMatrix(150.f, 14.f, 540.f);
+
+    // A1: Inward pass (local exterior -> translated deep into interior at worldZ = 1320).
+    {
+        const pp::DrawBatch inwardBatch = makeTransformedQuadBatch(
+            localExteriorAtOrigin, inwardWorld, kGeomRgb, inwardCam.viewProjection, decoyBatchFog);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, inwardBatch), "submit(translated inward interior quad)");
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(16u, rowY), kClearRgb, 2, "translated inward left clear margin");
+        BR_EXPECT_RGB(frame.pixel(240u, rowY), kClearRgb, 2, "translated inward right clear margin");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(16u, rowY) == 1.f);
+            BR_REQUIRE(frame.depthAt(240u, rowY) == 1.f);
+        }
+
+        for (std::uint32_t px : std::array<std::uint32_t, 3>{{96u, 128u, 160u}}) {
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, inwardCam.basis, sharedDepth, px, rowY);
+            BR_REQUIRE(policy.evaluateCombinedFogOpacity(camXZ, sharedDepth, {wp.x, wp.z}) == 0.f);
+            BR_EXPECT_RGB(frame.pixel(px, rowY), kGeomRgb, 2,
+                          "translated inward interior pixel px=" + std::to_string(px));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, rowY) < 1.f);
+            }
+        }
+    }
+
+    // A2: Outward pass (local interior -> translated beyond outward z=1600 wall to worldZ = 1640).
+    {
+        const pp::DrawBatch outwardBatch = makeTransformedQuadBatch(
+            localInteriorQuad, outwardWorld, kGeomRgb, outwardCam.viewProjection, decoyBatchFog);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, outwardBatch), "submit(translated outward wall quad)");
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(16u, rowY), kClearRgb, 2, "translated outward left clear margin");
+        BR_EXPECT_RGB(frame.pixel(240u, rowY), kClearRgb, 2, "translated outward right clear margin");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(16u, rowY) == 1.f);
+            BR_REQUIRE(frame.depthAt(240u, rowY) == 1.f);
+        }
+
+        for (std::uint32_t px : std::array<std::uint32_t, 3>{{96u, 128u, 160u}}) {
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, outwardCam.basis, sharedDepth, px, rowY);
+            BR_REQUIRE(policy.evaluateWallOpacity({wp.x, wp.z}).opacity == 1.f);
+            BR_REQUIRE(pp::evaluateLinearFogOpacity(view.fog, sharedDepth) == 0.f);
+            BR_EXPECT_RGB(frame.pixel(px, rowY), fullPolicyFogRgb, 2,
+                          "translated outward exterior wall pixel px=" + std::to_string(px));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, rowY) < 1.f);
+            }
+        }
+    }
+
+    // Part B: Single frame containing three non-overlapping translated quads at depths 40, 90, 160
+    // (all < custom.fogStart 200): left interior (wall=0), center mid-wall (wall=0.5), right exterior (wall=1).
+    const std::array<pp::Point, 4> localBandLeft{{
+        {-10.f, -20.f, 0.f},
+        {10.f, -20.f, 0.f},
+        {10.f, 20.f, 0.f},
+        {-10.f, 20.f, 0.f},
+    }};
+    const std::array<pp::Point, 4> localBandCenter{{
+        {-22.5f, -45.f, 0.f},
+        {22.5f, -45.f, 0.f},
+        {22.5f, 45.f, 0.f},
+        {-22.5f, 45.f, 0.f},
+    }};
+    const std::array<pp::Point, 4> localBandRight{{
+        {1310.f, -70.f, 1100.f},
+        {1390.f, -70.f, 1100.f},
+        {1390.f, 90.f, 1100.f},
+        {1310.f, 90.f, 1100.f},
+    }};
+    const pp::Matrix worldBandLeft = makeTranslationMatrix(1476.f, 24.f, 1520.f);
+    const pp::Matrix worldBandCenter = makeTranslationMatrix(1500.f, 24.f, 1570.f);
+    const pp::Matrix worldBandRight = makeTranslationMatrix(246.f, 14.f, 540.f);
+
+    {
+        const pp::DrawBatch leftBatch = makeTransformedQuadBatch(
+            localBandLeft, worldBandLeft, kGeomRgb, outwardCam.viewProjection, decoyBatchFog);
+        const pp::DrawBatch centerBatch = makeTransformedQuadBatch(
+            localBandCenter, worldBandCenter, kGeomRgb, outwardCam.viewProjection, decoyBatchFog);
+        const pp::DrawBatch rightBatch = makeTransformedQuadBatch(
+            localBandRight, worldBandRight, kGeomRgb, outwardCam.viewProjection, decoyBatchFog);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, leftBatch), "submit(3-band left interior)");
+        BR_REQUIRE_HR(harness.submit(target, centerBatch), "submit(3-band center mid-wall)");
+        BR_REQUIRE_HR(harness.submit(target, rightBatch), "submit(3-band right exterior)");
+
+        const FrameReadback frame = harness.readback();
+        for (std::uint32_t clearPx : std::array<std::uint32_t, 4>{{8u, 90u, 166u, 248u}}) {
+            BR_EXPECT_RGB(frame.pixel(clearPx, rowY), kClearRgb, 2,
+                          "3-band boundary clear gap px=" + std::to_string(clearPx));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(clearPx, rowY) == 1.f);
+            }
+        }
+
+        const pp::Point wpLeft = pixelCenterWorldOnDepthPlane(eye, outwardCam.basis, 40.f, 51u, rowY);
+        const pp::Point wpCenter = pixelCenterWorldOnDepthPlane(eye, outwardCam.basis, 90.f, 128u, rowY);
+        const pp::Point wpRight = pixelCenterWorldOnDepthPlane(eye, outwardCam.basis, 160.f, 204u, rowY);
+        BR_REQUIRE(policy.evaluateCombinedFogOpacity(camXZ, 40.f, {wpLeft.x, wpLeft.z}) == 0.f);
+        BR_REQUIRE(std::abs(policy.evaluateCombinedFogOpacity(camXZ, 90.f, {wpCenter.x, wpCenter.z}) - 0.5f) < 1e-4f);
+        BR_REQUIRE(policy.evaluateCombinedFogOpacity(camXZ, 160.f, {wpRight.x, wpRight.z}) == 1.f);
+
+        BR_EXPECT_RGB(frame.pixel(51u, rowY), kGeomRgb, 2, "3-band left translated interior");
+        BR_EXPECT_RGB(frame.pixel(128u, rowY), halfPolicyFogRgb, 3, "3-band center translated mid-wall");
+        BR_EXPECT_RGB(frame.pixel(204u, rowY), fullPolicyFogRgb, 2, "3-band right translated exterior");
+
+        BR_REQUIRE(frame.pixel(51u, rowY)[2] < frame.pixel(128u, rowY)[2]);
+        BR_REQUIRE(frame.pixel(128u, rowY)[2] < frame.pixel(204u, rowY)[2]);
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(51u, rowY) < frame.depthAt(128u, rowY));
+            BR_REQUIRE(frame.depthAt(128u, rowY) < frame.depthAt(204u, rowY));
+            BR_REQUIRE(frame.depthAt(204u, rowY) < 1.f);
+        }
+    }
+
+    // Part C: Rotated + scaled + translated affine world transform crossing the outward +X wall
+    // (x = 2000) from a local YZ-plane quad, plus rejection of non-affine world matrices.
+    {
+        const pp::Point eyeX{1895.f, 18.f, 1070.f};
+        const pp::BoundaryPoint2D camX_XZ{eyeX.x, eyeX.z};
+        BR_REQUIRE(policy.evaluateViewFog(camX_XZ).blendFactor == 1.f);
+
+        const float depthX = 130.f;
+        const pp::CameraMatrices camX = makeTestCamera(eyeX, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const std::array<pp::Point, 4> localYzQuad{{
+            {0.f, -70.f, -70.f},
+            {0.f, -70.f, 70.f},
+            {0.f, 70.f, 70.f},
+            {0.f, 70.f, -70.f},
+        }};
+        const pp::Matrix affineWorld = makeRotateY90ScaleTranslateMatrix(2.f, 1895.f, 18.f, 1200.f);
+        const pp::DrawBatch affineBatch = makeTransformedQuadBatch(
+            localYzQuad, affineWorld, kGeomRgb, camX.viewProjection, decoyBatchFog);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camX_XZ;
+        BR_REQUIRE_HR(harness.submit(target, affineBatch), "submit(rotated+scaled+translated +X wall)");
+
+        const FrameReadback frame = harness.readback();
+        const pp::Point wpIntA = pixelCenterWorldOnDepthPlane(eyeX, camX.basis, depthX, 64u, rowY);
+        const pp::Point wpIntB = pixelCenterWorldOnDepthPlane(eyeX, camX.basis, depthX, 128u, rowY);
+        const pp::Point wpRamp = pixelCenterWorldOnDepthPlane(eyeX, camX.basis, depthX, 201u, rowY);
+        const pp::Point wpExt = pixelCenterWorldOnDepthPlane(eyeX, camX.basis, depthX, 244u, rowY);
+
+        BR_REQUIRE(policy.evaluateCombinedFogOpacity(camX_XZ, depthX, {wpIntA.x, wpIntA.z}) == 0.f);
+        BR_REQUIRE(policy.evaluateCombinedFogOpacity(camX_XZ, depthX, {wpIntB.x, wpIntB.z}) == 0.f);
+        const float rampOpacity = policy.evaluateCombinedFogOpacity(camX_XZ, depthX, {wpRamp.x, wpRamp.z});
+        BR_REQUIRE(rampOpacity > 0.40f && rampOpacity < 0.60f);
+        BR_REQUIRE(policy.evaluateCombinedFogOpacity(camX_XZ, depthX, {wpExt.x, wpExt.z}) == 1.f);
+
+        BR_EXPECT_RGB(frame.pixel(64u, rowY), kGeomRgb, 2, "affine +X wall interior px=64");
+        BR_EXPECT_RGB(frame.pixel(128u, rowY), kGeomRgb, 2, "affine +X wall interior px=128");
+        BR_EXPECT_RGB(frame.pixel(201u, rowY),
+                      expectedFoggedRgb(kGeomRgb, kPolicyFogColor, rampOpacity),
+                      4,
+                      "affine +X wall mid-ramp px=201");
+        BR_EXPECT_RGB(frame.pixel(244u, rowY), fullPolicyFogRgb, 2, "affine +X wall exterior px=244");
+
+        // Non-affine world matrices must be rejected while boundaryFog is active.
+        pp::DrawBatch nonAffineW = affineBatch;
+        nonAffineW.world[3][3] = 2.f;
+        BR_REQUIRE(harness.submit(target, nonAffineW) == DXGI_ERROR_UNSUPPORTED);
+
+        pp::DrawBatch nonAffineCol = affineBatch;
+        nonAffineCol.world = inwardWorld;
+        nonAffineCol.world[0][3] = 0.25f;
+        BR_REQUIRE(harness.submit(target, nonAffineCol) == DXGI_ERROR_UNSUPPORTED);
+    }
+
+    // Part D: Restore ordinary pass (target.boundaryFog = nullptr) on the same renderer with
+    // translated non-identity world transforms.
+    const std::array<pp::Point, 4> localFarQuad{{
+        {-200.f, -200.f, 0.f},
+        {200.f, -200.f, 0.f},
+        {200.f, 200.f, 0.f},
+        {-200.f, 200.f, 0.f},
+    }};
+    const pp::Matrix farOutwardWorld = makeTranslationMatrix(1500.f, 24.f, 1980.f); // d = 500 > custom farClip 440
+
+    // D1: Confirm far translated quad is clipped while boundaryFog is enabled.
+    {
+        const pp::DrawBatch farBatch = makeTransformedQuadBatch(
+            localFarQuad, farOutwardWorld, kGeomRgb, outwardCam.viewProjection, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, farBatch), "submit(pre-restore translated far clip)");
+
+        const FrameReadback frame = harness.readback();
+        for (std::uint32_t px : std::array<std::uint32_t, 3>{{100u, 128u, 156u}}) {
+            BR_EXPECT_RGB(frame.pixel(px, rowY), kClearRgb, 2,
+                          "pre-restore translated far quad clipped px=" + std::to_string(px));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, rowY) == 1.f);
+            }
+        }
+    }
+
+    // D2a: Ordinary pass (boundaryFog == nullptr, legacy fog disabled) renders the same far
+    // translated exterior quad unclipped and un-fogged.
+    {
+        const pp::FogParams legacyOff{false, 0.f, 1.f, kLegacyFogColor};
+        const pp::DrawBatch farBatch = makeTransformedQuadBatch(
+            localFarQuad, farOutwardWorld, kGeomRgb, outwardCam.viewProjection, legacyOff);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, farBatch), "submit(restored ordinary far translated quad)");
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(16u, rowY), kClearRgb, 2, "ordinary far left clear margin");
+        BR_EXPECT_RGB(frame.pixel(240u, rowY), kClearRgb, 2, "ordinary far right clear margin");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(16u, rowY) == 1.f);
+            BR_REQUIRE(frame.depthAt(240u, rowY) == 1.f);
+        }
+        for (std::uint32_t px : std::array<std::uint32_t, 3>{{100u, 128u, 156u}}) {
+            BR_EXPECT_RGB(frame.pixel(px, rowY), kGeomRgb, 2,
+                          "ordinary far exterior unclipped & un-fogged px=" + std::to_string(px));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, rowY) < 1.f);
+            }
+        }
+    }
+
+    // D2b: Ordinary pass (boundaryFog == nullptr, legacy fog disabled) renders all three
+    // translated quads (interior, former mid-wall, former exterior) without any wall fog.
+    {
+        const pp::FogParams legacyOff{false, 0.f, 1.f, kLegacyFogColor};
+        const pp::DrawBatch leftBatch = makeTransformedQuadBatch(
+            localBandLeft, worldBandLeft, kGeomRgb, outwardCam.viewProjection, legacyOff);
+        const pp::DrawBatch centerBatch = makeTransformedQuadBatch(
+            localBandCenter, worldBandCenter, kGeomRgb, outwardCam.viewProjection, legacyOff);
+        const pp::DrawBatch rightBatch = makeTransformedQuadBatch(
+            localBandRight, worldBandRight, kGeomRgb, outwardCam.viewProjection, legacyOff);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, leftBatch), "submit(ordinary 3-band left)");
+        BR_REQUIRE_HR(harness.submit(target, centerBatch), "submit(ordinary 3-band center)");
+        BR_REQUIRE_HR(harness.submit(target, rightBatch), "submit(ordinary 3-band right)");
+
+        const FrameReadback frame = harness.readback();
+        for (std::uint32_t clearPx : std::array<std::uint32_t, 4>{{8u, 90u, 166u, 248u}}) {
+            BR_EXPECT_RGB(frame.pixel(clearPx, rowY), kClearRgb, 2,
+                          "ordinary 3-band clear gap px=" + std::to_string(clearPx));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(clearPx, rowY) == 1.f);
+            }
+        }
+        BR_EXPECT_RGB(frame.pixel(51u, rowY), kGeomRgb, 2, "ordinary 3-band left un-fogged");
+        BR_EXPECT_RGB(frame.pixel(128u, rowY), kGeomRgb, 2, "ordinary 3-band center un-fogged");
+        BR_EXPECT_RGB(frame.pixel(204u, rowY), kGeomRgb, 2, "ordinary 3-band right un-fogged");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(51u, rowY) < frame.depthAt(128u, rowY));
+            BR_REQUIRE(frame.depthAt(128u, rowY) < frame.depthAt(204u, rowY));
+            BR_REQUIRE(frame.depthAt(204u, rowY) < 1.f);
+        }
+    }
+
+    // D3: Ordinary pass (boundaryFog == nullptr) with legacy batch.fog enabled honors batch.fog
+    // range and color (50% lime green at d = 160) on the translated outward exterior quad.
+    {
+        const pp::FogParams legacyHalfAt160{true, 120.f, 200.f, kLegacyFogColor};
+        const pp::DrawBatch outwardLegacyBatch = makeTransformedQuadBatch(
+            localInteriorQuad, outwardWorld, kGeomRgb, outwardCam.viewProjection, legacyHalfAt160);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, outwardLegacyBatch),
+                      "submit(ordinary translated outward legacy fog)");
+
+        const FrameReadback frame = harness.readback();
+        const Rgb8 expectedLegacyHalf = expectedFoggedRgb(kGeomRgb, kLegacyFogColor, 0.5f);
+        BR_EXPECT_RGB(frame.pixel(16u, rowY), kClearRgb, 2, "ordinary legacy left clear margin");
+        BR_EXPECT_RGB(frame.pixel(240u, rowY), kClearRgb, 2, "ordinary legacy right clear margin");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(16u, rowY) == 1.f);
+            BR_REQUIRE(frame.depthAt(240u, rowY) == 1.f);
+        }
+        for (std::uint32_t px : std::array<std::uint32_t, 3>{{96u, 128u, 160u}}) {
+            BR_EXPECT_RGB(frame.pixel(px, rowY), expectedLegacyHalf, 3,
+                          "ordinary translated outward legacy 50% fog px=" + std::to_string(px));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, rowY) < 1.f);
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1051,8 +1451,9 @@ int main() {
         testNullResetPreservesLegacyPath(harness);
         testClockwisePolygonAndPolicySwap(harness);
         testMultiBatchDepthCoherenceWithBoundaryWall(harness);
+        testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore(harness);
 
-        std::cout << "BoundaryRenderTests passed (7/7 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (8/8 synthetic WARP D3D11 checks)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
