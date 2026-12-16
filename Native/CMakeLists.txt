@@ -209,3 +209,18 @@ if(BUILD_TESTING)
             "${PREY_MODEL_ROOT}" "${PREY_ZONE_ROOT}" "${PREY_TEXTURE_ROOT}")
     endif()
 endif()
+
+# M2 CPU-validated texture upload handoff and D3D11 adapter
+target_sources(PreyCore PRIVATE core/texture_upload.cpp)
+if(TARGET PreyRendererD3D11)
+    target_sources(PreyRendererD3D11 PRIVATE renderer/texture_upload.cpp)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(PreyTextureUploadTests tests/texture_upload_tests.cpp)
+    target_link_libraries(PreyTextureUploadTests PRIVATE PreyCore)
+    add_test(NAME texture_upload_synthetic COMMAND PreyTextureUploadTests)
+    if(PREY_TEXTURE_ROOT)
+        add_test(NAME texture_upload_corpus COMMAND PreyTextureUploadTests "${PREY_TEXTURE_ROOT}")
+    endif()
+endif()
