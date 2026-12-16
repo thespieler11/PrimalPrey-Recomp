@@ -1,0 +1,843 @@
+#include "core/boundary_fog.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+void require(bool condition, const char* expr, int line) {
+    if (!condition) {
+        throw std::runtime_error("Boundary fog test failed at line " + std::to_string(line) +
+                                 ": " + expr);
+    }
+}
+
+#define PP_REQUIRE(cond) require((cond), #cond, __LINE__)
+
+void requireNear(float actual, float expected, float tolerance, const char* label, int line) {
+    if (!std::isfinite(actual) || !std::isfinite(expected) || std::abs(actual - expected) > tolerance) {
+        throw std::runtime_error("Boundary fog near check failed at line " + std::to_string(line) +
+                                 " (" + label + "): actual=" + std::to_string(actual) +
+                                 " expected=" + std::to_string(expected) +
+                                 " tol=" + std::to_string(tolerance));
+    }
+}
+
+#define PP_REQUIRE_NEAR(actual, expected, tol) requireNear((actual), (expected), (tol), #actual, __LINE__)
+
+template <typename Fn>
+void requireThrowsInvalidArgument(Fn&& fn, const char* label, int line) {
+    bool threw = false;
+    try {
+        fn();
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    if (!threw) {
+        throw std::runtime_error("Expected std::invalid_argument at line " + std::to_string(line) +
+                                 ": " + label);
+    }
+}
+
+#define PP_REQUIRE_THROWS(expr) requireThrowsInvalidArgument([&]() { expr; }, #expr, __LINE__)
+
+pp::BoundaryViewFogConfig makeSyntheticViewConfig() {
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = pp::BoundaryFogRange{40.f, 120.f, 160.f};
+    cfg.custom = pp::BoundaryFogRange{140.f, 420.f, 640.f};
+    cfg.color = {0.55f, 0.62f, 0.58f};
+    cfg.blendWidth = 180.f;
+    return cfg;
+}
+
+pp::BoundaryZonePolygon makeSquarePolygon(float halfExtent = 500.f) {
+    return pp::BoundaryZonePolygon({
+        {-halfExtent, -halfExtent},
+        {halfExtent, -halfExtent},
+        {halfExtent, halfExtent},
+        {-halfExtent, halfExtent},
+    });
+}
+
+pp::BoundaryZonePolygon makeUShapePolygon() {
+    // Concave U-shape with a deep bay at x in (100, 300), y in (100, 400).
+    return pp::BoundaryZonePolygon({
+        {0.f, 0.f},
+        {400.f, 0.f},
+        {400.f, 400.f},
+        {300.f, 400.f},
+        {300.f, 100.f},
+        {100.f, 100.f},
+        {100.f, 400.f},
+        {0.f, 400.f},
+    });
+}
+
+pp::BoundaryZonePolygon makeLShapePolygon() {
+    // Concave L-shape with reflex corner at (200, 200) and cutout (200, 500] x (200, 500].
+    return pp::BoundaryZonePolygon({
+        {0.f, 0.f},
+        {500.f, 0.f},
+        {500.f, 200.f},
+        {200.f, 200.f},
+        {200.f, 500.f},
+        {0.f, 500.f},
+    });
+}
+
+void testEndpointsIncludingOutward() {
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    const pp::BoundaryViewFogConfig cfg = makeSyntheticViewConfig();
+    const float wallWidth = 90.f;
+    const pp::BoundaryFogPolicy policy(square, cfg, wallWidth);
+
+    // Exact boundary endpoints: edge midpoint, corner vertex, closing edge midpoint.
+    const std::array<pp::BoundaryPoint2D, 3> boundaryPoints = {{
+        {500.f, 0.f},
+        {500.f, 500.f},
+        {-500.f, 125.f},
+    }};
+    for (const pp::BoundaryPoint2D& p : boundaryPoints) {
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+        pp::validateFog(view.fog);
+        PP_REQUIRE(view.region == pp::BoundaryRegion::Boundary);
+        PP_REQUIRE(view.signedDistance == 0.f);
+        PP_REQUIRE(view.boundaryDistance == 0.f);
+        PP_REQUIRE(view.blendFactor == 0.f);
+        PP_REQUIRE(view.fog.enabled);
+        PP_REQUIRE(view.fog.start == cfg.original.fogStart);
+        PP_REQUIRE(view.fog.end == cfg.original.fogEnd);
+        PP_REQUIRE(view.farClip == cfg.original.farClip);
+        PP_REQUIRE(view.fog.color == cfg.color);
+
+        const pp::BoundaryWallSample wall = policy.evaluateWallOpacity(p);
+        PP_REQUIRE(wall.region == pp::BoundaryRegion::Boundary);
+        PP_REQUIRE(wall.signedDistance == 0.f);
+        PP_REQUIRE(wall.boundaryDistance == 0.f);
+        PP_REQUIRE(wall.opacity == 1.f);
+    }
+
+    // Outward beyond boundary (exterior treated as wall).
+    const std::array<pp::BoundaryPoint2D, 4> outwardPoints = {{
+        {500.01f, 0.f},
+        {750.f, 0.f},
+        {900.f, 900.f},
+        {-2500.f, -3000.f},
+    }};
+    for (const pp::BoundaryPoint2D& p : outwardPoints) {
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+        pp::validateFog(view.fog);
+        PP_REQUIRE(view.region == pp::BoundaryRegion::Exterior);
+        PP_REQUIRE(view.signedDistance < 0.f);
+        PP_REQUIRE(view.boundaryDistance == 0.f);
+        PP_REQUIRE(view.blendFactor == 0.f);
+        PP_REQUIRE(view.fog.enabled);
+        PP_REQUIRE(view.fog.start == cfg.original.fogStart);
+        PP_REQUIRE(view.fog.end == cfg.original.fogEnd);
+        PP_REQUIRE(view.farClip == cfg.original.farClip);
+
+        const pp::BoundaryWallSample wall = policy.evaluateWallOpacity(p);
+        PP_REQUIRE(wall.region == pp::BoundaryRegion::Exterior);
+        PP_REQUIRE(wall.signedDistance < 0.f);
+        PP_REQUIRE(wall.boundaryDistance == 0.f);
+        PP_REQUIRE(wall.opacity == 1.f);
+    }
+
+    // Exact interior endpoints: at exact blendWidth/wallWidth and deeper inside.
+    const std::array<pp::BoundaryPoint2D, 2> interiorViewPoints = {{
+        {320.f, 0.f}, // exact distance 180 == blendWidth
+        {0.f, 0.f},   // distance 500 > blendWidth
+    }};
+    for (const pp::BoundaryPoint2D& p : interiorViewPoints) {
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+        pp::validateFog(view.fog);
+        PP_REQUIRE(view.region == pp::BoundaryRegion::Interior);
+        PP_REQUIRE(view.blendFactor == 1.f);
+        PP_REQUIRE(view.fog.enabled);
+        PP_REQUIRE(view.fog.start == cfg.custom.fogStart);
+        PP_REQUIRE(view.fog.end == cfg.custom.fogEnd);
+        PP_REQUIRE(view.farClip == cfg.custom.farClip);
+        PP_REQUIRE(view.fog.color == cfg.color);
+
+        const pp::BoundaryWallSample wall = policy.evaluateWallOpacity(p);
+        PP_REQUIRE(wall.region == pp::BoundaryRegion::Interior);
+        PP_REQUIRE(wall.opacity == 0.f);
+    }
+    PP_REQUIRE(policy.evaluateWallOpacity({410.f, 0.f}).opacity == 0.f); // exact distance 90 == wallWidth
+
+    // Outward sightline from deep interior across the boundary:
+    // Camera uses exact extended custom view, while world points at and outside the boundary
+    // remain fully opaque via the mandatory wall opacity even when linear fog is incomplete.
+    const pp::BoundaryPoint2D deepCamera{250.f, 0.f}; // distance 250 > blendWidth (180)
+    const pp::BoundaryViewFogResult camView = policy.evaluateViewFog(deepCamera);
+    PP_REQUIRE(camView.fog.start == cfg.custom.fogStart);
+    PP_REQUIRE(camView.fog.end == cfg.custom.fogEnd);
+    PP_REQUIRE(camView.farClip == cfg.custom.farClip);
+
+    const pp::BoundaryPoint2D interiorTarget{350.f, 0.f}; // distance 150 > wallWidth, 100 from camera (< custom start)
+    PP_REQUIRE(policy.evaluateWallOpacity(interiorTarget).opacity == 0.f);
+    PP_REQUIRE(policy.evaluateCombinedFogOpacity(deepCamera, 100.f, interiorTarget) == 0.f);
+
+    const pp::BoundaryPoint2D boundaryTarget{500.f, 0.f}; // 250 from camera: linear fog < 1, wall == 1
+    const float boundaryLinear = pp::evaluateLinearFogOpacity(camView.fog, 250.f);
+    PP_REQUIRE(boundaryLinear > 0.f && boundaryLinear < 1.f);
+    PP_REQUIRE(policy.evaluateCombinedFogOpacity(deepCamera, 250.f, boundaryTarget) == 1.f);
+
+    const pp::BoundaryPoint2D exteriorTarget{540.f, 0.f}; // 290 from camera: linear fog < 1, wall == 1
+    PP_REQUIRE(pp::evaluateLinearFogOpacity(camView.fog, 290.f) < 1.f);
+    PP_REQUIRE(policy.evaluateCombinedFogOpacity(deepCamera, 290.f, exteriorTarget) == 1.f);
+
+    // Identity policy (custom == original): exact original view everywhere, wall still mandatory.
+    pp::BoundaryViewFogConfig identityCfg = cfg;
+    identityCfg.custom = identityCfg.original;
+    const pp::BoundaryFogPolicy identityPolicy(square, identityCfg, wallWidth);
+    const std::array<pp::BoundaryPoint2D, 4> probePoints = {{
+        {-600.f, 0.f},
+        {-500.f, 0.f},
+        {-450.f, 0.f},
+        {0.f, 0.f},
+    }};
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryViewFogResult view = identityPolicy.evaluateViewFog(p);
+        PP_REQUIRE(view.fog.start == identityCfg.original.fogStart);
+        PP_REQUIRE(view.fog.end == identityCfg.original.fogEnd);
+        PP_REQUIRE(view.farClip == identityCfg.original.farClip);
+    }
+    PP_REQUIRE(identityPolicy.evaluateWallOpacity({-500.f, 0.f}).opacity == 1.f);
+    PP_REQUIRE(identityPolicy.evaluateWallOpacity({-600.f, 0.f}).opacity == 1.f);
+    PP_REQUIRE(identityPolicy.evaluateWallOpacity({0.f, 0.f}).opacity == 0.f);
+
+    // Mixed custom range (earlier fogStart, extended fogEnd and farClip).
+    pp::BoundaryViewFogConfig mixedCfg = cfg;
+    mixedCfg.custom = pp::BoundaryFogRange{25.f, 380.f, 520.f};
+    const pp::BoundaryViewFogResult mixedBoundary = pp::evaluateBoundaryViewFog(square, mixedCfg, {500.f, 0.f});
+    const pp::BoundaryViewFogResult mixedMid = pp::evaluateBoundaryViewFog(square, mixedCfg, {410.f, 0.f});
+    const pp::BoundaryViewFogResult mixedInside = pp::evaluateBoundaryViewFog(square, mixedCfg, {0.f, 0.f});
+    pp::validateFog(mixedMid.fog);
+    PP_REQUIRE(mixedBoundary.fog.start == mixedCfg.original.fogStart);
+    PP_REQUIRE(mixedInside.fog.start == mixedCfg.custom.fogStart);
+    PP_REQUIRE(mixedMid.fog.start < mixedCfg.original.fogStart && mixedMid.fog.start > mixedCfg.custom.fogStart);
+    PP_REQUIRE(mixedMid.fog.end > mixedCfg.original.fogEnd && mixedMid.fog.end < mixedCfg.custom.fogEnd);
+    PP_REQUIRE(mixedMid.farClip > mixedCfg.original.farClip && mixedMid.farClip < mixedCfg.custom.farClip);
+    PP_REQUIRE(mixedMid.fog.start < mixedMid.fog.end && mixedMid.fog.end <= mixedMid.farClip);
+}
+
+void testMonotonicityAndSmoothness() {
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    const pp::BoundaryViewFogConfig cfg = makeSyntheticViewConfig();
+    const float wallWidth = 100.f;
+    const pp::BoundaryFogPolicy policy(square, cfg, wallWidth);
+
+    // Sweep inward from x = -560 (60 outside) to x = -240 (260 inside).
+    constexpr int kSteps = 320;
+    float prevSigned = -std::numeric_limits<float>::infinity();
+    float prevBoundaryDist = -1.f;
+    float prevBlend = -1.f;
+    float prevStart = -1.f;
+    float prevEnd = -1.f;
+    float prevFar = -1.f;
+    float prevWall = 2.f;
+
+    for (int i = 0; i <= kSteps; ++i) {
+        const float x = -560.f + static_cast<float>(i);
+        const pp::BoundaryPoint2D p{x, 0.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+        const pp::BoundaryWallSample wall = policy.evaluateWallOpacity(p);
+        pp::validateFog(view.fog);
+
+        PP_REQUIRE(view.signedDistance > prevSigned);
+        PP_REQUIRE(view.boundaryDistance >= prevBoundaryDist);
+        PP_REQUIRE(view.blendFactor >= prevBlend);
+        PP_REQUIRE(view.fog.start >= prevStart);
+        PP_REQUIRE(view.fog.end >= prevEnd);
+        PP_REQUIRE(view.farClip >= prevFar);
+        PP_REQUIRE(wall.opacity <= prevWall);
+        PP_REQUIRE(view.fog.start >= 0.f && view.fog.end > view.fog.start && view.farClip >= view.fog.end);
+
+        if (x > -500.f && x < -320.f) {
+            PP_REQUIRE(view.blendFactor > prevBlend);
+            PP_REQUIRE(view.fog.start > prevStart);
+            PP_REQUIRE(view.fog.end > prevEnd);
+            PP_REQUIRE(view.farClip > prevFar);
+        }
+        if (x > -500.f && x < -400.f) {
+            PP_REQUIRE(wall.opacity < prevWall);
+        }
+
+        prevSigned = view.signedDistance;
+        prevBoundaryDist = view.boundaryDistance;
+        prevBlend = view.blendFactor;
+        prevStart = view.fog.start;
+        prevEnd = view.fog.end;
+        prevFar = view.farClip;
+        prevWall = wall.opacity;
+    }
+
+    // Reverse sweep outward from interior to exterior: view fog non-increasing, wall non-decreasing.
+    prevStart = std::numeric_limits<float>::infinity();
+    prevEnd = std::numeric_limits<float>::infinity();
+    prevFar = std::numeric_limits<float>::infinity();
+    prevWall = -1.f;
+    for (int i = 0; i <= kSteps; ++i) {
+        const float x = -240.f - static_cast<float>(i);
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog({x, 0.f});
+        const pp::BoundaryWallSample wall = policy.evaluateWallOpacity({x, 0.f});
+        PP_REQUIRE(view.fog.start <= prevStart);
+        PP_REQUIRE(view.fog.end <= prevEnd);
+        PP_REQUIRE(view.farClip <= prevFar);
+        PP_REQUIRE(wall.opacity >= prevWall);
+        prevStart = view.fog.start;
+        prevEnd = view.fog.end;
+        prevFar = view.farClip;
+        prevWall = wall.opacity;
+    }
+
+    // Smoothness check: derivative near endpoints is much smaller than at midpoint.
+    const float h = 2.f;
+    const float deltaAtZero = policy.evaluateViewFog({-500.f + h, 0.f}).blendFactor -
+                              policy.evaluateViewFog({-500.f, 0.f}).blendFactor;
+    const float deltaAtMid = policy.evaluateViewFog({-410.f + h, 0.f}).blendFactor -
+                             policy.evaluateViewFog({-410.f, 0.f}).blendFactor;
+    const float deltaAtEnd = policy.evaluateViewFog({-320.f, 0.f}).blendFactor -
+                             policy.evaluateViewFog({-320.f - h, 0.f}).blendFactor;
+    PP_REQUIRE(deltaAtZero > 0.f && deltaAtEnd > 0.f);
+    PP_REQUIRE(deltaAtZero < 0.05f * deltaAtMid);
+    PP_REQUIRE(deltaAtEnd < 0.05f * deltaAtMid);
+
+    const float wallDeltaAtZero = policy.evaluateWallOpacity({-500.f, 0.f}).opacity -
+                                  policy.evaluateWallOpacity({-500.f + h, 0.f}).opacity;
+    const float wallDeltaAtMid = policy.evaluateWallOpacity({-450.f, 0.f}).opacity -
+                                 policy.evaluateWallOpacity({-450.f + h, 0.f}).opacity;
+    const float wallDeltaAtEnd = policy.evaluateWallOpacity({-400.f - h, 0.f}).opacity -
+                                 policy.evaluateWallOpacity({-400.f, 0.f}).opacity;
+    PP_REQUIRE(wallDeltaAtZero > 0.f && wallDeltaAtEnd > 0.f);
+    PP_REQUIRE(wallDeltaAtZero < 0.05f * wallDeltaAtMid);
+    PP_REQUIRE(wallDeltaAtEnd < 0.05f * wallDeltaAtMid);
+}
+
+void testInvariance() {
+    const pp::BoundaryZonePolygon uShape = makeUShapePolygon();
+    const float wallWidth = 60.f;
+
+    const std::vector<pp::BoundaryPoint2D> probePoints = {
+        {50.f, 250.f},   // inside left arm
+        {50.f, 50.f},    // inside bottom-left
+        {200.f, 50.f},   // inside bottom bridge
+        {200.f, 250.f},  // exterior inside concave bay
+        {350.f, 350.f},  // inside right arm
+        {100.f, 100.f},  // reflex vertex on boundary
+        {200.f, 100.f},  // bay floor edge midpoint on boundary
+        {450.f, 200.f},  // exterior outside right wall
+        {0.f, 200.f},    // closing edge midpoint on boundary
+        {10.f, 200.f},   // inside wall fade band
+        {395.f, 5.f},    // near convex corner
+    };
+
+    // 1. Wall opacity independence from custom view settings.
+    const std::array<pp::BoundaryViewFogConfig, 4> configs = {{
+        pp::BoundaryViewFogConfig{{20.f, 80.f, 100.f}, {20.f, 80.f, 100.f}, {0.3f, 0.4f, 0.5f}, 50.f},
+        pp::BoundaryViewFogConfig{{20.f, 80.f, 100.f}, {100.f, 400.f, 500.f}, {0.3f, 0.4f, 0.5f}, 120.f},
+        pp::BoundaryViewFogConfig{{20.f, 80.f, 100.f}, {1000.f, 5000.f, 10000.f}, {0.1f, 0.2f, 0.3f}, 300.f},
+        pp::BoundaryViewFogConfig{{20.f, 80.f, 100.f}, {50000.f, 200000.f, 500000.f}, {0.9f, 0.9f, 0.9f}, 10.f},
+    }};
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryWallSample baseline = pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p);
+        for (const pp::BoundaryViewFogConfig& cfg : configs) {
+            const pp::BoundaryFogPolicy policy(uShape, cfg, wallWidth);
+            const pp::BoundaryWallSample sample = policy.evaluateWallOpacity(p);
+            PP_REQUIRE(sample.region == baseline.region);
+            PP_REQUIRE(sample.signedDistance == baseline.signedDistance);
+            PP_REQUIRE(sample.boundaryDistance == baseline.boundaryDistance);
+            PP_REQUIRE(sample.opacity == baseline.opacity);
+        }
+    }
+
+    // 2. Winding order invariance (CW vs CCW) on concave polygon.
+    std::vector<pp::BoundaryPoint2D> reversedVerts = uShape.vertices();
+    std::reverse(reversedVerts.begin(), reversedVerts.end());
+    const pp::BoundaryZonePolygon uShapeCW(reversedVerts);
+    PP_REQUIRE(uShape.signedArea() > 0.0);
+    PP_REQUIRE(uShapeCW.signedArea() < 0.0);
+    PP_REQUIRE(std::abs(uShape.signedArea() + uShapeCW.signedArea()) == 0.0);
+
+    const pp::BoundaryViewFogConfig viewCfg = makeSyntheticViewConfig();
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryViewFogResult a = pp::evaluateBoundaryViewFog(uShape, viewCfg, p);
+        const pp::BoundaryViewFogResult b = pp::evaluateBoundaryViewFog(uShapeCW, viewCfg, p);
+        const pp::BoundaryWallSample wa = pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p);
+        const pp::BoundaryWallSample wb = pp::evaluateBoundaryWallOpacity(uShapeCW, wallWidth, p);
+        PP_REQUIRE(a.region == b.region);
+        PP_REQUIRE(a.signedDistance == b.signedDistance);
+        PP_REQUIRE(a.boundaryDistance == b.boundaryDistance);
+        PP_REQUIRE(a.blendFactor == b.blendFactor);
+        PP_REQUIRE(a.fog.start == b.fog.start);
+        PP_REQUIRE(a.fog.end == b.fog.end);
+        PP_REQUIRE(a.farClip == b.farClip);
+        PP_REQUIRE(wa.opacity == wb.opacity);
+    }
+
+    // 3. Cyclic vertex rotation invariance.
+    const std::vector<pp::BoundaryPoint2D>& baseVerts = uShape.vertices();
+    for (std::size_t shift = 1; shift < baseVerts.size(); ++shift) {
+        std::vector<pp::BoundaryPoint2D> rotated(baseVerts.size());
+        for (std::size_t i = 0; i < baseVerts.size(); ++i) {
+            rotated[i] = baseVerts[(i + shift) % baseVerts.size()];
+        }
+        const pp::BoundaryZonePolygon polyRot(rotated);
+        for (const pp::BoundaryPoint2D& p : probePoints) {
+            const pp::BoundaryViewFogResult a = pp::evaluateBoundaryViewFog(uShape, viewCfg, p);
+            const pp::BoundaryViewFogResult b = pp::evaluateBoundaryViewFog(polyRot, viewCfg, p);
+            PP_REQUIRE(a.region == b.region);
+            PP_REQUIRE(a.signedDistance == b.signedDistance);
+            PP_REQUIRE(a.fog.start == b.fog.start);
+            PP_REQUIRE(a.fog.end == b.fog.end);
+            PP_REQUIRE(a.farClip == b.farClip);
+            PP_REQUIRE(pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p).opacity ==
+                       pp::evaluateBoundaryWallOpacity(polyRot, wallWidth, p).opacity);
+        }
+    }
+
+    // 4. Exact 90-degree rigid rotation invariance (exact in IEEE-754 float).
+    auto rot90 = [](pp::BoundaryPoint2D pt) {
+        return pp::BoundaryPoint2D{-pt.y, pt.x};
+    };
+    std::vector<pp::BoundaryPoint2D> rot90Verts;
+    rot90Verts.reserve(baseVerts.size());
+    for (const pp::BoundaryPoint2D& v : baseVerts) {
+        rot90Verts.push_back(rot90(v));
+    }
+    const pp::BoundaryZonePolygon uShapeRot90(rot90Verts);
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryViewFogResult a = pp::evaluateBoundaryViewFog(uShape, viewCfg, p);
+        const pp::BoundaryViewFogResult b = pp::evaluateBoundaryViewFog(uShapeRot90, viewCfg, rot90(p));
+        PP_REQUIRE(a.region == b.region);
+        PP_REQUIRE(a.signedDistance == b.signedDistance);
+        PP_REQUIRE(a.fog.start == b.fog.start);
+        PP_REQUIRE(a.fog.end == b.fog.end);
+        PP_REQUIRE(a.farClip == b.farClip);
+        PP_REQUIRE(pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p).opacity ==
+                   pp::evaluateBoundaryWallOpacity(uShapeRot90, wallWidth, rot90(p)).opacity);
+    }
+
+    // 5. Exact large-offset rigid translation invariance (exact in IEEE-754 float for integer coords).
+    auto translateLarge = [](pp::BoundaryPoint2D pt) {
+        return pp::BoundaryPoint2D{pt.x + 100000.f, pt.y - 100000.f};
+    };
+    std::vector<pp::BoundaryPoint2D> transVerts;
+    transVerts.reserve(baseVerts.size());
+    for (const pp::BoundaryPoint2D& v : baseVerts) {
+        transVerts.push_back(translateLarge(v));
+    }
+    const pp::BoundaryZonePolygon uShapeTranslated(transVerts);
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryViewFogResult a = pp::evaluateBoundaryViewFog(uShape, viewCfg, p);
+        const pp::BoundaryViewFogResult b = pp::evaluateBoundaryViewFog(uShapeTranslated, viewCfg, translateLarge(p));
+        PP_REQUIRE(a.region == b.region);
+        PP_REQUIRE(a.signedDistance == b.signedDistance);
+        PP_REQUIRE(a.fog.start == b.fog.start);
+        PP_REQUIRE(a.fog.end == b.fog.end);
+        PP_REQUIRE(a.farClip == b.farClip);
+        PP_REQUIRE(pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p).opacity ==
+                   pp::evaluateBoundaryWallOpacity(uShapeTranslated, wallWidth, translateLarge(p)).opacity);
+    }
+
+    // 6. General rigid translation + rotation invariance.
+    const double angle = 0.6457718232379019; // 37 degrees
+    const double c = std::cos(angle);
+    const double s = std::sin(angle);
+    const double tx = 1234.25;
+    const double ty = -2345.5;
+    auto xform = [&](pp::BoundaryPoint2D pt) {
+        const double rx = c * static_cast<double>(pt.x) - s * static_cast<double>(pt.y) + tx;
+        const double ry = s * static_cast<double>(pt.x) + c * static_cast<double>(pt.y) + ty;
+        return pp::BoundaryPoint2D{static_cast<float>(rx), static_cast<float>(ry)};
+    };
+    std::vector<pp::BoundaryPoint2D> xformVerts;
+    xformVerts.reserve(baseVerts.size());
+    for (const pp::BoundaryPoint2D& v : baseVerts) {
+        xformVerts.push_back(xform(v));
+    }
+    const pp::BoundaryZonePolygon uShapeXform(xformVerts);
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryViewFogResult a = pp::evaluateBoundaryViewFog(uShape, viewCfg, p);
+        const pp::BoundaryViewFogResult b = pp::evaluateBoundaryViewFog(uShapeXform, viewCfg, xform(p));
+        const pp::BoundaryWallSample wa = pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p);
+        const pp::BoundaryWallSample wb = pp::evaluateBoundaryWallOpacity(uShapeXform, wallWidth, xform(p));
+        PP_REQUIRE_NEAR(b.signedDistance, a.signedDistance, 5e-3f);
+        PP_REQUIRE_NEAR(b.boundaryDistance, a.boundaryDistance, 5e-3f);
+        PP_REQUIRE_NEAR(b.blendFactor, a.blendFactor, 5e-4f);
+        PP_REQUIRE_NEAR(b.fog.start, a.fog.start, 5e-2f);
+        PP_REQUIRE_NEAR(b.fog.end, a.fog.end, 5e-2f);
+        PP_REQUIRE_NEAR(b.farClip, a.farClip, 5e-2f);
+        PP_REQUIRE_NEAR(wb.opacity, wa.opacity, 5e-4f);
+    }
+
+    // 7. Collinear seam subdivision invariance.
+    const pp::BoundaryZonePolygon subdividedU({
+        {0.f, 0.f},
+        {200.f, 0.f}, // collinear seam on bottom edge
+        {400.f, 0.f},
+        {400.f, 200.f}, // collinear seam on right edge
+        {400.f, 400.f},
+        {300.f, 400.f},
+        {300.f, 250.f}, // collinear seam on inner bay wall
+        {300.f, 100.f},
+        {200.f, 100.f}, // collinear seam on bay floor
+        {100.f, 100.f},
+        {100.f, 400.f},
+        {0.f, 400.f},
+        {0.f, 200.f}, // collinear seam on closing edge
+    });
+    for (const pp::BoundaryPoint2D& p : probePoints) {
+        const pp::BoundaryViewFogResult a = pp::evaluateBoundaryViewFog(uShape, viewCfg, p);
+        const pp::BoundaryViewFogResult b = pp::evaluateBoundaryViewFog(subdividedU, viewCfg, p);
+        PP_REQUIRE(a.region == b.region);
+        PP_REQUIRE(a.signedDistance == b.signedDistance);
+        PP_REQUIRE(a.fog.start == b.fog.start);
+        PP_REQUIRE(a.fog.end == b.fog.end);
+        PP_REQUIRE(a.farClip == b.farClip);
+        PP_REQUIRE(pp::evaluateBoundaryWallOpacity(uShape, wallWidth, p).opacity ==
+                   pp::evaluateBoundaryWallOpacity(subdividedU, wallWidth, p).opacity);
+    }
+}
+
+void testBadInputs() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    // Invalid polygons.
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({}));
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}}));
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}, {10.f, 0.f}}));
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{qnan, 0.f}, {10.f, 0.f}, {0.f, 10.f}}));
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}, {inf, 0.f}, {0.f, 10.f}}));
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}, {0.f, -inf}, {10.f, 10.f}}));
+
+    // Duplicate consecutive vertex (zero-length edge).
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}, {10.f, 0.f}, {10.f, 0.f}, {0.f, 10.f}}));
+    // Duplicate non-consecutive vertex (pinched figure-8).
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({
+        {0.f, 0.f}, {10.f, 0.f}, {5.f, 5.f}, {10.f, 10.f}, {0.f, 10.f}, {5.f, 5.f},
+    }));
+    // Self-intersecting hourglass / bowtie.
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}, {10.f, 10.f}, {10.f, 0.f}, {0.f, 10.f}}));
+    // Non-adjacent vertex touching another edge (T-junction).
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({
+        {0.f, 0.f}, {10.f, 0.f}, {10.f, 10.f}, {5.f, 0.f}, {0.f, 10.f},
+    }));
+    // 180-degree collinear fold-back spike.
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({
+        {0.f, 0.f}, {10.f, 0.f}, {5.f, 0.f}, {5.f, 10.f}, {0.f, 10.f},
+    }));
+    // All-collinear zero-area polygon.
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({{0.f, 0.f}, {5.f, 5.f}, {10.f, 10.f}}));
+
+    // Invalid fog ranges, colors, widths, and query points.
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(100.f);
+    const pp::BoundaryViewFogConfig validCfg = makeSyntheticViewConfig();
+
+    auto badCfg = [&](auto mutate) {
+        pp::BoundaryViewFogConfig c = validCfg;
+        mutate(c);
+        PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, c, {0.f, 0.f}));
+        PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, c, 20.f));
+    };
+
+    badCfg([&](auto& c) { c.original.fogStart = -1.f; });
+    badCfg([&](auto& c) { c.original.fogStart = qnan; });
+    badCfg([&](auto& c) { c.original.fogEnd = c.original.fogStart; });
+    badCfg([&](auto& c) { c.original.fogEnd = c.original.fogStart - 1.f; });
+    badCfg([&](auto& c) { c.original.farClip = c.original.fogEnd - 0.5f; });
+    badCfg([&](auto& c) { c.original.farClip = inf; });
+    badCfg([&](auto& c) { c.custom.fogStart = -0.01f; });
+    badCfg([&](auto& c) { c.custom.fogEnd = c.custom.fogStart; });
+    badCfg([&](auto& c) { c.custom.farClip = c.custom.fogEnd - 1.f; });
+    badCfg([&](auto& c) { c.custom.fogEnd = qnan; });
+    badCfg([&](auto& c) { c.color = {-0.1f, 0.5f, 0.5f}; });
+    badCfg([&](auto& c) { c.color = {0.5f, 1.01f, 0.5f}; });
+    badCfg([&](auto& c) { c.color = {0.5f, 0.5f, qnan}; });
+    badCfg([&](auto& c) { c.blendWidth = 0.f; });
+    badCfg([&](auto& c) { c.blendWidth = -10.f; });
+    badCfg([&](auto& c) { c.blendWidth = inf; });
+    badCfg([&](auto& c) { c.blendWidth = qnan; });
+
+    PP_REQUIRE_THROWS(pp::evaluateBoundaryWallOpacity(square, 0.f, {0.f, 0.f}));
+    PP_REQUIRE_THROWS(pp::evaluateBoundaryWallOpacity(square, -5.f, {0.f, 0.f}));
+    PP_REQUIRE_THROWS(pp::evaluateBoundaryWallOpacity(square, qnan, {0.f, 0.f}));
+    PP_REQUIRE_THROWS(pp::evaluateBoundaryWallOpacity(square, inf, {0.f, 0.f}));
+    PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, validCfg, 0.f));
+    PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, validCfg, -1.f));
+
+    PP_REQUIRE_THROWS(square.measureDistance({qnan, 0.f}));
+    PP_REQUIRE_THROWS(square.measureDistance({0.f, inf}));
+    PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, validCfg, {-inf, 0.f}));
+    PP_REQUIRE_THROWS(pp::evaluateBoundaryWallOpacity(square, 20.f, {0.f, qnan}));
+
+    pp::FogParams badFog{true, 50.f, 50.f, {0.5f, 0.5f, 0.5f}};
+    PP_REQUIRE_THROWS(pp::evaluateLinearFogOpacity(badFog, 10.f));
+    pp::FogParams okFog{true, 20.f, 80.f, {0.5f, 0.5f, 0.5f}};
+    PP_REQUIRE_THROWS(pp::evaluateLinearFogOpacity(okFog, -1.f));
+    PP_REQUIRE_THROWS(pp::evaluateLinearFogOpacity(okFog, qnan));
+    PP_REQUIRE_THROWS(pp::combineBoundaryFogOpacity(-0.01f, 0.5f));
+    PP_REQUIRE_THROWS(pp::combineBoundaryFogOpacity(0.5f, 1.01f));
+    PP_REQUIRE_THROWS(pp::combineBoundaryFogOpacity(qnan, 0.5f));
+    PP_REQUIRE_THROWS(pp::combineBoundaryFogOpacity(0.5f, inf));
+}
+
+void testInteriorAndExterior() {
+    // Right triangle (0,0)-(300,0)-(0,400): hypotenuse length 500.
+    const pp::BoundaryZonePolygon tri({
+        {0.f, 0.f},
+        {300.f, 0.f},
+        {0.f, 400.f},
+    });
+    const pp::BoundaryViewFogConfig cfg = makeSyntheticViewConfig();
+    const float wallWidth = 50.f;
+
+    // Incenter of 3-4-5 triangle with legs 300, 400 is at (100, 100) with exact radius 100.
+    const pp::BoundaryDistanceSample incenter = tri.measureDistance({100.f, 100.f});
+    PP_REQUIRE(incenter.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(incenter.signedDistance, 100.f, 1e-4f);
+    PP_REQUIRE_NEAR(incenter.boundaryDistance, 100.f, 1e-4f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(tri, wallWidth, {100.f, 100.f}).opacity == 0.f);
+
+    // Near-boundary interior points (1e-3 inside and 2 units inside bottom edge).
+    const pp::BoundaryDistanceSample nearIn = tri.measureDistance({100.f, 1e-3f});
+    PP_REQUIRE(nearIn.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(nearIn.signedDistance, 1e-3f, 1e-6f);
+    const float nearInWall = pp::evaluateBoundaryWallOpacity(tri, wallWidth, {100.f, 1e-3f}).opacity;
+    PP_REQUIRE(nearInWall <= 1.f && nearInWall > 0.9999f);
+    const float bandInWall = pp::evaluateBoundaryWallOpacity(tri, wallWidth, {100.f, 2.f}).opacity;
+    PP_REQUIRE(bandInWall > 0.f && bandInWall < 1.f);
+
+    // Near-boundary exterior point (1e-3 outside bottom edge).
+    const pp::BoundaryDistanceSample nearOut = tri.measureDistance({100.f, -1e-3f});
+    PP_REQUIRE(nearOut.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(nearOut.signedDistance, -1e-3f, 1e-6f);
+    PP_REQUIRE(nearOut.boundaryDistance == 0.f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(tri, wallWidth, {100.f, -1e-3f}).opacity == 1.f);
+
+    // Exterior point strictly inside the triangle's AABB [0,300] x [0,400]: (250, 350).
+    // Perpendicular distance to hypotenuse 4x + 3y - 1200 = 0 is |1000 + 1050 - 1200| / 5 = 170.
+    const pp::BoundaryDistanceSample aabbExt = tri.measureDistance({250.f, 350.f});
+    PP_REQUIRE(aabbExt.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(aabbExt.signedDistance, -170.f, 1e-4f);
+    PP_REQUIRE(aabbExt.boundaryDistance == 0.f);
+    const pp::BoundaryViewFogResult extView = pp::evaluateBoundaryViewFog(tri, cfg, {250.f, 350.f});
+    PP_REQUIRE(extView.fog.start == cfg.original.fogStart);
+    PP_REQUIRE(extView.fog.end == cfg.original.fogEnd);
+    PP_REQUIRE(extView.farClip == cfg.original.farClip);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(tri, wallWidth, {250.f, 350.f}).opacity == 1.f);
+
+    // Exterior point whose nearest boundary feature is vertex (0, 0): (-30, -40) -> distance 50.
+    const pp::BoundaryDistanceSample cornerExt = tri.measureDistance({-30.f, -40.f});
+    PP_REQUIRE(cornerExt.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(cornerExt.signedDistance, -50.f, 1e-4f);
+    PP_REQUIRE(cornerExt.boundaryDistance == 0.f);
+}
+
+void testSeams() {
+    const pp::BoundaryZonePolygon uShape = makeUShapePolygon();
+    const pp::BoundaryViewFogConfig cfg = makeSyntheticViewConfig();
+    const float wallWidth = 75.f;
+
+    // 1. Closing edge seam (v[7]=(0,400) -> v[0]=(0,0)).
+    PP_REQUIRE(uShape.measureDistance({0.f, 200.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({10.f, 200.f}).region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(uShape.measureDistance({10.f, 200.f}).signedDistance, 10.f, 1e-5f);
+    PP_REQUIRE(uShape.measureDistance({-10.f, 200.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(uShape.measureDistance({-10.f, 200.f}).signedDistance, -10.f, 1e-5f);
+
+    // 2. Horizontal scanline seams at exact vertex & horizontal-edge y coordinates.
+    // At y = 100 (exact bay floor horizontal edge and both reflex vertices (100,100) and (300,100)):
+    PP_REQUIRE(uShape.measureDistance({-20.f, 100.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(uShape.measureDistance({0.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({50.f, 100.f}).region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(uShape.measureDistance({50.f, 100.f}).signedDistance, 50.f, 1e-5f);
+    PP_REQUIRE(uShape.measureDistance({100.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({200.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({300.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({350.f, 100.f}).region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(uShape.measureDistance({350.f, 100.f}).signedDistance, 50.f, 1e-5f);
+    PP_REQUIRE(uShape.measureDistance({400.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({420.f, 100.f}).region == pp::BoundaryRegion::Exterior);
+
+    // At y = 400 (top mouth horizontal edges (0,400)-(100,400) and (300,400)-(400,400)):
+    PP_REQUIRE(uShape.measureDistance({-10.f, 400.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(uShape.measureDistance({50.f, 400.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({200.f, 400.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(uShape.measureDistance({350.f, 400.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(uShape.measureDistance({410.f, 400.f}).region == pp::BoundaryRegion::Exterior);
+
+    // 3. Scanline passing through slanted local-min / local-max / monotonic vertices.
+    const pp::BoundaryZonePolygon diamondNotch({
+        {0.f, 100.f},   // left vertex at y=100
+        {100.f, 0.f},   // bottom vertex
+        {200.f, 100.f}, // right vertex at y=100
+        {150.f, 150.f},
+        {100.f, 100.f}, // concave local-min vertex at y=100
+        {50.f, 150.f},
+    });
+    PP_REQUIRE(diamondNotch.measureDistance({-10.f, 100.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(diamondNotch.measureDistance({0.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(diamondNotch.measureDistance({50.f, 100.f}).region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(diamondNotch.measureDistance({100.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(diamondNotch.measureDistance({150.f, 100.f}).region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(diamondNotch.measureDistance({200.f, 100.f}).region == pp::BoundaryRegion::Boundary);
+    PP_REQUIRE(diamondNotch.measureDistance({210.f, 100.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(diamondNotch.measureDistance({100.f, 120.f}).region == pp::BoundaryRegion::Exterior);
+
+    // 4. Continuity across policy transition seams (d=0, d=blendWidth, d=wallWidth)
+    // and independence when blendWidth > wallWidth vs blendWidth < wallWidth.
+    const pp::BoundaryZonePolygon bigSquare = makeSquarePolygon(500.f);
+    const pp::BoundaryFogPolicy bigSquarePolicy(bigSquare, cfg, wallWidth);
+    const float eps = 0.05f;
+    // Seam at d = 0 (boundary):
+    const float blendOut = bigSquarePolicy.evaluateViewFog({-500.f - eps, 0.f}).blendFactor;
+    const float blendZero = bigSquarePolicy.evaluateViewFog({-500.f, 0.f}).blendFactor;
+    const float blendIn = bigSquarePolicy.evaluateViewFog({-500.f + eps, 0.f}).blendFactor;
+    PP_REQUIRE(blendOut == 0.f && blendZero == 0.f);
+    PP_REQUIRE(blendIn >= 0.f && blendIn < 1e-4f);
+    const float wallOut = bigSquarePolicy.evaluateWallOpacity({-500.f - eps, 0.f}).opacity;
+    const float wallZero = bigSquarePolicy.evaluateWallOpacity({-500.f, 0.f}).opacity;
+    const float wallIn = bigSquarePolicy.evaluateWallOpacity({-500.f + eps, 0.f}).opacity;
+    PP_REQUIRE(wallOut == 1.f && wallZero == 1.f);
+    PP_REQUIRE(wallIn <= 1.f && wallIn > 1.f - 1e-4f);
+
+    // Seam at d = blendWidth (180):
+    const float blendBelow = bigSquarePolicy.evaluateViewFog({-500.f + cfg.blendWidth - eps, 0.f}).blendFactor;
+    const float blendAt = bigSquarePolicy.evaluateViewFog({-500.f + cfg.blendWidth, 0.f}).blendFactor;
+    const float blendAbove = bigSquarePolicy.evaluateViewFog({-500.f + cfg.blendWidth + eps, 0.f}).blendFactor;
+    PP_REQUIRE(blendAt == 1.f && blendAbove == 1.f);
+    PP_REQUIRE_NEAR(blendBelow, 1.f, 1e-4f);
+
+    // Seam at d = wallWidth (75):
+    const float wallBelow = bigSquarePolicy.evaluateWallOpacity({-500.f + wallWidth - eps, 0.f}).opacity;
+    const float wallAt = bigSquarePolicy.evaluateWallOpacity({-500.f + wallWidth, 0.f}).opacity;
+    const float wallAbove = bigSquarePolicy.evaluateWallOpacity({-500.f + wallWidth + eps, 0.f}).opacity;
+    PP_REQUIRE(wallAt == 0.f && wallAbove == 0.f);
+    PP_REQUIRE_NEAR(wallBelow, 0.f, 1e-4f);
+
+    // Case where wallWidth > blendWidth:
+    const pp::BoundaryFogPolicy wideWallPolicy(bigSquare, cfg, 260.f);
+    const pp::BoundaryPoint2D midSeam{-500.f + 200.f, 0.f}; // d=200: > blendWidth (180), < wallWidth (260)
+    const pp::BoundaryViewFogResult midView = wideWallPolicy.evaluateViewFog(midSeam);
+    const pp::BoundaryWallSample midWall = wideWallPolicy.evaluateWallOpacity(midSeam);
+    PP_REQUIRE(midView.blendFactor == 1.f);
+    PP_REQUIRE(midView.fog.start == cfg.custom.fogStart);
+    PP_REQUIRE(midWall.opacity > 0.f && midWall.opacity < 1.f);
+}
+
+void testConcavePolygons() {
+    const pp::BoundaryViewFogConfig cfg = makeSyntheticViewConfig();
+    const float wallWidth = 80.f;
+
+    // 1. L-shape reflex corner distance:
+    // Point (170, 160) is inside the L-shape; nearest boundary feature is reflex vertex (200, 200)
+    // at exact Euclidean distance hypot(30, 40) = 50 (closer than x=0 at 170 and y=0 at 160).
+    const pp::BoundaryZonePolygon lShape = makeLShapePolygon();
+    const pp::BoundaryDistanceSample reflexProbe = lShape.measureDistance({170.f, 160.f});
+    PP_REQUIRE(reflexProbe.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(reflexProbe.signedDistance, 50.f, 1e-4f);
+    PP_REQUIRE_NEAR(reflexProbe.boundaryDistance, 50.f, 1e-4f);
+
+    const pp::BoundaryViewFogResult reflexView = pp::evaluateBoundaryViewFog(lShape, cfg, {170.f, 160.f});
+    PP_REQUIRE(reflexView.blendFactor > 0.f && reflexView.blendFactor < 1.f);
+    PP_REQUIRE(reflexView.fog.start > cfg.original.fogStart && reflexView.fog.start < cfg.custom.fogStart);
+    const pp::BoundaryWallSample reflexWall = pp::evaluateBoundaryWallOpacity(lShape, wallWidth, {170.f, 160.f});
+    PP_REQUIRE(reflexWall.opacity > 0.f && reflexWall.opacity < 1.f);
+
+    // Point (300, 300) is inside L-shape AABB [0,500]^2 but outside in the concave cutout.
+    const pp::BoundaryDistanceSample cutoutProbe = lShape.measureDistance({300.f, 300.f});
+    PP_REQUIRE(cutoutProbe.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(cutoutProbe.signedDistance, -100.f, 1e-4f);
+    PP_REQUIRE(cutoutProbe.boundaryDistance == 0.f);
+    const pp::BoundaryViewFogResult cutoutView = pp::evaluateBoundaryViewFog(lShape, cfg, {300.f, 300.f});
+    PP_REQUIRE(cutoutView.fog.start == cfg.original.fogStart);
+    PP_REQUIRE(cutoutView.fog.end == cfg.original.fogEnd);
+    PP_REQUIRE(cutoutView.farClip == cfg.original.farClip);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(lShape, wallWidth, {300.f, 300.f}).opacity == 1.f);
+
+    // 2. U-shape cross-bay horizontal traversal at y = 250 from left arm -> bay -> right arm.
+    const pp::BoundaryZonePolygon uShape = makeUShapePolygon();
+    const pp::BoundaryFogPolicy uPolicy(uShape, cfg, 40.f);
+
+    // Left arm center (50, 250): distance 50 to both x=0 and x=100 walls -> wallOpacity == 0.
+    const pp::BoundaryDistanceSample leftArm = uPolicy.measureDistance({50.f, 250.f});
+    PP_REQUIRE(leftArm.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(leftArm.signedDistance, 50.f, 1e-4f);
+    PP_REQUIRE(uPolicy.evaluateWallOpacity({50.f, 250.f}).opacity == 0.f);
+
+    // Across the entire bay x in [100, 300] at y = 250: wallOpacity must be exact 1.0, view fog exact original.
+    for (int xi = 100; xi <= 300; xi += 10) {
+        const pp::BoundaryPoint2D bayPt{static_cast<float>(xi), 250.f};
+        const pp::BoundaryViewFogResult v = uPolicy.evaluateViewFog(bayPt);
+        const pp::BoundaryWallSample w = uPolicy.evaluateWallOpacity(bayPt);
+        PP_REQUIRE(v.region != pp::BoundaryRegion::Interior);
+        PP_REQUIRE(v.boundaryDistance == 0.f);
+        PP_REQUIRE(v.fog.start == cfg.original.fogStart);
+        PP_REQUIRE(v.fog.end == cfg.original.fogEnd);
+        PP_REQUIRE(v.farClip == cfg.original.farClip);
+        PP_REQUIRE(w.opacity == 1.f);
+    }
+
+    // Right arm center (350, 250): symmetric to left arm.
+    const pp::BoundaryDistanceSample rightArm = uPolicy.measureDistance({350.f, 250.f});
+    PP_REQUIRE(rightArm.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(rightArm.signedDistance, 50.f, 1e-4f);
+    PP_REQUIRE(uPolicy.evaluateWallOpacity({350.f, 250.f}).opacity == 0.f);
+
+    // 3. Double-notched concave polygon with slanted bay walls.
+    const pp::BoundaryZonePolygon comb({
+        {0.f, 0.f},
+        {600.f, 0.f},
+        {600.f, 300.f},
+        {480.f, 300.f},
+        {420.f, 150.f},
+        {360.f, 300.f},
+        {240.f, 300.f},
+        {180.f, 150.f},
+        {120.f, 300.f},
+        {0.f, 300.f},
+    });
+    // Inside both V-notches: strictly exterior wall.
+    PP_REQUIRE(comb.measureDistance({180.f, 220.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(comb.measureDistance({420.f, 220.f}).region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(comb, 30.f, {180.f, 220.f}).opacity == 1.f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(comb, 30.f, {420.f, 220.f}).opacity == 1.f);
+
+    // Below reflex tip (180, 150) at (180, 120): exact distance 30 to tip (180, 150).
+    const pp::BoundaryDistanceSample belowTip = comb.measureDistance({180.f, 120.f});
+    PP_REQUIRE(belowTip.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(belowTip.signedDistance, 30.f, 1e-4f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(comb, 30.f, {180.f, 120.f}).opacity == 0.f);
+
+    // Middle tooth interior (300, 220) is interior.
+    PP_REQUIRE(comb.measureDistance({300.f, 220.f}).region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(comb, 30.f, {300.f, 220.f}).opacity == 0.f);
+}
+
+} // namespace
+
+int main() {
+    try {
+        testEndpointsIncludingOutward();
+        testMonotonicityAndSmoothness();
+        testInvariance();
+        testBadInputs();
+        testInteriorAndExterior();
+        testSeams();
+        testConcavePolygons();
+    } catch (const std::exception& ex) {
+        std::cerr << ex.what() << '\n';
+        return 1;
+    }
+    return 0;
+}
