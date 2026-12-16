@@ -1,5 +1,14 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (boundary render transformed geometry & restore, runs 119-120)
+
+- **Commands (exact)**: `bld_bnd(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
+- **Runs & outcomes**: Both parallel Neon jobs finished exit `0` (`143816` tests accepted in `4ca61c1` on `Native/tests/boundary_render_tests.cpp`; `143819` review reported no demonstrable defect, no edits). Codex verified both Release x64 runs on `4ca61c1` under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`), exit `0`:
+  - x64: `119` `bld_bnd(x64)` (`2026-12-16 14:43:30 -06:00`, 2.23s, `idle=43.26`), `120` `tst_bnd(x64)` (`2026-12-16 14:43:45 -06:00`, 0.2s, `idle=43.51`, `boundary_render_synthetic` `1/1`, WARP `8/8`).
+- **Verified**: Codex-verified Release x64 build (`119`) and `boundary_render_synthetic` (`120`: `1/1`, WARP `8/8`, transformed geometry and ordinary pass restore) on `4ca61c1`.
+- **Not verified**: Synthetic only — no captures, game parity, real maps, hardware GPU, Win32 build/test, or full CTest suite (last full green runs remain `95` x64 49/49 and `97` Win32 48/48).
+- **Assumptions**: Synthetic D3D11 WARP coverage cannot establish game parity (`PreyNative` and original binaries not run); usage `91%` start/end; next step is verifying horizon continuity.
+
 ## Checkpoint | 2026-12-16 (boundary render tests, runs 116-118)
 
 - **Commands (compact exact templates)**: `cfg16(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" -S H:/PP-lanes/native/Native -B H:/PP-scratch/native/verify-1215/x64 -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DPREY_BUILD_VIEWER=ON -DPython3_EXECUTABLE="C:/Program Files/Python311/python.exe" -DPREY_ORACLE_IMAGE=H:/PP-scratch/native/original-1.0.0.1.bin -DPREY_SSS_ROOT=H:/PP-scratch/native/verify-1215/corpus/scripts -DPREY_WAVE_ROOT=H:/PP-scratch/native/verify-1215/corpus/audio -DPREY_CATALOG=H:/PP-scratch/native/verify-1215/corpus/catalog/Dino.cat -DPREY_ZONE_ROOT=H:/PP-scratch/native/verify-1215/corpus/zones -DPREY_MODEL_ROOT=H:/PP-scratch/native/verify-1215/corpus/models`; `bld_bnd(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Private runner `142656` (Neon) remains private outside git.

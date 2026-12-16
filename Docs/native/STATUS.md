@@ -1,5 +1,26 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 119-120: Boundary Render Transformed Geometry & Restore, `4ca61c1`)
+
+Targeted Release x64 verification by Codex for `4ca61c1` (`Native/tests/boundary_render_tests.cpp`: transformed geometry and ordinary pass restore). Both parallel Neon jobs finished exit `0`: `143816` (tests) accepted in `4ca61c1`, and `143819` (production review) reported no demonstrable defect with no edits. Logs: `H:\PP-scratch\native\verify-1215\{119-x64-build,120-x64-test}.run`.
+
+Exact commands (`x64`):
+- `br_bld`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`
+- `br_tst`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 119 | 2026-12-16 14:43:30 | x64 | build | `br_bld` | 0 | 2.23 | NOT_GAMING, idle=43.26, RELEASED | Release `BoundaryRenderTests` build (`4ca61c1`) |
+| 120 | 2026-12-16 14:43:45 | x64 | test | `br_tst` | 0 | 0.2 | NOT_GAMING, idle=43.51, RELEASED | Release `boundary_render_synthetic` 1/1, WARP 8/8 (`4ca61c1`) |
+
+- **Verified:** Codex-verified Release `x64` runs `119`–`120` (both exit `0`, `RELEASED`): `BoundaryRenderTests` build and `boundary_render_synthetic` `1/1` (`8/8` synthetic WARP checks) for `4ca61c1`.
+- **Not verified:** Synthetic only — no captures, game parity, real maps, hardware GPU, Win32 build/test, full CTest suite, or viewer/game launch.
+- **Assumptions:** Synthetic WARP D3D11 coverage cannot establish game parity (no original binaries or live viewer run).
+- **Usage:** Weekly Codex usage **91%** start / **91%** end.
+- **Next:** Verify horizon continuity.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 116-118: Boundary Render, `88d5b49`)
 
 Targeted Release x64 verification for per-pass optional caller polygon boundary rendering (max `4096`) and WARP tests committed in `88d5b49` (`Native/renderer/d3d11.cpp`, `Native/renderer/d3d11.hpp`, `Native/renderer/scene_shaders.hpp`, `Native/tests/boundary_render_tests.cpp`, `Native/CMakeLists.txt`; Neon `142650` renderer, Neon `142653` tests). Neon `142656` runner stays outside git. Logs live at `H:\PP-scratch\native\verify-1215\{116..118}-x64-{action}.run`.
