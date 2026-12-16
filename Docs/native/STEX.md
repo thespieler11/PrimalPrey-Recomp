@@ -1,6 +1,6 @@
 # STEX v1 reader and CPU texture path
 
-`Native/core/stex.hpp` and `Native/core/stex.cpp` implement a portable C++17 STEX v1 parser and in-memory CPU texture decoder in `PreyCore`. No pixels are written to disk, no assets are exported, and no graphics or Windows headers are included. The existing viewer `texture` function in `Native/assets.cpp` remains unchanged for independent comparison. Builds and test runs are pending gated validation.
+`Native/core/stex.hpp` and `Native/core/stex.cpp` implement a portable C++17 STEX v1 parser and in-memory CPU texture decoder in `PreyCore` (committed in `5754892`). No pixels are written to disk, no assets are exported, and no graphics or Windows headers are included. The existing viewer `pp::texture()` function in `Native/assets.cpp` remains unchanged for independent in-memory comparison with no viewer executable launch. Both `stex_synthetic` and `stex_corpus` passed on Release x64 and Win32 in runs 68 and 70 and re-passed through runs 80 and 82 (full suites exited 8 only from unrelated uncommitted draft tests recorded in [STATUS.md](STATUS.md) and [PARITY.md](PARITY.md)).
 
 ## Parsed layout
 
@@ -56,9 +56,17 @@ Validation limits cover structural header/layout consistency, span bounds, non-o
 - `stex_synthetic` is always registered when `BUILD_TESTING` is enabled. It uses synthetic in-memory fixtures with no game data to check `core/wave.hpp` header coexistence (`StexByteSpan` vs `ByteSpan`), pixel byte order, 5-bit packed endpoints, bit 15 preservation, independent alpha masks (`0`, `1`, `127`, `128`, `254`, `255`), opaque formats ignoring nonzero `alphaOffset`, multi-mip decoding with padded row strides, opaque offset preservation, coverage accounting, malformed input buffers, and rejection of mutated in-memory `StexTexture` metadata and storage.
 - `stex_corpus` is registered only when the `PREY_TEXTURE_ROOT` cache variable is set (defaulting from the `PREY_TEXTURE_ROOT` environment variable when present, otherwise empty). It requires a flat, non-symlink private directory of 307 `.stx` files using flat private ordinal names (such as `0001-...stx`), checks exact base-level agreement between `toViewerSkin` and `texture`, and prints only aggregate counts and byte coverage totals with no filenames or asset data.
 
+## Measured corpus evidence
+
+Private script `H:\PP-scratch\native\verify-1215\StxCorpus.ps1` staged all 307 `.stx` files from the private Lab archive under the guard via `& "$v\StxCorpus.ps1" -Stage` with `$v=H:\PP-scratch\native\verify-1215` and `$env:PREY_TEXTURE_ROOT="$v\stx"` (303 distinct basenames preserved with ordinal prefixes, rechecked before every CTest, no game or binary launch, nothing committed to git). Release x64 and Win32 runs 68 through 82 reported identical in-memory results comparing `toViewerSkin` against `pp::texture()` only.
+
+- Base parity and formats measured `files=307`, `exact_base_matches=307` after cutoff, `888=217`, `8888=87`, `555=1` and `5551=2`, with zero packed top bits set across all `555` and `5551` pixels.
+- Aggregate base alpha across `8888` and `5551` combined measured `alpha_files=89`, `with_zero=59`, `with_nonbinary=88`, `with_1_127=83`, `with_128_254=71`, `pixels_0=309009`, `pixels_1_127=100692`, `pixels_128_254=150762` and `pixels_255=122609`. These intermediate mask counts are aggregate across both alpha formats only and establish no per-format `5551` mask interpretation.
+- Mip structure measured `single_level_files=213`, `multi_level_files=94`, `max_levels=7`, `declared_lower=458`, `valid_lower=458`, `zero_offset_lower=0`, `color_only_lower=0`, `invalid_lower=0` and `overlapping_spans=0`.
+- Byte coverage and metadata measured `post_table_bytes=14363520`, `base_bytes=10777040`, `lower_mip_bytes=3586480`, `gap_bytes=0`, `trailing_bytes=0`, `exact_full_mip_files=307`, `header_tags=3059`, `regions=117` and `descriptor_tags=3002`.
+
 ## Known unknowns
 
 - The purpose of the 8-byte header prefix at offset 8, the 4-byte field at offset 28, the 2-byte region headers, the 8-byte region point records, the 1104-byte descriptor block, and the 16 opaque bytes inside each 36-byte mip entry is unverified.
-- Actual lower-mip population, row stride alignment, alpha plane presence, inter-span padding, and trailing remainder bytes across the 307 private `.stx` files remain unmeasured until `stex_corpus` runs.
-- Whether any real `555` or `5551` files set bit 15 in the 16-bit color word or store non-binary values in the `5551` mask plane remains unmeasured until `stex_corpus` runs.
-- Exact 1.0.0.1 Direct3D 7 texture upload format, 5-bit channel bit replication, alpha test threshold, and blend state for `8888` and `5551` surfaces remain unverified and separate from the legacy viewer cutoff.
+- Per-format `5551` mask interpretation remains unverified because corpus counts report aggregate alpha mask totals across `8888` and `5551` together.
+- Exact 1.0.0.1 Direct3D 7 texture upload format, 5-bit channel bit replication, alpha test threshold, blend state, live GPU upload, visually proven lighting and legacy GPU behavior remain unverified and separate from the legacy viewer cutoff.
