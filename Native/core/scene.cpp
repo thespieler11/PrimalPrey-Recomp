@@ -163,6 +163,10 @@ void validateFog(const FogParams& fog) {
     }
     if (fog.enabled) {
         require(fog.end > fog.start, "fog end must exceed fog start");
+        const float range = fog.end - fog.start;
+        require(std::isfinite(range) && range > 0.f, "fog distance range must be finite and positive");
+        const float invRange = 1.f / range;
+        require(std::isfinite(invRange) && invRange > 0.f, "fog inverse range must be finite and positive");
     }
 }
 
