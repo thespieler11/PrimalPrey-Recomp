@@ -123,6 +123,15 @@ if(BUILD_TESTING)
             --image "${PREY_ORACLE_IMAGE}"
             --vectors "${CMAKE_CURRENT_BINARY_DIR}/motion-vectors.bin")
         set_tests_properties(motion_compare PROPERTIES FIXTURES_REQUIRED prey_motion_vectors TIMEOUT 60)
+        add_executable(PreyTickVectors tests/tick_vectors.cpp)
+        target_link_libraries(PreyTickVectors PRIVATE PreyCore)
+        add_test(NAME tick_vectors COMMAND PreyTickVectors "${CMAKE_CURRENT_BINARY_DIR}/tick-vectors.bin")
+        set_tests_properties(tick_vectors PROPERTIES FIXTURES_SETUP prey_tick_vectors TIMEOUT 60)
+        add_test(NAME tick_compare COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/check_ticks.py"
+            --image "${PREY_ORACLE_IMAGE}"
+            --vectors "${CMAKE_CURRENT_BINARY_DIR}/tick-vectors.bin")
+        set_tests_properties(tick_compare PROPERTIES FIXTURES_REQUIRED prey_tick_vectors TIMEOUT 60)
         add_test(NAME world_batch_compare COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/check_world_batch.py"
             --image "${PREY_ORACLE_IMAGE}")
