@@ -53,6 +53,29 @@ The [selector inventory](D3D7-STATES.csv) records the field-load VA, selector-pu
 
 These checks match file operands and SDK signatures. Static selector names do not establish successful calls, state values, active texture contents, indirect helpers or whole-program coverage. No replay or visual comparison has run.
 
+## Offline argument check
+
+[check_world_batch.py](../../Tools/native/check_world_batch.py) adds a headless offline argument check registered under `PREY_ORACLE_IMAGE` as CTest target `world_batch_compare` using Python `-B` with a 60-second timeout. It imports `oracle.load_image` to pin build 1.0.0.1 x86 at image base 00400000 and stops before every external COM call. No test pass is claimed until gated validation runs.
+
+| Path and stage | Setup span | Stop VA and COM slot | Expected buffer role |
+| --- | --- | --- | --- |
+| Intermediate process | 004FED34 to 004FED4E | 004FED4E, slot +14 | Source ESI into destination EDI, op 0405, flags 0 |
+| Intermediate draw | 004FED51 to 004FED71 | 004FED71, slot +80 | Draws destination EDI, primitive type 4, start 0, flags 0 |
+| Final process | 00500CC0 to 00500CDA | 00500CDA, slot +14 | Source ESI into destination EDI, op 0405, flags 0 |
+| Final draw | 00500CDD to 00500CFD | 00500CFD, slot +80 | Draws source ESI, primitive type 4, start 0, flags 0 |
+
+Each run enters only the minimal setup spans on synthetic state across five batches including boundary vertex counts 1, 3, 1449 and 1450. Preconditions supply `EBP` as the parser base, `[EBP+4210]` pointing to a read-only context with the device pointer at `+38`, `[EBP+71DC]` as an unmapped index pointer, original `[ESP+18]` as the index count, `EBX` as vertex count, `ESI` as source vertex buffer and `EDI` as destination vertex buffer. Every pointer and vtable address is distinct so swapped buffers or counts cannot pass. Between process and draw setup, the harness wipes the pushed frame with a fresh sentinel, resets `ESP` to model a stdcall pop, sets `EAX` to zero for `D3D_OK` and poisons `ECX` and `EDX`.
+
+Static and runtime sentinels fail closed on drift. Capstone verifies the zero-flag guards at `004FEC52` (nonzero target `004FED8B`) and `00500BEC` (nonzero target `00500D0B`), the preceding Unlock call at `004FED31` (slot +10), allowlisted move and push operands inside all four spans, and indirect vtable call operands at the four stop VAs without executing any call instruction. Unicorn maps active code pages read-execute with trap bytes outside the spans, maps parser and object pages read-only, leaves vtable and index targets unmapped, enforces a bounded step count and exact executed address trace, checks preserved registers and confirms stack sentinel bytes stay intact.
+
+Untested branches and limits remain outside this harness.
+
+- Nonzero parser `+49A6` branches at `004FED8B` and `00500D0B` (direct FVF 0142 line-list draws) are not executed.
+- Parser `+49AA` texture-coordinate loops (`004FEC60` through `004FED2E` and `00500BFA` through `00500CC0`) are not executed.
+- Buffer Lock and Unlock calls (`004FED31`, `00500BE1` and relock from `004FED77`), batch capacity checks (`004FEC3E`), function epilogue (`00500D03` through `00500D0A`) and COM failure returns are not executed.
+- Vertex buffer contents, index generation and index contents are not checked because only the index pointer identity is passed.
+- GPU transforms, clipping, lighting, active matrices, render state values, driver behavior, pixel output and live runtime coverage are not tested here.
+
 ## Next comparison
 
-First isolate one synthetic world batch and compare the source and selected destination, index order and counts at the two buffer calls. Record state changes in order, including fog and texture stages. Keep all frame data private. Projection parameters, clipping boundaries and the final draw discrepancy need an independent trace before selecting a D3D11 equivalent. A later same-camera image comparison needs a measured baseline and a predeclared threshold.
+Run `world_batch_compare` through gated validation to confirm the zero-flag argument setup before moving to state and transform checks. Record state changes in order, including fog and texture stages. Keep all frame data private. Projection parameters, clipping boundaries and the final draw discrepancy need an independent trace before selecting a D3D11 equivalent. A later same-camera image comparison needs a measured baseline and a predeclared threshold.

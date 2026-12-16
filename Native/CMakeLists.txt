@@ -123,5 +123,9 @@ if(BUILD_TESTING)
             --image "${PREY_ORACLE_IMAGE}"
             --vectors "${CMAKE_CURRENT_BINARY_DIR}/motion-vectors.bin")
         set_tests_properties(motion_compare PROPERTIES FIXTURES_REQUIRED prey_motion_vectors TIMEOUT 60)
+        add_test(NAME world_batch_compare COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/check_world_batch.py"
+            --image "${PREY_ORACLE_IMAGE}")
+        set_tests_properties(world_batch_compare PROPERTIES TIMEOUT 60)
     endif()
 endif()
