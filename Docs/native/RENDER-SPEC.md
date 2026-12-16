@@ -55,7 +55,7 @@ These checks match file operands and SDK signatures. Static selector names do no
 
 ## Offline argument check
 
-[check_world_batch.py](../../Tools/native/check_world_batch.py) adds a headless offline argument check registered under `PREY_ORACLE_IMAGE` as CTest target `world_batch_compare` using Python `-B` with a 60-second timeout. It imports `oracle.load_image` to pin build 1.0.0.1 x86 at image base 00400000 and stops before every external COM call. No test pass is claimed until gated validation runs.
+[check_world_batch.py](../../Tools/native/check_world_batch.py) adds a headless offline argument check registered under `PREY_ORACLE_IMAGE` as CTest target `world_batch_compare` using Python `-B` with a 60-second timeout. It imports `oracle.load_image` to pin build 1.0.0.1 x86 at image base 00400000 and stops before every external COM call. On 2026-12-16 in commit `b06439e`, `world_batch_compare` passed on Release x64 and Win32 in runs 38 and 40 (27/27 suites, recorded in [PARITY.md](PARITY.md)) and re-passed through runs 56 and 58 (35/35 suites). Each suite verified 5/5 synthetic batches across all 4 setup spans stopping before COM calls, confirming ESI source into EDI destination in both `ProcessVertices` frames (`004FED4E` and `00500CDA`, op `0405`, flags 0) and `DrawIndexedPrimitiveVB` at `004FED71` (vb EDI) and `00500CFD` (vb ESI) with primitive type 4, start 0 and flags 0, leaving the vertex buffer as the only differing draw argument. Neither GPU execution nor transforms, index contents or draw results were tested.
 
 | Path and stage | Setup span | Stop VA and COM slot | Expected buffer role |
 | --- | --- | --- | --- |
@@ -78,4 +78,4 @@ Untested branches and limits remain outside this harness.
 
 ## Next comparison
 
-Run `world_batch_compare` through gated validation to confirm the zero-flag argument setup before moving to state and transform checks. Record state changes in order, including fog and texture stages. Keep all frame data private. Projection parameters, clipping boundaries and the final draw discrepancy need an independent trace before selecting a D3D11 equivalent. A later same-camera image comparison needs a measured baseline and a predeclared threshold.
+With zero-flag argument setup verified offline in `world_batch_compare`, next M2 work builds scene batches from decoded zone UVs and model geometry plus a compile-only x64 D3D11 static library while keeping viewer and rendering launches under hold. Record state changes in order, including fog and texture stages, before attempting runtime parity. Keep all frame data private. Projection parameters, clipping boundaries and the final draw discrepancy need an independent trace before selecting a D3D11 equivalent. A later same-camera image comparison needs a measured baseline and a predeclared threshold.
