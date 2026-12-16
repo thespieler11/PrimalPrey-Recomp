@@ -1,0 +1,1896 @@
+#if !defined(_WIN32) || !defined(_WIN64)
+#error "PreyZoneCapture requires 64-bit Windows"
+#endif
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <windows.h>
+#include <d3d11.h>
+#include <objbase.h>
+#include <wincodec.h>
+
+#include "assets.hpp"
+#include "core/camera.hpp"
+#include "core/catalog.hpp"
+#include "core/materials.hpp"
+#include "core/scene.hpp"
+#include "core/stex.hpp"
+#include "core/texture_upload.hpp"
+#include "core/zone.hpp"
+#include "renderer/d3d11.hpp"
+#include "renderer/texture_upload.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+using pp::d3d11::ComRef;
+
+constexpr std::uint32_t kDefaultWidth = 1280u;
+constexpr std::uint32_t kDefaultHeight = 720u;
+constexpr std::uint32_t kMinDimension = 64u;
+constexpr std::uint32_t kMaxDimension = 4096u;
+constexpr std::uint32_t kDiagnosticTextureId = 0xFFFFFFFFu;
+constexpr double kPi = 3.14159265358979323846;
+
+struct Vec3d {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+struct Color3f {
+    float r = 0.f;
+    float g = 0.f;
+    float b = 0.f;
+};
+
+struct CliOptions {
+    fs::path zonePath;
+    fs::path stxDir;
+    fs::path catalogPath;
+    fs::path outputPngPath;
+    std::uint32_t width = kDefaultWidth;
+    std::uint32_t height = kDefaultHeight;
+};
+
+struct StxCorpusEntry {
+    std::uint32_t assetId = 0;
+    fs::path filePath;
+    std::string filename;
+    std::string indexLabel;
+    bool hadNumericPrefix = false;
+};
+
+struct StxCorpus {
+    pp::MaterialIndex index;
+    std::vector<StxCorpusEntry> entries;
+    std::unordered_map<std::uint32_t, std::size_t> idToEntry;
+    std::size_t prefixedCount = 0;
+    std::size_t skippedInvalidLabel = 0;
+};
+
+enum class StxCandidateStatus : std::uint8_t {
+    Resolved,
+    Ambiguous,
+    NotFound,
+};
+
+struct StxCandidateResult {
+    StxCandidateStatus status = StxCandidateStatus::NotFound;
+    std::optional<std::uint32_t> assetId;
+    bool swappedImageExtension = false;
+};
+
+struct Kind24Item {
+    pp::CatalogId catalogId = 0;
+    std::vector<std::string> itemStrings;
+    std::vector<std::string> childStrings;
+    std::optional<std::uint32_t> resolvedAssetId;
+    bool ambiguousStx = false;
+    bool multiChildPrimaryUsed = false;
+    bool resolvedFromItemString = false;
+};
+
+enum class SlotResolutionKind : std::uint8_t {
+    DirectMaterial,
+    CatalogExactPrimary,
+    CatalogExactAny,
+    CatalogBasename,
+    CatalogStem,
+    CatalogChildString,
+    UnresolvedNotInCatalog,
+    UnresolvedAmbiguousCatalog,
+    UnresolvedCatalogStxMissing,
+    UnresolvedCatalogStxAmbiguous,
+    UnresolvedStxUploadFailed,
+};
+
+struct SlotResolution {
+    std::size_t zoneIndex = 0;
+    std::string zoneName;
+    SlotResolutionKind kind = SlotResolutionKind::UnresolvedNotInCatalog;
+    std::optional<pp::CatalogId> matchedCatalogId;
+    std::optional<std::uint32_t> assetId;
+    std::string matchedStxFilename;
+    std::string detail;
+    bool gpuBound = false;
+    bool usedBaseOnlyFallback = false;
+    std::uint32_t uploadedMipCount = 0;
+    std::string stexFormat;
+};
+
+struct UploadedStxGpu {
+    bool ok = false;
+    ComRef<ID3D11ShaderResourceView> srv;
+    bool usedBaseOnlyFallback = false;
+    std::uint32_t mipCount = 0;
+    std::string formatString;
+    std::string errorDetail;
+};
+
+struct TerrainBounds {
+    bool valid = false;
+    Vec3d minP{};
+    Vec3d maxP{};
+    std::size_t usedVertexCount = 0;
+};
+
+struct RenderMetrics {
+    std::uint64_t totalPixels = 0;
+    std::uint64_t coveredPixels = 0;
+    bool usedDepthCoverage = false;
+    double coveragePercent = 0.0;
+    double meanLumaAll = 0.0;
+    double meanLumaTerrain = 0.0;
+    double minLumaTerrain = 0.0;
+    double maxLumaTerrain = 0.0;
+};
+
+struct ComScope {
+    bool active = false;
+
+    HRESULT initialize() noexcept {
+        const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (SUCCEEDED(hr)) {
+            active = true;
+        }
+        return hr;
+    }
+
+    ~ComScope() noexcept {
+        if (active) {
+            CoUninitialize();
+        }
+    }
+};
+
+class MappedSurfaceGuard {
+public:
+    MappedSurfaceGuard() noexcept = default;
+    MappedSurfaceGuard(ID3D11DeviceContext* context,
+                       ID3D11Resource* resource,
+                       UINT subresource) noexcept
+        : context_(context), resource_(resource), subresource_(subresource),
+          mapped_(context != nullptr && resource != nullptr) {}
+    ~MappedSurfaceGuard() noexcept { unmap(); }
+
+    MappedSurfaceGuard(const MappedSurfaceGuard&) = delete;
+    MappedSurfaceGuard& operator=(const MappedSurfaceGuard&) = delete;
+    MappedSurfaceGuard(MappedSurfaceGuard&&) = delete;
+    MappedSurfaceGuard& operator=(MappedSurfaceGuard&&) = delete;
+
+    void attach(ID3D11DeviceContext* context,
+                ID3D11Resource* resource,
+                UINT subresource) noexcept {
+        unmap();
+        context_ = context;
+        resource_ = resource;
+        subresource_ = subresource;
+        mapped_ = (context_ != nullptr && resource_ != nullptr);
+    }
+
+    void unmap() noexcept {
+        if (mapped_ && context_ && resource_) {
+            context_->Unmap(resource_, subresource_);
+        }
+        mapped_ = false;
+        context_ = nullptr;
+        resource_ = nullptr;
+        subresource_ = 0u;
+    }
+
+private:
+    ID3D11DeviceContext* context_ = nullptr;
+    ID3D11Resource* resource_ = nullptr;
+    UINT subresource_ = 0u;
+    bool mapped_ = false;
+};
+
+char asciiLower(char c) noexcept {
+    if (c >= 'A' && c <= 'Z') {
+        return static_cast<char>(c - 'A' + 'a');
+    }
+    return c;
+}
+
+bool isAsciiDigit(char c) noexcept {
+    return c >= '0' && c <= '9';
+}
+
+bool isAsciiControl(char c) noexcept {
+    const auto u = static_cast<unsigned char>(c);
+    return u < 0x20u || u == 0x7Fu;
+}
+
+std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        out.push_back(asciiLower(c));
+    }
+    return out;
+}
+
+bool endsWithAscii(std::string_view s, std::string_view suffix) noexcept {
+    return s.size() >= suffix.size() &&
+           s.substr(s.size() - suffix.size()) == suffix;
+}
+
+bool startsWithIgnoreCaseAscii(std::string_view s, std::string_view lowerPrefix) noexcept {
+    if (s.size() < lowerPrefix.size()) {
+        return false;
+    }
+    for (std::size_t i = 0u; i < lowerPrefix.size(); ++i) {
+        if (asciiLower(s[i]) != lowerPrefix[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool hasFourDigitPrefix(std::string_view name) noexcept {
+    return name.size() > 5u &&
+           isAsciiDigit(name[0]) &&
+           isAsciiDigit(name[1]) &&
+           isAsciiDigit(name[2]) &&
+           isAsciiDigit(name[3]) &&
+           name[4] == '-';
+}
+
+struct NormalizedKey {
+    bool valid = false;
+    std::string full;
+    std::string basename;
+    std::string stem;
+};
+
+NormalizedKey normalizeLookupKey(std::string_view raw) {
+    NormalizedKey out{};
+    if (raw.empty() || raw.find('\0') != std::string_view::npos) {
+        return out;
+    }
+    bool allSpaces = true;
+    for (char c : raw) {
+        if (isAsciiControl(c)) {
+            return out;
+        }
+        if (c != ' ') {
+            allSpaces = false;
+        }
+    }
+    if (allSpaces) {
+        return out;
+    }
+
+    std::string_view body = raw;
+    if (startsWithIgnoreCaseAscii(body, "file;")) {
+        body = body.substr(5u);
+    }
+    if (body.empty()) {
+        return out;
+    }
+
+    std::string norm;
+    norm.reserve(body.size());
+    bool prevSlash = false;
+    for (char c : body) {
+        if (c == '\\' || c == '/') {
+            if (!prevSlash) {
+                norm.push_back('/');
+                prevSlash = true;
+            }
+        } else {
+            norm.push_back(asciiLower(c));
+            prevSlash = false;
+        }
+    }
+    while (!norm.empty() && norm.back() == '/') {
+        norm.pop_back();
+    }
+    if (norm.empty() || norm == "none") {
+        return out;
+    }
+
+    const std::size_t slash = norm.rfind('/');
+    const std::string base = (slash == std::string::npos) ? norm : norm.substr(slash + 1u);
+    if (base.empty()) {
+        return out;
+    }
+
+    std::string stem = base;
+    static constexpr std::array<std::string_view, 9> kKnownExts = {
+        ".stx", ".tga", ".bmp", ".pcx", ".dds", ".tif", ".tiff", ".png", ".jpg",
+    };
+    for (std::string_view ext : kKnownExts) {
+        if (endsWithAscii(stem, ext) && stem.size() > ext.size()) {
+            stem.resize(stem.size() - ext.size());
+            break;
+        }
+    }
+
+    out.valid = true;
+    out.full = std::move(norm);
+    out.basename = std::move(base);
+    out.stem = std::move(stem);
+    return out;
+}
+
+float clamp01(float v) noexcept {
+    if (v < 0.f) return 0.f;
+    if (v > 1.f) return 1.f;
+    return v;
+}
+
+float smoothstep(float edge0, float edge1, float x) noexcept {
+    if (edge1 <= edge0) {
+        return x >= edge1 ? 1.f : 0.f;
+    }
+    const float t = clamp01((x - edge0) / (edge1 - edge0));
+    return t * t * (3.f - 2.f * t);
+}
+
+Color3f lerpColor(Color3f a, Color3f b, float t) noexcept {
+    const float u = clamp01(t);
+    return Color3f{
+        a.r + (b.r - a.r) * u,
+        a.g + (b.g - a.g) * u,
+        a.b + (b.b - a.b) * u,
+    };
+}
+
+std::uint8_t floatToByte(float v) noexcept {
+    const float clamped = clamp01(v);
+    const int iv = static_cast<int>(std::lround(clamped * 255.f));
+    if (iv < 0) return 0u;
+    if (iv > 255) return 255u;
+    return static_cast<std::uint8_t>(iv);
+}
+
+double dot3(Vec3d a, Vec3d b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Vec3d cross3(Vec3d a, Vec3d b) noexcept {
+    return Vec3d{
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x,
+    };
+}
+
+Vec3d normalize3(Vec3d v, Vec3d fallback) noexcept {
+    const double lenSq = dot3(v, v);
+    if (!std::isfinite(lenSq) || lenSq <= 1e-24) {
+        return fallback;
+    }
+    const double len = std::sqrt(lenSq);
+    if (!std::isfinite(len) || len <= 1e-12) {
+        return fallback;
+    }
+    return Vec3d{v.x / len, v.y / len, v.z / len};
+}
+
+const char* slotKindLabel(SlotResolutionKind kind) noexcept {
+    switch (kind) {
+        case SlotResolutionKind::DirectMaterial:
+            return "direct_stx";
+        case SlotResolutionKind::CatalogExactPrimary:
+            return "catalog_exact_primary";
+        case SlotResolutionKind::CatalogExactAny:
+            return "catalog_exact_any";
+        case SlotResolutionKind::CatalogBasename:
+            return "catalog_basename";
+        case SlotResolutionKind::CatalogStem:
+            return "catalog_stem";
+        case SlotResolutionKind::CatalogChildString:
+            return "catalog_child_string";
+        case SlotResolutionKind::UnresolvedNotInCatalog:
+            return "unresolved_not_in_catalog";
+        case SlotResolutionKind::UnresolvedAmbiguousCatalog:
+            return "unresolved_ambiguous_catalog";
+        case SlotResolutionKind::UnresolvedCatalogStxMissing:
+            return "unresolved_stx_missing";
+        case SlotResolutionKind::UnresolvedCatalogStxAmbiguous:
+            return "unresolved_stx_ambiguous";
+        case SlotResolutionKind::UnresolvedStxUploadFailed:
+            return "unresolved_stx_upload_failed";
+    }
+    return "unresolved";
+}
+
+bool isResolvedKind(SlotResolutionKind kind) noexcept {
+    return kind == SlotResolutionKind::DirectMaterial ||
+           kind == SlotResolutionKind::CatalogExactPrimary ||
+           kind == SlotResolutionKind::CatalogExactAny ||
+           kind == SlotResolutionKind::CatalogBasename ||
+           kind == SlotResolutionKind::CatalogStem ||
+           kind == SlotResolutionKind::CatalogChildString;
+}
+
+const char* featureLevelLabel(D3D_FEATURE_LEVEL level) noexcept {
+    switch (level) {
+        case D3D_FEATURE_LEVEL_11_1: return "11.1";
+        case D3D_FEATURE_LEVEL_11_0: return "11.0";
+        default: return "other";
+    }
+}
+
+void printUsage(const char* prog) {
+    std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
+              << " <zone_file> <stx_folder> <dino_cat> <output_png>"
+              << " [--width <64..4096>] [--height <64..4096>]\n";
+}
+
+bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    char* end = nullptr;
+    const unsigned long val = std::strtoul(text, &end, 10);
+    if (!end || *end != '\0' || val < kMinDimension || val > kMaxDimension) {
+        return false;
+    }
+    out = static_cast<std::uint32_t>(val);
+    return true;
+}
+
+bool parseCli(int argc, char** argv, CliOptions& opts) {
+    std::vector<std::string> positional;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--width") {
+            if (i + 1 >= argc || !parseDimensionArg(argv[++i], opts.width)) {
+                return false;
+            }
+        } else if (arg == "--height") {
+            if (i + 1 >= argc || !parseDimensionArg(argv[++i], opts.height)) {
+                return false;
+            }
+        } else if (arg == "--help" || arg == "-h") {
+            return false;
+        } else if (!arg.empty() && arg[0] == '-') {
+            return false;
+        } else {
+            positional.emplace_back(arg);
+        }
+    }
+    if (positional.size() != 4u) {
+        return false;
+    }
+    opts.zonePath = fs::path(positional[0]);
+    opts.stxDir = fs::path(positional[1]);
+    opts.catalogPath = fs::path(positional[2]);
+    opts.outputPngPath = fs::path(positional[3]);
+    return true;
+}
+
+StxCorpus scanFlatStxFolder(const fs::path& stxDir) {
+    std::error_code ec;
+    pp::require(fs::exists(stxDir, ec) && !ec && fs::is_directory(stxDir, ec) && !ec,
+                "STX directory does not exist or is not a directory");
+
+    struct DiscoveredFile {
+        fs::path path;
+        std::string filename;
+        std::string lowerFilename;
+    };
+    std::vector<DiscoveredFile> files;
+
+    for (const auto& entry : fs::directory_iterator(stxDir, ec)) {
+        if (ec) {
+            throw std::runtime_error("failed while enumerating STX directory");
+        }
+        std::error_code fileEc;
+        if (!entry.is_regular_file(fileEc) || fileEc) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        const std::string lower = toLowerAscii(filename);
+        if (!endsWithAscii(lower, ".stx")) {
+            continue;
+        }
+        files.push_back(DiscoveredFile{entry.path(), filename, lower});
+    }
+    if (ec) {
+        throw std::runtime_error("failed to read STX directory");
+    }
+
+    std::sort(files.begin(), files.end(), [](const DiscoveredFile& a, const DiscoveredFile& b) {
+        if (a.lowerFilename != b.lowerFilename) {
+            return a.lowerFilename < b.lowerFilename;
+        }
+        return a.filename < b.filename;
+    });
+
+    StxCorpus corpus{};
+    corpus.entries.reserve(files.size());
+
+    for (std::size_t i = 0u; i < files.size(); ++i) {
+        const auto& file = files[i];
+        const bool prefixed = hasFourDigitPrefix(file.filename);
+        const std::string label = prefixed ? file.filename.substr(5u) : file.filename;
+        const std::uint32_t assetId = static_cast<std::uint32_t>(i + 1u);
+        try {
+            corpus.index.add(assetId, label);
+        } catch (const std::exception&) {
+            ++corpus.skippedInvalidLabel;
+            continue;
+        }
+        if (prefixed) {
+            ++corpus.prefixedCount;
+        }
+        const std::size_t entryIdx = corpus.entries.size();
+        corpus.idToEntry.emplace(assetId, entryIdx);
+        corpus.entries.push_back(StxCorpusEntry{
+            assetId,
+            file.path,
+            file.filename,
+            label,
+            prefixed,
+        });
+    }
+    return corpus;
+}
+
+StxCandidateResult resolveStxCandidate(const pp::MaterialIndex& index, std::string_view rawRef) {
+    pp::MaterialResolveOptions opts{};
+    opts.allowUniqueBasename = true;
+    opts.allowUnqualifiedStxExtension = true;
+
+    const pp::MaterialResolution first = index.resolve(rawRef, opts);
+    if (first.resolved()) {
+        return StxCandidateResult{StxCandidateStatus::Resolved, first.textureId, false};
+    }
+    if (first.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
+        first.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
+        return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, false};
+    }
+    if (first.status != pp::MaterialResolutionStatus::NotFound || first.normalizedBasename.empty()) {
+        return StxCandidateResult{StxCandidateStatus::NotFound, std::nullopt, false};
+    }
+
+    const std::string& base = first.normalizedBasename;
+    if (!endsWithAscii(base, ".stx")) {
+        if (base.find('.') == std::string::npos) {
+            const pp::MaterialResolution byStem = index.resolve(base, opts);
+            if (byStem.resolved()) {
+                return StxCandidateResult{StxCandidateStatus::Resolved, byStem.textureId, false};
+            }
+            if (byStem.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
+                byStem.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
+                return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, false};
+            }
+        } else {
+            static constexpr std::array<std::string_view, 8> kSourceImageExts = {
+                ".tga", ".bmp", ".pcx", ".dds", ".tif", ".tiff", ".png", ".jpg",
+            };
+            for (std::string_view ext : kSourceImageExts) {
+                if (endsWithAscii(base, ext) && base.size() > ext.size()) {
+                    const std::string swapped = base.substr(0u, base.size() - ext.size()) + ".stx";
+                    const pp::MaterialResolution bySwap = index.resolve(swapped, opts);
+                    if (bySwap.resolved()) {
+                        return StxCandidateResult{StxCandidateStatus::Resolved, bySwap.textureId, true};
+                    }
+                    if (bySwap.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
+                        bySwap.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
+                        return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, true};
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    return StxCandidateResult{StxCandidateStatus::NotFound, std::nullopt, false};
+}
+
+std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
+                                           const pp::MaterialIndex& materialIndex,
+                                           std::size_t& outTextureDataChildren) {
+    outTextureDataChildren = 0u;
+    std::vector<Kind24Item> items;
+
+    for (const auto& kv : catalog.records) {
+        const pp::CatalogId id = kv.first;
+        const pp::CatalogRecord& rec = kv.second;
+        if (rec.className != "SCatalogItem" || rec.kind != 24u) {
+            continue;
+        }
+
+        Kind24Item item{};
+        item.catalogId = id;
+        item.itemStrings = rec.strings;
+
+        for (pp::CatalogId childId : rec.children) {
+            const auto childIt = catalog.records.find(childId);
+            if (childIt == catalog.records.end()) {
+                continue;
+            }
+            const pp::CatalogRecord& child = childIt->second;
+            if (child.className != "STextureData") {
+                continue;
+            }
+            ++outTextureDataChildren;
+            for (const std::string& s : child.strings) {
+                item.childStrings.push_back(s);
+            }
+        }
+
+        std::set<std::uint32_t> childIds;
+        std::optional<std::uint32_t> firstChildId;
+        bool anyChildAmbiguous = false;
+
+        for (std::size_t c = 0u; c < item.childStrings.size(); ++c) {
+            const StxCandidateResult res = resolveStxCandidate(materialIndex, item.childStrings[c]);
+            if (res.status == StxCandidateStatus::Resolved && res.assetId.has_value()) {
+                childIds.insert(*res.assetId);
+                if (c == 0u) {
+                    firstChildId = *res.assetId;
+                }
+            } else if (res.status == StxCandidateStatus::Ambiguous) {
+                anyChildAmbiguous = true;
+            }
+        }
+
+        if (childIds.size() == 1u && !anyChildAmbiguous) {
+            item.resolvedAssetId = *childIds.begin();
+        } else if (childIds.size() > 1u && firstChildId.has_value() && !anyChildAmbiguous) {
+            item.resolvedAssetId = *firstChildId;
+            item.multiChildPrimaryUsed = true;
+        } else if (anyChildAmbiguous) {
+            item.ambiguousStx = true;
+        } else {
+            // Secondary fallback if a kind24 record stores the STX reference on the item itself.
+            std::set<std::uint32_t> itemIds;
+            bool anyItemAmbiguous = false;
+            for (const std::string& s : item.itemStrings) {
+                const StxCandidateResult res = resolveStxCandidate(materialIndex, s);
+                if (res.status == StxCandidateStatus::Resolved && res.assetId.has_value()) {
+                    itemIds.insert(*res.assetId);
+                } else if (res.status == StxCandidateStatus::Ambiguous) {
+                    anyItemAmbiguous = true;
+                }
+            }
+            if (itemIds.size() == 1u && !anyItemAmbiguous) {
+                item.resolvedAssetId = *itemIds.begin();
+                item.resolvedFromItemString = true;
+            } else if (anyItemAmbiguous || itemIds.size() > 1u) {
+                item.ambiguousStx = true;
+            }
+        }
+
+        items.push_back(std::move(item));
+    }
+
+    return items;
+}
+
+std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
+                                                const StxCorpus& corpus,
+                                                const std::vector<Kind24Item>& kind24Items) {
+    std::map<std::string, std::vector<std::size_t>> exactPrimaryMap;
+    std::map<std::string, std::vector<std::size_t>> exactAnyMap;
+    std::map<std::string, std::vector<std::size_t>> basenameMap;
+    std::map<std::string, std::vector<std::size_t>> stemMap;
+    std::map<std::string, std::vector<std::size_t>> childMap;
+
+    auto appendUnique = [](std::vector<std::size_t>& dst, std::size_t idx) {
+        if (std::find(dst.begin(), dst.end(), idx) == dst.end()) {
+            dst.push_back(idx);
+        }
+    };
+
+    for (std::size_t i = 0u; i < kind24Items.size(); ++i) {
+        const auto& item = kind24Items[i];
+        for (std::size_t sIdx = 0u; sIdx < item.itemStrings.size(); ++sIdx) {
+            const NormalizedKey k = normalizeLookupKey(item.itemStrings[sIdx]);
+            if (!k.valid) {
+                continue;
+            }
+            if (sIdx == 0u) {
+                appendUnique(exactPrimaryMap[k.full], i);
+            }
+            appendUnique(exactAnyMap[k.full], i);
+            appendUnique(basenameMap[k.basename], i);
+            appendUnique(stemMap[k.stem], i);
+        }
+        for (const std::string& cs : item.childStrings) {
+            const NormalizedKey k = normalizeLookupKey(cs);
+            if (!k.valid) {
+                continue;
+            }
+            appendUnique(childMap[k.full], i);
+            appendUnique(childMap[k.basename], i);
+            appendUnique(childMap[k.stem], i);
+        }
+    }
+
+    auto evaluateCatalogCandidates = [&](const std::vector<std::size_t>& candidates,
+                                         SlotResolutionKind successKind,
+                                         SlotResolution& slot) -> bool {
+        if (candidates.empty()) {
+            return false;
+        }
+        std::set<std::uint32_t> assetIds;
+        bool anyAmbiguousStx = false;
+        bool anyMissingStx = false;
+        for (std::size_t idx : candidates) {
+            const auto& item = kind24Items[idx];
+            if (item.resolvedAssetId.has_value()) {
+                assetIds.insert(*item.resolvedAssetId);
+            } else if (item.ambiguousStx) {
+                anyAmbiguousStx = true;
+            } else {
+                anyMissingStx = true;
+            }
+        }
+
+        slot.matchedCatalogId = kind24Items[candidates[0]].catalogId;
+        if (assetIds.size() == 1u && !anyAmbiguousStx && !anyMissingStx) {
+            const std::uint32_t id = *assetIds.begin();
+            slot.kind = successKind;
+            slot.assetId = id;
+            const auto entryIt = corpus.idToEntry.find(id);
+            if (entryIt != corpus.idToEntry.end()) {
+                slot.matchedStxFilename = corpus.entries[entryIt->second].filename;
+            }
+            return true;
+        }
+        if (assetIds.size() > 1u || (!assetIds.empty() && (anyAmbiguousStx || anyMissingStx))) {
+            slot.kind = SlotResolutionKind::UnresolvedAmbiguousCatalog;
+            slot.detail = "conflicting kind24 candidates";
+            return true;
+        }
+        if (anyAmbiguousStx) {
+            slot.kind = SlotResolutionKind::UnresolvedCatalogStxAmbiguous;
+            slot.detail = "STextureData matched multiple flat STX files";
+            return true;
+        }
+        slot.kind = SlotResolutionKind::UnresolvedCatalogStxMissing;
+        slot.detail = "kind24 matched without matching flat STX file";
+        return true;
+    };
+
+    std::vector<SlotResolution> results;
+    results.reserve(zoneMap.textures.size());
+
+    for (std::size_t t = 0u; t < zoneMap.textures.size(); ++t) {
+        SlotResolution slot{};
+        slot.zoneIndex = t;
+        slot.zoneName = zoneMap.textures[t];
+
+        // Tier 0: direct match in flat STX index.
+        const StxCandidateResult direct = resolveStxCandidate(corpus.index, slot.zoneName);
+        if (direct.status == StxCandidateStatus::Resolved && direct.assetId.has_value()) {
+            slot.kind = SlotResolutionKind::DirectMaterial;
+            slot.assetId = *direct.assetId;
+            const auto entryIt = corpus.idToEntry.find(*direct.assetId);
+            if (entryIt != corpus.idToEntry.end()) {
+                slot.matchedStxFilename = corpus.entries[entryIt->second].filename;
+            }
+            results.push_back(std::move(slot));
+            continue;
+        }
+
+        const NormalizedKey key = normalizeLookupKey(slot.zoneName);
+        if (!key.valid) {
+            slot.kind = SlotResolutionKind::UnresolvedNotInCatalog;
+            slot.detail = "invalid or empty texture reference";
+            results.push_back(std::move(slot));
+            continue;
+        }
+
+        bool decided = false;
+        if (const auto it = exactPrimaryMap.find(key.full); it != exactPrimaryMap.end()) {
+            decided = evaluateCatalogCandidates(
+                it->second, SlotResolutionKind::CatalogExactPrimary, slot);
+        }
+        if (!decided) {
+            if (const auto it = exactAnyMap.find(key.full); it != exactAnyMap.end()) {
+                decided = evaluateCatalogCandidates(
+                    it->second, SlotResolutionKind::CatalogExactAny, slot);
+            }
+        }
+        if (!decided) {
+            if (const auto it = basenameMap.find(key.basename); it != basenameMap.end()) {
+                decided = evaluateCatalogCandidates(
+                    it->second, SlotResolutionKind::CatalogBasename, slot);
+            }
+        }
+        if (!decided) {
+            if (const auto it = stemMap.find(key.stem); it != stemMap.end()) {
+                decided = evaluateCatalogCandidates(
+                    it->second, SlotResolutionKind::CatalogStem, slot);
+            }
+        }
+        if (!decided) {
+            if (const auto it = childMap.find(key.full); it != childMap.end()) {
+                decided = evaluateCatalogCandidates(
+                    it->second, SlotResolutionKind::CatalogChildString, slot);
+            } else if (const auto itBase = childMap.find(key.basename); itBase != childMap.end()) {
+                decided = evaluateCatalogCandidates(
+                    itBase->second, SlotResolutionKind::CatalogChildString, slot);
+            } else if (const auto itStem = childMap.find(key.stem); itStem != childMap.end()) {
+                decided = evaluateCatalogCandidates(
+                    itStem->second, SlotResolutionKind::CatalogChildString, slot);
+            }
+        }
+        if (!decided) {
+            slot.kind = SlotResolutionKind::UnresolvedNotInCatalog;
+            slot.detail = "no matching kind24 catalog item";
+        }
+
+        results.push_back(std::move(slot));
+    }
+
+    return results;
+}
+
+HRESULT createWhiteDiagnosticSrv(ID3D11Device* device, ComRef<ID3D11ShaderResourceView>& outSrv) {
+    pp::TextureUploadPlan plan{};
+    plan.width = 1u;
+    plan.height = 1u;
+    plan.sourceFormat = pp::StexFormat::Rgb888;
+    plan.alphaSemantics = pp::StexAlphaSemantics::Opaque;
+    plan.mipPolicy = pp::TextureMipPolicy::BaseOnly;
+
+    pp::TextureUploadLevel level{};
+    level.level = 0u;
+    level.width = 1u;
+    level.height = 1u;
+    level.rowPitch = 4u;
+    level.slicePitch = 4u;
+    level.rgba = {255u, 255u, 255u, 255u};
+    plan.levels.push_back(std::move(level));
+
+    return pp::d3d11::createTexture2DSrv(device, plan, outSrv);
+}
+
+UploadedStxGpu loadAndUploadStx(ID3D11Device* device, const fs::path& stxPath) {
+    UploadedStxGpu out{};
+    try {
+        pp::Reader reader(stxPath);
+        pp::StexTexture stex(reader);
+        out.formatString = stex.formatString;
+
+        pp::TextureUploadPlan plan{};
+        const pp::TextureUploadValidation fullCheck =
+            pp::tryBuildTextureUploadPlan(stex, pp::TextureMipPolicy::DeclaredLevels, plan);
+        if (!fullCheck.ok()) {
+            const pp::TextureUploadValidation baseCheck =
+                pp::tryBuildTextureUploadPlan(stex, pp::TextureMipPolicy::BaseOnly, plan);
+            if (!baseCheck.ok()) {
+                out.errorDetail = pp::textureUploadErrorMessage(baseCheck.error);
+                return out;
+            }
+            out.usedBaseOnlyFallback = true;
+        }
+
+        const HRESULT hr = pp::d3d11::createTexture2DSrv(device, plan, out.srv);
+        if (FAILED(hr) || !out.srv) {
+            out.errorDetail = "D3D11 texture creation failed";
+            return out;
+        }
+
+        out.mipCount = static_cast<std::uint32_t>(plan.levels.size());
+        out.ok = true;
+        return out;
+    } catch (const std::exception& ex) {
+        out.errorDetail = ex.what();
+        return out;
+    }
+}
+
+TerrainBounds computeTerrainBounds(const pp::ZoneMap& zoneMap) {
+    TerrainBounds bounds{};
+    std::vector<bool> used(zoneMap.vertices.size(), false);
+
+    double minX = std::numeric_limits<double>::infinity();
+    double minY = std::numeric_limits<double>::infinity();
+    double minZ = std::numeric_limits<double>::infinity();
+    double maxX = -std::numeric_limits<double>::infinity();
+    double maxY = -std::numeric_limits<double>::infinity();
+    double maxZ = -std::numeric_limits<double>::infinity();
+
+    for (const auto& tri : zoneMap.triangles) {
+        if (tri.layers.empty()) {
+            continue;
+        }
+        for (unsigned vIdx : tri.vertices) {
+            if (vIdx >= zoneMap.vertices.size()) {
+                continue;
+            }
+            if (!used[vIdx]) {
+                used[vIdx] = true;
+                ++bounds.usedVertexCount;
+                const pp::Point& p = zoneMap.vertices[vIdx].position;
+                minX = std::min(minX, static_cast<double>(p.x));
+                minY = std::min(minY, static_cast<double>(p.y));
+                minZ = std::min(minZ, static_cast<double>(p.z));
+                maxX = std::max(maxX, static_cast<double>(p.x));
+                maxY = std::max(maxY, static_cast<double>(p.y));
+                maxZ = std::max(maxZ, static_cast<double>(p.z));
+            }
+        }
+    }
+
+    if (bounds.usedVertexCount == 0u) {
+        for (const auto& v : zoneMap.vertices) {
+            ++bounds.usedVertexCount;
+            minX = std::min(minX, static_cast<double>(v.position.x));
+            minY = std::min(minY, static_cast<double>(v.position.y));
+            minZ = std::min(minZ, static_cast<double>(v.position.z));
+            maxX = std::max(maxX, static_cast<double>(v.position.x));
+            maxY = std::max(maxY, static_cast<double>(v.position.y));
+            maxZ = std::max(maxZ, static_cast<double>(v.position.z));
+        }
+    }
+
+    if (bounds.usedVertexCount > 0u &&
+        std::isfinite(minX) && std::isfinite(minY) && std::isfinite(minZ) &&
+        std::isfinite(maxX) && std::isfinite(maxY) && std::isfinite(maxZ)) {
+        bounds.valid = true;
+        bounds.minP = Vec3d{minX, minY, minZ};
+        bounds.maxP = Vec3d{maxX, maxY, maxZ};
+    }
+    return bounds;
+}
+
+std::vector<Vec3d> computeSmoothUpwardNormals(const pp::ZoneMap& zoneMap) {
+    std::vector<Vec3d> accum(zoneMap.vertices.size(), Vec3d{0.0, 0.0, 0.0});
+
+    for (const auto& tri : zoneMap.triangles) {
+        const pp::Point& a = zoneMap.vertices[tri.vertices[0]].position;
+        const pp::Point& b = zoneMap.vertices[tri.vertices[1]].position;
+        const pp::Point& c = zoneMap.vertices[tri.vertices[2]].position;
+
+        const Vec3d e1{
+            static_cast<double>(b.x) - static_cast<double>(a.x),
+            static_cast<double>(b.y) - static_cast<double>(a.y),
+            static_cast<double>(b.z) - static_cast<double>(a.z),
+        };
+        const Vec3d e2{
+            static_cast<double>(c.x) - static_cast<double>(a.x),
+            static_cast<double>(c.y) - static_cast<double>(a.y),
+            static_cast<double>(c.z) - static_cast<double>(a.z),
+        };
+        Vec3d n = cross3(e1, e2);
+        if (n.y < 0.0) {
+            n.x = -n.x;
+            n.y = -n.y;
+            n.z = -n.z;
+        }
+        for (unsigned vIdx : tri.vertices) {
+            accum[vIdx].x += n.x;
+            accum[vIdx].y += n.y;
+            accum[vIdx].z += n.z;
+        }
+    }
+
+    for (Vec3d& n : accum) {
+        n = normalize3(n, Vec3d{0.0, 1.0, 0.0});
+    }
+    return accum;
+}
+
+struct OverviewCamera {
+    pp::CameraPose pose{};
+    pp::PerspectiveParams perspective{};
+    pp::CameraMatrices matrices{};
+    Vec3d target{};
+    double distance = 0.0;
+};
+
+OverviewCamera buildOverviewCamera(const TerrainBounds& bounds,
+                                   std::uint32_t width,
+                                   std::uint32_t height) {
+    const Vec3d center{
+        0.5 * (bounds.minP.x + bounds.maxP.x),
+        0.5 * (bounds.minP.y + bounds.maxP.y),
+        0.5 * (bounds.minP.z + bounds.maxP.z),
+    };
+    const double dx = bounds.maxP.x - bounds.minP.x;
+    const double dy = bounds.maxP.y - bounds.minP.y;
+    const double dz = bounds.maxP.z - bounds.minP.z;
+    const double radius = std::max(1.0, 0.5 * std::sqrt(dx * dx + dy * dy + dz * dz));
+
+    // Elevated oblique direction (34 degrees above horizon, 38 degrees off X axis).
+    const double elevRad = 34.0 * kPi / 180.0;
+    const double azimRad = 38.0 * kPi / 180.0;
+    const Vec3d fromCenterToEye = normalize3(
+        Vec3d{
+            -std::cos(elevRad) * std::cos(azimRad),
+            std::sin(elevRad),
+            -std::cos(elevRad) * std::sin(azimRad),
+        },
+        Vec3d{-0.5, 0.7, -0.5});
+    const Vec3d lookDir{-fromCenterToEye.x, -fromCenterToEye.y, -fromCenterToEye.z};
+
+    pp::CameraPose basisPose{};
+    basisPose.eye = pp::Point{0.f, 0.f, 0.f};
+    basisPose.lookDirection = pp::Point{
+        static_cast<float>(lookDir.x),
+        static_cast<float>(lookDir.y),
+        static_cast<float>(lookDir.z),
+    };
+    basisPose.up = pp::Point{0.f, 1.f, 0.f};
+    basisPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    const pp::CameraBasis basis = pp::computeCameraBasis(basisPose);
+    const Vec3d rightV{basis.right.x, basis.right.y, basis.right.z};
+    const Vec3d upV{basis.up.x, basis.up.y, basis.up.z};
+    const Vec3d fwdV{basis.forward.x, basis.forward.y, basis.forward.z};
+
+    const double fovY = 46.0 * kPi / 180.0;
+    const double aspect = static_cast<double>(width) / static_cast<double>(height);
+    const double tanHalfY = std::tan(0.5 * fovY);
+    const double tanHalfX = tanHalfY * aspect;
+    const double fillFactor = 0.94;
+
+    double requiredDist = radius;
+    const std::array<double, 2> xs{bounds.minP.x, bounds.maxP.x};
+    const std::array<double, 2> ys{bounds.minP.y, bounds.maxP.y};
+    const std::array<double, 2> zs{bounds.minP.z, bounds.maxP.z};
+
+    for (double x : xs) {
+        for (double y : ys) {
+            for (double z : zs) {
+                const Vec3d rel{x - center.x, y - center.y, z - center.z};
+                const double rx = std::abs(dot3(rel, rightV));
+                const double ry = std::abs(dot3(rel, upV));
+                const double rz = dot3(rel, fwdV);
+                const double distX = rx / (fillFactor * tanHalfX) - rz;
+                const double distY = ry / (fillFactor * tanHalfY) - rz;
+                const double distFront = -rz + 0.15 * radius;
+                requiredDist = std::max(requiredDist, std::max(distX, std::max(distY, distFront)));
+            }
+        }
+    }
+
+    double minVz = std::numeric_limits<double>::infinity();
+    double maxVz = 0.0;
+    for (double x : xs) {
+        for (double y : ys) {
+            for (double z : zs) {
+                const Vec3d rel{x - center.x, y - center.y, z - center.z};
+                const double vz = requiredDist + dot3(rel, fwdV);
+                minVz = std::min(minVz, vz);
+                maxVz = std::max(maxVz, vz);
+            }
+        }
+    }
+
+    const double farPlane = std::max(maxVz * 1.25, 20.0);
+    const double nearPlane = std::max(0.1, std::max(minVz * 0.5, farPlane * 0.001));
+
+    OverviewCamera cam{};
+    cam.target = center;
+    cam.distance = requiredDist;
+    cam.pose.eye = pp::Point{
+        static_cast<float>(center.x - fwdV.x * requiredDist),
+        static_cast<float>(center.y - fwdV.y * requiredDist),
+        static_cast<float>(center.z - fwdV.z * requiredDist),
+    };
+    cam.pose.lookDirection = basisPose.lookDirection;
+    cam.pose.up = basisPose.up;
+    cam.pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    cam.perspective.verticalFovRadians = static_cast<float>(fovY);
+    cam.perspective.aspectRatio = static_cast<float>(aspect);
+    cam.perspective.nearPlane = static_cast<float>(nearPlane);
+    cam.perspective.farPlane = static_cast<float>(farPlane);
+    cam.perspective.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    cam.matrices = pp::buildCameraMatrices(cam.pose, cam.perspective);
+    return cam;
+}
+
+Color3f evaluateElevationPalette(float h) noexcept {
+    static constexpr Color3f cLow{0.46f, 0.78f, 0.42f};
+    static constexpr Color3f cMidLow{0.76f, 0.82f, 0.44f};
+    static constexpr Color3f cMidHigh{0.88f, 0.68f, 0.46f};
+    static constexpr Color3f cHigh{0.95f, 0.93f, 0.88f};
+
+    const float u = clamp01(h);
+    if (u < 0.33f) {
+        return lerpColor(cLow, cMidLow, u / 0.33f);
+    }
+    if (u < 0.67f) {
+        return lerpColor(cMidLow, cMidHigh, (u - 0.33f) / 0.34f);
+    }
+    return lerpColor(cMidHigh, cHigh, (u - 0.67f) / 0.33f);
+}
+
+void shadeTerrainBatches(pp::SceneBatchList& scene,
+                         const std::vector<Vec3d>& vertexNormals,
+                         const TerrainBounds& bounds) {
+    const Vec3d sunDir = normalize3(Vec3d{0.45, 0.78, 0.43}, Vec3d{0.0, 1.0, 0.0});
+    const double ySpan = std::max(bounds.maxP.y - bounds.minP.y, 1e-4);
+
+    static constexpr std::array<Color3f, 3> kOverlayTints = {{
+        Color3f{0.92f, 0.84f, 0.62f},
+        Color3f{0.58f, 0.82f, 0.56f},
+        Color3f{0.86f, 0.76f, 0.64f},
+    }};
+    static constexpr Color3f kCliffColor{0.64f, 0.70f, 0.78f};
+
+    for (auto& batch : scene.batches) {
+        const bool isDiagnostic = (batch.texture.id == kDiagnosticTextureId);
+        const std::size_t vCount = batch.vertices.size();
+
+        for (std::size_t i = 0u; i < vCount; ++i) {
+            const std::uint32_t srcIdx =
+                (i < batch.sourceVertexIndices.size()) ? batch.sourceVertexIndices[i] : 0u;
+            const Vec3d normal = (srcIdx < vertexNormals.size())
+                                     ? vertexNormals[srcIdx]
+                                     : Vec3d{0.0, 1.0, 0.0};
+            const float ndotl = clamp01(static_cast<float>(dot3(normal, sunDir)));
+
+            if (!isDiagnostic) {
+                const float shade = 0.68f + 0.32f * ndotl;
+                const std::uint8_t s = floatToByte(shade);
+                batch.vertices[i].color = {s, s, s};
+            } else {
+                const float h = clamp01(static_cast<float>(
+                    (static_cast<double>(batch.vertices[i].position.y) - bounds.minP.y) / ySpan));
+                Color3f col = evaluateElevationPalette(h);
+
+                const float slope = clamp01(1.f - clamp01(static_cast<float>(normal.y)));
+                const float cliffMix = smoothstep(0.12f, 0.48f, slope) * 0.75f;
+                col = lerpColor(col, kCliffColor, cliffMix);
+
+                if (batch.layerOrdinal > 0u) {
+                    const std::size_t tintIdx =
+                        static_cast<std::size_t>(batch.materialGroup + batch.layerOrdinal) %
+                        kOverlayTints.size();
+                    col = lerpColor(col, kOverlayTints[tintIdx], 0.22f);
+                }
+
+                const float shade = 0.66f + 0.34f * ndotl;
+                batch.vertices[i].color = {
+                    floatToByte(col.r * shade),
+                    floatToByte(col.g * shade),
+                    floatToByte(col.b * shade),
+                };
+            }
+        }
+    }
+}
+
+HRESULT createHardwareD3D11Device(ComRef<ID3D11Device>& outDevice,
+                                  ComRef<ID3D11DeviceContext>& outContext,
+                                  D3D_FEATURE_LEVEL& outLevel) {
+    static constexpr D3D_FEATURE_LEVEL kLevelsWith11_1[] = {
+        D3D_FEATURE_LEVEL_11_1,
+        D3D_FEATURE_LEVEL_11_0,
+    };
+    HRESULT hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_HARDWARE,
+        nullptr,
+        D3D11_CREATE_DEVICE_SINGLETHREADED,
+        kLevelsWith11_1,
+        static_cast<UINT>(sizeof(kLevelsWith11_1) / sizeof(kLevelsWith11_1[0])),
+        D3D11_SDK_VERSION,
+        outDevice.put(),
+        &outLevel,
+        outContext.put());
+    if (hr == E_INVALIDARG) {
+        static constexpr D3D_FEATURE_LEVEL kLevel11_0[] = {
+            D3D_FEATURE_LEVEL_11_0,
+        };
+        hr = D3D11CreateDevice(
+            nullptr,
+            D3D_DRIVER_TYPE_HARDWARE,
+            nullptr,
+            D3D11_CREATE_DEVICE_SINGLETHREADED,
+            kLevel11_0,
+            1u,
+            D3D11_SDK_VERSION,
+            outDevice.put(),
+            &outLevel,
+            outContext.put());
+    }
+    return hr;
+}
+
+HRESULT writePngViaWic(const fs::path& outputPath,
+                       std::uint32_t width,
+                       std::uint32_t height,
+                       std::vector<std::uint8_t>& bgrPixels) {
+    if (outputPath.has_parent_path()) {
+        std::error_code ec;
+        fs::create_directories(outputPath.parent_path(), ec);
+    }
+
+    ComScope com;
+    HRESULT hr = com.initialize();
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) {
+        return hr;
+    }
+
+    {
+        ComRef<IWICImagingFactory> factory;
+        hr = CoCreateInstance(
+            CLSID_WICImagingFactory,
+            nullptr,
+            CLSCTX_INPROC_SERVER,
+            IID_IWICImagingFactory,
+            reinterpret_cast<void**>(factory.put()));
+        if (FAILED(hr) || !factory) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+
+        ComRef<IWICStream> stream;
+        hr = factory->CreateStream(stream.put());
+        if (FAILED(hr) || !stream) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+        const std::wstring widePath = outputPath.wstring();
+        hr = stream->InitializeFromFilename(widePath.c_str(), GENERIC_WRITE);
+        if (FAILED(hr)) {
+            return hr;
+        }
+
+        ComRef<IWICBitmapEncoder> encoder;
+        hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put());
+        if (FAILED(hr) || !encoder) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+        hr = encoder->Initialize(stream.get(), WICBitmapEncoderNoCache);
+        if (FAILED(hr)) {
+            return hr;
+        }
+
+        ComRef<IWICBitmapFrameEncode> frame;
+        hr = encoder->CreateNewFrame(frame.put(), nullptr);
+        if (FAILED(hr) || !frame) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+        hr = frame->Initialize(nullptr);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = frame->SetSize(width, height);
+        if (FAILED(hr)) {
+            return hr;
+        }
+
+        WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+        hr = frame->SetPixelFormat(&format);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        if (!IsEqualGUID(format, GUID_WICPixelFormat24bppBGR)) {
+            return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+        }
+
+        const UINT stride = width * 3u;
+        const UINT bufferSize = static_cast<UINT>(bgrPixels.size());
+        hr = frame->WritePixels(height, stride, bufferSize, bgrPixels.data());
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = frame->Commit();
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = encoder->Commit();
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
+
+    return S_OK;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        CliOptions opts{};
+        if (!parseCli(argc, argv, opts)) {
+            printUsage(argc > 0 ? argv[0] : "PreyZoneCapture");
+            return 1;
+        }
+
+        std::error_code ec;
+        pp::require(fs::exists(opts.zonePath, ec) && !ec && fs::is_regular_file(opts.zonePath, ec),
+                    "zone file not found");
+        pp::require(fs::exists(opts.catalogPath, ec) && !ec && fs::is_regular_file(opts.catalogPath, ec),
+                    "catalog file not found");
+
+        // 1. Parse zone, catalog, and enumerate flat STX directory.
+        pp::Reader zoneReader(opts.zonePath);
+        pp::ZoneMap zoneMap(zoneReader);
+
+        pp::Reader catalogReader(opts.catalogPath);
+        pp::Catalog catalog(catalogReader);
+
+        const StxCorpus corpus = scanFlatStxFolder(opts.stxDir);
+
+        std::size_t textureDataChildren = 0u;
+        const std::vector<Kind24Item> kind24Items =
+            extractKind24Items(catalog, corpus.index, textureDataChildren);
+        std::size_t kind24WithStx = 0u;
+        for (const auto& item : kind24Items) {
+            if (item.resolvedAssetId.has_value()) {
+                ++kind24WithStx;
+            }
+        }
+
+        std::vector<SlotResolution> slots = resolveZoneTextures(zoneMap, corpus, kind24Items);
+
+        // 2. Create offscreen hardware D3D11 device and initialize renderer.
+        ComRef<ID3D11Device> device;
+        ComRef<ID3D11DeviceContext> context;
+        D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+        HRESULT hr = createHardwareD3D11Device(device, context, featureLevel);
+        if (FAILED(hr) || !device || !context) {
+            std::cerr << "Failed to create hardware D3D11 device (HRESULT 0x"
+                      << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")\n";
+            return 2;
+        }
+
+        pp::d3d11::D3D11Renderer renderer;
+        hr = renderer.initialize(device.get(), context.get());
+        if (FAILED(hr)) {
+            std::cerr << "Failed to initialize D3D11Renderer (HRESULT 0x"
+                      << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+            if (!renderer.lastError().empty()) {
+                std::cerr << " " << renderer.lastError();
+            }
+            std::cerr << "\n";
+            return 2;
+        }
+
+        ComRef<ID3D11ShaderResourceView> diagnosticSrv;
+        hr = createWhiteDiagnosticSrv(device.get(), diagnosticSrv);
+        if (FAILED(hr) || !diagnosticSrv) {
+            std::cerr << "Failed to create diagnostic texture SRV\n";
+            return 2;
+        }
+
+        // 3. Validate and upload uniquely resolved STEX textures.
+        std::unordered_map<std::uint32_t, UploadedStxGpu> uploadedByAssetId;
+        std::size_t uploadedUniqueDeclaredMips = 0u;
+        std::size_t uploadedUniqueBaseOnly = 0u;
+        std::size_t uploadedUniqueFailed = 0u;
+
+        for (auto& slot : slots) {
+            if (!isResolvedKind(slot.kind) || !slot.assetId.has_value()) {
+                continue;
+            }
+            const std::uint32_t assetId = *slot.assetId;
+            auto it = uploadedByAssetId.find(assetId);
+            if (it == uploadedByAssetId.end()) {
+                const auto entryIt = corpus.idToEntry.find(assetId);
+                UploadedStxGpu gpu{};
+                if (entryIt != corpus.idToEntry.end()) {
+                    gpu = loadAndUploadStx(device.get(), corpus.entries[entryIt->second].filePath);
+                } else {
+                    gpu.errorDetail = "asset ID missing from STX corpus table";
+                }
+                if (gpu.ok) {
+                    if (gpu.usedBaseOnlyFallback) {
+                        ++uploadedUniqueBaseOnly;
+                    } else {
+                        ++uploadedUniqueDeclaredMips;
+                    }
+                } else {
+                    ++uploadedUniqueFailed;
+                }
+                it = uploadedByAssetId.emplace(assetId, std::move(gpu)).first;
+            }
+
+            const UploadedStxGpu& gpu = it->second;
+            if (gpu.ok) {
+                slot.gpuBound = true;
+                slot.usedBaseOnlyFallback = gpu.usedBaseOnlyFallback;
+                slot.uploadedMipCount = gpu.mipCount;
+                slot.stexFormat = gpu.formatString;
+            } else {
+                slot.kind = SlotResolutionKind::UnresolvedStxUploadFailed;
+                slot.detail = gpu.errorDetail;
+                slot.gpuBound = false;
+            }
+        }
+
+        // 4. Compute terrain bounds, vertex normals, and oblique overview camera.
+        const TerrainBounds bounds = computeTerrainBounds(zoneMap);
+        pp::require(bounds.valid, "zone contains no valid terrain bounds");
+
+        const OverviewCamera camera = buildOverviewCamera(bounds, opts.width, opts.height);
+        const std::vector<Vec3d> vertexNormals = computeSmoothUpwardNormals(zoneMap);
+
+        // Inspect raw zone vertex color range for diagnostic logging.
+        std::uint64_t rawColorSum = 0u;
+        std::uint64_t rawColorSamples = 0u;
+        std::uint8_t rawColorMin = 255u;
+        std::uint8_t rawColorMax = 0u;
+        std::size_t maxLayersPerFace = 0u;
+        for (const auto& tri : zoneMap.triangles) {
+            maxLayersPerFace = std::max(maxLayersPerFace, tri.layers.size());
+            for (const auto& c : tri.colors) {
+                for (std::uint8_t ch : c) {
+                    rawColorSum += ch;
+                    ++rawColorSamples;
+                    rawColorMin = std::min(rawColorMin, ch);
+                    rawColorMax = std::max(rawColorMax, ch);
+                }
+            }
+        }
+
+        // 5. Build terrain draw batches via PreyCore buildZoneScene.
+        pp::DrawState baseState{};
+        baseState.addressU = pp::AddressMode::Wrap;
+        baseState.addressV = pp::AddressMode::Wrap;
+        baseState.filter = pp::FilterMode::Linear;
+        baseState.alpha = pp::AlphaMode::Opaque;
+        baseState.alphaReference = 0.5f;
+        baseState.depth = pp::DepthMode::ReadWrite;
+        baseState.cull = pp::CullMode::None;
+        baseState.frontCounterClockwise = false;
+        baseState.colorOrder = pp::ColorChannelOrder::Rgb;
+        baseState.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+        pp::DrawState overlayState = baseState;
+        overlayState.alpha = pp::AlphaMode::AlphaBlend;
+        overlayState.depth = pp::DepthMode::ReadOnly;
+        overlayState.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+        pp::ZoneSceneOptions sceneOpts{};
+        sceneOpts.world = pp::identityMatrix();
+        sceneOpts.viewProjection = camera.matrices.viewProjection;
+        sceneOpts.fog = pp::FogParams{};
+        sceneOpts.defaultState = baseState;
+        sceneOpts.missingMaterial = pp::MissingMaterialPolicy::Reject;
+        sceneOpts.grouping = pp::BatchGrouping::ByLayerAndMaterial;
+
+        sceneOpts.textureBindings.resize(zoneMap.textures.size());
+        for (std::size_t t = 0u; t < slots.size(); ++t) {
+            const auto& slot = slots[t];
+            if (slot.gpuBound && slot.assetId.has_value()) {
+                sceneOpts.textureBindings[t] = pp::MaterialBinding{
+                    pp::TextureRef{*slot.assetId, true, slot.matchedStxFilename},
+                    baseState,
+                };
+            } else {
+                sceneOpts.textureBindings[t] = pp::MaterialBinding{
+                    pp::TextureRef{kDiagnosticTextureId, true, "<diagnostic-unresolved>"},
+                    baseState,
+                };
+            }
+        }
+
+        if (maxLayersPerFace > 0u) {
+            sceneOpts.layerStateOverrides.resize(maxLayersPerFace);
+            sceneOpts.layerStateOverrides[0] = baseState;
+            for (std::size_t layer = 1u; layer < maxLayersPerFace; ++layer) {
+                sceneOpts.layerStateOverrides[layer] = overlayState;
+            }
+        }
+
+        pp::SceneBatchList scene = pp::buildZoneScene(zoneMap, sceneOpts);
+        shadeTerrainBatches(scene, vertexNormals, bounds);
+
+        // 6. Create offscreen color, depth, and readback staging surfaces.
+        D3D11_TEXTURE2D_DESC colorDesc{};
+        colorDesc.Width = opts.width;
+        colorDesc.Height = opts.height;
+        colorDesc.MipLevels = 1u;
+        colorDesc.ArraySize = 1u;
+        colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        colorDesc.SampleDesc.Count = 1u;
+        colorDesc.SampleDesc.Quality = 0u;
+        colorDesc.Usage = D3D11_USAGE_DEFAULT;
+        colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+        ComRef<ID3D11Texture2D> colorTex;
+        hr = device->CreateTexture2D(&colorDesc, nullptr, colorTex.put());
+        pp::require(SUCCEEDED(hr) && static_cast<bool>(colorTex), "failed to create offscreen color texture");
+
+        D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+        rtvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rtvDesc.Texture2D.MipSlice = 0u;
+
+        ComRef<ID3D11RenderTargetView> rtv;
+        hr = device->CreateRenderTargetView(colorTex.get(), &rtvDesc, rtv.put());
+        pp::require(SUCCEEDED(hr) && static_cast<bool>(rtv), "failed to create offscreen RTV");
+
+        D3D11_TEXTURE2D_DESC depthDesc{};
+        depthDesc.Width = opts.width;
+        depthDesc.Height = opts.height;
+        depthDesc.MipLevels = 1u;
+        depthDesc.ArraySize = 1u;
+        depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+        depthDesc.SampleDesc.Count = 1u;
+        depthDesc.SampleDesc.Quality = 0u;
+        depthDesc.Usage = D3D11_USAGE_DEFAULT;
+        depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+        ComRef<ID3D11Texture2D> depthTex;
+        hr = device->CreateTexture2D(&depthDesc, nullptr, depthTex.put());
+        pp::require(SUCCEEDED(hr) && static_cast<bool>(depthTex), "failed to create offscreen depth texture");
+
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+        dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+        dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        dsvDesc.Flags = 0u;
+        dsvDesc.Texture2D.MipSlice = 0u;
+
+        ComRef<ID3D11DepthStencilView> dsv;
+        hr = device->CreateDepthStencilView(depthTex.get(), &dsvDesc, dsv.put());
+        pp::require(SUCCEEDED(hr) && static_cast<bool>(dsv), "failed to create offscreen DSV");
+
+        D3D11_TEXTURE2D_DESC colorStagingDesc = colorDesc;
+        colorStagingDesc.Usage = D3D11_USAGE_STAGING;
+        colorStagingDesc.BindFlags = 0u;
+        colorStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+        ComRef<ID3D11Texture2D> colorStaging;
+        hr = device->CreateTexture2D(&colorStagingDesc, nullptr, colorStaging.put());
+        pp::require(SUCCEEDED(hr) && static_cast<bool>(colorStaging), "failed to create color staging texture");
+
+        D3D11_TEXTURE2D_DESC depthStagingDesc = depthDesc;
+        depthStagingDesc.Usage = D3D11_USAGE_STAGING;
+        depthStagingDesc.BindFlags = 0u;
+        depthStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+
+        ComRef<ID3D11Texture2D> depthStaging;
+        const bool hasDepthStaging =
+            SUCCEEDED(device->CreateTexture2D(&depthStagingDesc, nullptr, depthStaging.put())) &&
+            static_cast<bool>(depthStaging);
+
+        // 7. Clear offscreen targets and submit all terrain batches.
+        const float skyClear[4] = {0.46f, 0.67f, 0.88f, 0.0f};
+        context->ClearRenderTargetView(rtv.get(), skyClear);
+        context->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+        pp::d3d11::OffscreenPassTarget passTarget{};
+        passTarget.colorTarget = rtv.get();
+        passTarget.depthTarget = dsv.get();
+        passTarget.viewport = pp::Viewport{
+            0.f,
+            0.f,
+            static_cast<float>(opts.width),
+            static_cast<float>(opts.height),
+            0.f,
+            1.f,
+        };
+
+        std::size_t batchesResolved = 0u;
+        std::size_t batchesDiagnostic = 0u;
+        std::size_t batchesLayer0 = 0u;
+        std::size_t batchesOverlay = 0u;
+        std::size_t trianglesResolved = 0u;
+        std::size_t trianglesDiagnostic = 0u;
+
+        for (std::size_t b = 0u; b < scene.batches.size(); ++b) {
+            const auto& batch = scene.batches[b];
+            ID3D11ShaderResourceView* srv = nullptr;
+            const std::size_t triCount = batch.indices.size() / 3u;
+
+            if (batch.layerOrdinal == 0u) {
+                ++batchesLayer0;
+            } else {
+                ++batchesOverlay;
+            }
+
+            if (batch.texture.id == kDiagnosticTextureId) {
+                srv = diagnosticSrv.get();
+                ++batchesDiagnostic;
+                trianglesDiagnostic += triCount;
+            } else {
+                const auto it = uploadedByAssetId.find(batch.texture.id);
+                pp::require(it != uploadedByAssetId.end() && it->second.ok && it->second.srv,
+                            "missing uploaded GPU texture SRV for resolved batch");
+                srv = it->second.srv.get();
+                ++batchesResolved;
+                trianglesResolved += triCount;
+            }
+
+            hr = renderer.submitBatch(passTarget, batch, srv);
+            if (FAILED(hr)) {
+                std::cerr << "submitBatch failed at batch " << b
+                          << " layer " << batch.layerOrdinal
+                          << " material " << batch.materialGroup
+                          << " (HRESULT 0x" << std::hex << static_cast<std::uint32_t>(hr)
+                          << std::dec << ")\n";
+                return 3;
+            }
+        }
+
+        // 8. GPU readback and metrics calculation.
+        context->CopyResource(colorStaging.get(), colorTex.get());
+        if (hasDepthStaging) {
+            context->CopyResource(depthStaging.get(), depthTex.get());
+        }
+
+        D3D11_MAPPED_SUBRESOURCE colorMapped{};
+        hr = context->Map(colorStaging.get(), 0u, D3D11_MAP_READ, 0u, &colorMapped);
+        pp::require(SUCCEEDED(hr) && colorMapped.pData != nullptr, "failed to map color readback texture");
+        MappedSurfaceGuard colorGuard(context.get(), colorStaging.get(), 0u);
+
+        D3D11_MAPPED_SUBRESOURCE depthMapped{};
+        MappedSurfaceGuard depthGuard;
+        bool depthMappedOk = false;
+        if (hasDepthStaging) {
+            if (SUCCEEDED(context->Map(depthStaging.get(), 0u, D3D11_MAP_READ, 0u, &depthMapped)) &&
+                depthMapped.pData != nullptr) {
+                depthGuard.attach(context.get(), depthStaging.get(), 0u);
+                depthMappedOk = true;
+            }
+        }
+
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(opts.width) * static_cast<std::size_t>(opts.height);
+        std::vector<std::uint8_t> bgrPixels(pixelCount * 3u);
+
+        RenderMetrics metrics{};
+        metrics.totalPixels = static_cast<std::uint64_t>(pixelCount);
+        metrics.usedDepthCoverage = depthMappedOk;
+        double sumLumaAll = 0.0;
+        double sumLumaTerrain = 0.0;
+        double minLumaTerrain = 255.0;
+        double maxLumaTerrain = 0.0;
+
+        for (std::uint32_t y = 0u; y < opts.height; ++y) {
+            const auto* colorRow =
+                static_cast<const std::uint8_t*>(colorMapped.pData) +
+                static_cast<std::size_t>(y) * static_cast<std::size_t>(colorMapped.RowPitch);
+            const float* depthRow = depthMappedOk
+                ? reinterpret_cast<const float*>(
+                      static_cast<const std::uint8_t*>(depthMapped.pData) +
+                      static_cast<std::size_t>(y) * static_cast<std::size_t>(depthMapped.RowPitch))
+                : nullptr;
+
+            for (std::uint32_t x = 0u; x < opts.width; ++x) {
+                const std::size_t src = static_cast<std::size_t>(x) * 4u;
+                const std::uint8_t r = colorRow[src + 0u];
+                const std::uint8_t g = colorRow[src + 1u];
+                const std::uint8_t b = colorRow[src + 2u];
+                const std::uint8_t a = colorRow[src + 3u];
+
+                const std::size_t dst =
+                    (static_cast<std::size_t>(y) * static_cast<std::size_t>(opts.width) +
+                     static_cast<std::size_t>(x)) * 3u;
+                bgrPixels[dst + 0u] = b;
+                bgrPixels[dst + 1u] = g;
+                bgrPixels[dst + 2u] = r;
+
+                const double luma =
+                    0.2126 * static_cast<double>(r) +
+                    0.7152 * static_cast<double>(g) +
+                    0.0722 * static_cast<double>(b);
+                sumLumaAll += luma;
+
+                const bool covered = depthRow ? (depthRow[x] < 1.0f) : (a > 0u);
+                if (covered) {
+                    ++metrics.coveredPixels;
+                    sumLumaTerrain += luma;
+                    minLumaTerrain = std::min(minLumaTerrain, luma);
+                    maxLumaTerrain = std::max(maxLumaTerrain, luma);
+                }
+            }
+        }
+
+        if (metrics.totalPixels > 0u) {
+            metrics.coveragePercent =
+                100.0 * static_cast<double>(metrics.coveredPixels) /
+                static_cast<double>(metrics.totalPixels);
+            metrics.meanLumaAll = sumLumaAll / static_cast<double>(metrics.totalPixels);
+        }
+        if (metrics.coveredPixels > 0u) {
+            metrics.meanLumaTerrain = sumLumaTerrain / static_cast<double>(metrics.coveredPixels);
+            metrics.minLumaTerrain = minLumaTerrain;
+            metrics.maxLumaTerrain = maxLumaTerrain;
+        }
+
+        // Unmap staging textures before PNG encoding.
+        depthGuard.unmap();
+        colorGuard.unmap();
+
+        // 9. Save PNG via WIC.
+        hr = writePngViaWic(opts.outputPngPath, opts.width, opts.height, bgrPixels);
+        if (FAILED(hr)) {
+            std::cerr << "Failed to write output PNG via WIC (HRESULT 0x"
+                      << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")\n";
+            return 4;
+        }
+
+        // 10. Summarize binding counts, geometry, camera, and readback metrics.
+        std::size_t directMatches = 0u;
+        std::size_t catalogExactPrimary = 0u;
+        std::size_t catalogExactAny = 0u;
+        std::size_t catalogBasename = 0u;
+        std::size_t catalogStem = 0u;
+        std::size_t catalogChildString = 0u;
+        std::size_t unresolvedNotInCatalog = 0u;
+        std::size_t unresolvedAmbiguousCatalog = 0u;
+        std::size_t unresolvedStxMissing = 0u;
+        std::size_t unresolvedStxAmbiguous = 0u;
+        std::size_t unresolvedUploadFailed = 0u;
+        std::size_t boundSlots = 0u;
+
+        for (const auto& slot : slots) {
+            if (slot.gpuBound) {
+                ++boundSlots;
+            }
+            switch (slot.kind) {
+                case SlotResolutionKind::DirectMaterial: ++directMatches; break;
+                case SlotResolutionKind::CatalogExactPrimary: ++catalogExactPrimary; break;
+                case SlotResolutionKind::CatalogExactAny: ++catalogExactAny; break;
+                case SlotResolutionKind::CatalogBasename: ++catalogBasename; break;
+                case SlotResolutionKind::CatalogStem: ++catalogStem; break;
+                case SlotResolutionKind::CatalogChildString: ++catalogChildString; break;
+                case SlotResolutionKind::UnresolvedNotInCatalog: ++unresolvedNotInCatalog; break;
+                case SlotResolutionKind::UnresolvedAmbiguousCatalog: ++unresolvedAmbiguousCatalog; break;
+                case SlotResolutionKind::UnresolvedCatalogStxMissing: ++unresolvedStxMissing; break;
+                case SlotResolutionKind::UnresolvedCatalogStxAmbiguous: ++unresolvedStxAmbiguous; break;
+                case SlotResolutionKind::UnresolvedStxUploadFailed: ++unresolvedUploadFailed; break;
+            }
+        }
+        const std::size_t unresolvedSlots = slots.size() - boundSlots;
+
+        std::cout << std::fixed << std::setprecision(2);
+        std::cout << "zone_file=" << opts.zonePath.filename().string()
+                  << " grid=" << zoneMap.header.width << "x" << zoneMap.header.height
+                  << " scale=" << zoneMap.header.scale
+                  << " vertices=" << zoneMap.vertices.size()
+                  << " triangles=" << zoneMap.triangles.size()
+                  << " textures=" << zoneMap.textures.size()
+                  << " max_layers=" << maxLayersPerFace
+                  << " zero_layer_faces=" << scene.stats.zeroLayerFaces << "\n";
+
+        std::cout << "bounds_min=(" << bounds.minP.x << "," << bounds.minP.y << "," << bounds.minP.z << ")"
+                  << " bounds_max=(" << bounds.maxP.x << "," << bounds.maxP.y << "," << bounds.maxP.z << ")"
+                  << " used_vertices=" << bounds.usedVertexCount << "\n";
+
+        std::cout << "stx_corpus_files=" << corpus.entries.size()
+                  << " numeric_prefixed=" << corpus.prefixedCount
+                  << " distinct_labels=" << corpus.index.distinctExactLabelCount()
+                  << " duplicate_labels=" << corpus.index.duplicateExactLabelCount()
+                  << " ambiguous_basenames=" << corpus.index.ambiguousBasenameCount()
+                  << " skipped_invalid_labels=" << corpus.skippedInvalidLabel << "\n";
+
+        std::cout << "catalog_records=" << catalog.records.size()
+                  << " kind24_items=" << kind24Items.size()
+                  << " stexturedata_children=" << textureDataChildren
+                  << " kind24_resolved_stx=" << kind24WithStx << "\n";
+
+        std::cout << "bindings_total=" << slots.size()
+                  << " bound_real_stx=" << boundSlots
+                  << " unresolved_diagnostic=" << unresolvedSlots
+                  << " direct=" << directMatches
+                  << " catalog_exact_primary=" << catalogExactPrimary
+                  << " catalog_exact_any=" << catalogExactAny
+                  << " catalog_basename=" << catalogBasename
+                  << " catalog_stem=" << catalogStem
+                  << " catalog_child=" << catalogChildString << "\n";
+
+        std::cout << "unresolved_breakdown"
+                  << " not_in_catalog=" << unresolvedNotInCatalog
+                  << " ambiguous_catalog=" << unresolvedAmbiguousCatalog
+                  << " stx_missing=" << unresolvedStxMissing
+                  << " stx_ambiguous=" << unresolvedStxAmbiguous
+                  << " stx_upload_failed=" << unresolvedUploadFailed << "\n";
+
+        std::cout << "gpu_stx_uploads"
+                  << " unique_declared_mips=" << uploadedUniqueDeclaredMips
+                  << " unique_base_only=" << uploadedUniqueBaseOnly
+                  << " unique_failed=" << uploadedUniqueFailed << "\n";
+
+        std::cout << "scene_draw"
+                  << " batches_total=" << scene.batches.size()
+                  << " batches_real_stx=" << batchesResolved
+                  << " batches_diagnostic=" << batchesDiagnostic
+                  << " batches_layer0=" << batchesLayer0
+                  << " batches_overlay=" << batchesOverlay
+                  << " triangles_total=" << scene.stats.emittedTriangles
+                  << " triangles_real_stx=" << trianglesResolved
+                  << " triangles_diagnostic=" << trianglesDiagnostic
+                  << " out_of_unit_uv_corners=" << scene.stats.outOfUnitUvCorners
+                  << " non_binary_alpha_corners=" << scene.stats.nonBinaryAlphaCorners << "\n";
+
+        const double rawColorMean =
+            rawColorSamples > 0u ? (static_cast<double>(rawColorSum) / static_cast<double>(rawColorSamples)) : 0.0;
+        const unsigned rawColorMinOut = rawColorSamples > 0u ? static_cast<unsigned>(rawColorMin) : 0u;
+        const unsigned rawColorMaxOut = rawColorSamples > 0u ? static_cast<unsigned>(rawColorMax) : 0u;
+        std::cout << "zone_raw_vertex_rgb"
+                  << " min=" << rawColorMinOut
+                  << " mean=" << rawColorMean
+                  << " max=" << rawColorMaxOut << "\n";
+
+        std::cout << "camera"
+                  << " viewport=" << opts.width << "x" << opts.height
+                  << " feature_level=" << featureLevelLabel(featureLevel)
+                  << " eye=(" << camera.pose.eye.x << "," << camera.pose.eye.y << "," << camera.pose.eye.z << ")"
+                  << " target=(" << camera.target.x << "," << camera.target.y << "," << camera.target.z << ")"
+                  << " distance=" << camera.distance
+                  << " near=" << camera.perspective.nearPlane
+                  << " far=" << camera.perspective.farPlane << "\n";
+
+        std::cout << "readback"
+                  << " coverage_percent=" << metrics.coveragePercent
+                  << " covered_pixels=" << metrics.coveredPixels
+                  << " total_pixels=" << metrics.totalPixels
+                  << " coverage_source=" << (metrics.usedDepthCoverage ? "depth" : "alpha")
+                  << " mean_brightness_all_255=" << metrics.meanLumaAll
+                  << " mean_brightness_all_norm=" << (metrics.meanLumaAll / 255.0)
+                  << " mean_brightness_terrain_255=" << metrics.meanLumaTerrain
+                  << " mean_brightness_terrain_norm=" << (metrics.meanLumaTerrain / 255.0)
+                  << " min_brightness_terrain_255=" << metrics.minLumaTerrain
+                  << " max_brightness_terrain_255=" << metrics.maxLumaTerrain << "\n";
+
+        for (const auto& slot : slots) {
+            std::cout << "slot[" << slot.zoneIndex << "]"
+                      << " name=\"" << slot.zoneName << "\""
+                      << " status=" << slotKindLabel(slot.kind);
+            if (slot.matchedCatalogId.has_value()) {
+                std::cout << " cat_id=" << *slot.matchedCatalogId;
+            }
+            if (slot.gpuBound) {
+                std::cout << " stx=\"" << slot.matchedStxFilename << "\""
+                          << " format=" << slot.stexFormat
+                          << " mips=" << slot.uploadedMipCount
+                          << " mip_mode=" << (slot.usedBaseOnlyFallback ? "base_only" : "declared");
+            } else if (!slot.detail.empty()) {
+                std::cout << " reason=\"" << slot.detail << "\"";
+            }
+            std::cout << "\n";
+        }
+
+        std::cout << "output_png=" << opts.outputPngPath.string() << "\n";
+        return 0;
+    } catch (const std::exception& ex) {
+        std::cerr << "PreyZoneCapture error: " << ex.what() << "\n";
+        return 1;
+    }
+}
