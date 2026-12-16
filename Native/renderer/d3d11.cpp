@@ -116,6 +116,15 @@ bool isAffineRowMajorMatrix(const Matrix& m) noexcept {
            m[2][3] == 0.f && m[3][3] == 1.f;
 }
 
+bool isNormalizedRgb(const std::array<float, 3>& color) noexcept {
+    for (float channel : color) {
+        if (!std::isfinite(channel) || channel < 0.f || channel > 1.f) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 void D3D11Renderer::reset() noexcept {
@@ -132,9 +141,12 @@ void D3D11Renderer::reset() noexcept {
     vertexBuffer_.reset();
     boundaryEdgeSrv_.reset();
     boundaryEdgeBuffer_.reset();
+    skyConstantBuffer_.reset();
     boundaryConstantBuffer_.reset();
     constantBuffer_.reset();
     inputLayout_.reset();
+    skyPixelShader_.reset();
+    skyVertexShader_.reset();
     pixelShader_.reset();
     vertexShader_.reset();
     context_.reset();
@@ -175,6 +187,18 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
         reset();
         return hr;
     }
+    ComRef<ID3DBlob> skyVsBlob;
+    hr = compileInlineShader(kBoundarySkyVsEntry, kSceneVsProfile, skyVsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    ComRef<ID3DBlob> skyPsBlob;
+    hr = compileInlineShader(kBoundarySkyPsEntry, kScenePsProfile, skyPsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
 
     hr = device_->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(),
                                      nullptr, vertexShader_.put());
@@ -184,6 +208,18 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     }
     hr = device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(),
                                     nullptr, pixelShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreateVertexShader(skyVsBlob->GetBufferPointer(), skyVsBlob->GetBufferSize(),
+                                     nullptr, skyVertexShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreatePixelShader(skyPsBlob->GetBufferPointer(), skyPsBlob->GetBufferSize(),
+                                    nullptr, skyPixelShader_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -222,6 +258,17 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     boundaryCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     boundaryCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     hr = device_->CreateBuffer(&boundaryCbDesc, nullptr, boundaryConstantBuffer_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    D3D11_BUFFER_DESC skyCbDesc{};
+    skyCbDesc.ByteWidth = static_cast<UINT>(sizeof(BoundarySkyConstants));
+    skyCbDesc.Usage = D3D11_USAGE_DYNAMIC;
+    skyCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    skyCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    hr = device_->CreateBuffer(&skyCbDesc, nullptr, skyConstantBuffer_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -707,6 +754,136 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     context_->PSSetShaderResources(0u, 2u, nullSrvs);
     context_->PSSetConstantBuffers(0u, 2u, nullCbs);
     context_->VSSetConstantBuffers(0u, 1u, nullCbs);
+    context_->OMSetRenderTargets(0u, nullptr, nullptr);
+    return S_OK;
+}
+
+HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
+                                       const std::array<float, 3>& zenith) noexcept {
+    if (!initialized_ || !device_ || !context_ ||
+        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
+        !belongsToDevice(context_.get(), device_.get())) {
+        return E_UNEXPECTED;
+    }
+    if (!target.colorTarget || !target.boundaryFog) {
+        return E_INVALIDARG;
+    }
+    if (!isNormalizedRgb(zenith)) {
+        return E_INVALIDARG;
+    }
+    if (!std::isfinite(target.cameraXZ.x) || !std::isfinite(target.cameraXZ.y)) {
+        return E_INVALIDARG;
+    }
+    try {
+        validateViewport(target.viewport);
+    } catch (const std::exception&) {
+        return E_INVALIDARG;
+    }
+    if (!isValidD3D11Viewport(target.viewport)) {
+        return E_INVALIDARG;
+    }
+    if (!belongsToDevice(target.colorTarget, device_.get())) {
+        return E_INVALIDARG;
+    }
+    if (target.depthTarget && !belongsToDevice(target.depthTarget, device_.get())) {
+        return E_INVALIDARG;
+    }
+
+    D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+    target.colorTarget->GetDesc(&rtvDesc);
+    if (rtvDesc.ViewDimension == D3D11_RTV_DIMENSION_UNKNOWN) {
+        return E_INVALIDARG;
+    }
+
+    if (target.boundaryFog->polygon().vertices().size() < 3u) {
+        return E_INVALIDARG;
+    }
+    const float wallFadeWidth = target.boundaryFog->wallFadeWidth();
+    if (!std::isfinite(wallFadeWidth) || !(wallFadeWidth > 0.f)) {
+        return E_INVALIDARG;
+    }
+
+    BoundaryViewFogResult viewFog{};
+    try {
+        viewFog = target.boundaryFog->evaluateViewFog(target.cameraXZ);
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    } catch (const std::exception&) {
+        return E_INVALIDARG;
+    }
+
+    if (!viewFog.fog.enabled ||
+        !isNormalizedRgb(viewFog.fog.color) ||
+        !std::isfinite(viewFog.blendFactor) ||
+        viewFog.blendFactor < 0.f || viewFog.blendFactor > 1.f) {
+        return E_INVALIDARG;
+    }
+
+    BoundarySkyConstants skyConstants{};
+    skyConstants.fogColorBlend = {
+        viewFog.fog.color[0],
+        viewFog.fog.color[1],
+        viewFog.fog.color[2],
+        viewFog.blendFactor,
+    };
+    skyConstants.zenithColor = {
+        zenith[0],
+        zenith[1],
+        zenith[2],
+        0.f,
+    };
+    const HRESULT hr = uploadDynamicBuffer(skyConstantBuffer_.get(), &skyConstants, sizeof(skyConstants));
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    ID3D11RenderTargetView* rtv = target.colorTarget;
+    context_->OMSetRenderTargets(1u, &rtv, nullptr);
+
+    D3D11_VIEWPORT vp{};
+    vp.TopLeftX = target.viewport.x;
+    vp.TopLeftY = target.viewport.y;
+    vp.Width = target.viewport.width;
+    vp.Height = target.viewport.height;
+    vp.MinDepth = target.viewport.minDepth;
+    vp.MaxDepth = target.viewport.maxDepth;
+    context_->RSSetViewports(1u, &vp);
+
+    ID3D11Buffer* nullVb = nullptr;
+    const UINT zeroStride = 0u;
+    const UINT zeroOffset = 0u;
+    context_->IASetInputLayout(nullptr);
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->IASetVertexBuffers(0u, 1u, &nullVb, &zeroStride, &zeroOffset);
+    context_->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0u);
+
+    ID3D11Buffer* nullCb = nullptr;
+    context_->VSSetShader(skyVertexShader_.get(), nullptr, 0u);
+    context_->VSSetConstantBuffers(0u, 1u, &nullCb);
+    context_->HSSetShader(nullptr, nullptr, 0u);
+    context_->DSSetShader(nullptr, nullptr, 0u);
+    context_->GSSetShader(nullptr, nullptr, 0u);
+
+    context_->RSSetState(rasterizerStates_[rasterizerIndex(CullMode::None, false)].get());
+
+    ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
+    ID3D11SamplerState* nullSampler = nullptr;
+    ID3D11Buffer* psCbs[3] = {nullptr, nullptr, skyConstantBuffer_.get()};
+    context_->PSSetShader(skyPixelShader_.get(), nullptr, 0u);
+    context_->PSSetShaderResources(0u, 2u, nullSrvs);
+    context_->PSSetSamplers(0u, 1u, &nullSampler);
+    context_->PSSetConstantBuffers(0u, 3u, psCbs);
+
+    const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
+    context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::Disabled)].get(), 0u);
+    context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::Opaque)].get(),
+                              blendFactor, 0xFFFFFFFFu);
+
+    context_->Draw(3u, 0u);
+
+    // Explicitly unbind caller-owned surfaces and constant buffers at submission end.
+    ID3D11Buffer* nullPsCbs[3] = {nullptr, nullptr, nullptr};
+    context_->PSSetConstantBuffers(0u, 3u, nullPsCbs);
     context_->OMSetRenderTargets(0u, nullptr, nullptr);
     return S_OK;
 }

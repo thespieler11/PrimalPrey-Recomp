@@ -116,6 +116,12 @@ public:
                         const DrawBatch& batch,
                         ID3D11ShaderResourceView* textureSrv) noexcept;
 
+    // Fullscreen viewport-only boundary sky pass intended before terrain submission.
+    // Performs no depth test or depth writes; blends policy fog color to zenith by viewport y
+    // and boundary view blendFactor with alpha 1. Rejects invalid targets/policies/camera/zenith.
+    HRESULT drawBoundarySky(const OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith) noexcept;
+
 private:
     HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
                                 std::size_t& capacityBytes,
@@ -134,9 +140,12 @@ private:
     ComRef<ID3D11DeviceContext> context_;
     ComRef<ID3D11VertexShader> vertexShader_;
     ComRef<ID3D11PixelShader> pixelShader_;
+    ComRef<ID3D11VertexShader> skyVertexShader_;
+    ComRef<ID3D11PixelShader> skyPixelShader_;
     ComRef<ID3D11InputLayout> inputLayout_;
     ComRef<ID3D11Buffer> constantBuffer_;
     ComRef<ID3D11Buffer> boundaryConstantBuffer_;
+    ComRef<ID3D11Buffer> skyConstantBuffer_;
     ComRef<ID3D11Buffer> boundaryEdgeBuffer_;
     ComRef<ID3D11ShaderResourceView> boundaryEdgeSrv_;
     ComRef<ID3D11Buffer> vertexBuffer_;

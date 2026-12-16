@@ -48,6 +48,7 @@ constexpr Rgb8 kAltGeomRgb{240u, 220u, 40u};
 constexpr std::array<float, 3> kPolicyFogColor{0.20f, 0.70f, 0.90f};
 constexpr std::array<float, 3> kAltPolicyFogColor{0.85f, 0.75f, 0.25f};
 constexpr std::array<float, 3> kLegacyFogColor{0.10f, 0.90f, 0.20f};
+constexpr std::array<float, 3> kSkyZenithColor{0.05f, 0.15f, 0.55f};
 
 void failTest(const std::string& message, int line) {
     std::ostringstream oss;
@@ -83,6 +84,26 @@ Rgb8 expectedFoggedRgb(const Rgb8& baseRgb,
     for (std::size_t c = 0u; c < 3u; ++c) {
         const float base = static_cast<float>(baseRgb[c]) / 255.f;
         const float blended = base + (fogColor[c] - base) * t;
+        const float clamped = std::clamp(blended, 0.f, 1.f);
+        out[c] = static_cast<std::uint8_t>(std::lround(clamped * 255.f));
+    }
+    return out;
+}
+
+float smoothstep01(float x) noexcept {
+    const float t = std::clamp(x, 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
+
+Rgb8 expectedBoundarySkyRgb(const std::array<float, 3>& fogColor,
+                            const std::array<float, 3>& zenithColor,
+                            float viewBlendFactor,
+                            float normalizedViewportY) noexcept {
+    const float vertical = smoothstep01(1.f - 2.f * normalizedViewportY);
+    const float skyWeight = std::clamp(viewBlendFactor * vertical, 0.f, 1.f);
+    Rgb8 out{};
+    for (std::size_t c = 0u; c < 3u; ++c) {
+        const float blended = fogColor[c] + (zenithColor[c] - fogColor[c]) * skyWeight;
         const float clamped = std::clamp(blended, 0.f, 1.f);
         out[c] = static_cast<std::uint8_t>(std::lround(clamped * 255.f));
     }
@@ -289,8 +310,12 @@ public:
     }
 
     void clear(const std::array<float, 4>& clearRgba = kClearColor) {
+        clearWithDepth(clearRgba, 1.0f);
+    }
+
+    void clearWithDepth(const std::array<float, 4>& clearRgba, float clearDepth) {
         context_->ClearRenderTargetView(rtv_.get(), clearRgba.data());
-        context_->ClearDepthStencilView(dsv_.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+        context_->ClearDepthStencilView(dsv_.get(), D3D11_CLEAR_DEPTH, clearDepth, 0u);
     }
 
     pp::d3d11::OffscreenPassTarget makeBaseTarget() const noexcept {
@@ -310,6 +335,11 @@ public:
 
     HRESULT submit(const pp::d3d11::OffscreenPassTarget& target, const pp::DrawBatch& batch) noexcept {
         return renderer_.submitBatch(target, batch, whiteSrv_.get());
+    }
+
+    HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith) noexcept {
+        return renderer_.drawBoundarySky(target, zenith);
     }
 
     FrameReadback readback() {
@@ -1437,6 +1467,317 @@ void testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore(WarpHarne
     }
 }
 
+void testBoundarySkyPixelMathAndSubViewport(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const Rgb8 solidFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+    const std::array<std::uint32_t, 9> sampleRows{{0u, 16u, 32u, 64u, 96u, 127u, 128u, 192u, 255u}};
+
+    // 1. Deep interior (blendFactor == 1.0): full zenith-to-fog smoothstep gradient above horizon,
+    // solid policy fog at/below horizon, alpha == 1, horizontal uniformity.
+    {
+        const pp::BoundaryPoint2D deepCam{0.f, 0.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(deepCam);
+        BR_REQUIRE(view.blendFactor == 1.f);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(interior)");
+
+        const FrameReadback frame = harness.readback();
+        std::uint8_t prevGreen = 0u;
+        for (std::uint32_t py : sampleRows) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, normY);
+            const int tol = (py >= 128u || py == 0u) ? 2 : 3;
+            for (std::uint32_t px : std::array<std::uint32_t, 3>{{8u, 128u, 248u}}) {
+                const Rgba8 actual = frame.pixel(px, py);
+                BR_EXPECT_RGB(actual, expected, tol,
+                              "sky interior px=" + std::to_string(px) + " py=" + std::to_string(py));
+                BR_REQUIRE(actual[3] == 255u);
+            }
+            const std::uint8_t centerGreen = frame.pixel(128u, py)[1];
+            if (py > 0u) {
+                BR_REQUIRE(static_cast<int>(centerGreen) + 1 >= static_cast<int>(prevGreen));
+            }
+            prevGreen = centerGreen;
+        }
+        // Confirm distinct gradient progression from top toward horizon and solid fog below.
+        BR_REQUIRE(frame.pixel(128u, 0u)[1] + 40 < frame.pixel(128u, 64u)[1]);
+        BR_REQUIRE(frame.pixel(128u, 64u)[1] + 40 < frame.pixel(128u, 128u)[1]);
+        BR_EXPECT_RGB(frame.pixel(128u, 128u), solidFogRgb, 2, "sky interior horizon solid fog");
+        BR_EXPECT_RGB(frame.pixel(128u, 255u), solidFogRgb, 2, "sky interior bottom solid fog");
+    }
+
+    // 2. Blend zone (camXZ = {0, -450} -> boundaryDistance = 50 -> blendFactor == 0.5).
+    {
+        const pp::BoundaryPoint2D blendCam{0.f, -450.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(blendCam);
+        BR_REQUIRE(std::abs(view.blendFactor - 0.5f) < 1e-5f);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = blendCam;
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(blend zone)");
+
+        const FrameReadback frame = harness.readback();
+        for (std::uint32_t py : sampleRows) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected =
+                expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, view.blendFactor, normY);
+            const int tol = (py >= 128u) ? 2 : 3;
+            const Rgba8 actual = frame.pixel(128u, py);
+            BR_EXPECT_RGB(actual, expected, tol, "sky blend zone py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+        }
+    }
+
+    // 3. On boundary and exterior (blendFactor == 0.0): entire viewport is full policy fog.
+    for (pp::BoundaryPoint2D camXZ : std::array<pp::BoundaryPoint2D, 2>{{{0.f, -500.f}, {0.f, -560.f}}}) {
+        BR_REQUIRE(policy.evaluateViewFog(camXZ).blendFactor == 0.f);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(boundary/exterior)");
+
+        const FrameReadback frame = harness.readback();
+        for (std::uint32_t py : std::array<std::uint32_t, 5>{{0u, 32u, 64u, 128u, 255u}}) {
+            const Rgba8 actual = frame.pixel(128u, py);
+            BR_EXPECT_RGB(actual, solidFogRgb, 2, "sky boundary/exterior full fog py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+        }
+    }
+
+    // 4. Sub-viewport isolation: draws only inside viewport with viewport-normalized y.
+    {
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+        target.viewport = pp::Viewport{64.f, 48.f, 128.f, 128.f, 0.f, 1.f};
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(sub-viewport)");
+
+        const FrameReadback frame = harness.readback();
+        const std::array<std::array<std::uint32_t, 2>, 6> outsidePts{{
+            {16u, 16u},
+            {63u, 100u},
+            {192u, 100u},
+            {128u, 47u},
+            {128u, 176u},
+            {240u, 240u},
+        }};
+        for (const auto& pt : outsidePts) {
+            const Rgba8 actual = frame.pixel(pt[0], pt[1]);
+            BR_EXPECT_RGB(actual, kClearRgb, 2, "sub-viewport outside untouched");
+            BR_REQUIRE(actual[3] == 0u);
+        }
+
+        for (std::uint32_t py : std::array<std::uint32_t, 5>{{48u, 80u, 111u, 112u, 175u}}) {
+            const float normY = ((static_cast<float>(py) + 0.5f) - 48.f) / 128.f;
+            const Rgb8 expected = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, normY);
+            const Rgba8 actual = frame.pixel(128u, py);
+            BR_EXPECT_RGB(actual, expected, 3, "sub-viewport inside py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+        }
+    }
+}
+
+void testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const Rgb8 solidFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+
+    // 1. Depth buffer must remain unchanged by drawBoundarySky (verified against sentinel depth 0.5).
+    {
+        harness.clearWithDepth(kClearColor, 0.5f);
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(sentinel depth)");
+
+        const FrameReadback frame = harness.readback();
+        if (frame.hasDepth) {
+            for (std::uint32_t py : std::array<std::uint32_t, 4>{{8u, 64u, 128u, 240u}}) {
+                BR_REQUIRE(frame.depthAt(128u, py) == 0.5f);
+            }
+        }
+    }
+
+    // 2. Deep interior sky before terrain: horizon continuity with 100%-fogged distant terrain,
+    // near terrain passes depth test above and below horizon, far-clipped quad reveals sky.
+    {
+        const pp::Point eye{0.f, 0.f, -350.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(camXZ);
+        BR_REQUIRE(view.blendFactor == 1.f && view.farClip == 440.f);
+
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+
+        // Distant terrain at d = 400 (360 <= 400 < 440 -> 100% view fog, unclipped) covering y <= 0 (py >= 128).
+        const std::array<pp::Point, 4> farHorizonCorners{{
+            {-440.f, -440.f, 50.f},
+            {440.f, -440.f, 50.f},
+            {440.f, 0.f, 50.f},
+            {-440.f, 0.f, 50.f},
+        }};
+        const pp::DrawBatch farHorizonTerrain =
+            makeWorldQuadBatch(farHorizonCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        // Near interior ridge at d = 80 (0% fog) on right side spanning across the horizon (py in ~[90, 230]).
+        const std::array<pp::Point, 4> nearRidgeCorners{{
+            {16.f, -64.f, -270.f},
+            {64.f, -64.f, -270.f},
+            {64.f, 24.f, -270.f},
+            {16.f, 24.f, -270.f},
+        }};
+        const pp::DrawBatch nearRidgeTerrain =
+            makeWorldQuadBatch(nearRidgeCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        // Far-clipped quad at d = 500 (> custom farClip 440) in upper-left sky (px in ~[26, 102], py in ~[26, 115]).
+        const std::array<pp::Point, 4> clippedFarCorners{{
+            {-400.f, 50.f, 150.f},
+            {-100.f, 50.f, 150.f},
+            {-100.f, 400.f, 150.f},
+            {-400.f, 400.f, 150.f},
+        }};
+        const pp::DrawBatch clippedFarTerrain =
+            makeWorldQuadBatch(clippedFarCorners, kAltGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(before terrain)");
+        BR_REQUIRE_HR(harness.submit(target, farHorizonTerrain), "submit(distant horizon terrain)");
+        BR_REQUIRE_HR(harness.submit(target, nearRidgeTerrain), "submit(near ridge terrain)");
+        BR_REQUIRE_HR(harness.submit(target, clippedFarTerrain), "submit(far-clipped terrain)");
+
+        const FrameReadback frame = harness.readback();
+
+        // Horizon continuity: sky row 127 and distant 100%-fogged terrain row 128 meet seamlessly at fog color.
+        const Rgba8 aboveHorizon = frame.pixel(64u, 127u);
+        const Rgba8 belowHorizon = frame.pixel(64u, 128u);
+        BR_EXPECT_RGB(aboveHorizon, solidFogRgb, 2, "horizon continuity sky row 127");
+        BR_EXPECT_RGB(belowHorizon, solidFogRgb, 2, "horizon continuity terrain row 128");
+        BR_REQUIRE(aboveHorizon[3] == 255u && belowHorizon[3] == 255u);
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            BR_REQUIRE(std::abs(static_cast<int>(aboveHorizon[c]) - static_cast<int>(belowHorizon[c])) <= 2);
+        }
+
+        // Far-clipped quad leaves sky gradient untouched behind it.
+        const Rgb8 expectedClippedSky =
+            expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, 64.5f / static_cast<float>(kHeight));
+        BR_EXPECT_RGB(frame.pixel(64u, 64u), expectedClippedSky, 3, "far-clipped quad reveals sky");
+
+        // Sky above near ridge remains intact; near ridge overwrites sky above horizon and far terrain below.
+        const Rgb8 expectedUpperSky =
+            expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, 32.5f / static_cast<float>(kHeight));
+        BR_EXPECT_RGB(frame.pixel(192u, 32u), expectedUpperSky, 3, "sky above near ridge");
+        BR_EXPECT_RGB(frame.pixel(192u, 104u), kGeomRgb, 2, "near ridge renders over sky above horizon");
+        BR_EXPECT_RGB(frame.pixel(192u, 192u), kGeomRgb, 2, "near ridge occludes far terrain below horizon");
+        BR_EXPECT_RGB(frame.pixel(64u, 192u), solidFogRgb, 2, "distant terrain below horizon fully fogged");
+
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(64u, 127u) == 1.f);
+            BR_REQUIRE(frame.depthAt(64u, 64u) == 1.f);
+            BR_REQUIRE(frame.depthAt(192u, 32u) == 1.f);
+            BR_REQUIRE(frame.depthAt(64u, 128u) < 1.f);
+            BR_REQUIRE(frame.depthAt(64u, 192u) < 1.f);
+            BR_REQUIRE(frame.depthAt(192u, 104u) < 1.f);
+            BR_REQUIRE(frame.depthAt(192u, 192u) < frame.depthAt(64u, 192u));
+        }
+    }
+}
+
+void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const float infVal = std::numeric_limits<float>::infinity();
+
+    pp::d3d11::OffscreenPassTarget validTarget = harness.makeBaseTarget();
+    validTarget.boundaryFog = &policy;
+    validTarget.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+
+    // Uninitialized renderer must reject drawBoundarySky.
+    {
+        pp::d3d11::D3D11Renderer uninit;
+        BR_REQUIRE(FAILED(uninit.drawBoundarySky(validTarget, kSkyZenithColor)));
+    }
+
+    harness.clear();
+
+    // Missing required boundaryFog or colorTarget.
+    {
+        pp::d3d11::OffscreenPassTarget t = validTarget;
+        t.boundaryFog = nullptr;
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+
+        t = validTarget;
+        t.colorTarget = nullptr;
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+    }
+
+    // Non-finite cameraXZ.
+    {
+        pp::d3d11::OffscreenPassTarget t = validTarget;
+        t.cameraXZ = pp::BoundaryPoint2D{nanVal, 0.f};
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+
+        t.cameraXZ = pp::BoundaryPoint2D{0.f, infVal};
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+
+        t.cameraXZ = pp::BoundaryPoint2D{-infVal, 0.f};
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+    }
+
+    // Out-of-range or non-finite zenith channels.
+    {
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, {-0.01f, 0.5f, 0.5f}) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.5f, 1.01f, 0.5f}) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.5f, 0.5f, nanVal}) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, {infVal, 0.5f, 0.5f}) == E_INVALIDARG);
+    }
+
+    // Invalid viewports.
+    {
+        pp::d3d11::OffscreenPassTarget t = validTarget;
+        t.viewport.width = 0.f;
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+
+        t = validTarget;
+        t.viewport.height = -1.f;
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+
+        t = validTarget;
+        t.viewport.x = nanVal;
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+
+        t = validTarget;
+        t.viewport.minDepth = 0.8f;
+        t.viewport.maxDepth = 0.2f;
+        BR_REQUIRE(harness.drawBoundarySky(t, kSkyZenithColor) == E_INVALIDARG);
+    }
+
+    // Rejected calls must not touch the render target.
+    {
+        const FrameReadback frame = harness.readback();
+        const Rgba8 center = frame.pixel(kWidth / 2u, kHeight / 2u);
+        BR_EXPECT_RGB(center, kClearRgb, 2, "invalid sky calls leave color target untouched");
+        BR_REQUIRE(center[3] == 0u);
+    }
+
+    // Valid normalized boundary zeniths [0, 1] still succeed afterward on the same renderer.
+    BR_REQUIRE_HR(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}), "drawBoundarySky(black zenith)");
+    BR_REQUIRE_HR(harness.drawBoundarySky(validTarget, {1.f, 1.f, 1.f}), "drawBoundarySky(white zenith)");
+    const FrameReadback afterValid = harness.readback();
+    BR_EXPECT_RGB(afterValid.pixel(128u, 0u), (Rgb8{255u, 255u, 255u}), 2, "valid white zenith top pixel");
+    BR_REQUIRE(afterValid.pixel(128u, 0u)[3] == 255u);
+}
+
 } // namespace
 
 int main() {
@@ -1452,8 +1793,11 @@ int main() {
         testClockwisePolygonAndPolicySwap(harness);
         testMultiBatchDepthCoherenceWithBoundaryWall(harness);
         testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore(harness);
+        testBoundarySkyPixelMathAndSubViewport(harness);
+        testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain(harness);
+        testBoundarySkyInvalidInputRejection(harness);
 
-        std::cout << "BoundaryRenderTests passed (8/8 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (11/11 synthetic WARP D3D11 checks)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

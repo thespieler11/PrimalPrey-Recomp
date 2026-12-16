@@ -23,6 +23,8 @@ inline constexpr char kSceneVsEntry[] = "VSMain";
 inline constexpr char kSceneVsProfile[] = "vs_5_0";
 inline constexpr char kScenePsEntry[] = "PSMain";
 inline constexpr char kScenePsProfile[] = "ps_5_0";
+inline constexpr char kBoundarySkyVsEntry[] = "VSBoundarySky";
+inline constexpr char kBoundarySkyPsEntry[] = "PSBoundarySky";
 
 #if defined(_WIN32)
 inline constexpr UINT kSceneShaderCompileFlags = D3DCOMPILE_ENABLE_STRICTNESS;
@@ -42,6 +44,11 @@ cbuffer BoundaryFogConstants : register(b1) {
     float4 gBoundaryParams;
     float4 gBoundaryBounds;
     uint4 gBoundaryFlags;
+};
+
+cbuffer BoundarySkyConstants : register(b2) {
+    float4 gSkyFogColor;
+    float4 gSkyZenithColor;
 };
 
 struct BoundaryEdge {
@@ -201,6 +208,27 @@ float4 PSMain(PSInput input) : SV_TARGET {
     }
     return outColor;
 }
+
+struct SkyPSInput {
+    float4 clipPos : SV_POSITION;
+    float2 uv      : TEXCOORD0;
+};
+
+SkyPSInput VSBoundarySky(uint vertexId : SV_VertexID) {
+    SkyPSInput output;
+    float2 uv = float2((vertexId == 1u) ? 2.0f : 0.0f,
+                       (vertexId == 2u) ? 2.0f : 0.0f);
+    output.clipPos = float4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.0f, 1.0f);
+    output.uv = uv;
+    return output;
+}
+
+float4 PSBoundarySky(SkyPSInput input) : SV_TARGET {
+    float t = saturate(1.0f - 2.0f * input.uv.y);
+    float skyWeight = gSkyFogColor.w * smoothstep(0.0f, 1.0f, t);
+    float3 color = lerp(gSkyFogColor.rgb, gSkyZenithColor.rgb, skyWeight);
+    return float4(color, 1.0f);
+}
 )HLSL";
 
 inline constexpr std::size_t kSceneShaderSourceLength = sizeof(kSceneShaderSource) - 1u;
@@ -248,6 +276,18 @@ static_assert(sizeof(BoundaryEdgeGpu) == 32u, "BoundaryEdgeGpu size must match H
 static_assert((sizeof(BoundaryEdgeGpu) % 16u) == 0u, "BoundaryEdgeGpu must be 16-byte aligned");
 static_assert(offsetof(BoundaryEdgeGpu, ab) == 0u, "BoundaryEdgeGpu ab offset");
 static_assert(offsetof(BoundaryEdgeGpu, dirLen) == 16u, "BoundaryEdgeGpu dirLen offset");
+
+struct alignas(16) BoundarySkyConstants {
+    std::array<float, 4> fogColorBlend{};
+    std::array<float, 4> zenithColor{};
+};
+
+static_assert(std::is_standard_layout_v<BoundarySkyConstants>, "BoundarySkyConstants must be standard-layout");
+static_assert(std::is_trivially_copyable_v<BoundarySkyConstants>, "BoundarySkyConstants must be trivially copyable");
+static_assert(sizeof(BoundarySkyConstants) == 32u, "BoundarySkyConstants size must match HLSL cbuffer");
+static_assert((sizeof(BoundarySkyConstants) % 16u) == 0u, "BoundarySkyConstants must be 16-byte aligned");
+static_assert(offsetof(BoundarySkyConstants, fogColorBlend) == 0u, "BoundarySkyConstants fogColorBlend offset");
+static_assert(offsetof(BoundarySkyConstants, zenithColor) == 16u, "BoundarySkyConstants zenithColor offset");
 
 } // namespace d3d11
 } // namespace pp
