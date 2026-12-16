@@ -824,6 +824,275 @@ void testConcavePolygons() {
     PP_REQUIRE(pp::evaluateBoundaryWallOpacity(comb, 30.f, {300.f, 220.f}).opacity == 0.f);
 }
 
+void testNumericalRobustnessRegressions() {
+    const pp::BoundaryViewFogConfig cfg = makeSyntheticViewConfig();
+
+    // 1. Exact orient2d sign in winding-number classification (prevents sign flip from double
+    //    subtraction/multiplication rounding on large-scale slanted edges).
+    const float aNeg = -3.f * std::ldexp(1.f, -28);
+    const float p25 = std::ldexp(1.f, 25);
+    const float p25Minus = p25 - std::ldexp(1.f, 10);
+    const pp::BoundaryZonePolygon slantedTri({
+        {aNeg, 0.f},
+        {p25, p25},
+        {0.f, p25},
+    });
+    const pp::BoundaryZonePolygon slantedTriCW({
+        {0.f, p25},
+        {p25, p25},
+        {aNeg, 0.f},
+    });
+    const pp::BoundaryPoint2D extNearSlanted{p25Minus, p25Minus};
+    const pp::BoundaryDistanceSample extSample = slantedTri.measureDistance(extNearSlanted);
+    const pp::BoundaryDistanceSample extSampleCW = slantedTriCW.measureDistance(extNearSlanted);
+    const float expectedExtDist = static_cast<float>(
+        (3.0 * std::ldexp(1.0, -18)) /
+        std::hypot(static_cast<double>(p25) - static_cast<double>(aNeg), static_cast<double>(p25)));
+    PP_REQUIRE(extSample.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(extSample.signedDistance < 0.f);
+    PP_REQUIRE(extSample.boundaryDistance == 0.f);
+    PP_REQUIRE_NEAR(extSample.signedDistance, -expectedExtDist, 1e-16f);
+    PP_REQUIRE(extSampleCW.region == extSample.region);
+    PP_REQUIRE(extSampleCW.signedDistance == extSample.signedDistance);
+    PP_REQUIRE(extSampleCW.boundaryDistance == extSample.boundaryDistance);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(slantedTri, 50.f, extNearSlanted).opacity == 1.f);
+    const pp::BoundaryViewFogResult extView = pp::evaluateBoundaryViewFog(slantedTri, cfg, extNearSlanted);
+    PP_REQUIRE(extView.fog.start == cfg.original.fogStart);
+    PP_REQUIRE(extView.fog.end == cfg.original.fogEnd);
+    PP_REQUIRE(extView.farClip == cfg.original.farClip);
+
+    // 2. Exact orient2d in polygon validation: reject crossing quad, non-adjacent T-junction,
+    //    and 180-degree collinear fold-back that naive double cross products misclassify.
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({
+        {aNeg, 0.f},
+        {p25, p25},
+        {p25Minus, p25Minus},
+        {0.f, p25},
+    }));
+
+    const float t0 = std::ldexp(1.f, -27);
+    const float t1 = std::ldexp(1.f, 25);
+    const float tMid = std::ldexp(1.f, 24);
+    const float tFold = 3.f * std::ldexp(1.f, 23);
+    // Vertex (tMid, 5*tMid) lies strictly on exact line y = 5x between V0 and V1 (T-junction).
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({
+        {t0, 5.f * t0},
+        {t1, 5.f * t1},
+        {0.f, 5.f * t1},
+        {tMid, 5.f * tMid},
+        {0.f, 0.f},
+    }));
+    // Edge V1->V2 folds 180 degrees straight back along V0->V1 on exact line y = 5x.
+    PP_REQUIRE_THROWS(pp::BoundaryZonePolygon({
+        {t0, 5.f * t0},
+        {t1, 5.f * t1},
+        {tFold, 5.f * tFold},
+        {std::ldexp(1.f, 26), 0.f},
+    }));
+
+    // 3. Valid thin acute triangles and exact signedArea / off-edge classification where naive
+    //    double orient2d and shoelace cancel to zero or flip sign.
+    const float eps20 = std::ldexp(1.f, -20);
+    const float p20 = std::ldexp(1.f, 20);
+    const float p20Plus1 = p20 + 1.f;
+    const pp::BoundaryZonePolygon thinCW({
+        {eps20, 0.f},
+        {p20, p20},
+        {p20Plus1, p20Plus1},
+    });
+    const pp::BoundaryZonePolygon thinCCW({
+        {eps20, 0.f},
+        {p20Plus1, p20Plus1},
+        {p20, p20},
+    });
+    PP_REQUIRE(thinCW.signedArea() < 0.0);
+    PP_REQUIRE(thinCCW.signedArea() > 0.0);
+    PP_REQUIRE(std::abs(thinCW.signedArea() + thinCCW.signedArea()) == 0.0);
+    PP_REQUIRE(std::abs(thinCCW.signedArea() - std::ldexp(1.0, -21)) <= 1e-18);
+
+    const pp::BoundaryZonePolygon thinNeg({
+        {aNeg, 0.f},
+        {p25, p25},
+        {p25Minus, p25Minus},
+    });
+    PP_REQUIRE(thinNeg.signedArea() < 0.0);
+    PP_REQUIRE(std::abs(thinNeg.signedArea() + 3.0 * std::ldexp(1.0, -19)) <= 1e-18);
+
+    // Query (2^20, 2^20) is strictly off edge (2^-20, 0)->(2^20+1, 2^20+1), not Boundary.
+    const pp::BoundaryZonePolygon upperSplit({
+        {eps20, 0.f},
+        {p20Plus1, p20Plus1},
+        {0.f, p20Plus1},
+    });
+    const pp::BoundaryZonePolygon lowerSplit({
+        {eps20, 0.f},
+        {p20Plus1, 0.f},
+        {p20Plus1, p20Plus1},
+    });
+    const pp::BoundaryDistanceSample offEdgeIn = upperSplit.measureDistance({p20, p20});
+    const pp::BoundaryDistanceSample offEdgeOut = lowerSplit.measureDistance({p20, p20});
+    PP_REQUIRE(offEdgeIn.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(offEdgeIn.signedDistance > 0.f);
+    PP_REQUIRE(offEdgeIn.boundaryDistance == offEdgeIn.signedDistance);
+    PP_REQUIRE(offEdgeOut.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(offEdgeOut.signedDistance < 0.f);
+    PP_REQUIRE(offEdgeOut.boundaryDistance == 0.f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(lowerSplit, 20.f, {p20, p20}).opacity == 1.f);
+
+    // 4. Cancellation-free point-to-segment distance on long edges, shallow slopes, and near endpoint B.
+    const pp::BoundaryZonePolygon longDiag({
+        {-1e20f, -1e20f},
+        {1e20f, 1e20f},
+        {-1e20f, 1e20f},
+    });
+    const float invSqrt2 = static_cast<float>(1.0 / std::sqrt(2.0));
+    const pp::BoundaryDistanceSample diagIn = longDiag.measureDistance({1.f, 2.f});
+    const pp::BoundaryDistanceSample diagOut = longDiag.measureDistance({2.f, 1.f});
+    const pp::BoundaryDistanceSample diagFine = longDiag.measureDistance({1000.f, 1000.1f});
+    const float expectedFine = static_cast<float>((static_cast<double>(1000.1f) - 1000.0) / std::sqrt(2.0));
+    PP_REQUIRE(diagIn.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(diagIn.signedDistance, invSqrt2, 1e-6f);
+    PP_REQUIRE(diagOut.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(diagOut.signedDistance, -invSqrt2, 1e-6f);
+    PP_REQUIRE(diagFine.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(diagFine.signedDistance, expectedFine, 1e-6f);
+
+    // Shallow offset edge where naive projection (cy = ay + t*aby) collapsed distance to 0.0.
+    const pp::BoundaryZonePolygon shallowExt({
+        {0.f, 1.f},
+        {1e20f, 2.f},
+        {0.f, 1e20f},
+    });
+    const pp::BoundaryZonePolygon shallowInt({
+        {0.f, 1.f},
+        {1e20f, 2.f},
+        {1e20f, -1e20f},
+    });
+    const float expectedShallow = static_cast<float>(
+        static_cast<double>(1e-10f) / static_cast<double>(1e20f));
+    const pp::BoundaryDistanceSample shOut = shallowExt.measureDistance({1e-10f, 1.f});
+    const pp::BoundaryDistanceSample shIn = shallowInt.measureDistance({1e-10f, 1.f});
+    PP_REQUIRE(shOut.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(shOut.signedDistance < 0.f);
+    PP_REQUIRE_NEAR(shOut.signedDistance, -expectedShallow, 1e-35f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(shallowExt, 10.f, {1e-10f, 1.f}).opacity == 1.f);
+    PP_REQUIRE(shIn.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(shIn.signedDistance > 0.f);
+    PP_REQUIRE_NEAR(shIn.signedDistance, expectedShallow, 1e-35f);
+
+    // Long horizontal edge where naive dot >= abLenSq snapped interior projection to endpoint B.
+    const pp::BoundaryZonePolygon longHoriz({
+        {-1e16f, 0.f},
+        {0.f, 0.f},
+        {-1e16f, 1e16f},
+    });
+    const pp::BoundaryDistanceSample horizIn = longHoriz.measureDistance({-1.f, 0.1f});
+    const pp::BoundaryDistanceSample horizOut = longHoriz.measureDistance({-1.f, -0.1f});
+    PP_REQUIRE(horizIn.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE_NEAR(horizIn.signedDistance, 0.1f, 1e-6f);
+    PP_REQUIRE(horizOut.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE_NEAR(horizOut.signedDistance, -0.1f, 1e-6f);
+
+    // 5. Subnormal distance underflow preserves strict region/sign invariants.
+    const float minPosFloat = (std::numeric_limits<float>::denorm_min)();
+    const pp::BoundaryZonePolygon subExt({
+        {0.f, 0.f},
+        {1e20f, 1e-26f},
+        {0.f, 1e20f},
+    });
+    const pp::BoundaryZonePolygon subInt({
+        {0.f, 0.f},
+        {1e20f, -1e-26f},
+        {0.f, 1e20f},
+    });
+    const pp::BoundaryDistanceSample subOutSample = subExt.measureDistance({1.f, 0.f});
+    const pp::BoundaryDistanceSample subInSample = subInt.measureDistance({1.f, 0.f});
+    PP_REQUIRE(subOutSample.region == pp::BoundaryRegion::Exterior);
+    PP_REQUIRE(subOutSample.signedDistance == -minPosFloat);
+    PP_REQUIRE(subOutSample.signedDistance < 0.f);
+    PP_REQUIRE(subOutSample.boundaryDistance == 0.f);
+    PP_REQUIRE(pp::evaluateBoundaryWallOpacity(subExt, 10.f, {1.f, 0.f}).opacity == 1.f);
+    PP_REQUIRE(subInSample.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(subInSample.signedDistance == minPosFloat);
+    PP_REQUIRE(subInSample.signedDistance > 0.f);
+    PP_REQUIRE(subInSample.boundaryDistance == subInSample.signedDistance);
+
+    // 6. Fog range inverse-span validation parity with pp::validateFog and extreme range blending.
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    PP_REQUIRE_THROWS(pp::validateBoundaryFogRange(pp::BoundaryFogRange{0.f, 1e-40f, 1.f}));
+    PP_REQUIRE_THROWS(pp::evaluateLinearFogOpacity(
+        pp::FogParams{true, 0.f, 1e-40f, {0.5f, 0.5f, 0.5f}}, 0.5f));
+    {
+        pp::BoundaryViewFogConfig subOrigCfg = cfg;
+        subOrigCfg.original = pp::BoundaryFogRange{0.f, 1e-40f, 1.f};
+        PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, subOrigCfg, {0.f, 0.f}));
+        PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, subOrigCfg, 20.f));
+
+        pp::BoundaryViewFogConfig subCustomCfg = cfg;
+        subCustomCfg.custom = pp::BoundaryFogRange{0.f, 1e-40f, 1.f};
+        PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, subCustomCfg, {0.f, 0.f}));
+        PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, subCustomCfg, 20.f));
+    }
+
+    // Tight valid ranges near the float32 inverse-range limit and near FLT_MAX must always yield
+    // fog parameters accepted by pp::validateFog across the entire blend band.
+    const float baseTiny = std::ldexp(1.f, -106);
+    const pp::BoundaryViewFogConfig tightCfg{
+        pp::BoundaryFogRange{0.f, 5.f * std::ldexp(1.f, -130), 1.f},
+        pp::BoundaryFogRange{baseTiny, baseTiny + 3.f * std::ldexp(1.f, -129), 1.f},
+        {0.4f, 0.5f, 0.6f},
+        200.f,
+    };
+    const float fmax = (std::numeric_limits<float>::max)();
+    const float fmaxPrev = std::nextafter(fmax, 0.f);
+    const pp::BoundaryViewFogConfig extremeCfg{
+        pp::BoundaryFogRange{fmaxPrev, fmax, fmax},
+        pp::BoundaryFogRange{10.f, 20.f, 30.f},
+        {0.4f, 0.5f, 0.6f},
+        200.f,
+    };
+    for (int i = 0; i <= 200; ++i) {
+        const pp::BoundaryPoint2D p{-500.f + static_cast<float>(i), 0.f};
+        const pp::BoundaryViewFogResult tightView = pp::evaluateBoundaryViewFog(square, tightCfg, p);
+        pp::validateFog(tightView.fog);
+        PP_REQUIRE(tightView.fog.start >= 0.f && tightView.fog.end > tightView.fog.start);
+        PP_REQUIRE(std::isfinite(tightView.farClip) && tightView.farClip >= tightView.fog.end);
+
+        const pp::BoundaryViewFogResult extremeView = pp::evaluateBoundaryViewFog(square, extremeCfg, p);
+        pp::validateFog(extremeView.fog);
+        PP_REQUIRE(extremeView.fog.start >= 0.f && extremeView.fog.end > extremeView.fog.start);
+        PP_REQUIRE(std::isfinite(extremeView.farClip) && extremeView.farClip >= extremeView.fog.end);
+    }
+
+    // 7. Wall opacity precision near d == wallFadeWidth (no premature zero collapse) and exact symmetry.
+    const pp::BoundaryZonePolygon unitBandBox({
+        {0.f, 0.f},
+        {2000.f, 0.f},
+        {2000.f, 2000.f},
+        {0.f, 2000.f},
+    });
+    const float bandWidth = 1000.f;
+    const float dNearEnd = std::nextafter(bandWidth, 0.f);
+    const pp::BoundaryWallSample nearEndWall =
+        pp::evaluateBoundaryWallOpacity(unitBandBox, bandWidth, {dNearEnd, 1000.f});
+    const double uRem = (static_cast<double>(bandWidth) - static_cast<double>(dNearEnd)) /
+                        static_cast<double>(bandWidth);
+    const float expectedNearEnd = static_cast<float>(uRem * uRem * uRem * (uRem * (6.0 * uRem - 15.0) + 10.0));
+    PP_REQUIRE(nearEndWall.region == pp::BoundaryRegion::Interior);
+    PP_REQUIRE(nearEndWall.opacity > 0.f);
+    PP_REQUIRE_NEAR(nearEndWall.opacity, expectedNearEnd, 1e-26f);
+
+    pp::BoundaryViewFogConfig symCfg = cfg;
+    symCfg.blendWidth = bandWidth;
+    const float dNearStart = bandWidth - dNearEnd;
+    const pp::BoundaryViewFogResult symView =
+        pp::evaluateBoundaryViewFog(unitBandBox, symCfg, {dNearStart, 1000.f});
+    PP_REQUIRE(symView.blendFactor == nearEndWall.opacity);
+
+    const float zeroCombined = pp::combineBoundaryFogOpacity(-0.f, -0.f);
+    PP_REQUIRE(zeroCombined == 0.f && !std::signbit(zeroCombined));
+}
+
 } // namespace
 
 int main() {
@@ -835,6 +1104,7 @@ int main() {
         testInteriorAndExterior();
         testSeams();
         testConcavePolygons();
+        testNumericalRobustnessRegressions();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;

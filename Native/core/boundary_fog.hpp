@@ -79,10 +79,229 @@ constexpr T clampVal(T value, T lo, T hi) noexcept {
     return (value < lo) ? lo : ((hi < value) ? hi : value);
 }
 
+// Knuth's exact error-free two-sum: x + y == a + b mathematically with |y| <= 0.5 * ULP(x).
+inline void twoSum(double a, double b, double& x, double& y) noexcept {
+    x = a + b;
+    const double bVirt = x - a;
+    const double aVirt = x - bVirt;
+    const double bRound = b - bVirt;
+    const double aRound = a - aVirt;
+    y = aRound + bRound;
+}
+
+// Veltkamp splitting for IEEE-754 binary64 (53-bit significand -> 26-bit hi + 26-bit lo).
+inline void splitDouble(double a, double& hi, double& lo) noexcept {
+    constexpr double kSplitter = 134217729.0; // 2^27 + 1
+    const double c = kSplitter * a;
+    const double abig = c - a;
+    hi = c - abig;
+    lo = a - hi;
+}
+
+// Dekker's exact error-free two-product: x + y == a * b mathematically.
+// Overflow- and underflow-free for all finite float32 differences promoted to double.
+inline void twoProd(double a, double b, double& x, double& y) noexcept {
+    x = a * b;
+    double ahi = 0.0;
+    double alo = 0.0;
+    double bhi = 0.0;
+    double blo = 0.0;
+    splitDouble(a, ahi, alo);
+    splitDouble(b, bhi, blo);
+    const double err1 = x - (ahi * bhi);
+    const double err2 = err1 - (alo * bhi);
+    const double err3 = err2 - (ahi * blo);
+    y = (alo * blo) - err3;
+}
+
+// Shewchuk Grow-Expansion: adds scalar b to non-overlapping expansion e[0..elen-1],
+// dropping exact zeros. Output remains non-overlapping in increasing magnitude order.
+inline int growExpansion(double* e, int elen, double b) noexcept {
+    if (b == 0.0) {
+        return elen;
+    }
+    double q = b;
+    int out = 0;
+    for (int i = 0; i < elen; ++i) {
+        double qNew = 0.0;
+        double h = 0.0;
+        twoSum(q, e[i], qNew, h);
+        q = qNew;
+        if (h != 0.0) {
+            e[out++] = h;
+        }
+    }
+    if (q != 0.0) {
+        e[out++] = q;
+    }
+    return out;
+}
+
+inline void growExpansionVec(std::vector<double>& e, double b) {
+    if (b == 0.0) {
+        return;
+    }
+    double q = b;
+    std::size_t out = 0;
+    for (std::size_t i = 0; i < e.size(); ++i) {
+        double qNew = 0.0;
+        double h = 0.0;
+        twoSum(q, e[i], qNew, h);
+        q = qNew;
+        if (h != 0.0) {
+            e[out++] = h;
+        }
+    }
+    e.resize(out);
+    if (q != 0.0) {
+        e.push_back(q);
+    }
+}
+
+// Two-pass Shewchuk compression into a strongly non-overlapping expansion with zero elimination.
+inline int compressExpansion(double* e, int elen) noexcept {
+    if (elen <= 1) {
+        return (elen == 1 && e[0] != 0.0) ? 1 : 0;
+    }
+    int bottom = elen - 1;
+    double q = e[bottom];
+    for (int i = elen - 2; i >= 0; --i) {
+        double qNew = 0.0;
+        double qSmall = 0.0;
+        twoSum(q, e[i], qNew, qSmall);
+        if (qSmall != 0.0) {
+            e[bottom--] = qNew;
+            q = qSmall;
+        } else {
+            q = qNew;
+        }
+    }
+    e[bottom] = q;
+
+    int top = 0;
+    for (int i = bottom + 1; i < elen; ++i) {
+        double qNew = 0.0;
+        double qSmall = 0.0;
+        twoSum(e[i], q, qNew, qSmall);
+        if (qSmall != 0.0) {
+            e[top++] = qSmall;
+        }
+        q = qNew;
+    }
+    if (q != 0.0) {
+        e[top++] = q;
+    }
+    return top;
+}
+
+inline void compressExpansionVec(std::vector<double>& e) noexcept {
+    if (e.empty()) {
+        return;
+    }
+    const int compressedLen = compressExpansion(e.data(), static_cast<int>(e.size()));
+    e.resize(static_cast<std::size_t>(compressedLen));
+}
+
+inline double estimateCompressedExpansion(const double* e, int elen) noexcept {
+    if (elen <= 0) {
+        return 0.0;
+    }
+    double sum = 0.0;
+    for (int i = 0; i < elen; ++i) {
+        sum += e[i];
+    }
+    const double lead = e[elen - 1];
+    if (sum == 0.0 || (sum > 0.0) != (lead > 0.0)) {
+        return lead;
+    }
+    return sum;
+}
+
+// Adds exact product (a0 - a1) * (b0 - b1) into expansion e (up to 8 components added).
+inline int addDiffProductToExpansion(double a0, double a1,
+                                     double b0, double b1,
+                                     double* e, int elen) noexcept {
+    double uHi = 0.0;
+    double uLo = 0.0;
+    double vHi = 0.0;
+    double vLo = 0.0;
+    twoSum(a0, -a1, uHi, uLo);
+    twoSum(b0, -b1, vHi, vLo);
+
+    double pHi = 0.0;
+    double pLo = 0.0;
+    twoProd(uHi, vHi, pHi, pLo);
+    elen = growExpansion(e, elen, pLo);
+    elen = growExpansion(e, elen, pHi);
+
+    if (vLo != 0.0) {
+        twoProd(uHi, vLo, pHi, pLo);
+        elen = growExpansion(e, elen, pLo);
+        elen = growExpansion(e, elen, pHi);
+    }
+    if (uLo != 0.0) {
+        twoProd(uLo, vHi, pHi, pLo);
+        elen = growExpansion(e, elen, pLo);
+        elen = growExpansion(e, elen, pHi);
+    }
+    if (uLo != 0.0 && vLo != 0.0) {
+        twoProd(uLo, vLo, pHi, pLo);
+        elen = growExpansion(e, elen, pLo);
+        elen = growExpansion(e, elen, pHi);
+    }
+    return elen;
+}
+
+// Exact expansion for orient2d(a, b, c) = (bx - ax)*(cy - ay) - (by - ay)*(cx - ax).
+// Requires buffer e of length at least 16.
+inline int orient2dExpansion(double ax, double ay,
+                             double bx, double by,
+                             double cx, double cy,
+                             double* e) noexcept {
+    int elen = 0;
+    elen = addDiffProductToExpansion(bx, ax, cy, ay, e, elen);
+    elen = addDiffProductToExpansion(ay, by, cx, ax, e, elen);
+    return elen;
+}
+
+// Exact sign in {-1, 0, +1} of orient2d(a, b, c) for all finite float coordinates.
+inline int orient2dSign(double ax, double ay,
+                        double bx, double by,
+                        double cx, double cy) noexcept {
+    double e[16];
+    const int elen = orient2dExpansion(ax, ay, bx, by, cx, cy, e);
+    if (elen == 0) {
+        return 0;
+    }
+    return (e[elen - 1] > 0.0) ? 1 : -1;
+}
+
+// Exact-sign, compressed binary64 value of orient2d(a, b, c).
 inline double orient2d(double ax, double ay,
                        double bx, double by,
                        double cx, double cy) noexcept {
-    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    double e[16];
+    int elen = orient2dExpansion(ax, ay, bx, by, cx, cy, e);
+    if (elen == 0) {
+        return 0.0;
+    }
+    elen = compressExpansion(e, elen);
+    return estimateCompressedExpansion(e, elen);
+}
+
+// Exact sign in {-1, 0, +1} of dot(b - a, d - c) for all finite float coordinates.
+inline int dot2dSign(double ax, double ay,
+                     double bx, double by,
+                     double cx, double cy,
+                     double dx, double dy) noexcept {
+    double e[16];
+    int elen = 0;
+    elen = addDiffProductToExpansion(bx, ax, dx, cx, e, elen);
+    elen = addDiffProductToExpansion(by, ay, dy, cy, e, elen);
+    if (elen == 0) {
+        return 0;
+    }
+    return (e[elen - 1] > 0.0) ? 1 : -1;
 }
 
 inline bool pointInSegmentBox(double ax, double ay,
@@ -95,8 +314,8 @@ inline bool pointInSegmentBox(double ax, double ay,
 inline bool pointOnSegmentExact(double ax, double ay,
                                 double bx, double by,
                                 double px, double py) noexcept {
-    return orient2d(ax, ay, bx, by, px, py) == 0.0 &&
-           pointInSegmentBox(ax, ay, bx, by, px, py);
+    return pointInSegmentBox(ax, ay, bx, by, px, py) &&
+           orient2dSign(ax, ay, bx, by, px, py) == 0;
 }
 
 inline bool segmentsIntersect(const BoundaryPoint2D& a, const BoundaryPoint2D& b,
@@ -115,63 +334,63 @@ inline bool segmentsIntersect(const BoundaryPoint2D& a, const BoundaryPoint2D& b
         return false;
     }
 
-    const double o1 = orient2d(ax, ay, bx, by, cx, cy);
-    const double o2 = orient2d(ax, ay, bx, by, dx, dy);
-    const double o3 = orient2d(cx, cy, dx, dy, ax, ay);
-    const double o4 = orient2d(cx, cy, dx, dy, bx, by);
+    const int s1 = orient2dSign(ax, ay, bx, by, cx, cy);
+    const int s2 = orient2dSign(ax, ay, bx, by, dx, dy);
+    const int s3 = orient2dSign(cx, cy, dx, dy, ax, ay);
+    const int s4 = orient2dSign(cx, cy, dx, dy, bx, by);
 
-    const bool straddleAB = (o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0);
-    const bool straddleCD = (o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0);
+    const bool straddleAB = (s1 > 0 && s2 < 0) || (s1 < 0 && s2 > 0);
+    const bool straddleCD = (s3 > 0 && s4 < 0) || (s3 < 0 && s4 > 0);
     if (straddleAB && straddleCD) {
         return true;
     }
 
-    if (o1 == 0.0 && pointInSegmentBox(ax, ay, bx, by, cx, cy)) {
+    if (s1 == 0 && pointInSegmentBox(ax, ay, bx, by, cx, cy)) {
         return true;
     }
-    if (o2 == 0.0 && pointInSegmentBox(ax, ay, bx, by, dx, dy)) {
+    if (s2 == 0 && pointInSegmentBox(ax, ay, bx, by, dx, dy)) {
         return true;
     }
-    if (o3 == 0.0 && pointInSegmentBox(cx, cy, dx, dy, ax, ay)) {
+    if (s3 == 0 && pointInSegmentBox(cx, cy, dx, dy, ax, ay)) {
         return true;
     }
-    if (o4 == 0.0 && pointInSegmentBox(cx, cy, dx, dy, bx, by)) {
+    if (s4 == 0 && pointInSegmentBox(cx, cy, dx, dy, bx, by)) {
         return true;
     }
     return false;
 }
 
-inline double pointToSegmentDistSq(double px, double py,
-                                   double ax, double ay,
-                                   double bx, double by) noexcept {
-    const double abx = bx - ax;
-    const double aby = by - ay;
-    const double apx = px - ax;
-    const double apy = py - ay;
-    const double abLenSq = abx * abx + aby * aby;
-    if (abLenSq <= 0.0) {
-        return apx * apx + apy * apy;
+// Accurate, cancellation-free Euclidean distance from point P to closed segment AB.
+inline double pointToSegmentDistance(double px, double py,
+                                     double ax, double ay,
+                                     double bx, double by) noexcept {
+    // Canonicalize endpoint order so distance is bit-for-bit invariant under edge reversal.
+    if (bx < ax || (bx == ax && by < ay)) {
+        std::swap(ax, bx);
+        std::swap(ay, by);
     }
-    const double dot = apx * abx + apy * aby;
-    if (dot <= 0.0) {
-        return apx * apx + apy * apy;
+
+    if (dot2dSign(ax, ay, bx, by, ax, ay, px, py) <= 0) {
+        return std::hypot(px - ax, py - ay);
     }
-    if (dot >= abLenSq) {
-        const double bpx = px - bx;
-        const double bpy = py - by;
-        return bpx * bpx + bpy * bpy;
+    if (dot2dSign(ax, ay, bx, by, bx, by, px, py) >= 0) {
+        return std::hypot(px - bx, py - by);
     }
-    const double t = dot / abLenSq;
-    const double cx = ax + t * abx;
-    const double cy = ay + t * aby;
-    const double dx = px - cx;
-    const double dy = py - cy;
-    return dx * dx + dy * dy;
+
+    const double area2 = std::abs(orient2d(ax, ay, bx, by, px, py));
+    if (area2 == 0.0) {
+        return 0.0;
+    }
+    const double edgeLen = std::hypot(bx - ax, by - ay);
+    if (!(edgeLen > 0.0)) {
+        return std::hypot(px - ax, py - ay);
+    }
+    return area2 / edgeLen;
 }
 
 // C2 quintic smootherstep on [0, 1] with exact endpoints and zero 1st/2nd derivatives at seams.
 inline double smootherstep01(double t) noexcept {
-    if (t <= 0.0) {
+    if (!(t > 0.0)) {
         return 0.0;
     }
     if (t >= 1.0) {
@@ -182,7 +401,7 @@ inline double smootherstep01(double t) noexcept {
 }
 
 inline float blendRangeComponent(float atBoundary, float inside, double weight) noexcept {
-    if (weight <= 0.0 || atBoundary == inside) {
+    if (!(weight > 0.0) || atBoundary == inside) {
         return atBoundary;
     }
     if (weight >= 1.0) {
@@ -190,21 +409,70 @@ inline float blendRangeComponent(float atBoundary, float inside, double weight) 
     }
     const double a = static_cast<double>(atBoundary);
     const double b = static_cast<double>(inside);
-    const float value = static_cast<float>((1.0 - weight) * a + weight * b);
+    const double blended = (weight <= 0.5)
+        ? (a + weight * (b - a))
+        : (b - (1.0 - weight) * (b - a));
+    const float value = static_cast<float>(blended);
     const float lo = minVal(atBoundary, inside);
     const float hi = maxVal(atBoundary, inside);
     return clampVal(value, lo, hi);
 }
 
-inline float clampFiniteDistanceToFloat(double distance) noexcept {
-    if (distance <= 0.0) {
+inline bool isValidFogRangePair(float start, float end) noexcept {
+    if (!std::isfinite(start) || !std::isfinite(end) || start < 0.f || !(end > start)) {
+        return false;
+    }
+    const float range = end - start;
+    if (!std::isfinite(range) || !(range > 0.f)) {
+        return false;
+    }
+    const float invRange = 1.f / range;
+    return std::isfinite(invRange) && invRange > 0.f;
+}
+
+inline float clampPositiveDistanceToFloat(double distance) noexcept {
+    if (!(distance > 0.0)) {
         return 0.f;
     }
     const float asFloat = static_cast<float>(distance);
     if (!std::isfinite(asFloat)) {
         return (std::numeric_limits<float>::max)();
     }
+    if (asFloat == 0.f) {
+        return (std::numeric_limits<float>::denorm_min)();
+    }
     return asFloat;
+}
+
+// Exact-sign signed area via Shewchuk expansion accumulation of triangulated fan terms.
+inline double exactPolygonSignedArea(const std::vector<BoundaryPoint2D>& vertices) {
+    const std::size_t n = vertices.size();
+    if (n < 3) {
+        return 0.0;
+    }
+    const double ox = static_cast<double>(vertices[0].x);
+    const double oy = static_cast<double>(vertices[0].y);
+    std::vector<double> twiceArea;
+    twiceArea.reserve(16);
+    for (std::size_t i = 1; i + 1 < n; ++i) {
+        double tri[16];
+        const int triLen = orient2dExpansion(
+            ox, oy,
+            static_cast<double>(vertices[i].x), static_cast<double>(vertices[i].y),
+            static_cast<double>(vertices[i + 1].x), static_cast<double>(vertices[i + 1].y),
+            tri);
+        for (int k = 0; k < triLen; ++k) {
+            growExpansionVec(twiceArea, tri[k]);
+        }
+        if (twiceArea.size() > 32) {
+            compressExpansionVec(twiceArea);
+        }
+    }
+    compressExpansionVec(twiceArea);
+    if (twiceArea.empty()) {
+        return 0.0;
+    }
+    return 0.5 * estimateCompressedExpansion(twiceArea.data(), static_cast<int>(twiceArea.size()));
 }
 
 } // namespace boundary_fog
@@ -227,6 +495,9 @@ inline void validateBoundaryFogRange(const BoundaryFogRange& range, const char* 
     }
     if (!(range.fogEnd > range.fogStart)) {
         throw std::invalid_argument(prefix + " fogEnd must be greater than fogStart");
+    }
+    if (!detail::boundary_fog::isValidFogRangePair(range.fogStart, range.fogEnd)) {
+        throw std::invalid_argument(prefix + " fog distance range and inverse range must be finite and positive");
     }
     if (range.farClip < range.fogEnd) {
         throw std::invalid_argument(prefix + " farClip must be greater than or equal to fogEnd");
@@ -278,8 +549,8 @@ inline double validateBoundaryPolygon(const std::vector<BoundaryPoint2D>& vertic
         const BoundaryPoint2D& b = vertices[(i + 1 == n) ? 0 : (i + 1)];
         const double dx = static_cast<double>(b.x) - static_cast<double>(a.x);
         const double dy = static_cast<double>(b.y) - static_cast<double>(a.y);
-        const double lenSq = dx * dx + dy * dy;
-        if (!(lenSq > 0.0) || !std::isfinite(lenSq) || !std::isfinite(static_cast<float>(std::sqrt(lenSq)))) {
+        const double edgeLen = std::hypot(dx, dy);
+        if (!(edgeLen > 0.0) || !std::isfinite(edgeLen) || !std::isfinite(static_cast<float>(edgeLen))) {
             throw std::invalid_argument("zone boundary polygon edge length must be positive and finite");
         }
     }
@@ -289,14 +560,17 @@ inline double validateBoundaryPolygon(const std::vector<BoundaryPoint2D>& vertic
         const BoundaryPoint2D& a = vertices[i];
         const BoundaryPoint2D& b = vertices[(i + 1) % n];
         const BoundaryPoint2D& c = vertices[(i + 2) % n];
-        const double ux = static_cast<double>(b.x) - static_cast<double>(a.x);
-        const double uy = static_cast<double>(b.y) - static_cast<double>(a.y);
-        const double vx = static_cast<double>(c.x) - static_cast<double>(b.x);
-        const double vy = static_cast<double>(c.y) - static_cast<double>(b.y);
-        const double cross = ux * vy - uy * vx;
-        const double dot = ux * vx + uy * vy;
-        if (cross == 0.0 && dot <= 0.0) {
-            throw std::invalid_argument("zone boundary polygon contains a folded collinear edge");
+        const int orient = detail::boundary_fog::orient2dSign(
+            static_cast<double>(a.x), static_cast<double>(a.y),
+            static_cast<double>(b.x), static_cast<double>(b.y),
+            static_cast<double>(c.x), static_cast<double>(c.y));
+        if (orient == 0) {
+            const bool forward = (a.x != b.x)
+                ? ((b.x > a.x) == (c.x > b.x))
+                : ((b.y > a.y) == (c.y > b.y));
+            if (!forward) {
+                throw std::invalid_argument("zone boundary polygon contains a folded collinear edge");
+            }
         }
     }
 
@@ -315,19 +589,7 @@ inline double validateBoundaryPolygon(const std::vector<BoundaryPoint2D>& vertic
         }
     }
 
-    const double ox = static_cast<double>(vertices[0].x);
-    const double oy = static_cast<double>(vertices[0].y);
-    double twiceArea = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t j = (i + 1 == n) ? 0 : (i + 1);
-        const double x0 = static_cast<double>(vertices[i].x) - ox;
-        const double y0 = static_cast<double>(vertices[i].y) - oy;
-        const double x1 = static_cast<double>(vertices[j].x) - ox;
-        const double y1 = static_cast<double>(vertices[j].y) - oy;
-        twiceArea += x0 * y1 - x1 * y0;
-    }
-
-    const double area = 0.5 * twiceArea;
+    const double area = detail::boundary_fog::exactPolygonSignedArea(vertices);
     if (!std::isfinite(area) || !(std::abs(area) > 0.0)) {
         throw std::invalid_argument("zone boundary polygon must have non-zero finite area");
     }
@@ -368,7 +630,7 @@ public:
         const double py = static_cast<double>(point.y);
         const std::size_t n = vertices_.size();
 
-        double minDistSq = std::numeric_limits<double>::infinity();
+        double minDist = std::numeric_limits<double>::infinity();
         for (std::size_t i = 0; i < n; ++i) {
             const std::size_t j = (i + 1 == n) ? 0 : (i + 1);
             const double ax = static_cast<double>(vertices_[i].x);
@@ -380,19 +642,19 @@ public:
                 return BoundaryDistanceSample{BoundaryRegion::Boundary, 0.f, 0.f};
             }
 
-            const double dSq = detail::boundary_fog::pointToSegmentDistSq(px, py, ax, ay, bx, by);
-            if (dSq < minDistSq) {
-                minDistSq = dSq;
+            const double dist = detail::boundary_fog::pointToSegmentDistance(px, py, ax, ay, bx, by);
+            if (dist < minDist) {
+                minDist = dist;
             }
         }
 
-        if (!(minDistSq > 0.0)) {
+        if (!(minDist > 0.0)) {
             return BoundaryDistanceSample{BoundaryRegion::Boundary, 0.f, 0.f};
         }
 
         bool inside = false;
         if (px >= minX_ && px <= maxX_ && py >= minY_ && py <= maxY_) {
-            int winding = 0;
+            std::int64_t winding = 0;
             for (std::size_t i = 0; i < n; ++i) {
                 const std::size_t j = (i + 1 == n) ? 0 : (i + 1);
                 const double ax = static_cast<double>(vertices_[i].x);
@@ -400,11 +662,11 @@ public:
                 const double bx = static_cast<double>(vertices_[j].x);
                 const double by = static_cast<double>(vertices_[j].y);
                 if (ay <= py) {
-                    if (by > py && detail::boundary_fog::orient2d(ax, ay, bx, by, px, py) > 0.0) {
+                    if (by > py && detail::boundary_fog::orient2dSign(ax, ay, bx, by, px, py) > 0) {
                         ++winding;
                     }
                 } else {
-                    if (by <= py && detail::boundary_fog::orient2d(ax, ay, bx, by, px, py) < 0.0) {
+                    if (by <= py && detail::boundary_fog::orient2dSign(ax, ay, bx, by, px, py) < 0) {
                         --winding;
                     }
                 }
@@ -412,12 +674,11 @@ public:
             inside = (winding != 0);
         }
 
-        const float unsignedDist = detail::boundary_fog::clampFiniteDistanceToFloat(std::sqrt(minDistSq));
+        const float unsignedDist = detail::boundary_fog::clampPositiveDistanceToFloat(minDist);
         if (inside) {
             return BoundaryDistanceSample{BoundaryRegion::Interior, unsignedDist, unsignedDist};
         }
-        const float signedExterior = (unsignedDist == 0.f) ? 0.f : -unsignedDist;
-        return BoundaryDistanceSample{BoundaryRegion::Exterior, signedExterior, 0.f};
+        return BoundaryDistanceSample{BoundaryRegion::Exterior, -unsignedDist, 0.f};
     }
 
 private:
@@ -474,8 +735,16 @@ inline BoundaryViewFogResult evaluateBoundaryViewFog(const BoundaryZonePolygon& 
     float farClip = detail::boundary_fog::blendRangeComponent(
         config.original.farClip, config.custom.farClip, weight);
 
-    if (!(fogEnd > fogStart)) {
-        fogEnd = std::nextafter(fogStart, std::numeric_limits<float>::infinity());
+    if (!detail::boundary_fog::isValidFogRangePair(fogStart, fogEnd)) {
+        const float minValidSpan = std::nextafter(
+            1.f / (std::numeric_limits<float>::max)(),
+            std::numeric_limits<float>::infinity());
+        fogEnd = detail::boundary_fog::maxVal(
+            std::nextafter(fogStart, std::numeric_limits<float>::infinity()),
+            fogStart + minValidSpan);
+        while (!detail::boundary_fog::isValidFogRangePair(fogStart, fogEnd) && std::isfinite(fogEnd)) {
+            fogEnd = std::nextafter(fogEnd, std::numeric_limits<float>::infinity());
+        }
     }
     if (farClip < fogEnd) {
         farClip = fogEnd;
@@ -508,8 +777,10 @@ inline BoundaryWallSample evaluateBoundaryWallOpacity(const BoundaryZonePolygon&
         return sample;
     }
 
-    const double t = static_cast<double>(dist.boundaryDistance) / static_cast<double>(wallFadeWidth);
-    const double opacity = 1.0 - detail::boundary_fog::smootherstep01(t);
+    // Exact identity 1 - S(t) == S(1 - t) avoids cancellation near d == wallFadeWidth.
+    const double widthD = static_cast<double>(wallFadeWidth);
+    const double remaining = (widthD - static_cast<double>(dist.boundaryDistance)) / widthD;
+    const double opacity = detail::boundary_fog::smootherstep01(remaining);
     sample.opacity = detail::boundary_fog::clampVal(static_cast<float>(opacity), 0.f, 1.f);
     return sample;
 }
@@ -525,8 +796,8 @@ inline float evaluateLinearFogOpacity(const FogParams& fog, float viewDistance) 
     if (!fog.enabled) {
         return 0.f;
     }
-    if (fog.start < 0.f || !(fog.end > fog.start)) {
-        throw std::invalid_argument("enabled fog requires 0 <= start < end");
+    if (!detail::boundary_fog::isValidFogRangePair(fog.start, fog.end)) {
+        throw std::invalid_argument("enabled fog requires 0 <= start < end with finite positive inverse range");
     }
     if (viewDistance <= fog.start) {
         return 0.f;
@@ -546,7 +817,8 @@ inline float combineBoundaryFogOpacity(float viewFogOpacity, float wallOpacity) 
     if (!std::isfinite(wallOpacity) || wallOpacity < 0.f || wallOpacity > 1.f) {
         throw std::invalid_argument("wall opacity must be finite and within [0, 1]");
     }
-    return detail::boundary_fog::maxVal(viewFogOpacity, wallOpacity);
+    const float combined = detail::boundary_fog::maxVal(viewFogOpacity, wallOpacity);
+    return (combined == 0.f) ? 0.f : combined;
 }
 
 class BoundaryFogPolicy {
