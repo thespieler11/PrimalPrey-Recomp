@@ -1,5 +1,31 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 110-115: PNG Compare, `27d67a1`)
+
+Targeted Release verification for the PNG compare utility and tests committed in `27d67a1` (`Native/tools/png_compare.cpp`, `Native/tools/png_compare.hpp`, `Native/CMakeLists.txt`, `Native/tests/png_compare_tests.cpp`; Neon `141831` utility, Neon `141834` tests). Neon `141837` runner stays outside git. Logs live at `H:\PP-scratch\native\verify-1215\{110..115}-{arch}-{action}.run`.
+
+Exact command templates (`<arch>` in `{x64, Win32}`):
+- `pc_cfg(<arch>)`: `"C:\Program Files\CMake\bin\cmake.exe" -S H:/PP-lanes/native/Native -B H:/PP-scratch/native/verify-1215/<arch> -G "Visual Studio 17 2022" -A <arch> -DBUILD_TESTING=ON -DPREY_BUILD_VIEWER=ON -DPython3_EXECUTABLE="C:/Program Files/Python311/python.exe" -DPREY_ORACLE_IMAGE=H:/PP-scratch/native/original-1.0.0.1.bin -DPREY_SSS_ROOT=H:/PP-scratch/native/verify-1215/corpus/scripts -DPREY_WAVE_ROOT=H:/PP-scratch/native/verify-1215/corpus/audio -DPREY_CATALOG=H:/PP-scratch/native/verify-1215/corpus/catalog/Dino.cat -DPREY_ZONE_ROOT=H:/PP-scratch/native/verify-1215/corpus/zones -DPREY_MODEL_ROOT=H:/PP-scratch/native/verify-1215/corpus/models`
+- `pc_bld(<arch>)`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/<arch> --config Release --target FrameCompare PngCompareTests -j 8 -- /nodeReuse:false`
+- `pc_tst(<arch>)`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/<arch> -C Release -j 1 -R "^png_compare_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 110 | 2026-12-16 14:23:16 | x64 | configure | `pc_cfg(x64)` | 0 | 0.63 | NOT_GAMING, idle=23.03, RELEASED | CMake configure for `27d67a1` |
+| 111 | 2026-12-16 14:23:20 | x64 | build | `pc_bld(x64)` | 0 | 3.17 | NOT_GAMING, idle=23.11, RELEASED | Release `FrameCompare` + `PngCompareTests` build (`27d67a1`) |
+| 112 | 2026-12-16 14:23:29 | x64 | test | `pc_tst(x64)` | 0 | 0.21 | NOT_GAMING, idle=23.25, RELEASED | Release `png_compare_synthetic` 1/1 (`27d67a1`) |
+| 113 | 2026-12-16 14:23:33 | Win32 | configure | `pc_cfg(Win32)` | 0 | 0.58 | NOT_GAMING, idle=23.32, RELEASED | CMake configure for `27d67a1` |
+| 114 | 2026-12-16 14:23:38 | Win32 | build | `pc_bld(Win32)` | 0 | 2.9 | NOT_GAMING, idle=23.4, RELEASED | Release `FrameCompare` + `PngCompareTests` build (`27d67a1`) |
+| 115 | 2026-12-16 14:23:46 | Win32 | test | `pc_tst(Win32)` | 0 | 0.2 | NOT_GAMING, idle=23.53, RELEASED | Release `png_compare_synthetic` 1/1 (`27d67a1`) |
+
+- **Verified:** Runs `110`–`115` configured, built Release `FrameCompare` and `PngCompareTests`, and passed CTest `png_compare_synthetic` `1/1` on both Release `x64` and Release `Win32` for `27d67a1` (`Native/tools/png_compare.cpp`, `Native/tools/png_compare.hpp`, `Native/CMakeLists.txt`, `Native/tests/png_compare_tests.cpp`), all exit `0` and `RELEASED`.
+- **Not verified:** `FrameCompare` CLI was built but not separately invoked; no real captures compared, no full CTest suite rerun, no viewer/game launch and no runtime parity this turn.
+- **Assumptions:** Neon `141837` runner stays outside git; `27d67a1` commit/file metadata, Neon `141831` (utility) / `141834` (tests) / `141837` (runner) attribution, CTest `1/1` counts per arch and `91%` usage reflect Codex handoff alongside the read `.run` logs (`110`–`115`).
+- **Usage:** Weekly Codex usage **91%** latest.
+- **Next:** Compare independent PNG pair.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 104-109: Image Metrics, `39df918`)
 
 Targeted Release verification for image metrics committed in `39df918` (`Native/core/image_metrics.hpp`, `Native/tests/image_metrics_tests.cpp`, `Native/CMakeLists.txt`; Neon `140908` metrics, Neon `140911` tests). Neon `140923` private runner stays outside git. Logs live at `H:\PP-scratch\native\verify-1215\{104..109}-{arch}-{action}.run`.
