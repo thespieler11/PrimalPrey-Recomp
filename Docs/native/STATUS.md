@@ -1,5 +1,28 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 116-118: Boundary Render, `88d5b49`)
+
+Targeted Release x64 verification for per-pass optional caller polygon boundary rendering (max `4096`) and WARP tests committed in `88d5b49` (`Native/renderer/d3d11.cpp`, `Native/renderer/d3d11.hpp`, `Native/renderer/scene_shaders.hpp`, `Native/tests/boundary_render_tests.cpp`, `Native/CMakeLists.txt`; Neon `142650` renderer, Neon `142653` tests). Neon `142656` runner stays outside git. Logs live at `H:\PP-scratch\native\verify-1215\{116..118}-x64-{action}.run`.
+
+Exact commands (`x64`):
+- `br_cfg`: `"C:\Program Files\CMake\bin\cmake.exe" -S H:/PP-lanes/native/Native -B H:/PP-scratch/native/verify-1215/x64 -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON -DPREY_BUILD_VIEWER=ON -DPython3_EXECUTABLE="C:/Program Files/Python311/python.exe" -DPREY_ORACLE_IMAGE=H:/PP-scratch/native/original-1.0.0.1.bin -DPREY_SSS_ROOT=H:/PP-scratch/native/verify-1215/corpus/scripts -DPREY_WAVE_ROOT=H:/PP-scratch/native/verify-1215/corpus/audio -DPREY_CATALOG=H:/PP-scratch/native/verify-1215/corpus/catalog/Dino.cat -DPREY_ZONE_ROOT=H:/PP-scratch/native/verify-1215/corpus/zones -DPREY_MODEL_ROOT=H:/PP-scratch/native/verify-1215/corpus/models`
+- `br_bld`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`
+- `br_tst`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 116 | 2026-12-16 14:33:32 | x64 | configure | `br_cfg` | 0 | 0.74 | NOT_GAMING, idle=33.31, RELEASED | CMake configure for `88d5b49` |
+| 117 | 2026-12-16 14:33:37 | x64 | build | `br_bld` | 0 | 3.58 | NOT_GAMING, idle=33.39, RELEASED | Release `BoundaryRenderTests` build (`88d5b49`) |
+| 118 | 2026-12-16 14:33:46 | x64 | test | `br_tst` | 0 | 0.18 | NOT_GAMING, idle=33.54, RELEASED | Release `boundary_render_synthetic` 1/1, 7/7 WARP checks (`88d5b49`) |
+
+- **Verified:** Runs `116`–`118` configured, built Release `BoundaryRenderTests`, and passed CTest `boundary_render_synthetic` `1/1` (`7/7` WARP checks) on Release `x64` for `88d5b49` (`Native/renderer/d3d11.cpp`, `Native/renderer/d3d11.hpp`, `Native/renderer/scene_shaders.hpp`, `Native/tests/boundary_render_tests.cpp`, `Native/CMakeLists.txt`), all exit `0` and `RELEASED`, covering per-pass optional caller polygon (max `4096`).
+- **Not verified:** No real maps, stock values, sky, hardware GPU, captures, or full CTest suite verified this turn; no viewer/game launch and no runtime parity claimed.
+- **Assumptions:** Neon `142656` runner stays outside git; `88d5b49` commit/file metadata, Neon `142650` (renderer) / `142653` (tests) / `142656` (runner) attribution, per-pass optional caller polygon max `4096`, `1/1` CTest and `7/7` WARP check counts, and `91%` usage reflect Codex handoff alongside the read `.run` logs (`116`–`118`).
+- **Usage:** Weekly Codex usage **91%** latest.
+- **Next:** Verify caller integration on original scenes.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 110-115: PNG Compare, `27d67a1`)
 
 Targeted Release verification for the PNG compare utility and tests committed in `27d67a1` (`Native/tools/png_compare.cpp`, `Native/tools/png_compare.hpp`, `Native/CMakeLists.txt`, `Native/tests/png_compare_tests.cpp`; Neon `141831` utility, Neon `141834` tests). Neon `141837` runner stays outside git. Logs live at `H:\PP-scratch\native\verify-1215\{110..115}-{arch}-{action}.run`.
