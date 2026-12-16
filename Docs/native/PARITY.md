@@ -1,5 +1,33 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (diagnostic fog stills & terrain outline fallback, runs 126-141)
+
+- **Commands (exact, factored)**: `V` = `H:\PP-scratch\native\verify-1215`, `Vf` = `H:/PP-scratch/native/verify-1215`, `C` = `H:\PP-scratch\native\captures`; `<z>` in `{13,24}`, `<m>` in `{interior,edge}`. `bld(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build <Vf>/x64 --config Release -j 8 -- /nodeReuse:false` (`136-x64-build.run`); `still(x64,<z>,<m>)` = `"<V>\x64\Release\PreyZoneCapture.exe" "<V>\corpus\zones\cretaceous<z>.zon" "<V>\stx" "<V>\corpus\catalog\Dino.cat" "<C>\fog-terrain<z>-<m>.png" --scope "<V>\scope.txt" --fog-view <m>` (`137-x64-still.run`); `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir <Vf>/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V` (`141-x64-test.run`). Logs: `<V>\{126..141}-x64-{still,build,test}.run`.
+- **Runs & outcomes** (`x64`, Release, all `NOT_GAMING`, `ACQUIRED`, `RELEASED`; commit `fdee4e0` `Native/renderer/still_boundary.hpp`, `Native/renderer/zone_capture.cpp`):
+
+| ID | Time (-06:00) | Action | Command | Exit | s | Idle | Outcome |
+| --- | --- | --- | --- | ---: | ---: | ---: | --- |
+| 126 | 15:51:33 | still | `still(x64,13,interior)` | 1 | 0.32 | 21.82 | Failed: missing closed wall loop |
+| 127 | 15:51:42 | still | `still(x64,24,interior)` | 1 | 0.28 | 21.97 | Failed: missing closed wall loop |
+| 128 | 15:56:06 | build | `bld(x64)` | 0 | 3.81 | 26.38 | Release x64 build |
+| 129 | 15:56:21 | still | `still(x64,13,interior)` | 1 | 1.14 | 26.63 | Failed: missing closed wall loop |
+| 130 | 15:56:37 | still | `still(x64,24,interior)` | 1 | 1.14 | 26.89 | Failed: missing closed wall loop |
+| 131 | 16:03:25 | build | `bld(x64)` | 0 | 4.13 | 33.7 | Release x64 build |
+| 132 | 16:03:38 | still | `still(x64,13,interior)` | 0 | 0.66 | 33.91 | First diagnostic still (`13` interior) |
+| 133 | 16:03:51 | still | `still(x64,13,edge)` | 0 | 0.64 | 34.12 | First diagnostic still (`13` edge) |
+| 134 | 16:03:58 | still | `still(x64,24,interior)` | 0 | 0.68 | 34.23 | First diagnostic still (`24` interior) |
+| 135 | 16:04:04 | still | `still(x64,24,edge)` | 0 | 0.64 | 34.35 | First diagnostic still (`24` edge) |
+| 136 | 17:04:32 | build | `bld(x64)` | 0 | 4.38 | 5.72 | Release x64 rebuild (`fdee4e0`) |
+| 137 | 17:04:56 | still | `still(x64,13,interior)` | 0 | 0.77 | 6.13 | Improved still (`fdee4e0`), mean brightness 130.58 |
+| 138 | 17:05:04 | still | `still(x64,13,edge)` | 0 | 0.75 | 6.26 | Improved still (`fdee4e0`), mean brightness 173.50 |
+| 139 | 17:05:11 | still | `still(x64,24,interior)` | 0 | 0.72 | 6.38 | Improved still (`fdee4e0`), mean brightness 137.25 |
+| 140 | 17:05:19 | still | `still(x64,24,edge)` | 0 | 0.69 | 6.5 | Improved still (`fdee4e0`), mean brightness 173.57 |
+| 141 | 17:05:42 | test | `tst_bnd(x64)` | 0 | 0.24 | 6.9 | `boundary_render_synthetic` 1/1, WARP 11/11 (`fdee4e0`) |
+
+- **Verified**: Codex-verified Release x64 runs `126`-`141` (all `RELEASED`): `126`/`127`/`129`/`130` failed missing closed wall loop, `128`/`131` builds and `132`-`135` first diagnostic stills passed, `136` rebuild passed (`fdee4e0`), `137`-`140` four improved PNG stills passed at `H:\PP-scratch\native\captures\fog-terrain{13,24}-{interior,edge}.png` (mean brightness `130.58`, `173.50`, `137.25`, `173.57` respectively; 341-vertex terrain outline fallback excluding `3512` water triangles by centroid and `7394` transparent triangles = `10906` excluded / `32900` visible), and `141` passed `boundary_render_synthetic` (`1/1`, WARP `11/11`).
+- **Not verified**: No verified collision wall, no verified original fog values or sky parameters (illustrative scale-relative ranges only), no visual or runtime parity against the original game, no hardware GPU test run for `boundary_render_synthetic`, no Win32 build/test, and no full CTest suite (last full green runs remain `95` x64 49/49 and `97` Win32 48/48).
+- **Assumptions**: `fdee4e0` metadata, missing-closed-wall-loop failure cause, `3512`/`7394` exclusion split (summing to logged `10906`), and usage `91%` start/end reflect Codex handoff alongside `.run` logs `126`-`141` and `.out` logs `137`-`141`; next step is original fog evidence.
+
 ## Checkpoint | 2026-12-16 (mesh boundary extraction & fog views, runs 124-125)
 
 - **Commands (exact)**: `bld(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Logs: `H:\PP-scratch\native\verify-1215\{124-x64-build,125-x64-test}.run`.
