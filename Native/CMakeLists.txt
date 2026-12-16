@@ -107,5 +107,14 @@ if(BUILD_TESTING)
             --image "${PREY_ORACLE_IMAGE}"
             --vectors "${CMAKE_CURRENT_BINARY_DIR}/start-height-vectors.bin")
         set_tests_properties(start_height_compare PROPERTIES FIXTURES_REQUIRED prey_start_height_vectors TIMEOUT 60)
+        add_executable(PreyMotionVectors tests/motion_vectors.cpp)
+        target_link_libraries(PreyMotionVectors PRIVATE PreyCore)
+        add_test(NAME motion_vectors COMMAND PreyMotionVectors)
+        set_tests_properties(motion_vectors PROPERTIES FIXTURES_SETUP prey_motion_vectors TIMEOUT 60)
+        add_test(NAME motion_compare COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/check_motion.py"
+            --image "${PREY_ORACLE_IMAGE}"
+            --vectors "${CMAKE_CURRENT_BINARY_DIR}/motion-vectors.bin")
+        set_tests_properties(motion_compare PROPERTIES FIXTURES_REQUIRED prey_motion_vectors TIMEOUT 60)
     endif()
 endif()
