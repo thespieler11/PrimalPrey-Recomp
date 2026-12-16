@@ -31,6 +31,25 @@ struct ZoneMap {
         std::array<unsigned, 3> vertices;
         std::vector<unsigned> layers;
     };
+    struct Record20 {
+        std::size_t offset = 0;                       // record start in file
+        std::uint8_t byte00 = 0;                      // record +00, loader struct +00
+        std::uint16_t word01 = 0;                     // record +01, loader struct +02
+        std::array<std::uint32_t, 3> dwords03{};      // record +03, +07, +0B; struct +04, +08, +0C
+        std::array<std::uint8_t, 3> bytes0F{};        // record +0F, +10, +11; struct +14, +15, +16
+        std::vector<std::string> strings;             // u8 count at +12 (struct +17), u16-prefixed strings at +13
+        std::size_t tailOffset = 0;                   // start of 19-byte tail after strings
+        std::array<std::uint32_t, 3> tailDwords00{};  // tail +00, +04, +08; struct +1C, +20, +24
+        std::array<std::uint8_t, 3> tailBytes0C{};    // tail +0C, +0D, +0E; struct +28, +29, +2A
+        std::uint32_t tailDword0F = 0;                // tail +0F; struct +2C
+    };
+    struct Record21 {
+        std::size_t offset = 0;                       // record start in file
+        std::uint32_t dword00 = 0;                    // record +00, loader struct +00
+        std::string text;                             // u16-prefixed string at +04, loader struct +04
+        std::size_t tailOffset = 0;                   // start of 12-byte tail after text
+        std::array<std::uint32_t, 3> tailDwords00{};  // tail +00, +04, +08; struct +08, +0C, +10
+    };
     struct Crossing { unsigned face, code; double y; };
 
     Zone header;
@@ -42,6 +61,8 @@ struct ZoneMap {
     std::vector<std::string> textures;
     std::vector<Vertex> vertices;
     std::vector<std::vector<unsigned>> cells; // z * width + x
+    std::vector<Record20> records20;
+    std::vector<Record21> records21;
     std::vector<Triangle> triangles;
 
     explicit ZoneMap(Reader& reader);

@@ -17,6 +17,41 @@ void skipPairs(Reader& r) {
         r.take(key + value);
     }
 }
+
+struct BoundedSlice {
+    Reader& r;
+    std::size_t end;
+
+    std::size_t remaining() const noexcept { return end - r.pos; }
+
+    void need(std::size_t bytes, const char* msg) const {
+        require(bytes <= remaining(), msg);
+    }
+
+    std::uint8_t u8(const char* msg) {
+        need(1, msg);
+        return r.get<std::uint8_t>();
+    }
+
+    std::uint16_t u16(const char* msg) {
+        need(2, msg);
+        return r.get<std::uint16_t>();
+    }
+
+    std::uint32_t u32(const char* msg) {
+        need(4, msg);
+        return r.get<std::uint32_t>();
+    }
+
+    std::string cstr(std::size_t reserveAfter, const char* truncMsg, const char* nulMsg) {
+        require(reserveAfter <= remaining() && 2 <= remaining() - reserveAfter, truncMsg);
+        const std::size_t len = r.get<std::uint16_t>();
+        require(reserveAfter <= remaining() && len <= remaining() - reserveAfter, truncMsg);
+        std::string value(r.take(len), len);
+        require(value.find('\0') == std::string::npos, nulMsg);
+        return value;
+    }
+};
 } // namespace
 
 ZoneMap::ZoneMap(Reader& r) : header(r) {
@@ -127,10 +162,81 @@ ZoneMap::ZoneMap(Reader& r) : header(r) {
             }
             break;
         }
-        case 20:
-        case 21:
-            r.take(declared); // Bounded but not decoded. Retain the section offsets.
+        case 20: {
+            // Loader span 00533220..005335D3: u8 record count, then per record
+            // 19-byte prefix, u8-counted u16-prefixed C-strings, and 19-byte tail.
+            require(declared <= r.bytes.size() - begin, "truncated zone section 20");
+            BoundedSlice slice{r, begin + declared};
+            constexpr std::size_t kMinRecord20 = 38;
+            constexpr std::size_t kTail20 = 19;
+            const unsigned count = slice.u8("truncated zone section 20 count");
+            slice.need(std::size_t(count) * kMinRecord20,
+                       "zone section 20 count exceeds declared length");
+            records20.reserve(count);
+            for (unsigned i = 0; i < count; ++i) {
+                const std::size_t remainingRecords = std::size_t(count - 1u - i) * kMinRecord20;
+                slice.need(kMinRecord20 + remainingRecords, "truncated zone section 20 record");
+                Record20 entry{};
+                entry.offset = r.pos;
+                entry.byte00 = slice.u8("truncated zone section 20 prefix");
+                entry.word01 = slice.u16("truncated zone section 20 prefix");
+                for (auto& value : entry.dwords03) {
+                    value = slice.u32("truncated zone section 20 prefix");
+                }
+                for (auto& value : entry.bytes0F) {
+                    value = slice.u8("truncated zone section 20 prefix");
+                }
+                const unsigned stringCount = slice.u8("truncated zone section 20 string count");
+                slice.need(std::size_t(stringCount) * 2u + kTail20 + remainingRecords,
+                           "zone section 20 string count exceeds declared length");
+                entry.strings.reserve(stringCount);
+                for (unsigned j = 0; j < stringCount; ++j) {
+                    const std::size_t afterString =
+                        std::size_t(stringCount - 1u - j) * 2u + kTail20 + remainingRecords;
+                    entry.strings.push_back(slice.cstr(
+                        afterString, "truncated zone section 20 string",
+                        "embedded NUL in zone section 20 string"));
+                }
+                entry.tailOffset = r.pos;
+                for (auto& value : entry.tailDwords00) {
+                    value = slice.u32("truncated zone section 20 tail");
+                }
+                for (auto& value : entry.tailBytes0C) {
+                    value = slice.u8("truncated zone section 20 tail");
+                }
+                entry.tailDword0F = slice.u32("truncated zone section 20 tail");
+                records20.push_back(std::move(entry));
+            }
             break;
+        }
+        case 21: {
+            // Loader span 005335D3..005337CD: u8 record count, then per record
+            // u32, u16-prefixed C-string, and three u32 tail fields.
+            require(declared <= r.bytes.size() - begin, "truncated zone section 21");
+            BoundedSlice slice{r, begin + declared};
+            constexpr std::size_t kMinRecord21 = 18;
+            constexpr std::size_t kTail21 = 12;
+            const unsigned count = slice.u8("truncated zone section 21 count");
+            slice.need(std::size_t(count) * kMinRecord21,
+                       "zone section 21 count exceeds declared length");
+            records21.reserve(count);
+            for (unsigned i = 0; i < count; ++i) {
+                const std::size_t remainingRecords = std::size_t(count - 1u - i) * kMinRecord21;
+                slice.need(kMinRecord21 + remainingRecords, "truncated zone section 21 record");
+                Record21 entry{};
+                entry.offset = r.pos;
+                entry.dword00 = slice.u32("truncated zone section 21 prefix");
+                entry.text = slice.cstr(
+                    kTail21 + remainingRecords, "truncated zone section 21 string",
+                    "embedded NUL in zone section 21 string");
+                entry.tailOffset = r.pos;
+                for (auto& value : entry.tailDwords00) {
+                    value = slice.u32("truncated zone section 21 tail");
+                }
+                records21.push_back(std::move(entry));
+            }
+            break;
+        }
         case 22:
             require(declared == 0 && r.dword() == 0, "nonempty zone section 22");
             measuredExtra = 4;

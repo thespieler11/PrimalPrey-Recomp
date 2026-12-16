@@ -2,7 +2,7 @@
 
 ## What the archive check established
 
-[Test-NativeZones.ps1](../../Tools/native/Test-NativeZones.ps1) verified each archived zone against the Lab manifest, checked the loader dispatch entries in the pinned 1.0.0.1 image and walked the sections from header to trailer without fixed map offsets. Each file ended exactly one byte after its final face record. The trailer value was 2 in each case. Types 20 and 21 are still opaque inside their measured spans.
+[Test-NativeZones.ps1](../../Tools/native/Test-NativeZones.ps1) verified each archived zone against the Lab manifest, checked the loader dispatch entries in the pinned 1.0.0.1 image and walked the sections from header to trailer without fixed map offsets. Each file ended exactly one byte after its final face record. The trailer value was 2 in each case. Types 20 and 21 are structurally decoded from their loader handlers (`00533220` and `005335D3`), while scalar/dword semantic roles and float-versus-integer interpretations remain unassigned.
 
 | Map | Bytes | Grid | Step | Vertices | Triangles | Cell links | Layers |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
@@ -90,15 +90,51 @@ Each block starts with u8 type, zero u8 and a u32 declared length. The relation 
 | 15 | 00532C56 | u16 texture count and strings. The declared length exceeds the payload by two. The hunts have 13 names each and the gallery has 14. |
 | 16 | 00532CF7 | u32 vertex count, six binary32 values per vertex. The last three have no assigned semantics yet. |
 | 18 | 0053310B | u32 cell count, then X outer and Z inner. Each list has a u16 count and u32 face IDs. In memory the list index is Z × width + X. |
-| 20 | 00533220 | Opaque 573-byte payload in all three maps. |
-| 21 | 005335D3 | Opaque 98-byte payload in the first hunt and one byte in the other two maps. |
+| 20 | 00533220 | u8 record count, then per record: 19-byte prefix (u8, u16, three 4-byte fields, three u8, u8 string count), u16-prefixed C-strings, and 19-byte tail (three 4-byte fields, three u8, one 4-byte field). Observed length is 573 bytes in all three maps. |
+| 21 | 005335D3 | u8 record count, then per record: 4-byte field, u16-prefixed C-string, and three 4-byte tail fields. Observed length is 98 bytes in the first hunt and one byte (zero count) in the other two maps. |
 | 22 | 005337CD | Declares zero, consumes a zero u32 count. |
 | 23 | 00533AE3 | u32 face count, then 28 fixed bytes per triangle and 29 per layer. Declared length exceeds the payload by exactly two bytes per layer. |
 
 For type 23, each triangle has two leading bytes, u32 corner count of three, three pairs of u32 vertex ID and three opaque bytes, then a u8 layer count. A layer is u16 texture ID and 27 opaque bytes. The excess is 211,314 bytes per hunt and 15,578 bytes in the gallery. Using the recorded length directly would mark all three files as truncated. The final one-byte trailer falls outside this calculation.
 
+## Sections 20 and 21 structure
+
+Loader spans `00533220..005335D3` (type 20) and `005335D3..005337CD` (type 21) establish the record counts, byte widths, string layouts and in-memory container targets. Both handlers copy 32-bit fields through integer registers without floating-point instructions, so the C++ reader stores them as raw `uint32_t` with recorded file offsets rather than assuming float or integer roles.
+
+### Type 20 (`00533220..005335D3`)
+
+At entry (`00533220..00533229`), the handler resets the array at `this + 0x40120` via `00535CD0`. It then reads a single `u8` record count (`00533249`, masked with `0xFF` at `0053325D`) and exits immediately when zero (`00533262`). Before the loop, `00533268` zeroes in-memory struct offset `+0x10`, which is not read from the file. Each iteration reads a 19-byte fixed prefix, a `u8`-counted array of `u16`-prefixed strings and a 19-byte fixed tail (minimum 38 bytes per record), then grows `[ebx + 0x40120]` via `00535CD0` (`005335A1`) and copies 48 (`0x30`) bytes (`005335BC..005335C2`).
+
+| File displacement | Width | Loader struct offset | Loader evidence (VA) |
+| --- | --- | --- | --- |
+| prefix +0 | u8 | +00 | `0053328F..00533295` |
+| prefix +1 | u16 | +02 | `005332B6..005332BF` |
+| prefix +3, +7, +11 | 3 × 4 bytes | +04, +08, +0C | `005332E1..0053333B` |
+| (not in file) | 4 bytes | +10 | zeroed once at `00533268` |
+| prefix +15, +16, +17 | 3 × u8 | +14, +15, +16 | `0053335A..005333AA` |
+| prefix +18 | u8 string count `M` | +17 | `005333C9..005333DD` |
+| prefix +19 | `M` strings (`u16` len + bytes) | +18 (`char**`) | allocates `M*4` at `005333F2`; per string reads `u16` at `0053342C`, allocates `len+1` at `0053343F`, reads bytes via `00533459`, writes NUL at `00533469` |
+| tail +0, +4, +8 | 3 × 4 bytes | +1C, +20, +24 | `00533494..005334EE` |
+| tail +12, +13, +14 | 3 × u8 | +28, +29, +2A | `0053350D..0053355D` |
+| tail +15 | 4 bytes | +2C | `0053357E..00533594` (stored after `push -1` at `00533587`) |
+
+Because each string is allocated with `len + 1` bytes and NUL-terminated at `buf[len]` (`00533469`), `ZoneMap` rejects embedded NUL bytes inside section 20 strings and limits every read to the declared section length. Determining whether the seven 4-byte fields are binary32 floats or integers and assigning semantic roles requires callers reading `[ebx + 0x40120]` and helper `00535CD0`.
+
+### Type 21 (`005335D3..005337CD`)
+
+At entry (`005335D3..005335DE`), the handler resets the array at `this + 0x40134` via `00535E40`. It reads a single `u8` record count (`005335FE`, masked with `0xFF` at `00533612`) and exits when zero (`00533617`), consuming exactly one byte (matching the 1-byte declared span in `cretaceous24.zon` and `trophy_gallery.ZON`). Each iteration constructs a local string (`00533628` -> `005735A0`), reads a 4-byte prefix, a `u16`-prefixed string (minimum 18 bytes per record) and three 4-byte tail fields, zero-initializes outgoing struct fields `+0x14` and `+0x18` (`0053374B`, `00533756`), passes the 28-byte (`0x1C`) record by value to `00535300` (`005337A0`) and destroys the local string (`005337B4` -> `005737F0`).
+
+| File displacement | Width | Loader struct offset | Loader evidence (VA) |
+| --- | --- | --- | --- |
+| prefix +0 | 4 bytes | +00 | `0053364F..00533657`, copied at `00533725..00533765` |
+| prefix +4 | `u16` len + bytes | +04 | `00533678..005336B1` (reads into `[esp+0x2EC]` via `00533695`, NUL-terminates at `005336A1`, assigns via `const char*` setter `005741D0`, copy-constructs via `005735B0` at `00533767`) |
+| tail +0, +4, +8 | 3 × 4 bytes | +08, +0C, +10 | `005336D0..00533787` |
+| (not in file) | 2 × 4 bytes | +14, +18 | zeroed at `0053374B..0053379D` |
+
+Because `005336A1..005336B1` NUL-terminates the buffer and passes `const char*` to `005741D0`, `ZoneMap` rejects embedded NUL bytes inside section 21 strings and bounds every read to the declared section length without using a fixed stack buffer. The exact capacity of the original stack buffer at `[esp + 0x2EC]` is not established by this span alone. Assigning float-versus-integer types and roles to the four 4-byte fields requires consumer sites reading `[ebx + 0x40134]` and helpers `00535E40` and `00535300`.
+
 ## Remaining work
 
-[The C++ reader](../../Native/core/zone.cpp) retains section and record offsets, reads the common counts, checks indices and exposes all surface crossings. On 2026-12-15 `zone_corpus` passed across all 3 maps in the 14/14 Release Win32 and x64 CTest runs using manifest-verified private files, recorded in [PARITY.md](PARITY.md). These are reader results only, and neither the static check nor CTest launched a viewer or checked visual output, ground height or collision. The type 5 tails, type 7 and 10 semantics, placement selection, vertex extras, types 20 and 21, face color and layer data remain partly or wholly opaque. See [the placement notes](../../staged/graphics/hunt_placements.py) for earlier type 12 and 13 analysis.
+[The C++ reader](../../Native/core/zone.cpp) retains section and record offsets, reads the common counts, decodes sections 20 and 21 into `ZoneMap::records20` and `ZoneMap::records21` with strict section-length bounds, checks indices and exposes all surface crossings. `Native/tests/zone_extra_tests.cpp` adds `zone_extra_synthetic` and (when `PREY_ZONE_ROOT` is set) `zone_extra_corpus` for bounded/malformed and corpus validation. On 2026-12-15 `zone_corpus` passed across all 3 maps in the 14/14 Release Win32 and x64 CTest runs using manifest-verified private files, recorded in [PARITY.md](PARITY.md). These are reader results only, and neither the static check nor CTest launched a viewer or checked visual output, ground height or collision. The type 5 tails, type 7 and 10 semantics, placement selection, vertex extras, type 20 and 21 scalar/dword field roles, face color and layer data remain partly or wholly unassigned. See [the placement notes](../../staged/graphics/hunt_placements.py) for earlier type 12 and 13 analysis.
 
 For static reproduction, use `Tools/native/Test-NativeZones.ps1 -Archive <private Lab ZIP> -Manifest <matching JSON> -ScratchImage <pinned .bin>`. On a cleared host, configure `PREY_ZONE_ROOT` with a directory of the three private, hash-checked zone copies for the `zone_corpus` CTest. To verify the isolated start-height selection, build `PreyStartHeightTests` and run `ctest --test-dir <build> -C Release -R "^start_height_" --output-on-failure` (configuring `-DPREY_ORACLE_IMAGE=<pinned .bin>` to enable `start_height_vectors` and `start_height_compare`).
