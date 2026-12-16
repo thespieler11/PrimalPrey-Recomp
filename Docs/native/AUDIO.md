@@ -20,7 +20,7 @@ The nested LIST walk counted 291 INFO fields. All 194 odd-sized fields include a
 
 The [C++ reader](../../Native/core/wave.hpp) consumes a single RIFF record from the current cursor. The caller retains the input bytes. Sample counts use 64-bit arithmetic. A compressed last block contributes `samplesPerBlock - excessFrames`. Empty data, partial blocks, duplicate known chunks, missing in-list padding and impossible fact lengths are rejected. Data, INFO entries and optional metadata remain spans. The reader does not decompress samples or open an audio device.
 
-The queued [synthetic tests](../../Native/tests/wave_tests.cpp) include back-to-back records, every truncated prefix of a PCM record, invalid chunk lengths, mixed padding, optional metadata and final-block trimming. Setting `PREY_WAVE_ROOT` adds a separate private corpus test. Neither C++ test has run here.
+The [synthetic tests](../../Native/tests/wave_tests.cpp) cover back-to-back records, every truncated prefix of a PCM record, invalid chunk lengths, mixed padding, optional metadata and final-block trimming. Setting `PREY_WAVE_ROOT` adds the private `wave_corpus` test. Both `wave_synthetic` and `wave_corpus` passed in the 14/14 Release Win32 and x64 CTest runs on 2026-12-15 using manifest-verified private files, recorded in [PARITY.md](PARITY.md). These are container reader results only.
 
 ## Sound references
 
