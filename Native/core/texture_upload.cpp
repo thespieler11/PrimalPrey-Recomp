@@ -1,4 +1,5 @@
 #include "core/texture_upload.hpp"
+#include "core/stex_detail.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,164 +10,55 @@
 namespace pp {
 namespace {
 
-constexpr std::uint32_t kMaxStexLevels = 16u;
-constexpr std::size_t kHeaderPrefixOffset = 8u;
-constexpr std::size_t kHeaderPrefixBytes = 8u;
-constexpr std::size_t kHeaderFlagsOffset = 28u;
-constexpr std::size_t kHeaderFlagsBytes = 4u;
-constexpr std::size_t kMinDescriptorBaseOffset = 54u;
-constexpr std::size_t kDescriptorOpaqueBytes = 1104u;
-constexpr std::size_t kMipEntryBytes = 36u;
-constexpr std::size_t kMipEntryOpaqueOffset = 12u;
-constexpr std::size_t kMipEntryOpaqueBytes = 16u;
-
-struct StexFormatInfo {
-    StexFormat format = StexFormat::Rgb888;
-    StexAlphaSemantics alphaSemantics = StexAlphaSemantics::Opaque;
-    std::uint32_t colorBytesPerPixel = 3u;
-    bool hasAlpha = false;
-};
-
-struct EvaluatedStexMip {
-    std::uint64_t colorByteSize = 0;
-    std::uint64_t alphaByteSize = 0;
-    bool dimensionsValid = false;
-    bool rowStrideValid = false;
-    bool colorSpanValid = false;
-    bool alphaSpanValid = false;
-    bool colorAlphaOverlap = false;
-
-    bool matchesCachedFlags(const StexMipEntry& entry) const noexcept {
-        return entry.colorByteSize == colorByteSize &&
-               entry.alphaByteSize == alphaByteSize &&
-               entry.dimensionsValid == dimensionsValid &&
-               entry.rowStrideValid == rowStrideValid &&
-               entry.colorSpanValid == colorSpanValid &&
-               entry.alphaSpanValid == alphaSpanValid &&
-               entry.colorAlphaOverlap == colorAlphaOverlap;
-    }
-};
-
 bool isValidTextureMipPolicy(TextureMipPolicy policy) noexcept {
     return policy == TextureMipPolicy::BaseOnly || policy == TextureMipPolicy::DeclaredLevels;
 }
 
-bool isValidFormatAndAlpha(StexFormat format, StexAlphaSemantics alphaSemantics) noexcept {
-    switch (format) {
-        case StexFormat::Rgb888:
-            return alphaSemantics == StexAlphaSemantics::Opaque;
-        case StexFormat::Rgba8888:
-            return alphaSemantics == StexAlphaSemantics::MaskByte8888;
-        case StexFormat::Rgb555:
-            return alphaSemantics == StexAlphaSemantics::Opaque;
-        case StexFormat::Rgba5551:
-            return alphaSemantics == StexAlphaSemantics::MaskByte5551;
+TextureUploadValidation mapEnvelopeStatus(stex_detail::RawValidationStatus status,
+                                          const StexTexture& texture) noexcept {
+    switch (status) {
+        case stex_detail::RawValidationStatus::Ok:
+            return {};
+        case stex_detail::RawValidationStatus::InvalidVersion:
+            return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u, 0u, 0u};
+        case stex_detail::RawValidationStatus::InvalidFormat:
+            return {TextureUploadError::InvalidFormat, 0u, 0u, 0u, 0u, 0u};
+        case stex_detail::RawValidationStatus::InvalidDimensions:
+            return {TextureUploadError::InvalidDimensions, 0u, 0u, 0u,
+                    texture.width, texture.height};
+        default:
+            return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u,
+                    texture.width, texture.height};
     }
-    return false;
 }
 
-bool tryValidateStexFormat(const StexTexture& tex, StexFormatInfo& out) noexcept {
-    if (tex.formatString == "888") {
-        out = {StexFormat::Rgb888, StexAlphaSemantics::Opaque, 3u, false};
-    } else if (tex.formatString == "8888") {
-        out = {StexFormat::Rgba8888, StexAlphaSemantics::MaskByte8888, 3u, true};
-    } else if (tex.formatString == "555") {
-        out = {StexFormat::Rgb555, StexAlphaSemantics::Opaque, 2u, false};
-    } else if (tex.formatString == "5551") {
-        out = {StexFormat::Rgba5551, StexAlphaSemantics::MaskByte5551, 2u, true};
-    } else {
-        return false;
+TextureUploadValidation mapMipStatus(stex_detail::RawValidationStatus status,
+                                     const StexTexture& texture,
+                                     std::uint32_t levelIndex,
+                                     const StexMipEntry& entry) noexcept {
+    switch (status) {
+        case stex_detail::RawValidationStatus::Ok:
+            return {};
+        case stex_detail::RawValidationStatus::MipLevelIndexMismatch:
+            return {TextureUploadError::InvalidMipIndex, levelIndex, 0u, 0u,
+                    entry.width, entry.height};
+        case stex_detail::RawValidationStatus::BaseMipDimensionMismatch:
+            return {TextureUploadError::InvalidMipDimensions, 0u,
+                    texture.width, texture.height,
+                    entry.width, entry.height};
+        case stex_detail::RawValidationStatus::MipDimensionsInvalid:
+        case stex_detail::RawValidationStatus::MipRowStrideInvalid:
+        case stex_detail::RawValidationStatus::MipColorSpanInvalid:
+        case stex_detail::RawValidationStatus::MipAlphaSpanInvalid:
+            return {TextureUploadError::MissingOrInvalidMipSpan, levelIndex, 0u, 0u,
+                    entry.width, entry.height};
+        case stex_detail::RawValidationStatus::MipColorAlphaOverlap:
+            return {TextureUploadError::OverlappingMipSpans, levelIndex, 0u, 0u,
+                    entry.width, entry.height};
+        default:
+            return {TextureUploadError::InvalidSourceTexture, levelIndex, 0u, 0u,
+                    entry.width, entry.height};
     }
-    return tex.format == out.format && tex.alphaSemantics == out.alphaSemantics;
-}
-
-bool spansOverlap(std::uint64_t aOffset, std::uint64_t aSize,
-                  std::uint64_t bOffset, std::uint64_t bSize) noexcept {
-    if (aSize == 0u || bSize == 0u) return false;
-    if (aOffset < bOffset) {
-        return (bOffset - aOffset) < aSize;
-    }
-    return (aOffset - bOffset) < bSize;
-}
-
-bool spanFitsInPostTable(std::uint64_t offset, std::uint64_t size,
-                         std::uint64_t minOffset, std::uint64_t fileSize) noexcept {
-    constexpr std::uint64_t kMaxSizeT =
-        static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
-    if (size == 0u || minOffset > fileSize || fileSize > kMaxSizeT) return false;
-    if (offset < minOffset) return false;
-    if (size > fileSize) return false;
-    return offset <= fileSize - size;
-}
-
-EvaluatedStexMip evaluateStexMip(const StexMipEntry& entry,
-                                 const StexFormatInfo& fmt,
-                                 std::uint64_t minPayloadOffset,
-                                 std::uint64_t payloadLimitBytes) noexcept {
-    EvaluatedStexMip eval{};
-    constexpr std::uint64_t kMaxSizeT =
-        static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
-    if (entry.width > 0u && entry.height > 0u &&
-        entry.width <= kMaxTextureUploadDimension &&
-        entry.height <= kMaxTextureUploadDimension) {
-        const std::uint64_t pixelCount64 =
-            static_cast<std::uint64_t>(entry.width) * static_cast<std::uint64_t>(entry.height);
-        eval.dimensionsValid = pixelCount64 <= kMaxSizeT / 4u;
-    }
-    if (!eval.dimensionsValid) {
-        return eval;
-    }
-
-    const std::uint64_t minRowStride =
-        static_cast<std::uint64_t>(entry.width) *
-        static_cast<std::uint64_t>(fmt.colorBytesPerPixel);
-    eval.rowStrideValid = static_cast<std::uint64_t>(entry.rowStride) >= minRowStride;
-    if (eval.rowStrideValid) {
-        eval.colorByteSize =
-            static_cast<std::uint64_t>(entry.height) *
-            static_cast<std::uint64_t>(entry.rowStride);
-        eval.colorSpanValid = spanFitsInPostTable(
-            entry.colorOffset, eval.colorByteSize, minPayloadOffset, payloadLimitBytes);
-    }
-
-    if (fmt.hasAlpha) {
-        eval.alphaByteSize =
-            static_cast<std::uint64_t>(entry.width) *
-            static_cast<std::uint64_t>(entry.height);
-        eval.alphaSpanValid = spanFitsInPostTable(
-            entry.alphaOffset, eval.alphaByteSize, minPayloadOffset, payloadLimitBytes);
-        if (eval.colorSpanValid && eval.alphaSpanValid) {
-            eval.colorAlphaOverlap = spansOverlap(
-                entry.colorOffset, eval.colorByteSize,
-                entry.alphaOffset, eval.alphaByteSize);
-        }
-    } else {
-        eval.alphaSpanValid = true;
-    }
-    return eval;
-}
-
-bool computeTightRgbaMetrics(std::uint32_t width,
-                             std::uint32_t height,
-                             std::uint32_t& outRowPitch,
-                             std::uint32_t& outSlicePitch) noexcept {
-    if (width == 0u || height == 0u ||
-        width > kMaxTextureUploadDimension ||
-        height > kMaxTextureUploadDimension) {
-        return false;
-    }
-    constexpr std::uint64_t kMaxU32 =
-        static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max());
-    constexpr std::uint64_t kMaxSizeT =
-        static_cast<std::uint64_t>(std::numeric_limits<std::size_t>::max());
-    const std::uint64_t rowPitch64 = static_cast<std::uint64_t>(width) * 4u;
-    const std::uint64_t slicePitch64 = rowPitch64 * static_cast<std::uint64_t>(height);
-    if (rowPitch64 > kMaxU32 || slicePitch64 > kMaxU32 || slicePitch64 > kMaxSizeT) {
-        return false;
-    }
-    outRowPitch = static_cast<std::uint32_t>(rowPitch64);
-    outSlicePitch = static_cast<std::uint32_t>(slicePitch64);
-    return true;
 }
 
 } // namespace
@@ -232,7 +124,7 @@ TextureUploadValidation inspectTextureUploadPlan(const TextureUploadPlan& plan) 
     if (!isValidTextureMipPolicy(plan.mipPolicy)) {
         return {TextureUploadError::InvalidPolicy, 0u, 0u, 0u, 0u, 0u};
     }
-    if (!isValidFormatAndAlpha(plan.sourceFormat, plan.alphaSemantics)) {
+    if (!stex_detail::isValidFormatAndAlpha(plan.sourceFormat, plan.alphaSemantics)) {
         return {TextureUploadError::InvalidFormat, 0u, 0u, 0u, 0u, 0u};
     }
     if (plan.width == 0u || plan.height == 0u ||
@@ -272,20 +164,20 @@ TextureUploadValidation inspectTextureUploadPlan(const TextureUploadPlan& plan) 
                     lvl.width, lvl.height};
         }
 
-        std::uint32_t expectedRowPitch = 0u;
-        std::uint32_t expectedSlicePitch = 0u;
-        if (!computeTightRgbaMetrics(lvl.width, lvl.height, expectedRowPitch, expectedSlicePitch)) {
+        stex_detail::RgbaBufferMetrics expectedRgba{};
+        if (!stex_detail::tryComputeRgbaBufferMetrics(
+                lvl.width, lvl.height, kMaxTextureUploadDimension, expectedRgba)) {
             return {TextureUploadError::InvalidPitchOrSize, levelIndex, expectedW, expectedH,
                     lvl.width, lvl.height};
         }
-        if (lvl.rowPitch != expectedRowPitch ||
-            lvl.slicePitch != expectedSlicePitch ||
-            lvl.rgba.size() != static_cast<std::size_t>(expectedSlicePitch)) {
+        if (lvl.rowPitch != expectedRgba.rowBytes ||
+            lvl.slicePitch != expectedRgba.totalBytes ||
+            lvl.rgba.size() != static_cast<std::size_t>(expectedRgba.totalBytes)) {
             return {TextureUploadError::InvalidPitchOrSize, levelIndex, expectedW, expectedH,
                     lvl.width, lvl.height};
         }
 
-        const std::uint64_t sliceBytes = static_cast<std::uint64_t>(expectedSlicePitch);
+        const std::uint64_t sliceBytes = static_cast<std::uint64_t>(expectedRgba.totalBytes);
         if (sliceBytes > static_cast<std::uint64_t>(kMaxTextureUploadTotalBytes) - totalBytes) {
             return {TextureUploadError::StorageLimitExceeded, levelIndex, expectedW, expectedH,
                     lvl.width, lvl.height};
@@ -316,99 +208,33 @@ TextureUploadValidation inspectStexTextureUpload(
     if (!isValidTextureMipPolicy(policy)) {
         return {TextureUploadError::InvalidPolicy, 0u, 0u, 0u, 0u, 0u};
     }
-    if (texture.version != 1u) {
-        return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u, 0u, 0u};
-    }
 
-    StexFormatInfo fmt{};
-    if (!tryValidateStexFormat(texture, fmt)) {
-        return {TextureUploadError::InvalidFormat, 0u, 0u, 0u, 0u, 0u};
+    stex_detail::FormatSpec fmt{};
+    const stex_detail::RawValidationStatus envelopeStatus =
+        stex_detail::inspectTextureEnvelope(texture, fmt);
+    if (envelopeStatus != stex_detail::RawValidationStatus::Ok) {
+        return mapEnvelopeStatus(envelopeStatus, texture);
     }
-    if (texture.width == 0u || texture.height == 0u ||
-        texture.width > kMaxTextureUploadDimension ||
+    if (texture.width > kMaxTextureUploadDimension ||
         texture.height > kMaxTextureUploadDimension) {
         return {TextureUploadError::InvalidDimensions, 0u, 0u, 0u,
-                texture.width, texture.height};
-    }
-    if (texture.declaredLevels == 0u || texture.declaredLevels > kMaxStexLevels ||
-        texture.mips.size() != texture.declaredLevels) {
-        return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u,
-                texture.width, texture.height};
-    }
-
-    const std::size_t actualBytes = texture.rawBytes.size();
-    if (texture.layout.fileSize != actualBytes ||
-        texture.layout.headerPrefix.offset != kHeaderPrefixOffset ||
-        texture.layout.headerPrefix.size != kHeaderPrefixBytes ||
-        texture.layout.headerFlags.offset != kHeaderFlagsOffset ||
-        texture.layout.headerFlags.size != kHeaderFlagsBytes) {
-        return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u,
-                texture.width, texture.height};
-    }
-    if (texture.formatString.size() >
-            std::numeric_limits<std::size_t>::max() - kMinDescriptorBaseOffset ||
-        texture.layout.descriptorPayload.size != kDescriptorOpaqueBytes ||
-        texture.layout.descriptorPayload.offset <
-            kMinDescriptorBaseOffset + texture.formatString.size()) {
-        return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u,
-                texture.width, texture.height};
-    }
-    if (texture.layout.descriptorPayload.offset > texture.layout.mipTableOffset ||
-        (texture.layout.mipTableOffset - texture.layout.descriptorPayload.offset) <
-            kDescriptorOpaqueBytes + 2u) {
-        return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u,
-                texture.width, texture.height};
-    }
-
-    const std::size_t mipTableBytes = texture.mips.size() * kMipEntryBytes;
-    if (texture.layout.mipTableOffset > texture.layout.mipTableEnd ||
-        (texture.layout.mipTableEnd - texture.layout.mipTableOffset) != mipTableBytes ||
-        texture.layout.mipTableEnd > actualBytes) {
-        return {TextureUploadError::InvalidSourceTexture, 0u, 0u, 0u,
                 texture.width, texture.height};
     }
 
     const std::uint32_t requestedCount =
         (policy == TextureMipPolicy::BaseOnly) ? 1u : texture.declaredLevels;
-    const std::uint64_t minPayloadOffset = static_cast<std::uint64_t>(texture.layout.mipTableEnd);
-    const std::uint64_t payloadLimitBytes = static_cast<std::uint64_t>(actualBytes);
 
-    std::array<std::pair<std::size_t, std::size_t>, kMaxStexLevels * 2u> spans{};
+    std::array<std::pair<std::size_t, std::size_t>, stex_detail::kMaxStexLevels * 2u> spans{};
     std::size_t spanCount = 0u;
 
     for (std::uint32_t i = 0u; i < requestedCount; ++i) {
         const auto& entry = texture.mips[i];
-        if (entry.level != i) {
-            return {TextureUploadError::InvalidMipIndex, i, 0u, 0u,
-                    entry.width, entry.height};
-        }
-        const std::size_t expectedOpaqueOffset =
-            texture.layout.mipTableOffset + static_cast<std::size_t>(i) * kMipEntryBytes +
-            kMipEntryOpaqueOffset;
-        if (entry.opaqueEntryBytes.offset != expectedOpaqueOffset ||
-            entry.opaqueEntryBytes.size != kMipEntryOpaqueBytes) {
-            return {TextureUploadError::InvalidSourceTexture, i, 0u, 0u,
-                    entry.width, entry.height};
-        }
-        if (i == 0u && (entry.width != texture.width || entry.height != texture.height)) {
-            return {TextureUploadError::InvalidMipDimensions, 0u, texture.width, texture.height,
-                    entry.width, entry.height};
-        }
-
-        const EvaluatedStexMip eval =
-            evaluateStexMip(entry, fmt, minPayloadOffset, payloadLimitBytes);
-        if (!eval.matchesCachedFlags(entry)) {
-            return {TextureUploadError::InvalidSourceTexture, i, 0u, 0u,
-                    entry.width, entry.height};
-        }
-        if (!eval.dimensionsValid || !eval.rowStrideValid || !eval.colorSpanValid ||
-            (fmt.hasAlpha && !eval.alphaSpanValid)) {
-            return {TextureUploadError::MissingOrInvalidMipSpan, i, 0u, 0u,
-                    entry.width, entry.height};
-        }
-        if (fmt.hasAlpha && eval.colorAlphaOverlap) {
-            return {TextureUploadError::OverlappingMipSpans, i, 0u, 0u,
-                    entry.width, entry.height};
+        stex_detail::EvaluatedMipEntry eval{};
+        const stex_detail::RawValidationStatus mipStatus =
+            stex_detail::inspectDecodableMipEntry(
+                texture, fmt, static_cast<std::size_t>(i), eval);
+        if (mipStatus != stex_detail::RawValidationStatus::Ok) {
+            return mapMipStatus(mipStatus, texture, i, entry);
         }
 
         const std::size_t colorStart = static_cast<std::size_t>(entry.colorOffset);
@@ -445,13 +271,13 @@ TextureUploadValidation inspectStexTextureUpload(
                     entry.width, entry.height};
         }
 
-        std::uint32_t expectedRowPitch = 0u;
-        std::uint32_t expectedSlicePitch = 0u;
-        if (!computeTightRgbaMetrics(entry.width, entry.height, expectedRowPitch, expectedSlicePitch)) {
+        stex_detail::RgbaBufferMetrics expectedRgba{};
+        if (!stex_detail::tryComputeRgbaBufferMetrics(
+                entry.width, entry.height, kMaxTextureUploadDimension, expectedRgba)) {
             return {TextureUploadError::InvalidPitchOrSize, i, expectedW, expectedH,
                     entry.width, entry.height};
         }
-        const std::uint64_t sliceBytes = static_cast<std::uint64_t>(expectedSlicePitch);
+        const std::uint64_t sliceBytes = static_cast<std::uint64_t>(expectedRgba.totalBytes);
         if (sliceBytes > static_cast<std::uint64_t>(kMaxTextureUploadTotalBytes) - totalBytes) {
             return {TextureUploadError::StorageLimitExceeded, i, expectedW, expectedH,
                     entry.width, entry.height};
@@ -490,12 +316,11 @@ TextureUploadValidation tryBuildTextureUploadPlan(
 
     for (std::uint32_t i = 0u; i < requestedCount; ++i) {
         StexImage decoded = texture.decodeLevel(i);
-        std::uint32_t expectedRowPitch = 0u;
-        std::uint32_t expectedSlicePitch = 0u;
-        if (!computeTightRgbaMetrics(decoded.width, decoded.height,
-                                     expectedRowPitch, expectedSlicePitch) ||
-            decoded.rgbaRowPitch() != expectedRowPitch ||
-            decoded.rgba.size() != static_cast<std::size_t>(expectedSlicePitch)) {
+        stex_detail::RgbaBufferMetrics expectedRgba{};
+        if (!stex_detail::tryComputeRgbaBufferMetrics(
+                decoded.width, decoded.height, kMaxTextureUploadDimension, expectedRgba) ||
+            decoded.rgbaRowPitch() != expectedRgba.rowBytes ||
+            decoded.rgba.size() != static_cast<std::size_t>(expectedRgba.totalBytes)) {
             return {TextureUploadError::InvalidPitchOrSize, i, decoded.width, decoded.height,
                     decoded.width, decoded.height};
         }
@@ -504,8 +329,8 @@ TextureUploadValidation tryBuildTextureUploadPlan(
         level.level = decoded.levelIndex;
         level.width = decoded.width;
         level.height = decoded.height;
-        level.rowPitch = expectedRowPitch;
-        level.slicePitch = expectedSlicePitch;
+        level.rowPitch = expectedRgba.rowBytes;
+        level.slicePitch = expectedRgba.totalBytes;
         level.rgba = std::move(decoded.rgba);
         plan.levels.push_back(std::move(level));
     }
