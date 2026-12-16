@@ -33,12 +33,14 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -74,6 +76,7 @@ struct CliOptions {
     fs::path stxDir;
     fs::path catalogPath;
     fs::path outputPngPath;
+    std::optional<fs::path> scopePath;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
 };
@@ -94,6 +97,13 @@ struct StxCorpus {
     std::size_t skippedInvalidLabel = 0;
 };
 
+struct ScopedStxCorpus {
+    bool active = false;
+    pp::MaterialIndex index;
+    std::set<std::uint32_t> assetIds;
+    std::size_t fileCount = 0;
+};
+
 enum class StxCandidateStatus : std::uint8_t {
     Resolved,
     Ambiguous,
@@ -104,15 +114,18 @@ struct StxCandidateResult {
     StxCandidateStatus status = StxCandidateStatus::NotFound;
     std::optional<std::uint32_t> assetId;
     bool swappedImageExtension = false;
+    std::string matchedQuery;
 };
 
 struct Kind24Item {
     pp::CatalogId catalogId = 0;
+    bool isGroundTexture = false;
     std::vector<std::string> childStrings;
     std::optional<std::string> compositeFullKey;
     std::optional<std::string> compositeTwoPartKey;
     std::optional<std::uint32_t> resolvedAssetId;
     bool ambiguousStx = false;
+    std::optional<std::uint32_t> scopedAssetId;
 };
 
 enum class SlotResolutionKind : std::uint8_t {
@@ -134,6 +147,7 @@ struct SlotResolution {
     std::optional<std::uint32_t> assetId;
     std::string matchedStxFilename;
     std::string detail;
+    bool resolvedViaScope = false;
     bool gpuBound = false;
     bool usedBaseOnlyFallback = false;
     std::uint32_t uploadedMipCount = 0;
@@ -390,7 +404,7 @@ const char* featureLevelLabel(D3D_FEATURE_LEVEL level) noexcept {
 void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
-              << " [--width <64..4096>] [--height <64..4096>]\n";
+              << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]\n";
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -418,6 +432,15 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             if (i + 1 >= argc || !parseDimensionArg(argv[++i], opts.height)) {
                 return false;
             }
+        } else if (arg == "--scope") {
+            if (i + 1 >= argc || opts.scopePath.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val.empty()) {
+                return false;
+            }
+            opts.scopePath = fs::path(std::string(val));
         } else if (arg == "--help" || arg == "-h") {
             return false;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -504,6 +527,78 @@ StxCorpus scanFlatStxFolder(const fs::path& stxDir) {
     return corpus;
 }
 
+ScopedStxCorpus loadScopedStxCorpus(const fs::path& scopePath, const StxCorpus& corpus) {
+    std::error_code ec;
+    pp::require(fs::exists(scopePath, ec) && !ec &&
+                fs::is_regular_file(scopePath, ec) && !ec,
+                "scope file not found");
+
+    std::ifstream in(scopePath, std::ios::binary);
+    pp::require(static_cast<bool>(in), "failed to open scope file");
+
+    std::unordered_map<std::string, std::size_t> filenameToEntry;
+    filenameToEntry.reserve(corpus.entries.size());
+    for (std::size_t i = 0u; i < corpus.entries.size(); ++i) {
+        filenameToEntry.emplace(corpus.entries[i].filename, i);
+    }
+
+    ScopedStxCorpus scoped{};
+    scoped.active = true;
+    std::set<std::string> seenFilenames;
+
+    std::string line;
+    std::size_t lineNumber = 0u;
+    while (std::getline(in, line, '\n')) {
+        ++lineNumber;
+        const bool hadLf = !in.eof();
+        if (hadLf && !line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            throw std::runtime_error("empty line in scope file at line " +
+                                     std::to_string(lineNumber));
+        }
+
+        for (char c : line) {
+            const auto u = static_cast<unsigned char>(c);
+            if (u < 0x20u || u > 0x7Eu) {
+                throw std::runtime_error("non-ASCII or control character in scope file at line " +
+                                         std::to_string(lineNumber));
+            }
+            if (c == '/' || c == '\\' || c == ':') {
+                throw std::runtime_error("path syntax is not allowed in scope file at line " +
+                                         std::to_string(lineNumber));
+            }
+        }
+        if (line == "." || line == "..") {
+            throw std::runtime_error("relative path entry is not allowed in scope file at line " +
+                                     std::to_string(lineNumber));
+        }
+        if (!endsWithAscii(toLowerAscii(line), ".stx")) {
+            throw std::runtime_error("scope file entry must end with .stx at line " +
+                                     std::to_string(lineNumber));
+        }
+
+        const auto entryIt = filenameToEntry.find(line);
+        if (entryIt == filenameToEntry.end()) {
+            throw std::runtime_error("scope filename not present in enumerated STX folder at line " +
+                                     std::to_string(lineNumber));
+        }
+        if (!seenFilenames.insert(line).second) {
+            throw std::runtime_error("duplicate filename in scope file at line " +
+                                     std::to_string(lineNumber));
+        }
+
+        const StxCorpusEntry& entry = corpus.entries[entryIt->second];
+        scoped.index.add(entry.assetId, entry.indexLabel);
+        scoped.assetIds.insert(entry.assetId);
+        ++scoped.fileCount;
+    }
+
+    pp::require(!in.bad(), "failed while reading scope file");
+    return scoped;
+}
+
 StxCandidateResult resolveStxCandidate(const pp::MaterialIndex& index, std::string_view rawRef) {
     pp::MaterialResolveOptions opts{};
     opts.allowUniqueBasename = true;
@@ -511,14 +606,14 @@ StxCandidateResult resolveStxCandidate(const pp::MaterialIndex& index, std::stri
 
     const pp::MaterialResolution first = index.resolve(rawRef, opts);
     if (first.resolved()) {
-        return StxCandidateResult{StxCandidateStatus::Resolved, first.textureId, false};
+        return StxCandidateResult{StxCandidateStatus::Resolved, first.textureId, false, std::string(rawRef)};
     }
     if (first.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
         first.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
-        return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, false};
+        return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, false, std::string(rawRef)};
     }
     if (first.status != pp::MaterialResolutionStatus::NotFound || first.normalizedBasename.empty()) {
-        return StxCandidateResult{StxCandidateStatus::NotFound, std::nullopt, false};
+        return StxCandidateResult{StxCandidateStatus::NotFound, std::nullopt, false, {}};
     }
 
     const std::string& base = first.normalizedBasename;
@@ -526,11 +621,11 @@ StxCandidateResult resolveStxCandidate(const pp::MaterialIndex& index, std::stri
         if (base.find('.') == std::string::npos) {
             const pp::MaterialResolution byStem = index.resolve(base, opts);
             if (byStem.resolved()) {
-                return StxCandidateResult{StxCandidateStatus::Resolved, byStem.textureId, false};
+                return StxCandidateResult{StxCandidateStatus::Resolved, byStem.textureId, false, base};
             }
             if (byStem.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
                 byStem.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
-                return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, false};
+                return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, false, base};
             }
         } else {
             static constexpr std::array<std::string_view, 8> kSourceImageExts = {
@@ -541,11 +636,11 @@ StxCandidateResult resolveStxCandidate(const pp::MaterialIndex& index, std::stri
                     const std::string swapped = base.substr(0u, base.size() - ext.size()) + ".stx";
                     const pp::MaterialResolution bySwap = index.resolve(swapped, opts);
                     if (bySwap.resolved()) {
-                        return StxCandidateResult{StxCandidateStatus::Resolved, bySwap.textureId, true};
+                        return StxCandidateResult{StxCandidateStatus::Resolved, bySwap.textureId, true, swapped};
                     }
                     if (bySwap.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
                         bySwap.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
-                        return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, true};
+                        return StxCandidateResult{StxCandidateStatus::Ambiguous, std::nullopt, true, swapped};
                     }
                     break;
                 }
@@ -553,11 +648,12 @@ StxCandidateResult resolveStxCandidate(const pp::MaterialIndex& index, std::stri
         }
     }
 
-    return StxCandidateResult{StxCandidateStatus::NotFound, std::nullopt, false};
+    return StxCandidateResult{StxCandidateStatus::NotFound, std::nullopt, false, {}};
 }
 
 std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
                                            const pp::MaterialIndex& materialIndex,
+                                           const ScopedStxCorpus& scopedCorpus,
                                            std::size_t& outTextureDataChildren) {
     outTextureDataChildren = 0u;
     std::vector<Kind24Item> items;
@@ -577,6 +673,7 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
             !rec.strings[1].empty() &&
             isValidCatalogText(rec.strings[0]) &&
             isValidCatalogText(rec.strings[1])) {
+            item.isGroundTexture = (toLowerAscii(rec.strings[0]) == "groundtexture");
             const std::string kindSuffix = "-" + std::to_string(rec.kind) + "-0";
             if (rec.strings.size() >= 3u && isValidCatalogText(rec.strings[2])) {
                 item.compositeFullKey = toLowerAscii(
@@ -607,6 +704,8 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
         }
 
         std::set<std::uint32_t> childIds;
+        std::vector<StxCandidateResult> childResults;
+        childResults.reserve(item.childStrings.size());
         bool anyChildAmbiguous = false;
 
         for (const std::string& childStr : item.childStrings) {
@@ -616,12 +715,40 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
             } else if (res.status == StxCandidateStatus::Ambiguous) {
                 anyChildAmbiguous = true;
             }
+            childResults.push_back(res);
         }
 
         if (childIds.size() == 1u && !anyChildAmbiguous) {
             item.resolvedAssetId = *childIds.begin();
         } else if (anyChildAmbiguous || childIds.size() > 1u) {
             item.ambiguousStx = true;
+            if (scopedCorpus.active && item.isGroundTexture) {
+                pp::MaterialResolveOptions scopedOpts{};
+                scopedOpts.allowUniqueBasename = true;
+                scopedOpts.allowUnqualifiedStxExtension = true;
+
+                std::set<std::uint32_t> scopedIds;
+                bool anyScopedAmbiguous = false;
+                for (const StxCandidateResult& res : childResults) {
+                    if (res.status == StxCandidateStatus::Resolved && res.assetId.has_value()) {
+                        if (scopedCorpus.assetIds.find(*res.assetId) != scopedCorpus.assetIds.end()) {
+                            scopedIds.insert(*res.assetId);
+                        }
+                    } else if (res.status == StxCandidateStatus::Ambiguous && !res.matchedQuery.empty()) {
+                        const pp::MaterialResolution scopedRes =
+                            scopedCorpus.index.resolve(res.matchedQuery, scopedOpts);
+                        if (scopedRes.resolved()) {
+                            scopedIds.insert(*scopedRes.textureId);
+                        } else if (scopedRes.status == pp::MaterialResolutionStatus::AmbiguousExactLabel ||
+                                   scopedRes.status == pp::MaterialResolutionStatus::AmbiguousBasename) {
+                            anyScopedAmbiguous = true;
+                        }
+                    }
+                }
+                if (scopedIds.size() == 1u && !anyScopedAmbiguous) {
+                    item.scopedAssetId = *scopedIds.begin();
+                }
+            }
         }
 
         items.push_back(std::move(item));
@@ -671,6 +798,17 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
             const std::uint32_t id = *item.resolvedAssetId;
             slot.kind = successKind;
             slot.assetId = id;
+            const auto entryIt = corpus.idToEntry.find(id);
+            if (entryIt != corpus.idToEntry.end()) {
+                slot.matchedStxFilename = corpus.entries[entryIt->second].filename;
+            }
+            return true;
+        }
+        if (item.ambiguousStx && item.isGroundTexture && item.scopedAssetId.has_value()) {
+            const std::uint32_t id = *item.scopedAssetId;
+            slot.kind = successKind;
+            slot.assetId = id;
+            slot.resolvedViaScope = true;
             const auto entryIt = corpus.idToEntry.find(id);
             if (entryIt != corpus.idToEntry.end()) {
                 slot.matchedStxFilename = corpus.entries[entryIt->second].filename;
@@ -1439,14 +1577,20 @@ int main(int argc, char** argv) {
         pp::Catalog catalog(catalogReader);
 
         const StxCorpus corpus = scanFlatStxFolder(opts.stxDir);
+        const ScopedStxCorpus scopedCorpus = opts.scopePath.has_value()
+            ? loadScopedStxCorpus(*opts.scopePath, corpus)
+            : ScopedStxCorpus{};
 
         std::size_t textureDataChildren = 0u;
         const std::vector<Kind24Item> kind24Items =
-            extractKind24Items(catalog, corpus.index, textureDataChildren);
+            extractKind24Items(catalog, corpus.index, scopedCorpus, textureDataChildren);
         std::size_t kind24WithStx = 0u;
+        std::size_t kind24ScopedStx = 0u;
         for (const auto& item : kind24Items) {
             if (item.resolvedAssetId.has_value()) {
                 ++kind24WithStx;
+            } else if (item.scopedAssetId.has_value()) {
+                ++kind24ScopedStx;
             }
         }
 
@@ -1524,6 +1668,7 @@ int main(int argc, char** argv) {
                 slot.kind = SlotResolutionKind::UnresolvedStxUploadFailed;
                 slot.detail = gpu.errorDetail;
                 slot.gpuBound = false;
+                slot.resolvedViaScope = false;
             }
         }
 
@@ -1835,6 +1980,7 @@ int main(int argc, char** argv) {
         std::size_t directMatches = 0u;
         std::size_t catalogCompositeFull = 0u;
         std::size_t catalogCompositeTwoPart = 0u;
+        std::size_t scopedMatches = 0u;
         std::size_t unresolvedNotInCatalog = 0u;
         std::size_t unresolvedAmbiguousCatalog = 0u;
         std::size_t unresolvedStxMissing = 0u;
@@ -1845,6 +1991,9 @@ int main(int argc, char** argv) {
         for (const auto& slot : slots) {
             if (slot.gpuBound) {
                 ++boundSlots;
+                if (slot.resolvedViaScope) {
+                    ++scopedMatches;
+                }
             }
             switch (slot.kind) {
                 case SlotResolutionKind::DirectMaterial: ++directMatches; break;
@@ -1878,19 +2027,22 @@ int main(int argc, char** argv) {
                   << " distinct_labels=" << corpus.index.distinctExactLabelCount()
                   << " duplicate_labels=" << corpus.index.duplicateExactLabelCount()
                   << " ambiguous_basenames=" << corpus.index.ambiguousBasenameCount()
-                  << " skipped_invalid_labels=" << corpus.skippedInvalidLabel << "\n";
+                  << " skipped_invalid_labels=" << corpus.skippedInvalidLabel
+                  << " scoped_files=" << scopedCorpus.fileCount << "\n";
 
         std::cout << "catalog_records=" << catalog.records.size()
                   << " kind24_items=" << kind24Items.size()
                   << " stexturedata_children=" << textureDataChildren
-                  << " kind24_resolved_stx=" << kind24WithStx << "\n";
+                  << " kind24_resolved_stx=" << kind24WithStx
+                  << " kind24_scoped_stx=" << kind24ScopedStx << "\n";
 
         std::cout << "bindings_total=" << slots.size()
                   << " bound_real_stx=" << boundSlots
                   << " unresolved_diagnostic=" << unresolvedSlots
                   << " direct=" << directMatches
                   << " catalog_composite_full=" << catalogCompositeFull
-                  << " catalog_composite_two_part=" << catalogCompositeTwoPart << "\n";
+                  << " catalog_composite_two_part=" << catalogCompositeTwoPart
+                  << " scoped=" << scopedMatches << "\n";
 
         std::cout << "unresolved_breakdown"
                   << " not_in_catalog=" << unresolvedNotInCatalog
@@ -1963,6 +2115,9 @@ int main(int argc, char** argv) {
                           << " format=" << slot.stexFormat
                           << " mips=" << slot.uploadedMipCount
                           << " mip_mode=" << (slot.usedBaseOnlyFallback ? "base_only" : "declared");
+                if (slot.resolvedViaScope) {
+                    std::cout << " scoped=1";
+                }
             } else if (!slot.detail.empty()) {
                 std::cout << " reason=\"" << slot.detail << "\"";
             }

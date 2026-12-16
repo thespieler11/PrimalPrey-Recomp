@@ -9,7 +9,7 @@
 ## Command Arguments
 
 ```text
-PreyZoneCapture <zone_file> <stx_folder> <dino_cat> <output_png> [--width W] [--height H]
+PreyZoneCapture <zone_file> <stx_folder> <dino_cat> <output_png> [--width W] [--height H] [--scope FILE]
 ```
 
 - `<zone_file>` path to a private `.zon` file parsed by `pp::ZoneMap`
@@ -17,8 +17,9 @@ PreyZoneCapture <zone_file> <stx_folder> <dino_cat> <output_png> [--width W] [--
 - `<dino_cat>` path to a private `Dino.cat` file parsed by `pp::Catalog`
 - `<output_png>` destination PNG file path written by WIC
 - `--width` and `--height` optional output size in pixels from 64 to 4096 (default 1280 by 720)
+- `--scope` optional path to a trusted ASCII text file listing flat `.stx` filenames (one per line, CRLF or LF) approved by the caller to disambiguate ambiguous `kind 24` `GroundTexture` catalog slots
 
-The tool enumerates only regular `.stx` files directly inside `<stx_folder>`. It never constructs or opens filesystem paths from metadata strings inside `.zon`, `.cat`, or `.stx` files.
+The tool enumerates only regular `.stx` files directly inside `<stx_folder>`. It never constructs or opens filesystem paths from metadata strings inside `.zon`, `.cat`, or `.stx` files, or from entries inside `--scope`. Every `--scope` line is validated in memory as printable ASCII with no path syntax, exact match against enumerated `.stx` filenames, and no duplicates.
 
 ## Terrain Texture Resolution
 
@@ -27,8 +28,9 @@ Direct lookup of zone section 15 texture names against the flat STX folder produ
 1. Enumerate regular `.stx` files in `<stx_folder>` in sorted order and strip a leading four-digit `dddd-` prefix when present to build an in-memory `pp::MaterialIndex`.
 2. Check for a direct unique match in `pp::MaterialIndex` and record direct match counts separately.
 3. Scan `SCatalogItem` records with kind 24 in `Dino.cat` and resolve their `STextureData` child strings strictly uniquely against `pp::MaterialIndex` using exact label, unique basename, unqualified `.stx`, or known source-image extension swap to `.stx`. Multiple conflicting STX resolutions for one item are rejected as ambiguous rather than guessing.
-4. Build exact ASCII casefolded composite keys for each kind 24 `SCatalogItem` from `strings[0] + "-" + strings[1] + "-" + strings[2] + "-24-0"` when three or more strings are present (producing `--24-0` when `strings[2]` is empty), or `strings[0] + "-" + strings[1] + "--24-0"` when only two strings are present. When `strings[2]` is non-empty, also index the two-part `--24-0` key in a secondary exact table checked only if the full composite table has no entry. Every lookup requires a unique kind 24 catalog record with no fuzzy matching, no stem or basename guesses, and no item-string STX fallback.
-5. For each uniquely resolved STX file, decode and validate with `pp::StexTexture` and `pp::tryBuildTextureUploadPlan`, trying `DeclaredLevels` first and falling back to `BaseOnly` if lower mips fail span checks, then create the GPU resource with `pp::d3d11::createTexture2DSrv`.
+4. When `--scope` is omitted, default resolution is unchanged. When `--scope` is supplied, only an ambiguous `kind 24` `GroundTexture` item checks its candidate matches against the caller-approved subset of enumerated `.stx` entries, resolving only when exactly one scoped candidate matches. Direct lookups, non-`GroundTexture` items, missing files, and multi-record catalog collisions never use `--scope`, and ambiguous items with zero or multiple scoped matches stay unresolved diagnostic slots.
+5. Build exact ASCII casefolded composite keys for each kind 24 `SCatalogItem` from `strings[0] + "-" + strings[1] + "-" + strings[2] + "-24-0"` when three or more strings are present (producing `--24-0` when `strings[2]` is empty), or `strings[0] + "-" + strings[1] + "--24-0"` when only two strings are present. When `strings[2]` is non-empty, also index the two-part `--24-0` key in a secondary exact table checked only if the full composite table has no entry. Every lookup requires a unique kind 24 catalog record with no fuzzy matching, no stem or basename guesses, and no item-string STX fallback.
+6. For each uniquely resolved STX file, decode and validate with `pp::StexTexture` and `pp::tryBuildTextureUploadPlan`, trying `DeclaredLevels` first and falling back to `BaseOnly` if lower mips fail span checks, then create the GPU resource with `pp::d3d11::createTexture2DSrv`.
 
 ## Offscreen Rendering and Readback
 
@@ -43,10 +45,11 @@ Direct lookup of zone section 15 texture names against the flat STX folder produ
 
 ## Logged Totals
 
-Each run prints structured key-value lines to standard output covering zone geometry counts, world bounds, flat STX corpus counts, catalog kind 24 counts, direct and exact composite catalog binding counts (`catalog_composite_full`, `catalog_composite_two_part`), unresolved reason totals, unique GPU STEX uploads (`declared_mips`, `base_only`, `failed`), draw batch and triangle counts split between real STEX and diagnostic shading, raw zone vertex RGB range, camera placement (`elev_deg`, `azim_deg`, `fov_y_deg`, `proj_ndc_x`, `proj_ndc_y`), depth-based coverage percentage, full-frame and terrain-only mean brightness (Rec.709 luminance in 0 to 255 and normalized 0 to 1), and a per-slot binding summary.
+Each run prints structured key-value lines to standard output covering zone geometry counts, world bounds, flat STX corpus counts (including `scoped_files`), catalog kind 24 counts (including `kind24_scoped_stx`), direct and exact composite catalog binding counts (`catalog_composite_full`, `catalog_composite_two_part`, and numeric `scoped`), unresolved reason totals, unique GPU STEX uploads (`declared_mips`, `base_only`, `failed`), draw batch and triangle counts split between real STEX and diagnostic shading, raw zone vertex RGB range, camera placement (`elev_deg`, `azim_deg`, `fov_y_deg`, `proj_ndc_x`, `proj_ndc_y`), depth-based coverage percentage, full-frame and terrain-only mean brightness (Rec.709 luminance in 0 to 255 and normalized 0 to 1), and a per-slot binding summary (tagging scoped bindings with `scoped=1`).
 
 ## Uncertainties
 
 - This file and the C++ updates were edited without building or running against private game data.
+- `--scope` validation and disambiguation for colliding Dirt and Water textures against Particles need runtime verification with caller-supplied verified filename lists on real zones.
 - Whether real `Dino.cat` kind 24 records populate `strings[2]` as empty or non-empty and whether every child `STextureData` string resolves uniquely through `pp::MaterialIndex` require verification on private assets.
 - Actual pixel coverage percentage and brightness depend on the real terrain footprint, relief range, and STEX texture albedo of each tested zone.
