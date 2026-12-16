@@ -1,5 +1,26 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 124-125: Generic Mesh Boundary Extraction & Fog Views, `f02fc6c`)
+
+Release x64 verification by Codex for commit `f02fc6c` (`Native/renderer/mesh_boundary.hpp`, `Native/renderer/zone_capture.cpp`; parallel Neon jobs `153951` extraction and `153954` opt-in `--fog-view interior|edge` fog views using explicitly illustrative scale-relative ranges). Logs: `H:\PP-scratch\native\verify-1215\{124-x64-build,125-x64-test}.run`.
+
+Exact commands (`x64`):
+- `bld_x64`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+- `br_tst`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 124 | 2026-12-16 15:46:36 | x64 | build | `bld_x64` | 0 | 4 | NOT_GAMING, idle=16.87, RELEASED | Full Release x64 build including `PreyZoneCapture` (`f02fc6c`) |
+| 125 | 2026-12-16 15:46:49 | x64 | test | `br_tst` | 0 | 0.18 | NOT_GAMING, idle=17.09, RELEASED | Existing `boundary_render_synthetic` 1/1, WARP 11/11 (`f02fc6c`) |
+
+- **Verified:** Codex-verified Release `x64` runs `124`–`125` (both exit `0`, `RELEASED`): full Release `x64` build including `PreyZoneCapture` (`124`) and existing `boundary_render_synthetic` `1/1`, WARP `11/11` (`125`) for `f02fc6c` (Neon `153951` extraction, `153954` fog views).
+- **Not verified:** New mesh-boundary extraction (`Native/renderer/mesh_boundary.hpp`) and fog-view camera paths (`--fog-view interior|edge` in `Native/renderer/zone_capture.cpp`) are compile-only; no captures, no runtime execution of `PreyZoneCapture`, no hardware GPU, no Win32 build/test, no full CTest suite, no viewer/game launch, and no visual or runtime parity.
+- **Assumptions:** Generic geometry boundary extraction and explicitly illustrative scale-relative fog/sky ranges only; `f02fc6c` metadata, Neon `153951`/`153954` attribution, `1/1` / WARP `11/11` counts, and `91%` start/end usage come from Codex handoff alongside `.run` logs `124`–`125`.
+- **Usage:** Weekly Codex usage **91%** start / **91%** end.
+- **Next:** Runtime verification.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 121-123: Generic D3D11 Renderer Horizon & Sky, `907ea8d`)
 
 Targeted Release x64 verification by Codex for generic D3D11 renderer commit `907ea8d` (`Native/renderer/d3d11.cpp`, `Native/renderer/d3d11.hpp`, `Native/renderer/scene_shaders.hpp`, `Native/tests/boundary_render_tests.cpp`; viewport-centered horizon). Run `121` failed with MSVC `C4002` / `C3329` macro syntax; parallel Neon jobs `153544` (syntax-only fix) and `153547` (read-only sky review) ran before passing runs `122`–`123`. Logs: `H:\PP-scratch\native\verify-1215\{121-x64-build,122-x64-build,123-x64-test}.run`.

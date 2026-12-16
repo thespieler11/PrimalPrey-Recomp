@@ -1,5 +1,14 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (mesh boundary extraction & fog views, runs 124-125)
+
+- **Commands (exact)**: `bld(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Logs: `H:\PP-scratch\native\verify-1215\{124-x64-build,125-x64-test}.run`.
+- **Runs & outcomes**: Codex verified Release x64 runs `124`-`125` under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`), both exit `0`, for `f02fc6c` (`Native/renderer/mesh_boundary.hpp`, `Native/renderer/zone_capture.cpp`; parallel Neon jobs `153951` extraction and `153954` fog views):
+  - x64: `124` `bld(x64)` (`2026-12-16 15:46:36 -06:00`, exit `0`, 4s, `idle=16.87`, full Release x64 build including `PreyZoneCapture`), `125` `tst_bnd(x64)` (`2026-12-16 15:46:49 -06:00`, exit `0`, 0.18s, `idle=17.09`, existing `boundary_render_synthetic` `1/1`, WARP `11/11`).
+- **Verified**: Codex-verified full Release x64 build including `PreyZoneCapture` (`124`) and existing `boundary_render_synthetic` (`125`: `1/1`, WARP `11/11`) on `f02fc6c`, both exit `0` and `RELEASED`.
+- **Not verified**: New extraction (`Native/renderer/mesh_boundary.hpp`) and fog-view camera paths (`Native/renderer/zone_capture.cpp` `--fog-view interior|edge`) are compile-only; no captures, no runtime execution of `PreyZoneCapture`, no hardware GPU, no Win32 build/test, no full CTest suite (last full green runs remain `95` x64 49/49 and `97` Win32 48/48), and no parity.
+- **Assumptions**: Generic geometry boundary extraction with explicitly illustrative scale-relative fog/sky ranges only (no parity claimed); commit/Neon/WARP-count metadata and usage `91%` start/end reflect Codex handoff alongside `.run` logs `124`-`125`; next step is runtime verification.
+
 ## Checkpoint | 2026-12-16 (generic D3D11 renderer horizon & sky, runs 121-123)
 
 - **Commands (exact)**: `bld_bnd(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
