@@ -28,21 +28,31 @@ Model::Model(Reader& r){
     }
     for(unsigned k=0;k<materials;++k){r.take(4);textures.push_back(r.str());}
     for(unsigned k=0;k<count;++k){
-        r.take(8); r.str(); r.take(groups);
+        auto& info=frameInfo.emplace_back();
+        info.prefix[0]=r.get<uint32_t>();
+        info.prefix[1]=r.get<uint32_t>();
+        info.name=r.str();
+        const auto* raw=reinterpret_cast<const unsigned char*>(r.take(groups));
+        info.groupBytes.assign(raw,raw+groups);
         auto& frame=frames.emplace_back();
+        require(uint64_t(vertices)*12<=r.bytes.size()-r.pos,"truncated record");
         frame.reserve(vertices);
         for(unsigned j=0;j<vertices;++j) frame.push_back({r.real(),r.real(),r.real()});
     }
     for(unsigned k=0;k<animations;++k){
-        r.take(8); auto n=r.word();
-        auto& clip=clips.emplace_back(); clip.name=r.str();
+        auto& clip=clips.emplace_back();
+        clip.prefix[0]=r.get<uint32_t>();
+        clip.prefix[1]=r.get<uint32_t>();
+        auto n=r.word();
+        clip.name=r.str();
+        require(uint64_t(n)*6<=r.bytes.size()-r.pos,"truncated record");
         for(unsigned j=0;j<n;++j){
             auto key=r.word();require(key<count,"frame index");clip.keys.push_back(key);
         }
         for(unsigned j=0;j<n;++j) clip.duration.push_back(r.real());
     }
     for(unsigned k=0;k<groups;++k){
-        r.take(8);r.str();
+        r.take(8);groupNames.push_back(r.str());
         auto& list=groupskins.emplace_back();
         auto n=r.word();
         for(unsigned j=0;j<n;++j){

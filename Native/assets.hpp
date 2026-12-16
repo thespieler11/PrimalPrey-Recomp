@@ -1,5 +1,6 @@
 #pragma once
 #include "core/geometry.hpp"
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -53,10 +54,16 @@ struct Reader {
 };
 
 struct Face { unsigned idx[3], group; float uv[6]; };
+struct FrameInfo {
+    std::array<std::uint32_t, 2> prefix{};
+    std::string name;
+    std::vector<std::uint8_t> groupBytes;
+};
 struct Clip {
     std::string name;
     std::vector<unsigned> keys;
     std::vector<float> duration;
+    std::array<std::uint32_t, 2> prefix{};
 };
 struct Skin {
     unsigned w = 0, h = 0;
@@ -69,6 +76,8 @@ struct Model {
     std::vector<std::string> textures;
     std::vector<std::vector<Point>> frames;
     std::vector<Clip> clips;
+    std::vector<FrameInfo> frameInfo;
+    std::vector<std::string> groupNames;
     explicit Model(Reader& r);
 };
 struct Zone {
