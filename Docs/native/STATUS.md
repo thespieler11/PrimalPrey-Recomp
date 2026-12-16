@@ -1,5 +1,27 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 121-123: Generic D3D11 Renderer Horizon & Sky, `907ea8d`)
+
+Targeted Release x64 verification by Codex for generic D3D11 renderer commit `907ea8d` (`Native/renderer/d3d11.cpp`, `Native/renderer/d3d11.hpp`, `Native/renderer/scene_shaders.hpp`, `Native/tests/boundary_render_tests.cpp`; viewport-centered horizon). Run `121` failed with MSVC `C4002` / `C3329` macro syntax; parallel Neon jobs `153544` (syntax-only fix) and `153547` (read-only sky review) ran before passing runs `122`–`123`. Logs: `H:\PP-scratch\native\verify-1215\{121-x64-build,122-x64-build,123-x64-test}.run`.
+
+Exact commands (`x64`):
+- `br_bld`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`
+- `br_tst`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 121 | 2026-12-16 15:35:25 | x64 | build | `br_bld` | 1 | 3.14 | NOT_GAMING, idle=5.7, RELEASED | Failed MSVC `C4002` / `C3329` macro syntax before Neon `153544` fix |
+| 122 | 2026-12-16 15:36:52 | x64 | build | `br_bld` | 0 | 2.34 | NOT_GAMING, idle=7.15, RELEASED | Release `BoundaryRenderTests` build (`907ea8d`, post Neon `153544` syntax-only fix) |
+| 123 | 2026-12-16 15:37:04 | x64 | test | `br_tst` | 0 | 0.22 | NOT_GAMING, idle=7.34, RELEASED | Release `boundary_render_synthetic` 1/1, WARP 11/11 (`907ea8d`) |
+
+- **Verified:** Codex-verified Release `x64` runs `121`–`123` (all `RELEASED`): `121` failed (`C4002` / `C3329` macro syntax), then after Neon `153544` syntax-only fix (with parallel read-only sky review `153547`), `122` passed `BoundaryRenderTests` build (exit `0`) and `123` passed `boundary_render_synthetic` `1/1`, WARP `11/11` (exit `0`) for `907ea8d`.
+- **Not verified:** Synthetic WARP only — no game parity, no captures, no real maps, no hardware GPU, no Win32 build/test, no full CTest suite, and no viewer/game launch.
+- **Assumptions:** Viewport-centered horizon in generic D3D11 renderer only; synthetic WARP checks do not establish game parity; `907ea8d` metadata, `C4002`/`C3329` failure cause, Neon `153544`/`153547` attribution, `1/1` / WARP `11/11` counts, and `91%` usage come from Codex handoff alongside `.run` logs `121`–`123`.
+- **Usage:** Weekly Codex usage **91%** start / **91%** end.
+- **Next:** Caller integration.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 119-120: Boundary Render Transformed Geometry & Restore, `4ca61c1`)
 
 Targeted Release x64 verification by Codex for `4ca61c1` (`Native/tests/boundary_render_tests.cpp`: transformed geometry and ordinary pass restore). Both parallel Neon jobs finished exit `0`: `143816` (tests) accepted in `4ca61c1`, and `143819` (production review) reported no demonstrable defect with no edits. Logs: `H:\PP-scratch\native\verify-1215\{119-x64-build,120-x64-test}.run`.

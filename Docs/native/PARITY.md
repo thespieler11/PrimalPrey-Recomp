@@ -1,5 +1,14 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (generic D3D11 renderer horizon & sky, runs 121-123)
+
+- **Commands (exact)**: `bld_bnd(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
+- **Runs & outcomes**: Codex verified Release x64 runs `121`-`123` under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`) for `907ea8d` (`Native/renderer/d3d11.cpp`, `Native/renderer/d3d11.hpp`, `Native/renderer/scene_shaders.hpp`, `Native/tests/boundary_render_tests.cpp`). Run `121` failed with MSVC `C4002` / `C3329` macro syntax; parallel Neon jobs `153544` (syntax-only fix) and `153547` (read-only sky review) ran before green `122`-`123`:
+  - x64: `121` `bld_bnd(x64)` (`2026-12-16 15:35:25 -06:00`, exit `1`, 3.14s, `idle=5.7`, `C4002`/`C3329`), `122` `bld_bnd(x64)` (`2026-12-16 15:36:52 -06:00`, exit `0`, 2.34s, `idle=7.15`), `123` `tst_bnd(x64)` (`2026-12-16 15:37:04 -06:00`, exit `0`, 0.22s, `idle=7.34`, `boundary_render_synthetic` `1/1`, WARP `11/11`).
+- **Verified**: Codex-verified Release x64 build (`122`) and `boundary_render_synthetic` (`123`: `1/1`, WARP `11/11`) on `907ea8d` after `121` (`C4002`/`C3329`) and Neon `153544` syntax-only fix (parallel read-only sky review `153547`), all `RELEASED`.
+- **Not verified**: Synthetic generic D3D11 WARP only — no game parity, no captures, no hardware GPU, no Win32 build/test, and no full CTest suite (last full green runs remain `95` x64 49/49 and `97` Win32 48/48).
+- **Assumptions**: Viewport-centered horizon in generic D3D11 renderer only (no original binaries or live viewer run); commit/Neon/error/WARP-count metadata and usage `91%` start/end reflect Codex handoff alongside `.run` logs `121`-`123`; next step is caller integration.
+
 ## Checkpoint | 2026-12-16 (boundary render transformed geometry & restore, runs 119-120)
 
 - **Commands (exact)**: `bld_bnd(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
