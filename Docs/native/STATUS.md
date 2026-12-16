@@ -1,5 +1,20 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 153-158: Release x64 Camera Draft, DIAGNOSTIC ONLY)
+Logs: `H:\PP-scratch\native\verify-1215\{153-x64-build,154-x64-test,155-x64-still,156-x64-still,157-x64-still,158-x64-still}.run` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%**. **DIAGNOSTIC ONLY** (fallback outline, illustrative parameters, no parity).
+- **153** (`2026-12-16 17:46:57 -06:00`, `idle=6.28`, exit `0`, `4.34s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+- **154** (`2026-12-16 17:47:08 -06:00`, `idle=6.46`, exit `0`, `1.28s`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+- **155–158** (`V` = `H:\PP-scratch\native\verify-1215`, `C` = `H:\PP-scratch\native\captures`): `"<V>\x64\Release\PreyZoneCapture.exe" "<V>\corpus\zones\cretaceous<z>.zon" "<V>\stx" "<V>\corpus\catalog\Dino.cat" "<C>\fog153-terrain<z>-<m>.png" --scope "<V>\scope.txt" --fog-view <m>`
+  - **155** (`17:48:18 -06:00`, `idle=7.62`, exit `0`, `0.79s`): `<z>=13`, `<m>=interior`
+  - **156** (`17:48:25 -06:00`, `idle=7.74`, exit `0`, `0.67s`): `<z>=13`, `<m>=edge`
+  - **157** (`17:48:32 -06:00`, `idle=7.86`, exit `0`, `0.7s`): `<z>=24`, `<m>=interior`
+  - **158** (`17:48:39 -06:00`, `idle=7.98`, exit `0`, `0.66s`): `<z>=24`, `<m>=edge`
+- **Verified:** Codex-verified Release `x64` camera draft (`153`–`158`, all exit `0`, `RELEASED`): build passed (`153`, `4.34s`), CTest `52/52` excluding `installed_assets` (`154`, `1.28s`), and four **DIAGNOSTIC ONLY** stills written to `H:\PP-scratch\native\captures\fog153-terrain{13,24}-{interior,edge}.png` (`155`–`158`). Both interiors (`13`/`24`) are hash-identical to prior with brightness `130.58`/`137.25`. Both edges report distance `61.4131`, opacity `0.2352`, and brightness `206.58`, washed out with a left rectangular patch per Codex thumbnail review.
+- **Not verified:** Fallback outline and illustrative parameters only — no original boundary, fog, sky, or visual/runtime parity; edge washout / left rectangular patch root cause is unverified; no Win32, Debug, `installed_assets`, hardware GPU test run, or viewer/game launch.
+- **Assumptions:** Recorded from `153-x64-build.run`, `154-x64-test.run`, and `155`–`158-x64-still.run` without running commands, inspecting git, reading `.out`/`.err`, or inspecting PNG pixels; camera-draft scope, `52/52` count, interior hash equality, brightness/distance/opacity values (`130.58`/`137.25`, `61.4131`/`0.2352`/`206.58`), Codex thumbnail review, and `91%` usage come from Codex handoff.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 151-152: `PSBoundaryScene` Fog-Saturation Early-Out, `0a3aa45`)
 Logs: `H:\PP-scratch\native\verify-1215\151-x64-build.run`, `152-x64-test.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%**.
 - **151** (`2026-12-16 17:31:02 -06:00`, `idle=32.22`, exit `0`, `2.2s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`

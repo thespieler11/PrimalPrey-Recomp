@@ -43,6 +43,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -73,7 +74,10 @@ constexpr double kIllustrativeOrigFarRatio = 0.68;
 constexpr double kIllustrativeCustomStartRatio = 0.50;
 constexpr double kIllustrativeCustomEndRatio = 1.45;
 constexpr double kIllustrativeCustomFarRatio = 2.00;
-constexpr double kEdgeCameraOutwardFraction = 0.82;
+constexpr double kEdgeTargetWallFadeFraction = 0.65;
+constexpr double kEdgeMinValidWallFadeFraction = 0.55;
+constexpr double kEdgeMaxValidWallFadeFraction = 0.75;
+constexpr double kEdgeMaxBackoffFactor = 1.80;
 // Modest soft-shoulder daylight lift applied to STX albedo in --fog-view modes only
 // (preserves black/white endpoints, fog policy, sky, and ordinary overview rendering).
 constexpr float kFogViewTextureLiftGain = 1.85f;
@@ -1862,14 +1866,16 @@ void computeFogViewEyeHeight(FogViewMode mode,
     const double groundY = sampleTerrainHeight(
         zoneMap, visibleFaceMask, visibleFaces, bounds, camX, camZ);
     const double ySpan = std::max(0.0, bounds.maxP.y - bounds.minP.y);
+    const double wallFadeWidth = static_cast<double>(policy.wallFadeWidth());
     const double baseEyeOffset = (mode == FogViewMode::Edge)
-        ? std::min(0.090 * inradius, std::max(0.045 * inradius, 0.15 * ySpan))
+        ? std::min(0.14 * wallFadeWidth, std::max(0.08 * wallFadeWidth, 0.07 * ySpan))
         : std::min(0.110 * inradius, std::max(0.055 * inradius, 0.18 * ySpan));
 
     double eyeY = groundY + baseEyeOffset;
     const std::array<double, 2> aheadSteps = (mode == FogViewMode::Edge)
-        ? std::array<double, 2>{0.03 * inradius, 0.06 * inradius}
+        ? std::array<double, 2>{0.15 * wallFadeWidth, 0.30 * wallFadeWidth}
         : std::array<double, 2>{0.04 * inradius, 0.08 * inradius};
+    const double maxEyeOffsetMult = (mode == FogViewMode::Edge) ? 1.8 : 2.5;
     for (double step : aheadSteps) {
         const double ax = camX + viewDirX * step;
         const double az = camZ + viewDirZ * step;
@@ -1882,11 +1888,146 @@ void computeFogViewEyeHeight(FogViewMode mode,
             zoneMap, visibleFaceMask, visibleFaces, bounds, ax, az);
         const double clearanceY = aheadY + 0.35 * baseEyeOffset;
         if (clearanceY > eyeY) {
-            eyeY = std::min(clearanceY, groundY + 2.5 * baseEyeOffset);
+            eyeY = std::min(clearanceY, groundY + maxEyeOffsetMult * baseEyeOffset);
         }
     }
     outGroundY = groundY;
     outEyeY = eyeY;
+}
+
+struct RayBandCandidate {
+    pp::BoundaryPoint2D camXZ{};
+    pp::BoundaryDistanceSample sample{};
+    double forwardDist = 0.0;
+};
+
+std::optional<RayBandCandidate> findRayPointAtBoundaryDistance(
+    const pp::BoundaryFogPolicy& policy,
+    double ox,
+    double oz,
+    double dirX,
+    double dirZ,
+    double tHit,
+    double targetDist,
+    double maxBackoffDist) {
+    if (!std::isfinite(tHit) || !std::isfinite(targetDist) || !(targetDist > 0.0)) {
+        return std::nullopt;
+    }
+    const double sMax = std::min(tHit, maxBackoffDist);
+    if (!(sMax >= targetDist)) {
+        return std::nullopt;
+    }
+
+    const double wallFadeWidth = static_cast<double>(policy.wallFadeWidth());
+    auto sampleAtBackoff = [&](double s,
+                               pp::BoundaryPoint2D& outPt,
+                               pp::BoundaryDistanceSample& outSample) -> bool {
+        const double t = tHit - s;
+        if (!std::isfinite(t) || t < 0.0) {
+            return false;
+        }
+        const pp::BoundaryPoint2D pt{
+            static_cast<float>(ox + t * dirX),
+            static_cast<float>(oz + t * dirZ),
+        };
+        if (!std::isfinite(pt.x) || !std::isfinite(pt.y)) {
+            return false;
+        }
+        outPt = pt;
+        outSample = policy.measureDistance(pt);
+        return true;
+    };
+
+    auto isStrictlyInsideBand = [&](const pp::BoundaryDistanceSample& sample) -> bool {
+        const double d = static_cast<double>(sample.boundaryDistance);
+        return sample.region == pp::BoundaryRegion::Interior &&
+               std::isfinite(d) && d > 0.0 && d < wallFadeWidth;
+    };
+
+    pp::BoundaryPoint2D ptStart{};
+    pp::BoundaryDistanceSample sampleStart{};
+    if (!sampleAtBackoff(targetDist, ptStart, sampleStart)) {
+        return std::nullopt;
+    }
+
+    bool hasBest = false;
+    RayBandCandidate best{};
+    double bestErr = std::numeric_limits<double>::infinity();
+    auto consider = [&](double s,
+                        const pp::BoundaryPoint2D& pt,
+                        const pp::BoundaryDistanceSample& sample) {
+        if (!isStrictlyInsideBand(sample)) {
+            return;
+        }
+        const double err = std::abs(static_cast<double>(sample.boundaryDistance) - targetDist);
+        if (!hasBest || err < bestErr) {
+            hasBest = true;
+            bestErr = err;
+            best = RayBandCandidate{pt, sample, s};
+        }
+    };
+    consider(targetDist, ptStart, sampleStart);
+
+    double sLo = targetDist;
+    double sHi = targetDist;
+    bool bracketed = false;
+    if (sampleStart.region == pp::BoundaryRegion::Interior &&
+        static_cast<double>(sampleStart.boundaryDistance) >= targetDist) {
+        sLo = 0.95 * targetDist;
+        sHi = targetDist;
+        bracketed = true;
+    } else if (sMax > targetDist) {
+        constexpr int kBracketSteps = 16;
+        double prevS = targetDist;
+        for (int step = 1; step <= kBracketSteps; ++step) {
+            const double frac = static_cast<double>(step) / static_cast<double>(kBracketSteps);
+            const double s = targetDist + frac * (sMax - targetDist);
+            pp::BoundaryPoint2D pt{};
+            pp::BoundaryDistanceSample sample{};
+            if (!sampleAtBackoff(s, pt, sample)) {
+                break;
+            }
+            consider(s, pt, sample);
+            if (sample.region == pp::BoundaryRegion::Interior &&
+                static_cast<double>(sample.boundaryDistance) >= targetDist) {
+                sLo = prevS;
+                sHi = s;
+                bracketed = true;
+                break;
+            }
+            prevS = s;
+        }
+    }
+
+    if (!bracketed) {
+        return std::nullopt;
+    }
+
+    for (int iter = 0; iter < 20; ++iter) {
+        const double sMid = 0.5 * (sLo + sHi);
+        pp::BoundaryPoint2D pt{};
+        pp::BoundaryDistanceSample sample{};
+        if (!sampleAtBackoff(sMid, pt, sample)) {
+            break;
+        }
+        consider(sMid, pt, sample);
+        if (sample.region == pp::BoundaryRegion::Interior &&
+            static_cast<double>(sample.boundaryDistance) >= targetDist) {
+            sHi = sMid;
+        } else {
+            sLo = sMid;
+        }
+    }
+
+    if (!hasBest) {
+        return std::nullopt;
+    }
+    const double finalDist = static_cast<double>(best.sample.boundaryDistance);
+    if (finalDist < kEdgeMinValidWallFadeFraction * wallFadeWidth ||
+        finalDist > kEdgeMaxValidWallFadeFraction * wallFadeWidth) {
+        return std::nullopt;
+    }
+    return best;
 }
 
 EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
@@ -1899,6 +2040,8 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
                                           double fovYDeg) {
     const double R = anchor.inradius;
     const double wallFadeWidth = static_cast<double>(policy.wallFadeWidth());
+    const double targetDist = kEdgeTargetWallFadeFraction * wallFadeWidth;
+    const double maxBackoffDist = kEdgeMaxBackoffFactor * targetDist;
     const double ySpan = std::max(0.0, bounds.maxP.y - bounds.minP.y);
     const double scaleH = std::max(ySpan, 0.15 * R);
     const double ox = static_cast<double>(anchor.deepestPoint.x);
@@ -1911,9 +2054,8 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
     const double tanHalfFovY = std::tan(0.5 * fovYDeg * kPi / 180.0);
 
     static constexpr std::size_t kSearchDirections = 36u;
-    static constexpr std::array<double, 2> kBackoffRatios = {0.28, 0.36};
     static constexpr std::array<double, 5> kFanAnglesDeg = {-24.0, -12.0, 0.0, 12.0, 24.0};
-    static constexpr std::array<double, 5> kDepthFracs = {0.30, 0.44, 0.60, 0.76, 0.90};
+    static constexpr std::array<double, 5> kDepthFracs = {0.26, 0.42, 0.58, 0.74, 0.90};
 
     std::vector<std::pair<double, double>> dirs;
     dirs.reserve(kSearchDirections + 1u);
@@ -1931,163 +2073,149 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
         const double dirX = dir.first;
         const double dirZ = dir.second;
         const double tHit = computeRayPolygonHitDistance(polyVerts, ox, oz, dirX, dirZ);
-        if (!(tHit > 0.05 * R) || !std::isfinite(tHit)) {
+        if (!(tHit > targetDist) || !std::isfinite(tHit)) {
             continue;
         }
+        const std::optional<RayBandCandidate> cand = findRayPointAtBoundaryDistance(
+            policy, ox, oz, dirX, dirZ, tHit, targetDist, maxBackoffDist);
+        if (!cand.has_value()) {
+            continue;
+        }
+
         const double hitX = ox + tHit * dirX;
         const double hitZ = oz + tHit * dirZ;
         const double rightX = dirZ;
         const double rightZ = -dirX;
+        const pp::BoundaryPoint2D candXZ = cand->camXZ;
+        const pp::BoundaryDistanceSample& camSample = cand->sample;
+        const double forwardDist = cand->forwardDist;
 
-        for (double backoffRatio : kBackoffRatios) {
-            const double forwardDist = std::min(backoffRatio * R, 0.55 * tHit);
-            if (!(forwardDist > 0.05 * R)) {
-                continue;
-            }
-            const double camX = hitX - forwardDist * dirX;
-            const double camZ = hitZ - forwardDist * dirZ;
-            const pp::BoundaryPoint2D candXZ{
-                static_cast<float>(camX),
-                static_cast<float>(camZ),
-            };
-            if (!std::isfinite(candXZ.x) || !std::isfinite(candXZ.y)) {
-                continue;
-            }
-            const pp::BoundaryDistanceSample camSample = policy.measureDistance(candXZ);
-            if (camSample.region != pp::BoundaryRegion::Interior || !(camSample.boundaryDistance > 0.f)) {
-                continue;
-            }
+        double groundY = 0.0;
+        double eyeY = 0.0;
+        computeFogViewEyeHeight(
+            FogViewMode::Edge, policy, zoneMap, visibleFaceMask, visibleFaces, bounds,
+            R, static_cast<double>(candXZ.x), static_cast<double>(candXZ.y),
+            dirX, dirZ, groundY, eyeY);
 
-            double groundY = 0.0;
-            double eyeY = 0.0;
-            computeFogViewEyeHeight(
-                FogViewMode::Edge, policy, zoneMap, visibleFaceMask, visibleFaces, bounds,
-                R, static_cast<double>(candXZ.x), static_cast<double>(candXZ.y),
-                dirX, dirZ, groundY, eyeY);
+        int interiorProbes = 0;
+        int clearFgProbes = 0;
+        int visibleFogProbes = 0;
+        int validCols = 0;
+        double minSampleY = groundY;
+        double maxSampleY = groundY;
+        double maxAboveEye = 0.0;
+        double maxUpSlope = 0.0;
+        double sumColHorizonNdcY = 0.0;
+        double peakNdcY = -1.0;
 
-            int interiorProbes = 0;
-            int clearFgProbes = 0;
-            int visibleFogProbes = 0;
-            int validCols = 0;
-            double minSampleY = groundY;
-            double maxSampleY = groundY;
-            double maxAboveEye = 0.0;
-            double maxUpSlope = 0.0;
-            double sumColHorizonNdcY = 0.0;
-            double peakNdcY = -1.0;
+        for (double angDeg : kFanAnglesDeg) {
+            const double angRad = angDeg * kPi / 180.0;
+            const double cosAng = std::cos(angRad);
+            const double sinAng = std::sin(angRad);
+            const double rayX = dirX * cosAng + rightX * sinAng;
+            const double rayZ = dirZ * cosAng + rightZ * sinAng;
 
-            for (double angDeg : kFanAnglesDeg) {
-                const double angRad = angDeg * kPi / 180.0;
-                const double cosAng = std::cos(angRad);
-                const double sinAng = std::sin(angRad);
-                const double rayX = dirX * cosAng + rightX * sinAng;
-                const double rayZ = dirZ * cosAng + rightZ * sinAng;
+            double prevY = groundY;
+            double prevDist = 0.0;
+            double colMaxNdcY = -1.0;
+            bool colHasInterior = false;
 
-                double prevY = groundY;
-                double prevDist = 0.0;
-                double colMaxNdcY = -1.0;
-                bool colHasInterior = false;
-
-                for (std::size_t k = 0u; k < kDepthFracs.size(); ++k) {
-                    const double dist = kDepthFracs[k] * forwardDist;
-                    const double sx = static_cast<double>(candXZ.x) + rayX * dist;
-                    const double sz = static_cast<double>(candXZ.y) + rayZ * dist;
-                    const pp::BoundaryPoint2D probePt{static_cast<float>(sx), static_cast<float>(sz)};
-                    if (!std::isfinite(probePt.x) || !std::isfinite(probePt.y)) {
-                        break;
-                    }
-                    const pp::BoundaryDistanceSample ps = policy.measureDistance(probePt);
-                    if (ps.region != pp::BoundaryRegion::Interior) {
-                        break;
-                    }
-
-                    ++interiorProbes;
-                    colHasInterior = true;
-
-                    const double sy = sampleTerrainHeight(
-                        zoneMap, visibleFaceMask, visibleFaces, bounds, sx, sz);
-                    minSampleY = std::min(minSampleY, sy);
-                    maxSampleY = std::max(maxSampleY, sy);
-                    maxAboveEye = std::max(maxAboveEye, sy - eyeY);
-
-                    const double stepDist = dist - prevDist;
-                    if (stepDist > 1e-3) {
-                        maxUpSlope = std::max(maxUpSlope, (sy - prevY) / stepDist);
-                    }
-                    prevY = sy;
-                    prevDist = dist;
-
-                    const double fwdD = dist * cosAng;
-                    const double dyEye = sy - eyeY;
-                    const double camSpaceZ = fwdD * cosPitch - dyEye * sinPitch;
-                    const double camSpaceY = fwdD * sinPitch + dyEye * cosPitch;
-                    const double ndcY = (camSpaceZ > 1e-3)
-                        ? (camSpaceY / (camSpaceZ * tanHalfFovY))
-                        : 2.0;
-
-                    if (k <= 1u &&
-                        ndcY >= -0.95 && ndcY <= 0.20 &&
-                        static_cast<double>(ps.boundaryDistance) >= 0.70 * wallFadeWidth) {
-                        ++clearFgProbes;
-                    }
-                    if (k >= 2u &&
-                        ndcY >= -0.85 && ndcY <= 0.45 &&
-                        static_cast<double>(ps.boundaryDistance) < wallFadeWidth &&
-                        ndcY >= colMaxNdcY - 0.03) {
-                        ++visibleFogProbes;
-                    }
-                    colMaxNdcY = std::max(colMaxNdcY, ndcY);
+            for (std::size_t k = 0u; k < kDepthFracs.size(); ++k) {
+                const double dist = kDepthFracs[k] * forwardDist;
+                const double sx = static_cast<double>(candXZ.x) + rayX * dist;
+                const double sz = static_cast<double>(candXZ.y) + rayZ * dist;
+                const pp::BoundaryPoint2D probePt{static_cast<float>(sx), static_cast<float>(sz)};
+                if (!std::isfinite(probePt.x) || !std::isfinite(probePt.y)) {
+                    break;
+                }
+                const pp::BoundaryDistanceSample ps = policy.measureDistance(probePt);
+                if (ps.region != pp::BoundaryRegion::Interior) {
+                    break;
                 }
 
-                if (colHasInterior) {
-                    sumColHorizonNdcY += std::max(-1.0, std::min(1.0, colMaxNdcY));
-                    peakNdcY = std::max(peakNdcY, colMaxNdcY);
-                    ++validCols;
+                ++interiorProbes;
+                colHasInterior = true;
+
+                const double sy = sampleTerrainHeight(
+                    zoneMap, visibleFaceMask, visibleFaces, bounds, sx, sz);
+                minSampleY = std::min(minSampleY, sy);
+                maxSampleY = std::max(maxSampleY, sy);
+                maxAboveEye = std::max(maxAboveEye, sy - eyeY);
+
+                const double stepDist = dist - prevDist;
+                if (stepDist > 1e-3) {
+                    maxUpSlope = std::max(maxUpSlope, (sy - prevY) / stepDist);
                 }
+                prevY = sy;
+                prevDist = dist;
+
+                const double fwdD = dist * cosAng;
+                const double dyEye = sy - eyeY;
+                const double camSpaceZ = fwdD * cosPitch - dyEye * sinPitch;
+                const double camSpaceY = fwdD * sinPitch + dyEye * cosPitch;
+                const double ndcY = (camSpaceZ > 1e-3)
+                    ? (camSpaceY / (camSpaceZ * tanHalfFovY))
+                    : 2.0;
+
+                if (k <= 1u &&
+                    ndcY >= -0.95 && ndcY <= 0.25 &&
+                    static_cast<double>(ps.boundaryDistance) >= 0.32 * wallFadeWidth &&
+                    (k == 0u || ndcY >= colMaxNdcY - 0.03)) {
+                    ++clearFgProbes;
+                }
+                if (k >= 2u &&
+                    ndcY >= -0.85 && ndcY <= 0.50 &&
+                    static_cast<double>(ps.boundaryDistance) < 0.55 * wallFadeWidth &&
+                    ndcY >= colMaxNdcY - 0.03) {
+                    ++visibleFogProbes;
+                }
+                colMaxNdcY = std::max(colMaxNdcY, ndcY);
             }
 
-            if (validCols == 0) {
-                continue;
+            if (colHasInterior) {
+                sumColHorizonNdcY += std::max(-1.0, std::min(1.0, colMaxNdcY));
+                peakNdcY = std::max(peakNdcY, colMaxNdcY);
+                ++validCols;
             }
+        }
 
-            const double meanColNdcY = sumColHorizonNdcY / static_cast<double>(validCols);
-            const double estCoverage = 0.5 * (meanColNdcY + 1.0);
-            const double dCam = static_cast<double>(camSample.boundaryDistance);
-            const double dRatio = dCam / R;
-            const double aboveEyeNorm = maxAboveEye / scaleH;
-            const double reliefNorm = (maxSampleY - minSampleY) / scaleH;
-            const double clearFgFrac = static_cast<double>(clearFgProbes) / 10.0;
-            const double visibleFogFrac = static_cast<double>(visibleFogProbes) / 15.0;
-            const double contextFrac = static_cast<double>(interiorProbes) / 25.0;
+        if (validCols == 0) {
+            continue;
+        }
 
-            const double coverageScore =
-                -4.0 * std::abs(estCoverage - 0.52) -
-                3.0 * std::max(0.0, peakNdcY - 0.30);
-            const double reliefScore =
-                -3.0 * aboveEyeNorm -
-                1.5 * reliefNorm -
-                2.5 * std::max(0.0, maxUpSlope - 0.18);
-            const double compositionScore =
-                2.0 * clearFgFrac +
-                2.0 * visibleFogFrac +
-                1.2 * contextFrac;
-            double edgeBandScore =
-                -4.0 * std::abs(dRatio - 0.28) +
-                1.5 * std::min(0.42, forwardDist / R);
-            if (dCam < wallFadeWidth * 1.05) {
-                edgeBandScore -= 3.0 * (wallFadeWidth * 1.05 - dCam) / wallFadeWidth;
-            }
-            if (dRatio > 0.38) {
-                edgeBandScore -= 4.0 * (dRatio - 0.38);
-            }
+        const double meanColNdcY = sumColHorizonNdcY / static_cast<double>(validCols);
+        const double estCoverage = 0.5 * (meanColNdcY + 1.0);
+        const double dCam = static_cast<double>(camSample.boundaryDistance);
+        const double fadeFrac = dCam / wallFadeWidth;
+        const double obliquity = forwardDist / std::max(dCam, 1e-6);
+        const double aboveEyeNorm = maxAboveEye / scaleH;
+        const double reliefNorm = (maxSampleY - minSampleY) / scaleH;
+        const double clearFgFrac = static_cast<double>(clearFgProbes) / 10.0;
+        const double visibleFogFrac = static_cast<double>(visibleFogProbes) / 15.0;
+        const double contextFrac = static_cast<double>(interiorProbes) / 25.0;
 
-            const double totalScore =
-                coverageScore + reliefScore + compositionScore + edgeBandScore;
-            if (!foundBest || totalScore > bestScore) {
-                foundBest = true;
-                bestScore = totalScore;
-                bestPlacement = EdgeViewPlacement{candXZ, dirX, dirZ, hitX, hitZ};
-            }
+        const double coverageScore =
+            -4.0 * std::abs(estCoverage - 0.52) -
+            3.0 * std::max(0.0, peakNdcY - 0.35);
+        const double reliefScore =
+            -3.0 * aboveEyeNorm -
+            1.5 * reliefNorm -
+            2.5 * std::max(0.0, maxUpSlope - 0.18);
+        const double compositionScore =
+            2.5 * clearFgFrac +
+            2.0 * visibleFogFrac +
+            1.2 * contextFrac -
+            (clearFgProbes == 0 ? 3.0 : 0.0);
+        const double edgeBandScore =
+            -8.0 * std::abs(fadeFrac - kEdgeTargetWallFadeFraction) -
+            1.5 * std::max(0.0, obliquity - 1.35);
+
+        const double totalScore =
+            coverageScore + reliefScore + compositionScore + edgeBandScore;
+        if (!foundBest || totalScore > bestScore) {
+            foundBest = true;
+            bestScore = totalScore;
+            bestPlacement = EdgeViewPlacement{candXZ, dirX, dirZ, hitX, hitZ};
         }
     }
 
@@ -2095,34 +2223,32 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
         return bestPlacement;
     }
 
-    // Fallback: march outward from deepestPoint toward closestBoundary.
-    EdgeViewPlacement fallback{
-        anchor.deepestPoint,
-        anchor.outwardDirX,
-        anchor.outwardDirZ,
-        static_cast<double>(anchor.closestBoundary.x),
-        static_cast<double>(anchor.closestBoundary.y),
-    };
-    double alpha = kEdgeCameraOutwardFraction;
-    const double bx = static_cast<double>(anchor.closestBoundary.x);
-    const double bz = static_cast<double>(anchor.closestBoundary.y);
-    while (alpha > 0.05) {
-        const pp::BoundaryPoint2D cand{
-            static_cast<float>(ox + alpha * (bx - ox)),
-            static_cast<float>(oz + alpha * (bz - oz)),
-        };
-        if (!std::isfinite(cand.x) || !std::isfinite(cand.y)) {
-            alpha *= 0.85;
-            continue;
-        }
-        const pp::BoundaryDistanceSample sample = policy.measureDistance(cand);
-        if (sample.region == pp::BoundaryRegion::Interior && sample.boundaryDistance > 0.f) {
-            fallback.camXZ = cand;
-            break;
-        }
-        alpha *= 0.85;
+    // Fallback: place directly on the inscribed-disk outward ray at ~0.65 * wallFadeWidth.
+    double fallbackHit = computeRayPolygonHitDistance(
+        polyVerts, ox, oz, anchor.outwardDirX, anchor.outwardDirZ);
+    if (!(fallbackHit > targetDist) || !std::isfinite(fallbackHit)) {
+        fallbackHit = anchor.inradius;
     }
-    return fallback;
+    const std::optional<RayBandCandidate> fallbackCand = findRayPointAtBoundaryDistance(
+        policy, ox, oz, anchor.outwardDirX, anchor.outwardDirZ,
+        fallbackHit, targetDist, maxBackoffDist);
+    if (fallbackCand.has_value()) {
+        return EdgeViewPlacement{
+            fallbackCand->camXZ,
+            anchor.outwardDirX,
+            anchor.outwardDirZ,
+            ox + fallbackHit * anchor.outwardDirX,
+            oz + fallbackHit * anchor.outwardDirZ,
+        };
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4)
+        << "failed to locate valid edge fog-view camera inside wall fade band: "
+        << "inradius=" << anchor.inradius
+        << " wall_fade_width=" << wallFadeWidth
+        << " target_dist=" << targetDist;
+    throw std::runtime_error(oss.str());
 }
 
 FogViewState buildFogViewSetup(FogViewMode mode,
@@ -2157,7 +2283,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     pp::BoundaryFogPolicy policy(std::move(boundaryPolygon), viewConfig, wallFadeWidth);
 
     constexpr double kFogFovYDeg = 55.0;
-    const double pitchDownDeg = (mode == FogViewMode::Edge) ? 6.0 : 4.0;
+    const double pitchDownDeg = (mode == FogViewMode::Edge) ? 14.0 : 4.0;
 
     pp::BoundaryPoint2D camXZ = anchor.deepestPoint;
     double viewDirX = anchor.outwardDirX;
@@ -2175,10 +2301,44 @@ FogViewState buildFogViewSetup(FogViewMode mode,
         boundaryHitZ = edge.boundaryHitZ;
     }
 
+    const pp::BoundaryDistanceSample camDistSample = policy.measureDistance(camXZ);
     const pp::BoundaryViewFogResult viewFog = policy.evaluateViewFog(camXZ);
-    pp::require(viewFog.region == pp::BoundaryRegion::Interior,
+    pp::require(camDistSample.region == pp::BoundaryRegion::Interior &&
+                viewFog.region == pp::BoundaryRegion::Interior,
                 "fog-view camera failed strict interior placement check");
     const pp::BoundaryWallSample wallAtCam = policy.evaluateWallOpacity(camXZ);
+    if (mode == FogViewMode::Edge) {
+        const double actualNearestDist = static_cast<double>(camDistSample.boundaryDistance);
+        const double fadeWidth = static_cast<double>(policy.wallFadeWidth());
+        const double minValidDist = kEdgeMinValidWallFadeFraction * fadeWidth;
+        const double maxValidDist = kEdgeMaxValidWallFadeFraction * fadeWidth;
+        const double toHitX = boundaryHitX - static_cast<double>(camXZ.x);
+        const double toHitZ = boundaryHitZ - static_cast<double>(camXZ.y);
+        const double aheadDot = toHitX * viewDirX + toHitZ * viewDirZ;
+        const bool validEdgePlacement =
+            std::isfinite(actualNearestDist) &&
+            actualNearestDist > 0.0 &&
+            actualNearestDist < fadeWidth &&
+            actualNearestDist >= minValidDist &&
+            actualNearestDist <= maxValidDist &&
+            wallAtCam.opacity > 0.f &&
+            wallAtCam.opacity < 1.f &&
+            std::isfinite(aheadDot) &&
+            aheadDot > 0.0;
+        if (!validEdgePlacement) {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(4)
+                << "edge fog-view camera failed fade-band placement verification: "
+                << "region=" << boundaryRegionLabel(camDistSample.region)
+                << " actual_nearest_dist=" << actualNearestDist
+                << " wall_fade_width=" << fadeWidth
+                << " target_dist=" << (kEdgeTargetWallFadeFraction * fadeWidth)
+                << " allowed_range=[" << minValidDist << "," << maxValidDist << "]"
+                << " wall_opacity=" << wallAtCam.opacity
+                << " outward_ahead=" << aheadDot;
+            throw std::runtime_error(oss.str());
+        }
+    }
 
     const double camX = static_cast<double>(camXZ.x);
     const double camZ = static_cast<double>(camXZ.y);
