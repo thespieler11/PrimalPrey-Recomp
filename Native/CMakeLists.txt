@@ -165,3 +165,23 @@ if(BUILD_TESTING)
         set_tests_properties(world_batch_compare PROPERTIES TIMEOUT 60)
     endif()
 endif()
+
+# M1 portable STEX reader and tests
+set(_prey_texture_root_default "")
+if(DEFINED ENV{PREY_TEXTURE_ROOT} AND NOT "$ENV{PREY_TEXTURE_ROOT}" STREQUAL "")
+    set(_prey_texture_root_default "$ENV{PREY_TEXTURE_ROOT}")
+endif()
+set(PREY_TEXTURE_ROOT "${_prey_texture_root_default}" CACHE PATH
+    "Optional flat private directory containing 307 verified STX copies")
+unset(_prey_texture_root_default)
+
+target_sources(PreyCore PRIVATE core/stex.cpp)
+
+if(BUILD_TESTING)
+    add_executable(PreyStexTests tests/stex_tests.cpp)
+    target_link_libraries(PreyStexTests PRIVATE PreyCore)
+    add_test(NAME stex_synthetic COMMAND PreyStexTests)
+    if(PREY_TEXTURE_ROOT)
+        add_test(NAME stex_corpus COMMAND PreyStexTests "${PREY_TEXTURE_ROOT}")
+    endif()
+endif()
