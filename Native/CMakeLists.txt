@@ -196,3 +196,16 @@ if(BUILD_TESTING)
 endif()
 
 target_sources(PreyCore PRIVATE core/camera.cpp)
+
+# M2 offline material resolution and tests
+target_sources(PreyCore PRIVATE core/materials.cpp)
+
+if(BUILD_TESTING)
+    add_executable(PreyMaterialTests tests/material_tests.cpp)
+    target_link_libraries(PreyMaterialTests PRIVATE PreyCore)
+    add_test(NAME materials_synthetic COMMAND PreyMaterialTests)
+    if(PREY_MODEL_ROOT AND PREY_ZONE_ROOT AND PREY_TEXTURE_ROOT)
+        add_test(NAME materials_corpus COMMAND PreyMaterialTests
+            "${PREY_MODEL_ROOT}" "${PREY_ZONE_ROOT}" "${PREY_TEXTURE_ROOT}")
+    endif()
+endif()
