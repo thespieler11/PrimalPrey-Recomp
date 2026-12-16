@@ -1,0 +1,1061 @@
+#if !defined(_WIN32) || !defined(_WIN64)
+#error "BoundaryRenderTests requires 64-bit Windows"
+#endif
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <d3d11.h>
+
+#include "core/boundary_fog.hpp"
+#include "core/camera.hpp"
+#include "core/scene.hpp"
+#include "renderer/d3d11.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+using pp::d3d11::ComRef;
+using Rgb8 = std::array<std::uint8_t, 3>;
+using Rgba8 = std::array<std::uint8_t, 4>;
+
+constexpr std::uint32_t kWidth = 256u;
+constexpr std::uint32_t kHeight = 256u;
+constexpr double kPi = 3.14159265358979323846;
+
+// Distinct high-separation synthetic colors (clear vs geometry vs policy fog vs legacy fog).
+constexpr std::array<float, 4> kClearColor{0.90f, 0.12f, 0.86f, 0.0f};
+constexpr Rgb8 kClearRgb{230u, 31u, 219u};
+constexpr Rgb8 kGeomRgb{230u, 77u, 26u};
+constexpr Rgb8 kAltGeomRgb{240u, 220u, 40u};
+constexpr std::array<float, 3> kPolicyFogColor{0.20f, 0.70f, 0.90f};
+constexpr std::array<float, 3> kAltPolicyFogColor{0.85f, 0.75f, 0.25f};
+constexpr std::array<float, 3> kLegacyFogColor{0.10f, 0.90f, 0.20f};
+
+void failTest(const std::string& message, int line) {
+    std::ostringstream oss;
+    oss << "BoundaryRenderTests failed at line " << line << ": " << message;
+    throw std::runtime_error(oss.str());
+}
+
+void requireCond(bool condition, const char* expr, int line) {
+    if (!condition) {
+        failTest(std::string("condition failed: ") + expr, line);
+    }
+}
+
+#define BR_REQUIRE(cond) requireCond((cond), #cond, __LINE__)
+
+void requireHr(HRESULT hr, const char* label, int line) {
+    if (FAILED(hr)) {
+        std::ostringstream oss;
+        oss << label << " failed with HRESULT 0x"
+            << std::hex << std::uppercase << std::setw(8) << std::setfill('0')
+            << static_cast<std::uint32_t>(hr);
+        failTest(oss.str(), line);
+    }
+}
+
+#define BR_REQUIRE_HR(hr, label) requireHr((hr), (label), __LINE__)
+
+Rgb8 expectedFoggedRgb(const Rgb8& baseRgb,
+                       const std::array<float, 3>& fogColor,
+                       float opacity) noexcept {
+    const float t = std::clamp(opacity, 0.f, 1.f);
+    Rgb8 out{};
+    for (std::size_t c = 0u; c < 3u; ++c) {
+        const float base = static_cast<float>(baseRgb[c]) / 255.f;
+        const float blended = base + (fogColor[c] - base) * t;
+        const float clamped = std::clamp(blended, 0.f, 1.f);
+        out[c] = static_cast<std::uint8_t>(std::lround(clamped * 255.f));
+    }
+    return out;
+}
+
+void expectRgbNear(const Rgba8& actual,
+                   const Rgb8& expected,
+                   int maxChannelDiff,
+                   const std::string& label,
+                   int line) {
+    const int dr = std::abs(static_cast<int>(actual[0]) - static_cast<int>(expected[0]));
+    const int dg = std::abs(static_cast<int>(actual[1]) - static_cast<int>(expected[1]));
+    const int db = std::abs(static_cast<int>(actual[2]) - static_cast<int>(expected[2]));
+    if (dr > maxChannelDiff || dg > maxChannelDiff || db > maxChannelDiff) {
+        std::ostringstream oss;
+        oss << label << " RGB mismatch: actual=("
+            << static_cast<int>(actual[0]) << ","
+            << static_cast<int>(actual[1]) << ","
+            << static_cast<int>(actual[2]) << ") expected=("
+            << static_cast<int>(expected[0]) << ","
+            << static_cast<int>(expected[1]) << ","
+            << static_cast<int>(expected[2]) << ") diff=("
+            << dr << "," << dg << "," << db << ") maxDiff=" << maxChannelDiff;
+        failTest(oss.str(), line);
+    }
+}
+
+#define BR_EXPECT_RGB(actual, expected, tol, label) \
+    expectRgbNear((actual), (expected), (tol), (label), __LINE__)
+
+class MappedResourceGuard {
+public:
+    MappedResourceGuard() noexcept = default;
+    MappedResourceGuard(ID3D11DeviceContext* context,
+                        ID3D11Resource* resource,
+                        UINT subresource) noexcept
+        : context_(context), resource_(resource), subresource_(subresource),
+          mapped_(context != nullptr && resource != nullptr) {}
+    ~MappedResourceGuard() noexcept { unmap(); }
+
+    MappedResourceGuard(const MappedResourceGuard&) = delete;
+    MappedResourceGuard& operator=(const MappedResourceGuard&) = delete;
+
+    void unmap() noexcept {
+        if (mapped_ && context_ && resource_) {
+            context_->Unmap(resource_, subresource_);
+        }
+        mapped_ = false;
+        context_ = nullptr;
+        resource_ = nullptr;
+        subresource_ = 0u;
+    }
+
+private:
+    ID3D11DeviceContext* context_ = nullptr;
+    ID3D11Resource* resource_ = nullptr;
+    UINT subresource_ = 0u;
+    bool mapped_ = false;
+};
+
+struct FrameReadback {
+    std::vector<Rgba8> color;
+    std::vector<float> depth;
+    bool hasDepth = false;
+
+    const Rgba8& pixel(std::uint32_t x, std::uint32_t y) const {
+        BR_REQUIRE(x < kWidth && y < kHeight);
+        return color[static_cast<std::size_t>(y) * kWidth + x];
+    }
+
+    float depthAt(std::uint32_t x, std::uint32_t y) const {
+        BR_REQUIRE(hasDepth && x < kWidth && y < kHeight);
+        return depth[static_cast<std::size_t>(y) * kWidth + x];
+    }
+};
+
+HRESULT createWarpD3D11Device(ComRef<ID3D11Device>& outDevice,
+                              ComRef<ID3D11DeviceContext>& outContext,
+                              D3D_FEATURE_LEVEL& outLevel) noexcept {
+    static constexpr D3D_FEATURE_LEVEL kLevelsWith11_1[] = {
+        D3D_FEATURE_LEVEL_11_1,
+        D3D_FEATURE_LEVEL_11_0,
+    };
+    HRESULT hr = D3D11CreateDevice(
+        nullptr,
+        D3D_DRIVER_TYPE_WARP,
+        nullptr,
+        D3D11_CREATE_DEVICE_SINGLETHREADED,
+        kLevelsWith11_1,
+        static_cast<UINT>(sizeof(kLevelsWith11_1) / sizeof(kLevelsWith11_1[0])),
+        D3D11_SDK_VERSION,
+        outDevice.put(),
+        &outLevel,
+        outContext.put());
+    if (hr == E_INVALIDARG) {
+        static constexpr D3D_FEATURE_LEVEL kLevel11_0[] = {
+            D3D_FEATURE_LEVEL_11_0,
+        };
+        hr = D3D11CreateDevice(
+            nullptr,
+            D3D_DRIVER_TYPE_WARP,
+            nullptr,
+            D3D11_CREATE_DEVICE_SINGLETHREADED,
+            kLevel11_0,
+            1u,
+            D3D11_SDK_VERSION,
+            outDevice.put(),
+            &outLevel,
+            outContext.put());
+    }
+    return hr;
+}
+
+class WarpHarness {
+public:
+    void initialize() {
+        D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_9_1;
+        HRESULT hr = createWarpD3D11Device(device_, context_, level);
+        BR_REQUIRE_HR(hr, "D3D11CreateDevice(WARP)");
+        BR_REQUIRE(device_ && context_ && level >= D3D_FEATURE_LEVEL_11_0);
+
+        hr = renderer_.initialize(device_.get(), context_.get());
+        if (FAILED(hr)) {
+            failTest("D3D11Renderer::initialize failed: " + renderer_.lastError(), __LINE__);
+        }
+
+        // Offscreen RGBA8 color target + staging readback.
+        D3D11_TEXTURE2D_DESC colorDesc{};
+        colorDesc.Width = kWidth;
+        colorDesc.Height = kHeight;
+        colorDesc.MipLevels = 1u;
+        colorDesc.ArraySize = 1u;
+        colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        colorDesc.SampleDesc.Count = 1u;
+        colorDesc.Usage = D3D11_USAGE_DEFAULT;
+        colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        BR_REQUIRE_HR(device_->CreateTexture2D(&colorDesc, nullptr, colorTex_.put()),
+                      "CreateTexture2D(color)");
+
+        D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+        rtvDesc.Format = colorDesc.Format;
+        rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        BR_REQUIRE_HR(device_->CreateRenderTargetView(colorTex_.get(), &rtvDesc, rtv_.put()),
+                      "CreateRenderTargetView");
+
+        D3D11_TEXTURE2D_DESC colorStagingDesc = colorDesc;
+        colorStagingDesc.Usage = D3D11_USAGE_STAGING;
+        colorStagingDesc.BindFlags = 0u;
+        colorStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        BR_REQUIRE_HR(device_->CreateTexture2D(&colorStagingDesc, nullptr, colorStaging_.put()),
+                      "CreateTexture2D(colorStaging)");
+
+        // Offscreen D32F depth target + staging readback.
+        D3D11_TEXTURE2D_DESC depthDesc{};
+        depthDesc.Width = kWidth;
+        depthDesc.Height = kHeight;
+        depthDesc.MipLevels = 1u;
+        depthDesc.ArraySize = 1u;
+        depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+        depthDesc.SampleDesc.Count = 1u;
+        depthDesc.Usage = D3D11_USAGE_DEFAULT;
+        depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        BR_REQUIRE_HR(device_->CreateTexture2D(&depthDesc, nullptr, depthTex_.put()),
+                      "CreateTexture2D(depth)");
+
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+        dsvDesc.Format = depthDesc.Format;
+        dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        BR_REQUIRE_HR(device_->CreateDepthStencilView(depthTex_.get(), &dsvDesc, dsv_.put()),
+                      "CreateDepthStencilView");
+
+        D3D11_TEXTURE2D_DESC depthStagingDesc = depthDesc;
+        depthStagingDesc.Usage = D3D11_USAGE_STAGING;
+        depthStagingDesc.BindFlags = 0u;
+        depthStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        hasDepthStaging_ =
+            SUCCEEDED(device_->CreateTexture2D(&depthStagingDesc, nullptr, depthStaging_.put())) &&
+            static_cast<bool>(depthStaging_);
+
+        // 1x1 white RGBA8 texture so vertex RGB controls the exact base color.
+        const std::array<std::uint8_t, 4> whitePixel{255u, 255u, 255u, 255u};
+        D3D11_TEXTURE2D_DESC texDesc{};
+        texDesc.Width = 1u;
+        texDesc.Height = 1u;
+        texDesc.MipLevels = 1u;
+        texDesc.ArraySize = 1u;
+        texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        texDesc.SampleDesc.Count = 1u;
+        texDesc.Usage = D3D11_USAGE_IMMUTABLE;
+        texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA initData{};
+        initData.pSysMem = whitePixel.data();
+        initData.SysMemPitch = 4u;
+        BR_REQUIRE_HR(device_->CreateTexture2D(&texDesc, &initData, whiteTex_.put()),
+                      "CreateTexture2D(white)");
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+        srvDesc.Format = texDesc.Format;
+        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = 1u;
+        BR_REQUIRE_HR(device_->CreateShaderResourceView(whiteTex_.get(), &srvDesc, whiteSrv_.put()),
+                      "CreateShaderResourceView(white)");
+    }
+
+    void clear(const std::array<float, 4>& clearRgba = kClearColor) {
+        context_->ClearRenderTargetView(rtv_.get(), clearRgba.data());
+        context_->ClearDepthStencilView(dsv_.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+    }
+
+    pp::d3d11::OffscreenPassTarget makeBaseTarget() const noexcept {
+        pp::d3d11::OffscreenPassTarget target{};
+        target.colorTarget = rtv_.get();
+        target.depthTarget = dsv_.get();
+        target.viewport = pp::Viewport{
+            0.f,
+            0.f,
+            static_cast<float>(kWidth),
+            static_cast<float>(kHeight),
+            0.f,
+            1.f,
+        };
+        return target;
+    }
+
+    HRESULT submit(const pp::d3d11::OffscreenPassTarget& target, const pp::DrawBatch& batch) noexcept {
+        return renderer_.submitBatch(target, batch, whiteSrv_.get());
+    }
+
+    FrameReadback readback() {
+        FrameReadback frame{};
+        frame.color.resize(static_cast<std::size_t>(kWidth) * kHeight);
+
+        context_->CopyResource(colorStaging_.get(), colorTex_.get());
+        D3D11_MAPPED_SUBRESOURCE colorMapped{};
+        BR_REQUIRE_HR(context_->Map(colorStaging_.get(), 0u, D3D11_MAP_READ, 0u, &colorMapped),
+                      "Map(colorStaging)");
+        {
+            MappedResourceGuard guard(context_.get(), colorStaging_.get(), 0u);
+            BR_REQUIRE(colorMapped.pData != nullptr);
+            for (std::uint32_t y = 0u; y < kHeight; ++y) {
+                const auto* row =
+                    static_cast<const std::uint8_t*>(colorMapped.pData) +
+                    static_cast<std::size_t>(y) * colorMapped.RowPitch;
+                for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                    const std::size_t src = static_cast<std::size_t>(x) * 4u;
+                    frame.color[static_cast<std::size_t>(y) * kWidth + x] = {
+                        row[src + 0u],
+                        row[src + 1u],
+                        row[src + 2u],
+                        row[src + 3u],
+                    };
+                }
+            }
+        }
+
+        if (hasDepthStaging_) {
+            context_->CopyResource(depthStaging_.get(), depthTex_.get());
+            D3D11_MAPPED_SUBRESOURCE depthMapped{};
+            if (SUCCEEDED(context_->Map(depthStaging_.get(), 0u, D3D11_MAP_READ, 0u, &depthMapped)) &&
+                depthMapped.pData != nullptr) {
+                MappedResourceGuard guard(context_.get(), depthStaging_.get(), 0u);
+                frame.depth.resize(static_cast<std::size_t>(kWidth) * kHeight);
+                for (std::uint32_t y = 0u; y < kHeight; ++y) {
+                    const auto* row = reinterpret_cast<const float*>(
+                        static_cast<const std::uint8_t*>(depthMapped.pData) +
+                        static_cast<std::size_t>(y) * depthMapped.RowPitch);
+                    for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                        frame.depth[static_cast<std::size_t>(y) * kWidth + x] = row[x];
+                    }
+                }
+                frame.hasDepth = true;
+            }
+        }
+
+        return frame;
+    }
+
+private:
+    ComRef<ID3D11Device> device_;
+    ComRef<ID3D11DeviceContext> context_;
+    pp::d3d11::D3D11Renderer renderer_;
+    ComRef<ID3D11Texture2D> colorTex_;
+    ComRef<ID3D11RenderTargetView> rtv_;
+    ComRef<ID3D11Texture2D> colorStaging_;
+    ComRef<ID3D11Texture2D> depthTex_;
+    ComRef<ID3D11DepthStencilView> dsv_;
+    ComRef<ID3D11Texture2D> depthStaging_;
+    bool hasDepthStaging_ = false;
+    ComRef<ID3D11Texture2D> whiteTex_;
+    ComRef<ID3D11ShaderResourceView> whiteSrv_;
+};
+
+pp::Point addScaled(pp::Point base, pp::Point dir, float s) noexcept {
+    return pp::Point{
+        base.x + dir.x * s,
+        base.y + dir.y * s,
+        base.z + dir.z * s,
+    };
+}
+
+pp::CameraMatrices makeTestCamera(pp::Point eye,
+                                  pp::Point lookDirection,
+                                  float nearPlane = 1.f,
+                                  float farPlane = 1000.f) {
+    pp::CameraPose pose{};
+    pose.eye = eye;
+    pose.lookDirection = lookDirection;
+    pose.up = pp::Point{0.f, 1.f, 0.f};
+    pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians = static_cast<float>(kPi * 0.5); // tan(fov/2) == 1.0
+    persp.aspectRatio = static_cast<float>(kWidth) / static_cast<float>(kHeight); // 1.0
+    persp.nearPlane = nearPlane;
+    persp.farPlane = farPlane;
+    persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+    return pp::buildCameraMatrices(pose, persp);
+}
+
+// Exact world XYZ at pixel center (px + 0.5, py + 0.5) on the plane dot(P - eye, forward) == depth
+// for verticalFovRadians == pi/2 and aspectRatio == 1.0 (xScale == 1, yScale == 1).
+pp::Point pixelCenterWorldOnDepthPlane(pp::Point eye,
+                                       const pp::CameraBasis& basis,
+                                       float depth,
+                                       std::uint32_t px,
+                                       std::uint32_t py) noexcept {
+    const double ndcX = ((static_cast<double>(px) + 0.5) / static_cast<double>(kWidth)) * 2.0 - 1.0;
+    const double ndcY = 1.0 - ((static_cast<double>(py) + 0.5) / static_cast<double>(kHeight)) * 2.0;
+    const double d = static_cast<double>(depth);
+    return pp::Point{
+        static_cast<float>(static_cast<double>(eye.x) +
+                           static_cast<double>(basis.forward.x) * d +
+                           static_cast<double>(basis.right.x) * (ndcX * d) +
+                           static_cast<double>(basis.up.x) * (ndcY * d)),
+        static_cast<float>(static_cast<double>(eye.y) +
+                           static_cast<double>(basis.forward.y) * d +
+                           static_cast<double>(basis.right.y) * (ndcX * d) +
+                           static_cast<double>(basis.up.y) * (ndcY * d)),
+        static_cast<float>(static_cast<double>(eye.z) +
+                           static_cast<double>(basis.forward.z) * d +
+                           static_cast<double>(basis.right.z) * (ndcX * d) +
+                           static_cast<double>(basis.up.z) * (ndcY * d)),
+    };
+}
+
+pp::DrawBatch makeWorldQuadBatch(const std::array<pp::Point, 4>& corners,
+                                 const Rgb8& rgb,
+                                 const pp::Matrix& viewProjection,
+                                 const pp::FogParams& batchFog) {
+    pp::DrawBatch batch{};
+    batch.source = pp::BatchSourceKind::Custom;
+    batch.texture = pp::TextureRef{1u, true, "synthetic_white"};
+    batch.world = pp::identityMatrix();
+    batch.viewProjection = viewProjection;
+    batch.fog = batchFog;
+
+    batch.state.addressU = pp::AddressMode::Clamp;
+    batch.state.addressV = pp::AddressMode::Clamp;
+    batch.state.filter = pp::FilterMode::Point;
+    batch.state.alpha = pp::AlphaMode::Opaque;
+    batch.state.depth = pp::DepthMode::ReadWrite;
+    batch.state.cull = pp::CullMode::None;
+    batch.state.frontCounterClockwise = false;
+    batch.state.colorOrder = pp::ColorChannelOrder::Rgb;
+    batch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+    const std::array<std::array<float, 2>, 4> uvs{{
+        {0.f, 1.f},
+        {1.f, 1.f},
+        {1.f, 0.f},
+        {0.f, 0.f},
+    }};
+    batch.vertices.reserve(4u);
+    for (std::size_t i = 0u; i < 4u; ++i) {
+        pp::SceneVertex v{};
+        v.position = corners[i];
+        v.u = uvs[i][0];
+        v.v = uvs[i][1];
+        v.color = rgb;
+        v.alpha = 255u;
+        batch.vertices.push_back(v);
+    }
+    batch.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    return batch;
+}
+
+pp::DrawBatch makeCameraFacingQuad(pp::Point eye,
+                                   const pp::CameraMatrices& cam,
+                                   float depth,
+                                   float halfWidth,
+                                   float halfHeight,
+                                   const Rgb8& rgb,
+                                   const pp::FogParams& batchFog) {
+    const pp::Point center = addScaled(eye, cam.basis.forward, depth);
+    const std::array<pp::Point, 4> corners{{
+        addScaled(addScaled(center, cam.basis.right, -halfWidth), cam.basis.up, -halfHeight),
+        addScaled(addScaled(center, cam.basis.right, +halfWidth), cam.basis.up, -halfHeight),
+        addScaled(addScaled(center, cam.basis.right, +halfWidth), cam.basis.up, +halfHeight),
+        addScaled(addScaled(center, cam.basis.right, -halfWidth), cam.basis.up, +halfHeight),
+    }};
+    return makeWorldQuadBatch(corners, rgb, cam.viewProjection, batchFog);
+}
+
+pp::BoundaryFogPolicy makeSquarePolicy(float halfExtent = 500.f,
+                                       bool clockwise = false,
+                                       const std::array<float, 3>& fogColor = kPolicyFogColor) {
+    std::vector<pp::BoundaryPoint2D> verts = {
+        {-halfExtent, -halfExtent},
+        {halfExtent, -halfExtent},
+        {halfExtent, halfExtent},
+        {-halfExtent, halfExtent},
+    };
+    if (clockwise) {
+        std::reverse(verts.begin(), verts.end());
+    }
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = pp::BoundaryFogRange{40.f, 100.f, 150.f};
+    cfg.custom = pp::BoundaryFogRange{200.f, 360.f, 440.f};
+    cfg.color = fogColor;
+    cfg.blendWidth = 100.f;
+    return pp::BoundaryFogPolicy(pp::BoundaryZonePolygon(std::move(verts)), cfg, 60.f);
+}
+
+void testContractDefaultsAndInvalidCamera(WarpHarness& harness) {
+    const pp::d3d11::OffscreenPassTarget defaults{};
+    BR_REQUIRE(defaults.boundaryFog == nullptr);
+    BR_REQUIRE(defaults.cameraXZ.x == 0.f && defaults.cameraXZ.y == 0.f);
+
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy();
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
+    const pp::DrawBatch quad = makeCameraFacingQuad(
+        eye, cam, 50.f, 60.f, 60.f, kGeomRgb, pp::FogParams{});
+
+    pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    target.boundaryFog = &policy;
+    target.cameraXZ = pp::BoundaryPoint2D{std::numeric_limits<float>::quiet_NaN(), 0.f};
+    BR_REQUIRE(FAILED(harness.submit(target, quad)));
+
+    target.cameraXZ = pp::BoundaryPoint2D{0.f, std::numeric_limits<float>::infinity()};
+    BR_REQUIRE(FAILED(harness.submit(target, quad)));
+}
+
+void testWallVsInteriorSingleQuadAndBothAxes(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+
+    // Part A: Single quad crossing +X boundary (x = 500) while camera is deep inside
+    // (boundaryDistance = 105 > blendWidth 100 -> full extended custom view {200, 360, 440}).
+    // Quad is at depth 130 (< custom.fogStart 200 even at corners), so view fog is 0 everywhere.
+    // Aggressive decoy lime-green batch.fog must be overridden by target.boundaryFog.
+    {
+        const pp::Point eye{395.f, 0.f, -130.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(camXZ);
+        BR_REQUIRE(view.blendFactor == 1.f);
+        BR_REQUIRE(view.fog.start == 200.f && view.fog.end == 360.f && view.farClip == 440.f);
+
+        const float depth = 130.f;
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
+        const pp::FogParams decoyBatchFog{true, 1.f, 2.f, kLegacyFogColor};
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 1.1f, depth * 1.1f, kGeomRgb, decoyBatchFog);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, quad), "submit(+X wall quad)");
+
+        const FrameReadback frame = harness.readback();
+        const std::uint32_t rowY = kHeight / 2u;
+
+        // Verify per-pixel match across interior, smooth wall transition, boundary, and exterior.
+        std::uint8_t prevBlue = 0u;
+        bool sawInterior = false;
+        bool sawMidRamp = false;
+        bool sawExterior = false;
+        for (std::uint32_t px = 16u; px <= 248u; px += 2u) {
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+            const pp::BoundaryPoint2D worldXZ{wp.x, wp.z};
+            const float expectedOpacity = policy.evaluateCombinedFogOpacity(camXZ, depth, worldXZ);
+            const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, expectedOpacity);
+            const Rgba8 actual = frame.pixel(px, rowY);
+
+            const int tol = (expectedOpacity == 0.f || expectedOpacity == 1.f) ? 2 : 4;
+            BR_EXPECT_RGB(actual, expected, tol,
+                          "PartA +X quad px=" + std::to_string(px) +
+                              " x=" + std::to_string(wp.x));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, rowY) < 1.f);
+            }
+
+            if (px > 16u) {
+                // Blue rises monotonically from geometry (26) to policy fog (230) moving toward +X wall.
+                BR_REQUIRE(static_cast<int>(actual[2]) + 1 >= static_cast<int>(prevBlue));
+            }
+            prevBlue = actual[2];
+
+            if (expectedOpacity == 0.f && wp.x > 400.f) {
+                sawInterior = true;
+            }
+            if (expectedOpacity > 0.35f && expectedOpacity < 0.65f) {
+                sawMidRamp = true;
+            }
+            if (expectedOpacity == 1.f && wp.x > 505.f) {
+                sawExterior = true;
+            }
+        }
+        BR_REQUIRE(sawInterior && sawMidRamp && sawExterior);
+    }
+
+    // Part B: Single quad crossing +Z boundary (z = 500) with camera looking along +X,
+    // confirming world Z maps to BoundaryPoint2D::y and disabled batch.fog is overridden.
+    {
+        const pp::Point eye{-130.f, 0.f, 395.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        BR_REQUIRE(policy.evaluateViewFog(camXZ).blendFactor == 1.f);
+
+        const float depth = 130.f;
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{1.f, 0.f, 0.f});
+        const pp::FogParams disabledBatchFog{false, 0.f, 1.f, kLegacyFogColor};
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 1.1f, depth * 1.1f, kGeomRgb, disabledBatchFog);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, quad), "submit(+Z wall quad)");
+
+        const FrameReadback frame = harness.readback();
+        const std::uint32_t rowY = kHeight / 2u;
+
+        bool sawInteriorZ = false;
+        bool sawMidRampZ = false;
+        bool sawExteriorZ = false;
+        for (std::uint32_t px = 8u; px <= 240u; px += 4u) {
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+            const pp::BoundaryPoint2D worldXZ{wp.x, wp.z};
+            const float expectedOpacity = policy.evaluateCombinedFogOpacity(camXZ, depth, worldXZ);
+            const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, expectedOpacity);
+            const int tol = (expectedOpacity == 0.f || expectedOpacity == 1.f) ? 2 : 4;
+            BR_EXPECT_RGB(frame.pixel(px, rowY), expected, tol,
+                          "PartB +Z quad px=" + std::to_string(px) +
+                              " z=" + std::to_string(wp.z));
+            if (expectedOpacity == 0.f && wp.z < 435.f) {
+                sawInteriorZ = true;
+            }
+            if (expectedOpacity > 0.35f && expectedOpacity < 0.65f) {
+                sawMidRampZ = true;
+            }
+            if (expectedOpacity == 1.f && wp.z > 505.f) {
+                sawExteriorZ = true;
+            }
+        }
+        BR_REQUIRE(sawInteriorZ && sawMidRampZ && sawExteriorZ);
+    }
+
+    // Part C: Extended view with partial linear view fog (0.50 at d = 280) combined with the
+    // mandatory polygon wall (wall ramp > 0.50 and exterior wall == 1.0 must dominate view fog).
+    {
+        const pp::Point eye{390.f, 0.f, -280.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        BR_REQUIRE(policy.evaluateViewFog(camXZ).blendFactor == 1.f);
+
+        const float depth = 280.f; // midpoint of custom [200, 360] -> linear view fog == 0.50
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 1.1f, depth * 1.1f, kGeomRgb, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, quad), "submit(combined view+wall quad)");
+
+        const FrameReadback frame = harness.readback();
+        const std::uint32_t rowY = kHeight / 2u;
+
+        // Interior center pixel (wall == 0, viewFog == 0.50).
+        {
+            const std::uint32_t px = 128u;
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+            const float opacity = policy.evaluateCombinedFogOpacity(camXZ, depth, {wp.x, wp.z});
+            BR_REQUIRE(std::abs(opacity - 0.5f) < 1e-4f);
+            BR_EXPECT_RGB(frame.pixel(px, rowY),
+                          expectedFoggedRgb(kGeomRgb, kPolicyFogColor, opacity),
+                          4,
+                          "PartC interior view-fog midpoint");
+        }
+        // Upper wall ramp pixel near boundary (wall ~ 0.90 > viewFog 0.50).
+        {
+            const std::uint32_t px = 171u;
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+            const float wallOp = policy.evaluateWallOpacity({wp.x, wp.z}).opacity;
+            const float combined = policy.evaluateCombinedFogOpacity(camXZ, depth, {wp.x, wp.z});
+            BR_REQUIRE(wallOp > 0.80f && wallOp < 0.98f && combined == wallOp);
+            BR_EXPECT_RGB(frame.pixel(px, rowY),
+                          expectedFoggedRgb(kGeomRgb, kPolicyFogColor, combined),
+                          4,
+                          "PartC wall ramp dominates partial view fog");
+        }
+        // Exterior pixel beyond boundary (wall == 1.0 even though extended viewFog is 0.50).
+        {
+            const std::uint32_t px = 192u;
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+            BR_REQUIRE(policy.evaluateWallOpacity({wp.x, wp.z}).opacity == 1.f);
+            BR_EXPECT_RGB(frame.pixel(px, rowY),
+                          expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f),
+                          2,
+                          "PartC exterior wall fully opaque under extended view");
+        }
+    }
+}
+
+void testConcavePolygonBayPerPixel(WarpHarness& harness) {
+    // Concave U-shape: exterior bay occupies x in (180, 320), z in (180, 500].
+    const pp::BoundaryZonePolygon uPoly({
+        {0.f, 0.f},
+        {500.f, 0.f},
+        {500.f, 500.f},
+        {320.f, 500.f},
+        {320.f, 180.f},
+        {180.f, 180.f},
+        {180.f, 500.f},
+        {0.f, 500.f},
+    });
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = pp::BoundaryFogRange{40.f, 100.f, 150.f};
+    cfg.custom = pp::BoundaryFogRange{350.f, 500.f, 600.f};
+    cfg.color = kPolicyFogColor;
+    cfg.blendWidth = 70.f;
+    const pp::BoundaryFogPolicy policy(uPoly, cfg, 40.f);
+
+    // Camera deep in bottom bar: distance 90 > blendWidth 70 -> extended custom view.
+    const pp::Point eye{250.f, 0.f, 90.f};
+    const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+    BR_REQUIRE(policy.evaluateViewFog(camXZ).blendFactor == 1.f);
+
+    // Single quad at z = 300 (d = 210 < custom.fogStart 350) whose 4 corners are ALL deep
+    // inside the left/right arms (x = 80 and x = 420 -> wallOpacity == 0 at every vertex!),
+    // while the middle spans straight across the exterior bay.
+    const float depth = 210.f;
+    const float quadZ = eye.z + depth;
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
+    BR_REQUIRE(policy.evaluateWallOpacity({80.f, quadZ}).opacity == 0.f);
+    BR_REQUIRE(policy.evaluateWallOpacity({420.f, quadZ}).opacity == 0.f);
+
+    const std::array<pp::Point, 4> corners{{
+        {80.f, -180.f, quadZ},
+        {420.f, -180.f, quadZ},
+        {420.f, 180.f, quadZ},
+        {80.f, 180.f, quadZ},
+    }};
+    const pp::DrawBatch quad = makeWorldQuadBatch(corners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+
+    harness.clear();
+    pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    target.boundaryFog = &policy;
+    target.cameraXZ = camXZ;
+    BR_REQUIRE_HR(harness.submit(target, quad), "submit(concave U-shape bay quad)");
+
+    const FrameReadback frame = harness.readback();
+    const std::uint32_t rowY = kHeight / 2u;
+
+    // Outside the quad horizontally should still be clear magenta.
+    BR_EXPECT_RGB(frame.pixel(4u, rowY), kClearRgb, 2, "concave quad left clear margin");
+
+    // Sample left arm (interior), left bay ramp, bay center (exterior), right bay ramp, right arm (interior).
+    const std::array<std::uint32_t, 5> sampleXs{{32u, 73u, 128u, 182u, 223u}};
+    for (std::uint32_t px : sampleXs) {
+        const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+        const float expectedOpacity = policy.evaluateCombinedFogOpacity(camXZ, depth, {wp.x, wp.z});
+        const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, expectedOpacity);
+        const int tol = (expectedOpacity == 0.f || expectedOpacity == 1.f) ? 2 : 4;
+        BR_EXPECT_RGB(frame.pixel(px, rowY), expected, tol,
+                      "concave bay px=" + std::to_string(px) + " x=" + std::to_string(wp.x));
+    }
+
+    // Explicitly verify the exact contrast: both arms un-fogged, bay center 100% policy fogged.
+    BR_EXPECT_RGB(frame.pixel(32u, rowY), kGeomRgb, 2, "concave left arm un-fogged");
+    BR_EXPECT_RGB(frame.pixel(128u, rowY),
+                  expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f),
+                  2,
+                  "concave exterior bay fully fogged");
+    BR_EXPECT_RGB(frame.pixel(223u, rowY), kGeomRgb, 2, "concave right arm un-fogged");
+}
+
+void testViewExtensionAndFarClipProgression(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+
+    auto renderInteriorQuadAtDepth = [&](pp::BoundaryPoint2D camXZ,
+                                         float depth,
+                                         bool expectClipped,
+                                         const std::string& label) {
+        const pp::Point eye{camXZ.x, 0.f, camXZ.y};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::Point centerWorld = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, cx, cy);
+        // Ensure the sampled center pixel is deep inside the polygon so wall opacity is 0.
+        BR_REQUIRE(policy.evaluateWallOpacity({centerWorld.x, centerWorld.z}).opacity == 0.f);
+
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 0.5f, depth * 0.5f, kGeomRgb, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, quad), label.c_str());
+
+        const FrameReadback frame = harness.readback();
+        if (expectClipped) {
+            BR_EXPECT_RGB(frame.pixel(cx, cy), kClearRgb, 2, label + " (expected shader farClip)");
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(cx, cy) == 1.f);
+            }
+        } else {
+            const float opacity = policy.evaluateCombinedFogOpacity(
+                camXZ, depth, {centerWorld.x, centerWorld.z});
+            const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, opacity);
+            const int tol = (opacity == 0.f || opacity == 1.f) ? 2 : 4;
+            BR_EXPECT_RGB(frame.pixel(cx, cy), expected, tol, label);
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(cx, cy) < 1.f);
+            }
+        }
+    };
+
+    // 1. Camera on boundary (z = -500 -> original {40, 100, 150}):
+    {
+        const pp::BoundaryPoint2D boundaryCam{0.f, -500.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(boundaryCam);
+        BR_REQUIRE(view.blendFactor == 0.f && view.farClip == 150.f);
+
+        renderInteriorQuadAtDepth(boundaryCam, 70.f, false, "boundary cam d=70 (50% fog)");
+        renderInteriorQuadAtDepth(boundaryCam, 125.f, false, "boundary cam d=125 (100% fog, unclipped)");
+        renderInteriorQuadAtDepth(boundaryCam, 180.f, true, "boundary cam d=180 (clipped > 150)");
+    }
+
+    // 2. Camera outside boundary (z = -540 -> exterior clamped to original {40, 100, 150}):
+    {
+        const pp::BoundaryPoint2D exteriorCam{0.f, -540.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(exteriorCam);
+        BR_REQUIRE(view.blendFactor == 0.f && view.farClip == 150.f);
+
+        renderInteriorQuadAtDepth(exteriorCam, 125.f, false, "exterior cam d=125 (100% fog, unclipped)");
+        renderInteriorQuadAtDepth(exteriorCam, 180.f, true, "exterior cam d=180 (clipped > 150)");
+    }
+
+    // 3. Camera at mid-transition (z = -450, boundaryDistance = 50 -> blendFactor = 0.5, {120, 230, 295}):
+    {
+        const pp::BoundaryPoint2D midCam{0.f, -450.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(midCam);
+        BR_REQUIRE(std::abs(view.blendFactor - 0.5f) < 1e-5f);
+        BR_REQUIRE(std::abs(view.farClip - 295.f) < 1e-4f);
+
+        renderInteriorQuadAtDepth(midCam, 175.f, false, "transition cam d=175 (extended & 50% fog)");
+        renderInteriorQuadAtDepth(midCam, 260.f, false, "transition cam d=260 (100% fog, unclipped)");
+        renderInteriorQuadAtDepth(midCam, 340.f, true, "transition cam d=340 (clipped > 295)");
+    }
+
+    // 4. Camera deep inside interior (z = -350, boundaryDistance = 150 -> custom {200, 360, 440}):
+    {
+        const pp::BoundaryPoint2D deepCam{0.f, -350.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(deepCam);
+        BR_REQUIRE(view.blendFactor == 1.f && view.farClip == 440.f);
+
+        renderInteriorQuadAtDepth(deepCam, 125.f, false, "deep cam d=125 (extended 0% fog)");
+        renderInteriorQuadAtDepth(deepCam, 280.f, false, "deep cam d=280 (extended 50% fog)");
+        renderInteriorQuadAtDepth(deepCam, 400.f, false, "deep cam d=400 (extended 100% fog, unclipped)");
+        renderInteriorQuadAtDepth(deepCam, 500.f, true, "deep cam d=500 (clipped > 440)");
+    }
+}
+
+void testNullResetPreservesLegacyPath(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+
+    // Camera outside polygon looking outward so all geometry is in exterior XZ.
+    const pp::Point eye{600.f, 0.f, 600.f};
+    const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+
+    // Step 1: Activate boundary fog on the renderer and confirm clipping at d = 500 and wall at d = 100.
+    {
+        const pp::DrawBatch farQuad = makeCameraFacingQuad(
+            eye, cam, 500.f, 200.f, 200.f, kGeomRgb, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, farQuad), "pre-reset boundary clip");
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy), kClearRgb, 2, "pre-reset far quad clipped");
+    }
+    {
+        const pp::DrawBatch nearExteriorQuad = makeCameraFacingQuad(
+            eye, cam, 100.f, 60.f, 60.f, kGeomRgb, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, nearExteriorQuad), "pre-reset exterior wall");
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f),
+                      2,
+                      "pre-reset exterior quad fully fogged by policy");
+    }
+
+    // Step 2: Reset target.boundaryFog = nullptr on the same renderer -> legacy fog disabled.
+    // Quad at exterior XZ and d = 500 (> both original.farClip and custom.farClip) must render
+    // unclipped and un-fogged as pure geometry color.
+    {
+        const pp::FogParams legacyOff{false, 0.f, 1.f, kLegacyFogColor};
+        const pp::DrawBatch farQuad = makeCameraFacingQuad(
+            eye, cam, 500.f, 200.f, 200.f, kGeomRgb, legacyOff);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, farQuad), "null-reset legacy fog disabled");
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy), kGeomRgb, 2,
+                      "null-reset exterior far quad renders unclipped & un-fogged");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(cx, cy) < 1.f);
+        }
+    }
+
+    // Step 3: Still with target.boundaryFog = nullptr -> legacy batch fog enabled.
+    // Must honor batch.fog range/color (50% lime green at d = 500) without wall fog or policy color.
+    {
+        const pp::FogParams legacyOn{true, 400.f, 600.f, kLegacyFogColor};
+        const pp::DrawBatch farQuad = makeCameraFacingQuad(
+            eye, cam, 500.f, 200.f, 200.f, kGeomRgb, legacyOn);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, farQuad), "null-reset legacy fog enabled");
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kLegacyFogColor, 0.5f),
+                      3,
+                      "null-reset legacy batch fog range and color");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(cx, cy) < 1.f);
+        }
+    }
+
+    // Step 4: Re-enable boundaryFog on the same renderer after null reset.
+    {
+        const pp::Point deepEye{0.f, 0.f, -350.f}; // deep interior -> custom farClip 440
+        const pp::CameraMatrices deepCam = makeTestCamera(deepEye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::DrawBatch farQuad = makeCameraFacingQuad(
+            deepEye, deepCam, 500.f, 200.f, 200.f, kGeomRgb, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = pp::BoundaryPoint2D{deepEye.x, deepEye.z};
+        BR_REQUIRE_HR(harness.submit(target, farQuad), "re-enable boundary clip");
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy), kClearRgb, 2, "re-enabled boundary farClip clips d=500");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(cx, cy) == 1.f);
+        }
+    }
+    {
+        const pp::DrawBatch nearExteriorQuad = makeCameraFacingQuad(
+            eye, cam, 100.f, 60.f, 60.f, kGeomRgb, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, nearExteriorQuad), "re-enable exterior wall");
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f),
+                      2,
+                      "re-enabled exterior wall fogs d=100");
+    }
+}
+
+void testClockwisePolygonAndPolicySwap(WarpHarness& harness) {
+    // Reversed CW winding and distinct warm amber fog color on the same renderer.
+    const pp::BoundaryFogPolicy cwPolicy = makeSquarePolicy(500.f, true, kAltPolicyFogColor);
+    const pp::Point eye{395.f, 0.f, -130.f};
+    const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+    const float depth = 130.f;
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
+    const pp::DrawBatch quad = makeCameraFacingQuad(
+        eye, cam, depth, depth * 1.1f, depth * 1.1f, kGeomRgb, pp::FogParams{});
+
+    harness.clear();
+    pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    target.boundaryFog = &cwPolicy;
+    target.cameraXZ = camXZ;
+    BR_REQUIRE_HR(harness.submit(target, quad), "submit(CW policy swap)");
+
+    const FrameReadback frame = harness.readback();
+    const std::uint32_t rowY = kHeight / 2u;
+
+    for (std::uint32_t px : std::array<std::uint32_t, 3>{{64u, 201u, 240u}}) {
+        const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, rowY);
+        const float expectedOpacity = cwPolicy.evaluateCombinedFogOpacity(camXZ, depth, {wp.x, wp.z});
+        const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kAltPolicyFogColor, expectedOpacity);
+        const int tol = (expectedOpacity == 0.f || expectedOpacity == 1.f) ? 2 : 4;
+        BR_EXPECT_RGB(frame.pixel(px, rowY), expected, tol,
+                      "CW policy swap px=" + std::to_string(px));
+    }
+}
+
+void testMultiBatchDepthCoherenceWithBoundaryWall(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const pp::Point eye{0.f, 0.f, 380.f}; // boundaryDistance = 120 > 100 -> extended custom {200, 360, 440}
+    const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+
+    // Near interior quad at d = 50 (worldZ = 430 -> d_wall = 70 > 60 -> wall = 0, viewFog = 0).
+    // Covers central region of the viewport in distinct yellow color.
+    const pp::DrawBatch nearInterior = makeCameraFacingQuad(
+        eye, cam, 50.f, 20.f, 20.f, kAltGeomRgb, pp::FogParams{});
+
+    // Farther exterior quad at d = 140 (worldZ = 520 -> exterior -> wall = 1.0, unclipped < 440).
+    // Covers full viewport behind the near quad.
+    const pp::DrawBatch farExterior = makeCameraFacingQuad(
+        eye, cam, 140.f, 150.f, 150.f, kGeomRgb, pp::FogParams{});
+
+    harness.clear();
+    pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    target.boundaryFog = &policy;
+    target.cameraXZ = camXZ;
+    // Submit closer interior quad FIRST, farther exterior wall quad SECOND to verify depth test.
+    BR_REQUIRE_HR(harness.submit(target, nearInterior), "submit(near interior)");
+    BR_REQUIRE_HR(harness.submit(target, farExterior), "submit(far exterior)");
+
+    const FrameReadback frame = harness.readback();
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+
+    // Center pixel must remain the closer un-fogged yellow interior quad.
+    BR_EXPECT_RGB(frame.pixel(cx, cy), kAltGeomRgb, 2, "depth coherence: near interior in front of wall");
+    // Outer pixel (outside near quad) must show the farther exterior quad at 100% policy fog.
+    BR_EXPECT_RGB(frame.pixel(20u, cy),
+                  expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f),
+                  2,
+                  "depth coherence: far exterior wall around near interior");
+}
+
+} // namespace
+
+int main() {
+    try {
+        WarpHarness harness;
+        harness.initialize();
+
+        testContractDefaultsAndInvalidCamera(harness);
+        testWallVsInteriorSingleQuadAndBothAxes(harness);
+        testConcavePolygonBayPerPixel(harness);
+        testViewExtensionAndFarClipProgression(harness);
+        testNullResetPreservesLegacyPath(harness);
+        testClockwisePolygonAndPolicySwap(harness);
+        testMultiBatchDepthCoherenceWithBoundaryWall(harness);
+
+        std::cout << "BoundaryRenderTests passed (7/7 synthetic WARP D3D11 checks)\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

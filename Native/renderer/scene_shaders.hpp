@@ -38,7 +38,19 @@ cbuffer BatchConstants : register(b0) {
     uint4 gFlags;
 };
 
+cbuffer BoundaryFogConstants : register(b1) {
+    float4 gBoundaryParams;
+    float4 gBoundaryBounds;
+    uint4 gBoundaryFlags;
+};
+
+struct BoundaryEdge {
+    float4 ab;
+    float4 dirLen;
+};
+
 Texture2D gTexture : register(t0);
+StructuredBuffer<BoundaryEdge> gBoundaryEdges : register(t1);
 SamplerState gSampler : register(s0);
 
 struct VSInput {
@@ -52,7 +64,97 @@ struct PSInput {
     float2 uv       : TEXCOORD0;
     float4 color    : COLOR0;
     float  fogDepth : TEXCOORD1;
+    float2 worldXZ  : TEXCOORD2;
 };
+
+float safeHypot(float2 v) {
+    float2 a = abs(v);
+    float hi = max(a.x, a.y);
+    if (hi <= 0.0f) {
+        return 0.0f;
+    }
+    float lo = min(a.x, a.y);
+    float r = lo / hi;
+    return hi * sqrt(1.0f + r * r);
+}
+
+float smootherstep01(float t) {
+    if (t <= 0.0f) {
+        return 0.0f;
+    }
+    if (t >= 1.0f) {
+        return 1.0f;
+    }
+    return saturate(t * t * t * (t * (6.0f * t - 15.0f) + 10.0f));
+}
+
+float evaluateBoundaryWallOpacity(float2 p) {
+    if (p.x < gBoundaryBounds.x || p.x > gBoundaryBounds.z ||
+        p.y < gBoundaryBounds.y || p.y > gBoundaryBounds.w) {
+        return 1.0f;
+    }
+
+    uint edgeCount = gBoundaryFlags.y;
+    if (edgeCount < 3u) {
+        return 1.0f;
+    }
+
+    float minDist = 0.0f;
+    int winding = 0;
+
+    [loop]
+    for (uint i = 0u; i < edgeCount; ++i) {
+        BoundaryEdge edge = gBoundaryEdges[i];
+        float2 a = edge.ab.xy;
+        float2 b = edge.ab.zw;
+        float2 dir = edge.dirLen.xy;
+        float len = edge.dirLen.z;
+
+        float2 ap = p - a;
+        float proj = dot(ap, dir);
+        float2 diff;
+        if (proj <= 0.0f) {
+            diff = ap;
+        } else if (proj >= len) {
+            diff = p - b;
+        } else {
+            diff = ap - dir * proj;
+        }
+
+        float dist = safeHypot(diff);
+        if (i == 0u || dist < minDist) {
+            minDist = dist;
+        }
+
+        if (a.y <= p.y) {
+            if (b.y > p.y) {
+                float crossVal = dir.x * (p.y - a.y) - dir.y * (p.x - a.x);
+                if (crossVal > 0.0f) {
+                    winding += 1;
+                }
+            }
+        } else {
+            if (b.y <= p.y) {
+                float crossVal = dir.x * (p.y - b.y) - dir.y * (p.x - b.x);
+                if (crossVal < 0.0f) {
+                    winding -= 1;
+                }
+            }
+        }
+    }
+
+    if (winding == 0 || minDist <= 0.0f) {
+        return 1.0f;
+    }
+
+    float wallFadeWidth = gBoundaryParams.y;
+    if (minDist >= wallFadeWidth) {
+        return 0.0f;
+    }
+
+    float remaining = (wallFadeWidth - minDist) / wallFadeWidth;
+    return smootherstep01(remaining);
+}
 
 PSInput VSMain(VSInput input) {
     PSInput output;
@@ -62,11 +164,15 @@ PSInput VSMain(VSInput input) {
     output.uv = input.uv;
     output.color = input.color;
     output.fogDepth = clipPos.w;
+    output.worldXZ = worldPos.xz;
     return output;
 }
 
 float4 PSMain(PSInput input) : SV_TARGET {
     float4 texel = gTexture.Sample(gSampler, input.uv);
+    if (gBoundaryFlags.x != 0u) {
+        clip(gBoundaryParams.x - input.fogDepth);
+    }
     float4 vtx = input.color;
     if (gFlags.x == 1u) {
         vtx = float4(vtx.bgr, vtx.a);
@@ -82,8 +188,15 @@ float4 PSMain(PSInput input) : SV_TARGET {
     if (gFlags.z != 0u) {
         clip(outColor.a - gFogParams.w);
     }
+    float fogFactor = 0.0f;
     if (gFogParams.z > 0.5f) {
-        float fogFactor = saturate((input.fogDepth - gFogParams.x) * gFogParams.y);
+        fogFactor = saturate((input.fogDepth - gFogParams.x) * gFogParams.y);
+    }
+    if (gBoundaryFlags.x != 0u) {
+        float wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ);
+        fogFactor = max(fogFactor, wallOpacity);
+    }
+    if (gFogParams.z > 0.5f || gBoundaryFlags.x != 0u) {
         outColor.rgb = lerp(outColor.rgb, gFogColor.rgb, fogFactor);
     }
     return outColor;
@@ -109,6 +222,32 @@ static_assert(offsetof(BatchConstants, viewProjection) == 64u, "BatchConstants v
 static_assert(offsetof(BatchConstants, fogParams) == 128u, "BatchConstants fogParams offset");
 static_assert(offsetof(BatchConstants, fogColor) == 144u, "BatchConstants fogColor offset");
 static_assert(offsetof(BatchConstants, flags) == 160u, "BatchConstants flags offset");
+
+struct alignas(16) BoundaryFogConstants {
+    std::array<float, 4> boundaryParams{};
+    std::array<float, 4> boundaryBounds{};
+    std::array<std::uint32_t, 4> boundaryFlags{};
+};
+
+static_assert(std::is_standard_layout_v<BoundaryFogConstants>, "BoundaryFogConstants must be standard-layout");
+static_assert(std::is_trivially_copyable_v<BoundaryFogConstants>, "BoundaryFogConstants must be trivially copyable");
+static_assert(sizeof(BoundaryFogConstants) == 48u, "BoundaryFogConstants size must match HLSL cbuffer");
+static_assert((sizeof(BoundaryFogConstants) % 16u) == 0u, "BoundaryFogConstants must be 16-byte aligned");
+static_assert(offsetof(BoundaryFogConstants, boundaryParams) == 0u, "BoundaryFogConstants boundaryParams offset");
+static_assert(offsetof(BoundaryFogConstants, boundaryBounds) == 16u, "BoundaryFogConstants boundaryBounds offset");
+static_assert(offsetof(BoundaryFogConstants, boundaryFlags) == 32u, "BoundaryFogConstants boundaryFlags offset");
+
+struct alignas(16) BoundaryEdgeGpu {
+    std::array<float, 4> ab{};
+    std::array<float, 4> dirLen{};
+};
+
+static_assert(std::is_standard_layout_v<BoundaryEdgeGpu>, "BoundaryEdgeGpu must be standard-layout");
+static_assert(std::is_trivially_copyable_v<BoundaryEdgeGpu>, "BoundaryEdgeGpu must be trivially copyable");
+static_assert(sizeof(BoundaryEdgeGpu) == 32u, "BoundaryEdgeGpu size must match HLSL struct");
+static_assert((sizeof(BoundaryEdgeGpu) % 16u) == 0u, "BoundaryEdgeGpu must be 16-byte aligned");
+static_assert(offsetof(BoundaryEdgeGpu, ab) == 0u, "BoundaryEdgeGpu ab offset");
+static_assert(offsetof(BoundaryEdgeGpu, dirLen) == 16u, "BoundaryEdgeGpu dirLen offset");
 
 } // namespace d3d11
 } // namespace pp

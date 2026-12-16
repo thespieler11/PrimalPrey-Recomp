@@ -6,7 +6,9 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <new>
 #include <utility>
+#include <vector>
 
 namespace pp {
 namespace d3d11 {
@@ -109,6 +111,11 @@ D3D11_CULL_MODE toD3DCull(CullMode mode) noexcept {
     return D3D11_CULL_NONE;
 }
 
+bool isAffineRowMajorMatrix(const Matrix& m) noexcept {
+    return m[0][3] == 0.f && m[1][3] == 0.f &&
+           m[2][3] == 0.f && m[3][3] == 1.f;
+}
+
 } // namespace
 
 void D3D11Renderer::reset() noexcept {
@@ -116,12 +123,16 @@ void D3D11Renderer::reset() noexcept {
     featureLevel_ = D3D_FEATURE_LEVEL_9_1;
     vertexCapacityBytes_ = 0u;
     indexCapacityBytes_ = 0u;
+    boundaryEdgeCapacity_ = 0u;
     for (auto& state : rasterizerStates_) state.reset();
     for (auto& state : blendStates_) state.reset();
     for (auto& state : depthStates_) state.reset();
     for (auto& state : samplers_) state.reset();
     indexBuffer_.reset();
     vertexBuffer_.reset();
+    boundaryEdgeSrv_.reset();
+    boundaryEdgeBuffer_.reset();
+    boundaryConstantBuffer_.reset();
     constantBuffer_.reset();
     inputLayout_.reset();
     pixelShader_.reset();
@@ -200,6 +211,17 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     hr = device_->CreateBuffer(&cbDesc, nullptr, constantBuffer_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    D3D11_BUFFER_DESC boundaryCbDesc{};
+    boundaryCbDesc.ByteWidth = static_cast<UINT>(sizeof(BoundaryFogConstants));
+    boundaryCbDesc.Usage = D3D11_USAGE_DYNAMIC;
+    boundaryCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    boundaryCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    hr = device_->CreateBuffer(&boundaryCbDesc, nullptr, boundaryConstantBuffer_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -342,10 +364,61 @@ HRESULT D3D11Renderer::uploadDynamicBuffer(ID3D11Buffer* buffer,
     return S_OK;
 }
 
+HRESULT D3D11Renderer::ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexcept {
+    if (!device_) {
+        return E_UNEXPECTED;
+    }
+    if (requiredEdges < 3u) {
+        return E_INVALIDARG;
+    }
+    if (requiredEdges > kMaxBoundaryPolygonVertices) {
+        return DXGI_ERROR_UNSUPPORTED;
+    }
+    constexpr std::size_t kMaxUint = static_cast<std::size_t>(std::numeric_limits<UINT>::max());
+    if (requiredEdges > kMaxUint / sizeof(BoundaryEdgeGpu)) {
+        return E_INVALIDARG;
+    }
+    if (boundaryEdgeBuffer_ && boundaryEdgeSrv_ && boundaryEdgeCapacity_ >= requiredEdges) {
+        return S_OK;
+    }
+
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = static_cast<UINT>(requiredEdges * sizeof(BoundaryEdgeGpu));
+    desc.Usage = D3D11_USAGE_DYNAMIC;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    desc.StructureByteStride = static_cast<UINT>(sizeof(BoundaryEdgeGpu));
+
+    ComRef<ID3D11Buffer> replacementBuffer;
+    HRESULT hr = device_->CreateBuffer(&desc, nullptr, replacementBuffer.put());
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+    srvDesc.Buffer.FirstElement = 0u;
+    srvDesc.Buffer.NumElements = static_cast<UINT>(requiredEdges);
+
+    ComRef<ID3D11ShaderResourceView> replacementSrv;
+    hr = device_->CreateShaderResourceView(replacementBuffer.get(), &srvDesc, replacementSrv.put());
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    boundaryEdgeBuffer_ = std::move(replacementBuffer);
+    boundaryEdgeSrv_ = std::move(replacementSrv);
+    boundaryEdgeCapacity_ = requiredEdges;
+    return S_OK;
+}
+
 HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
                                    const DrawBatch& batch,
                                    ID3D11ShaderResourceView* textureSrv) noexcept {
-    if (!initialized_ || !device_ || !context_ || !belongsToDevice(context_.get(), device_.get())) {
+    if (!initialized_ || !device_ || !context_ || !constantBuffer_ || !boundaryConstantBuffer_ ||
+        !belongsToDevice(context_.get(), device_.get())) {
         return E_UNEXPECTED;
     }
     if (!target.colorTarget || !textureSrv) {
@@ -398,9 +471,113 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         }
     }
 
-    const float invFogRange = batch.fog.enabled ? (1.f / (batch.fog.end - batch.fog.start)) : 0.f;
-    if (batch.fog.enabled && (!std::isfinite(invFogRange) || invFogRange <= 0.f)) {
-        return E_INVALIDARG;
+    FogParams effectiveFog = batch.fog;
+    float invFogRange = 0.f;
+    BoundaryFogConstants boundaryConstants{};
+    std::vector<BoundaryEdgeGpu> boundaryEdges;
+
+    if (target.boundaryFog != nullptr) {
+        if (!isAffineRowMajorMatrix(batch.world)) {
+            return DXGI_ERROR_UNSUPPORTED;
+        }
+
+        const auto& vertices = target.boundaryFog->polygon().vertices();
+        if (vertices.size() < 3u) {
+            return E_INVALIDARG;
+        }
+        if (vertices.size() > kMaxBoundaryPolygonVertices) {
+            return DXGI_ERROR_UNSUPPORTED;
+        }
+
+        BoundaryViewFogResult viewFog{};
+        try {
+            viewFog = target.boundaryFog->evaluateViewFog(target.cameraXZ);
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        } catch (const std::exception&) {
+            return E_INVALIDARG;
+        }
+
+        const float wallFadeWidth = target.boundaryFog->wallFadeWidth();
+        if (!std::isfinite(wallFadeWidth) || !(wallFadeWidth > 0.f)) {
+            return E_INVALIDARG;
+        }
+        if (!viewFog.fog.enabled || !std::isfinite(viewFog.farClip) ||
+            viewFog.farClip < viewFog.fog.end) {
+            return E_INVALIDARG;
+        }
+
+        effectiveFog = viewFog.fog;
+        invFogRange = 1.f / (effectiveFog.end - effectiveFog.start);
+        if (!std::isfinite(invFogRange) || invFogRange <= 0.f) {
+            return E_INVALIDARG;
+        }
+
+        try {
+            boundaryEdges.reserve(vertices.size());
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        }
+
+        double minX = static_cast<double>(vertices[0].x);
+        double maxX = minX;
+        double minY = static_cast<double>(vertices[0].y);
+        double maxY = minY;
+
+        for (std::size_t i = 0u; i < vertices.size(); ++i) {
+            const BoundaryPoint2D& a = vertices[i];
+            const BoundaryPoint2D& b = vertices[(i + 1u == vertices.size()) ? 0u : (i + 1u)];
+            if (!std::isfinite(a.x) || !std::isfinite(a.y) ||
+                !std::isfinite(b.x) || !std::isfinite(b.y)) {
+                return E_INVALIDARG;
+            }
+            const double ax = static_cast<double>(a.x);
+            const double ay = static_cast<double>(a.y);
+            const double bx = static_cast<double>(b.x);
+            const double by = static_cast<double>(b.y);
+            if (ax < minX) minX = ax;
+            if (ax > maxX) maxX = ax;
+            if (ay < minY) minY = ay;
+            if (ay > maxY) maxY = ay;
+
+            const double dx = bx - ax;
+            const double dy = by - ay;
+            const double len = std::hypot(dx, dy);
+            if (!(len > 0.0) || !std::isfinite(len)) {
+                return E_INVALIDARG;
+            }
+            const float lenF = static_cast<float>(len);
+            const float dirX = static_cast<float>(dx / len);
+            const float dirY = static_cast<float>(dy / len);
+            if (!std::isfinite(lenF) || !(lenF > 0.f) ||
+                !std::isfinite(dirX) || !std::isfinite(dirY)) {
+                return E_INVALIDARG;
+            }
+
+            BoundaryEdgeGpu edge{};
+            edge.ab = {a.x, a.y, b.x, b.y};
+            edge.dirLen = {dirX, dirY, lenF, 0.f};
+            boundaryEdges.push_back(edge);
+        }
+
+        boundaryConstants.boundaryParams = {viewFog.farClip, wallFadeWidth, 0.f, 0.f};
+        boundaryConstants.boundaryBounds = {
+            static_cast<float>(minX),
+            static_cast<float>(minY),
+            static_cast<float>(maxX),
+            static_cast<float>(maxY),
+        };
+        boundaryConstants.boundaryFlags = {
+            1u,
+            static_cast<std::uint32_t>(boundaryEdges.size()),
+            0u,
+            0u,
+        };
+    } else {
+        invFogRange = effectiveFog.enabled ? (1.f / (effectiveFog.end - effectiveFog.start)) : 0.f;
+        if (effectiveFog.enabled && (!std::isfinite(invFogRange) || invFogRange <= 0.f)) {
+            return E_INVALIDARG;
+        }
     }
 
     constexpr std::size_t kMaxUint = static_cast<std::size_t>(std::numeric_limits<UINT>::max());
@@ -422,6 +599,12 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(hr)) {
         return hr;
     }
+    if (target.boundaryFog != nullptr) {
+        hr = ensureBoundaryEdgeBuffer(boundaryEdges.size());
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
     hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes);
     if (FAILED(hr)) {
         return hr;
@@ -430,17 +613,24 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(hr)) {
         return hr;
     }
+    if (target.boundaryFog != nullptr) {
+        hr = uploadDynamicBuffer(boundaryEdgeBuffer_.get(), boundaryEdges.data(),
+                                 boundaryEdges.size() * sizeof(BoundaryEdgeGpu));
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
 
     BatchConstants constants{};
     constants.world = batch.world;
     constants.viewProjection = batch.viewProjection;
     constants.fogParams = {
-        batch.fog.start,
+        effectiveFog.start,
         invFogRange,
-        batch.fog.enabled ? 1.f : 0.f,
+        effectiveFog.enabled ? 1.f : 0.f,
         batch.state.alphaReference,
     };
-    constants.fogColor = {batch.fog.color[0], batch.fog.color[1], batch.fog.color[2], 0.f};
+    constants.fogColor = {effectiveFog.color[0], effectiveFog.color[1], effectiveFog.color[2], 0.f};
     const bool alphaTest = batch.state.alpha == AlphaMode::AlphaTest ||
                            batch.state.alpha == AlphaMode::AlphaTestAndBlend;
     constants.flags = {
@@ -450,6 +640,11 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         0u,
     };
     hr = uploadDynamicBuffer(constantBuffer_.get(), &constants, sizeof(constants));
+    if (FAILED(hr)) {
+        return hr;
+    }
+    hr = uploadDynamicBuffer(boundaryConstantBuffer_.get(), &boundaryConstants,
+                             sizeof(boundaryConstants));
     if (FAILED(hr)) {
         return hr;
     }
@@ -487,11 +682,16 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     context_->RSSetState(
         rasterizerStates_[rasterizerIndex(batch.state.cull, batch.state.frontCounterClockwise)].get());
 
+    ID3D11Buffer* psCbs[2] = {constantBuffer_.get(), boundaryConstantBuffer_.get()};
+    ID3D11ShaderResourceView* psSrvs[2] = {
+        textureSrv,
+        (target.boundaryFog != nullptr) ? boundaryEdgeSrv_.get() : nullptr,
+    };
     ID3D11SamplerState* sampler =
         samplers_[samplerIndex(batch.state.addressU, batch.state.addressV, batch.state.filter)].get();
     context_->PSSetShader(pixelShader_.get(), nullptr, 0u);
-    context_->PSSetConstantBuffers(0u, 1u, &cb);
-    context_->PSSetShaderResources(0u, 1u, &textureSrv);
+    context_->PSSetConstantBuffers(0u, 2u, psCbs);
+    context_->PSSetShaderResources(0u, 2u, psSrvs);
     context_->PSSetSamplers(0u, 1u, &sampler);
 
     const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
@@ -501,9 +701,12 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
 
     context_->DrawIndexed(static_cast<UINT>(batch.indices.size()), 0u, 0u);
 
-    // Explicitly unbind caller-owned surfaces and shader resources at submission end.
-    ID3D11ShaderResourceView* nullSrv = nullptr;
-    context_->PSSetShaderResources(0u, 1u, &nullSrv);
+    // Explicitly unbind caller-owned surfaces, shader resources, and constant buffers at submission end.
+    ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
+    ID3D11Buffer* nullCbs[2] = {nullptr, nullptr};
+    context_->PSSetShaderResources(0u, 2u, nullSrvs);
+    context_->PSSetConstantBuffers(0u, 2u, nullCbs);
+    context_->VSSetConstantBuffers(0u, 1u, nullCbs);
     context_->OMSetRenderTargets(0u, nullptr, nullptr);
     return S_OK;
 }

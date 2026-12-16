@@ -12,6 +12,7 @@
 
 #include <d3d11.h>
 #include "core/scene.hpp"
+#include "core/boundary_fog.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -78,10 +79,14 @@ private:
     T* ptr_ = nullptr;
 };
 
+inline constexpr std::size_t kMaxBoundaryPolygonVertices = 4096u;
+
 struct OffscreenPassTarget {
     ID3D11RenderTargetView* colorTarget = nullptr;
     ID3D11DepthStencilView* depthTarget = nullptr; // required unless DepthMode::Disabled
     Viewport viewport{};
+    const pp::BoundaryFogPolicy* boundaryFog = nullptr;
+    pp::BoundaryPoint2D cameraXZ{};
 };
 
 // Offscreen-only D3D11 renderer requiring caller-owned device, immediate context,
@@ -119,6 +124,7 @@ private:
     HRESULT uploadDynamicBuffer(ID3D11Buffer* buffer,
                                 const void* data,
                                 std::size_t byteCount) noexcept;
+    HRESULT ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexcept;
 
     bool initialized_ = false;
     D3D_FEATURE_LEVEL featureLevel_ = D3D_FEATURE_LEVEL_9_1;
@@ -130,10 +136,14 @@ private:
     ComRef<ID3D11PixelShader> pixelShader_;
     ComRef<ID3D11InputLayout> inputLayout_;
     ComRef<ID3D11Buffer> constantBuffer_;
+    ComRef<ID3D11Buffer> boundaryConstantBuffer_;
+    ComRef<ID3D11Buffer> boundaryEdgeBuffer_;
+    ComRef<ID3D11ShaderResourceView> boundaryEdgeSrv_;
     ComRef<ID3D11Buffer> vertexBuffer_;
     ComRef<ID3D11Buffer> indexBuffer_;
     std::size_t vertexCapacityBytes_ = 0u;
     std::size_t indexCapacityBytes_ = 0u;
+    std::size_t boundaryEdgeCapacity_ = 0u;
 
     // Indexed by (addressU * 4 + addressV * 2 + filter).
     std::array<ComRef<ID3D11SamplerState>, 8> samplers_;
