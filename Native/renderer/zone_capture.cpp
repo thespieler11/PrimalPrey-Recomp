@@ -108,21 +108,17 @@ struct StxCandidateResult {
 
 struct Kind24Item {
     pp::CatalogId catalogId = 0;
-    std::vector<std::string> itemStrings;
     std::vector<std::string> childStrings;
+    std::optional<std::string> compositeFullKey;
+    std::optional<std::string> compositeTwoPartKey;
     std::optional<std::uint32_t> resolvedAssetId;
     bool ambiguousStx = false;
-    bool multiChildPrimaryUsed = false;
-    bool resolvedFromItemString = false;
 };
 
 enum class SlotResolutionKind : std::uint8_t {
     DirectMaterial,
-    CatalogExactPrimary,
-    CatalogExactAny,
-    CatalogBasename,
-    CatalogStem,
-    CatalogChildString,
+    CatalogCompositeFull,
+    CatalogCompositeTwoPart,
     UnresolvedNotInCatalog,
     UnresolvedAmbiguousCatalog,
     UnresolvedCatalogStxMissing,
@@ -158,6 +154,7 @@ struct TerrainBounds {
     Vec3d minP{};
     Vec3d maxP{};
     std::size_t usedVertexCount = 0;
+    std::vector<pp::Point> usedPoints;
 };
 
 struct RenderMetrics {
@@ -261,18 +258,6 @@ bool endsWithAscii(std::string_view s, std::string_view suffix) noexcept {
            s.substr(s.size() - suffix.size()) == suffix;
 }
 
-bool startsWithIgnoreCaseAscii(std::string_view s, std::string_view lowerPrefix) noexcept {
-    if (s.size() < lowerPrefix.size()) {
-        return false;
-    }
-    for (std::size_t i = 0u; i < lowerPrefix.size(); ++i) {
-        if (asciiLower(s[i]) != lowerPrefix[i]) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool hasFourDigitPrefix(std::string_view name) noexcept {
     return name.size() > 5u &&
            isAsciiDigit(name[0]) &&
@@ -282,82 +267,33 @@ bool hasFourDigitPrefix(std::string_view name) noexcept {
            name[4] == '-';
 }
 
-struct NormalizedKey {
-    bool valid = false;
-    std::string full;
-    std::string basename;
-    std::string stem;
-};
+bool isValidCatalogText(std::string_view s) noexcept {
+    if (s.find('\0') != std::string_view::npos) {
+        return false;
+    }
+    for (char c : s) {
+        if (isAsciiControl(c)) {
+            return false;
+        }
+    }
+    return true;
+}
 
-NormalizedKey normalizeLookupKey(std::string_view raw) {
-    NormalizedKey out{};
-    if (raw.empty() || raw.find('\0') != std::string_view::npos) {
-        return out;
+std::optional<std::string> normalizeExactCasefold(std::string_view raw) {
+    if (raw.empty() || !isValidCatalogText(raw)) {
+        return std::nullopt;
     }
     bool allSpaces = true;
     for (char c : raw) {
-        if (isAsciiControl(c)) {
-            return out;
-        }
         if (c != ' ') {
             allSpaces = false;
-        }
-    }
-    if (allSpaces) {
-        return out;
-    }
-
-    std::string_view body = raw;
-    if (startsWithIgnoreCaseAscii(body, "file;")) {
-        body = body.substr(5u);
-    }
-    if (body.empty()) {
-        return out;
-    }
-
-    std::string norm;
-    norm.reserve(body.size());
-    bool prevSlash = false;
-    for (char c : body) {
-        if (c == '\\' || c == '/') {
-            if (!prevSlash) {
-                norm.push_back('/');
-                prevSlash = true;
-            }
-        } else {
-            norm.push_back(asciiLower(c));
-            prevSlash = false;
-        }
-    }
-    while (!norm.empty() && norm.back() == '/') {
-        norm.pop_back();
-    }
-    if (norm.empty() || norm == "none") {
-        return out;
-    }
-
-    const std::size_t slash = norm.rfind('/');
-    const std::string base = (slash == std::string::npos) ? norm : norm.substr(slash + 1u);
-    if (base.empty()) {
-        return out;
-    }
-
-    std::string stem = base;
-    static constexpr std::array<std::string_view, 9> kKnownExts = {
-        ".stx", ".tga", ".bmp", ".pcx", ".dds", ".tif", ".tiff", ".png", ".jpg",
-    };
-    for (std::string_view ext : kKnownExts) {
-        if (endsWithAscii(stem, ext) && stem.size() > ext.size()) {
-            stem.resize(stem.size() - ext.size());
             break;
         }
     }
-
-    out.valid = true;
-    out.full = std::move(norm);
-    out.basename = std::move(base);
-    out.stem = std::move(stem);
-    return out;
+    if (allSpaces) {
+        return std::nullopt;
+    }
+    return toLowerAscii(raw);
 }
 
 float clamp01(float v) noexcept {
@@ -419,16 +355,10 @@ const char* slotKindLabel(SlotResolutionKind kind) noexcept {
     switch (kind) {
         case SlotResolutionKind::DirectMaterial:
             return "direct_stx";
-        case SlotResolutionKind::CatalogExactPrimary:
-            return "catalog_exact_primary";
-        case SlotResolutionKind::CatalogExactAny:
-            return "catalog_exact_any";
-        case SlotResolutionKind::CatalogBasename:
-            return "catalog_basename";
-        case SlotResolutionKind::CatalogStem:
-            return "catalog_stem";
-        case SlotResolutionKind::CatalogChildString:
-            return "catalog_child_string";
+        case SlotResolutionKind::CatalogCompositeFull:
+            return "catalog_composite_full";
+        case SlotResolutionKind::CatalogCompositeTwoPart:
+            return "catalog_composite_two_part";
         case SlotResolutionKind::UnresolvedNotInCatalog:
             return "unresolved_not_in_catalog";
         case SlotResolutionKind::UnresolvedAmbiguousCatalog:
@@ -445,11 +375,8 @@ const char* slotKindLabel(SlotResolutionKind kind) noexcept {
 
 bool isResolvedKind(SlotResolutionKind kind) noexcept {
     return kind == SlotResolutionKind::DirectMaterial ||
-           kind == SlotResolutionKind::CatalogExactPrimary ||
-           kind == SlotResolutionKind::CatalogExactAny ||
-           kind == SlotResolutionKind::CatalogBasename ||
-           kind == SlotResolutionKind::CatalogStem ||
-           kind == SlotResolutionKind::CatalogChildString;
+           kind == SlotResolutionKind::CatalogCompositeFull ||
+           kind == SlotResolutionKind::CatalogCompositeTwoPart;
 }
 
 const char* featureLevelLabel(D3D_FEATURE_LEVEL level) noexcept {
@@ -644,7 +571,25 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
 
         Kind24Item item{};
         item.catalogId = id;
-        item.itemStrings = rec.strings;
+
+        if (rec.strings.size() >= 2u &&
+            !rec.strings[0].empty() &&
+            !rec.strings[1].empty() &&
+            isValidCatalogText(rec.strings[0]) &&
+            isValidCatalogText(rec.strings[1])) {
+            const std::string kindSuffix = "-" + std::to_string(rec.kind) + "-0";
+            if (rec.strings.size() >= 3u && isValidCatalogText(rec.strings[2])) {
+                item.compositeFullKey = toLowerAscii(
+                    rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + kindSuffix);
+                if (!rec.strings[2].empty()) {
+                    item.compositeTwoPartKey = toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + kindSuffix);
+                }
+            } else if (rec.strings.size() == 2u) {
+                item.compositeFullKey = toLowerAscii(
+                    rec.strings[0] + "-" + rec.strings[1] + "-" + kindSuffix);
+            }
+        }
 
         for (pp::CatalogId childId : rec.children) {
             const auto childIt = catalog.records.find(childId);
@@ -662,16 +607,12 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
         }
 
         std::set<std::uint32_t> childIds;
-        std::optional<std::uint32_t> firstChildId;
         bool anyChildAmbiguous = false;
 
-        for (std::size_t c = 0u; c < item.childStrings.size(); ++c) {
-            const StxCandidateResult res = resolveStxCandidate(materialIndex, item.childStrings[c]);
+        for (const std::string& childStr : item.childStrings) {
+            const StxCandidateResult res = resolveStxCandidate(materialIndex, childStr);
             if (res.status == StxCandidateStatus::Resolved && res.assetId.has_value()) {
                 childIds.insert(*res.assetId);
-                if (c == 0u) {
-                    firstChildId = *res.assetId;
-                }
             } else if (res.status == StxCandidateStatus::Ambiguous) {
                 anyChildAmbiguous = true;
             }
@@ -679,29 +620,8 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
 
         if (childIds.size() == 1u && !anyChildAmbiguous) {
             item.resolvedAssetId = *childIds.begin();
-        } else if (childIds.size() > 1u && firstChildId.has_value() && !anyChildAmbiguous) {
-            item.resolvedAssetId = *firstChildId;
-            item.multiChildPrimaryUsed = true;
-        } else if (anyChildAmbiguous) {
+        } else if (anyChildAmbiguous || childIds.size() > 1u) {
             item.ambiguousStx = true;
-        } else {
-            // Secondary fallback if a kind24 record stores the STX reference on the item itself.
-            std::set<std::uint32_t> itemIds;
-            bool anyItemAmbiguous = false;
-            for (const std::string& s : item.itemStrings) {
-                const StxCandidateResult res = resolveStxCandidate(materialIndex, s);
-                if (res.status == StxCandidateStatus::Resolved && res.assetId.has_value()) {
-                    itemIds.insert(*res.assetId);
-                } else if (res.status == StxCandidateStatus::Ambiguous) {
-                    anyItemAmbiguous = true;
-                }
-            }
-            if (itemIds.size() == 1u && !anyItemAmbiguous) {
-                item.resolvedAssetId = *itemIds.begin();
-                item.resolvedFromItemString = true;
-            } else if (anyItemAmbiguous || itemIds.size() > 1u) {
-                item.ambiguousStx = true;
-            }
         }
 
         items.push_back(std::move(item));
@@ -713,11 +633,8 @@ std::vector<Kind24Item> extractKind24Items(const pp::Catalog& catalog,
 std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
                                                 const StxCorpus& corpus,
                                                 const std::vector<Kind24Item>& kind24Items) {
-    std::map<std::string, std::vector<std::size_t>> exactPrimaryMap;
-    std::map<std::string, std::vector<std::size_t>> exactAnyMap;
-    std::map<std::string, std::vector<std::size_t>> basenameMap;
-    std::map<std::string, std::vector<std::size_t>> stemMap;
-    std::map<std::string, std::vector<std::size_t>> childMap;
+    std::map<std::string, std::vector<std::size_t>> compositeFullMap;
+    std::map<std::string, std::vector<std::size_t>> compositeTwoPartMap;
 
     auto appendUnique = [](std::vector<std::size_t>& dst, std::size_t idx) {
         if (std::find(dst.begin(), dst.end(), idx) == dst.end()) {
@@ -727,52 +644,31 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
 
     for (std::size_t i = 0u; i < kind24Items.size(); ++i) {
         const auto& item = kind24Items[i];
-        for (std::size_t sIdx = 0u; sIdx < item.itemStrings.size(); ++sIdx) {
-            const NormalizedKey k = normalizeLookupKey(item.itemStrings[sIdx]);
-            if (!k.valid) {
-                continue;
-            }
-            if (sIdx == 0u) {
-                appendUnique(exactPrimaryMap[k.full], i);
-            }
-            appendUnique(exactAnyMap[k.full], i);
-            appendUnique(basenameMap[k.basename], i);
-            appendUnique(stemMap[k.stem], i);
+        if (item.compositeFullKey.has_value()) {
+            appendUnique(compositeFullMap[*item.compositeFullKey], i);
         }
-        for (const std::string& cs : item.childStrings) {
-            const NormalizedKey k = normalizeLookupKey(cs);
-            if (!k.valid) {
-                continue;
-            }
-            appendUnique(childMap[k.full], i);
-            appendUnique(childMap[k.basename], i);
-            appendUnique(childMap[k.stem], i);
+        if (item.compositeTwoPartKey.has_value()) {
+            appendUnique(compositeTwoPartMap[*item.compositeTwoPartKey], i);
         }
     }
 
-    auto evaluateCatalogCandidates = [&](const std::vector<std::size_t>& candidates,
-                                         SlotResolutionKind successKind,
-                                         SlotResolution& slot) -> bool {
+    auto evaluateUniqueCandidate = [&](const std::vector<std::size_t>& candidates,
+                                       SlotResolutionKind successKind,
+                                       SlotResolution& slot) -> bool {
         if (candidates.empty()) {
             return false;
         }
-        std::set<std::uint32_t> assetIds;
-        bool anyAmbiguousStx = false;
-        bool anyMissingStx = false;
-        for (std::size_t idx : candidates) {
-            const auto& item = kind24Items[idx];
-            if (item.resolvedAssetId.has_value()) {
-                assetIds.insert(*item.resolvedAssetId);
-            } else if (item.ambiguousStx) {
-                anyAmbiguousStx = true;
-            } else {
-                anyMissingStx = true;
-            }
+        if (candidates.size() != 1u) {
+            slot.matchedCatalogId = kind24Items[candidates[0]].catalogId;
+            slot.kind = SlotResolutionKind::UnresolvedAmbiguousCatalog;
+            slot.detail = "multiple kind24 catalog items matched composite key";
+            return true;
         }
 
-        slot.matchedCatalogId = kind24Items[candidates[0]].catalogId;
-        if (assetIds.size() == 1u && !anyAmbiguousStx && !anyMissingStx) {
-            const std::uint32_t id = *assetIds.begin();
+        const auto& item = kind24Items[candidates[0]];
+        slot.matchedCatalogId = item.catalogId;
+        if (item.resolvedAssetId.has_value()) {
+            const std::uint32_t id = *item.resolvedAssetId;
             slot.kind = successKind;
             slot.assetId = id;
             const auto entryIt = corpus.idToEntry.find(id);
@@ -781,18 +677,13 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
             }
             return true;
         }
-        if (assetIds.size() > 1u || (!assetIds.empty() && (anyAmbiguousStx || anyMissingStx))) {
-            slot.kind = SlotResolutionKind::UnresolvedAmbiguousCatalog;
-            slot.detail = "conflicting kind24 candidates";
-            return true;
-        }
-        if (anyAmbiguousStx) {
+        if (item.ambiguousStx) {
             slot.kind = SlotResolutionKind::UnresolvedCatalogStxAmbiguous;
-            slot.detail = "STextureData matched multiple flat STX files";
+            slot.detail = "STextureData child matched multiple flat STX files";
             return true;
         }
         slot.kind = SlotResolutionKind::UnresolvedCatalogStxMissing;
-        slot.detail = "kind24 matched without matching flat STX file";
+        slot.detail = "unique kind24 matched without resolving flat STX child file";
         return true;
     };
 
@@ -804,7 +695,7 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
         slot.zoneIndex = t;
         slot.zoneName = zoneMap.textures[t];
 
-        // Tier 0: direct match in flat STX index.
+        // Tier 0: direct unique match in flat STX MaterialIndex.
         const StxCandidateResult direct = resolveStxCandidate(corpus.index, slot.zoneName);
         if (direct.status == StxCandidateStatus::Resolved && direct.assetId.has_value()) {
             slot.kind = SlotResolutionKind::DirectMaterial;
@@ -817,8 +708,8 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
             continue;
         }
 
-        const NormalizedKey key = normalizeLookupKey(slot.zoneName);
-        if (!key.valid) {
+        const std::optional<std::string> exactKey = normalizeExactCasefold(slot.zoneName);
+        if (!exactKey.has_value()) {
             slot.kind = SlotResolutionKind::UnresolvedNotInCatalog;
             slot.detail = "invalid or empty texture reference";
             results.push_back(std::move(slot));
@@ -826,43 +717,19 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
         }
 
         bool decided = false;
-        if (const auto it = exactPrimaryMap.find(key.full); it != exactPrimaryMap.end()) {
-            decided = evaluateCatalogCandidates(
-                it->second, SlotResolutionKind::CatalogExactPrimary, slot);
+        if (const auto it = compositeFullMap.find(*exactKey); it != compositeFullMap.end()) {
+            decided = evaluateUniqueCandidate(
+                it->second, SlotResolutionKind::CatalogCompositeFull, slot);
         }
         if (!decided) {
-            if (const auto it = exactAnyMap.find(key.full); it != exactAnyMap.end()) {
-                decided = evaluateCatalogCandidates(
-                    it->second, SlotResolutionKind::CatalogExactAny, slot);
-            }
-        }
-        if (!decided) {
-            if (const auto it = basenameMap.find(key.basename); it != basenameMap.end()) {
-                decided = evaluateCatalogCandidates(
-                    it->second, SlotResolutionKind::CatalogBasename, slot);
-            }
-        }
-        if (!decided) {
-            if (const auto it = stemMap.find(key.stem); it != stemMap.end()) {
-                decided = evaluateCatalogCandidates(
-                    it->second, SlotResolutionKind::CatalogStem, slot);
-            }
-        }
-        if (!decided) {
-            if (const auto it = childMap.find(key.full); it != childMap.end()) {
-                decided = evaluateCatalogCandidates(
-                    it->second, SlotResolutionKind::CatalogChildString, slot);
-            } else if (const auto itBase = childMap.find(key.basename); itBase != childMap.end()) {
-                decided = evaluateCatalogCandidates(
-                    itBase->second, SlotResolutionKind::CatalogChildString, slot);
-            } else if (const auto itStem = childMap.find(key.stem); itStem != childMap.end()) {
-                decided = evaluateCatalogCandidates(
-                    itStem->second, SlotResolutionKind::CatalogChildString, slot);
+            if (const auto it = compositeTwoPartMap.find(*exactKey); it != compositeTwoPartMap.end()) {
+                decided = evaluateUniqueCandidate(
+                    it->second, SlotResolutionKind::CatalogCompositeTwoPart, slot);
             }
         }
         if (!decided) {
             slot.kind = SlotResolutionKind::UnresolvedNotInCatalog;
-            slot.detail = "no matching kind24 catalog item";
+            slot.detail = "no exact kind24 composite match in catalog";
         }
 
         results.push_back(std::move(slot));
@@ -929,6 +796,7 @@ UploadedStxGpu loadAndUploadStx(ID3D11Device* device, const fs::path& stxPath) {
 TerrainBounds computeTerrainBounds(const pp::ZoneMap& zoneMap) {
     TerrainBounds bounds{};
     std::vector<bool> used(zoneMap.vertices.size(), false);
+    bounds.usedPoints.reserve(zoneMap.vertices.size());
 
     double minX = std::numeric_limits<double>::infinity();
     double minY = std::numeric_limits<double>::infinity();
@@ -949,6 +817,7 @@ TerrainBounds computeTerrainBounds(const pp::ZoneMap& zoneMap) {
                 used[vIdx] = true;
                 ++bounds.usedVertexCount;
                 const pp::Point& p = zoneMap.vertices[vIdx].position;
+                bounds.usedPoints.push_back(p);
                 minX = std::min(minX, static_cast<double>(p.x));
                 minY = std::min(minY, static_cast<double>(p.y));
                 minZ = std::min(minZ, static_cast<double>(p.z));
@@ -962,6 +831,7 @@ TerrainBounds computeTerrainBounds(const pp::ZoneMap& zoneMap) {
     if (bounds.usedVertexCount == 0u) {
         for (const auto& v : zoneMap.vertices) {
             ++bounds.usedVertexCount;
+            bounds.usedPoints.push_back(v.position);
             minX = std::min(minX, static_cast<double>(v.position.x));
             minY = std::min(minY, static_cast<double>(v.position.y));
             minZ = std::min(minZ, static_cast<double>(v.position.z));
@@ -983,8 +853,23 @@ TerrainBounds computeTerrainBounds(const pp::ZoneMap& zoneMap) {
 
 std::vector<Vec3d> computeSmoothUpwardNormals(const pp::ZoneMap& zoneMap) {
     std::vector<Vec3d> accum(zoneMap.vertices.size(), Vec3d{0.0, 0.0, 0.0});
+    bool anyLayered = false;
+    for (const auto& tri : zoneMap.triangles) {
+        if (!tri.layers.empty()) {
+            anyLayered = true;
+            break;
+        }
+    }
 
     for (const auto& tri : zoneMap.triangles) {
+        if (anyLayered && tri.layers.empty()) {
+            continue;
+        }
+        if (tri.vertices[0] >= zoneMap.vertices.size() ||
+            tri.vertices[1] >= zoneMap.vertices.size() ||
+            tri.vertices[2] >= zoneMap.vertices.size()) {
+            continue;
+        }
         const pp::Point& a = zoneMap.vertices[tri.vertices[0]].position;
         const pp::Point& b = zoneMap.vertices[tri.vertices[1]].position;
         const pp::Point& c = zoneMap.vertices[tri.vertices[2]].position;
@@ -1023,13 +908,28 @@ struct OverviewCamera {
     pp::PerspectiveParams perspective{};
     pp::CameraMatrices matrices{};
     Vec3d target{};
+    Vec3d basisRight{};
+    Vec3d basisUp{};
+    Vec3d basisForward{};
     double distance = 0.0;
+    double elevationDeg = 0.0;
+    double azimuthDeg = 0.0;
+    double fovYDeg = 0.0;
+    double projMinNdcX = 0.0;
+    double projMaxNdcX = 0.0;
+    double projMinNdcY = 0.0;
+    double projMaxNdcY = 0.0;
 };
 
 OverviewCamera buildOverviewCamera(const TerrainBounds& bounds,
                                    std::uint32_t width,
                                    std::uint32_t height) {
-    const Vec3d center{
+    constexpr double kElevationDeg = 56.0;
+    constexpr double kFovYDeg = 42.0;
+    constexpr double kEdgeMargin = 0.06;
+    constexpr double kNdcLimit = 1.0 - 2.0 * kEdgeMargin; // 6% margin on each edge -> [-0.88, +0.88]
+
+    const Vec3d boxCenter{
         0.5 * (bounds.minP.x + bounds.maxP.x),
         0.5 * (bounds.minP.y + bounds.maxP.y),
         0.5 * (bounds.minP.z + bounds.maxP.z),
@@ -1039,17 +939,68 @@ OverviewCamera buildOverviewCamera(const TerrainBounds& bounds,
     const double dz = bounds.maxP.z - bounds.minP.z;
     const double radius = std::max(1.0, 0.5 * std::sqrt(dx * dx + dy * dy + dz * dz));
 
-    // Elevated oblique direction (34 degrees above horizon, 38 degrees off X axis).
-    const double elevRad = 34.0 * kPi / 180.0;
-    const double azimRad = 38.0 * kPi / 180.0;
-    const Vec3d fromCenterToEye = normalize3(
-        Vec3d{
-            -std::cos(elevRad) * std::cos(azimRad),
-            std::sin(elevRad),
-            -std::cos(elevRad) * std::sin(azimRad),
-        },
-        Vec3d{-0.5, 0.7, -0.5});
-    const Vec3d lookDir{-fromCenterToEye.x, -fromCenterToEye.y, -fromCenterToEye.z};
+    double meanX = boxCenter.x;
+    double meanY = boxCenter.y;
+    double meanZ = boxCenter.z;
+    if (!bounds.usedPoints.empty()) {
+        double sumX = 0.0;
+        double sumY = 0.0;
+        double sumZ = 0.0;
+        for (const pp::Point& p : bounds.usedPoints) {
+            sumX += static_cast<double>(p.x);
+            sumY += static_cast<double>(p.y);
+            sumZ += static_cast<double>(p.z);
+        }
+        const double invN = 1.0 / static_cast<double>(bounds.usedPoints.size());
+        meanX = sumX * invN;
+        meanY = sumY * invN;
+        meanZ = sumZ * invN;
+    }
+
+    // Align the wider horizontal terrain span across the widescreen viewport,
+    // and prefer viewing from lower ground toward higher ridges so terrain rises into the frame.
+    struct HorizCandidate {
+        double x = 0.0;
+        double z = 1.0;
+        double azimDeg = 0.0;
+    };
+    std::vector<HorizCandidate> candidates;
+    if (dx > dz * 1.05) {
+        candidates = {{0.0, 1.0, 0.0}, {0.0, -1.0, 180.0}};
+    } else if (dz > dx * 1.05) {
+        candidates = {{1.0, 0.0, 90.0}, {-1.0, 0.0, 270.0}};
+    } else {
+        candidates = {
+            {0.0, 1.0, 0.0},
+            {0.0, -1.0, 180.0},
+            {1.0, 0.0, 90.0},
+            {-1.0, 0.0, 270.0},
+        };
+    }
+
+    HorizCandidate chosen = candidates[0];
+    double bestRise = -std::numeric_limits<double>::infinity();
+    for (const HorizCandidate& cand : candidates) {
+        double rise = 0.0;
+        for (const pp::Point& p : bounds.usedPoints) {
+            const double hy = static_cast<double>(p.y) - meanY;
+            const double along =
+                (static_cast<double>(p.x) - meanX) * cand.x +
+                (static_cast<double>(p.z) - meanZ) * cand.z;
+            rise += hy * along;
+        }
+        if (rise > bestRise) {
+            bestRise = rise;
+            chosen = cand;
+        }
+    }
+
+    const double elevRad = kElevationDeg * kPi / 180.0;
+    const double cosElev = std::cos(elevRad);
+    const double sinElev = std::sin(elevRad);
+    const Vec3d lookDir = normalize3(
+        Vec3d{chosen.x * cosElev, -sinElev, chosen.z * cosElev},
+        Vec3d{0.0, -0.83, 0.56});
 
     pp::CameraPose basisPose{};
     basisPose.eye = pp::Point{0.f, 0.f, 0.f};
@@ -1066,67 +1017,181 @@ OverviewCamera buildOverviewCamera(const TerrainBounds& bounds,
     const Vec3d upV{basis.up.x, basis.up.y, basis.up.z};
     const Vec3d fwdV{basis.forward.x, basis.forward.y, basis.forward.z};
 
-    const double fovY = 46.0 * kPi / 180.0;
+    const double fovY = kFovYDeg * kPi / 180.0;
     const double aspect = static_cast<double>(width) / static_cast<double>(height);
     const double tanHalfY = std::tan(0.5 * fovY);
     const double tanHalfX = tanHalfY * aspect;
-    const double fillFactor = 0.94;
+    const double minFrontGap = std::max(1.0, 0.05 * radius);
 
-    double requiredDist = radius;
-    const std::array<double, 2> xs{bounds.minP.x, bounds.maxP.x};
-    const std::array<double, 2> ys{bounds.minP.y, bounds.maxP.y};
-    const std::array<double, 2> zs{bounds.minP.z, bounds.maxP.z};
+    auto solveTightDistance = [&](const Vec3d& tgt) -> double {
+        double neededDist = minFrontGap;
+        for (const pp::Point& p : bounds.usedPoints) {
+            const Vec3d rel{
+                static_cast<double>(p.x) - tgt.x,
+                static_cast<double>(p.y) - tgt.y,
+                static_cast<double>(p.z) - tgt.z,
+            };
+            const double rx = std::abs(dot3(rel, rightV));
+            const double ry = std::abs(dot3(rel, upV));
+            const double rz = dot3(rel, fwdV);
+            const double distX = rx / (kNdcLimit * tanHalfX) - rz;
+            const double distY = ry / (kNdcLimit * tanHalfY) - rz;
+            const double distFront = minFrontGap - rz;
+            neededDist = std::max(neededDist, std::max(distX, std::max(distY, distFront)));
+        }
+        return neededDist;
+    };
 
-    for (double x : xs) {
-        for (double y : ys) {
-            for (double z : zs) {
-                const Vec3d rel{x - center.x, y - center.y, z - center.z};
-                const double rx = std::abs(dot3(rel, rightV));
-                const double ry = std::abs(dot3(rel, upV));
-                const double rz = dot3(rel, fwdV);
-                const double distX = rx / (fillFactor * tanHalfX) - rz;
-                const double distY = ry / (fillFactor * tanHalfY) - rz;
-                const double distFront = -rz + 0.15 * radius;
-                requiredDist = std::max(requiredDist, std::max(distX, std::max(distY, distFront)));
+    // Iteratively center the actual projected vertex bounds in NDC and tighten distance.
+    Vec3d target = boxCenter;
+    double requiredDist = solveTightDistance(target);
+    for (int iter = 0; iter < 24; ++iter) {
+        double minNdcX = std::numeric_limits<double>::infinity();
+        double maxNdcX = -std::numeric_limits<double>::infinity();
+        double minNdcY = std::numeric_limits<double>::infinity();
+        double maxNdcY = -std::numeric_limits<double>::infinity();
+        double vzAtMinX = requiredDist;
+        double vzAtMaxX = requiredDist;
+        double vzAtMinY = requiredDist;
+        double vzAtMaxY = requiredDist;
+
+        for (const pp::Point& p : bounds.usedPoints) {
+            const Vec3d rel{
+                static_cast<double>(p.x) - target.x,
+                static_cast<double>(p.y) - target.y,
+                static_cast<double>(p.z) - target.z,
+            };
+            const double rx = dot3(rel, rightV);
+            const double ry = dot3(rel, upV);
+            const double vz = requiredDist + dot3(rel, fwdV);
+            const double ndcX = rx / (vz * tanHalfX);
+            const double ndcY = ry / (vz * tanHalfY);
+            if (ndcX < minNdcX) {
+                minNdcX = ndcX;
+                vzAtMinX = vz;
             }
+            if (ndcX > maxNdcX) {
+                maxNdcX = ndcX;
+                vzAtMaxX = vz;
+            }
+            if (ndcY < minNdcY) {
+                minNdcY = ndcY;
+                vzAtMinY = vz;
+            }
+            if (ndcY > maxNdcY) {
+                maxNdcY = ndcY;
+                vzAtMaxY = vz;
+            }
+        }
+
+        const double sumX = minNdcX + maxNdcX;
+        const double sumY = minNdcY + maxNdcY;
+        const double invSumX = (1.0 / vzAtMinX) + (1.0 / vzAtMaxX);
+        const double invSumY = (1.0 / vzAtMinY) + (1.0 / vzAtMaxY);
+        const double shiftX = (invSumX > 1e-12) ? (0.85 * sumX * tanHalfX / invSumX) : 0.0;
+        const double shiftY = (invSumY > 1e-12) ? (0.85 * sumY * tanHalfY / invSumY) : 0.0;
+
+        target.x += rightV.x * shiftX + upV.x * shiftY;
+        target.y += rightV.y * shiftX + upV.y * shiftY;
+        target.z += rightV.z * shiftX + upV.z * shiftY;
+
+        requiredDist = solveTightDistance(target);
+
+        if (std::abs(sumX) < 1e-6 && std::abs(sumY) < 1e-6) {
+            break;
         }
     }
 
-    double minVz = std::numeric_limits<double>::infinity();
-    double maxVz = 0.0;
-    for (double x : xs) {
-        for (double y : ys) {
-            for (double z : zs) {
-                const Vec3d rel{x - center.x, y - center.y, z - center.z};
-                const double vz = requiredDist + dot3(rel, fwdV);
-                minVz = std::min(minVz, vz);
-                maxVz = std::max(maxVz, vz);
-            }
+    auto assembleAndVerify = [&](double useDist, OverviewCamera& outCam) -> double {
+        double minVz = std::numeric_limits<double>::infinity();
+        double maxVz = 0.0;
+        for (const pp::Point& p : bounds.usedPoints) {
+            const Vec3d rel{
+                static_cast<double>(p.x) - target.x,
+                static_cast<double>(p.y) - target.y,
+                static_cast<double>(p.z) - target.z,
+            };
+            const double vz = useDist + dot3(rel, fwdV);
+            minVz = std::min(minVz, vz);
+            maxVz = std::max(maxVz, vz);
         }
-    }
+        if (!std::isfinite(minVz) || minVz <= 0.0) {
+            minVz = minFrontGap;
+        }
+        if (maxVz <= minVz) {
+            maxVz = minVz + 10.0;
+        }
 
-    const double farPlane = std::max(maxVz * 1.25, 20.0);
-    const double nearPlane = std::max(0.1, std::max(minVz * 0.5, farPlane * 0.001));
+        const double farPlane = std::max(maxVz * 1.15, minVz + 10.0);
+        const double nearPlane = std::max(0.05, std::min(minVz * 0.75, farPlane * 0.25));
+
+        outCam.target = target;
+        outCam.basisRight = rightV;
+        outCam.basisUp = upV;
+        outCam.basisForward = fwdV;
+        outCam.distance = useDist;
+        outCam.elevationDeg = kElevationDeg;
+        outCam.azimuthDeg = chosen.azimDeg;
+        outCam.fovYDeg = kFovYDeg;
+
+        outCam.pose.eye = pp::Point{
+            static_cast<float>(target.x - fwdV.x * useDist),
+            static_cast<float>(target.y - fwdV.y * useDist),
+            static_cast<float>(target.z - fwdV.z * useDist),
+        };
+        outCam.pose.lookDirection = basisPose.lookDirection;
+        outCam.pose.up = basisPose.up;
+        outCam.pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+        outCam.perspective.verticalFovRadians = static_cast<float>(fovY);
+        outCam.perspective.aspectRatio = static_cast<float>(aspect);
+        outCam.perspective.nearPlane = static_cast<float>(nearPlane);
+        outCam.perspective.farPlane = static_cast<float>(farPlane);
+        outCam.perspective.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+        outCam.matrices = pp::buildCameraMatrices(outCam.pose, outCam.perspective);
+
+        double minX = std::numeric_limits<double>::infinity();
+        double maxX = -std::numeric_limits<double>::infinity();
+        double minY = std::numeric_limits<double>::infinity();
+        double maxY = -std::numeric_limits<double>::infinity();
+        bool anyBehind = false;
+
+        for (const pp::Point& p : bounds.usedPoints) {
+            const pp::ClipPoint clip = pp::transformToClip(p, outCam.matrices.viewProjection);
+            if (clip.w <= 0.f) {
+                anyBehind = true;
+                continue;
+            }
+            const pp::Point ndc = pp::perspectiveDivide(clip);
+            minX = std::min(minX, static_cast<double>(ndc.x));
+            maxX = std::max(maxX, static_cast<double>(ndc.x));
+            minY = std::min(minY, static_cast<double>(ndc.y));
+            maxY = std::max(maxY, static_cast<double>(ndc.y));
+        }
+
+        if (anyBehind || !std::isfinite(minX) || !std::isfinite(minY)) {
+            return std::numeric_limits<double>::infinity();
+        }
+        outCam.projMinNdcX = minX;
+        outCam.projMaxNdcX = maxX;
+        outCam.projMinNdcY = minY;
+        outCam.projMaxNdcY = maxY;
+        return std::max(std::max(std::abs(minX), std::abs(maxX)),
+                        std::max(std::abs(minY), std::abs(maxY)));
+    };
 
     OverviewCamera cam{};
-    cam.target = center;
-    cam.distance = requiredDist;
-    cam.pose.eye = pp::Point{
-        static_cast<float>(center.x - fwdV.x * requiredDist),
-        static_cast<float>(center.y - fwdV.y * requiredDist),
-        static_cast<float>(center.z - fwdV.z * requiredDist),
-    };
-    cam.pose.lookDirection = basisPose.lookDirection;
-    cam.pose.up = basisPose.up;
-    cam.pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
-
-    cam.perspective.verticalFovRadians = static_cast<float>(fovY);
-    cam.perspective.aspectRatio = static_cast<float>(aspect);
-    cam.perspective.nearPlane = static_cast<float>(nearPlane);
-    cam.perspective.farPlane = static_cast<float>(farPlane);
-    cam.perspective.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
-
-    cam.matrices = pp::buildCameraMatrices(cam.pose, cam.perspective);
+    double verifiedDist = requiredDist;
+    for (int guard = 0; guard < 4; ++guard) {
+        const double maxAbsNdc = assembleAndVerify(verifiedDist, cam);
+        if (std::isfinite(maxAbsNdc) && maxAbsNdc <= kNdcLimit) {
+            break;
+        }
+        const double scale =
+            std::isfinite(maxAbsNdc) ? ((maxAbsNdc / kNdcLimit) * 1.003) : 1.15;
+        verifiedDist *= std::max(1.003, scale);
+    }
     return cam;
 }
 
@@ -1148,8 +1213,22 @@ Color3f evaluateElevationPalette(float h) noexcept {
 
 void shadeTerrainBatches(pp::SceneBatchList& scene,
                          const std::vector<Vec3d>& vertexNormals,
-                         const TerrainBounds& bounds) {
-    const Vec3d sunDir = normalize3(Vec3d{0.45, 0.78, 0.43}, Vec3d{0.0, 1.0, 0.0});
+                         const TerrainBounds& bounds,
+                         const OverviewCamera& camera) {
+    // Camera-relative upper-left raking sunlight so ridges pop naturally with clear depth.
+    const Vec3d horizRight = normalize3(
+        Vec3d{camera.basisRight.x, 0.0, camera.basisRight.z},
+        Vec3d{1.0, 0.0, 0.0});
+    const Vec3d horizFwd = normalize3(
+        Vec3d{camera.basisForward.x, 0.0, camera.basisForward.z},
+        Vec3d{0.0, 0.0, 1.0});
+    const Vec3d sunDir = normalize3(
+        Vec3d{
+            -0.70 * horizRight.x + 0.35 * horizFwd.x,
+            0.62,
+            -0.70 * horizRight.z + 0.35 * horizFwd.z,
+        },
+        Vec3d{-0.70, 0.62, 0.35});
     const double ySpan = std::max(bounds.maxP.y - bounds.minP.y, 1e-4);
 
     static constexpr std::array<Color3f, 3> kOverlayTints = {{
@@ -1170,14 +1249,21 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
                                      ? vertexNormals[srcIdx]
                                      : Vec3d{0.0, 1.0, 0.0};
             const float ndotl = clamp01(static_cast<float>(dot3(normal, sunDir)));
+            const float h = clamp01(static_cast<float>(
+                (static_cast<double>(batch.vertices[i].position.y) - bounds.minP.y) / ySpan));
 
             if (!isDiagnostic) {
-                const float shade = 0.68f + 0.32f * ndotl;
-                const std::uint8_t s = floatToByte(shade);
-                batch.vertices[i].color = {s, s, s};
+                const float elevLift = 0.94f + 0.09f * h;
+                const float upFactor = 0.45f + 0.55f * clamp01(static_cast<float>(normal.y));
+                const float r = clamp01((0.60f * upFactor + 0.45f * ndotl) * elevLift);
+                const float g = clamp01((0.62f * upFactor + 0.43f * ndotl) * elevLift);
+                const float b = clamp01((0.65f * upFactor + 0.39f * ndotl) * elevLift);
+                batch.vertices[i].color = {
+                    floatToByte(r),
+                    floatToByte(g),
+                    floatToByte(b),
+                };
             } else {
-                const float h = clamp01(static_cast<float>(
-                    (static_cast<double>(batch.vertices[i].position.y) - bounds.minP.y) / ySpan));
                 Color3f col = evaluateElevationPalette(h);
 
                 const float slope = clamp01(1.f - clamp01(static_cast<float>(normal.y)));
@@ -1191,7 +1277,7 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
                     col = lerpColor(col, kOverlayTints[tintIdx], 0.22f);
                 }
 
-                const float shade = 0.66f + 0.34f * ndotl;
+                const float shade = 0.62f + 0.38f * ndotl;
                 batch.vertices[i].color = {
                     floatToByte(col.r * shade),
                     floatToByte(col.g * shade),
@@ -1517,7 +1603,7 @@ int main(int argc, char** argv) {
         }
 
         pp::SceneBatchList scene = pp::buildZoneScene(zoneMap, sceneOpts);
-        shadeTerrainBatches(scene, vertexNormals, bounds);
+        shadeTerrainBatches(scene, vertexNormals, bounds, camera);
 
         // 6. Create offscreen color, depth, and readback staging surfaces.
         D3D11_TEXTURE2D_DESC colorDesc{};
@@ -1747,11 +1833,8 @@ int main(int argc, char** argv) {
 
         // 10. Summarize binding counts, geometry, camera, and readback metrics.
         std::size_t directMatches = 0u;
-        std::size_t catalogExactPrimary = 0u;
-        std::size_t catalogExactAny = 0u;
-        std::size_t catalogBasename = 0u;
-        std::size_t catalogStem = 0u;
-        std::size_t catalogChildString = 0u;
+        std::size_t catalogCompositeFull = 0u;
+        std::size_t catalogCompositeTwoPart = 0u;
         std::size_t unresolvedNotInCatalog = 0u;
         std::size_t unresolvedAmbiguousCatalog = 0u;
         std::size_t unresolvedStxMissing = 0u;
@@ -1765,11 +1848,8 @@ int main(int argc, char** argv) {
             }
             switch (slot.kind) {
                 case SlotResolutionKind::DirectMaterial: ++directMatches; break;
-                case SlotResolutionKind::CatalogExactPrimary: ++catalogExactPrimary; break;
-                case SlotResolutionKind::CatalogExactAny: ++catalogExactAny; break;
-                case SlotResolutionKind::CatalogBasename: ++catalogBasename; break;
-                case SlotResolutionKind::CatalogStem: ++catalogStem; break;
-                case SlotResolutionKind::CatalogChildString: ++catalogChildString; break;
+                case SlotResolutionKind::CatalogCompositeFull: ++catalogCompositeFull; break;
+                case SlotResolutionKind::CatalogCompositeTwoPart: ++catalogCompositeTwoPart; break;
                 case SlotResolutionKind::UnresolvedNotInCatalog: ++unresolvedNotInCatalog; break;
                 case SlotResolutionKind::UnresolvedAmbiguousCatalog: ++unresolvedAmbiguousCatalog; break;
                 case SlotResolutionKind::UnresolvedCatalogStxMissing: ++unresolvedStxMissing; break;
@@ -1809,11 +1889,8 @@ int main(int argc, char** argv) {
                   << " bound_real_stx=" << boundSlots
                   << " unresolved_diagnostic=" << unresolvedSlots
                   << " direct=" << directMatches
-                  << " catalog_exact_primary=" << catalogExactPrimary
-                  << " catalog_exact_any=" << catalogExactAny
-                  << " catalog_basename=" << catalogBasename
-                  << " catalog_stem=" << catalogStem
-                  << " catalog_child=" << catalogChildString << "\n";
+                  << " catalog_composite_full=" << catalogCompositeFull
+                  << " catalog_composite_two_part=" << catalogCompositeTwoPart << "\n";
 
         std::cout << "unresolved_breakdown"
                   << " not_in_catalog=" << unresolvedNotInCatalog
@@ -1851,11 +1928,16 @@ int main(int argc, char** argv) {
         std::cout << "camera"
                   << " viewport=" << opts.width << "x" << opts.height
                   << " feature_level=" << featureLevelLabel(featureLevel)
+                  << " elev_deg=" << camera.elevationDeg
+                  << " azim_deg=" << camera.azimuthDeg
+                  << " fov_y_deg=" << camera.fovYDeg
                   << " eye=(" << camera.pose.eye.x << "," << camera.pose.eye.y << "," << camera.pose.eye.z << ")"
                   << " target=(" << camera.target.x << "," << camera.target.y << "," << camera.target.z << ")"
                   << " distance=" << camera.distance
                   << " near=" << camera.perspective.nearPlane
-                  << " far=" << camera.perspective.farPlane << "\n";
+                  << " far=" << camera.perspective.farPlane
+                  << " proj_ndc_x=[" << camera.projMinNdcX << "," << camera.projMaxNdcX << "]"
+                  << " proj_ndc_y=[" << camera.projMinNdcY << "," << camera.projMaxNdcY << "]\n";
 
         std::cout << "readback"
                   << " coverage_percent=" << metrics.coveragePercent

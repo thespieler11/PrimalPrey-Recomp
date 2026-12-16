@@ -22,29 +22,31 @@ The tool enumerates only regular `.stx` files directly inside `<stx_folder>`. It
 
 ## Terrain Texture Resolution
 
-Direct lookup of zone section 15 texture names against the flat STX folder produces zero matches on real zones, so the tool resolves references through `Dino.cat` before uploading textures.
+Direct lookup of zone section 15 texture names against the flat STX folder produces zero matches on real zones because zone names use composite catalog identifiers such as `GroundTexture-white_marble--24-0` or `GroundTexture-igneous rock--24-0`. The tool resolves references strictly through `Dino.cat` before uploading textures.
 
 1. Enumerate regular `.stx` files in `<stx_folder>` in sorted order and strip a leading four-digit `dddd-` prefix when present to build an in-memory `pp::MaterialIndex`.
 2. Check for a direct unique match in `pp::MaterialIndex` and record direct match counts separately.
-3. Scan `SCatalogItem` records with kind 24 in `Dino.cat` and resolve their `STextureData` child strings (plus a strict unique fallback on item strings if no child resolves) against `pp::MaterialIndex` using exact label, unique basename, unqualified `.stx`, or known source-image extension swap to `.stx`.
-4. Match each zone texture reference against kind 24 `SCatalogItem` strings in priority order (exact primary string, exact any string, unique basename, unique stem, then `STextureData` child string). Any conflict or duplicate label ambiguity is rejected as unresolved rather than picking an arbitrary asset.
+3. Scan `SCatalogItem` records with kind 24 in `Dino.cat` and resolve their `STextureData` child strings strictly uniquely against `pp::MaterialIndex` using exact label, unique basename, unqualified `.stx`, or known source-image extension swap to `.stx`. Multiple conflicting STX resolutions for one item are rejected as ambiguous rather than guessing.
+4. Build exact ASCII casefolded composite keys for each kind 24 `SCatalogItem` from `strings[0] + "-" + strings[1] + "-" + strings[2] + "-24-0"` when three or more strings are present (producing `--24-0` when `strings[2]` is empty), or `strings[0] + "-" + strings[1] + "--24-0"` when only two strings are present. When `strings[2]` is non-empty, also index the two-part `--24-0` key in a secondary exact table checked only if the full composite table has no entry. Every lookup requires a unique kind 24 catalog record with no fuzzy matching, no stem or basename guesses, and no item-string STX fallback.
 5. For each uniquely resolved STX file, decode and validate with `pp::StexTexture` and `pp::tryBuildTextureUploadPlan`, trying `DeclaredLevels` first and falling back to `BaseOnly` if lower mips fail span checks, then create the GPU resource with `pp::d3d11::createTexture2DSrv`.
 
 ## Offscreen Rendering and Readback
 
 - Device creation requests a hardware D3D11 device at feature level 11.1 or 11.0 with no window and initializes `pp::d3d11::D3D11Renderer`.
-- Terrain bounds come from all vertices referenced by layered triangles in `pp::ZoneMap`. An oblique elevated overview camera (34 degrees elevation, 38 degrees azimuth, 46 degrees vertical FOV) fits all eight bounding corners inside the frustum via `pp::buildCameraMatrices`.
+- Terrain bounds and actual rendered vertex positions come from all vertices referenced by layered triangles in `pp::ZoneMap`.
+- The overview camera aligns the wider horizontal terrain span across the viewport width and picks the cardinal direction where terrain elevation rises away from the camera. It views from 56 degrees elevation with a 42 degree vertical FOV, closer to top-down to push real terrain coverage well above 40 percent on 16 by 9 captures while preserving natural perspective depth.
+- Camera target centering and distance tightening iterate over the actual rendered terrain vertices to fit projected NDC bounds inside `[-0.88, +0.88]` (6 percent margins on every edge), then verify and guard the final fit through `pp::buildCameraMatrices`, `pp::transformToClip`, and `pp::perspectiveDivide`.
 - Geometry is built through `pp::buildZoneScene`. Layer 0 uses opaque writes with read-write depth testing. Overlay layers use alpha blending with read-only depth testing and per-corner layer alpha from the zone file.
-- Resolved STEX layers receive bright directional sunlight modulation derived from upward-oriented smooth vertex normals so terrain relief stays bright and clear.
+- Resolved STEX layers receive bright camera-relative upper-left raking daylight with warm sunlit highlights, cool sky-lit shadows, and subtle elevation lift from upward-oriented smooth vertex normals so real textures stay bright with clear terrain relief and depth.
 - Unresolved texture slots bind a synthetic 1x1 white GPU texture and use explicit bright elevation and slope shaded diagnostic vertex colors (meadow green through ochre and sandstone to alpine cream, blending to bright slate on steep slopes, with subtle tint variation on overlay layers).
 - After rendering, the offscreen `R8G8B8A8_UNORM` color target and `D32_FLOAT` depth target are copied to staging textures for CPU readback, converted to opaque 24bpp BGR, and written to PNG with WIC.
 
 ## Logged Totals
 
-Each run prints structured key-value lines to standard output covering zone geometry counts, world bounds, flat STX corpus counts, catalog kind 24 counts, direct and catalog binding counts, unresolved reason totals, unique GPU STEX uploads (`declared_mips`, `base_only`, `failed`), draw batch and triangle counts split between real STEX and diagnostic shading, raw zone vertex RGB range, camera placement, depth-based coverage percentage, full-frame and terrain-only mean brightness (Rec.709 luminance in 0 to 255 and normalized 0 to 1), and a per-slot binding summary.
+Each run prints structured key-value lines to standard output covering zone geometry counts, world bounds, flat STX corpus counts, catalog kind 24 counts, direct and exact composite catalog binding counts (`catalog_composite_full`, `catalog_composite_two_part`), unresolved reason totals, unique GPU STEX uploads (`declared_mips`, `base_only`, `failed`), draw batch and triangle counts split between real STEX and diagnostic shading, raw zone vertex RGB range, camera placement (`elev_deg`, `azim_deg`, `fov_y_deg`, `proj_ndc_x`, `proj_ndc_y`), depth-based coverage percentage, full-frame and terrain-only mean brightness (Rec.709 luminance in 0 to 255 and normalized 0 to 1), and a per-slot binding summary.
 
 ## Uncertainties
 
-- This file and the C++ implementation were written without compiling or running against private game data.
-- Actual match counts across `Dino.cat` kind 24 strings and `STextureData` children depend on the exact string layout inside private `Dino.cat` and `.zon` files and need verification on real assets.
-- If a private zone stores unusual winding or sparse vertex colors, visual inspection of the captured PNG and the logged raw RGB range will confirm whether shading or camera angles need tuning.
+- This file and the C++ updates were edited without building or running against private game data.
+- Whether real `Dino.cat` kind 24 records populate `strings[2]` as empty or non-empty and whether every child `STextureData` string resolves uniquely through `pp::MaterialIndex` require verification on private assets.
+- Actual pixel coverage percentage and brightness depend on the real terrain footprint, relief range, and STEX texture albedo of each tested zone.
