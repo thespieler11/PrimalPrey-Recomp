@@ -1,5 +1,17 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 147-150: Release Win32 & Debug x64 Verification, `54ffa29` at `b5f194e`)
+Logs: `H:\PP-scratch\native\verify-1215\147-Win32-build.run`, `148-Win32-test.run`, `149-x64-build.run`, `150-x64-test.run` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%** start / **91%** end.
+- **147** (`2026-12-16 17:25:15 -06:00`, `idle=26.44`, exit `0`, `2.16s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/Win32 --config Release -j 8 -- /nodeReuse:false`
+- **148** (`2026-12-16 17:25:22 -06:00`, `idle=26.56`, exit `0`, `1.19s`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/Win32 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+- **149** (`2026-12-16 17:25:40 -06:00`, `idle=26.86`, exit `0`, `10.55s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Debug --target BoundaryRenderTests -j 8 -- /nodeReuse:false`
+- **150** (`2026-12-16 17:25:56 -06:00`, `idle=27.12`, exit `0`, `0.25s`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Debug -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+- **Verified:** Codex verification of `54ffa29` at `b5f194e` (all `RELEASED`): `147`–`148` Release Win32 build and `50/50` CTest (excl. `installed_assets`, incl. `camera`, `scene_range`, `boundary_fog`; shader and WARP tests are `x64`-only); `149`–`150` Debug x64 `BoundaryRenderTests` build and `1/1` CTest (`11/11` WARP).
+- **Not verified:** No Debug Win32, no full Debug x64 CTest, no `installed_assets`, no hardware GPU execution, no captures, no viewer or original game launch, and no game, visual, audio, or runtime parity claims.
+- **Assumptions:** Recorded from the four `.run` logs without executing commands, inspecting git history, or reading `.out`/`.err` logs; `54ffa29`/`b5f194e` attribution, `50/50` / `1/1` / `11/11` counts, shader/WARP `x64`-only scope, and `91%` start/end usage reflect Codex handoff alongside the read `.run` logs.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 145-146: Final x64 Verification After Renderer-Owned Shader Cleanup, `54ffa29`)
 
 Final Release x64 verification for commit `54ffa29` after renderer-owned shader cleanup (generic D3D11 compatibility only). Logs: `H:\PP-scratch\native\verify-1215\{145-x64-build,146-x64-test}.run`.
