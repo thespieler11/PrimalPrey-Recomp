@@ -1,0 +1,164 @@
+#pragma once
+#include "core/catalog.hpp"
+#include "core/sss.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp {
+
+enum class SoundKeyFamily {
+    Sound,
+    FootSound,
+    SplashSound,
+    LoopSound,
+};
+
+enum class SoundMatchKind {
+    Empty,
+    NoneMarker,
+    DirectUnique,
+    DirectAmbiguous,
+    CatalogUnique,
+    CatalogAmbiguous,
+    Unresolved,
+};
+
+enum class DirectWavMatchSource {
+    None,
+    FullToken,
+    AfterColon,
+};
+
+// Lowercase ASCII letters only, leaving all other bytes intact.
+std::string normalizeAsciiLower(std::string_view text);
+
+// Lowercase ASCII letters and strip a single terminal ".wav" extension if present.
+std::string normalizeWavStem(std::string_view name);
+
+// Classify numbered Sound, FootSound, SplashSound and unnumbered LoopSound keys.
+std::optional<SoundKeyFamily> classifySoundKey(std::string_view key);
+
+struct WavEntry {
+    std::string basename;
+    std::string normalizedStem;
+};
+
+struct CatalogSoundItem {
+    CatalogId id = 0;
+    std::uint32_t kind = 0; // 2 or 20
+    std::string first;
+    std::string second;
+    std::string normalizedFirst;
+    std::string normalizedSecondStem;
+    std::string normalizedColonPair; // Empty unless both first and second are non-empty.
+    std::optional<std::array<float, 2>> rawParameters; // Raw kind 20 floats, units uninterpreted.
+    std::vector<CatalogId> kind2Dependencies;          // Deduplicated sorted kind 20 -> kind 2 IDs.
+    std::vector<std::size_t> secondWavIndices;         // Indices into SoundIndex::wavs().
+};
+
+struct CatalogMatchEvidence {
+    CatalogId id = 0;
+    std::uint32_t kind = 0;
+    bool matchedFirst = false;
+    bool matchedSecond = false;
+    bool matchedColonPair = false;
+    std::optional<std::array<float, 2>> rawParameters;
+    std::vector<CatalogId> kind2Dependencies;
+    std::vector<std::size_t> itemSecondWavIndices;
+    std::vector<std::size_t> dependencySecondWavIndices;
+};
+
+struct SoundReference {
+    std::string source;
+    std::string object;
+    std::string key;
+    std::size_t line = 0;
+    SoundKeyFamily family = SoundKeyFamily::Sound;
+
+    std::string rawValue;
+    bool hasColon = false;
+    std::string tokenPrefix;
+    std::string finalComponent;
+    std::string normalizedToken;
+    std::string normalizedFinalStem;
+
+    SoundMatchKind matchKind = SoundMatchKind::Unresolved;
+    DirectWavMatchSource directSource = DirectWavMatchSource::None;
+    std::vector<std::size_t> directWavIndices;
+    std::vector<CatalogMatchEvidence> catalogMatches;
+    std::vector<std::size_t> catalogWavIndices;
+};
+
+struct SoundCatalogStats {
+    std::size_t kind2Items = 0;
+    std::size_t kind20Items = 0;
+    std::size_t kind20Dependencies = 0;
+    std::size_t kind2SecondMatchedItems = 0;
+    std::size_t kind2SecondMatchedStems = 0;
+    std::size_t kind20SecondMatchedItems = 0;
+    std::size_t kind20SecondMatchedStems = 0;
+};
+
+struct SoundMatchCounts {
+    std::size_t total = 0;
+    std::size_t directUnique = 0;
+    std::size_t directAmbiguous = 0;
+    std::size_t catalogUnique = 0;
+    std::size_t catalogAmbiguous = 0;
+    std::size_t unresolved = 0;
+    std::size_t empty = 0;
+    std::size_t marker = 0;
+
+    std::size_t directTotal() const noexcept { return directUnique + directAmbiguous; }
+    std::size_t catalogTotal() const noexcept { return catalogUnique + catalogAmbiguous; }
+};
+
+struct SoundSummary {
+    SoundMatchCounts overall;
+    std::map<SoundKeyFamily, SoundMatchCounts> byFamily;
+};
+
+class SoundIndex {
+public:
+    SoundIndex() = default;
+    explicit SoundIndex(const std::vector<std::string>& wavBasenames);
+    SoundIndex(const std::vector<std::string>& wavBasenames, const Catalog& catalog);
+
+    const std::vector<WavEntry>& wavs() const noexcept { return wavs_; }
+    std::size_t uniqueWavStemCount() const noexcept { return wavByStem_.size(); }
+    const std::map<CatalogId, CatalogSoundItem>& catalogItems() const noexcept {
+        return catalogItems_;
+    }
+    const SoundCatalogStats& catalogStats() const noexcept { return catalogStats_; }
+
+    const CatalogSoundItem* findCatalogItem(CatalogId id) const noexcept;
+    std::vector<std::size_t> lookupWavStem(std::string_view name) const;
+    SoundReference resolveToken(std::string_view source, std::string_view object,
+                                std::string_view key, std::size_t line,
+                                SoundKeyFamily family, std::string_view rawValue) const;
+    std::vector<SoundReference> resolveDocument(const sss::Document& doc,
+                                                std::string_view source = {}) const;
+
+private:
+    void indexWavs(const std::vector<std::string>& wavBasenames);
+    void indexCatalog(const Catalog& catalog);
+
+    std::vector<WavEntry> wavs_;
+    std::map<std::string, std::vector<std::size_t>> wavByStem_;
+    std::map<CatalogId, CatalogSoundItem> catalogItems_;
+    std::map<std::string, std::vector<CatalogId>> catalogByFirst_;
+    std::map<std::string, std::vector<CatalogId>> catalogBySecond_;
+    std::map<std::string, std::vector<CatalogId>> catalogByColonPair_;
+    SoundCatalogStats catalogStats_;
+};
+
+SoundSummary summarizeSoundReferences(const std::vector<SoundReference>& refs);
+const char* soundKeyFamilyName(SoundKeyFamily family) noexcept;
+
+} // namespace pp

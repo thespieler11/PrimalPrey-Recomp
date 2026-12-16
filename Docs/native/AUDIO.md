@@ -29,3 +29,15 @@ The archive has 118 distinct WAV basenames. Dinosaurs.sss uses 28 FootSound and 
 One nonempty LoopSound in weather.sss matches a WAV basename after its colon, and the other is empty. Both LoopMinVolume entries are bare integers. A direct basename match on the final component of the 22 numbered Sound entries fails in all 22 cases. A catalogue lookup or another transformation may be needed. No missing asset is established by that failure.
 
 [The vtable inventory](VTABLES.md) links SDXSound to 005C7B24 and SSoundEmitter to 005C7C68. These are starting points for tracing volume, distance, rolloff and position units. None of those 3D parameters or audible playback has been verified. The current inventory reads metadata only.
+
+## Offline reference join
+
+The in-memory index in [sound_refs.hpp](../../Native/core/sound_refs.hpp) and [sound_refs.cpp](../../Native/core/sound_refs.cpp) joins parsed SSS sound fields to known WAV basenames and sound catalogue records without touching audio hardware, waveform decoding or recorded paths.
+
+- Scope covers numbered Sound, FootSound and SplashSound keys plus unnumbered LoopSound fields, keeping each source line, object name and key.
+- Normalization folds ASCII letters to lower case and strips a single terminal `.wav` suffix consistently. No fuzzy filename matching is used, and no recorded path string is ever opened.
+- Empty strings and explicit `none` tokens stay distinct from unresolved references. Multiple colliding WAV basenames or multiple matching catalogue records remain ambiguous instead of guessing a winner.
+- Catalogue evidence covers kind 2 and kind 20 records with exact matches against first strings, second strings, their colon pair and kind 20 to kind 2 dependencies. Broad lookups using only a category prefix are excluded. Kind 20 float pairs are kept as raw catalogue values without interpreting units.
+- The [reference tests](../../Native/tests/sound_refs_tests.cpp) add `sound_refs_synthetic` and an optional `sound_refs_corpus` CTest when `PREY_WAVE_ROOT`, `PREY_CATALOG` and `PREY_SSS_ROOT` are all supplied. Validation results are not recorded here until the corpus run completes.
+
+Known unknowns remain open. Runtime handling of `none` as silence is still provisional, precedence between kind 20 and kind 2 catalogue records when identifiers overlap is unverified, numbered Sound event resolution in the executable is not yet traced, and kind 20 float units, playback and 3D sound behavior are not implemented or claimed.
