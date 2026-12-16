@@ -140,6 +140,8 @@ private:
     ComRef<ID3D11DeviceContext> context_;
     ComRef<ID3D11VertexShader> vertexShader_;
     ComRef<ID3D11PixelShader> pixelShader_;
+    ComRef<ID3D11VertexShader> boundaryVertexShader_;
+    ComRef<ID3D11PixelShader> boundaryPixelShader_;
     ComRef<ID3D11VertexShader> skyVertexShader_;
     ComRef<ID3D11PixelShader> skyPixelShader_;
     ComRef<ID3D11InputLayout> inputLayout_;

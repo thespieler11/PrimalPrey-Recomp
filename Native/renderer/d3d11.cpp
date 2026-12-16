@@ -147,6 +147,8 @@ void D3D11Renderer::reset() noexcept {
     inputLayout_.reset();
     skyPixelShader_.reset();
     skyVertexShader_.reset();
+    boundaryPixelShader_.reset();
+    boundaryVertexShader_.reset();
     pixelShader_.reset();
     vertexShader_.reset();
     context_.reset();
@@ -187,6 +189,18 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
         reset();
         return hr;
     }
+    ComRef<ID3DBlob> boundaryVsBlob;
+    hr = compileInlineShader(kBoundarySceneVsEntry, kSceneVsProfile, boundaryVsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    ComRef<ID3DBlob> boundaryPsBlob;
+    hr = compileInlineShader(kBoundaryScenePsEntry, kScenePsProfile, boundaryPsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
     ComRef<ID3DBlob> skyVsBlob;
     hr = compileInlineShader(kBoundarySkyVsEntry, kSceneVsProfile, skyVsBlob, lastError_);
     if (FAILED(hr)) {
@@ -208,6 +222,18 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     }
     hr = device_->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(),
                                     nullptr, pixelShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreateVertexShader(boundaryVsBlob->GetBufferPointer(), boundaryVsBlob->GetBufferSize(),
+                                     nullptr, boundaryVertexShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreatePixelShader(boundaryPsBlob->GetBufferPointer(), boundaryPsBlob->GetBufferSize(),
+                                    nullptr, boundaryPixelShader_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -464,7 +490,9 @@ HRESULT D3D11Renderer::ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexc
 HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
                                    const DrawBatch& batch,
                                    ID3D11ShaderResourceView* textureSrv) noexcept {
-    if (!initialized_ || !device_ || !context_ || !constantBuffer_ || !boundaryConstantBuffer_ ||
+    if (!initialized_ || !device_ || !context_ || !vertexShader_ || !pixelShader_ ||
+        !boundaryVertexShader_ || !boundaryPixelShader_ ||
+        !constantBuffer_ || !boundaryConstantBuffer_ ||
         !belongsToDevice(context_.get(), device_.get())) {
         return E_UNEXPECTED;
     }
@@ -518,12 +546,13 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         }
     }
 
+    const bool useBoundaryFog = (target.boundaryFog != nullptr);
     FogParams effectiveFog = batch.fog;
     float invFogRange = 0.f;
     BoundaryFogConstants boundaryConstants{};
     std::vector<BoundaryEdgeGpu> boundaryEdges;
 
-    if (target.boundaryFog != nullptr) {
+    if (useBoundaryFog) {
         if (!isAffineRowMajorMatrix(batch.world)) {
             return DXGI_ERROR_UNSUPPORTED;
         }
@@ -646,7 +675,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(hr)) {
         return hr;
     }
-    if (target.boundaryFog != nullptr) {
+    if (useBoundaryFog) {
         hr = ensureBoundaryEdgeBuffer(boundaryEdges.size());
         if (FAILED(hr)) {
             return hr;
@@ -660,7 +689,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(hr)) {
         return hr;
     }
-    if (target.boundaryFog != nullptr) {
+    if (useBoundaryFog) {
         hr = uploadDynamicBuffer(boundaryEdgeBuffer_.get(), boundaryEdges.data(),
                                  boundaryEdges.size() * sizeof(BoundaryEdgeGpu));
         if (FAILED(hr)) {
@@ -690,10 +719,12 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(hr)) {
         return hr;
     }
-    hr = uploadDynamicBuffer(boundaryConstantBuffer_.get(), &boundaryConstants,
-                             sizeof(boundaryConstants));
-    if (FAILED(hr)) {
-        return hr;
+    if (useBoundaryFog) {
+        hr = uploadDynamicBuffer(boundaryConstantBuffer_.get(), &boundaryConstants,
+                                 sizeof(boundaryConstants));
+        if (FAILED(hr)) {
+            return hr;
+        }
     }
 
     ID3D11RenderTargetView* rtv = target.colorTarget;
@@ -719,8 +750,10 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
     context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
 
+    ID3D11VertexShader* activeVs = useBoundaryFog ? boundaryVertexShader_.get() : vertexShader_.get();
+    ID3D11PixelShader* activePs = useBoundaryFog ? boundaryPixelShader_.get() : pixelShader_.get();
     ID3D11Buffer* cb = constantBuffer_.get();
-    context_->VSSetShader(vertexShader_.get(), nullptr, 0u);
+    context_->VSSetShader(activeVs, nullptr, 0u);
     context_->VSSetConstantBuffers(0u, 1u, &cb);
     context_->HSSetShader(nullptr, nullptr, 0u);
     context_->DSSetShader(nullptr, nullptr, 0u);
@@ -729,14 +762,17 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     context_->RSSetState(
         rasterizerStates_[rasterizerIndex(batch.state.cull, batch.state.frontCounterClockwise)].get());
 
-    ID3D11Buffer* psCbs[2] = {constantBuffer_.get(), boundaryConstantBuffer_.get()};
+    ID3D11Buffer* psCbs[2] = {
+        constantBuffer_.get(),
+        useBoundaryFog ? boundaryConstantBuffer_.get() : nullptr,
+    };
     ID3D11ShaderResourceView* psSrvs[2] = {
         textureSrv,
-        (target.boundaryFog != nullptr) ? boundaryEdgeSrv_.get() : nullptr,
+        useBoundaryFog ? boundaryEdgeSrv_.get() : nullptr,
     };
     ID3D11SamplerState* sampler =
         samplers_[samplerIndex(batch.state.addressU, batch.state.addressV, batch.state.filter)].get();
-    context_->PSSetShader(pixelShader_.get(), nullptr, 0u);
+    context_->PSSetShader(activePs, nullptr, 0u);
     context_->PSSetConstantBuffers(0u, 2u, psCbs);
     context_->PSSetShaderResources(0u, 2u, psSrvs);
     context_->PSSetSamplers(0u, 1u, &sampler);

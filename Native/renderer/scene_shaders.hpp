@@ -23,6 +23,8 @@ inline constexpr char kSceneVsEntry[] = "VSMain";
 inline constexpr char kSceneVsProfile[] = "vs_5_0";
 inline constexpr char kScenePsEntry[] = "PSMain";
 inline constexpr char kScenePsProfile[] = "ps_5_0";
+inline constexpr char kBoundarySceneVsEntry[] = "VSBoundaryScene";
+inline constexpr char kBoundaryScenePsEntry[] = "PSBoundaryScene";
 inline constexpr char kBoundarySkyVsEntry[] = "VSBoundarySky";
 inline constexpr char kBoundarySkyPsEntry[] = "PSBoundarySky";
 
@@ -67,6 +69,13 @@ struct VSInput {
 };
 
 struct PSInput {
+    float4 clipPos  : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+    float4 color    : COLOR0;
+    float  fogDepth : TEXCOORD1;
+};
+
+struct BoundaryPSInput {
     float4 clipPos  : SV_POSITION;
     float2 uv       : TEXCOORD0;
     float4 color    : COLOR0;
@@ -163,24 +172,8 @@ float evaluateBoundaryWallOpacity(float2 p) {
     return smootherstep01(remaining);
 }
 
-PSInput VSMain(VSInput input) {
-    PSInput output;
-    float4 worldPos = mul(float4(input.pos, 1.0f), gWorld);
-    float4 clipPos = mul(worldPos, gViewProjection);
-    output.clipPos = clipPos;
-    output.uv = input.uv;
-    output.color = input.color;
-    output.fogDepth = clipPos.w;
-    output.worldXZ = worldPos.xz;
-    return output;
-}
-
-float4 PSMain(PSInput input) : SV_TARGET {
-    float4 texel = gTexture.Sample(gSampler, input.uv);
-    if (gBoundaryFlags.x != 0u) {
-        clip(gBoundaryParams.x - input.fogDepth);
-    }
-    float4 vtx = input.color;
+float4 shadeSceneColor(float4 texel, float4 color) {
+    float4 vtx = color;
     if (gFlags.x == 1u) {
         vtx = float4(vtx.bgr, vtx.a);
     }
@@ -195,17 +188,65 @@ float4 PSMain(PSInput input) : SV_TARGET {
     if (gFlags.z != 0u) {
         clip(outColor.a - gFogParams.w);
     }
+    return outColor;
+}
+
+float3 applySceneFog(float3 rgb, float fogDepth, float extraFogFactor, bool forceFog) {
     float fogFactor = 0.0f;
     if (gFogParams.z > 0.5f) {
-        fogFactor = saturate((input.fogDepth - gFogParams.x) * gFogParams.y);
+        fogFactor = saturate((fogDepth - gFogParams.x) * gFogParams.y);
     }
-    if (gBoundaryFlags.x != 0u) {
-        float wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ);
-        fogFactor = max(fogFactor, wallOpacity);
+    if (forceFog) {
+        fogFactor = max(fogFactor, extraFogFactor);
     }
-    if (gFogParams.z > 0.5f || gBoundaryFlags.x != 0u) {
-        outColor.rgb = lerp(outColor.rgb, gFogColor.rgb, fogFactor);
+    if (gFogParams.z > 0.5f || forceFog) {
+        rgb = lerp(rgb, gFogColor.rgb, fogFactor);
     }
+    return rgb;
+}
+
+PSInput VSMain(VSInput input) {
+    PSInput output;
+    float4 worldPos = mul(float4(input.pos, 1.0f), gWorld);
+    float4 clipPos = mul(worldPos, gViewProjection);
+    output.clipPos = clipPos;
+    output.uv = input.uv;
+    output.color = input.color;
+    output.fogDepth = clipPos.w;
+    return output;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET {
+    float4 texel = gTexture.Sample(gSampler, input.uv);
+    float4 outColor = shadeSceneColor(texel, input.color);
+    outColor.rgb = applySceneFog(outColor.rgb, input.fogDepth, 0.0f, false);
+    return outColor;
+}
+
+BoundaryPSInput VSBoundaryScene(VSInput input) {
+    BoundaryPSInput output;
+    float4 worldPos = mul(float4(input.pos, 1.0f), gWorld);
+    float4 clipPos = mul(worldPos, gViewProjection);
+    output.clipPos = clipPos;
+    output.uv = input.uv;
+    output.color = input.color;
+    output.fogDepth = clipPos.w;
+    output.worldXZ = worldPos.xz;
+    return output;
+}
+
+float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
+    float4 texel = gTexture.Sample(gSampler, input.uv);
+    bool boundaryEnabled = (gBoundaryFlags.x != 0u);
+    if (boundaryEnabled) {
+        clip(gBoundaryParams.x - input.fogDepth);
+    }
+    float4 outColor = shadeSceneColor(texel, input.color);
+    float wallOpacity = 0.0f;
+    if (boundaryEnabled) {
+        wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ);
+    }
+    outColor.rgb = applySceneFog(outColor.rgb, input.fogDepth, wallOpacity, boundaryEnabled);
     return outColor;
 }
 
