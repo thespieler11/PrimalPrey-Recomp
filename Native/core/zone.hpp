@@ -25,11 +25,35 @@ struct ZoneMap {
         unsigned points;
     };
     struct Vertex { Point position; std::array<float, 3> extra; };
+    struct LayerCornerMapping {
+        float u = 0.f;
+        float v = 0.f;
+        std::uint8_t alpha = 0;
+    };
+    struct LayerAttributes {
+        std::array<LayerCornerMapping, 3> corners{};
+    };
+    struct LayerCorner {
+        std::size_t face = 0;
+        std::size_t layer = 0;
+        std::size_t corner = 0;
+        unsigned faceCode = 0;
+        unsigned vertex = 0;
+        unsigned texture = 0;
+        Point position{};
+        std::array<float, 3> vertexExtra{};
+        std::array<std::uint8_t, 3> color{}; // 3 file-order RGB bytes
+        float u = 0.f;
+        float v = 0.f;
+        std::uint8_t alpha = 0;
+    };
     struct Triangle {
-        std::size_t offset;
-        unsigned code;
-        std::array<unsigned, 3> vertices;
+        std::size_t offset = 0;
+        unsigned code = 0;
+        std::array<unsigned, 3> vertices{};
         std::vector<unsigned> layers;
+        std::array<std::array<std::uint8_t, 3>, 3> colors{}; // per-corner 3 bytes in file order
+        std::size_t firstLayer = 0;                          // start index in layerAttributes
     };
     struct Record20 {
         std::size_t offset = 0;                       // record start in file
@@ -64,8 +88,12 @@ struct ZoneMap {
     std::vector<Record20> records20;
     std::vector<Record21> records21;
     std::vector<Triangle> triangles;
+    std::vector<LayerAttributes> layerAttributes;
 
     explicit ZoneMap(Reader& reader);
+    // Checked file-order attributes for a face, layer ordinal, and corner (0..2).
+    LayerCorner layerCorner(std::size_t faceIndex, std::size_t layerIndex,
+                            std::size_t cornerIndex) const;
     // Before selection or physics. The stored actor position remains unchanged.
     std::vector<PlayerStart> playerStarts() const;
     // Raw map units. Keep all intersections, including water or stacked layers.

@@ -1,8 +1,19 @@
 #include "core/zone.hpp"
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 
 namespace pp {
 namespace {
+float finiteBinary32(Reader& r, const char* msg) {
+    const std::uint32_t bits = r.get<std::uint32_t>();
+    require((bits & 0x7F800000u) != 0x7F800000u, msg);
+    float value = 0.f;
+    std::memcpy(&value, &bits, sizeof value);
+    require(std::isfinite(value), msg);
+    return value;
+}
+
 unsigned boundedCount(Reader& r, std::size_t stride) {
     const unsigned n = r.dword();
     require(n <= (r.bytes.size() - r.pos) / stride, "zone count exceeds available records");
@@ -242,28 +253,51 @@ ZoneMap::ZoneMap(Reader& r) : header(r) {
             measuredExtra = 4;
             break;
         case 23: {
-            const auto count = boundedCount(r, 28);
+            constexpr std::size_t kFaceFixedBytes = 28;
+            constexpr std::size_t kLayerBytes = 29;
+            const auto count = boundedCount(r, kFaceFixedBytes);
             triangles.reserve(count);
+            layerAttributes.reserve(count);
             for (unsigned i = 0; i < count; ++i) {
+                const std::size_t remainingFacesAfter =
+                    std::size_t(count - 1u - i) * kFaceFixedBytes;
+                require(r.bytes.size() - r.pos >= kFaceFixedBytes + remainingFacesAfter,
+                        "truncated zone face");
                 Triangle face{};
                 face.offset = r.pos;
                 r.take(1);
                 face.code = r.get<std::uint8_t>();
                 require(r.dword() == 3, "expected zone triangle");
-                for (auto& vertex : face.vertices) {
-                    vertex = r.dword();
+                for (unsigned corner = 0; corner < 3u; ++corner) {
+                    const unsigned vertex = r.dword();
                     require(vertex < vertices.size(), "invalid zone vertex");
-                    r.take(3);
+                    face.vertices[corner] = vertex;
+                    const char* rgb = r.take(3);
+                    for (unsigned channel = 0; channel < 3u; ++channel) {
+                        face.colors[corner][channel] = static_cast<std::uint8_t>(rgb[channel]);
+                    }
                 }
                 const auto& v = face.vertices;
                 require(v[0] != v[1] && v[0] != v[2] && v[1] != v[2], "repeated zone vertex");
-                const auto layers = r.get<std::uint8_t>();
-                declaredExtra += 2u * layers;
+                const unsigned layers = r.get<std::uint8_t>();
+                const std::size_t remaining = r.bytes.size() - r.pos;
+                require(remainingFacesAfter <= remaining &&
+                        std::size_t(layers) * kLayerBytes <= remaining - remainingFacesAfter,
+                        "truncated zone face layers");
+                declaredExtra += 2u * std::uint64_t(layers);
+                face.firstLayer = layerAttributes.size();
+                face.layers.reserve(layers);
                 for (unsigned j = 0; j < layers; ++j) {
-                    const auto layer = r.word();
+                    const unsigned layer = r.word();
                     require(layer < textures.size(), "invalid zone texture ID");
+                    LayerAttributes attrs{};
+                    for (unsigned corner = 0; corner < 3u; ++corner) {
+                        attrs.corners[corner].u = finiteBinary32(r, "non-finite zone UV");
+                        attrs.corners[corner].v = finiteBinary32(r, "non-finite zone UV");
+                        attrs.corners[corner].alpha = r.get<std::uint8_t>();
+                    }
                     face.layers.push_back(layer);
-                    r.take(27);
+                    layerAttributes.push_back(attrs);
                 }
                 triangles.push_back(std::move(face));
             }
@@ -281,6 +315,37 @@ ZoneMap::ZoneMap(Reader& r) : header(r) {
             seen[id] = i;
         }
     }
+}
+
+ZoneMap::LayerCorner ZoneMap::layerCorner(std::size_t faceIndex, std::size_t layerIndex,
+                                          std::size_t cornerIndex) const {
+    require(faceIndex < triangles.size(), "zone face index out of range");
+    const auto& face = triangles[faceIndex];
+    require(layerIndex < face.layers.size(), "zone layer index out of range");
+    require(cornerIndex < 3u, "zone corner index out of range");
+    require(face.firstLayer <= layerAttributes.size() &&
+            layerIndex < layerAttributes.size() - face.firstLayer,
+            "zone layer attributes out of range");
+    const unsigned vertexIndex = face.vertices[cornerIndex];
+    require(vertexIndex < vertices.size(), "zone vertex index out of range");
+    const unsigned textureIndex = face.layers[layerIndex];
+    require(textureIndex < textures.size(), "zone texture index out of range");
+    const auto& vertex = vertices[vertexIndex];
+    const auto& mapping = layerAttributes[face.firstLayer + layerIndex].corners[cornerIndex];
+    return LayerCorner{
+        faceIndex,
+        layerIndex,
+        cornerIndex,
+        face.code,
+        vertexIndex,
+        textureIndex,
+        vertex.position,
+        vertex.extra,
+        face.colors[cornerIndex],
+        mapping.u,
+        mapping.v,
+        mapping.alpha,
+    };
 }
 
 std::vector<ZoneMap::PlayerStart> ZoneMap::playerStarts() const {

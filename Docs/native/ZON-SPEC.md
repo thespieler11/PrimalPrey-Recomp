@@ -95,7 +95,7 @@ Each block starts with u8 type, zero u8 and a u32 declared length. The relation 
 | 22 | 005337CD | Declares zero, consumes a zero u32 count. |
 | 23 | 00533AE3 | u32 face count, then 28 fixed bytes per triangle and 29 per layer. Declared length exceeds the payload by exactly two bytes per layer. |
 
-For type 23, each triangle has two leading bytes, u32 corner count of three, three pairs of u32 vertex ID and three opaque bytes, then a u8 layer count. A layer is u16 texture ID and 27 opaque bytes. The excess is 211,314 bytes per hunt and 15,578 bytes in the gallery. Using the recorded length directly would mark all three files as truncated. The final one-byte trailer falls outside this calculation.
+For type 23, each triangle has an unassigned leading byte, a u8 face code, a u32 corner count of three, three 7-byte corner entries (u32 vertex ID and three file-order color bytes), then a u8 layer count. Each 29-byte layer holds a u16 texture ID followed by three 9-byte corner mappings (two IEEE-754 binary32 UV floats and a u8 alpha byte). The declared-length excess is 211,314 bytes per hunt and 15,578 bytes in the gallery. Using the recorded length directly would mark all three files as truncated. The final one-byte trailer falls outside this calculation.
 
 ## Sections 20 and 21 structure
 
@@ -133,8 +133,25 @@ At entry (`005335D3..005335DE`), the handler resets the array at `this + 0x40134
 
 Because `005336A1..005336B1` NUL-terminates the buffer and passes `const char*` to `005741D0`, `ZoneMap` rejects embedded NUL bytes inside section 21 strings and bounds every read to the declared section length without using a fixed stack buffer. The exact capacity of the original stack buffer at `[esp + 0x2EC]` is not established by this span alone. Assigning float-versus-integer types and roles to the four 4-byte fields requires consumer sites reading `[ebx + 0x40134]` and helpers `00535E40` and `00535300`.
 
+## Section 23 corner and layer attributes
+
+Type 23 loads at `00533AE3`. The prior mode 2 conversion study in [HUNT_CONVERSION.md](../graphics/HUNT_CONVERSION.md) and `layer_records` in [hunt_conversion.py](../../staged/graphics/hunt_conversion.py) establish the per-corner color and per-layer UV/alpha layout. At `00538730..00538854` the converter copies face code, UV coordinates and packed corner colors, and at `0053769E..005379E7` it builds a 56-byte layer record matching corners on all six source vertex floats, both UV floats and all four color bytes, so attribute seams can separate corners sharing a vertex position.
+
+| Record part | Offset (decimal) | Width | Field |
+| --- | --- | --- | --- |
+| Face header | +0 | u8 | Unassigned leading byte |
+| Face header | +1 | u8 | Face code |
+| Face header | +2 | u32 | Corner count (must be 3) |
+| Face corner `j` (`0..2`) | `+6 + 7*j` | u32 | Vertex ID (`< vertices.size()`) |
+| Face corner `j` (`0..2`) | `+10 + 7*j` | 3 × u8 | Per-corner color bytes in file order |
+| Face header | +27 | u8 | Layer count `L` |
+| Layer `k` (`0..L-1`) | `+28 + 29*k` | u16 | Texture ID (`< textures.size()`) |
+| Layer `k`, corner `j` (`0..2`) | `+30 + 29*k + 9*j` | 2 × binary32 + u8 | Finite `u`, finite `v`, and `u8` alpha |
+
+`ZoneMap` retains per-corner file-order color bytes in `Triangle::colors`, preserves `Triangle::layers` (texture IDs) and original triangle index order, stores per-layer `(u, v, alpha)` triples in the flat `ZoneMap::layerAttributes` array indexed by `Triangle::firstLayer`, checks extents and index bounds before decoding, rejects non-finite UVs, and preserves signed/out-of-unit UVs, alpha gradations, attribute seams and zero-layer triangles. `ZoneMap::layerCorner(faceIndex, layerIndex, cornerIndex)` validates all indices and yields a typed `ZoneMap::LayerCorner` with file attributes independently of any rendering API. The reader makes no inference about RGB versus BGR channel ordering, blend or transparency state, texture routing or the leading byte at face `+0`.
+
 ## Remaining work
 
-[The C++ reader](../../Native/core/zone.cpp) retains section and record offsets, reads the common counts, decodes sections 20 and 21 into `ZoneMap::records20` and `ZoneMap::records21` with strict section-length bounds, checks indices and exposes all surface crossings. `Native/tests/zone_extra_tests.cpp` adds `zone_extra_synthetic` and (when `PREY_ZONE_ROOT` is set) `zone_extra_corpus` for bounded/malformed and corpus validation. On 2026-12-15 `zone_corpus` passed across all 3 maps in the 14/14 Release Win32 and x64 CTest runs using manifest-verified private files, recorded in [PARITY.md](PARITY.md). These are reader results only, and neither the static check nor CTest launched a viewer or checked visual output, ground height or collision. The type 5 tails, type 7 and 10 semantics, placement selection, vertex extras, type 20 and 21 scalar/dword field roles, face color and layer data remain partly or wholly unassigned. See [the placement notes](../../staged/graphics/hunt_placements.py) for earlier type 12 and 13 analysis.
+[The C++ reader](../../Native/core/zone.cpp) retains section and record offsets, reads the common counts, decodes sections 20 and 21 into `ZoneMap::records20` and `ZoneMap::records21` with strict section-length bounds, decodes section 23 corner RGB bytes and per-layer UV/alpha attributes with checked access via `ZoneMap::layerCorner`, checks indices and exposes all surface crossings. `Native/tests/zone_extra_tests.cpp` adds `zone_extra_synthetic` and (when `PREY_ZONE_ROOT` is set) `zone_extra_corpus` for bounded/malformed and corpus validation. `Native/tests/zone_corner_tests.cpp` adds `zone_corners_synthetic` and (when `PREY_ZONE_ROOT` is set) `zone_corners_corpus` for synthetic and independent raw-offset corpus checks of section 23 attributes (awaiting gated build and CTest verification). On 2026-12-15 `zone_corpus` passed across all 3 maps in the 14/14 Release Win32 and x64 CTest runs using manifest-verified private files, recorded in [PARITY.md](PARITY.md). These are reader results only, and neither the static check nor CTest launched a viewer or checked visual output, ground height or collision. The type 5 tails, type 7 and 10 semantics, placement selection, vertex extras, type 20 and 21 scalar/dword field roles, type 23 leading face byte, rendering channel order, transparency state and texture routing remain unassigned. See [the placement notes](../../staged/graphics/hunt_placements.py) for earlier type 12 and 13 analysis.
 
 For static reproduction, use `Tools/native/Test-NativeZones.ps1 -Archive <private Lab ZIP> -Manifest <matching JSON> -ScratchImage <pinned .bin>`. On a cleared host, configure `PREY_ZONE_ROOT` with a directory of the three private, hash-checked zone copies for the `zone_corpus` CTest. To verify the isolated start-height selection, build `PreyStartHeightTests` and run `ctest --test-dir <build> -C Release -R "^start_height_" --output-on-failure` (configuring `-DPREY_ORACLE_IMAGE=<pinned .bin>` to enable `start_height_vectors` and `start_height_compare`).
