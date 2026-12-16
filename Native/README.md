@@ -6,7 +6,7 @@ Up and Down change animal. Left and Right rotate. Tab cycles animation clips. Sp
 
 ## Targets
 
-`PreyCore` is a C++17 static library. It contains the asset readers and the first vector and tick helpers. The Windows-only `PreyNative` viewer links that library and owns the window and presentation code. The seven C++ synthetic tests have no game data dependency. They cover malformed inputs, mesh and catalogue records, model bounds, SSM frame metadata, terrain and player starts, SSS round trips, motion parameters, audio metadata, save parsing, vector arithmetic and tick rollover.
+`PreyCore` is a C++17 static library. It contains the asset readers and the first vector, tick, start-height and motion helpers. The Windows-only `PreyNative` viewer links that library and owns the window and presentation code. The eight C++ synthetic tests have no game data dependency. They cover malformed inputs, mesh and catalogue records, model bounds, SSM frame metadata, terrain, player starts and isolated start-height selection, SSS round trips, motion parameters, audio metadata, save parsing, vector arithmetic and tick rollover.
 
 ## Offline evidence
 
@@ -40,7 +40,7 @@ Use only verified private copies. All paths below are CMake cache entries. The p
 | PREY_ZONE_ROOT | Directory of three copied maps | zone_corpus |
 | PREY_WAVE_ROOT | Directory of 118 copied WAV files | wave_corpus |
 | PREY_MODEL_ROOT | Flat directory of 113 private SSM copies | bounds_corpus, frame_metadata_corpus |
-| PREY_ORACLE_IMAGE | Pinned scratch .bin plus Python dependencies described in [PARITY.md](../Docs/native/PARITY.md) | clocks_synthetic, clock_sites, oracle_vectors, oracle_compare |
+| PREY_ORACLE_IMAGE | Pinned scratch .bin plus Python dependencies described in [PARITY.md](../Docs/native/PARITY.md) | clocks_synthetic, clock_sites, rtti_coverage, oracle_vectors, oracle_compare, start_height_vectors, start_height_compare, motion_vectors, motion_compare |
 | PREY_VERIFY_HOME | Copied Home directory | installed_assets |
 
 The Windows `installed_assets` CTest launches the viewer in verification mode, so gated runs exclude it with `-E "^installed_assets$"` and keep outputs in private build trees without launching `PreyNative`. Verification uses the normal upward search when no override is present. The override is ignored during interactive use. Verification writes verification.txt and preview.bmp in the build directory. It checks file counts, mesh references, frame and animation indices, texture payloads, zone starts, a truncated input, and a changing nonempty T. rex walk render. Do not publish game data or generated asset previews with source.
@@ -72,4 +72,4 @@ The binary formats use little-endian fields. SSMO, STEX and SMAP short strings u
 
 ## Next milestone
 
-See the [native lane status](../Docs/native/STATUS.md) for current evidence, open tests and blockers. On 2026-12-15, gated Release CTest runs (`-E "^installed_assets$"`) in separate private x64 and Win32 trees passed 14/14 on each architecture, covering the existing reader corpus tests, 22 clock fixture checks, 26/26 intact clock sites and 68/68 bit-exact checks on each of the three vector helpers. `PreyNative` built on both architectures without launching, and `installed_assets` remains excluded with no new launches scheduled. The added bounds and frame metadata tests still await gated verification in private trees, M0 is not assumed complete and the viewer cannot validate gameplay stability.
+See the [native lane status](../Docs/native/STATUS.md) and [parity ledger](../Docs/native/PARITY.md) for current evidence, open boundaries and blockers. On 2026-12-16, gated Release CTest runs (`-E "^installed_assets$"`) in separate private x64 and Win32 trees progressed from 18/18 (bounds and frame metadata) through 19/19 (`rtti_coverage`), 22/22 (`start_height_*`) and 24/24 (`motion_*`) on both architectures after repairing an initial x64 `motion_compare` stop condition in commit `3b70b95`. The 24/24 suites cover all reader corpus checks, 22 clock fixture checks, 26/26 intact clock sites, 362/329/326 static RTTI checks, 68/68 bit-exact checks on each of the three vector helpers, 256/256 bit-exact start-height selection cases and 216/216 bit-exact post-conversion motion cases per architecture. `PreyNative` built on both architectures without launching, and `installed_assets` remains excluded under hold with no viewer or game launches scheduled. M0 is not assumed complete, the viewer cannot validate gameplay stability, and next work covers M1 sound references followed by M2 world batch arguments.

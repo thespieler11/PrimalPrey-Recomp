@@ -1,6 +1,6 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
-Release Win32 and x64 builds using MSVC 19.44.35230.0 in Visual Studio 17 2022 passed CTest on 2026-12-15 (14/14 each) and 2026-12-16 (18/18 each) with `installed_assets` excluded. The three address checks also passed in [Test-NativeEvidence.ps1](../../Tools/native/Test-NativeEvidence.ps1) on 2026-12-15. All four CTest runs recorded 22 clock fixture checks, 26/26 intact register call sites and 68/68 bit-exact vector comparisons for each helper per architecture. `PreyNative` was built and never run, and no other viewer or game runs occurred. The new `rtti_coverage` check documented in [RTTI-CHECK.md](RTTI-CHECK.md) is not included in the runs below and remains unrun.
+Release Win32 and x64 builds using MSVC 19.44.35230.0 in Visual Studio 17 2022 passed CTest on 2026-12-15 (14/14 each) and progressed on 2026-12-16 through 18/18, 19/19, 22/22 and, after repairing a single x64 `motion_compare` failure on run 28, 24/24 on each architecture with `installed_assets` excluded. The three address checks also passed in [Test-NativeEvidence.ps1](../../Tools/native/Test-NativeEvidence.ps1) on 2026-12-15. All passing CTest runs recorded 22 clock fixture checks, 26/26 intact register call sites and 68/68 bit-exact vector comparisons for each helper per architecture. From run 20 onward `rtti_coverage` passed on both architectures, from run 24 onward `start_height_compare` matched 256/256 cases per architecture, and in runs 29 and 31 `motion_compare` matched 216/216 post-conversion cases per architecture. `PreyNative` was built and never run, and no other viewer or game runs occurred.
 
 | Proposed operation | Entry VA | End VA, exclusive | Dispatch assignment VA | Cell VA | Win32 / x64 comparisons |
 | --- | --- | --- | --- | --- | --- |
@@ -10,11 +10,14 @@ Release Win32 and x64 builds using MSVC 19.44.35230.0 in Visual Studio 17 2022 p
 
 ## Measured totals and boundaries
 
-- Every command on 2026-12-15 and 2026-12-16 ran under the host guard with `NOT_GAMING`, idle at least 5, `ACQUIRED` and `RELEASED` in `finally`.
+- Every numbered run on 2026-12-15 and 2026-12-16 ran under the host guard with `NOT_GAMING`, idle at least 5 minutes, `ACQUIRED`, hidden `BelowNormal` priority, `-j 8` for builds and tests, and `RELEASED` in `finally`. CTest never included the viewer, and no captures, GPU activity or saved-data writes occurred.
 - The scratch image SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278` was verified before each use.
 - The 2026-12-15 PPV1 fixture files had SHA-256 `AFC06DB5D3AC59624BF600CB2DAE75955A61BC8988F6AF4EAAB7516281A3A5A5`.
 - On 2026-12-15 the 14/14 Release suites covered `core_synthetic`, `sss_synthetic`, `sss_corpus`, `wave_synthetic`, `wave_corpus`, `motion_synthetic`, `motion_corpus`, `saves_synthetic` (invented data only), `catalog_corpus`, `zone_corpus` (3 maps), `clocks_synthetic`, `clock_sites`, `oracle_vectors` and `oracle_compare` using manifest-verified private copies where corpus-backed. These establish reader and isolated vector-helper results only, not x87 parity, collision, ground height, visual output, save writes or gameplay.
-- On 2026-12-16 the 18/18 Release suites added the four model checks committed in `71e17db` (`bounds_synthetic`, `frame_metadata_synthetic`, `bounds_corpus` and `frame_metadata_corpus`). The private model corpus measured 113 models, 2,639 frames, 240 clips, 733,697 frame vertices, 2,919 keys and no nonpositive durations. Group bytes measured 284 zero, 6,920 one and 719 other, with 15 models varying and group-state interpretation still unverified.
+- On 2026-12-16 the 18/18 Release suites (runs 14 and 17) added the four model checks committed in `71e17db` (`bounds_synthetic`, `frame_metadata_synthetic`, `bounds_corpus` and `frame_metadata_corpus`) using `PREY_MODEL_ROOT`. The private model corpus measured 113 models, 2,639 frames, 240 clips, 733,697 frame vertices, 2,919 keys and no nonpositive durations. Group bytes measured 284 zero, 6,920 one and 719 other, with 15 models varying and group-state interpretation still unverified.
+- On 2026-12-16 the 19/19 Release suites (runs 20 and 22, reusing Release builds 13 and 16 because only a Python test was added in `12b6da8`) verified `rtti_coverage` in [RTTI-CHECK.md](RTTI-CHECK.md). The checker confirmed [SYMBOLS.csv](SYMBOLS.csv) matches 362 descriptors across 329 linked tables, 326 immediate parent edges, 30 base-only types and 3 other types with no local table (`005ED3A0` exception, `005F1A48` `std::logic_error`, `005F1A68` `std::out_of_range`), with 9 pointer descriptors excluded. This does not establish external vtables, stripped entries or completeness of custom RNGs, and module independence from the PowerShell exporter is static.
+- On 2026-12-16 the 22/22 Release suites (runs 24 and 26, commit `fb429df`) added `start_height_synthetic`, `start_height_vectors` and `start_height_compare` documented in [ZON-SPEC.md](ZON-SPEC.md). Both architectures reproduced `004050B8` first Y selection after `00405DB4` across 256/256 bit-exact XYZ values and write counts, with `PPS1` fixture SHA-256 `F4C7C63B54A81E254DB7B4BA2234AE0FAEC14AC8BF66F22471D8EEABDD749D92` on both architectures. Query layer generation at `004E84A0` remains unknown, and no grounded or camera height is claimed.
+- On 2026-12-16 run 28 failed 1 of 24 x64 tests (`motion_compare`, exit 8, `Unhandled CPU exception (UC_ERR_EXCEPTION)`) with no motion parity result and Win32 not yet built. After a Python-only oracle repair in `3b70b95` using explicit stops before either verified branch successor with original instructions and unchanged C++ code, fixture and expectations, runs 29 and 31 passed 24/24 on both architectures. Both matched 216/216 bit-exact post-conversion motion cases (`pair01=96`, `pair23=48`, `pair45=48`, `pair67=24`) covering original decisions `0044E9DE`, `0044EAB4`, `0044EB22` and x87 math `0044EB92` through `0044EBB3` exclusive, with `PPM1` fixture SHA-256 `9A1EC7F1EBEB93A488536B54BC8B53C0CA0670DF52E0371BF68DC3DA7EE64466` on both architectures. Tokenizer, `atof`, selector helper `00451350`, caller divisions by 100, live x87 runtime configuration and all other physics bounds in [PHYSICS.md](PHYSICS.md) remain unverified.
 - Private logs reside outside the repository at `H:\PP-scratch\native\verify-1215\{id}-{arch}-{action}.{run,out,err}`.
 
 ## Command key and recorded runs
@@ -42,7 +45,7 @@ Command templates
 | `tst(A)` | `$CTEST --test-dir $DIR/A -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V` |
 | `trc(ARGS)` | `$PY -B $DIR/probe.py ARGS` |
 
-Recorded runs (IDs 01 through 11 on 2026-12-15, IDs 12 through 17 on 2026-12-16)
+Recorded runs (IDs 01 through 11 on 2026-12-15, IDs 12 through 31 on 2026-12-16)
 
 | ID | Date | Arch | Action | Command | Exit | Elapsed s | Guard | Result |
 | --- | --- | --- | --- | --- | --- | ---: | --- | --- |
@@ -63,11 +66,28 @@ Recorded runs (IDs 01 through 11 on 2026-12-15, IDs 12 through 17 on 2026-12-16)
 | 15 | 2026-12-16 | Win32 | configure | `cfg16(Win32)` | 0 | 0.44 | RELEASED | Added PREY_MODEL_ROOT |
 | 16 | 2026-12-16 | Win32 | build | `bld(Win32)` | 0 | 7 | RELEASED | Release MSVC 19.44.35230.0 VS17, includes commit 71e17db model tests |
 | 17 | 2026-12-16 | Win32 | test | `tst(Win32)` | 0 | 0.78 | RELEASED | 18/18 passed, 0 failed, 4 model checks plus 68/68 x3 and clock checks |
+| 18 | 2026-12-16 | x64 | trace | `trc(4fed31:52 500cba:51 4fec52:df 500bec:ee)` | 0 | 0.15 | RELEASED | Read-only Capstone check, observed 004FED4E/004FED71 and 00500CDA/00500CFD, no test count |
+| 19 | 2026-12-16 | x64 | configure | `cfg16(x64)` | 0 | 0.48 | RELEASED | Added `rtti_coverage` from `12b6da8`, reused Release build 13 |
+| 20 | 2026-12-16 | x64 | test | `tst(x64)` | 0 | 0.57 | RELEASED | Release 19/19 passed, 0 failed, `rtti_coverage` 362 descriptors / 329 tables / 326 edges, 68/68 x3, 26/26 clocks |
+| 21 | 2026-12-16 | Win32 | configure | `cfg16(Win32)` | 0 | 0.56 | RELEASED | Added `rtti_coverage` from `12b6da8`, reused Release build 16 |
+| 22 | 2026-12-16 | Win32 | test | `tst(Win32)` | 0 | 0.63 | RELEASED | Release 19/19 passed, 0 failed, `rtti_coverage` 362 descriptors / 329 tables / 326 edges, 68/68 x3, 26/26 clocks |
+| 23 | 2026-12-16 | x64 | build | `bld(x64)` | 0 | 3.59 | RELEASED | Release build with `fb429df` start-height targets, `PreyNative` not run |
+| 24 | 2026-12-16 | x64 | test | `tst(x64)` | 0 | 0.74 | RELEASED | Release 22/22 passed, 0 failed, start height 256/256 bit-exact XYZ and writes, 68/68 x3, 26/26 clocks, RTTI |
+| 25 | 2026-12-16 | Win32 | build | `bld(Win32)` | 0 | 3.36 | RELEASED | Release build with `fb429df` start-height targets, `PreyNative` not run |
+| 26 | 2026-12-16 | Win32 | test | `tst(Win32)` | 0 | 1.06 | RELEASED | Release 22/22 passed, 0 failed, start height 256/256 bit-exact XYZ and writes, 68/68 x3, 26/26 clocks, RTTI |
+| 27 | 2026-12-16 | x64 | build | `bld(x64)` | 0 | 2.03 | RELEASED | Release build with motion fixture target, `PreyNative` not run |
+| 28 | 2026-12-16 | x64 | test | `tst(x64)` | 8 | 0.60 | RELEASED | Release 23/24 passed, 1 failed (`motion_compare` `Unhandled CPU exception (UC_ERR_EXCEPTION)`), no motion parity, prior checks passed |
+| 29 | 2026-12-16 | x64 | test | `tst(x64)` | 0 | 0.47 | RELEASED | Release retry after Python-only oracle repair `3b70b95`, 24/24 passed, 0 failed, 216/216 motion bit-exact, 256/256 start height, 68/68 x3, 26/26 clocks, RTTI |
+| 30 | 2026-12-16 | Win32 | build | `bld(Win32)` | 0 | 2.23 | RELEASED | Release build with `3b70b95` motion fixture target, `PreyNative` not run |
+| 31 | 2026-12-16 | Win32 | test | `tst(Win32)` | 0 | 0.49 | RELEASED | Release 24/24 passed, 0 failed, 216/216 motion bit-exact, 256/256 start height, 68/68 x3, 26/26 clocks, RTTI |
 
-Aborted attempts
+Aborted attempts and retries
 
 - On 2026-12-15 run 01 generated the x64 build directory, but the launcher lost the exit code, so run 02 repeated the configure cleanly.
+- On 2026-12-15 preflight for the first x64 CTest blocked before launch because the guard script parsed multiple CMake configs, after which the private runner was corrected and run 04 launched safely.
 - On 2026-12-15 a proposed later read-only probe was blocked pre-launch by fresh input and did not start.
+- On 2026-12-16 run 28 failed `motion_compare` with exit 8 (`Unhandled CPU exception (UC_ERR_EXCEPTION)`) before any Win32 motion build started, and run 29 retried cleanly after the Python-only repair in `3b70b95`.
+- Only the 31 numbered launches above count as verification runs. Authoring delegation jobs are tracked separately in [STATUS.md](STATUS.md).
 
 ## What is being compared
 

@@ -29,7 +29,7 @@ The word comparisons at 004FEC52 and 00500BEC use parser field +49A6. Nonzero br
 | Zero, final | 00500CDA processes ESI into EDI with the same flags | 00500CF9 passes ESI, the source buffer, to 00500CFD |
 | Nonzero | Direct XYZ stream, FVF 0142 | Line-list argument at 004FEDB4 and 00500D34 |
 
-The two buffer draws request triangle lists. Preserve the input buffer identity, operation flags, active matrices and current state in future comparisons. Equal setup does not establish equal results.
+The two buffer draws request triangle lists. Preserve the input buffer identity, operation flags, active matrices and current state in future comparisons. Equal setup does not establish equal results. On 2026-12-16 a read-only Capstone trace (run 18 in [PARITY.md](PARITY.md)) independently observed `004FED4E`/`004FED71` and `00500CDA`/`00500CFD` with no runtime execution.
 
 ## Vertex layouts
 
