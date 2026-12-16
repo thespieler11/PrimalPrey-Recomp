@@ -1,6 +1,7 @@
 #pragma once
 #include "assets.hpp"
 #include <array>
+#include <cstdint>
 
 namespace pp {
 struct ZoneMap {
@@ -49,4 +50,14 @@ struct ZoneMap {
     // Raw map units. Keep all intersections, including water or stacked layers.
     std::vector<Crossing> surfaces(double x, double z) const;
 };
+
+struct StartHeightQuery {
+    double first{};        // query +00 when bit 0 of flags is set
+    double second{};       // query +08 when bit 0 is clear and bit 1 is set
+    std::uint32_t flags{}; // query +80 bitmask
+};
+
+// Isolated 004050B8(position, query, 0, 1, 0) Y selection.
+// Returns true when position.y is assigned; preserves X, Z and the unset case.
+bool applyStartHeight(Point& position, const StartHeightQuery& query) noexcept;
 } // namespace pp

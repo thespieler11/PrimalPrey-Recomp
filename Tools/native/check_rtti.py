@@ -1,4 +1,5 @@
 """Read-only RTTI descriptor, locator, hierarchy and vtable check against SYMBOLS.csv."""
+from __future__ import annotations
 from array import array
 import argparse, csv, re, struct, sys
 from pathlib import Path

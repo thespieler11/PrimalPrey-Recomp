@@ -58,6 +58,9 @@ if(BUILD_TESTING)
     add_executable(PreyFrameMetadataTests tests/frame_metadata_tests.cpp)
     target_link_libraries(PreyFrameMetadataTests PRIVATE PreyCore)
     add_test(NAME frame_metadata_synthetic COMMAND PreyFrameMetadataTests)
+    add_executable(PreyStartHeightTests tests/start_height_tests.cpp)
+    target_link_libraries(PreyStartHeightTests PRIVATE PreyCore)
+    add_test(NAME start_height_synthetic COMMAND PreyStartHeightTests)
     if(PREY_MODEL_ROOT)
         add_test(NAME bounds_corpus COMMAND PreyBoundsTests "${PREY_MODEL_ROOT}")
         add_test(NAME frame_metadata_corpus COMMAND PreyFrameMetadataTests "${PREY_MODEL_ROOT}")
@@ -97,5 +100,12 @@ if(BUILD_TESTING)
             "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/oracle.py"
             --image "${PREY_ORACLE_IMAGE}" --vectors "${CMAKE_CURRENT_BINARY_DIR}/oracle-vectors.bin")
         set_tests_properties(oracle_compare PROPERTIES FIXTURES_REQUIRED prey_vectors TIMEOUT 60)
+        add_test(NAME start_height_vectors COMMAND PreyStartHeightTests --write-vectors)
+        set_tests_properties(start_height_vectors PROPERTIES FIXTURES_SETUP prey_start_height_vectors TIMEOUT 60)
+        add_test(NAME start_height_compare COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/../Tools/native/check_start_height.py"
+            --image "${PREY_ORACLE_IMAGE}"
+            --vectors "${CMAKE_CURRENT_BINARY_DIR}/start-height-vectors.bin")
+        set_tests_properties(start_height_compare PROPERTIES FIXTURES_REQUIRED prey_start_height_vectors TIMEOUT 60)
     endif()
 endif()

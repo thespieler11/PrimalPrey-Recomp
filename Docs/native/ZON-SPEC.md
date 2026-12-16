@@ -49,11 +49,30 @@ The call at 0047AFE5 enters 00478E06. The loop uses the two slots at 00478E5A an
 | 00478F20 | SPlayerStart +04 | Parser +04, literal zero at 00478F11, parser +0C |
 | 00478F3F | SPlayerStart +10 | Zero, parser +14 multiplied by the single at 005C2920, zero |
 
-Both calls use 00408BF0. The factor equals 180 divided by pi rounded to float. The second vector is interpreted as angles. Each archive has one matching actor. For all three, the stored Y is nonzero, parser field +14 is zero and its neighbor +18 is nonzero. Substituting the neighboring value would change the result. A nonzero synthetic angle checks the distinction in the queued C++ tests.
+Both calls use 00408BF0. The factor equals 180 divided by pi rounded to float. The second vector is interpreted as angles. Each archive has one matching actor. For all three, the stored Y is nonzero, parser field +14 is zero and its neighbor +18 is nonzero. Substituting the neighboring value would change the result. The C++ `zone_corpus` test checks the zero angles in the three archived maps, while `core_synthetic` in `Native/tests/core_tests.cpp` checks a nonzero synthetic 90-degree angle.
 
 Selection at 00472C81 calls 00478F8D. There is a rand fallback at 00478FEA through 005C07B0. Calls at 0047902D and 00479043 return destinations at +28 and +4C through 00408E10 and 004168E0. Calls 00479034 and 0047904A use 00408C60 to copy the two vectors.
 
 The C++ `ZoneMap::playerStarts()` returns all matching initial vectors in actor order without consuming RNG. `Zone::terrainStart()` still returns the stored actor position in terrain order. The later floor query, collision response, camera offset and runtime reachability still need comparison.
+
+## First start height selection
+
+After selection at 00472C81 and the copy at 00479034, the position stored at +28 starts with literal zero Y. The caller fetches that position via 00472CAC to 00408E10 and calls 00405CD6 at 00472CB2. Inside 00405CD6, the call at 00405D9E to 00403C99 populates a local query. On the in-range path, 00403E27 invokes parser vtable slot +1E4 (`SD3D6Parser` vtable 005C4AE4 + 1E4 maps to 004E84A0), 00403E37 stores the returned flags at `query+80`, and 00403E5E through 00403E6D divide four doubles by parser field +A4. This trace does not establish which map layer or surface `004E84A0` places in each query slot.
+
+At 00405DB4 the function calls `004050B8(position*, query*, 0, 1, 0)`. For this call shape only bits 0 and 1 of `query+80` govern Y assignment.
+
+| Step | Call site | Target | Role |
+| --- | --- | --- | --- |
+| Primary flag test | 0040513E | 00403F4D | Tests bit 0 of `query+80` |
+| Primary value read | 0040514F | 00403EEF | Reads double at `query+00` |
+| Primary Y write | 0040515E | 00403140 | Writes binary32 at `position+4` (store at 00403154) |
+| Fallback flag test | 0040516E | 00403F6B | Tests bit 1 of `query+80` when bit 0 is clear |
+| Fallback value read | 0040517F | 00403EC0 | Reads double at `query+08` |
+| Fallback Y write | 0040518E | 00403140 | Writes binary32 at `position+4` (store at 00403154) |
+
+If neither bit 0 nor bit 1 is set, the position stays unchanged. The C++ helper `pp::applyStartHeight(Point&, const StartHeightQuery&)` in `Native/core/zone.{hpp,cpp}` implements only this isolated selection rule, returning `true` when Y was assigned and preserving X, Z and the unset case. Production code does not feed guesses from `ZoneMap::surfaces()` into `applyStartHeight`, and no full query construction or physics behavior is claimed.
+
+Regression coverage splits into standalone C++ tests and an offline x86 comparison against the pinned 1.0.0.1 image. `start_height_synthetic` (`Native/tests/start_height_tests.cpp`) checks 256 synthetic combinations (16 low masks, 2 high flag settings, 2 initial Y values and 4 distinct unequal double pairs covering signed zero, negatives and half-ULP ties to even). When `PREY_ORACLE_IMAGE` is configured, `start_height_vectors` writes the synthetic little-endian `PPS1` fixture in the CTest working directory and `start_height_compare` runs `Tools/native/check_start_height.py` with `python -B`. The comparator maps only the five isolated code spans (`004050B8..00405198` stopping before the external `__chkesp` call at `00405198`, `00403140..0040315D`, `004031A0..004031B8`, `00403EC0..00403F1E` and `00403F4D..00403F8F`) with no imports or patches, validates exact XYZ bytes and guard bytes, and counts actual 4-byte writes at `position+4` via a Unicorn memory write hook. Verification runs for `start_height_synthetic`, `start_height_vectors` and `start_height_compare` remain pending Codex execution.
 
 ## Section grammar
 
@@ -80,6 +99,6 @@ For type 23, each triangle has two leading bytes, u32 corner count of three, thr
 
 ## Remaining work
 
-[The C++ reader](../../Native/core/zone.cpp) retains section and record offsets, reads the common counts, checks indices and exposes all surface crossings. Its tests are pending. The static check did not launch a viewer or reproduce rendering. The type 5 tails, type 7 and 10 semantics, placement selection, vertex extras, types 20 and 21, face color and layer data remain partly or wholly opaque. See [the placement notes](../../staged/graphics/hunt_placements.py) for earlier type 12 and 13 analysis.
+[The C++ reader](../../Native/core/zone.cpp) retains section and record offsets, reads the common counts, checks indices and exposes all surface crossings. On 2026-12-15 `zone_corpus` passed across all 3 maps in the 14/14 Release Win32 and x64 CTest runs using manifest-verified private files, recorded in [PARITY.md](PARITY.md). These are reader results only, and neither the static check nor CTest launched a viewer or checked visual output, ground height or collision. The type 5 tails, type 7 and 10 semantics, placement selection, vertex extras, types 20 and 21, face color and layer data remain partly or wholly opaque. See [the placement notes](../../staged/graphics/hunt_placements.py) for earlier type 12 and 13 analysis.
 
-For static reproduction, use `Tools/native/Test-NativeZones.ps1 -Archive <private Lab ZIP> -Manifest <matching JSON> -ScratchImage <pinned .bin>`. On a cleared host, configure `PREY_ZONE_ROOT` with a directory of the three private, hash-checked zone copies for the `zone_corpus` CTest.
+For static reproduction, use `Tools/native/Test-NativeZones.ps1 -Archive <private Lab ZIP> -Manifest <matching JSON> -ScratchImage <pinned .bin>`. On a cleared host, configure `PREY_ZONE_ROOT` with a directory of the three private, hash-checked zone copies for the `zone_corpus` CTest. To verify the isolated start-height selection, build `PreyStartHeightTests` and run `ctest --test-dir <build> -C Release -R "^start_height_" --output-on-failure` (configuring `-DPREY_ORACLE_IMAGE=<pinned .bin>` to enable `start_height_vectors` and `start_height_compare`).

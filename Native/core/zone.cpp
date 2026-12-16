@@ -212,4 +212,18 @@ std::vector<ZoneMap::Crossing> ZoneMap::surfaces(double x, double z) const {
     }
     return result;
 }
+
+bool applyStartHeight(Point& position, const StartHeightQuery& query) noexcept {
+    // 0040513E->00403F4D tests bit 0 (+00 via 00403EEF); 0040516E->00403F6B
+    // tests bit 1 (+08 via 00403EC0); 00403154 writes binary32 at position+4.
+    if ((query.flags & 1u) != 0u) {
+        position.y = static_cast<float>(query.first);
+        return true;
+    }
+    if ((query.flags & 2u) != 0u) {
+        position.y = static_cast<float>(query.second);
+        return true;
+    }
+    return false;
+}
 } // namespace pp
