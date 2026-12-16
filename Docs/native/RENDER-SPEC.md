@@ -76,6 +76,32 @@ Untested branches and limits remain outside this harness.
 - Vertex buffer contents, index generation and index contents are not checked because only the index pointer identity is passed.
 - GPU transforms, clipping, lighting, active matrices, render state values, driver behavior, pixel output and live runtime coverage are not tested here.
 
+## M2 portable scene input and offscreen D3D11 library
+
+Portable C++17 scene batch types and geometry builders live in `Native/core/scene.hpp` and `Native/core/scene.cpp` inside `PreyCore` with no Windows headers.
+
+- `pp::buildModelScene` builds indexed per-group `pp::DrawBatch` lists from one decoded `pp::Model` frame using exact stored UVs, explicit caller visibility and skin selection, explicit caller material bindings, and seam-preserving vertex deduplication. Missing materials follow the caller's `pp::MissingMaterialPolicy` (`Reject`, `Skip`, or `AllowUnbound`) with no fallback texture.
+- `pp::buildZoneScene` consumes `pp::ZoneMap::layerCorner` directly so raw UVs (including values outside `[0, 1]`), file-order RGB bytes, raw layer alpha bytes, seams, hard geometry boundaries, zero-layer faces, and distinct layer ordinals stay intact. Blended layers never reorder across faces.
+- `pp::validateDrawBatch`, `pp::validateViewport`, `pp::validateFog`, `pp::validateDrawState`, and `pp::validateMatrix` reject non-finite values, out-of-range indices, unbound textures when upload is required, and mismatched caller buffers before GPU upload.
+- `Native/tests/scene_tests.cpp` (`PreySceneTests`) links only `PreyCore` and registers `scene_synthetic`, optional `scene_model_corpus` (`PREY_MODEL_ROOT`, 113 models), and optional `scene_zone_corpus` (`PREY_ZONE_ROOT`, 3 zones, 657,309 layer corners). No renderer is linked or instantiated by any test.
+
+`PreyRendererD3D11` (`Native/renderer/d3d11.hpp` and `Native/renderer/d3d11.cpp`) is a separate static library built only on 64-bit Windows (`WIN32` and `CMAKE_SIZEOF_VOID_P == 8`) and linked by no test or executable.
+
+- The caller owns and supplies `ID3D11Device` (feature level 11.0 or higher), its immediate `ID3D11DeviceContext`, offscreen `ID3D11RenderTargetView`, `ID3D11DepthStencilView` (when depth is enabled), and `ID3D11ShaderResourceView`. No window, swapchain, device creation, readback, or static auto-initialization exists in the library.
+- `D3D11Renderer::initialize` compiles a small inline `vs_5_0`/`ps_5_0` HLSL pair through `D3DCompile` with no external shader files and creates immutable sampler, depth, blend, and rasterizer states plus a 16-byte aligned constant buffer.
+- `D3D11Renderer::submitBatch` validates the target and batch before uploading dynamic vertex, index, and constant buffers, binds every pipeline stage explicitly for one indexed draw, and unbinds the caller's SRV and render targets on return.
+
+### Items requiring later frame checks
+
+No GPU device, HLSL compilation, shader execution, or pixel comparison ran for this M2 code. The following behavior remains unverified and requires later traces and same-camera frame checks before claiming parity with 1.0.0.1.
+
+- Sampler addressing (`Wrap` vs `Clamp`) and filtering per texture and terrain layer, especially for the 316,389 of 316,971 corners per hunt that fall outside `[0, 1]`.
+- Exact alpha blending factors, alpha test thresholds, and depth-write rules for nonbinary zone alpha (129,274 corners) and model skins.
+- Vertex color byte order (`RGB` vs `BGR`), diffuse modulation mode, and the role of `ZoneMap::Vertex::extra` and fixed-function lighting.
+- Camera projection matrix conventions, clip depth range, culling and winding order, and linear fog distance calculation (the inline HLSL currently interpolates fog over clip-space `w` as an explicit placeholder, not a verified match to D3D7 `FOGTABLESTART`/`FOGTABLEEND`).
+- World and model visibility rules, animation clip playback, material selection defaults, and the intermediate vs final `DrawIndexedPrimitiveVB` buffer discrepancy (`004FED71` vs `00500CFD`).
+- Live D3D11 shader compilation, driver behavior, and rendered image output against a measured baseline and predeclared threshold.
+
 ## Next comparison
 
-With zero-flag argument setup verified offline in `world_batch_compare`, next M2 work builds scene batches from decoded zone UVs and model geometry plus a compile-only x64 D3D11 static library while keeping viewer and rendering launches under hold. Record state changes in order, including fog and texture stages, before attempting runtime parity. Keep all frame data private. Projection parameters, clipping boundaries and the final draw discrepancy need an independent trace before selecting a D3D11 equivalent. A later same-camera image comparison needs a measured baseline and a predeclared threshold.
+With zero-flag argument setup verified offline in `world_batch_compare`, M2 adds portable scene batch builders and a compile-only x64 D3D11 static library while keeping viewer and rendering launches under hold. Record state changes in order, including fog and texture stages, before attempting runtime parity. Keep all frame data private. Projection parameters, clipping boundaries and the final draw discrepancy need an independent trace before selecting a D3D11 equivalent. A later same-camera image comparison needs a measured baseline and a predeclared threshold.

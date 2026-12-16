@@ -1,0 +1,149 @@
+#pragma once
+#if !defined(_WIN32) || !defined(_WIN64)
+#error "PreyRendererD3D11 requires 64-bit Windows"
+#endif
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <d3d11.h>
+#include "core/scene.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace pp {
+namespace d3d11 {
+
+template <class T>
+class ComRef {
+public:
+    ComRef() noexcept = default;
+    ~ComRef() noexcept { reset(); }
+
+    ComRef(const ComRef& other) noexcept : ptr_(other.ptr_) {
+        if (ptr_) ptr_->AddRef();
+    }
+    ComRef& operator=(const ComRef& other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = other.ptr_;
+            if (ptr_) ptr_->AddRef();
+        }
+        return *this;
+    }
+
+    ComRef(ComRef&& other) noexcept : ptr_(other.ptr_) {
+        other.ptr_ = nullptr;
+    }
+    ComRef& operator=(ComRef&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ptr_ = other.ptr_;
+            other.ptr_ = nullptr;
+        }
+        return *this;
+    }
+
+    static ComRef fromBorrowed(T* ptr) noexcept {
+        ComRef ref;
+        if (ptr) {
+            ptr->AddRef();
+            ref.ptr_ = ptr;
+        }
+        return ref;
+    }
+
+    void reset() noexcept {
+        if (ptr_) {
+            ptr_->Release();
+            ptr_ = nullptr;
+        }
+    }
+
+    T* get() const noexcept { return ptr_; }
+    T* operator->() const noexcept { return ptr_; }
+    T** put() noexcept {
+        reset();
+        return &ptr_;
+    }
+    explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+private:
+    T* ptr_ = nullptr;
+};
+
+struct OffscreenPassTarget {
+    ID3D11RenderTargetView* colorTarget = nullptr;
+    ID3D11DepthStencilView* depthTarget = nullptr; // required unless DepthMode::Disabled
+    Viewport viewport{};
+};
+
+// Offscreen-only D3D11 renderer requiring caller-owned device, immediate context,
+// render target/depth views, and texture SRVs. Performs no device, window, or swapchain creation.
+class D3D11Renderer {
+public:
+    D3D11Renderer() noexcept = default;
+    ~D3D11Renderer() noexcept = default;
+
+    D3D11Renderer(const D3D11Renderer&) = delete;
+    D3D11Renderer& operator=(const D3D11Renderer&) = delete;
+    D3D11Renderer(D3D11Renderer&&) = delete;
+    D3D11Renderer& operator=(D3D11Renderer&&) = delete;
+
+    // Explicit construction path: validates feature level >= 11.0, compiles inline HLSL,
+    // and creates immutable state objects and the constant buffer.
+    HRESULT initialize(ID3D11Device* device, ID3D11DeviceContext* immediateContext) noexcept;
+    void reset() noexcept;
+
+    bool isInitialized() const noexcept { return initialized_; }
+    D3D_FEATURE_LEVEL featureLevel() const noexcept { return featureLevel_; }
+    const std::string& lastError() const noexcept { return lastError_; }
+
+    // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
+    // Rejects invalid batches, unbound textures, or missing required surfaces before upload.
+    HRESULT submitBatch(const OffscreenPassTarget& target,
+                        const DrawBatch& batch,
+                        ID3D11ShaderResourceView* textureSrv) noexcept;
+
+private:
+    HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
+                                std::size_t& capacityBytes,
+                                std::size_t requiredBytes,
+                                UINT bindFlags) noexcept;
+    HRESULT uploadDynamicBuffer(ID3D11Buffer* buffer,
+                                const void* data,
+                                std::size_t byteCount) noexcept;
+
+    bool initialized_ = false;
+    D3D_FEATURE_LEVEL featureLevel_ = D3D_FEATURE_LEVEL_9_1;
+    std::string lastError_;
+
+    ComRef<ID3D11Device> device_;
+    ComRef<ID3D11DeviceContext> context_;
+    ComRef<ID3D11VertexShader> vertexShader_;
+    ComRef<ID3D11PixelShader> pixelShader_;
+    ComRef<ID3D11InputLayout> inputLayout_;
+    ComRef<ID3D11Buffer> constantBuffer_;
+    ComRef<ID3D11Buffer> vertexBuffer_;
+    ComRef<ID3D11Buffer> indexBuffer_;
+    std::size_t vertexCapacityBytes_ = 0u;
+    std::size_t indexCapacityBytes_ = 0u;
+
+    // Indexed by (addressU * 4 + addressV * 2 + filter).
+    std::array<ComRef<ID3D11SamplerState>, 8> samplers_;
+    // Indexed by DepthMode (ReadWrite, ReadOnly, Disabled).
+    std::array<ComRef<ID3D11DepthStencilState>, 3> depthStates_;
+    // Indexed by blend enabled (0 = Opaque, 1 = AlphaBlend).
+    std::array<ComRef<ID3D11BlendState>, 2> blendStates_;
+    // Indexed by (cull * 2 + frontCounterClockwise).
+    std::array<ComRef<ID3D11RasterizerState>, 6> rasterizerStates_;
+};
+
+} // namespace d3d11
+} // namespace pp
