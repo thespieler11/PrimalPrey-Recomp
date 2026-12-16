@@ -1,5 +1,33 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 98-103: Generic Boundary Fog Tests, `b2bf9bc`)
+
+Targeted Release verification for generic boundary fog test updates committed in `b2bf9bc` (`Native/core/boundary_fog.hpp` and `Native/tests/boundary_fog_tests.cpp`, from Neon `123147`). Runner `123144` is private only (outside git). Logs live at `H:\PP-scratch\native\verify-1215\{98..103}-{arch}-{action}.run`.
+
+Exact commands (`A` in `{x64, Win32}`):
+- `bf_bld(A)`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/A --config Release --target PreyBoundaryFogTests -j 8 -- /nodeReuse:false`
+- `bf_tst(A)`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/A -C Release -j 1 -R "^boundary_fog_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | --- | ---: | --- | --- |
+| 98 | 2026-12-16 12:38:43 | x64 | build | `bf_bld(x64)` | 0 | 0.48 | NOT_GAMING, idle=607.06, RELEASED | Baseline Release build before changes |
+| 99 | 2026-12-16 12:38:49 | x64 | test | `bf_tst(x64)` | 0 | 0.09 | NOT_GAMING, idle=607.16, RELEASED | Baseline `boundary_fog_synthetic` 1/1 before changes |
+| — | 2026-12-16 (pre-100) | x64 | prelaunch | — | — | — | GAMING blocked | Initial run 100 blocked pre-launch under `GAMING` |
+| 100 | 2026-12-16 14:05:54 | x64 | build | `bf_bld(x64)` | 0 | 1.79 | NOT_GAMING, idle=5.67, RELEASED | Release build of `b2bf9bc` (`Neon 123147`) |
+| 101 | 2026-12-16 14:06:02 | x64 | test | `bf_tst(x64)` | 0 | 0.14 | NOT_GAMING, idle=5.8, RELEASED | `boundary_fog_synthetic` 1/1 on `b2bf9bc` |
+| 102 | 2026-12-16 14:06:07 | Win32 | build | `bf_bld(Win32)` | 0 | 1.58 | NOT_GAMING, idle=5.89, RELEASED | Release build of `b2bf9bc` (`Neon 123147`) |
+| 103 | 2026-12-16 14:06:15 | Win32 | test | `bf_tst(Win32)` | 0 | 0.15 | NOT_GAMING, idle=6.02, RELEASED | `boundary_fog_synthetic` 1/1 on `b2bf9bc` |
+
+- **Verified:** Runs `98`–`99` established the x64 Release baseline before changes; after `GAMING` blocked initial run `100` pre-launch, runs `100`–`103` built `PreyBoundaryFogTests` and passed CTest `boundary_fog_synthetic` `1/1` on both Release `x64` and Release `Win32` for `b2bf9bc` (`Native/core/boundary_fog.hpp`, `Native/tests/boundary_fog_tests.cpp` from Neon `123147`), all Release, exit `0` and `RELEASED`.
+- **Not verified:** No full CTest suite rerun, no new captures, no D3D11 wiring, no viewer/game launch and no runtime parity this turn.
+- **Assumptions:** Runner `123144` stays private only outside git; CTest `1/1` counts, `b2bf9bc` commit metadata, initial `100` pre-launch `GAMING` block, Neon `123147` attribution and `90%` usage reflect Codex handoff alongside the read `.run` logs (`98`–`103`).
+- **Usage:** Weekly Codex usage **90%** latest.
+- **Next:** Independent graphics verification.
+
+---
+
+## Prior 2026-12-16 Checkpoint (Through Run 97, Preserved)
+
 Final 2026-12-16 checkpoint through run 97 plus nine locked x64 Release terrain capture runs (superseding the run 90 checkpoint in `7bd0ab8` and the run 93 checkpoint). All measured data below was supplied by Codex from gated headless runs with no Codex-authored program or doc edits since resume. All program VAs use preferred image base 00400000 and the hash-pinned private 1.0.0.1 image SHA-256 `4FE6AEB880F424BA67B0A06DFE65E13BC359B21D5F4B3F549CFB9642BB1B6278`. Full suites reached 38/38 green on both architectures in runs 60 and 62, exited 8 across runs 64 through 82 solely from one or two uncommitted draft fixture tests while all committed tests and `camera_zone_corpus` passed, returned to full green in runs 84 (x64 48/48) and 86 (Win32 47/47) after commit `89e174c` accepted the repaired fixtures and first terrain capture tool, stayed full green in runs 88 (x64 48/48) and 90 (Win32 47/47) after commits `436fc15` (capture composite and bounds fit) and `e944eb9` (shared STEX refactor with unchanged test hashes), stayed full green on x64 in run 93 (48/48, exit 0, 0.74s) after run 91 failed x64 build on C2665 at line 741 of `Native/renderer/zone_capture.cpp` and commit `ce4f45c` accepted the production correction from job `121116`, and reached full green on both architectures in runs 95 (x64 49/49, exit 0, 0.59s) and 97 (Win32 48/48, exit 0, 0.71s) after commit `7f81912` accepted parallel Gemini jobs `121830` and `121835` (`Native/core/boundary_fog.hpp`, `Native/tests/boundary_fog_tests.cpp`, `Native/CMakeLists.txt` and `Docs/native/RENDER-SPEC.md` evidence audit) with `boundary_fog_synthetic` exercising a synthetic CPU policy only, not wired to D3D11, no new PNG capture and no runtime parity.
 
 ## Verified
