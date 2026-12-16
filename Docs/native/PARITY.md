@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (generic standalone D3D11 synthetic fog validation, runs 159-160)
+
+- **Commands (exact)**: `bld_bnd(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Logs: `H:\PP-scratch\native\verify-1215\{159-x64-build,160-x64-test}.run`.
+- **Runs & outcomes** (`x64`, Release, generic standalone D3D11 synthetic fog validation only — no game content or recreation; both `NOT_GAMING`, `ACQUIRED`, `RELEASED`, exit `0`, usage `91%`):
+  - `159` `bld_bnd(x64)` (`2026-12-16T17:52:14.9283592-06:00`, `idle=11.56`, `0.8s`, exit `0`): Release x64 `BoundaryRenderTests` build passed.
+  - `160` `tst_bnd(x64)` (`2026-12-16T17:52:21.3370506-06:00`, `idle=11.67`, `0.23s`, exit `0`): CTest `boundary_render_synthetic` `1/1` passed (`0.08 sec`).
+- **Verified**: Release x64 `BoundaryRenderTests` build (`159`) and targeted CTest `boundary_render_synthetic` (`160`, `1/1` passed in `0.08 sec`) both exited `0` under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`) for generic standalone D3D11 synthetic fog validation only.
+- **Not verified**: No captures, no game content or recreation, no visual or runtime parity against the original game, no full CTest suite, no Win32 or Debug build/test, no `installed_assets`, no hardware GPU run, and no viewer or original game launch.
+- **Assumptions**: Recorded from `H:\PP-scratch\native\verify-1215\{159-x64-build,160-x64-test}.run` without running commands, git, or reading `.out`/`.err` logs; CTest `boundary_render_synthetic` `1/1` passed (`0.08 sec`), generic standalone D3D11 synthetic fog validation scope, and usage `91%` reflect Codex handoff alongside the read `.run` logs.
+
 ## Checkpoint | 2026-12-16 (Codex-verified Release x64 camera draft, DIAGNOSTIC ONLY, runs 153-158)
 
 - **Commands (exact, factored)**: `V` = `H:\PP-scratch\native\verify-1215`, `Vf` = `H:/PP-scratch/native/verify-1215`, `C` = `H:\PP-scratch\native\captures`; `<z>` in `{13,24}`, `<m>` in `{interior,edge}`. `bld(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build <Vf>/x64 --config Release -j 8 -- /nodeReuse:false`; `tst(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir <Vf>/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`; `still153(x64,<z>,<m>)` = `"<V>\x64\Release\PreyZoneCapture.exe" "<V>\corpus\zones\cretaceous<z>.zon" "<V>\stx" "<V>\corpus\catalog\Dino.cat" "<C>\fog153-terrain<z>-<m>.png" --scope "<V>\scope.txt" --fog-view <m>`. Logs: `<V>\{153-x64-build,154-x64-test,155-x64-still,156-x64-still,157-x64-still,158-x64-still}.run`.

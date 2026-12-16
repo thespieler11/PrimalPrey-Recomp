@@ -1,5 +1,15 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 159-160: Generic Standalone D3D11 Synthetic Fog Validation)
+Logs: `H:\PP-scratch\native\verify-1215\159-x64-build.run`, `160-x64-test.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%**. Generic standalone D3D11 synthetic fog validation only (no game content or recreation).
+- **159** (`2026-12-16 17:52:14 -06:00`, `NOT_GAMING`, `idle=11.56`, `ACQUIRED`, `RELEASED`, exit `0`, `0.8s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`
+- **160** (`2026-12-16 17:52:21 -06:00`, `NOT_GAMING`, `idle=11.67`, `ACQUIRED`, `RELEASED`, exit `0`, `0.23s`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+- **Verified:** Release `x64` targeted `BoundaryRenderTests` build (`159`, exit `0`, `0.8s`) and CTest `boundary_render_synthetic` `1/1` passed in `0.08 sec` (`160`, exit `0`, wrapper `0.23s`), both guarded (`NOT_GAMING`, `ACQUIRED`, `RELEASED`), for generic standalone D3D11 synthetic fog validation only.
+- **Not verified:** No captures; no game content or recreation; no full CTest suite, Win32, Debug, `installed_assets`, hardware GPU run, or viewer/game launch; no visual or runtime parity claims.
+- **Assumptions:** Recorded from `159-x64-build.run` and `160-x64-test.run` without running commands, git, or reading `.out`/`.err`; `1/1` passed in `0.08 sec` CTest result, standalone D3D11 synthetic fog scope, and `91%` usage come from Codex handoff.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 153-158: Release x64 Camera Draft, DIAGNOSTIC ONLY)
 Logs: `H:\PP-scratch\native\verify-1215\{153-x64-build,154-x64-test,155-x64-still,156-x64-still,157-x64-still,158-x64-still}.run` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%**. **DIAGNOSTIC ONLY** (fallback outline, illustrative parameters, no parity).
 - **153** (`2026-12-16 17:46:57 -06:00`, `idle=6.28`, exit `0`, `4.34s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
