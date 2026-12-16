@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (image metrics tests, runs 104-109)
+
+- **Commands (compact exact templates)**: `cfg16(A)` = `"C:\Program Files\CMake\bin\cmake.exe" -S H:/PP-lanes/native/Native -B H:/PP-scratch/native/verify-1215/<A> -G "Visual Studio 17 2022" -A <A> -DBUILD_TESTING=ON -DPREY_BUILD_VIEWER=ON -DPython3_EXECUTABLE="C:/Program Files/Python311/python.exe" -DPREY_ORACLE_IMAGE=H:/PP-scratch/native/original-1.0.0.1.bin -DPREY_SSS_ROOT=H:/PP-scratch/native/verify-1215/corpus/scripts -DPREY_WAVE_ROOT=H:/PP-scratch/native/verify-1215/corpus/audio -DPREY_CATALOG=H:/PP-scratch/native/verify-1215/corpus/catalog/Dino.cat -DPREY_ZONE_ROOT=H:/PP-scratch/native/verify-1215/corpus/zones -DPREY_MODEL_ROOT=H:/PP-scratch/native/verify-1215/corpus/models`; `bld_img(A)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/<A> --config Release --target ImageMetricsTests -j 8 -- /nodeReuse:false`; `tst_img(A)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/<A> -C Release -j 1 -R "^image_metrics_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V` (`A` in `{x64, Win32}`). Private runner `140923` remains private outside git.
+- **Runs & outcomes**: All six runs on commit `39df918` (`Native/core/image_metrics.hpp` from Neon `140908`, `Native/tests/image_metrics_tests.cpp` from Neon `140911`, `Native/CMakeLists.txt`) executed Release under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`), exited `0`, and passed `image_metrics_synthetic` `1/1` per arch:
+  - x64: `104` `cfg16(x64)` (0.76s), `105` `bld_img(x64)` (1.33s), `106` `tst_img(x64)` (0.14s, `1/1`).
+  - Win32: `107` `cfg16(Win32)` (0.73s), `108` `bld_img(Win32)` (1.28s), `109` `tst_img(Win32)` (0.16s, `1/1`).
+- **Verified**: Release x64 (`104`-`106`) and Win32 (`107`-`109`) configure, targeted `ImageMetricsTests` build, and `image_metrics_synthetic` CTest (`1/1` per arch) on `39df918`, all exit `0` and `RELEASED`.
+- **Not verified**: No full CTest suite (last full green runs remain `95` x64 49/49 and `97` Win32 48/48), no captures, and no runtime parity.
+- **Assumptions**: Synthetic CPU image-metrics checks only (`PreyNative` and original binaries not run); usage `90%`; next step is independent frame comparison.
+
 ## Checkpoint | 2026-12-16 (generic boundary fog tests, runs 98-103)
 
 - **Commands (compact exact templates)**: `bld_fog(A)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/<A> --config Release --target PreyBoundaryFogTests -j 8 -- /nodeReuse:false`; `tst_fog(A)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/<A> -C Release -j 1 -R "^boundary_fog_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V` (`A` in `{x64, Win32}`). Private runner `123144` remains private outside git.

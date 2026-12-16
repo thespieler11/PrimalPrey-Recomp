@@ -1,5 +1,31 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 104-109: Image Metrics, `39df918`)
+
+Targeted Release verification for image metrics committed in `39df918` (`Native/core/image_metrics.hpp`, `Native/tests/image_metrics_tests.cpp`, `Native/CMakeLists.txt`; Neon `140908` metrics, Neon `140911` tests). Neon `140923` private runner stays outside git. Logs live at `H:\PP-scratch\native\verify-1215\{104..109}-{arch}-{action}.run`.
+
+Exact command templates (`<arch>` in `{x64, Win32}`):
+- `im_cfg(<arch>)`: `"C:\Program Files\CMake\bin\cmake.exe" -S H:/PP-lanes/native/Native -B H:/PP-scratch/native/verify-1215/<arch> -G "Visual Studio 17 2022" -A <arch> -DBUILD_TESTING=ON -DPREY_BUILD_VIEWER=ON -DPython3_EXECUTABLE="C:/Program Files/Python311/python.exe" -DPREY_ORACLE_IMAGE=H:/PP-scratch/native/original-1.0.0.1.bin -DPREY_SSS_ROOT=H:/PP-scratch/native/verify-1215/corpus/scripts -DPREY_WAVE_ROOT=H:/PP-scratch/native/verify-1215/corpus/audio -DPREY_CATALOG=H:/PP-scratch/native/verify-1215/corpus/catalog/Dino.cat -DPREY_ZONE_ROOT=H:/PP-scratch/native/verify-1215/corpus/zones -DPREY_MODEL_ROOT=H:/PP-scratch/native/verify-1215/corpus/models`
+- `im_bld(<arch>)`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/<arch> --config Release --target ImageMetricsTests -j 8 -- /nodeReuse:false`
+- `im_tst(<arch>)`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/<arch> -C Release -j 1 -R "^image_metrics_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 104 | 2026-12-16 14:14:38 | x64 | configure | `im_cfg(x64)` | 0 | 0.76 | NOT_GAMING, idle=14.4, RELEASED | CMake configure for `39df918` |
+| 105 | 2026-12-16 14:14:44 | x64 | build | `im_bld(x64)` | 0 | 1.33 | NOT_GAMING, idle=14.49, RELEASED | Release `ImageMetricsTests` build (`39df918`) |
+| 106 | 2026-12-16 14:14:51 | x64 | test | `im_tst(x64)` | 0 | 0.14 | NOT_GAMING, idle=14.61, RELEASED | Release `image_metrics_synthetic` 1/1 (`39df918`) |
+| 107 | 2026-12-16 14:14:56 | Win32 | configure | `im_cfg(Win32)` | 0 | 0.73 | NOT_GAMING, idle=14.69, RELEASED | CMake configure for `39df918` |
+| 108 | 2026-12-16 14:15:01 | Win32 | build | `im_bld(Win32)` | 0 | 1.28 | NOT_GAMING, idle=14.78, RELEASED | Release `ImageMetricsTests` build (`39df918`) |
+| 109 | 2026-12-16 14:15:08 | Win32 | test | `im_tst(Win32)` | 0 | 0.16 | NOT_GAMING, idle=14.89, RELEASED | Release `image_metrics_synthetic` 1/1 (`39df918`) |
+
+- **Verified:** Runs `104`–`109` configured, built Release `ImageMetricsTests`, and passed CTest `image_metrics_synthetic` `1/1` on both Release `x64` and Release `Win32` for `39df918` (`Native/core/image_metrics.hpp`, `Native/tests/image_metrics_tests.cpp`, `Native/CMakeLists.txt`), all exit `0` and `RELEASED`.
+- **Not verified:** No full CTest suite rerun, no captures, no viewer/game launch and no runtime parity this turn.
+- **Assumptions:** Neon `140923` private runner stays outside git; `39df918` commit/file metadata, Neon `140908` (metrics) / `140911` (tests) / `140923` (private runner) attribution, CTest `1/1` counts per arch and `90%` usage reflect Codex handoff alongside the read `.run` logs (`104`–`109`).
+- **Usage:** Weekly Codex usage **90%** latest.
+- **Next:** Independent frame comparison.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 98-103: Generic Boundary Fog Tests, `b2bf9bc`)
 
 Targeted Release verification for generic boundary fog test updates committed in `b2bf9bc` (`Native/core/boundary_fog.hpp` and `Native/tests/boundary_fog_tests.cpp`, from Neon `123147`). Runner `123144` is private only (outside git). Logs live at `H:\PP-scratch\native\verify-1215\{98..103}-{arch}-{action}.run`.
