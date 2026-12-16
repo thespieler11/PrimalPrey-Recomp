@@ -1,5 +1,15 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 151-152: `PSBoundaryScene` Fog-Saturation Early-Out, `0a3aa45`)
+Logs: `H:\PP-scratch\native\verify-1215\151-x64-build.run`, `152-x64-test.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%**.
+- **151** (`2026-12-16 17:31:02 -06:00`, `idle=32.22`, exit `0`, `2.2s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+- **152** (`2026-12-16 17:31:09 -06:00`, `idle=32.34`, exit `0`, `0.83s`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+- **Verified:** Codex Release x64 runs for `0a3aa45` (`PSBoundaryScene` skips polygon scan when distance fog saturates): build `151` (exit `0`, `2.2s`) and CTest `152` `52/52` excluding `installed_assets` incl. `11/11` WARP (exit `0`, `0.83s`).
+- **Not verified:** No timing benefit, translucent coverage, captures, or visual parity established; no Win32, Debug, `installed_assets`, hardware GPU, or viewer/game launch.
+- **Assumptions:** Recorded from `151-x64-build.run` and `152-x64-test.run` without running commands, git, or reading `.out`/`.err`; `0a3aa45` summary, `52/52`/`11/11` counts, and `91%` usage come from Codex handoff.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 147-150: Release Win32 & Debug x64 Verification, `54ffa29` at `b5f194e`)
 Logs: `H:\PP-scratch\native\verify-1215\147-Win32-build.run`, `148-Win32-test.run`, `149-x64-build.run`, `150-x64-test.run` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`); usage **91%** start / **91%** end.
 - **147** (`2026-12-16 17:25:15 -06:00`, `idle=26.44`, exit `0`, `2.16s`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/Win32 --config Release -j 8 -- /nodeReuse:false`

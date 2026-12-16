@@ -1,5 +1,13 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (`0a3aa45` `PSBoundaryScene` distance-fog saturation skip, runs 151-152)
+
+- **Commands (exact)**: `bld(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; `tst(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Logs: `H:\PP-scratch\native\verify-1215\{151-x64-build,152-x64-test}.run`.
+- **Runs & outcomes** (`x64`, Release, `0a3aa45` — `PSBoundaryScene` skips polygon scan when distance fog saturates; `NOT_GAMING`, `ACQUIRED`, `RELEASED`, exit `0`, usage `91%`): `151` `bld(x64)` (`2026-12-16T17:31:02.0510014-06:00`, `idle=32.22`, `2.2s`); `152` `tst(x64)` (`2026-12-16T17:31:09.6568271-06:00`, `idle=32.34`, `0.83s`, `52/52` CTest excl. `installed_assets`, incl. `11/11` WARP).
+- **Verified**: Release x64 build (`151`) and full CTest (`152`, `52/52` excluding `installed_assets`, incl. `11/11` WARP) passed under host guard (`RELEASED`) for `0a3aa45` (`PSBoundaryScene` skips polygon scan when distance fog saturates).
+- **Not verified**: No timing benefit, translucent coverage, captures, or visual parity established; no Win32 or Debug build/test, no `installed_assets`, no hardware GPU run, and no viewer or original game launch.
+- **Assumptions**: Recorded from `H:\PP-scratch\native\verify-1215\{151-x64-build,152-x64-test}.run` without running commands, git, or reading `.out`/`.err` logs; `0a3aa45` summary, `52/52` / `11/11` WARP counts, and usage `91%` reflect Codex handoff alongside the read `.run` logs.
+
 ## Checkpoint | 2026-12-16 (Win32 Release & Debug x64 WARP verification of `54ffa29` at `b5f194e`, runs 147-150)
 
 - **Commands (exact)**: `bld(Win32)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/Win32 --config Release -j 8 -- /nodeReuse:false`; `tst(Win32)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/Win32 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`; `bld_bnd_dbg(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Debug --target BoundaryRenderTests -j 8 -- /nodeReuse:false`; `tst_bnd_dbg(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Debug -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Logs: `H:\PP-scratch\native\verify-1215\{147-Win32-build,148-Win32-test,149-x64-build,150-x64-test}.run`.
