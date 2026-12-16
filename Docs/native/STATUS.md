@@ -1,5 +1,46 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 145-146: Final x64 Verification After Renderer-Owned Shader Cleanup, `54ffa29`)
+
+Final Release x64 verification for commit `54ffa29` after renderer-owned shader cleanup (generic D3D11 compatibility only). Logs: `H:\PP-scratch\native\verify-1215\{145-x64-build,146-x64-test}.run`.
+
+Exact commands (`x64`, same as runs `143`–`144`):
+- `bld_x64`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+- `tst_x64`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 145 | 2026-12-16 17:22:36 | x64 | build | `bld_x64` | 0 | 6.35 | NOT_GAMING, idle=23.79, RELEASED | Final Release x64 build (`54ffa29`, post renderer-owned shader cleanup) |
+| 146 | 2026-12-16 17:22:47 | x64 | test | `tst_x64` | 0 | 1.18 | NOT_GAMING, idle=23.98, RELEASED | Final Release x64 full CTest 52/52, WARP 11/11 (`54ffa29`) |
+
+- **Verified:** Release `x64` runs `145` (build, exit `0`, `6.35s`) and `146` (full CTest excluding `installed_assets`, exit `0`, `1.18s`, `52/52`, WARP `11/11`) under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`) for `54ffa29` after renderer-owned shader cleanup.
+- **Not verified:** No Win32 build or CTest (last Win32 full green remains run `97`, `48/48`), no `installed_assets`, no hardware GPU execution, no new PNG captures, no viewer or original game launch, and no visual, audio, or runtime parity against the original game (generic D3D11 compatibility only).
+- **Assumptions:** Recorded from `H:\PP-scratch\native\verify-1215\{145-x64-build,146-x64-test}.run` without running commands, inspecting git history, or reading `.out`/`.err` logs; commit `54ffa29`, renderer-owned shader cleanup context, `52/52` / WARP `11/11` counts, and `91%` start/end usage reflect Codex handoff alongside the read `.run` logs.
+- **Usage:** Weekly Codex usage **91%** start / **91%** end.
+
+---
+
+## 2026-12-16 Checkpoint (Runs 142-144: Full x64 CTest Regression & Intermediate Shader Split)
+
+Historical Release x64 verification ledger for generic D3D11 compatibility only. Run `142` recorded a full x64 CTest regression check (`51/52`, failing `#15 scene_shader_compile`); runs `143`–`144` rebuilt and passed `52/52` on an intermediate shader split before lifetime cleanup. Logs: `H:\PP-scratch\native\verify-1215\{142-x64-test,143-x64-build,144-x64-test}.{run,out,err}`.
+
+Exact commands (`x64`):
+- `bld_x64`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+- `tst_x64`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+
+| ID | Timestamp (-06:00) | Arch | Action | Command | Exit | Elapsed s | Guard | Notes |
+| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
+| 142 | 2026-12-16 17:14:03 | x64 | test | `tst_x64` | 8 | 1.17 | NOT_GAMING, idle=15.24, RELEASED | Full x64 CTest 51/52 (98%, real 1.08s); failed `#15 scene_shader_compile` (`expected 4 VS output parameters`); WARP 11/11 |
+| 143 | 2026-12-16 17:20:17 | x64 | build | `bld_x64` | 0 | 2.33 | NOT_GAMING, idle=21.48, RELEASED | Release x64 build (`d3d11.cpp`, `shader_compile_tests.cpp` -> `PreyShaderCompileTests`, `PreyRendererD3D11`, `BoundaryRenderTests`, `PreyZoneCapture`) |
+| 144 | 2026-12-16 17:20:25 | x64 | test | `tst_x64` | 0 | 0.85 | NOT_GAMING, idle=21.6, RELEASED | Intermediate shader split (pre-lifetime-cleanup) full x64 CTest 52/52 (100%, real 0.77s); `scene_shader_compile` passed (`vs_5_0` 13 instr, `ps_5_0` 24 instr, union 176B/5 vars); WARP 11/11 |
+
+- **Verified:** Release `x64` runs `142`–`144` under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`): `142` passed `51/52` (`98%`, exit `8`, real `1.08s`) with `1` failure (`Test #15: scene_shader_compile`, `0.11s`, `expected 4 VS output parameters`); `143` built cleanly (exit `0`, `2.33s`, empty `.err`); `144` passed `52/52` (`100%`, exit `0`, real `0.77s`, empty `.err`) at the intermediate shader split prior to lifetime cleanup, including `Test #15: scene_shader_compile` (`0.13s`: `vs_5_0` `3` inputs, `4` outputs, `1` resource, `1` cbuffer, `176` cbuffer bytes, `2` used vars, `13` instructions; `ps_5_0` `4` inputs, `3` consumed inputs, `1` output, `3` resources, `1` cbuffer, `176` cbuffer bytes, `3` used vars, `24` instructions; union `176` cbuffer bytes, `5` used vars), `Test #52: boundary_render_synthetic` (`0.10s`, `11/11` synthetic WARP D3D11 checks), and all repeated offline parity/corpus totals (`oracle_compare` `68/68` x3, `start_height_compare` `256/256`, `motion_compare` `216/216`, `tick_compare` `144/144`, `world_batch_compare` `5/5`, `clocks_synthetic` `22` tests, `clock_sites` `26/26`, `rtti_coverage` `362` descriptors/`329` linked/`326` edges, `wave_decode_corpus` `118` files/`5,305,604` blocks, `stex_corpus` `307/307`, `texture_upload_corpus` `307/307` / `765` levels, `materials_corpus` `235/237` models / `0/40` zones, `scene_model_corpus` `113`/`28,162`/`411`, `scene_zone_corpus` `43,806`/`43,806`/`7,789` faces, `zone_corners_corpus` `657,309` corners, `camera_zone_corpus` `3`/`3`/`3`/`9`/`27`).
+- **Not verified:** Run `144` verifies only the intermediate shader-split state before lifetime cleanup (not post-cleanup state); no Win32 build or CTest (last Win32 full green remains run `97`, `48/48`), no `installed_assets`, no hardware GPU execution, no new PNG captures, no viewer or original game launch, and no visual, audio, or runtime parity against the original game (generic D3D11 compatibility only).
+- **Assumptions:** Recorded strictly from `H:\PP-scratch\native\verify-1215\{142-x64-test,143-x64-build,144-x64-test}.{run,out,err}` without executing commands, inspecting git history, or editing code; `.run`/`.out` logs do not print commit SHAs; intermediate shader-split / pre-lifetime-cleanup context and weekly `91%` usage reflect Codex handoff alongside the read logs.
+- **Usage:** Weekly Codex usage **91%**.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 126-141: Diagnostic Fog Stills & Terrain Outline Fallback, `fdee4e0`)
 
 Release x64 verification by Codex for commit `fdee4e0` (`Native/renderer/still_boundary.hpp`, `Native/renderer/zone_capture.cpp`): 341-vertex terrain outline fallback (`boundary_source=still_approximation`), excluding `3512` water triangles by centroid and `7394` transparent triangles (`10906` excluded, `32900` visible), with illustrative scale-relative fog ranges only. Logs: `H:\PP-scratch\native\verify-1215\{126..141}-x64-{still,build,test}.run` (representative commands in `136-x64-build.run`, `137-x64-still.run`, `141-x64-test.run`).
