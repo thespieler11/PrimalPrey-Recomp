@@ -1,5 +1,13 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Existing PNG Inventory, DIAGNOSTIC ONLY)
+**Integrator warning:** Existing `H:\PP-scratch\native\captures\fog*.png` edge files differ across runs for each terrain (`NN` in `{13,24}`): unnumbered `fog-terrainNN-edge.png` differs from every numbered edge; `fog153-terrainNN-edge.png` and `fog161-terrainNN-edge.png` are each unique; `fog167-terrainNN-edge.png` = `fog178-terrainNN-edge.png`; `fog173-terrainNN-edge.png` = `fog191-terrainNN-edge.png`. Usage **91%**; no new captures or builds (**DIAGNOSTIC ONLY**).
+- **Verified:** Codex ran `Get-ChildItem H:\PP-scratch\native\captures\fog*.png | Get-FileHash | Group-Object Hash`, verifying for `terrain13` and `terrain24` separately that `fog-terrainNN-interior.png` is hash-identical to `fog153-terrainNN-interior.png`, `fog161-terrainNN-interior.png`, `fog167-terrainNN-interior.png`, and `fog178-terrainNN-interior.png`, while edge hashes partition into `{unnumbered}`, `{153}`, `{161}`, `{167,178}`, and `{173,191}`.
+- **Not verified:** No attribution of pixel visibility or cause from hashes; no new captures, builds, tests, visual/original parity, or image inspection.
+- **Assumptions:** Recorded directly from Codex's 2026-12-16 `Get-FileHash` handoff and usage `91%` without running commands, hashing/inspecting PNGs, or modifying any other file.
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 191-195: Matched-Camera Edge Frustum Probe & Restored Verification, DIAGNOSTIC ONLY)
 Logs: `H:\PP-scratch\native\verify-1215\{191-x64-build,192-x64-still,193-x64-still,194-x64-build,195-x64-test}.run`, `192`/`193-x64-still.err`, and `195-x64-test.out` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`, exit `0`); usage **91%** to **91%**. **DIAGNOSTIC ONLY** standalone static PNG stills and restored-source verification (no production changes, no parity, no game recreation or animation).
 Commands (`V` = `H:\PP-scratch\native\verify-1215`, `Vf` = `H:/PP-scratch/native/verify-1215`, `C` = `H:\PP-scratch\native\captures`; `<z>` in `{13,24}`):

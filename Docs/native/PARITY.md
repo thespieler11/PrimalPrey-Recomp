@@ -1,5 +1,14 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Checkpoint | 2026-12-16 (DIAGNOSTIC existing PNG inventory, SHA256 equality groups)
+
+- **Reproducible command**: `Get-ChildItem H:\PP-scratch\native\captures\fog*.png | Get-FileHash | Group-Object Hash` (Codex-verified separately per map on existing PNGs; **DIAGNOSTIC ONLY**, byte-equality only — no attribution of pixel visibility or cause from hashes).
+
+| Map | Interior SHA256 group (`<prefix>-<map>-interior.png`) | Edge SHA256 groups (`<prefix>-<map>-edge.png`, distinct per map) |
+| --- | --- | --- |
+| `terrain13` | `fog` (unnumbered) = `fog153` = `fog161` = `fog167` = `fog178` | `fog` (unnumbered, unique); `fog153` (unique); `fog161` (unique); `fog167` = `fog178`; `fog173` = `fog191` |
+| `terrain24` | `fog` (unnumbered) = `fog153` = `fog161` = `fog167` = `fog178` | `fog` (unnumbered, unique); `fog153` (unique); `fog161` (unique); `fog167` = `fog178`; `fog173` = `fog191` |
+
 ## Checkpoint | 2026-12-16 (matched-camera edge frustum probe `measure178.patch` + `camera191.patch` & restored verification, DIAGNOSTIC ONLY, runs 191-195)
 
 - **Commands (exact, factored)**: `V` = `H:\PP-scratch\native\verify-1215`, `Vf` = `H:/PP-scratch/native/verify-1215`, `C` = `H:\PP-scratch\native\captures`; `<z>` in `{13,24}`. `bld(x64)` = `"C:\Program Files\CMake\bin\cmake.exe" --build <Vf>/x64 --config Release -j 8 -- /nodeReuse:false`; `still191(x64,<z>,edge)` = `"<V>\x64\Release\PreyZoneCapture.exe" "<V>\corpus\zones\cretaceous<z>.zon" "<V>\stx" "<V>\corpus\catalog\Dino.cat" "<C>\fog191-terrain<z>-edge.png" --scope "<V>\scope.txt" --fog-view edge`; `tst(x64)` = `"C:\Program Files\CMake\bin\ctest.exe" --test-dir <Vf>/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`. Logs: `<V>\{191-x64-build,192-x64-still,193-x64-still,194-x64-build,195-x64-test}.run`, `<V>\{192,193}-x64-still.err`, and `<V>\195-x64-test.out`.
