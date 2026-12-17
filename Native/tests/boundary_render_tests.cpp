@@ -3990,7 +3990,7 @@ int main() {
         testTightClipOpaqueWaterMatchesTerrainRgb(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (22/22 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (21/21 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
