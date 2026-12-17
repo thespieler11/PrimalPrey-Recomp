@@ -127,6 +127,21 @@ public:
                             const std::array<float, 3>& zenith,
                             float horizonY = 0.5f) noexcept;
 
+    // Convenience overload for a no-roll symmetric perspective camera with pitch positive up.
+    // Units: pitchRadians is camera pitch in radians (0 = level, > 0 looking up, < 0 looking down);
+    // verticalFovRadians is full vertical field of view in radians.
+    // Limits: both inputs must be finite, pitchRadians strictly in (-pi/2, pi/2),
+    // verticalFovRadians strictly in (0, pi), and the resulting normalized horizonY
+    // (0.5 + 0.5 * tan(pitchRadians) / tan(verticalFovRadians * 0.5), evaluated in double)
+    // must be representable as a finite float. Offscreen horizons (< 0 or > 1, when
+    // |pitchRadians| > verticalFovRadians / 2) are accepted when finite.
+    // Delegates to drawBoundarySky(target, zenith, horizonY) and rejects uninitialized state
+    // (E_UNEXPECTED) or invalid inputs (E_INVALIDARG) before any draws.
+    HRESULT drawBoundarySky(const OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float pitchRadians,
+                            float verticalFovRadians) noexcept;
+
 private:
     HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
                                 std::size_t& capacityBytes,

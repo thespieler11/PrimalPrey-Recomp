@@ -14,6 +14,9 @@ namespace pp {
 namespace d3d11 {
 namespace {
 
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kHalfPi = 0.5 * kPi;
+
 template <class Child>
 bool belongsToDevice(Child* child, ID3D11Device* expectedDevice) noexcept {
     if (!child || !expectedDevice) {
@@ -926,6 +929,46 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     context_->PSSetConstantBuffers(0u, 3u, nullPsCbs);
     context_->OMSetRenderTargets(0u, nullptr, nullptr);
     return S_OK;
+}
+
+HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
+                                       const std::array<float, 3>& zenith,
+                                       float pitchRadians,
+                                       float verticalFovRadians) noexcept {
+    if (!initialized_ || !device_ || !context_ ||
+        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
+        !belongsToDevice(context_.get(), device_.get())) {
+        return E_UNEXPECTED;
+    }
+    if (!std::isfinite(pitchRadians) || !std::isfinite(verticalFovRadians)) {
+        return E_INVALIDARG;
+    }
+
+    const double pitch = static_cast<double>(pitchRadians);
+    const double verticalFov = static_cast<double>(verticalFovRadians);
+    if (!(std::abs(pitch) < kHalfPi) || !(verticalFov > 0.0 && verticalFov < kPi)) {
+        return E_INVALIDARG;
+    }
+
+    const double tanPitch = std::tan(pitch);
+    const double tanHalfFov = std::tan(0.5 * verticalFov);
+    if (!std::isfinite(tanPitch) || !std::isfinite(tanHalfFov) || !(tanHalfFov > 0.0)) {
+        return E_INVALIDARG;
+    }
+
+    const double normalizedOffset = tanPitch / tanHalfFov;
+    const double horizonYD = 0.5 + 0.5 * normalizedOffset;
+    if (!std::isfinite(normalizedOffset) || !std::isfinite(horizonYD) ||
+        std::abs(horizonYD) > static_cast<double>(std::numeric_limits<float>::max())) {
+        return E_INVALIDARG;
+    }
+
+    const float horizonY = static_cast<float>(horizonYD);
+    if (!std::isfinite(horizonY)) {
+        return E_INVALIDARG;
+    }
+
+    return drawBoundarySky(target, zenith, horizonY);
 }
 
 } // namespace d3d11
