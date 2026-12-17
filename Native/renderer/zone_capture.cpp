@@ -74,9 +74,9 @@ constexpr double kIllustrativeOrigFarRatio = 0.68;
 constexpr double kIllustrativeCustomStartRatio = 0.50;
 constexpr double kIllustrativeCustomEndRatio = 1.45;
 constexpr double kIllustrativeCustomFarRatio = 2.00;
-constexpr double kEdgeTargetWallFadeFraction = 0.65;
-constexpr double kEdgeMinValidWallFadeFraction = 0.55;
-constexpr double kEdgeMaxValidWallFadeFraction = 0.75;
+constexpr double kEdgeTargetWallFadeFraction = 0.85;
+constexpr double kEdgeMinValidWallFadeFraction = 0.75;
+constexpr double kEdgeMaxValidWallFadeFraction = 0.95;
 constexpr double kEdgeMaxBackoffFactor = 1.80;
 // Modest soft-shoulder daylight lift applied to STX albedo in --fog-view modes only
 // (preserves black/white endpoints, fog policy, sky, and ordinary overview rendering).
@@ -2055,7 +2055,7 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
 
     static constexpr std::size_t kSearchDirections = 36u;
     static constexpr std::array<double, 5> kFanAnglesDeg = {-24.0, -12.0, 0.0, 12.0, 24.0};
-    static constexpr std::array<double, 5> kDepthFracs = {0.26, 0.42, 0.58, 0.74, 0.90};
+    static constexpr std::array<double, 5> kDepthFracs = {0.20, 0.36, 0.54, 0.72, 0.90};
 
     std::vector<std::pair<double, double>> dirs;
     dirs.reserve(kSearchDirections + 1u);
@@ -2158,13 +2158,13 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
                     : 2.0;
 
                 if (k <= 1u &&
-                    ndcY >= -0.95 && ndcY <= 0.25 &&
-                    static_cast<double>(ps.boundaryDistance) >= 0.32 * wallFadeWidth &&
+                    ndcY >= -0.95 && ndcY <= 0.30 &&
+                    static_cast<double>(ps.boundaryDistance) >= 0.48 * wallFadeWidth &&
                     (k == 0u || ndcY >= colMaxNdcY - 0.03)) {
                     ++clearFgProbes;
                 }
                 if (k >= 2u &&
-                    ndcY >= -0.85 && ndcY <= 0.50 &&
+                    ndcY >= -0.85 && ndcY <= 0.60 &&
                     static_cast<double>(ps.boundaryDistance) < 0.55 * wallFadeWidth &&
                     ndcY >= colMaxNdcY - 0.03) {
                     ++visibleFogProbes;
@@ -2195,14 +2195,14 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
         const double contextFrac = static_cast<double>(interiorProbes) / 25.0;
 
         const double coverageScore =
-            -4.0 * std::abs(estCoverage - 0.52) -
-            3.0 * std::max(0.0, peakNdcY - 0.35);
+            -4.0 * std::abs(estCoverage - 0.68) -
+            3.0 * std::max(0.0, peakNdcY - 0.55);
         const double reliefScore =
             -3.0 * aboveEyeNorm -
             1.5 * reliefNorm -
             2.5 * std::max(0.0, maxUpSlope - 0.18);
         const double compositionScore =
-            2.5 * clearFgFrac +
+            3.0 * clearFgFrac +
             2.0 * visibleFogFrac +
             1.2 * contextFrac -
             (clearFgProbes == 0 ? 3.0 : 0.0);
@@ -2223,7 +2223,7 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
         return bestPlacement;
     }
 
-    // Fallback: place directly on the inscribed-disk outward ray at ~0.65 * wallFadeWidth.
+    // Fallback: place directly on the inscribed-disk outward ray at ~0.85 * wallFadeWidth.
     double fallbackHit = computeRayPolygonHitDistance(
         polyVerts, ox, oz, anchor.outwardDirX, anchor.outwardDirZ);
     if (!(fallbackHit > targetDist) || !std::isfinite(fallbackHit)) {
@@ -2283,7 +2283,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     pp::BoundaryFogPolicy policy(std::move(boundaryPolygon), viewConfig, wallFadeWidth);
 
     constexpr double kFogFovYDeg = 55.0;
-    const double pitchDownDeg = (mode == FogViewMode::Edge) ? 14.0 : 4.0;
+    const double pitchDownDeg = (mode == FogViewMode::Edge) ? 20.0 : 4.0;
 
     pp::BoundaryPoint2D camXZ = anchor.deepestPoint;
     double viewDirX = anchor.outwardDirX;
