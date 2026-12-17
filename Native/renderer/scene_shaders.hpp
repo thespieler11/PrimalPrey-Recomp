@@ -296,48 +296,16 @@ float applyFarClipSeamGuard(float distanceFogFactor, float fogDepth) {
     return lerp(distanceFogFactor, 1.0f, guardFade);
 }
 
-float applyBoundaryHorizonTransition(float distanceFogFactor) {
-    // Smooths the upper distance-fog tail into full stock fog color ahead of farClip when
-    // production fogEnd sits tightly against farClip (e.g. clamped wall fog where fogEnd == farClip),
-    // eliminating the linear slope kink at the horizon while preserving stock linear fog for
-    // t <= 0.52, raw stock farClip < fogEnd passes, and wide-margin passes (farMargin >= 0.25).
-    if (gBoundaryFlags.z != 0u || gFogParams.z <= 0.5f ||
-        !(gFogParams.y > 0.0f) || !(gBoundaryParams.x > 0.0f)) {
-        return distanceFogFactor;
-    }
-    if (!(distanceFogFactor > 0.52f) || distanceFogFactor >= 1.0f) {
-        return distanceFogFactor;
-    }
-    float linearAtFarClip = (gBoundaryParams.x - gFogParams.x) * gFogParams.y;
-    if (!(linearAtFarClip >= 0.99999f)) {
-        return distanceFogFactor;
-    }
-    float farMargin = max(0.0f, linearAtFarClip - 1.0f);
-    if (farMargin >= 0.25f) {
-        return distanceFogFactor;
-    }
-    float tightClipWeight = 1.0f - smootherstep01(farMargin * 4.0f);
-    // Full-span [0.52, 0.99] C1 cubic Hermite curve: matches linear slope 1.0 at f = 0.52,
-    // stays monotonic without value overshoot (slope peaks ~1.36 near f = 0.68), and eases
-    // with zero exit slope into full fog color by f = 0.99.
-    float u = saturate((distanceFogFactor - 0.52f) / 0.47f);
-    float oneMinusU = 1.0f - u;
-    float m0 = 0.47f / 0.48f;
-    float y = (3.0f - 2.0f * u) * u * u + m0 * u * oneMinusU * oneMinusU;
-    float smoothTail = saturate(0.52f + 0.48f * y);
-    return lerp(distanceFogFactor, smoothTail, tightClipWeight);
-}
-
 float2 applyBoundaryTerrainHorizonTransition(float distanceFogFactor) {
-    // Perspective-aware C2 horizon blend for tight-clip terrain (fogEnd near farClip):
+    // Perspective-aware C2 horizon blend for tight-clip boundary geometry (fogEnd near farClip):
     // maps linear depth progress u in [0, 1] into reciprocal-depth (screen-space linear)
     // progress s = u / (r + (1 - r) * u) where r = z0 / z1, then applies the unique monotonic
     // C2 quintic matching incoming value, slope, and curvature at f = 0.52 while landing at
     // full stock fog (1.0) with zero 1st and 2nd derivatives at f = 0.99 (eliminating Mach-band
     // curvature kinks). Returns (adjustedFogFactor, perceptualLinearBlendWeight) so high-contrast
-    // dark-terrain-to-bright-fog transitions avoid sRGB gamma darkening near the horizon while
+    // dark-surface-to-bright-fog transitions avoid sRGB gamma darkening near the horizon while
     // keeping f <= 0.52, guarded passes, raw stock farClip < fogEnd, wide-margin passes
-    // (farMargin >= 0.25), and water shaders unchanged.
+    // (farMargin >= 0.25), and non-boundary shaders unchanged.
     if (gBoundaryFlags.z != 0u || gFogParams.z <= 0.5f ||
         !(gFogParams.y > 0.0f) || !(gBoundaryParams.x > 0.0f)) {
         return float2(distanceFogFactor, 0.0f);
@@ -777,16 +745,20 @@ float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
         outColor.a = 1.0f;
     }
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    float perceptualHorizonBlend = 0.0f;
     if (boundaryEnabled) {
         distanceFogFactor = applyFarClipSeamGuard(distanceFogFactor, input.fogDepth);
-        distanceFogFactor = applyBoundaryHorizonTransition(distanceFogFactor);
+        float2 horizonFog = applyBoundaryTerrainHorizonTransition(distanceFogFactor);
+        distanceFogFactor = horizonFog.x;
+        perceptualHorizonBlend = horizonFog.y;
     }
     float wallOpacity = 0.0f;
     [branch]
     if (boundaryEnabled && distanceFogFactor < 1.0f) {
         wallOpacity = evaluateBoundaryWallOpacity(input.worldPos.xz, input.fogDepth);
     }
-    outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled);
+    outColor.rgb = applyBoundaryTerrainFog(
+        outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
     return outColor;
 }
 

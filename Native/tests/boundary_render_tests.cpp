@@ -3837,6 +3837,63 @@ void testProductionD3D11SubmitterContractAndRendering(WarpHarness& harness) {
     BR_REQUIRE(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.f, halfPiF) == E_UNEXPECTED);
 }
 
+void testTightClipOpaqueWaterMatchesTerrainRgb(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeClampedStockTransitionPolicy(
+        pp::BoundaryFogRange{15.625f, 125.f, 79.1875f}, kStockDayFogColor);
+    const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+    const pp::Point eye{boundaryCam.x, 0.f, boundaryCam.y};
+    const pp::BoundaryViewFogResult view = policy.evaluateViewFog(boundaryCam);
+    BR_REQUIRE(view.blendFactor == 0.f);
+    BR_REQUIRE(view.fog.start == 15.625f && view.fog.end == 79.1875f && view.farClip == 79.1875f);
+
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+
+    pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+    target.boundaryFog = &policy;
+    target.cameraXZ = boundaryCam;
+    target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+    // Depths strictly inside the tight-clip transition window (linear fog in (0.52, 0.99)),
+    // where old terrain and water horizon fog paths diverged.
+    for (float depth : std::array<float, 3>{{58.f, 64.f, 68.f}}) {
+        const pp::Point centerWorld = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, cx, cy);
+        const pp::BoundaryDistanceSample dist = policy.measureDistance({centerWorld.x, centerWorld.z});
+        BR_REQUIRE(policy.evaluateWallOpacity({centerWorld.x, centerWorld.z}).opacity == 0.f);
+        BR_REQUIRE(dist.boundaryDistance > depth * 0.16f + policy.wallFadeWidth());
+
+        const float linearOpacity = policy.evaluateCombinedFogOpacity(
+            boundaryCam, depth, {centerWorld.x, centerWorld.z});
+        BR_REQUIRE(linearOpacity > 0.52f && linearOpacity < 0.99f);
+
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 0.5f, depth * 0.5f, kGeomRgb, pp::FogParams{});
+        BR_REQUIRE(quad.state.alpha == pp::AlphaMode::Opaque &&
+                   quad.state.depth == pp::DepthMode::ReadWrite);
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, quad), "tight-clip parity terrain");
+        const FrameReadback terrain = harness.readback();
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submitWater(target, quad), "tight-clip parity opaque water");
+        const FrameReadback water = harness.readback();
+
+        const Rgba8 terrainPx = terrain.pixel(cx, cy);
+        const Rgba8 waterPx = water.pixel(cx, cy);
+        BR_REQUIRE(terrainPx[3] == 255u && waterPx[3] == 255u);
+        BR_REQUIRE(terrainPx[2] > kGeomRgb[2] + 100 && terrainPx[2] < solidStockDayRgb[2]);
+        BR_EXPECT_RGB(waterPx, (Rgb8{terrainPx[0], terrainPx[1], terrainPx[2]}), 1,
+                      "tight-clip opaque water matches terrain RGB at d=" + std::to_string(depth));
+        if (terrain.hasDepth && water.hasDepth) {
+            BR_REQUIRE(terrain.depthAt(cx, cy) < 1.f && water.depthAt(cx, cy) < 1.f);
+            BR_REQUIRE(std::abs(terrain.depthAt(cx, cy) - water.depthAt(cx, cy)) <= 1e-6f);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -3864,8 +3921,9 @@ int main() {
         testMandatoryClampWaterBatchWithUnclampedPolicy(harness);
         testMandatoryClampSkyBothOverloadsAndFullFrameComposition(harness);
         testProductionD3D11SubmitterContractAndRendering(harness);
+        testTightClipOpaqueWaterMatchesTerrainRgb(harness);
 
-        std::cout << "BoundaryRenderTests passed (20/20 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (21/21 synthetic WARP D3D11 checks)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
