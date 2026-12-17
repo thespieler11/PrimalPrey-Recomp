@@ -1,5 +1,18 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Conservative Adjacency & Area Water Filter (DIAGNOSTIC ONLY)
+Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2147-x64-build,2148-x64-test,20551-20554-x64-still,2149-x64-build,2150-x64-test,20561-20564-x64-still}.run` (all 12 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
+- **Commands (`<p>` in `{2055,2056}`; suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**
+  - `2147`, `2149` build: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+  - `2148`, `2150` CTest: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+  - `20551`–`20554`, `20561`–`20564` stills: `"H:\PP-scratch\native\verify-1215\x64\Release\PreyZoneCapture.exe" "H:\PP-scratch\native\verify-1215\corpus\zones\cretaceous<z>.zon" "H:\PP-scratch\native\verify-1215\stx" "H:\PP-scratch\native\verify-1215\corpus\catalog\Dino.cat" "H:\PP-scratch\native\captures\fog<p>-terrain<z>-<m>.png" --scope "H:\PP-scratch\native\verify-1215\scope.txt" --fog-view <m>`
+- **Verified:** First pass (`2147` x64 Release build `4.57s`, `2148` CTest `0.83s` `52/52` in `0.75s` real excluding `installed_assets`, incl. `11/11` WARP; stills `20551`–`20554` `fog2055-terrain{13,24}-{edge,interior}.png` `0.96s`/`0.72s`/`0.95s`/`0.72s`; all `Exit=0`, `RELEASED`) tested an overlapping water approach (`visible_faces=33024`, `interior` `63.94%`) and was rejected for overdraw (`42.24%` `edge` depth, `389328/921600`). Second pass (`2149` x64 Release build `4.66s`, `2150` CTest `0.86s` `52/52` in `0.78s` real excluding `installed_assets`, incl. `11/11` WARP; stills `20561`–`20564` `fog2056-terrain{13,24}-{edge,interior}.png` `1s`/`0.73s`/`0.95s`/`0.73s`; all `Exit=0`, `RELEASED`) applied a conservative adjacency and area filter: `32913` visible faces vs `32900` baseline (`2054`), `17.14%` `edge` depth (`157951/921600`) and `63.94%` `interior` depth (`589244/921600`), with all four logged `camera` lines identical to `20541`–`20544`.
+- **Not verified:** Diagnostic only; no real collision or original values confirmed; no PNG visual inspection; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Usage `91%`, overlapping-water overdraw rejection, and conservative adjacency/area filter attribution recorded from Codex handoff; all 12 `.run` logs, `2148`/`2150-x64-test.out`, and `20541`–`20544`/`20551`–`20554`/`20561`–`20564-x64-still.out` read directly without running commands, reading `.err` logs, reading source files, or inspecting PNGs.
+- **Next:** Confirm real collision and original values.
+
+---
+
 ## 2026-12-16 Continuous Clear Terrain Sampling for Offline Oblique Edge Fallback (`zone_capture.cpp`; DIAGNOSTIC ONLY)
 Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2145-x64-build,2146-x64-test,20541-20544-x64-still}.run` (all 6 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
 - **Commands (suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**

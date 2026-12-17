@@ -4608,7 +4608,8 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
 FogViewState buildFogViewSetup(FogViewMode mode,
                                const pp::ZoneMap& zoneMap,
                                const pp::MeshBoundary& meshBoundary,
-                               const std::vector<bool>& visibleFaceMask,
+                               const std::vector<std::uint32_t>& framingVisibleFaces,
+                               const std::vector<bool>& framingVisibleFaceMask,
                                std::size_t uniqueVisibleFaceCount,
                                const TerrainBounds& bounds,
                                std::uint32_t width,
@@ -4617,9 +4618,9 @@ FogViewState buildFogViewSetup(FogViewMode mode,
                                OverviewCamera& outCamera) {
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
-        locateInteriorAnchor(boundaryPolygon, zoneMap, meshBoundary.visibleFaces);
+        locateInteriorAnchor(boundaryPolygon, zoneMap, framingVisibleFaces);
     const VisibleFaceXzBounds visibleXzBounds =
-        computeVisibleFaceXzBounds(zoneMap, meshBoundary.visibleFaces);
+        computeVisibleFaceXzBounds(zoneMap, framingVisibleFaces);
 
     // Explicitly illustrative fog ranges scaled solely from extracted boundary geometry.
     pp::BoundaryViewFogConfig viewConfig{};
@@ -4657,8 +4658,8 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     std::optional<BoundaryWallEdgeInfo> wallEdge;
     if (mode == FogViewMode::Edge) {
         wallEdge = selectBoundaryWallEdge(
-            meshBoundary.polygon, framingPolicy, policy, zoneMap, visibleFaceMask,
-            meshBoundary.visibleFaces, bounds, visibleXzBounds,
+            meshBoundary.polygon, framingPolicy, policy, zoneMap, framingVisibleFaceMask,
+            framingVisibleFaces, bounds, visibleXzBounds,
             anchor.inradius, aspect, usedStillBoundaryFallback);
         camXZ = wallEdge->wallCamera.eye;
         const double rawOutX = static_cast<double>(wallEdge->wallCamera.outward.x);
@@ -4732,7 +4733,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
         eyeY = wallEdge->eyeY;
     } else {
         computeFogViewEyeHeight(
-            mode, framingPolicy, zoneMap, visibleFaceMask, meshBoundary.visibleFaces, bounds,
+            mode, framingPolicy, zoneMap, framingVisibleFaceMask, framingVisibleFaces, bounds,
             anchor.inradius, camX, camZ, viewDirX, viewDirZ, std::nullopt, groundY, eyeY,
             &visibleXzBounds);
     }
@@ -5244,13 +5245,16 @@ int main(int argc, char** argv) {
 
         // 4. Compute terrain bounds, vertex normals, and camera (overview or opt-in boundary fog view).
         std::optional<pp::MeshBoundary> meshBoundary;
+        std::vector<std::uint32_t> framingVisibleFaces;
         bool usedStillBoundaryFallback = false;
         std::vector<bool> visibleFaceMask;
+        std::vector<bool> framingVisibleFaceMask;
         std::size_t uniqueVisibleFaceCount = 0u;
 
         if (useFogView) {
             try {
                 meshBoundary = pp::extractMeshBoundary(zoneMap);
+                framingVisibleFaces = meshBoundary->visibleFaces;
             } catch (const std::runtime_error& ex) {
                 if (!isMissingClosedWallLoopError(ex.what())) {
                     throw;
@@ -5260,7 +5264,9 @@ int main(int argc, char** argv) {
                           << "using offline still-image boundary approximation (pp::estimateStillBoundary; "
                           << "not authentic game walls): "
                           << ex.what() << "\n";
-                meshBoundary = pp::estimateStillBoundary(zoneMap);
+                auto stillEstimate = pp::detail::still_boundary::estimateStillBoundaryWithFraming(zoneMap);
+                meshBoundary = std::move(stillEstimate.boundary);
+                framingVisibleFaces = std::move(stillEstimate.framingVisibleFaces);
             }
             pp::require(meshBoundary->polygon.size() >= 3u,
                         "mesh boundary polygon has fewer than 3 vertices");
@@ -5278,10 +5284,19 @@ int main(int argc, char** argv) {
                     ++uniqueVisibleFaceCount;
                 }
             }
+            // Keep camera/bounds/fog framing decoupled from centroid-exterior overlapping water
+            // faces so preserving boundary-spanning water sheets never shifts camera or fog policy.
+            framingVisibleFaceMask.assign(zoneMap.triangles.size(), false);
+            for (std::uint32_t faceIdx : framingVisibleFaces) {
+                pp::require(faceIdx < zoneMap.triangles.size(),
+                            "mesh boundary framing face index out of range");
+                framingVisibleFaceMask[faceIdx] = true;
+            }
         }
 
         const std::vector<bool>* faceFilter = useFogView ? &visibleFaceMask : nullptr;
-        const TerrainBounds bounds = computeTerrainBounds(zoneMap, faceFilter);
+        const std::vector<bool>* framingFaceFilter = useFogView ? &framingVisibleFaceMask : nullptr;
+        const TerrainBounds bounds = computeTerrainBounds(zoneMap, framingFaceFilter);
         pp::require(bounds.valid, "zone contains no valid terrain bounds");
 
         OverviewCamera camera{};
@@ -5291,7 +5306,8 @@ int main(int argc, char** argv) {
                 opts.fogView,
                 zoneMap,
                 *meshBoundary,
-                visibleFaceMask,
+                framingVisibleFaces,
+                framingVisibleFaceMask,
                 uniqueVisibleFaceCount,
                 bounds,
                 opts.width,
