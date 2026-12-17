@@ -396,8 +396,32 @@ inline double smootherstep01(double t) noexcept {
     if (t >= 1.0) {
         return 1.0;
     }
+    // Use exact symmetry S(t) = 1 - S(1 - t) on (0.5, 1) to avoid polynomial cancellation near t == 1.
+    if (t > 0.5) {
+        const double u = 1.0 - t;
+        const double c = u * u * u * (u * (6.0 * u - 15.0) + 10.0);
+        return clampVal(1.0 - c, 0.5, 1.0);
+    }
     const double s = t * t * t * (t * (6.0 * t - 15.0) + 10.0);
-    return clampVal(s, 0.0, 1.0);
+    return clampVal(s, 0.0, 0.5);
+}
+
+inline float blendRangeComponentFromComplement(float atBoundary, float inside, double complement) noexcept {
+    if (!(complement > 0.0) || atBoundary == inside) {
+        return inside;
+    }
+    if (complement >= 1.0) {
+        return atBoundary;
+    }
+    const double a = static_cast<double>(atBoundary);
+    const double b = static_cast<double>(inside);
+    const double blended = (complement <= 0.5)
+        ? (b - complement * (b - a))
+        : (a + (1.0 - complement) * (b - a));
+    const float value = static_cast<float>(blended);
+    const float lo = minVal(atBoundary, inside);
+    const float hi = maxVal(atBoundary, inside);
+    return clampVal(value, lo, hi);
 }
 
 inline float blendRangeComponent(float atBoundary, float inside, double weight) noexcept {
@@ -407,11 +431,12 @@ inline float blendRangeComponent(float atBoundary, float inside, double weight) 
     if (weight >= 1.0) {
         return inside;
     }
+    if (weight > 0.5) {
+        return blendRangeComponentFromComplement(atBoundary, inside, 1.0 - weight);
+    }
     const double a = static_cast<double>(atBoundary);
     const double b = static_cast<double>(inside);
-    const double blended = (weight <= 0.5)
-        ? (a + weight * (b - a))
-        : (b - (1.0 - weight) * (b - a));
+    const double blended = a + weight * (b - a);
     const float value = static_cast<float>(blended);
     const float lo = minVal(atBoundary, inside);
     const float hi = maxVal(atBoundary, inside);
@@ -724,16 +749,34 @@ inline BoundaryViewFogResult evaluateBoundaryViewFog(const BoundaryZonePolygon& 
         return result;
     }
 
-    const double t = static_cast<double>(dist.boundaryDistance) / static_cast<double>(config.blendWidth);
-    const double weight = detail::boundary_fog::smootherstep01(t);
-    result.blendFactor = detail::boundary_fog::clampVal(static_cast<float>(weight), 0.f, 1.f);
-
-    float fogStart = detail::boundary_fog::blendRangeComponent(
-        config.original.fogStart, config.custom.fogStart, weight);
-    float fogEnd = detail::boundary_fog::blendRangeComponent(
-        config.original.fogEnd, config.custom.fogEnd, weight);
-    float farClip = detail::boundary_fog::blendRangeComponent(
-        config.original.farClip, config.custom.farClip, weight);
+    const double distD = static_cast<double>(dist.boundaryDistance);
+    const double widthD = static_cast<double>(config.blendWidth);
+    const double remainingD = widthD - distD;
+    float fogStart = 0.f;
+    float fogEnd = 0.f;
+    float farClip = 0.f;
+    if (distD <= remainingD) {
+        const double t = distD / widthD;
+        const double weight = detail::boundary_fog::smootherstep01(t);
+        result.blendFactor = detail::boundary_fog::clampVal(static_cast<float>(weight), 0.f, 1.f);
+        fogStart = detail::boundary_fog::blendRangeComponent(
+            config.original.fogStart, config.custom.fogStart, weight);
+        fogEnd = detail::boundary_fog::blendRangeComponent(
+            config.original.fogEnd, config.custom.fogEnd, weight);
+        farClip = detail::boundary_fog::blendRangeComponent(
+            config.original.farClip, config.custom.farClip, weight);
+    } else {
+        // Exact Sterbenz difference (width - d) and identity 1 - S(t) == S(1 - t) avoid cancellation near d == blendWidth.
+        const double remaining = remainingD / widthD;
+        const double complement = detail::boundary_fog::smootherstep01(remaining);
+        result.blendFactor = detail::boundary_fog::clampVal(static_cast<float>(1.0 - complement), 0.f, 1.f);
+        fogStart = detail::boundary_fog::blendRangeComponentFromComplement(
+            config.original.fogStart, config.custom.fogStart, complement);
+        fogEnd = detail::boundary_fog::blendRangeComponentFromComplement(
+            config.original.fogEnd, config.custom.fogEnd, complement);
+        farClip = detail::boundary_fog::blendRangeComponentFromComplement(
+            config.original.farClip, config.custom.farClip, complement);
+    }
 
     if (!detail::boundary_fog::isValidFogRangePair(fogStart, fogEnd)) {
         const float minValidSpan = std::nextafter(
@@ -777,10 +820,13 @@ inline BoundaryWallSample evaluateBoundaryWallOpacity(const BoundaryZonePolygon&
         return sample;
     }
 
-    // Exact identity 1 - S(t) == S(1 - t) avoids cancellation near d == wallFadeWidth.
+    // Split at midpoint so S is always evaluated on [0, 0.5], avoiding cancellation at both endpoints.
+    const double distD = static_cast<double>(dist.boundaryDistance);
     const double widthD = static_cast<double>(wallFadeWidth);
-    const double remaining = (widthD - static_cast<double>(dist.boundaryDistance)) / widthD;
-    const double opacity = detail::boundary_fog::smootherstep01(remaining);
+    const double remainingD = widthD - distD;
+    const double opacity = (distD <= remainingD)
+        ? (1.0 - detail::boundary_fog::smootherstep01(distD / widthD))
+        : detail::boundary_fog::smootherstep01(remainingD / widthD);
     sample.opacity = detail::boundary_fog::clampVal(static_cast<float>(opacity), 0.f, 1.f);
     return sample;
 }

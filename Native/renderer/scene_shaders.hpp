@@ -89,13 +89,16 @@ float safeHypot(float2 v) {
     if (hi <= 0.0f) {
         return 0.0f;
     }
+    if (isinf(hi)) {
+        return hi;
+    }
     float lo = min(a.x, a.y);
     float r = lo / hi;
     return hi * sqrt(1.0f + r * r);
 }
 
 float smootherstep01(float t) {
-    if (t <= 0.0f) {
+    if (!(t > 0.0f)) {
         return 0.0f;
     }
     if (t >= 1.0f) {
@@ -159,13 +162,16 @@ float evaluateBoundaryWallOpacity(float2 p) {
         }
     }
 
-    if (winding == 0 || minDist <= 0.0f) {
+    if (winding == 0 || !(minDist > 0.0f)) {
         return 1.0f;
     }
 
     float wallFadeWidth = gBoundaryParams.y;
-    if (minDist >= wallFadeWidth) {
+    if (!(wallFadeWidth > 0.0f) || minDist >= wallFadeWidth) {
         return 0.0f;
+    }
+    if (isinf(wallFadeWidth)) {
+        return 1.0f;
     }
 
     float remaining = (wallFadeWidth - minDist) / wallFadeWidth;
@@ -204,7 +210,7 @@ float3 applySceneFog(float3 rgb, float distanceFogFactor, float extraFogFactor, 
         fogFactor = max(fogFactor, extraFogFactor);
     }
     if (gFogParams.z > 0.5f || forceFog) {
-        rgb = lerp(rgb, gFogColor.rgb, fogFactor);
+        rgb = lerp(rgb, gFogColor.rgb, saturate(fogFactor));
     }
     return rgb;
 }
@@ -273,7 +279,7 @@ SkyPSInput VSBoundarySky(uint vertexId : SV_VertexID) {
 
 float4 PSBoundarySky(SkyPSInput input) : SV_TARGET {
     float t = saturate(1.0f - 2.0f * input.uv.y);
-    float skyWeight = gSkyFogColor.w * smoothstep(0.0f, 1.0f, t);
+    float skyWeight = saturate(gSkyFogColor.w) * smoothstep(0.0f, 1.0f, t);
     float3 color = lerp(gSkyFogColor.rgb, gSkyZenithColor.rgb, skyWeight);
     return float4(color, 1.0f);
 }
