@@ -1093,6 +1093,187 @@ void testNumericalRobustnessRegressions() {
     PP_REQUIRE(zeroCombined == 0.f && !std::signbit(zeroCombined));
 }
 
+void testBoundaryWallCamera() {
+    pp::BoundaryViewFogConfig contactCfg{};
+    contactCfg.original = pp::BoundaryFogRange{32.f, 96.f, 128.f};
+    contactCfg.custom = pp::BoundaryFogRange{180.f, 460.f, 700.f};
+    contactCfg.color = {0.42f, 0.51f, 0.47f};
+    contactCfg.blendWidth = 120.f;
+    const float wallWidth = 50.f;
+
+    auto verifyPolygonCameras = [&](const std::vector<pp::BoundaryPoint2D>& vertsCCW,
+                                    const std::vector<pp::BoundaryWallCamera>& expectedCCW) {
+        const std::size_t n = vertsCCW.size();
+        PP_REQUIRE(expectedCCW.size() == n);
+
+        std::vector<pp::BoundaryPoint2D> vertsCW(vertsCCW.rbegin(), vertsCCW.rend());
+        const pp::BoundaryZonePolygon polyCCW(vertsCCW);
+        const pp::BoundaryZonePolygon polyCW(vertsCW);
+        PP_REQUIRE(polyCCW.signedArea() > 0.0);
+        PP_REQUIRE(polyCW.signedArea() < 0.0);
+
+        const pp::BoundaryFogPolicy policyCCW(polyCCW, contactCfg, wallWidth);
+        const pp::BoundaryFogPolicy policyCW(polyCW, contactCfg, wallWidth);
+
+        for (std::size_t i = 0; i < n; ++i) {
+            const pp::BoundaryWallCamera camCCW = pp::boundaryWallCamera(vertsCCW, i);
+            const std::size_t cwIndex = (i + 1 == n) ? (n - 1) : (n - 2 - i);
+            const pp::BoundaryWallCamera camCW = pp::boundaryWallCamera(vertsCW, cwIndex);
+            const pp::BoundaryWallCamera& expected = expectedCCW[i];
+
+            PP_REQUIRE(camCCW.eye.x == expected.eye.x);
+            PP_REQUIRE(camCCW.eye.y == expected.eye.y);
+            PP_REQUIRE_NEAR(camCCW.outward.x, expected.outward.x, 1e-6f);
+            PP_REQUIRE_NEAR(camCCW.outward.y, expected.outward.y, 1e-6f);
+            PP_REQUIRE_NEAR(std::hypot(camCCW.outward.x, camCCW.outward.y), 1.f, 1e-6f);
+
+            if (expected.eye.x == 0.f) {
+                PP_REQUIRE(!std::signbit(camCCW.eye.x));
+            }
+            if (expected.eye.y == 0.f) {
+                PP_REQUIRE(!std::signbit(camCCW.eye.y));
+            }
+            if (expected.outward.x == 0.f) {
+                PP_REQUIRE(camCCW.outward.x == 0.f && !std::signbit(camCCW.outward.x));
+            }
+            if (expected.outward.y == 0.f) {
+                PP_REQUIRE(camCCW.outward.y == 0.f && !std::signbit(camCCW.outward.y));
+            }
+
+            // Winding invariance: reversed CW polygon yields identical midpoint and outward normal.
+            PP_REQUIRE(camCW.eye.x == camCCW.eye.x && camCW.eye.y == camCCW.eye.y);
+            PP_REQUIRE(camCW.outward.x == camCCW.outward.x && camCW.outward.y == camCCW.outward.y);
+
+            // Outward normal is orthogonal to the selected directed edge.
+            const pp::BoundaryPoint2D& a = vertsCCW[i];
+            const pp::BoundaryPoint2D& b = vertsCCW[(i + 1 == n) ? 0 : (i + 1)];
+            const float edgeDot = (b.x - a.x) * camCCW.outward.x + (b.y - a.y) * camCCW.outward.y;
+            PP_REQUIRE_NEAR(edgeDot, 0.f, 1e-4f);
+
+            // Exact configured contact fog at eye on both CCW and CW policies.
+            const std::array<const pp::BoundaryFogPolicy*, 2> policies = {{&policyCCW, &policyCW}};
+            for (const pp::BoundaryFogPolicy* policy : policies) {
+                const pp::BoundaryViewFogResult contactView = policy->evaluateViewFog(camCCW.eye);
+                pp::validateFog(contactView.fog);
+                PP_REQUIRE(contactView.region == pp::BoundaryRegion::Boundary);
+                PP_REQUIRE(contactView.signedDistance == 0.f);
+                PP_REQUIRE(contactView.boundaryDistance == 0.f);
+                PP_REQUIRE(contactView.blendFactor == 0.f);
+                PP_REQUIRE(contactView.fog.enabled);
+                PP_REQUIRE(contactView.fog.start == contactCfg.original.fogStart);
+                PP_REQUIRE(contactView.fog.end == contactCfg.original.fogEnd);
+                PP_REQUIRE(contactView.farClip == contactCfg.original.farClip);
+                PP_REQUIRE(contactView.fog.color == contactCfg.color);
+
+                const pp::BoundaryWallSample contactWall = policy->evaluateWallOpacity(camCCW.eye);
+                PP_REQUIRE(contactWall.region == pp::BoundaryRegion::Boundary);
+                PP_REQUIRE(contactWall.signedDistance == 0.f);
+                PP_REQUIRE(contactWall.boundaryDistance == 0.f);
+                PP_REQUIRE(contactWall.opacity == 1.f);
+                PP_REQUIRE(policy->evaluateCombinedFogOpacity(camCCW.eye, 0.f, camCCW.eye) == 1.f);
+
+                // Stepping along outward moves strictly exterior (still exact original fog & full wall);
+                // stepping opposite outward moves strictly interior.
+                const pp::BoundaryPoint2D outwardStep{
+                    camCCW.eye.x + 8.f * camCCW.outward.x,
+                    camCCW.eye.y + 8.f * camCCW.outward.y,
+                };
+                const pp::BoundaryViewFogResult outView = policy->evaluateViewFog(outwardStep);
+                PP_REQUIRE(outView.region == pp::BoundaryRegion::Exterior);
+                PP_REQUIRE(outView.signedDistance < 0.f);
+                PP_REQUIRE(outView.boundaryDistance == 0.f);
+                PP_REQUIRE(outView.fog.start == contactCfg.original.fogStart);
+                PP_REQUIRE(outView.fog.end == contactCfg.original.fogEnd);
+                PP_REQUIRE(outView.farClip == contactCfg.original.farClip);
+                PP_REQUIRE(policy->evaluateWallOpacity(outwardStep).opacity == 1.f);
+
+                const pp::BoundaryPoint2D inwardStep{
+                    camCCW.eye.x - 8.f * camCCW.outward.x,
+                    camCCW.eye.y - 8.f * camCCW.outward.y,
+                };
+                const pp::BoundaryViewFogResult inView = policy->evaluateViewFog(inwardStep);
+                PP_REQUIRE(inView.region == pp::BoundaryRegion::Interior);
+                PP_REQUIRE(inView.signedDistance > 0.f);
+                PP_REQUIRE(inView.fog.start > contactCfg.original.fogStart);
+                PP_REQUIRE(inView.fog.end > contactCfg.original.fogEnd);
+                PP_REQUIRE(inView.farClip > contactCfg.original.farClip);
+                PP_REQUIRE(policy->evaluateWallOpacity(inwardStep).opacity < 1.f);
+            }
+        }
+    };
+
+    // 1. Original convex pentagon with slanted 3-4-5 edges and axis-aligned closing edge (CCW & CW).
+    const std::vector<pp::BoundaryPoint2D> housePentagonCCW = {
+        {-40.f, -20.f},
+        {40.f, -20.f},
+        {70.f, 20.f},
+        {10.f, 100.f},
+        {-40.f, 100.f},
+    };
+    const std::vector<pp::BoundaryWallCamera> houseExpectedCCW = {
+        {{0.f, -20.f}, {0.f, -1.f}},
+        {{55.f, 0.f}, {0.8f, -0.6f}},
+        {{40.f, 60.f}, {0.8f, 0.6f}},
+        {{-15.f, 100.f}, {0.f, 1.f}},
+        {{-40.f, 40.f}, {-1.f, 0.f}}, // closing edge v4 -> v0
+    };
+    verifyPolygonCameras(housePentagonCCW, houseExpectedCCW);
+
+    // 2. Original concave notched polygon with slanted reflex bay walls and slanted closing edge (CCW & CW).
+    const std::vector<pp::BoundaryPoint2D> notchedCourtyardCCW = {
+        {0.f, 0.f},
+        {240.f, 0.f},
+        {240.f, 160.f},
+        {180.f, 160.f},
+        {120.f, 80.f},
+        {60.f, 160.f},
+        {-120.f, 160.f},
+    };
+    const std::vector<pp::BoundaryWallCamera> notchedExpectedCCW = {
+        {{120.f, 0.f}, {0.f, -1.f}},
+        {{240.f, 80.f}, {1.f, 0.f}},
+        {{210.f, 160.f}, {0.f, 1.f}},
+        {{150.f, 120.f}, {-0.8f, 0.6f}},  // concave notch right wall pointing into exterior bay
+        {{90.f, 120.f}, {0.8f, 0.6f}},    // concave notch left wall pointing into exterior bay
+        {{-30.f, 160.f}, {0.f, 1.f}},
+        {{-60.f, 80.f}, {-0.8f, -0.6f}},  // slanted closing edge v6 -> v0
+    };
+    verifyPolygonCameras(notchedCourtyardCCW, notchedExpectedCCW);
+
+    // 3. Invalid inputs: out-of-range indices, too few vertices, degenerate edges, zero area,
+    //    self-intersection, and non-finite coordinates.
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera(housePentagonCCW, housePentagonCCW.size()));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera(housePentagonCCW, housePentagonCCW.size() + 7));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera(housePentagonCCW, (std::numeric_limits<std::size_t>::max)()));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera(notchedCourtyardCCW, notchedCourtyardCCW.size()));
+
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({}, 0));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}}, 0));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {10.f, 0.f}}, 0));
+
+    // Degenerate selected edge (middle edge and closing wrap edge).
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({
+        {0.f, 0.f}, {20.f, 0.f}, {20.f, 0.f}, {0.f, 20.f},
+    }, 1));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({
+        {0.f, 0.f}, {20.f, 0.f}, {20.f, 20.f}, {0.f, 0.f},
+    }, 3));
+
+    // Zero-area collinear and fold-back polygons, plus self-intersecting bowtie.
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {10.f, 5.f}, {20.f, 10.f}}, 0));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {10.f, 5.f}, {20.f, 10.f}}, 2));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {10.f, 0.f}, {20.f, 0.f}, {15.f, 0.f}}, 0));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {20.f, 20.f}, {20.f, 0.f}, {0.f, 20.f}}, 0));
+
+    // Non-finite vertex coordinates on selected edge and unselected vertex.
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{qnan, 0.f}, {20.f, 0.f}, {0.f, 20.f}}, 0));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {20.f, inf}, {0.f, 20.f}}, 0));
+    PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {20.f, 0.f}, {0.f, -inf}}, 0));
+}
+
 } // namespace
 
 int main() {
@@ -1105,6 +1286,7 @@ int main() {
         testSeams();
         testConcavePolygons();
         testNumericalRobustnessRegressions();
+        testBoundaryWallCamera();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;

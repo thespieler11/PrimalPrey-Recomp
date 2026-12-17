@@ -64,6 +64,11 @@ struct BoundaryWallSample {
     float opacity = 1.f;
 };
 
+struct BoundaryWallCamera {
+    BoundaryPoint2D eye{};
+    BoundaryPoint2D outward{};
+};
+
 namespace detail {
 namespace boundary_fog {
 
@@ -473,6 +478,21 @@ inline float clampPositiveDistanceToFloat(double distance) noexcept {
     return asFloat;
 }
 
+inline float normalizeZeroFloat(float value) noexcept {
+    return (value == 0.f) ? 0.f : value;
+}
+
+inline void floatBracket(double value, float& lo, float& hi) noexcept {
+    const float rounded = static_cast<float>(value);
+    lo = rounded;
+    hi = rounded;
+    if (static_cast<double>(rounded) < value) {
+        hi = std::nextafter(rounded, std::numeric_limits<float>::infinity());
+    } else if (static_cast<double>(rounded) > value) {
+        lo = std::nextafter(rounded, -std::numeric_limits<float>::infinity());
+    }
+}
+
 // Exact-sign signed area via Shewchuk expansion accumulation of triangulated fan terms.
 inline double exactPolygonSignedArea(const std::vector<BoundaryPoint2D>& vertices) {
     const std::size_t n = vertices.size();
@@ -835,6 +855,107 @@ inline BoundaryWallSample evaluateBoundaryWallOpacity(const BoundaryZonePolygon&
         : detail::boundary_fog::smootherstep01(remainingD / widthD);
     sample.opacity = detail::boundary_fog::clampVal(static_cast<float>(opacity), 0.f, 1.f);
     return sample;
+}
+
+inline BoundaryWallCamera boundaryWallCamera(const std::vector<BoundaryPoint2D>& polygon,
+                                             std::size_t edgeIndex) {
+    const BoundaryZonePolygon zone(polygon);
+    const std::vector<BoundaryPoint2D>& vertices = zone.vertices();
+    const std::size_t n = vertices.size();
+    if (edgeIndex >= n) {
+        throw std::invalid_argument("boundary edge index is out of range");
+    }
+
+    const BoundaryPoint2D& a = vertices[edgeIndex];
+    const BoundaryPoint2D& b = vertices[(edgeIndex + 1 == n) ? 0 : (edgeIndex + 1)];
+    const double ax = static_cast<double>(a.x);
+    const double ay = static_cast<double>(a.y);
+    const double bx = static_cast<double>(b.x);
+    const double by = static_cast<double>(b.y);
+    const double dx = bx - ax;
+    const double dy = by - ay;
+    const double edgeLen = std::hypot(dx, dy);
+    if (!(edgeLen > 0.0) || !std::isfinite(edgeLen)) {
+        throw std::invalid_argument("selected boundary edge must be non-degenerate and finite");
+    }
+
+    const double midX = 0.5 * (ax + bx);
+    const double midY = 0.5 * (ay + by);
+    BoundaryPoint2D eye{
+        detail::boundary_fog::normalizeZeroFloat(static_cast<float>(midX)),
+        detail::boundary_fog::normalizeZeroFloat(static_cast<float>(midY))
+    };
+
+    if (!detail::boundary_fog::pointOnSegmentExact(
+            ax, ay, bx, by, static_cast<double>(eye.x), static_cast<double>(eye.y))) {
+        float loX = 0.f;
+        float hiX = 0.f;
+        float loY = 0.f;
+        float hiY = 0.f;
+        detail::boundary_fog::floatBracket(midX, loX, hiX);
+        detail::boundary_fog::floatBracket(midY, loY, hiY);
+        const float xs[2] = {loX, hiX};
+        const float ys[2] = {loY, hiY};
+
+        bool found = false;
+        double bestErr = std::numeric_limits<double>::infinity();
+        BoundaryPoint2D bestEye{};
+        for (int ix = 0; ix < 2; ++ix) {
+            if (ix == 1 && xs[1] == xs[0]) {
+                continue;
+            }
+            for (int iy = 0; iy < 2; ++iy) {
+                if (iy == 1 && ys[1] == ys[0]) {
+                    continue;
+                }
+                const double cx = static_cast<double>(xs[ix]);
+                const double cy = static_cast<double>(ys[iy]);
+                if (!detail::boundary_fog::pointOnSegmentExact(ax, ay, bx, by, cx, cy)) {
+                    continue;
+                }
+                const double err = std::hypot(cx - midX, cy - midY);
+                if (!found || err < bestErr) {
+                    found = true;
+                    bestErr = err;
+                    bestEye = BoundaryPoint2D{
+                        detail::boundary_fog::normalizeZeroFloat(xs[ix]),
+                        detail::boundary_fog::normalizeZeroFloat(ys[iy])
+                    };
+                }
+            }
+        }
+        if (!found) {
+            throw std::invalid_argument("boundary edge midpoint is not representable on the boundary");
+        }
+        eye = bestEye;
+    }
+
+    const BoundaryDistanceSample contact = zone.measureDistance(eye);
+    if (contact.region != BoundaryRegion::Boundary ||
+        contact.signedDistance != 0.f ||
+        contact.boundaryDistance != 0.f) {
+        throw std::invalid_argument("boundary wall camera eye is not classified as boundary");
+    }
+
+    const double signedArea = zone.signedArea();
+    if (!std::isfinite(signedArea) || !(std::abs(signedArea) > 0.0)) {
+        throw std::invalid_argument("zone boundary polygon must have non-zero finite area");
+    }
+
+    const double outwardXD = detail::boundary_fog::clampVal(
+        (signedArea > 0.0) ? (dy / edgeLen) : (-dy / edgeLen), -1.0, 1.0);
+    const double outwardYD = detail::boundary_fog::clampVal(
+        (signedArea > 0.0) ? (-dx / edgeLen) : (dx / edgeLen), -1.0, 1.0);
+    const BoundaryPoint2D outward{
+        detail::boundary_fog::normalizeZeroFloat(static_cast<float>(outwardXD)),
+        detail::boundary_fog::normalizeZeroFloat(static_cast<float>(outwardYD))
+    };
+    if (!std::isfinite(outward.x) || !std::isfinite(outward.y) ||
+        !(std::hypot(static_cast<double>(outward.x), static_cast<double>(outward.y)) > 0.0)) {
+        throw std::invalid_argument("boundary wall outward normal must be finite and unit-length");
+    }
+
+    return BoundaryWallCamera{eye, outward};
 }
 
 inline float evaluateLinearFogOpacity(const FogParams& fog, float viewDistance) {
