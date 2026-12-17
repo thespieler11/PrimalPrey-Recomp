@@ -1,5 +1,16 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-16 Continuous Clear Terrain Sampling for Offline Oblique Edge Fallback (`zone_capture.cpp`; DIAGNOSTIC ONLY)
+Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2145-x64-build,2146-x64-test,20541-20544-x64-still}.run` (all 6 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
+- **Commands (suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**
+  - `2145` build: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+  - `2146` CTest: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+  - `20541`–`20544` stills: `"H:\PP-scratch\native\verify-1215\x64\Release\PreyZoneCapture.exe" "H:\PP-scratch\native\verify-1215\corpus\zones\cretaceous<z>.zon" "H:\PP-scratch\native\verify-1215\stx" "H:\PP-scratch\native\verify-1215\corpus\catalog\Dino.cat" "H:\PP-scratch\native\captures\fog2054-terrain<z>-<m>.png" --scope "H:\PP-scratch\native\verify-1215\scope.txt" --fog-view <m>`
+- **Verified:** x64 Release build `2145` (`4.64s`), CTest `2146` (`0.81s`, `52/52` passed in `0.73s` real excluding `installed_assets`, incl. `11/11` WARP), and diagnostic stills `20541`–`20544` (`fog2054-terrain{13,24}-{edge,interior}.png`; `0.95s`/`0.72s`/`0.89s`/`0.7s`) all exited `0` (`RELEASED`). Continuous clear terrain sampling for offline oblique edge fallback selected `-28°` on both `terrain13` and `terrain24` (`oblique_outward_fallback`, `heading_yaw_deg=-28.0000`, `heading_outward_dot=0.8829`, `edge_index=192`, `peripheral_clear_rays=6`, `peripheral_clear_samples=16`), yielding `17.07%` `edge` depth (`157321/921600`, vs `7.88%` in `2053`); `interior` remained `63.94%` (`589244/921600`) with PNG hashes identical to `2053`.
+- **Not verified:** Diagnostic only; no real collision or original values confirmed; no PNG visual inspection; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Usage `91%`, continuous clear terrain sampling attribution (`zone_capture.cpp`), and `interior` PNG hash identity to `2053` recorded from Codex handoff; all 6 `.run` logs, `2146-x64-test.out`, and `20541`–`20544-x64-still.out` read directly without running commands, reading `.err` logs, reading `zone_capture.cpp`, hashing PNGs, or inspecting PNGs.
+- **Next:** Confirm real collision and original values.
+
 ## 2026-12-16 Offline Straight-Outward Preference & 22° Fallback (`zone_capture.cpp`; DIAGNOSTIC ONLY)
 Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2139-x64-build,2141-x64-build,2142-x64-test,20521-20524-x64-still,2143-x64-build,2144-x64-test,20531-20534-x64-still}.run` (all 13 `NOT_GAMING`, `ACQUIRED`, `RELEASED`; `2139` `Exit=1`, other 12 `Exit=0`).
 - **Commands (`<p>` in `{2052,2053}`; suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**

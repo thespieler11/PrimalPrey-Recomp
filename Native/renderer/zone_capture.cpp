@@ -4016,8 +4016,9 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
             constexpr double kObliqueYawStepDeg = 2.0;
             constexpr double kMinClearVisibility = 0.15;
             constexpr double kTargetObliqueCoverage = 0.18; // targets ~20% rendered terrain
-            constexpr std::size_t kMinObliqueClearRays = 2u;
-            constexpr std::size_t kMinObliqueClearSamples = 4u;
+            constexpr double kMinObliqueClearCoverage = 0.12;
+            constexpr std::size_t kMinObliqueClearRays = 5u;
+            constexpr std::size_t kMinObliqueClearSamples = 12u;
             constexpr double kMinObliqueVisScore = 0.20;
 
             const double tanHalfFovX = std::tan(halfFovXRad);
@@ -4180,6 +4181,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                         }
 
                         double coveredHeightSum = 0.0;
+                        double clearCoveredHeightSum = 0.0;
                         std::size_t leftClearRays = 0u;
                         std::size_t rightClearRays = 0u;
                         std::size_t totalClearSamples = 0u;
@@ -4214,9 +4216,11 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                             }
 
                             bool haveTerrainOnRay = false;
+                            bool prevSampleWasTerrain = false;
                             bool prevSampleWasInteriorTerrain = false;
-                            double rayMinNdcY = std::numeric_limits<double>::infinity();
                             double rayMaxNdcY = -std::numeric_limits<double>::infinity();
+                            double rayCoveredHeight = 0.0;
+                            double rayClearCoveredHeight = 0.0;
                             double rayVisSum = 0.0;
                             std::size_t rayClearSamples = 0u;
 
@@ -4230,6 +4234,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                 const float fpx = static_cast<float>(px);
                                 const float fpz = static_cast<float>(pz);
                                 if (!std::isfinite(fpx) || !std::isfinite(fpz)) {
+                                    prevSampleWasTerrain = false;
                                     prevSampleWasInteriorTerrain = false;
                                     continue;
                                 }
@@ -4237,6 +4242,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                 const TerrainSurfaceSample surf = probeVisibleSurfaceFast(px, pz);
                                 if (!surf.hasFace || !std::isfinite(surf.y) ||
                                     !std::isfinite(static_cast<float>(surf.y))) {
+                                    prevSampleWasTerrain = false;
                                     prevSampleWasInteriorTerrain = false;
                                     continue;
                                 }
@@ -4247,6 +4253,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                 if (!std::isfinite(clip.x) || !std::isfinite(clip.y) ||
                                     !std::isfinite(clip.z) || !std::isfinite(clip.w) ||
                                     !(clip.w > 0.f) || clip.z < 0.f || clip.z > clip.w) {
+                                    prevSampleWasTerrain = false;
                                     prevSampleWasInteriorTerrain = false;
                                     continue;
                                 }
@@ -4257,6 +4264,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                     static_cast<double>(clip.y) / static_cast<double>(clip.w);
                                 if (!std::isfinite(ndcX) || !std::isfinite(ndcY) ||
                                     std::abs(ndcX) > 1.0) {
+                                    prevSampleWasTerrain = false;
                                     prevSampleWasInteriorTerrain = false;
                                     continue;
                                 }
@@ -4266,6 +4274,10 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                     ? std::min(1.0, std::max(-1.0, rayMaxNdcY))
                                     : -1.0;
                                 const double currTop = std::min(1.0, std::max(-1.0, ndcY));
+                                if (prevSampleWasTerrain &&
+                                    ndcY > rayMaxNdcY && currTop > prevTop) {
+                                    rayCoveredHeight += (currTop - prevTop) * 0.5;
+                                }
                                 if (prevSampleWasInteriorTerrain &&
                                     ndcY > rayMaxNdcY && currTop > prevTop) {
                                     deltaY = currTop - prevTop;
@@ -4275,13 +4287,12 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                      (!haveTerrainOnRay || ndcY > rayMaxNdcY)) ||
                                     (prevSampleWasInteriorTerrain && deltaY > 0.0);
                                 if (!haveTerrainOnRay) {
-                                    rayMinNdcY = ndcY;
                                     rayMaxNdcY = ndcY;
                                     haveTerrainOnRay = true;
                                 } else {
-                                    rayMinNdcY = std::min(rayMinNdcY, ndcY);
                                     rayMaxNdcY = std::max(rayMaxNdcY, ndcY);
                                 }
+                                prevSampleWasTerrain = true;
 
                                 if (static_cast<double>(clip.w) >= origFogEnd) {
                                     prevSampleWasInteriorTerrain = false;
@@ -4320,17 +4331,15 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                         0.0, std::min(1.0, (1.0 - std::abs(currTop)) / 0.20));
                                     const double yWeight = 0.5 + 0.5 * yMargin;
                                     rayVisSum += (deltaY + 0.025) * vis * dryWeight * yWeight;
+                                    rayClearCoveredHeight += deltaY * 0.5;
                                     ++rayClearSamples;
                                     ++totalClearSamples;
                                     minClearDist = std::min(minClearDist, r);
                                 }
                             }
 
-                            if (haveTerrainOnRay && rayMaxNdcY > -1.0 && rayMinNdcY < 1.0) {
-                                const double visMinY = std::max(-1.0, rayMinNdcY);
-                                const double visMaxY = std::min(1.0, rayMaxNdcY);
-                                coveredHeightSum += std::max(0.0, visMaxY - visMinY) * 0.5;
-                            }
+                            coveredHeightSum += rayCoveredHeight;
+                            clearCoveredHeightSum += rayClearCoveredHeight;
                             if (rayClearSamples > 0u && rayVisSum > 0.0) {
                                 if (colIsRight[ic]) {
                                     ++rightClearRays;
@@ -4346,6 +4355,8 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                         const double totalVis = leftVisScore + rightVisScore;
                         const double estCoverage =
                             coveredHeightSum / static_cast<double>(kObliqueCols);
+                        const double estClearCoverage =
+                            clearCoveredHeightSum / static_cast<double>(kObliqueCols);
                         if (totalClearRays == 0u || totalClearSamples == 0u || !(totalVis > 0.0)) {
                             continue;
                         }
@@ -4391,6 +4402,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                         const bool meetsPrimaryTarget =
                             centerClearsFog &&
                             estCoverage >= kTargetObliqueCoverage &&
+                            estClearCoverage >= kMinObliqueClearCoverage &&
                             totalClearRays >= kMinObliqueClearRays &&
                             totalClearSamples >= kMinObliqueClearSamples &&
                             totalVis >= kMinObliqueVisScore;
