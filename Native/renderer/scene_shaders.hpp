@@ -328,6 +328,73 @@ float applyBoundaryHorizonTransition(float distanceFogFactor) {
     return lerp(distanceFogFactor, smoothTail, tightClipWeight);
 }
 
+float2 applyBoundaryTerrainHorizonTransition(float distanceFogFactor) {
+    // Perspective-aware C2 horizon blend for tight-clip terrain (fogEnd near farClip):
+    // maps linear depth progress u in [0, 1] into reciprocal-depth (screen-space linear)
+    // progress s = u / (r + (1 - r) * u) where r = z0 / z1, then applies the unique monotonic
+    // C2 quintic matching incoming value, slope, and curvature at f = 0.52 while landing at
+    // full stock fog (1.0) with zero 1st and 2nd derivatives at f = 0.99 (eliminating Mach-band
+    // curvature kinks). Returns (adjustedFogFactor, perceptualLinearBlendWeight) so high-contrast
+    // dark-terrain-to-bright-fog transitions avoid sRGB gamma darkening near the horizon while
+    // keeping f <= 0.52, guarded passes, raw stock farClip < fogEnd, wide-margin passes
+    // (farMargin >= 0.25), and water shaders unchanged.
+    if (gBoundaryFlags.z != 0u || gFogParams.z <= 0.5f ||
+        !(gFogParams.y > 0.0f) || !(gBoundaryParams.x > 0.0f)) {
+        return float2(distanceFogFactor, 0.0f);
+    }
+    if (!(distanceFogFactor > 0.52f) || distanceFogFactor >= 1.0f) {
+        return float2(distanceFogFactor, 0.0f);
+    }
+    float linearAtFarClip = (gBoundaryParams.x - gFogParams.x) * gFogParams.y;
+    if (!(linearAtFarClip >= 0.99999f)) {
+        return float2(distanceFogFactor, 0.0f);
+    }
+    float farMargin = max(0.0f, linearAtFarClip - 1.0f);
+    if (farMargin >= 0.25f) {
+        return float2(distanceFogFactor, 0.0f);
+    }
+    float tightClipWeight = 1.0f - smootherstep01(farMargin * 4.0f);
+    float u = saturate((distanceFogFactor - 0.52f) / 0.47f);
+    float fogSpan = 1.0f / gFogParams.y;
+    float z0 = gFogParams.x + 0.52f * fogSpan;
+    float z1 = gFogParams.x + 0.99f * fogSpan;
+    float r = (z1 > 0.0f && !isinf(z1)) ? clamp(z0 / z1, 0.52f, 1.0f) : 1.0f;
+    float s = saturate(u / (r + (1.0f - r) * u));
+    float oneMinusS = 1.0f - s;
+    float m0 = (0.47f / 0.48f) * r;
+    float c0 = 2.0f * m0 * (1.0f - r);
+    float b = 3.0f - m0;
+    float c = 6.0f - 3.0f * m0 - 0.5f * c0;
+    float y = 1.0f - oneMinusS * oneMinusS * oneMinusS * (1.0f + s * (b + c * s));
+    float smoothTail = saturate(0.52f + 0.48f * y);
+    float blendedFog = lerp(distanceFogFactor, smoothTail, tightClipWeight);
+    float perceptualBlend = tightClipWeight * smootherstep01(s);
+    return float2(blendedFog, perceptualBlend);
+}
+
+float3 applyBoundaryTerrainFog(float3 rgb,
+                               float distanceFogFactor,
+                               float extraFogFactor,
+                               bool forceFog,
+                               float perceptualHorizonBlend) {
+    float fogFactor = distanceFogFactor;
+    if (forceFog) {
+        fogFactor = max(fogFactor, extraFogFactor);
+    }
+    if (gFogParams.z > 0.5f || forceFog) {
+        float f = saturate(fogFactor);
+        float3 srgbFogged = lerp(rgb, gFogColor.rgb, f);
+        if (perceptualHorizonBlend > 0.0f && f > 0.0f && f < 1.0f) {
+            float3 srcClamped = max(rgb, float3(0.0f, 0.0f, 0.0f));
+            float3 fogClamped = max(gFogColor.rgb, float3(0.0f, 0.0f, 0.0f));
+            float3 linFogged = sqrt(lerp(srcClamped * srcClamped, fogClamped * fogClamped, f));
+            return lerp(srgbFogged, linFogged, saturate(perceptualHorizonBlend));
+        }
+        return srgbFogged;
+    }
+    return rgb;
+}
+
 float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     float4 texel = gTexture.Sample(gSampler, input.uv);
     bool boundaryEnabled = (gBoundaryFlags.x != 0u);
@@ -336,16 +403,20 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     }
     float4 outColor = shadeSceneColor(texel, input.color);
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    float perceptualHorizonBlend = 0.0f;
     if (boundaryEnabled) {
         distanceFogFactor = applyFarClipSeamGuard(distanceFogFactor, input.fogDepth);
-        distanceFogFactor = applyBoundaryHorizonTransition(distanceFogFactor);
+        float2 horizonFog = applyBoundaryTerrainHorizonTransition(distanceFogFactor);
+        distanceFogFactor = horizonFog.x;
+        perceptualHorizonBlend = horizonFog.y;
     }
     float wallOpacity = 0.0f;
     [branch]
     if (boundaryEnabled && distanceFogFactor < 1.0f) {
         wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ, input.fogDepth);
     }
-    outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled);
+    outColor.rgb = applyBoundaryTerrainFog(
+        outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled, perceptualHorizonBlend);
     return outColor;
 }
 )HLSL"
