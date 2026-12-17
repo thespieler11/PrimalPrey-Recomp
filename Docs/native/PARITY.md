@@ -1,5 +1,13 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-16 Offline PNG Camera Vertical Mesh Preference & Fallback (a885cfa)
+Usage **91%** to **91%**; parallel Neon `204734` (script review: no verified fog distances in `weather.sss`, `Missions.sss`, `no_fog.sss`) and `204737` (still camera). Logs: `H:\PP-scratch\native\verify-1215\{2058-x64-build,2059-x64-test}.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
+- **Commands:** Build (`2058`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; Test (`2059`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
+- **Verified:** `a885cfa` (`Native/renderer/zone_capture.cpp`, offline PNG camera vertical mesh preference and explicit fallback), x64 Release build (`2058`: `Exit=0`, `4.34s`, `RELEASED`) and CTest excluding `installed_assets` (`2059`: `Exit=0`, `0.83s`, `52/52` passed, `RELEASED`).
+- **Not verified:** No PNGs (wrapper forbids `.exe`); no collision or fog parity; no verified fog distances in `weather.sss`, `Missions.sss`, or `no_fog.sss`; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Exact commands, exit codes, durations, and `RELEASED` state read from `2058`/`2059` `.run` logs; commit `a885cfa` (`Native/renderer/zone_capture.cpp`), `52/52` pass count, parallel Neon `204734`/`204737` findings, wrapper no-exe restriction / no PNGs, and usage `91%` to `91%` from Codex handoff without running commands or reading `.out`/`.err` logs.
+- **Next:** Authorized capture validation.
+
 ## 2026-12-16 Offline Edge Contact Stills Verification (b37145e)
 Usage **91%** to **91%**; parallel Neon `203515` (camera) and `203517` (source review), `204404` capture blocked by worker no-exe permission (no bypass). Logs: `H:\PP-scratch\native\verify-1215\{2044-x64-build,2045-x64-test}.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
 - **Commands:** Build (`2044`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; Test (`2045`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
