@@ -1,5 +1,13 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 D3D11 Projected Horizon Parameter (57d6bd1)
+Usage **91%** start/end; Neon `201114` production, `201117` review. Logs: `2011-x64-build.run`, `2012-x64-test.run` (both `RELEASED`).
+- **Verified:** `57d6bd1` D3D11 projected horizon optional parameter in `d3d11.cpp`/`.hpp` and `scene_shaders.hpp`; x64 Release build exit 0 (`"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`); CTest `boundary_render_synthetic` 1/1, 11/11 WARP checks (`"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`).
+- **Not verified:** Shifted horizon pixels or camera integration; no captures. **Assumption:** Callers default midpoint.
+- **Next:** Verify projected horizon independently.
+
+---
+
 ## 2026-12-16 Numerical Review
 Usage **91%** start/latest; no builds, tests, or captures. Prior Neon reviews: `agy-20261216-195006` and `195009`.
 - **Verified:** Codex PowerShell arithmetic: `S(2^-24) = 2.11758217880914e-21`, `1 - S` rounds to `1`, `S` times float `1e38` is `2.11758211110701e17`, and `1e200 * 5e199` overflows `double`; `native/renderer/d3d11.cpp:863` passes `blendFactor` to the sky path (`skyConstants.fogColorBlend`).

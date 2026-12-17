@@ -1,5 +1,11 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## D3D11 Projected Horizon Verification (`57d6bd1`) | 2026-12-16 (x64 Release)
+- **Commands (`2011-x64-build.run`, `2012-x64-test.run`)**: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false` (exit `0`, `3.99s`, `RELEASED`); `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V` (exit `0`, `0.21s`, `RELEASED`).
+- **Verified**: `57d6bd1` D3D11 projected horizon optional parameter in `d3d11.cpp/.hpp` and `scene_shaders.hpp`; x64 Release build exit `0`; CTest `boundary_render_synthetic` `1/1` (`11/11` WARP checks); both `RELEASED`; usage `91%` start/end; Neon `201114` production / `201117` review.
+- **Not verified / Assumptions**: Shifted horizon pixels or camera integration (no captures); assumes callers default to midpoint.
+- **Next**: Verify projected horizon independently.
+
 ## Cross-Config Verification (`6402b2b`) | 2026-12-16 (Win32 Release & x64 Debug)
 
 - **Commands (`D`=`H:\PP-scratch\native\verify-1215\ARCH`, run by Codex)**: `cmake --build D --config C --target T -j 8`; `ctest --test-dir D -C C -R ^boundary_ -j 2 --output-on-failure`. Logs: `D\cmake-1943.log`, `D\ctest-1943.log`. All 4 locks released; usage `91%` start/latest; no captures.
