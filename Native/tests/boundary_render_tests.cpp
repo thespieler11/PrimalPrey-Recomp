@@ -98,8 +98,9 @@ float smoothstep01(float x) noexcept {
 Rgb8 expectedBoundarySkyRgb(const std::array<float, 3>& fogColor,
                             const std::array<float, 3>& zenithColor,
                             float viewBlendFactor,
-                            float normalizedViewportY) noexcept {
-    const float vertical = smoothstep01(1.f - 2.f * normalizedViewportY);
+                            float normalizedViewportY,
+                            float horizonY = 0.5f) noexcept {
+    const float vertical = smoothstep01(2.f * (horizonY - normalizedViewportY));
     const float skyWeight = std::clamp(viewBlendFactor * vertical, 0.f, 1.f);
     Rgb8 out{};
     for (std::size_t c = 0u; c < 3u; ++c) {
@@ -340,6 +341,19 @@ public:
     HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
                             const std::array<float, 3>& zenith) noexcept {
         return renderer_.drawBoundarySky(target, zenith);
+    }
+
+    HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float horizonY) noexcept {
+        return renderer_.drawBoundarySky(target, zenith, horizonY);
+    }
+
+    HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float pitchRadians,
+                            float verticalFovRadians) noexcept {
+        return renderer_.drawBoundarySky(target, zenith, pitchRadians, verticalFovRadians);
     }
 
     FrameReadback readback() {
@@ -1584,6 +1598,134 @@ void testBoundarySkyPixelMathAndSubViewport(WarpHarness& harness) {
             BR_REQUIRE(actual[3] == 255u);
         }
     }
+
+    const Rgb8 solidZenithRgb = expectedFoggedRgb(kGeomRgb, kSkyZenithColor, 1.f);
+    auto renderInteriorSkyWithHorizon = [&](float horizonY, const char* label) {
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, horizonY), label);
+        return harness.readback();
+    };
+    auto renderInteriorSkyWithPitchFov = [&](float pitchRadians,
+                                             float verticalFovRadians,
+                                             const char* label) {
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, pitchRadians, verticalFovRadians),
+                      label);
+        return harness.readback();
+    };
+    const float halfPiF = static_cast<float>(kPi * 0.5);
+    const float atanHalfF = static_cast<float>(std::atan(0.5));
+
+    // 5. Shifted normalized horizons (0.25 and 0.75) shift the smoothstep band and fog floor,
+    // and the pitch/FOV overload matches them for pitch = -/+atan(0.5) with vertical FOV = pi/2.
+    {
+        const std::array<std::uint32_t, 9> rows025{{0u, 16u, 32u, 48u, 63u, 64u, 128u, 192u, 255u}};
+        const FrameReadback frame = renderInteriorSkyWithHorizon(0.25f, "drawBoundarySky(horizon=0.25)");
+        for (std::uint32_t py : rows025) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, normY, 0.25f);
+            const int tol = (py >= 64u) ? 2 : 3;
+            for (std::uint32_t px : std::array<std::uint32_t, 3>{{8u, 128u, 248u}}) {
+                const Rgba8 actual = frame.pixel(px, py);
+                BR_EXPECT_RGB(actual, expected, tol,
+                              "sky horizon=0.25 px=" + std::to_string(px) + " py=" + std::to_string(py));
+                BR_REQUIRE(actual[3] == 255u);
+            }
+        }
+        BR_REQUIRE(frame.pixel(128u, 0u)[1] > solidZenithRgb[1] + 40);
+        BR_REQUIRE(frame.pixel(128u, 0u)[1] + 40 < solidFogRgb[1]);
+        BR_REQUIRE(frame.pixel(128u, 0u)[1] + 30 < frame.pixel(128u, 32u)[1]);
+        BR_EXPECT_RGB(frame.pixel(128u, 64u), solidFogRgb, 2, "sky horizon=0.25 row 64 solid fog");
+        BR_EXPECT_RGB(frame.pixel(128u, 128u), solidFogRgb, 2, "sky horizon=0.25 row 128 solid fog");
+        BR_EXPECT_RGB(frame.pixel(128u, 255u), solidFogRgb, 2, "sky horizon=0.25 row 255 solid fog");
+
+        const FrameReadback pitchFrame = renderInteriorSkyWithPitchFov(
+            -atanHalfF, halfPiF, "drawBoundarySky(pitch=-atan(0.5), fov=pi/2)");
+        for (std::uint32_t py : rows025) {
+            for (std::uint32_t px : std::array<std::uint32_t, 3>{{8u, 128u, 248u}}) {
+                const Rgba8 ref = frame.pixel(px, py);
+                const Rgba8 actual = pitchFrame.pixel(px, py);
+                BR_EXPECT_RGB(actual, (Rgb8{ref[0], ref[1], ref[2]}), 1,
+                              "sky pitch=-atan(0.5) vs horizon=0.25 px=" + std::to_string(px) +
+                                  " py=" + std::to_string(py));
+                BR_REQUIRE(actual[3] == 255u);
+            }
+        }
+    }
+    {
+        const std::array<std::uint32_t, 9> rows075{{0u, 32u, 63u, 64u, 128u, 160u, 191u, 192u, 255u}};
+        const FrameReadback frame = renderInteriorSkyWithHorizon(0.75f, "drawBoundarySky(horizon=0.75)");
+        for (std::uint32_t py : rows075) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, normY, 0.75f);
+            const int tol = (py <= 63u || py >= 192u) ? 2 : 3;
+            for (std::uint32_t px : std::array<std::uint32_t, 3>{{8u, 128u, 248u}}) {
+                const Rgba8 actual = frame.pixel(px, py);
+                BR_EXPECT_RGB(actual, expected, tol,
+                              "sky horizon=0.75 px=" + std::to_string(px) + " py=" + std::to_string(py));
+                BR_REQUIRE(actual[3] == 255u);
+            }
+        }
+        BR_EXPECT_RGB(frame.pixel(128u, 0u), solidZenithRgb, 2, "sky horizon=0.75 top solid zenith");
+        BR_EXPECT_RGB(frame.pixel(128u, 63u), solidZenithRgb, 2, "sky horizon=0.75 row 63 solid zenith");
+        BR_REQUIRE(frame.pixel(128u, 128u)[1] > solidZenithRgb[1] + 40);
+        BR_REQUIRE(frame.pixel(128u, 128u)[1] + 40 < solidFogRgb[1]);
+        BR_REQUIRE(frame.pixel(128u, 128u)[1] + 30 < frame.pixel(128u, 160u)[1]);
+        BR_EXPECT_RGB(frame.pixel(128u, 192u), solidFogRgb, 2, "sky horizon=0.75 row 192 solid fog");
+        BR_EXPECT_RGB(frame.pixel(128u, 255u), solidFogRgb, 2, "sky horizon=0.75 row 255 solid fog");
+
+        const FrameReadback pitchFrame = renderInteriorSkyWithPitchFov(
+            atanHalfF, halfPiF, "drawBoundarySky(pitch=+atan(0.5), fov=pi/2)");
+        for (std::uint32_t py : rows075) {
+            for (std::uint32_t px : std::array<std::uint32_t, 3>{{8u, 128u, 248u}}) {
+                const Rgba8 ref = frame.pixel(px, py);
+                const Rgba8 actual = pitchFrame.pixel(px, py);
+                BR_EXPECT_RGB(actual, (Rgb8{ref[0], ref[1], ref[2]}), 1,
+                              "sky pitch=+atan(0.5) vs horizon=0.75 px=" + std::to_string(px) +
+                                  " py=" + std::to_string(py));
+                BR_REQUIRE(actual[3] == 255u);
+            }
+        }
+    }
+
+    // 6. Offscreen horizons (< 0 above top, > 1 below bottom) are accepted without clamping horizonY.
+    {
+        const FrameReadback frame = renderInteriorSkyWithHorizon(-0.25f, "drawBoundarySky(horizon=-0.25)");
+        for (std::uint32_t py : std::array<std::uint32_t, 5>{{0u, 64u, 128u, 192u, 255u}}) {
+            const Rgba8 actual = frame.pixel(128u, py);
+            BR_EXPECT_RGB(actual, solidFogRgb, 2, "sky offscreen horizon=-0.25 py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+        }
+    }
+    {
+        const FrameReadback frame = renderInteriorSkyWithHorizon(1.25f, "drawBoundarySky(horizon=1.25)");
+        for (std::uint32_t py : std::array<std::uint32_t, 6>{{0u, 64u, 128u, 191u, 224u, 255u}}) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, normY, 1.25f);
+            const int tol = (py <= 191u) ? 2 : 3;
+            const Rgba8 actual = frame.pixel(128u, py);
+            BR_EXPECT_RGB(actual, expected, tol, "sky offscreen horizon=1.25 py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+        }
+        BR_EXPECT_RGB(frame.pixel(128u, 0u), solidZenithRgb, 2, "sky offscreen horizon=1.25 top zenith");
+        BR_EXPECT_RGB(frame.pixel(128u, 191u), solidZenithRgb, 2, "sky offscreen horizon=1.25 row 191 zenith");
+        BR_REQUIRE(frame.pixel(128u, 255u)[1] > solidZenithRgb[1] + 40);
+        BR_REQUIRE(frame.pixel(128u, 255u)[1] + 40 < solidFogRgb[1]);
+    }
+    {
+        const FrameReadback frame = renderInteriorSkyWithHorizon(1.75f, "drawBoundarySky(horizon=1.75)");
+        for (std::uint32_t py : std::array<std::uint32_t, 5>{{0u, 64u, 128u, 192u, 255u}}) {
+            const Rgba8 actual = frame.pixel(128u, py);
+            BR_EXPECT_RGB(actual, solidZenithRgb, 2, "sky offscreen horizon=1.75 py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+        }
+    }
 }
 
 void testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain(WarpHarness& harness) {
@@ -1697,6 +1839,8 @@ void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
     const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
     const float nanVal = std::numeric_limits<float>::quiet_NaN();
     const float infVal = std::numeric_limits<float>::infinity();
+    const float piF = static_cast<float>(kPi);
+    const float halfPiF = static_cast<float>(kPi * 0.5);
 
     pp::d3d11::OffscreenPassTarget validTarget = harness.makeBaseTarget();
     validTarget.boundaryFog = &policy;
@@ -1706,6 +1850,7 @@ void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
     {
         pp::d3d11::D3D11Renderer uninit;
         BR_REQUIRE(FAILED(uninit.drawBoundarySky(validTarget, kSkyZenithColor)));
+        BR_REQUIRE(uninit.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, halfPiF) == E_UNEXPECTED);
     }
 
     harness.clear();
@@ -1742,6 +1887,34 @@ void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
         BR_REQUIRE(harness.drawBoundarySky(validTarget, {infVal, 0.5f, 0.5f}) == E_INVALIDARG);
     }
 
+    // Non-finite horizonY.
+    {
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, nanVal) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, infVal) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, -infVal) == E_INVALIDARG);
+    }
+
+    // Invalid pitch or vertical FOV for the pitch/FOV overload.
+    {
+        // Invalid pitch: non-finite or |pitch| >= pi/2.
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, nanVal, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, infVal, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, -infVal, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, halfPiF, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, -halfPiF, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 2.f, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, -2.f, halfPiF) == E_INVALIDARG);
+
+        // Invalid vertical FOV: non-finite, <= 0, or >= pi.
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, nanVal) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, infVal) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, -infVal) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, 0.f) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, -0.5f) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, piF) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(validTarget, kSkyZenithColor, 0.f, 3.5f) == E_INVALIDARG);
+    }
+
     // Invalid viewports.
     {
         pp::d3d11::OffscreenPassTarget t = validTarget;
@@ -1768,6 +1941,11 @@ void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
         const Rgba8 center = frame.pixel(kWidth / 2u, kHeight / 2u);
         BR_EXPECT_RGB(center, kClearRgb, 2, "invalid sky calls leave color target untouched");
         BR_REQUIRE(center[3] == 0u);
+        for (std::uint32_t py : std::array<std::uint32_t, 2>{{0u, 255u}}) {
+            const Rgba8 sample = frame.pixel(128u, py);
+            BR_EXPECT_RGB(sample, kClearRgb, 2, "invalid sky calls leave edge untouched py=" + std::to_string(py));
+            BR_REQUIRE(sample[3] == 0u);
+        }
     }
 
     // Valid normalized boundary zeniths [0, 1] still succeed afterward on the same renderer.
@@ -1776,6 +1954,18 @@ void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
     const FrameReadback afterValid = harness.readback();
     BR_EXPECT_RGB(afterValid.pixel(128u, 0u), (Rgb8{255u, 255u, 255u}), 2, "valid white zenith top pixel");
     BR_REQUIRE(afterValid.pixel(128u, 0u)[3] == 255u);
+
+    // Non-finite horizonY and invalid pitch/FOV after a valid draw must also reject before any render target writes.
+    BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}, nanVal) == E_INVALIDARG);
+    BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}, infVal) == E_INVALIDARG);
+    BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}, -infVal) == E_INVALIDARG);
+    BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}, halfPiF, halfPiF) == E_INVALIDARG);
+    BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}, 0.f, 0.f) == E_INVALIDARG);
+    BR_REQUIRE(harness.drawBoundarySky(validTarget, {0.f, 0.f, 0.f}, 0.f, piF) == E_INVALIDARG);
+    const FrameReadback afterNonFinite = harness.readback();
+    BR_EXPECT_RGB(afterNonFinite.pixel(128u, 0u), (Rgb8{255u, 255u, 255u}), 2,
+                  "non-finite horizonY leaves prior sky untouched");
+    BR_REQUIRE(afterNonFinite.pixel(128u, 0u)[3] == 255u);
 }
 
 } // namespace
