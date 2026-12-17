@@ -107,7 +107,25 @@ float smootherstep01(float t) {
     return saturate(t * t * t * (t * (6.0f * t - 15.0f) + 10.0f));
 }
 
-float evaluateBoundaryWallOpacity(float2 p) {
+float evaluateEffectiveWallFadeWidth(float wallFadeWidth, float fogDepth) {
+    if (!(wallFadeWidth > 0.0f) || isinf(wallFadeWidth)) {
+        return wallFadeWidth;
+    }
+    // Scale the minimum perimeter fade width with camera depth so distant hills soften
+    // continuously in screen space while preserving the near-distance wallFadeWidth floor
+    // and keeping policies whose configured width already exceeds the angular band unchanged.
+    float depth = (fogDepth > 0.0f && !isinf(fogDepth)) ? fogDepth : 0.0f;
+    float distanceFadeWidth = depth * 0.16f;
+    float blendRadius = wallFadeWidth * 0.14f;
+    float gap = abs(wallFadeWidth - distanceFadeWidth);
+    if (!(blendRadius > 0.0f) || gap >= blendRadius) {
+        return max(wallFadeWidth, distanceFadeWidth);
+    }
+    float h = (blendRadius - gap) / blendRadius;
+    return max(wallFadeWidth, distanceFadeWidth) + 0.25f * blendRadius * h * h;
+}
+
+float evaluateBoundaryWallOpacity(float2 p, float fogDepth) {
     if (p.x < gBoundaryBounds.x || p.x > gBoundaryBounds.z ||
         p.y < gBoundaryBounds.y || p.y > gBoundaryBounds.w) {
         return 1.0f;
@@ -166,15 +184,15 @@ float evaluateBoundaryWallOpacity(float2 p) {
         return 1.0f;
     }
 
-    float wallFadeWidth = gBoundaryParams.y;
-    if (!(wallFadeWidth > 0.0f) || minDist >= wallFadeWidth) {
+    float effectiveWallFadeWidth = evaluateEffectiveWallFadeWidth(gBoundaryParams.y, fogDepth);
+    if (!(effectiveWallFadeWidth > 0.0f) || minDist >= effectiveWallFadeWidth) {
         return 0.0f;
     }
-    if (isinf(wallFadeWidth)) {
+    if (isinf(effectiveWallFadeWidth)) {
         return 1.0f;
     }
 
-    float remaining = (wallFadeWidth - minDist) / wallFadeWidth;
+    float remaining = (effectiveWallFadeWidth - minDist) / effectiveWallFadeWidth;
     return smootherstep01(remaining);
 }
 
@@ -257,7 +275,7 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     float wallOpacity = 0.0f;
     [branch]
     if (boundaryEnabled && distanceFogFactor < 1.0f) {
-        wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ);
+        wallOpacity = evaluateBoundaryWallOpacity(input.worldXZ, input.fogDepth);
     }
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled);
     return outColor;

@@ -67,8 +67,9 @@ constexpr double kPi = 3.14159265358979323846;
 // PNG composition in --fog-view modes (approximations only; not authentic game fog or walls).
 constexpr std::array<float, 3> kIllustrativeFogColor{0.80f, 0.86f, 0.92f};
 constexpr std::array<float, 3> kIllustrativeSkyZenith{0.34f, 0.58f, 0.88f};
-// Narrow perimeter fade band for both --fog-view modes so inward foreground stays visible
-// while preserving the opaque boundary perimeter, camera, and distance fog ranges.
+// Narrow near-distance perimeter fade floor for both --fog-view modes so inward foreground
+// stays visible while PSBoundaryScene widens the perimeter fade continuously with camera depth
+// on distant hills, preserving the opaque boundary perimeter, camera, and distance fog ranges.
 constexpr double kIllustrativeWallFadeRatio = 0.01;
 // Preserve the wider framing fade ratio for offline camera placement/scoring so narrowing
 // kIllustrativeWallFadeRatio for still rendering keeps original camera framing unchanged.

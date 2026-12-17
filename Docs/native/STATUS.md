@@ -1,5 +1,18 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Depth-Scaled Illustrative Perimeter Fade (`scene_shaders.hpp`; DIAGNOSTIC ONLY)
+Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2137-x64-build,2138-x64-test,20511-20514-x64-still}.run` (all 6 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
+- **Commands (suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**
+  - `2137` build: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+  - `2138` CTest: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+  - `20511`–`20514` stills: `"H:\PP-scratch\native\verify-1215\x64\Release\PreyZoneCapture.exe" "H:\PP-scratch\native\verify-1215\corpus\zones\cretaceous<z>.zon" "H:\PP-scratch\native\verify-1215\stx" "H:\PP-scratch\native\verify-1215\corpus\catalog\Dino.cat" "H:\PP-scratch\native\captures\fog2051-terrain<z>-<m>.png" --scope "H:\PP-scratch\native\verify-1215\scope.txt" --fog-view <m>`
+- **Verified:** Depth-scaled illustrative perimeter fade in `Native/renderer/scene_shaders.hpp` (`evaluateEffectiveWallFadeWidth`, lines 110–126, called from `evaluateBoundaryWallOpacity` at line 187 with `fogDepth` from `PSBoundaryScene` line 278): x64 Release build `2137` (`7.06s`), CTest `2138` (`1.11s`, `52/52` passed in `1.03s` real excluding `installed_assets`, incl. `11/11` WARP), and diagnostic stills `20511`–`20514` (`fog2051-terrain{13,24}-{edge,interior}.png`; `0.78s`, `0.72s`, `0.64s`, `0.68s`) all exited `0` (`RELEASED`).
+- **Not verified:** Diagnostic stills only; original values and collision loop unverified; no PNG visual inspection; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Usage `91%` recorded from Codex handoff; `2137`/`2138`/`20511`–`20514` `.run` logs, `2138-x64-test.out`, `20511`–`20514-x64-still.out`, and `Native/renderer/scene_shaders.hpp:110-126,187,278` read directly without running commands, reading `.err` logs, or inspecting PNGs.
+- **Next:** Verify original values and collision loop.
+
+---
+
 ## 2026-12-16 Illustrative Wall-Fade Width Ratio (`zone_capture.cpp`, `0.20` to `0.01`; DIAGNOSTIC ONLY)
 Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2131-x64-build,2132-x64-test,20491-20494-x64-still,2135-x64-build,2136-x64-test,20501-20504-x64-still}.run` (all 12 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
 - **Commands (`<p>` in `{2049,2050}`; suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**
