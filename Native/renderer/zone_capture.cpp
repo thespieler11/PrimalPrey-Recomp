@@ -121,6 +121,10 @@ constexpr float kFogViewTextureLiftGain = 1.85f;
 //       mid-function at 0x0052DE00 where ebx is already live; nonzero-vs-0 semantics verified).
 //     * Interior custom range (inradius * {0.50, 1.45, 2.00}), blend_width, wall_fade_width, and
 //       sky_zenith_rgb (illustrative offline parameters; interior uses STEX only for fog_rgb).
+//     * Offline camera eye_offset (scale-relative heuristic + forward slope-clearance lift),
+//       zero-radius mesh wall contact (horizontal code=0x02 collision enforcement and player
+//       standoff radius unverified in 1.0.0.1), and offline camera optics (kFogViewFovYDeg=55,
+//       heuristic nearPlane, pitch_down_deg).
 constexpr std::int32_t kStockOfflineCaptureTodSeconds = 12 * 3600;
 constexpr std::int32_t kStockOfflineDawnTargetSeconds = 6 * 3600;
 constexpr float kStockParserCtorFogStartScale = 1.0f;
@@ -3602,6 +3606,8 @@ void computeFogViewEyeHeight(FogViewMode mode,
     const double groundY = groundSurf.y;
     const double ySpan = std::max(0.0, bounds.maxP.y - bounds.minP.y);
     const double wallFadeWidth = static_cast<double>(policy.wallFadeWidth());
+    // Unverified offline scale-relative eye-height heuristic (+ forward slope-clearance lift
+    // below); not a verified Primal Prey 1.0.0.1 live player camera eye offset.
     const double baseEyeOffset = (mode == FogViewMode::Edge)
         ? std::min(0.14 * wallFadeWidth, std::max(0.08 * wallFadeWidth, 0.07 * ySpan))
         : std::min(0.110 * inradius, std::max(0.055 * inradius, 0.18 * ySpan));
@@ -6892,9 +6898,10 @@ FogViewState buildFogViewSetup(
         cam.projMaxNdcY = maxNdcY;
     }
 
-    // Separate playable collision wall from outer physical terrain cutoff:
-    // - `policy` stays bound to the real playable wall for camera contact, playable-wall
-    //   view-fog blending (stock at contact -> custom in interior), and sky blendFactor.
+    // Separate reconstructed code=0x02 mesh wall loop from outer physical terrain cutoff:
+    // - `policy` stays bound to the reconstructed wall loop (horizontal collision enforcement
+    //   and player standoff radius unverified in 1.0.0.1) for zero-standoff mesh camera contact,
+    //   wall-proximity view-fog blending (stock at contact -> custom in interior), and sky blendFactor.
     // - `outerGroundPolicy` binds the outer physical terrain perimeter to the exact active
     //   distance fog and far clip resolved by `policy`, preserving stock distance fog through
     //   exterior scenery at wall contact while still masking the physical map edge to solid fog.
@@ -8528,7 +8535,9 @@ int main(int argc, char** argv) {
                           << " exact_contact_far_clip="
                           << ((fogViewState->viewFog.farClip == cfg.original.farClip &&
                                camera.perspective.farPlane == cfg.original.farClip) ? 1 : 0)
-                          << " horizon_y=" << fogViewState->horizonY << "\n";
+                          << " horizon_y=" << fogViewState->horizonY
+                          << " ground_y=" << fogViewState->groundY
+                          << " eye_offset=" << fogViewState->eyeOffset << "\n";
             }
 
             std::cout << "fog_policy"
@@ -8781,6 +8790,13 @@ int main(int argc, char** argv) {
                               << " rendered_mid_col_hole_px=" << openReadback.midColHolePixels << "\n";
                 }
             }
+            std::cout << "fog_camera_assumptions"
+                      << " mode=" << fogViewModeLabel(opts.fogView)
+                      << " eye_offset=" << fogViewState->eyeOffset
+                      << " eye_offset_source=heuristic eye_offset_verified=0"
+                      << " collision_standoff="
+                      << (fogViewState->wallEdge.has_value() ? "wall_zero_standoff" : "interior")
+                      << " collision_standoff_verified=0\n";
             std::cout << std::setprecision(2);
         }
 

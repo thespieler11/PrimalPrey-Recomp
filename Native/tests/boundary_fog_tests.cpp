@@ -1848,6 +1848,94 @@ void testClampBoundaryFogRangeAndSmoothTransition() {
     }
 }
 
+void testNoonOvershootAndContrastingProfileCustomBlends() {
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    const pp::BoundaryWallCamera wallCam = pp::boundaryWallCamera(square.vertices(), 3u);
+    const std::array<float, 3> dayColor{188.f / 255.f, 246.f / 255.f, 255.f / 255.f};
+    const std::array<float, 3> night2Color{8.f / 255.f, 0.f, 0.f};
+    const pp::BoundaryFogRange rawNoon{15.625f, 125.f, 79.1875f};
+    const pp::BoundaryFogRange clampedNoon = pp::clampBoundaryFogRange(rawNoon);
+    const pp::BoundaryFogRange clampedNight2 = pp::clampBoundaryFogRange({0.f, 15.625f, 71.9375f});
+    PP_REQUIRE(clampedNoon.fogStart == 15.625f && clampedNoon.fogEnd == 79.1875f && clampedNoon.farClip == 79.1875f);
+    PP_REQUIRE(clampedNight2.fogStart == 0.f && clampedNight2.fogEnd == 15.625f && clampedNight2.farClip == 71.9375f);
+    PP_REQUIRE(pp::evaluateLinearFogOpacity(pp::FogParams{true, rawNoon.fogStart, rawNoon.fogEnd, dayColor}, rawNoon.farClip) < 1.f);
+
+    struct Profile { pp::BoundaryFogRange orig; std::array<float, 3> color; pp::BoundaryFarClipConstraint mode; };
+    const std::array<Profile, 3> profiles = {{
+        {clampedNoon, dayColor, pp::BoundaryFarClipConstraint::AtLeastFogEnd},
+        {rawNoon, dayColor, pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd},
+        {clampedNight2, night2Color, pp::BoundaryFarClipConstraint::AtLeastFogEnd},
+    }};
+    const std::array<pp::BoundaryFogRange, 2> customRanges = {{{0.f, 8.f, 12.f}, {200.f, 400.f, 600.f}}};
+    constexpr float kBlendWidth = 160.f, kWallWidth = 60.f, kStep = 10.f;
+    auto pt = [&](float d) { return pp::BoundaryPoint2D{wallCam.eye.x - d * wallCam.outward.x, wallCam.eye.y - d * wallCam.outward.y}; };
+    auto checkStep = [&](float cur, float prev, float orig, float cust, bool inBand) {
+        const float maxDelta = 1.875f * std::abs(cust - orig) * (kStep / kBlendWidth) + 1e-4f;
+        const float dir = (cust > orig) ? 1.f : ((cust < orig) ? -1.f : 0.f);
+        const float delta = (cur - prev) * dir;
+        PP_REQUIRE((dir == 0.f) ? (cur == orig) : (delta >= 0.f && (!inBand || delta > 0.f) && delta <= maxDelta));
+    };
+
+    for (const Profile& prof : profiles) {
+        for (const pp::BoundaryFogRange& custom : customRanges) {
+            const pp::BoundaryFogPolicy policy(square, {prof.orig, custom, prof.color, kBlendWidth, prof.mode}, kWallWidth);
+            pp::BoundaryViewFogResult prev{};
+            float prevWall = 2.f;
+            bool crossed = false;
+            for (int i = -2; i <= 18; ++i) {
+                const float d = static_cast<float>(i) * kStep;
+                const pp::BoundaryPoint2D p = (i == 0) ? wallCam.eye : pt(d);
+                const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+                const pp::BoundaryWallSample wall = policy.evaluateWallOpacity(p);
+                pp::validateFog(view.fog);
+                PP_REQUIRE(wall.opacity == pp::evaluateBoundaryWallOpacity(square, kWallWidth, p).opacity);
+                if (i <= 0) {
+                    PP_REQUIRE(view.region == (i == 0 ? pp::BoundaryRegion::Boundary : pp::BoundaryRegion::Exterior));
+                    PP_REQUIRE(view.blendFactor == 0.f && wall.opacity == 1.f &&
+                               view.fog.start == prof.orig.fogStart && view.fog.end == prof.orig.fogEnd &&
+                               view.farClip == prof.orig.farClip && policy.evaluateCombinedFogOpacity(p, 0.f, p) == 1.f);
+                } else if (i >= 16) {
+                    PP_REQUIRE(view.region == pp::BoundaryRegion::Interior && view.blendFactor == 1.f && wall.opacity == 0.f &&
+                               view.fog.start == custom.fogStart && view.fog.end == custom.fogEnd && view.farClip == custom.farClip);
+                } else {
+                    PP_REQUIRE(view.region == pp::BoundaryRegion::Interior && view.blendFactor > 0.f && view.blendFactor < 1.f);
+                    PP_REQUIRE((d >= kWallWidth) ? (wall.opacity == 0.f) : (wall.opacity > 0.f && wall.opacity < 1.f));
+                }
+                const float fogAtFar = pp::evaluateLinearFogOpacity(view.fog, view.farClip);
+                if (prof.mode == pp::BoundaryFarClipConstraint::AtLeastFogEnd) {
+                    PP_REQUIRE(view.farClip >= view.fog.end && fogAtFar == 1.f);
+                } else {
+                    PP_REQUIRE((view.farClip < view.fog.end) ? (!crossed && fogAtFar < 1.f) : (fogAtFar == 1.f));
+                    crossed = crossed || (view.farClip >= view.fog.end);
+                }
+                if (i > -2) {
+                    const bool inBand = (i >= 1 && i <= 16);
+                    PP_REQUIRE(view.blendFactor >= prev.blendFactor && wall.opacity <= prevWall);
+                    checkStep(view.fog.start, prev.fog.start, prof.orig.fogStart, custom.fogStart, inBand);
+                    checkStep(view.fog.end, prev.fog.end, prof.orig.fogEnd, custom.fogEnd, inBand);
+                    checkStep(view.farClip, prev.farClip, prof.orig.farClip, custom.farClip, inBand);
+                }
+                prev = view;
+                prevWall = wall.opacity;
+            }
+            PP_REQUIRE(prof.mode == pp::BoundaryFarClipConstraint::AtLeastFogEnd || crossed);
+            const auto v0 = policy.evaluateViewFog(wallCam.eye), v0h = policy.evaluateViewFog(pt(2.f));
+            const auto vMid = policy.evaluateViewFog(pt(80.f)), vMidH = policy.evaluateViewFog(pt(82.f));
+            const auto vEndM = policy.evaluateViewFog(pt(158.f)), vEnd = policy.evaluateViewFog(pt(160.f));
+            PP_REQUIRE(vMid.blendFactor == 0.5f);
+            PP_REQUIRE_NEAR(vMid.fog.start, 0.5f * (prof.orig.fogStart + custom.fogStart), 1e-4f);
+            PP_REQUIRE_NEAR(vMid.fog.end, 0.5f * (prof.orig.fogEnd + custom.fogEnd), 1e-4f);
+            PP_REQUIRE_NEAR(vMid.farClip, 0.5f * (prof.orig.farClip + custom.farClip), 1e-4f);
+            for (int comp = 0; comp < 3; ++comp) {
+                auto pick = [&](const pp::BoundaryViewFogResult& r) { return (comp == 0) ? r.blendFactor : ((comp == 1) ? r.fog.end : r.farClip); };
+                const float s = (pick(vEnd) > pick(v0)) ? 1.f : -1.f;
+                const float d0 = (pick(v0h) - pick(v0)) * s, dMid = (pick(vMidH) - pick(vMid)) * s, dEnd = (pick(vEnd) - pick(vEndM)) * s;
+                PP_REQUIRE(d0 > 0.f && dEnd > 0.f && d0 < 0.05f * dMid && dEnd < 0.05f * dMid);
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1863,6 +1951,7 @@ int main() {
         testBoundaryWallCamera();
         testStockHighFarBelowFogEndAndSmoothTransition();
         testClampBoundaryFogRangeAndSmoothTransition();
+        testNoonOvershootAndContrastingProfileCustomBlends();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;
