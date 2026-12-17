@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace pp {
 namespace d3d11 {
@@ -165,6 +166,16 @@ inline bool resolveBoundaryFarClipGuard(const BoundaryFarClipGuard& guard,
     return true;
 }
 
+enum class BoundaryFogRangePolicy : std::uint8_t {
+    RespectPolicyConstraint = 0, // Default: honor BoundaryFogPolicy::viewConfig().farClipConstraint (preserves explicit independent legacy stock farClip < fogEnd behavior)
+    EnforceMandatoryClamp = 1,   // Real-map production policy: enforce fogEnd <= farClip via clampBoundaryFogRange before view-fog interpolation
+};
+
+inline bool isValidBoundaryFogRangePolicy(BoundaryFogRangePolicy policy) noexcept {
+    return policy == BoundaryFogRangePolicy::RespectPolicyConstraint ||
+           policy == BoundaryFogRangePolicy::EnforceMandatoryClamp;
+}
+
 struct OffscreenPassTarget {
     ID3D11RenderTargetView* colorTarget = nullptr;
     ID3D11DepthStencilView* depthTarget = nullptr; // required unless DepthMode::Disabled
@@ -172,6 +183,8 @@ struct OffscreenPassTarget {
     const pp::BoundaryFogPolicy* boundaryFog = nullptr;
     pp::BoundaryPoint2D cameraXZ{};
     BoundaryFarClipGuard farClipGuard{};
+    BoundaryFogRangePolicy boundaryFogRangePolicy =
+        BoundaryFogRangePolicy::RespectPolicyConstraint;
 };
 
 // Offscreen-only D3D11 renderer requiring caller-owned device, immediate context,
@@ -200,6 +213,16 @@ public:
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,
                         ID3D11ShaderResourceView* textureSrv) noexcept;
+
+    // Explicit stateless depth-aware water submission using a caller-owned opaque-terrain
+    // depth SRV (Texture2D<float>). Writes depth only for fully opaque water pixels
+    // (never for partial-alpha shoreline pixels), or performs read-only depth testing when
+    // DepthMode::ReadOnly is requested. Retains no pass state or caller resource pointers.
+    HRESULT submitWaterBatch(const OffscreenPassTarget& target,
+                             const DrawBatch& batch,
+                             ID3D11ShaderResourceView* textureSrv,
+                             ID3D11ShaderResourceView* sceneDepthSrv,
+                             float fadeDepth) noexcept;
 
     // Fullscreen viewport-only boundary sky pass intended before terrain submission.
     // Performs no depth test or depth writes; blends policy fog color to zenith by viewport y
@@ -247,11 +270,15 @@ private:
     ComRef<ID3D11PixelShader> pixelShader_;
     ComRef<ID3D11VertexShader> boundaryVertexShader_;
     ComRef<ID3D11PixelShader> boundaryPixelShader_;
+    ComRef<ID3D11VertexShader> waterVertexShader_;
+    ComRef<ID3D11PixelShader> waterPixelShader_;
+    ComRef<ID3D11PixelShader> boundaryWaterPixelShader_;
     ComRef<ID3D11VertexShader> skyVertexShader_;
     ComRef<ID3D11PixelShader> skyPixelShader_;
     ComRef<ID3D11InputLayout> inputLayout_;
     ComRef<ID3D11Buffer> constantBuffer_;
     ComRef<ID3D11Buffer> boundaryConstantBuffer_;
+    ComRef<ID3D11Buffer> waterConstantBuffer_;
     ComRef<ID3D11Buffer> skyConstantBuffer_;
     ComRef<ID3D11Buffer> boundaryEdgeBuffer_;
     ComRef<ID3D11ShaderResourceView> boundaryEdgeSrv_;

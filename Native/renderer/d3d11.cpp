@@ -1,12 +1,14 @@
 #include "renderer/d3d11.hpp"
 #include "renderer/scene_shaders.hpp"
 #include <d3dcompiler.h>
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <exception>
 #include <limits>
 #include <new>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -128,6 +130,314 @@ bool isNormalizedRgb(const std::array<float, 3>& color) noexcept {
     return true;
 }
 
+struct WaterCameraDepthParams {
+    bool valid = false;
+    float negZTrans = 0.f;
+    float qMinusOne = 0.f;
+    float eyeY = 0.f;
+    bool hasEyeY = false;
+};
+
+double det3d(const std::array<double, 3>& c0,
+             const std::array<double, 3>& c1,
+             const std::array<double, 3>& c2) noexcept {
+    return c0[0] * (c1[1] * c2[2] - c1[2] * c2[1]) -
+           c1[0] * (c0[1] * c2[2] - c0[2] * c2[1]) +
+           c2[0] * (c0[1] * c1[2] - c0[2] * c1[1]);
+}
+
+WaterCameraDepthParams extractWaterCameraDepthParams(const Matrix& vp) noexcept {
+    WaterCameraDepthParams out{};
+    const double c2x = static_cast<double>(vp[0][2]);
+    const double c2y = static_cast<double>(vp[1][2]);
+    const double c2z = static_cast<double>(vp[2][2]);
+    const double c3x = static_cast<double>(vp[0][3]);
+    const double c3y = static_cast<double>(vp[1][3]);
+    const double c3z = static_cast<double>(vp[2][3]);
+
+    const double c3LenSq = c3x * c3x + c3y * c3y + c3z * c3z;
+    if (!std::isfinite(c3LenSq) || !(c3LenSq > 1e-12)) {
+        return out;
+    }
+    const double q = (c2x * c3x + c2y * c3y + c2z * c3z) / c3LenSq;
+    if (!std::isfinite(q) || !(q > 1.0)) {
+        return out;
+    }
+
+    const double rx = c2x - q * c3x;
+    const double ry = c2y - q * c3y;
+    const double rz = c2z - q * c3z;
+    const double resSq = rx * rx + ry * ry + rz * rz;
+    if (!std::isfinite(resSq) || resSq > 1e-6 * q * q * c3LenSq) {
+        return out;
+    }
+
+    const double zTrans = static_cast<double>(vp[3][2]) - q * static_cast<double>(vp[3][3]);
+    const double negZTransD = -zTrans;
+    const double qMinusOneD = q - 1.0;
+    if (!std::isfinite(negZTransD) || !(negZTransD > 0.0) ||
+        !std::isfinite(qMinusOneD) || !(qMinusOneD > 0.0)) {
+        return out;
+    }
+
+    const float negZTransF = static_cast<float>(negZTransD);
+    const float qMinusOneF = static_cast<float>(qMinusOneD);
+    if (!std::isfinite(negZTransF) || !(negZTransF > 0.f) ||
+        !std::isfinite(qMinusOneF) || !(qMinusOneF > 0.f)) {
+        return out;
+    }
+
+    out.valid = true;
+    out.negZTrans = negZTransF;
+    out.qMinusOne = qMinusOneF;
+
+    const std::array<double, 3> a0{
+        static_cast<double>(vp[0][0]),
+        static_cast<double>(vp[0][1]),
+        static_cast<double>(vp[0][3]),
+    };
+    const std::array<double, 3> a1{
+        static_cast<double>(vp[1][0]),
+        static_cast<double>(vp[1][1]),
+        static_cast<double>(vp[1][3]),
+    };
+    const std::array<double, 3> a2{
+        static_cast<double>(vp[2][0]),
+        static_cast<double>(vp[2][1]),
+        static_cast<double>(vp[2][3]),
+    };
+    const std::array<double, 3> rhs{
+        -static_cast<double>(vp[3][0]),
+        -static_cast<double>(vp[3][1]),
+        -static_cast<double>(vp[3][3]),
+    };
+    const double det = det3d(a0, a1, a2);
+    if (std::isfinite(det) && std::abs(det) > 1e-12) {
+        const double eyeYD = det3d(a0, rhs, a2) / det;
+        const float eyeYF = static_cast<float>(eyeYD);
+        if (std::isfinite(eyeYD) && std::isfinite(eyeYF)) {
+            out.eyeY = eyeYF;
+            out.hasEyeY = true;
+        }
+    }
+    return out;
+}
+
+BoundaryViewFogResult evaluateBoundaryViewFogForTarget(
+    const BoundaryFogPolicy& policy,
+    BoundaryPoint2D cameraXZ,
+    BoundaryFogRangePolicy rangePolicy) {
+    if (!isValidBoundaryFogRangePolicy(rangePolicy)) {
+        throw std::invalid_argument("invalid boundary fog range policy");
+    }
+    const BoundaryViewFogConfig& rawConfig = policy.viewConfig();
+    validateBoundaryFarClipConstraint(rawConfig.farClipConstraint);
+    if (rangePolicy == BoundaryFogRangePolicy::RespectPolicyConstraint) {
+        return policy.evaluateViewFog(cameraXZ);
+    }
+    if (rawConfig.farClipConstraint == BoundaryFarClipConstraint::AtLeastFogEnd &&
+        rawConfig.original.fogEnd <= rawConfig.original.farClip &&
+        rawConfig.custom.fogEnd <= rawConfig.custom.farClip) {
+        return policy.evaluateViewFog(cameraXZ);
+    }
+
+    // Enforce mandatory wall fog (fogEnd <= farClip) before interpolation when the
+    // caller selects EnforceMandatoryClamp, preserving valid interior ranges that
+    // already satisfy fogEnd <= farClip.
+    BoundaryViewFogConfig effectiveConfig = rawConfig;
+    if (effectiveConfig.original.fogEnd > effectiveConfig.original.farClip) {
+        effectiveConfig.original = clampBoundaryFogRange(effectiveConfig.original);
+    }
+    if (effectiveConfig.custom.fogEnd > effectiveConfig.custom.farClip) {
+        effectiveConfig.custom = clampBoundaryFogRange(effectiveConfig.custom);
+    }
+    effectiveConfig.farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
+    return evaluateBoundaryViewFog(policy.polygon(), effectiveConfig, cameraXZ);
+}
+
+struct PipelineUnbindGuard {
+    ID3D11DeviceContext* context = nullptr;
+
+    ~PipelineUnbindGuard() noexcept {
+        if (context) {
+            ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+            ID3D11Buffer* nullCbs[4] = {nullptr, nullptr, nullptr, nullptr};
+            context->PSSetShaderResources(0u, 3u, nullSrvs);
+            context->PSSetConstantBuffers(0u, 4u, nullCbs);
+            context->VSSetConstantBuffers(0u, 1u, nullCbs);
+            context->OMSetRenderTargets(0u, nullptr, nullptr);
+        }
+    }
+};
+
+HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
+                              const DrawBatch& batch,
+                              BatchConstants& outConstants,
+                              BoundaryFogConstants& outBoundaryConstants,
+                              std::vector<BoundaryEdgeGpu>& outBoundaryEdges,
+                              std::size_t& outVertexBytes,
+                              std::size_t& outIndexBytes) noexcept {
+    const bool useBoundaryFog = (target.boundaryFog != nullptr);
+    FogParams effectiveFog = batch.fog;
+    float invFogRange = 0.f;
+    outBoundaryConstants = BoundaryFogConstants{};
+    outBoundaryEdges.clear();
+
+    if (useBoundaryFog) {
+        if (!isAffineRowMajorMatrix(batch.world)) {
+            return DXGI_ERROR_UNSUPPORTED;
+        }
+
+        const auto& vertices = target.boundaryFog->polygon().vertices();
+        if (vertices.size() < 3u) {
+            return E_INVALIDARG;
+        }
+        if (vertices.size() > kMaxBoundaryPolygonVertices) {
+            return DXGI_ERROR_UNSUPPORTED;
+        }
+
+        if (!isValidBoundaryFogRangePolicy(target.boundaryFogRangePolicy)) {
+            return E_INVALIDARG;
+        }
+
+        BoundaryViewFogResult viewFog{};
+        try {
+            viewFog = evaluateBoundaryViewFogForTarget(
+                *target.boundaryFog, target.cameraXZ, target.boundaryFogRangePolicy);
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        } catch (const std::exception&) {
+            return E_INVALIDARG;
+        }
+
+        const float wallFadeWidth = target.boundaryFog->wallFadeWidth();
+        if (!std::isfinite(wallFadeWidth) || !(wallFadeWidth > 0.f)) {
+            return E_INVALIDARG;
+        }
+        const bool requireFarAtLeastFogEnd =
+            (target.boundaryFogRangePolicy == BoundaryFogRangePolicy::EnforceMandatoryClamp) ||
+            (target.boundaryFog->viewConfig().farClipConstraint ==
+             BoundaryFarClipConstraint::AtLeastFogEnd);
+        if (!viewFog.fog.enabled || !std::isfinite(viewFog.farClip) ||
+            !(viewFog.farClip > 0.f) ||
+            (requireFarAtLeastFogEnd && !(viewFog.farClip >= viewFog.fog.end))) {
+            return E_INVALIDARG;
+        }
+
+        effectiveFog = viewFog.fog;
+        invFogRange = 1.f / (effectiveFog.end - effectiveFog.start);
+        if (!std::isfinite(invFogRange) || invFogRange <= 0.f) {
+            return E_INVALIDARG;
+        }
+
+        ResolvedBoundaryFarClipGuard resolvedGuard{};
+        if (!resolveBoundaryFarClipGuard(
+                target.farClipGuard, viewFog.farClip, effectiveFog.end, resolvedGuard)) {
+            return E_INVALIDARG;
+        }
+
+        try {
+            outBoundaryEdges.reserve(vertices.size());
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        }
+
+        double minX = static_cast<double>(vertices[0].x);
+        double maxX = minX;
+        double minY = static_cast<double>(vertices[0].y);
+        double maxY = minY;
+
+        for (std::size_t i = 0u; i < vertices.size(); ++i) {
+            const BoundaryPoint2D& a = vertices[i];
+            const BoundaryPoint2D& b = vertices[(i + 1u == vertices.size()) ? 0u : (i + 1u)];
+            if (!std::isfinite(a.x) || !std::isfinite(a.y) ||
+                !std::isfinite(b.x) || !std::isfinite(b.y)) {
+                return E_INVALIDARG;
+            }
+            const double ax = static_cast<double>(a.x);
+            const double ay = static_cast<double>(a.y);
+            const double bx = static_cast<double>(b.x);
+            const double by = static_cast<double>(b.y);
+            if (ax < minX) minX = ax;
+            if (ax > maxX) maxX = ax;
+            if (ay < minY) minY = ay;
+            if (ay > maxY) maxY = ay;
+
+            const double dx = bx - ax;
+            const double dy = by - ay;
+            const double len = std::hypot(dx, dy);
+            if (!(len > 0.0) || !std::isfinite(len)) {
+                return E_INVALIDARG;
+            }
+            const float lenF = static_cast<float>(len);
+            const float dirX = static_cast<float>(dx / len);
+            const float dirY = static_cast<float>(dy / len);
+            if (!std::isfinite(lenF) || !(lenF > 0.f) ||
+                !std::isfinite(dirX) || !std::isfinite(dirY)) {
+                return E_INVALIDARG;
+            }
+
+            BoundaryEdgeGpu edge{};
+            edge.ab = {a.x, a.y, b.x, b.y};
+            edge.dirLen = {dirX, dirY, lenF, 0.f};
+            outBoundaryEdges.push_back(edge);
+        }
+
+        outBoundaryConstants.boundaryParams = {
+            viewFog.farClip,
+            wallFadeWidth,
+            resolvedGuard.active ? resolvedGuard.guardStart : 0.f,
+            resolvedGuard.active ? resolvedGuard.invGuardRange : 0.f,
+        };
+        outBoundaryConstants.boundaryBounds = {
+            static_cast<float>(minX),
+            static_cast<float>(minY),
+            static_cast<float>(maxX),
+            static_cast<float>(maxY),
+        };
+        outBoundaryConstants.boundaryFlags = {
+            1u,
+            static_cast<std::uint32_t>(outBoundaryEdges.size()),
+            resolvedGuard.active ? 1u : 0u,
+            0u,
+        };
+    } else {
+        invFogRange = effectiveFog.enabled ? (1.f / (effectiveFog.end - effectiveFog.start)) : 0.f;
+        if (effectiveFog.enabled && (!std::isfinite(invFogRange) || invFogRange <= 0.f)) {
+            return E_INVALIDARG;
+        }
+    }
+
+    constexpr std::size_t kMaxUint = static_cast<std::size_t>(std::numeric_limits<UINT>::max());
+    if (batch.vertices.size() > kMaxUint / sizeof(SceneVertex) ||
+        batch.indices.size() > kMaxUint / sizeof(std::uint32_t) ||
+        batch.indices.size() > kMaxUint) {
+        return E_INVALIDARG;
+    }
+    outVertexBytes = batch.vertices.size() * sizeof(SceneVertex);
+    outIndexBytes = batch.indices.size() * sizeof(std::uint32_t);
+
+    outConstants = BatchConstants{};
+    outConstants.world = batch.world;
+    outConstants.viewProjection = batch.viewProjection;
+    outConstants.fogParams = {
+        effectiveFog.start,
+        invFogRange,
+        effectiveFog.enabled ? 1.f : 0.f,
+        batch.state.alphaReference,
+    };
+    outConstants.fogColor = {effectiveFog.color[0], effectiveFog.color[1], effectiveFog.color[2], 0.f};
+    const bool alphaTest = batch.state.alpha == AlphaMode::AlphaTest ||
+                           batch.state.alpha == AlphaMode::AlphaTestAndBlend;
+    outConstants.flags = {
+        static_cast<std::uint32_t>(batch.state.colorOrder),
+        static_cast<std::uint32_t>(batch.state.vertexColor),
+        alphaTest ? 1u : 0u,
+        0u,
+    };
+    return S_OK;
+}
+
 } // namespace
 
 void D3D11Renderer::reset() noexcept {
@@ -145,11 +455,15 @@ void D3D11Renderer::reset() noexcept {
     boundaryEdgeSrv_.reset();
     boundaryEdgeBuffer_.reset();
     skyConstantBuffer_.reset();
+    waterConstantBuffer_.reset();
     boundaryConstantBuffer_.reset();
     constantBuffer_.reset();
     inputLayout_.reset();
     skyPixelShader_.reset();
     skyVertexShader_.reset();
+    boundaryWaterPixelShader_.reset();
+    waterPixelShader_.reset();
+    waterVertexShader_.reset();
     boundaryPixelShader_.reset();
     boundaryVertexShader_.reset();
     pixelShader_.reset();
@@ -204,6 +518,24 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
         reset();
         return hr;
     }
+    ComRef<ID3DBlob> waterVsBlob;
+    hr = compileInlineShader(kWaterSceneVsEntry, kSceneVsProfile, waterVsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    ComRef<ID3DBlob> waterPsBlob;
+    hr = compileInlineShader(kWaterScenePsEntry, kScenePsProfile, waterPsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    ComRef<ID3DBlob> boundaryWaterPsBlob;
+    hr = compileInlineShader(kBoundaryWaterScenePsEntry, kScenePsProfile, boundaryWaterPsBlob, lastError_);
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
     ComRef<ID3DBlob> skyVsBlob;
     hr = compileInlineShader(kBoundarySkyVsEntry, kSceneVsProfile, skyVsBlob, lastError_);
     if (FAILED(hr)) {
@@ -237,6 +569,24 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     }
     hr = device_->CreatePixelShader(boundaryPsBlob->GetBufferPointer(), boundaryPsBlob->GetBufferSize(),
                                     nullptr, boundaryPixelShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreateVertexShader(waterVsBlob->GetBufferPointer(), waterVsBlob->GetBufferSize(),
+                                     nullptr, waterVertexShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreatePixelShader(waterPsBlob->GetBufferPointer(), waterPsBlob->GetBufferSize(),
+                                    nullptr, waterPixelShader_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+    hr = device_->CreatePixelShader(boundaryWaterPsBlob->GetBufferPointer(), boundaryWaterPsBlob->GetBufferSize(),
+                                    nullptr, boundaryWaterPixelShader_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -287,6 +637,17 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
     boundaryCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     boundaryCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     hr = device_->CreateBuffer(&boundaryCbDesc, nullptr, boundaryConstantBuffer_.put());
+    if (FAILED(hr)) {
+        reset();
+        return hr;
+    }
+
+    D3D11_BUFFER_DESC waterCbDesc{};
+    waterCbDesc.ByteWidth = static_cast<UINT>(sizeof(WaterShorelineConstants));
+    waterCbDesc.Usage = D3D11_USAGE_DYNAMIC;
+    waterCbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    waterCbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    hr = device_->CreateBuffer(&waterCbDesc, nullptr, waterConstantBuffer_.put());
     if (FAILED(hr)) {
         reset();
         return hr;
@@ -549,147 +910,20 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         }
     }
 
-    const bool useBoundaryFog = (target.boundaryFog != nullptr);
-    FogParams effectiveFog = batch.fog;
-    float invFogRange = 0.f;
+    BatchConstants constants{};
     BoundaryFogConstants boundaryConstants{};
     std::vector<BoundaryEdgeGpu> boundaryEdges;
-
-    if (useBoundaryFog) {
-        if (!isAffineRowMajorMatrix(batch.world)) {
-            return DXGI_ERROR_UNSUPPORTED;
-        }
-
-        const auto& vertices = target.boundaryFog->polygon().vertices();
-        if (vertices.size() < 3u) {
-            return E_INVALIDARG;
-        }
-        if (vertices.size() > kMaxBoundaryPolygonVertices) {
-            return DXGI_ERROR_UNSUPPORTED;
-        }
-
-        BoundaryViewFogResult viewFog{};
-        try {
-            viewFog = target.boundaryFog->evaluateViewFog(target.cameraXZ);
-        } catch (const std::bad_alloc&) {
-            return E_OUTOFMEMORY;
-        } catch (const std::exception&) {
-            return E_INVALIDARG;
-        }
-
-        const float wallFadeWidth = target.boundaryFog->wallFadeWidth();
-        if (!std::isfinite(wallFadeWidth) || !(wallFadeWidth > 0.f)) {
-            return E_INVALIDARG;
-        }
-        const BoundaryFarClipConstraint farClipConstraint =
-            target.boundaryFog->viewConfig().farClipConstraint;
-        bool farClipValid = false;
-        if (std::isfinite(viewFog.farClip)) {
-            if (farClipConstraint == BoundaryFarClipConstraint::AtLeastFogEnd) {
-                farClipValid = (viewFog.farClip >= viewFog.fog.end);
-            } else if (farClipConstraint == BoundaryFarClipConstraint::AllowStockBelowFogEnd) {
-                farClipValid = (viewFog.farClip > 0.f);
-            }
-        }
-        if (!viewFog.fog.enabled || !farClipValid) {
-            return E_INVALIDARG;
-        }
-
-        effectiveFog = viewFog.fog;
-        invFogRange = 1.f / (effectiveFog.end - effectiveFog.start);
-        if (!std::isfinite(invFogRange) || invFogRange <= 0.f) {
-            return E_INVALIDARG;
-        }
-
-        ResolvedBoundaryFarClipGuard resolvedGuard{};
-        if (!resolveBoundaryFarClipGuard(
-                target.farClipGuard, viewFog.farClip, effectiveFog.end, resolvedGuard)) {
-            return E_INVALIDARG;
-        }
-
-        try {
-            boundaryEdges.reserve(vertices.size());
-        } catch (const std::bad_alloc&) {
-            return E_OUTOFMEMORY;
-        }
-
-        double minX = static_cast<double>(vertices[0].x);
-        double maxX = minX;
-        double minY = static_cast<double>(vertices[0].y);
-        double maxY = minY;
-
-        for (std::size_t i = 0u; i < vertices.size(); ++i) {
-            const BoundaryPoint2D& a = vertices[i];
-            const BoundaryPoint2D& b = vertices[(i + 1u == vertices.size()) ? 0u : (i + 1u)];
-            if (!std::isfinite(a.x) || !std::isfinite(a.y) ||
-                !std::isfinite(b.x) || !std::isfinite(b.y)) {
-                return E_INVALIDARG;
-            }
-            const double ax = static_cast<double>(a.x);
-            const double ay = static_cast<double>(a.y);
-            const double bx = static_cast<double>(b.x);
-            const double by = static_cast<double>(b.y);
-            if (ax < minX) minX = ax;
-            if (ax > maxX) maxX = ax;
-            if (ay < minY) minY = ay;
-            if (ay > maxY) maxY = ay;
-
-            const double dx = bx - ax;
-            const double dy = by - ay;
-            const double len = std::hypot(dx, dy);
-            if (!(len > 0.0) || !std::isfinite(len)) {
-                return E_INVALIDARG;
-            }
-            const float lenF = static_cast<float>(len);
-            const float dirX = static_cast<float>(dx / len);
-            const float dirY = static_cast<float>(dy / len);
-            if (!std::isfinite(lenF) || !(lenF > 0.f) ||
-                !std::isfinite(dirX) || !std::isfinite(dirY)) {
-                return E_INVALIDARG;
-            }
-
-            BoundaryEdgeGpu edge{};
-            edge.ab = {a.x, a.y, b.x, b.y};
-            edge.dirLen = {dirX, dirY, lenF, 0.f};
-            boundaryEdges.push_back(edge);
-        }
-
-        boundaryConstants.boundaryParams = {
-            viewFog.farClip,
-            wallFadeWidth,
-            resolvedGuard.active ? resolvedGuard.guardStart : 0.f,
-            resolvedGuard.active ? resolvedGuard.invGuardRange : 0.f,
-        };
-        boundaryConstants.boundaryBounds = {
-            static_cast<float>(minX),
-            static_cast<float>(minY),
-            static_cast<float>(maxX),
-            static_cast<float>(maxY),
-        };
-        boundaryConstants.boundaryFlags = {
-            1u,
-            static_cast<std::uint32_t>(boundaryEdges.size()),
-            resolvedGuard.active ? 1u : 0u,
-            0u,
-        };
-    } else {
-        invFogRange = effectiveFog.enabled ? (1.f / (effectiveFog.end - effectiveFog.start)) : 0.f;
-        if (effectiveFog.enabled && (!std::isfinite(invFogRange) || invFogRange <= 0.f)) {
-            return E_INVALIDARG;
-        }
+    std::size_t vertexBytes = 0u;
+    std::size_t indexBytes = 0u;
+    HRESULT hr = prepareBatchConstants(
+        target, batch, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+    if (FAILED(hr)) {
+        return hr;
     }
 
-    constexpr std::size_t kMaxUint = static_cast<std::size_t>(std::numeric_limits<UINT>::max());
-    if (batch.vertices.size() > kMaxUint / sizeof(SceneVertex) ||
-        batch.indices.size() > kMaxUint / sizeof(std::uint32_t) ||
-        batch.indices.size() > kMaxUint) {
-        return E_INVALIDARG;
-    }
-    const std::size_t vertexBytes = batch.vertices.size() * sizeof(SceneVertex);
-    const std::size_t indexBytes = batch.indices.size() * sizeof(std::uint32_t);
-
-    HRESULT hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
-                                     D3D11_BIND_VERTEX_BUFFER);
+    const bool useBoundaryFog = (target.boundaryFog != nullptr);
+    hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
+                             D3D11_BIND_VERTEX_BUFFER);
     if (FAILED(hr)) {
         return hr;
     }
@@ -719,25 +953,6 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
             return hr;
         }
     }
-
-    BatchConstants constants{};
-    constants.world = batch.world;
-    constants.viewProjection = batch.viewProjection;
-    constants.fogParams = {
-        effectiveFog.start,
-        invFogRange,
-        effectiveFog.enabled ? 1.f : 0.f,
-        batch.state.alphaReference,
-    };
-    constants.fogColor = {effectiveFog.color[0], effectiveFog.color[1], effectiveFog.color[2], 0.f};
-    const bool alphaTest = batch.state.alpha == AlphaMode::AlphaTest ||
-                           batch.state.alpha == AlphaMode::AlphaTestAndBlend;
-    constants.flags = {
-        static_cast<std::uint32_t>(batch.state.colorOrder),
-        static_cast<std::uint32_t>(batch.state.vertexColor),
-        alphaTest ? 1u : 0u,
-        0u,
-    };
     hr = uploadDynamicBuffer(constantBuffer_.get(), &constants, sizeof(constants));
     if (FAILED(hr)) {
         return hr;
@@ -749,6 +964,8 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
             return hr;
         }
     }
+
+    PipelineUnbindGuard unbindGuard{context_.get()};
 
     ID3D11RenderTargetView* rtv = target.colorTarget;
     ID3D11DepthStencilView* dsv = (batch.state.depth == DepthMode::Disabled)
@@ -789,15 +1006,16 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         constantBuffer_.get(),
         useBoundaryFog ? boundaryConstantBuffer_.get() : nullptr,
     };
-    ID3D11ShaderResourceView* psSrvs[2] = {
+    ID3D11ShaderResourceView* psSrvs[3] = {
         textureSrv,
         useBoundaryFog ? boundaryEdgeSrv_.get() : nullptr,
+        nullptr,
     };
     ID3D11SamplerState* sampler =
         samplers_[samplerIndex(batch.state.addressU, batch.state.addressV, batch.state.filter)].get();
     context_->PSSetShader(activePs, nullptr, 0u);
     context_->PSSetConstantBuffers(0u, 2u, psCbs);
-    context_->PSSetShaderResources(0u, 2u, psSrvs);
+    context_->PSSetShaderResources(0u, 3u, psSrvs);
     context_->PSSetSamplers(0u, 1u, &sampler);
 
     const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
@@ -806,14 +1024,300 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
                               blendFactor, 0xFFFFFFFFu);
 
     context_->DrawIndexed(static_cast<UINT>(batch.indices.size()), 0u, 0u);
+    return S_OK;
+}
 
-    // Explicitly unbind caller-owned surfaces, shader resources, and constant buffers at submission end.
-    ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
-    ID3D11Buffer* nullCbs[2] = {nullptr, nullptr};
-    context_->PSSetShaderResources(0u, 2u, nullSrvs);
-    context_->PSSetConstantBuffers(0u, 2u, nullCbs);
-    context_->VSSetConstantBuffers(0u, 1u, nullCbs);
-    context_->OMSetRenderTargets(0u, nullptr, nullptr);
+HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
+                                        const DrawBatch& batch,
+                                        ID3D11ShaderResourceView* textureSrv,
+                                        ID3D11ShaderResourceView* sceneDepthSrv,
+                                        float fadeDepth) noexcept {
+    if (!initialized_ || !device_ || !context_ ||
+        !waterVertexShader_ || !waterPixelShader_ || !boundaryWaterPixelShader_ ||
+        !constantBuffer_ || !boundaryConstantBuffer_ || !waterConstantBuffer_ ||
+        !belongsToDevice(context_.get(), device_.get())) {
+        return E_UNEXPECTED;
+    }
+    if (!target.colorTarget || !target.depthTarget || !textureSrv || !sceneDepthSrv) {
+        return E_INVALIDARG;
+    }
+    if (!std::isfinite(fadeDepth) || !(fadeDepth > 0.f)) {
+        return E_INVALIDARG;
+    }
+    const float invFadeDepth = 1.f / fadeDepth;
+    const float maxNegH = fadeDepth * 3.0f;
+    if (!std::isfinite(invFadeDepth) || !(invFadeDepth > 0.f) || !std::isfinite(maxNegH)) {
+        return E_INVALIDARG;
+    }
+    try {
+        validateViewport(target.viewport);
+        validateDrawBatch(batch, true);
+    } catch (const std::exception&) {
+        return E_INVALIDARG;
+    }
+    if (!isValidD3D11Viewport(target.viewport) ||
+        target.viewport.minDepth != 0.f || target.viewport.maxDepth != 1.f) {
+        return E_INVALIDARG;
+    }
+    if (batch.state.depth == DepthMode::Disabled) {
+        return E_INVALIDARG;
+    }
+    if (!belongsToDevice(target.colorTarget, device_.get()) ||
+        !belongsToDevice(target.depthTarget, device_.get()) ||
+        !belongsToDevice(textureSrv, device_.get()) ||
+        !belongsToDevice(sceneDepthSrv, device_.get())) {
+        return E_INVALIDARG;
+    }
+
+    D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+    target.colorTarget->GetDesc(&rtvDesc);
+    if (rtvDesc.ViewDimension == D3D11_RTV_DIMENSION_UNKNOWN) {
+        return E_INVALIDARG;
+    }
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    textureSrv->GetDesc(&srvDesc);
+    if (srvDesc.ViewDimension == D3D11_SRV_DIMENSION_UNKNOWN) {
+        return E_INVALIDARG;
+    }
+    if (srvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
+        return DXGI_ERROR_UNSUPPORTED;
+    }
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
+    sceneDepthSrv->GetDesc(&depthSrvDesc);
+    if (depthSrvDesc.ViewDimension == D3D11_SRV_DIMENSION_UNKNOWN) {
+        return E_INVALIDARG;
+    }
+    if (depthSrvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
+        return DXGI_ERROR_UNSUPPORTED;
+    }
+
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+    target.depthTarget->GetDesc(&dsvDesc);
+    if (dsvDesc.ViewDimension == D3D11_DSV_DIMENSION_UNKNOWN) {
+        return E_INVALIDARG;
+    }
+    const bool readOnlyDsv = (dsvDesc.Flags & D3D11_DSV_READ_ONLY_DEPTH) != 0u;
+    if (batch.state.depth == DepthMode::ReadWrite && readOnlyDsv) {
+        return E_INVALIDARG;
+    }
+    const bool allowOpaqueDepthWrite = (batch.state.depth == DepthMode::ReadWrite);
+
+    ComRef<ID3D11Resource> depthSrvResource;
+    sceneDepthSrv->GetResource(depthSrvResource.put());
+    if (!depthSrvResource) {
+        return E_INVALIDARG;
+    }
+    ComRef<ID3D11Texture2D> depthSrvTex;
+    if (FAILED(depthSrvResource->QueryInterface(
+            __uuidof(ID3D11Texture2D),
+            reinterpret_cast<void**>(depthSrvTex.put()))) ||
+        !depthSrvTex) {
+        return DXGI_ERROR_UNSUPPORTED;
+    }
+    D3D11_TEXTURE2D_DESC depthSrvTexDesc{};
+    depthSrvTex->GetDesc(&depthSrvTexDesc);
+    if (depthSrvTexDesc.Width == 0u || depthSrvTexDesc.Height == 0u ||
+        depthSrvTexDesc.SampleDesc.Count != 1u) {
+        return DXGI_ERROR_UNSUPPORTED;
+    }
+
+    ComRef<ID3D11Resource> dsvResource;
+    target.depthTarget->GetResource(dsvResource.put());
+    if (!dsvResource) {
+        return E_INVALIDARG;
+    }
+    if (allowOpaqueDepthWrite && dsvResource.get() == depthSrvResource.get()) {
+        return E_INVALIDARG;
+    }
+
+    BatchConstants constants{};
+    BoundaryFogConstants boundaryConstants{};
+    std::vector<BoundaryEdgeGpu> boundaryEdges;
+    std::size_t vertexBytes = 0u;
+    std::size_t indexBytes = 0u;
+    HRESULT hr = prepareBatchConstants(
+        target, batch, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    const bool useBoundaryFog = (target.boundaryFog != nullptr);
+    hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
+                             D3D11_BIND_VERTEX_BUFFER);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes,
+                             D3D11_BIND_INDEX_BUFFER);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    if (useBoundaryFog) {
+        hr = ensureBoundaryEdgeBuffer(boundaryEdges.size());
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
+    hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes);
+    if (FAILED(hr)) {
+        return hr;
+    }
+    if (useBoundaryFog) {
+        hr = uploadDynamicBuffer(boundaryEdgeBuffer_.get(), boundaryEdges.data(),
+                                 boundaryEdges.size() * sizeof(BoundaryEdgeGpu));
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
+    hr = uploadDynamicBuffer(constantBuffer_.get(), &constants, sizeof(constants));
+    if (FAILED(hr)) {
+        return hr;
+    }
+    if (useBoundaryFog) {
+        hr = uploadDynamicBuffer(boundaryConstantBuffer_.get(), &boundaryConstants,
+                                 sizeof(boundaryConstants));
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
+
+    const WaterCameraDepthParams camDepth = extractWaterCameraDepthParams(batch.viewProjection);
+    const int texMaxX = static_cast<int>(depthSrvTexDesc.Width) - 1;
+    const int texMaxY = static_cast<int>(depthSrvTexDesc.Height) - 1;
+    const int vpMinX = std::clamp(
+        static_cast<int>(std::floor(target.viewport.x)), 0, texMaxX);
+    const int vpMinY = std::clamp(
+        static_cast<int>(std::floor(target.viewport.y)), 0, texMaxY);
+    const int vpMaxX = std::clamp(
+        static_cast<int>(std::ceil(target.viewport.x + target.viewport.width)) - 1,
+        vpMinX, texMaxX);
+    const int vpMaxY = std::clamp(
+        static_cast<int>(std::ceil(target.viewport.y + target.viewport.height)) - 1,
+        vpMinY, texMaxY);
+
+    WaterShorelineConstants waterConstants{};
+    waterConstants.depthParams = {
+        camDepth.valid ? camDepth.negZTrans : 0.f,
+        camDepth.valid ? camDepth.qMinusOne : 0.f,
+        invFadeDepth,
+        camDepth.eyeY,
+    };
+    waterConstants.viewportBounds = {
+        static_cast<float>(vpMinX),
+        static_cast<float>(vpMinY),
+        static_cast<float>(vpMaxX),
+        static_cast<float>(vpMaxY),
+    };
+    waterConstants.shoreParams = {
+        fadeDepth,
+        0.15f,
+        maxNegH,
+        0.05f,
+    };
+    waterConstants.flags = {
+        camDepth.valid ? 1u : 0u,
+        (camDepth.valid && camDepth.hasEyeY) ? 1u : 0u,
+        0u,
+        0u,
+    };
+
+    PipelineUnbindGuard unbindGuard{context_.get()};
+
+    ID3D11RenderTargetView* rtv = target.colorTarget;
+    ID3D11DepthStencilView* dsv = target.depthTarget;
+    context_->OMSetRenderTargets(1u, &rtv, dsv);
+
+    D3D11_VIEWPORT vp{};
+    vp.TopLeftX = target.viewport.x;
+    vp.TopLeftY = target.viewport.y;
+    vp.Width = target.viewport.width;
+    vp.Height = target.viewport.height;
+    vp.MinDepth = target.viewport.minDepth;
+    vp.MaxDepth = target.viewport.maxDepth;
+    context_->RSSetViewports(1u, &vp);
+
+    const UINT stride = static_cast<UINT>(sizeof(SceneVertex));
+    const UINT offset = 0u;
+    ID3D11Buffer* vb = vertexBuffer_.get();
+    context_->IASetInputLayout(inputLayout_.get());
+    context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
+    context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
+
+    ID3D11Buffer* cb = constantBuffer_.get();
+    context_->VSSetShader(waterVertexShader_.get(), nullptr, 0u);
+    context_->VSSetConstantBuffers(0u, 1u, &cb);
+    context_->HSSetShader(nullptr, nullptr, 0u);
+    context_->DSSetShader(nullptr, nullptr, 0u);
+    context_->GSSetShader(nullptr, nullptr, 0u);
+
+    context_->RSSetState(
+        rasterizerStates_[rasterizerIndex(batch.state.cull, batch.state.frontCounterClockwise)].get());
+
+    ID3D11PixelShader* activePs = useBoundaryFog
+                                      ? boundaryWaterPixelShader_.get()
+                                      : waterPixelShader_.get();
+    ID3D11Buffer* psCbs[4] = {
+        constantBuffer_.get(),
+        useBoundaryFog ? boundaryConstantBuffer_.get() : nullptr,
+        nullptr,
+        waterConstantBuffer_.get(),
+    };
+    ID3D11ShaderResourceView* psSrvs[3] = {
+        textureSrv,
+        useBoundaryFog ? boundaryEdgeSrv_.get() : nullptr,
+        sceneDepthSrv,
+    };
+    ID3D11SamplerState* sampler =
+        samplers_[samplerIndex(batch.state.addressU, batch.state.addressV, batch.state.filter)].get();
+    context_->PSSetShader(activePs, nullptr, 0u);
+    context_->PSSetConstantBuffers(0u, 4u, psCbs);
+    context_->PSSetShaderResources(0u, 3u, psSrvs);
+    context_->PSSetSamplers(0u, 1u, &sampler);
+
+    const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
+    const UINT indexCount = static_cast<UINT>(batch.indices.size());
+
+    if (allowOpaqueDepthWrite) {
+        // 1. Opaque water interior only (alpha >= 0.999): writes depth and opaque water color.
+        waterConstants.flags[2] = 1u;
+        hr = uploadDynamicBuffer(waterConstantBuffer_.get(), &waterConstants, sizeof(waterConstants));
+        if (FAILED(hr)) {
+            return hr;
+        }
+        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadWrite)].get(), 0u);
+        context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::Opaque)].get(),
+                                  blendFactor, 0xFFFFFFFFu);
+        context_->DrawIndexed(indexCount, 0u, 0u);
+
+        // 2. Partial-alpha shoreline fringe (1e-4 < alpha < 0.999): alpha-blended with NO depth writes.
+        waterConstants.flags[2] = 2u;
+        hr = uploadDynamicBuffer(waterConstantBuffer_.get(), &waterConstants, sizeof(waterConstants));
+        if (FAILED(hr)) {
+            return hr;
+        }
+        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadOnly)].get(), 0u);
+        context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::AlphaBlend)].get(),
+                                  blendFactor, 0xFFFFFFFFu);
+        context_->DrawIndexed(indexCount, 0u, 0u);
+    } else {
+        waterConstants.flags[2] = 0u;
+        hr = uploadDynamicBuffer(waterConstantBuffer_.get(), &waterConstants, sizeof(waterConstants));
+        if (FAILED(hr)) {
+            return hr;
+        }
+        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadOnly)].get(), 0u);
+        context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::AlphaBlend)].get(),
+                                  blendFactor, 0xFFFFFFFFu);
+        context_->DrawIndexed(indexCount, 0u, 0u);
+    }
+
     return S_OK;
 }
 
@@ -866,16 +1370,28 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
         return E_INVALIDARG;
     }
 
+    if (!isValidBoundaryFogRangePolicy(target.boundaryFogRangePolicy)) {
+        return E_INVALIDARG;
+    }
+
     BoundaryViewFogResult viewFog{};
     try {
-        viewFog = target.boundaryFog->evaluateViewFog(target.cameraXZ);
+        viewFog = evaluateBoundaryViewFogForTarget(
+            *target.boundaryFog, target.cameraXZ, target.boundaryFogRangePolicy);
     } catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     } catch (const std::exception&) {
         return E_INVALIDARG;
     }
 
+    const bool requireFarAtLeastFogEnd =
+        (target.boundaryFogRangePolicy == BoundaryFogRangePolicy::EnforceMandatoryClamp) ||
+        (target.boundaryFog->viewConfig().farClipConstraint ==
+         BoundaryFarClipConstraint::AtLeastFogEnd);
     if (!viewFog.fog.enabled ||
+        !std::isfinite(viewFog.farClip) ||
+        !(viewFog.farClip > 0.f) ||
+        (requireFarAtLeastFogEnd && !(viewFog.farClip >= viewFog.fog.end)) ||
         !isNormalizedRgb(viewFog.fog.color) ||
         !std::isfinite(viewFog.blendFactor) ||
         viewFog.blendFactor < 0.f || viewFog.blendFactor > 1.f) {
@@ -929,13 +1445,13 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
 
     context_->RSSetState(rasterizerStates_[rasterizerIndex(CullMode::None, false)].get());
 
-    ID3D11ShaderResourceView* nullSrvs[2] = {nullptr, nullptr};
+    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     ID3D11SamplerState* nullSampler = nullptr;
-    ID3D11Buffer* psCbs[3] = {nullptr, nullptr, skyConstantBuffer_.get()};
+    ID3D11Buffer* psCbs[4] = {nullptr, nullptr, skyConstantBuffer_.get(), nullptr};
     context_->PSSetShader(skyPixelShader_.get(), nullptr, 0u);
-    context_->PSSetShaderResources(0u, 2u, nullSrvs);
+    context_->PSSetShaderResources(0u, 3u, nullSrvs);
     context_->PSSetSamplers(0u, 1u, &nullSampler);
-    context_->PSSetConstantBuffers(0u, 3u, psCbs);
+    context_->PSSetConstantBuffers(0u, 4u, psCbs);
 
     const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
     context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::Disabled)].get(), 0u);
@@ -945,8 +1461,8 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     context_->Draw(3u, 0u);
 
     // Explicitly unbind caller-owned surfaces and constant buffers at submission end.
-    ID3D11Buffer* nullPsCbs[3] = {nullptr, nullptr, nullptr};
-    context_->PSSetConstantBuffers(0u, 3u, nullPsCbs);
+    ID3D11Buffer* nullPsCbs[4] = {nullptr, nullptr, nullptr, nullptr};
+    context_->PSSetConstantBuffers(0u, 4u, nullPsCbs);
     context_->OMSetRenderTargets(0u, nullptr, nullptr);
     return S_OK;
 }

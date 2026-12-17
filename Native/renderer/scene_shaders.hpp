@@ -25,6 +25,9 @@ inline constexpr char kScenePsEntry[] = "PSMain";
 inline constexpr char kScenePsProfile[] = "ps_5_0";
 inline constexpr char kBoundarySceneVsEntry[] = "VSBoundaryScene";
 inline constexpr char kBoundaryScenePsEntry[] = "PSBoundaryScene";
+inline constexpr char kWaterSceneVsEntry[] = "VSWaterScene";
+inline constexpr char kWaterScenePsEntry[] = "PSWaterScene";
+inline constexpr char kBoundaryWaterScenePsEntry[] = "PSBoundaryWaterScene";
 inline constexpr char kBoundarySkyVsEntry[] = "VSBoundarySky";
 inline constexpr char kBoundarySkyPsEntry[] = "PSBoundarySky";
 
@@ -53,6 +56,13 @@ cbuffer BoundarySkyConstants : register(b2) {
     float4 gSkyZenithColor;  // rgb = zenith color, w = normalized projected horizonY from viewport top
 };
 
+cbuffer WaterShorelineConstants : register(b3) {
+    float4 gWaterDepthParams;    // x = negZTrans, y = qMinusOne, z = invFadeDepth, w = eyeY
+    float4 gWaterViewportBounds; // x = minPixelX, y = minPixelY, z = maxPixelX, w = maxPixelY
+    float4 gWaterShoreParams;    // x = fadeDepth, y = rayDepthWeight, z = maxNegH, w = maxNegRayFraction
+    uint4  gWaterFlags;          // x = depthFadeEnabled, y = hasEyeY, z = alphaPassMode (0=all, 1=opaque, 2=translucent), w = reserved
+};
+
 struct BoundaryEdge {
     float4 ab;
     float4 dirLen;
@@ -60,6 +70,7 @@ struct BoundaryEdge {
 
 Texture2D gTexture : register(t0);
 StructuredBuffer<BoundaryEdge> gBoundaryEdges : register(t1);
+Texture2D<float> gSceneDepth : register(t2);
 SamplerState gSampler : register(s0);
 
 struct VSInput {
@@ -81,6 +92,14 @@ struct BoundaryPSInput {
     float4 color    : COLOR0;
     float  fogDepth : TEXCOORD1;
     float2 worldXZ  : TEXCOORD2;
+};
+
+struct WaterPSInput {
+    float4 clipPos  : SV_POSITION;
+    float2 uv       : TEXCOORD0;
+    float4 color    : COLOR0;
+    float  fogDepth : TEXCOORD1;
+    float3 worldPos : TEXCOORD2;
 };
 
 float safeHypot(float2 v) {
@@ -195,7 +214,8 @@ float evaluateBoundaryWallOpacity(float2 p, float fogDepth) {
     float remaining = (effectiveWallFadeWidth - minDist) / effectiveWallFadeWidth;
     return smootherstep01(remaining);
 }
-
+)HLSL"
+R"HLSL(
 float4 shadeSceneColor(float4 texel, float4 color) {
     float4 vtx = color;
     if (gFlags.x == 1u) {
@@ -322,6 +342,150 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled);
     return outColor;
 }
+)HLSL"
+R"HLSL(
+float evaluateWaterShorelineAlpha(float4 clipPos,
+                                  float2 waterNdcGrad,
+                                  float waterViewZ) {
+    if (gWaterFlags.x == 0u || !(gWaterDepthParams.z > 0.0f) || !(gWaterShoreParams.x > 0.0f)) {
+        return 1.0f;
+    }
+    int2 minCoord = int2((int)gWaterViewportBounds.x, (int)gWaterViewportBounds.y);
+    int2 maxCoord = int2((int)gWaterViewportBounds.z, (int)gWaterViewportBounds.w);
+    int2 centerCoord = clamp(int2(clipPos.xy), minCoord, maxCoord);
+    float centerTerrainNdcZ = gSceneDepth.Load(int3(centerCoord, 0));
+    if (centerTerrainNdcZ >= 0.999999f) {
+        return 1.0f;
+    }
+
+    float waterNdcZ = saturate(clipPos.z);
+    float dWater = (1.0f - waterNdcZ) + gWaterDepthParams.y;
+    float dCenterTerrain = (1.0f - centerTerrainNdcZ) + gWaterDepthParams.y;
+    if (!(dWater > 1e-7f) || !(dCenterTerrain > 1e-7f)) {
+        return 1.0f;
+    }
+
+    float centerNdcDelta = max(centerTerrainNdcZ - waterNdcZ, 0.0f);
+    float centerTerrainViewZ = gWaterDepthParams.x / dCenterTerrain;
+    float centerRayDeltaZ = centerTerrainViewZ * (centerNdcDelta / dWater);
+    float refViewZ = gWaterDepthParams.x / dWater;
+    if (!(refViewZ > 1e-5f)) {
+        refViewZ = max(waterViewZ, 0.0f);
+    }
+
+    float fadeDepth = gWaterShoreParams.x;
+    float negRayFrac = (gWaterShoreParams.w > 0.0f) ? gWaterShoreParams.w : 0.05f;
+    float baseNegRay = max(refViewZ * negRayFrac, min(fadeDepth * 1.5f, refViewZ * 0.15f));
+    float basePosRay = max(refViewZ * (negRayFrac * 1.5f), min(fadeDepth * 2.0f, refViewZ * 0.20f));
+    float maxStepRay = refViewZ * 0.35f;
+
+    float coverage = 1.0f;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx != 0 || dy != 0) {
+                int2 nCoord = centerCoord + int2(dx, dy);
+                if (nCoord.x >= minCoord.x && nCoord.x <= maxCoord.x &&
+                    nCoord.y >= minCoord.y && nCoord.y <= maxCoord.y) {
+                    float nTerrainNdcZ = gSceneDepth.Load(int3(nCoord, 0));
+                    if (nTerrainNdcZ < 0.999999f) {
+                        float waterStepNdc = waterNdcGrad.x * (float)dx + waterNdcGrad.y * (float)dy;
+                        float nWaterNdcZ = waterNdcZ + waterStepNdc;
+                        if (nWaterNdcZ > 0.0f && nWaterNdcZ < 1.0f) {
+                            float nNdcDelta = nTerrainNdcZ - nWaterNdcZ;
+                            if (nNdcDelta < -2.5e-7f) {
+                                float dNWater = (1.0f - nWaterNdcZ) + gWaterDepthParams.y;
+                                float dNTerrain = (1.0f - nTerrainNdcZ) + gWaterDepthParams.y;
+                                if (dNWater > 1e-7f && dNTerrain > 1e-7f) {
+                                    float nTerrainViewZ = gWaterDepthParams.x / dNTerrain;
+                                    float nRayDeltaZ = nTerrainViewZ * (nNdcDelta / dNWater);
+                                    float waterStepViewZ = abs(refViewZ * (waterStepNdc / dNWater));
+                                    float maxBankNegRay = max(baseNegRay, min(waterStepViewZ * 2.5f, maxStepRay));
+                                    float maxCenterPosRay = max(basePosRay, min(waterStepViewZ * 3.0f, maxStepRay));
+                                    if (-nRayDeltaZ <= maxBankNegRay && centerRayDeltaZ <= maxCenterPosRay) {
+                                        float stepLen = (dx == 0 || dy == 0) ? 1.0f : 1.41421356f;
+                                        float t = centerNdcDelta / (centerNdcDelta - nNdcDelta);
+                                        coverage = min(coverage, t * stepLen);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return saturate(coverage);
+}
+
+float waterAlphaPassMetric(float alpha) {
+    if (gWaterFlags.z == 1u) {
+        return (alpha >= 0.999f) ? 1.0f : -1.0f;
+    }
+    if (gWaterFlags.z == 2u) {
+        return (alpha > 1e-4f && alpha < 0.999f) ? 1.0f : -1.0f;
+    }
+    return (alpha > 1e-4f) ? 1.0f : -1.0f;
+}
+
+WaterPSInput VSWaterScene(VSInput input) {
+    WaterPSInput output;
+    float4 worldPos = mul(float4(input.pos, 1.0f), gWorld);
+    float4 clipPos = mul(worldPos, gViewProjection);
+    output.clipPos = clipPos;
+    output.uv = input.uv;
+    output.color = input.color;
+    output.fogDepth = clipPos.w;
+    output.worldPos = worldPos.xyz;
+    return output;
+}
+
+float4 PSWaterScene(WaterPSInput input) : SV_TARGET {
+    float4 texel = gTexture.Sample(gSampler, input.uv);
+    float2 waterNdcGrad = float2(ddx_fine(input.clipPos.z), ddy_fine(input.clipPos.z));
+    float4 outColor = shadeSceneColor(texel, input.color);
+    float shoreAlpha = evaluateWaterShorelineAlpha(
+        input.clipPos, waterNdcGrad, input.fogDepth);
+    outColor.a *= shoreAlpha;
+    clip(waterAlphaPassMetric(outColor.a));
+    if (gWaterFlags.z == 1u) {
+        outColor.a = 1.0f;
+    }
+    float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, 0.0f, false);
+    return outColor;
+}
+
+float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
+    float4 texel = gTexture.Sample(gSampler, input.uv);
+    float2 waterNdcGrad = float2(ddx_fine(input.clipPos.z), ddy_fine(input.clipPos.z));
+    bool boundaryEnabled = (gBoundaryFlags.x != 0u);
+    if (boundaryEnabled) {
+        clip(gBoundaryParams.x - input.fogDepth);
+    }
+    float4 outColor = shadeSceneColor(texel, input.color);
+    float shoreAlpha = evaluateWaterShorelineAlpha(
+        input.clipPos, waterNdcGrad, input.fogDepth);
+    outColor.a *= shoreAlpha;
+    clip(waterAlphaPassMetric(outColor.a));
+    if (gWaterFlags.z == 1u) {
+        outColor.a = 1.0f;
+    }
+    float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    if (boundaryEnabled) {
+        distanceFogFactor = applyFarClipSeamGuard(distanceFogFactor, input.fogDepth);
+        distanceFogFactor = applyBoundaryHorizonTransition(distanceFogFactor);
+    }
+    float wallOpacity = 0.0f;
+    [branch]
+    if (boundaryEnabled && distanceFogFactor < 1.0f) {
+        wallOpacity = evaluateBoundaryWallOpacity(input.worldPos.xz, input.fogDepth);
+    }
+    outColor.rgb = applySceneFog(outColor.rgb, distanceFogFactor, wallOpacity, boundaryEnabled);
+    return outColor;
+}
 
 struct SkyPSInput {
     float4 clipPos : SV_POSITION;
@@ -402,6 +566,22 @@ static_assert(sizeof(BoundarySkyConstants) == 32u, "BoundarySkyConstants size mu
 static_assert((sizeof(BoundarySkyConstants) % 16u) == 0u, "BoundarySkyConstants must be 16-byte aligned");
 static_assert(offsetof(BoundarySkyConstants, fogColorBlend) == 0u, "BoundarySkyConstants fogColorBlend offset");
 static_assert(offsetof(BoundarySkyConstants, zenithColor) == 16u, "BoundarySkyConstants zenithColor offset");
+
+struct alignas(16) WaterShorelineConstants {
+    std::array<float, 4> depthParams{};
+    std::array<float, 4> viewportBounds{};
+    std::array<float, 4> shoreParams{};
+    std::array<std::uint32_t, 4> flags{};
+};
+
+static_assert(std::is_standard_layout_v<WaterShorelineConstants>, "WaterShorelineConstants must be standard-layout");
+static_assert(std::is_trivially_copyable_v<WaterShorelineConstants>, "WaterShorelineConstants must be trivially copyable");
+static_assert(sizeof(WaterShorelineConstants) == 64u, "WaterShorelineConstants size must match HLSL cbuffer");
+static_assert((sizeof(WaterShorelineConstants) % 16u) == 0u, "WaterShorelineConstants must be 16-byte aligned");
+static_assert(offsetof(WaterShorelineConstants, depthParams) == 0u, "WaterShorelineConstants depthParams offset");
+static_assert(offsetof(WaterShorelineConstants, viewportBounds) == 16u, "WaterShorelineConstants viewportBounds offset");
+static_assert(offsetof(WaterShorelineConstants, shoreParams) == 32u, "WaterShorelineConstants shoreParams offset");
+static_assert(offsetof(WaterShorelineConstants, flags) == 48u, "WaterShorelineConstants flags offset");
 
 } // namespace d3d11
 } // namespace pp

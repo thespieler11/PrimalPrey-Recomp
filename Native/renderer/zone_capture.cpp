@@ -7748,6 +7748,118 @@ bool isProductionBoundaryFogRange(const pp::BoundaryFogRange& range) noexcept {
     return range.farClip >= range.fogEnd;
 }
 
+bool analyzeZoneWaterBatch(
+    const pp::ZoneMap& zoneMap,
+    const pp::detail::mesh_boundary::ZoneMaterialMetadata& matMeta,
+    const pp::DrawBatch& batch,
+    float& outFadeDepth) noexcept {
+    outFadeDepth = 0.f;
+    if (batch.source != pp::BatchSourceKind::ZoneTerrain ||
+        batch.layerOrdinal != 0u ||
+        batch.state.alpha != pp::AlphaMode::Opaque ||
+        batch.state.depth != pp::DepthMode::ReadWrite) {
+        return false;
+    }
+
+    bool isWaterMaterial = false;
+    if (batch.materialGroup < matMeta.textureFlags.size() &&
+        (matMeta.textureFlags[batch.materialGroup] & pp::detail::mesh_boundary::kTexWater) != 0u) {
+        isWaterMaterial = true;
+    }
+    if (!isWaterMaterial && !batch.texture.name.empty() &&
+        pp::detail::mesh_boundary::containsAsciiCaseInsensitive(batch.texture.name, "water")) {
+        isWaterMaterial = true;
+    }
+    if (!isWaterMaterial && matMeta.hasFaceCodeMetadata && !batch.sourceFaceIndices.empty()) {
+        std::size_t waterCodeFaces = 0u;
+        for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
+            if (faceIdx < zoneMap.triangles.size() && zoneMap.triangles[faceIdx].code == 0x43u) {
+                ++waterCodeFaces;
+            }
+        }
+        if (waterCodeFaces > 0u && waterCodeFaces * 2u >= batch.sourceFaceIndices.size()) {
+            isWaterMaterial = true;
+        }
+    }
+    if (!isWaterMaterial) {
+        return false;
+    }
+
+    const std::size_t triCount = batch.indices.size() / 3u;
+    if (triCount == 0u) {
+        return false;
+    }
+
+    double totalArea2 = 0.0;
+    double horizArea2 = 0.0;
+    std::vector<float> horizEdges;
+    try {
+        horizEdges.reserve(triCount);
+    } catch (...) {
+        return false;
+    }
+
+    for (std::size_t t = 0u; t < triCount; ++t) {
+        const pp::Point& p0 = batch.vertices[batch.indices[t * 3u + 0u]].position;
+        const pp::Point& p1 = batch.vertices[batch.indices[t * 3u + 1u]].position;
+        const pp::Point& p2 = batch.vertices[batch.indices[t * 3u + 2u]].position;
+
+        const double e1x = static_cast<double>(p1.x) - static_cast<double>(p0.x);
+        const double e1y = static_cast<double>(p1.y) - static_cast<double>(p0.y);
+        const double e1z = static_cast<double>(p1.z) - static_cast<double>(p0.z);
+        const double e2x = static_cast<double>(p2.x) - static_cast<double>(p0.x);
+        const double e2y = static_cast<double>(p2.y) - static_cast<double>(p0.y);
+        const double e2z = static_cast<double>(p2.z) - static_cast<double>(p0.z);
+
+        const double nx = e1y * e2z - e1z * e2y;
+        const double ny = e1z * e2x - e1x * e2z;
+        const double nz = e1x * e2y - e1y * e2x;
+        const double area2 = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (!std::isfinite(area2) || !(area2 > 1e-12)) {
+            continue;
+        }
+        totalArea2 += area2;
+
+        const double absNy = std::abs(ny) / area2;
+        if (absNy >= 0.95) {
+            horizArea2 += area2;
+            const double d01 = std::hypot(
+                static_cast<double>(p1.x) - static_cast<double>(p0.x),
+                static_cast<double>(p1.z) - static_cast<double>(p0.z));
+            const double d12 = std::hypot(
+                static_cast<double>(p2.x) - static_cast<double>(p1.x),
+                static_cast<double>(p2.z) - static_cast<double>(p1.z));
+            const double d20 = std::hypot(
+                static_cast<double>(p0.x) - static_cast<double>(p2.x),
+                static_cast<double>(p0.z) - static_cast<double>(p2.z));
+            const double meanEdge = (d01 + d12 + d20) / 3.0;
+            if (std::isfinite(meanEdge) && meanEdge > 0.0) {
+                try {
+                    horizEdges.push_back(static_cast<float>(meanEdge));
+                } catch (...) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    if (!(totalArea2 > 0.0) || horizArea2 < 0.90 * totalArea2 || horizEdges.empty()) {
+        return false;
+    }
+
+    const std::size_t mid = horizEdges.size() / 2u;
+    std::nth_element(
+        horizEdges.begin(),
+        horizEdges.begin() + static_cast<std::ptrdiff_t>(mid),
+        horizEdges.end());
+    const float medianEdge = horizEdges[mid];
+    if (!std::isfinite(medianEdge) || !(medianEdge > 0.f)) {
+        return false;
+    }
+    outFadeDepth = std::clamp(medianEdge * 0.10f, 0.12f, 2.0f);
+    return true;
+}
+
 // Dedicated strict production submission wrapper for PreyZoneCapture.
 // Rejects raw stock farClipConstraint (AllowStockBelowFogEnd) or fogEnd > farClip
 // before forwarding any capture draw call to pp::d3d11::D3D11Renderer, while leaving
@@ -7791,6 +7903,22 @@ public:
             return checkHr;
         }
         return renderer_.submitBatch(target, batch, textureSrv);
+    }
+
+    HRESULT submitWaterBatch(const pp::d3d11::OffscreenPassTarget& target,
+                             const pp::DrawBatch& batch,
+                             ID3D11ShaderResourceView* textureSrv,
+                             ID3D11ShaderResourceView* sceneDepthSrv,
+                             float fadeDepth) noexcept {
+        lastError_.clear();
+        if (!renderer_.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const HRESULT checkHr = validateProductionTarget(target, false);
+        if (FAILED(checkHr)) {
+            return checkHr;
+        }
+        return renderer_.submitWaterBatch(target, batch, textureSrv, sceneDepthSrv, fadeDepth);
     }
 
     HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
@@ -7841,6 +7969,11 @@ private:
             return S_OK;
         }
 
+        if (target.boundaryFogRangePolicy !=
+            pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp) {
+            setError("production submission requires EnforceMandatoryClamp boundary fog range policy");
+            return E_INVALIDARG;
+        }
         const pp::BoundaryFogPolicy& policy = *target.boundaryFog;
         const pp::BoundaryViewFogConfig& cfg = policy.viewConfig();
         if (cfg.farClipConstraint != pp::BoundaryFarClipConstraint::AtLeastFogEnd) {
@@ -8305,6 +8438,8 @@ int main(int argc, char** argv) {
             passTarget.boundaryFog = &fogViewState->policy;
             passTarget.cameraXZ = fogViewState->cameraXZ;
             passTarget.farClipGuard = pp::d3d11::BoundaryFarClipGuard{};
+            passTarget.boundaryFogRangePolicy =
+                pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
 
             hr = renderer.drawBoundarySky(
                 passTarget,
@@ -8327,6 +8462,8 @@ int main(int argc, char** argv) {
             // and view setting, so no additive far-clip seam guard is needed.
             passTarget.boundaryFog = &fogViewState->outerGroundPolicy;
             passTarget.farClipGuard = pp::d3d11::BoundaryFarClipGuard{};
+            passTarget.boundaryFogRangePolicy =
+                pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
         }
 
         std::size_t batchesResolved = 0u;
@@ -8336,41 +8473,153 @@ int main(int argc, char** argv) {
         std::size_t trianglesResolved = 0u;
         std::size_t trianglesDiagnostic = 0u;
 
+        // Partition known buildZoneScene batch order into:
+        //   1) Opaque non-water terrain (layer 0, writes terrain depth)
+        //   2) Non-water terrain overlays (layer > 0, DepthMode::ReadOnly, leaves depth unchanged)
+        //   3) One depth-aware water pass (layer 0 water, including swamp_water, reading one depth snapshot)
+        //   4) Any water-face overlays (layer > 0 on water faces, if present)
+        const pp::detail::mesh_boundary::ZoneMaterialMetadata zoneMatMeta =
+            pp::detail::mesh_boundary::classifyZoneMaterials(zoneMap);
+        struct WaterBatchEntry {
+            std::size_t batchIndex = 0u;
+            float fadeDepth = 0.f;
+        };
+        std::vector<std::size_t> opaqueTerrainBatches;
+        std::vector<std::size_t> terrainOverlayBatches;
+        std::vector<WaterBatchEntry> waterBatches;
+        std::vector<std::size_t> waterOverlayBatches;
+        std::vector<bool> waterFaceMask(zoneMap.triangles.size(), false);
+
+        opaqueTerrainBatches.reserve(scene.batches.size());
         for (std::size_t b = 0u; b < scene.batches.size(); ++b) {
             const auto& batch = scene.batches[b];
-            ID3D11ShaderResourceView* srv = nullptr;
-            const std::size_t triCount = batch.indices.size() / 3u;
+            if (batch.layerOrdinal == 0u) {
+                float fadeDepth = 0.f;
+                if (analyzeZoneWaterBatch(zoneMap, zoneMatMeta, batch, fadeDepth)) {
+                    waterBatches.push_back(WaterBatchEntry{b, fadeDepth});
+                    for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
+                        if (faceIdx < waterFaceMask.size()) {
+                            waterFaceMask[faceIdx] = true;
+                        }
+                    }
+                } else {
+                    opaqueTerrainBatches.push_back(b);
+                }
+            } else {
+                bool touchesWaterFace = false;
+                if (!waterBatches.empty()) {
+                    for (std::uint32_t faceIdx : batch.sourceFaceIndices) {
+                        if (faceIdx < waterFaceMask.size() && waterFaceMask[faceIdx]) {
+                            touchesWaterFace = true;
+                            break;
+                        }
+                    }
+                }
+                if (touchesWaterFace) {
+                    waterOverlayBatches.push_back(b);
+                } else {
+                    terrainOverlayBatches.push_back(b);
+                }
+            }
+        }
 
+        auto resolveBatchSrv = [&](std::size_t b) -> ID3D11ShaderResourceView* {
+            const auto& batch = scene.batches[b];
+            const std::size_t triCount = batch.indices.size() / 3u;
             if (batch.layerOrdinal == 0u) {
                 ++batchesLayer0;
             } else {
                 ++batchesOverlay;
             }
-
             if (batch.texture.id == kDiagnosticTextureId) {
-                srv = diagnosticSrv.get();
                 ++batchesDiagnostic;
                 trianglesDiagnostic += triCount;
-            } else {
-                const auto it = uploadedByAssetId.find(batch.texture.id);
-                pp::require(it != uploadedByAssetId.end() && it->second.ok && it->second.srv,
-                            "missing uploaded GPU texture SRV for resolved batch");
-                srv = it->second.srv.get();
-                ++batchesResolved;
-                trianglesResolved += triCount;
+                return diagnosticSrv.get();
             }
+            const auto it = uploadedByAssetId.find(batch.texture.id);
+            pp::require(it != uploadedByAssetId.end() && it->second.ok && it->second.srv,
+                        "missing uploaded GPU texture SRV for resolved batch");
+            ++batchesResolved;
+            trianglesResolved += triCount;
+            return it->second.srv.get();
+        };
 
-            hr = renderer.submitBatch(passTarget, batch, srv);
+        auto reportBatchError = [&](const char* label, std::size_t b, HRESULT errHr) {
+            const auto& batch = scene.batches[b];
+            std::cerr << label << " failed at batch " << b
+                      << " layer " << batch.layerOrdinal
+                      << " material " << batch.materialGroup
+                      << " (HRESULT 0x" << std::hex << static_cast<std::uint32_t>(errHr)
+                      << std::dec << ")";
+            if (!renderer.lastError().empty()) {
+                std::cerr << " " << renderer.lastError();
+            }
+            std::cerr << "\n";
+        };
+
+        for (std::size_t b : opaqueTerrainBatches) {
+            ID3D11ShaderResourceView* srv = resolveBatchSrv(b);
+            hr = renderer.submitBatch(passTarget, scene.batches[b], srv);
             if (FAILED(hr)) {
-                std::cerr << "submitBatch failed at batch " << b
-                          << " layer " << batch.layerOrdinal
-                          << " material " << batch.materialGroup
-                          << " (HRESULT 0x" << std::hex << static_cast<std::uint32_t>(hr)
-                          << std::dec << ")";
-                if (!renderer.lastError().empty()) {
-                    std::cerr << " " << renderer.lastError();
+                reportBatchError("submitBatch", b, hr);
+                return 3;
+            }
+        }
+
+        for (std::size_t b : terrainOverlayBatches) {
+            ID3D11ShaderResourceView* srv = resolveBatchSrv(b);
+            hr = renderer.submitBatch(passTarget, scene.batches[b], srv);
+            if (FAILED(hr)) {
+                reportBatchError("submitBatch", b, hr);
+                return 3;
+            }
+        }
+
+        if (!waterBatches.empty()) {
+            D3D11_TEXTURE2D_DESC waterDepthDesc = depthDesc;
+            waterDepthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            waterDepthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+
+            ComRef<ID3D11Texture2D> waterDepthSnapshotTex;
+            hr = device->CreateTexture2D(&waterDepthDesc, nullptr, waterDepthSnapshotTex.put());
+            pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotTex),
+                        "failed to create water depth snapshot texture");
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC waterDepthSrvDesc{};
+            waterDepthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            waterDepthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            waterDepthSrvDesc.Texture2D.MostDetailedMip = 0u;
+            waterDepthSrvDesc.Texture2D.MipLevels = 1u;
+
+            ComRef<ID3D11ShaderResourceView> waterDepthSnapshotSrv;
+            hr = device->CreateShaderResourceView(
+                waterDepthSnapshotTex.get(), &waterDepthSrvDesc, waterDepthSnapshotSrv.put());
+            pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotSrv),
+                        "failed to create water depth snapshot SRV");
+
+            // Single depth snapshot of all opaque terrain prior to the water pass.
+            context->CopyResource(waterDepthSnapshotTex.get(), depthTex.get());
+
+            for (const WaterBatchEntry& entry : waterBatches) {
+                ID3D11ShaderResourceView* srv = resolveBatchSrv(entry.batchIndex);
+                hr = renderer.submitWaterBatch(
+                    passTarget,
+                    scene.batches[entry.batchIndex],
+                    srv,
+                    waterDepthSnapshotSrv.get(),
+                    entry.fadeDepth);
+                if (FAILED(hr)) {
+                    reportBatchError("submitWaterBatch", entry.batchIndex, hr);
+                    return 3;
                 }
-                std::cerr << "\n";
+            }
+        }
+
+        for (std::size_t b : waterOverlayBatches) {
+            ID3D11ShaderResourceView* srv = resolveBatchSrv(b);
+            hr = renderer.submitBatch(passTarget, scene.batches[b], srv);
+            if (FAILED(hr)) {
+                reportBatchError("submitBatch", b, hr);
                 return 3;
             }
         }
