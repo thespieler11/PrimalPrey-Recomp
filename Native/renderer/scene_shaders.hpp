@@ -43,9 +43,9 @@ cbuffer BatchConstants : register(b0) {
 };
 
 cbuffer BoundaryFogConstants : register(b1) {
-    float4 gBoundaryParams;
+    float4 gBoundaryParams;  // x = farClip, y = wallFadeWidth, z = guardStart, w = invGuardRange
     float4 gBoundaryBounds;
-    uint4 gBoundaryFlags;
+    uint4 gBoundaryFlags;    // x = boundaryEnabled, y = edgeCount, z = farClipGuardActive, w = reserved
 };
 
 cbuffer BoundarySkyConstants : register(b2) {
@@ -264,6 +264,18 @@ BoundaryPSInput VSBoundaryScene(VSInput input) {
     return output;
 }
 
+float applyFarClipSeamGuard(float distanceFogFactor, float fogDepth) {
+    // Opt-in additive protective fade active ONLY when gBoundaryFlags.z != 0u (guarded mode
+    // with stock farClip < fogEnd). Preserves stock linear fog identically for fogDepth <= guardStart
+    // and smoothly blends to full fog color (1.0) by guardEnd ahead of farClip with C2 continuity.
+    if (gBoundaryFlags.z == 0u || !(gBoundaryParams.w > 0.0f)) {
+        return distanceFogFactor;
+    }
+    float guardT = (fogDepth - gBoundaryParams.z) * gBoundaryParams.w;
+    float guardFade = smootherstep01(guardT);
+    return lerp(distanceFogFactor, 1.0f, guardFade);
+}
+
 float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     float4 texel = gTexture.Sample(gSampler, input.uv);
     bool boundaryEnabled = (gBoundaryFlags.x != 0u);
@@ -272,6 +284,9 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     }
     float4 outColor = shadeSceneColor(texel, input.color);
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
+    if (boundaryEnabled) {
+        distanceFogFactor = applyFarClipSeamGuard(distanceFogFactor, input.fogDepth);
+    }
     float wallOpacity = 0.0f;
     [branch]
     if (boundaryEnabled && distanceFogFactor < 1.0f) {

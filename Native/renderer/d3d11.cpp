@@ -601,6 +601,12 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
             return E_INVALIDARG;
         }
 
+        ResolvedBoundaryFarClipGuard resolvedGuard{};
+        if (!resolveBoundaryFarClipGuard(
+                target.farClipGuard, viewFog.farClip, effectiveFog.end, resolvedGuard)) {
+            return E_INVALIDARG;
+        }
+
         try {
             boundaryEdges.reserve(vertices.size());
         } catch (const std::bad_alloc&) {
@@ -648,7 +654,12 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
             boundaryEdges.push_back(edge);
         }
 
-        boundaryConstants.boundaryParams = {viewFog.farClip, wallFadeWidth, 0.f, 0.f};
+        boundaryConstants.boundaryParams = {
+            viewFog.farClip,
+            wallFadeWidth,
+            resolvedGuard.active ? resolvedGuard.guardStart : 0.f,
+            resolvedGuard.active ? resolvedGuard.invGuardRange : 0.f,
+        };
         boundaryConstants.boundaryBounds = {
             static_cast<float>(minX),
             static_cast<float>(minY),
@@ -658,7 +669,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         boundaryConstants.boundaryFlags = {
             1u,
             static_cast<std::uint32_t>(boundaryEdges.size()),
-            0u,
+            resolvedGuard.active ? 1u : 0u,
             0u,
         };
     } else {

@@ -14,6 +14,7 @@
 #include "core/scene.hpp"
 #include "core/boundary_fog.hpp"
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -81,12 +82,96 @@ private:
 
 inline constexpr std::size_t kMaxBoundaryPolygonVertices = 4096u;
 
+// Opt-in additive far-clip seam guard for boundary-fog rendering when stock farClip < fogEnd.
+// Disabled by default so existing callers and non-guarded modes stay bit-for-bit unchanged.
+// When enabled and active (viewFog.farClip < viewFog.fog.end), PSBoundaryScene applies a
+// smooth C2 quintic protective fade from stock linear fog to full fog color over
+// [guardStart, guardEnd] strictly ahead of viewFog.farClip without altering stock linear fog
+// parameters, farClip, or camera geometry.
+struct BoundaryFarClipGuard {
+    bool enabled = false;
+    // Normalized fraction of viewFog.farClip over which the protective fade ramps from 0 to 1
+    // immediately ahead of guardEnd (must be finite and in (0, 1) when enabled).
+    float fadeBandFraction = 0.20f;
+    // Normalized safety margin below viewFog.farClip where the guard reaches full 1.0 fog
+    // opacity so fragments near the clip boundary match fog color without a seam
+    // (must be finite and in [0, 1) with fadeBandFraction + clipMarginFraction < 1 when enabled).
+    float clipMarginFraction = 0.02f;
+};
+
+struct ResolvedBoundaryFarClipGuard {
+    bool active = false;
+    float guardStart = 0.f;
+    float guardEnd = 0.f;
+    float invGuardRange = 0.f;
+};
+
+inline bool isValidBoundaryFarClipGuard(const BoundaryFarClipGuard& guard) noexcept {
+    if (!guard.enabled) {
+        return true;
+    }
+    if (!std::isfinite(guard.fadeBandFraction) || !std::isfinite(guard.clipMarginFraction)) {
+        return false;
+    }
+    if (!(guard.fadeBandFraction > 0.f) || !(guard.fadeBandFraction < 1.f)) {
+        return false;
+    }
+    if (guard.clipMarginFraction < 0.f || !(guard.clipMarginFraction < 1.f)) {
+        return false;
+    }
+    const double sum = static_cast<double>(guard.fadeBandFraction) +
+                       static_cast<double>(guard.clipMarginFraction);
+    return std::isfinite(sum) && sum < 1.0;
+}
+
+inline bool resolveBoundaryFarClipGuard(const BoundaryFarClipGuard& guard,
+                                        float farClip,
+                                        float fogEnd,
+                                        ResolvedBoundaryFarClipGuard& out) noexcept {
+    out = ResolvedBoundaryFarClipGuard{};
+    if (!isValidBoundaryFarClipGuard(guard)) {
+        return false;
+    }
+    if (!guard.enabled) {
+        return true;
+    }
+    if (!std::isfinite(farClip) || !(farClip > 0.f) || !std::isfinite(fogEnd)) {
+        return false;
+    }
+    // Additive seam guard activates ONLY when stock farClip < fogEnd.
+    if (!(farClip < fogEnd)) {
+        return true;
+    }
+    const double farD = static_cast<double>(farClip);
+    const double marginFrac = static_cast<double>(guard.clipMarginFraction);
+    const double bandFrac = static_cast<double>(guard.fadeBandFraction);
+    const double endD = farD * (1.0 - marginFrac);
+    const double startD = farD * (1.0 - marginFrac - bandFrac);
+    const float guardEnd = static_cast<float>(endD);
+    const float guardStart = static_cast<float>(startD);
+    if (!std::isfinite(guardStart) || !std::isfinite(guardEnd) ||
+        guardStart < 0.f || !(guardEnd > guardStart)) {
+        return false;
+    }
+    const float range = guardEnd - guardStart;
+    const float invRange = (range > 0.f) ? (1.f / range) : 0.f;
+    if (!std::isfinite(range) || !(range > 0.f) || !std::isfinite(invRange) || !(invRange > 0.f)) {
+        return false;
+    }
+    out.active = true;
+    out.guardStart = guardStart;
+    out.guardEnd = guardEnd;
+    out.invGuardRange = invRange;
+    return true;
+}
+
 struct OffscreenPassTarget {
     ID3D11RenderTargetView* colorTarget = nullptr;
     ID3D11DepthStencilView* depthTarget = nullptr; // required unless DepthMode::Disabled
     Viewport viewport{};
     const pp::BoundaryFogPolicy* boundaryFog = nullptr;
     pp::BoundaryPoint2D cameraXZ{};
+    BoundaryFarClipGuard farClipGuard{};
 };
 
 // Offscreen-only D3D11 renderer requiring caller-owned device, immediate context,
