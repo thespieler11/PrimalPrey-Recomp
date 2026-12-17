@@ -1,5 +1,16 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Cross-Config Verification (`6402b2b`)
+Usage **91%** start/latest; all 4 locks released; no captures. Codex ran `cmake --build D --config C --target T -j 8` then `ctest --test-dir D -C C -R ^boundary_ -j 2 --output-on-failure` (`D=H:\PP-scratch\native\verify-1215\ARCH`; logs `D\cmake-1943.log`, `D\ctest-1943.log`).
+- **Win32 Release (`T=PreyBoundaryFogTests`):** built; `boundary_fog_synthetic` passed `1/1` (`0.11s`).
+- **x64 Debug (`T=PreyBoundaryFogTests BoundaryRenderTests`):** built; `boundary_fog_synthetic` and `boundary_render_synthetic` passed `2/2` (`0.14s`).
+- **Verified:** These build/CTest results; all 4 locks released.
+- **Not verified:** Visual parity or extreme values.
+- **Assumptions:** Synthetic scope only.
+- **Next:** Check extreme values.
+
+---
+
 ## 2026-12-16 Baseline & Post-Change (`6402b2b`, x64 Release Boundary Synthetic Tests)
 Usage **91%** start/end. Locks released; synthetic only; no captures. Codex personally ran both baseline and post-change runs with identical commands (`D` = `H:\PP-scratch\native\verify-1215\x64`):
 - **Commands:** `cmake --build D --config Release --target PreyBoundaryFogTests BoundaryRenderTests -j 8`; `ctest --test-dir D -C Release -R ^boundary_ -j 2 --output-on-failure`
