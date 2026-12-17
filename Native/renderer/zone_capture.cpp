@@ -178,6 +178,7 @@ struct CliOptions {
     FogViewMode fogView = FogViewMode::None;
     std::optional<std::int32_t> fogSeconds;
     std::optional<CustomFogRange> fogRange;
+    std::optional<std::uint32_t> fogInsetPercent;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
 };
@@ -598,7 +599,8 @@ void printUsage(const char* prog) {
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
-              << " [--fog-range half|double]\n";
+              << " [--fog-range half|double]"
+              << " [--fog-inset 25|50|75]\n";
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -698,6 +700,20 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             } else {
                 return false;
             }
+        } else if (arg == "--fog-inset") {
+            if (i + 1 >= argc || opts.fogInsetPercent.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val == "25") {
+                opts.fogInsetPercent = 25u;
+            } else if (val == "50") {
+                opts.fogInsetPercent = 50u;
+            } else if (val == "75") {
+                opts.fogInsetPercent = 75u;
+            } else {
+                return false;
+            }
         } else if (arg == "--help" || arg == "-h") {
             return false;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -713,6 +729,10 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
     }
     if (opts.fogRange.has_value() &&
         opts.fogView != FogViewMode::Open &&
+        opts.fogView != FogViewMode::Matched) {
+        return false;
+    }
+    if (opts.fogInsetPercent.has_value() &&
         opts.fogView != FogViewMode::Matched) {
         return false;
     }
@@ -3409,6 +3429,10 @@ struct MatchedInteriorProof {
     bool fovExact = false;
     bool horizonExact = false;
     bool fullCustomInterior = false;
+    bool intermediateBlendValid = false;
+    std::optional<std::uint32_t> insetPercent;
+    double requestedInsetDist = 0.0;
+    double actualStepFromOpenContact = 0.0;
     double distToBoundaryAlongHeading = 0.0;
 };
 
@@ -3441,6 +3465,7 @@ struct FogViewState {
     float farClipGuardEnd = 0.f;
     CustomFogRange customFogRange = CustomFogRange::Default;
     double customFogRangeScale = 1.0;
+    std::optional<std::uint32_t> fogInsetPercent;
 };
 
 std::optional<double> computeRayPolygonHitDistanceFromEdge(
@@ -6451,7 +6476,15 @@ FogViewState buildFogViewSetup(
     const ResolvedStockZoneFog& stockFog,
     const ResolvedStockZoneFog* openCameraSelectionStockFog,
     CustomFogRange customFogRange,
+    std::optional<std::uint32_t> fogInsetPercent,
     OverviewCamera& outCamera) {
+    if (fogInsetPercent.has_value()) {
+        pp::require(mode == FogViewMode::Matched &&
+                        (*fogInsetPercent == 25u ||
+                         *fogInsetPercent == 50u ||
+                         *fogInsetPercent == 75u),
+                    "--fog-inset 25|50|75 is only supported with --fog-view matched");
+    }
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
         locateInteriorAnchor(boundaryPolygon, zoneMap, framingVisibleFaces);
@@ -6643,7 +6676,43 @@ FogViewState buildFogViewSetup(
         viewDirZ = edgeOutwardZ;
 
         if (mode == FogViewMode::Matched) {
-            camXZ = anchor.deepestPoint;
+            double requestedInsetDist = 0.0;
+            double actualStepFromOpenContact = 0.0;
+            if (fogInsetPercent.has_value()) {
+                const double insetFraction = static_cast<double>(*fogInsetPercent) / 100.0;
+                requestedInsetDist =
+                    insetFraction * static_cast<double>(policy.viewConfig().blendWidth);
+                pp::require(std::isfinite(requestedInsetDist) && requestedInsetDist > 0.0,
+                            "matched --fog-inset inward offset must be finite and positive");
+                if (openWallSelection->inwardPolygonDepth > 0.0 &&
+                    !(requestedInsetDist < openWallSelection->inwardPolygonDepth)) {
+                    std::ostringstream oss;
+                    oss << std::fixed << std::setprecision(4)
+                        << "matched --fog-inset=" << *fogInsetPercent
+                        << " requested inward offset (" << requestedInsetDist
+                        << ") crosses opposite playable boundary along open wall normal (inward_depth="
+                        << openWallSelection->inwardPolygonDepth
+                        << ", blend_width=" << policy.viewConfig().blendWidth << ")";
+                    throw std::runtime_error(oss.str());
+                }
+                const double openEyeX = static_cast<double>(openWallSelection->wallCamera.eye.x);
+                const double openEyeZ = static_cast<double>(openWallSelection->wallCamera.eye.y);
+                const double insetX = openEyeX - requestedInsetDist * edgeOutwardX;
+                const double insetZ = openEyeZ - requestedInsetDist * edgeOutwardZ;
+                pp::require(std::isfinite(insetX) && std::isfinite(insetZ) &&
+                                std::isfinite(static_cast<float>(insetX)) &&
+                                std::isfinite(static_cast<float>(insetZ)),
+                            "matched --fog-inset camera coordinates are non-finite");
+                camXZ = pp::BoundaryPoint2D{
+                    pp::detail::boundary_fog::normalizeZeroFloat(static_cast<float>(insetX)),
+                    pp::detail::boundary_fog::normalizeZeroFloat(static_cast<float>(insetZ)),
+                };
+                actualStepFromOpenContact = std::hypot(
+                    static_cast<double>(camXZ.x) - openEyeX,
+                    static_cast<double>(camXZ.y) - openEyeZ);
+            } else {
+                camXZ = anchor.deepestPoint;
+            }
             const std::optional<double> wallHitDist = computeRayPolygonHitDistanceFromEdge(
                 meshBoundary.polygon,
                 meshBoundary.polygon.size(),
@@ -6654,7 +6723,7 @@ FogViewState buildFogViewSetup(
             const double distToWall =
                 (wallHitDist.has_value() && std::isfinite(*wallHitDist) && *wallHitDist > 0.0)
                     ? *wallHitDist
-                    : anchor.inradius;
+                    : (fogInsetPercent.has_value() ? actualStepFromOpenContact : anchor.inradius);
             boundaryHitX = static_cast<double>(camXZ.x) + distToWall * viewDirX;
             boundaryHitZ = static_cast<double>(camXZ.y) + distToWall * viewDirZ;
 
@@ -6667,6 +6736,9 @@ FogViewState buildFogViewSetup(
             proof.openHeadingZ = edgeOutwardZ;
             proof.openPitchDownDeg = kEdgePitchDownDeg;
             proof.openFovYDeg = kFogViewFovYDeg;
+            proof.insetPercent = fogInsetPercent;
+            proof.requestedInsetDist = requestedInsetDist;
+            proof.actualStepFromOpenContact = actualStepFromOpenContact;
             proof.distToBoundaryAlongHeading = distToWall;
             matchedProof = proof;
             openWallSelection.reset();
@@ -6719,16 +6791,48 @@ FogViewState buildFogViewSetup(
                     "fog-view camera failed strict interior placement check");
         if (mode == FogViewMode::Matched) {
             const auto& cfg = policy.viewConfig();
-            pp::require(
-                viewFog.boundaryDistance >= cfg.blendWidth &&
-                viewFog.blendFactor == 1.f &&
-                viewFog.fog.enabled &&
-                viewFog.fog.start == cfg.custom.fogStart &&
-                viewFog.fog.end == cfg.custom.fogEnd &&
-                viewFog.farClip == cfg.custom.farClip &&
-                viewFog.fog.color == cfg.color &&
-                wallAtCam.opacity == 0.f,
-                "matched fog-view camera failed full custom interior verification");
+            if (fogInsetPercent.has_value()) {
+                const bool intermediateOk =
+                    camDistSample.boundaryDistance > 0.f &&
+                    viewFog.boundaryDistance == camDistSample.boundaryDistance &&
+                    viewFog.boundaryDistance < cfg.blendWidth &&
+                    std::isfinite(viewFog.blendFactor) &&
+                    viewFog.blendFactor > 0.f &&
+                    viewFog.blendFactor < 1.f &&
+                    viewFog.fog.enabled &&
+                    std::isfinite(viewFog.farClip) &&
+                    isValidFogRangePair(viewFog.fog.start, viewFog.fog.end) &&
+                    viewFog.farClip >= viewFog.fog.end &&
+                    viewFog.fog.color == cfg.color &&
+                    std::isfinite(wallAtCam.opacity) &&
+                    wallAtCam.opacity >= 0.f &&
+                    wallAtCam.opacity <= 1.f;
+                if (!intermediateOk) {
+                    std::ostringstream oss;
+                    oss << std::fixed << std::setprecision(4)
+                        << "matched --fog-inset=" << *fogInsetPercent
+                        << " camera failed intermediate boundary fog verification: "
+                        << "region=" << boundaryRegionLabel(camDistSample.region)
+                        << " boundary_dist=" << viewFog.boundaryDistance
+                        << " blend_width=" << cfg.blendWidth
+                        << " blend_factor=" << viewFog.blendFactor
+                        << " wall_opacity=" << wallAtCam.opacity
+                        << " active_range=(" << viewFog.fog.start << ","
+                        << viewFog.fog.end << "," << viewFog.farClip << ")";
+                    throw std::runtime_error(oss.str());
+                }
+            } else {
+                pp::require(
+                    viewFog.boundaryDistance >= cfg.blendWidth &&
+                    viewFog.blendFactor == 1.f &&
+                    viewFog.fog.enabled &&
+                    viewFog.fog.start == cfg.custom.fogStart &&
+                    viewFog.fog.end == cfg.custom.fogEnd &&
+                    viewFog.farClip == cfg.custom.farClip &&
+                    viewFog.fog.color == cfg.color &&
+                    wallAtCam.opacity == 0.f,
+                    "matched fog-view camera failed full custom interior verification");
+            }
         }
     } else {
         const auto& cfg = policy.viewConfig();
@@ -6966,16 +7070,39 @@ FogViewState buildFogViewSetup(
              viewFog.farClip == cfg.custom.farClip &&
              viewFog.fog.color == cfg.color &&
              wallAtCam.opacity == 0.f);
+        matchedProof->intermediateBlendValid =
+            (fogInsetPercent.has_value() &&
+             camDistSample.region == pp::BoundaryRegion::Interior &&
+             viewFog.region == pp::BoundaryRegion::Interior &&
+             camDistSample.boundaryDistance > 0.f &&
+             viewFog.boundaryDistance == camDistSample.boundaryDistance &&
+             viewFog.boundaryDistance < cfg.blendWidth &&
+             std::isfinite(viewFog.blendFactor) &&
+             viewFog.blendFactor > 0.f &&
+             viewFog.blendFactor < 1.f &&
+             viewFog.fog.enabled &&
+             std::isfinite(viewFog.farClip) &&
+             isValidFogRangePair(viewFog.fog.start, viewFog.fog.end) &&
+             viewFog.farClip >= viewFog.fog.end &&
+             viewFog.fog.color == cfg.color &&
+             std::isfinite(wallAtCam.opacity) &&
+             wallAtCam.opacity >= 0.f &&
+             wallAtCam.opacity <= 1.f);
+        const bool fogPlacementProofOk = fogInsetPercent.has_value()
+            ? matchedProof->intermediateBlendValid
+            : matchedProof->fullCustomInterior;
         pp::require(
             matchedProof->lookDirExact &&
             matchedProof->azimExact &&
             matchedProof->pitchExact &&
             matchedProof->fovExact &&
             matchedProof->horizonExact &&
-            matchedProof->fullCustomInterior &&
+            fogPlacementProofOk &&
             std::isfinite(headingDot) &&
             headingDot > 0.999999,
-            "matched fog-view failed exact open heading/pitch/FOV or full custom interior proof");
+            fogInsetPercent.has_value()
+                ? "matched --fog-inset fog-view failed exact open heading/pitch/FOV or intermediate blend proof"
+                : "matched fog-view failed exact open heading/pitch/FOV or full custom interior proof");
     }
 
     double minNdcX = std::numeric_limits<double>::infinity();
@@ -7095,6 +7222,7 @@ FogViewState buildFogViewSetup(
         resolvedGuard.guardEnd,
         customFogRange,
         customRangeScale,
+        fogInsetPercent,
     };
 }
 
@@ -7742,6 +7870,7 @@ int main(int argc, char** argv) {
                 stockFog,
                 noonCameraSelectionFog.has_value() ? &(*noonCameraSelectionFog) : nullptr,
                 opts.fogRange.value_or(CustomFogRange::Default),
+                opts.fogInsetPercent,
                 camera);
         } else {
             camera = buildOverviewCamera(bounds, opts.width, opts.height);
@@ -8434,7 +8563,9 @@ int main(int argc, char** argv) {
             const char* compositionScope = !sf.resolved
                 ? "offline_static_png_approximation_not_authentic_walls"
                 : (opts.fogView == FogViewMode::Matched
-                       ? "offline_static_png_matched_midmap_custom_interior_with_stock_stex_color"
+                       ? (fogViewState->fogInsetPercent.has_value()
+                              ? "offline_static_png_matched_inset_blended_boundary_fog_with_stock_stex_color"
+                              : "offline_static_png_matched_midmap_custom_interior_with_stock_stex_color")
                        : (isInteriorFogView(opts.fogView)
                               ? "offline_static_png_illustrative_interior_distances_with_stock_stex_color"
                               : (wallFogClamped
@@ -8478,6 +8609,9 @@ int main(int argc, char** argv) {
                       << " camera_boundary_dist=" << fogViewState->viewFog.boundaryDistance
                       << " blend_factor=" << fogViewState->viewFog.blendFactor
                       << " wall_opacity_at_cam=" << fogViewState->cameraWallOpacity;
+            if (fogViewState->fogInsetPercent.has_value()) {
+                std::cout << " fog_inset_pct=" << *fogViewState->fogInsetPercent;
+            }
             if (fogViewState->farClipGuardRequested) {
                 std::cout << " far_clip_seam_guard_requested=1"
                           << " far_clip_seam_guard_active="
@@ -8702,6 +8836,40 @@ int main(int argc, char** argv) {
                           << " midmap_boundary_dist=" << fogViewState->viewFog.boundaryDistance
                           << " blend_width=" << cfg.blendWidth
                           << " dist_to_wall_along_heading=" << mp.distToBoundaryAlongHeading << "\n";
+                if (mp.insetPercent.has_value()) {
+                    const double effectiveInsetRatio =
+                        (cfg.blendWidth > 0.f)
+                            ? (static_cast<double>(fogViewState->viewFog.boundaryDistance) /
+                               static_cast<double>(cfg.blendWidth))
+                            : 0.0;
+                    const double inwardNx = (mp.openHeadingX == 0.0) ? 0.0 : -mp.openHeadingX;
+                    const double inwardNz = (mp.openHeadingZ == 0.0) ? 0.0 : -mp.openHeadingZ;
+                    std::cout << "fog_inset"
+                              << " inset_pct=" << *mp.insetPercent
+                              << " blend_width=" << cfg.blendWidth
+                              << " requested_inward_offset=" << mp.requestedInsetDist
+                              << " actual_step_from_open_contact=" << mp.actualStepFromOpenContact
+                              << " open_contact_xz=(" << mp.openEyeXZ.x << "," << mp.openEyeXZ.y << ")"
+                              << " inward_normal_xz=(" << inwardNx << "," << inwardNz << ")"
+                              << " camera_xz=(" << fogViewState->cameraXZ.x << "," << fogViewState->cameraXZ.y << ")"
+                              << " camera_region=" << boundaryRegionLabel(fogViewState->viewFog.region)
+                              << " nearest_boundary_dist=" << fogViewState->viewFog.boundaryDistance
+                              << " signed_boundary_dist=" << fogViewState->viewFog.signedDistance
+                              << " effective_inset_ratio=" << effectiveInsetRatio
+                              << " blend_factor=" << fogViewState->viewFog.blendFactor
+                              << " wall_opacity_at_cam=" << fogViewState->cameraWallOpacity
+                              << " orig_range=(" << cfg.original.fogStart << ","
+                              << cfg.original.fogEnd << "," << cfg.original.farClip << ")"
+                              << " custom_range=(" << cfg.custom.fogStart << ","
+                              << cfg.custom.fogEnd << "," << cfg.custom.farClip << ")"
+                              << " effective_range=(" << fogViewState->viewFog.fog.start << ","
+                              << fogViewState->viewFog.fog.end << "," << fogViewState->viewFog.farClip << ")"
+                              << " ground_y=" << fogViewState->groundY
+                              << " eye_y=" << camera.pose.eye.y
+                              << " eye_offset=" << fogViewState->eyeOffset
+                              << " intermediate_blend_verified="
+                              << (mp.intermediateBlendValid ? 1 : 0) << "\n";
+                }
             }
 
             if (fogViewState->farClipGuardRequested) {
