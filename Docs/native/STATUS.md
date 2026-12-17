@@ -5,7 +5,7 @@ Usage **91%** start/latest; no builds, tests, or captures. Prior Neon reviews: `
 - **Verified:** Codex PowerShell arithmetic: `S(2^-24) = 2.11758217880914e-21`, `1 - S` rounds to `1`, `S` times float `1e38` is `2.11758211110701e17`, and `1e200 * 5e199` overflows `double`; `native/renderer/d3d11.cpp:863` passes `blendFactor` to the sky path (`skyConstants.fogColorBlend`).
 - **Not verified:** C++ extreme behavior, sky sensitivity to `blendFactor` rounding, or visual parity; no builds, tests, or captures.
 - **Assumptions:** Geometry example is outside the `float` input domain.
-- **Next:** Check sky sensitivity to `blendFactor` and confirm other public callers use resolved ranges.
+- **Closure:** Verified PowerShell `255*2^-25 = 7.5995922088623e-6`. Static review only (Neon `195928`, `195931`): `d3d11.cpp:586,639` uses resolved fog and clip for `submitBatch` and `:863` passes `blendFactor` to sky; `scene_shaders.hpp:280-285` normalized sky lerp sensitivity `<= 1`, so isolated binary32 nearest rounding near `1` gives `<= 2^-25` normalized channel error assuming exact remaining arithmetic (a UNORM8 threshold can still shift by one code; no observed pixel result). No change warranted from rounding alone.
 
 ---
 
