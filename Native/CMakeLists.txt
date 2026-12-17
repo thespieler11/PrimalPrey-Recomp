@@ -344,3 +344,32 @@ if(WIN32 AND CMAKE_SIZEOF_VOID_P EQUAL 8 AND BUILD_TESTING)
     endif()
     add_test(NAME boundary_render_synthetic COMMAND BoundaryRenderTests)
 endif()
+
+# Portable ZoneMap::regions and vegetation.hpp resolution, surface, and skin tests
+if(BUILD_TESTING)
+    add_executable(PreyPopulationTests tests/population_tests.cpp)
+    target_link_libraries(PreyPopulationTests PRIVATE PreyCore)
+    if(MSVC)
+        target_compile_options(PreyPopulationTests PRIVATE /fp:strict)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(PreyPopulationTests PRIVATE -ffp-contract=off)
+    endif()
+    add_test(NAME population_synthetic COMMAND PreyPopulationTests)
+    if(PREY_ZONE_ROOT)
+        add_test(NAME population_zone_corpus COMMAND PreyPopulationTests --zones "${PREY_ZONE_ROOT}")
+    endif()
+    if(PREY_ZONE_ROOT AND PREY_MODEL_ROOT AND PREY_CATALOG)
+        if(PREY_TEXTURE_ROOT)
+            add_test(NAME population_corpus COMMAND PreyPopulationTests
+                --zones "${PREY_ZONE_ROOT}"
+                --models "${PREY_MODEL_ROOT}"
+                --catalog "${PREY_CATALOG}"
+                --textures "${PREY_TEXTURE_ROOT}")
+        else()
+            add_test(NAME population_corpus COMMAND PreyPopulationTests
+                --zones "${PREY_ZONE_ROOT}"
+                --models "${PREY_MODEL_ROOT}"
+                --catalog "${PREY_CATALOG}")
+        endif()
+    endif()
+endif()
