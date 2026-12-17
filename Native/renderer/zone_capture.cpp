@@ -7520,34 +7520,142 @@ Color3f evaluateElevationPalette(float h) noexcept {
     return lerpColor(cMidHigh, cHigh, (u - 0.67f) / 0.33f);
 }
 
-void shadeTerrainBatches(pp::SceneBatchList& scene,
-                         const std::vector<Vec3d>& vertexNormals,
-                         const TerrainBounds& bounds,
-                         const OverviewCamera& camera,
-                         bool brightFogLighting = false) {
-    // Camera-relative upper-left raking sunlight so ridges pop naturally with clear depth.
-    // In fog-view mode, lift ambient/overhead front-left daylight so terrain reads brightly against fog.
+struct ResolvedTerrainSunLight {
+    bool fromZoneTimeLight = false;
+    Vec3d toLightDirection{};
+    Vec3d rayDirection{};
+    std::uint8_t bodyIndex = 0u;
+    std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
+    bool exactKeyMatch = false;
+    bool wrappedMidnight = false;
+    double intervalFraction = 0.0;
+    std::string fallbackReason;
+};
+
+Vec3d computeFallbackFogViewSunDir(const OverviewCamera& camera) noexcept {
     const Vec3d horizRight = normalize3(
         Vec3d{camera.basisRight.x, 0.0, camera.basisRight.z},
         Vec3d{1.0, 0.0, 0.0});
     const Vec3d horizFwd = normalize3(
         Vec3d{camera.basisForward.x, 0.0, camera.basisForward.z},
         Vec3d{0.0, 0.0, 1.0});
-    const Vec3d sunDir = brightFogLighting
-        ? normalize3(
-              Vec3d{
-                  -0.45 * horizRight.x - 0.30 * horizFwd.x,
-                  0.84,
-                  -0.45 * horizRight.z - 0.30 * horizFwd.z,
-              },
-              Vec3d{-0.45, 0.84, -0.30})
-        : normalize3(
-              Vec3d{
-                  -0.70 * horizRight.x + 0.35 * horizFwd.x,
-                  0.62,
-                  -0.70 * horizRight.z + 0.35 * horizFwd.z,
-              },
-              Vec3d{-0.70, 0.62, 0.35});
+    return normalize3(
+        Vec3d{
+            -0.45 * horizRight.x - 0.30 * horizFwd.x,
+            0.84,
+            -0.45 * horizRight.z - 0.30 * horizFwd.z,
+        },
+        Vec3d{-0.45, 0.84, -0.30});
+}
+
+// Resolves verified Primal Prey 1.0.0.1 world-space Sun direction (Section 20 bodyIndex 0) at
+// actualTodSeconds via ZoneMap::sampleTimeLight using the independently proved trig dispatch order
+// Slot80Cos_Slot7cSin (init 0x005BA320: sole writer [0x7AE144] = +128/pi = +256/(2*pi) at
+// 0x005BA375, quarter-wave LUT 0x79E110..0x7AE110 = +sin(k*pi/32768) at 0x005BA3E0..0x005BA419,
+// [0x7AE180] = 0x47400000 = 49152.0f -> 1/256 ULP; [0x79E07C] 0x005BA440/0x005BA520 = +sin,
+// [0x79E080] 0x005BA5E0/0x005BA6C0 = +cos; Hunt_Init 0x004F5A72..0x004F5B4B ->
+// RenderCelestialBillboard 0x0050C4A1..0x0050C4C1 to_light = -ray_dir). Falls back to the
+// camera-relative fog-view sun direction when Section 20 lacks a valid directional Sun track.
+ResolvedTerrainSunLight resolveFogViewTerrainSunLight(const pp::ZoneMap& zoneMap,
+                                                      std::int32_t actualTodSeconds,
+                                                      const OverviewCamera& camera) {
+    constexpr std::uint8_t kSunBodyIndex = 0u;
+    ResolvedTerrainSunLight out{};
+    out.bodyIndex = kSunBodyIndex;
+    out.timeOfDaySeconds = actualTodSeconds;
+    out.toLightDirection = computeFallbackFogViewSunDir(camera);
+    out.rayDirection = Vec3d{
+        -out.toLightDirection.x,
+        -out.toLightDirection.y,
+        -out.toLightDirection.z,
+    };
+
+    try {
+        const std::optional<pp::ZoneMap::TimeLightSample> sample =
+            zoneMap.sampleTimeLight(
+                kSunBodyIndex,
+                actualTodSeconds,
+                pp::ZoneLightTrigOrder::Slot80Cos_Slot7cSin);
+        if (!sample.has_value()) {
+            out.fallbackReason = "zone section 20 has no body 0 (sun) track";
+            return out;
+        }
+        if (!sample->allocatesDirectionalLight()) {
+            out.fallbackReason = "zone section 20 body 0 does not allocate a directional light";
+            return out;
+        }
+        if (!sample->direction.has_value()) {
+            out.fallbackReason = "zone section 20 body 0 direction is unresolved or non-finite";
+            return out;
+        }
+
+        const pp::Point& toLight = sample->direction->toLightDirection;
+        const Vec3d rawToLight{
+            static_cast<double>(toLight.x),
+            static_cast<double>(toLight.y),
+            static_cast<double>(toLight.z),
+        };
+        const double lenSq = dot3(rawToLight, rawToLight);
+        if (!std::isfinite(lenSq) || !(lenSq > 1e-12)) {
+            out.fallbackReason = "zone section 20 body 0 to-light vector is non-finite or zero";
+            return out;
+        }
+        const double invLen = 1.0 / std::sqrt(lenSq);
+        const Vec3d unitToLight{
+            rawToLight.x * invLen,
+            rawToLight.y * invLen,
+            rawToLight.z * invLen,
+        };
+        if (!std::isfinite(unitToLight.x) ||
+            !std::isfinite(unitToLight.y) ||
+            !std::isfinite(unitToLight.z)) {
+            out.fallbackReason = "normalized zone section 20 body 0 vector is non-finite";
+            return out;
+        }
+
+        out.fromZoneTimeLight = true;
+        out.toLightDirection = unitToLight;
+        out.rayDirection = Vec3d{-unitToLight.x, -unitToLight.y, -unitToLight.z};
+        out.timeOfDaySeconds = sample->timeOfDaySeconds;
+        out.exactKeyMatch = sample->exactKeyMatch;
+        out.wrappedMidnight = sample->wrappedMidnight;
+        out.intervalFraction = sample->intervalFraction;
+        return out;
+    } catch (const std::exception& ex) {
+        out.fallbackReason = ex.what();
+        return out;
+    }
+}
+
+void shadeTerrainBatches(pp::SceneBatchList& scene,
+                         const std::vector<Vec3d>& vertexNormals,
+                         const TerrainBounds& bounds,
+                         const OverviewCamera& camera,
+                         bool brightFogLighting = false,
+                         const Vec3d* worldSunDirOverride = nullptr) {
+    // Camera-relative upper-left raking sunlight for overview mode (and fog-view fallback).
+    // In fog-view mode, callers pass the verified world-space Section 20 Sun to-light direction
+    // when available while preserving all terrain brightness coefficients unchanged.
+    Vec3d sunDir{};
+    if (worldSunDirOverride != nullptr) {
+        sunDir = *worldSunDirOverride;
+    } else if (brightFogLighting) {
+        sunDir = computeFallbackFogViewSunDir(camera);
+    } else {
+        const Vec3d horizRight = normalize3(
+            Vec3d{camera.basisRight.x, 0.0, camera.basisRight.z},
+            Vec3d{1.0, 0.0, 0.0});
+        const Vec3d horizFwd = normalize3(
+            Vec3d{camera.basisForward.x, 0.0, camera.basisForward.z},
+            Vec3d{0.0, 0.0, 1.0});
+        sunDir = normalize3(
+            Vec3d{
+                -0.70 * horizRight.x + 0.35 * horizFwd.x,
+                0.62,
+                -0.70 * horizRight.z + 0.35 * horizFwd.z,
+            },
+            Vec3d{-0.70, 0.62, 0.35});
+    }
     const double ySpan = std::max(bounds.maxP.y - bounds.minP.y, 1e-4);
 
     static constexpr std::array<Color3f, 3> kOverlayTints = {{
@@ -8195,7 +8303,29 @@ int main(int argc, char** argv) {
         }
 
         pp::SceneBatchList scene = pp::buildZoneScene(zoneMap, sceneOpts);
-        shadeTerrainBatches(scene, vertexNormals, bounds, camera, useFogView);
+        std::optional<ResolvedTerrainSunLight> fogTerrainSunLight;
+        if (fogViewState.has_value()) {
+            const std::int32_t actualTodSeconds =
+                fogViewState->stockFog.resolved
+                    ? fogViewState->stockFog.timeOfDaySeconds
+                    : (opts.fogSeconds.has_value()
+                           ? *opts.fogSeconds
+                           : (isDawnFogView(opts.fogView)
+                                  ? kStockOfflineDawnTargetSeconds
+                                  : kStockOfflineCaptureTodSeconds));
+            fogTerrainSunLight =
+                resolveFogViewTerrainSunLight(zoneMap, actualTodSeconds, camera);
+            if (!fogTerrainSunLight->fromZoneTimeLight) {
+                std::cerr << "PreyZoneCapture warning: Section 20 world-space sun direction unavailable ("
+                          << fogTerrainSunLight->fallbackReason
+                          << "); falling back to camera-relative fog-view sun direction\n";
+            }
+        }
+        const Vec3d* fogSunDirPtr =
+            (fogTerrainSunLight.has_value() && fogTerrainSunLight->fromZoneTimeLight)
+                ? &fogTerrainSunLight->toLightDirection
+                : nullptr;
+        shadeTerrainBatches(scene, vertexNormals, bounds, camera, useFogView, fogSunDirPtr);
 
         // 6. Create offscreen color, depth, and readback staging surfaces.
         D3D11_TEXTURE2D_DESC colorDesc{};
@@ -9473,6 +9603,34 @@ int main(int argc, char** argv) {
                       << " collision_standoff="
                       << (fogViewState->wallEdge.has_value() ? "wall_zero_standoff" : "interior")
                       << " collision_standoff_verified=0\n";
+            if (fogTerrainSunLight.has_value()) {
+                const auto& sun = *fogTerrainSunLight;
+                const double elevDeg =
+                    std::asin(std::clamp(sun.toLightDirection.y, -1.0, 1.0)) * 180.0 / kPi;
+                const double azimDeg =
+                    std::atan2(sun.toLightDirection.x, sun.toLightDirection.z) * 180.0 / kPi;
+                std::cout << "terrain_sun_light"
+                          << " source="
+                          << (sun.fromZoneTimeLight ? "zone_section20_sun" : "camera_relative_fallback")
+                          << " body_index=" << static_cast<unsigned>(sun.bodyIndex)
+                          << " tod_seconds=" << sun.timeOfDaySeconds
+                          << " tod_hhmmss=" << formatTodSeconds(sun.timeOfDaySeconds)
+                          << " trig_order=slot80_cos_slot7c_sin"
+                          << " trig_verified=1"
+                          << " exact_key=" << (sun.exactKeyMatch ? 1 : 0)
+                          << " wrapped_midnight=" << (sun.wrappedMidnight ? 1 : 0)
+                          << " interval_frac=" << sun.intervalFraction
+                          << " to_light=(" << sun.toLightDirection.x << ","
+                          << sun.toLightDirection.y << "," << sun.toLightDirection.z << ")"
+                          << " ray_dir=(" << sun.rayDirection.x << ","
+                          << sun.rayDirection.y << "," << sun.rayDirection.z << ")"
+                          << " elev_deg=" << elevDeg
+                          << " azim_deg=" << azimDeg;
+                if (!sun.fromZoneTimeLight && !sun.fallbackReason.empty()) {
+                    std::cout << " fallback_reason=\"" << sun.fallbackReason << "\"";
+                }
+                std::cout << "\n";
+            }
             std::cout << std::setprecision(2);
         }
 
