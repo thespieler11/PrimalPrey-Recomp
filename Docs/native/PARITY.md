@@ -1,5 +1,13 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-16 Generic Polygon Camera Verification (42210a2)
+Usage **91%** to **91%**; parallel Neon `202610` (header) and `202613` (tests) overlapped the header despite assignments (`202610` reconciled the duplicate before finishing). Logs: `H:\PP-scratch\native\verify-1215\{2030-x64-build,2031-x64-test,2032-x64-build,2033-x64-build,2034-x64-test}.run` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
+- **Commands:** Build (`2030`, `2032`, `2033`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target PreyBoundaryFogTests -j 8 -- /nodeReuse:false`; Test (`2031`, `2034`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_fog_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
+- **Verified:** `42210a2` generic polygon camera (x64 Release): interim `2030` build (`Exit=0`, `1.59s`) and `2031` `boundary_fog_synthetic` (`Exit=0`, `0.14s`, `1/1` passed); mid-edit `2032` build failed (`Exit=1`, `0.88s`, `C2011` duplicate struct while editing); final `2033` build (`Exit=0`, `1.62s`) and `2034` `boundary_fog_synthetic` (`Exit=0`, `0.12s`, `1/1` passed); all `RELEASED`.
+- **Not verified:** Captures, map integration, other targets/configs, or visual/original parity.
+- **Assumptions:** Exact commands, exit codes, durations, and `RELEASED` state read from `2030`–`2034` `.run` logs; commit `42210a2`, `1/1` test pass counts, `C2011` duplicate struct cause, Neon `202610`/`202613` overlap/reconciliation, and usage `91%` to `91%` from Codex handoff without running commands or reading `.out`/`.err` logs.
+- **Next:** Verify with supplied polygon and fog settings.
+
 ## 2026-12-16 D3D11 Projected Horizon & Pitch Verification (edcc51c, 49550d1)
 Usage **91%** start/end; Neon `201525` tests, `201527` renderer, `201833` pitch checks. Runs: `2016`/`2017`, `2020`/`2021` (all four `RELEASED`).
 - **Verified:** `edcc51c` (`d3d11.cpp`/`d3d11.hpp`) and `49550d1` (`boundary_render_tests.cpp`); runs `2016`/`2017` x64 Release build (`"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`) and CTest `boundary_render_synthetic` (`"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`) passed 1/1, 11/11 WARP shifted and offscreen horizons; repeat runs `2020`/`2021` passed 1/1, 11/11 including pitch `+/-atan(.5)` with FOV `pi/2` vs horizons `.25`/`.75` and invalid inputs.
