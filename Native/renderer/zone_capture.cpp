@@ -1715,12 +1715,61 @@ struct TerrainSurfaceSample {
     bool hasFace = false;
 };
 
+struct VisibleFaceXzBounds {
+    bool valid = false;
+    double minX = 0.0;
+    double maxX = 0.0;
+    double minZ = 0.0;
+    double maxZ = 0.0;
+    double margin = 1e-6;
+};
+
+VisibleFaceXzBounds computeVisibleFaceXzBounds(const pp::ZoneMap& zoneMap,
+                                               const std::vector<std::uint32_t>& visibleFaces) {
+    VisibleFaceXzBounds out{};
+    double minX = std::numeric_limits<double>::infinity();
+    double maxX = -std::numeric_limits<double>::infinity();
+    double minZ = std::numeric_limits<double>::infinity();
+    double maxZ = -std::numeric_limits<double>::infinity();
+    for (std::uint32_t faceIdx : visibleFaces) {
+        if (faceIdx >= zoneMap.triangles.size()) {
+            continue;
+        }
+        const auto& tri = zoneMap.triangles[faceIdx];
+        for (unsigned vIdx : tri.vertices) {
+            if (vIdx >= zoneMap.vertices.size()) {
+                continue;
+            }
+            const pp::Point& p = zoneMap.vertices[vIdx].position;
+            const double px = static_cast<double>(p.x);
+            const double pz = static_cast<double>(p.z);
+            if (std::isfinite(px) && std::isfinite(pz)) {
+                minX = std::min(minX, px);
+                maxX = std::max(maxX, px);
+                minZ = std::min(minZ, pz);
+                maxZ = std::max(maxZ, pz);
+                out.valid = true;
+            }
+        }
+    }
+    if (out.valid) {
+        out.minX = minX;
+        out.maxX = maxX;
+        out.minZ = minZ;
+        out.maxZ = maxZ;
+        out.margin = std::max(1e-6, 1e-6 * std::max(maxX - minX, maxZ - minZ));
+    }
+    return out;
+}
+
 TerrainSurfaceSample sampleTerrainSurface(const pp::ZoneMap& zoneMap,
                                           const std::vector<bool>& visibleFaceMask,
                                           const std::vector<std::uint32_t>& visibleFaces,
                                           const TerrainBounds& bounds,
                                           double x,
-                                          double z) {
+                                          double z,
+                                          const VisibleFaceXzBounds* visibleXzBounds = nullptr,
+                                          bool allowNearestVertexFallback = true) {
     bool found = false;
     double highestY = -std::numeric_limits<double>::infinity();
     std::uint32_t bestFace = 0u;
@@ -1743,45 +1792,57 @@ TerrainSurfaceSample sampleTerrainSurface(const pp::ZoneMap& zoneMap,
     }
 
     // 2. Fallback: direct barycentric XZ check over visible faces (handles arbitrary coordinates).
-    for (std::uint32_t faceIdx : visibleFaces) {
-        if (faceIdx >= zoneMap.triangles.size()) {
-            continue;
+    const bool maybeInsideVisibleBounds =
+        !visibleXzBounds || !visibleXzBounds->valid ||
+        (x >= visibleXzBounds->minX - visibleXzBounds->margin &&
+         x <= visibleXzBounds->maxX + visibleXzBounds->margin &&
+         z >= visibleXzBounds->minZ - visibleXzBounds->margin &&
+         z <= visibleXzBounds->maxZ + visibleXzBounds->margin);
+    if (maybeInsideVisibleBounds) {
+        for (std::uint32_t faceIdx : visibleFaces) {
+            if (faceIdx >= zoneMap.triangles.size()) {
+                continue;
+            }
+            const auto& tri = zoneMap.triangles[faceIdx];
+            if (tri.vertices[0] >= zoneMap.vertices.size() ||
+                tri.vertices[1] >= zoneMap.vertices.size() ||
+                tri.vertices[2] >= zoneMap.vertices.size()) {
+                continue;
+            }
+            const pp::Point& a = zoneMap.vertices[tri.vertices[0]].position;
+            const pp::Point& b = zoneMap.vertices[tri.vertices[1]].position;
+            const pp::Point& c = zoneMap.vertices[tri.vertices[2]].position;
+            const double bx = static_cast<double>(b.x) - static_cast<double>(a.x);
+            const double bz = static_cast<double>(b.z) - static_cast<double>(a.z);
+            const double cx = static_cast<double>(c.x) - static_cast<double>(a.x);
+            const double cz = static_cast<double>(c.z) - static_cast<double>(a.z);
+            const double det = bx * cz - cx * bz;
+            if (std::abs(det) < 1e-12) {
+                continue;
+            }
+            const double u = ((x - static_cast<double>(a.x)) * cz -
+                              (z - static_cast<double>(a.z)) * cx) / det;
+            const double v = ((z - static_cast<double>(a.z)) * bx -
+                              (x - static_cast<double>(a.x)) * bz) / det;
+            if (u < -1e-9 || v < -1e-9 || u + v > 1.000000001) {
+                continue;
+            }
+            const double y = static_cast<double>(a.y) +
+                             u * (static_cast<double>(b.y) - static_cast<double>(a.y)) +
+                             v * (static_cast<double>(c.y) - static_cast<double>(a.y));
+            if (std::isfinite(y) && (!found || y > highestY)) {
+                highestY = y;
+                bestFace = faceIdx;
+                found = true;
+            }
         }
-        const auto& tri = zoneMap.triangles[faceIdx];
-        if (tri.vertices[0] >= zoneMap.vertices.size() ||
-            tri.vertices[1] >= zoneMap.vertices.size() ||
-            tri.vertices[2] >= zoneMap.vertices.size()) {
-            continue;
-        }
-        const pp::Point& a = zoneMap.vertices[tri.vertices[0]].position;
-        const pp::Point& b = zoneMap.vertices[tri.vertices[1]].position;
-        const pp::Point& c = zoneMap.vertices[tri.vertices[2]].position;
-        const double bx = static_cast<double>(b.x) - static_cast<double>(a.x);
-        const double bz = static_cast<double>(b.z) - static_cast<double>(a.z);
-        const double cx = static_cast<double>(c.x) - static_cast<double>(a.x);
-        const double cz = static_cast<double>(c.z) - static_cast<double>(a.z);
-        const double det = bx * cz - cx * bz;
-        if (std::abs(det) < 1e-12) {
-            continue;
-        }
-        const double u = ((x - static_cast<double>(a.x)) * cz -
-                          (z - static_cast<double>(a.z)) * cx) / det;
-        const double v = ((z - static_cast<double>(a.z)) * bx -
-                          (x - static_cast<double>(a.x)) * bz) / det;
-        if (u < -1e-9 || v < -1e-9 || u + v > 1.000000001) {
-            continue;
-        }
-        const double y = static_cast<double>(a.y) +
-                         u * (static_cast<double>(b.y) - static_cast<double>(a.y)) +
-                         v * (static_cast<double>(c.y) - static_cast<double>(a.y));
-        if (std::isfinite(y) && (!found || y > highestY)) {
-            highestY = y;
-            bestFace = faceIdx;
-            found = true;
+        if (found) {
+            return TerrainSurfaceSample{highestY, bestFace, true};
         }
     }
-    if (found) {
-        return TerrainSurfaceSample{highestY, bestFace, true};
+
+    if (!allowNearestVertexFallback) {
+        return TerrainSurfaceSample{0.0, 0u, false};
     }
 
     // 3. Final fallback: nearest visible vertex in XZ.
@@ -1804,14 +1865,20 @@ double sampleTerrainHeight(const pp::ZoneMap& zoneMap,
                            const std::vector<std::uint32_t>& visibleFaces,
                            const TerrainBounds& bounds,
                            double x,
-                           double z) {
-    return sampleTerrainSurface(zoneMap, visibleFaceMask, visibleFaces, bounds, x, z).y;
+                           double z,
+                           const VisibleFaceXzBounds* visibleXzBounds = nullptr) {
+    return sampleTerrainSurface(
+               zoneMap, visibleFaceMask, visibleFaces, bounds, x, z, visibleXzBounds)
+        .y;
 }
 
+// Offline static-PNG edge-camera backing classification (mesh geometry check at the camera
+// midpoint and eye height only; never implies authentic game wall or collision verification).
 enum class EdgeWallBackingKind : std::uint8_t {
     MeshVerticalLoop = 0,
     PartialMeshWall = 1,
-    GroundOutlineApproximation = 2,
+    MeshVerticalLoopUnbackedAtEye = 2,
+    GroundOutlineApproximation = 3,
 };
 
 const char* edgeWallBackingLabel(EdgeWallBackingKind kind) noexcept {
@@ -1820,6 +1887,8 @@ const char* edgeWallBackingLabel(EdgeWallBackingKind kind) noexcept {
             return "mesh_vertical_loop";
         case EdgeWallBackingKind::PartialMeshWall:
             return "partial_wall_geometry";
+        case EdgeWallBackingKind::MeshVerticalLoopUnbackedAtEye:
+            return "mesh_vertical_loop_unbacked_at_eye";
         case EdgeWallBackingKind::GroundOutlineApproximation:
             return "ground_outline_approximation";
     }
@@ -1831,8 +1900,19 @@ struct VerticalWallSegment {
     double az = 0.0;
     double bx = 0.0;
     double bz = 0.0;
+    double p0x = 0.0;
+    double p0y = 0.0;
+    double p0z = 0.0;
+    double p1x = 0.0;
+    double p1y = 0.0;
+    double p1z = 0.0;
+    double p2x = 0.0;
+    double p2y = 0.0;
+    double p2z = 0.0;
     double minX = 0.0;
     double maxX = 0.0;
+    double minY = 0.0;
+    double maxY = 0.0;
     double minZ = 0.0;
     double maxZ = 0.0;
     std::uint32_t faceIndex = 0u;
@@ -1851,8 +1931,9 @@ struct EdgeWallBacking {
 };
 
 // Collect upright vertical triangles using the exact same geometric tolerances and criteria
-// as pp::extractMeshBoundary (Native/renderer/mesh_boundary.hpp) so offline edge selection can
-// verify whether polygon edges are backed by existing wall geometry even when no closed loop exists.
+// as pp::extractMeshBoundary (Native/renderer/mesh_boundary.hpp) so offline static-PNG edge
+// selection can check whether vertical mesh triangles actually span the camera midpoint at
+// eye height (not game collision verification).
 MeshVerticalWallGeometry extractMeshVerticalWallSegments(const pp::ZoneMap& zoneMap) {
     MeshVerticalWallGeometry geom{};
     if (zoneMap.triangles.empty() || zoneMap.vertices.empty()) {
@@ -1909,12 +1990,22 @@ MeshVerticalWallGeometry extractMeshVerticalWallSegments(const pp::ZoneMap& zone
         const pp::Point& p1 = zoneMap.vertices[tri.vertices[1]].position;
         const pp::Point& p2 = zoneMap.vertices[tri.vertices[2]].position;
 
-        const double e1x = static_cast<double>(p1.x) - static_cast<double>(p0.x);
-        const double e1y = static_cast<double>(p1.y) - static_cast<double>(p0.y);
-        const double e1z = static_cast<double>(p1.z) - static_cast<double>(p0.z);
-        const double e2x = static_cast<double>(p2.x) - static_cast<double>(p0.x);
-        const double e2y = static_cast<double>(p2.y) - static_cast<double>(p0.y);
-        const double e2z = static_cast<double>(p2.z) - static_cast<double>(p0.z);
+        const double p0x = static_cast<double>(p0.x);
+        const double p0y = static_cast<double>(p0.y);
+        const double p0z = static_cast<double>(p0.z);
+        const double p1x = static_cast<double>(p1.x);
+        const double p1y = static_cast<double>(p1.y);
+        const double p1z = static_cast<double>(p1.z);
+        const double p2x = static_cast<double>(p2.x);
+        const double p2y = static_cast<double>(p2.y);
+        const double p2z = static_cast<double>(p2.z);
+
+        const double e1x = p1x - p0x;
+        const double e1y = p1y - p0y;
+        const double e1z = p1z - p0z;
+        const double e2x = p2x - p0x;
+        const double e2y = p2y - p0y;
+        const double e2z = p2z - p0z;
 
         const double nx = e1y * e2z - e1z * e2y;
         const double ny = e1z * e2x - e1x * e2z;
@@ -1931,40 +2022,35 @@ MeshVerticalWallGeometry extractMeshVerticalWallSegments(const pp::ZoneMap& zone
             continue;
         }
 
-        const double d01 = std::hypot(static_cast<double>(p1.x) - static_cast<double>(p0.x),
-                                      static_cast<double>(p1.z) - static_cast<double>(p0.z));
-        const double d12 = std::hypot(static_cast<double>(p2.x) - static_cast<double>(p1.x),
-                                      static_cast<double>(p2.z) - static_cast<double>(p1.z));
-        const double d20 = std::hypot(static_cast<double>(p0.x) - static_cast<double>(p2.x),
-                                      static_cast<double>(p0.z) - static_cast<double>(p2.z));
+        const double d01 = std::hypot(p1x - p0x, p1z - p0z);
+        const double d12 = std::hypot(p2x - p1x, p2z - p1z);
+        const double d20 = std::hypot(p0x - p2x, p0z - p2z);
 
         double xzLen = d01;
-        double ax = static_cast<double>(p0.x);
-        double az = static_cast<double>(p0.z);
-        double bx = static_cast<double>(p1.x);
-        double bz = static_cast<double>(p1.z);
+        double ax = p0x;
+        double az = p0z;
+        double bx = p1x;
+        double bz = p1z;
         if (d12 > xzLen) {
             xzLen = d12;
-            ax = static_cast<double>(p1.x);
-            az = static_cast<double>(p1.z);
-            bx = static_cast<double>(p2.x);
-            bz = static_cast<double>(p2.z);
+            ax = p1x;
+            az = p1z;
+            bx = p2x;
+            bz = p2z;
         }
         if (d20 > xzLen) {
             xzLen = d20;
-            ax = static_cast<double>(p2.x);
-            az = static_cast<double>(p2.z);
-            bx = static_cast<double>(p0.x);
-            bz = static_cast<double>(p0.z);
+            ax = p2x;
+            az = p2z;
+            bx = p0x;
+            bz = p0z;
         }
         if (!std::isfinite(xzLen) || !(xzLen > weldTol)) {
             continue;
         }
 
-        const double triMinY = std::min(static_cast<double>(p0.y),
-                                        std::min(static_cast<double>(p1.y), static_cast<double>(p2.y)));
-        const double triMaxY = std::max(static_cast<double>(p0.y),
-                                        std::max(static_cast<double>(p1.y), static_cast<double>(p2.y)));
+        const double triMinY = std::min(p0y, std::min(p1y, p2y));
+        const double triMaxY = std::max(p0y, std::max(p1y, p2y));
         const double triHeight = triMaxY - triMinY;
         if (!(triHeight > std::max(baseHeightTol, 1e-6 * xzLen))) {
             continue;
@@ -1980,10 +2066,21 @@ MeshVerticalWallGeometry extractMeshVerticalWallSegments(const pp::ZoneMap& zone
             az,
             bx,
             bz,
-            std::min(ax, bx),
-            std::max(ax, bx),
-            std::min(az, bz),
-            std::max(az, bz),
+            p0x,
+            p0y,
+            p0z,
+            p1x,
+            p1y,
+            p1z,
+            p2x,
+            p2y,
+            p2z,
+            std::min(p0x, std::min(p1x, p2x)),
+            std::max(p0x, std::max(p1x, p2x)),
+            triMinY,
+            triMaxY,
+            std::min(p0z, std::min(p1z, p2z)),
+            std::max(p0z, std::max(p1z, p2z)),
             static_cast<std::uint32_t>(f),
         });
     }
@@ -2008,14 +2105,155 @@ MeshVerticalWallGeometry extractMeshVerticalWallSegments(const pp::ZoneMap& zone
     return geom;
 }
 
-EdgeWallBacking measureEdgeWallBacking(const std::vector<pp::BoundaryPoint2D>& polygon,
-                                       std::size_t edgeIndex,
-                                       pp::BoundaryPoint2D eye,
-                                       double edgeLen,
-                                       const MeshVerticalWallGeometry& geom) {
+// Conservative superset pre-filter: checks whether any wall triangles aligned with the edge
+// could cover the camera midpoint itself in XZ (without bridging weldTol-sized gaps) and
+// overlap the optional possible eye-height window [yWinMin, yWinMax]. Exact eye-height slice
+// verification is always performed afterward by measureEdgeWallBackingAtEyeHeight.
+bool hasPotentialEyeWallBacking(const std::vector<pp::BoundaryPoint2D>& polygon,
+                                std::size_t edgeIndex,
+                                pp::BoundaryPoint2D eye,
+                                double edgeLen,
+                                const MeshVerticalWallGeometry& geom,
+                                bool usedStillBoundaryFallback,
+                                bool hasYWindow,
+                                double yWinMin,
+                                double yWinMax) {
+    const std::size_t n = polygon.size();
+    if (geom.segments.empty() || n < 3u || edgeIndex >= n ||
+        !(edgeLen > 0.0) || !std::isfinite(edgeLen)) {
+        return false;
+    }
+
+    const pp::BoundaryPoint2D& pA = polygon[edgeIndex];
+    const pp::BoundaryPoint2D& pB = polygon[(edgeIndex + 1u == n) ? 0u : (edgeIndex + 1u)];
+    const double ax = static_cast<double>(pA.x);
+    const double az = static_cast<double>(pA.y);
+    const double bx = static_cast<double>(pB.x);
+    const double bz = static_cast<double>(pB.y);
+    const double ux = (bx - ax) / edgeLen;
+    const double uz = (bz - az) / edgeLen;
+    const double nx = uz;
+    const double nz = -ux;
+
+    const double weldTol = std::max(geom.weldTol, 1e-12);
+    const double basePerpTol = usedStillBoundaryFallback ? weldTol : (2.0 * weldTol);
+    const double perpTol = std::min(basePerpTol, 0.25 * edgeLen);
+    constexpr double kMaxWallEdgeSinAngle = 0.01; // ~0.57 deg parallel alignment tolerance
+
+    const double coordScale = std::max(
+        1.0,
+        std::max(std::max(std::abs(ax), std::abs(bx)),
+                 std::max(std::abs(az), std::abs(bz))));
+    const double seamEps =
+        std::max(1e-9, 64.0 * coordScale * std::numeric_limits<double>::epsilon());
+    const double tEye = (static_cast<double>(eye.x) - ax) * ux + (static_cast<double>(eye.y) - az) * uz;
+    if (!(tEye > seamEps && tEye < edgeLen - seamEps)) {
+        return false;
+    }
+
+    const double edgeMinX = std::min(ax, bx) - perpTol;
+    const double edgeMaxX = std::max(ax, bx) + perpTol;
+    const double edgeMinZ = std::min(az, bz) - perpTol;
+    const double edgeMaxZ = std::max(az, bz) + perpTol;
+
+    const auto startIt = std::lower_bound(geom.prefixMaxX.begin(), geom.prefixMaxX.end(), edgeMinX);
+    if (startIt == geom.prefixMaxX.end()) {
+        return false;
+    }
+
+    std::vector<std::pair<double, double>> intervals;
+    const std::size_t startIdx = static_cast<std::size_t>(startIt - geom.prefixMaxX.begin());
+    for (std::size_t i = startIdx; i < geom.segments.size(); ++i) {
+        const VerticalWallSegment& seg = geom.segments[i];
+        if (seg.minX > edgeMaxX) {
+            break;
+        }
+        if (seg.maxX < edgeMinX || seg.maxZ < edgeMinZ || seg.minZ > edgeMaxZ) {
+            continue;
+        }
+        if (hasYWindow) {
+            const double yEps =
+                1e-9 * std::max(1.0, std::max(std::max(std::abs(yWinMin), std::abs(yWinMax)),
+                                              seg.maxY - seg.minY));
+            if (seg.maxY < yWinMin - yEps || seg.minY > yWinMax + yEps) {
+                continue;
+            }
+        }
+
+        const double wdx = seg.bx - seg.ax;
+        const double wdz = seg.bz - seg.az;
+        const double wLen = std::hypot(wdx, wdz);
+        if (!std::isfinite(wLen) || !(wLen > weldTol)) {
+            continue;
+        }
+        const double sinAngle = std::abs(ux * (wdz / wLen) - uz * (wdx / wLen));
+        if (sinAngle > kMaxWallEdgeSinAngle) {
+            continue;
+        }
+
+        const double tP0 = (seg.p0x - ax) * ux + (seg.p0z - az) * uz;
+        const double tP1 = (seg.p1x - ax) * ux + (seg.p1z - az) * uz;
+        const double tP2 = (seg.p2x - ax) * ux + (seg.p2z - az) * uz;
+        const double dP0 = (seg.p0x - ax) * nx + (seg.p0z - az) * nz;
+        const double dP1 = (seg.p1x - ax) * nx + (seg.p1z - az) * nz;
+        const double dP2 = (seg.p2x - ax) * nx + (seg.p2z - az) * nz;
+
+        const double dMin = std::min(dP0, std::min(dP1, dP2));
+        const double dMax = std::max(dP0, std::max(dP1, dP2));
+        if (dMax < -perpTol || dMin > perpTol) {
+            continue;
+        }
+
+        const double ov0 = std::max(0.0, std::min(tP0, std::min(tP1, tP2)));
+        const double ov1 = std::min(edgeLen, std::max(tP0, std::max(tP1, tP2)));
+        if (ov1 - ov0 > seamEps) {
+            intervals.emplace_back(ov0, ov1);
+        }
+    }
+
+    if (intervals.empty()) {
+        return false;
+    }
+
+    std::sort(intervals.begin(), intervals.end(),
+              [](const auto& lhs, const auto& rhs) noexcept {
+                  if (lhs.first != rhs.first) {
+                      return lhs.first < rhs.first;
+                  }
+                  return lhs.second < rhs.second;
+              });
+
+    double curStart = intervals[0].first;
+    double curEnd = intervals[0].second;
+    for (std::size_t i = 1u; i < intervals.size(); ++i) {
+        if (intervals[i].first <= curEnd + seamEps) {
+            curEnd = std::max(curEnd, intervals[i].second);
+        } else {
+            if (curStart < tEye - seamEps && tEye + seamEps < curEnd) {
+                return true;
+            }
+            curStart = intervals[i].first;
+            curEnd = intervals[i].second;
+        }
+    }
+    return curStart < tEye - seamEps && tEye + seamEps < curEnd;
+}
+
+// Exact horizontal-plane slice check at y = eyeY: requires upright vertical wall triangles
+// aligned with the boundary edge to actually intersect y = eyeY within perpTol and form a
+// contiguous eye-height wall span strictly containing the camera midpoint (without bridging
+// weldTol-sized gaps). Only the contiguous span covering the camera midpoint is reported.
+EdgeWallBacking measureEdgeWallBackingAtEyeHeight(const std::vector<pp::BoundaryPoint2D>& polygon,
+                                                  std::size_t edgeIndex,
+                                                  pp::BoundaryPoint2D eye,
+                                                  double eyeY,
+                                                  double edgeLen,
+                                                  const MeshVerticalWallGeometry& geom,
+                                                  bool usedStillBoundaryFallback) {
     EdgeWallBacking result{};
     const std::size_t n = polygon.size();
-    if (geom.segments.empty() || n < 3u || edgeIndex >= n || !(edgeLen > 0.0) || !std::isfinite(edgeLen)) {
+    if (geom.segments.empty() || n < 3u || edgeIndex >= n ||
+        !(edgeLen > 0.0) || !std::isfinite(edgeLen) || !std::isfinite(eyeY)) {
         return result;
     }
 
@@ -2031,8 +2269,20 @@ EdgeWallBacking measureEdgeWallBacking(const std::vector<pp::BoundaryPoint2D>& p
     const double nz = -ux;
 
     const double weldTol = std::max(geom.weldTol, 1e-12);
-    const double perpTol = 2.0 * weldTol;
+    const double basePerpTol = usedStillBoundaryFallback ? weldTol : (2.0 * weldTol);
+    const double perpTol = std::min(basePerpTol, 0.25 * edgeLen);
     constexpr double kMaxWallEdgeSinAngle = 0.01; // ~0.57 deg parallel alignment tolerance
+
+    const double coordScale = std::max(
+        1.0,
+        std::max(std::max(std::abs(ax), std::abs(bx)),
+                 std::max(std::abs(az), std::abs(bz))));
+    const double seamEps =
+        std::max(1e-9, 64.0 * coordScale * std::numeric_limits<double>::epsilon());
+    const double tEye = (static_cast<double>(eye.x) - ax) * ux + (static_cast<double>(eye.y) - az) * uz;
+    if (!(tEye > seamEps && tEye < edgeLen - seamEps)) {
+        return result;
+    }
 
     const double edgeMinX = std::min(ax, bx) - perpTol;
     const double edgeMaxX = std::max(ax, bx) + perpTol;
@@ -2055,6 +2305,11 @@ EdgeWallBacking measureEdgeWallBacking(const std::vector<pp::BoundaryPoint2D>& p
             continue;
         }
 
+        const double yEps = 1e-9 * std::max(1.0, std::max(std::abs(eyeY), seg.maxY - seg.minY));
+        if (eyeY < seg.minY - yEps || eyeY > seg.maxY + yEps) {
+            continue;
+        }
+
         const double wdx = seg.bx - seg.ax;
         const double wdz = seg.bz - seg.az;
         const double wLen = std::hypot(wdx, wdz);
@@ -2066,22 +2321,64 @@ EdgeWallBacking measureEdgeWallBacking(const std::vector<pp::BoundaryPoint2D>& p
             continue;
         }
 
-        double t0 = (seg.ax - ax) * ux + (seg.az - az) * uz;
-        double d0 = (seg.ax - ax) * nx + (seg.az - az) * nz;
-        double t1 = (seg.bx - ax) * ux + (seg.bz - az) * uz;
-        double d1 = (seg.bx - ax) * nx + (seg.bz - az) * nz;
-        if (t0 > t1) {
-            std::swap(t0, t1);
-            std::swap(d0, d1);
+        const double vx[3] = {seg.p0x, seg.p1x, seg.p2x};
+        const double vy[3] = {seg.p0y, seg.p1y, seg.p2y};
+        const double vz[3] = {seg.p0z, seg.p1z, seg.p2z};
+
+        bool haveSlice = false;
+        double t0 = 0.0;
+        double d0 = 0.0;
+        double t1 = 0.0;
+        double d1 = 0.0;
+        auto addSlicePoint = [&](double px, double pz) noexcept {
+            const double t = (px - ax) * ux + (pz - az) * uz;
+            const double d = (px - ax) * nx + (pz - az) * nz;
+            if (!std::isfinite(t) || !std::isfinite(d)) {
+                return;
+            }
+            if (!haveSlice) {
+                t0 = t1 = t;
+                d0 = d1 = d;
+                haveSlice = true;
+            } else {
+                if (t < t0) {
+                    t0 = t;
+                    d0 = d;
+                }
+                if (t > t1) {
+                    t1 = t;
+                    d1 = d;
+                }
+            }
+        };
+
+        for (int e = 0; e < 3; ++e) {
+            const int eNext = (e + 1) % 3;
+            const double du = vy[e] - eyeY;
+            const double dv = vy[eNext] - eyeY;
+            if (std::abs(du) <= yEps && std::abs(dv) <= yEps) {
+                addSlicePoint(vx[e], vz[e]);
+                addSlicePoint(vx[eNext], vz[eNext]);
+            } else if ((du <= yEps && dv >= -yEps) || (du >= -yEps && dv <= yEps)) {
+                const double denom = vy[eNext] - vy[e];
+                if (std::abs(denom) > 1e-15) {
+                    const double alpha = std::max(0.0, std::min(1.0, (eyeY - vy[e]) / denom));
+                    addSlicePoint(vx[e] + alpha * (vx[eNext] - vx[e]),
+                                  vz[e] + alpha * (vz[eNext] - vz[e]));
+                }
+            }
         }
 
+        if (!haveSlice) {
+            continue;
+        }
         const double spanT = t1 - t0;
-        if (!(spanT > weldTol)) {
+        if (!(spanT > seamEps)) {
             continue;
         }
         const double ov0 = std::max(0.0, t0);
         const double ov1 = std::min(edgeLen, t1);
-        if (!(ov1 - ov0 > weldTol)) {
+        if (!(ov1 - ov0 > seamEps)) {
             continue;
         }
 
@@ -2091,7 +2388,6 @@ EdgeWallBacking measureEdgeWallBacking(const std::vector<pp::BoundaryPoint2D>& p
             continue;
         }
 
-        ++result.wallFaceCount;
         intervals.emplace_back(ov0, ov1);
     }
 
@@ -2107,27 +2403,30 @@ EdgeWallBacking measureEdgeWallBacking(const std::vector<pp::BoundaryPoint2D>& p
                   return lhs.second < rhs.second;
               });
 
-    const double tEye = (static_cast<double>(eye.x) - ax) * ux + (static_cast<double>(eye.y) - az) * uz;
     double curStart = intervals[0].first;
     double curEnd = intervals[0].second;
-    double coveredLen = 0.0;
+    std::size_t curFaceCount = 1u;
     for (std::size_t i = 1u; i < intervals.size(); ++i) {
-        if (intervals[i].first <= curEnd + weldTol) {
+        if (intervals[i].first <= curEnd + seamEps) {
             curEnd = std::max(curEnd, intervals[i].second);
+            ++curFaceCount;
         } else {
-            coveredLen += std::max(0.0, curEnd - curStart);
-            if (curStart - weldTol <= tEye && tEye <= curEnd + weldTol) {
+            if (curStart < tEye - seamEps && tEye + seamEps < curEnd) {
                 result.eyeBackedByWall = true;
+                result.wallFaceCount = curFaceCount;
+                result.wallCoverageRatio = std::min(1.0, std::max(0.0, (curEnd - curStart) / edgeLen));
+                return result;
             }
             curStart = intervals[i].first;
             curEnd = intervals[i].second;
+            curFaceCount = 1u;
         }
     }
-    coveredLen += std::max(0.0, curEnd - curStart);
-    if (curStart - weldTol <= tEye && tEye <= curEnd + weldTol) {
+    if (curStart < tEye - seamEps && tEye + seamEps < curEnd) {
         result.eyeBackedByWall = true;
+        result.wallFaceCount = curFaceCount;
+        result.wallCoverageRatio = std::min(1.0, std::max(0.0, (curEnd - curStart) / edgeLen));
     }
-    result.wallCoverageRatio = std::min(1.0, std::max(0.0, coveredLen / edgeLen));
     return result;
 }
 
@@ -2142,6 +2441,8 @@ struct BoundaryWallEdgeInfo {
     double inwardPolygonDepth = 0.0;
     double verifiedInwardProbeX = 0.0;
     double verifiedInwardProbeZ = 0.0;
+    double groundY = 0.0;
+    double eyeY = 0.0;
     EdgeWallBackingKind backingKind = EdgeWallBackingKind::GroundOutlineApproximation;
     bool realWallBacked = false;
     std::size_t meshVerticalWallFaces = 0u;
@@ -2389,9 +2690,10 @@ void computeFogViewEyeHeight(FogViewMode mode,
                              double viewDirZ,
                              const std::optional<pp::BoundaryPoint2D>& inwardGroundProbe,
                              double& outGroundY,
-                             double& outEyeY) {
+                             double& outEyeY,
+                             const VisibleFaceXzBounds* visibleXzBounds = nullptr) {
     TerrainSurfaceSample groundSurf = sampleTerrainSurface(
-        zoneMap, visibleFaceMask, visibleFaces, bounds, camX, camZ);
+        zoneMap, visibleFaceMask, visibleFaces, bounds, camX, camZ, visibleXzBounds);
     // On an edge boundary camera, the exact boundary midpoint can sit outside the grid max-edge
     // or welded triangle boundary; sample strictly inward before falling back to nearest vertex.
     if (mode == FogViewMode::Edge && !groundSurf.hasFace) {
@@ -2404,7 +2706,7 @@ void computeFogViewEyeHeight(FogViewMode mode,
                 return false;
             }
             const TerrainSurfaceSample probe = sampleTerrainSurface(
-                zoneMap, visibleFaceMask, visibleFaces, bounds, px, pz);
+                zoneMap, visibleFaceMask, visibleFaces, bounds, px, pz, visibleXzBounds, false);
             if (probe.hasFace && std::isfinite(probe.y)) {
                 groundSurf = probe;
                 return true;
@@ -2450,7 +2752,7 @@ void computeFogViewEyeHeight(FogViewMode mode,
                 continue;
             }
             const double aheadY = sampleTerrainHeight(
-                zoneMap, visibleFaceMask, visibleFaces, bounds, ax, az);
+                zoneMap, visibleFaceMask, visibleFaces, bounds, ax, az, visibleXzBounds);
             const double clearanceY = aheadY + 0.35 * baseEyeOffset;
             if (clearanceY > eyeY) {
                 eyeY = std::min(clearanceY, groundY + maxEyeOffsetMult * baseEyeOffset);
@@ -2470,7 +2772,7 @@ void computeFogViewEyeHeight(FogViewMode mode,
                 continue;
             }
             const TerrainSurfaceSample aheadSurf = sampleTerrainSurface(
-                zoneMap, visibleFaceMask, visibleFaces, bounds, ax, az);
+                zoneMap, visibleFaceMask, visibleFaces, bounds, ax, az, visibleXzBounds, false);
             if (!aheadSurf.hasFace || !std::isfinite(aheadSurf.y)) {
                 continue;
             }
@@ -2488,6 +2790,9 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                                             const pp::BoundaryFogPolicy& policy,
                                             const pp::ZoneMap& zoneMap,
                                             const std::vector<bool>& visibleFaceMask,
+                                            const std::vector<std::uint32_t>& visibleFaces,
+                                            const TerrainBounds& bounds,
+                                            const VisibleFaceXzBounds& visibleXzBounds,
                                             double inradius,
                                             double aspect,
                                             bool usedStillBoundaryFallback) {
@@ -2498,6 +2803,10 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
     const auto& cfg = policy.viewConfig();
     const double origFar = std::max(1e-6, static_cast<double>(cfg.original.farClip));
     const double wallFadeWidth = std::max(1e-6, static_cast<double>(policy.wallFadeWidth()));
+    const double ySpan = std::max(0.0, bounds.maxP.y - bounds.minP.y);
+    const double edgeBaseEyeOffset =
+        std::min(0.14 * wallFadeWidth, std::max(0.08 * wallFadeWidth, 0.07 * ySpan));
+    constexpr double kEdgeMaxEyeOffsetMult = 1.8;
     const MeshVerticalWallGeometry meshWalls = extractMeshVerticalWallSegments(zoneMap);
 
     // Classify liquid textures lightly so dry perimeter edges are preferred when ties occur.
@@ -2540,34 +2849,69 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
         return !(anyLiquid && !anyDrySolid);
     };
 
+    auto probeVisibleSurfaceGridHeight = [&](double x, double z, double& outY) -> bool {
+        bool found = false;
+        double highestY = -std::numeric_limits<double>::infinity();
+        const std::vector<pp::ZoneMap::Crossing> crossings = zoneMap.surfaces(x, z);
+        for (const auto& crossing : crossings) {
+            if (crossing.face < visibleFaceMask.size() &&
+                visibleFaceMask[crossing.face] &&
+                std::isfinite(crossing.y)) {
+                if (!found || crossing.y > highestY) {
+                    highestY = crossing.y;
+                    found = true;
+                }
+            }
+        }
+        if (found) {
+            outY = highestY;
+        }
+        return found;
+    };
+
     struct PreCandidate {
         std::size_t edgeIndex = 0u;
         pp::BoundaryWallCamera predicted{};
         double edgeLen = 0.0;
-        EdgeWallBacking backing{};
     };
 
     std::vector<PreCandidate> preCandidates;
     preCandidates.reserve(n);
-    std::vector<std::size_t> wallBackedPool;
+    std::vector<std::size_t> potentialWallBackedPool;
     std::vector<std::size_t> unbackedPool;
     for (std::size_t i = 0u; i < n; ++i) {
         pp::BoundaryWallCamera predicted{};
         double edgeLen = 0.0;
         if (tryPredictBoundaryWallCamera(polygon, signedArea, i, predicted, edgeLen)) {
-            const EdgeWallBacking backing =
-                measureEdgeWallBacking(polygon, i, predicted.eye, edgeLen, meshWalls);
+            double quickGroundY = 0.0;
+            const bool hasQuickGround = probeVisibleSurfaceGridHeight(
+                static_cast<double>(predicted.eye.x),
+                static_cast<double>(predicted.eye.y),
+                quickGroundY);
+            double yWinMin = 0.0;
+            double yWinMax = 0.0;
+            if (hasQuickGround) {
+                const double yLoBound = quickGroundY + edgeBaseEyeOffset;
+                const double yHiBound = quickGroundY + kEdgeMaxEyeOffsetMult * edgeBaseEyeOffset;
+                const double yFloatPad =
+                    4.0 * std::max(1.0, std::max(std::abs(yLoBound), std::abs(yHiBound))) *
+                    static_cast<double>(std::numeric_limits<float>::epsilon());
+                yWinMin = yLoBound - yFloatPad;
+                yWinMax = yHiBound + yFloatPad;
+            }
+            const bool potentialEyeBacked = hasPotentialEyeWallBacking(
+                polygon, i, predicted.eye, edgeLen, meshWalls,
+                usedStillBoundaryFallback, hasQuickGround, yWinMin, yWinMax);
             const std::size_t candIdx = preCandidates.size();
-            preCandidates.push_back(PreCandidate{i, predicted, edgeLen, backing});
-            if (backing.eyeBackedByWall) {
-                wallBackedPool.push_back(candIdx);
+            preCandidates.push_back(PreCandidate{i, predicted, edgeLen});
+            if (potentialEyeBacked) {
+                potentialWallBackedPool.push_back(candIdx);
             } else {
                 unbackedPool.push_back(candIdx);
             }
         }
     }
     const std::size_t representableCount = preCandidates.size();
-    const std::size_t representableWallBackedCount = wallBackedPool.size();
 
     if (preCandidates.empty()) {
         std::ostringstream oss;
@@ -2589,6 +2933,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
     const double sinOuterFan = std::sin(outerFanRad);
 
     struct ScoredCandidate {
+        std::size_t candIdx = 0u;
         std::size_t edgeIndex = 0u;
         double edgeLen = 0.0;
         double score = 0.0;
@@ -2626,8 +2971,8 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
 
     // Keep evaluation bounded on high-vertex pools by testing all candidates up to 512,
     // or the 256 longest edges plus 256 evenly strided edges within the pool.
-    // Because wallBackedPool is evaluated separately before unbackedPool, the cap never
-    // crowds out wall-backed edges on high-vertex ground-outline polygons.
+    // Because potentialWallBackedPool is evaluated separately before unbacked fallback, the cap
+    // never crowds out eye-backed wall edges on high-vertex ground-outline polygons.
     auto buildBoundedEvalIndices = [&](const std::vector<std::size_t>& pool) -> std::vector<std::size_t> {
         std::vector<std::size_t> evalIndices;
         constexpr std::size_t kMaxFullEval = 512u;
@@ -2665,8 +3010,9 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
 
     auto evaluatePool = [&](const std::vector<std::size_t>& pool,
                             EdgeWallBackingKind backingKind,
-                            bool realWallBacked,
-                            std::size_t& outValidOutwardCount) -> std::optional<BoundaryWallEdgeInfo> {
+                            bool requireEyeWallBacking,
+                            std::size_t& outValidOutwardCount,
+                            std::vector<std::size_t>* outDemotedUnbacked) -> std::optional<BoundaryWallEdgeInfo> {
         outValidOutwardCount = 0u;
         if (pool.empty()) {
             return std::nullopt;
@@ -2711,6 +3057,34 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                 continue;
             }
 
+            EdgeWallBacking exactBacking{};
+            if (requireEyeWallBacking) {
+                const pp::BoundaryPoint2D inProbePt{
+                    static_cast<float>(inProbeX),
+                    static_cast<float>(inProbeZ),
+                };
+                double candGroundY = 0.0;
+                double candEyeY = 0.0;
+                computeFogViewEyeHeight(
+                    FogViewMode::Edge, policy, zoneMap, visibleFaceMask, visibleFaces, bounds,
+                    inradius, eyeX, eyeZ, nx, nz, inProbePt, candGroundY, candEyeY,
+                    &visibleXzBounds);
+                if (!std::isfinite(candGroundY) || !std::isfinite(candEyeY) ||
+                    !std::isfinite(static_cast<float>(candEyeY))) {
+                    continue;
+                }
+                const double camEyeY = static_cast<double>(static_cast<float>(candEyeY));
+                exactBacking = measureEdgeWallBackingAtEyeHeight(
+                    polygon, cand.edgeIndex, cand.predicted.eye, camEyeY,
+                    cand.edgeLen, meshWalls, usedStillBoundaryFallback);
+                if (!exactBacking.eyeBackedByWall) {
+                    if (outDemotedUnbacked) {
+                        outDemotedUnbacked->push_back(candIdx);
+                    }
+                    continue;
+                }
+            }
+
             const std::optional<double> leftHit = computeRayPolygonHitDistanceFromEdge(
                 polygon, cand.edgeIndex, eyeX, eyeZ,
                 nx * cosFan - rx * sinFan, nz * cosFan - rz * sinFan);
@@ -2745,7 +3119,9 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
             const double inwardDepthScore =
                 3.0 * std::min(1.0, inwardDepthVal / wallFadeWidth);
             const double wallCoverageScore =
-                cand.backing.eyeBackedByWall ? (2.0 * cand.backing.wallCoverageRatio) : 0.0;
+                (requireEyeWallBacking && exactBacking.eyeBackedByWall)
+                    ? (2.0 * exactBacking.wallCoverageRatio)
+                    : 0.0;
 
             bool surfaceDry = false;
             bool hasSurface = probeVisibleSurfaceGrid(eyeX, eyeZ, surfaceDry);
@@ -2769,6 +3145,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                 edgeLenScore + inwardDepthScore + surfaceScore + wallCoverageScore;
 
             scored.push_back(ScoredCandidate{
+                candIdx,
                 cand.edgeIndex,
                 cand.edgeLen,
                 totalScore,
@@ -2777,7 +3154,7 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                 outerOpen,
                 outerClearance,
                 inwardDepthVal,
-                cand.backing,
+                exactBacking,
                 outwardHit,
                 inwardHit,
             });
@@ -2788,21 +3165,24 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
             return std::nullopt;
         }
 
-        std::sort(scored.begin(), scored.end(), [](const ScoredCandidate& a, const ScoredCandidate& b) noexcept {
-            if (a.score != b.score) {
-                return a.score > b.score;
-            }
-            if (a.backing.wallCoverageRatio != b.backing.wallCoverageRatio) {
-                return a.backing.wallCoverageRatio > b.backing.wallCoverageRatio;
-            }
-            if (a.edgeLen != b.edgeLen) {
-                return a.edgeLen > b.edgeLen;
-            }
-            return a.edgeIndex < b.edgeIndex;
-        });
+        std::sort(scored.begin(), scored.end(),
+                  [requireEyeWallBacking](const ScoredCandidate& a, const ScoredCandidate& b) noexcept {
+                      if (a.score != b.score) {
+                          return a.score > b.score;
+                      }
+                      if (requireEyeWallBacking &&
+                          a.backing.wallCoverageRatio != b.backing.wallCoverageRatio) {
+                          return a.backing.wallCoverageRatio > b.backing.wallCoverageRatio;
+                      }
+                      if (a.edgeLen != b.edgeLen) {
+                          return a.edgeLen > b.edgeLen;
+                      }
+                      return a.edgeIndex < b.edgeIndex;
+                  });
 
         // Materialize the highest-ranked valid edge directly via pp::boundaryWallCamera and verify
-        // exact boundary contact, outward polarity, and configured fog/far-clip equality.
+        // exact boundary contact, outward polarity, eye-height wall overlap (when required), and
+        // configured fog/far-clip equality.
         for (const ScoredCandidate& cand : scored) {
             pp::BoundaryWallCamera wallCam{};
             try {
@@ -2843,6 +3223,42 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
                 continue;
             }
 
+            const double rawOutX = static_cast<double>(wallCam.outward.x);
+            const double rawOutZ = static_cast<double>(wallCam.outward.y);
+            const double rawOutLen = std::hypot(rawOutX, rawOutZ);
+            if (!std::isfinite(rawOutLen) || !(rawOutLen > 0.0)) {
+                continue;
+            }
+            const pp::BoundaryPoint2D verifiedInPt{
+                static_cast<float>(verifiedInX),
+                static_cast<float>(verifiedInZ),
+            };
+            double finalGroundY = 0.0;
+            double finalEyeY = 0.0;
+            computeFogViewEyeHeight(
+                FogViewMode::Edge, policy, zoneMap, visibleFaceMask, visibleFaces, bounds,
+                inradius, static_cast<double>(wallCam.eye.x), static_cast<double>(wallCam.eye.y),
+                rawOutX / rawOutLen, rawOutZ / rawOutLen, verifiedInPt,
+                finalGroundY, finalEyeY, &visibleXzBounds);
+            if (!std::isfinite(finalGroundY) || !std::isfinite(finalEyeY) ||
+                !std::isfinite(static_cast<float>(finalEyeY))) {
+                continue;
+            }
+
+            EdgeWallBacking finalBacking{};
+            if (requireEyeWallBacking) {
+                const double finalCamEyeY = static_cast<double>(static_cast<float>(finalEyeY));
+                finalBacking = measureEdgeWallBackingAtEyeHeight(
+                    polygon, cand.edgeIndex, wallCam.eye, finalCamEyeY,
+                    cand.edgeLen, meshWalls, usedStillBoundaryFallback);
+                if (!finalBacking.eyeBackedByWall) {
+                    if (outDemotedUnbacked) {
+                        outDemotedUnbacked->push_back(cand.candIdx);
+                    }
+                    continue;
+                }
+            }
+
             BoundaryWallEdgeInfo info{};
             info.edgeIndex = cand.edgeIndex;
             info.wallCamera = wallCam;
@@ -2854,12 +3270,13 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
             info.inwardPolygonDepth = cand.inwardDepth;
             info.verifiedInwardProbeX = verifiedInX;
             info.verifiedInwardProbeZ = verifiedInZ;
+            info.groundY = finalGroundY;
+            info.eyeY = finalEyeY;
             info.backingKind = backingKind;
-            info.realWallBacked = realWallBacked;
+            info.realWallBacked = requireEyeWallBacking && finalBacking.eyeBackedByWall;
             info.meshVerticalWallFaces = meshWalls.segments.size();
-            info.representableWallBackedEdges = representableWallBackedCount;
-            info.edgeWallFaceCount = cand.backing.wallFaceCount;
-            info.edgeWallCoverage = cand.backing.wallCoverageRatio;
+            info.edgeWallFaceCount = info.realWallBacked ? finalBacking.wallFaceCount : 0u;
+            info.edgeWallCoverage = info.realWallBacked ? finalBacking.wallCoverageRatio : 0.0;
             info.totalEdges = n;
             info.representableEdges = representableCount;
             info.validOutwardEdges = outValidOutwardCount;
@@ -2868,40 +3285,63 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
         return std::nullopt;
     };
 
-    // Always prefer edges directly backed by existing vertical wall geometry when available.
+    // Always prefer edges whose existing vertical wall triangles actually span the camera
+    // midpoint at eye height when available.
     std::size_t validWallBackedOutwardCount = 0u;
+    std::vector<std::size_t> demotedFromWallPool;
     const EdgeWallBackingKind backedKind = usedStillBoundaryFallback
         ? EdgeWallBackingKind::PartialMeshWall
         : EdgeWallBackingKind::MeshVerticalLoop;
     if (std::optional<BoundaryWallEdgeInfo> backedChoice =
-            evaluatePool(wallBackedPool, backedKind, true, validWallBackedOutwardCount);
+            evaluatePool(potentialWallBackedPool, backedKind, true,
+                         validWallBackedOutwardCount, &demotedFromWallPool);
         backedChoice.has_value()) {
+        const std::size_t reportedWallBackedEdges =
+            (potentialWallBackedPool.size() >= demotedFromWallPool.size())
+                ? (potentialWallBackedPool.size() - demotedFromWallPool.size())
+                : 0u;
+        backedChoice->representableWallBackedEdges = reportedWallBackedEdges;
         backedChoice->validOutwardWallBackedEdges = validWallBackedOutwardCount;
         return *backedChoice;
     }
 
-    // If no wall-backed edge succeeded:
-    // - When extractMeshBoundary succeeded, the polygon itself is already a confirmed closed
-    //   vertical wall loop (residual unbacked edges reflect cluster-weld offset).
-    // - When still_boundary fallback was used, never silently treat ground outline as a real wall.
+    // No valid outward edge had existing vertical wall geometry covering the camera midpoint at
+    // eye height. Fall back to unbacked edges without preferring support away from the eye and
+    // never report the approximate/unbacked fallback as real_wall_backed.
+    std::vector<std::size_t> fallbackPool = unbackedPool;
+    fallbackPool.insert(fallbackPool.end(), demotedFromWallPool.begin(), demotedFromWallPool.end());
+    const std::size_t reportedWallBackedEdges =
+        (potentialWallBackedPool.size() >= demotedFromWallPool.size())
+            ? (potentialWallBackedPool.size() - demotedFromWallPool.size())
+            : 0u;
+
     std::size_t validUnbackedOutwardCount = 0u;
     const EdgeWallBackingKind fallbackKind = usedStillBoundaryFallback
         ? EdgeWallBackingKind::GroundOutlineApproximation
-        : EdgeWallBackingKind::MeshVerticalLoop;
-    const bool fallbackRealWall = !usedStillBoundaryFallback;
+        : EdgeWallBackingKind::MeshVerticalLoopUnbackedAtEye;
     if (std::optional<BoundaryWallEdgeInfo> fallbackChoice =
-            evaluatePool(unbackedPool, fallbackKind, fallbackRealWall, validUnbackedOutwardCount);
+            evaluatePool(fallbackPool, fallbackKind, false,
+                         validUnbackedOutwardCount, nullptr);
         fallbackChoice.has_value()) {
+        fallbackChoice->representableWallBackedEdges = reportedWallBackedEdges;
         fallbackChoice->validOutwardWallBackedEdges = validWallBackedOutwardCount;
         fallbackChoice->validOutwardEdges = validWallBackedOutwardCount + validUnbackedOutwardCount;
         if (usedStillBoundaryFallback) {
-            std::cerr << "PreyZoneCapture warning: --fog-view edge found no valid outward edge backed by "
-                      << "existing vertical wall geometry (mesh_vertical_wall_faces="
-                      << meshWalls.segments.size()
-                      << ", representable_wall_backed_edges=" << representableWallBackedCount
+            std::cerr << "PreyZoneCapture warning: --fog-view edge found no valid outward edge with "
+                      << "existing vertical wall geometry covering camera midpoint at eye height "
+                      << "(mesh_vertical_wall_faces=" << meshWalls.segments.size()
+                      << ", representable_wall_backed_edges=" << reportedWallBackedEdges
                       << ", valid_outward_wall_backed_edges=" << validWallBackedOutwardCount
                       << "); using ground-outline approximation edge_index=" << fallbackChoice->edgeIndex
-                      << " (not a real wall)\n";
+                      << " (offline approximation only; not wall geometry or collision)\n";
+        } else {
+            std::cerr << "PreyZoneCapture warning: --fog-view edge found no valid outward edge on the "
+                      << "extracted mesh vertical loop with wall geometry covering camera midpoint at eye height "
+                      << "(mesh_vertical_wall_faces=" << meshWalls.segments.size()
+                      << ", representable_wall_backed_edges=" << reportedWallBackedEdges
+                      << ", valid_outward_wall_backed_edges=" << validWallBackedOutwardCount
+                      << "); using unbacked mesh-loop edge fallback edge_index=" << fallbackChoice->edgeIndex
+                      << " (offline approximation only; no wall face spans eye height at midpoint)\n";
         }
         return *fallbackChoice;
     }
@@ -2912,13 +3352,13 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
         oss << "failed to select valid outward-facing boundary edge from supplied polygon: "
             << "total_edges=" << n
             << " representable_edges=" << representableCount
-            << " representable_wall_backed_edges=" << representableWallBackedCount
+            << " representable_wall_backed_edges=" << reportedWallBackedEdges
             << " valid_outward_edges=0";
     } else {
         oss << "pp::boundaryWallCamera rejected all candidate edges from supplied polygon: "
             << "total_edges=" << n
             << " representable_edges=" << representableCount
-            << " representable_wall_backed_edges=" << representableWallBackedCount
+            << " representable_wall_backed_edges=" << reportedWallBackedEdges
             << " valid_outward_edges=" << totalValidOutward;
     }
     throw std::runtime_error(oss.str());
@@ -2937,6 +3377,8 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
         locateInteriorAnchor(boundaryPolygon, zoneMap, meshBoundary.visibleFaces);
+    const VisibleFaceXzBounds visibleXzBounds =
+        computeVisibleFaceXzBounds(zoneMap, meshBoundary.visibleFaces);
 
     // Explicitly illustrative fog ranges scaled solely from extracted boundary geometry.
     pp::BoundaryViewFogConfig viewConfig{};
@@ -2970,6 +3412,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     if (mode == FogViewMode::Edge) {
         wallEdge = selectBoundaryWallEdge(
             meshBoundary.polygon, policy, zoneMap, visibleFaceMask,
+            meshBoundary.visibleFaces, bounds, visibleXzBounds,
             anchor.inradius, aspect, usedStillBoundaryFallback);
         camXZ = wallEdge->wallCamera.eye;
         const double rawOutX = static_cast<double>(wallEdge->wallCamera.outward.x);
@@ -3026,18 +3469,17 @@ FogViewState buildFogViewSetup(FogViewMode mode,
 
     const double camX = static_cast<double>(camXZ.x);
     const double camZ = static_cast<double>(camXZ.y);
-    std::optional<pp::BoundaryPoint2D> inwardGroundProbe;
-    if (wallEdge.has_value()) {
-        inwardGroundProbe = pp::BoundaryPoint2D{
-            static_cast<float>(wallEdge->verifiedInwardProbeX),
-            static_cast<float>(wallEdge->verifiedInwardProbeZ),
-        };
-    }
     double groundY = 0.0;
     double eyeY = 0.0;
-    computeFogViewEyeHeight(
-        mode, policy, zoneMap, visibleFaceMask, meshBoundary.visibleFaces, bounds,
-        anchor.inradius, camX, camZ, viewDirX, viewDirZ, inwardGroundProbe, groundY, eyeY);
+    if (wallEdge.has_value()) {
+        groundY = wallEdge->groundY;
+        eyeY = wallEdge->eyeY;
+    } else {
+        computeFogViewEyeHeight(
+            mode, policy, zoneMap, visibleFaceMask, meshBoundary.visibleFaces, bounds,
+            anchor.inradius, camX, camZ, viewDirX, viewDirZ, std::nullopt, groundY, eyeY,
+            &visibleXzBounds);
+    }
     pp::require(std::isfinite(groundY) && std::isfinite(eyeY) &&
                 std::isfinite(static_cast<float>(eyeY)),
                 "fog-view camera eye height is non-finite");
