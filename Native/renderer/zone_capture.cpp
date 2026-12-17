@@ -7524,6 +7524,8 @@ struct ResolvedTerrainSunLight {
     bool fromZoneTimeLight = false;
     Vec3d toLightDirection{};
     Vec3d rayDirection{};
+    std::array<float, 3> diffuseRgb{1.f, 1.f, 1.f};
+    std::array<std::uint8_t, 3> diffuseRgb8{255u, 255u, 255u};
     std::uint8_t bodyIndex = 0u;
     std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
     bool exactKeyMatch = false;
@@ -7548,14 +7550,22 @@ Vec3d computeFallbackFogViewSunDir(const OverviewCamera& camera) noexcept {
         Vec3d{-0.45, 0.84, -0.30});
 }
 
-// Resolves verified Primal Prey 1.0.0.1 world-space Sun direction (Section 20 bodyIndex 0) at
-// actualTodSeconds via ZoneMap::sampleTimeLight using the independently proved trig dispatch order
-// Slot80Cos_Slot7cSin (init 0x005BA320: sole writer [0x7AE144] = +128/pi = +256/(2*pi) at
-// 0x005BA375, quarter-wave LUT 0x79E110..0x7AE110 = +sin(k*pi/32768) at 0x005BA3E0..0x005BA419,
-// [0x7AE180] = 0x47400000 = 49152.0f -> 1/256 ULP; [0x79E07C] 0x005BA440/0x005BA520 = +sin,
-// [0x79E080] 0x005BA5E0/0x005BA6C0 = +cos; Hunt_Init 0x004F5A72..0x004F5B4B ->
-// RenderCelestialBillboard 0x0050C4A1..0x0050C4C1 to_light = -ray_dir). Falls back to the
-// camera-relative fog-view sun direction when Section 20 lacks a valid directional Sun track.
+// Resolves verified Primal Prey 1.0.0.1 world-space Sun direction and direct diffuse RGB
+// (Section 20 bodyIndex 0) at actualTodSeconds via ZoneMap::sampleTimeLight:
+//   - Direction: Slot80Cos_Slot7cSin (init 0x005BA320: sole writer [0x7AE144] = +128/pi at
+//     0x005BA375, quarter-wave LUT 0x79E110..0x7AE110 = +sin(k*pi/32768) at 0x005BA3E0..0x005BA419,
+//     [0x7AE180] = 0x47400000 = 49152.0f -> 1/256 ULP; [0x79E07C] 0x005BA440/0x005BA520 = +sin,
+//     [0x79E080] 0x005BA5E0/0x005BA6C0 = +cos; Hunt_Init 0x004F5A72..0x004F5B4B ->
+//     RenderCelestialBillboard 0x0050C4A1..0x0050C4C1 to_light = -ray_dir).
+//   - Diffuse RGB: Section 20 bytes0F (0x0053335A..0x005333AA) -> Hunt_Init 0x004F595B..0x004F59BF
+//     (* f64[0x005C50A0] = 1/255 -> keyframe +0x14/+0x18/+0x1C) -> Parser_AddCelestialKey_15C
+//     0x004DF7E0..0x004DF9EE (body +0x2C/+0x30/+0x34) -> vtbl+0x170 0x004DFD00
+//     (0x004DFE74..0x004DFEA1 linear TOD interpolation) -> TOD_LightUpdate 0x0050A465..0x0050A5DA
+//     (* [parser+0x268/+0x26C/+0x270] = (1,1,1) from Hunt_Init 0x004F587C..0x004F58B9 ->
+//     D3DLIGHT7::dcvDiffuse.{r,g,b} at +0x04/+0x08/+0x0C; RGB channel order cross-checked by
+//     RenderCelestialBillboard 0x0050C631..0x0050C6A0).
+// Falls back to the camera-relative neutral fog-view sun when Section 20 lacks a valid
+// directional Sun track.
 ResolvedTerrainSunLight resolveFogViewTerrainSunLight(const pp::ZoneMap& zoneMap,
                                                       std::int32_t actualTodSeconds,
                                                       const OverviewCamera& camera) {
@@ -7613,9 +7623,26 @@ ResolvedTerrainSunLight resolveFogViewTerrainSunLight(const pp::ZoneMap& zoneMap
             return out;
         }
 
+        constexpr std::array<float, 3> kSunColorScale = pp::kStockCluster5DefaultColorScale;
+        std::array<float, 3> sampledRgb{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const float rawChannel = sample->primaryRgb[c];
+            if (!std::isfinite(rawChannel) || rawChannel < 0.f || rawChannel > 1.f) {
+                out.fallbackReason = "zone section 20 body 0 primary RGB is non-finite or out of range";
+                return out;
+            }
+            sampledRgb[c] = clamp01(rawChannel * kSunColorScale[c]);
+        }
+
         out.fromZoneTimeLight = true;
         out.toLightDirection = unitToLight;
         out.rayDirection = Vec3d{-unitToLight.x, -unitToLight.y, -unitToLight.z};
+        out.diffuseRgb = sampledRgb;
+        out.diffuseRgb8 = {
+            floatToByte(sampledRgb[0]),
+            floatToByte(sampledRgb[1]),
+            floatToByte(sampledRgb[2]),
+        };
         out.timeOfDaySeconds = sample->timeOfDaySeconds;
         out.exactKeyMatch = sample->exactKeyMatch;
         out.wrappedMidnight = sample->wrappedMidnight;
@@ -7632,10 +7659,12 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
                          const TerrainBounds& bounds,
                          const OverviewCamera& camera,
                          bool brightFogLighting = false,
-                         const Vec3d* worldSunDirOverride = nullptr) {
+                         const Vec3d* worldSunDirOverride = nullptr,
+                         const std::array<float, 3>* worldSunDiffuseRgbOverride = nullptr) {
     // Camera-relative upper-left raking sunlight for overview mode (and fog-view fallback).
     // In fog-view mode, callers pass the verified world-space Section 20 Sun to-light direction
-    // when available while preserving all terrain brightness coefficients unchanged.
+    // and TOD-sampled direct diffuse RGB when available, modulating only the direct sun term
+    // while preserving ambient, framing, water, fog, and brightness coefficients unchanged.
     Vec3d sunDir{};
     if (worldSunDirOverride != nullptr) {
         sunDir = *worldSunDirOverride;
@@ -7656,6 +7685,14 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
             },
             Vec3d{-0.70, 0.62, 0.35});
     }
+    const std::array<float, 3> sunDiffuseRgb =
+        (worldSunDiffuseRgbOverride != nullptr)
+            ? std::array<float, 3>{
+                  clamp01((*worldSunDiffuseRgbOverride)[0]),
+                  clamp01((*worldSunDiffuseRgbOverride)[1]),
+                  clamp01((*worldSunDiffuseRgbOverride)[2]),
+              }
+            : std::array<float, 3>{1.f, 1.f, 1.f};
     const double ySpan = std::max(bounds.maxP.y - bounds.minP.y, 1e-4);
 
     static constexpr std::array<Color3f, 3> kOverlayTints = {{
@@ -7692,9 +7729,9 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
                 if (brightFogLighting) {
                     const float elevLift = 0.96f + 0.08f * h;
                     const float upFactor = 0.68f + 0.32f * clamp01(static_cast<float>(normal.y));
-                    const float r = clamp01((0.76f * upFactor + 0.34f * ndotl) * elevLift);
-                    const float g = clamp01((0.77f * upFactor + 0.33f * ndotl) * elevLift);
-                    const float b = clamp01((0.79f * upFactor + 0.31f * ndotl) * elevLift);
+                    const float r = clamp01((0.76f * upFactor + 0.34f * ndotl * sunDiffuseRgb[0]) * elevLift);
+                    const float g = clamp01((0.77f * upFactor + 0.33f * ndotl * sunDiffuseRgb[1]) * elevLift);
+                    const float b = clamp01((0.79f * upFactor + 0.31f * ndotl * sunDiffuseRgb[2]) * elevLift);
                     tinted = pp::applyTerrainTint(r, g, b, authored);
                 } else {
                     const float elevLift = 0.94f + 0.09f * h;
@@ -8325,7 +8362,12 @@ int main(int argc, char** argv) {
             (fogTerrainSunLight.has_value() && fogTerrainSunLight->fromZoneTimeLight)
                 ? &fogTerrainSunLight->toLightDirection
                 : nullptr;
-        shadeTerrainBatches(scene, vertexNormals, bounds, camera, useFogView, fogSunDirPtr);
+        const std::array<float, 3>* fogSunDiffuseRgbPtr =
+            (fogTerrainSunLight.has_value() && fogTerrainSunLight->fromZoneTimeLight)
+                ? &fogTerrainSunLight->diffuseRgb
+                : nullptr;
+        shadeTerrainBatches(
+            scene, vertexNormals, bounds, camera, useFogView, fogSunDirPtr, fogSunDiffuseRgbPtr);
 
         // 6. Create offscreen color, depth, and readback staging surfaces.
         D3D11_TEXTURE2D_DESC colorDesc{};
@@ -9625,7 +9667,18 @@ int main(int argc, char** argv) {
                           << " ray_dir=(" << sun.rayDirection.x << ","
                           << sun.rayDirection.y << "," << sun.rayDirection.z << ")"
                           << " elev_deg=" << elevDeg
-                          << " azim_deg=" << azimDeg;
+                          << " azim_deg=" << azimDeg
+                          << " diffuse_rgb_source="
+                          << (sun.fromZoneTimeLight ? "zone_section20_primary_rgb" : "neutral_white_fallback")
+                          << " diffuse_rgb_verified=1"
+                          << " diffuse_rgb8=(" << static_cast<unsigned>(sun.diffuseRgb8[0]) << ","
+                          << static_cast<unsigned>(sun.diffuseRgb8[1]) << ","
+                          << static_cast<unsigned>(sun.diffuseRgb8[2]) << ")"
+                          << " diffuse_rgb=(" << sun.diffuseRgb[0] << ","
+                          << sun.diffuseRgb[1] << "," << sun.diffuseRgb[2] << ")"
+                          << " diffuse_color_scale=(" << pp::kStockCluster5DefaultColorScale[0] << ","
+                          << pp::kStockCluster5DefaultColorScale[1] << ","
+                          << pp::kStockCluster5DefaultColorScale[2] << ")";
                 if (!sun.fromZoneTimeLight && !sun.fallbackReason.empty()) {
                     std::cout << " fallback_reason=\"" << sun.fallbackReason << "\"";
                 }
