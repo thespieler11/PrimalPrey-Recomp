@@ -14,6 +14,13 @@
 #include <objbase.h>
 #include <wincodec.h>
 
+// <winuser.h> (via <windows.h>) defines DrawState as DrawStateA/DrawStateW,
+// which collides with pp::DrawState in core/scene.hpp and mangles
+// pp::validateDrawState(const pp::DrawState&) into an unresolved symbol.
+#ifdef DrawState
+#undef DrawState
+#endif
+
 #include "assets.hpp"
 #include "core/boundary_fog.hpp"
 #include "core/camera.hpp"
@@ -23,10 +30,14 @@
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
+#include "core/dino_placements.hpp"
+#include "core/vegetation.hpp"
 #include "core/zone.hpp"
+#include "core/zone_placements.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/mesh_boundary.hpp"
 #include "renderer/open_wall.hpp"
+#include "renderer/placed_models.hpp"
 #include "renderer/still_boundary.hpp"
 #include "renderer/terrain_tint.hpp"
 #include "renderer/texture_upload.hpp"
@@ -192,6 +203,7 @@ struct CliOptions {
     fs::path catalogPath;
     fs::path outputPngPath;
     std::optional<fs::path> scopePath;
+    std::optional<fs::path> modelsDir;
     FogViewMode fogView = FogViewMode::None;
     std::optional<std::int32_t> fogSeconds;
     std::optional<CustomFogRangeSpec> fogRange;
@@ -607,6 +619,7 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
+              << " [--models <dir>]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
               << " [--fog-range high|low|half|double|<raw_distance>]"
@@ -734,6 +747,15 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.scopePath = fs::path(std::string(val));
+        } else if (arg == "--models") {
+            if (i + 1 >= argc || opts.modelsDir.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val.empty()) {
+                return false;
+            }
+            opts.modelsDir = fs::path(std::string(val));
         } else if (arg == "--fog-view") {
             if (i + 1 >= argc || opts.fogView != FogViewMode::None) {
                 return false;
@@ -8316,6 +8338,1093 @@ bool analyzeZoneWaterBatch(
     return true;
 }
 
+pp::StxTextureCorpus buildPlacedModelStxCorpus(const StxCorpus& src) {
+    pp::StxTextureCorpus dst{};
+    dst.entries.reserve(src.entries.size());
+    dst.skippedInvalidLabel = src.skippedInvalidLabel;
+    for (const auto& entry : src.entries) {
+        dst.addEntry(
+            entry.assetId,
+            entry.filePath,
+            entry.filename,
+            entry.indexLabel,
+            entry.hadNumericPrefix);
+    }
+    return dst;
+}
+
+pp::ScopedStxSubset buildPlacedModelScopedStx(const ScopedStxCorpus& src,
+                                              const StxCorpus& corpus) {
+    pp::ScopedStxSubset dst{};
+    if (!src.active) {
+        return dst;
+    }
+    dst.active = true;
+    dst.assetIds = src.assetIds;
+    dst.fileCount = src.fileCount;
+    for (std::uint32_t assetId : src.assetIds) {
+        const auto it = corpus.idToEntry.find(assetId);
+        if (it != corpus.idToEntry.end()) {
+            const auto& entry = corpus.entries[it->second];
+            dst.index.add(entry.assetId, entry.indexLabel);
+        }
+    }
+    return dst;
+}
+
+enum class PlacementModelBindKind : std::uint8_t {
+    DirectSsm = 0,
+    CatalogCompositeFullOwnSsm = 1,
+    CatalogCompositeTwoPartOwnSsm = 2,
+    CatalogCompositeFullStem = 3,
+    CatalogCompositeTwoPartStem = 4,
+    CatalogCompositeFullDep22 = 5,
+    CatalogCompositeTwoPartDep22 = 6,
+    UnresolvedInvalidPlacement = 7,
+    UnresolvedNotInCatalog = 8,
+    UnresolvedAmbiguousCatalog = 9,
+    UnresolvedCatalogSsmMissing = 10,
+    UnresolvedCatalogSsmAmbiguous = 11,
+    UnresolvedDirectSsmAmbiguous = 12,
+    CatalogCompositeFullModelFrame = 13,
+    CatalogCompositeTwoPartModelFrame = 14,
+};
+
+const char* placementModelBindKindLabel(PlacementModelBindKind kind) noexcept {
+    switch (kind) {
+        case PlacementModelBindKind::DirectSsm:
+            return "direct_ssm";
+        case PlacementModelBindKind::CatalogCompositeFullModelFrame:
+            return "catalog_composite_full_modelframe";
+        case PlacementModelBindKind::CatalogCompositeTwoPartModelFrame:
+            return "catalog_composite_two_part_modelframe";
+        case PlacementModelBindKind::CatalogCompositeFullOwnSsm:
+            return "catalog_composite_full_own_ssm";
+        case PlacementModelBindKind::CatalogCompositeTwoPartOwnSsm:
+            return "catalog_composite_two_part_own_ssm";
+        case PlacementModelBindKind::CatalogCompositeFullStem:
+            return "catalog_composite_full_stem";
+        case PlacementModelBindKind::CatalogCompositeTwoPartStem:
+            return "catalog_composite_two_part_stem";
+        case PlacementModelBindKind::CatalogCompositeFullDep22:
+            return "catalog_composite_full_dep22";
+        case PlacementModelBindKind::CatalogCompositeTwoPartDep22:
+            return "catalog_composite_two_part_dep22";
+        case PlacementModelBindKind::UnresolvedInvalidPlacement:
+            return "unresolved_invalid_placement";
+        case PlacementModelBindKind::UnresolvedNotInCatalog:
+            return "unresolved_not_in_catalog";
+        case PlacementModelBindKind::UnresolvedAmbiguousCatalog:
+            return "unresolved_ambiguous_catalog";
+        case PlacementModelBindKind::UnresolvedCatalogSsmMissing:
+            return "unresolved_catalog_ssm_missing";
+        case PlacementModelBindKind::UnresolvedCatalogSsmAmbiguous:
+            return "unresolved_catalog_ssm_ambiguous";
+        case PlacementModelBindKind::UnresolvedDirectSsmAmbiguous:
+            return "unresolved_direct_ssm_ambiguous";
+    }
+    return "unresolved";
+}
+
+bool isPlacementModelResolved(PlacementModelBindKind kind) noexcept {
+    switch (kind) {
+        case PlacementModelBindKind::DirectSsm:
+        case PlacementModelBindKind::CatalogCompositeFullModelFrame:
+        case PlacementModelBindKind::CatalogCompositeTwoPartModelFrame:
+        case PlacementModelBindKind::CatalogCompositeFullOwnSsm:
+        case PlacementModelBindKind::CatalogCompositeTwoPartOwnSsm:
+        case PlacementModelBindKind::CatalogCompositeFullStem:
+        case PlacementModelBindKind::CatalogCompositeTwoPartStem:
+        case PlacementModelBindKind::CatalogCompositeFullDep22:
+        case PlacementModelBindKind::CatalogCompositeTwoPartDep22:
+            return true;
+        default:
+            return false;
+    }
+}
+
+enum class CatalogModelMatchTier : std::uint8_t {
+    NotFound = 0,
+    ModelFrameFinder = 1,
+    OwnSsm = 2,
+    ItemStem = 3,
+    Dep22 = 4,
+    Ambiguous = 5,
+};
+
+struct CatalogModelEntry {
+    pp::CatalogId catalogId = 0u;
+    std::uint32_t kind = 0u;
+    CatalogModelMatchTier tier = CatalogModelMatchTier::NotFound;
+    std::optional<std::uint32_t> resolvedModelId;
+    std::string detail;
+};
+
+struct CatalogModelResolutionTable {
+    std::vector<CatalogModelEntry> items;
+    std::map<std::string, std::vector<std::size_t>> fullKeyMap;
+    std::map<std::string, std::vector<std::size_t>> twoPartKeyMap;
+    std::size_t kind19ItemCount = 0u;
+    std::size_t modelFrameChildCount = 0u;
+};
+
+CatalogModelResolutionTable buildCatalogModelResolutionTable(
+    const pp::Catalog& catalog,
+    const pp::SsmModelCorpus& modelCorpus) {
+    namespace pm = pp::detail::placed_models;
+
+    CatalogModelResolutionTable table{};
+    const pm::Kind22ContainerMap kind22ByKey = pm::buildKind22ContainerMap(catalog);
+    auto appendUnique = [](std::vector<std::size_t>& dst, std::size_t idx) {
+        if (std::find(dst.begin(), dst.end(), idx) == dst.end()) {
+            dst.push_back(idx);
+        }
+    };
+
+    for (const auto& kv : catalog.records) {
+        const pp::CatalogId id = kv.first;
+        const pp::CatalogRecord& rec = kv.second;
+        if (rec.className != "SCatalogItem") {
+            continue;
+        }
+        if (rec.kind != 19u && rec.kind != 3u && rec.kind != 17u && rec.kind != 1u) {
+            continue;
+        }
+        if (rec.kind == 19u) {
+            ++table.kind19ItemCount;
+        }
+
+        std::vector<std::string> ownStrings;
+        for (std::size_t s = 3u; s < rec.strings.size(); ++s) {
+            if (!rec.strings[s].empty() && isValidCatalogText(rec.strings[s])) {
+                ownStrings.push_back(rec.strings[s]);
+            }
+        }
+        for (pp::CatalogId childId : rec.children) {
+            const auto childIt = catalog.records.find(childId);
+            if (childIt == catalog.records.end()) {
+                continue;
+            }
+            const pp::CatalogRecord& child = childIt->second;
+            if (child.className == "SModelFrame" && rec.kind == 19u) {
+                ++table.modelFrameChildCount;
+            }
+            if (child.className != "SModelFrame" && child.className != "SFrame") {
+                continue;
+            }
+            for (const std::string& cs : child.strings) {
+                if (!cs.empty() && isValidCatalogText(cs)) {
+                    ownStrings.push_back(cs);
+                }
+            }
+        }
+
+        CatalogModelEntry entry{};
+        entry.catalogId = id;
+        entry.kind = rec.kind;
+
+        // Sub-tier 0 (verified Dino.cat SModelFrame -> kind-22 SFileFinder -> .ssm chain):
+        // Match each SModelFrame child's (containerKey, finderKey) pair directly against the
+        // targeted kind-22 container. When an explicit target is found (or an existing target
+        // container lacks the requested finder key), stop here and never fall through to
+        // Sub-tiers A/B/C (no substitution on explicit missing files).
+        const pm::CatalogModelFrameResolution frameRes =
+            pm::resolveCatalogRecordModelFrameSsm(catalog, rec, modelCorpus, kind22ByKey);
+        bool stopAfterExplicitTarget = false;
+        if (frameRes.matchedAnyFrameFinder) {
+            stopAfterExplicitTarget = true;
+            if (frameRes.targetSsmBasenames.size() > 1u) {
+                entry.tier = CatalogModelMatchTier::Ambiguous;
+                entry.detail = "SModelFrame->SFileFinder matched multiple distinct .ssm targets";
+            } else if (frameRes.ambiguousInCorpus || frameRes.resolvedModelIds.size() > 1u) {
+                entry.tier = CatalogModelMatchTier::Ambiguous;
+                entry.detail = "SModelFrame->SFileFinder .ssm matched multiple flat .ssm files";
+            } else if (frameRes.resolvedModelIds.size() == 1u) {
+                entry.tier = CatalogModelMatchTier::ModelFrameFinder;
+                entry.resolvedModelId = *frameRes.resolvedModelIds.begin();
+            } else {
+                entry.tier = CatalogModelMatchTier::NotFound;
+                entry.detail = "SModelFrame->SFileFinder explicit .ssm file \"" +
+                               (frameRes.targetSsmBasenames.empty()
+                                    ? std::string("<unknown>")
+                                    : *frameRes.targetSsmBasenames.begin()) +
+                               "\" not found in --models directory";
+            }
+        } else if (frameRes.matchedAnyTargetContainer) {
+            stopAfterExplicitTarget = true;
+            entry.tier = CatalogModelMatchTier::NotFound;
+            entry.detail = "SModelFrame finder key not found in targeted kind-22 container";
+        }
+
+        // Sub-tier A: explicit .ssm references owned directly by the catalog item or its
+        // SModelFrame/SFrame children (checked before shared kind-22 dependencies so a shared
+        // folder finder cannot falsely poison a unique item with sibling .ssm files).
+        if (!stopAfterExplicitTarget && entry.tier == CatalogModelMatchTier::NotFound) {
+            std::set<std::string> ownExplicitSsmTargets;
+            std::set<std::uint32_t> ownSsmIds;
+            bool ownSsmAmbig = false;
+            for (const std::string& cand : ownStrings) {
+                const auto lowerBase = pm::extractSafeLowerBasename(cand);
+                if (!lowerBase.has_value() || !pm::isExplicitSsmBasenameLower(*lowerBase)) {
+                    continue;
+                }
+                ownExplicitSsmTargets.insert(*lowerBase);
+                const pm::ModelLookupResult r = pm::resolveSsmInCorpus(modelCorpus, cand);
+                if (r.status == pm::CandidateStatus::Ambiguous) {
+                    ownSsmAmbig = true;
+                } else if (r.status == pm::CandidateStatus::Resolved && r.modelId.has_value()) {
+                    ownSsmIds.insert(*r.modelId);
+                }
+            }
+
+            if (!ownExplicitSsmTargets.empty()) {
+                stopAfterExplicitTarget = true;
+                if (ownExplicitSsmTargets.size() > 1u || ownSsmAmbig || ownSsmIds.size() > 1u) {
+                    entry.tier = CatalogModelMatchTier::Ambiguous;
+                    entry.detail = "multiple or ambiguous .ssm references on catalog item/children";
+                } else if (ownSsmIds.size() == 1u) {
+                    entry.tier = CatalogModelMatchTier::OwnSsm;
+                    entry.resolvedModelId = *ownSsmIds.begin();
+                } else {
+                    entry.tier = CatalogModelMatchTier::NotFound;
+                    entry.detail = "explicit catalog item/child .ssm file \"" +
+                                   *ownExplicitSsmTargets.begin() +
+                                   "\" not found in --models directory";
+                }
+            } else {
+                // Sub-tier B: stem match on own variant/child strings, then rec.strings[1] (item name).
+                std::set<std::uint32_t> ownStemIds;
+                bool ownStemAmbig = false;
+                for (const std::string& cand : ownStrings) {
+                    const auto lowerBase = pm::extractSafeLowerBasename(cand);
+                    if (!lowerBase.has_value() || endsWithAscii(*lowerBase, ".ssm")) {
+                        continue;
+                    }
+                    const pm::ModelLookupResult r = pm::resolveSsmInCorpus(modelCorpus, cand);
+                    if (r.status == pm::CandidateStatus::Ambiguous) {
+                        ownStemAmbig = true;
+                    } else if (r.status == pm::CandidateStatus::Resolved && r.modelId.has_value()) {
+                        ownStemIds.insert(*r.modelId);
+                    }
+                }
+                if (ownStemAmbig || ownStemIds.size() > 1u) {
+                    entry.tier = CatalogModelMatchTier::Ambiguous;
+                    entry.detail = "ambiguous stem match on catalog item/children";
+                } else if (ownStemIds.size() == 1u) {
+                    entry.tier = CatalogModelMatchTier::ItemStem;
+                    entry.resolvedModelId = *ownStemIds.begin();
+                } else if (rec.strings.size() >= 2u && !rec.strings[1].empty() &&
+                           isValidCatalogText(rec.strings[1])) {
+                    const pm::ModelLookupResult byItemName =
+                        pm::resolveSsmInCorpus(modelCorpus, rec.strings[1]);
+                    if (byItemName.status == pm::CandidateStatus::Resolved &&
+                        byItemName.modelId.has_value()) {
+                        entry.tier = CatalogModelMatchTier::ItemStem;
+                        entry.resolvedModelId = *byItemName.modelId;
+                    } else if (byItemName.status == pm::CandidateStatus::Ambiguous) {
+                        entry.tier = CatalogModelMatchTier::Ambiguous;
+                        entry.detail = "ambiguous stem match on catalog item name";
+                    }
+                }
+            }
+        }
+
+        // Sub-tier C: kind-22 SFileFinder dependency lookup (only if no explicit target matched
+        // above and own fields/children did not resolve).
+        if (!stopAfterExplicitTarget && entry.tier == CatalogModelMatchTier::NotFound) {
+            std::set<std::string> itemFilterStems;
+            if (rec.strings.size() >= 2u && !rec.strings[1].empty() &&
+                isValidCatalogText(rec.strings[1])) {
+                if (const auto b = pm::extractSafeLowerBasename(rec.strings[1])) {
+                    itemFilterStems.insert(pm::stripExtensionLower(*b, ".ssm"));
+                }
+            }
+            for (const std::string& os : ownStrings) {
+                if (const auto b = pm::extractSafeLowerBasename(os)) {
+                    itemFilterStems.insert(pm::stripExtensionLower(*b, ".ssm"));
+                }
+            }
+
+            std::set<std::string> depAllSsmTargets;
+            std::set<std::string> depFilteredSsmTargets;
+            std::set<std::uint32_t> depAllSsmIds;
+            std::set<std::uint32_t> depFilteredSsmIds;
+            bool depAmbig = false;
+            for (pp::CatalogId depId : rec.dependencies) {
+                const auto depIt = catalog.records.find(depId);
+                if (depIt == catalog.records.end() || depIt->second.kind != 22u) {
+                    continue;
+                }
+                for (pp::CatalogId ffId : depIt->second.children) {
+                    const auto ffIt = catalog.records.find(ffId);
+                    if (ffIt == catalog.records.end() ||
+                        ffIt->second.className != "SFileFinder") {
+                        continue;
+                    }
+                    for (const std::string& fsStr : ffIt->second.strings) {
+                        if (fsStr.empty() || !isValidCatalogText(fsStr)) {
+                            continue;
+                        }
+                        const auto lowerBase = pm::extractSafeLowerBasename(fsStr);
+                        if (!lowerBase.has_value() || !pm::isExplicitSsmBasenameLower(*lowerBase)) {
+                            continue;
+                        }
+                        depAllSsmTargets.insert(*lowerBase);
+                        const std::string stem = pm::stripExtensionLower(*lowerBase, ".ssm");
+                        const bool matchesFilter =
+                            (itemFilterStems.find(stem) != itemFilterStems.end());
+                        if (matchesFilter) {
+                            depFilteredSsmTargets.insert(*lowerBase);
+                        }
+                        const pm::ModelLookupResult r = pm::resolveSsmInCorpus(modelCorpus, fsStr);
+                        if (r.status == pm::CandidateStatus::Ambiguous) {
+                            depAmbig = true;
+                        } else if (r.status == pm::CandidateStatus::Resolved &&
+                                   r.modelId.has_value()) {
+                            depAllSsmIds.insert(*r.modelId);
+                            if (matchesFilter) {
+                                depFilteredSsmIds.insert(*r.modelId);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (depAllSsmTargets.size() == 1u && depAllSsmIds.size() == 1u && !depAmbig) {
+                entry.tier = CatalogModelMatchTier::Dep22;
+                entry.resolvedModelId = *depAllSsmIds.begin();
+            } else if (depFilteredSsmTargets.size() == 1u && depFilteredSsmIds.size() == 1u && !depAmbig) {
+                entry.tier = CatalogModelMatchTier::Dep22;
+                entry.resolvedModelId = *depFilteredSsmIds.begin();
+            } else if (depFilteredSsmTargets.size() == 1u && depFilteredSsmIds.empty() && !depAmbig) {
+                entry.tier = CatalogModelMatchTier::NotFound;
+                entry.detail = "kind-22 dependency explicit .ssm file \"" +
+                               *depFilteredSsmTargets.begin() +
+                               "\" not found in --models directory";
+            } else if (depAllSsmTargets.size() == 1u && depAllSsmIds.empty() && !depAmbig) {
+                entry.tier = CatalogModelMatchTier::NotFound;
+                entry.detail = "kind-22 dependency explicit .ssm file \"" +
+                               *depAllSsmTargets.begin() +
+                               "\" not found in --models directory";
+            } else if (depAmbig || depAllSsmTargets.size() > 1u || depFilteredSsmTargets.size() > 1u ||
+                       depAllSsmIds.size() > 1u || depFilteredSsmIds.size() > 1u) {
+                entry.tier = CatalogModelMatchTier::Ambiguous;
+                entry.detail = "kind-22 dependency matched multiple flat .ssm files without unique item match";
+            } else {
+                entry.detail = "catalog item matched no flat .ssm file in --models directory";
+            }
+        }
+
+        const std::size_t idx = table.items.size();
+        table.items.push_back(std::move(entry));
+
+        if (rec.strings.size() >= 2u &&
+            !rec.strings[0].empty() && !rec.strings[1].empty() &&
+            isValidCatalogText(rec.strings[0]) && isValidCatalogText(rec.strings[1])) {
+            const std::string suffix = "-" + std::to_string(rec.kind) + "-0";
+            if (rec.strings.size() >= 3u && isValidCatalogText(rec.strings[2])) {
+                const std::string fullKey = toLowerAscii(
+                    rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + suffix);
+                appendUnique(table.fullKeyMap[fullKey], idx);
+                if (!rec.strings[2].empty()) {
+                    const std::string twoPartKey = toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + suffix);
+                    appendUnique(table.twoPartKeyMap[twoPartKey], idx);
+                }
+            } else if (rec.strings.size() == 2u) {
+                const std::string fullKey = toLowerAscii(
+                    rec.strings[0] + "-" + rec.strings[1] + "-" + suffix);
+                appendUnique(table.fullKeyMap[fullKey], idx);
+            }
+        }
+    }
+
+    return table;
+}
+
+struct PlacementModelBinding {
+    std::size_t placementIndex = 0u;
+    pp::ZonePlacement placement{};
+    PlacementModelBindKind bindKind = PlacementModelBindKind::UnresolvedNotInCatalog;
+    std::optional<pp::CatalogId> matchedCatalogId;
+    std::optional<std::uint32_t> resolvedModelId;
+    std::string matchedSsmFilename;
+    std::string matchedSsmIndexLabel;
+    std::string detail;
+    std::optional<std::size_t> assemblySpecIndex;
+};
+
+struct ResolvedZonePlacements {
+    std::vector<PlacementModelBinding> bindings;
+    std::vector<pp::PlacedModelSpec> resolvedSpecs;
+    std::vector<std::size_t> specToRawPlacementIndex;
+};
+
+ResolvedZonePlacements resolveZonePlacementsViaCatalog(
+    const std::vector<pp::ZonePlacement>& rawPlacements,
+    const pp::SsmModelCorpus& modelCorpus,
+    const CatalogModelResolutionTable& catTable) {
+    namespace pm = pp::detail::placed_models;
+
+    ResolvedZonePlacements out{};
+    out.bindings.reserve(rawPlacements.size());
+    out.resolvedSpecs.reserve(rawPlacements.size());
+    out.specToRawPlacementIndex.reserve(rawPlacements.size());
+
+    auto evaluateCatalogCandidates = [&](const std::vector<std::size_t>& candidates,
+                                         bool isTwoPart,
+                                         PlacementModelBinding& rec) -> bool {
+        if (candidates.empty()) {
+            return false;
+        }
+        if (candidates.size() != 1u) {
+            rec.matchedCatalogId = catTable.items[candidates[0]].catalogId;
+            rec.bindKind = PlacementModelBindKind::UnresolvedAmbiguousCatalog;
+            rec.detail = "multiple catalog items matched composite model key";
+            return true;
+        }
+        const CatalogModelEntry& item = catTable.items[candidates[0]];
+        rec.matchedCatalogId = item.catalogId;
+        if (item.resolvedModelId.has_value()) {
+            rec.resolvedModelId = *item.resolvedModelId;
+            switch (item.tier) {
+                case CatalogModelMatchTier::ModelFrameFinder:
+                    rec.bindKind = isTwoPart
+                        ? PlacementModelBindKind::CatalogCompositeTwoPartModelFrame
+                        : PlacementModelBindKind::CatalogCompositeFullModelFrame;
+                    break;
+                case CatalogModelMatchTier::OwnSsm:
+                    rec.bindKind = isTwoPart
+                        ? PlacementModelBindKind::CatalogCompositeTwoPartOwnSsm
+                        : PlacementModelBindKind::CatalogCompositeFullOwnSsm;
+                    break;
+                case CatalogModelMatchTier::ItemStem:
+                    rec.bindKind = isTwoPart
+                        ? PlacementModelBindKind::CatalogCompositeTwoPartStem
+                        : PlacementModelBindKind::CatalogCompositeFullStem;
+                    break;
+                case CatalogModelMatchTier::Dep22:
+                    rec.bindKind = isTwoPart
+                        ? PlacementModelBindKind::CatalogCompositeTwoPartDep22
+                        : PlacementModelBindKind::CatalogCompositeFullDep22;
+                    break;
+                default:
+                    rec.bindKind = PlacementModelBindKind::UnresolvedCatalogSsmMissing;
+                    break;
+            }
+            return true;
+        }
+        if (item.tier == CatalogModelMatchTier::Ambiguous) {
+            rec.bindKind = PlacementModelBindKind::UnresolvedCatalogSsmAmbiguous;
+            rec.detail = item.detail;
+            return true;
+        }
+        rec.bindKind = PlacementModelBindKind::UnresolvedCatalogSsmMissing;
+        rec.detail = item.detail.empty()
+            ? "unique catalog item did not resolve to a flat .ssm file"
+            : item.detail;
+        return true;
+    };
+
+    for (std::size_t pi = 0u; pi < rawPlacements.size(); ++pi) {
+        const pp::ZonePlacement& p = rawPlacements[pi];
+        PlacementModelBinding rec{};
+        rec.placementIndex = pi;
+        rec.placement = p;
+
+        const bool transformValid =
+            std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+            std::isfinite(p.yawRadians) && std::isfinite(p.scale) && (p.scale > 0.f);
+        if (!transformValid || p.model.empty() || !isValidCatalogText(p.model)) {
+            rec.bindKind = PlacementModelBindKind::UnresolvedInvalidPlacement;
+            rec.detail = "non-finite placement transform, non-positive scale, or invalid model key";
+            out.bindings.push_back(std::move(rec));
+            continue;
+        }
+
+        // Tier 0: direct unique .ssm / stem match in enumerated --models folder.
+        const std::optional<std::string> lowerDirectBase = pm::extractSafeLowerBasename(p.model);
+        const bool isExplicitSsmRef =
+            lowerDirectBase.has_value() && pm::isExplicitSsmBasenameLower(*lowerDirectBase);
+        const pm::ModelLookupResult direct = pm::resolveSsmInCorpus(modelCorpus, p.model);
+        if (direct.status == pm::CandidateStatus::Resolved && direct.modelId.has_value()) {
+            rec.bindKind = PlacementModelBindKind::DirectSsm;
+            rec.resolvedModelId = *direct.modelId;
+        } else if (direct.status == pm::CandidateStatus::Ambiguous) {
+            rec.bindKind = PlacementModelBindKind::UnresolvedDirectSsmAmbiguous;
+            rec.detail = "direct model reference matched multiple flat .ssm files";
+        } else if (isExplicitSsmRef) {
+            rec.bindKind = PlacementModelBindKind::UnresolvedNotInCatalog;
+            rec.detail = "explicit .ssm model file \"" + *lowerDirectBase +
+                         "\" not found in --models directory";
+        } else {
+            // Tier 1: exact casefolded composite key in Dino.cat.
+            const auto exactKey = normalizeExactCasefold(p.model);
+            bool decided = false;
+            if (exactKey.has_value()) {
+                if (const auto it = catTable.fullKeyMap.find(*exactKey);
+                    it != catTable.fullKeyMap.end()) {
+                    decided = evaluateCatalogCandidates(it->second, false, rec);
+                }
+                if (!decided) {
+                    if (const auto it = catTable.twoPartKeyMap.find(*exactKey);
+                        it != catTable.twoPartKeyMap.end()) {
+                        decided = evaluateCatalogCandidates(it->second, true, rec);
+                    }
+                }
+            }
+            if (!decided) {
+                rec.bindKind = PlacementModelBindKind::UnresolvedNotInCatalog;
+                rec.detail = "no direct .ssm or exact catalog composite key match";
+            }
+        }
+
+        if (isPlacementModelResolved(rec.bindKind) && rec.resolvedModelId.has_value()) {
+            const auto entryIt = modelCorpus.idToEntry.find(*rec.resolvedModelId);
+            pp::require(entryIt != modelCorpus.idToEntry.end(),
+                        "resolved SSM model ID missing from model corpus");
+            const pp::SsmCorpusEntry& ssmEntry = modelCorpus.entries[entryIt->second];
+            rec.matchedSsmFilename = ssmEntry.filename;
+            rec.matchedSsmIndexLabel = ssmEntry.indexLabel;
+
+            pp::PlacedModelSpec spec = pp::toPlacedModelSpec(p);
+            // Pass exact flat unprefixed indexLabel so assemblePlacedModels binds the
+            // uniquely catalog-resolved flat .ssm file without re-opening raw paths.
+            spec.model = ssmEntry.indexLabel;
+
+            rec.assemblySpecIndex = out.resolvedSpecs.size();
+            out.resolvedSpecs.push_back(std::move(spec));
+            out.specToRawPlacementIndex.push_back(pi);
+        }
+
+        out.bindings.push_back(std::move(rec));
+    }
+
+    return out;
+}
+
+struct MissedSkinDiagnostic {
+    std::string ssmFilename;
+    std::size_t groupIndex = 0u;
+    std::optional<std::uint32_t> materialId;
+    std::string rawTextureRef;
+    std::string reason;
+};
+
+std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
+    const ResolvedZonePlacements& resolved,
+    const pp::PlacedModelScene& modelScene,
+    const pp::SsmModelCorpus& modelCorpus,
+    const pp::StxTextureCorpus& stxCorpus,
+    const pp::Catalog& catalog,
+    const pp::ScopedStxSubset* scopedStx) {
+    namespace pm = pp::detail::placed_models;
+
+    std::vector<MissedSkinDiagnostic> out;
+    std::set<std::pair<std::uint32_t, std::string>> inspectedKeys;
+    std::optional<pm::CatalogKind24Index> catTextures;
+
+    for (std::size_t si = 0u; si < modelScene.instances.size(); ++si) {
+        const auto& rep = modelScene.instances[si];
+        if (rep.skippedUnboundGroups == 0u &&
+            rep.status != pp::PlacedModelStatus::SkippedNoEmittedBatches) {
+            continue;
+        }
+        if (si >= resolved.specToRawPlacementIndex.size()) {
+            continue;
+        }
+        const std::size_t rawIdx = resolved.specToRawPlacementIndex[si];
+        const auto& bind = resolved.bindings[rawIdx];
+        if (!bind.resolvedModelId.has_value()) {
+            continue;
+        }
+        const std::uint32_t modelId = *bind.resolvedModelId;
+        const std::string skinKey = toLowerAscii(bind.placement.skin);
+        if (!inspectedKeys.insert({modelId, skinKey}).second) {
+            continue;
+        }
+        const auto entryIt = modelCorpus.idToEntry.find(modelId);
+        if (entryIt == modelCorpus.idToEntry.end()) {
+            continue;
+        }
+        const pp::SsmCorpusEntry& ssmEntry = modelCorpus.entries[entryIt->second];
+
+        if (!catTextures.has_value()) {
+            catTextures = pm::CatalogKind24Index::build(catalog, stxCorpus, scopedStx);
+        }
+
+        try {
+            pp::Reader r(ssmEntry.filePath);
+            pp::Model model(r);
+            const pp::ResolvedGroupSkinPlan skinPlan = pp::resolveModelGroupSkins(
+                model,
+                bind.placement.skin,
+                false,
+                pp::ExternalSkinOverridePolicy::NeverOverride);
+
+            for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
+                const auto& skins = model.groupskins[g];
+                if (skins.empty()) {
+                    out.push_back(MissedSkinDiagnostic{
+                        ssmEntry.filename,
+                        g,
+                        std::nullopt,
+                        "",
+                        "group_has_no_skins",
+                    });
+                    continue;
+                }
+                const std::size_t skinIdx =
+                    (g < skinPlan.groupSkinIndex.size()) ? skinPlan.groupSkinIndex[g] : 0u;
+                if (skinIdx >= skins.size()) {
+                    continue;
+                }
+                const std::uint32_t matId = skins[skinIdx].first;
+                if (matId >= model.textures.size()) {
+                    out.push_back(MissedSkinDiagnostic{
+                        ssmEntry.filename,
+                        g,
+                        matId,
+                        "",
+                        "material_id_out_of_range",
+                    });
+                    continue;
+                }
+                const std::string& rawRef = model.textures[matId];
+                std::array<std::uint8_t, 4> solidRgba{};
+                if (pp::tryParseColorSchemeMaterial(rawRef, solidRgba)) {
+                    continue;
+                }
+
+                std::optional<std::uint32_t> resolvedAssetId;
+                std::string missReason = "stx_not_found";
+
+                const pm::StxLookupResult direct = pm::resolveStxInIndex(stxCorpus.index, rawRef);
+                if (direct.status == pm::CandidateStatus::Resolved && direct.assetId.has_value()) {
+                    resolvedAssetId = *direct.assetId;
+                } else if (direct.status == pm::CandidateStatus::Ambiguous) {
+                    missReason = "ambiguous_stx_basename";
+                    if (scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
+                        const pm::StxLookupResult scopedRes =
+                            pm::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
+                        if (scopedRes.status == pm::CandidateStatus::Resolved &&
+                            scopedRes.assetId.has_value()) {
+                            resolvedAssetId = *scopedRes.assetId;
+                        }
+                    }
+                }
+                if (!resolvedAssetId.has_value()) {
+                    const pm::StxLookupResult catRes = catTextures->resolve(rawRef);
+                    if (catRes.status == pm::CandidateStatus::Resolved &&
+                        catRes.assetId.has_value()) {
+                        resolvedAssetId = *catRes.assetId;
+                    } else if (catRes.status == pm::CandidateStatus::Ambiguous) {
+                        missReason = "ambiguous_catalog_kind24_stx";
+                    }
+                }
+
+                if (!resolvedAssetId.has_value()) {
+                    out.push_back(MissedSkinDiagnostic{
+                        ssmEntry.filename,
+                        g,
+                        matId,
+                        rawRef,
+                        missReason,
+                    });
+                    continue;
+                }
+
+                const auto stxIt = stxCorpus.idToEntry.find(*resolvedAssetId);
+                if (stxIt == stxCorpus.idToEntry.end()) {
+                    out.push_back(MissedSkinDiagnostic{
+                        ssmEntry.filename,
+                        g,
+                        matId,
+                        rawRef,
+                        "stx_asset_id_missing",
+                    });
+                    continue;
+                }
+                try {
+                    pp::Reader stxReader(stxCorpus.entries[stxIt->second].filePath);
+                    pp::StexTexture stex(stxReader);
+                    (void)stex;
+                } catch (const std::exception& ex) {
+                    out.push_back(MissedSkinDiagnostic{
+                        ssmEntry.filename,
+                        g,
+                        matId,
+                        rawRef,
+                        std::string("stex_parse_failed: ") + ex.what(),
+                    });
+                }
+            }
+        } catch (const std::exception& ex) {
+            out.push_back(MissedSkinDiagnostic{
+                ssmEntry.filename,
+                0u,
+                std::nullopt,
+                "",
+                std::string("ssm_inspect_failed: ") + ex.what(),
+            });
+        }
+    }
+
+    return out;
+}
+
+struct ClipVec4d {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double w = 0.0;
+};
+
+double clipPlaneEval(const ClipVec4d& v, int plane) noexcept {
+    switch (plane) {
+        case 0: return v.z;           // z >= 0 (near)
+        case 1: return v.w - v.z;     // z <= w (far)
+        case 2: return v.x + v.w;     // x >= -w (left)
+        case 3: return v.w - v.x;     // x <= w (right)
+        case 4: return v.y + v.w;     // y >= -w (bottom)
+        case 5: return v.w - v.y;     // y <= w (top)
+        default: return 0.0;
+    }
+}
+
+std::uint32_t clipOutcode(const ClipVec4d& v) noexcept {
+    std::uint32_t mask = 0u;
+    if (v.z < 0.0) mask |= 1u << 0u;
+    if (v.z > v.w) mask |= 1u << 1u;
+    if (v.x < -v.w) mask |= 1u << 2u;
+    if (v.x > v.w) mask |= 1u << 3u;
+    if (v.y < -v.w) mask |= 1u << 4u;
+    if (v.y > v.w) mask |= 1u << 5u;
+    return mask;
+}
+
+bool clipTriangleToFrustum(const ClipVec4d& a,
+                           const ClipVec4d& b,
+                           const ClipVec4d& c,
+                           std::vector<ClipVec4d>& poly) {
+    if ((clipOutcode(a) & clipOutcode(b) & clipOutcode(c)) != 0u) {
+        return false;
+    }
+    poly.clear();
+    poly.push_back(a);
+    poly.push_back(b);
+    poly.push_back(c);
+
+    std::vector<ClipVec4d> nextPoly;
+    nextPoly.reserve(10u);
+
+    for (int plane = 0; plane < 6; ++plane) {
+        if (poly.empty()) {
+            return false;
+        }
+        nextPoly.clear();
+        const std::size_t n = poly.size();
+        ClipVec4d prev = poly[n - 1u];
+        double prevDist = clipPlaneEval(prev, plane);
+        for (std::size_t i = 0u; i < n; ++i) {
+            const ClipVec4d& cur = poly[i];
+            const double curDist = clipPlaneEval(cur, plane);
+            const bool prevIn = (prevDist >= 0.0);
+            const bool curIn = (curDist >= 0.0);
+            if (curIn != prevIn) {
+                const double denom = prevDist - curDist;
+                if (std::isfinite(denom) && std::abs(denom) > 1e-18) {
+                    const double t = std::clamp(prevDist / denom, 0.0, 1.0);
+                    nextPoly.push_back(ClipVec4d{
+                        prev.x + t * (cur.x - prev.x),
+                        prev.y + t * (cur.y - prev.y),
+                        prev.z + t * (cur.z - prev.z),
+                        prev.w + t * (cur.w - prev.w),
+                    });
+                }
+            }
+            if (curIn) {
+                nextPoly.push_back(cur);
+            }
+            prev = cur;
+            prevDist = curDist;
+        }
+        poly.swap(nextPoly);
+    }
+
+    return poly.size() >= 3u;
+}
+
+struct PlacedModelInstanceVisibility {
+    std::size_t rawPlacementIndex = 0u;
+    std::size_t assemblySpecIndex = 0u;
+    bool inFrustum = false;
+    bool inFogRange = false;
+    bool inVis10Range = false;
+    std::size_t inFrustumTriangles = 0u;
+    std::size_t totalTriangles = 0u;
+    double dist3D = 0.0;
+    double distXZ = 0.0;
+    double minViewZ = std::numeric_limits<double>::infinity();
+    double maxViewZ = 0.0;
+    double maxFogVisibility = 0.0;
+    std::uint32_t projMinX = 0u;
+    std::uint32_t projMaxX = 0u;
+    std::uint32_t projMinY = 0u;
+    std::uint32_t projMaxY = 0u;
+    bool hasScreenBox = false;
+    std::uint64_t estimatedVisiblePixels = 0u;
+};
+
+struct PlacedModelReadbackVisibility {
+    bool measuredGpuPixels = false;
+    std::uint64_t visiblePixels = 0u;
+    std::uint64_t opaqueVisiblePixels = 0u;
+    std::uint64_t alphaVisiblePixels = 0u;
+    std::uint64_t waterOccludedPixels = 0u;
+    std::uint64_t nonOpaqueFogPixels = 0u;
+    std::uint64_t vis10Pixels = 0u;
+    std::uint64_t colorDistinctPixels = 0u;
+    bool hasScreenBbox = false;
+    std::uint32_t minPxX = 0u;
+    std::uint32_t maxPxX = 0u;
+    std::uint32_t minPxY = 0u;
+    std::uint32_t maxPxY = 0u;
+    bool hasDepthRange = false;
+    double minViewZ = std::numeric_limits<double>::infinity();
+    double maxViewZ = 0.0;
+};
+
+std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility(
+    const ResolvedZonePlacements& resolved,
+    const pp::PlacedModelScene& modelScene,
+    const OverviewCamera& camera,
+    std::uint32_t width,
+    std::uint32_t height,
+    const FogViewState* fogViewState) {
+    const std::size_t specCount = resolved.resolvedSpecs.size();
+    std::vector<PlacedModelInstanceVisibility> vis(specCount);
+
+    const bool fogActive = (fogViewState != nullptr) && fogViewState->viewFog.fog.enabled;
+    const double fogStart = fogActive ? static_cast<double>(fogViewState->viewFog.fog.start) : 0.0;
+    const double fogEnd = fogActive
+        ? static_cast<double>(fogViewState->viewFog.fog.end)
+        : static_cast<double>(camera.perspective.farPlane);
+    const bool guardActive = (fogViewState != nullptr) && fogViewState->farClipGuardActive;
+    const double guardStart = guardActive ? static_cast<double>(fogViewState->farClipGuardStart) : 0.0;
+    const double guardEnd = guardActive ? static_cast<double>(fogViewState->farClipGuardEnd) : fogEnd;
+
+    for (std::size_t si = 0u; si < specCount; ++si) {
+        const std::size_t rawIdx = resolved.specToRawPlacementIndex[si];
+        const auto& p = resolved.bindings[rawIdx].placement;
+        vis[si].rawPlacementIndex = rawIdx;
+        vis[si].assemblySpecIndex = si;
+        const double dx = static_cast<double>(p.x) - static_cast<double>(camera.pose.eye.x);
+        const double dy = static_cast<double>(p.y) - static_cast<double>(camera.pose.eye.y);
+        const double dz = static_cast<double>(p.z) - static_cast<double>(camera.pose.eye.z);
+        vis[si].dist3D = std::sqrt(dx * dx + dy * dy + dz * dz);
+        vis[si].distXZ = std::hypot(dx, dz);
+    }
+
+    std::vector<ClipVec4d> clippedPoly;
+    clippedPoly.reserve(10u);
+
+    const double widthD = static_cast<double>(width);
+    const double heightD = static_cast<double>(height);
+    const double maxPxXD = (width > 0u) ? static_cast<double>(width - 1u) : 0.0;
+    const double maxPxYD = (height > 0u) ? static_cast<double>(height - 1u) : 0.0;
+
+    for (const pp::PlacedModelBatch& pmb : modelScene.batches) {
+        if (pmb.placementIndex >= specCount) {
+            continue;
+        }
+        PlacedModelInstanceVisibility& inst = vis[pmb.placementIndex];
+        const pp::DrawBatch& batch = pmb.batch;
+        const std::size_t vCount = batch.vertices.size();
+        const std::size_t triCount = batch.indices.size() / 3u;
+        inst.totalTriangles += triCount;
+
+        std::vector<ClipVec4d> clipVerts(vCount);
+        for (std::size_t vi = 0u; vi < vCount; ++vi) {
+            const pp::Point wp = pp::transformPoint(batch.vertices[vi].position, batch.world);
+            const pp::ClipPoint cp = pp::transformToClip(wp, camera.matrices.viewProjection);
+            clipVerts[vi] = ClipVec4d{
+                static_cast<double>(cp.x),
+                static_cast<double>(cp.y),
+                static_cast<double>(cp.z),
+                static_cast<double>(cp.w),
+            };
+        }
+
+        for (std::size_t t = 0u; t < triCount; ++t) {
+            const std::uint32_t i0 = batch.indices[t * 3u + 0u];
+            const std::uint32_t i1 = batch.indices[t * 3u + 1u];
+            const std::uint32_t i2 = batch.indices[t * 3u + 2u];
+            if (i0 >= vCount || i1 >= vCount || i2 >= vCount) {
+                continue;
+            }
+            if (!clipTriangleToFrustum(clipVerts[i0], clipVerts[i1], clipVerts[i2], clippedPoly)) {
+                continue;
+            }
+            inst.inFrustum = true;
+            ++inst.inFrustumTriangles;
+
+            for (const ClipVec4d& cv : clippedPoly) {
+                if (!std::isfinite(cv.w) || !(cv.w > 0.0)) {
+                    continue;
+                }
+                inst.minViewZ = std::min(inst.minViewZ, cv.w);
+                inst.maxViewZ = std::max(inst.maxViewZ, cv.w);
+                const double ndcX = std::clamp(cv.x / cv.w, -1.0, 1.0);
+                const double ndcY = std::clamp(cv.y / cv.w, -1.0, 1.0);
+                const double pxX = std::clamp((ndcX * 0.5 + 0.5) * widthD, 0.0, maxPxXD);
+                const double pxY = std::clamp((0.5 - ndcY * 0.5) * heightD, 0.0, maxPxYD);
+                const std::uint32_t ix = static_cast<std::uint32_t>(std::floor(pxX));
+                const std::uint32_t iy = static_cast<std::uint32_t>(std::floor(pxY));
+                if (!inst.hasScreenBox) {
+                    inst.hasScreenBox = true;
+                    inst.projMinX = ix;
+                    inst.projMaxX = ix;
+                    inst.projMinY = iy;
+                    inst.projMaxY = iy;
+                } else {
+                    inst.projMinX = std::min(inst.projMinX, ix);
+                    inst.projMaxX = std::max(inst.projMaxX, ix);
+                    inst.projMinY = std::min(inst.projMinY, iy);
+                    inst.projMaxY = std::max(inst.projMaxY, iy);
+                }
+            }
+        }
+    }
+
+    for (PlacedModelInstanceVisibility& inst : vis) {
+        if (!inst.inFrustum || !std::isfinite(inst.minViewZ)) {
+            inst.minViewZ = 0.0;
+            inst.maxViewZ = 0.0;
+            inst.maxFogVisibility = 0.0;
+            continue;
+        }
+        if (!fogActive) {
+            inst.maxFogVisibility = 1.0;
+            inst.inFogRange = true;
+            inst.inVis10Range = true;
+        } else {
+            const double distFog = (fogEnd > fogStart)
+                ? std::clamp((inst.minViewZ - fogStart) / (fogEnd - fogStart), 0.0, 1.0)
+                : 0.0;
+            double effFog = distFog;
+            if (guardActive && guardEnd > guardStart) {
+                const double guardT = (inst.minViewZ - guardStart) / (guardEnd - guardStart);
+                const double guardFade = pp::detail::boundary_fog::smootherstep01(guardT);
+                effFog = distFog + (1.0 - distFog) * guardFade;
+            }
+            inst.maxFogVisibility = std::clamp(1.0 - effFog, 0.0, 1.0);
+            inst.inFogRange = guardActive ? (inst.minViewZ < guardEnd) : (inst.minViewZ < fogEnd);
+            inst.inVis10Range = (inst.maxFogVisibility >= 0.10);
+        }
+    }
+
+    return vis;
+}
+
+struct PlacedModelsLightingParams {
+    pp::Point toLightDirection{0.f, 1.f, 0.f};
+    std::array<float, 3> diffuseRgb{1.f, 1.f, 1.f};
+    std::array<float, 3> ambientRgb{0.60f, 0.62f, 0.65f};
+    float diffuseWeight = 0.42f;
+};
+
+PlacedModelsLightingParams resolvePlacedModelsLighting(
+    const OverviewCamera& camera,
+    bool brightFogLighting,
+    const ResolvedTerrainLighting* fogViewLighting) noexcept {
+    PlacedModelsLightingParams out{};
+    if (brightFogLighting) {
+        out.ambientRgb = {0.76f, 0.77f, 0.79f};
+        if (fogViewLighting != nullptr && isZoneDirectionalDisabled(fogViewLighting->mode)) {
+            out.toLightDirection = {0.f, 1.f, 0.f};
+            out.diffuseRgb = {0.f, 0.f, 0.f};
+            out.diffuseWeight = 0.f;
+        } else if (fogViewLighting != nullptr &&
+                   fogViewLighting->mode == TerrainDirectionalLightMode::ZoneSection20Active &&
+                   fogViewLighting->primary.fromZoneTimeLight) {
+            out.toLightDirection = pp::Point{
+                static_cast<float>(fogViewLighting->primary.toLightDirection.x),
+                static_cast<float>(fogViewLighting->primary.toLightDirection.y),
+                static_cast<float>(fogViewLighting->primary.toLightDirection.z),
+            };
+            out.diffuseRgb = fogViewLighting->primary.diffuseRgb;
+            out.diffuseWeight = 0.33f;
+        } else {
+            const Vec3d dir = computeFallbackFogViewSunDir(camera);
+            out.toLightDirection = pp::Point{
+                static_cast<float>(dir.x),
+                static_cast<float>(dir.y),
+                static_cast<float>(dir.z),
+            };
+            out.diffuseRgb = {1.f, 1.f, 1.f};
+            out.diffuseWeight = 0.33f;
+        }
+    } else {
+        const Vec3d horizRight = normalize3(
+            Vec3d{camera.basisRight.x, 0.0, camera.basisRight.z},
+            Vec3d{1.0, 0.0, 0.0});
+        const Vec3d horizFwd = normalize3(
+            Vec3d{camera.basisForward.x, 0.0, camera.basisForward.z},
+            Vec3d{0.0, 0.0, 1.0});
+        const Vec3d sunDir = normalize3(
+            Vec3d{
+                -0.70 * horizRight.x + 0.35 * horizFwd.x,
+                0.62,
+                -0.70 * horizRight.z + 0.35 * horizFwd.z,
+            },
+            Vec3d{-0.70, 0.62, 0.35});
+        out.toLightDirection = pp::Point{
+            static_cast<float>(sunDir.x),
+            static_cast<float>(sunDir.y),
+            static_cast<float>(sunDir.z),
+        };
+        out.diffuseRgb = {1.f, 1.f, 1.f};
+        out.ambientRgb = {0.60f, 0.62f, 0.65f};
+        out.diffuseWeight = 0.42f;
+    }
+    return out;
+}
+
+const char* placedModelStatusLabel(pp::PlacedModelStatus status) noexcept {
+    switch (status) {
+        case pp::PlacedModelStatus::Assembled: return "assembled";
+        case pp::PlacedModelStatus::SkippedInvalidTransform: return "skipped_invalid_transform";
+        case pp::PlacedModelStatus::SkippedInvalidModelName: return "skipped_invalid_model_name";
+        case pp::PlacedModelStatus::SkippedModelNotFound: return "skipped_model_not_found";
+        case pp::PlacedModelStatus::SkippedModelAmbiguous: return "skipped_model_ambiguous";
+        case pp::PlacedModelStatus::SkippedModelLoadFailed: return "skipped_model_load_failed";
+        case pp::PlacedModelStatus::SkippedNoEmittedBatches: return "skipped_zero_batches";
+    }
+    return "unknown";
+}
+
+struct PlacedModelsPipelineState {
+    pp::SsmModelCorpus modelCorpus{};
+    CatalogModelResolutionTable catalogModelTable{};
+    pp::VerifiedSection5PlacementsResult section5Decode{};
+    bool hasVegetationScatter = false;
+    pp::VegetationScatterResult vegetationScatter{};
+    std::size_t vegetationModelsCheckedClipToWater = 0u;
+    std::size_t vegetationModelsClipToWaterTrue = 0u;
+    std::size_t vegetationModelsClipToWaterFalse = 0u;
+    std::vector<pp::ZonePlacement> rawPlacements;
+    ResolvedZonePlacements resolved{};
+    pp::PlacedModelScene scene{};
+    pp::d3d11::PlacedModelGpuCache gpuCache;
+    pp::d3d11::PlacedModelUploadStats uploadStats{};
+    pp::d3d11::PlacedModelSubmitStats opaqueSubmitStats{};
+    pp::d3d11::PlacedModelSubmitStats alphaSubmitStats{};
+    std::vector<MissedSkinDiagnostic> missedSkins;
+    std::vector<PlacedModelInstanceVisibility> instanceVisibility;
+    PlacedModelReadbackVisibility readbackVisibility{};
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -8358,6 +9467,79 @@ int main(int argc, char** argv) {
         }
 
         std::vector<SlotResolution> slots = resolveZoneTextures(zoneMap, corpus, kind24Items);
+
+        std::optional<PlacedModelsPipelineState> placedModels;
+        if (opts.modelsDir.has_value()) {
+            placedModels.emplace();
+            placedModels->modelCorpus = pp::scanFlatSsmFolder(*opts.modelsDir);
+            placedModels->catalogModelTable =
+                buildCatalogModelResolutionTable(catalog, placedModels->modelCorpus);
+
+            // Decode authored Section 5 placements with verified actor+0x1C uniform scale from
+            // tail29[0..3] (core/vegetation.hpp) and authored Section 5 dinosaur trophies
+            // (core/dino_placements.hpp; 18 on trophy_gallery.ZON, 0 on hunt zones).
+            placedModels->section5Decode =
+                pp::decodeVerifiedSection5Placements(zoneMap, zoneReader, &catalog, false);
+            placedModels->rawPlacements = placedModels->section5Decode.placements;
+
+            // Decode verified Section 12/13 deterministic 2D vegetation scatter + SSM
+            // "ClipToWater" tags via core/vegetation.hpp (004F6B80..004F7645) when Section 13
+            // is present. Keep heightPolicy = ZeroUnresolved and do NOT emit Section 13 instances
+            // into rendered placements while surface height queries (004E6C50/004E84A0, Gap V1)
+            // and 3D tree render dispatch (004FDCB8..004FDDF2, Gap V2) remain unverified.
+            const bool hasSection13 = std::any_of(
+                zoneMap.sections.begin(),
+                zoneMap.sections.end(),
+                [](const pp::ZoneMap::Section& sec) noexcept { return sec.type == 13u; });
+            if (hasSection13) {
+                pp::VegetationScatterOptions vegOpts{};
+                vegOpts.includeDirectBillboards = false;
+                vegOpts.useSsmBasenameAsModel = true;
+                vegOpts.heightPolicy = pp::VegetationHeightPolicy::ZeroUnresolved;
+
+                const std::vector<pp::VegetationModelLink> vegLinks =
+                    pp::decodeZoneVegetationLinks(zoneMap);
+                for (const auto& link : vegLinks) {
+                    if (link.isDirectBillboard || link.ssmBasename.empty()) {
+                        continue;
+                    }
+                    if (vegOpts.clipToWaterByLowerBasename.find(link.ssmBasename) !=
+                        vegOpts.clipToWaterByLowerBasename.end()) {
+                        continue;
+                    }
+                    const auto lookup = pp::detail::placed_models::resolveSsmInCorpus(
+                        placedModels->modelCorpus, link.ssmBasename);
+                    if (lookup.status == pp::detail::placed_models::CandidateStatus::Resolved &&
+                        lookup.modelId.has_value()) {
+                        const auto entryIt = placedModels->modelCorpus.idToEntry.find(*lookup.modelId);
+                        if (entryIt != placedModels->modelCorpus.idToEntry.end()) {
+                            try {
+                                pp::Reader ssmReader(
+                                    placedModels->modelCorpus.entries[entryIt->second].filePath);
+                                const bool clips = pp::ssmClipsToWater(ssmReader);
+                                vegOpts.clipToWaterByLowerBasename.emplace(link.ssmBasename, clips);
+                                ++placedModels->vegetationModelsCheckedClipToWater;
+                                if (clips) {
+                                    ++placedModels->vegetationModelsClipToWaterTrue;
+                                } else {
+                                    ++placedModels->vegetationModelsClipToWaterFalse;
+                                }
+                            } catch (const std::exception&) {
+                                // Leave absent -> defaults to true per 004F7197.
+                            }
+                        }
+                    }
+                }
+                placedModels->vegetationScatter =
+                    pp::decodeZoneVegetation(zoneMap, zoneReader, vegOpts);
+                placedModels->hasVegetationScatter = true;
+            }
+
+            placedModels->resolved = resolveZonePlacementsViaCatalog(
+                placedModels->rawPlacements,
+                placedModels->modelCorpus,
+                placedModels->catalogModelTable);
+        }
 
         // 2. Create offscreen hardware D3D11 device and initialize renderer.
         ComRef<ID3D11Device> device;
@@ -8687,6 +9869,68 @@ int main(int argc, char** argv) {
             useFogView,
             fogTerrainLighting.has_value() ? &(*fogTerrainLighting) : nullptr);
 
+        if (placedModels.has_value()) {
+            const pp::StxTextureCorpus modelStxCorpus = buildPlacedModelStxCorpus(corpus);
+            const pp::ScopedStxSubset modelScopedStx =
+                buildPlacedModelScopedStx(scopedCorpus, corpus);
+
+            pp::PlacedModelAssemblyOptions modelOpts{};
+            modelOpts.viewProjection = camera.matrices.viewProjection;
+            modelOpts.fog = fogViewState.has_value() ? fogViewState->viewFog.fog : pp::FogParams{};
+            modelOpts.defaultState = baseState;
+            modelOpts.transform.axisConvention = pp::ModelAxisConvention::ZUpToYUpRotateXNeg90;
+            modelOpts.transform.modelUnitScale = 1.f;
+            modelOpts.transform.groundBaseToPlacementY = false;
+            modelOpts.transform.yawSign = 1.f;
+            modelOpts.groupVisibility = pp::ModelGroupVisibilityPolicy::AllGroups;
+            modelOpts.externalSkinPolicy = pp::ExternalSkinOverridePolicy::SingleGroupOnly;
+            modelOpts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+            modelOpts.invalidPlacement = pp::InvalidPlacementPolicy::Skip;
+            modelOpts.useDiagnosticWhiteForUnbound = false;
+            modelOpts.respectStexFogTag = true;
+            modelOpts.expand5551BinaryAlpha = true;
+            modelOpts.applyFogViewTextureLift = useFogView;
+            modelOpts.fogViewTextureLiftGain = kFogViewTextureLiftGain;
+            modelOpts.colorKeyPolicy = pp::ColorKeyPolicy::FromStexTagsOnly;
+
+            placedModels->scene = pp::assemblePlacedModels(
+                placedModels->resolved.resolvedSpecs,
+                placedModels->modelCorpus,
+                modelStxCorpus,
+                modelOpts,
+                &catalog,
+                modelScopedStx.active ? &modelScopedStx : nullptr);
+
+            const PlacedModelsLightingParams modelLight = resolvePlacedModelsLighting(
+                camera,
+                useFogView,
+                fogTerrainLighting.has_value() ? &(*fogTerrainLighting) : nullptr);
+            pp::shadePlacedModelScene(
+                placedModels->scene,
+                modelLight.toLightDirection,
+                modelLight.diffuseRgb,
+                modelLight.ambientRgb,
+                modelLight.diffuseWeight);
+            pp::sortPlacedModelBatchesForDraw(placedModels->scene, camera.pose.eye);
+
+            placedModels->uploadStats =
+                placedModels->gpuCache.uploadSceneTextures(device.get(), placedModels->scene);
+            placedModels->missedSkins = collectMissedSkinDiagnostics(
+                placedModels->resolved,
+                placedModels->scene,
+                placedModels->modelCorpus,
+                modelStxCorpus,
+                catalog,
+                modelScopedStx.active ? &modelScopedStx : nullptr);
+            placedModels->instanceVisibility = computePlacedModelGeometricVisibility(
+                placedModels->resolved,
+                placedModels->scene,
+                camera,
+                opts.width,
+                opts.height,
+                fogViewState.has_value() ? &(*fogViewState) : nullptr);
+        }
+
         // 6. Create offscreen color, depth, and readback staging surfaces.
         D3D11_TEXTURE2D_DESC colorDesc{};
         colorDesc.Width = opts.width;
@@ -8913,6 +10157,75 @@ int main(int argc, char** argv) {
             }
         }
 
+        const bool hasOpaqueOrCutoutModels =
+            placedModels.has_value() &&
+            (placedModels->scene.stats.batchesOpaque + placedModels->scene.stats.batchesAlphaTest) > 0u;
+        const bool hasAlphaBlendModels =
+            placedModels.has_value() &&
+            placedModels->scene.stats.batchesAlphaBlend > 0u;
+
+        ComRef<ID3D11Texture2D> preModelDepthStaging;
+        ComRef<ID3D11Texture2D> postOpaqueModelDepthStaging;
+        ComRef<ID3D11Texture2D> preModelColorStaging;
+        ComRef<ID3D11Texture2D> postOpaqueModelColorStaging;
+        ComRef<ID3D11Texture2D> preAlphaModelColorStaging;
+        bool hasPreModelDepthSnap = false;
+        bool hasPostOpaqueModelDepthSnap = false;
+        bool hasPreModelColorSnap = false;
+        bool hasPostOpaqueModelColorSnap = false;
+        bool hasPreAlphaModelColorSnap = false;
+
+        if (hasOpaqueOrCutoutModels) {
+            if (hasDepthStaging) {
+                hasPreModelDepthSnap =
+                    SUCCEEDED(device->CreateTexture2D(&depthStagingDesc, nullptr, preModelDepthStaging.put())) &&
+                    static_cast<bool>(preModelDepthStaging) &&
+                    SUCCEEDED(device->CreateTexture2D(&depthStagingDesc, nullptr, postOpaqueModelDepthStaging.put())) &&
+                    static_cast<bool>(postOpaqueModelDepthStaging);
+            }
+            hasPreModelColorSnap =
+                SUCCEEDED(device->CreateTexture2D(&colorStagingDesc, nullptr, preModelColorStaging.put())) &&
+                static_cast<bool>(preModelColorStaging) &&
+                SUCCEEDED(device->CreateTexture2D(&colorStagingDesc, nullptr, postOpaqueModelColorStaging.put())) &&
+                static_cast<bool>(postOpaqueModelColorStaging);
+
+            if (hasPreModelDepthSnap) {
+                context->CopyResource(preModelDepthStaging.get(), depthTex.get());
+            }
+            if (hasPreModelColorSnap) {
+                context->CopyResource(preModelColorStaging.get(), colorTex.get());
+            }
+
+            hr = pp::d3d11::submitPlacedModelPass(
+                renderer,
+                passTarget,
+                placedModels->scene,
+                placedModels->gpuCache,
+                pp::ModelPassFilter::OpaqueAndAlphaTest,
+                &placedModels->opaqueSubmitStats,
+                true);
+            if (FAILED(hr)) {
+                std::cerr << "submitPlacedModelPass(OpaqueAndAlphaTest) failed (HRESULT 0x"
+                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
+                return 3;
+            }
+
+            if (placedModels->opaqueSubmitStats.batchesSubmitted > 0u) {
+                if (hasPreModelDepthSnap) {
+                    context->CopyResource(postOpaqueModelDepthStaging.get(), depthTex.get());
+                    hasPostOpaqueModelDepthSnap = true;
+                }
+                if (hasPreModelColorSnap) {
+                    context->CopyResource(postOpaqueModelColorStaging.get(), colorTex.get());
+                    hasPostOpaqueModelColorSnap = true;
+                }
+            }
+        }
+
         if (!waterBatches.empty()) {
             D3D11_TEXTURE2D_DESC waterDepthDesc = depthDesc;
             waterDepthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -8935,7 +10248,7 @@ int main(int argc, char** argv) {
             pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotSrv),
                         "failed to create water depth snapshot SRV");
 
-            // Single depth snapshot of all opaque terrain prior to the water pass.
+            // Single depth snapshot of all opaque terrain and opaque/cutout models prior to water.
             context->CopyResource(waterDepthSnapshotTex.get(), depthTex.get());
 
             for (const WaterBatchEntry& entry : waterBatches) {
@@ -8962,6 +10275,34 @@ int main(int argc, char** argv) {
             }
         }
 
+        if (hasAlphaBlendModels) {
+            if (SUCCEEDED(device->CreateTexture2D(&colorStagingDesc, nullptr, preAlphaModelColorStaging.put())) &&
+                static_cast<bool>(preAlphaModelColorStaging)) {
+                context->CopyResource(preAlphaModelColorStaging.get(), colorTex.get());
+                hasPreAlphaModelColorSnap = true;
+            }
+            hr = pp::d3d11::submitPlacedModelPass(
+                renderer,
+                passTarget,
+                placedModels->scene,
+                placedModels->gpuCache,
+                pp::ModelPassFilter::AlphaBlendOnly,
+                &placedModels->alphaSubmitStats,
+                true);
+            if (FAILED(hr)) {
+                std::cerr << "submitPlacedModelPass(AlphaBlendOnly) failed (HRESULT 0x"
+                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
+                return 3;
+            }
+            if (placedModels->alphaSubmitStats.batchesSubmitted == 0u) {
+                hasPreAlphaModelColorSnap = false;
+            }
+        }
+
         // 8. GPU readback and metrics calculation.
         context->CopyResource(colorStaging.get(), colorTex.get());
         if (hasDepthStaging) {
@@ -8981,6 +10322,69 @@ int main(int argc, char** argv) {
                 depthMapped.pData != nullptr) {
                 depthGuard.attach(context.get(), depthStaging.get(), 0u);
                 depthMappedOk = true;
+            }
+        }
+
+        D3D11_MAPPED_SUBRESOURCE preModelDepthMapped{};
+        D3D11_MAPPED_SUBRESOURCE postOpaqueModelDepthMapped{};
+        D3D11_MAPPED_SUBRESOURCE preModelColorMapped{};
+        D3D11_MAPPED_SUBRESOURCE postOpaqueModelColorMapped{};
+        D3D11_MAPPED_SUBRESOURCE preAlphaModelColorMapped{};
+        MappedSurfaceGuard preModelDepthGuard;
+        MappedSurfaceGuard postOpaqueModelDepthGuard;
+        MappedSurfaceGuard preModelColorGuard;
+        MappedSurfaceGuard postOpaqueModelColorGuard;
+        MappedSurfaceGuard preAlphaModelColorGuard;
+        bool modelDepthDiffMappedOk = false;
+        bool modelColorDiffMappedOk = false;
+        bool modelAlphaDiffMappedOk = false;
+
+        if (placedModels.has_value()) {
+            if (hasPreModelDepthSnap && hasPostOpaqueModelDepthSnap) {
+                if (SUCCEEDED(context->Map(preModelDepthStaging.get(), 0u, D3D11_MAP_READ, 0u, &preModelDepthMapped)) &&
+                    preModelDepthMapped.pData != nullptr) {
+                    preModelDepthGuard.attach(context.get(), preModelDepthStaging.get(), 0u);
+                    if (SUCCEEDED(context->Map(postOpaqueModelDepthStaging.get(), 0u, D3D11_MAP_READ, 0u, &postOpaqueModelDepthMapped)) &&
+                        postOpaqueModelDepthMapped.pData != nullptr) {
+                        postOpaqueModelDepthGuard.attach(context.get(), postOpaqueModelDepthStaging.get(), 0u);
+                        modelDepthDiffMappedOk = true;
+                    } else {
+                        preModelDepthGuard.unmap();
+                    }
+                }
+            }
+            if (hasPreModelColorSnap && hasPostOpaqueModelColorSnap) {
+                if (SUCCEEDED(context->Map(preModelColorStaging.get(), 0u, D3D11_MAP_READ, 0u, &preModelColorMapped)) &&
+                    preModelColorMapped.pData != nullptr) {
+                    preModelColorGuard.attach(context.get(), preModelColorStaging.get(), 0u);
+                    if (SUCCEEDED(context->Map(postOpaqueModelColorStaging.get(), 0u, D3D11_MAP_READ, 0u, &postOpaqueModelColorMapped)) &&
+                        postOpaqueModelColorMapped.pData != nullptr) {
+                        postOpaqueModelColorGuard.attach(context.get(), postOpaqueModelColorStaging.get(), 0u);
+                        modelColorDiffMappedOk = true;
+                    } else {
+                        preModelColorGuard.unmap();
+                    }
+                }
+            }
+            if (hasPreAlphaModelColorSnap) {
+                if (SUCCEEDED(context->Map(preAlphaModelColorStaging.get(), 0u, D3D11_MAP_READ, 0u, &preAlphaModelColorMapped)) &&
+                    preAlphaModelColorMapped.pData != nullptr) {
+                    preAlphaModelColorGuard.attach(context.get(), preAlphaModelColorStaging.get(), 0u);
+                    modelAlphaDiffMappedOk = true;
+                }
+            }
+        }
+        const bool measureModelGpuVisibility =
+            placedModels.has_value() &&
+            (modelDepthDiffMappedOk || modelColorDiffMappedOk || modelAlphaDiffMappedOk);
+        std::vector<std::size_t> inFrustumModelVisIndices;
+        if (placedModels.has_value()) {
+            placedModels->readbackVisibility.measuredGpuPixels = measureModelGpuVisibility;
+            for (std::size_t vi = 0u; vi < placedModels->instanceVisibility.size(); ++vi) {
+                const auto& iv = placedModels->instanceVisibility[vi];
+                if (iv.inFrustum && iv.hasScreenBox) {
+                    inFrustumModelVisIndices.push_back(vi);
+                }
             }
         }
 
@@ -9084,6 +10488,28 @@ int main(int argc, char** argv) {
                       static_cast<const std::uint8_t*>(depthMapped.pData) +
                       static_cast<std::size_t>(y) * static_cast<std::size_t>(depthMapped.RowPitch))
                 : nullptr;
+            const float* preModelDepthRow = modelDepthDiffMappedOk
+                ? reinterpret_cast<const float*>(
+                      static_cast<const std::uint8_t*>(preModelDepthMapped.pData) +
+                      static_cast<std::size_t>(y) * static_cast<std::size_t>(preModelDepthMapped.RowPitch))
+                : nullptr;
+            const float* postOpaqueModelDepthRow = modelDepthDiffMappedOk
+                ? reinterpret_cast<const float*>(
+                      static_cast<const std::uint8_t*>(postOpaqueModelDepthMapped.pData) +
+                      static_cast<std::size_t>(y) * static_cast<std::size_t>(postOpaqueModelDepthMapped.RowPitch))
+                : nullptr;
+            const std::uint8_t* preModelColorRow = modelColorDiffMappedOk
+                ? (static_cast<const std::uint8_t*>(preModelColorMapped.pData) +
+                   static_cast<std::size_t>(y) * static_cast<std::size_t>(preModelColorMapped.RowPitch))
+                : nullptr;
+            const std::uint8_t* postOpaqueModelColorRow = modelColorDiffMappedOk
+                ? (static_cast<const std::uint8_t*>(postOpaqueModelColorMapped.pData) +
+                   static_cast<std::size_t>(y) * static_cast<std::size_t>(postOpaqueModelColorMapped.RowPitch))
+                : nullptr;
+            const std::uint8_t* preAlphaModelColorRow = modelAlphaDiffMappedOk
+                ? (static_cast<const std::uint8_t*>(preAlphaModelColorMapped.pData) +
+                   static_cast<std::size_t>(y) * static_cast<std::size_t>(preAlphaModelColorMapped.RowPitch))
+                : nullptr;
 
             for (std::uint32_t x = 0u; x < opts.width; ++x) {
                 const std::size_t src = static_cast<std::size_t>(x) * 4u;
@@ -9165,6 +10591,129 @@ int main(int argc, char** argv) {
                                     ++openReadback.visibleVis10Pixels;
                                 }
                             }
+                        }
+                    }
+                }
+                if (measureModelGpuVisibility) {
+                    bool opaqueModelDrew = false;
+                    if (preModelDepthRow != nullptr && postOpaqueModelDepthRow != nullptr &&
+                        postOpaqueModelDepthRow[x] < preModelDepthRow[x]) {
+                        opaqueModelDrew = true;
+                    }
+                    if (!opaqueModelDrew &&
+                        preModelColorRow != nullptr && postOpaqueModelColorRow != nullptr) {
+                        if (postOpaqueModelColorRow[src + 0u] != preModelColorRow[src + 0u] ||
+                            postOpaqueModelColorRow[src + 1u] != preModelColorRow[src + 1u] ||
+                            postOpaqueModelColorRow[src + 2u] != preModelColorRow[src + 2u]) {
+                            opaqueModelDrew = true;
+                        }
+                    }
+
+                    bool occludedByWater = false;
+                    if (opaqueModelDrew && depthRow != nullptr && postOpaqueModelDepthRow != nullptr &&
+                        depthRow[x] < postOpaqueModelDepthRow[x]) {
+                        occludedByWater = true;
+                    }
+
+                    bool alphaModelDrew = false;
+                    if (preAlphaModelColorRow != nullptr) {
+                        if (r != preAlphaModelColorRow[src + 0u] ||
+                            g != preAlphaModelColorRow[src + 1u] ||
+                            b != preAlphaModelColorRow[src + 2u]) {
+                            alphaModelDrew = true;
+                        }
+                    }
+
+                    auto& mv = placedModels->readbackVisibility;
+                    if (opaqueModelDrew && occludedByWater) {
+                        ++mv.waterOccludedPixels;
+                    }
+                    const bool opaqueModelVisible = opaqueModelDrew && !occludedByWater;
+                    if (opaqueModelVisible || alphaModelDrew) {
+                        ++mv.visiblePixels;
+                        if (opaqueModelVisible) {
+                            ++mv.opaqueVisiblePixels;
+                        }
+                        if (alphaModelDrew) {
+                            ++mv.alphaVisiblePixels;
+                        }
+                        if (!mv.hasScreenBbox) {
+                            mv.hasScreenBbox = true;
+                            mv.minPxX = x;
+                            mv.maxPxX = x;
+                            mv.minPxY = y;
+                            mv.maxPxY = y;
+                        } else {
+                            mv.minPxX = std::min(mv.minPxX, x);
+                            mv.maxPxX = std::max(mv.maxPxX, x);
+                            mv.minPxY = std::min(mv.minPxY, y);
+                            mv.maxPxY = std::max(mv.maxPxY, y);
+                        }
+
+                        double pxViewZ = viewZ;
+                        bool pxHasViewZ = hasViewZ;
+                        if (!pxHasViewZ && depthRow != nullptr && covered) {
+                            const double zNdc = static_cast<double>(depthRow[x]);
+                            const double denom = openFarP - zNdc * (openFarP - openNearP);
+                            pxViewZ = (std::isfinite(denom) && denom > 0.0)
+                                ? std::min(openFarP, std::max(openNearP, (openNearP * openFarP) / denom))
+                                : openFarP;
+                            pxHasViewZ = true;
+                        }
+                        if (pxHasViewZ) {
+                            mv.hasDepthRange = true;
+                            mv.minViewZ = std::min(mv.minViewZ, pxViewZ);
+                            mv.maxViewZ = std::max(mv.maxViewZ, pxViewZ);
+                        }
+
+                        if (collectFogMetrics) {
+                            const int mdr = std::abs(static_cast<int>(r) - static_cast<int>(activeFogR8));
+                            const int mdg = std::abs(static_cast<int>(g) - static_cast<int>(activeFogG8));
+                            const int mdb = std::abs(static_cast<int>(b) - static_cast<int>(activeFogB8));
+                            if (std::max(mdr, std::max(mdg, mdb)) >= 4) {
+                                ++mv.colorDistinctPixels;
+                            }
+                            if (pxHasViewZ) {
+                                const double distFog = (activeFogEnabled && openFogEnd > openFogStart)
+                                    ? std::max(0.0, std::min(1.0, (pxViewZ - openFogStart) / (openFogEnd - openFogStart)))
+                                    : 0.0;
+                                double effFog = distFog;
+                                if (activeFogEnabled && openGuardActive && openGuardEnd > openGuardStart) {
+                                    const double guardT =
+                                        (pxViewZ - openGuardStart) / (openGuardEnd - openGuardStart);
+                                    const double guardFade =
+                                        pp::detail::boundary_fog::smootherstep01(guardT);
+                                    effFog = distFog + (1.0 - distFog) * guardFade;
+                                }
+                                const bool isOpaqueFog = activeFogEnabled &&
+                                    (openGuardActive ? (pxViewZ >= openGuardEnd) : (pxViewZ >= openFogEnd));
+                                if (!isOpaqueFog) {
+                                    ++mv.nonOpaqueFogPixels;
+                                }
+                                if ((1.0 - effFog) >= 0.10) {
+                                    ++mv.vis10Pixels;
+                                }
+                            }
+                        } else {
+                            ++mv.nonOpaqueFogPixels;
+                            ++mv.vis10Pixels;
+                            ++mv.colorDistinctPixels;
+                        }
+
+                        for (std::size_t visIdx : inFrustumModelVisIndices) {
+                            auto& inst = placedModels->instanceVisibility[visIdx];
+                            if (x < inst.projMinX || x > inst.projMaxX ||
+                                y < inst.projMinY || y > inst.projMaxY) {
+                                continue;
+                            }
+                            if (pxHasViewZ) {
+                                const double zTol = std::max(
+                                    0.05, 0.01 * std::max(1.0, inst.maxViewZ - inst.minViewZ));
+                                if (pxViewZ < inst.minViewZ - zTol || pxViewZ > inst.maxViewZ + zTol) {
+                                    continue;
+                                }
+                            }
+                            ++inst.estimatedVisiblePixels;
                         }
                     }
                 }
@@ -9261,6 +10810,11 @@ int main(int argc, char** argv) {
         }
 
         // Unmap staging textures before PNG encoding.
+        preAlphaModelColorGuard.unmap();
+        postOpaqueModelColorGuard.unmap();
+        preModelColorGuard.unmap();
+        postOpaqueModelDepthGuard.unmap();
+        preModelDepthGuard.unmap();
         depthGuard.unmap();
         colorGuard.unmap();
 
@@ -10057,6 +11611,362 @@ int main(int argc, char** argv) {
                 std::cout << " reason=\"" << slot.detail << "\"";
             }
             std::cout << "\n";
+        }
+
+        if (placedModels.has_value()) {
+            const auto& pm = *placedModels;
+            const auto& st = pm.scene.stats;
+
+            std::size_t directSsmBindings = 0u;
+            std::size_t catalogFullBindings = 0u;
+            std::size_t catalogTwoPartBindings = 0u;
+            std::size_t missedInvalidPlacements = 0u;
+            std::size_t missedNotInCatalog = 0u;
+            std::size_t missedAmbiguousCatalog = 0u;
+            std::size_t missedCatalogSsmMissing = 0u;
+            std::size_t missedCatalogSsmAmbiguous = 0u;
+            std::size_t missedDirectSsmAmbiguous = 0u;
+            for (const auto& b : pm.resolved.bindings) {
+                switch (b.bindKind) {
+                    case PlacementModelBindKind::DirectSsm:
+                        ++directSsmBindings;
+                        break;
+                    case PlacementModelBindKind::CatalogCompositeFullModelFrame:
+                    case PlacementModelBindKind::CatalogCompositeFullOwnSsm:
+                    case PlacementModelBindKind::CatalogCompositeFullStem:
+                    case PlacementModelBindKind::CatalogCompositeFullDep22:
+                        ++catalogFullBindings;
+                        break;
+                    case PlacementModelBindKind::CatalogCompositeTwoPartModelFrame:
+                    case PlacementModelBindKind::CatalogCompositeTwoPartOwnSsm:
+                    case PlacementModelBindKind::CatalogCompositeTwoPartStem:
+                    case PlacementModelBindKind::CatalogCompositeTwoPartDep22:
+                        ++catalogTwoPartBindings;
+                        break;
+                    case PlacementModelBindKind::UnresolvedInvalidPlacement:
+                        ++missedInvalidPlacements;
+                        break;
+                    case PlacementModelBindKind::UnresolvedNotInCatalog:
+                        ++missedNotInCatalog;
+                        break;
+                    case PlacementModelBindKind::UnresolvedAmbiguousCatalog:
+                        ++missedAmbiguousCatalog;
+                        break;
+                    case PlacementModelBindKind::UnresolvedCatalogSsmMissing:
+                        ++missedCatalogSsmMissing;
+                        break;
+                    case PlacementModelBindKind::UnresolvedCatalogSsmAmbiguous:
+                        ++missedCatalogSsmAmbiguous;
+                        break;
+                    case PlacementModelBindKind::UnresolvedDirectSsmAmbiguous:
+                        ++missedDirectSsmAmbiguous;
+                        break;
+                }
+            }
+
+            std::size_t skippedZeroBatches = 0u;
+            std::size_t skippedUnboundGroups = 0u;
+            std::size_t matchedGroupSkinsTotal = 0u;
+            std::size_t externalSkinOverridesTotal = 0u;
+            std::size_t fallbackFirstSkinsTotal = 0u;
+            for (const auto& rep : pm.scene.instances) {
+                if (rep.status == pp::PlacedModelStatus::SkippedNoEmittedBatches) {
+                    ++skippedZeroBatches;
+                }
+                skippedUnboundGroups += rep.skippedUnboundGroups;
+                matchedGroupSkinsTotal += rep.matchedGroupSkins;
+                externalSkinOverridesTotal += rep.externalSkinOverrides;
+                fallbackFirstSkinsTotal += rep.fallbackFirstSkins;
+            }
+
+            std::size_t stexTexRequests = 0u;
+            for (const auto& req : pm.scene.textureRequests) {
+                if (req.kind == pp::ModelTextureKind::StexFile) {
+                    ++stexTexRequests;
+                }
+            }
+
+            const std::size_t totalSubmittedBatches =
+                pm.opaqueSubmitStats.batchesSubmitted + pm.alphaSubmitStats.batchesSubmitted;
+            const std::size_t totalSubmittedTriangles =
+                pm.opaqueSubmitStats.trianglesSubmitted + pm.alphaSubmitStats.trianglesSubmitted;
+            const std::size_t totalSkippedMissingSrv =
+                pm.opaqueSubmitStats.batchesSkippedMissingSrv + pm.alphaSubmitStats.batchesSkippedMissingSrv;
+            const std::size_t totalSkippedUnboundBatches =
+                pm.opaqueSubmitStats.batchesSkippedUnbound + pm.alphaSubmitStats.batchesSkippedUnbound;
+
+            std::size_t instancesInFrustum = 0u;
+            std::size_t instancesInFogRange = 0u;
+            std::size_t instancesInVis10Range = 0u;
+            std::size_t instancesWithScreenPixels = 0u;
+            for (const auto& iv : pm.instanceVisibility) {
+                if (iv.inFrustum) ++instancesInFrustum;
+                if (iv.inFogRange) ++instancesInFogRange;
+                if (iv.inVis10Range) ++instancesInVis10Range;
+                if (iv.estimatedVisiblePixels > 0u) ++instancesWithScreenPixels;
+            }
+
+            std::cout << std::setprecision(4);
+            std::cout << "model_corpus"
+                      << " dir=\"" << opts.modelsDir->filename().string() << "\""
+                      << " ssm_files=" << pm.modelCorpus.entries.size()
+                      << " numeric_prefixed=" << pm.modelCorpus.prefixedCount
+                      << " unique_filenames=" << pm.modelCorpus.filenameMap.size()
+                      << " unique_stems=" << pm.modelCorpus.stemMap.size()
+                      << " catalog_kind19_items=" << pm.catalogModelTable.kind19ItemCount
+                      << " catalog_smodelframe_children=" << pm.catalogModelTable.modelFrameChildCount
+                      << "\n";
+
+            std::cout << "placed_models_summary"
+                      << " placements_decoded=" << pm.rawPlacements.size()
+                      << " resolved_models=" << pm.resolved.resolvedSpecs.size()
+                      << " direct_ssm=" << directSsmBindings
+                      << " catalog_composite_full=" << catalogFullBindings
+                      << " catalog_composite_two_part=" << catalogTwoPartBindings
+                      << " assembled_instances=" << st.assembledPlacements
+                      << " unique_models_loaded=" << st.uniqueModelsLoaded
+                      << " batches_total=" << st.batchesTotal
+                      << " batches_opaque=" << st.batchesOpaque
+                      << " batches_alpha_test=" << st.batchesAlphaTest
+                      << " batches_alpha_blend=" << st.batchesAlphaBlend
+                      << " batches_submitted=" << totalSubmittedBatches
+                      << " triangles_emitted=" << st.emittedTriangles
+                      << " triangles_submitted=" << totalSubmittedTriangles
+                      << " vertices_emitted=" << st.emittedVertices
+                      << " skipped_invalid=" << (missedInvalidPlacements + st.skippedInvalidPlacements)
+                      << " skipped_missing_model="
+                      << (missedNotInCatalog + missedCatalogSsmMissing + st.skippedMissingModels)
+                      << " skipped_ambiguous_model="
+                      << (missedAmbiguousCatalog + missedCatalogSsmAmbiguous +
+                          missedDirectSsmAmbiguous + st.skippedAmbiguousModels)
+                      << " skipped_load_failed=" << st.skippedModelLoadFailed
+                      << " skipped_zero_batches=" << skippedZeroBatches
+                      << " skipped_unbound_groups=" << skippedUnboundGroups
+                      << " skipped_unbound_primitives=" << st.skippedUnboundPrimitives
+                      << " skipped_missing_srv_batches=" << totalSkippedMissingSrv
+                      << " skipped_unbound_batches=" << totalSkippedUnboundBatches
+                      << "\n";
+
+            std::cout << "placed_models_skins"
+                      << " unique_texture_requests=" << st.uniqueTextureRequests
+                      << " stex_requests=" << stexTexRequests
+                      << " solid_color_requests=" << st.solidColorTextureRequests
+                      << " color_keyed_requests=" << st.colorKeyedTextureRequests
+                      << " diagnostic_requests=" << st.diagnosticTextureRequests
+                      << " gpu_uploaded_declared_mips=" << pm.uploadStats.uploadedDeclaredMips
+                      << " gpu_uploaded_base_only=" << pm.uploadStats.uploadedBaseOnly
+                      << " gpu_upload_failed=" << pm.uploadStats.failed
+                      << " matched_group_skins=" << matchedGroupSkinsTotal
+                      << " external_skin_overrides=" << externalSkinOverridesTotal
+                      << " fallback_first_skins=" << fallbackFirstSkinsTotal
+                      << "\n";
+
+            std::cout << "placed_models_transform"
+                      << " axis_convention=z_up_to_y_up_rot_x_neg90"
+                      << " axis_verified=0"
+                      << " model_unit_scale=1.0000"
+                      << " unit_scale_verified=0"
+                      << " ground_snap=0"
+                      << " yaw_sign=1.0000"
+                      << " yaw_sign_verified=0"
+                      << " section5_yaw_field_verified=1"
+                      << " section5_tail29_scale_used="
+                      << (pm.section5Decode.usedTail29Scale ? 1 : 0)
+                      << " section5_tail29_scale_verified=1"
+                      << " section5_tail29_non_unit_scales="
+                      << pm.section5Decode.tail29NonUnitScaleCount
+                      << " no_invented_placements=1"
+                      << "\n";
+
+            std::cout << "placed_models_dinosaurs"
+                      << " authored_section5=" << pm.section5Decode.section5DinosaurCount
+                      << " hunt_section10_invented=0"
+                      << "\n";
+
+            if (pm.hasVegetationScatter) {
+                std::cout << "placed_models_vegetation"
+                          << " links_total=" << pm.vegetationScatter.links.size()
+                          << " defs=" << pm.vegetationScatter.defs.size()
+                          << " requests=" << pm.vegetationScatter.totalRequests
+                          << " accepted_2d=" << pm.vegetationScatter.totalAccepted2D
+                          << " skipped_oob=" << pm.vegetationScatter.skippedOutOfBounds
+                          << " skipped_billboards=" << pm.vegetationScatter.skippedDirectBillboards
+                          << " decoded_objects=" << pm.vegetationScatter.emittedObjects
+                          << " ssm_clip_checked=" << pm.vegetationModelsCheckedClipToWater
+                          << " ssm_clip_true=" << pm.vegetationModelsClipToWaterTrue
+                          << " ssm_clip_false=" << pm.vegetationModelsClipToWaterFalse
+                          << " rendered_objects=0"
+                          << " height_query_verified=0"
+                          << " render_dispatch_verified=0"
+                          << " gate_reason=\"unverified_surface_height_004E6C50_004E84A0_and_3d_dispatch_004FDCB8\""
+                          << "\n";
+            }
+
+            const auto& mv = pm.readbackVisibility;
+            const double modelCovPct = (metrics.totalPixels > 0u)
+                ? (100.0 * static_cast<double>(mv.visiblePixels) /
+                   static_cast<double>(metrics.totalPixels))
+                : 0.0;
+            std::cout << "placed_models_visibility"
+                      << " gpu_pixel_diff_measured=" << (mv.measuredGpuPixels ? 1 : 0)
+                      << " instances_in_frustum=" << instancesInFrustum
+                      << " instances_in_fog_range=" << instancesInFogRange
+                      << " instances_in_vis10_range=" << instancesInVis10Range
+                      << " instances_with_screen_pixels=" << instancesWithScreenPixels
+                      << " rendered_model_pixels=" << mv.visiblePixels
+                      << " rendered_model_coverage_pct=" << modelCovPct
+                      << " opaque_model_pixels=" << mv.opaqueVisiblePixels
+                      << " alpha_model_pixels=" << mv.alphaVisiblePixels
+                      << " water_occluded_model_pixels=" << mv.waterOccludedPixels
+                      << " nonopaque_fog_model_pixels=" << mv.nonOpaqueFogPixels
+                      << " vis10_model_pixels=" << mv.vis10Pixels
+                      << " color_distinct_model_pixels=" << mv.colorDistinctPixels;
+            if (mv.hasScreenBbox) {
+                std::cout << " screen_bbox_px=[" << mv.minPxX << ".." << mv.maxPxX
+                          << "," << mv.minPxY << ".." << mv.maxPxY << "]";
+            } else {
+                std::cout << " screen_bbox_px=none";
+            }
+            if (mv.hasDepthRange) {
+                std::cout << " model_depth_range=[" << mv.minViewZ << ".." << mv.maxViewZ << "]";
+            } else {
+                std::cout << " model_depth_range=none";
+            }
+            std::cout << "\n";
+
+            struct KindCounts {
+                std::size_t decoded = 0u;
+                std::size_t resolved = 0u;
+                std::size_t assembled = 0u;
+                std::size_t inFrustum = 0u;
+                std::size_t withPixels = 0u;
+            };
+            std::map<std::string, KindCounts> kindMap;
+            for (const auto& b : pm.resolved.bindings) {
+                auto& kc = kindMap[b.placement.kind.empty() ? std::string("unknown") : b.placement.kind];
+                ++kc.decoded;
+                if (b.assemblySpecIndex.has_value()) {
+                    ++kc.resolved;
+                    const std::size_t si = *b.assemblySpecIndex;
+                    if (si < pm.scene.instances.size() &&
+                        pm.scene.instances[si].status == pp::PlacedModelStatus::Assembled) {
+                        ++kc.assembled;
+                    }
+                    if (si < pm.instanceVisibility.size()) {
+                        if (pm.instanceVisibility[si].inFrustum) ++kc.inFrustum;
+                        if (pm.instanceVisibility[si].estimatedVisiblePixels > 0u) ++kc.withPixels;
+                    }
+                }
+            }
+            for (const auto& kv : kindMap) {
+                std::cout << "placed_models_kind"
+                          << " kind=" << kv.first
+                          << " decoded=" << kv.second.decoded
+                          << " resolved=" << kv.second.resolved
+                          << " assembled=" << kv.second.assembled
+                          << " in_frustum=" << kv.second.inFrustum
+                          << " with_screen_pixels=" << kv.second.withPixels << "\n";
+            }
+
+            for (const auto& iv : pm.instanceVisibility) {
+                if (!iv.inFrustum) {
+                    continue;
+                }
+                const auto& b = pm.resolved.bindings[iv.rawPlacementIndex];
+                std::cout << "placed_model_visible[" << iv.rawPlacementIndex << "]"
+                          << " model=\"" << b.placement.model << "\""
+                          << " ssm=\"" << b.matchedSsmFilename << "\""
+                          << " kind=" << b.placement.kind
+                          << " pos=(" << b.placement.x << "," << b.placement.y << "," << b.placement.z << ")"
+                          << " yaw=" << b.placement.yawRadians
+                          << " scale=" << b.placement.scale
+                          << " dist_3d=" << iv.dist3D
+                          << " min_z=" << iv.minViewZ
+                          << " max_z=" << iv.maxViewZ
+                          << " fog_vis=" << iv.maxFogVisibility
+                          << " in_fog_range=" << (iv.inFogRange ? 1 : 0)
+                          << " in_vis10_range=" << (iv.inVis10Range ? 1 : 0)
+                          << " frustum_tris=" << iv.inFrustumTriangles << "/" << iv.totalTriangles;
+                if (iv.hasScreenBox) {
+                    std::cout << " screen_px=[" << iv.projMinX << ".." << iv.projMaxX
+                              << "," << iv.projMinY << ".." << iv.projMaxY << "]";
+                } else {
+                    std::cout << " screen_px=none";
+                }
+                std::cout << " est_visible_pixels=" << iv.estimatedVisiblePixels << "\n";
+            }
+
+            const std::size_t missedModelCount =
+                (pm.rawPlacements.size() - pm.resolved.resolvedSpecs.size()) +
+                st.skippedInvalidPlacements + st.skippedMissingModels +
+                st.skippedAmbiguousModels + st.skippedModelLoadFailed + skippedZeroBatches;
+            std::cout << "placed_models_missed_bindings"
+                      << " missed_model_placements=" << missedModelCount
+                      << " missed_skin_groups=" << skippedUnboundGroups
+                      << " missed_skin_diagnostics=" << pm.missedSkins.size()
+                      << " failed_gpu_skin_uploads=" << pm.uploadStats.failed
+                      << " skipped_missing_srv_batches=" << totalSkippedMissingSrv
+                      << "\n";
+
+            for (const auto& b : pm.resolved.bindings) {
+                if (!isPlacementModelResolved(b.bindKind)) {
+                    std::cout << "placed_model_missed_model[" << b.placementIndex << "]"
+                              << " model=\"" << b.placement.model << "\""
+                              << " kind=" << b.placement.kind
+                              << " status=" << placementModelBindKindLabel(b.bindKind);
+                    if (b.matchedCatalogId.has_value()) {
+                        std::cout << " cat_id=" << *b.matchedCatalogId;
+                    }
+                    if (!b.detail.empty()) {
+                        std::cout << " reason=\"" << b.detail << "\"";
+                    }
+                    std::cout << "\n";
+                } else if (b.assemblySpecIndex.has_value() &&
+                           *b.assemblySpecIndex < pm.scene.instances.size()) {
+                    const auto& rep = pm.scene.instances[*b.assemblySpecIndex];
+                    if (rep.status != pp::PlacedModelStatus::Assembled) {
+                        std::cout << "placed_model_missed_model[" << b.placementIndex << "]"
+                                  << " model=\"" << b.placement.model << "\""
+                                  << " ssm=\"" << b.matchedSsmFilename << "\""
+                                  << " kind=" << b.placement.kind
+                                  << " status=" << placedModelStatusLabel(rep.status);
+                        if (b.matchedCatalogId.has_value()) {
+                            std::cout << " cat_id=" << *b.matchedCatalogId;
+                        }
+                        if (!rep.detail.empty()) {
+                            std::cout << " reason=\"" << rep.detail << "\"";
+                        }
+                        std::cout << "\n";
+                    }
+                }
+            }
+
+            for (const auto& ms : pm.missedSkins) {
+                std::cout << "placed_model_missed_skin"
+                          << " ssm=\"" << ms.ssmFilename << "\""
+                          << " group=" << ms.groupIndex;
+                if (ms.materialId.has_value()) {
+                    std::cout << " material_id=" << *ms.materialId;
+                }
+                std::cout << " ref=\"" << ms.rawTextureRef << "\""
+                          << " reason=\"" << ms.reason << "\"\n";
+            }
+
+            for (const auto& req : pm.scene.textureRequests) {
+                const auto* uploaded = pm.gpuCache.find(req.textureId);
+                if (uploaded == nullptr || !uploaded->ok) {
+                    std::cout << "placed_model_upload_failed"
+                              << " tex_id=" << req.textureId
+                              << " label=\"" << req.label << "\""
+                              << " stx=\"" << req.stxPath.filename().string() << "\""
+                              << " reason=\""
+                              << ((uploaded && !uploaded->errorDetail.empty())
+                                      ? uploaded->errorDetail
+                                      : std::string("missing GPU upload entry"))
+                              << "\"\n";
+                }
+            }
+            std::cout << std::setprecision(2);
         }
 
         std::cout << "output_png=" << opts.outputPngPath.string() << "\n";

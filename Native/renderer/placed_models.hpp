@@ -1,0 +1,3544 @@
+#pragma once
+
+// <winuser.h> (pulled in by <windows.h> / <d3d11.h>) defines DrawState as
+// DrawStateA/DrawStateW, which collides with pp::DrawState and mangles
+// pp::validateDrawState(const pp::DrawState&) into an unresolved symbol.
+#ifdef DrawState
+#undef DrawState
+#endif
+
+#include "assets.hpp"
+#include "core/bounds.hpp"
+#include "core/camera.hpp"
+#include "core/catalog.hpp"
+#include "core/geometry.hpp"
+#include "core/materials.hpp"
+#include "core/scene.hpp"
+#include "core/stex.hpp"
+#include "core/stock_fog.hpp"
+#include "core/texture_upload.hpp"
+#include "core/zone.hpp"
+
+#if !defined(PP_PLACED_MODELS_NO_AUTO_ZONE_PLACEMENTS) && defined(__has_include)
+#if __has_include("core/zone_placements.hpp")
+#include "core/zone_placements.hpp"
+#define PP_PLACED_MODELS_HAS_ZONE_PLACEMENTS 1
+#endif
+#endif
+
+#if !defined(PP_PLACED_MODELS_NO_AUTO_VEGETATION) && defined(__has_include)
+#if __has_include("core/vegetation.hpp")
+#include "core/vegetation.hpp"
+#define PP_PLACED_MODELS_HAS_VEGETATION 1
+#endif
+#endif
+
+#if !defined(PP_PLACED_MODELS_NO_AUTO_DINO_PLACEMENTS) && defined(__has_include)
+#if __has_include("core/dino_placements.hpp")
+#include "core/dino_placements.hpp"
+#define PP_PLACED_MODELS_HAS_DINO_PLACEMENTS 1
+#endif
+#endif
+
+#if defined(_WIN32) && defined(_WIN64) && !defined(PP_PLACED_MODELS_CPU_ONLY)
+#include "renderer/d3d11.hpp"
+#include "renderer/texture_upload.hpp"
+#ifdef DrawState
+#undef DrawState
+#endif
+#define PP_PLACED_MODELS_HAS_D3D11 1
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <filesystem>
+#include <limits>
+#include <locale>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace pp {
+
+// Portable placement record matching the field layout of pp::ZonePlacement
+// (supplied by core/zone_placements.hpp). Templated assembly entry points accept
+// either PlacedModelSpec or pp::ZonePlacement directly without conversion boilerplate.
+struct PlacedModelSpec {
+    std::string model;
+    std::string skin;
+    std::string kind;
+    float x = 0.f;
+    float y = 0.f;
+    float z = 0.f;
+    float yawRadians = 0.f;
+    float scale = 1.f;
+};
+
+template <class PlacementT>
+inline PlacedModelSpec toPlacedModelSpec(const PlacementT& src) {
+    PlacedModelSpec out{};
+    out.model = src.model;
+    out.skin = src.skin;
+    out.kind = src.kind;
+    out.x = src.x;
+    out.y = src.y;
+    out.z = src.z;
+    out.yawRadians = src.yawRadians;
+    out.scale = src.scale;
+    return out;
+}
+
+// Explicit SSM local-to-world axis convention.
+// Native/render.hpp observes Z as the vertical up axis in animal SSM meshes, whereas
+// ZoneMap terrain vertices use Y-up (+Y vertical, XZ horizontal). Keep the choice explicit
+// so callers and tests never rely on silent axis assumptions.
+enum class ModelAxisConvention : std::uint8_t {
+    // Leaves SSM coordinates unchanged (+Y up, XZ horizontal).
+    YUpIdentity = 0,
+    // Proper rotation by -90 deg around +X: (x, y, z)_ssm -> (x, z, -y)_world (det = +1,
+    // preserves triangle winding).
+    ZUpToYUpRotateXNeg90 = 1,
+    // Swaps Y and Z: (x, y, z)_ssm -> (x, z, y)_world (det = -1, flips winding; mirrors SMAP XZY).
+    ZUpToYUpSwapYZ = 2,
+};
+
+enum class ModelGroupVisibilityPolicy : std::uint8_t {
+    // Include every model group (matches render.hpp and scene_tests.cpp defaults).
+    AllGroups = 0,
+    // Hide groups whose frame 0 groupBytes entry is 0 (opt-in; exact 1.0.0.1 semantics unverified).
+    Frame0GroupBytesNonZero = 1,
+};
+
+enum class ExternalSkinOverridePolicy : std::uint8_t {
+    // Never substitute an external texture outside model.groupskins.
+    NeverOverride = 0,
+    // Allow an external STX/catalog skin override only when the model has a single material group.
+    SingleGroupOnly = 1,
+    // Apply a resolved external STX/catalog skin override to every visible group whose
+    // groupskins did not match placement.skin by name.
+    AllUnmatchedGroups = 2,
+};
+
+enum class InvalidPlacementPolicy : std::uint8_t {
+    // Skip invalid, unresolved, or unreadable placements and record counts/details.
+    Skip = 0,
+    // Throw std::runtime_error on the first invalid placement or unresolved model.
+    Reject = 1,
+};
+
+enum class ColorKeyPolicy : std::uint8_t {
+    // Enable color keying only when requested by STEX tags or per-texture overrides.
+    FromStexTagsOnly = 0,
+    // Apply defaultColorKey to opaque STEX formats (888/555) that lack an alpha plane.
+    ApplyDefaultToOpaqueFormats = 1,
+    // Apply defaultColorKey to all STEX textures regardless of format.
+    ApplyDefaultToAllFormats = 2,
+};
+
+enum class ModelRenderPass : std::uint8_t {
+    Opaque = 0,
+    AlphaTest = 1,
+    AlphaBlend = 2,
+};
+
+enum class ModelPassFilter : std::uint8_t {
+    All = 0,
+    OpaqueOnly = 1,
+    AlphaTestOnly = 2,
+    OpaqueAndAlphaTest = 3,
+    AlphaBlendOnly = 4,
+};
+
+enum class ModelTextureKind : std::uint8_t {
+    StexFile = 0,
+    SolidColorRgba8 = 1,
+    DiagnosticWhite = 2,
+};
+
+enum class PlacedModelStatus : std::uint8_t {
+    Assembled = 0,
+    SkippedInvalidTransform = 1,
+    SkippedInvalidModelName = 2,
+    SkippedModelNotFound = 3,
+    SkippedModelAmbiguous = 4,
+    SkippedModelLoadFailed = 5,
+    SkippedNoEmittedBatches = 6,
+};
+
+struct ColorKeySpec {
+    bool enabled = false;
+    std::array<std::uint8_t, 3> rgb{0u, 0u, 0u};
+    std::uint8_t tolerance = 0u;
+    bool applyToAllMips = true;
+    // Promote Opaque DrawState to AlphaTest when color keying is active.
+    bool promoteOpaqueToAlphaTest = true;
+    // Bleed average RGB of non-keyed 8-neighbors into keyed-out pixels (alpha remains 0)
+    // to avoid dark or magenta linear-filtering fringes at cutout edges.
+    bool bleedRgbIntoKeyedPixels = true;
+
+    bool operator==(const ColorKeySpec& rhs) const noexcept {
+        return enabled == rhs.enabled &&
+               rgb == rhs.rgb &&
+               tolerance == rhs.tolerance &&
+               applyToAllMips == rhs.applyToAllMips &&
+               promoteOpaqueToAlphaTest == rhs.promoteOpaqueToAlphaTest &&
+               bleedRgbIntoKeyedPixels == rhs.bleedRgbIntoKeyedPixels;
+    }
+
+    bool operator!=(const ColorKeySpec& rhs) const noexcept {
+        return !(*this == rhs);
+    }
+};
+
+struct ColorKeyApplyStats {
+    std::size_t levelsProcessed = 0u;
+    std::size_t levelsModified = 0u;
+    std::size_t pixelsTested = 0u;
+    std::size_t pixelsKeyedOut = 0u;
+    std::size_t pixelsBled = 0u;
+};
+
+struct ModelTransformOptions {
+    ModelAxisConvention axisConvention = ModelAxisConvention::ZUpToYUpRotateXNeg90;
+    // Additional global unit scale multiplier applied on top of placement.scale.
+    float modelUnitScale = 1.f;
+    // When true, shifts frame 0 local bounds so transformed min Y rests at placement.y.
+    bool groundBaseToPlacementY = false;
+    // Sign multiplier for yawRadians (+1 matches D3D LH clockwise-from-above +Y rotation).
+    float yawSign = 1.f;
+};
+
+struct SsmCorpusEntry {
+    std::uint32_t modelId = 0u;
+    fs::path filePath;
+    std::string filename;
+    std::string indexLabel; // filename with optional dddd- prefix stripped
+    std::string normalizedFilename;
+    std::string normalizedStem;
+    bool hadNumericPrefix = false;
+};
+
+struct SsmModelCorpus {
+    std::vector<SsmCorpusEntry> entries;
+    std::unordered_map<std::uint32_t, std::size_t> idToEntry;
+    std::map<std::string, std::vector<std::size_t>> filenameMap;
+    std::map<std::string, std::vector<std::size_t>> stemMap;
+    std::size_t prefixedCount = 0u;
+};
+
+struct StxTextureCorpusEntry {
+    std::uint32_t assetId = 0u;
+    fs::path filePath;
+    std::string filename;
+    std::string indexLabel;
+    bool hadNumericPrefix = false;
+};
+
+struct StxTextureCorpus {
+    MaterialIndex index;
+    std::vector<StxTextureCorpusEntry> entries;
+    std::unordered_map<std::uint32_t, std::size_t> idToEntry;
+    std::size_t prefixedCount = 0u;
+    std::size_t skippedInvalidLabel = 0u;
+
+    void addEntry(std::uint32_t assetId,
+                  const fs::path& filePath,
+                  const std::string& filename,
+                  const std::string& indexLabel,
+                  bool hadNumericPrefix = false) {
+        index.add(assetId, indexLabel);
+        const std::size_t idx = entries.size();
+        idToEntry.emplace(assetId, idx);
+        entries.push_back(StxTextureCorpusEntry{
+            assetId,
+            filePath,
+            filename,
+            indexLabel,
+            hadNumericPrefix,
+        });
+        if (hadNumericPrefix) {
+            ++prefixedCount;
+        }
+    }
+};
+
+struct ScopedStxSubset {
+    bool active = false;
+    MaterialIndex index;
+    std::set<std::uint32_t> assetIds;
+    std::size_t fileCount = 0u;
+};
+
+enum class StexAlphaCompareFunc : std::uint8_t {
+    Unspecified = 0,
+    Greater = 1,
+    GreaterEqual = 2,
+    NotEqual = 3,
+    Always = 4,
+    Never = 5,
+    Less = 6,
+    LessEqual = 7,
+    Equal = 8,
+};
+
+struct StexMaterialMetadata {
+    StexFormat format = StexFormat::Rgb888;
+    StexAlphaSemantics alphaSemantics = StexAlphaSemantics::Opaque;
+    std::string formatString;
+
+    bool hasAlphaTestTag = false;
+    bool alphaTestEnabled = false;
+    StexAlphaCompareFunc alphaFunc = StexAlphaCompareFunc::Unspecified;
+    bool hasAlphaRefTag = false;
+    float alphaRefByte = 128.f;
+
+    bool hasAlphaBlendTag = false;
+    bool alphaBlendEnabled = false;
+    bool srcBlendIsOne = false;
+    bool dstBlendIsZero = false;
+    bool effectiveAlphaBlend = false;
+    bool usesNonStandardBlendFactors = false;
+
+    bool hasZTestTag = false;
+    bool zTestEnabled = true;
+    bool hasZWriteTag = false;
+    bool zWriteEnabled = true;
+
+    bool hasCullTag = false;
+    CullMode cullMode = CullMode::None;
+
+    bool hasAddressTag = false;
+    AddressMode addressMode = AddressMode::Wrap;
+
+    bool hasSortTypeTag = false;
+    bool sortTypeIsAlpha = false;
+
+    bool hasColorKeyTag = false;
+    bool colorKeyEnabled = false;
+    bool hasColorKeyRgbTag = false;
+    std::array<std::uint8_t, 3> colorKeyRgb{0u, 0u, 0u};
+
+    StockMaterialFogTag fogTag{};
+    bool lit = true;
+    bool colorOpSelectTextureOnly = false;
+
+    // Measured on decoded base mip when inspected.
+    bool inspectedBaseAlpha = false;
+    bool baseHasTransparentPixels = false;
+    bool baseHasNonBinaryAlpha = false;
+    std::uint8_t baseMinAlpha = 255u;
+    std::uint8_t baseMaxAlpha = 255u;
+};
+
+struct ModelTextureRequest {
+    std::uint32_t textureId = 0u;
+    ModelTextureKind kind = ModelTextureKind::StexFile;
+    std::uint32_t stxAssetId = 0u;
+    fs::path stxPath;
+    std::string label;
+    ColorKeySpec colorKey{};
+    std::array<std::uint8_t, 4> solidRgba{255u, 255u, 255u, 255u};
+    bool expand5551BinaryAlpha = true;
+    bool applyFogViewLift = false;
+    float fogViewLiftGain = 1.85f;
+};
+
+struct PlacedModelBatch {
+    std::size_t placementIndex = 0u;
+    std::uint32_t modelAssetId = 0u;
+    ModelRenderPass pass = ModelRenderPass::Opaque;
+    Point worldOrigin{};
+    bool materialFogEnabled = true;
+    bool materialLit = true;
+    bool usesColorKey = false;
+    bool usesNonStandardBlendFactors = false;
+    DrawBatch batch{};
+};
+
+struct PlacedModelInstanceReport {
+    std::size_t placementIndex = 0u;
+    std::string requestedModel;
+    std::string requestedSkin;
+    std::string kind;
+    PlacedModelStatus status = PlacedModelStatus::Assembled;
+    std::string matchedSsmFilename;
+    std::size_t emittedBatches = 0u;
+    std::size_t emittedTriangles = 0u;
+    std::size_t matchedGroupSkins = 0u;
+    std::size_t externalSkinOverrides = 0u;
+    std::size_t fallbackFirstSkins = 0u;
+    std::size_t skippedUnboundGroups = 0u;
+    std::string detail;
+};
+
+struct PlacedModelAssemblyStats {
+    std::size_t inputPlacements = 0u;
+    std::size_t assembledPlacements = 0u;
+    std::size_t skippedInvalidPlacements = 0u;
+    std::size_t skippedMissingModels = 0u;
+    std::size_t skippedAmbiguousModels = 0u;
+    std::size_t skippedModelLoadFailed = 0u;
+    std::size_t uniqueModelsLoaded = 0u;
+    std::size_t uniqueTextureRequests = 0u;
+    std::size_t colorKeyedTextureRequests = 0u;
+    std::size_t solidColorTextureRequests = 0u;
+    std::size_t diagnosticTextureRequests = 0u;
+    std::size_t batchesTotal = 0u;
+    std::size_t batchesOpaque = 0u;
+    std::size_t batchesAlphaTest = 0u;
+    std::size_t batchesAlphaBlend = 0u;
+    std::size_t emittedTriangles = 0u;
+    std::size_t emittedVertices = 0u;
+    std::size_t skippedInvisibleFaces = 0u;
+    std::size_t skippedUnboundPrimitives = 0u;
+};
+
+struct PlacedModelScene {
+    std::vector<PlacedModelBatch> batches;
+    std::vector<ModelTextureRequest> textureRequests;
+    std::vector<PlacedModelInstanceReport> instances;
+    PlacedModelAssemblyStats stats{};
+};
+
+struct PlacedModelAssemblyOptions {
+    Matrix viewProjection = identityMatrix();
+    FogParams fog{};
+    DrawState defaultState = [] {
+        DrawState s{};
+        s.addressU = AddressMode::Wrap;
+        s.addressV = AddressMode::Wrap;
+        s.filter = FilterMode::Linear;
+        s.alpha = AlphaMode::Opaque;
+        s.alphaReference = 0.5f;
+        s.depth = DepthMode::ReadWrite;
+        s.cull = CullMode::None;
+        s.frontCounterClockwise = false;
+        s.colorOrder = ColorChannelOrder::Rgb;
+        s.vertexColor = VertexColorMode::ModulateRgb;
+        return s;
+    }();
+    ModelTransformOptions transform{};
+    ModelGroupVisibilityPolicy groupVisibility = ModelGroupVisibilityPolicy::AllGroups;
+    ExternalSkinOverridePolicy externalSkinPolicy = ExternalSkinOverridePolicy::SingleGroupOnly;
+    MissingMaterialPolicy missingMaterial = MissingMaterialPolicy::Skip;
+    InvalidPlacementPolicy invalidPlacement = InvalidPlacementPolicy::Skip;
+    // When true and missingMaterial == AllowUnbound, binds a synthetic 1x1 white diagnostic
+    // texture request instead of leaving texture.bound == false.
+    bool useDiagnosticWhiteForUnbound = false;
+    // When true, respects STEX TXT-RSFog="No" by disabling batch.fog on that material.
+    bool respectStexFogTag = true;
+    // When true, expands 5551 alpha masks whose non-zero bytes are all 1 into 255 for RGBA8.
+    bool expand5551BinaryAlpha = true;
+    // Optional soft-shoulder daylight lift matching zone_capture --fog-view (disabled by default).
+    bool applyFogViewTextureLift = false;
+    float fogViewTextureLiftGain = 1.85f;
+    // Color key configuration.
+    ColorKeyPolicy colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
+    ColorKeySpec defaultColorKey{};
+    // Optional explicit per-texture color key overrides keyed by lowercased STX basename
+    // (e.g. "leaf01.stx").
+    std::map<std::string, ColorKeySpec> colorKeyOverridesByBasename;
+};
+
+namespace detail {
+namespace placed_models {
+
+template <class T>
+constexpr T minVal(T a, T b) noexcept {
+    return (b < a) ? b : a;
+}
+
+template <class T>
+constexpr T maxVal(T a, T b) noexcept {
+    return (a < b) ? b : a;
+}
+
+inline char asciiLower(char c) noexcept {
+    if (c >= 'A' && c <= 'Z') {
+        return static_cast<char>(c - 'A' + 'a');
+    }
+    return c;
+}
+
+inline bool isAsciiDigit(char c) noexcept {
+    return c >= '0' && c <= '9';
+}
+
+inline bool isAsciiControl(char c) noexcept {
+    const auto u = static_cast<unsigned char>(c);
+    return u < 0x20u || u == 0x7Fu;
+}
+
+inline std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        out.push_back(asciiLower(c));
+    }
+    return out;
+}
+
+inline std::string_view trimAsciiSpaces(std::string_view s) noexcept {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
+        s.remove_prefix(1u);
+    }
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+        s.remove_suffix(1u);
+    }
+    return s;
+}
+
+inline bool endsWithAscii(std::string_view s, std::string_view suffix) noexcept {
+    return s.size() >= suffix.size() &&
+           s.substr(s.size() - suffix.size()) == suffix;
+}
+
+inline bool startsWithIgnoreCaseAscii(std::string_view s, std::string_view lowerPrefix) noexcept {
+    if (s.size() < lowerPrefix.size()) {
+        return false;
+    }
+    for (std::size_t i = 0u; i < lowerPrefix.size(); ++i) {
+        if (asciiLower(s[i]) != lowerPrefix[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool equalsIgnoreCaseAscii(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0u; i < a.size(); ++i) {
+        if (asciiLower(a[i]) != asciiLower(b[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool hasFourDigitPrefix(std::string_view name) noexcept {
+    return name.size() > 5u &&
+           isAsciiDigit(name[0]) &&
+           isAsciiDigit(name[1]) &&
+           isAsciiDigit(name[2]) &&
+           isAsciiDigit(name[3]) &&
+           name[4] == '-';
+}
+
+inline bool isSafeMetadataText(std::string_view s) noexcept {
+    if (s.find('\0') != std::string_view::npos) {
+        return false;
+    }
+    for (char c : s) {
+        if (isAsciiControl(c)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline float clamp01(float v) noexcept {
+    if (!(v > 0.f)) return 0.f;
+    if (v > 1.f) return 1.f;
+    return v;
+}
+
+inline float canonicalZero(float v) noexcept {
+    return (v == 0.f) ? 0.f : v;
+}
+
+inline std::uint8_t floatToByte(float v) noexcept {
+    const float c = clamp01(v);
+    const long iv = std::lround(c * 255.f);
+    if (iv < 0L) return 0u;
+    if (iv > 255L) return 255u;
+    return static_cast<std::uint8_t>(iv);
+}
+
+inline float narrowToFloat(double value, const char* msg) {
+    require(std::isfinite(value), msg);
+    require(std::abs(value) <= static_cast<double>((std::numeric_limits<float>::max)()), msg);
+    const float out = static_cast<float>(value);
+    require(std::isfinite(out), msg);
+    return canonicalZero(out);
+}
+
+inline bool isValidAxisConvention(ModelAxisConvention c) noexcept {
+    return c == ModelAxisConvention::YUpIdentity ||
+           c == ModelAxisConvention::ZUpToYUpRotateXNeg90 ||
+           c == ModelAxisConvention::ZUpToYUpSwapYZ;
+}
+
+inline bool isValidGroupVisibilityPolicy(ModelGroupVisibilityPolicy p) noexcept {
+    return p == ModelGroupVisibilityPolicy::AllGroups ||
+           p == ModelGroupVisibilityPolicy::Frame0GroupBytesNonZero;
+}
+
+inline bool isValidExternalSkinPolicy(ExternalSkinOverridePolicy p) noexcept {
+    return p == ExternalSkinOverridePolicy::NeverOverride ||
+           p == ExternalSkinOverridePolicy::SingleGroupOnly ||
+           p == ExternalSkinOverridePolicy::AllUnmatchedGroups;
+}
+
+inline bool isValidInvalidPlacementPolicy(InvalidPlacementPolicy p) noexcept {
+    return p == InvalidPlacementPolicy::Skip ||
+           p == InvalidPlacementPolicy::Reject;
+}
+
+inline bool isValidColorKeyPolicy(ColorKeyPolicy p) noexcept {
+    return p == ColorKeyPolicy::FromStexTagsOnly ||
+           p == ColorKeyPolicy::ApplyDefaultToOpaqueFormats ||
+           p == ColorKeyPolicy::ApplyDefaultToAllFormats;
+}
+
+inline bool isValidPassFilter(ModelPassFilter f) noexcept {
+    return f == ModelPassFilter::All ||
+           f == ModelPassFilter::OpaqueOnly ||
+           f == ModelPassFilter::AlphaTestOnly ||
+           f == ModelPassFilter::OpaqueAndAlphaTest ||
+           f == ModelPassFilter::AlphaBlendOnly;
+}
+
+inline bool matchesPassFilter(ModelRenderPass pass, ModelPassFilter filter) noexcept {
+    switch (filter) {
+        case ModelPassFilter::All:
+            return true;
+        case ModelPassFilter::OpaqueOnly:
+            return pass == ModelRenderPass::Opaque;
+        case ModelPassFilter::AlphaTestOnly:
+            return pass == ModelRenderPass::AlphaTest;
+        case ModelPassFilter::OpaqueAndAlphaTest:
+            return pass == ModelRenderPass::Opaque || pass == ModelRenderPass::AlphaTest;
+        case ModelPassFilter::AlphaBlendOnly:
+            return pass == ModelRenderPass::AlphaBlend;
+    }
+    return false;
+}
+
+inline ModelRenderPass classifyRenderPass(AlphaMode mode) noexcept {
+    switch (mode) {
+        case AlphaMode::Opaque:
+            return ModelRenderPass::Opaque;
+        case AlphaMode::AlphaTest:
+            return ModelRenderPass::AlphaTest;
+        case AlphaMode::AlphaBlend:
+        case AlphaMode::AlphaTestAndBlend:
+            return ModelRenderPass::AlphaBlend;
+    }
+    return ModelRenderPass::Opaque;
+}
+
+// Extracts a safe lowercased basename from an in-memory path or "file;..." reference.
+// Rejects embedded NULs, control chars, traversal segments ("." / ".."), trailing slashes,
+// and non-"file" semicolon schemes. Never touches the filesystem.
+inline std::optional<std::string> extractSafeLowerBasename(std::string_view raw) {
+    if (raw.empty() || !isSafeMetadataText(raw)) {
+        return std::nullopt;
+    }
+    std::string_view body = trimAsciiSpaces(raw);
+    if (body.empty() || equalsIgnoreCaseAscii(body, "none")) {
+        return std::nullopt;
+    }
+    if (startsWithIgnoreCaseAscii(body, "file;")) {
+        body.remove_prefix(5u);
+        body = trimAsciiSpaces(body);
+        if (body.empty() || equalsIgnoreCaseAscii(body, "none")) {
+            return std::nullopt;
+        }
+    }
+    const std::size_t firstSlash = body.find_first_of("/\\");
+    const std::size_t semi = body.find(';');
+    if (semi != std::string_view::npos &&
+        (firstSlash == std::string_view::npos || semi < firstSlash)) {
+        return std::nullopt;
+    }
+    if (body.back() == '/' || body.back() == '\\') {
+        return std::nullopt;
+    }
+
+    std::string lastSegment;
+    std::size_t pos = 0u;
+    while (pos < body.size()) {
+        while (pos < body.size() && (body[pos] == '/' || body[pos] == '\\')) {
+            ++pos;
+        }
+        if (pos >= body.size()) {
+            break;
+        }
+        const std::size_t start = pos;
+        while (pos < body.size() && body[pos] != '/' && body[pos] != '\\') {
+            ++pos;
+        }
+        const std::string_view seg = body.substr(start, pos - start);
+        if (seg == "." || seg == "..") {
+            return std::nullopt;
+        }
+        lastSegment = toLowerAscii(seg);
+    }
+    if (lastSegment.empty()) {
+        return std::nullopt;
+    }
+    return lastSegment;
+}
+
+inline std::string stripExtensionLower(std::string_view lowerFilename, std::string_view lowerExt) {
+    if (endsWithAscii(lowerFilename, lowerExt) && lowerFilename.size() > lowerExt.size()) {
+        return std::string(lowerFilename.substr(0u, lowerFilename.size() - lowerExt.size()));
+    }
+    return std::string(lowerFilename);
+}
+
+inline std::optional<bool> parseStexBoolToken(std::string_view raw) noexcept {
+    if (!isSafeMetadataText(raw)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trimAsciiSpaces(raw);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    const std::string lower = toLowerAscii(trimmed);
+    if (lower == "yes" || lower == "1" || lower == "enable" ||
+        lower == "true" || lower == "t" || lower == "y") {
+        return true;
+    }
+    if (lower == "no" || lower == "0" || lower == "disable" ||
+        lower == "false" || lower == "f" || lower == "n") {
+        return false;
+    }
+    return std::nullopt;
+}
+
+inline std::optional<float> parseStexFloatToken(std::string_view raw) {
+    if (!isSafeMetadataText(raw)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trimAsciiSpaces(raw);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    std::istringstream iss(std::string(trimmed.data(), trimmed.size()));
+    iss.imbue(std::locale::classic());
+    double val = 0.0;
+    iss >> val;
+    if (!iss || !iss.eof() || !std::isfinite(val)) {
+        return std::nullopt;
+    }
+    const float f = static_cast<float>(val);
+    if (!std::isfinite(f)) {
+        return std::nullopt;
+    }
+    return canonicalZero(f);
+}
+
+inline std::optional<std::array<std::uint8_t, 4>> parseRgbOrRgbaTokens(
+    std::string_view raw,
+    bool allowAlpha) {
+    if (!isSafeMetadataText(raw)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trimAsciiSpaces(raw);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+
+    // Optional 0xRRGGBB or #RRGGBB hex form.
+    if ((trimmed.size() == 8u && (trimmed[0] == '0' && (trimmed[1] == 'x' || trimmed[1] == 'X'))) ||
+        (trimmed.size() == 7u && trimmed[0] == '#')) {
+        const std::string_view hex = (trimmed[0] == '#') ? trimmed.substr(1u) : trimmed.substr(2u);
+        std::uint32_t packed = 0u;
+        for (char c : hex) {
+            std::uint32_t nib = 0u;
+            if (c >= '0' && c <= '9') nib = static_cast<std::uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') nib = static_cast<std::uint32_t>(10 + (c - 'a'));
+            else if (c >= 'A' && c <= 'F') nib = static_cast<std::uint32_t>(10 + (c - 'A'));
+            else return std::nullopt;
+            packed = (packed << 4u) | nib;
+        }
+        return std::array<std::uint8_t, 4>{
+            static_cast<std::uint8_t>((packed >> 16u) & 0xFFu),
+            static_cast<std::uint8_t>((packed >> 8u) & 0xFFu),
+            static_cast<std::uint8_t>(packed & 0xFFu),
+            255u,
+        };
+    }
+
+    std::vector<int> comps;
+    comps.reserve(4u);
+    std::size_t pos = 0u;
+    while (pos < trimmed.size()) {
+        while (pos < trimmed.size() &&
+               (trimmed[pos] == ' ' || trimmed[pos] == '\t' || trimmed[pos] == ',')) {
+            ++pos;
+        }
+        if (pos >= trimmed.size()) {
+            break;
+        }
+        const std::size_t start = pos;
+        while (pos < trimmed.size() &&
+               trimmed[pos] != ' ' && trimmed[pos] != '\t' && trimmed[pos] != ',') {
+            if (!isAsciiDigit(trimmed[pos])) {
+                return std::nullopt;
+            }
+            ++pos;
+        }
+        const std::string_view tok = trimmed.substr(start, pos - start);
+        if (tok.empty() || tok.size() > 3u) {
+            return std::nullopt;
+        }
+        int val = 0;
+        for (char ch : tok) {
+            val = val * 10 + (ch - '0');
+        }
+        if (val < 0 || val > 255) {
+            return std::nullopt;
+        }
+        comps.push_back(val);
+        if (comps.size() > 4u) {
+            return std::nullopt;
+        }
+    }
+
+    if (comps.size() == 3u) {
+        return std::array<std::uint8_t, 4>{
+            static_cast<std::uint8_t>(comps[0]),
+            static_cast<std::uint8_t>(comps[1]),
+            static_cast<std::uint8_t>(comps[2]),
+            255u,
+        };
+    }
+    if (allowAlpha && comps.size() == 4u) {
+        return std::array<std::uint8_t, 4>{
+            static_cast<std::uint8_t>(comps[0]),
+            static_cast<std::uint8_t>(comps[1]),
+            static_cast<std::uint8_t>(comps[2]),
+            static_cast<std::uint8_t>(comps[3]),
+        };
+    }
+    return std::nullopt;
+}
+
+inline const std::string* findStexTagCI(const StexTexture& stex, std::string_view key) noexcept {
+    for (const auto& kv : stex.headerTags) {
+        if (equalsIgnoreCaseAscii(kv.first, key)) {
+            return &kv.second;
+        }
+    }
+    for (const auto& kv : stex.descriptorTags) {
+        if (equalsIgnoreCaseAscii(kv.first, key)) {
+            return &kv.second;
+        }
+    }
+    return nullptr;
+}
+
+inline StexAlphaCompareFunc parseStexAlphaFunc(std::string_view raw) noexcept {
+    const std::string lower = toLowerAscii(trimAsciiSpaces(raw));
+    if (lower == "greater" || lower == "gt") return StexAlphaCompareFunc::Greater;
+    if (lower == "greaterequal" || lower == "ge") return StexAlphaCompareFunc::GreaterEqual;
+    if (lower == "notequal" || lower == "ne") return StexAlphaCompareFunc::NotEqual;
+    if (lower == "always") return StexAlphaCompareFunc::Always;
+    if (lower == "never") return StexAlphaCompareFunc::Never;
+    if (lower == "less" || lower == "lt") return StexAlphaCompareFunc::Less;
+    if (lower == "lessequal" || lower == "le") return StexAlphaCompareFunc::LessEqual;
+    if (lower == "equal" || lower == "eq") return StexAlphaCompareFunc::Equal;
+    return StexAlphaCompareFunc::Unspecified;
+}
+
+inline float alphaRefForClipShader(StexAlphaCompareFunc func, float refByte) noexcept {
+    const float clampedByte = maxVal(0.f, minVal(255.f, refByte));
+    switch (func) {
+        case StexAlphaCompareFunc::NotEqual:
+            // D3D7 NotEqual 0 -> pass for alpha >= 1 -> clip(a - 0.5/255).
+            return clamp01((clampedByte + 0.5f) / 255.f);
+        case StexAlphaCompareFunc::Greater:
+        case StexAlphaCompareFunc::Unspecified:
+            // D3D7 Greater ref -> pass for alpha >= ref + 1 -> midpoint (ref + 0.5)/255.
+            return clamp01((clampedByte + 0.5f) / 255.f);
+        case StexAlphaCompareFunc::GreaterEqual:
+            // D3D7 GreaterEqual ref -> pass for alpha >= ref -> midpoint (ref - 0.5)/255.
+            return clamp01(maxVal(0.f, clampedByte - 0.5f) / 255.f);
+        case StexAlphaCompareFunc::Always:
+            return 0.f;
+        case StexAlphaCompareFunc::Never:
+            return 1.f;
+        case StexAlphaCompareFunc::Less:
+        case StexAlphaCompareFunc::LessEqual:
+        case StexAlphaCompareFunc::Equal:
+            return clamp01(clampedByte / 255.f);
+    }
+    return clamp01((clampedByte + 0.5f) / 255.f);
+}
+
+enum class CandidateStatus : std::uint8_t {
+    Resolved = 0,
+    Ambiguous = 1,
+    NotFound = 2,
+};
+
+struct StxLookupResult {
+    CandidateStatus status = CandidateStatus::NotFound;
+    std::optional<std::uint32_t> assetId;
+    bool swappedImageExtension = false;
+    std::string matchedQuery;
+};
+
+inline StxLookupResult resolveStxInIndex(const MaterialIndex& index, std::string_view rawRef) {
+    MaterialResolveOptions opts{};
+    opts.allowUniqueBasename = true;
+    opts.allowUnqualifiedStxExtension = true;
+
+    const MaterialResolution first = index.resolve(rawRef, opts);
+    if (first.resolved()) {
+        return StxLookupResult{CandidateStatus::Resolved, first.textureId, false, std::string(rawRef)};
+    }
+    if (first.status == MaterialResolutionStatus::AmbiguousExactLabel ||
+        first.status == MaterialResolutionStatus::AmbiguousBasename) {
+        return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, false, std::string(rawRef)};
+    }
+    if (first.status != MaterialResolutionStatus::NotFound || first.normalizedBasename.empty()) {
+        return StxLookupResult{CandidateStatus::NotFound, std::nullopt, false, {}};
+    }
+
+    const std::string& base = first.normalizedBasename;
+    if (!endsWithAscii(base, ".stx")) {
+        if (base.find('.') == std::string::npos) {
+            const MaterialResolution byStem = index.resolve(base, opts);
+            if (byStem.resolved()) {
+                return StxLookupResult{CandidateStatus::Resolved, byStem.textureId, false, base};
+            }
+            if (byStem.status == MaterialResolutionStatus::AmbiguousExactLabel ||
+                byStem.status == MaterialResolutionStatus::AmbiguousBasename) {
+                return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, false, base};
+            }
+        } else {
+            static constexpr std::array<std::string_view, 8> kSourceImageExts = {
+                ".tga", ".bmp", ".pcx", ".dds", ".tif", ".tiff", ".png", ".jpg",
+            };
+            for (std::string_view ext : kSourceImageExts) {
+                if (endsWithAscii(base, ext) && base.size() > ext.size()) {
+                    const std::string swapped = base.substr(0u, base.size() - ext.size()) + ".stx";
+                    const MaterialResolution bySwap = index.resolve(swapped, opts);
+                    if (bySwap.resolved()) {
+                        return StxLookupResult{CandidateStatus::Resolved, bySwap.textureId, true, swapped};
+                    }
+                    if (bySwap.status == MaterialResolutionStatus::AmbiguousExactLabel ||
+                        bySwap.status == MaterialResolutionStatus::AmbiguousBasename) {
+                        return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, true, swapped};
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return StxLookupResult{CandidateStatus::NotFound, std::nullopt, false, {}};
+}
+
+struct CatalogKind24Index {
+    struct Entry {
+        CatalogId catalogId = 0u;
+        std::optional<std::uint32_t> resolvedAssetId;
+        bool ambiguousStx = false;
+        std::optional<std::uint32_t> scopedAssetId;
+    };
+
+    std::vector<Entry> items;
+    std::map<std::string, std::vector<std::size_t>> fullKeyMap;
+    std::map<std::string, std::vector<std::size_t>> twoPartKeyMap;
+
+    static void appendUnique(std::vector<std::size_t>& dst, std::size_t idx) {
+        if (std::find(dst.begin(), dst.end(), idx) == dst.end()) {
+            dst.push_back(idx);
+        }
+    }
+
+    static CatalogKind24Index build(const Catalog& catalog,
+                                    const StxTextureCorpus& stxCorpus,
+                                    const ScopedStxSubset* scopedSubset) {
+        CatalogKind24Index out{};
+        for (const auto& kv : catalog.records) {
+            const CatalogId id = kv.first;
+            const CatalogRecord& rec = kv.second;
+            if (rec.className != "SCatalogItem" || rec.kind != 24u) {
+                continue;
+            }
+
+            std::vector<std::string> childStrings;
+            for (CatalogId childId : rec.children) {
+                const auto childIt = catalog.records.find(childId);
+                if (childIt == catalog.records.end() ||
+                    childIt->second.className != "STextureData") {
+                    continue;
+                }
+                for (const std::string& s : childIt->second.strings) {
+                    childStrings.push_back(s);
+                }
+            }
+
+            std::set<std::uint32_t> childIds;
+            std::vector<StxLookupResult> childResults;
+            childResults.reserve(childStrings.size());
+            bool anyAmbig = false;
+            for (const std::string& cs : childStrings) {
+                const StxLookupResult res = resolveStxInIndex(stxCorpus.index, cs);
+                if (res.status == CandidateStatus::Resolved && res.assetId.has_value()) {
+                    childIds.insert(*res.assetId);
+                } else if (res.status == CandidateStatus::Ambiguous) {
+                    anyAmbig = true;
+                }
+                childResults.push_back(res);
+            }
+
+            Entry entry{};
+            entry.catalogId = id;
+            if (childIds.size() == 1u && !anyAmbig) {
+                entry.resolvedAssetId = *childIds.begin();
+            } else if (anyAmbig || childIds.size() > 1u) {
+                entry.ambiguousStx = true;
+                if (scopedSubset != nullptr && scopedSubset->active) {
+                    MaterialResolveOptions scopedOpts{};
+                    scopedOpts.allowUniqueBasename = true;
+                    scopedOpts.allowUnqualifiedStxExtension = true;
+                    std::set<std::uint32_t> scopedIds;
+                    bool anyScopedAmbig = false;
+                    for (const StxLookupResult& r : childResults) {
+                        if (r.status == CandidateStatus::Resolved && r.assetId.has_value()) {
+                            if (scopedSubset->assetIds.find(*r.assetId) != scopedSubset->assetIds.end()) {
+                                scopedIds.insert(*r.assetId);
+                            }
+                        } else if (r.status == CandidateStatus::Ambiguous && !r.matchedQuery.empty()) {
+                            const MaterialResolution sr =
+                                scopedSubset->index.resolve(r.matchedQuery, scopedOpts);
+                            if (sr.resolved()) {
+                                scopedIds.insert(*sr.textureId);
+                            } else if (sr.status == MaterialResolutionStatus::AmbiguousExactLabel ||
+                                       sr.status == MaterialResolutionStatus::AmbiguousBasename) {
+                                anyScopedAmbig = true;
+                            }
+                        }
+                    }
+                    if (scopedIds.size() == 1u && !anyScopedAmbig) {
+                        entry.scopedAssetId = *scopedIds.begin();
+                    }
+                }
+            }
+
+            const std::size_t idx = out.items.size();
+            out.items.push_back(entry);
+
+            if (rec.strings.size() >= 2u &&
+                !rec.strings[0].empty() && !rec.strings[1].empty() &&
+                isSafeMetadataText(rec.strings[0]) && isSafeMetadataText(rec.strings[1])) {
+                const std::string suffix = "-" + std::to_string(rec.kind) + "-0";
+                if (rec.strings.size() >= 3u && isSafeMetadataText(rec.strings[2])) {
+                    const std::string fullKey = toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + suffix);
+                    appendUnique(out.fullKeyMap[fullKey], idx);
+                    if (!rec.strings[2].empty()) {
+                        const std::string twoPartKey = toLowerAscii(
+                            rec.strings[0] + "-" + rec.strings[1] + "-" + suffix);
+                        appendUnique(out.twoPartKeyMap[twoPartKey], idx);
+                    }
+                } else if (rec.strings.size() == 2u) {
+                    const std::string fullKey = toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + suffix);
+                    appendUnique(out.fullKeyMap[fullKey], idx);
+                }
+            }
+        }
+        return out;
+    }
+
+    StxLookupResult resolve(std::string_view rawRef) const {
+        if (rawRef.empty() || !isSafeMetadataText(rawRef)) {
+            return {};
+        }
+        const std::string_view trimmed = trimAsciiSpaces(rawRef);
+        if (trimmed.empty()) {
+            return {};
+        }
+        const std::string key = toLowerAscii(trimmed);
+
+        auto evalCandidates = [&](const std::vector<std::size_t>& cands) -> StxLookupResult {
+            if (cands.empty()) {
+                return {};
+            }
+            if (cands.size() > 1u) {
+                return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, false, key};
+            }
+            const Entry& e = items[cands[0]];
+            if (e.resolvedAssetId.has_value()) {
+                return StxLookupResult{CandidateStatus::Resolved, e.resolvedAssetId, false, key};
+            }
+            if (e.ambiguousStx && e.scopedAssetId.has_value()) {
+                return StxLookupResult{CandidateStatus::Resolved, e.scopedAssetId, false, key};
+            }
+            if (e.ambiguousStx) {
+                return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, false, key};
+            }
+            return StxLookupResult{CandidateStatus::NotFound, std::nullopt, false, key};
+        };
+
+        if (const auto it = fullKeyMap.find(key); it != fullKeyMap.end()) {
+            return evalCandidates(it->second);
+        }
+        if (const auto it = twoPartKeyMap.find(key); it != twoPartKeyMap.end()) {
+            return evalCandidates(it->second);
+        }
+        return {};
+    }
+};
+
+struct ModelLookupResult {
+    CandidateStatus status = CandidateStatus::NotFound;
+    std::optional<std::uint32_t> modelId;
+};
+
+inline ModelLookupResult resolveSsmInCorpus(const SsmModelCorpus& corpus, std::string_view rawRef) {
+    const std::optional<std::string> base = extractSafeLowerBasename(rawRef);
+    if (!base.has_value()) {
+        return {};
+    }
+    const std::string& lowerBase = *base;
+
+    if (endsWithAscii(lowerBase, ".ssm")) {
+        const auto it = corpus.filenameMap.find(lowerBase);
+        if (it == corpus.filenameMap.end()) {
+            return {};
+        }
+        if (it->second.size() == 1u) {
+            return ModelLookupResult{CandidateStatus::Resolved, corpus.entries[it->second[0]].modelId};
+        }
+        return ModelLookupResult{CandidateStatus::Ambiguous, std::nullopt};
+    }
+
+    // Bare stem match (e.g. "pine01" -> "pine01.ssm").
+    const auto stemIt = corpus.stemMap.find(lowerBase);
+    if (stemIt != corpus.stemMap.end()) {
+        if (stemIt->second.size() == 1u) {
+            return ModelLookupResult{CandidateStatus::Resolved, corpus.entries[stemIt->second[0]].modelId};
+        }
+        return ModelLookupResult{CandidateStatus::Ambiguous, std::nullopt};
+    }
+
+    const std::string withExt = lowerBase + ".ssm";
+    const auto fnIt = corpus.filenameMap.find(withExt);
+    if (fnIt != corpus.filenameMap.end()) {
+        if (fnIt->second.size() == 1u) {
+            return ModelLookupResult{CandidateStatus::Resolved, corpus.entries[fnIt->second[0]].modelId};
+        }
+        return ModelLookupResult{CandidateStatus::Ambiguous, std::nullopt};
+    }
+    return {};
+}
+
+inline std::string stripOptionalSsmPrefixLower(std::string_view raw) {
+    std::string lower = toLowerAscii(trimAsciiSpaces(raw));
+    if (lower.size() >= 4u && lower.compare(0u, 4u, "ssm:") == 0) {
+        lower.erase(0u, 4u);
+    }
+    return lower;
+}
+
+inline bool isExplicitSsmBasenameLower(std::string_view lowerBase) noexcept {
+    return lowerBase.size() > 4u && endsWithAscii(lowerBase, ".ssm");
+}
+
+using Kind22ContainerMap = std::unordered_map<std::string, std::vector<const CatalogRecord*>>;
+
+inline Kind22ContainerMap buildKind22ContainerMap(const Catalog& catalog) {
+    Kind22ContainerMap out;
+    for (const auto& kv : catalog.records) {
+        const CatalogRecord& rec = kv.second;
+        if (rec.className != "SCatalogItem" || rec.kind != 22u || rec.strings.size() < 3u ||
+            !isSafeMetadataText(rec.strings[0]) || !isSafeMetadataText(rec.strings[1]) ||
+            !isSafeMetadataText(rec.strings[2])) {
+            continue;
+        }
+        const std::string depKey = toLowerAscii(
+            rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + "-22-0");
+        out[depKey].push_back(&rec);
+    }
+    return out;
+}
+
+struct CatalogModelFrameResolution {
+    bool matchedAnyTargetContainer = false;
+    bool matchedAnyFrameFinder = false;
+    std::set<std::string> targetSsmBasenames;
+    std::set<std::uint32_t> resolvedModelIds;
+    bool ambiguousInCorpus = false;
+};
+
+// Evaluates a catalog item's SModelFrame -> kind-22 SFileFinder -> .ssm links without
+// falling back to sibling entries or bare-stem guesses.
+inline CatalogModelFrameResolution resolveCatalogRecordModelFrameSsm(
+    const Catalog& catalog,
+    const CatalogRecord& rec,
+    const SsmModelCorpus& modelCorpus,
+    const Kind22ContainerMap& kind22ByKey) {
+    CatalogModelFrameResolution out{};
+    for (CatalogId childId : rec.children) {
+        const auto childIt = catalog.records.find(childId);
+        if (childIt == catalog.records.end()) {
+            continue;
+        }
+        const CatalogRecord& child = childIt->second;
+        if (child.className != "SModelFrame" || child.strings.size() < 2u ||
+            !isSafeMetadataText(child.strings[0]) || !isSafeMetadataText(child.strings[1])) {
+            continue;
+        }
+        const std::string targetContainer = toLowerAscii(trimAsciiSpaces(child.strings[0]));
+        const std::string targetFinder = stripOptionalSsmPrefixLower(child.strings[1]);
+        if (targetFinder.empty()) {
+            continue;
+        }
+
+        auto inspectKind22 = [&](const CatalogRecord& dep) -> bool {
+            if (dep.className != "SCatalogItem" || dep.kind != 22u || dep.strings.size() < 3u ||
+                !isSafeMetadataText(dep.strings[0]) || !isSafeMetadataText(dep.strings[1]) ||
+                !isSafeMetadataText(dep.strings[2])) {
+                return false;
+            }
+            const std::string depKey = toLowerAscii(
+                dep.strings[0] + "-" + dep.strings[1] + "-" + dep.strings[2] + "-22-0");
+            if (!targetContainer.empty() && depKey != targetContainer) {
+                return false;
+            }
+            out.matchedAnyTargetContainer = true;
+            for (CatalogId ffId : dep.children) {
+                const auto ffIt = catalog.records.find(ffId);
+                if (ffIt == catalog.records.end() ||
+                    ffIt->second.className != "SFileFinder" ||
+                    ffIt->second.strings.size() < 2u ||
+                    !isSafeMetadataText(ffIt->second.strings[0]) ||
+                    !isSafeMetadataText(ffIt->second.strings[1])) {
+                    continue;
+                }
+                if (stripOptionalSsmPrefixLower(ffIt->second.strings[0]) != targetFinder) {
+                    continue;
+                }
+                const auto lowerBase = extractSafeLowerBasename(ffIt->second.strings[1]);
+                if (!lowerBase.has_value() || !isExplicitSsmBasenameLower(*lowerBase)) {
+                    continue;
+                }
+                out.matchedAnyFrameFinder = true;
+                out.targetSsmBasenames.insert(*lowerBase);
+                const ModelLookupResult r = resolveSsmInCorpus(modelCorpus, *lowerBase);
+                if (r.status == CandidateStatus::Ambiguous) {
+                    out.ambiguousInCorpus = true;
+                } else if (r.status == CandidateStatus::Resolved && r.modelId.has_value()) {
+                    out.resolvedModelIds.insert(*r.modelId);
+                }
+            }
+            return true;
+        };
+
+        bool matchedTargetContainerInDeps = false;
+        for (CatalogId depId : rec.dependencies) {
+            const auto depIt = catalog.records.find(depId);
+            if (depIt != catalog.records.end() && depIt->second.kind == 22u) {
+                if (inspectKind22(depIt->second)) {
+                    matchedTargetContainerInDeps = true;
+                }
+            }
+        }
+        if (!matchedTargetContainerInDeps && !targetContainer.empty()) {
+            const auto mapIt = kind22ByKey.find(targetContainer);
+            if (mapIt != kind22ByKey.end()) {
+                for (const CatalogRecord* depPtr : mapIt->second) {
+                    if (depPtr != nullptr) {
+                        inspectKind22(*depPtr);
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+struct CatalogModelIndex {
+    struct Entry {
+        CatalogId catalogId = 0u;
+        std::optional<std::uint32_t> resolvedModelId;
+        bool ambiguousModel = false;
+    };
+
+    std::vector<Entry> items;
+    std::map<std::string, std::vector<std::size_t>> compositeKeyMap;
+    std::map<std::string, std::vector<std::size_t>> labelKeyMap;
+
+    static void appendUnique(std::vector<std::size_t>& dst, std::size_t idx) {
+        if (std::find(dst.begin(), dst.end(), idx) == dst.end()) {
+            dst.push_back(idx);
+        }
+    }
+
+    static CatalogModelIndex build(const Catalog& catalog, const SsmModelCorpus& modelCorpus) {
+        CatalogModelIndex out{};
+        const Kind22ContainerMap kind22ByKey = buildKind22ContainerMap(catalog);
+        for (const auto& kv : catalog.records) {
+            const CatalogId id = kv.first;
+            const CatalogRecord& rec = kv.second;
+            if (rec.className != "SCatalogItem") {
+                continue;
+            }
+            if (rec.kind != 19u && rec.kind != 3u && rec.kind != 17u && rec.kind != 1u) {
+                continue;
+            }
+
+            // Tier 0 (verified Dino.cat kind-19 link chain): match each SModelFrame child's
+            // (containerKey, finderKey) pair directly against the targeted kind-22 container's
+            // matching SFileFinder child so shared containers (ModelFiles-Ambient--22-0,
+            // ModelFiles-Trophies--22-0) never poison a unique item with sibling .ssm files,
+            // and explicit missing targets never fall through to legacy scans or substitutions.
+            const CatalogModelFrameResolution frameRes =
+                resolveCatalogRecordModelFrameSsm(catalog, rec, modelCorpus, kind22ByKey);
+
+            Entry entry{};
+            entry.catalogId = id;
+            if (frameRes.matchedAnyFrameFinder) {
+                if (frameRes.targetSsmBasenames.size() > 1u ||
+                    frameRes.resolvedModelIds.size() > 1u ||
+                    frameRes.ambiguousInCorpus) {
+                    entry.ambiguousModel = true;
+                } else if (frameRes.resolvedModelIds.size() == 1u) {
+                    entry.resolvedModelId = *frameRes.resolvedModelIds.begin();
+                }
+                // Explicit SModelFrame -> SFileFinder .ssm absent from modelCorpus: stay NotFound.
+            } else if (frameRes.matchedAnyTargetContainer) {
+                // Explicit SModelFrame targeted an existing kind-22 container without a matching
+                // SFileFinder entry: stay NotFound rather than substituting sibling files.
+            } else {
+                std::vector<std::string> candidateStrings;
+                for (std::size_t s = 0u; s < rec.strings.size(); ++s) {
+                    if (!rec.strings[s].empty() && isSafeMetadataText(rec.strings[s])) {
+                        candidateStrings.push_back(rec.strings[s]);
+                    }
+                }
+                for (CatalogId childId : rec.children) {
+                    const auto childIt = catalog.records.find(childId);
+                    if (childIt == catalog.records.end()) {
+                        continue;
+                    }
+                    const CatalogRecord& child = childIt->second;
+                    if (child.className != "SModelFrame" &&
+                        child.className != "SFrame" &&
+                        child.className != "SFileFinder") {
+                        continue;
+                    }
+                    for (const std::string& cs : child.strings) {
+                        if (!cs.empty() && isSafeMetadataText(cs)) {
+                            candidateStrings.push_back(cs);
+                        }
+                    }
+                }
+                for (CatalogId depId : rec.dependencies) {
+                    const auto depIt = catalog.records.find(depId);
+                    if (depIt == catalog.records.end() || depIt->second.kind != 22u) {
+                        continue;
+                    }
+                    for (CatalogId ffId : depIt->second.children) {
+                        const auto ffIt = catalog.records.find(ffId);
+                        if (ffIt == catalog.records.end() || ffIt->second.className != "SFileFinder") {
+                            continue;
+                        }
+                        for (const std::string& fsStr : ffIt->second.strings) {
+                            if (!fsStr.empty() && isSafeMetadataText(fsStr)) {
+                                candidateStrings.push_back(fsStr);
+                            }
+                        }
+                    }
+                }
+
+                std::set<std::string> explicitSsmTargets;
+                std::set<std::uint32_t> explicitSsmIds;
+                std::set<std::uint32_t> stemIds;
+                bool anyExplicitAmbig = false;
+                bool anyStemAmbig = false;
+                for (const std::string& cand : candidateStrings) {
+                    const std::optional<std::string> lowerBase = extractSafeLowerBasename(cand);
+                    if (!lowerBase.has_value()) {
+                        continue;
+                    }
+                    const bool isExplicitSsm = isExplicitSsmBasenameLower(*lowerBase);
+                    if (isExplicitSsm) {
+                        explicitSsmTargets.insert(*lowerBase);
+                    }
+                    const ModelLookupResult r = resolveSsmInCorpus(modelCorpus, cand);
+                    if (r.status == CandidateStatus::Ambiguous) {
+                        if (isExplicitSsm) {
+                            anyExplicitAmbig = true;
+                        } else {
+                            anyStemAmbig = true;
+                        }
+                    } else if (r.status == CandidateStatus::Resolved && r.modelId.has_value()) {
+                        if (isExplicitSsm) {
+                            explicitSsmIds.insert(*r.modelId);
+                        } else {
+                            stemIds.insert(*r.modelId);
+                        }
+                    }
+                }
+
+                if (!explicitSsmTargets.empty()) {
+                    if (explicitSsmTargets.size() > 1u ||
+                        explicitSsmIds.size() > 1u ||
+                        anyExplicitAmbig) {
+                        entry.ambiguousModel = true;
+                    } else if (explicitSsmIds.size() == 1u) {
+                        entry.resolvedModelId = *explicitSsmIds.begin();
+                    }
+                    // Explicit .ssm reference missing from modelCorpus: stay NotFound (no stem substitution).
+                } else if (anyStemAmbig || stemIds.size() > 1u) {
+                    entry.ambiguousModel = true;
+                } else if (stemIds.size() == 1u) {
+                    entry.resolvedModelId = *stemIds.begin();
+                }
+            }
+
+            const std::size_t idx = out.items.size();
+            out.items.push_back(entry);
+
+            if (rec.strings.size() >= 2u &&
+                !rec.strings[0].empty() && !rec.strings[1].empty() &&
+                isSafeMetadataText(rec.strings[0]) && isSafeMetadataText(rec.strings[1])) {
+                const std::string suffix = "-" + std::to_string(rec.kind) + "-0";
+                if (rec.strings.size() >= 3u && isSafeMetadataText(rec.strings[2])) {
+                    appendUnique(
+                        out.compositeKeyMap[toLowerAscii(
+                            rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + suffix)],
+                        idx);
+                    if (!rec.strings[2].empty()) {
+                        appendUnique(
+                            out.compositeKeyMap[toLowerAscii(
+                                rec.strings[0] + "-" + rec.strings[1] + "-" + suffix)],
+                            idx);
+                    }
+                } else {
+                    appendUnique(
+                        out.compositeKeyMap[toLowerAscii(
+                            rec.strings[0] + "-" + rec.strings[1] + "-" + suffix)],
+                        idx);
+                }
+                appendUnique(out.labelKeyMap[toLowerAscii(rec.strings[0] + "-" + rec.strings[1])], idx);
+                appendUnique(out.labelKeyMap[toLowerAscii(rec.strings[1])], idx);
+            }
+        }
+        return out;
+    }
+
+    ModelLookupResult resolve(std::string_view rawRef) const {
+        if (rawRef.empty() || !isSafeMetadataText(rawRef)) {
+            return {};
+        }
+        const std::string_view trimmed = trimAsciiSpaces(rawRef);
+        if (trimmed.empty()) {
+            return {};
+        }
+        const std::string key = toLowerAscii(trimmed);
+
+        auto evalCandidates = [&](const std::vector<std::size_t>& cands) -> ModelLookupResult {
+            if (cands.empty()) {
+                return {};
+            }
+            if (cands.size() > 1u) {
+                return ModelLookupResult{CandidateStatus::Ambiguous, std::nullopt};
+            }
+            const Entry& e = items[cands[0]];
+            if (e.resolvedModelId.has_value()) {
+                return ModelLookupResult{CandidateStatus::Resolved, e.resolvedModelId};
+            }
+            if (e.ambiguousModel) {
+                return ModelLookupResult{CandidateStatus::Ambiguous, std::nullopt};
+            }
+            return ModelLookupResult{CandidateStatus::NotFound, std::nullopt};
+        };
+
+        if (const auto it = compositeKeyMap.find(key); it != compositeKeyMap.end()) {
+            return evalCandidates(it->second);
+        }
+        if (const auto it = labelKeyMap.find(key); it != labelKeyMap.end()) {
+            return evalCandidates(it->second);
+        }
+        return {};
+    }
+};
+
+struct TextureRequestKey {
+    ModelTextureKind kind = ModelTextureKind::StexFile;
+    std::uint32_t stxAssetId = 0u;
+    ColorKeySpec colorKey{};
+    std::array<std::uint8_t, 4> solidRgba{255u, 255u, 255u, 255u};
+    bool expand5551BinaryAlpha = true;
+    bool applyFogViewLift = false;
+    std::uint32_t fogLiftGainBits = 0u;
+
+    bool operator<(const TextureRequestKey& rhs) const noexcept {
+        if (kind != rhs.kind) return kind < rhs.kind;
+        if (stxAssetId != rhs.stxAssetId) return stxAssetId < rhs.stxAssetId;
+        if (solidRgba != rhs.solidRgba) return solidRgba < rhs.solidRgba;
+        if (expand5551BinaryAlpha != rhs.expand5551BinaryAlpha) {
+            return expand5551BinaryAlpha < rhs.expand5551BinaryAlpha;
+        }
+        if (applyFogViewLift != rhs.applyFogViewLift) return applyFogViewLift < rhs.applyFogViewLift;
+        if (fogLiftGainBits != rhs.fogLiftGainBits) return fogLiftGainBits < rhs.fogLiftGainBits;
+        if (colorKey.enabled != rhs.colorKey.enabled) return colorKey.enabled < rhs.colorKey.enabled;
+        if (!colorKey.enabled) return false;
+        if (colorKey.rgb != rhs.colorKey.rgb) return colorKey.rgb < rhs.colorKey.rgb;
+        if (colorKey.tolerance != rhs.colorKey.tolerance) return colorKey.tolerance < rhs.colorKey.tolerance;
+        if (colorKey.applyToAllMips != rhs.colorKey.applyToAllMips) {
+            return colorKey.applyToAllMips < rhs.colorKey.applyToAllMips;
+        }
+        if (colorKey.promoteOpaqueToAlphaTest != rhs.colorKey.promoteOpaqueToAlphaTest) {
+            return colorKey.promoteOpaqueToAlphaTest < rhs.colorKey.promoteOpaqueToAlphaTest;
+        }
+        return colorKey.bleedRgbIntoKeyedPixels < rhs.colorKey.bleedRgbIntoKeyedPixels;
+    }
+};
+
+inline std::uint32_t floatBits(float v) noexcept {
+    std::uint32_t bits = 0u;
+    std::memcpy(&bits, &v, sizeof bits);
+    return bits;
+}
+
+inline bool pixelMatchesColorKey(std::uint8_t r,
+                                 std::uint8_t g,
+                                 std::uint8_t b,
+                                 const ColorKeySpec& key) noexcept {
+    const int dr = std::abs(static_cast<int>(r) - static_cast<int>(key.rgb[0]));
+    const int dg = std::abs(static_cast<int>(g) - static_cast<int>(key.rgb[1]));
+    const int db = std::abs(static_cast<int>(b) - static_cast<int>(key.rgb[2]));
+    const int tol = static_cast<int>(key.tolerance);
+    return dr <= tol && dg <= tol && db <= tol;
+}
+
+inline void applySoftShoulderLift(TextureUploadPlan& plan, float gain) noexcept {
+    if (!std::isfinite(gain) || !(gain > 0.f) || gain == 1.f) {
+        return;
+    }
+    std::array<std::uint8_t, 256> lut{};
+    const float gainMinusOne = gain - 1.f;
+    for (std::size_t i = 0u; i < lut.size(); ++i) {
+        const float x = static_cast<float>(i) / 255.f;
+        const float denom = 1.f + gainMinusOne * x;
+        const float lifted = (denom > 0.f) ? ((gain * x) / denom) : x;
+        lut[i] = floatToByte(lifted);
+    }
+    for (auto& lvl : plan.levels) {
+        for (std::size_t p = 0u; p + 3u < lvl.rgba.size(); p += 4u) {
+            lvl.rgba[p + 0u] = lut[lvl.rgba[p + 0u]];
+            lvl.rgba[p + 1u] = lut[lvl.rgba[p + 1u]];
+            lvl.rgba[p + 2u] = lut[lvl.rgba[p + 2u]];
+        }
+    }
+}
+
+inline void maybeExpand5551BinaryAlpha(TextureUploadPlan& plan) noexcept {
+    if (plan.alphaSemantics != StexAlphaSemantics::MaskByte5551) {
+        return;
+    }
+    std::uint8_t maxAlpha = 0u;
+    for (const auto& lvl : plan.levels) {
+        for (std::size_t p = 3u; p < lvl.rgba.size(); p += 4u) {
+            if (lvl.rgba[p] > maxAlpha) {
+                maxAlpha = lvl.rgba[p];
+            }
+        }
+    }
+    if (maxAlpha != 1u) {
+        return;
+    }
+    for (auto& lvl : plan.levels) {
+        for (std::size_t p = 3u; p < lvl.rgba.size(); p += 4u) {
+            lvl.rgba[p] = (lvl.rgba[p] >= 1u) ? 255u : 0u;
+        }
+    }
+}
+
+struct Vec3d {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+inline double dot3d(Vec3d a, Vec3d b) noexcept {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+inline Vec3d cross3d(Vec3d a, Vec3d b) noexcept {
+    return Vec3d{
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x,
+    };
+}
+
+inline Vec3d normalize3d(Vec3d v, Vec3d fallback) noexcept {
+    const double lenSq = dot3d(v, v);
+    if (!std::isfinite(lenSq) || !(lenSq > 1e-24)) {
+        return fallback;
+    }
+    const double len = std::sqrt(lenSq);
+    if (!std::isfinite(len) || !(len > 1e-12)) {
+        return fallback;
+    }
+    return Vec3d{v.x / len, v.y / len, v.z / len};
+}
+
+} // namespace placed_models
+} // namespace detail
+
+// ---------------------------------------------------------------------------
+// 1. Explicit Scratch Corpus Scanning (SSM Models and STX Textures)
+// ---------------------------------------------------------------------------
+
+// Enumerates regular non-symlink .ssm files directly inside an explicit private scratch
+// directory (never searching upward or reading from a game installation).
+inline SsmModelCorpus scanFlatSsmFolder(const fs::path& modelDir) {
+    std::error_code ec;
+    const fs::file_status dirStatus = fs::symlink_status(modelDir, ec);
+    require(!ec && !fs::is_symlink(dirStatus) && fs::is_directory(dirStatus),
+            "SSM model directory does not exist, is a symlink, or is not a directory");
+
+    struct DiscoveredFile {
+        fs::path path;
+        std::string filename;
+        std::string lowerFilename;
+    };
+    std::vector<DiscoveredFile> files;
+
+    for (const auto& entry : fs::directory_iterator(modelDir, ec)) {
+        require(!ec, "failed while enumerating SSM model directory");
+        std::error_code fileEc;
+        const fs::file_status st = fs::symlink_status(entry.path(), fileEc);
+        if (fileEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        const std::string lower = detail::placed_models::toLowerAscii(filename);
+        if (!detail::placed_models::endsWithAscii(lower, ".ssm")) {
+            continue;
+        }
+        files.push_back(DiscoveredFile{entry.path(), filename, lower});
+    }
+    require(!ec, "failed to finish enumerating SSM model directory");
+
+    std::sort(files.begin(), files.end(), [](const DiscoveredFile& a, const DiscoveredFile& b) {
+        if (a.lowerFilename != b.lowerFilename) {
+            return a.lowerFilename < b.lowerFilename;
+        }
+        return a.filename < b.filename;
+    });
+
+    SsmModelCorpus corpus{};
+    corpus.entries.reserve(files.size());
+    for (std::size_t i = 0u; i < files.size(); ++i) {
+        const auto& f = files[i];
+        const bool prefixed = detail::placed_models::hasFourDigitPrefix(f.filename);
+        const std::string label = prefixed ? f.filename.substr(5u) : f.filename;
+        const std::string normFile = detail::placed_models::toLowerAscii(label);
+        const std::string normStem = detail::placed_models::stripExtensionLower(normFile, ".ssm");
+        const std::uint32_t modelId = static_cast<std::uint32_t>(i + 1u);
+        if (prefixed) {
+            ++corpus.prefixedCount;
+        }
+        const std::size_t idx = corpus.entries.size();
+        corpus.idToEntry.emplace(modelId, idx);
+        corpus.filenameMap[normFile].push_back(idx);
+        if (!normStem.empty()) {
+            corpus.stemMap[normStem].push_back(idx);
+        }
+        corpus.entries.push_back(SsmCorpusEntry{
+            modelId,
+            f.path,
+            f.filename,
+            label,
+            normFile,
+            normStem,
+            prefixed,
+        });
+    }
+    return corpus;
+}
+
+// Enumerates regular non-symlink .stx files directly inside an explicit private scratch
+// directory into a reusable MaterialIndex-backed STX corpus.
+inline StxTextureCorpus scanFlatStxTextureFolder(const fs::path& stxDir) {
+    std::error_code ec;
+    const fs::file_status dirStatus = fs::symlink_status(stxDir, ec);
+    require(!ec && !fs::is_symlink(dirStatus) && fs::is_directory(dirStatus),
+            "STX texture directory does not exist, is a symlink, or is not a directory");
+
+    struct DiscoveredFile {
+        fs::path path;
+        std::string filename;
+        std::string lowerFilename;
+    };
+    std::vector<DiscoveredFile> files;
+
+    for (const auto& entry : fs::directory_iterator(stxDir, ec)) {
+        require(!ec, "failed while enumerating STX directory");
+        std::error_code fileEc;
+        const fs::file_status st = fs::symlink_status(entry.path(), fileEc);
+        if (fileEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        const std::string lower = detail::placed_models::toLowerAscii(filename);
+        if (!detail::placed_models::endsWithAscii(lower, ".stx")) {
+            continue;
+        }
+        files.push_back(DiscoveredFile{entry.path(), filename, lower});
+    }
+    require(!ec, "failed to finish enumerating STX directory");
+
+    std::sort(files.begin(), files.end(), [](const DiscoveredFile& a, const DiscoveredFile& b) {
+        if (a.lowerFilename != b.lowerFilename) {
+            return a.lowerFilename < b.lowerFilename;
+        }
+        return a.filename < b.filename;
+    });
+
+    StxTextureCorpus corpus{};
+    corpus.entries.reserve(files.size());
+    for (std::size_t i = 0u; i < files.size(); ++i) {
+        const auto& f = files[i];
+        const bool prefixed = detail::placed_models::hasFourDigitPrefix(f.filename);
+        const std::string label = prefixed ? f.filename.substr(5u) : f.filename;
+        const std::uint32_t assetId = static_cast<std::uint32_t>(i + 1u);
+        try {
+            corpus.addEntry(assetId, f.path, f.filename, label, prefixed);
+        } catch (const std::exception&) {
+            ++corpus.skippedInvalidLabel;
+        }
+    }
+    return corpus;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Transforms (Affine Row-Major World Matrices for Frame 0 Placements)
+// ---------------------------------------------------------------------------
+
+// Builds the axis-conversion basis matrix converting SSM local vertices into Y-up world space.
+inline Matrix makeModelAxisBasisMatrix(ModelAxisConvention convention) {
+    require(detail::placed_models::isValidAxisConvention(convention),
+            "invalid ModelAxisConvention");
+    switch (convention) {
+        case ModelAxisConvention::YUpIdentity:
+            return identityMatrix();
+        case ModelAxisConvention::ZUpToYUpRotateXNeg90:
+            // [x, y, z, 1] * M = [x, z, -y, 1] (det = +1)
+            return Matrix{{
+                {1.f, 0.f,  0.f, 0.f},
+                {0.f, 0.f, -1.f, 0.f},
+                {0.f, 1.f,  0.f, 0.f},
+                {0.f, 0.f,  0.f, 1.f},
+            }};
+        case ModelAxisConvention::ZUpToYUpSwapYZ:
+            // [x, y, z, 1] * M = [x, z, y, 1] (det = -1)
+            return Matrix{{
+                {1.f, 0.f, 0.f, 0.f},
+                {0.f, 0.f, 1.f, 0.f},
+                {0.f, 1.f, 0.f, 0.f},
+                {0.f, 0.f, 0.f, 1.f},
+            }};
+    }
+    return identityMatrix();
+}
+
+// Computes the axis-aligned bounding box of frame 0 after applying axisConvention (unscaled).
+inline Bounds computeFrame0OrientedBounds(const Model& model, ModelAxisConvention axisConvention) {
+    require(!model.frames.empty() && !model.frames[0].empty(),
+            "model frame 0 is empty");
+    const Matrix basis = makeModelAxisBasisMatrix(axisConvention);
+    std::vector<Point> oriented;
+    oriented.reserve(model.frames[0].size());
+    for (const Point& p : model.frames[0]) {
+        require(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z),
+                "non-finite frame 0 model vertex");
+        oriented.push_back(transformPoint(p, basis));
+    }
+    const ModelBounds mb = computeModelBounds({std::move(oriented)});
+    return mb.overall;
+}
+
+// Builds a validated affine row-major world matrix for one placement:
+//   M_world = M_axis * M_scale * M_groundShiftY * M_rotY(yaw * yawSign) * M_translate(x, y, z)
+// Evaluated in double precision with checked narrowing to float32. Column 3 is strictly
+// {0, 0, 0, 1} to satisfy D3D11Renderer::isAffineRowMajorMatrix.
+inline Matrix makePlacementWorldMatrix(const PlacedModelSpec& placement,
+                                       const ModelTransformOptions& options = {},
+                                       const Bounds* frame0OrientedBounds = nullptr) {
+    require(detail::placed_models::isValidAxisConvention(options.axisConvention),
+            "invalid ModelAxisConvention");
+    require(std::isfinite(placement.x) && std::isfinite(placement.y) && std::isfinite(placement.z),
+            "non-finite placement translation");
+    require(std::isfinite(placement.yawRadians), "non-finite placement yawRadians");
+    require(std::isfinite(placement.scale) && placement.scale > 0.f,
+            "placement scale must be finite and positive");
+    require(std::isfinite(options.modelUnitScale) && options.modelUnitScale > 0.f,
+            "modelUnitScale must be finite and positive");
+    require(std::isfinite(options.yawSign) && options.yawSign != 0.f,
+            "yawSign must be finite and non-zero");
+
+    const double effectiveScale =
+        static_cast<double>(placement.scale) * static_cast<double>(options.modelUnitScale);
+    require(std::isfinite(effectiveScale) && effectiveScale > 0.0,
+            "effective placement scale overflow");
+
+    const double yaw = static_cast<double>(placement.yawRadians) * static_cast<double>(options.yawSign);
+    const double c = std::cos(yaw);
+    const double s = std::sin(yaw);
+    require(std::isfinite(c) && std::isfinite(s), "non-finite placement yaw trig");
+
+    double groundShiftY = 0.0;
+    if (options.groundBaseToPlacementY && frame0OrientedBounds != nullptr) {
+        require(std::isfinite(frame0OrientedBounds->min.y), "non-finite frame 0 bounds");
+        groundShiftY = -static_cast<double>(frame0OrientedBounds->min.y) * effectiveScale;
+    }
+
+    // Basis * Scale * RotY in double precision (row-vector convention):
+    //   RotY(yaw) = [ c, 0, -s;  0, 1, 0;  s, 0, c ]
+    //   [x, y, z] * RotY = [x*c + z*s, y, -x*s + z*c]
+    std::array<std::array<double, 3>, 3> basis{};
+    switch (options.axisConvention) {
+        case ModelAxisConvention::YUpIdentity:
+            basis = {{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+            break;
+        case ModelAxisConvention::ZUpToYUpRotateXNeg90:
+            basis = {{{1.0, 0.0, 0.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}}};
+            break;
+        case ModelAxisConvention::ZUpToYUpSwapYZ:
+            basis = {{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}}};
+            break;
+    }
+
+    const std::array<std::array<double, 3>, 3> rotY{{
+        {c,   0.0, -s},
+        {0.0, 1.0, 0.0},
+        {s,   0.0,  c},
+    }};
+
+    Matrix world = identityMatrix();
+    for (std::size_t r = 0u; r < 3u; ++r) {
+        for (std::size_t col = 0u; col < 3u; ++col) {
+            const double m = (basis[r][0] * rotY[0][col] +
+                              basis[r][1] * rotY[1][col] +
+                              basis[r][2] * rotY[2][col]) * effectiveScale;
+            world[r][col] = detail::placed_models::narrowToFloat(m, "world matrix overflow");
+        }
+        world[r][3] = 0.f;
+    }
+    world[3][0] = detail::placed_models::narrowToFloat(
+        static_cast<double>(placement.x), "world matrix tx overflow");
+    world[3][1] = detail::placed_models::narrowToFloat(
+        static_cast<double>(placement.y) + groundShiftY, "world matrix ty overflow");
+    world[3][2] = detail::placed_models::narrowToFloat(
+        static_cast<double>(placement.z), "world matrix tz overflow");
+    world[3][3] = 1.f;
+    validateMatrix(world, "non-finite placement world matrix");
+    return world;
+}
+
+// ---------------------------------------------------------------------------
+// 3. STEX Material Metadata, Alpha State, Color Keys, and Upload Plans
+// ---------------------------------------------------------------------------
+
+// Parses solid color material strings using the "color;R,G,B[,A]" or "color;R G B" scheme.
+inline bool tryParseColorSchemeMaterial(std::string_view rawRef,
+                                        std::array<std::uint8_t, 4>& outRgba) {
+    if (rawRef.empty() || !detail::placed_models::isSafeMetadataText(rawRef)) {
+        return false;
+    }
+    const std::string_view trimmed = detail::placed_models::trimAsciiSpaces(rawRef);
+    if (!detail::placed_models::startsWithIgnoreCaseAscii(trimmed, "color;")) {
+        return false;
+    }
+    const std::optional<std::array<std::uint8_t, 4>> parsed =
+        detail::placed_models::parseRgbOrRgbaTokens(trimmed.substr(6u), true);
+    if (!parsed.has_value()) {
+        return false;
+    }
+    outRgba = *parsed;
+    return true;
+}
+
+// Extracts render-state metadata (alpha test/blend, depth, cull, addressing, fog, lighting,
+// and color key tags) from a parsed StexTexture without mutating the texture.
+inline StexMaterialMetadata inspectStexMaterialMetadata(const StexTexture& stex,
+                                                        bool inspectBaseAlpha = true) {
+    StexMaterialMetadata meta{};
+    meta.format = stex.format;
+    meta.alphaSemantics = stex.alphaSemantics;
+    meta.formatString = stex.formatString;
+
+    // TXT-RSFog via verified stock_fog helper (headerTags first, descriptorTags fallback;
+    // fail-safe on embedded NUL).
+    try {
+        meta.fogTag = parseMaterialFogTag(stex.headerTags);
+        if (meta.fogTag.status == StockMaterialFogTagStatus::AbsentDefaultEnabled) {
+            const StockMaterialFogTag descFog = parseMaterialFogTag(stex.descriptorTags);
+            if (descFog.status != StockMaterialFogTagStatus::AbsentDefaultEnabled) {
+                meta.fogTag = descFog;
+            }
+        }
+    } catch (const std::exception&) {
+        meta.fogTag = StockMaterialFogTag{};
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSAlphaTest")) {
+        if (const std::optional<bool> b = detail::placed_models::parseStexBoolToken(*v)) {
+            meta.hasAlphaTestTag = true;
+            meta.alphaTestEnabled = *b;
+        }
+    }
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSAlphaFunc")) {
+        meta.alphaFunc = detail::placed_models::parseStexAlphaFunc(*v);
+    }
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSAlphaRef")) {
+        if (const std::optional<float> f = detail::placed_models::parseStexFloatToken(*v)) {
+            meta.hasAlphaRefTag = true;
+            meta.alphaRefByte = detail::placed_models::maxVal(0.f, detail::placed_models::minVal(255.f, *f));
+        }
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSAlphaBlend")) {
+        if (const std::optional<bool> b = detail::placed_models::parseStexBoolToken(*v)) {
+            meta.hasAlphaBlendTag = true;
+            meta.alphaBlendEnabled = *b;
+        }
+    }
+    std::string srcBlendLower;
+    std::string dstBlendLower;
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSSrcBlend")) {
+        srcBlendLower = detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
+        meta.srcBlendIsOne = (srcBlendLower == "one");
+    }
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSDstBlend")) {
+        dstBlendLower = detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
+        meta.dstBlendIsZero = (dstBlendLower == "zero");
+    }
+    // branches.sss / todite.sss set RSAlphaBlend="Yes" with SrcBlend="One", DstBlend="Zero"
+    // alongside RSAlphaTest="Yes" (effective no-op blend -> opaque cutout with depth write).
+    meta.effectiveAlphaBlend = meta.alphaBlendEnabled && !(meta.srcBlendIsOne && meta.dstBlendIsZero);
+    if (meta.effectiveAlphaBlend && (!srcBlendLower.empty() || !dstBlendLower.empty())) {
+        const bool standardSrc = srcBlendLower.empty() || srcBlendLower == "srcalpha";
+        const bool standardDst = dstBlendLower.empty() || dstBlendLower == "invsrcalpha";
+        meta.usesNonStandardBlendFactors = !(standardSrc && standardDst);
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSZTest")) {
+        if (const std::optional<bool> b = detail::placed_models::parseStexBoolToken(*v)) {
+            meta.hasZTestTag = true;
+            meta.zTestEnabled = *b;
+        }
+    }
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSZWrite")) {
+        if (const std::optional<bool> b = detail::placed_models::parseStexBoolToken(*v)) {
+            meta.hasZWriteTag = true;
+            meta.zWriteEnabled = *b;
+        }
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSCull")) {
+        const std::string lower =
+            detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
+        if (lower == "none") {
+            meta.hasCullTag = true;
+            meta.cullMode = CullMode::None;
+        } else if (lower == "ccw") {
+            // D3D7 D3DCULL_CCW culls CCW faces -> CullMode::Back with frontCounterClockwise=false.
+            meta.hasCullTag = true;
+            meta.cullMode = CullMode::Back;
+        } else if (lower == "cw") {
+            // D3D7 D3DCULL_CW culls CW faces -> CullMode::Front with frontCounterClockwise=false.
+            meta.hasCullTag = true;
+            meta.cullMode = CullMode::Front;
+        }
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-TSAddress")) {
+        const std::string lower =
+            detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
+        if (lower == "clamp") {
+            meta.hasAddressTag = true;
+            meta.addressMode = AddressMode::Clamp;
+        } else if (lower == "wrap") {
+            meta.hasAddressTag = true;
+            meta.addressMode = AddressMode::Wrap;
+        }
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-SortType")) {
+        const std::string lower =
+            detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
+        if (lower == "alpha") {
+            meta.hasSortTypeTag = true;
+            meta.sortTypeIsAlpha = true;
+        } else if (lower == "opaque") {
+            meta.hasSortTypeTag = true;
+            meta.sortTypeIsAlpha = false;
+        }
+    }
+
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-Light")) {
+        if (const std::optional<bool> b = detail::placed_models::parseStexBoolToken(*v)) {
+            meta.lit = *b;
+        }
+    }
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-TSColorOp")) {
+        const std::string lower =
+            detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
+        if (lower == "selectarg1") {
+            meta.colorOpSelectTextureOnly = true;
+        }
+    }
+
+    // Color key tag inspection (TXT-RSColorKey boolean + optional RGB value).
+    if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSColorKey")) {
+        if (const std::optional<bool> b = detail::placed_models::parseStexBoolToken(*v)) {
+            meta.hasColorKeyTag = true;
+            meta.colorKeyEnabled = *b;
+        }
+    }
+    for (std::string_view keyName : {std::string_view("TXT-ColorKeyRGB"),
+                                     std::string_view("TXT-ColorKey"),
+                                     std::string_view("ColorKey")}) {
+        if (const std::string* v = detail::placed_models::findStexTagCI(stex, keyName)) {
+            if (const auto rgb = detail::placed_models::parseRgbOrRgbaTokens(*v, false)) {
+                meta.hasColorKeyRgbTag = true;
+                meta.colorKeyRgb = {(*rgb)[0], (*rgb)[1], (*rgb)[2]};
+                if (!meta.hasColorKeyTag) {
+                    meta.hasColorKeyTag = true;
+                    meta.colorKeyEnabled = true;
+                }
+                break;
+            }
+        }
+    }
+
+    if (inspectBaseAlpha && stex.hasAlphaMask()) {
+        try {
+            const StexImage base = stex.decodeLevel(0u);
+            meta.inspectedBaseAlpha = true;
+            std::uint8_t minA = 255u;
+            std::uint8_t maxA = 0u;
+            for (std::uint8_t a : base.alphaMask) {
+                if (a < minA) minA = a;
+                if (a > maxA) maxA = a;
+            }
+            meta.baseMinAlpha = minA;
+            meta.baseMaxAlpha = maxA;
+            if (stex.alphaSemantics == StexAlphaSemantics::MaskByte5551) {
+                meta.baseHasTransparentPixels = (minA < 1u);
+                meta.baseHasNonBinaryAlpha = (maxA > 1u && minA < 255u);
+            } else {
+                meta.baseHasTransparentPixels = (minA < 255u);
+                for (std::uint8_t a : base.alphaMask) {
+                    if (a > 0u && a < 255u) {
+                        meta.baseHasNonBinaryAlpha = true;
+                        break;
+                    }
+                }
+            }
+        } catch (const std::exception&) {
+            meta.inspectedBaseAlpha = false;
+        }
+    }
+
+    return meta;
+}
+
+// Resolves the effective ColorKeySpec for a texture given STEX metadata and assembly options.
+inline ColorKeySpec resolveEffectiveColorKey(const StexMaterialMetadata& meta,
+                                             std::string_view normalizedBasename,
+                                             const PlacedModelAssemblyOptions& options) {
+    if (!normalizedBasename.empty()) {
+        const auto it = options.colorKeyOverridesByBasename.find(std::string(normalizedBasename));
+        if (it != options.colorKeyOverridesByBasename.end()) {
+            return it->second;
+        }
+    }
+
+    if (meta.hasColorKeyTag) {
+        if (!meta.colorKeyEnabled) {
+            ColorKeySpec off{};
+            off.enabled = false;
+            return off;
+        }
+        ColorKeySpec spec = options.defaultColorKey;
+        spec.enabled = true;
+        if (meta.hasColorKeyRgbTag) {
+            spec.rgb = meta.colorKeyRgb;
+        }
+        return spec;
+    }
+
+    const bool hasAlphaPlane = (meta.alphaSemantics != StexAlphaSemantics::Opaque);
+    if (options.colorKeyPolicy == ColorKeyPolicy::ApplyDefaultToAllFormats &&
+        options.defaultColorKey.enabled) {
+        return options.defaultColorKey;
+    }
+    if (options.colorKeyPolicy == ColorKeyPolicy::ApplyDefaultToOpaqueFormats &&
+        !hasAlphaPlane &&
+        options.defaultColorKey.enabled) {
+        return options.defaultColorKey;
+    }
+
+    ColorKeySpec off{};
+    off.enabled = false;
+    return off;
+}
+
+// Derives a validated pp::DrawState from STEX tags, alpha mask semantics, color key spec,
+// and caller defaultState.
+inline DrawState deriveModelDrawState(const StexMaterialMetadata& meta,
+                                      const ColorKeySpec& colorKey,
+                                      const DrawState& defaultState) {
+    DrawState state = defaultState;
+
+    if (meta.hasAddressTag) {
+        state.addressU = meta.addressMode;
+        state.addressV = meta.addressMode;
+    }
+    if (meta.hasCullTag) {
+        state.cull = meta.cullMode;
+        state.frontCounterClockwise = false;
+    }
+
+    // Lighting / vertex-color modulation from TXT-Light and TXT-TSColorOp.
+    if (!meta.lit || meta.colorOpSelectTextureOnly) {
+        state.vertexColor = VertexColorMode::Ignore;
+    }
+
+    // Alpha mode & reference.
+    bool enableAlphaTest = meta.hasAlphaTestTag && meta.alphaTestEnabled;
+    bool enableAlphaBlend = meta.effectiveAlphaBlend;
+    float alphaRef = state.alphaReference;
+
+    if (enableAlphaTest) {
+        const float refByte = meta.hasAlphaRefTag ? meta.alphaRefByte : 128.f;
+        alphaRef = detail::placed_models::alphaRefForClipShader(meta.alphaFunc, refByte);
+    } else if (!meta.hasAlphaTestTag && !meta.hasAlphaBlendTag &&
+               meta.alphaSemantics != StexAlphaSemantics::Opaque) {
+        // Fallback when STEX carries an alpha mask with no explicit TXT-RSAlpha* tags:
+        // default to cutout AlphaTest when transparent pixels are present so foliage/props
+        // write depth cleanly without translucent sorting artifacts.
+        if (!meta.inspectedBaseAlpha || meta.baseHasTransparentPixels) {
+            enableAlphaTest = true;
+            if (meta.alphaSemantics == StexAlphaSemantics::MaskByte5551) {
+                alphaRef = detail::placed_models::alphaRefForClipShader(
+                    StexAlphaCompareFunc::NotEqual, 0.f);
+            } else {
+                alphaRef = detail::placed_models::alphaRefForClipShader(
+                    StexAlphaCompareFunc::Greater, 128.f);
+            }
+        }
+    }
+
+    if (colorKey.enabled && colorKey.promoteOpaqueToAlphaTest &&
+        !enableAlphaTest && !enableAlphaBlend) {
+        enableAlphaTest = true;
+        alphaRef = detail::placed_models::alphaRefForClipShader(
+            StexAlphaCompareFunc::NotEqual, 0.f);
+    }
+
+    if (enableAlphaTest && enableAlphaBlend) {
+        state.alpha = AlphaMode::AlphaTestAndBlend;
+    } else if (enableAlphaTest) {
+        state.alpha = AlphaMode::AlphaTest;
+    } else if (enableAlphaBlend) {
+        state.alpha = AlphaMode::AlphaBlend;
+    } else {
+        state.alpha = AlphaMode::Opaque;
+    }
+    state.alphaReference = detail::placed_models::clamp01(alphaRef);
+
+    // Depth mode from TXT-RSZTest / TXT-RSZWrite (defaulting ReadOnly for pure AlphaBlend).
+    bool zTest = meta.hasZTestTag ? meta.zTestEnabled : (defaultState.depth != DepthMode::Disabled);
+    bool zWrite = meta.hasZWriteTag
+        ? meta.zWriteEnabled
+        : ((state.alpha == AlphaMode::AlphaBlend) ? false : (defaultState.depth == DepthMode::ReadWrite));
+    if (!zTest) {
+        state.depth = DepthMode::Disabled;
+    } else if (zWrite) {
+        state.depth = DepthMode::ReadWrite;
+    } else {
+        state.depth = DepthMode::ReadOnly;
+    }
+
+    validateDrawState(state);
+    return state;
+}
+
+// Applies a ColorKeySpec in-place to a validated CPU RGBA8 TextureUploadPlan.
+// Keyed pixels have their alpha set to 0; when bleedRgbIntoKeyedPixels is enabled,
+// keyed pixels adopt the average RGB of adjacent opaque pixels to avoid filtering halos.
+inline ColorKeyApplyStats applyColorKeyToUploadPlan(TextureUploadPlan& plan,
+                                                    const ColorKeySpec& key) {
+    validateTextureUploadPlan(plan);
+    ColorKeyApplyStats stats{};
+    if (!key.enabled) {
+        return stats;
+    }
+
+    const std::size_t levelLimit = key.applyToAllMips ? plan.levels.size() : 1u;
+    for (std::size_t li = 0u; li < levelLimit; ++li) {
+        TextureUploadLevel& lvl = plan.levels[li];
+        const std::uint32_t w = lvl.width;
+        const std::uint32_t h = lvl.height;
+        const std::size_t pixelCount = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+        std::vector<std::uint8_t> keyedMask(pixelCount, 0u);
+        std::size_t levelKeyed = 0u;
+
+        ++stats.levelsProcessed;
+        stats.pixelsTested += pixelCount;
+
+        for (std::size_t i = 0u; i < pixelCount; ++i) {
+            const std::size_t p = i * 4u;
+            if (detail::placed_models::pixelMatchesColorKey(
+                    lvl.rgba[p + 0u], lvl.rgba[p + 1u], lvl.rgba[p + 2u], key)) {
+                lvl.rgba[p + 3u] = 0u;
+                keyedMask[i] = 1u;
+                ++levelKeyed;
+            }
+        }
+
+        if (levelKeyed > 0u) {
+            ++stats.levelsModified;
+            stats.pixelsKeyedOut += levelKeyed;
+        }
+
+        if (key.bleedRgbIntoKeyedPixels && levelKeyed > 0u && levelKeyed < pixelCount) {
+            const std::vector<std::uint8_t> srcRgba = lvl.rgba;
+            for (std::uint32_t y = 0u; y < h; ++y) {
+                for (std::uint32_t x = 0u; x < w; ++x) {
+                    const std::size_t idx =
+                        static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                        static_cast<std::size_t>(x);
+                    if (keyedMask[idx] == 0u) {
+                        continue;
+                    }
+                    std::uint32_t sumR = 0u;
+                    std::uint32_t sumG = 0u;
+                    std::uint32_t sumB = 0u;
+                    std::uint32_t count = 0u;
+                    for (int dy = -1; dy <= 1; ++dy) {
+                        const int ny = static_cast<int>(y) + dy;
+                        if (ny < 0 || ny >= static_cast<int>(h)) {
+                            continue;
+                        }
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            if (dx == 0 && dy == 0) {
+                                continue;
+                            }
+                            const int nx = static_cast<int>(x) + dx;
+                            if (nx < 0 || nx >= static_cast<int>(w)) {
+                                continue;
+                            }
+                            const std::size_t nIdx =
+                                static_cast<std::size_t>(ny) * static_cast<std::size_t>(w) +
+                                static_cast<std::size_t>(nx);
+                            if (keyedMask[nIdx] != 0u) {
+                                continue;
+                            }
+                            const std::size_t np = nIdx * 4u;
+                            if (srcRgba[np + 3u] == 0u) {
+                                continue;
+                            }
+                            sumR += srcRgba[np + 0u];
+                            sumG += srcRgba[np + 1u];
+                            sumB += srcRgba[np + 2u];
+                            ++count;
+                        }
+                    }
+                    if (count > 0u) {
+                        const std::size_t dst = idx * 4u;
+                        lvl.rgba[dst + 0u] = static_cast<std::uint8_t>((sumR + count / 2u) / count);
+                        lvl.rgba[dst + 1u] = static_cast<std::uint8_t>((sumG + count / 2u) / count);
+                        lvl.rgba[dst + 2u] = static_cast<std::uint8_t>((sumB + count / 2u) / count);
+                        lvl.rgba[dst + 3u] = 0u;
+                        ++stats.pixelsBled;
+                    }
+                }
+            }
+        }
+    }
+
+    validateTextureUploadPlan(plan);
+    return stats;
+}
+
+// Builds a validated 1x1 RGBA8 TextureUploadPlan for solid "color;R,G,B[,A]" or diagnostic white.
+inline TextureUploadPlan makeSolidColorUploadPlan(std::array<std::uint8_t, 4> rgba) {
+    TextureUploadPlan plan{};
+    plan.width = 1u;
+    plan.height = 1u;
+    plan.sourceFormat = (rgba[3] < 255u) ? StexFormat::Rgba8888 : StexFormat::Rgb888;
+    plan.alphaSemantics = (rgba[3] < 255u)
+        ? StexAlphaSemantics::MaskByte8888
+        : StexAlphaSemantics::Opaque;
+    plan.mipPolicy = TextureMipPolicy::BaseOnly;
+
+    TextureUploadLevel lvl{};
+    lvl.level = 0u;
+    lvl.width = 1u;
+    lvl.height = 1u;
+    lvl.rowPitch = 4u;
+    lvl.slicePitch = 4u;
+    lvl.rgba = {rgba[0], rgba[1], rgba[2], rgba[3]};
+    plan.levels.push_back(std::move(lvl));
+    validateTextureUploadPlan(plan);
+    return plan;
+}
+
+// Builds a CPU-validated TextureUploadPlan for one ModelTextureRequest (portable, no D3D11).
+// Tries DeclaredLevels first for STEX files, falling back to BaseOnly if lower mips fail checks.
+inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request,
+                                              TextureUploadPlan& outPlan,
+                                              bool& outUsedBaseOnlyFallback,
+                                              ColorKeyApplyStats* outColorKeyStats = nullptr,
+                                              std::string* outError = nullptr) {
+    outUsedBaseOnlyFallback = false;
+    if (outColorKeyStats) {
+        *outColorKeyStats = ColorKeyApplyStats{};
+    }
+    if (outError) {
+        outError->clear();
+    }
+
+    try {
+        if (request.kind == ModelTextureKind::SolidColorRgba8) {
+            outPlan = makeSolidColorUploadPlan(request.solidRgba);
+            return true;
+        }
+        if (request.kind == ModelTextureKind::DiagnosticWhite) {
+            outPlan = makeSolidColorUploadPlan({255u, 255u, 255u, 255u});
+            return true;
+        }
+
+        Reader reader(request.stxPath);
+        StexTexture stex(reader);
+
+        TextureUploadPlan plan{};
+        const TextureUploadValidation fullCheck =
+            tryBuildTextureUploadPlan(stex, TextureMipPolicy::DeclaredLevels, plan);
+        if (!fullCheck.ok()) {
+            const TextureUploadValidation baseCheck =
+                tryBuildTextureUploadPlan(stex, TextureMipPolicy::BaseOnly, plan);
+            if (!baseCheck.ok()) {
+                if (outError) {
+                    *outError = textureUploadErrorMessage(baseCheck.error);
+                }
+                return false;
+            }
+            outUsedBaseOnlyFallback = true;
+        }
+
+        if (request.expand5551BinaryAlpha) {
+            detail::placed_models::maybeExpand5551BinaryAlpha(plan);
+        }
+        if (request.colorKey.enabled) {
+            const ColorKeyApplyStats keyStats = applyColorKeyToUploadPlan(plan, request.colorKey);
+            if (outColorKeyStats) {
+                *outColorKeyStats = keyStats;
+            }
+        }
+        if (request.applyFogViewLift) {
+            detail::placed_models::applySoftShoulderLift(plan, request.fogViewLiftGain);
+        }
+
+        validateTextureUploadPlan(plan);
+        outPlan = std::move(plan);
+        return true;
+    } catch (const std::exception& ex) {
+        if (outError) {
+            *outError = ex.what();
+        }
+        return false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Frame 0 SSM Scene Assembly (Skin Resolution, Transforms, Alpha, Color Keys)
+// ---------------------------------------------------------------------------
+
+// Resolves per-group skin indices for one model against an optional placement.skin selector.
+struct ResolvedGroupSkinPlan {
+    std::vector<std::size_t> groupSkinIndex;
+    std::vector<bool> useExternalOverride;
+    std::size_t matchedGroupSkins = 0u;
+    std::size_t externalSkinOverrides = 0u;
+    std::size_t fallbackFirstSkins = 0u;
+};
+
+inline ResolvedGroupSkinPlan resolveModelGroupSkins(
+    const Model& model,
+    std::string_view requestedSkin,
+    bool hasExternalSkinCandidate,
+    ExternalSkinOverridePolicy externalPolicy) {
+    const std::size_t groupCount = model.groupskins.size();
+    ResolvedGroupSkinPlan plan{};
+    plan.groupSkinIndex.assign(groupCount, 0u);
+    plan.useExternalOverride.assign(groupCount, false);
+
+    const std::string_view skinTrimmed = detail::placed_models::trimAsciiSpaces(requestedSkin);
+    const bool hasSkinName =
+        !skinTrimmed.empty() &&
+        detail::placed_models::isSafeMetadataText(skinTrimmed) &&
+        !detail::placed_models::equalsIgnoreCaseAscii(skinTrimmed, "none");
+    const std::optional<std::string> requestedSkinBase =
+        hasSkinName ? detail::placed_models::extractSafeLowerBasename(skinTrimmed) : std::nullopt;
+    const std::string requestedSkinStem = requestedSkinBase.has_value()
+        ? detail::placed_models::stripExtensionLower(*requestedSkinBase, ".stx")
+        : std::string{};
+
+    for (std::size_t g = 0u; g < groupCount; ++g) {
+        const auto& skins = model.groupskins[g];
+        if (!hasSkinName) {
+            plan.groupSkinIndex[g] = 0u;
+            continue;
+        }
+
+        bool matched = false;
+        // 1. Exact case-insensitive match against SSM group skin label (groupskins[g][k].second).
+        for (std::size_t k = 0u; k < skins.size(); ++k) {
+            if (!skins[k].second.empty() &&
+                detail::placed_models::equalsIgnoreCaseAscii(skins[k].second, skinTrimmed)) {
+                plan.groupSkinIndex[g] = k;
+                ++plan.matchedGroupSkins;
+                matched = true;
+                break;
+            }
+        }
+        // 2. Match against referenced material basename or stem in model.textures.
+        if (!matched && requestedSkinBase.has_value()) {
+            for (std::size_t k = 0u; k < skins.size(); ++k) {
+                const unsigned matId = skins[k].first;
+                if (matId >= model.textures.size()) {
+                    continue;
+                }
+                const auto texBase = detail::placed_models::extractSafeLowerBasename(model.textures[matId]);
+                if (!texBase.has_value()) {
+                    continue;
+                }
+                const std::string texStem = detail::placed_models::stripExtensionLower(*texBase, ".stx");
+                if (*texBase == *requestedSkinBase ||
+                    (!requestedSkinStem.empty() && texStem == requestedSkinStem)) {
+                    plan.groupSkinIndex[g] = k;
+                    ++plan.matchedGroupSkins;
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        // 3. Optional external skin override (when placement.skin resolves to a texture outside groupskins).
+        if (!matched && hasExternalSkinCandidate) {
+            const bool allowOverride =
+                (externalPolicy == ExternalSkinOverridePolicy::AllUnmatchedGroups) ||
+                (externalPolicy == ExternalSkinOverridePolicy::SingleGroupOnly && groupCount == 1u);
+            if (allowOverride) {
+                plan.useExternalOverride[g] = true;
+                ++plan.externalSkinOverrides;
+                matched = true;
+            }
+        }
+        // 4. Deterministic fallback to skin 0 when group has skins.
+        if (!matched && !skins.empty()) {
+            plan.groupSkinIndex[g] = 0u;
+            ++plan.fallbackFirstSkins;
+        }
+    }
+
+    return plan;
+}
+
+// Reusable frame 0 SSM scene assembler with model/STX metadata caching across placements.
+inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>& placements,
+                                             const SsmModelCorpus& modelCorpus,
+                                             const StxTextureCorpus& stxCorpus,
+                                             const PlacedModelAssemblyOptions& options = {},
+                                             const Catalog* catalog = nullptr,
+                                             const ScopedStxSubset* scopedStx = nullptr) {
+    validateMatrix(options.viewProjection, "non-finite model assembly viewProjection matrix");
+    validateFog(options.fog);
+    validateDrawState(options.defaultState);
+    require(detail::placed_models::isValidAxisConvention(options.transform.axisConvention),
+            "invalid ModelAxisConvention");
+    require(detail::placed_models::isValidGroupVisibilityPolicy(options.groupVisibility),
+            "invalid ModelGroupVisibilityPolicy");
+    require(detail::placed_models::isValidExternalSkinPolicy(options.externalSkinPolicy),
+            "invalid ExternalSkinOverridePolicy");
+    require(detail::placed_models::isValidInvalidPlacementPolicy(options.invalidPlacement),
+            "invalid InvalidPlacementPolicy");
+    require(detail::placed_models::isValidColorKeyPolicy(options.colorKeyPolicy),
+            "invalid ColorKeyPolicy");
+    require(std::isfinite(options.transform.modelUnitScale) && options.transform.modelUnitScale > 0.f,
+            "modelUnitScale must be finite and positive");
+    require(std::isfinite(options.transform.yawSign) && options.transform.yawSign != 0.f,
+            "yawSign must be finite and non-zero");
+
+    const std::optional<detail::placed_models::CatalogModelIndex> catModels =
+        (catalog != nullptr)
+            ? std::optional<detail::placed_models::CatalogModelIndex>(
+                  detail::placed_models::CatalogModelIndex::build(*catalog, modelCorpus))
+            : std::nullopt;
+    const std::optional<detail::placed_models::CatalogKind24Index> catTextures =
+        (catalog != nullptr)
+            ? std::optional<detail::placed_models::CatalogKind24Index>(
+                  detail::placed_models::CatalogKind24Index::build(*catalog, stxCorpus, scopedStx))
+            : std::nullopt;
+
+    struct CachedModel {
+        bool ok = false;
+        std::string error;
+        std::optional<Model> model;
+        Bounds frame0OrientedBounds{};
+        MaterialResolutionReport directMaterials{};
+    };
+    struct CachedStexMeta {
+        bool ok = false;
+        StexMaterialMetadata meta{};
+        std::string error;
+    };
+    struct ResolvedTextureBinding {
+        bool bound = false;
+        MaterialBinding binding{};
+        bool materialFogEnabled = true;
+        bool materialLit = true;
+        bool usesColorKey = false;
+        bool usesNonStandardBlendFactors = false;
+    };
+
+    std::unordered_map<std::uint32_t, CachedModel> modelCache;
+    std::unordered_map<std::uint32_t, CachedStexMeta> stexMetaCache;
+    std::map<detail::placed_models::TextureRequestKey, std::uint32_t> textureRequestDedupe;
+
+    PlacedModelScene scene{};
+    scene.stats.inputPlacements = placements.size();
+    scene.instances.reserve(placements.size());
+
+    auto getOrRegisterTextureRequest = [&](const detail::placed_models::TextureRequestKey& key,
+                                           const fs::path& stxPath,
+                                           const std::string& label) -> std::uint32_t {
+        if (const auto it = textureRequestDedupe.find(key); it != textureRequestDedupe.end()) {
+            return it->second;
+        }
+        const std::uint32_t newId = static_cast<std::uint32_t>(scene.textureRequests.size() + 1u);
+        ModelTextureRequest req{};
+        req.textureId = newId;
+        req.kind = key.kind;
+        req.stxAssetId = key.stxAssetId;
+        req.stxPath = stxPath;
+        req.label = label;
+        req.colorKey = key.colorKey;
+        req.solidRgba = key.solidRgba;
+        req.expand5551BinaryAlpha = key.expand5551BinaryAlpha;
+        req.applyFogViewLift = key.applyFogViewLift;
+        req.fogViewLiftGain = options.fogViewTextureLiftGain;
+        scene.textureRequests.push_back(std::move(req));
+        textureRequestDedupe.emplace(key, newId);
+        ++scene.stats.uniqueTextureRequests;
+        if (key.kind == ModelTextureKind::StexFile && key.colorKey.enabled) {
+            ++scene.stats.colorKeyedTextureRequests;
+        } else if (key.kind == ModelTextureKind::SolidColorRgba8) {
+            ++scene.stats.solidColorTextureRequests;
+        } else if (key.kind == ModelTextureKind::DiagnosticWhite) {
+            ++scene.stats.diagnosticTextureRequests;
+        }
+        return newId;
+    };
+
+    auto getStexMeta = [&](std::uint32_t stxAssetId) -> const CachedStexMeta& {
+        auto it = stexMetaCache.find(stxAssetId);
+        if (it != stexMetaCache.end()) {
+            return it->second;
+        }
+        CachedStexMeta cached{};
+        const auto entryIt = stxCorpus.idToEntry.find(stxAssetId);
+        if (entryIt == stxCorpus.idToEntry.end()) {
+            cached.error = "STX asset ID missing from corpus";
+        } else {
+            try {
+                Reader reader(stxCorpus.entries[entryIt->second].filePath);
+                StexTexture stex(reader);
+                cached.meta = inspectStexMaterialMetadata(stex, true);
+                cached.ok = true;
+            } catch (const std::exception& ex) {
+                cached.error = ex.what();
+            }
+        }
+        return stexMetaCache.emplace(stxAssetId, std::move(cached)).first->second;
+    };
+
+    auto bindStxAsset = [&](std::uint32_t stxAssetId) -> ResolvedTextureBinding {
+        ResolvedTextureBinding out{};
+        const auto entryIt = stxCorpus.idToEntry.find(stxAssetId);
+        if (entryIt == stxCorpus.idToEntry.end()) {
+            return out;
+        }
+        const StxTextureCorpusEntry& stxEntry = stxCorpus.entries[entryIt->second];
+        const CachedStexMeta& metaEntry = getStexMeta(stxAssetId);
+        if (!metaEntry.ok) {
+            return out;
+        }
+        const std::string lowerBase = detail::placed_models::toLowerAscii(stxEntry.indexLabel);
+        const ColorKeySpec keySpec = resolveEffectiveColorKey(metaEntry.meta, lowerBase, options);
+        const DrawState state = deriveModelDrawState(metaEntry.meta, keySpec, options.defaultState);
+
+        detail::placed_models::TextureRequestKey reqKey{};
+        reqKey.kind = ModelTextureKind::StexFile;
+        reqKey.stxAssetId = stxAssetId;
+        reqKey.colorKey = keySpec;
+        reqKey.expand5551BinaryAlpha = options.expand5551BinaryAlpha;
+        reqKey.applyFogViewLift = options.applyFogViewTextureLift;
+        reqKey.fogLiftGainBits =
+            options.applyFogViewTextureLift
+                ? detail::placed_models::floatBits(options.fogViewTextureLiftGain)
+                : 0u;
+
+        const std::uint32_t texId =
+            getOrRegisterTextureRequest(reqKey, stxEntry.filePath, stxEntry.indexLabel);
+
+        out.bound = true;
+        out.binding = MaterialBinding{TextureRef{texId, true, stxEntry.indexLabel}, state};
+        out.materialFogEnabled = metaEntry.meta.fogTag.fogEnabled;
+        out.materialLit = metaEntry.meta.lit && !metaEntry.meta.colorOpSelectTextureOnly;
+        out.usesColorKey = keySpec.enabled;
+        out.usesNonStandardBlendFactors = metaEntry.meta.usesNonStandardBlendFactors;
+        return out;
+    };
+
+    auto bindSolidColor = [&](const std::array<std::uint8_t, 4>& rgba,
+                              const std::string& label) -> ResolvedTextureBinding {
+        ResolvedTextureBinding out{};
+        detail::placed_models::TextureRequestKey reqKey{};
+        reqKey.kind = ModelTextureKind::SolidColorRgba8;
+        reqKey.solidRgba = rgba;
+        const std::uint32_t texId = getOrRegisterTextureRequest(reqKey, fs::path{}, label);
+
+        DrawState state = options.defaultState;
+        if (rgba[3] < 255u) {
+            state.alpha = AlphaMode::AlphaBlend;
+            state.depth = DepthMode::ReadOnly;
+        } else {
+            state.alpha = AlphaMode::Opaque;
+            state.depth = DepthMode::ReadWrite;
+        }
+        validateDrawState(state);
+
+        out.bound = true;
+        out.binding = MaterialBinding{TextureRef{texId, true, label}, state};
+        out.materialFogEnabled = true;
+        out.materialLit = (state.vertexColor != VertexColorMode::Ignore);
+        out.usesColorKey = false;
+        return out;
+    };
+
+    auto bindDiagnosticWhite = [&](const std::string& label) -> ResolvedTextureBinding {
+        ResolvedTextureBinding out{};
+        detail::placed_models::TextureRequestKey reqKey{};
+        reqKey.kind = ModelTextureKind::DiagnosticWhite;
+        const std::uint32_t texId =
+            getOrRegisterTextureRequest(reqKey, fs::path{}, "<diagnostic-white>");
+        out.bound = true;
+        out.binding = MaterialBinding{
+            TextureRef{texId, true, label.empty() ? std::string("<diagnostic-white>") : label},
+            options.defaultState,
+        };
+        out.materialFogEnabled = true;
+        out.materialLit = (options.defaultState.vertexColor != VertexColorMode::Ignore);
+        return out;
+    };
+
+    auto resolveTextureReference = [&](std::string_view rawRef,
+                                       const MaterialResolution* preResolved) -> ResolvedTextureBinding {
+        // 1. Solid color;R,G,B[,A] material scheme.
+        std::array<std::uint8_t, 4> solidRgba{};
+        if (tryParseColorSchemeMaterial(rawRef, solidRgba)) {
+            return bindSolidColor(solidRgba, std::string(rawRef));
+        }
+
+        // 2. Direct MaterialIndex resolution from core/materials.hpp.
+        if (preResolved != nullptr && preResolved->resolved() && preResolved->textureId.has_value()) {
+            return bindStxAsset(*preResolved->textureId);
+        }
+
+        // 3. Fallback STX lookup with image-extension swap / unqualified .stx.
+        const detail::placed_models::StxLookupResult direct =
+            detail::placed_models::resolveStxInIndex(stxCorpus.index, rawRef);
+        if (direct.status == detail::placed_models::CandidateStatus::Resolved &&
+            direct.assetId.has_value()) {
+            return bindStxAsset(*direct.assetId);
+        }
+        if (direct.status == detail::placed_models::CandidateStatus::Ambiguous &&
+            scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
+            const detail::placed_models::StxLookupResult scoped =
+                detail::placed_models::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
+            if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
+                scoped.assetId.has_value()) {
+                return bindStxAsset(*scoped.assetId);
+            }
+        }
+
+        // 4. Catalog kind 24 lookup (composite keys -> STextureData -> STX).
+        if (catTextures.has_value()) {
+            const detail::placed_models::StxLookupResult catRes = catTextures->resolve(rawRef);
+            if (catRes.status == detail::placed_models::CandidateStatus::Resolved &&
+                catRes.assetId.has_value()) {
+                return bindStxAsset(*catRes.assetId);
+            }
+        }
+
+        return ResolvedTextureBinding{};
+    };
+
+    for (std::size_t pi = 0u; pi < placements.size(); ++pi) {
+        const PlacedModelSpec& p = placements[pi];
+        PlacedModelInstanceReport report{};
+        report.placementIndex = pi;
+        report.requestedModel = p.model;
+        report.requestedSkin = p.skin;
+        report.kind = p.kind;
+
+        // 1. Validate placement transform inputs.
+        const bool transformValid =
+            std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z) &&
+            std::isfinite(p.yawRadians) && std::isfinite(p.scale) && (p.scale > 0.f);
+        if (!transformValid) {
+            report.status = PlacedModelStatus::SkippedInvalidTransform;
+            report.detail = "non-finite placement transform or non-positive scale";
+            if (options.invalidPlacement == InvalidPlacementPolicy::Reject) {
+                require(false, "invalid placement transform");
+            }
+            ++scene.stats.skippedInvalidPlacements;
+            scene.instances.push_back(std::move(report));
+            continue;
+        }
+
+        if (p.model.empty() || !detail::placed_models::isSafeMetadataText(p.model)) {
+            report.status = PlacedModelStatus::SkippedInvalidModelName;
+            report.detail = "empty or unsafe placement model reference";
+            if (options.invalidPlacement == InvalidPlacementPolicy::Reject) {
+                require(false, "invalid placement model reference");
+            }
+            ++scene.stats.skippedInvalidPlacements;
+            scene.instances.push_back(std::move(report));
+            continue;
+        }
+
+        // 2. Resolve model reference strictly against enumerated scratch SSM corpus (+ optional Catalog).
+        const std::optional<std::string> lowerModelBase =
+            detail::placed_models::extractSafeLowerBasename(p.model);
+        const bool isExplicitSsmRef =
+            lowerModelBase.has_value() &&
+            detail::placed_models::isExplicitSsmBasenameLower(*lowerModelBase);
+        detail::placed_models::ModelLookupResult modelRes =
+            detail::placed_models::resolveSsmInCorpus(modelCorpus, p.model);
+        if (modelRes.status == detail::placed_models::CandidateStatus::NotFound &&
+            !isExplicitSsmRef &&
+            catModels.has_value()) {
+            modelRes = catModels->resolve(p.model);
+        }
+        if (modelRes.status == detail::placed_models::CandidateStatus::Ambiguous) {
+            report.status = PlacedModelStatus::SkippedModelAmbiguous;
+            report.detail = "ambiguous SSM model reference in scratch corpus";
+            if (options.invalidPlacement == InvalidPlacementPolicy::Reject) {
+                require(false, "ambiguous SSM model reference");
+            }
+            ++scene.stats.skippedAmbiguousModels;
+            scene.instances.push_back(std::move(report));
+            continue;
+        }
+        if (modelRes.status != detail::placed_models::CandidateStatus::Resolved ||
+            !modelRes.modelId.has_value()) {
+            report.status = PlacedModelStatus::SkippedModelNotFound;
+            report.detail = "SSM model not found in scratch model directory";
+            if (options.invalidPlacement == InvalidPlacementPolicy::Reject) {
+                require(false, "SSM model not found");
+            }
+            ++scene.stats.skippedMissingModels;
+            scene.instances.push_back(std::move(report));
+            continue;
+        }
+
+        const std::uint32_t modelId = *modelRes.modelId;
+        const auto entryIt = modelCorpus.idToEntry.find(modelId);
+        require(entryIt != modelCorpus.idToEntry.end(), "SSM corpus internal ID mismatch");
+        const SsmCorpusEntry& ssmEntry = modelCorpus.entries[entryIt->second];
+        report.matchedSsmFilename = ssmEntry.filename;
+
+        // 3. Load and cache parsed Model (frame 0 bounds + core/materials direct resolution).
+        auto cacheIt = modelCache.find(modelId);
+        if (cacheIt == modelCache.end()) {
+            CachedModel loaded{};
+            try {
+                Reader reader(ssmEntry.filePath);
+                Model parsed(reader);
+                require(!parsed.frames.empty() && !parsed.frames[0].empty(),
+                        "SSM model has no frame 0 vertices");
+                loaded.frame0OrientedBounds =
+                    computeFrame0OrientedBounds(parsed, options.transform.axisConvention);
+
+                MaterialResolveOptions matOpts{};
+                matOpts.allowUniqueBasename = true;
+                matOpts.allowUnqualifiedStxExtension = true;
+                // Omit defaultState so resolveModelMaterials reports candidate asset IDs
+                // while STEX tags derive the exact per-material DrawState below.
+                loaded.directMaterials = resolveModelMaterials(stxCorpus.index, parsed, matOpts);
+                loaded.model = std::move(parsed);
+                loaded.ok = true;
+                ++scene.stats.uniqueModelsLoaded;
+            } catch (const std::exception& ex) {
+                loaded.ok = false;
+                loaded.error = ex.what();
+            }
+            cacheIt = modelCache.emplace(modelId, std::move(loaded)).first;
+        }
+
+        const CachedModel& cached = cacheIt->second;
+        if (!cached.ok || !cached.model.has_value()) {
+            report.status = PlacedModelStatus::SkippedModelLoadFailed;
+            report.detail = cached.error;
+            if (options.invalidPlacement == InvalidPlacementPolicy::Reject) {
+                require(false, "failed to load SSM model");
+            }
+            ++scene.stats.skippedModelLoadFailed;
+            scene.instances.push_back(std::move(report));
+            continue;
+        }
+        const Model& model = *cached.model;
+
+        // 4. Determine group visibility and resolve placement.skin against model.groupskins
+        //    plus optional external STX/catalog override.
+        std::vector<bool> groupVisible;
+        if (options.groupVisibility == ModelGroupVisibilityPolicy::Frame0GroupBytesNonZero &&
+            !model.frameInfo.empty() &&
+            model.frameInfo[0].groupBytes.size() == model.groupskins.size()) {
+            groupVisible.resize(model.groupskins.size(), true);
+            for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
+                groupVisible[g] = (model.frameInfo[0].groupBytes[g] != 0u);
+            }
+        }
+
+        ResolvedTextureBinding externalSkinBinding{};
+        const std::string_view skinTrimmed = detail::placed_models::trimAsciiSpaces(p.skin);
+        const bool hasRequestedSkin =
+            !skinTrimmed.empty() &&
+            detail::placed_models::isSafeMetadataText(skinTrimmed) &&
+            !detail::placed_models::equalsIgnoreCaseAscii(skinTrimmed, "none");
+
+        ResolvedGroupSkinPlan skinPlan = resolveModelGroupSkins(
+            model,
+            p.skin,
+            hasRequestedSkin && options.externalSkinPolicy != ExternalSkinOverridePolicy::NeverOverride,
+            options.externalSkinPolicy);
+        bool anyVisibleExternalOverride = false;
+        for (std::size_t g = 0u; g < skinPlan.useExternalOverride.size(); ++g) {
+            if (skinPlan.useExternalOverride[g] && (groupVisible.empty() || groupVisible[g])) {
+                anyVisibleExternalOverride = true;
+                break;
+            }
+        }
+        if (anyVisibleExternalOverride) {
+            externalSkinBinding = resolveTextureReference(skinTrimmed, nullptr);
+            if (!externalSkinBinding.bound) {
+                skinPlan = resolveModelGroupSkins(
+                    model,
+                    p.skin,
+                    false,
+                    options.externalSkinPolicy);
+            }
+        } else if (skinPlan.externalSkinOverrides > 0u) {
+            // Only hidden groups would have used an external override; recompute without override.
+            skinPlan = resolveModelGroupSkins(
+                model,
+                p.skin,
+                false,
+                options.externalSkinPolicy);
+        }
+        report.matchedGroupSkins = skinPlan.matchedGroupSkins;
+        report.externalSkinOverrides = skinPlan.externalSkinOverrides;
+        report.fallbackFirstSkins = skinPlan.fallbackFirstSkins;
+
+        // 5. Resolve only the model.textures slots referenced by visible, non-overridden groups
+        //    so unused alternate skins are neither decoded nor queued for GPU upload.
+        std::vector<bool> materialNeeded(model.textures.size(), false);
+        for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
+            if (!groupVisible.empty() && !groupVisible[g]) {
+                continue;
+            }
+            if (g < skinPlan.useExternalOverride.size() && skinPlan.useExternalOverride[g]) {
+                continue;
+            }
+            const auto& skins = model.groupskins[g];
+            if (skins.empty()) {
+                continue;
+            }
+            const std::size_t skinIdx =
+                (g < skinPlan.groupSkinIndex.size()) ? skinPlan.groupSkinIndex[g] : 0u;
+            if (skinIdx < skins.size()) {
+                const unsigned matId = skins[skinIdx].first;
+                if (matId < model.textures.size()) {
+                    materialNeeded[matId] = true;
+                }
+            }
+        }
+
+        std::vector<ResolvedTextureBinding> resolvedMaterials(model.textures.size());
+        for (std::size_t m = 0u; m < model.textures.size(); ++m) {
+            if (!materialNeeded[m]) {
+                continue;
+            }
+            const MaterialResolution* pre =
+                (m < cached.directMaterials.entries.size()) ? &cached.directMaterials.entries[m] : nullptr;
+            resolvedMaterials[m] = resolveTextureReference(model.textures[m], pre);
+            if (!resolvedMaterials[m].bound &&
+                options.missingMaterial == MissingMaterialPolicy::AllowUnbound &&
+                options.useDiagnosticWhiteForUnbound) {
+                resolvedMaterials[m] = bindDiagnosticWhite(model.textures[m]);
+            }
+        }
+
+        // 6. Build frame 0 world matrix and invoke pp::buildModelScene(..., frameIndex = 0).
+        const Matrix world = makePlacementWorldMatrix(
+            p,
+            options.transform,
+            options.transform.groundBaseToPlacementY ? &cached.frame0OrientedBounds : nullptr);
+
+        ModelSceneOptions modelSceneOpts{};
+        modelSceneOpts.frameIndex = 0u;
+        modelSceneOpts.world = world;
+        modelSceneOpts.viewProjection = options.viewProjection;
+        modelSceneOpts.fog = options.fog;
+        modelSceneOpts.defaultState = options.defaultState;
+        modelSceneOpts.groupVisible = std::move(groupVisible);
+        modelSceneOpts.groupSkinIndex = skinPlan.groupSkinIndex;
+
+        modelSceneOpts.materialBindings.resize(model.textures.size());
+        for (std::size_t m = 0u; m < model.textures.size(); ++m) {
+            if (resolvedMaterials[m].bound) {
+                modelSceneOpts.materialBindings[m] = resolvedMaterials[m].binding;
+            }
+        }
+
+        // If any group uses an external skin override (which may cover a skinless group or a group
+        // whose original material was unbound), build with AllowUnbound and apply the exact group
+        // binding / missing-material policy cleanly per emitted batch.
+        const bool anyExternalOverride = (skinPlan.externalSkinOverrides > 0u);
+        modelSceneOpts.missingMaterial = anyExternalOverride
+            ? MissingMaterialPolicy::AllowUnbound
+            : options.missingMaterial;
+
+        SceneBatchList built = buildModelScene(model, modelSceneOpts);
+        scene.stats.skippedInvisibleFaces += built.stats.skippedInvisibleFaces;
+        scene.stats.skippedUnboundPrimitives += built.stats.skippedUnboundPrimitives;
+
+        for (DrawBatch& batch : built.batches) {
+            const std::size_t g = static_cast<std::size_t>(batch.materialGroup);
+            const bool overridden =
+                (g < skinPlan.useExternalOverride.size()) && skinPlan.useExternalOverride[g];
+
+            ResolvedTextureBinding metaBinding{};
+            if (overridden && externalSkinBinding.bound) {
+                batch.texture = externalSkinBinding.binding.texture;
+                batch.state = externalSkinBinding.binding.state;
+                metaBinding = externalSkinBinding;
+            } else if (batch.sourceMaterialId.has_value() &&
+                       *batch.sourceMaterialId < resolvedMaterials.size() &&
+                       resolvedMaterials[*batch.sourceMaterialId].bound) {
+                metaBinding = resolvedMaterials[*batch.sourceMaterialId];
+            } else {
+                if (options.missingMaterial == MissingMaterialPolicy::Reject) {
+                    require(false, "missing model material binding");
+                }
+                if (options.missingMaterial == MissingMaterialPolicy::Skip) {
+                    ++report.skippedUnboundGroups;
+                    scene.stats.skippedUnboundPrimitives += batch.indices.size() / 3u;
+                    continue;
+                }
+                if (options.useDiagnosticWhiteForUnbound) {
+                    metaBinding = bindDiagnosticWhite(batch.texture.name);
+                    batch.texture = metaBinding.binding.texture;
+                    batch.state = metaBinding.binding.state;
+                } else {
+                    metaBinding.bound = false;
+                    metaBinding.materialFogEnabled = true;
+                    metaBinding.materialLit = (batch.state.vertexColor != VertexColorMode::Ignore);
+                }
+            }
+
+            // Preserve front/back culling polarity under improper (det < 0) axis conventions.
+            if (options.transform.axisConvention == ModelAxisConvention::ZUpToYUpSwapYZ &&
+                batch.state.cull != CullMode::None) {
+                batch.state.frontCounterClockwise = !batch.state.frontCounterClockwise;
+            }
+
+            if (options.respectStexFogTag && !metaBinding.materialFogEnabled) {
+                if (batch.fog.enabled && batch.fog.start >= 0.f) {
+                    StockMaterialFogTag disabledTag{};
+                    disabledTag.status = StockMaterialFogTagStatus::ExplicitDisabled;
+                    disabledTag.fogEnabled = false;
+                    batch.fog = applyMaterialFogToggle(batch.fog, disabledTag);
+                } else {
+                    batch.fog.enabled = false;
+                }
+            }
+
+            validateDrawBatch(batch, batch.texture.bound);
+
+            const ModelRenderPass pass = detail::placed_models::classifyRenderPass(batch.state.alpha);
+            const std::size_t triCount = batch.indices.size() / 3u;
+            const std::size_t vertCount = batch.vertices.size();
+
+            ++report.emittedBatches;
+            report.emittedTriangles += triCount;
+
+            ++scene.stats.batchesTotal;
+            scene.stats.emittedTriangles += triCount;
+            scene.stats.emittedVertices += vertCount;
+            if (pass == ModelRenderPass::Opaque) {
+                ++scene.stats.batchesOpaque;
+            } else if (pass == ModelRenderPass::AlphaTest) {
+                ++scene.stats.batchesAlphaTest;
+            } else {
+                ++scene.stats.batchesAlphaBlend;
+            }
+
+            PlacedModelBatch pmb{};
+            pmb.placementIndex = pi;
+            pmb.modelAssetId = modelId;
+            pmb.pass = pass;
+            pmb.worldOrigin = Point{p.x, p.y, p.z};
+            pmb.materialFogEnabled = metaBinding.materialFogEnabled;
+            pmb.materialLit = metaBinding.materialLit;
+            pmb.usesColorKey = metaBinding.usesColorKey;
+            pmb.usesNonStandardBlendFactors = metaBinding.usesNonStandardBlendFactors;
+            pmb.batch = std::move(batch);
+            scene.batches.push_back(std::move(pmb));
+        }
+
+        if (report.emittedBatches > 0u) {
+            report.status = PlacedModelStatus::Assembled;
+            ++scene.stats.assembledPlacements;
+        } else {
+            report.status = PlacedModelStatus::SkippedNoEmittedBatches;
+            report.detail = "model produced zero drawable batches";
+        }
+        scene.instances.push_back(std::move(report));
+    }
+
+    return scene;
+}
+
+// Templated overload accepting std::vector<pp::ZonePlacement> or any placement struct with
+// fields (model, skin, kind, x, y, z, yawRadians, scale).
+template <class PlacementT>
+inline PlacedModelScene assemblePlacedModels(const std::vector<PlacementT>& placements,
+                                             const SsmModelCorpus& modelCorpus,
+                                             const StxTextureCorpus& stxCorpus,
+                                             const PlacedModelAssemblyOptions& options = {},
+                                             const Catalog* catalog = nullptr,
+                                             const ScopedStxSubset* scopedStx = nullptr) {
+    std::vector<PlacedModelSpec> specs;
+    specs.reserve(placements.size());
+    for (const auto& item : placements) {
+        specs.push_back(toPlacedModelSpec(item));
+    }
+    return assemblePlacedModels(specs, modelCorpus, stxCorpus, options, catalog, scopedStx);
+}
+
+#if defined(PP_PLACED_MODELS_HAS_ZONE_PLACEMENTS)
+// Convenience overload enabled automatically once core/zone_placements.hpp is present.
+// Note: zonePlacements(zoneMap) omits Section 5 tail29[0..3] uniform scale; prefer
+// decodeVerifiedSection5Placements / assembleZonePlacedModels(zoneMap, zoneBytes, ...)
+// when the raw .zon buffer is available.
+inline PlacedModelScene assembleZonePlacedModels(const ZoneMap& zoneMap,
+                                                 const SsmModelCorpus& modelCorpus,
+                                                 const StxTextureCorpus& stxCorpus,
+                                                 const PlacedModelAssemblyOptions& options = {},
+                                                 const Catalog* catalog = nullptr,
+                                                 const ScopedStxSubset* scopedStx = nullptr) {
+    const std::vector<ZonePlacement> placements = zonePlacements(zoneMap);
+    return assemblePlacedModels(placements, modelCorpus, stxCorpus, options, catalog, scopedStx);
+}
+#endif
+
+#if defined(PP_PLACED_MODELS_HAS_VEGETATION)
+struct VerifiedSection5PlacementsResult {
+    std::vector<ZonePlacement> placements;
+    std::size_t section5PropCount = 0u;
+    std::size_t section5DinosaurCount = 0u;
+    std::size_t tail29ScaledCount = 0u;
+    std::size_t tail29NonUnitScaleCount = 0u;
+    bool usedTail29Scale = false;
+    bool usedDinoPlacements = false;
+};
+
+// Decodes authored Section 5 placements in a single pass over zoneMap.actors + tail29
+// (matched 1:1 by Section 5 actorIndex), applying verified actor+0x1C uniform scale from
+// tail29[0..3] (ZonLoad_Sec05_Actors 00531DB5..00531E09, SEggs 00478586 -> SetScale 0040E986)
+// and classifying authored Section 5 dinosaur placements via core/dino_placements.hpp
+// (18 mounted trophies on trophy_gallery.ZON, 0 on hunt zones; no invented positions, no
+// duplicates, exact Section 5 actor ordering preserved). When resolveModelToSsmBasename is
+// false, placement.model preserves the exact authored actor.name (e.g. Dino.cat kind-19 key)
+// for both props and dinosaurs; when true, placement.model is rewritten to its safe lowercased
+// .ssm basename only when resolved unambiguously.
+inline VerifiedSection5PlacementsResult decodeVerifiedSection5Placements(
+    const ZoneMap& zoneMap,
+    const std::vector<char>& zoneBytes,
+    const Catalog* catalog = nullptr,
+    bool resolveModelToSsmBasename = false) {
+    VerifiedSection5PlacementsResult result{};
+    const std::vector<ZoneActorTail> tails = decodeZoneActorTails(zoneMap, zoneBytes);
+    require(tails.size() == zoneMap.actors.size(), "section 5 actor tail count mismatch");
+    result.usedTail29Scale = true;
+#if defined(PP_PLACED_MODELS_HAS_DINO_PLACEMENTS)
+    result.usedDinoPlacements = true;
+#endif
+
+    result.placements.reserve(zoneMap.actors.size());
+
+    for (std::size_t i = 0u; i < zoneMap.actors.size(); ++i) {
+        const auto& actor = zoneMap.actors[i];
+        require(tails[i].actorIndex == i, "section 5 actor tail index mismatch");
+        require(actor.name.find('\0') == std::string::npos, "embedded NUL in zone actor name");
+        require(std::isfinite(actor.position.x) &&
+                    std::isfinite(actor.position.y) &&
+                    std::isfinite(actor.position.z),
+                "non-finite zone actor position");
+        require(std::isfinite(actor.fields[0]) &&
+                    std::isfinite(actor.fields[1]) &&
+                    std::isfinite(actor.fields[2]),
+                "non-finite zone actor fields");
+
+        if (actor.name.empty()) {
+            continue;
+        }
+        if (actor.name.find("PlayerStart") != std::string::npos) {
+            continue;
+        }
+
+        std::string kind;
+        bool isCatalogKind19 = false;
+        if (const auto parsed = detail::zone_placements::parseCatalogCompositeKey(actor.name);
+            parsed.has_value()) {
+            if (parsed->catalogKind != detail::zone_placements::kCatalogModelKind) {
+                continue;
+            }
+            kind = detail::zone_placements::classifyCatalogKind19(parsed->category);
+            isCatalogKind19 = true;
+        } else if (const auto ssmKind = detail::zone_placements::classifyDirectSsmReference(actor.name);
+                   ssmKind.has_value()) {
+            kind = *ssmKind;
+        } else {
+            continue;
+        }
+
+#if defined(PP_PLACED_MODELS_HAS_DINO_PLACEMENTS)
+        if (parseDinosaurActorIdentity(actor.name).has_value()) {
+            kind = "dinosaur";
+        }
+#endif
+
+        require(tails[i].scale > 0.f && std::isfinite(tails[i].scale),
+                "non-positive section 5 actor scale");
+
+        ZonePlacement placement{};
+        placement.model = actor.name;
+        if (resolveModelToSsmBasename) {
+            if (isCatalogKind19 && catalog != nullptr) {
+                if (const auto link = resolveCatalogKind19SsmLink(*catalog, actor.name);
+                    link.has_value()) {
+                    placement.model = link->ssmBasename;
+                }
+            } else if (!isCatalogKind19) {
+                if (const auto ssm = detail::vegetation::extractSafeLowerSsmBasename(actor.name);
+                    ssm.has_value()) {
+                    placement.model = *ssm;
+                }
+            }
+        }
+        placement.skin.clear();
+        placement.kind = std::move(kind);
+        placement.x = actor.position.x;
+        placement.y = actor.position.y;
+        placement.z = actor.position.z;
+        placement.yawRadians = (actor.fields[2] == 0.f) ? 0.f : actor.fields[2];
+        placement.scale = tails[i].scale;
+
+        ++result.tail29ScaledCount;
+        if (std::abs(placement.scale - 1.f) > 1e-5f) {
+            ++result.tail29NonUnitScaleCount;
+        }
+        if (placement.kind == "dinosaur") {
+            ++result.section5DinosaurCount;
+        } else {
+            ++result.section5PropCount;
+        }
+        result.placements.push_back(std::move(placement));
+    }
+
+    return result;
+}
+
+inline VerifiedSection5PlacementsResult decodeVerifiedSection5Placements(
+    const ZoneMap& zoneMap,
+    const Reader& zoneReader,
+    const Catalog* catalog = nullptr,
+    bool resolveModelToSsmBasename = false) {
+    return decodeVerifiedSection5Placements(
+        zoneMap, zoneReader.bytes, catalog, resolveModelToSsmBasename);
+}
+
+// Verified Section 5 zone-model assembly using tail29[0..3] uniform scale and authored
+// dinosaur trophy classification when the raw .zon buffer is available.
+inline PlacedModelScene assembleZonePlacedModels(const ZoneMap& zoneMap,
+                                                 const std::vector<char>& zoneBytes,
+                                                 const SsmModelCorpus& modelCorpus,
+                                                 const StxTextureCorpus& stxCorpus,
+                                                 const PlacedModelAssemblyOptions& options = {},
+                                                 const Catalog* catalog = nullptr,
+                                                 const ScopedStxSubset* scopedStx = nullptr) {
+    const VerifiedSection5PlacementsResult decoded =
+        decodeVerifiedSection5Placements(zoneMap, zoneBytes, catalog, false);
+    return assemblePlacedModels(
+        decoded.placements, modelCorpus, stxCorpus, options, catalog, scopedStx);
+}
+
+inline PlacedModelScene assembleZonePlacedModels(const ZoneMap& zoneMap,
+                                                 const Reader& zoneReader,
+                                                 const SsmModelCorpus& modelCorpus,
+                                                 const StxTextureCorpus& stxCorpus,
+                                                 const PlacedModelAssemblyOptions& options = {},
+                                                 const Catalog* catalog = nullptr,
+                                                 const ScopedStxSubset* scopedStx = nullptr) {
+    return assembleZonePlacedModels(
+        zoneMap, zoneReader.bytes, modelCorpus, stxCorpus, options, catalog, scopedStx);
+}
+#endif
+
+// ---------------------------------------------------------------------------
+// 5. Optional Lighting & Alpha-Blend Back-to-Front Sorting Helpers
+// ---------------------------------------------------------------------------
+
+// Sorts AlphaBlend batches back-to-front by squared distance from cameraEye while keeping
+// Opaque and AlphaTest batches ahead of AlphaBlend in deterministic order.
+inline void sortPlacedModelBatchesForDraw(PlacedModelScene& scene, Point cameraEye) {
+    require(std::isfinite(cameraEye.x) && std::isfinite(cameraEye.y) && std::isfinite(cameraEye.z),
+            "non-finite cameraEye for placed model sorting");
+
+    auto distSq = [&](const PlacedModelBatch& b) noexcept -> double {
+        const double dx = static_cast<double>(b.worldOrigin.x) - static_cast<double>(cameraEye.x);
+        const double dy = static_cast<double>(b.worldOrigin.y) - static_cast<double>(cameraEye.y);
+        const double dz = static_cast<double>(b.worldOrigin.z) - static_cast<double>(cameraEye.z);
+        return dx * dx + dy * dy + dz * dz;
+    };
+
+    std::stable_sort(
+        scene.batches.begin(),
+        scene.batches.end(),
+        [&](const PlacedModelBatch& a, const PlacedModelBatch& b) noexcept {
+            if (a.pass != b.pass) {
+                return static_cast<std::uint8_t>(a.pass) < static_cast<std::uint8_t>(b.pass);
+            }
+            if (a.pass == ModelRenderPass::AlphaBlend) {
+                return distSq(a) > distSq(b);
+            }
+            if (a.batch.texture.id != b.batch.texture.id) {
+                return a.batch.texture.id < b.batch.texture.id;
+            }
+            return a.placementIndex < b.placementIndex;
+        });
+}
+
+// Optional CPU directional + hemisphere-ambient shading for lit placed model batches.
+// Leaves unlit batches (materialLit == false or VertexColorMode::Ignore) untouched, and
+// preserves per-vertex alpha bytes unchanged.
+inline void shadePlacedModelScene(PlacedModelScene& scene,
+                                  Point toLightDirection,
+                                  const std::array<float, 3>& lightDiffuseRgb,
+                                  const std::array<float, 3>& ambientRgb = {0.58f, 0.60f, 0.63f},
+                                  float diffuseWeight = 0.42f) {
+    const detail::placed_models::Vec3d sun = detail::placed_models::normalize3d(
+        detail::placed_models::Vec3d{
+            static_cast<double>(toLightDirection.x),
+            static_cast<double>(toLightDirection.y),
+            static_cast<double>(toLightDirection.z),
+        },
+        detail::placed_models::Vec3d{0.0, 1.0, 0.0});
+    const float wDiff = detail::placed_models::clamp01(diffuseWeight);
+
+    for (PlacedModelBatch& pmb : scene.batches) {
+        if (!pmb.materialLit || pmb.batch.state.vertexColor == VertexColorMode::Ignore) {
+            continue;
+        }
+        DrawBatch& batch = pmb.batch;
+        const std::size_t vCount = batch.vertices.size();
+        const std::size_t triCount = batch.indices.size() / 3u;
+        if (vCount == 0u || triCount == 0u) {
+            continue;
+        }
+
+        // Accumulate smooth world-space normals per original source vertex ID when available
+        // so UV seams share smooth shading.
+        const bool hasSrcIds = (batch.sourceVertexIndices.size() == vCount);
+        std::size_t accumSize = vCount;
+        if (hasSrcIds) {
+            std::uint32_t maxSrc = 0u;
+            for (std::uint32_t id : batch.sourceVertexIndices) {
+                if (id > maxSrc) {
+                    maxSrc = id;
+                }
+            }
+            accumSize = static_cast<std::size_t>(maxSrc) + 1u;
+        }
+
+        std::vector<detail::placed_models::Vec3d> worldPos(vCount);
+        for (std::size_t i = 0u; i < vCount; ++i) {
+            const Point wp = transformPoint(batch.vertices[i].position, batch.world);
+            worldPos[i] = {static_cast<double>(wp.x), static_cast<double>(wp.y), static_cast<double>(wp.z)};
+        }
+
+        const auto& m = batch.world;
+        const double det3 =
+            static_cast<double>(m[0][0]) * (static_cast<double>(m[1][1]) * static_cast<double>(m[2][2]) -
+                                            static_cast<double>(m[1][2]) * static_cast<double>(m[2][1])) -
+            static_cast<double>(m[0][1]) * (static_cast<double>(m[1][0]) * static_cast<double>(m[2][2]) -
+                                            static_cast<double>(m[1][2]) * static_cast<double>(m[2][0])) +
+            static_cast<double>(m[0][2]) * (static_cast<double>(m[1][0]) * static_cast<double>(m[2][1]) -
+                                            static_cast<double>(m[1][1]) * static_cast<double>(m[2][0]));
+        const double windingSign = (det3 < 0.0) ? -1.0 : 1.0;
+
+        std::vector<detail::placed_models::Vec3d> accum(accumSize, {0.0, 0.0, 0.0});
+        for (std::size_t t = 0u; t < triCount; ++t) {
+            const std::uint32_t i0 = batch.indices[t * 3u + 0u];
+            const std::uint32_t i1 = batch.indices[t * 3u + 1u];
+            const std::uint32_t i2 = batch.indices[t * 3u + 2u];
+            const auto& p0 = worldPos[i0];
+            const auto& p1 = worldPos[i1];
+            const auto& p2 = worldPos[i2];
+            const detail::placed_models::Vec3d e1{p1.x - p0.x, p1.y - p0.y, p1.z - p0.z};
+            const detail::placed_models::Vec3d e2{p2.x - p0.x, p2.y - p0.y, p2.z - p0.z};
+            const detail::placed_models::Vec3d fn = detail::placed_models::cross3d(e1, e2);
+            for (std::uint32_t vi : {i0, i1, i2}) {
+                const std::size_t slot = hasSrcIds ? static_cast<std::size_t>(batch.sourceVertexIndices[vi]) : vi;
+                accum[slot].x += fn.x * windingSign;
+                accum[slot].y += fn.y * windingSign;
+                accum[slot].z += fn.z * windingSign;
+            }
+        }
+
+        const bool twoSided = (batch.state.cull == CullMode::None);
+        for (std::size_t i = 0u; i < vCount; ++i) {
+            const std::size_t slot = hasSrcIds ? static_cast<std::size_t>(batch.sourceVertexIndices[i]) : i;
+            const detail::placed_models::Vec3d n =
+                detail::placed_models::normalize3d(accum[slot], {0.0, 1.0, 0.0});
+            const double rawDot = detail::placed_models::dot3d(n, sun);
+            const float ndotl = detail::placed_models::clamp01(
+                static_cast<float>(twoSided ? std::abs(rawDot) : rawDot));
+            const float upLift = 0.85f + 0.15f * detail::placed_models::clamp01(
+                static_cast<float>(twoSided ? std::abs(n.y) : (0.5 * (n.y + 1.0))));
+            const float r = detail::placed_models::clamp01(
+                ambientRgb[0] * upLift + wDiff * ndotl * lightDiffuseRgb[0]);
+            const float g = detail::placed_models::clamp01(
+                ambientRgb[1] * upLift + wDiff * ndotl * lightDiffuseRgb[1]);
+            const float b = detail::placed_models::clamp01(
+                ambientRgb[2] * upLift + wDiff * ndotl * lightDiffuseRgb[2]);
+            batch.vertices[i].color = {
+                detail::placed_models::floatToByte(r),
+                detail::placed_models::floatToByte(g),
+                detail::placed_models::floatToByte(b),
+            };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 6. 64-Bit Windows D3D11 Upload Cache & Renderer Submission Helpers
+// ---------------------------------------------------------------------------
+#if defined(PP_PLACED_MODELS_HAS_D3D11)
+namespace d3d11 {
+
+struct UploadedModelTexture {
+    bool ok = false;
+    ComRef<ID3D11ShaderResourceView> srv;
+    bool usedBaseOnlyFallback = false;
+    std::uint32_t mipCount = 0u;
+    ColorKeyApplyStats colorKeyStats{};
+    std::string errorDetail;
+};
+
+struct PlacedModelUploadStats {
+    std::size_t requested = 0u;
+    std::size_t uploadedDeclaredMips = 0u;
+    std::size_t uploadedBaseOnly = 0u;
+    std::size_t failed = 0u;
+    std::size_t colorKeyedTextures = 0u;
+    std::size_t totalKeyedOutPixels = 0u;
+};
+
+struct PlacedModelSubmitStats {
+    std::size_t batchesSubmitted = 0u;
+    std::size_t batchesSkippedMissingSrv = 0u;
+    std::size_t batchesSkippedUnbound = 0u;
+    std::size_t trianglesSubmitted = 0u;
+};
+
+class PlacedModelGpuCache {
+public:
+    void reset() noexcept {
+        textures_.clear();
+    }
+
+    std::size_t size() const noexcept {
+        return textures_.size();
+    }
+
+    const UploadedModelTexture* find(std::uint32_t textureId) const noexcept {
+        const auto it = textures_.find(textureId);
+        return (it == textures_.end()) ? nullptr : &it->second;
+    }
+
+    ID3D11ShaderResourceView* findSrv(std::uint32_t textureId) const noexcept {
+        const UploadedModelTexture* entry = find(textureId);
+        return (entry && entry->ok && entry->srv) ? entry->srv.get() : nullptr;
+    }
+
+    // Uploads all unique ModelTextureRequests in scene using caller-owned D3D11 device.
+    // Reuses previously uploaded texture IDs if called repeatedly without reset().
+    PlacedModelUploadStats uploadSceneTextures(ID3D11Device* device,
+                                               const PlacedModelScene& scene) {
+        PlacedModelUploadStats stats{};
+        if (!device) {
+            stats.requested = scene.textureRequests.size();
+            stats.failed = scene.textureRequests.size();
+            return stats;
+        }
+
+        for (const ModelTextureRequest& req : scene.textureRequests) {
+            ++stats.requested;
+            if (const auto it = textures_.find(req.textureId); it != textures_.end()) {
+                const UploadedModelTexture& existing = it->second;
+                if (existing.ok) {
+                    if (existing.usedBaseOnlyFallback) ++stats.uploadedBaseOnly;
+                    else ++stats.uploadedDeclaredMips;
+                    if (req.colorKey.enabled) {
+                        ++stats.colorKeyedTextures;
+                        stats.totalKeyedOutPixels += existing.colorKeyStats.pixelsKeyedOut;
+                    }
+                } else {
+                    ++stats.failed;
+                }
+                continue;
+            }
+
+            UploadedModelTexture uploaded{};
+            TextureUploadPlan plan{};
+            const bool built = buildPlacedModelTextureUploadPlan(
+                req,
+                plan,
+                uploaded.usedBaseOnlyFallback,
+                &uploaded.colorKeyStats,
+                &uploaded.errorDetail);
+            if (built) {
+                const HRESULT hr = createTexture2DSrv(device, plan, uploaded.srv);
+                if (SUCCEEDED(hr) && uploaded.srv) {
+                    uploaded.ok = true;
+                    uploaded.mipCount = static_cast<std::uint32_t>(plan.levels.size());
+                } else {
+                    uploaded.errorDetail = "D3D11 CreateTexture2D/SRV failed";
+                }
+            }
+
+            if (uploaded.ok) {
+                if (uploaded.usedBaseOnlyFallback) {
+                    ++stats.uploadedBaseOnly;
+                } else {
+                    ++stats.uploadedDeclaredMips;
+                }
+                if (req.colorKey.enabled) {
+                    ++stats.colorKeyedTextures;
+                    stats.totalKeyedOutPixels += uploaded.colorKeyStats.pixelsKeyedOut;
+                }
+            } else {
+                ++stats.failed;
+            }
+
+            textures_.emplace(req.textureId, std::move(uploaded));
+        }
+        return stats;
+    }
+
+private:
+    std::unordered_map<std::uint32_t, UploadedModelTexture> textures_;
+};
+
+// Submits all placed model batches matching filter through either D3D11Renderer or
+// ProductionD3D11Submitter. Skips unbound/missing-SRV batches only when allowSkipMissingSrv
+// is true; otherwise returns E_INVALIDARG before drawing the offending batch.
+template <class SubmitterT>
+inline HRESULT submitPlacedModelPass(SubmitterT& submitter,
+                                     const OffscreenPassTarget& target,
+                                     const PlacedModelScene& scene,
+                                     const PlacedModelGpuCache& gpuCache,
+                                     ModelPassFilter filter = ModelPassFilter::All,
+                                     PlacedModelSubmitStats* outStats = nullptr,
+                                     bool allowSkipMissingSrv = true) noexcept {
+    if (outStats) {
+        *outStats = PlacedModelSubmitStats{};
+    }
+    if (!detail::placed_models::isValidPassFilter(filter)) {
+        return E_INVALIDARG;
+    }
+
+    for (const PlacedModelBatch& pmb : scene.batches) {
+        if (!detail::placed_models::matchesPassFilter(pmb.pass, filter)) {
+            continue;
+        }
+        if (!pmb.batch.texture.bound) {
+            if (allowSkipMissingSrv) {
+                if (outStats) ++outStats->batchesSkippedUnbound;
+                continue;
+            }
+            return E_INVALIDARG;
+        }
+        ID3D11ShaderResourceView* srv = gpuCache.findSrv(pmb.batch.texture.id);
+        if (!srv) {
+            if (allowSkipMissingSrv) {
+                if (outStats) ++outStats->batchesSkippedMissingSrv;
+                continue;
+            }
+            return E_INVALIDARG;
+        }
+        const HRESULT hr = submitter.submitBatch(target, pmb.batch, srv);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        if (outStats) {
+            ++outStats->batchesSubmitted;
+            outStats->trianglesSubmitted += pmb.batch.indices.size() / 3u;
+        }
+    }
+    return S_OK;
+}
+
+} // namespace d3d11
+#endif // PP_PLACED_MODELS_HAS_D3D11
+
+} // namespace pp
