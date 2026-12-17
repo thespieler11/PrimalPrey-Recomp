@@ -600,7 +600,7 @@ void printUsage(const char* prog) {
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
               << " [--fog-range half|double]"
-              << " [--fog-inset 25|50|75]\n";
+              << " [--fog-inset 1|25|50|75]\n";
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -705,7 +705,9 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             const std::string_view val(argv[++i]);
-            if (val == "25") {
+            if (val == "1") {
+                opts.fogInsetPercent = 1u;
+            } else if (val == "25") {
                 opts.fogInsetPercent = 25u;
             } else if (val == "50") {
                 opts.fogInsetPercent = 50u;
@@ -6480,10 +6482,11 @@ FogViewState buildFogViewSetup(
     OverviewCamera& outCamera) {
     if (fogInsetPercent.has_value()) {
         pp::require(mode == FogViewMode::Matched &&
-                        (*fogInsetPercent == 25u ||
+                        (*fogInsetPercent == 1u ||
+                         *fogInsetPercent == 25u ||
                          *fogInsetPercent == 50u ||
                          *fogInsetPercent == 75u),
-                    "--fog-inset 25|50|75 is only supported with --fog-view matched");
+                    "--fog-inset 1|25|50|75 is only supported with --fog-view matched");
     }
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
@@ -6901,11 +6904,7 @@ FogViewState buildFogViewSetup(
     const double actualEyeOffset = eyeY - groundY;
 
     const double fovY = kFogViewFovYDeg * kPi / 180.0;
-    const double farPlane = isWallContactMode
-        ? static_cast<double>(viewFog.farClip)
-        : std::max(
-              static_cast<double>(viewFog.farClip) * 1.05,
-              static_cast<double>(std::nextafter(viewFog.farClip, std::numeric_limits<float>::infinity())));
+    const double farPlane = pp::boundaryProjectionFar(viewFog.farClip, viewFog.blendFactor);
     const double nearPlane = std::max(
         farPlane * 1e-4,
         std::min(farPlane * 0.01, std::min(0.20 * actualEyeOffset, 0.005 * anchor.inradius)));
@@ -6960,9 +6959,7 @@ FogViewState buildFogViewSetup(
     cam.perspective.verticalFovRadians = static_cast<float>(fovY);
     cam.perspective.aspectRatio = static_cast<float>(aspect);
     cam.perspective.nearPlane = static_cast<float>(nearPlane);
-    cam.perspective.farPlane = isWallContactMode
-        ? viewFog.farClip
-        : static_cast<float>(farPlane);
+    cam.perspective.farPlane = static_cast<float>(farPlane);
     cam.perspective.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
     if (isWallContactMode) {
         pp::require(cam.perspective.farPlane == policy.viewConfig().original.farClip,

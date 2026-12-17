@@ -1075,6 +1075,38 @@ inline float combineBoundaryFogOpacity(float viewFogOpacity, float wallOpacity) 
     return (combined == 0.f) ? 0.f : combined;
 }
 
+inline double boundaryProjectionFar(float policyFar, float blendFactor) {
+    if (!std::isfinite(policyFar) || !(policyFar > 0.f)) {
+        throw std::invalid_argument("boundary projection far clip must be finite and strictly positive");
+    }
+    if (!std::isfinite(blendFactor) || blendFactor < 0.f || blendFactor > 1.f) {
+        throw std::invalid_argument("boundary projection blend factor must be finite and within [0, 1]");
+    }
+
+    const double baseFar = static_cast<double>(policyFar);
+    const double weight = static_cast<double>(blendFactor);
+    if (weight == 0.0) {
+        return baseFar;
+    }
+
+    const double fullScaledFar = baseFar * 1.05;
+    const float nextFloatFar = std::nextafter(policyFar, std::numeric_limits<float>::infinity());
+    if (std::isfinite(nextFloatFar) && static_cast<double>(nextFloatFar) > fullScaledFar) {
+        const double fullFar = static_cast<double>(nextFloatFar);
+        if (weight == 1.0) {
+            return fullFar;
+        }
+        return detail::boundary_fog::clampVal(
+            baseFar + weight * (fullFar - baseFar), baseFar, fullFar);
+    }
+
+    if (weight == 1.0) {
+        return fullScaledFar;
+    }
+    return detail::boundary_fog::clampVal(
+        baseFar * (1.0 + 0.05 * weight), baseFar, fullScaledFar);
+}
+
 class BoundaryFogPolicy {
 public:
     BoundaryFogPolicy(BoundaryZonePolygon polygon,

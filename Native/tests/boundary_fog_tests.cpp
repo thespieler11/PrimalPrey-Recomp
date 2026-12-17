@@ -1936,6 +1936,48 @@ void testNoonOvershootAndContrastingProfileCustomBlends() {
     }
 }
 
+void testBoundaryProjectionFar() {
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    const pp::BoundaryWallCamera wallCam = pp::boundaryWallCamera(square.vertices(), 0u);
+    constexpr float kStockFar = 79.1875f, kCustomFar = 600.f, kBlendWidth = 200.f;
+    auto expectProj = [](float policyFar, float blend) {
+        const double pf = pp::boundaryProjectionFar(policyFar, blend);
+        const double expected = static_cast<double>(policyFar) * (1.0 + 0.05 * static_cast<double>(blend));
+        PP_REQUIRE(std::isfinite(pf) && pf >= static_cast<double>(policyFar) && std::abs(pf - expected) <= 1e-6 * expected);
+        return pf;
+    };
+    for (float farVal : std::array<float, 3>{{71.9375f, kStockFar, kCustomFar}}) {
+        PP_REQUIRE(pp::boundaryProjectionFar(farVal, 0.f) == static_cast<double>(farVal));
+        PP_REQUIRE(expectProj(farVal, 1.f) > static_cast<double>(farVal));
+    }
+    double prev = 0.0;
+    for (int i = 0; i <= 20; ++i) {
+        const double pf = expectProj(kStockFar, static_cast<float>(i) / 20.f);
+        if (i > 0) PP_REQUIRE(pf > prev);
+        prev = pf;
+    }
+    const double nearPad = expectProj(kStockFar, 1e-4f) - static_cast<double>(kStockFar);
+    PP_REQUIRE(nearPad > 0.0 && nearPad < 1e-3 * static_cast<double>(kStockFar));
+    const pp::BoundaryFogPolicy policy(
+        square, {pp::clampBoundaryFogRange({15.625f, 125.f, kStockFar}), {200.f, 400.f, kCustomFar}, {0.7f, 0.9f, 1.f}, kBlendWidth}, 40.f);
+    const auto wallView = policy.evaluateViewFog(wallCam.eye);
+    PP_REQUIRE(wallView.blendFactor == 0.f && pp::boundaryProjectionFar(wallView.farClip, wallView.blendFactor) == static_cast<double>(kStockFar));
+    prev = -1.0;
+    for (int i = 0; i <= 260; i += 2) {
+        const float x = -520.f + static_cast<float>(i);
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog({x, 0.f});
+        const double pf = expectProj(view.farClip, view.blendFactor);
+        PP_REQUIRE(pf >= prev);
+        if (x <= -500.f) PP_REQUIRE(pf == static_cast<double>(kStockFar));
+        else if (x >= -300.f) PP_REQUIRE(std::abs(pf - static_cast<double>(kCustomFar) * 1.05) <= 1e-6 * static_cast<double>(kCustomFar));
+        else PP_REQUIRE(pf > prev && pf > static_cast<double>(view.farClip));
+        prev = pf;
+    }
+    auto evalProj = [&](float x) { const auto v = policy.evaluateViewFog({x, 0.f}); return pp::boundaryProjectionFar(v.farClip, v.blendFactor); };
+    const double d0 = evalProj(-498.f) - evalProj(-500.f), dMid = evalProj(-398.f) - evalProj(-400.f), dEnd = evalProj(-300.f) - evalProj(-302.f);
+    PP_REQUIRE(d0 > 0.0 && dEnd > 0.0 && d0 < 0.05 * dMid && dEnd < 0.05 * dMid);
+}
+
 } // namespace
 
 int main() {
@@ -1952,6 +1994,7 @@ int main() {
         testStockHighFarBelowFogEndAndSmoothTransition();
         testClampBoundaryFogRangeAndSmoothTransition();
         testNoonOvershootAndContrastingProfileCustomBlends();
+        testBoundaryProjectionFar();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;
