@@ -15,6 +15,7 @@
 #include "core/camera.hpp"
 #include "core/scene.hpp"
 #include "renderer/d3d11.hpp"
+#include "../renderer/terrain_tint.hpp"
 
 #include <algorithm>
 #include <array>
@@ -3894,6 +3895,71 @@ void testTightClipOpaqueWaterMatchesTerrainRgb(WarpHarness& harness) {
     }
 }
 
+void testTerrainTintRegression() {
+    auto check = [](float r,
+                    float g,
+                    float b,
+                    const std::array<std::uint8_t, 4>& authored,
+                    const std::array<std::uint8_t, 4>& expected,
+                    const char* label,
+                    int line) {
+        const std::array<std::uint8_t, 4> actual = pp::applyTerrainTint(r, g, b, authored);
+        if (actual != expected) {
+            std::ostringstream oss;
+            oss << label << " RGBA mismatch: actual=("
+                << static_cast<int>(actual[0]) << ","
+                << static_cast<int>(actual[1]) << ","
+                << static_cast<int>(actual[2]) << ","
+                << static_cast<int>(actual[3]) << ") expected=("
+                << static_cast<int>(expected[0]) << ","
+                << static_cast<int>(expected[1]) << ","
+                << static_cast<int>(expected[2]) << ","
+                << static_cast<int>(expected[3]) << ")";
+            failTest(oss.str(), line);
+        }
+    };
+
+    // Identity white (1, 1, 1) preserves all RGB values and authored alpha across the byte range.
+    check(1.f, 1.f, 1.f, {0u, 0u, 0u, 255u}, {0u, 0u, 0u, 255u}, "identity white black", __LINE__);
+    check(1.f, 1.f, 1.f, {255u, 255u, 255u, 255u}, {255u, 255u, 255u, 255u}, "identity white max", __LINE__);
+    check(1.f, 1.f, 1.f, {37u, 142u, 219u, 173u}, {37u, 142u, 219u, 173u}, "identity white mid", __LINE__);
+    for (std::uint32_t v = 0u; v <= 255u; ++v) {
+        const auto a = static_cast<std::uint8_t>(v);
+        const auto b = static_cast<std::uint8_t>(255u - v);
+        const std::array<std::uint8_t, 4> authored{a, b, a, b};
+        check(1.f, 1.f, 1.f, authored, authored, "identity white sweep", __LINE__);
+    }
+
+    // Nonwhite component-wise tint preserves authored alpha.
+    check(0.5f, 0.25f, 0.75f, {200u, 160u, 120u, 200u}, {100u, 40u, 90u, 200u}, "nonwhite fractional", __LINE__);
+    check(0.2f, 0.6f, 0.8f, {255u, 255u, 255u, 255u}, {51u, 153u, 204u, 255u}, "nonwhite on white", __LINE__);
+    check(0.f, 0.f, 0.f, {180u, 90u, 45u, 190u}, {0u, 0u, 0u, 190u}, "nonwhite zero tint", __LINE__);
+
+    // Zero alpha stays 0 while RGB is still tinted component-wise.
+    check(1.f, 1.f, 1.f, {120u, 80u, 40u, 0u}, {120u, 80u, 40u, 0u}, "zero alpha identity", __LINE__);
+    check(0.5f, 0.75f, 0.25f, {200u, 120u, 80u, 0u}, {100u, 90u, 20u, 0u}, "zero alpha nonwhite", __LINE__);
+    check(1.5f, 2.0f, 1.25f, {100u, 200u, 80u, 0u}, {150u, 255u, 100u, 0u}, "zero alpha overbright", __LINE__);
+
+    // Colored layers preserve distinct authored alphas and keep RGB channels isolated.
+    check(0.5f, 0.75f, 0.25f, {60u, 180u, 40u, 255u}, {30u, 135u, 10u, 255u}, "colored layer green", __LINE__);
+    check(0.5f, 0.75f, 0.25f, {200u, 140u, 60u, 128u}, {100u, 105u, 15u, 128u}, "colored layer ochre", __LINE__);
+    check(0.5f, 0.75f, 0.25f, {48u, 96u, 200u, 64u}, {24u, 72u, 50u, 64u}, "colored layer slate", __LINE__);
+    check(0.25f, 0.5f, 0.75f, {200u, 0u, 0u, 210u}, {50u, 0u, 0u, 210u}, "colored layer red isolated", __LINE__);
+    check(0.25f, 0.5f, 0.75f, {0u, 200u, 0u, 140u}, {0u, 100u, 0u, 140u}, "colored layer green isolated", __LINE__);
+    check(0.25f, 0.5f, 0.75f, {0u, 0u, 200u, 70u}, {0u, 0u, 150u, 70u}, "colored layer blue isolated", __LINE__);
+
+    // Overbright multiplies before clamping (lifting midtones, saturating overflow, clamping negative to 0).
+    check(1.5f, 2.0f, 1.25f, {100u, 180u, 120u, 222u}, {150u, 255u, 150u, 222u}, "overbright multiply before clamp", __LINE__);
+    check(4.0f, 10.0f, 255.0f, {0u, 128u, 255u, 99u}, {0u, 255u, 255u, 99u}, "overbright black and saturation", __LINE__);
+    check(-0.5f, 1.5f, -2.0f, {100u, 100u, 255u, 50u}, {0u, 150u, 0u, 50u}, "overbright and negative clamp", __LINE__);
+
+    // Round-to-nearest across sub-half, above-half, overbright fractional, endpoint, and .5 midpoint cases.
+    check(0.25f, 0.375f, 0.75f, {9u, 10u, 11u, 180u}, {2u, 4u, 8u, 180u}, "rounding basic down and up", __LINE__);
+    check(1.375f, 1.25f, 0.875f, {103u, 203u, 17u, 211u}, {142u, 254u, 15u, 211u}, "rounding overbright near 255", __LINE__);
+    check(0.001f, 0.003f, 0.999f, {255u, 255u, 255u, 15u}, {0u, 1u, 255u, 15u}, "rounding endpoints", __LINE__);
+    check(0.5f, 0.5f, 0.5f, {255u, 255u, 255u, 127u}, {128u, 128u, 128u, 127u}, "rounding half midpoint", __LINE__);
+}
+
 } // namespace
 
 int main() {
@@ -3922,8 +3988,9 @@ int main() {
         testMandatoryClampSkyBothOverloadsAndFullFrameComposition(harness);
         testProductionD3D11SubmitterContractAndRendering(harness);
         testTightClipOpaqueWaterMatchesTerrainRgb(harness);
+        testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (21/21 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (22/22 synthetic WARP D3D11 checks)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

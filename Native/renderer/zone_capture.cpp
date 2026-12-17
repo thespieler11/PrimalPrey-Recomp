@@ -28,6 +28,7 @@
 #include "renderer/mesh_boundary.hpp"
 #include "renderer/open_wall.hpp"
 #include "renderer/still_boundary.hpp"
+#include "renderer/terrain_tint.hpp"
 #include "renderer/texture_upload.hpp"
 
 #include <algorithm>
@@ -7571,29 +7572,32 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
                 (static_cast<double>(batch.vertices[i].position.y) - bounds.minP.y) / ySpan));
 
             if (!isDiagnostic) {
+                // Preserve authored .zon corner RGB from buildZoneScene multiplicatively with
+                // terrain lighting (exact identity for white 255 corners; alpha stays unchanged).
+                const std::array<std::uint8_t, 4> authored{
+                    batch.vertices[i].color[0],
+                    batch.vertices[i].color[1],
+                    batch.vertices[i].color[2],
+                    batch.vertices[i].alpha,
+                };
+                std::array<std::uint8_t, 4> tinted{};
                 if (brightFogLighting) {
                     const float elevLift = 0.96f + 0.08f * h;
                     const float upFactor = 0.68f + 0.32f * clamp01(static_cast<float>(normal.y));
                     const float r = clamp01((0.76f * upFactor + 0.34f * ndotl) * elevLift);
                     const float g = clamp01((0.77f * upFactor + 0.33f * ndotl) * elevLift);
                     const float b = clamp01((0.79f * upFactor + 0.31f * ndotl) * elevLift);
-                    batch.vertices[i].color = {
-                        floatToByte(r),
-                        floatToByte(g),
-                        floatToByte(b),
-                    };
+                    tinted = pp::applyTerrainTint(r, g, b, authored);
                 } else {
                     const float elevLift = 0.94f + 0.09f * h;
                     const float upFactor = 0.45f + 0.55f * clamp01(static_cast<float>(normal.y));
                     const float r = clamp01((0.60f * upFactor + 0.45f * ndotl) * elevLift);
                     const float g = clamp01((0.62f * upFactor + 0.43f * ndotl) * elevLift);
                     const float b = clamp01((0.65f * upFactor + 0.39f * ndotl) * elevLift);
-                    batch.vertices[i].color = {
-                        floatToByte(r),
-                        floatToByte(g),
-                        floatToByte(b),
-                    };
+                    tinted = pp::applyTerrainTint(r, g, b, authored);
                 }
+                batch.vertices[i].color = {tinted[0], tinted[1], tinted[2]};
+                batch.vertices[i].alpha = tinted[3];
             } else {
                 Color3f col = evaluateElevationPalette(h);
 
