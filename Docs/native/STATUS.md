@@ -1,5 +1,17 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Baseline & Post-Change (`6402b2b`, x64 Release Boundary Synthetic Tests)
+Usage **91%** start/end. Locks released; synthetic only; no captures. Codex personally ran both baseline and post-change runs with identical commands (`D` = `H:\PP-scratch\native\verify-1215\x64`):
+- **Commands:** `cmake --build D --config Release --target PreyBoundaryFogTests BoundaryRenderTests -j 8`; `ctest --test-dir D -C Release -R ^boundary_ -j 2 --output-on-failure`
+- **Baseline (19:37 CT):** x64 Release build succeeded; CTest passed `2/2` (`boundary_render_synthetic`, `boundary_fog_synthetic`) in `0.09s` (`D\cmake-1934.log`, `D\ctest-1934.log`).
+- **Post-change (`6402b2b`, CPU complementary fog interpolation and shader guards):** x64 Release build succeeded; CTest passed `2/2` (`boundary_render_synthetic`, `boundary_fog_synthetic`) in `0.11s` (`D\cmake-1941.log`, `D\ctest-1941.log`).
+- **Verified:** Codex personally ran both baseline (`0.09s`) and post-change `6402b2b` (`0.11s`) x64 Release builds and `^boundary_` CTest (`2/2`); locks released.
+- **Not verified:** Numerical extremes, visual parity, or non-synthetic coverage; no captures.
+- **Assumptions:** Synthetic coverage only.
+- **Next:** Verify numerical extremes.
+
+---
+
 ## 2026-12-16 Checkpoint (Existing Edge Still Luma, DIAGNOSTIC ONLY)
 **DIAGNOSTIC ONLY** handoff from existing stills only. Usage **91%** start/end. No new builds, tests, captures, code, or game work.
 - **Verified:** Prior Dec 16 measurements under `H:\PP-scratch\native\captures\fog{178,191}-terrain{13,24}-edge.png` (`1280x720`), sampling every eighth pixel each axis starting `(4,4)`, luma `.2126R+.7152G+.0722B`. Mean/p05/p95: `178` `terrain13` `148.8/112.7/208.3`, `terrain24` `148.8/107.0/208.3`, `191` both `192.3/173.3/212.8`. Decoded 32bpp ARGB SHA256 differs across maps within each pair.

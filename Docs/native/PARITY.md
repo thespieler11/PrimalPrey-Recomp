@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## Baseline & Post-Change (`6402b2b`) | 2026-12-16 (x64 Release boundary synthetic tests)
+
+- **Commands (`D` = `H:\PP-scratch\native\verify-1215\x64`, identical for both runs, personally run by Codex)**: `cmake --build D --config Release --target PreyBoundaryFogTests BoundaryRenderTests -j 8`; `ctest --test-dir D -C Release -R ^boundary_ -j 2 --output-on-failure`. Locks released; usage `91%` start/end; synthetic only; no captures.
+- **Baseline (19:37 CT)**: x64 Release build succeeded; CTest passed `2/2` (`boundary_render_synthetic`, `boundary_fog_synthetic`) in `0.09s`. Logs: `D\cmake-1934.log`, `D\ctest-1934.log`.
+- **Post-change (`6402b2b`, CPU complementary fog interpolation and shader guards)**: x64 Release build succeeded; CTest passed `2/2` (`boundary_render_synthetic`, `boundary_fog_synthetic`) in `0.11s`. Logs: `D\cmake-1941.log`, `D\ctest-1941.log`.
+- **Verified**: Codex personally ran both baseline (`0.09s`) and post-change `6402b2b` (`0.11s`) x64 Release `PreyBoundaryFogTests`/`BoundaryRenderTests` builds and `^boundary_` CTest (`2/2`); locks released.
+- **Not verified**: Numerical extremes, visual parity, or non-synthetic coverage; no captures.
+- **Assumptions**: Synthetic coverage only.
+- **Next**: Verify numerical extremes.
+
 ## Checkpoint | 2026-12-16 (DIAGNOSTIC existing PNG inventory, SHA256 equality groups)
 
 - **Reproducible command**: `Get-ChildItem H:\PP-scratch\native\captures\fog*.png | Get-FileHash | Group-Object Hash` (Codex-verified separately per map on existing PNGs; **DIAGNOSTIC ONLY**, byte-equality only — no attribution of pixel visibility or cause from hashes).
