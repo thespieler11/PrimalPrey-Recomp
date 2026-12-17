@@ -7520,19 +7520,102 @@ Color3f evaluateElevationPalette(float h) noexcept {
     return lerpColor(cMidHigh, cHigh, (u - 0.67f) / 0.33f);
 }
 
-struct ResolvedTerrainSunLight {
+// Fail-closed gate for additional Section 20 directional diffuse lights (e.g., Body 1 Moon).
+// Per-frame Hunt lighting gate (B2) is verified OPEN on standard unaided-vision Hunt frames
+// ([parser+0x472F9]==0 && [parser+0x472FA]==0, 2275-gate2114.out), but B1 material rules
+// (RS 137 LIGHTING / TXT-Light, RS 145 DIFFUSEMATERIALSOURCE / TXT-RSDiffSrc, RS 147
+// AMBIENTMATERIALSOURCE / TXT-RSAmbSrc, material ctor 0052B400..0052B670, TXT-TSColor*,
+// corpus ground .stx tags) and multi-light calibration against offline ambient remain
+// unverified. Must stay false until B1 and calibration are resolved; preserves the primary
+// Sun baseline unchanged.
+constexpr bool kEnableVerifiedAdditionalSection20Diffuse = false;
+constexpr const char* kAdditionalDiffuseGateReason =
+    "unverified_rs137_rs145_stx_gate_and_dual_light_calibration";
+
+enum class TerrainDirectionalLightMode : std::uint8_t {
+    ZoneSection20Active = 0,
+    ZoneSection20DisabledNoFlag = 1,
+    ZoneSection20DisabledSsmv = 2,
+    CameraRelativeFallback = 3,
+};
+
+bool isZoneDirectionalDisabled(TerrainDirectionalLightMode mode) noexcept {
+    return mode == TerrainDirectionalLightMode::ZoneSection20DisabledNoFlag ||
+           mode == TerrainDirectionalLightMode::ZoneSection20DisabledSsmv;
+}
+
+struct ResolvedTerrainDirectionalLight {
     bool fromZoneTimeLight = false;
     Vec3d toLightDirection{};
-    Vec3d rayDirection{};
     std::array<float, 3> diffuseRgb{1.f, 1.f, 1.f};
-    std::array<std::uint8_t, 3> diffuseRgb8{255u, 255u, 255u};
     std::uint8_t bodyIndex = 0u;
-    std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
+    std::int32_t directionalLightSlot = -1;
+    std::int32_t sampledTimeOfDaySeconds = kStockOfflineCaptureTodSeconds;
+    bool clampedToEndpoint = false;
     bool exactKeyMatch = false;
     bool wrappedMidnight = false;
     double intervalFraction = 0.0;
-    std::string fallbackReason;
 };
+
+struct ResolvedTerrainLighting {
+    TerrainDirectionalLightMode mode = TerrainDirectionalLightMode::CameraRelativeFallback;
+    std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
+    ResolvedTerrainDirectionalLight primary{};
+    std::vector<ResolvedTerrainDirectionalLight> additionalLights;
+    std::string statusReason;
+    std::string skippedInvalidPrimarySunReason;
+    std::size_t skippedInvalidAdditionalLights = 0u;
+};
+
+bool isSsmvZonePath(const fs::path& zonePath) {
+    const std::string stem = toLowerAscii(zonePath.stem().string());
+    return stem == "trophy_gallery" ||
+           endsWithAscii(stem, "-trophy_gallery") ||
+           endsWithAscii(stem, "_trophy_gallery");
+}
+
+const char* terrainLightSourceLabel(const ResolvedTerrainLighting& lighting) noexcept {
+    switch (lighting.mode) {
+        case TerrainDirectionalLightMode::ZoneSection20Active:
+            return (lighting.primary.bodyIndex == 0u)
+                ? "zone_section20_sun"
+                : "zone_section20_directional";
+        case TerrainDirectionalLightMode::ZoneSection20DisabledNoFlag:
+            return "zone_section20_disabled_no_directional_flag";
+        case TerrainDirectionalLightMode::ZoneSection20DisabledSsmv:
+            return "zone_section20_disabled_ssmv";
+        case TerrainDirectionalLightMode::CameraRelativeFallback:
+            return "camera_relative_fallback";
+    }
+    return "camera_relative_fallback";
+}
+
+const char* terrainPerFrameGateLabel(TerrainDirectionalLightMode mode) noexcept {
+    switch (mode) {
+        case TerrainDirectionalLightMode::ZoneSection20Active:
+            return "hunt_unaided_open";
+        case TerrainDirectionalLightMode::ZoneSection20DisabledNoFlag:
+            return "hunt_no_directional_flag";
+        case TerrainDirectionalLightMode::ZoneSection20DisabledSsmv:
+            return "ssmv_celestial_disabled";
+        case TerrainDirectionalLightMode::CameraRelativeFallback:
+            return "fallback";
+    }
+    return "fallback";
+}
+
+const char* terrainDiffuseRgbSourceLabel(const ResolvedTerrainLighting& lighting) noexcept {
+    switch (lighting.mode) {
+        case TerrainDirectionalLightMode::ZoneSection20Active:
+            return "zone_section20_primary_rgb";
+        case TerrainDirectionalLightMode::ZoneSection20DisabledNoFlag:
+        case TerrainDirectionalLightMode::ZoneSection20DisabledSsmv:
+            return "disabled_zero";
+        case TerrainDirectionalLightMode::CameraRelativeFallback:
+            return "neutral_white_fallback";
+    }
+    return "neutral_white_fallback";
+}
 
 Vec3d computeFallbackFogViewSunDir(const OverviewCamera& camera) noexcept {
     const Vec3d horizRight = normalize3(
@@ -7550,108 +7633,315 @@ Vec3d computeFallbackFogViewSunDir(const OverviewCamera& camera) noexcept {
         Vec3d{-0.45, 0.84, -0.30});
 }
 
-// Resolves verified Primal Prey 1.0.0.1 world-space Sun direction and direct diffuse RGB
-// (Section 20 bodyIndex 0) at actualTodSeconds via ZoneMap::sampleTimeLight:
-//   - Direction: Slot80Cos_Slot7cSin (init 0x005BA320: sole writer [0x7AE144] = +128/pi at
-//     0x005BA375, quarter-wave LUT 0x79E110..0x7AE110 = +sin(k*pi/32768) at 0x005BA3E0..0x005BA419,
-//     [0x7AE180] = 0x47400000 = 49152.0f -> 1/256 ULP; [0x79E07C] 0x005BA440/0x005BA520 = +sin,
-//     [0x79E080] 0x005BA5E0/0x005BA6C0 = +cos; Hunt_Init 0x004F5A72..0x004F5B4B ->
-//     RenderCelestialBillboard 0x0050C4A1..0x0050C4C1 to_light = -ray_dir).
-//   - Diffuse RGB: Section 20 bytes0F (0x0053335A..0x005333AA) -> Hunt_Init 0x004F595B..0x004F59BF
-//     (* f64[0x005C50A0] = 1/255 -> keyframe +0x14/+0x18/+0x1C) -> Parser_AddCelestialKey_15C
-//     0x004DF7E0..0x004DF9EE (body +0x2C/+0x30/+0x34) -> vtbl+0x170 0x004DFD00
-//     (0x004DFE74..0x004DFEA1 linear TOD interpolation) -> TOD_LightUpdate 0x0050A465..0x0050A5DA
-//     (* [parser+0x268/+0x26C/+0x270] = (1,1,1) from Hunt_Init 0x004F587C..0x004F58B9 ->
-//     D3DLIGHT7::dcvDiffuse.{r,g,b} at +0x04/+0x08/+0x0C; RGB channel order cross-checked by
-//     RenderCelestialBillboard 0x0050C631..0x0050C6A0).
-// Falls back to the camera-relative neutral fog-view sun when Section 20 lacks a valid
-// directional Sun track.
-ResolvedTerrainSunLight resolveFogViewTerrainSunLight(const pp::ZoneMap& zoneMap,
+bool trySampleSection20DirectionalLight(const pp::ZoneMap::TimeLightTrack& track,
+                                        std::int32_t actualTodSeconds,
+                                        ResolvedTerrainDirectionalLight& out,
+                                        std::string& outReason) {
+    if (!track.allocatesDirectionalLight()) {
+        outReason = "zone section 20 body " + std::to_string(track.bodyIndex) +
+                    " does not allocate a directional light";
+        return false;
+    }
+    if (track.keys.empty()) {
+        outReason = "zone section 20 body " + std::to_string(track.bodyIndex) +
+                    " track has no valid keyframes";
+        return false;
+    }
+
+    // Match 1.0.0.1 EvalCelestialTOD (004DFD00, 004DFD3D..004DFDAF), which clamps queries
+    // outside [firstKey, lastKey] to the endpoint key instead of wrapping across midnight.
+    bool clampedToEndpoint = false;
+    std::int32_t queryTod = actualTodSeconds;
+    if (actualTodSeconds >= 0 &&
+        static_cast<std::uint32_t>(actualTodSeconds) <= pp::kZoneSecondsPerDay) {
+        const std::uint32_t normalized =
+            (static_cast<std::uint32_t>(actualTodSeconds) == pp::kZoneSecondsPerDay)
+                ? 0u
+                : static_cast<std::uint32_t>(actualTodSeconds);
+        bool keyTimesValid = true;
+        std::uint32_t minKeySec = pp::kZoneSecondsPerDay;
+        std::uint32_t maxKeySec = 0u;
+        for (const auto& key : track.keys) {
+            if (key.timeMinutes >= pp::kZoneMinutesPerDay ||
+                key.timeSeconds !=
+                    static_cast<std::uint32_t>(key.timeMinutes) * pp::kZoneSecondsPerMinute) {
+                keyTimesValid = false;
+                break;
+            }
+            minKeySec = std::min(minKeySec, key.timeSeconds);
+            maxKeySec = std::max(maxKeySec, key.timeSeconds);
+        }
+        if (keyTimesValid && minKeySec <= maxKeySec) {
+            if (normalized < minKeySec) {
+                queryTod = static_cast<std::int32_t>(minKeySec);
+                clampedToEndpoint = true;
+            } else if (normalized > maxKeySec) {
+                queryTod = static_cast<std::int32_t>(maxKeySec);
+                clampedToEndpoint = true;
+            } else {
+                queryTod = static_cast<std::int32_t>(normalized);
+            }
+        }
+    }
+
+    const std::optional<pp::ZoneMap::TimeLightSample> sample =
+        pp::sampleTimeLightTrack(
+            track, queryTod, pp::ZoneLightTrigOrder::Slot80Cos_Slot7cSin);
+    if (!sample.has_value()) {
+        outReason = "zone section 20 body " + std::to_string(track.bodyIndex) +
+                    " track has no valid keyframes";
+        return false;
+    }
+    if (!sample->allocatesDirectionalLight()) {
+        outReason = "zone section 20 body " + std::to_string(sample->bodyIndex) +
+                    " does not allocate a directional light";
+        return false;
+    }
+    if (!sample->direction.has_value()) {
+        outReason = "zone section 20 body " + std::to_string(sample->bodyIndex) +
+                    " direction is unresolved or non-finite";
+        return false;
+    }
+
+    const pp::Point& toLight = sample->direction->toLightDirection;
+    const Vec3d rawToLight{
+        static_cast<double>(toLight.x),
+        static_cast<double>(toLight.y),
+        static_cast<double>(toLight.z),
+    };
+    const double lenSq = dot3(rawToLight, rawToLight);
+    if (!std::isfinite(lenSq) || !(lenSq > 1e-12)) {
+        outReason = "zone section 20 body " + std::to_string(sample->bodyIndex) +
+                    " to-light vector is non-finite or zero";
+        return false;
+    }
+    const double invLen = 1.0 / std::sqrt(lenSq);
+    const Vec3d unitToLight{
+        rawToLight.x * invLen,
+        rawToLight.y * invLen,
+        rawToLight.z * invLen,
+    };
+    if (!std::isfinite(unitToLight.x) ||
+        !std::isfinite(unitToLight.y) ||
+        !std::isfinite(unitToLight.z)) {
+        outReason = "normalized zone section 20 body " + std::to_string(sample->bodyIndex) +
+                    " vector is non-finite";
+        return false;
+    }
+
+    constexpr std::array<float, 3> kColorScale = pp::kStockCluster5DefaultColorScale;
+    std::array<float, 3> sampledRgb{};
+    for (std::size_t c = 0u; c < 3u; ++c) {
+        const float rawChannel = sample->primaryRgb[c];
+        if (!std::isfinite(rawChannel) || rawChannel < 0.f || rawChannel > 1.f) {
+            outReason = "zone section 20 body " + std::to_string(sample->bodyIndex) +
+                        " primary RGB is non-finite or out of range";
+            return false;
+        }
+        sampledRgb[c] = clamp01(rawChannel * kColorScale[c]);
+    }
+
+    out.fromZoneTimeLight = true;
+    out.toLightDirection = unitToLight;
+    out.diffuseRgb = sampledRgb;
+    out.bodyIndex = sample->bodyIndex;
+    out.directionalLightSlot = sample->directionalLightSlot;
+    out.sampledTimeOfDaySeconds = queryTod;
+    out.clampedToEndpoint = clampedToEndpoint;
+    out.exactKeyMatch = !clampedToEndpoint && sample->exactKeyMatch;
+    out.wrappedMidnight = sample->wrappedMidnight;
+    out.intervalFraction = clampedToEndpoint ? 0.0 : sample->intervalFraction;
+    return true;
+}
+
+// Resolves Primal Prey 1.0.0.1 Section 20 directional celestial light setup at actualTodSeconds:
+//   - Verified D3D7 light-setup math, slot allocation, per-frame Hunt gate (B2), & fixed RS state:
+//     * Trig order Slot80Cos_Slot7cSin (init 0x005BA320: sole writer [0x7AE144] = +128/pi at
+//       0x005BA375, quarter-wave LUT 0x79E110..0x7AE110 = +sin(k*pi/32768) at 0x005BA3E0..0x005BA419,
+//       [0x7AE180] = 0x47400000 = 49152.0f -> 1/256 ULP; [0x79E07C] 0x005BA440/0x005BA520 = +sin,
+//       [0x79E080] 0x005BA5E0/0x005BA6C0 = +cos; Hunt_Init 0x004F5A72..0x004F5B4B ->
+//       RenderCelestialBillboard 0x0050C4A1..0x0050C4C1 to_light = -ray_dir).
+//     * Section 20 bytes0F (0x0053335A..0x005333AA) -> Hunt_Init 0x004F595B..0x004F59BF
+//       (* f64[0x005C50A0] = 1/255) -> Parser_AddCelestialKey_15C 0x004DF7E0..0x004DF9EE ->
+//       EvalCelestialTOD 0x004DFD00 (0x004DFD3D..0x004DFDAF endpoint clamping outside
+//       [firstKey, lastKey], 0x004DFE74..0x004DFF01 linear RGB + NLERP ray_dir).
+//     * Hunt_Init 0x004F5D59..0x004F5D95 allocates sequential slots only for bodyFlags & 0x4
+//       ([raster+0x118] == 0 when all bodies clear bit 2). On every standard unaided-vision Hunt
+//       frame ([parser+0x10]==2 -> 0x004DD8D3 -> Hunt_RenderFrame 0x0050A280 -> TOD_LightUpdate
+//       0x0050A370 at 0x0050A2A3), Night Vision [parser+0x472F9] and Thermal [parser+0x472FA]
+//       both remain 0 (init 0x004DBCAA/0x004DBCB0, sole writers vtable 0x005131F0/0x005132A0/
+//       0x005132F0/0x00513410), so the per-frame gate 0x0050A410..0x0050A422 is OPEN and
+//       0x0050A428..0x0050A5F6 runs SetLight (0x0050A5C0) + LightEnable(..., 1) (0x0050A5DA).
+//     * Exhaustive whole-binary LightEnable (13/13 dev38), SetLight (8/8 dev38), and
+//       SetRenderState (100/100 +0x50 sites: 48 immediate dev38, 0 hidden non-imm/non-dev38
+//       sites) confirm no hidden per-frame Hunt disables (0x004E0186 reallocates non-celestial
+//       0..[raster+0x110]-1 only; 0x0052B1E0 unload/init/cleanup only; 0x0052B270 restore only;
+//       0x0052B2E0 dead code) and lock fixed D3D7 lighting state: RS 29 (SPECULARENABLE)=0,
+//       RS 139 (AMBIENT)=0x01010101, SDK defaults RS 128 (COLORVERTEX)=1, RS 141 (LOCALVIEWER)=1,
+//       RS 142 (NORMALIZENORMALS)=0, RS 146 (SPECULARMATERIALSOURCE)=COLOR2,
+//       RS 148 (EMISSIVEMATERIALSOURCE)=MATERIAL.
+//     * SSMV_LightUpdate 0x0050DF10..0x0050DFCF (0x004DD8D8 -> 0x0050DE60) disables all
+//       [raster+0x118] celestial directional lights via LightEnable(..., 0) at 0x0050DF89
+//       (keyed offline on trophy_gallery zone name).
+//   - Unverified material & calibration gates (additional directional diffuse stays fail-closed,
+//     diffuse_rgb_verified=0, and offline ambient stays preserved):
+//     * B1 material rules: RS 137 (LIGHTING, 0x004FAA60 <- word [mat+0x50C], TXT-Light 0x005302A4),
+//       RS 145 (DIFFUSEMATERIALSOURCE, 0x004FA99B <- dword [mat+0x4C4], TXT-RSDiffSrc 0x0052F117),
+//       RS 147 (AMBIENTMATERIALSOURCE, 0x004FA9C6 <- dword [mat+0x4C8], TXT-RSAmbSrc 0x0052F226),
+//       material ctor 0x0052B400..0x0052B670, TXT-TSColor*, and corpus ground .stx tags.
+//     * Calibration/runtime gaps: clear-weather [parser+0x264]/[parser+0x268..+0x270] values
+//       (Weather_InitRandom 0x004D54C7, Weather_UpdateTick 0x004D6F43, Weather_ComputeLightScalar
+//       0x0045D888), Hunt non-celestial [raster+0x110] count (0x004F3710/0x004F3884), and
+//       multi-light energy calibration against offline ambient.
+// Disabled directional sources (SSMV or all Section 20 bodies having flags & 0x4 == 0) yield
+// zero directional lighting instead of injecting a synthetic camera-relative sun. Falls back to
+// the camera-relative neutral fog-view sun only when Section 20 has no tracks or all directional
+// tracks fail validation.
+ResolvedTerrainLighting resolveFogViewTerrainLighting(const pp::ZoneMap& zoneMap,
                                                       std::int32_t actualTodSeconds,
-                                                      const OverviewCamera& camera) {
+                                                      const OverviewCamera& camera,
+                                                      const fs::path& zonePath) {
     constexpr std::uint8_t kSunBodyIndex = 0u;
-    ResolvedTerrainSunLight out{};
-    out.bodyIndex = kSunBodyIndex;
-    out.timeOfDaySeconds = actualTodSeconds;
-    out.toLightDirection = computeFallbackFogViewSunDir(camera);
-    out.rayDirection = Vec3d{
-        -out.toLightDirection.x,
-        -out.toLightDirection.y,
-        -out.toLightDirection.z,
+    auto makeDisabled = [&](TerrainDirectionalLightMode mode, std::string reason) {
+        ResolvedTerrainLighting res{};
+        res.mode = mode;
+        res.timeOfDaySeconds = actualTodSeconds;
+        res.primary.bodyIndex = kSunBodyIndex;
+        res.primary.sampledTimeOfDaySeconds = actualTodSeconds;
+        res.primary.diffuseRgb = {0.f, 0.f, 0.f};
+        res.statusReason = std::move(reason);
+        return res;
+    };
+    auto makeFallback = [&](std::string reason) {
+        ResolvedTerrainLighting res{};
+        res.mode = TerrainDirectionalLightMode::CameraRelativeFallback;
+        res.timeOfDaySeconds = actualTodSeconds;
+        res.primary.bodyIndex = kSunBodyIndex;
+        res.primary.sampledTimeOfDaySeconds = actualTodSeconds;
+        res.primary.toLightDirection = computeFallbackFogViewSunDir(camera);
+        res.statusReason = std::move(reason);
+        return res;
     };
 
     try {
-        const std::optional<pp::ZoneMap::TimeLightSample> sample =
-            zoneMap.sampleTimeLight(
-                kSunBodyIndex,
-                actualTodSeconds,
-                pp::ZoneLightTrigOrder::Slot80Cos_Slot7cSin);
-        if (!sample.has_value()) {
-            out.fallbackReason = "zone section 20 has no body 0 (sun) track";
-            return out;
-        }
-        if (!sample->allocatesDirectionalLight()) {
-            out.fallbackReason = "zone section 20 body 0 does not allocate a directional light";
-            return out;
-        }
-        if (!sample->direction.has_value()) {
-            out.fallbackReason = "zone section 20 body 0 direction is unresolved or non-finite";
-            return out;
+        if (isSsmvZonePath(zonePath)) {
+            return makeDisabled(
+                TerrainDirectionalLightMode::ZoneSection20DisabledSsmv,
+                "ssmv mode disables all section 20 celestial directional lights (SSMV_LightUpdate 0050DF89)");
         }
 
-        const pp::Point& toLight = sample->direction->toLightDirection;
-        const Vec3d rawToLight{
-            static_cast<double>(toLight.x),
-            static_cast<double>(toLight.y),
-            static_cast<double>(toLight.z),
-        };
-        const double lenSq = dot3(rawToLight, rawToLight);
-        if (!std::isfinite(lenSq) || !(lenSq > 1e-12)) {
-            out.fallbackReason = "zone section 20 body 0 to-light vector is non-finite or zero";
-            return out;
-        }
-        const double invLen = 1.0 / std::sqrt(lenSq);
-        const Vec3d unitToLight{
-            rawToLight.x * invLen,
-            rawToLight.y * invLen,
-            rawToLight.z * invLen,
-        };
-        if (!std::isfinite(unitToLight.x) ||
-            !std::isfinite(unitToLight.y) ||
-            !std::isfinite(unitToLight.z)) {
-            out.fallbackReason = "normalized zone section 20 body 0 vector is non-finite";
-            return out;
+        const std::vector<pp::ZoneMap::TimeLightTrack> allTracks = zoneMap.timeLightTracks();
+        if (allTracks.empty()) {
+            return makeFallback("zone section 20 has no celestial light tracks");
         }
 
-        constexpr std::array<float, 3> kSunColorScale = pp::kStockCluster5DefaultColorScale;
-        std::array<float, 3> sampledRgb{};
-        for (std::size_t c = 0u; c < 3u; ++c) {
-            const float rawChannel = sample->primaryRgb[c];
-            if (!std::isfinite(rawChannel) || rawChannel < 0.f || rawChannel > 1.f) {
-                out.fallbackReason = "zone section 20 body 0 primary RGB is non-finite or out of range";
-                return out;
+        std::size_t directionalTrackCount = 0u;
+        std::vector<ResolvedTerrainDirectionalLight> validLights;
+        validLights.reserve(allTracks.size());
+        std::string firstFailureReason;
+        std::string invalidPrimarySunReason;
+        std::size_t invalidAdditionalCount = 0u;
+
+        for (const auto& track : allTracks) {
+            if (!track.allocatesDirectionalLight()) {
+                continue;
             }
-            sampledRgb[c] = clamp01(rawChannel * kSunColorScale[c]);
+            ++directionalTrackCount;
+            ResolvedTerrainDirectionalLight resolved{};
+            std::string reason;
+            if (trySampleSection20DirectionalLight(track, actualTodSeconds, resolved, reason)) {
+                validLights.push_back(std::move(resolved));
+            } else {
+                if (firstFailureReason.empty()) {
+                    firstFailureReason = reason;
+                }
+                if (track.bodyIndex == kSunBodyIndex) {
+                    invalidPrimarySunReason = std::move(reason);
+                } else {
+                    ++invalidAdditionalCount;
+                }
+            }
         }
 
-        out.fromZoneTimeLight = true;
-        out.toLightDirection = unitToLight;
-        out.rayDirection = Vec3d{-unitToLight.x, -unitToLight.y, -unitToLight.z};
-        out.diffuseRgb = sampledRgb;
-        out.diffuseRgb8 = {
-            floatToByte(sampledRgb[0]),
-            floatToByte(sampledRgb[1]),
-            floatToByte(sampledRgb[2]),
-        };
-        out.timeOfDaySeconds = sample->timeOfDaySeconds;
-        out.exactKeyMatch = sample->exactKeyMatch;
-        out.wrappedMidnight = sample->wrappedMidnight;
-        out.intervalFraction = sample->intervalFraction;
+        if (directionalTrackCount == 0u) {
+            return makeDisabled(
+                TerrainDirectionalLightMode::ZoneSection20DisabledNoFlag,
+                "zone section 20 bodies all have directional flag 0x4 clear ([raster+0x118] == 0)");
+        }
+        if (validLights.empty()) {
+            return makeFallback(firstFailureReason.empty()
+                ? "zone section 20 directional lights are unresolved or non-finite"
+                : std::move(firstFailureReason));
+        }
+
+        std::size_t primaryIdx = 0u;
+        for (std::size_t i = 0u; i < validLights.size(); ++i) {
+            if (validLights[i].bodyIndex == kSunBodyIndex) {
+                primaryIdx = i;
+                break;
+            }
+        }
+
+        ResolvedTerrainLighting out{};
+        out.mode = TerrainDirectionalLightMode::ZoneSection20Active;
+        out.timeOfDaySeconds = actualTodSeconds;
+        out.primary = std::move(validLights[primaryIdx]);
+        out.additionalLights.reserve(validLights.size() - 1u);
+        for (std::size_t i = 0u; i < validLights.size(); ++i) {
+            if (i != primaryIdx) {
+                out.additionalLights.push_back(std::move(validLights[i]));
+            }
+        }
+        out.skippedInvalidPrimarySunReason = std::move(invalidPrimarySunReason);
+        out.skippedInvalidAdditionalLights = invalidAdditionalCount;
         return out;
     } catch (const std::exception& ex) {
-        out.fallbackReason = ex.what();
-        return out;
+        return makeFallback(ex.what());
     }
+}
+
+void writeCommonDirectionalLightFields(std::ostream& os,
+                                       const ResolvedTerrainDirectionalLight& light,
+                                       std::int32_t timeOfDaySeconds,
+                                       bool isActive,
+                                       bool isDisabled,
+                                       const char* diffuseRgbSource) {
+    const bool trigVerified = isActive && !light.wrappedMidnight;
+    const Vec3d rayDir = isDisabled
+        ? Vec3d{0.0, 0.0, 0.0}
+        : Vec3d{-light.toLightDirection.x, -light.toLightDirection.y, -light.toLightDirection.z};
+    const double elevDeg = isDisabled
+        ? 0.0
+        : (std::asin(std::clamp(light.toLightDirection.y, -1.0, 1.0)) * 180.0 / kPi);
+    const double azimDeg = isDisabled
+        ? 0.0
+        : (std::atan2(light.toLightDirection.x, light.toLightDirection.z) * 180.0 / kPi);
+    os << " body_index=" << static_cast<unsigned>(light.bodyIndex)
+       << " tod_seconds=" << timeOfDaySeconds
+       << " tod_hhmmss=" << formatTodSeconds(timeOfDaySeconds)
+       << " sampled_tod_seconds=" << light.sampledTimeOfDaySeconds
+       << " clamped_endpoint=" << (light.clampedToEndpoint ? 1 : 0)
+       << " trig_order=" << (isActive ? "slot80_cos_slot7c_sin" : "none")
+       << " trig_verified=" << (trigVerified ? 1 : 0)
+       << " exact_key=" << ((isActive && light.exactKeyMatch) ? 1 : 0)
+       << " wrapped_midnight=" << (light.wrappedMidnight ? 1 : 0)
+       << " interval_frac=" << light.intervalFraction
+       << " to_light=(" << light.toLightDirection.x << ","
+       << light.toLightDirection.y << "," << light.toLightDirection.z << ")"
+       << " ray_dir=(" << rayDir.x << "," << rayDir.y << "," << rayDir.z << ")"
+       << " elev_deg=" << elevDeg
+       << " azim_deg=" << azimDeg
+       << " diffuse_rgb_source=" << diffuseRgbSource
+       << " diffuse_rgb_verified=0"
+       << " d3dlight_setup_verified=" << (trigVerified ? 1 : 0)
+       << " diffuse_rgb8=(" << static_cast<unsigned>(floatToByte(light.diffuseRgb[0])) << ","
+       << static_cast<unsigned>(floatToByte(light.diffuseRgb[1])) << ","
+       << static_cast<unsigned>(floatToByte(light.diffuseRgb[2])) << ")"
+       << " diffuse_rgb=(" << light.diffuseRgb[0] << ","
+       << light.diffuseRgb[1] << "," << light.diffuseRgb[2] << ")"
+       << " diffuse_color_scale=(" << pp::kStockCluster5DefaultColorScale[0] << ","
+       << pp::kStockCluster5DefaultColorScale[1] << ","
+       << pp::kStockCluster5DefaultColorScale[2] << ")";
 }
 
 void shadeTerrainBatches(pp::SceneBatchList& scene,
@@ -7659,17 +7949,40 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
                          const TerrainBounds& bounds,
                          const OverviewCamera& camera,
                          bool brightFogLighting = false,
-                         const Vec3d* worldSunDirOverride = nullptr,
-                         const std::array<float, 3>* worldSunDiffuseRgbOverride = nullptr) {
+                         const ResolvedTerrainLighting* fogViewLighting = nullptr) {
+    static_assert(
+        !kEnableVerifiedAdditionalSection20Diffuse,
+        "Additional Section 20 directional diffuse requires verified B1 material rules and calibration");
+
     // Camera-relative upper-left raking sunlight for overview mode (and fog-view fallback).
-    // In fog-view mode, callers pass the verified world-space Section 20 Sun to-light direction
-    // and TOD-sampled direct diffuse RGB when available, modulating only the direct sun term
-    // while preserving ambient, framing, water, fog, and brightness coefficients unchanged.
+    // In fog-view mode, callers pass the Section 20 directional lighting state sampled at the
+    // active fog-view TOD with 004DFD3D..004DFDAF endpoint clamping (unaided-vision Hunt
+    // per-frame gate OPEN per 2275-gate2114.out):
+    //   - ZoneSection20Active: preserves the primary Sun baseline (0.34/0.33/0.31 * ndotl * rgb)
+    //     while keeping unverified additional directional diffuse lights (e.g., Body 1 Moon)
+    //     fail-closed pending B1 material rules and dual-light calibration.
+    //   - ZoneSection20DisabledNoFlag / ZoneSection20DisabledSsmv: applies zero directional light
+    //     contribution (preserving offline ambient only; no synthetic camera-relative sun).
+    //   - CameraRelativeFallback: preserves the existing camera-relative neutral white fallback.
+    // Offline ambient (0.76/0.77/0.79 * upFactor), elevLift, framing, water, filtering, fog,
+    // overview mode, and brightness coefficients remain unchanged.
+    bool hasPrimaryDirectLight = true;
     Vec3d sunDir{};
-    if (worldSunDirOverride != nullptr) {
-        sunDir = *worldSunDirOverride;
-    } else if (brightFogLighting) {
-        sunDir = computeFallbackFogViewSunDir(camera);
+    std::array<float, 3> sunDiffuseRgb{1.f, 1.f, 1.f};
+
+    if (brightFogLighting) {
+        if (fogViewLighting != nullptr &&
+            isZoneDirectionalDisabled(fogViewLighting->mode)) {
+            hasPrimaryDirectLight = false;
+            sunDiffuseRgb = {0.f, 0.f, 0.f};
+        } else if (fogViewLighting != nullptr &&
+                   fogViewLighting->mode == TerrainDirectionalLightMode::ZoneSection20Active &&
+                   fogViewLighting->primary.fromZoneTimeLight) {
+            sunDir = fogViewLighting->primary.toLightDirection;
+            sunDiffuseRgb = fogViewLighting->primary.diffuseRgb;
+        } else {
+            sunDir = computeFallbackFogViewSunDir(camera);
+        }
     } else {
         const Vec3d horizRight = normalize3(
             Vec3d{camera.basisRight.x, 0.0, camera.basisRight.z},
@@ -7685,14 +7998,6 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
             },
             Vec3d{-0.70, 0.62, 0.35});
     }
-    const std::array<float, 3> sunDiffuseRgb =
-        (worldSunDiffuseRgbOverride != nullptr)
-            ? std::array<float, 3>{
-                  clamp01((*worldSunDiffuseRgbOverride)[0]),
-                  clamp01((*worldSunDiffuseRgbOverride)[1]),
-                  clamp01((*worldSunDiffuseRgbOverride)[2]),
-              }
-            : std::array<float, 3>{1.f, 1.f, 1.f};
     const double ySpan = std::max(bounds.maxP.y - bounds.minP.y, 1e-4);
 
     static constexpr std::array<Color3f, 3> kOverlayTints = {{
@@ -7712,7 +8017,9 @@ void shadeTerrainBatches(pp::SceneBatchList& scene,
             const Vec3d normal = (srcIdx < vertexNormals.size())
                                      ? vertexNormals[srcIdx]
                                      : Vec3d{0.0, 1.0, 0.0};
-            const float ndotl = clamp01(static_cast<float>(dot3(normal, sunDir)));
+            const float ndotl = hasPrimaryDirectLight
+                ? clamp01(static_cast<float>(dot3(normal, sunDir)))
+                : 0.f;
             const float h = clamp01(static_cast<float>(
                 (static_cast<double>(batch.vertices[i].position.y) - bounds.minP.y) / ySpan));
 
@@ -8340,7 +8647,7 @@ int main(int argc, char** argv) {
         }
 
         pp::SceneBatchList scene = pp::buildZoneScene(zoneMap, sceneOpts);
-        std::optional<ResolvedTerrainSunLight> fogTerrainSunLight;
+        std::optional<ResolvedTerrainLighting> fogTerrainLighting;
         if (fogViewState.has_value()) {
             const std::int32_t actualTodSeconds =
                 fogViewState->stockFog.resolved
@@ -8350,24 +8657,35 @@ int main(int argc, char** argv) {
                            : (isDawnFogView(opts.fogView)
                                   ? kStockOfflineDawnTargetSeconds
                                   : kStockOfflineCaptureTodSeconds));
-            fogTerrainSunLight =
-                resolveFogViewTerrainSunLight(zoneMap, actualTodSeconds, camera);
-            if (!fogTerrainSunLight->fromZoneTimeLight) {
-                std::cerr << "PreyZoneCapture warning: Section 20 world-space sun direction unavailable ("
-                          << fogTerrainSunLight->fallbackReason
+            fogTerrainLighting =
+                resolveFogViewTerrainLighting(zoneMap, actualTodSeconds, camera, opts.zonePath);
+            if (fogTerrainLighting->mode == TerrainDirectionalLightMode::CameraRelativeFallback) {
+                std::cerr << "PreyZoneCapture warning: Section 20 world-space directional lights unavailable ("
+                          << fogTerrainLighting->statusReason
                           << "); falling back to camera-relative fog-view sun direction\n";
+            } else if (fogTerrainLighting->mode == TerrainDirectionalLightMode::ZoneSection20Active) {
+                if (!fogTerrainLighting->skippedInvalidPrimarySunReason.empty()) {
+                    std::cerr << "PreyZoneCapture warning: skipped invalid primary Body 0 (Sun) "
+                              << "Section 20 directional track ("
+                              << fogTerrainLighting->skippedInvalidPrimarySunReason
+                              << "); promoted body "
+                              << static_cast<unsigned>(fogTerrainLighting->primary.bodyIndex)
+                              << " as primary directional light\n";
+                }
+                if (fogTerrainLighting->skippedInvalidAdditionalLights > 0u) {
+                    std::cerr << "PreyZoneCapture warning: skipped "
+                              << fogTerrainLighting->skippedInvalidAdditionalLights
+                              << " invalid additional Section 20 directional light track(s)\n";
+                }
             }
         }
-        const Vec3d* fogSunDirPtr =
-            (fogTerrainSunLight.has_value() && fogTerrainSunLight->fromZoneTimeLight)
-                ? &fogTerrainSunLight->toLightDirection
-                : nullptr;
-        const std::array<float, 3>* fogSunDiffuseRgbPtr =
-            (fogTerrainSunLight.has_value() && fogTerrainSunLight->fromZoneTimeLight)
-                ? &fogTerrainSunLight->diffuseRgb
-                : nullptr;
         shadeTerrainBatches(
-            scene, vertexNormals, bounds, camera, useFogView, fogSunDirPtr, fogSunDiffuseRgbPtr);
+            scene,
+            vertexNormals,
+            bounds,
+            camera,
+            useFogView,
+            fogTerrainLighting.has_value() ? &(*fogTerrainLighting) : nullptr);
 
         // 6. Create offscreen color, depth, and readback staging surfaces.
         D3D11_TEXTURE2D_DESC colorDesc{};
@@ -9645,44 +9963,55 @@ int main(int argc, char** argv) {
                       << " collision_standoff="
                       << (fogViewState->wallEdge.has_value() ? "wall_zero_standoff" : "interior")
                       << " collision_standoff_verified=0\n";
-            if (fogTerrainSunLight.has_value()) {
-                const auto& sun = *fogTerrainSunLight;
-                const double elevDeg =
-                    std::asin(std::clamp(sun.toLightDirection.y, -1.0, 1.0)) * 180.0 / kPi;
-                const double azimDeg =
-                    std::atan2(sun.toLightDirection.x, sun.toLightDirection.z) * 180.0 / kPi;
+            if (fogTerrainLighting.has_value()) {
+                const auto& lighting = *fogTerrainLighting;
+                const bool isZoneActive =
+                    (lighting.mode == TerrainDirectionalLightMode::ZoneSection20Active) &&
+                    lighting.primary.fromZoneTimeLight;
+                const bool isZoneDisabled = isZoneDirectionalDisabled(lighting.mode);
+                const std::size_t gatedAdditionalLights =
+                    isZoneActive ? lighting.additionalLights.size() : 0u;
                 std::cout << "terrain_sun_light"
-                          << " source="
-                          << (sun.fromZoneTimeLight ? "zone_section20_sun" : "camera_relative_fallback")
-                          << " body_index=" << static_cast<unsigned>(sun.bodyIndex)
-                          << " tod_seconds=" << sun.timeOfDaySeconds
-                          << " tod_hhmmss=" << formatTodSeconds(sun.timeOfDaySeconds)
-                          << " trig_order=slot80_cos_slot7c_sin"
-                          << " trig_verified=1"
-                          << " exact_key=" << (sun.exactKeyMatch ? 1 : 0)
-                          << " wrapped_midnight=" << (sun.wrappedMidnight ? 1 : 0)
-                          << " interval_frac=" << sun.intervalFraction
-                          << " to_light=(" << sun.toLightDirection.x << ","
-                          << sun.toLightDirection.y << "," << sun.toLightDirection.z << ")"
-                          << " ray_dir=(" << sun.rayDirection.x << ","
-                          << sun.rayDirection.y << "," << sun.rayDirection.z << ")"
-                          << " elev_deg=" << elevDeg
-                          << " azim_deg=" << azimDeg
-                          << " diffuse_rgb_source="
-                          << (sun.fromZoneTimeLight ? "zone_section20_primary_rgb" : "neutral_white_fallback")
-                          << " diffuse_rgb_verified=1"
-                          << " diffuse_rgb8=(" << static_cast<unsigned>(sun.diffuseRgb8[0]) << ","
-                          << static_cast<unsigned>(sun.diffuseRgb8[1]) << ","
-                          << static_cast<unsigned>(sun.diffuseRgb8[2]) << ")"
-                          << " diffuse_rgb=(" << sun.diffuseRgb[0] << ","
-                          << sun.diffuseRgb[1] << "," << sun.diffuseRgb[2] << ")"
-                          << " diffuse_color_scale=(" << pp::kStockCluster5DefaultColorScale[0] << ","
-                          << pp::kStockCluster5DefaultColorScale[1] << ","
-                          << pp::kStockCluster5DefaultColorScale[2] << ")";
-                if (!sun.fromZoneTimeLight && !sun.fallbackReason.empty()) {
-                    std::cout << " fallback_reason=\"" << sun.fallbackReason << "\"";
+                          << " source=" << terrainLightSourceLabel(lighting)
+                          << " per_frame_gate=" << terrainPerFrameGateLabel(lighting.mode)
+                          << " per_frame_gate_verified=" << ((isZoneActive || isZoneDisabled) ? 1 : 0);
+                writeCommonDirectionalLightFields(
+                    std::cout,
+                    lighting.primary,
+                    lighting.timeOfDaySeconds,
+                    isZoneActive,
+                    isZoneDisabled,
+                    terrainDiffuseRgbSourceLabel(lighting));
+                std::cout << " additional_directional_lights=0"
+                          << " additional_directional_lights_detected=" << lighting.additionalLights.size()
+                          << " additional_directional_lights_gated=" << gatedAdditionalLights
+                          << " ambient_source=offline_preserved"
+                          << " ambient_verified=0";
+                if (isZoneDisabled && !lighting.statusReason.empty()) {
+                    std::cout << " disable_reason=\"" << lighting.statusReason << "\"";
+                } else if (!isZoneActive && !lighting.statusReason.empty()) {
+                    std::cout << " fallback_reason=\"" << lighting.statusReason << "\"";
+                }
+                if (gatedAdditionalLights > 0u) {
+                    std::cout << " additional_gate_reason=\"" << kAdditionalDiffuseGateReason << "\"";
                 }
                 std::cout << "\n";
+
+                for (const auto& extra : lighting.additionalLights) {
+                    std::cout << "terrain_directional_light"
+                              << " slot=" << extra.directionalLightSlot
+                              << " source=zone_section20_directional"
+                              << " applied=0"
+                              << " gated_fail_closed=1";
+                    writeCommonDirectionalLightFields(
+                        std::cout,
+                        extra,
+                        lighting.timeOfDaySeconds,
+                        extra.fromZoneTimeLight,
+                        false,
+                        "zone_section20_primary_rgb");
+                    std::cout << "\n";
+                }
             }
             std::cout << std::setprecision(2);
         }
