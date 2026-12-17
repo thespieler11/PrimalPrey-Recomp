@@ -276,6 +276,32 @@ float applyFarClipSeamGuard(float distanceFogFactor, float fogDepth) {
     return lerp(distanceFogFactor, 1.0f, guardFade);
 }
 
+float applyBoundaryHorizonTransition(float distanceFogFactor) {
+    // Smooths the upper distance-fog tail into full stock fog color ahead of farClip when
+    // production fogEnd sits tightly against farClip (e.g. clamped wall fog where fogEnd == farClip),
+    // eliminating the linear slope kink at the horizon while preserving stock linear fog for
+    // t <= 0.52, raw stock farClip < fogEnd passes, and wide-margin passes (farMargin >= 0.25).
+    if (gBoundaryFlags.z != 0u || gFogParams.z <= 0.5f ||
+        !(gFogParams.y > 0.0f) || !(gBoundaryParams.x > 0.0f)) {
+        return distanceFogFactor;
+    }
+    if (!(distanceFogFactor > 0.52f) || distanceFogFactor >= 1.0f) {
+        return distanceFogFactor;
+    }
+    float linearAtFarClip = (gBoundaryParams.x - gFogParams.x) * gFogParams.y;
+    if (!(linearAtFarClip >= 0.99999f)) {
+        return distanceFogFactor;
+    }
+    float farMargin = max(0.0f, linearAtFarClip - 1.0f);
+    if (farMargin >= 0.25f) {
+        return distanceFogFactor;
+    }
+    float tightClipWeight = 1.0f - smootherstep01(farMargin * 4.0f);
+    float tailT = (distanceFogFactor - 0.52f) / 0.38f;
+    float smoothTail = lerp(distanceFogFactor, 1.0f, smootherstep01(tailT));
+    return lerp(distanceFogFactor, smoothTail, tightClipWeight);
+}
+
 float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     float4 texel = gTexture.Sample(gSampler, input.uv);
     bool boundaryEnabled = (gBoundaryFlags.x != 0u);
@@ -286,6 +312,7 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
     float distanceFogFactor = evaluateDistanceFogFactor(input.fogDepth);
     if (boundaryEnabled) {
         distanceFogFactor = applyFarClipSeamGuard(distanceFogFactor, input.fogDepth);
+        distanceFogFactor = applyBoundaryHorizonTransition(distanceFogFactor);
     }
     float wallOpacity = 0.0f;
     [branch]
