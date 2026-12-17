@@ -42,6 +42,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <map>
 #include <new>
 #include <numeric>
@@ -82,9 +83,6 @@ constexpr double kIllustrativeViewBlendRatio = 0.55;
 constexpr double kIllustrativeOrigStartRatio = 0.08;
 constexpr double kIllustrativeOrigEndRatio = 0.42;
 constexpr double kIllustrativeOrigFarRatio = 0.68;
-constexpr double kIllustrativeCustomStartRatio = 0.50;
-constexpr double kIllustrativeCustomEndRatio = 1.45;
-constexpr double kIllustrativeCustomFarRatio = 2.00;
 constexpr double kFogViewFovYDeg = 55.0;
 constexpr double kInteriorPitchDownDeg = 4.0;
 constexpr double kEdgePitchDownDeg = 10.0;
@@ -119,8 +117,19 @@ constexpr float kFogViewTextureLiftGain = 1.85f;
 //       and zone daytime slot 00 [390..1050] min; no live mission clock).
 //     * TXT-RSFog exact enable dword ebx load upstream of 0x0052DE00 ([mat+0x4CC]; 2189 began
 //       mid-function at 0x0052DE00 where ebx is already live; nonzero-vs-0 semantics verified).
-//     * Interior custom range (inradius * {0.50, 1.45, 2.00}), blend_width, wall_fade_width, and
-//       sky_zenith_rgb (illustrative offline parameters; interior uses STEX only for fog_rgb).
+//     * Interior custom_range derivation: default/high and low derive directly from verified
+//       1.0.0.1 SLayoutOptions UI View Distance HIGH (0x942, 0x0044759D(1) -> 0x004475F0:
+//       gfx_landpop=18 -> span=22, far=1267 scaled = 79.1875 raw; also SGraphicsData ctor
+//       0x0052427D=20 and HuntSetup ctor 0x004803A9=25) and LOW (0x943, 0x0044759D(0) ->
+//       0x004475D0: gfx_landpop=8 -> span=20, far=1151 scaled = 71.9375 raw) combined with
+//       verified STEX TOD FOG-RangeNear/FOG-RangeFar (0x004F8890, 0x0050CE70), clamped via
+//       pp::clampBoundaryFogRange (core/boundary_fog.hpp) so fogEnd <= farClip. Explicit user
+//       custom distance (plus half/double of UI HIGH far) is a non-stock production interior
+//       extension (1.0.0.1 UI has only binary High/Low, though config gfx_landpop transfer
+//       0x0052407C..0x004F3687 is unclamped) scaling the clamped UI HIGH baseline proportionally
+//       while preserving the mandatory clamped UI HIGH wall range at boundary contact.
+//     * blend_width, wall_fade_width, and sky_zenith_rgb (illustrative offline parameters;
+//       interior and wall both use verified STEX TOD for fog_rgb).
 //     * Offline camera eye_offset (scale-relative heuristic + forward slope-clearance lift),
 //       zero-radius mesh wall contact (horizontal code=0x02 collision enforcement and player
 //       standoff radius unverified in 1.0.0.1), and offline camera optics (kFogViewFovYDeg=55,
@@ -151,10 +160,17 @@ enum class StockTodPolicy : std::uint8_t {
     OfflineDawn = 1,
 };
 
-enum class CustomFogRange : std::uint8_t {
-    Default = 0,
-    Half = 1,
-    Double = 2,
+enum class CustomFogRangePreset : std::uint8_t {
+    High = 0,
+    Low = 1,
+    Half = 2,
+    Double = 3,
+    UserDistance = 4,
+};
+
+struct CustomFogRangeSpec {
+    CustomFogRangePreset preset = CustomFogRangePreset::High;
+    std::optional<float> userDistanceRaw;
 };
 
 struct Vec3d {
@@ -177,7 +193,7 @@ struct CliOptions {
     std::optional<fs::path> scopePath;
     FogViewMode fogView = FogViewMode::None;
     std::optional<std::int32_t> fogSeconds;
-    std::optional<CustomFogRange> fogRange;
+    std::optional<CustomFogRangeSpec> fogRange;
     std::optional<std::uint32_t> fogInsetPercent;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
@@ -553,22 +569,15 @@ bool isGuardedFogView(FogViewMode mode) noexcept {
     return mode == FogViewMode::Guarded;
 }
 
-const char* customFogRangeLabel(CustomFogRange range) noexcept {
-    switch (range) {
-        case CustomFogRange::Half: return "half";
-        case CustomFogRange::Double: return "double";
-        case CustomFogRange::Default: return "default";
+const char* customFogRangePresetLabel(CustomFogRangePreset preset) noexcept {
+    switch (preset) {
+        case CustomFogRangePreset::High: return "high";
+        case CustomFogRangePreset::Low: return "low";
+        case CustomFogRangePreset::Half: return "half";
+        case CustomFogRangePreset::Double: return "double";
+        case CustomFogRangePreset::UserDistance: return "custom_distance";
     }
-    return "default";
-}
-
-double customFogRangeScaleValue(CustomFogRange range) noexcept {
-    switch (range) {
-        case CustomFogRange::Half: return 0.5;
-        case CustomFogRange::Double: return 2.0;
-        case CustomFogRange::Default: return 1.0;
-    }
-    return 1.0;
+    return "high";
 }
 
 std::string formatTodSeconds(std::int32_t todSeconds) {
@@ -599,7 +608,7 @@ void printUsage(const char* prog) {
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
-              << " [--fog-range half|double]"
+              << " [--fog-range high|low|half|double|<raw_distance>]"
               << " [--fog-inset 1|25|50|75]\n";
 }
 
@@ -634,6 +643,73 @@ bool parseFogSecondsArg(const char* text, std::int32_t& out) noexcept {
     }
     out = static_cast<std::int32_t>(val);
     return true;
+}
+
+bool parsePositiveFloat32Arg(const char* text, float& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    const std::string_view sv(text);
+    bool sawDigit = false;
+    bool sawDot = false;
+    for (char ch : sv) {
+        if (isAsciiDigit(ch)) {
+            sawDigit = true;
+        } else if (ch == '.' && !sawDot) {
+            sawDot = true;
+        } else {
+            return false;
+        }
+    }
+    if (!sawDigit) {
+        return false;
+    }
+    try {
+        std::istringstream iss(std::string(sv.data(), sv.size()));
+        iss.imbue(std::locale::classic());
+        double parsed = 0.0;
+        iss >> parsed;
+        if (!iss || !iss.eof() || !std::isfinite(parsed) || !(parsed > 0.0)) {
+            return false;
+        }
+        const float value = static_cast<float>(parsed);
+        if (!std::isfinite(value) || !(value > 0.f)) {
+            return false;
+        }
+        out = value;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parseFogRangeArg(const char* text, CustomFogRangeSpec& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    const std::string_view val(text);
+    if (val == "high") {
+        out = CustomFogRangeSpec{CustomFogRangePreset::High, std::nullopt};
+        return true;
+    }
+    if (val == "low") {
+        out = CustomFogRangeSpec{CustomFogRangePreset::Low, std::nullopt};
+        return true;
+    }
+    if (val == "half") {
+        out = CustomFogRangeSpec{CustomFogRangePreset::Half, std::nullopt};
+        return true;
+    }
+    if (val == "double") {
+        out = CustomFogRangeSpec{CustomFogRangePreset::Double, std::nullopt};
+        return true;
+    }
+    float distRaw = 0.f;
+    if (parsePositiveFloat32Arg(text, distRaw)) {
+        out = CustomFogRangeSpec{CustomFogRangePreset::UserDistance, distRaw};
+        return true;
+    }
+    return false;
 }
 
 bool parseCli(int argc, char** argv, CliOptions& opts) {
@@ -692,14 +768,11 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             if (i + 1 >= argc || opts.fogRange.has_value()) {
                 return false;
             }
-            const std::string_view val(argv[++i]);
-            if (val == "half") {
-                opts.fogRange = CustomFogRange::Half;
-            } else if (val == "double") {
-                opts.fogRange = CustomFogRange::Double;
-            } else {
+            CustomFogRangeSpec parsedRange{};
+            if (!parseFogRangeArg(argv[++i], parsedRange)) {
                 return false;
             }
+            opts.fogRange = parsedRange;
         } else if (arg == "--fog-inset") {
             if (i + 1 >= argc || opts.fogInsetPercent.has_value()) {
                 return false;
@@ -730,8 +803,7 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
         return false;
     }
     if (opts.fogRange.has_value() &&
-        opts.fogView != FogViewMode::Open &&
-        opts.fogView != FogViewMode::Matched) {
+        opts.fogView == FogViewMode::None) {
         return false;
     }
     if (opts.fogInsetPercent.has_value() &&
@@ -2200,6 +2272,201 @@ float makePositiveWidth(double baseScale, double ratio) {
     return width;
 }
 
+struct DerivedCustomFogRange {
+    pp::BoundaryFogRange range{};
+    bool clamped = false;
+    double scaleRelativeToHigh = 1.0;
+    const char* sourceLabel = "stock_stex_tod_and_hunt_ui_high_far";
+};
+
+// Scales a validated production BoundaryFogRange (0 <= fogStart < fogEnd <= farClip)
+// proportionally to a positive far-clip distance targetFarD while preserving the baseline
+// fogStart/farClip and fogEnd/farClip ratios and enforcing fogEnd <= farClip plus finite
+// projection far clip (pp::boundaryProjectionFar).
+pp::BoundaryFogRange scaleBoundaryFogRangeToFar(const pp::BoundaryFogRange& baseRange,
+                                                double targetFarD) {
+    pp::validateBoundaryFogRange(
+        baseRange,
+        "base boundary fog range",
+        pp::BoundaryFarClipConstraint::AtLeastFogEnd);
+    pp::require(std::isfinite(targetFarD) && targetFarD > 0.0,
+                "custom fog distance must be finite and strictly positive");
+
+    const double baseFarD = static_cast<double>(baseRange.farClip);
+    pp::require(std::isfinite(baseFarD) && baseFarD > 0.0,
+                "base boundary farClip must be finite and strictly positive");
+
+    const double scale = targetFarD / baseFarD;
+    pp::require(std::isfinite(scale) && scale > 0.0,
+                "custom fog distance scale is non-finite or non-positive");
+
+    const float farF = static_cast<float>(targetFarD);
+    pp::require(std::isfinite(farF) && farF > 0.f,
+                "custom fog distance is out of finite float32 range");
+
+    const double startD = static_cast<double>(baseRange.fogStart) * scale;
+    const double endD = (baseRange.fogEnd == baseRange.farClip)
+        ? targetFarD
+        : (static_cast<double>(baseRange.fogEnd) * scale);
+    pp::require(std::isfinite(startD) && startD >= 0.0 && std::isfinite(endD) && endD > 0.0,
+                "scaled custom fog range is non-finite");
+
+    const float startF = pp::detail::boundary_fog::normalizeZeroFloat(static_cast<float>(startD));
+    float endF = static_cast<float>(endD);
+    if (!std::isfinite(startF) || startF < 0.f || !std::isfinite(endF) || !(endF > 0.f)) {
+        throw std::invalid_argument("scaled custom fog range overflows or underflows float32");
+    }
+    if (endF > farF) {
+        endF = farF;
+    }
+    pp::require(isValidFogRangePair(startF, endF),
+                "custom fog distance is too small or too large to form a valid float32 fog span");
+
+    const pp::BoundaryFogRange scaled =
+        pp::clampBoundaryFogRange(pp::BoundaryFogRange{startF, endF, farF});
+    const double projFar = pp::boundaryProjectionFar(scaled.farClip, 1.f);
+    pp::require(std::isfinite(projFar) &&
+                    std::isfinite(static_cast<float>(projFar)) &&
+                    static_cast<float>(projFar) > 0.f,
+                "custom fog distance overflows projection far clip");
+    return scaled;
+}
+
+// Derives interior viewConfig.custom from verified Primal Prey 1.0.0.1 stock View Distance
+// presets and STEX TOD fog tags (Docs/native/RENDER-SPEC.md, core/stock_fog.hpp,
+// core/boundary_fog.hpp), replacing the former illustrative inradius ratios:
+//   - High (default): SLayoutOptions 0x942 UI HIGH (0x0044759D(1) -> 0x004475F0: gfx_landpop=18,
+//     Hunt_SizeBuffers 0x004F34BC..0x004F3533 -> span=22, far=1267 scaled = 79.1875 raw at
+//     worldScale=16.0f 0x005C2A18; also SGraphicsData ctor 0x0052427D=20 and HuntSetup ctor
+//     0x004803A9=25) + STEX TOD FOG-RangeNear/FOG-RangeFar (0x004F8890, 0x0050CE70), clamped via
+//     pp::clampBoundaryFogRange so fogEnd <= farClip.
+//   - Low: SLayoutOptions 0x943 UI LOW (0x0044759D(0) -> 0x004475D0: gfx_landpop=8 -> span=20,
+//     far=1151 scaled = 71.9375 raw) + STEX TOD FOG-RangeNear/FOG-RangeFar, clamped via
+//     pp::clampBoundaryFogRange.
+//   - User custom distance (explicit positive raw map distance, or half/double of UI HIGH far):
+//     non-stock user interior draw distance (1.0.0.1 UI exposes only binary High/Low, while
+//     config gfx_landpop transfer 0x0052407C..0x004F3687 is unclamped), scaling the clamped UI
+//     HIGH baseline proportionally to targetFar while keeping orig_range at the mandatory stock
+//     UI HIGH wall clamp.
+DerivedCustomFogRange buildDerivedCustomFogRange(const ResolvedStockZoneFog& stockFog,
+                                                 const pp::BoundaryFogRange& clampedOrigRange,
+                                                 const CustomFogRangeSpec& spec) {
+    DerivedCustomFogRange out{};
+    if (stockFog.resolved) {
+        const float stexStart = stockFog.evaluation.fog.start;
+        const float stexEnd = stockFog.evaluation.fog.end;
+        const float uiHighFar = stockFog.uiHighHuntFarClip.rawMapDistance;
+        const float uiLowFar = stockFog.uiLowHuntFarClip.rawMapDistance;
+
+        const pp::BoundaryFogRange rawHigh{stexStart, stexEnd, uiHighFar};
+        const pp::BoundaryFogRange clampedHigh = pp::clampBoundaryFogRange(rawHigh);
+
+        switch (spec.preset) {
+            case CustomFogRangePreset::High: {
+                out.range = clampedHigh;
+                out.clamped = (clampedHigh.fogStart != rawHigh.fogStart ||
+                               clampedHigh.fogEnd != rawHigh.fogEnd);
+                out.scaleRelativeToHigh = 1.0;
+                out.sourceLabel = out.clamped
+                    ? "stock_stex_tod_clamped_to_hunt_ui_high_far"
+                    : "stock_stex_tod_and_hunt_ui_high_far";
+                return out;
+            }
+            case CustomFogRangePreset::Low: {
+                const pp::BoundaryFogRange rawLow{stexStart, stexEnd, uiLowFar};
+                const pp::BoundaryFogRange clampedLow = pp::clampBoundaryFogRange(rawLow);
+                out.range = clampedLow;
+                out.clamped = (clampedLow.fogStart != rawLow.fogStart ||
+                               clampedLow.fogEnd != rawLow.fogEnd);
+                out.scaleRelativeToHigh =
+                    static_cast<double>(uiLowFar) / static_cast<double>(uiHighFar);
+                out.sourceLabel = out.clamped
+                    ? "stock_stex_tod_clamped_to_hunt_ui_low_far"
+                    : "stock_stex_tod_and_hunt_ui_low_far";
+                return out;
+            }
+            case CustomFogRangePreset::Half: {
+                const double targetFarD = 0.5 * static_cast<double>(uiHighFar);
+                out.range = scaleBoundaryFogRangeToFar(clampedHigh, targetFarD);
+                out.clamped = false;
+                out.scaleRelativeToHigh = 0.5;
+                out.sourceLabel = "user_scaled_half_of_stock_ui_high";
+                return out;
+            }
+            case CustomFogRangePreset::Double: {
+                const double targetFarD = 2.0 * static_cast<double>(uiHighFar);
+                out.range = scaleBoundaryFogRangeToFar(clampedHigh, targetFarD);
+                out.clamped = false;
+                out.scaleRelativeToHigh = 2.0;
+                out.sourceLabel = "user_scaled_double_of_stock_ui_high";
+                return out;
+            }
+            case CustomFogRangePreset::UserDistance: {
+                pp::require(spec.userDistanceRaw.has_value(),
+                            "custom fog distance value is missing");
+                const double targetFarD = static_cast<double>(*spec.userDistanceRaw);
+                out.range = scaleBoundaryFogRangeToFar(clampedHigh, targetFarD);
+                out.clamped = false;
+                out.scaleRelativeToHigh = targetFarD / static_cast<double>(uiHighFar);
+                out.sourceLabel = "user_custom_distance_from_stock_ui_high";
+                return out;
+            }
+        }
+    }
+
+    // Fallback when zone lacks resolvable stock STEX/TOD skybox fog: derive High/Low/user
+    // custom distances from clampedOrigRange using verified stock UI Low/High far-clip ratio
+    // (1151 / 1267 from pp::computeHuntFarClip) instead of separate arbitrary inradius ratios.
+    const double baseFarD = static_cast<double>(clampedOrigRange.farClip);
+    switch (spec.preset) {
+        case CustomFogRangePreset::High: {
+            out.range = clampedOrigRange;
+            out.clamped = false;
+            out.scaleRelativeToHigh = 1.0;
+            out.sourceLabel = "illustrative_fallback_high";
+            return out;
+        }
+        case CustomFogRangePreset::Low: {
+            const pp::StockFarClipResult uiHigh =
+                pp::computeHuntFarClip(pp::kStockUiHighLandpop, pp::kStockWorldScale);
+            const pp::StockFarClipResult uiLow =
+                pp::computeHuntFarClip(pp::kStockUiLowLandpop, pp::kStockWorldScale);
+            const double lowRatio =
+                static_cast<double>(uiLow.scaledInt) / static_cast<double>(uiHigh.scaledInt);
+            out.range = scaleBoundaryFogRangeToFar(clampedOrigRange, baseFarD * lowRatio);
+            out.clamped = false;
+            out.scaleRelativeToHigh = lowRatio;
+            out.sourceLabel = "illustrative_fallback_low_ratio";
+            return out;
+        }
+        case CustomFogRangePreset::Half: {
+            out.range = scaleBoundaryFogRangeToFar(clampedOrigRange, baseFarD * 0.5);
+            out.clamped = false;
+            out.scaleRelativeToHigh = 0.5;
+            out.sourceLabel = "illustrative_fallback_half";
+            return out;
+        }
+        case CustomFogRangePreset::Double: {
+            out.range = scaleBoundaryFogRangeToFar(clampedOrigRange, baseFarD * 2.0);
+            out.clamped = false;
+            out.scaleRelativeToHigh = 2.0;
+            out.sourceLabel = "illustrative_fallback_double";
+            return out;
+        }
+        case CustomFogRangePreset::UserDistance: {
+            pp::require(spec.userDistanceRaw.has_value(),
+                        "custom fog distance value is missing");
+            const double targetFarD = static_cast<double>(*spec.userDistanceRaw);
+            out.range = scaleBoundaryFogRangeToFar(clampedOrigRange, targetFarD);
+            out.clamped = false;
+            out.scaleRelativeToHigh = targetFarD / baseFarD;
+            out.sourceLabel = "user_custom_distance_from_fallback";
+            return out;
+        }
+    }
+    return out;
+}
+
 struct InteriorAnchor {
     pp::BoundaryPoint2D deepestPoint{};
     double inradius = 0.0;
@@ -3465,8 +3732,10 @@ struct FogViewState {
     pp::d3d11::BoundaryFarClipGuard farClipGuard{};
     float farClipGuardStart = 0.f;
     float farClipGuardEnd = 0.f;
-    CustomFogRange customFogRange = CustomFogRange::Default;
+    CustomFogRangeSpec customFogRange{};
     double customFogRangeScale = 1.0;
+    const char* customRangeSource = "stock_stex_tod_and_hunt_ui_high_far";
+    bool customRangeClamped = false;
     std::optional<std::uint32_t> fogInsetPercent;
 };
 
@@ -6477,7 +6746,7 @@ FogViewState buildFogViewSetup(
     const std::vector<pp::detail::mesh_boundary::MeasuredOpenStrip>* measuredOpenStrips,
     const ResolvedStockZoneFog& stockFog,
     const ResolvedStockZoneFog* openCameraSelectionStockFog,
-    CustomFogRange customFogRange,
+    const CustomFogRangeSpec& customFogRange,
     std::optional<std::uint32_t> fogInsetPercent,
     OverviewCamera& outCamera) {
     if (fogInsetPercent.has_value()) {
@@ -6513,12 +6782,9 @@ FogViewState buildFogViewSetup(
         viewConfig.original = pp::clampBoundaryFogRange(rawOrigRange);
         viewConfig.color = kIllustrativeFogColor;
     }
-    const double customRangeScale = customFogRangeScaleValue(customFogRange);
-    viewConfig.custom = pp::clampBoundaryFogRange(makeIllustrativeFogRange(
-        anchor.inradius * customRangeScale,
-        kIllustrativeCustomStartRatio,
-        kIllustrativeCustomEndRatio,
-        kIllustrativeCustomFarRatio));
+    const DerivedCustomFogRange derivedCustom =
+        buildDerivedCustomFogRange(stockFog, viewConfig.original, customFogRange);
+    viewConfig.custom = derivedCustom.range;
     viewConfig.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
     viewConfig.blendWidth = makePositiveWidth(anchor.inradius, kIllustrativeViewBlendRatio);
     const bool wallFogClamped =
@@ -7218,7 +7484,9 @@ FogViewState buildFogViewSetup(
         resolvedGuard.guardStart,
         resolvedGuard.guardEnd,
         customFogRange,
-        customRangeScale,
+        derivedCustom.scaleRelativeToHigh,
+        derivedCustom.sourceLabel,
+        derivedCustom.clamped,
         fogInsetPercent,
     };
 }
@@ -7866,7 +8134,7 @@ int main(int argc, char** argv) {
                 measuredOpenStrips.empty() ? nullptr : &measuredOpenStrips,
                 stockFog,
                 noonCameraSelectionFog.has_value() ? &(*noonCameraSelectionFog) : nullptr,
-                opts.fogRange.value_or(CustomFogRange::Default),
+                opts.fogRange.value_or(CustomFogRangeSpec{}),
                 opts.fogInsetPercent,
                 camera);
         } else {
@@ -8547,16 +8815,33 @@ int main(int argc, char** argv) {
                 : (wallFogClamped
                        ? "stock_stex_tod_clamped_to_hunt_ui_high_far"
                        : "stock_stex_tod_and_hunt_ui_high_far");
-            const char* customRangeSource = "illustrative_scale_relative";
+            const CustomFogRangePreset customPreset = fogViewState->customFogRange.preset;
+            const bool isStockUiCustom =
+                sf.resolved &&
+                (customPreset == CustomFogRangePreset::High ||
+                 customPreset == CustomFogRangePreset::Low);
+            const char* customRangeSource = fogViewState->customRangeSource;
             const char* activeRangeSource = !sf.resolved
-                ? "illustrative_scale_relative"
+                ? (atExactOrigRange
+                       ? origRangeSource
+                       : (atPureCustomRange
+                              ? customRangeSource
+                              : "blended_illustrative_orig_and_custom"))
                 : (atExactOrigRange
                        ? origRangeSource
                        : (atPureCustomRange
-                              ? "illustrative_custom_range_with_stock_stex_color"
-                              : (wallFogClamped
-                                     ? "blended_clamped_wall_orig_and_illustrative_custom"
-                                     : "blended_stock_orig_and_illustrative_custom")));
+                              ? customRangeSource
+                              : (customPreset == CustomFogRangePreset::High
+                                     ? (wallFogClamped
+                                            ? "blended_clamped_wall_orig_and_stock_ui_high_custom"
+                                            : "blended_stock_orig_and_stock_ui_high_custom")
+                                     : (customPreset == CustomFogRangePreset::Low
+                                            ? (wallFogClamped
+                                                   ? "blended_clamped_wall_orig_and_stock_ui_low_custom"
+                                                   : "blended_stock_orig_and_stock_ui_low_custom")
+                                            : (wallFogClamped
+                                                   ? "blended_clamped_wall_orig_and_user_custom_distance"
+                                                   : "blended_stock_orig_and_user_custom_distance")))));
             const char* compositionScope = !sf.resolved
                 ? "offline_static_png_approximation_not_authentic_walls"
                 : (opts.fogView == FogViewMode::Matched
@@ -8564,7 +8849,9 @@ int main(int argc, char** argv) {
                               ? "offline_static_png_matched_inset_blended_boundary_fog_with_stock_stex_color"
                               : "offline_static_png_matched_midmap_custom_interior_with_stock_stex_color")
                        : (isInteriorFogView(opts.fogView)
-                              ? "offline_static_png_illustrative_interior_distances_with_stock_stex_color"
+                              ? (isStockUiCustom
+                                     ? "offline_static_png_stock_ui_derived_interior_with_stock_stex_color"
+                                     : "offline_static_png_user_custom_distance_interior_with_stock_stex_color")
                               : (wallFogClamped
                                      ? "offline_static_png_mandatory_clamped_wall_fog_and_outer_ground_cutoff"
                                      : "offline_static_png_stock_stex_fog_and_outer_ground_cutoff")));
@@ -8578,9 +8865,15 @@ int main(int argc, char** argv) {
                       << " color_source=" << colorSource
                       << " orig_range_source=" << origRangeSource
                       << " custom_range_source=" << customRangeSource
-                      << " custom_range_preset=" << customFogRangeLabel(fogViewState->customFogRange)
-                      << " custom_range_scale=" << fogViewState->customFogRangeScale
-                      << " active_range_source=" << activeRangeSource
+                      << " custom_range_preset=" << customFogRangePresetLabel(customPreset)
+                      << " custom_range_scale=" << fogViewState->customFogRangeScale;
+            if (fogViewState->customFogRange.userDistanceRaw.has_value()) {
+                std::cout << " custom_range_user_distance_raw="
+                          << *fogViewState->customFogRange.userDistanceRaw
+                          << " custom_range_user_distance_scaled="
+                          << (*fogViewState->customFogRange.userDistanceRaw * sf.worldScale);
+            }
+            std::cout << " active_range_source=" << activeRangeSource
                       << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
                       << " far_clip_fog_opacity=" << farClipFogOpacity
                       << " polygon_vertices=" << fogViewState->policy.polygon().vertices().size()
@@ -8698,7 +8991,11 @@ int main(int argc, char** argv) {
                     std::cout << ",mandatory_playable_wall_fog_clamp(fog_end_clamped_to_far_clip)";
                 }
                 if (!atExactOrigRange) {
-                    std::cout << ",interior_custom_range(illustrative_scale_relative_inradius)";
+                    if (!isStockUiCustom) {
+                        std::cout << ",interior_custom_range(non_stock_user_custom_distance_scaled_from_ui_high)";
+                    } else if (fogViewState->customRangeClamped && !wallFogClamped) {
+                        std::cout << ",interior_custom_range_clamp(fog_end_clamped_to_far_clip)";
+                    }
                 }
                 std::cout << "\"\n";
             } else {
@@ -8786,9 +9083,15 @@ int main(int argc, char** argv) {
                       << " color_source=" << colorSource
                       << " orig_range_source=" << origRangeSource
                       << " custom_range_source=" << customRangeSource
-                      << " custom_range_preset=" << customFogRangeLabel(fogViewState->customFogRange)
-                      << " custom_range_scale=" << fogViewState->customFogRangeScale
-                      << " active_range_source=" << activeRangeSource
+                      << " custom_range_preset=" << customFogRangePresetLabel(customPreset)
+                      << " custom_range_scale=" << fogViewState->customFogRangeScale;
+            if (fogViewState->customFogRange.userDistanceRaw.has_value()) {
+                std::cout << " custom_range_user_distance_raw="
+                          << *fogViewState->customFogRange.userDistanceRaw
+                          << " custom_range_user_distance_scaled="
+                          << (*fogViewState->customFogRange.userDistanceRaw * sf.worldScale);
+            }
+            std::cout << " active_range_source=" << activeRangeSource
                       << " sky_zenith_source=illustrative"
                       << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
                       << " far_clip_fog_opacity=" << farClipFogOpacity;
