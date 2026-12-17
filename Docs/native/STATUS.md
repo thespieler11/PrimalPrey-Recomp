@@ -1,5 +1,11 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-17 `fog2098`–`fog2099` Verification (`8f0e0d4` shoreline, `46a3644` horizon; DIAGNOSTIC ONLY; no visual pass or original parity claim; usage `92%`)
+- **Commands (preceding `2090`–`2097` commands):** `Run.ps1` x64 Release builds `2238`/`2240`, CTest `2239`/`2241` (excl. `installed_assets`), and `Still2098` (`20981`–`20988`) / `Still2099` (`20991`–`20998`) using the same `--fog-range 794.5944` and view commands as `2097`.
+- **Verified:** Builds `2238` (`2.18s`) & `2240` (`8.63s`) and CTest `2239` & `2241` passed **54/54** excl. `installed_assets` with **19/19** then **20/20** synthetic WARP checks (`#54 boundary_render_synthetic`); `edge` stays **80.92%** both vs **30.87%** (`2051` baseline), `open` stays **40.43%** (`terrain13`, `far_clip_seam_max_rgb_delta=0`, `0/1280` seams) / **40.85%** (`terrain24`).
+- **Invariance, API & SHA (`2099` vs `2098`):** No camera changes, no new diagnostic modes, stock STEX fog color and existing tests preserved; generic legacy `D3D11Renderer` API remains independent while `ProductionD3D11Submitter` enforces mandatory clamped boundary fog; all 8 `2099` PNGs SHA-unchanged vs `2098` (Codex handoff), while a visible broader horizon band remains.
+- **Not verified:** No visual pass claims (visible broader band remains; PNGs not visually judged), `2099` vs `2098` SHA checks and unread still logs (Codex handoff), `installed_assets`, non-stock `--fog-range 794.5944`, original/live parity, and prior open gaps.
+
 ## 2026-12-17 `fog2096`–`fog2097` Verification vs `2095` (DIAGNOSTIC ONLY; no visual pass or original parity claim; usage `92%`)
 - **Commands (preceding `2090`–`2095` commands):** `Run.ps1` x64 Release builds `2234`/`2236`, CTest `2235`/`2237` (excl. `installed_assets`), and `Still2096` (`20961`–`20968`) / `Still2097` (`20971`–`20978`) with the same `--fog-range 794.5944` and view parameters as `2095`.
 - **Verified:** Builds `2234` (`2.6s`) & `2236` (`2.24s`) and CTest `2235` & `2237` passed **54/54** excl. `installed_assets` with **19/19** synthetic WARP checks (`#54 boundary_render_synthetic`) on both; `edge` coverage stays **80.92%** on both maps vs **30.87%** (`2051` baseline).

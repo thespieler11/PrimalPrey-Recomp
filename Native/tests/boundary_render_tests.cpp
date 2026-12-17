@@ -308,6 +308,31 @@ public:
         srvDesc.Texture2D.MipLevels = 1u;
         BR_REQUIRE_HR(device_->CreateShaderResourceView(whiteTex_.get(), &srvDesc, whiteSrv_.put()),
                       "CreateShaderResourceView(white)");
+
+        // Separate R32F far-depth (1.0f) texture for stateless submitWaterBatch tests.
+        const std::vector<float> farDepthPixels(static_cast<std::size_t>(kWidth) * kHeight, 1.f);
+        D3D11_TEXTURE2D_DESC waterDepthDesc{};
+        waterDepthDesc.Width = kWidth;
+        waterDepthDesc.Height = kHeight;
+        waterDepthDesc.MipLevels = 1u;
+        waterDepthDesc.ArraySize = 1u;
+        waterDepthDesc.Format = DXGI_FORMAT_R32_FLOAT;
+        waterDepthDesc.SampleDesc.Count = 1u;
+        waterDepthDesc.Usage = D3D11_USAGE_IMMUTABLE;
+        waterDepthDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA waterDepthInit{};
+        waterDepthInit.pSysMem = farDepthPixels.data();
+        waterDepthInit.SysMemPitch = static_cast<UINT>(kWidth * sizeof(float));
+        BR_REQUIRE_HR(device_->CreateTexture2D(&waterDepthDesc, &waterDepthInit, waterSceneDepthTex_.put()),
+                      "CreateTexture2D(waterSceneDepth)");
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC waterDepthSrvDesc{};
+        waterDepthSrvDesc.Format = waterDepthDesc.Format;
+        waterDepthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        waterDepthSrvDesc.Texture2D.MipLevels = 1u;
+        BR_REQUIRE_HR(device_->CreateShaderResourceView(
+                          waterSceneDepthTex_.get(), &waterDepthSrvDesc, waterSceneDepthSrv_.put()),
+                      "CreateShaderResourceView(waterSceneDepth)");
     }
 
     void clear(const std::array<float, 4>& clearRgba = kClearColor) {
@@ -336,6 +361,13 @@ public:
 
     HRESULT submit(const pp::d3d11::OffscreenPassTarget& target, const pp::DrawBatch& batch) noexcept {
         return renderer_.submitBatch(target, batch, whiteSrv_.get());
+    }
+
+    HRESULT submitWater(const pp::d3d11::OffscreenPassTarget& target,
+                        const pp::DrawBatch& batch,
+                        float fadeDepth = 4.f) noexcept {
+        return renderer_.submitWaterBatch(
+            target, batch, whiteSrv_.get(), waterSceneDepthSrv_.get(), fadeDepth);
     }
 
     HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
@@ -405,6 +437,11 @@ public:
         return frame;
     }
 
+    ID3D11Device* device() const noexcept { return device_.get(); }
+    ID3D11DeviceContext* context() const noexcept { return context_.get(); }
+    ID3D11ShaderResourceView* whiteSrv() const noexcept { return whiteSrv_.get(); }
+    ID3D11ShaderResourceView* waterSceneDepthSrv() const noexcept { return waterSceneDepthSrv_.get(); }
+
 private:
     ComRef<ID3D11Device> device_;
     ComRef<ID3D11DeviceContext> context_;
@@ -418,6 +455,8 @@ private:
     bool hasDepthStaging_ = false;
     ComRef<ID3D11Texture2D> whiteTex_;
     ComRef<ID3D11ShaderResourceView> whiteSrv_;
+    ComRef<ID3D11Texture2D> waterSceneDepthTex_;
+    ComRef<ID3D11ShaderResourceView> waterSceneDepthSrv_;
 };
 
 pp::Point addScaled(pp::Point base, pp::Point dir, float s) noexcept {
@@ -2591,6 +2630,1213 @@ void testClampedTerrain24PreservedAndOtherTodViewWarp(WarpHarness& harness) {
     }
 }
 
+pp::BoundaryFogPolicy makeUnclampedStockPolicy(const pp::BoundaryFogRange& rawOriginal,
+                                               const pp::BoundaryFogRange& rawCustom,
+                                               const std::array<float, 3>& fogColor) {
+    const pp::BoundaryZonePolygon poly({
+        {-1000.f, -1000.f},
+        {1000.f, -1000.f},
+        {1000.f, 1000.f},
+        {-1000.f, 1000.f},
+    });
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = rawOriginal;
+    cfg.custom = rawCustom;
+    cfg.color = fogColor;
+    cfg.blendWidth = 200.f;
+    cfg.farClipConstraint = pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
+    return pp::BoundaryFogPolicy(poly, cfg, 10.f);
+}
+
+void testMandatoryClampContractAndInvalidPolicyAllCallers(WarpHarness& harness) {
+    // 1. Default range policy and enum validator.
+    const pp::d3d11::OffscreenPassTarget defaults{};
+    BR_REQUIRE(defaults.boundaryFogRangePolicy ==
+               pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint);
+    BR_REQUIRE(pp::d3d11::isValidBoundaryFogRangePolicy(
+        pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint));
+    BR_REQUIRE(pp::d3d11::isValidBoundaryFogRangePolicy(
+        pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp));
+    BR_REQUIRE(!pp::d3d11::isValidBoundaryFogRangePolicy(
+        static_cast<pp::d3d11::BoundaryFogRangePolicy>(2)));
+    BR_REQUIRE(!pp::d3d11::isValidBoundaryFogRangePolicy(
+        static_cast<pp::d3d11::BoundaryFogRangePolicy>(255)));
+
+    // 2. Invalid boundaryFogRangePolicy rejected with E_INVALIDARG across every D3D11 renderer
+    //    caller (submitBatch, submitWaterBatch, drawBoundarySky(horizonY), drawBoundarySky(pitch, fov))
+    //    without modifying the render target.
+    const pp::BoundaryFogPolicy unclampedPolicy = makeStockHighTransitionPolicy();
+    const pp::Point eye{0.f, 0.f, -1000.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const pp::DrawBatch quad = makeCameraFacingQuad(
+        eye, cam, 50.f, 40.f, 40.f, kGeomRgb, pp::FogParams{});
+    const float halfPiF = static_cast<float>(kPi * 0.5);
+
+    harness.clear();
+    for (std::uint8_t badRaw : std::array<std::uint8_t, 2>{{2u, 255u}}) {
+        pp::d3d11::OffscreenPassTarget badTarget = harness.makeBaseTarget();
+        badTarget.boundaryFog = &unclampedPolicy;
+        badTarget.cameraXZ = pp::BoundaryPoint2D{eye.x, eye.z};
+        badTarget.boundaryFogRangePolicy = static_cast<pp::d3d11::BoundaryFogRangePolicy>(badRaw);
+
+        BR_REQUIRE(harness.submit(badTarget, quad) == E_INVALIDARG);
+        BR_REQUIRE(harness.submitWater(badTarget, quad) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(badTarget, kSkyZenithColor) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(badTarget, kSkyZenithColor, 0.25f) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(badTarget, kSkyZenithColor, 0.f, halfPiF) == E_INVALIDARG);
+    }
+    {
+        const FrameReadback frame = harness.readback();
+        const Rgba8 center = frame.pixel(kWidth / 2u, kHeight / 2u);
+        BR_EXPECT_RGB(center, kClearRgb, 2, "invalid range policy leaves color target untouched");
+        BR_REQUIRE(center[3] == 0u);
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(kWidth / 2u, kHeight / 2u) == 1.f);
+        }
+    }
+
+    // 3. Unclamped policy whose original farClip is too tiny to form a valid clamped fog span
+    //    succeeds under RespectPolicyConstraint at deep interior (custom range active), yet fails
+    //    closed with E_INVALIDARG under EnforceMandatoryClamp across every D3D11 renderer caller
+    //    (proving all callers, including both sky overloads, enforce mandatory pre-blend clamping).
+    constexpr float kUnclampableTinyFar = 1e-40f;
+    BR_REQUIRE(kUnclampableTinyFar > 0.f && !std::isfinite(1.f / kUnclampableTinyFar));
+    const pp::BoundaryFogPolicy unclampablePolicy = makeUnclampedStockPolicy(
+        pp::BoundaryFogRange{15.625f, 125.f, kUnclampableTinyFar},
+        pp::BoundaryFogRange{200.f, 400.f, 600.f},
+        kStockDayFogColor);
+    const pp::Point deepEye{0.f, 0.f, -800.f};
+    const pp::CameraMatrices deepCam = makeTestCamera(deepEye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const pp::DrawBatch deepQuad = makeCameraFacingQuad(
+        deepEye, deepCam, 50.f, 40.f, 40.f, kGeomRgb, pp::FogParams{});
+
+    harness.clear();
+    {
+        pp::d3d11::OffscreenPassTarget mandatoryTarget = harness.makeBaseTarget();
+        mandatoryTarget.boundaryFog = &unclampablePolicy;
+        mandatoryTarget.cameraXZ = pp::BoundaryPoint2D{deepEye.x, deepEye.z};
+        mandatoryTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        BR_REQUIRE(harness.submit(mandatoryTarget, deepQuad) == E_INVALIDARG);
+        BR_REQUIRE(harness.submitWater(mandatoryTarget, deepQuad) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(mandatoryTarget, kSkyZenithColor) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(mandatoryTarget, kSkyZenithColor, 0.25f) == E_INVALIDARG);
+        BR_REQUIRE(harness.drawBoundarySky(mandatoryTarget, kSkyZenithColor, 0.f, halfPiF) == E_INVALIDARG);
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(kWidth / 2u, kHeight / 2u), kClearRgb, 2,
+                      "unclampable mandatory clamp rejects before drawing");
+        BR_REQUIRE(frame.pixel(kWidth / 2u, kHeight / 2u)[3] == 0u);
+    }
+    {
+        pp::d3d11::OffscreenPassTarget legacyTarget = harness.makeBaseTarget();
+        legacyTarget.boundaryFog = &unclampablePolicy;
+        legacyTarget.cameraXZ = pp::BoundaryPoint2D{deepEye.x, deepEye.z};
+        legacyTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+        BR_REQUIRE_HR(harness.drawBoundarySky(legacyTarget, kSkyZenithColor, 0.f, halfPiF),
+                      "unclampable policy still accepted under RespectPolicyConstraint at deep interior");
+        BR_REQUIRE_HR(harness.submit(legacyTarget, deepQuad),
+                      "unclampable submitBatch accepted under RespectPolicyConstraint at deep interior");
+        BR_REQUIRE_HR(harness.submitWater(legacyTarget, deepQuad),
+                      "unclampable submitWaterBatch accepted under RespectPolicyConstraint at deep interior");
+    }
+}
+
+void testMandatoryClampSubmitBatchWithUnclampedPolicy(WarpHarness& harness) {
+    // Actual unclamped stock day terrain13 policy (AllowStockBelowFogEnd: farClip 79.1875 < fogEnd 125).
+    const pp::BoundaryFogPolicy unclampedDay13 = makeStockHighTransitionPolicy();
+    const pp::BoundaryViewFogResult rawBoundaryView = unclampedDay13.evaluateViewFog({0.f, -1000.f});
+    BR_REQUIRE(rawBoundaryView.fog.start == 15.625f &&
+               rawBoundaryView.fog.end == 125.f &&
+               rawBoundaryView.farClip == 79.1875f);
+    BR_REQUIRE(rawBoundaryView.farClip < rawBoundaryView.fog.end);
+
+    // Pre-clamped reference policy for exact pixel parity checks.
+    const pp::BoundaryFogPolicy clampedDay13Ref = makeClampedStockTransitionPolicy(
+        pp::BoundaryFogRange{15.625f, 125.f, 79.1875f}, kStockDayFogColor);
+
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+
+    auto renderSubmitQuad = [&](const pp::BoundaryFogPolicy& policy,
+                                pp::d3d11::BoundaryFogRangePolicy rangePolicy,
+                                pp::BoundaryPoint2D camXZ,
+                                float depth,
+                                const char* label,
+                                bool enableGuard = false) -> FrameReadback {
+        const pp::Point eye{camXZ.x, 0.f, camXZ.y};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::Point centerWorld = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, cx, cy);
+        const pp::BoundaryDistanceSample dist = policy.measureDistance({centerWorld.x, centerWorld.z});
+        BR_REQUIRE(policy.evaluateWallOpacity({centerWorld.x, centerWorld.z}).opacity == 0.f);
+        BR_REQUIRE(dist.boundaryDistance > depth * 0.16f + policy.wallFadeWidth());
+
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 0.5f, depth * 0.5f, kGeomRgb, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        target.boundaryFogRangePolicy = rangePolicy;
+        target.farClipGuard.enabled = enableGuard;
+        BR_REQUIRE_HR(harness.submit(target, quad), label);
+        return harness.readback();
+    };
+
+    // 1. Boundary camera {0, -1000}: direct comparison of EnforceMandatoryClamp vs
+    //    RespectPolicyConstraint on the exact same unclamped policy object.
+    {
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+
+        // d = 15 (< fogStart 15.625): 0% fog.
+        const FrameReadback nearFrame = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 15.f, "mandatory submitBatch day13 boundary d=15");
+        BR_EXPECT_RGB(nearFrame.pixel(cx, cy), kGeomRgb, 2, "mandatory submitBatch d=15 un-fogged");
+
+        // d = 47.40625 (exact 50% of clamped [15.625, 79.1875] vs ~29.1% of unclamped [15.625, 125]).
+        const FrameReadback clampedMid = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 47.40625f, "mandatory submitBatch day13 boundary d=47.40625");
+        const FrameReadback rawMid = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 47.40625f, "respect submitBatch day13 boundary d=47.40625");
+        const FrameReadback refMid = renderSubmitQuad(
+            clampedDay13Ref, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 47.40625f, "ref clamped submitBatch day13 boundary d=47.40625");
+        BR_EXPECT_RGB(clampedMid.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "mandatory submitBatch d=47.40625 reaches 50% stock fog");
+        BR_EXPECT_RGB(clampedMid.pixel(cx, cy),
+                      (Rgb8{refMid.pixel(cx, cy)[0], refMid.pixel(cx, cy)[1], refMid.pixel(cx, cy)[2]}), 1,
+                      "mandatory submitBatch matches pre-clamped reference at d=47.40625");
+        const float rawMidOpacity = static_cast<float>((47.40625 - 15.625) / (125.0 - 15.625));
+        BR_EXPECT_RGB(rawMid.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, rawMidOpacity), 4,
+                      "respect submitBatch preserves unclamped ~29% fog at d=47.40625");
+        BR_REQUIRE(static_cast<int>(clampedMid.pixel(cx, cy)[1]) >= static_cast<int>(rawMid.pixel(cx, cy)[1]) + 30);
+        BR_REQUIRE(static_cast<int>(clampedMid.pixel(cx, cy)[2]) >= static_cast<int>(rawMid.pixel(cx, cy)[2]) + 40);
+
+        // d = 79.125 (farClip - 1/16): EnforceMandatoryClamp reaches full stock fog density;
+        // RespectPolicyConstraint stays ~58% fogged.
+        const FrameReadback clampedAtClip = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 79.125f, "mandatory submitBatch day13 boundary d=79.125");
+        const FrameReadback rawAtClip = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 79.125f, "respect submitBatch day13 boundary d=79.125");
+        BR_EXPECT_RGB(clampedAtClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory submitBatch reaches full stock fog immediately ahead of farClip");
+        if (clampedAtClip.hasDepth) {
+            BR_REQUIRE(clampedAtClip.depthAt(cx, cy) < 1.f);
+        }
+        const float rawClipOpacity = static_cast<float>((79.125 - 15.625) / (125.0 - 15.625));
+        BR_EXPECT_RGB(rawAtClip.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, rawClipOpacity), 4,
+                      "respect submitBatch stays partially fogged at d=79.125");
+        BR_REQUIRE(static_cast<int>(clampedAtClip.pixel(cx, cy)[1]) >= static_cast<int>(rawAtClip.pixel(cx, cy)[1]) + 50);
+        BR_REQUIRE(static_cast<int>(clampedAtClip.pixel(cx, cy)[2]) >= static_cast<int>(rawAtClip.pixel(cx, cy)[2]) + 70);
+
+        // Guarded flag under EnforceMandatoryClamp stays inert since fogEnd <= farClip after clamping.
+        const FrameReadback guardedClampedMid = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 47.40625f, "mandatory+guard submitBatch d=47.40625", true);
+        BR_EXPECT_RGB(guardedClampedMid.pixel(cx, cy),
+                      (Rgb8{clampedMid.pixel(cx, cy)[0], clampedMid.pixel(cx, cy)[1], clampedMid.pixel(cx, cy)[2]}), 1,
+                      "mandatory submitBatch with farClipGuard enabled matches unguarded clamp");
+
+        // d = 79.25 (farClip + 1/16) and d = 100: farClip 79.1875 preserved verbatim (GPU-clipped).
+        for (float clippedDepth : std::array<float, 2>{{79.25f, 100.f}}) {
+            const FrameReadback clipped = renderSubmitQuad(
+                unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                boundaryCam, clippedDepth, "mandatory submitBatch day13 GPU clipped");
+            BR_EXPECT_RGB(clipped.pixel(cx, cy), kClearRgb, 2,
+                          "mandatory submitBatch preserves farClip at d=" + std::to_string(clippedDepth));
+            if (clipped.hasDepth) {
+                BR_REQUIRE(clipped.depthAt(cx, cy) == 1.f);
+            }
+        }
+
+        // Exterior camera {0, -1010}: locked to clamped stock range {15.625, 79.1875, 79.1875}.
+        const pp::BoundaryPoint2D exteriorCam{0.f, -1010.f};
+        const FrameReadback extAtClip = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            exteriorCam, 79.125f, "mandatory submitBatch day13 exterior d=79.125");
+        BR_EXPECT_RGB(extAtClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory submitBatch exterior d=79.125 reaches full stock fog");
+        const FrameReadback extClipped = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            exteriorCam, 79.25f, "mandatory submitBatch day13 exterior d=79.25");
+        BR_EXPECT_RGB(extClipped.pixel(cx, cy), kClearRgb, 2,
+                      "mandatory submitBatch exterior d=79.25 GPU-clipped");
+    }
+
+    // 2. Pre-interpolation clamping through early/mid transition and preserved valid custom interior.
+    {
+        // Early transition {0, -950} (t = 0.25): clamped fogEnd (~112.40) < d=120 < farClip (~133.10)
+        // reaches 100% fog, whereas unclamped fogEnd (~153.47) is only ~71.8% fogged.
+        const pp::BoundaryPoint2D earlyCam{0.f, -950.f};
+        const FrameReadback earlyClamped = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            earlyCam, 120.f, "mandatory submitBatch early transition d=120");
+        const FrameReadback earlyRaw = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            earlyCam, 120.f, "respect submitBatch early transition d=120");
+        BR_EXPECT_RGB(earlyClamped.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory submitBatch early transition d=120 full fog (clamped before blend)");
+        BR_REQUIRE(static_cast<int>(earlyClamped.pixel(cx, cy)[1]) >= static_cast<int>(earlyRaw.pixel(cx, cy)[1]) + 35);
+        BR_REQUIRE(static_cast<int>(earlyClamped.pixel(cx, cy)[2]) >= static_cast<int>(earlyRaw.pixel(cx, cy)[2]) + 50);
+        const FrameReadback earlyClipped = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            earlyCam, 145.f, "mandatory submitBatch early transition d=145");
+        BR_EXPECT_RGB(earlyClipped.pixel(cx, cy), kClearRgb, 2,
+                      "mandatory submitBatch early transition d=145 GPU-clipped");
+
+        // Mid transition {0, -900} (t = 0.5): clamped {107.8125, 239.59375, 339.59375}
+        // vs unclamped {107.8125, 262.5, 339.59375}.
+        const pp::BoundaryPoint2D midCam{0.f, -900.f};
+        const FrameReadback midHalf = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            midCam, 173.703125f, "mandatory submitBatch mid transition d=173.703125");
+        BR_EXPECT_RGB(midHalf.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "mandatory submitBatch mid transition d=173.703125 50% fog");
+        const FrameReadback midFull = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            midCam, 245.f, "mandatory submitBatch mid transition d=245");
+        const FrameReadback midRaw = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            midCam, 245.f, "respect submitBatch mid transition d=245");
+        BR_EXPECT_RGB(midFull.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory submitBatch mid transition d=245 full fog");
+        BR_REQUIRE(static_cast<int>(midFull.pixel(cx, cy)[2]) >= static_cast<int>(midRaw.pixel(cx, cy)[2]) + 18);
+        const FrameReadback midClipped = renderSubmitQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            midCam, 360.f, "mandatory submitBatch mid transition d=360");
+        BR_EXPECT_RGB(midClipped.pixel(cx, cy), kClearRgb, 2,
+                      "mandatory submitBatch mid transition d=360 GPU-clipped");
+
+        // Deep interior {0, -800}: valid custom {200, 400, 600} preserved verbatim.
+        const pp::BoundaryPoint2D deepCam{0.f, -800.f};
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 145.f, "mandatory submitBatch deep d=145").pixel(cx, cy),
+                      kGeomRgb, 2, "mandatory submitBatch deep d=145 0% fog");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 300.f, "mandatory submitBatch deep d=300").pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "mandatory submitBatch deep d=300 50% fog");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 500.f, "mandatory submitBatch deep d=500").pixel(cx, cy),
+                      solidStockDayRgb, 2, "mandatory submitBatch deep d=500 100% fog");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 650.f, "mandatory submitBatch deep d=650").pixel(cx, cy),
+                      kClearRgb, 2, "mandatory submitBatch deep d=650 GPU-clipped");
+    }
+
+    // 3. Unclamped custom range {100, 300, 220} is also clamped at deep interior to {100, 220, 220}.
+    {
+        const pp::BoundaryFogPolicy unclampedCustom = makeUnclampedStockPolicy(
+            pp::BoundaryFogRange{15.625f, 125.f, 79.1875f},
+            pp::BoundaryFogRange{100.f, 300.f, 220.f},
+            kStockDayFogColor);
+        const pp::BoundaryPoint2D deepCam{0.f, -800.f};
+
+        const FrameReadback mid = renderSubmitQuad(
+            unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            deepCam, 160.f, "mandatory submitBatch unclamped custom d=160");
+        BR_EXPECT_RGB(mid.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "mandatory submitBatch clamps custom range: d=160 is 50% fog");
+
+        const FrameReadback atClip = renderSubmitQuad(
+            unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            deepCam, 219.5f, "mandatory submitBatch unclamped custom d=219.5");
+        const FrameReadback rawAtClip = renderSubmitQuad(
+            unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            deepCam, 219.5f, "respect submitBatch unclamped custom d=219.5");
+        BR_EXPECT_RGB(atClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory submitBatch clamps custom range: d=219.5 full fog");
+        BR_REQUIRE(static_cast<int>(atClip.pixel(cx, cy)[2]) >= static_cast<int>(rawAtClip.pixel(cx, cy)[2]) + 70);
+
+        const FrameReadback clipped = renderSubmitQuad(
+            unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            deepCam, 220.5f, "mandatory submitBatch unclamped custom d=220.5");
+        BR_EXPECT_RGB(clipped.pixel(cx, cy), kClearRgb, 2,
+                      "mandatory submitBatch clamps custom range: d=220.5 GPU-clipped");
+    }
+
+    // 4. Unclamped original with fogStart >= farClip ({90, 150, 75}) scales fogStart proportionally
+    //    to {45, 75, 75}, and preserves stock dusk fog color.
+    {
+        const pp::BoundaryFogPolicy startPastClip = makeUnclampedStockPolicy(
+            pp::BoundaryFogRange{90.f, 150.f, 75.f},
+            pp::BoundaryFogRange{200.f, 400.f, 600.f},
+            kStockDuskFogColor);
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+        const Rgb8 solidDuskRgb = expectedFoggedRgb(kGeomRgb, kStockDuskFogColor, 1.f);
+
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          startPastClip, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 40.f, "mandatory submitBatch start>=clip d=40").pixel(cx, cy),
+                      kGeomRgb, 2, "mandatory submitBatch start>=clip d=40 0% fog");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          startPastClip, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 60.f, "mandatory submitBatch start>=clip d=60").pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDuskFogColor, 0.5f), 4,
+                      "mandatory submitBatch start>=clip d=60 50% dusk fog");
+        const FrameReadback atClip = renderSubmitQuad(
+            startPastClip, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 74.875f, "mandatory submitBatch start>=clip d=74.875");
+        const FrameReadback rawAtClip = renderSubmitQuad(
+            startPastClip, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 74.875f, "respect submitBatch start>=clip d=74.875");
+        BR_EXPECT_RGB(atClip.pixel(cx, cy), solidDuskRgb, 2,
+                      "mandatory submitBatch start>=clip d=74.875 full dusk fog");
+        BR_EXPECT_RGB(rawAtClip.pixel(cx, cy), kGeomRgb, 2,
+                      "respect submitBatch start>=clip d=74.875 un-fogged (< fogStart 90)");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          startPastClip, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 75.25f, "mandatory submitBatch start>=clip d=75.25").pixel(cx, cy),
+                      kClearRgb, 2, "mandatory submitBatch start>=clip d=75.25 GPU-clipped");
+    }
+
+    // 5. Terrain24 day2 ({0, 62.5, 79.1875} under AllowStockBelowFogEnd) already has fogEnd <= farClip
+    //    and is preserved verbatim; Terrain13 dusk UI LOW ({31.25, 125, 71.9375}) clamps to 71.9375.
+    {
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+
+        const pp::BoundaryFogPolicy terrain24Allow = makeUnclampedStockPolicy(
+            pp::BoundaryFogRange{0.f, 62.5f, 79.1875f},
+            pp::BoundaryFogRange{200.f, 400.f, 600.f},
+            kStockDay2FogColor);
+        const Rgb8 solidDay2Rgb = expectedFoggedRgb(kGeomRgb, kStockDay2FogColor, 1.f);
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          terrain24Allow, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 31.25f, "mandatory submitBatch terrain24 d=31.25").pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDay2FogColor, 0.5f), 4,
+                      "mandatory submitBatch preserves terrain24 fogEnd=62.5 at d=31.25");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          terrain24Allow, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 62.5f, "mandatory submitBatch terrain24 d=62.5").pixel(cx, cy),
+                      solidDay2Rgb, 2, "mandatory submitBatch terrain24 reaches full fog at 62.5");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          terrain24Allow, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 75.f, "mandatory submitBatch terrain24 d=75").pixel(cx, cy),
+                      solidDay2Rgb, 2, "mandatory submitBatch terrain24 d=75 unclipped");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          terrain24Allow, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 85.f, "mandatory submitBatch terrain24 d=85").pixel(cx, cy),
+                      kClearRgb, 2, "mandatory submitBatch terrain24 d=85 GPU-clipped");
+
+        const pp::BoundaryFogPolicy duskLowUnclamped = makeUnclampedStockPolicy(
+            pp::BoundaryFogRange{31.25f, 125.f, 71.9375f},
+            pp::BoundaryFogRange{200.f, 400.f, 600.f},
+            kStockDuskFogColor);
+        const Rgb8 solidDuskRgb = expectedFoggedRgb(kGeomRgb, kStockDuskFogColor, 1.f);
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          duskLowUnclamped, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 25.f, "mandatory submitBatch dusk low d=25").pixel(cx, cy),
+                      kGeomRgb, 2, "mandatory submitBatch dusk low d=25 0% fog");
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          duskLowUnclamped, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 51.59375f, "mandatory submitBatch dusk low d=51.59375").pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDuskFogColor, 0.5f), 4,
+                      "mandatory submitBatch dusk low d=51.59375 50% dusk fog");
+        const FrameReadback duskAtClip = renderSubmitQuad(
+            duskLowUnclamped, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 71.875f, "mandatory submitBatch dusk low d=71.875");
+        const FrameReadback duskRawAtClip = renderSubmitQuad(
+            duskLowUnclamped, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 71.875f, "respect submitBatch dusk low d=71.875");
+        BR_EXPECT_RGB(duskAtClip.pixel(cx, cy), solidDuskRgb, 2,
+                      "mandatory submitBatch dusk low d=71.875 full dusk fog");
+        BR_REQUIRE(static_cast<int>(duskAtClip.pixel(cx, cy)[1]) >= static_cast<int>(duskRawAtClip.pixel(cx, cy)[1]) + 45);
+        BR_EXPECT_RGB(renderSubmitQuad(
+                          duskLowUnclamped, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          boundaryCam, 72.f, "mandatory submitBatch dusk low d=72").pixel(cx, cy),
+                      kClearRgb, 2, "mandatory submitBatch dusk low d=72 GPU-clipped");
+    }
+}
+
+void testMandatoryClampWaterBatchWithUnclampedPolicy(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy unclampedDay13 = makeStockHighTransitionPolicy();
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+
+    auto renderWaterQuad = [&](const pp::BoundaryFogPolicy& policy,
+                               pp::d3d11::BoundaryFogRangePolicy rangePolicy,
+                               pp::BoundaryPoint2D camXZ,
+                               float depth,
+                               pp::DepthMode depthMode,
+                               std::uint8_t vertexAlpha,
+                               const std::array<float, 4>& clearRgba,
+                               const char* label) -> FrameReadback {
+        const pp::Point eye{camXZ.x, 0.f, camXZ.y};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::Point centerWorld = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, cx, cy);
+        const pp::BoundaryDistanceSample dist = policy.measureDistance({centerWorld.x, centerWorld.z});
+        BR_REQUIRE(policy.evaluateWallOpacity({centerWorld.x, centerWorld.z}).opacity == 0.f);
+        BR_REQUIRE(dist.boundaryDistance > depth * 0.16f + policy.wallFadeWidth());
+
+        pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 0.5f, depth * 0.5f, kGeomRgb, pp::FogParams{});
+        quad.state.depth = depthMode;
+        if (vertexAlpha < 255u) {
+            quad.state.alpha = pp::AlphaMode::AlphaBlend;
+            quad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+            for (pp::SceneVertex& v : quad.vertices) {
+                v.alpha = vertexAlpha;
+            }
+        } else if (depthMode == pp::DepthMode::ReadOnly) {
+            quad.state.alpha = pp::AlphaMode::AlphaBlend;
+        }
+
+        harness.clear(clearRgba);
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        target.boundaryFogRangePolicy = rangePolicy;
+        BR_REQUIRE_HR(harness.submitWater(target, quad), label);
+        return harness.readback();
+    };
+
+    // 1. Boundary {0, -1000} with DepthMode::ReadWrite (opaque water writes depth) and
+    //    DepthMode::ReadOnly (no depth write): EnforceMandatoryClamp vs RespectPolicyConstraint
+    //    on the same actual unclamped policy.
+    for (pp::DepthMode mode : std::array<pp::DepthMode, 2>{{pp::DepthMode::ReadWrite, pp::DepthMode::ReadOnly}}) {
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+        const bool expectDepthWrite = (mode == pp::DepthMode::ReadWrite);
+
+        const FrameReadback nearFrame = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 15.f, mode, 255u, kClearColor, "mandatory water boundary d=15");
+        BR_EXPECT_RGB(nearFrame.pixel(cx, cy), kGeomRgb, 2, "mandatory water d=15 0% fog");
+        if (nearFrame.hasDepth) {
+            BR_REQUIRE(expectDepthWrite ? (nearFrame.depthAt(cx, cy) < 1.f)
+                                        : (nearFrame.depthAt(cx, cy) == 1.f));
+        }
+
+        const FrameReadback clampedMid = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 47.40625f, mode, 255u, kClearColor, "mandatory water boundary d=47.40625");
+        const FrameReadback rawMid = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 47.40625f, mode, 255u, kClearColor, "respect water boundary d=47.40625");
+        BR_EXPECT_RGB(clampedMid.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "mandatory water d=47.40625 reaches 50% stock fog");
+        BR_REQUIRE(static_cast<int>(clampedMid.pixel(cx, cy)[1]) >= static_cast<int>(rawMid.pixel(cx, cy)[1]) + 30);
+        BR_REQUIRE(static_cast<int>(clampedMid.pixel(cx, cy)[2]) >= static_cast<int>(rawMid.pixel(cx, cy)[2]) + 40);
+
+        const FrameReadback clampedAtClip = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 79.125f, mode, 255u, kClearColor, "mandatory water boundary d=79.125");
+        const FrameReadback rawAtClip = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 79.125f, mode, 255u, kClearColor, "respect water boundary d=79.125");
+        BR_EXPECT_RGB(clampedAtClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory water d=79.125 reaches full stock fog density ahead of farClip");
+        if (clampedAtClip.hasDepth) {
+            BR_REQUIRE(expectDepthWrite ? (clampedAtClip.depthAt(cx, cy) < 1.f)
+                                        : (clampedAtClip.depthAt(cx, cy) == 1.f));
+        }
+        const float rawClipOpacity = static_cast<float>((79.125 - 15.625) / (125.0 - 15.625));
+        BR_EXPECT_RGB(rawAtClip.pixel(cx, cy), expectedFoggedRgb(kGeomRgb, kStockDayFogColor, rawClipOpacity), 4,
+                      "respect water d=79.125 preserves unclamped partial fog");
+        BR_REQUIRE(static_cast<int>(clampedAtClip.pixel(cx, cy)[1]) >= static_cast<int>(rawAtClip.pixel(cx, cy)[1]) + 50);
+        BR_REQUIRE(static_cast<int>(clampedAtClip.pixel(cx, cy)[2]) >= static_cast<int>(rawAtClip.pixel(cx, cy)[2]) + 70);
+
+        for (float clippedDepth : std::array<float, 2>{{79.25f, 100.f}}) {
+            const FrameReadback clipped = renderWaterQuad(
+                unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                boundaryCam, clippedDepth, mode, 255u, kClearColor, "mandatory water boundary GPU clipped");
+            BR_EXPECT_RGB(clipped.pixel(cx, cy), kClearRgb, 2,
+                          "mandatory water preserves farClip at d=" + std::to_string(clippedDepth));
+            if (clipped.hasDepth) {
+                BR_REQUIRE(clipped.depthAt(cx, cy) == 1.f);
+            }
+        }
+    }
+
+    // 2. Partial-alpha water (ReadWrite two-pass translucent fringe, vertex alpha 128) over black:
+    //    blends clamped full stock fog color without writing depth, and clips beyond farClip.
+    {
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+        const std::array<float, 4> blackClear{0.f, 0.f, 0.f, 1.f};
+        const FrameReadback translucentClamped = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 79.125f, pp::DepthMode::ReadWrite, 128u, blackClear,
+            "mandatory translucent water boundary d=79.125");
+        const FrameReadback translucentRaw = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            boundaryCam, 79.125f, pp::DepthMode::ReadWrite, 128u, blackClear,
+            "respect translucent water boundary d=79.125");
+        const Rgb8 expectedBlendedClamped{
+            static_cast<std::uint8_t>(std::lround(static_cast<double>(solidStockDayRgb[0]) * 128.0 / 255.0)),
+            static_cast<std::uint8_t>(std::lround(static_cast<double>(solidStockDayRgb[1]) * 128.0 / 255.0)),
+            static_cast<std::uint8_t>(std::lround(static_cast<double>(solidStockDayRgb[2]) * 128.0 / 255.0)),
+        };
+        BR_EXPECT_RGB(translucentClamped.pixel(cx, cy), expectedBlendedClamped, 3,
+                      "mandatory translucent water d=79.125 blends full stock fog color");
+        BR_REQUIRE(static_cast<int>(translucentClamped.pixel(cx, cy)[1]) >=
+                   static_cast<int>(translucentRaw.pixel(cx, cy)[1]) + 25);
+        BR_REQUIRE(static_cast<int>(translucentClamped.pixel(cx, cy)[2]) >=
+                   static_cast<int>(translucentRaw.pixel(cx, cy)[2]) + 35);
+        if (translucentClamped.hasDepth) {
+            BR_REQUIRE(translucentClamped.depthAt(cx, cy) == 1.f);
+        }
+
+        const FrameReadback translucentClipped = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            boundaryCam, 79.25f, pp::DepthMode::ReadWrite, 128u, blackClear,
+            "mandatory translucent water boundary d=79.25");
+        BR_EXPECT_RGB(translucentClipped.pixel(cx, cy), (Rgb8{0u, 0u, 0u}), 2,
+                      "mandatory translucent water d=79.25 GPU-clipped");
+        if (translucentClipped.hasDepth) {
+            BR_REQUIRE(translucentClipped.depthAt(cx, cy) == 1.f);
+        }
+    }
+
+    // 3. Pre-interpolation clamp in early transition, preserved valid custom interior, clamped
+    //    unclamped custom range, and mandatory polygon wall opacity on submitWaterBatch.
+    {
+        const pp::BoundaryPoint2D earlyCam{0.f, -950.f};
+        const FrameReadback earlyClamped = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            earlyCam, 120.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+            "mandatory water early transition d=120");
+        const FrameReadback earlyRaw = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            earlyCam, 120.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+            "respect water early transition d=120");
+        BR_EXPECT_RGB(earlyClamped.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory water early transition d=120 full stock fog");
+        BR_REQUIRE(static_cast<int>(earlyClamped.pixel(cx, cy)[1]) >= static_cast<int>(earlyRaw.pixel(cx, cy)[1]) + 35);
+        BR_REQUIRE(static_cast<int>(earlyClamped.pixel(cx, cy)[2]) >= static_cast<int>(earlyRaw.pixel(cx, cy)[2]) + 50);
+        const FrameReadback earlyClipped = renderWaterQuad(
+            unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            earlyCam, 145.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+            "mandatory water early transition d=145");
+        BR_EXPECT_RGB(earlyClipped.pixel(cx, cy), kClearRgb, 2,
+                      "mandatory water early transition d=145 GPU-clipped");
+
+        const pp::BoundaryPoint2D deepCam{0.f, -800.f};
+        BR_EXPECT_RGB(renderWaterQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 145.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+                          "mandatory water deep d=145").pixel(cx, cy),
+                      kGeomRgb, 2, "mandatory water deep d=145 0% fog");
+        BR_EXPECT_RGB(renderWaterQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 300.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+                          "mandatory water deep d=300").pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "mandatory water deep d=300 50% fog");
+        BR_EXPECT_RGB(renderWaterQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 500.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+                          "mandatory water deep d=500").pixel(cx, cy),
+                      solidStockDayRgb, 2, "mandatory water deep d=500 100% fog");
+        BR_EXPECT_RGB(renderWaterQuad(
+                          unclampedDay13, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 650.f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+                          "mandatory water deep d=650").pixel(cx, cy),
+                      kClearRgb, 2, "mandatory water deep d=650 GPU-clipped");
+
+        // Unclamped custom range {100, 300, 220} clamped to {100, 220, 220} on submitWaterBatch.
+        const pp::BoundaryFogPolicy unclampedCustom = makeUnclampedStockPolicy(
+            pp::BoundaryFogRange{15.625f, 125.f, 79.1875f},
+            pp::BoundaryFogRange{100.f, 300.f, 220.f},
+            kStockDayFogColor);
+        const FrameReadback customAtClip = renderWaterQuad(
+            unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+            deepCam, 219.5f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+            "mandatory water unclamped custom d=219.5");
+        const FrameReadback customRawAtClip = renderWaterQuad(
+            unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+            deepCam, 219.5f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+            "respect water unclamped custom d=219.5");
+        BR_EXPECT_RGB(customAtClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "mandatory water unclamped custom d=219.5 full stock fog");
+        BR_REQUIRE(static_cast<int>(customAtClip.pixel(cx, cy)[2]) >=
+                   static_cast<int>(customRawAtClip.pixel(cx, cy)[2]) + 70);
+        BR_EXPECT_RGB(renderWaterQuad(
+                          unclampedCustom, pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+                          deepCam, 220.5f, pp::DepthMode::ReadWrite, 255u, kClearColor,
+                          "mandatory water unclamped custom d=220.5").pixel(cx, cy),
+                      kClearRgb, 2, "mandatory water unclamped custom d=220.5 GPU-clipped");
+
+        // Mandatory polygon wall opacity still enforced on water quad crossing +X wall (x = 1000).
+        const pp::Point wallEye{850.f, 0.f, -130.f};
+        const pp::CameraMatrices wallCam = makeTestCamera(wallEye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::DrawBatch wallWater = makeCameraFacingQuad(
+            wallEye, wallCam, 170.f, 170.f * 1.1f, 170.f * 1.1f, kGeomRgb, pp::FogParams{});
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget wallTarget = harness.makeBaseTarget();
+        wallTarget.boundaryFog = &unclampedDay13;
+        wallTarget.cameraXZ = pp::BoundaryPoint2D{wallEye.x, wallEye.z};
+        wallTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+        BR_REQUIRE_HR(harness.submitWater(wallTarget, wallWater), "mandatory water +X polygon wall");
+        const FrameReadback wallFrame = harness.readback();
+        BR_EXPECT_RGB(wallFrame.pixel(32u, cy), kGeomRgb, 2, "mandatory water interior side un-fogged");
+        BR_EXPECT_RGB(wallFrame.pixel(248u, cy), solidStockDayRgb, 2, "mandatory water exterior side full wall fog");
+    }
+}
+
+void testMandatoryClampSkyBothOverloadsAndFullFrameComposition(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy unclampedDay13 = makeStockHighTransitionPolicy();
+    const pp::BoundaryFogPolicy unclampedDuskLow = makeUnclampedStockPolicy(
+        pp::BoundaryFogRange{31.25f, 125.f, 71.9375f},
+        pp::BoundaryFogRange{200.f, 400.f, 600.f},
+        kStockDuskFogColor);
+    const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+    const Rgb8 solidStockDuskRgb = expectedFoggedRgb(kGeomRgb, kStockDuskFogColor, 1.f);
+    const float halfPiF = static_cast<float>(kPi * 0.5);
+    const float atanHalfF = static_cast<float>(std::atan(0.5));
+    const std::array<std::uint32_t, 6> sampleRows{{0u, 32u, 64u, 127u, 128u, 255u}};
+
+    // 1. Both drawBoundarySky overloads (horizonY and pitch/FOV) with actual unclamped policies
+    //    and EnforceMandatoryClamp preserve stock fog color, blendFactor progression, and depth.
+    for (pp::BoundaryPoint2D camXZ : std::array<pp::BoundaryPoint2D, 2>{{{0.f, -1000.f}, {0.f, -1010.f}}}) {
+        harness.clearWithDepth(kClearColor, 0.5f);
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &unclampedDay13;
+        target.cameraXZ = camXZ;
+        target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, 0.5f),
+                      "mandatory drawBoundarySky(horizonY) boundary/exterior");
+        const FrameReadback horizonFrame = harness.readback();
+        for (std::uint32_t py : sampleRows) {
+            BR_EXPECT_RGB(horizonFrame.pixel(128u, py), solidStockDayRgb, 2,
+                          "mandatory sky(horizonY) boundary/exterior solid stock fog py=" + std::to_string(py));
+            BR_REQUIRE(horizonFrame.pixel(128u, py)[3] == 255u);
+            if (horizonFrame.hasDepth) {
+                BR_REQUIRE(horizonFrame.depthAt(128u, py) == 0.5f);
+            }
+        }
+
+        harness.clearWithDepth(kClearColor, 0.5f);
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, -atanHalfF, halfPiF),
+                      "mandatory drawBoundarySky(pitch, fov) boundary/exterior");
+        const FrameReadback pitchFrame = harness.readback();
+        for (std::uint32_t py : sampleRows) {
+            BR_EXPECT_RGB(pitchFrame.pixel(128u, py), solidStockDayRgb, 2,
+                          "mandatory sky(pitch, fov) boundary/exterior solid stock fog py=" + std::to_string(py));
+            BR_REQUIRE(pitchFrame.pixel(128u, py)[3] == 255u);
+            if (pitchFrame.hasDepth) {
+                BR_REQUIRE(pitchFrame.depthAt(128u, py) == 0.5f);
+            }
+        }
+    }
+
+    // Mid-transition (blendFactor = 0.5) and deep interior (blendFactor = 1.0) on both overloads
+    // with shifted horizons 0.25 (-atan(0.5)) and 0.75 (+atan(0.5)).
+    for (pp::BoundaryPoint2D camXZ : std::array<pp::BoundaryPoint2D, 2>{{{0.f, -900.f}, {0.f, -800.f}}}) {
+        const float expectedBlend = unclampedDay13.evaluateViewFog(camXZ).blendFactor;
+        BR_REQUIRE(expectedBlend == 0.5f || expectedBlend == 1.f);
+
+        struct HorizonPair {
+            float horizonY;
+            float pitchRadians;
+        };
+        for (const HorizonPair& hp : std::array<HorizonPair, 2>{{{0.25f, -atanHalfF}, {0.75f, atanHalfF}}}) {
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &unclampedDay13;
+            target.cameraXZ = camXZ;
+            target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, hp.horizonY),
+                          "mandatory drawBoundarySky(horizonY) interior/transition");
+            const FrameReadback horizonFrame = harness.readback();
+
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, hp.pitchRadians, halfPiF),
+                          "mandatory drawBoundarySky(pitch, fov) interior/transition");
+            const FrameReadback pitchFrame = harness.readback();
+
+            for (std::uint32_t py : sampleRows) {
+                const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+                const Rgb8 expected = expectedBoundarySkyRgb(
+                    kStockDayFogColor, kSkyZenithColor, expectedBlend, normY, hp.horizonY);
+                const Rgba8 hPx = horizonFrame.pixel(128u, py);
+                const Rgba8 pPx = pitchFrame.pixel(128u, py);
+                BR_EXPECT_RGB(hPx, expected, 3, "mandatory sky(horizonY) gradient py=" + std::to_string(py));
+                BR_EXPECT_RGB(pPx, (Rgb8{hPx[0], hPx[1], hPx[2]}), 1,
+                              "mandatory sky(pitch, fov) matches horizonY py=" + std::to_string(py));
+                BR_REQUIRE(hPx[3] == 255u && pPx[3] == 255u);
+            }
+        }
+    }
+
+    // Stock dusk fog color preserved under EnforceMandatoryClamp on both sky overloads.
+    {
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &unclampedDuskLow;
+        target.cameraXZ = pp::BoundaryPoint2D{0.f, -1000.f};
+        target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor),
+                      "mandatory drawBoundarySky(horizonY) dusk");
+        BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), solidStockDuskRgb, 2,
+                      "mandatory sky(horizonY) preserves stock dusk fog color");
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, 0.f, halfPiF),
+                      "mandatory drawBoundarySky(pitch, fov) dusk");
+        BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), solidStockDuskRgb, 2,
+                      "mandatory sky(pitch, fov) preserves stock dusk fog color");
+    }
+
+    // 2. Full-frame composition at boundary {0, -1000}: drawBoundarySky(pitch, fov) + receding
+    //    terrain (submitBatch, left half) + receding water (submitWaterBatch, right half) using
+    //    the exact same actual unclamped policy.
+    //    EnforceMandatoryClamp brings both terrain and water to full stock fog color at py=160
+    //    (depth=78.77) to meet clipped sky scanline py=159 (depth=81.27) seamlessly, whereas
+    //    RespectPolicyConstraint on the same renderer/policy leaves a large clip seam on both.
+    {
+        const pp::Point eye{0.f, 0.f, -1000.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const std::array<pp::Point, 4> leftTerrainCorners{{
+            {-120.f, -20.f, eye.z + 18.f},
+            {-2.f, -20.f, eye.z + 18.f},
+            {-2.f, -20.f, eye.z + 950.f},
+            {-120.f, -20.f, eye.z + 950.f},
+        }};
+        const std::array<pp::Point, 4> rightWaterCorners{{
+            {2.f, -20.f, eye.z + 18.f},
+            {120.f, -20.f, eye.z + 18.f},
+            {120.f, -20.f, eye.z + 950.f},
+            {2.f, -20.f, eye.z + 950.f},
+        }};
+        const pp::DrawBatch terrainBatch =
+            makeWorldQuadBatch(leftTerrainCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+        const pp::DrawBatch waterBatch =
+            makeWorldQuadBatch(rightWaterCorners, kAltGeomRgb, cam.viewProjection, pp::FogParams{});
+        const std::uint32_t terrainPx = 64u;
+        const std::uint32_t waterPx = 192u;
+        auto groundDepthAtRow = [](std::uint32_t py) noexcept -> float {
+            return static_cast<float>(2560.0 / (static_cast<double>(py) - 127.5));
+        };
+
+        // Pass A: EnforceMandatoryClamp -> seamless sky/terrain/water horizon at farClip = 79.1875.
+        {
+            harness.clear();
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &unclampedDay13;
+            target.cameraXZ = camXZ;
+            target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+            BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, 0.f, halfPiF),
+                          "full-frame mandatory sky");
+            BR_REQUIRE_HR(harness.submit(target, terrainBatch), "full-frame mandatory terrain");
+            BR_REQUIRE_HR(harness.submitWater(target, waterBatch), "full-frame mandatory water");
+
+            const FrameReadback frame = harness.readback();
+            for (std::uint32_t py : std::array<std::uint32_t, 2>{{240u, 181u}}) {
+                const float depth = groundDepthAtRow(py);
+                const float clampedOpacity = static_cast<float>((depth - 15.625f) / (79.1875f - 15.625f));
+                BR_REQUIRE(clampedOpacity > 0.f && clampedOpacity <= 0.52f);
+                BR_EXPECT_RGB(frame.pixel(terrainPx, py),
+                              expectedFoggedRgb(kGeomRgb, kStockDayFogColor, clampedOpacity), 4,
+                              "full-frame mandatory terrain visible py=" + std::to_string(py));
+                BR_EXPECT_RGB(frame.pixel(waterPx, py),
+                              expectedFoggedRgb(kAltGeomRgb, kStockDayFogColor, clampedOpacity), 4,
+                              "full-frame mandatory water visible py=" + std::to_string(py));
+                if (frame.hasDepth) {
+                    BR_REQUIRE(frame.depthAt(terrainPx, py) < 1.f);
+                    BR_REQUIRE(frame.depthAt(waterPx, py) < 1.f);
+                }
+            }
+
+            const Rgba8 terrainBeforeClip = frame.pixel(terrainPx, 160u);
+            const Rgba8 terrainAfterClip = frame.pixel(terrainPx, 159u);
+            const Rgba8 waterBeforeClip = frame.pixel(waterPx, 160u);
+            const Rgba8 waterAfterClip = frame.pixel(waterPx, 159u);
+            BR_EXPECT_RGB(terrainBeforeClip, solidStockDayRgb, 4,
+                          "full-frame mandatory terrain before clip reaches solid stock fog");
+            BR_EXPECT_RGB(terrainAfterClip, solidStockDayRgb, 2,
+                          "full-frame mandatory terrain clipped scanline reveals solid stock sky");
+            BR_EXPECT_RGB(waterBeforeClip, solidStockDayRgb, 4,
+                          "full-frame mandatory water before clip reaches solid stock fog");
+            BR_EXPECT_RGB(waterAfterClip, solidStockDayRgb, 2,
+                          "full-frame mandatory water clipped scanline reveals solid stock sky");
+            for (std::size_t c = 0u; c < 3u; ++c) {
+                BR_REQUIRE(std::abs(static_cast<int>(terrainBeforeClip[c]) - static_cast<int>(terrainAfterClip[c])) <= 4);
+                BR_REQUIRE(std::abs(static_cast<int>(waterBeforeClip[c]) - static_cast<int>(waterAfterClip[c])) <= 4);
+            }
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(terrainPx, 160u) < 1.f);
+                BR_REQUIRE(frame.depthAt(terrainPx, 159u) == 1.f);
+                BR_REQUIRE(frame.depthAt(waterPx, 160u) < 1.f);
+                BR_REQUIRE(frame.depthAt(waterPx, 159u) == 1.f);
+            }
+        }
+
+        // Pass B: Same unclamped policy with RespectPolicyConstraint immediately restores
+        // unclamped stock behavior (stateless, no leaked clamp state across passes).
+        {
+            harness.clear();
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &unclampedDay13;
+            target.cameraXZ = camXZ;
+            target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+            BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, 0.f, halfPiF),
+                          "full-frame respect sky");
+            BR_REQUIRE_HR(harness.submit(target, terrainBatch), "full-frame respect terrain");
+            BR_REQUIRE_HR(harness.submitWater(target, waterBatch), "full-frame respect water");
+
+            const FrameReadback frame = harness.readback();
+            const float depth160 = groundDepthAtRow(160u);
+            const float rawOpacity160 = static_cast<float>((depth160 - 15.625f) / (125.f - 15.625f));
+            const Rgba8 terrainBeforeClip = frame.pixel(terrainPx, 160u);
+            const Rgba8 terrainAfterClip = frame.pixel(terrainPx, 159u);
+            const Rgba8 waterBeforeClip = frame.pixel(waterPx, 160u);
+            const Rgba8 waterAfterClip = frame.pixel(waterPx, 159u);
+
+            BR_EXPECT_RGB(terrainBeforeClip,
+                          expectedFoggedRgb(kGeomRgb, kStockDayFogColor, rawOpacity160), 4,
+                          "full-frame respect terrain before clip stays unclamped");
+            BR_EXPECT_RGB(waterBeforeClip,
+                          expectedFoggedRgb(kAltGeomRgb, kStockDayFogColor, rawOpacity160), 4,
+                          "full-frame respect water before clip stays unclamped");
+            BR_EXPECT_RGB(terrainAfterClip, solidStockDayRgb, 2,
+                          "full-frame respect clipped terrain reveals solid stock sky");
+            BR_EXPECT_RGB(waterAfterClip, solidStockDayRgb, 2,
+                          "full-frame respect clipped water reveals solid stock sky");
+            BR_REQUIRE(static_cast<int>(terrainAfterClip[2]) >= static_cast<int>(terrainBeforeClip[2]) + 70);
+            BR_REQUIRE(static_cast<int>(waterAfterClip[2]) >= static_cast<int>(waterBeforeClip[2]) + 70);
+        }
+
+        // Pass C: Null reset after EnforceMandatoryClamp restores unclipped legacy terrain & water.
+        {
+            harness.clear();
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = nullptr;
+            target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+            BR_REQUIRE_HR(harness.submit(target, terrainBatch), "post-mandatory null-reset terrain");
+            BR_REQUIRE_HR(harness.submitWater(target, waterBatch), "post-mandatory null-reset water");
+
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(terrainPx, 159u), kGeomRgb, 2,
+                          "post-mandatory null-reset terrain unclipped at py=159");
+            BR_EXPECT_RGB(frame.pixel(waterPx, 159u), kAltGeomRgb, 2,
+                          "post-mandatory null-reset water unclipped at py=159");
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(terrainPx, 159u) < 1.f);
+                BR_REQUIRE(frame.depthAt(waterPx, 159u) < 1.f);
+            }
+        }
+    }
+}
+
+void testProductionD3D11SubmitterContractAndRendering(WarpHarness& harness) {
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const float halfPiF = static_cast<float>(kPi * 0.5);
+    const float atanHalfF = static_cast<float>(std::atan(0.5));
+    const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+
+    const pp::BoundaryFogPolicy clampedDay13 = makeClampedStockTransitionPolicy(
+        pp::BoundaryFogRange{15.625f, 125.f, 79.1875f}, kStockDayFogColor);
+    const pp::BoundaryFogPolicy unclampedDay13 = makeStockHighTransitionPolicy();
+    const pp::BoundaryFogPolicy allowBelowInRange = makeUnclampedStockPolicy(
+        pp::BoundaryFogRange{0.f, 62.5f, 79.1875f},
+        pp::BoundaryFogRange{200.f, 400.f, 600.f},
+        kStockDay2FogColor);
+
+    const pp::Point boundaryEye{0.f, 0.f, -1000.f};
+    const pp::BoundaryPoint2D boundaryCam{boundaryEye.x, boundaryEye.z};
+    const pp::CameraMatrices cam = makeTestCamera(boundaryEye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const pp::FogParams legacyFog{true, 1.f, 2.f, kLegacyFogColor};
+
+    const pp::DrawBatch quadMid = makeCameraFacingQuad(
+        boundaryEye, cam, 47.40625f, 47.40625f * 0.5f, 47.40625f * 0.5f, kGeomRgb, pp::FogParams{});
+    const pp::DrawBatch quadMidLegacyFog = makeCameraFacingQuad(
+        boundaryEye, cam, 47.40625f, 47.40625f * 0.5f, 47.40625f * 0.5f, kGeomRgb, legacyFog);
+    const pp::DrawBatch quadAtClip = makeCameraFacingQuad(
+        boundaryEye, cam, 79.125f, 79.125f * 0.5f, 79.125f * 0.5f, kGeomRgb, legacyFog);
+    const pp::DrawBatch quadPastClip = makeCameraFacingQuad(
+        boundaryEye, cam, 79.25f, 79.25f * 0.5f, 79.25f * 0.5f, kGeomRgb, pp::FogParams{});
+
+    pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+    prodTarget.boundaryFog = &clampedDay13;
+    prodTarget.cameraXZ = boundaryCam;
+    prodTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+    // 1. Uninitialized ProductionD3D11Submitter fails closed with E_UNEXPECTED on all 4 entry points.
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    BR_REQUIRE(!submitter.isInitialized());
+    BR_REQUIRE(submitter.submitBatch(prodTarget, quadMid, harness.whiteSrv()) == E_UNEXPECTED);
+    BR_REQUIRE(submitter.submitWaterBatch(
+                   prodTarget, quadMid, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f) == E_UNEXPECTED);
+    BR_REQUIRE(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.5f) == E_UNEXPECTED);
+    BR_REQUIRE(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.f, halfPiF) == E_UNEXPECTED);
+
+    BR_REQUIRE_HR(submitter.initialize(harness.device(), harness.context()),
+                  "ProductionD3D11Submitter::initialize");
+    BR_REQUIRE(submitter.isInitialized());
+    BR_REQUIRE(submitter.featureLevel() >= D3D_FEATURE_LEVEL_11_0);
+
+    // 2. Null-policy legacy fog rejection & mandatory-clamp bypass prevention across all 4 calls.
+    auto expectAllFourInvalid = [&](const pp::d3d11::OffscreenPassTarget& target,
+                                    const pp::DrawBatch& batch) {
+        BR_REQUIRE(submitter.submitBatch(target, batch, harness.whiteSrv()) == E_INVALIDARG);
+        BR_REQUIRE(!submitter.lastError().empty());
+        BR_REQUIRE(submitter.submitWaterBatch(
+                       target, batch, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f) == E_INVALIDARG);
+        BR_REQUIRE(!submitter.lastError().empty());
+        BR_REQUIRE(submitter.drawBoundarySky(target, kSkyZenithColor) == E_INVALIDARG);
+        BR_REQUIRE(!submitter.lastError().empty());
+        BR_REQUIRE(submitter.drawBoundarySky(target, kSkyZenithColor, 0.f, halfPiF) == E_INVALIDARG);
+        BR_REQUIRE(!submitter.lastError().empty());
+    };
+
+    harness.clear();
+    // 2a. Null policy with legacy batch fog enabled rejected on submitBatch/submitWaterBatch + both skies.
+    for (pp::d3d11::BoundaryFogRangePolicy rangePolicy : std::array<pp::d3d11::BoundaryFogRangePolicy, 2>{{
+             pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint,
+             pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp,
+         }}) {
+        pp::d3d11::OffscreenPassTarget nullTarget = harness.makeBaseTarget();
+        nullTarget.boundaryFog = nullptr;
+        nullTarget.boundaryFogRangePolicy = rangePolicy;
+        expectAllFourInvalid(nullTarget, quadMidLegacyFog);
+    }
+    // 2b. Bypass via RespectPolicyConstraint (default) rejected even with valid clamped policy.
+    {
+        pp::d3d11::OffscreenPassTarget bypassRangePolicy = prodTarget;
+        bypassRangePolicy.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+        expectAllFourInvalid(bypassRangePolicy, quadMid);
+    }
+    // 2c. Invalid BoundaryFogRangePolicy enum rejected for both non-null and null targets.
+    for (const pp::BoundaryFogPolicy* policyPtr : std::array<const pp::BoundaryFogPolicy*, 2>{{&clampedDay13, nullptr}}) {
+        pp::d3d11::OffscreenPassTarget badEnumTarget = prodTarget;
+        badEnumTarget.boundaryFog = policyPtr;
+        badEnumTarget.boundaryFogRangePolicy = static_cast<pp::d3d11::BoundaryFogRangePolicy>(2u);
+        expectAllFourInvalid(badEnumTarget, quadMid);
+    }
+    // 2d. Bypass via AllowStockBelowFogEnd policy rejected even with EnforceMandatoryClamp
+    //     (both when fogEnd > farClip and when fogEnd <= farClip).
+    for (const pp::BoundaryFogPolicy* nonProdPolicy :
+         std::array<const pp::BoundaryFogPolicy*, 2>{{&unclampedDay13, &allowBelowInRange}}) {
+        pp::d3d11::OffscreenPassTarget bypassConstraint = prodTarget;
+        bypassConstraint.boundaryFog = nonProdPolicy;
+        expectAllFourInvalid(bypassConstraint, quadMid);
+    }
+    // 2e. Non-finite cameraXZ rejected across all 4 calls.
+    {
+        pp::d3d11::OffscreenPassTarget nanTarget = prodTarget;
+        nanTarget.cameraXZ = pp::BoundaryPoint2D{std::numeric_limits<float>::quiet_NaN(), 0.f};
+        expectAllFourInvalid(nanTarget, quadMid);
+
+        pp::d3d11::OffscreenPassTarget infTarget = prodTarget;
+        infTarget.cameraXZ = pp::BoundaryPoint2D{0.f, std::numeric_limits<float>::infinity()};
+        expectAllFourInvalid(infTarget, quadMid);
+    }
+    {
+        const FrameReadback untouched = harness.readback();
+        BR_EXPECT_RGB(untouched.pixel(cx, cy), kClearRgb, 2,
+                      "ProductionD3D11Submitter rejections leave color target untouched");
+        BR_REQUIRE(untouched.pixel(cx, cy)[3] == 0u);
+        if (untouched.hasDepth) {
+            BR_REQUIRE(untouched.depthAt(cx, cy) == 1.f);
+        }
+    }
+
+    // 3. Permitted unfogged overview draws (boundaryFog == nullptr && !batch.fog.enabled)
+    //    succeed on submitBatch and submitWaterBatch while both sky calls still reject null policy.
+    {
+        pp::d3d11::OffscreenPassTarget overviewTarget = harness.makeBaseTarget();
+        overviewTarget.boundaryFog = nullptr;
+        BR_REQUIRE(submitter.drawBoundarySky(overviewTarget, kSkyZenithColor) == E_INVALIDARG);
+        BR_REQUIRE(submitter.drawBoundarySky(overviewTarget, kSkyZenithColor, 0.f, halfPiF) == E_INVALIDARG);
+
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitBatch(overviewTarget, quadMid, harness.whiteSrv()),
+                      "ProductionD3D11Submitter unfogged overview submitBatch");
+        BR_REQUIRE(submitter.lastError().empty());
+        const FrameReadback overviewTerrain = harness.readback();
+        BR_EXPECT_RGB(overviewTerrain.pixel(cx, cy), kGeomRgb, 2,
+                      "ProductionD3D11Submitter unfogged overview submitBatch renders un-fogged");
+        if (overviewTerrain.hasDepth) {
+            BR_REQUIRE(overviewTerrain.depthAt(cx, cy) < 1.f);
+        }
+
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitWaterBatch(
+                          overviewTarget, quadMid, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f),
+                      "ProductionD3D11Submitter unfogged overview submitWaterBatch");
+        BR_REQUIRE(submitter.lastError().empty());
+        const FrameReadback overviewWater = harness.readback();
+        BR_EXPECT_RGB(overviewWater.pixel(cx, cy), kGeomRgb, 2,
+                      "ProductionD3D11Submitter unfogged overview submitWaterBatch renders un-fogged");
+        if (overviewWater.hasDepth) {
+            BR_REQUIRE(overviewWater.depthAt(cx, cy) < 1.f);
+        }
+    }
+
+    // 4. Mandatory clamped production rendering across submitBatch, submitWaterBatch, and both
+    //    drawBoundarySky overloads preserving stock fog color and clipping cleanly at farClip.
+    {
+        // submitBatch: overrides decoy legacy fog, reaches 50% at d=47.40625, 100% stock fog at
+        // d=79.125, and GPU-clips at d=79.25.
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitBatch(prodTarget, quadMidLegacyFog, harness.whiteSrv()),
+                      "ProductionD3D11Submitter submitBatch d=47.40625");
+        BR_REQUIRE(submitter.lastError().empty());
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 0.5f), 4,
+                      "ProductionD3D11Submitter submitBatch 50% stock fog overrides legacy fog");
+
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitBatch(prodTarget, quadAtClip, harness.whiteSrv()),
+                      "ProductionD3D11Submitter submitBatch d=79.125");
+        const FrameReadback terrainAtClip = harness.readback();
+        BR_EXPECT_RGB(terrainAtClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter submitBatch full stock fog ahead of farClip");
+        if (terrainAtClip.hasDepth) {
+            BR_REQUIRE(terrainAtClip.depthAt(cx, cy) < 1.f);
+        }
+
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitBatch(prodTarget, quadPastClip, harness.whiteSrv()),
+                      "ProductionD3D11Submitter submitBatch d=79.25");
+        const FrameReadback terrainPastClip = harness.readback();
+        BR_EXPECT_RGB(terrainPastClip.pixel(cx, cy), kClearRgb, 2,
+                      "ProductionD3D11Submitter submitBatch GPU-clipped past farClip");
+        if (terrainPastClip.hasDepth) {
+            BR_REQUIRE(terrainPastClip.depthAt(cx, cy) == 1.f);
+        }
+
+        // submitWaterBatch: reaches full stock fog at d=79.125 and GPU-clips at d=79.25.
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitWaterBatch(
+                          prodTarget, quadAtClip, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f),
+                      "ProductionD3D11Submitter submitWaterBatch d=79.125");
+        BR_REQUIRE(submitter.lastError().empty());
+        const FrameReadback waterAtClip = harness.readback();
+        BR_EXPECT_RGB(waterAtClip.pixel(cx, cy), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter submitWaterBatch full stock fog ahead of farClip");
+        if (waterAtClip.hasDepth) {
+            BR_REQUIRE(waterAtClip.depthAt(cx, cy) < 1.f);
+        }
+
+        harness.clear();
+        BR_REQUIRE_HR(submitter.submitWaterBatch(
+                          prodTarget, quadPastClip, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f),
+                      "ProductionD3D11Submitter submitWaterBatch d=79.25");
+        const FrameReadback waterPastClip = harness.readback();
+        BR_EXPECT_RGB(waterPastClip.pixel(cx, cy), kClearRgb, 2,
+                      "ProductionD3D11Submitter submitWaterBatch GPU-clipped past farClip");
+        if (waterPastClip.hasDepth) {
+            BR_REQUIRE(waterPastClip.depthAt(cx, cy) == 1.f);
+        }
+
+        // Both drawBoundarySky overloads: solid stock fog + preserved depth at boundary, and
+        // matching zenith-to-stock-fog gradient at deep interior with shifted horizon.
+        harness.clearWithDepth(kClearColor, 0.5f);
+        BR_REQUIRE_HR(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.5f),
+                      "ProductionD3D11Submitter sky(horizonY) boundary");
+        BR_REQUIRE(submitter.lastError().empty());
+        const FrameReadback bndSkyH = harness.readback();
+        BR_EXPECT_RGB(bndSkyH.pixel(cx, 0u), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter sky(horizonY) boundary solid stock fog");
+        if (bndSkyH.hasDepth) {
+            BR_REQUIRE(bndSkyH.depthAt(cx, 0u) == 0.5f);
+        }
+
+        harness.clearWithDepth(kClearColor, 0.5f);
+        BR_REQUIRE_HR(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, atanHalfF, halfPiF),
+                      "ProductionD3D11Submitter sky(pitch, fov) boundary");
+        BR_REQUIRE(submitter.lastError().empty());
+        const FrameReadback bndSkyP = harness.readback();
+        BR_EXPECT_RGB(bndSkyP.pixel(cx, 0u), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter sky(pitch, fov) boundary solid stock fog");
+        if (bndSkyP.hasDepth) {
+            BR_REQUIRE(bndSkyP.depthAt(cx, 0u) == 0.5f);
+        }
+
+        pp::d3d11::OffscreenPassTarget deepTarget = prodTarget;
+        deepTarget.cameraXZ = pp::BoundaryPoint2D{0.f, -800.f};
+        harness.clear();
+        BR_REQUIRE_HR(submitter.drawBoundarySky(deepTarget, kSkyZenithColor, 0.75f),
+                      "ProductionD3D11Submitter sky(horizonY) interior");
+        const FrameReadback intSkyH = harness.readback();
+        harness.clear();
+        BR_REQUIRE_HR(submitter.drawBoundarySky(deepTarget, kSkyZenithColor, atanHalfF, halfPiF),
+                      "ProductionD3D11Submitter sky(pitch, fov) interior");
+        const FrameReadback intSkyP = harness.readback();
+        for (std::uint32_t py : std::array<std::uint32_t, 3>{{0u, 128u, 255u}}) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected = expectedBoundarySkyRgb(
+                kStockDayFogColor, kSkyZenithColor, 1.f, normY, 0.75f);
+            const Rgba8 hPx = intSkyH.pixel(cx, py);
+            const Rgba8 pPx = intSkyP.pixel(cx, py);
+            BR_EXPECT_RGB(hPx, expected, 3,
+                          "ProductionD3D11Submitter sky(horizonY) interior gradient py=" + std::to_string(py));
+            BR_EXPECT_RGB(pPx, (Rgb8{hPx[0], hPx[1], hPx[2]}), 1,
+                          "ProductionD3D11Submitter sky(pitch, fov) matches horizonY py=" + std::to_string(py));
+            BR_REQUIRE(hPx[3] == 255u && pPx[3] == 255u);
+        }
+
+        // Combined production frame (sky + receding terrain + receding water) at boundary:
+        // seamless solid stock fog color across farClip scanline py=160 -> py=159.
+        const std::array<pp::Point, 4> leftTerrainCorners{{
+            {-120.f, -20.f, boundaryEye.z + 18.f},
+            {-2.f, -20.f, boundaryEye.z + 18.f},
+            {-2.f, -20.f, boundaryEye.z + 950.f},
+            {-120.f, -20.f, boundaryEye.z + 950.f},
+        }};
+        const std::array<pp::Point, 4> rightWaterCorners{{
+            {2.f, -20.f, boundaryEye.z + 18.f},
+            {120.f, -20.f, boundaryEye.z + 18.f},
+            {120.f, -20.f, boundaryEye.z + 950.f},
+            {2.f, -20.f, boundaryEye.z + 950.f},
+        }};
+        const pp::DrawBatch terrainBatch =
+            makeWorldQuadBatch(leftTerrainCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+        const pp::DrawBatch waterBatch =
+            makeWorldQuadBatch(rightWaterCorners, kAltGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        harness.clear();
+        BR_REQUIRE_HR(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.f, halfPiF),
+                      "ProductionD3D11Submitter full-frame sky");
+        BR_REQUIRE_HR(submitter.submitBatch(prodTarget, terrainBatch, harness.whiteSrv()),
+                      "ProductionD3D11Submitter full-frame terrain");
+        BR_REQUIRE_HR(submitter.submitWaterBatch(
+                          prodTarget, waterBatch, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f),
+                      "ProductionD3D11Submitter full-frame water");
+        const FrameReadback composed = harness.readback();
+        BR_EXPECT_RGB(composed.pixel(64u, 160u), solidStockDayRgb, 4,
+                      "ProductionD3D11Submitter full-frame terrain reaches solid stock fog at clip");
+        BR_EXPECT_RGB(composed.pixel(64u, 159u), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter full-frame terrain clipped row matches stock sky");
+        BR_EXPECT_RGB(composed.pixel(192u, 160u), solidStockDayRgb, 4,
+                      "ProductionD3D11Submitter full-frame water reaches solid stock fog at clip");
+        BR_EXPECT_RGB(composed.pixel(192u, 159u), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter full-frame water clipped row matches stock sky");
+        if (composed.hasDepth) {
+            BR_REQUIRE(composed.depthAt(64u, 160u) < 1.f && composed.depthAt(64u, 159u) == 1.f);
+            BR_REQUIRE(composed.depthAt(192u, 160u) < 1.f && composed.depthAt(192u, 159u) == 1.f);
+        }
+    }
+
+    // 5. reset() clears state and returns all 4 entry points to E_UNEXPECTED.
+    submitter.reset();
+    BR_REQUIRE(!submitter.isInitialized());
+    BR_REQUIRE(submitter.lastError().empty());
+    BR_REQUIRE(submitter.submitBatch(prodTarget, quadMid, harness.whiteSrv()) == E_UNEXPECTED);
+    BR_REQUIRE(submitter.submitWaterBatch(
+                   prodTarget, quadMid, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f) == E_UNEXPECTED);
+    BR_REQUIRE(submitter.drawBoundarySky(prodTarget, kSkyZenithColor) == E_UNEXPECTED);
+    BR_REQUIRE(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.f, halfPiF) == E_UNEXPECTED);
+}
+
 } // namespace
 
 int main() {
@@ -2613,8 +3859,13 @@ int main() {
         testStockHighGpuClipActualRecedingGeometry(harness);
         testClampedStockDayTerrain13FullDensityAtClipAndTransition(harness);
         testClampedTerrain24PreservedAndOtherTodViewWarp(harness);
+        testMandatoryClampContractAndInvalidPolicyAllCallers(harness);
+        testMandatoryClampSubmitBatchWithUnclampedPolicy(harness);
+        testMandatoryClampWaterBatchWithUnclampedPolicy(harness);
+        testMandatoryClampSkyBothOverloadsAndFullFrameComposition(harness);
+        testProductionD3D11SubmitterContractAndRendering(harness);
 
-        std::cout << "BoundaryRenderTests passed (15/15 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (20/20 synthetic WARP D3D11 checks)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

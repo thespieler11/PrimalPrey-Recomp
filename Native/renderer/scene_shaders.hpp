@@ -317,8 +317,9 @@ float applyBoundaryHorizonTransition(float distanceFogFactor) {
         return distanceFogFactor;
     }
     float tightClipWeight = 1.0f - smootherstep01(farMargin * 4.0f);
-    // Full-span [0.52, 0.99] C1 cubic Hermite ease-out: matches linear slope 1.0 at f = 0.52
-    // and eases with zero exit slope into full fog color by f = 0.99 without slope overshoot.
+    // Full-span [0.52, 0.99] C1 cubic Hermite curve: matches linear slope 1.0 at f = 0.52,
+    // stays monotonic without value overshoot (slope peaks ~1.36 near f = 0.68), and eases
+    // with zero exit slope into full fog color by f = 0.99.
     float u = saturate((distanceFogFactor - 0.52f) / 0.47f);
     float oneMinusU = 1.0f - u;
     float m0 = 0.47f / 0.48f;

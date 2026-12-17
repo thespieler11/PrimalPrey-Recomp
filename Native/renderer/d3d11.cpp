@@ -255,6 +255,30 @@ BoundaryViewFogResult evaluateBoundaryViewFogForTarget(
     return evaluateBoundaryViewFog(policy.polygon(), effectiveConfig, cameraXZ);
 }
 
+bool isValidFogRangePair(float start, float end) noexcept {
+    if (!std::isfinite(start) || !std::isfinite(end) || start < 0.f || !(end > start)) {
+        return false;
+    }
+    const float range = end - start;
+    if (!std::isfinite(range) || !(range > 0.f)) {
+        return false;
+    }
+    const float invRange = 1.f / range;
+    return std::isfinite(invRange) && invRange > 0.f;
+}
+
+bool isProductionBoundaryFogRange(const BoundaryFogRange& range) noexcept {
+    if (!std::isfinite(range.fogStart) ||
+        !std::isfinite(range.fogEnd) ||
+        !std::isfinite(range.farClip)) {
+        return false;
+    }
+    if (!isValidFogRangePair(range.fogStart, range.fogEnd)) {
+        return false;
+    }
+    return range.farClip >= range.fogEnd && range.farClip > 0.f;
+}
+
 struct PipelineUnbindGuard {
     ID3D11DeviceContext* context = nullptr;
 
@@ -283,6 +307,10 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
     outBoundaryConstants = BoundaryFogConstants{};
     outBoundaryEdges.clear();
 
+    if (!isValidBoundaryFogRangePolicy(target.boundaryFogRangePolicy)) {
+        return E_INVALIDARG;
+    }
+
     if (useBoundaryFog) {
         if (!isAffineRowMajorMatrix(batch.world)) {
             return DXGI_ERROR_UNSUPPORTED;
@@ -294,10 +322,6 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
         }
         if (vertices.size() > kMaxBoundaryPolygonVertices) {
             return DXGI_ERROR_UNSUPPORTED;
-        }
-
-        if (!isValidBoundaryFogRangePolicy(target.boundaryFogRangePolicy)) {
-            return E_INVALIDARG;
         }
 
         BoundaryViewFogResult viewFog{};
@@ -1505,6 +1529,152 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     }
 
     return drawBoundarySky(target, zenith, horizonY);
+}
+
+HRESULT ProductionD3D11Submitter::initialize(ID3D11Device* device,
+                                             ID3D11DeviceContext* immediateContext) noexcept {
+    lastError_.clear();
+    return renderer_.initialize(device, immediateContext);
+}
+
+void ProductionD3D11Submitter::reset() noexcept {
+    lastError_.clear();
+    renderer_.reset();
+}
+
+const std::string& ProductionD3D11Submitter::lastError() const noexcept {
+    return !lastError_.empty() ? lastError_ : renderer_.lastError();
+}
+
+void ProductionD3D11Submitter::setError(const char* message) noexcept {
+    try {
+        lastError_ = message ? message : "";
+    } catch (...) {
+        lastError_.clear();
+    }
+}
+
+HRESULT ProductionD3D11Submitter::validateProductionTarget(
+    const OffscreenPassTarget& target,
+    bool requireBoundaryFog,
+    bool legacyBatchFogEnabled) noexcept {
+    if (!isValidBoundaryFogRangePolicy(target.boundaryFogRangePolicy)) {
+        setError("production submission rejected invalid boundary fog range policy");
+        return E_INVALIDARG;
+    }
+    if (!target.boundaryFog) {
+        if (requireBoundaryFog) {
+            setError("production boundary sky submission requires a boundary fog policy");
+            return E_INVALIDARG;
+        }
+        if (legacyBatchFogEnabled) {
+            setError("production submission requires a boundary fog policy when fog is enabled");
+            return E_INVALIDARG;
+        }
+        return S_OK;
+    }
+
+    if (target.boundaryFogRangePolicy != BoundaryFogRangePolicy::EnforceMandatoryClamp) {
+        setError("production submission requires EnforceMandatoryClamp boundary fog range policy");
+        return E_INVALIDARG;
+    }
+    const BoundaryFogPolicy& policy = *target.boundaryFog;
+    const BoundaryViewFogConfig& cfg = policy.viewConfig();
+    if (cfg.farClipConstraint != BoundaryFarClipConstraint::AtLeastFogEnd) {
+        setError("production submission rejected non-production boundary farClipConstraint");
+        return E_INVALIDARG;
+    }
+    if (!isProductionBoundaryFogRange(cfg.original) ||
+        !isProductionBoundaryFogRange(cfg.custom)) {
+        setError("production submission rejected boundary fog range with fogEnd > farClip or invalid bounds");
+        return E_INVALIDARG;
+    }
+    if (!std::isfinite(target.cameraXZ.x) || !std::isfinite(target.cameraXZ.y)) {
+        setError("production submission rejected non-finite cameraXZ");
+        return E_INVALIDARG;
+    }
+
+    BoundaryViewFogResult viewFog{};
+    try {
+        viewFog = evaluateBoundaryViewFogForTarget(
+            policy, target.cameraXZ, BoundaryFogRangePolicy::EnforceMandatoryClamp);
+    } catch (const std::bad_alloc&) {
+        setError("out of memory while evaluating production boundary view fog");
+        return E_OUTOFMEMORY;
+    } catch (const std::exception&) {
+        setError("production submission failed to evaluate boundary view fog");
+        return E_INVALIDARG;
+    }
+
+    if (!viewFog.fog.enabled ||
+        !std::isfinite(viewFog.farClip) ||
+        !(viewFog.farClip > 0.f) ||
+        !isValidFogRangePair(viewFog.fog.start, viewFog.fog.end) ||
+        !(viewFog.farClip >= viewFog.fog.end)) {
+        setError("production submission rejected evaluated view fog with fogEnd > farClip or invalid range");
+        return E_INVALIDARG;
+    }
+
+    return S_OK;
+}
+
+HRESULT ProductionD3D11Submitter::submitBatch(const OffscreenPassTarget& target,
+                                              const DrawBatch& batch,
+                                              ID3D11ShaderResourceView* textureSrv) noexcept {
+    lastError_.clear();
+    if (!renderer_.isInitialized()) {
+        return E_UNEXPECTED;
+    }
+    const HRESULT checkHr = validateProductionTarget(target, false, batch.fog.enabled);
+    if (FAILED(checkHr)) {
+        return checkHr;
+    }
+    return renderer_.submitBatch(target, batch, textureSrv);
+}
+
+HRESULT ProductionD3D11Submitter::submitWaterBatch(const OffscreenPassTarget& target,
+                                                   const DrawBatch& batch,
+                                                   ID3D11ShaderResourceView* textureSrv,
+                                                   ID3D11ShaderResourceView* sceneDepthSrv,
+                                                   float fadeDepth) noexcept {
+    lastError_.clear();
+    if (!renderer_.isInitialized()) {
+        return E_UNEXPECTED;
+    }
+    const HRESULT checkHr = validateProductionTarget(target, false, batch.fog.enabled);
+    if (FAILED(checkHr)) {
+        return checkHr;
+    }
+    return renderer_.submitWaterBatch(target, batch, textureSrv, sceneDepthSrv, fadeDepth);
+}
+
+HRESULT ProductionD3D11Submitter::drawBoundarySky(const OffscreenPassTarget& target,
+                                                  const std::array<float, 3>& zenith,
+                                                  float horizonY) noexcept {
+    lastError_.clear();
+    if (!renderer_.isInitialized()) {
+        return E_UNEXPECTED;
+    }
+    const HRESULT checkHr = validateProductionTarget(target, true, false);
+    if (FAILED(checkHr)) {
+        return checkHr;
+    }
+    return renderer_.drawBoundarySky(target, zenith, horizonY);
+}
+
+HRESULT ProductionD3D11Submitter::drawBoundarySky(const OffscreenPassTarget& target,
+                                                  const std::array<float, 3>& zenith,
+                                                  float pitchRadians,
+                                                  float verticalFovRadians) noexcept {
+    lastError_.clear();
+    if (!renderer_.isInitialized()) {
+        return E_UNEXPECTED;
+    }
+    const HRESULT checkHr = validateProductionTarget(target, true, false);
+    if (FAILED(checkHr)) {
+        return checkHr;
+    }
+    return renderer_.drawBoundarySky(target, zenith, pitchRadians, verticalFovRadians);
 }
 
 } // namespace d3d11

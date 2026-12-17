@@ -298,5 +298,57 @@ private:
     std::array<ComRef<ID3D11RasterizerState>, 6> rasterizerStates_;
 };
 
+// Strict reusable production submission wrapper over D3D11Renderer.
+// Enforces mandatory clamped boundary fog (BoundaryFogRangePolicy::EnforceMandatoryClamp,
+// BoundaryFarClipConstraint::AtLeastFogEnd, fogEnd <= farClip) across terrain, water, and sky
+// draws, rejects null-policy draws when legacy batch fog is enabled, and permits unfogged
+// overview draws (boundaryFog == nullptr && !batch.fog.enabled). Leaves base D3D11Renderer
+// untouched for explicitly independent generic/stock-oracle callers and tests.
+class ProductionD3D11Submitter {
+public:
+    ProductionD3D11Submitter() noexcept = default;
+    ~ProductionD3D11Submitter() noexcept = default;
+
+    ProductionD3D11Submitter(const ProductionD3D11Submitter&) = delete;
+    ProductionD3D11Submitter& operator=(const ProductionD3D11Submitter&) = delete;
+    ProductionD3D11Submitter(ProductionD3D11Submitter&&) = delete;
+    ProductionD3D11Submitter& operator=(ProductionD3D11Submitter&&) = delete;
+
+    HRESULT initialize(ID3D11Device* device, ID3D11DeviceContext* immediateContext) noexcept;
+    void reset() noexcept;
+
+    bool isInitialized() const noexcept { return renderer_.isInitialized(); }
+    D3D_FEATURE_LEVEL featureLevel() const noexcept { return renderer_.featureLevel(); }
+    const std::string& lastError() const noexcept;
+
+    HRESULT submitBatch(const OffscreenPassTarget& target,
+                        const DrawBatch& batch,
+                        ID3D11ShaderResourceView* textureSrv) noexcept;
+
+    HRESULT submitWaterBatch(const OffscreenPassTarget& target,
+                             const DrawBatch& batch,
+                             ID3D11ShaderResourceView* textureSrv,
+                             ID3D11ShaderResourceView* sceneDepthSrv,
+                             float fadeDepth) noexcept;
+
+    HRESULT drawBoundarySky(const OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float horizonY = 0.5f) noexcept;
+
+    HRESULT drawBoundarySky(const OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float pitchRadians,
+                            float verticalFovRadians) noexcept;
+
+private:
+    void setError(const char* message) noexcept;
+    HRESULT validateProductionTarget(const OffscreenPassTarget& target,
+                                     bool requireBoundaryFog,
+                                     bool legacyBatchFogEnabled) noexcept;
+
+    D3D11Renderer renderer_;
+    std::string lastError_;
+};
+
 } // namespace d3d11
 } // namespace pp
