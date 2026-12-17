@@ -84,6 +84,7 @@ constexpr double kIllustrativeCustomFarRatio = 2.00;
 constexpr double kFogViewFovYDeg = 55.0;
 constexpr double kInteriorPitchDownDeg = 4.0;
 constexpr double kEdgePitchDownDeg = 10.0;
+constexpr double kEdgeObliqueYawDeg = 78.0;
 constexpr double kMinUsableHorizonY = 0.15;
 constexpr double kMaxUsableHorizonY = 0.85;
 // Modest soft-shoulder daylight lift applied to STX albedo in --fog-view modes only
@@ -3400,8 +3401,14 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
         return false;
     };
 
+    // When no closed vertical perimeter wall loop exists, revert edge selection to the 2051
+    // (a906cda) open-outward fallback ranking + fixed-yaw oblique framing while preserving real
+    // closed-loop selection and Stage-2 measured open-strip validation.
+    const bool useLegacyStillFallbackSelection = usedStillBoundaryFallback;
+
     // Keep evaluation bounded on high-vertex pools by testing all candidates up to 512,
-    // or prioritizing locally concave edges alongside longest and strided edges within the pool.
+    // or prioritizing locally concave edges alongside longest and strided edges within the pool
+    // (or 256 longest + 256 strided in still-boundary fallback mode).
     // Because potentialWallBackedPool is evaluated separately before unbacked fallback, the cap
     // never crowds out eye-backed wall edges on high-vertex ground-outline polygons.
     auto buildBoundedEvalIndices = [&](const std::vector<std::size_t>& pool) -> std::vector<std::size_t> {
@@ -3409,6 +3416,35 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
         constexpr std::size_t kMaxFullEval = 512u;
         if (pool.size() <= kMaxFullEval) {
             return pool;
+        }
+        if (useLegacyStillFallbackSelection) {
+            std::vector<std::size_t> byLen = pool;
+            constexpr std::size_t kTopByLen = 256u;
+            std::partial_sort(
+                byLen.begin(),
+                byLen.begin() + static_cast<std::ptrdiff_t>(kTopByLen),
+                byLen.end(),
+                [&](std::size_t lhs, std::size_t rhs) noexcept {
+                    if (preCandidates[lhs].edgeLen != preCandidates[rhs].edgeLen) {
+                        return preCandidates[lhs].edgeLen > preCandidates[rhs].edgeLen;
+                    }
+                    return preCandidates[lhs].edgeIndex < preCandidates[rhs].edgeIndex;
+                });
+            std::vector<bool> picked(preCandidates.size(), false);
+            evalIndices.reserve(kMaxFullEval);
+            for (std::size_t i = 0u; i < kTopByLen; ++i) {
+                picked[byLen[i]] = true;
+                evalIndices.push_back(byLen[i]);
+            }
+            constexpr std::size_t kStridedCount = 256u;
+            for (std::size_t s = 0u; s < kStridedCount; ++s) {
+                const std::size_t candIdx = pool[(s * pool.size()) / kStridedCount];
+                if (!picked[candIdx]) {
+                    picked[candIdx] = true;
+                    evalIndices.push_back(candIdx);
+                }
+            }
+            return evalIndices;
         }
         std::vector<bool> picked(preCandidates.size(), false);
         evalIndices.reserve(kMaxFullEval);
@@ -3549,39 +3585,43 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
                 }
             }
 
-            // Probe straight-outward center corridor and left/right peripheral frustum rays.
-            const std::optional<double> centerLeftHit = computeRayPolygonHitDistanceFromEdge(
-                polygon, cand.edgeIndex, eyeX, eyeZ,
-                nx * cosCenterGuard - rx * sinCenterGuard,
-                nz * cosCenterGuard - rz * sinCenterGuard);
-            const std::optional<double> centerRightHit = computeRayPolygonHitDistanceFromEdge(
-                polygon, cand.edgeIndex, eyeX, eyeZ,
-                nx * cosCenterGuard + rx * sinCenterGuard,
-                nz * cosCenterGuard + rz * sinCenterGuard);
-
+            std::optional<double> centerLeftHit;
+            std::optional<double> centerRightHit;
             PeriphHitArray leftPeriphHits{};
             PeriphHitArray rightPeriphHits{};
             bool anyPeriphHitBeforeFogEnd = false;
             double minAnyPeriphHit = std::numeric_limits<double>::infinity();
-            for (std::size_t ia = 0u; ia < kPeriphRaysPerSide; ++ia) {
-                const double c = periphCos[ia];
-                const double s = periphSin[ia];
-                leftPeriphHits[ia] = computeRayPolygonHitDistanceFromEdge(
+            if (!useLegacyStillFallbackSelection) {
+                // Probe straight-outward center corridor and left/right peripheral frustum rays.
+                centerLeftHit = computeRayPolygonHitDistanceFromEdge(
                     polygon, cand.edgeIndex, eyeX, eyeZ,
-                    nx * c - rx * s, nz * c - rz * s);
-                rightPeriphHits[ia] = computeRayPolygonHitDistanceFromEdge(
+                    nx * cosCenterGuard - rx * sinCenterGuard,
+                    nz * cosCenterGuard - rz * sinCenterGuard);
+                centerRightHit = computeRayPolygonHitDistanceFromEdge(
                     polygon, cand.edgeIndex, eyeX, eyeZ,
-                    nx * c + rx * s, nz * c + rz * s);
-                if (leftPeriphHits[ia].has_value()) {
-                    minAnyPeriphHit = std::min(minAnyPeriphHit, *leftPeriphHits[ia]);
-                    if (*leftPeriphHits[ia] < origFogEnd) {
-                        anyPeriphHitBeforeFogEnd = true;
+                    nx * cosCenterGuard + rx * sinCenterGuard,
+                    nz * cosCenterGuard + rz * sinCenterGuard);
+
+                for (std::size_t ia = 0u; ia < kPeriphRaysPerSide; ++ia) {
+                    const double c = periphCos[ia];
+                    const double s = periphSin[ia];
+                    leftPeriphHits[ia] = computeRayPolygonHitDistanceFromEdge(
+                        polygon, cand.edgeIndex, eyeX, eyeZ,
+                        nx * c - rx * s, nz * c - rz * s);
+                    rightPeriphHits[ia] = computeRayPolygonHitDistanceFromEdge(
+                        polygon, cand.edgeIndex, eyeX, eyeZ,
+                        nx * c + rx * s, nz * c + rz * s);
+                    if (leftPeriphHits[ia].has_value()) {
+                        minAnyPeriphHit = std::min(minAnyPeriphHit, *leftPeriphHits[ia]);
+                        if (*leftPeriphHits[ia] < origFogEnd) {
+                            anyPeriphHitBeforeFogEnd = true;
+                        }
                     }
-                }
-                if (rightPeriphHits[ia].has_value()) {
-                    minAnyPeriphHit = std::min(minAnyPeriphHit, *rightPeriphHits[ia]);
-                    if (*rightPeriphHits[ia] < origFogEnd) {
-                        anyPeriphHitBeforeFogEnd = true;
+                    if (rightPeriphHits[ia].has_value()) {
+                        minAnyPeriphHit = std::min(minAnyPeriphHit, *rightPeriphHits[ia]);
+                        if (*rightPeriphHits[ia] < origFogEnd) {
+                            anyPeriphHitBeforeFogEnd = true;
+                        }
                     }
                 }
             }
@@ -4107,22 +4147,23 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
             return info;
         };
 
-        // 1. Always prefer valid straight-outward candidates seeing concave peripheral terrain.
-        for (const ScoredCandidate& cand : scored) {
-            if (cand.framingKind == EdgeFramingKind::OpenOutwardFallback) {
-                break;
+        if (!useLegacyStillFallbackSelection) {
+            // 1. Always prefer valid straight-outward candidates seeing concave peripheral terrain.
+            for (const ScoredCandidate& cand : scored) {
+                if (cand.framingKind == EdgeFramingKind::OpenOutwardFallback) {
+                    break;
+                }
+                if (std::optional<BoundaryWallEdgeInfo> materialized =
+                        materializeCandidate(cand, true);
+                    materialized.has_value()) {
+                    return materialized;
+                }
             }
-            if (std::optional<BoundaryWallEdgeInfo> materialized =
-                    materializeCandidate(cand, true);
-                materialized.has_value()) {
-                return materialized;
-            }
-        }
 
-        // 2. Oblique outward fallback at exact contact: when no straight-outward candidate sees
-        // peripheral terrain (e.g., convex or straight-edged perimeters), search ascending strictly
-        // outward yaws for the smallest yaw providing useful peripheral terrain detail (~20%).
-        {
+            // 2. Oblique outward fallback at exact contact: when no straight-outward candidate sees
+            // peripheral terrain (e.g., convex or straight-edged perimeters), search ascending strictly
+            // outward yaws for the smallest yaw providing useful peripheral terrain detail (~20%).
+            {
             constexpr std::size_t kMaxObliqueEvalEdges = 96u;
             std::vector<std::size_t> obliqueEvalOrder;
             if (scored.size() <= kMaxObliqueEvalEdges) {
@@ -4611,9 +4652,11 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
                     }
                 }
             }
+            }
         }
 
-        // 3. Final fallback: straight-outward open boundary edge when even oblique sees no terrain.
+        // 3. Final fallback: straight-outward open boundary edge (or 2051 open-outward selection
+        // when real wall loop is absent, paired with chooseEdgeObliqueFraming in buildFogViewSetup).
         for (const ScoredCandidate& cand : scored) {
             if (cand.framingKind != EdgeFramingKind::OpenOutwardFallback) {
                 continue;
@@ -4644,25 +4687,27 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
                 : 0u;
         backedChoice->representableWallBackedEdges = reportedWallBackedEdges;
         backedChoice->validOutwardWallBackedEdges = validWallBackedOutwardCount;
-        if (backedChoice->framingKind == EdgeFramingKind::ObliqueOutwardFallback) {
-            std::ostringstream note;
-            note << std::fixed
-                 << "PreyZoneCapture note: --fog-view edge found no concave wall-backed "
-                 << "perimeter edge seeing peripheral foreground terrain along straight "
-                 << "outward normal; using oblique outward fallback at exact contact "
-                 << "edge_index=" << backedChoice->edgeIndex
-                 << " heading_yaw_deg=" << std::setprecision(2)
-                 << backedChoice->headingYawOffNormalDeg
-                 << " heading_outward_dot=" << std::setprecision(4)
-                 << backedChoice->headingOutwardDot
-                 << " est_terrain_coverage_pct=" << std::setprecision(1)
-                 << (backedChoice->obliqueEstCoverage * 100.0) << "\n";
-            std::cerr << note.str();
-        } else if (backedChoice->framingKind == EdgeFramingKind::OpenOutwardFallback) {
-            std::cerr << "PreyZoneCapture note: --fog-view edge found no concave wall-backed "
-                      << "perimeter edge seeing peripheral foreground terrain along straight "
-                      << "outward normal; using open straight-outward wall-backed edge_index="
-                      << backedChoice->edgeIndex << "\n";
+        if (!useLegacyStillFallbackSelection) {
+            if (backedChoice->framingKind == EdgeFramingKind::ObliqueOutwardFallback) {
+                std::ostringstream note;
+                note << std::fixed
+                     << "PreyZoneCapture note: --fog-view edge found no concave wall-backed "
+                     << "perimeter edge seeing peripheral foreground terrain along straight "
+                     << "outward normal; using oblique outward fallback at exact contact "
+                     << "edge_index=" << backedChoice->edgeIndex
+                     << " heading_yaw_deg=" << std::setprecision(2)
+                     << backedChoice->headingYawOffNormalDeg
+                     << " heading_outward_dot=" << std::setprecision(4)
+                     << backedChoice->headingOutwardDot
+                     << " est_terrain_coverage_pct=" << std::setprecision(1)
+                     << (backedChoice->obliqueEstCoverage * 100.0) << "\n";
+                std::cerr << note.str();
+            } else if (backedChoice->framingKind == EdgeFramingKind::OpenOutwardFallback) {
+                std::cerr << "PreyZoneCapture note: --fog-view edge found no concave wall-backed "
+                          << "perimeter edge seeing peripheral foreground terrain along straight "
+                          << "outward normal; using open straight-outward wall-backed edge_index="
+                          << backedChoice->edgeIndex << "\n";
+            }
         }
         return *backedChoice;
     }
@@ -5902,25 +5947,27 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
                       << "); using unbacked mesh-loop edge fallback edge_index=" << fallbackChoice->edgeIndex
                       << " (offline approximation only; no wall face spans eye height at midpoint)\n";
         }
-        if (fallbackChoice->framingKind == EdgeFramingKind::ObliqueOutwardFallback) {
-            std::ostringstream note;
-            note << std::fixed
-                 << "PreyZoneCapture note: --fog-view edge found no concave perimeter edge "
-                 << "seeing peripheral foreground terrain along straight outward normal; "
-                 << "using oblique outward fallback at exact contact "
-                 << "edge_index=" << fallbackChoice->edgeIndex
-                 << " heading_yaw_deg=" << std::setprecision(2)
-                 << fallbackChoice->headingYawOffNormalDeg
-                 << " heading_outward_dot=" << std::setprecision(4)
-                 << fallbackChoice->headingOutwardDot
-                 << " est_terrain_coverage_pct=" << std::setprecision(1)
-                 << (fallbackChoice->obliqueEstCoverage * 100.0) << "\n";
-            std::cerr << note.str();
-        } else if (fallbackChoice->framingKind == EdgeFramingKind::OpenOutwardFallback) {
-            std::cerr << "PreyZoneCapture note: --fog-view edge found no concave perimeter edge "
-                      << "seeing peripheral foreground terrain along straight outward normal; "
-                      << "using open straight-outward fallback edge_index="
-                      << fallbackChoice->edgeIndex << "\n";
+        if (!useLegacyStillFallbackSelection) {
+            if (fallbackChoice->framingKind == EdgeFramingKind::ObliqueOutwardFallback) {
+                std::ostringstream note;
+                note << std::fixed
+                     << "PreyZoneCapture note: --fog-view edge found no concave perimeter edge "
+                     << "seeing peripheral foreground terrain along straight outward normal; "
+                     << "using oblique outward fallback at exact contact "
+                     << "edge_index=" << fallbackChoice->edgeIndex
+                     << " heading_yaw_deg=" << std::setprecision(2)
+                     << fallbackChoice->headingYawOffNormalDeg
+                     << " heading_outward_dot=" << std::setprecision(4)
+                     << fallbackChoice->headingOutwardDot
+                     << " est_terrain_coverage_pct=" << std::setprecision(1)
+                     << (fallbackChoice->obliqueEstCoverage * 100.0) << "\n";
+                std::cerr << note.str();
+            } else if (fallbackChoice->framingKind == EdgeFramingKind::OpenOutwardFallback) {
+                std::cerr << "PreyZoneCapture note: --fog-view edge found no concave perimeter edge "
+                          << "seeing peripheral foreground terrain along straight outward normal; "
+                          << "using open straight-outward fallback edge_index="
+                          << fallbackChoice->edgeIndex << "\n";
+            }
         }
         return *fallbackChoice;
     }
@@ -5941,6 +5988,210 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(
             << " valid_outward_edges=" << totalValidOutward;
     }
     throw std::runtime_error(oss.str());
+}
+
+struct EdgeObliqueFraming {
+    double viewDirX = 0.0;
+    double viewDirZ = 1.0;
+    double pitchDownDeg = kEdgePitchDownDeg;
+};
+
+// Offline static-PNG edge-view framing helper (2051 / a906cda reference for still-boundary
+// fallback when no closed vertical wall loop exists): keeps the exact boundary-contact eye and
+// policy/fog/far-clip unchanged, while turning obliquely off the outward normal (positive
+// outward dot) and pitching downward so inward terrain is visible alongside the fog wall.
+EdgeObliqueFraming chooseEdgeObliqueFraming(const pp::BoundaryFogPolicy& policy,
+                                            const pp::BoundaryViewFogResult& viewFog,
+                                            const pp::ZoneMap& zoneMap,
+                                            const std::vector<bool>& visibleFaceMask,
+                                            const std::vector<std::uint32_t>& visibleFaces,
+                                            const TerrainBounds& bounds,
+                                            const VisibleFaceXzBounds& visibleXzBounds,
+                                            pp::BoundaryPoint2D camXZ,
+                                            double eyeY,
+                                            double outX,
+                                            double outZ,
+                                            double nearPlane,
+                                            double farPlane,
+                                            double aspect,
+                                            double fovYRad) {
+    const double yawRad = kEdgeObliqueYawDeg * kPi / 180.0;
+    const double cosYaw = std::cos(yawRad);
+    const double sinYaw = std::sin(yawRad);
+
+    auto makeSideDir = [&](double sideSign) noexcept -> std::pair<double, double> {
+        // Right tangent when facing outward N=(outX,outZ) is R_out=(outZ,-outX).
+        // Rotating toward +R_out places inward terrain on the right side of the frame;
+        // rotating toward -R_out places inward terrain on the left side of the frame.
+        const double rawX = outX * cosYaw + sideSign * outZ * sinYaw;
+        const double rawZ = outZ * cosYaw - sideSign * outX * sinYaw;
+        const double len = std::hypot(rawX, rawZ);
+        if (std::isfinite(len) && len > 1e-12) {
+            return {rawX / len, rawZ / len};
+        }
+        return {outX, outZ};
+    };
+
+    const auto defaultDir = makeSideDir(1.0);
+    EdgeObliqueFraming best{defaultDir.first, defaultDir.second, kEdgePitchDownDeg};
+
+    const double safeAspect = (std::isfinite(aspect) && aspect > 0.1) ? aspect : (16.0 / 9.0);
+    const double halfFovXRad = std::atan(std::tan(0.5 * fovYRad) * safeAspect);
+    const double boundaryAngleRad = 0.5 * kPi - yawRad;
+    if (!std::isfinite(halfFovXRad) || !(halfFovXRad > boundaryAngleRad + 1e-4)) {
+        return best;
+    }
+
+    const double camX = static_cast<double>(camXZ.x);
+    const double camZ = static_cast<double>(camXZ.y);
+    const double fogEnd = static_cast<double>(viewFog.fog.end);
+    const double minProbeR = std::max(nearPlane * 1.5, 0.12 * fogEnd);
+    const double maxProbeR = std::max(minProbeR, std::min(farPlane * 0.95, 1.25 * fogEnd));
+
+    struct PitchCandidate {
+        double pitchDownDeg = kEdgePitchDownDeg;
+        double comfortWeight = 1.0;
+    };
+    static constexpr std::array<PitchCandidate, 4> kPitchCandidates = {{
+        {kEdgePitchDownDeg, 1.00},
+        {14.0, 0.96},
+        {18.0, 0.90},
+        {7.0, 0.96},
+    }};
+
+    struct SurfaceProbe {
+        pp::Point point{};
+        float wallOpacity = 1.f;
+    };
+
+    constexpr int kAngleSamples = 6;
+    constexpr int kDistSamples = 8;
+    const double angleSpan = halfFovXRad - boundaryAngleRad;
+
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians = static_cast<float>(fovYRad);
+    persp.aspectRatio = static_cast<float>(aspect);
+    persp.nearPlane = static_cast<float>(nearPlane);
+    persp.farPlane = viewFog.farClip;
+    persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    bool haveBest = false;
+    double bestScore = -1.0;
+
+    for (double sideSign : {1.0, -1.0}) {
+        const auto [dirX, dirZ] = makeSideDir(sideSign);
+        // Unit horizontal vector perpendicular to (dirX, dirZ) pointing into the interior (-N).
+        const double tx = sideSign * outZ;
+        const double tz = -sideSign * outX;
+        const double inPerpX = -sinYaw * outX + cosYaw * tx;
+        const double inPerpZ = -sinYaw * outZ + cosYaw * tz;
+
+        std::vector<SurfaceProbe> probes;
+        probes.reserve(static_cast<std::size_t>(kAngleSamples * kDistSamples));
+
+        for (int ia = 0; ia < kAngleSamples; ++ia) {
+            const double fa = (kAngleSamples > 1)
+                ? (static_cast<double>(ia) / static_cast<double>(kAngleSamples - 1))
+                : 0.5;
+            const double gamma = boundaryAngleRad + (0.10 + 0.85 * fa) * angleSpan;
+            const double rayX = std::cos(gamma) * dirX + std::sin(gamma) * inPerpX;
+            const double rayZ = std::cos(gamma) * dirZ + std::sin(gamma) * inPerpZ;
+
+            for (int id = 0; id < kDistSamples; ++id) {
+                const double fd = (kDistSamples > 1)
+                    ? (static_cast<double>(id) / static_cast<double>(kDistSamples - 1))
+                    : 0.5;
+                const double r = minProbeR + fd * (maxProbeR - minProbeR);
+                const double px = camX + r * rayX;
+                const double pz = camZ + r * rayZ;
+                const float fpx = static_cast<float>(px);
+                const float fpz = static_cast<float>(pz);
+                if (!std::isfinite(fpx) || !std::isfinite(fpz)) {
+                    continue;
+                }
+                const pp::BoundaryWallSample wall =
+                    policy.evaluateWallOpacity(pp::BoundaryPoint2D{fpx, fpz});
+                if (wall.region != pp::BoundaryRegion::Interior) {
+                    continue;
+                }
+                const TerrainSurfaceSample surf = sampleTerrainSurface(
+                    zoneMap, visibleFaceMask, visibleFaces, bounds, px, pz, &visibleXzBounds, false);
+                if (!surf.hasFace || !std::isfinite(surf.y) ||
+                    !std::isfinite(static_cast<float>(surf.y))) {
+                    continue;
+                }
+                probes.push_back(SurfaceProbe{
+                    pp::Point{fpx, static_cast<float>(surf.y), fpz},
+                    wall.opacity,
+                });
+            }
+        }
+
+        if (probes.empty()) {
+            continue;
+        }
+
+        for (const PitchCandidate& pitchCand : kPitchCandidates) {
+            const double pitchRad = pitchCand.pitchDownDeg * kPi / 180.0;
+            const double horizonY = 0.5 + 0.5 * std::tan(-pitchRad) / std::tan(0.5 * fovYRad);
+            if (!std::isfinite(horizonY) ||
+                horizonY < kMinUsableHorizonY || horizonY > kMaxUsableHorizonY) {
+                continue;
+            }
+            const double cosP = std::cos(pitchRad);
+            const double sinP = std::sin(pitchRad);
+            const Vec3d lookDir = normalize3(
+                Vec3d{dirX * cosP, -sinP, dirZ * cosP},
+                Vec3d{dirX, -0.17, dirZ});
+
+            pp::CameraPose pose{};
+            pose.eye = pp::Point{camXZ.x, static_cast<float>(eyeY), camXZ.y};
+            pose.lookDirection = pp::Point{
+                static_cast<float>(lookDir.x),
+                static_cast<float>(lookDir.y),
+                static_cast<float>(lookDir.z),
+            };
+            pose.up = pp::Point{0.f, 1.f, 0.f};
+            pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+            pp::CameraMatrices mats{};
+            try {
+                mats = pp::buildCameraMatrices(pose, persp);
+            } catch (const std::exception&) {
+                continue;
+            }
+
+            double visScore = 0.0;
+            std::size_t inFrustumCount = 0u;
+            for (const SurfaceProbe& probe : probes) {
+                const pp::ClipPoint clip = pp::transformToClip(probe.point, mats.viewProjection);
+                if (!pp::isInsideClipVolume(clip)) {
+                    continue;
+                }
+                ++inFrustumCount;
+                const pp::Point ndc = pp::perspectiveDivide(clip);
+                const double yMargin = std::max(
+                    0.0, std::min(1.0, (1.0 - std::abs(static_cast<double>(ndc.y))) / 0.25));
+                const double yWeight = 0.5 + 0.5 * yMargin;
+                const float distFog = pp::evaluateLinearFogOpacity(viewFog.fog, clip.w);
+                const float combinedFog = pp::combineBoundaryFogOpacity(distFog, probe.wallOpacity);
+                const double vis = std::max(0.0, 1.0 - static_cast<double>(combinedFog));
+                visScore += (vis + 0.02) * yWeight;
+            }
+
+            if (inFrustumCount == 0u) {
+                continue;
+            }
+            const double totalScore = visScore * pitchCand.comfortWeight;
+            if (!haveBest || totalScore > bestScore) {
+                haveBest = true;
+                bestScore = totalScore;
+                best = EdgeObliqueFraming{dirX, dirZ, pitchCand.pitchDownDeg};
+            }
+        }
+    }
+
+    return best;
 }
 
 FogViewState buildFogViewSetup(
@@ -6108,6 +6359,20 @@ FogViewState buildFogViewSetup(
     const double nearPlane = std::max(
         farPlane * 1e-4,
         std::min(farPlane * 0.01, std::min(0.20 * actualEyeOffset, 0.005 * anchor.inradius)));
+
+    if (mode == FogViewMode::Edge &&
+        usedStillBoundaryFallback &&
+        wallEdge.has_value() &&
+        !wallEdge->usesMeasuredOpenStripContact) {
+        const EdgeObliqueFraming framing = chooseEdgeObliqueFraming(
+            framingPolicy, viewFog, zoneMap, framingVisibleFaceMask, framingVisibleFaces,
+            bounds, visibleXzBounds, camXZ, eyeY, edgeOutwardX, edgeOutwardZ,
+            nearPlane, farPlane, aspect, fovY);
+        viewDirX = framing.viewDirX;
+        viewDirZ = framing.viewDirZ;
+        pitchDownDeg = framing.pitchDownDeg;
+        wallEdge->framingKind = EdgeFramingKind::ObliqueOutwardFallback;
+    }
 
     const double pitchRad = pitchDownDeg * kPi / 180.0;
     const double cosPitch = std::cos(pitchRad);
