@@ -4,14 +4,18 @@
 #include "core/zone.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iomanip>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -49,63 +53,176 @@ struct Point2DLess {
     }
 };
 
-struct CandidateWallFace {
-    std::uint32_t faceIndex = 0u;
-    BoundaryPoint2D rawA{};
-    BoundaryPoint2D rawB{};
-    std::size_t rawEdgeId = 0u;
-    bool validEdge = false;
-};
-
-struct WeldCluster {
-    BoundaryPoint2D anchor{};
-    double sumX = 0.0;
-    double sumY = 0.0;
-    std::size_t count = 0u;
-};
-
 inline std::pair<std::size_t, std::size_t> canonicalEdge(std::size_t u, std::size_t v) noexcept {
     return (u < v) ? std::make_pair(u, v) : std::make_pair(v, u);
 }
 
-inline void simplifyForwardCollinear(std::vector<BoundaryPoint2D>& polygon) {
-    bool changed = true;
-    while (changed && polygon.size() >= 3u) {
-        changed = false;
-        const std::size_t n = polygon.size();
-        std::vector<BoundaryPoint2D> next;
-        next.reserve(n);
-        for (std::size_t i = 0u; i < n; ++i) {
-            const BoundaryPoint2D& prev = polygon[(i + n - 1u) % n];
-            const BoundaryPoint2D& curr = polygon[i];
-            const BoundaryPoint2D& succ = polygon[(i + 1u) % n];
-            const int orient = detail::boundary_fog::orient2dSign(
-                static_cast<double>(prev.x), static_cast<double>(prev.y),
-                static_cast<double>(curr.x), static_cast<double>(curr.y),
-                static_cast<double>(succ.x), static_cast<double>(succ.y));
-            if (orient == 0 &&
-                detail::boundary_fog::dot2dSign(
-                    static_cast<double>(prev.x), static_cast<double>(prev.y),
-                    static_cast<double>(curr.x), static_cast<double>(curr.y),
-                    static_cast<double>(curr.x), static_cast<double>(curr.y),
-                    static_cast<double>(succ.x), static_cast<double>(succ.y)) > 0) {
-                changed = true;
-                continue;
-            }
-            next.push_back(curr);
-        }
-        if (changed) {
-            polygon = std::move(next);
-        }
-    }
+inline char asciiLower(char c) noexcept {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
-} // namespace mesh_boundary
-} // namespace detail
+inline bool containsAsciiCaseInsensitive(std::string_view hay, std::string_view ndl) noexcept {
+    if (ndl.empty() || hay.size() < ndl.size()) return false;
+    for (std::size_t i = 0u; i + ndl.size() <= hay.size(); ++i) {
+        std::size_t j = 0u;
+        for (; j < ndl.size(); ++j) {
+            if (asciiLower(hay[i + j]) != asciiLower(ndl[j])) break;
+        }
+        if (j == ndl.size()) return true;
+    }
+    return false;
+}
 
-inline MeshBoundary extractMeshBoundary(const ZoneMap& mesh) {
-    using namespace detail::mesh_boundary;
+inline bool startsWithAsciiCaseInsensitive(std::string_view hay, std::string_view prefix) noexcept {
+    if (hay.size() < prefix.size()) return false;
+    for (std::size_t i = 0u; i < prefix.size(); ++i) {
+        if (asciiLower(hay[i]) != asciiLower(prefix[i])) return false;
+    }
+    return true;
+}
 
+// Extract the material token from Section 15 names such as "GroundTexture-transparent--24-0"
+// or "GroundTexture-water--24-0", falling back to the full string for synthetic labels.
+inline std::string_view extractGroundMaterialToken(std::string_view rawName) noexcept {
+    constexpr std::string_view kPrefix = "groundtexture-";
+    std::string_view token = rawName;
+    if (startsWithAsciiCaseInsensitive(token, kPrefix)) {
+        token.remove_prefix(kPrefix.size());
+        const std::size_t doubleDash = token.find("--");
+        if (doubleDash != std::string_view::npos) {
+            token = token.substr(0u, doubleDash);
+        } else {
+            const std::size_t dash24 = token.rfind("-24-");
+            if (dash24 != std::string_view::npos) token = token.substr(0u, dash24);
+        }
+    }
+    return token;
+}
+
+enum TextureMaterialBits : std::uint8_t {
+    kTexTransparent = 1u,
+    kTexWater = 2u,
+    kTexLiquid = 4u,
+};
+
+struct ZoneMaterialMetadata {
+    std::vector<std::uint8_t> textureFlags;
+    // True when Section 23 triangles carry the SMAP mode-2 render-eligibility bit (code & 1)
+    // verified at 004FB008/004FB7EA (terrain code=7, water code=0x43 vs non-rendered 2/0x26).
+    bool hasFaceCodeMetadata = false;
+    bool hasTransparentTexture = false;
+};
+
+struct FaceMaterialInfo {
+    bool allTransparentTex = false;
+    bool anyTransparentTex = false;
+    bool anyWaterTex = false;
+    bool anyLiquidTex = false;
+    bool hasSolidTex = false;
+    bool isNonRenderedCode = false;
+    bool isWaterCode = false;
+    bool isWaterSurface = false;
+};
+
+inline ZoneMaterialMetadata classifyZoneMaterials(const ZoneMap& mesh) {
+    ZoneMaterialMetadata meta{};
+    meta.textureFlags.assign(mesh.textures.size(), 0u);
+    for (std::size_t t = 0u; t < mesh.textures.size(); ++t) {
+        const std::string_view token = extractGroundMaterialToken(mesh.textures[t]);
+        std::uint8_t flags = 0u;
+        if (containsAsciiCaseInsensitive(token, "transparent")) {
+            flags |= kTexTransparent;
+            meta.hasTransparentTexture = true;
+        }
+        if (containsAsciiCaseInsensitive(token, "water")) {
+            flags |= static_cast<std::uint8_t>(kTexWater | kTexLiquid);
+        }
+        if (containsAsciiCaseInsensitive(token, "lava") ||
+            containsAsciiCaseInsensitive(token, "liquid")) {
+            flags |= kTexLiquid;
+        }
+        meta.textureFlags[t] = flags;
+    }
+    for (const auto& tri : mesh.triangles) {
+        if ((tri.code & 1u) != 0u) {
+            meta.hasFaceCodeMetadata = true;
+            break;
+        }
+    }
+    return meta;
+}
+
+inline FaceMaterialInfo classifyFaceMaterial(const ZoneMap::Triangle& tri,
+                                             const ZoneMaterialMetadata& meta) noexcept {
+    FaceMaterialInfo info{};
+    info.allTransparentTex = !tri.layers.empty();
+    info.hasSolidTex = tri.layers.empty();
+    for (unsigned tid : tri.layers) {
+        const std::uint8_t f = (tid < meta.textureFlags.size()) ? meta.textureFlags[tid] : 0u;
+        const bool isT = (f & kTexTransparent) != 0u;
+        const bool isW = (f & kTexWater) != 0u;
+        const bool isL = (f & kTexLiquid) != 0u;
+        info.anyTransparentTex = info.anyTransparentTex || isT;
+        info.allTransparentTex = info.allTransparentTex && isT;
+        info.anyWaterTex = info.anyWaterTex || isW;
+        info.anyLiquidTex = info.anyLiquidTex || isL;
+        if (!isT && !isL) info.hasSolidTex = true;
+    }
+    info.isNonRenderedCode = meta.hasFaceCodeMetadata && ((tri.code & 1u) == 0u);
+    // Verified across real zones (HUNT_SUBSETS.md): code 0x43 (67) marks water faces.
+    info.isWaterCode = meta.hasFaceCodeMetadata && (tri.code == 0x43u);
+    info.isWaterSurface = info.isWaterCode || (info.anyWaterTex && !info.hasSolidTex);
+    return info;
+}
+
+enum class BoundaryExtractionMethod : std::uint8_t {
+    UprightVerticalLoop = 0,
+    WallMeshCylinder = 1,
+    WallMeshPanelLoop = 2,
+};
+
+inline const char* boundaryExtractionMethodLabel(BoundaryExtractionMethod method) noexcept {
+    switch (method) {
+        case BoundaryExtractionMethod::UprightVerticalLoop: return "upright_vertical_loop";
+        case BoundaryExtractionMethod::WallMeshCylinder: return "wall_mesh_cylinder";
+        case BoundaryExtractionMethod::WallMeshPanelLoop: return "wall_mesh_panel_loop";
+    }
+    return "upright_vertical_loop";
+}
+
+struct ReconstructedWallFace {
+    std::uint32_t faceIndex = 0u;
+    BoundaryPoint2D rimA{};
+    BoundaryPoint2D rimB{};
+    double panelPerpExtent = 0.0;
+};
+
+struct MeasuredOpenStrip {
+    std::size_t componentIndex = 0u;
+    std::vector<BoundaryPoint2D> bottomRimXZ;
+    std::vector<BoundaryPoint2D> topRimXZ;
+    std::vector<ReconstructedWallFace> wallFaces;
+};
+
+struct MeshBoundaryDetailed {
+    MeshBoundary boundary;
+    BoundaryExtractionMethod method = BoundaryExtractionMethod::UprightVerticalLoop;
+    std::vector<ReconstructedWallFace> wallFaces;
+    double weldTol = 0.0;
+    std::size_t candidateWallFaces = 0u;
+    std::size_t wallComponentCount = 0u;
+};
+
+struct MeshBoundsInfo {
+    double minX = 0.0, maxX = 0.0;
+    double minY = 0.0, maxY = 0.0;
+    double minZ = 0.0, maxZ = 0.0;
+    double xzSpan = 0.0, ySpan = 0.0;
+    double maxAbsXZ = 0.0, maxAbsY = 0.0;
+    double weldTol = 0.0, baseHeightTol = 0.0;
+};
+
+inline MeshBoundsInfo computeMeshBounds(const ZoneMap& mesh) {
     if (mesh.triangles.empty()) {
         throw std::runtime_error("mesh has no triangles for boundary extraction");
     }
@@ -113,7 +230,6 @@ inline MeshBoundary extractMeshBoundary(const ZoneMap& mesh) {
         throw std::runtime_error("mesh triangle count exceeds uint32_t range");
     }
 
-    // 1. Validate referenced triangle vertices and measure spatial bounds.
     double minX = std::numeric_limits<double>::infinity();
     double maxX = -std::numeric_limits<double>::infinity();
     double minY = std::numeric_limits<double>::infinity();
@@ -130,15 +246,12 @@ inline MeshBoundary extractMeshBoundary(const ZoneMap& mesh) {
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
                 throw std::runtime_error("mesh contains non-finite vertex position");
             }
-            const double px = static_cast<double>(p.x);
-            const double py = static_cast<double>(p.y);
-            const double pz = static_cast<double>(p.z);
-            minX = minVal(minX, px);
-            maxX = maxVal(maxX, px);
-            minY = minVal(minY, py);
-            maxY = maxVal(maxY, py);
-            minZ = minVal(minZ, pz);
-            maxZ = maxVal(maxZ, pz);
+            minX = minVal(minX, static_cast<double>(p.x));
+            maxX = maxVal(maxX, static_cast<double>(p.x));
+            minY = minVal(minY, static_cast<double>(p.y));
+            maxY = maxVal(maxY, static_cast<double>(p.y));
+            minZ = minVal(minZ, static_cast<double>(p.z));
+            maxZ = maxVal(maxZ, static_cast<double>(p.z));
         }
     }
 
@@ -152,475 +265,1682 @@ inline MeshBoundary extractMeshBoundary(const ZoneMap& mesh) {
                                    maxVal(std::abs(minZ), std::abs(maxZ)));
     const double maxAbsY = maxVal(std::abs(minY), std::abs(maxY));
     constexpr double kFloatEps = static_cast<double>(std::numeric_limits<float>::epsilon());
-    const double weldTol = maxVal(1e-5 * xzSpan, 32.0 * maxAbsXZ * kFloatEps);
-    const double baseHeightTol = maxVal(16.0 * maxAbsY * kFloatEps, maxVal(1e-6 * ySpan, 1e-7));
-    constexpr double kMaxVerticalNormalY = 0.01; // ~0.57 deg from upright vertical
 
-    // 2. Collect upright vertical triangles collapsing to horizontal XZ segments.
-    std::vector<CandidateWallFace> candidates;
-    std::vector<BoundaryPoint2D> uniqueRawPoints;
+    MeshBoundsInfo out{};
+    out.minX = minX;
+    out.maxX = maxX;
+    out.minY = minY;
+    out.maxY = maxY;
+    out.minZ = minZ;
+    out.maxZ = maxZ;
+    out.xzSpan = xzSpan;
+    out.ySpan = ySpan;
+    out.maxAbsXZ = maxAbsXZ;
+    out.maxAbsY = maxAbsY;
+    out.weldTol = maxVal(1e-5 * xzSpan, 32.0 * maxAbsXZ * kFloatEps);
+    out.baseHeightTol = maxVal(16.0 * maxAbsY * kFloatEps, maxVal(1e-6 * ySpan, 1e-7));
+    return out;
+}
 
-    for (std::size_t f = 0u; f < mesh.triangles.size(); ++f) {
-        const auto& tri = mesh.triangles[f];
-        const Point& p0 = mesh.vertices[tri.vertices[0]].position;
-        const Point& p1 = mesh.vertices[tri.vertices[1]].position;
-        const Point& p2 = mesh.vertices[tri.vertices[2]].position;
+struct TriangleWallGeom {
+    double absNy = 0.0;
+    double absNyRatio = 1.0;
+    double xzLen = 0.0;
+    double yHeight = 0.0;
+    BoundaryPoint2D longestA{};
+    BoundaryPoint2D longestB{};
+};
 
-        const double e1x = static_cast<double>(p1.x) - static_cast<double>(p0.x);
-        const double e1y = static_cast<double>(p1.y) - static_cast<double>(p0.y);
-        const double e1z = static_cast<double>(p1.z) - static_cast<double>(p0.z);
-        const double e2x = static_cast<double>(p2.x) - static_cast<double>(p0.x);
-        const double e2y = static_cast<double>(p2.y) - static_cast<double>(p0.y);
-        const double e2z = static_cast<double>(p2.z) - static_cast<double>(p0.z);
+inline bool computeTriangleWallGeom(const ZoneMap& mesh,
+                                    const ZoneMap::Triangle& tri,
+                                    const MeshBoundsInfo& b,
+                                    TriangleWallGeom& out) noexcept {
+    const Point& p0 = mesh.vertices[tri.vertices[0]].position;
+    const Point& p1 = mesh.vertices[tri.vertices[1]].position;
+    const Point& p2 = mesh.vertices[tri.vertices[2]].position;
 
-        const double nx = e1y * e2z - e1z * e2y;
-        const double ny = e1z * e2x - e1x * e2z;
-        const double nz = e1x * e2y - e1y * e2x;
-        const double nLenSq = nx * nx + ny * ny + nz * nz;
-        if (!std::isfinite(nLenSq) || !(nLenSq > 0.0)) {
-            continue;
-        }
-        const double nLen = std::sqrt(nLenSq);
-        if (!std::isfinite(nLen) || !(nLen > 0.0)) {
-            continue;
-        }
-        if (std::abs(ny) > kMaxVerticalNormalY * nLen) {
-            continue;
-        }
+    const double e1x = static_cast<double>(p1.x) - static_cast<double>(p0.x);
+    const double e1y = static_cast<double>(p1.y) - static_cast<double>(p0.y);
+    const double e1z = static_cast<double>(p1.z) - static_cast<double>(p0.z);
+    const double e2x = static_cast<double>(p2.x) - static_cast<double>(p0.x);
+    const double e2y = static_cast<double>(p2.y) - static_cast<double>(p0.y);
+    const double e2z = static_cast<double>(p2.z) - static_cast<double>(p0.z);
 
-        const double d01 = std::hypot(static_cast<double>(p1.x) - static_cast<double>(p0.x),
-                                      static_cast<double>(p1.z) - static_cast<double>(p0.z));
-        const double d12 = std::hypot(static_cast<double>(p2.x) - static_cast<double>(p1.x),
-                                      static_cast<double>(p2.z) - static_cast<double>(p1.z));
-        const double d20 = std::hypot(static_cast<double>(p0.x) - static_cast<double>(p2.x),
-                                      static_cast<double>(p0.z) - static_cast<double>(p2.z));
+    const double nx = e1y * e2z - e1z * e2y;
+    const double ny = e1z * e2x - e1x * e2z;
+    const double nz = e1x * e2y - e1y * e2x;
+    const double nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+    if (!std::isfinite(nLen) || !(nLen > 0.0)) return false;
 
-        double xzLen = d01;
-        BoundaryPoint2D segA = toXZ(p0);
-        BoundaryPoint2D segB = toXZ(p1);
-        if (d12 > xzLen) {
-            xzLen = d12;
-            segA = toXZ(p1);
-            segB = toXZ(p2);
-        }
-        if (d20 > xzLen) {
-            xzLen = d20;
-            segA = toXZ(p2);
-            segB = toXZ(p0);
-        }
-        if (!std::isfinite(xzLen) || !(xzLen > weldTol)) {
-            continue;
-        }
+    const double d01 = std::hypot(static_cast<double>(p1.x) - static_cast<double>(p0.x),
+                                  static_cast<double>(p1.z) - static_cast<double>(p0.z));
+    const double d12 = std::hypot(static_cast<double>(p2.x) - static_cast<double>(p1.x),
+                                  static_cast<double>(p2.z) - static_cast<double>(p1.z));
+    const double d20 = std::hypot(static_cast<double>(p0.x) - static_cast<double>(p2.x),
+                                  static_cast<double>(p0.z) - static_cast<double>(p2.z));
 
-        const double triMinY = minVal(static_cast<double>(p0.y),
-                                      minVal(static_cast<double>(p1.y), static_cast<double>(p2.y)));
-        const double triMaxY = maxVal(static_cast<double>(p0.y),
-                                      maxVal(static_cast<double>(p1.y), static_cast<double>(p2.y)));
-        const double triHeight = triMaxY - triMinY;
-        if (!(triHeight > maxVal(baseHeightTol, 1e-6 * xzLen))) {
-            continue;
-        }
-
-        // Verify the third vertex collapses onto the longest XZ edge.
-        const double xzAltitude = std::abs(ny) / xzLen;
-        if (xzAltitude > maxVal(weldTol, 1e-3 * xzLen)) {
-            continue;
-        }
-
-        candidates.push_back(CandidateWallFace{
-            static_cast<std::uint32_t>(f),
-            segA,
-            segB,
-            0u,
-            false,
-        });
-        uniqueRawPoints.push_back(segA);
-        uniqueRawPoints.push_back(segB);
+    double xzLen = d01;
+    BoundaryPoint2D segA = toXZ(p0), segB = toXZ(p1);
+    if (d12 > xzLen) {
+        xzLen = d12;
+        segA = toXZ(p1);
+        segB = toXZ(p2);
     }
-
-    if (candidates.empty()) {
-        throw std::runtime_error("missing closed vertical perimeter wall loop");
+    if (d20 > xzLen) {
+        xzLen = d20;
+        segA = toXZ(p2);
+        segB = toXZ(p0);
     }
+    if (!std::isfinite(xzLen) || !(xzLen > b.weldTol)) return false;
 
-    // 3. Deterministic spatial welding of XZ endpoints.
-    std::sort(uniqueRawPoints.begin(), uniqueRawPoints.end(), Point2DLess{});
-    uniqueRawPoints.erase(
-        std::unique(uniqueRawPoints.begin(), uniqueRawPoints.end(),
-                    [](const BoundaryPoint2D& a, const BoundaryPoint2D& b) noexcept {
-                        return a.x == b.x && a.y == b.y;
-                    }),
-        uniqueRawPoints.end());
+    const double triMinY = minVal(static_cast<double>(p0.y),
+                                  minVal(static_cast<double>(p1.y), static_cast<double>(p2.y)));
+    const double triMaxY = maxVal(static_cast<double>(p0.y),
+                                  maxVal(static_cast<double>(p1.y), static_cast<double>(p2.y)));
+    const double yHeight = triMaxY - triMinY;
+    if (!(yHeight > maxVal(b.baseHeightTol, 1e-6 * xzLen))) return false;
 
-    const double cellSize = maxVal(weldTol, 1e-12);
-    const double weldTolSq = weldTol * weldTol;
-    std::map<std::pair<std::int64_t, std::int64_t>, std::vector<std::size_t>> grid;
-    std::vector<WeldCluster> clusters;
-    clusters.reserve(uniqueRawPoints.size());
-    std::vector<std::size_t> rawToCluster(uniqueRawPoints.size(), 0u);
+    out = TriangleWallGeom{std::abs(ny), std::abs(ny) / nLen, xzLen, yHeight, segA, segB};
+    return true;
+}
 
-    for (std::size_t i = 0u; i < uniqueRawPoints.size(); ++i) {
-        const BoundaryPoint2D pt = uniqueRawPoints[i];
-        const double gx = std::floor(static_cast<double>(pt.x) / cellSize);
-        const double gy = std::floor(static_cast<double>(pt.y) / cellSize);
-        if (!std::isfinite(gx) || !std::isfinite(gy)) {
-            throw std::runtime_error("non-finite spatial grid index during boundary welding");
-        }
-        const auto cx = static_cast<std::int64_t>(gx);
-        const auto cy = static_cast<std::int64_t>(gy);
+inline double pointToLinePerpDistanceXZ(const Point& p,
+                                        const BoundaryPoint2D& a,
+                                        const BoundaryPoint2D& b) noexcept {
+    const double ax = static_cast<double>(a.x), az = static_cast<double>(a.y);
+    const double dx = static_cast<double>(b.x) - ax, dz = static_cast<double>(b.y) - az;
+    const double len = std::hypot(dx, dz);
+    if (!std::isfinite(len) || !(len > 0.0)) {
+        return std::hypot(static_cast<double>(p.x) - ax, static_cast<double>(p.z) - az);
+    }
+    return std::abs((static_cast<double>(p.x) - ax) * dz - (static_cast<double>(p.z) - az) * dx) / len;
+}
 
-        std::size_t bestCluster = static_cast<std::size_t>(-1);
-        double bestDistSq = std::numeric_limits<double>::infinity();
-        for (std::int64_t dx = -1; dx <= 1; ++dx) {
-            for (std::int64_t dy = -1; dy <= 1; ++dy) {
-                const auto it = grid.find(std::make_pair(cx + dx, cy + dy));
-                if (it == grid.end()) {
-                    continue;
-                }
-                for (std::size_t cid : it->second) {
-                    const BoundaryPoint2D& anchor = clusters[cid].anchor;
-                    const double ddx = static_cast<double>(pt.x) - static_cast<double>(anchor.x);
-                    const double ddy = static_cast<double>(pt.y) - static_cast<double>(anchor.y);
-                    const double distSq = ddx * ddx + ddy * ddy;
-                    if (distSq <= weldTolSq &&
-                        (distSq < bestDistSq || (distSq == bestDistSq && cid < bestCluster))) {
-                        bestDistSq = distSq;
-                        bestCluster = cid;
-                    }
-                }
+inline double triangleMaxDistToSegmentXZ(const Point& p0, const Point& p1, const Point& p2,
+                                         const BoundaryPoint2D& a, const BoundaryPoint2D& b) noexcept {
+    const double ax = static_cast<double>(a.x), az = static_cast<double>(a.y);
+    const double bx = static_cast<double>(b.x), bz = static_cast<double>(b.y);
+    return maxVal(
+        detail::boundary_fog::pointToSegmentDistance(static_cast<double>(p0.x), static_cast<double>(p0.z), ax, az, bx, bz),
+        maxVal(
+            detail::boundary_fog::pointToSegmentDistance(static_cast<double>(p1.x), static_cast<double>(p1.z), ax, az, bx, bz),
+            detail::boundary_fog::pointToSegmentDistance(static_cast<double>(p2.x), static_cast<double>(p2.z), ax, az, bx, bz)));
+}
+
+inline double triangleMaxPerpToLineXZ(const Point& p0, const Point& p1, const Point& p2,
+                                      const BoundaryPoint2D& a, const BoundaryPoint2D& b) noexcept {
+    return maxVal(pointToLinePerpDistanceXZ(p0, a, b),
+                  maxVal(pointToLinePerpDistanceXZ(p1, a, b),
+                         pointToLinePerpDistanceXZ(p2, a, b)));
+}
+
+inline ReconstructedWallFace makeReconstructedWallFace(const ZoneMap& mesh,
+                                                       std::uint32_t faceIndex,
+                                                       BoundaryPoint2D rimA,
+                                                       BoundaryPoint2D rimB) noexcept {
+    const auto& tv = mesh.triangles[faceIndex].vertices;
+    const Point& p0 = mesh.vertices[tv[0]].position;
+    const Point& p1 = mesh.vertices[tv[1]].position;
+    const Point& p2 = mesh.vertices[tv[2]].position;
+    return ReconstructedWallFace{
+        faceIndex, rimA, rimB, triangleMaxPerpToLineXZ(p0, p1, p2, rimA, rimB)};
+}
+
+inline void simplifyForwardCollinear(std::vector<BoundaryPoint2D>& polygon) {
+    bool changed = true;
+    while (changed && polygon.size() >= 3u) {
+        changed = false;
+        const std::size_t n = polygon.size();
+        std::vector<BoundaryPoint2D> next;
+        next.reserve(n);
+        for (std::size_t i = 0u; i < n; ++i) {
+            const BoundaryPoint2D& prev = polygon[(i + n - 1u) % n];
+            const BoundaryPoint2D& curr = polygon[i];
+            const BoundaryPoint2D& succ = polygon[(i + 1u) % n];
+            if (detail::boundary_fog::orient2dSign(
+                    static_cast<double>(prev.x), static_cast<double>(prev.y),
+                    static_cast<double>(curr.x), static_cast<double>(curr.y),
+                    static_cast<double>(succ.x), static_cast<double>(succ.y)) == 0 &&
+                detail::boundary_fog::dot2dSign(
+                    static_cast<double>(prev.x), static_cast<double>(prev.y),
+                    static_cast<double>(curr.x), static_cast<double>(curr.y),
+                    static_cast<double>(curr.x), static_cast<double>(curr.y),
+                    static_cast<double>(succ.x), static_cast<double>(succ.y)) > 0) {
+                changed = true;
+                continue;
             }
+            next.push_back(curr);
         }
-
-        if (bestCluster == static_cast<std::size_t>(-1)) {
-            bestCluster = clusters.size();
-            clusters.push_back(WeldCluster{
-                pt,
-                static_cast<double>(pt.x),
-                static_cast<double>(pt.y),
-                1u,
-            });
-            grid[std::make_pair(cx, cy)].push_back(bestCluster);
-        } else {
-            clusters[bestCluster].sumX += static_cast<double>(pt.x);
-            clusters[bestCluster].sumY += static_cast<double>(pt.y);
-            ++clusters[bestCluster].count;
-        }
-        rawToCluster[i] = bestCluster;
+        if (changed) polygon = std::move(next);
     }
+}
 
-    std::vector<BoundaryPoint2D> weldedVertices(clusters.size());
-    for (std::size_t i = 0u; i < clusters.size(); ++i) {
-        if (clusters[i].count == 1u) {
-            weldedVertices[i] = clusters[i].anchor;
-        } else {
-            const double invCount = 1.0 / static_cast<double>(clusters[i].count);
-            weldedVertices[i] = BoundaryPoint2D{
-                canonicalZero(static_cast<float>(clusters[i].sumX * invCount)),
-                canonicalZero(static_cast<float>(clusters[i].sumY * invCount)),
-            };
-        }
+inline bool canonicalizeAndValidatePolygon(std::vector<BoundaryPoint2D>& polygon,
+                                           std::string& outError) {
+    simplifyForwardCollinear(polygon);
+    if (polygon.size() < 3u || polygon.size() > 4096u) {
+        outError = "vertical perimeter wall loop collapsed to invalid vertex count";
+        return false;
     }
-
-    auto findWeldedVertex = [&](BoundaryPoint2D pt) -> std::size_t {
-        const auto it = std::lower_bound(uniqueRawPoints.begin(), uniqueRawPoints.end(), pt, Point2DLess{});
-        const std::size_t rawIdx = static_cast<std::size_t>(it - uniqueRawPoints.begin());
-        return rawToCluster[rawIdx];
-    };
-
-    // 4. Deduplicate raw undirected XZ segments across stacked/paired wall triangles.
-    std::vector<std::pair<std::size_t, std::size_t>> rawEdges;
-    std::map<std::pair<std::size_t, std::size_t>, std::size_t> rawEdgeMap;
-
-    for (auto& cand : candidates) {
-        const std::size_t u = findWeldedVertex(cand.rawA);
-        const std::size_t v = findWeldedVertex(cand.rawB);
-        if (u == v) {
-            continue;
-        }
-        const auto key = canonicalEdge(u, v);
-        const auto [it, inserted] = rawEdgeMap.emplace(key, rawEdges.size());
-        if (inserted) {
-            rawEdges.push_back(key);
-        }
-        cand.rawEdgeId = it->second;
-        cand.validEdge = true;
+    const double signedArea = detail::boundary_fog::exactPolygonSignedArea(polygon);
+    if (!std::isfinite(signedArea) || !(std::abs(signedArea) > 0.0)) {
+        outError = "vertical perimeter wall polygon has zero or non-finite area";
+        return false;
     }
-
-    if (rawEdges.size() < 3u) {
-        throw std::runtime_error("missing closed vertical perimeter wall loop");
+    if (signedArea < 0.0) std::reverse(polygon.begin(), polygon.end());
+    std::rotate(polygon.begin(), std::min_element(polygon.begin(), polygon.end(), Point2DLess{}),
+                polygon.end());
+    try {
+        (void)validateBoundaryPolygon(polygon);
+    } catch (const std::exception& ex) {
+        outError = std::string("invalid mesh boundary polygon: ") + ex.what();
+        return false;
     }
+    return true;
+}
 
-    // 5. Split collinear T-junction / overlapping segments at interior welded vertices.
-    std::vector<std::size_t> xOrder(weldedVertices.size());
-    for (std::size_t i = 0u; i < weldedVertices.size(); ++i) {
-        xOrder[i] = i;
+inline bool tryBuildValidatedPolygonFrom3DCycle(const std::vector<std::size_t>& cycle3D,
+                                                const std::vector<Point>& pos3D,
+                                                double weldTol,
+                                                std::vector<BoundaryPoint2D>& outPolygon,
+                                                std::string& outError) {
+    outPolygon.clear();
+    outError.clear();
+    if (cycle3D.size() < 3u) {
+        outError = "3D rim cycle has fewer than 3 vertices";
+        return false;
     }
-    std::sort(xOrder.begin(), xOrder.end(), [&](std::size_t a, std::size_t b) noexcept {
-        if (weldedVertices[a].x != weldedVertices[b].x) {
-            return weldedVertices[a].x < weldedVertices[b].x;
+    const double weldTolSq = weldTol * weldTol;
+    std::vector<BoundaryPoint2D> poly;
+    poly.reserve(cycle3D.size());
+    for (std::size_t vid : cycle3D) {
+        const BoundaryPoint2D pt = toXZ(pos3D[vid]);
+        if (!poly.empty()) {
+            const double dx = static_cast<double>(pt.x) - static_cast<double>(poly.back().x);
+            const double dy = static_cast<double>(pt.y) - static_cast<double>(poly.back().y);
+            if (dx * dx + dy * dy <= weldTolSq) continue;
         }
-        if (weldedVertices[a].y != weldedVertices[b].y) {
-            return weldedVertices[a].y < weldedVertices[b].y;
-        }
+        poly.push_back(pt);
+    }
+    while (poly.size() >= 2u) {
+        const double dx = static_cast<double>(poly.back().x) - static_cast<double>(poly.front().x);
+        const double dy = static_cast<double>(poly.back().y) - static_cast<double>(poly.front().y);
+        if (dx * dx + dy * dy <= weldTolSq) poly.pop_back();
+        else break;
+    }
+    if (poly.size() < 3u || !canonicalizeAndValidatePolygon(poly, outError)) {
+        if (outError.empty()) outError = "3D rim cycle collapsed below 3 distinct XZ vertices";
+        return false;
+    }
+    outPolygon = std::move(poly);
+    return true;
+}
+
+struct WeldInput {
+    Point pos{};       // 3D: (x, y, z); 2D XZ: (x, 0, z)
+    double yMin = 0.0; // used only when useYGuard is true
+    double yMax = 0.0;
+};
+
+// Unified deterministic X-sweep welder for both 3D vertices and (optionally Y-guarded) 2D XZ vertices.
+inline bool weldPoints(const std::vector<WeldInput>& pts,
+                       double tol,
+                       bool useYGuard,
+                       double yTol,
+                       std::vector<Point>& outWelded,
+                       std::vector<std::size_t>& outMap) {
+    outWelded.clear();
+    outMap.assign(pts.size(), 0u);
+    std::vector<std::size_t> order(pts.size());
+    for (std::size_t i = 0u; i < pts.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) noexcept {
+        const Point& pa = pts[a].pos;
+        const Point& pb = pts[b].pos;
+        if (pa.x != pb.x) return pa.x < pb.x;
+        if (pa.y != pb.y) return pa.y < pb.y;
+        if (pa.z != pb.z) return pa.z < pb.z;
+        if (pts[a].yMin != pts[b].yMin) return pts[a].yMin < pts[b].yMin;
+        if (pts[a].yMax != pts[b].yMax) return pts[a].yMax < pts[b].yMax;
         return a < b;
     });
 
-    std::vector<std::pair<std::size_t, std::size_t>> elemEdges;
-    std::map<std::pair<std::size_t, std::size_t>, std::size_t> elemEdgeMap;
-    std::vector<std::vector<std::size_t>> rawEdgeElemIds(rawEdges.size());
+    struct Cluster {
+        Point anchor{};
+        double sx = 0.0, sy = 0.0, sz = 0.0, yMin = 0.0, yMax = 0.0;
+        std::size_t count = 0u;
+    };
+    const double tolSq = tol * tol;
+    std::vector<Cluster> clusters;
+    clusters.reserve(pts.size());
+    std::size_t activeStart = 0u;
 
-    auto addElemEdge = [&](std::size_t a, std::size_t b) -> std::size_t {
-        const auto key = canonicalEdge(a, b);
-        const auto [it, inserted] = elemEdgeMap.emplace(key, elemEdges.size());
-        if (inserted) {
-            elemEdges.push_back(key);
+    for (std::size_t idx : order) {
+        const WeldInput& sl = pts[idx];
+        while (activeStart < clusters.size() &&
+               static_cast<double>(sl.pos.x) - static_cast<double>(clusters[activeStart].anchor.x) > tol) {
+            ++activeStart;
         }
+        std::size_t bestC = static_cast<std::size_t>(-1);
+        double bestD2 = std::numeric_limits<double>::infinity();
+        for (std::size_t cid = activeStart; cid < clusters.size(); ++cid) {
+            const Cluster& cl = clusters[cid];
+            if (useYGuard && maxVal(sl.yMin, cl.yMin) > minVal(sl.yMax, cl.yMax) + yTol) continue;
+            const double dx = static_cast<double>(sl.pos.x) - static_cast<double>(cl.anchor.x);
+            const double dy = static_cast<double>(sl.pos.y) - static_cast<double>(cl.anchor.y);
+            const double dz = static_cast<double>(sl.pos.z) - static_cast<double>(cl.anchor.z);
+            const double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 <= tolSq && (d2 < bestD2 || (d2 == bestD2 && cid < bestC))) {
+                bestD2 = d2;
+                bestC = cid;
+            }
+        }
+        if (bestC == static_cast<std::size_t>(-1)) {
+            bestC = clusters.size();
+            clusters.push_back(Cluster{
+                Point{canonicalZero(sl.pos.x), canonicalZero(sl.pos.y), canonicalZero(sl.pos.z)},
+                static_cast<double>(sl.pos.x), static_cast<double>(sl.pos.y),
+                static_cast<double>(sl.pos.z), sl.yMin, sl.yMax, 1u,
+            });
+        } else {
+            clusters[bestC].sx += static_cast<double>(sl.pos.x);
+            clusters[bestC].sy += static_cast<double>(sl.pos.y);
+            clusters[bestC].sz += static_cast<double>(sl.pos.z);
+            clusters[bestC].yMin = minVal(clusters[bestC].yMin, sl.yMin);
+            clusters[bestC].yMax = maxVal(clusters[bestC].yMax, sl.yMax);
+            ++clusters[bestC].count;
+        }
+        outMap[idx] = bestC;
+    }
+
+    outWelded.resize(clusters.size());
+    for (std::size_t i = 0u; i < clusters.size(); ++i) {
+        if (clusters[i].count == 1u) {
+            outWelded[i] = clusters[i].anchor;
+        } else {
+            const double inv = 1.0 / static_cast<double>(clusters[i].count);
+            outWelded[i] = Point{
+                canonicalZero(static_cast<float>(clusters[i].sx * inv)),
+                canonicalZero(static_cast<float>(clusters[i].sy * inv)),
+                canonicalZero(static_cast<float>(clusters[i].sz * inv)),
+            };
+        }
+        if (!std::isfinite(outWelded[i].x) || !std::isfinite(outWelded[i].y) ||
+            !std::isfinite(outWelded[i].z)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Shared collinear T-junction splitter in 3D (also used for 2D by embedding z = 0).
+inline void splitCollinearEdges3D(const std::vector<Point>& pos,
+                                  const std::vector<std::pair<std::size_t, std::size_t>>& rawEdges,
+                                  double tol,
+                                  std::vector<std::pair<std::size_t, std::size_t>>& outElemEdges,
+                                  std::vector<std::vector<std::size_t>>& outRawToElem) {
+    outElemEdges.clear();
+    outRawToElem.assign(rawEdges.size(), {});
+
+    std::vector<std::size_t> xOrder(pos.size());
+    for (std::size_t i = 0u; i < pos.size(); ++i) xOrder[i] = i;
+    std::sort(xOrder.begin(), xOrder.end(), [&](std::size_t a, std::size_t b) noexcept {
+        if (pos[a].x != pos[b].x) return pos[a].x < pos[b].x;
+        if (pos[a].y != pos[b].y) return pos[a].y < pos[b].y;
+        if (pos[a].z != pos[b].z) return pos[a].z < pos[b].z;
+        return a < b;
+    });
+
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> elemMap;
+    auto addElem = [&](std::size_t a, std::size_t b) -> std::size_t {
+        const auto key = canonicalEdge(a, b);
+        const auto [it, ins] = elemMap.emplace(key, outElemEdges.size());
+        if (ins) outElemEdges.push_back(key);
         return it->second;
     };
 
     for (std::size_t r = 0u; r < rawEdges.size(); ++r) {
-        const std::size_t u = rawEdges[r].first;
-        const std::size_t v = rawEdges[r].second;
-        const double ax = static_cast<double>(weldedVertices[u].x);
-        const double ay = static_cast<double>(weldedVertices[u].y);
-        const double bx = static_cast<double>(weldedVertices[v].x);
-        const double by = static_cast<double>(weldedVertices[v].y);
-        const double dx = bx - ax;
-        const double dy = by - ay;
-        const double len = std::hypot(dx, dy);
-        const double lenSq = dx * dx + dy * dy;
-        if (!std::isfinite(len) || !(len > 0.0) || !(lenSq > 0.0)) {
-            continue;
-        }
+        const std::size_t u = rawEdges[r].first, v = rawEdges[r].second;
+        const double ax = static_cast<double>(pos[u].x), ay = static_cast<double>(pos[u].y), az = static_cast<double>(pos[u].z);
+        const double bx = static_cast<double>(pos[v].x), by = static_cast<double>(pos[v].y), bz = static_cast<double>(pos[v].z);
+        const double dx = bx - ax, dy = by - ay, dz = bz - az;
+        const double lenSq = dx * dx + dy * dy + dz * dz;
+        const double len = std::sqrt(lenSq);
+        if (!std::isfinite(len) || !(len > 0.0) || !(lenSq > 0.0)) continue;
 
-        const double segMinX = minVal(ax, bx) - weldTol;
-        const double segMaxX = maxVal(ax, bx) + weldTol;
-        const double segMinY = minVal(ay, by) - weldTol;
-        const double segMaxY = maxVal(ay, by) + weldTol;
-        const double perpTol = minVal(weldTol, 1e-2 * len);
+        const double minX = minVal(ax, bx) - tol, maxX = maxVal(ax, bx) + tol;
+        const double minY = minVal(ay, by) - tol, maxY = maxVal(ay, by) + tol;
+        const double minZ = minVal(az, bz) - tol, maxZ = maxVal(az, bz) + tol;
+        const double perpTol = minVal(tol, 1e-2 * len);
 
-        std::vector<std::pair<double, std::size_t>> interiorSplits;
-        auto it = std::lower_bound(
-            xOrder.begin(), xOrder.end(), segMinX,
-            [&](std::size_t idx, double boundX) noexcept {
-                return static_cast<double>(weldedVertices[idx].x) < boundX;
-            });
+        std::vector<std::pair<double, std::size_t>> splits;
+        auto it = std::lower_bound(xOrder.begin(), xOrder.end(), minX,
+                                   [&](std::size_t idx, double boundX) noexcept {
+                                       return static_cast<double>(pos[idx].x) < boundX;
+                                   });
         for (; it != xOrder.end(); ++it) {
             const std::size_t w = *it;
-            const double wx = static_cast<double>(weldedVertices[w].x);
-            if (wx > segMaxX) {
-                break;
-            }
-            if (w == u || w == v) {
+            const double wx = static_cast<double>(pos[w].x);
+            if (wx > maxX) break;
+            if (w == u || w == v) continue;
+            const double wy = static_cast<double>(pos[w].y), wz = static_cast<double>(pos[w].z);
+            if (wy < minY || wy > maxY || wz < minZ || wz > maxZ) continue;
+            const double ux = wx - ax, uy = wy - ay, uz = wz - az;
+            const double t = (ux * dx + uy * dy + uz * dz) / lenSq;
+            if (!(t > 0.0 && t < 1.0)) continue;
+            const double vx = wx - bx, vy = wy - by, vz = wz - bz;
+            if (!(std::sqrt(ux * ux + uy * uy + uz * uz) > tol &&
+                  std::sqrt(vx * vx + vy * vy + vz * vz) > tol)) {
                 continue;
             }
-            const double wy = static_cast<double>(weldedVertices[w].y);
-            if (wy < segMinY || wy > segMaxY) {
-                continue;
-            }
-            const double ux = wx - ax;
-            const double uy = wy - ay;
-            const double t = (ux * dx + uy * dy) / lenSq;
-            if (!(t > 0.0 && t < 1.0)) {
-                continue;
-            }
-            const double distA = std::hypot(ux, uy);
-            const double distB = std::hypot(wx - bx, wy - by);
-            if (!(distA > weldTol && distB > weldTol)) {
-                continue;
-            }
-            const double perp = std::abs(ux * dy - uy * dx) / len;
-            if (perp <= perpTol) {
-                interiorSplits.emplace_back(t, w);
-            }
+            const double cx = uy * dz - uz * dy, cy = uz * dx - ux * dz, cz = ux * dy - uy * dx;
+            if (std::sqrt(cx * cx + cy * cy + cz * cz) / len <= perpTol) splits.emplace_back(t, w);
         }
-
-        if (interiorSplits.empty()) {
-            rawEdgeElemIds[r].push_back(addElemEdge(u, v));
+        if (splits.empty()) {
+            outRawToElem[r].push_back(addElem(u, v));
         } else {
-            std::sort(interiorSplits.begin(), interiorSplits.end(),
-                      [](const auto& a, const auto& b) noexcept {
-                          return (a.first < b.first) ||
-                                 (a.first == b.first && a.second < b.second);
-                      });
+            std::sort(splits.begin(), splits.end(), [](const auto& a, const auto& b) noexcept {
+                return (a.first < b.first) || (a.first == b.first && a.second < b.second);
+            });
             std::size_t prev = u;
-            for (const auto& split : interiorSplits) {
-                if (split.second != prev) {
-                    rawEdgeElemIds[r].push_back(addElemEdge(prev, split.second));
-                    prev = split.second;
+            for (const auto& sp : splits) {
+                if (sp.second != prev) {
+                    outRawToElem[r].push_back(addElem(prev, sp.second));
+                    prev = sp.second;
                 }
             }
-            if (prev != v) {
-                rawEdgeElemIds[r].push_back(addElemEdge(prev, v));
-            }
+            if (prev != v) outRawToElem[r].push_back(addElem(prev, v));
         }
     }
+}
 
-    if (elemEdges.size() < 3u) {
-        throw std::runtime_error("missing closed vertical perimeter wall loop");
+struct CycleGraphStats {
+    std::size_t rawEdges = 0u, elemEdges = 0u;
+    std::size_t deg1 = 0u, deg2 = 0u, deg3Plus = 0u, coreVerts = 0u;
+    bool hasOpenGap = false;
+    double openMinGap = 0.0, openMaxGap = 0.0;
+    const char* reasonCode = "none";
+};
+
+inline bool extractSingle2CoreCycle(
+    const std::vector<BoundaryPoint2D>& weldedVertices,
+    const std::vector<std::pair<std::size_t, std::size_t>>& rawEdges,
+    double weldTol,
+    std::vector<std::pair<std::size_t, std::size_t>>& outElemEdges,
+    std::vector<std::vector<std::size_t>>& outRawEdgeElemIds,
+    std::vector<bool>& outEdgeAlive,
+    std::vector<BoundaryPoint2D>& outPolygon,
+    std::string& outFailureReason,
+    bool& outAmbiguous,
+    CycleGraphStats* outStats = nullptr) {
+    outElemEdges.clear();
+    outRawEdgeElemIds.assign(rawEdges.size(), {});
+    outEdgeAlive.clear();
+    outPolygon.clear();
+    outFailureReason.clear();
+    outAmbiguous = false;
+
+    CycleGraphStats stats{};
+    stats.rawEdges = rawEdges.size();
+    auto fail = [&](const char* code, const char* msg, bool ambig = false) {
+        stats.reasonCode = code;
+        if (outStats) *outStats = stats;
+        outAmbiguous = ambig;
+        if (msg) outFailureReason = msg;
+        return false;
+    };
+
+    if (rawEdges.size() < 3u) return fail("too_few_edges", "missing closed vertical perimeter wall loop");
+
+    std::vector<Point> pts2DAs3D(weldedVertices.size());
+    for (std::size_t i = 0u; i < weldedVertices.size(); ++i) {
+        pts2DAs3D[i] = Point{weldedVertices[i].x, weldedVertices[i].y, 0.f};
     }
+    splitCollinearEdges3D(pts2DAs3D, rawEdges, weldTol, outElemEdges, outRawEdgeElemIds);
+    stats.elemEdges = outElemEdges.size();
+    if (outElemEdges.size() < 3u) return fail("too_few_elem_edges", "missing closed vertical perimeter wall loop");
 
-    // 6. Compute the 2-core of the vertical-edge graph to isolate closed cycles.
-    //    A graph has a unique simple cycle iff its 2-core is non-empty, connected, and 2-regular.
     const std::size_t vertexCount = weldedVertices.size();
-    const std::size_t edgeCount = elemEdges.size();
+    const std::size_t edgeCount = outElemEdges.size();
     std::vector<std::vector<std::pair<std::size_t, std::size_t>>> adj(vertexCount);
     std::vector<std::size_t> degree(vertexCount, 0u);
     for (std::size_t e = 0u; e < edgeCount; ++e) {
-        const std::size_t u = elemEdges[e].first;
-        const std::size_t v = elemEdges[e].second;
+        const std::size_t u = outElemEdges[e].first, v = outElemEdges[e].second;
         adj[u].emplace_back(v, e);
         adj[v].emplace_back(u, e);
         ++degree[u];
         ++degree[v];
     }
 
-    std::vector<bool> edgeAlive(edgeCount, true);
-    std::vector<std::size_t> peelQueue;
-    peelQueue.reserve(vertexCount);
+    std::vector<std::size_t> openEnds;
     for (std::size_t v = 0u; v < vertexCount; ++v) {
         if (degree[v] == 1u) {
-            peelQueue.push_back(v);
+            ++stats.deg1;
+            openEnds.push_back(v);
+        } else if (degree[v] == 2u) {
+            ++stats.deg2;
+        } else if (degree[v] >= 3u) {
+            ++stats.deg3Plus;
+        }
+    }
+    if (openEnds.size() >= 2u) {
+        double minGap = std::numeric_limits<double>::infinity(), maxGap = 0.0;
+        for (std::size_t i = 0u; i < openEnds.size(); ++i) {
+            const std::size_t u = openEnds[i], directNbr = adj[u][0].first;
+            for (std::size_t j = i + 1u; j < openEnds.size(); ++j) {
+                const std::size_t v = openEnds[j];
+                if (v == directNbr) continue;
+                const double d = std::hypot(
+                    static_cast<double>(weldedVertices[v].x) - static_cast<double>(weldedVertices[u].x),
+                    static_cast<double>(weldedVertices[v].y) - static_cast<double>(weldedVertices[u].y));
+                if (std::isfinite(d)) {
+                    minGap = minVal(minGap, d);
+                    maxGap = maxVal(maxGap, d);
+                }
+            }
+        }
+        if (std::isfinite(minGap)) {
+            stats.hasOpenGap = true;
+            stats.openMinGap = minGap;
+            stats.openMaxGap = maxGap;
         }
     }
 
+    // Peel degree-1 spurs to isolate the proven 2-core.
+    outEdgeAlive.assign(edgeCount, true);
+    std::vector<std::size_t> peelQueue = openEnds;
     while (!peelQueue.empty()) {
         const std::size_t u = peelQueue.back();
         peelQueue.pop_back();
-        if (degree[u] != 1u) {
-            continue;
-        }
+        if (degree[u] != 1u) continue;
         for (const auto& [nbr, edgeId] : adj[u]) {
-            if (!edgeAlive[edgeId]) {
-                continue;
-            }
-            edgeAlive[edgeId] = false;
+            if (!outEdgeAlive[edgeId]) continue;
+            outEdgeAlive[edgeId] = false;
             --degree[u];
             --degree[nbr];
-            if (degree[nbr] == 1u) {
-                peelQueue.push_back(nbr);
-            }
+            if (degree[nbr] == 1u) peelQueue.push_back(nbr);
             break;
         }
     }
 
-    std::size_t aliveVertexCount = 0u;
-    std::size_t startVertex = static_cast<std::size_t>(-1);
+    std::size_t aliveVertexCount = 0u, startVertex = static_cast<std::size_t>(-1);
+    bool hasBranchInCore = false;
     for (std::size_t v = 0u; v < vertexCount; ++v) {
-        if (degree[v] == 0u) {
-            continue;
-        }
-        if (degree[v] != 2u) {
-            throw std::runtime_error("ambiguous branching closed vertical wall loop");
-        }
-        if (startVertex == static_cast<std::size_t>(-1)) {
-            startVertex = v;
-        }
+        if (degree[v] == 0u) continue;
         ++aliveVertexCount;
+        if (degree[v] != 2u) hasBranchInCore = true;
+        else if (startVertex == static_cast<std::size_t>(-1)) startVertex = v;
     }
+    stats.coreVerts = aliveVertexCount;
 
+    if (hasBranchInCore) return fail("branching_2core", "ambiguous branching closed vertical wall loop", true);
     if (aliveVertexCount < 3u || startVertex == static_cast<std::size_t>(-1)) {
-        throw std::runtime_error("missing closed vertical perimeter wall loop");
+        return fail("open_chains_no_cycle", "missing closed vertical perimeter wall loop");
     }
 
-    // 7. Chain the unique 2-regular cycle into an ordered closed perimeter.
     std::vector<std::size_t> cycleVertices;
     cycleVertices.reserve(aliveVertexCount);
     std::vector<bool> visited(vertexCount, false);
-    std::size_t prevVertex = static_cast<std::size_t>(-1);
-    std::size_t currVertex = startVertex;
-
-    while (true) {
-        if (visited[currVertex]) {
-            break;
-        }
+    std::size_t prevVertex = static_cast<std::size_t>(-1), currVertex = startVertex;
+    while (!visited[currVertex]) {
         visited[currVertex] = true;
         cycleVertices.push_back(currVertex);
-
         std::size_t nextVertex = static_cast<std::size_t>(-1);
         for (const auto& [nbr, edgeId] : adj[currVertex]) {
-            if (!edgeAlive[edgeId] || nbr == prevVertex) {
-                continue;
-            }
-            if (nextVertex == static_cast<std::size_t>(-1) || nbr < nextVertex) {
-                nextVertex = nbr;
-            }
+            if (!outEdgeAlive[edgeId] || nbr == prevVertex) continue;
+            if (nextVertex == static_cast<std::size_t>(-1) || nbr < nextVertex) nextVertex = nbr;
         }
         if (nextVertex == static_cast<std::size_t>(-1)) {
-            throw std::runtime_error("failed to chain closed vertical perimeter wall loop");
+            return fail("cycle_chain_broken", "failed to chain closed vertical perimeter wall loop");
         }
         prevVertex = currVertex;
         currVertex = nextVertex;
-        if (currVertex == startVertex) {
-            break;
-        }
+        if (currVertex == startVertex) break;
     }
 
     if (cycleVertices.size() != aliveVertexCount) {
-        throw std::runtime_error("ambiguous multiple closed vertical wall loops");
+        return fail("multiple_cycles", "ambiguous multiple closed vertical wall loops", true);
     }
     if (currVertex != startVertex || cycleVertices.size() < 3u) {
-        throw std::runtime_error("invalid closed vertical perimeter wall loop");
+        return fail("invalid_cycle", "invalid closed vertical perimeter wall loop");
     }
 
-    // 8. Build polygon, drop exact forward-collinear seam vertices, canonicalize, and validate.
     std::vector<BoundaryPoint2D> polygon;
     polygon.reserve(cycleVertices.size());
-    for (std::size_t v : cycleVertices) {
-        polygon.push_back(weldedVertices[v]);
+    for (std::size_t v : cycleVertices) polygon.push_back(weldedVertices[v]);
+    if (!canonicalizeAndValidatePolygon(polygon, outFailureReason)) {
+        return fail("invalid_polygon", nullptr);
     }
 
-    simplifyForwardCollinear(polygon);
-    if (polygon.size() < 3u) {
-        throw std::runtime_error("vertical perimeter wall loop collapsed to fewer than 3 vertices");
-    }
+    outPolygon = std::move(polygon);
+    stats.reasonCode = "ok";
+    if (outStats) *outStats = stats;
+    return true;
+}
 
-    const double signedArea = detail::boundary_fog::exactPolygonSignedArea(polygon);
-    if (!std::isfinite(signedArea) || !(std::abs(signedArea) > 0.0)) {
-        throw std::runtime_error("vertical perimeter wall polygon has zero or non-finite area");
+inline MeshBoundaryDetailed finalizeBoundaryResult(const ZoneMap& mesh,
+                                                   BoundaryExtractionMethod method,
+                                                   double weldTol,
+                                                   std::size_t candidateWallFaces,
+                                                   std::size_t wallComponentCount,
+                                                   std::vector<BoundaryPoint2D> polygon,
+                                                   std::vector<ReconstructedWallFace> wallFaces,
+                                                   const std::vector<bool>& confirmedWallFace) {
+    MeshBoundaryDetailed out{};
+    out.method = method;
+    out.weldTol = weldTol;
+    out.candidateWallFaces = candidateWallFaces;
+    out.wallComponentCount = wallComponentCount;
+    out.boundary.polygon = std::move(polygon);
+    out.boundary.visibleFaces.reserve(mesh.triangles.size());
+    for (std::size_t f = 0u; f < mesh.triangles.size(); ++f) {
+        if (!confirmedWallFace[f]) out.boundary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
     }
-    if (signedArea < 0.0) {
-        std::reverse(polygon.begin(), polygon.end());
-    }
-    const auto minVertexIt = std::min_element(polygon.begin(), polygon.end(), Point2DLess{});
-    std::rotate(polygon.begin(), minVertexIt, polygon.end());
+    out.wallFaces = std::move(wallFaces);
+    return out;
+}
 
+struct CandidateWallFace {
+    std::uint32_t faceIndex = 0u;
+    BoundaryPoint2D rawA{}, rawB{};
+    std::size_t rawEdgeId = 0u;
+    bool validEdge = false;
+};
+
+// Shared upright vertical wall triangle detector (Pass 1 & zone_capture.cpp fallback checks).
+inline std::vector<CandidateWallFace> collectUprightWallCandidates(const ZoneMap& mesh,
+                                                                   const MeshBoundsInfo& b) {
+    constexpr double kMaxVerticalNormalY = 0.01;
+    std::vector<CandidateWallFace> candidates;
+    for (std::size_t f = 0u; f < mesh.triangles.size(); ++f) {
+        TriangleWallGeom g{};
+        if (!computeTriangleWallGeom(mesh, mesh.triangles[f], b, g)) continue;
+        if (g.absNyRatio > kMaxVerticalNormalY) continue;
+        if (g.absNy / g.xzLen > maxVal(b.weldTol, 1e-3 * g.xzLen)) continue;
+        candidates.push_back(CandidateWallFace{
+            static_cast<std::uint32_t>(f), g.longestA, g.longestB, 0u, false});
+    }
+    return candidates;
+}
+
+inline std::vector<ReconstructedWallFace> collectUprightWallFaces(const ZoneMap& mesh,
+                                                                  double& outWeldTol) {
+    outWeldTol = 0.0;
+    if (mesh.triangles.empty() || mesh.vertices.empty()) return {};
+    MeshBoundsInfo b{};
     try {
-        (void)validateBoundaryPolygon(polygon);
-    } catch (const std::exception& ex) {
-        throw std::runtime_error(std::string("invalid mesh boundary polygon: ") + ex.what());
+        b = computeMeshBounds(mesh);
+    } catch (const std::exception&) {
+        return {};
+    }
+    outWeldTol = b.weldTol;
+    const auto candidates = collectUprightWallCandidates(mesh, b);
+    std::vector<ReconstructedWallFace> faces;
+    faces.reserve(candidates.size());
+    for (const auto& c : candidates) {
+        faces.push_back(makeReconstructedWallFace(mesh, c.faceIndex, c.rawA, c.rawB));
+    }
+    return faces;
+}
+
+enum class WallRejectionClass : std::uint8_t {
+    MissingClosedLoop = 0,
+    Ambiguous = 1,
+    NonManifold = 2,
+};
+
+struct WallRejectionDiagnostics {
+    WallRejectionClass rejectionClass = WallRejectionClass::MissingClosedLoop;
+    const char* reason = "no_closed_wall_loop";
+    std::size_t pass1UprightFaces = 0u;
+    const char* pass1Reason = "none";
+    const char* metaSource = "none";
+    bool hasFaceCodes = false;
+    std::size_t candFaces = 0u, candUpright = 0u, candSloped = 0u;
+    std::size_t renderedTransSteep = 0u, otherNonRenderedSteep = 0u;
+    std::map<unsigned, std::size_t> candCodes, candSlots;
+    std::size_t uniqueTris = 0u, compCount = 0u, cylCount = 0u, diskCount = 0u, otherCompCount = 0u;
+    std::size_t nonManifoldEdges = 0u, stripsValid = 0u, stripsRejected = 0u;
+    CycleGraphStats botStats{};
+    CycleGraphStats topStats{};
+    bool hasTopStats = false;
+    double weldTol = 0.0;
+
+    std::string format() const {
+        auto fmtMap = [](const std::map<unsigned, std::size_t>& m) -> std::string {
+            if (m.empty()) return "none";
+            std::ostringstream s;
+            bool first = true;
+            for (const auto& [k, v] : m) {
+                if (!first) s << ',';
+                first = false;
+                s << k << ':' << v;
+            }
+            return s.str();
+        };
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(4)
+            << "reason=" << reason
+            << " pass1_upright=" << pass1UprightFaces
+            << " pass1_reason=" << pass1Reason
+            << " meta_src=" << metaSource
+            << " has_face_codes=" << (hasFaceCodes ? 1 : 0)
+            << " cand_faces=" << candFaces
+            << " cand_upright=" << candUpright
+            << " cand_sloped=" << candSloped
+            << " cand_codes=" << fmtMap(candCodes)
+            << " cand_slots=" << fmtMap(candSlots)
+            << " rendered_trans_steep=" << renderedTransSteep
+            << " other_nonrendered_steep=" << otherNonRenderedSteep
+            << " unique_tris=" << uniqueTris
+            << " comps=" << compCount
+            << " cyl=" << cylCount
+            << " disks=" << diskCount
+            << " other_comps=" << otherCompCount
+            << " nonmanifold_edges=" << nonManifoldEdges
+            << " strips_valid=" << stripsValid
+            << " strips_rejected=" << stripsRejected;
+        if (botStats.rawEdges > 0u || botStats.elemEdges > 0u) {
+            oss << " rim_edges=" << botStats.elemEdges
+                << " deg1=" << botStats.deg1
+                << " deg2=" << botStats.deg2
+                << " deg3p=" << botStats.deg3Plus
+                << " core_verts=" << botStats.coreVerts
+                << " rim_reason=" << botStats.reasonCode;
+            if (botStats.hasOpenGap) {
+                oss << " open_min_gap=" << botStats.openMinGap
+                    << " open_max_gap=" << botStats.openMaxGap;
+            }
+        }
+        if (hasTopStats && (topStats.rawEdges > 0u || topStats.elemEdges > 0u) &&
+            (rejectionClass == WallRejectionClass::Ambiguous ||
+             std::string_view(topStats.reasonCode) != std::string_view(botStats.reasonCode))) {
+            oss << " top_rim_edges=" << topStats.elemEdges
+                << " top_deg1=" << topStats.deg1
+                << " top_deg2=" << topStats.deg2
+                << " top_deg3p=" << topStats.deg3Plus
+                << " top_core_verts=" << topStats.coreVerts
+                << " top_rim_reason=" << topStats.reasonCode;
+            if (topStats.hasOpenGap) {
+                oss << " top_open_min_gap=" << topStats.openMinGap
+                    << " top_open_max_gap=" << topStats.openMaxGap;
+            }
+        }
+        oss << " weld_tol=" << weldTol;
+        return oss.str();
+    }
+};
+
+// Pass 2: Proven-closure extraction from real zone wall metadata (Section 15 transparent slots
+// and Section 23 non-rendered face codes). Never fabricates edges or bridges gaps beyond weldTol.
+inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
+                                       const MeshBoundsInfo& b,
+                                       MeshBoundaryDetailed& outResult,
+                                       WallRejectionDiagnostics& diag,
+                                       std::vector<MeasuredOpenStrip>* outMeasuredOpenStrips = nullptr) {
+    if (outMeasuredOpenStrips) outMeasuredOpenStrips->clear();
+    const ZoneMaterialMetadata matMeta = classifyZoneMaterials(mesh);
+    diag.hasFaceCodes = matMeta.hasFaceCodeMetadata;
+    diag.weldTol = b.weldTol;
+
+    constexpr double kMaxWallNormalY = 0.70;
+    constexpr double kUprightNormalY = 0.01;
+    constexpr double kMinStripPostVert = 0.70;
+    constexpr double kMinQuadPostVert = 0.50;
+
+    std::vector<std::uint32_t> transNonRendered, transAny, nonRenderedSteep;
+    std::vector<bool> faceIsUpright(mesh.triangles.size(), false);
+    for (std::size_t f = 0u; f < mesh.triangles.size(); ++f) {
+        const auto& tri = mesh.triangles[f];
+        const FaceMaterialInfo fm = classifyFaceMaterial(tri, matMeta);
+        if (!fm.allTransparentTex && !fm.isNonRenderedCode) continue;
+        TriangleWallGeom g{};
+        if (!computeTriangleWallGeom(mesh, tri, b, g) || g.absNyRatio >= kMaxWallNormalY) continue;
+
+        faceIsUpright[f] = (g.absNyRatio <= kUprightNormalY);
+        const auto fIdx = static_cast<std::uint32_t>(f);
+        if (fm.allTransparentTex) {
+            transAny.push_back(fIdx);
+            if (fm.isNonRenderedCode) transNonRendered.push_back(fIdx);
+            else if (matMeta.hasFaceCodeMetadata) ++diag.renderedTransSteep;
+        } else if (fm.isNonRenderedCode) {
+            ++diag.otherNonRenderedSteep;
+            nonRenderedSteep.push_back(fIdx);
+        }
     }
 
-    // 9. Exclude only confirmed wall faces whose elementary XZ segments all lie on the loop.
-    std::vector<bool> confirmedWallFace(mesh.triangles.size(), false);
-    for (const auto& cand : candidates) {
-        if (!cand.validEdge) {
+    std::vector<std::uint32_t> candFaceIndices;
+    if (matMeta.hasTransparentTexture) {
+        if (matMeta.hasFaceCodeMetadata && !transNonRendered.empty()) {
+            diag.metaSource = "transparent_nonrendered";
+            candFaceIndices = std::move(transNonRendered);
+        } else if (!transAny.empty()) {
+            diag.metaSource = "transparent_slots";
+            candFaceIndices = std::move(transAny);
+        }
+    } else if (matMeta.hasFaceCodeMetadata && !nonRenderedSteep.empty()) {
+        diag.metaSource = "non_rendered_code";
+        candFaceIndices = std::move(nonRenderedSteep);
+    }
+
+    diag.candFaces = candFaceIndices.size();
+    std::vector<std::size_t> origToLocal(mesh.vertices.size(), static_cast<std::size_t>(-1));
+    std::vector<WeldInput> localPts3D;
+    for (std::uint32_t f : candFaceIndices) {
+        if (faceIsUpright[f]) ++diag.candUpright;
+        else ++diag.candSloped;
+        const auto& tri = mesh.triangles[f];
+        ++diag.candCodes[tri.code];
+        if (!tri.layers.empty()) ++diag.candSlots[tri.layers[0]];
+        for (unsigned vIdx : tri.vertices) {
+            if (origToLocal[vIdx] == static_cast<std::size_t>(-1)) {
+                origToLocal[vIdx] = localPts3D.size();
+                localPts3D.push_back(WeldInput{mesh.vertices[vIdx].position, 0.0, 0.0});
+            }
+        }
+    }
+    if (candFaceIndices.empty()) {
+        diag.reason = "no_metadata_wall_faces";
+        return false;
+    }
+    if (candFaceIndices.size() < 3u) {
+        diag.reason = "too_few_wall_faces";
+        return false;
+    }
+
+    // 1. Weld 3D wall vertices strictly within weldTol3D.
+    constexpr double kFloatEps = static_cast<double>(std::numeric_limits<float>::epsilon());
+    const double weldTol3D = maxVal(1e-5 * std::hypot(b.xzSpan, b.ySpan),
+                                    32.0 * maxVal(b.maxAbsXZ, b.maxAbsY) * kFloatEps);
+    std::vector<Point> pos3D;
+    std::vector<std::size_t> localToWeld3D;
+    if (!weldPoints(localPts3D, weldTol3D, false, 0.0, pos3D, localToWeld3D)) {
+        diag.reason = "non_finite_3d_vertex";
+        return false;
+    }
+
+    // 2. Deduplicate 3D triangles (merges double-sided faces while preserving all face indices).
+    struct UniqueTri3D {
+        std::array<std::size_t, 3> v{};
+        std::vector<std::uint32_t> faceIndices;
+        std::vector<std::size_t> elemEdgeIds;
+    };
+    std::vector<UniqueTri3D> uniqueTris;
+    std::map<std::array<std::size_t, 3>, std::size_t> triMap;
+    for (std::uint32_t fIdx : candFaceIndices) {
+        const auto& tv = mesh.triangles[fIdx].vertices;
+        const std::size_t w0 = localToWeld3D[origToLocal[tv[0]]];
+        const std::size_t w1 = localToWeld3D[origToLocal[tv[1]]];
+        const std::size_t w2 = localToWeld3D[origToLocal[tv[2]]];
+        if (w0 == w1 || w1 == w2 || w2 == w0) continue;
+        std::array<std::size_t, 3> key{w0, w1, w2};
+        std::sort(key.begin(), key.end());
+        const auto [it, ins] = triMap.emplace(key, uniqueTris.size());
+        if (ins) uniqueTris.push_back(UniqueTri3D{key, std::vector<std::uint32_t>{fIdx}, {}});
+        else uniqueTris[it->second].faceIndices.push_back(fIdx);
+    }
+    diag.uniqueTris = uniqueTris.size();
+    if (uniqueTris.size() < 3u) {
+        diag.reason = "too_few_unique_3d_tris";
+        return false;
+    }
+
+    // 3. Build 3D elementary edges with collinear T-junction splits & partition components.
+    std::vector<std::pair<std::size_t, std::size_t>> rawEdges3D, elemEdges3D;
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> rawEdgeMap3D;
+    std::vector<std::array<std::size_t, 3>> triRawEdgeIds(uniqueTris.size());
+    for (std::size_t t = 0u; t < uniqueTris.size(); ++t) {
+        for (std::size_t k = 0u; k < 3u; ++k) {
+            const auto key = canonicalEdge(uniqueTris[t].v[k], uniqueTris[t].v[(k + 1u) % 3u]);
+            const auto [it, ins] = rawEdgeMap3D.emplace(key, rawEdges3D.size());
+            if (ins) rawEdges3D.push_back(key);
+            triRawEdgeIds[t][k] = it->second;
+        }
+    }
+    std::vector<std::vector<std::size_t>> rawToElem3D;
+    splitCollinearEdges3D(pos3D, rawEdges3D, weldTol3D, elemEdges3D, rawToElem3D);
+
+    std::vector<std::vector<std::size_t>> edgeToTris3D(elemEdges3D.size());
+    for (std::size_t t = 0u; t < uniqueTris.size(); ++t) {
+        auto& dst = uniqueTris[t].elemEdgeIds;
+        for (std::size_t k = 0u; k < 3u; ++k) {
+            for (std::size_t eid : rawToElem3D[triRawEdgeIds[t][k]]) dst.push_back(eid);
+        }
+        std::sort(dst.begin(), dst.end());
+        dst.erase(std::unique(dst.begin(), dst.end()), dst.end());
+        for (std::size_t eid : dst) edgeToTris3D[eid].push_back(t);
+    }
+
+    std::vector<bool> triVisited(uniqueTris.size(), false);
+    std::vector<std::vector<std::size_t>> components;
+    for (std::size_t t = 0u; t < uniqueTris.size(); ++t) {
+        if (triVisited[t]) continue;
+        std::vector<std::size_t> comp, q{t};
+        triVisited[t] = true;
+        for (std::size_t h = 0u; h < q.size(); ++h) {
+            comp.push_back(q[h]);
+            for (std::size_t eid : uniqueTris[q[h]].elemEdgeIds) {
+                for (std::size_t nb : edgeToTris3D[eid]) {
+                    if (!triVisited[nb]) {
+                        triVisited[nb] = true;
+                        q.push_back(nb);
+                    }
+                }
+            }
+        }
+        std::sort(comp.begin(), comp.end());
+        components.push_back(std::move(comp));
+    }
+    diag.compCount = components.size();
+
+    auto traceBoundaryCycles = [&](const std::vector<std::size_t>& comp,
+                                   std::vector<std::vector<std::size_t>>& outCycles,
+                                   std::size_t& outV,
+                                   std::size_t& outE,
+                                   std::map<std::size_t, std::size_t>& outEdgeInc,
+                                   std::size_t& outNonManifoldEdges) -> bool {
+        outCycles.clear();
+        outEdgeInc.clear();
+        outV = outE = outNonManifoldEdges = 0u;
+        std::vector<std::size_t> compVerts;
+        for (std::size_t t : comp) {
+            for (std::size_t eid : uniqueTris[t].elemEdgeIds) {
+                ++outEdgeInc[eid];
+                compVerts.push_back(elemEdges3D[eid].first);
+                compVerts.push_back(elemEdges3D[eid].second);
+            }
+        }
+        std::sort(compVerts.begin(), compVerts.end());
+        compVerts.erase(std::unique(compVerts.begin(), compVerts.end()), compVerts.end());
+        outV = compVerts.size();
+        outE = outEdgeInc.size();
+
+        std::map<std::size_t, std::vector<std::pair<std::size_t, std::size_t>>> bAdj;
+        std::size_t bEdgeCount = 0u;
+        for (const auto& [eid, inc] : outEdgeInc) {
+            if (inc > 2u) ++outNonManifoldEdges;
+            else if (inc == 1u) {
+                bAdj[elemEdges3D[eid].first].emplace_back(elemEdges3D[eid].second, eid);
+                bAdj[elemEdges3D[eid].second].emplace_back(elemEdges3D[eid].first, eid);
+                ++bEdgeCount;
+            }
+        }
+        if (outNonManifoldEdges > 0u || bEdgeCount < 3u) return false;
+        for (const auto& [v, nbrs] : bAdj) {
+            if (nbrs.size() != 2u) return false;
+        }
+
+        std::map<std::size_t, bool> edgeUsed;
+        std::size_t traced = 0u;
+        for (const auto& [vStart, nbrsStart] : bAdj) {
+            if (edgeUsed[nbrsStart[0].second]) continue;
+            std::vector<std::size_t> cyc;
+            std::size_t curr = vStart, prevEdge = static_cast<std::size_t>(-1), cycEdgeCnt = 0u;
+            while (true) {
+                cyc.push_back(curr);
+                std::size_t nextV = static_cast<std::size_t>(-1), nextE = static_cast<std::size_t>(-1);
+                for (const auto& [nb, eid] : bAdj[curr]) {
+                    if (eid == prevEdge || edgeUsed[eid]) continue;
+                    if (nextV == static_cast<std::size_t>(-1) || nb < nextV) {
+                        nextV = nb;
+                        nextE = eid;
+                    }
+                }
+                if (nextV == static_cast<std::size_t>(-1)) break;
+                edgeUsed[nextE] = true;
+                ++cycEdgeCnt;
+                prevEdge = nextE;
+                curr = nextV;
+                if (curr == vStart) break;
+            }
+            if (curr != vStart || cyc.size() < 3u || cycEdgeCnt != cyc.size()) return false;
+            traced += cycEdgeCnt;
+            outCycles.push_back(std::move(cyc));
+        }
+        return traced == bEdgeCount;
+    };
+
+    auto buildWallFaces = [&](const std::vector<std::size_t>& triIds,
+                              const std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>& rimSegsXZ,
+                              const std::map<std::pair<std::size_t, std::size_t>, std::size_t>& rimKeyToSeg,
+                              const std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>& fallbackRimSegsXZ,
+                              std::vector<ReconstructedWallFace>& outWallFaces,
+                              std::vector<bool>* outConfirmedMask) {
+        auto pickClosestSeg = [&](const Point& p0, const Point& p1, const Point& p2,
+                                  const std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>& segs,
+                                  BoundaryPoint2D& outA, BoundaryPoint2D& outB) -> bool {
+            double bestDist = std::numeric_limits<double>::infinity();
+            std::size_t bestSeg = static_cast<std::size_t>(-1);
+            for (std::size_t s = 0u; s < segs.size(); ++s) {
+                const double d = triangleMaxDistToSegmentXZ(p0, p1, p2, segs[s].first, segs[s].second);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestSeg = s;
+                }
+            }
+            if (bestSeg == static_cast<std::size_t>(-1)) return false;
+            outA = segs[bestSeg].first;
+            outB = segs[bestSeg].second;
+            return true;
+        };
+
+        for (std::size_t t : triIds) {
+            const auto& ut = uniqueTris[t];
+            std::size_t matchedSeg = static_cast<std::size_t>(-1);
+            for (std::size_t eid : ut.elemEdgeIds) {
+                const auto it = rimKeyToSeg.find(elemEdges3D[eid]);
+                if (it != rimKeyToSeg.end()) {
+                    matchedSeg = it->second;
+                    break;
+                }
+            }
+            for (std::uint32_t faceIdx : ut.faceIndices) {
+                const auto& tv = mesh.triangles[faceIdx].vertices;
+                const Point& p0 = mesh.vertices[tv[0]].position;
+                const Point& p1 = mesh.vertices[tv[1]].position;
+                const Point& p2 = mesh.vertices[tv[2]].position;
+                if (outConfirmedMask) {
+                    (*outConfirmedMask)[faceIdx] = true;
+                }
+                BoundaryPoint2D rimA{};
+                BoundaryPoint2D rimB{};
+                bool haveRim = false;
+                if (matchedSeg != static_cast<std::size_t>(-1) && matchedSeg < rimSegsXZ.size()) {
+                    rimA = rimSegsXZ[matchedSeg].first;
+                    rimB = rimSegsXZ[matchedSeg].second;
+                    haveRim = true;
+                } else if (!rimSegsXZ.empty()) {
+                    haveRim = pickClosestSeg(p0, p1, p2, rimSegsXZ, rimA, rimB);
+                } else if (!fallbackRimSegsXZ.empty()) {
+                    haveRim = pickClosestSeg(p0, p1, p2, fallbackRimSegsXZ, rimA, rimB);
+                }
+                if (!haveRim) {
+                    TriangleWallGeom g{};
+                    if (computeTriangleWallGeom(mesh, mesh.triangles[faceIdx], b, g)) {
+                        rimA = g.longestA;
+                        rimB = g.longestB;
+                    } else {
+                        rimA = toXZ(p0);
+                        rimB = toXZ(p1);
+                    }
+                }
+                outWallFaces.push_back(ReconstructedWallFace{
+                    faceIdx, rimA, rimB, triangleMaxPerpToLineXZ(p0, p1, p2, rimA, rimB)});
+            }
+        }
+    };
+
+    // 4. Classify components into proven 3D cylinders (Certificate A) or wall strips (Certificate B).
+    struct CylinderCandidate {
+        std::size_t compIndex = 0u;
+        std::vector<BoundaryPoint2D> polygon;
+        std::vector<std::size_t> chosenRimVerts;
+    };
+    struct OpenWallStrip {
+        std::size_t compIndex = 0u;
+        std::vector<std::size_t> botChain, topChain;
+        std::array<double, 2> postMinY{}, postMaxY{};
+    };
+
+    std::vector<CylinderCandidate> cylinderCandidates;
+    std::vector<OpenWallStrip> strips;
+    bool cylinderRimInvalid = false;
+    const double minRimSepY = maxVal(b.baseHeightTol, 1e-3 * b.xzSpan);
+
+    auto meanYOf = [&](const std::vector<std::size_t>& verts) noexcept {
+        double s = 0.0;
+        for (std::size_t v : verts) s += static_cast<double>(pos3D[v].y);
+        return s / static_cast<double>(verts.size());
+    };
+
+    for (std::size_t cIdx = 0u; cIdx < components.size(); ++cIdx) {
+        const auto& comp = components[cIdx];
+        std::vector<std::vector<std::size_t>> cycles;
+        std::size_t compV = 0u, compE = 0u, nmEdges = 0u;
+        std::map<std::size_t, std::size_t> edgeInc;
+        const bool manifoldOk = traceBoundaryCycles(comp, cycles, compV, compE, edgeInc, nmEdges);
+        diag.nonManifoldEdges += nmEdges;
+        if (!manifoldOk) {
+            ++diag.otherCompCount;
             continue;
         }
-        const auto& subEdges = rawEdgeElemIds[cand.rawEdgeId];
-        if (subEdges.empty()) {
+
+        // Certificate A: Exact closed 3D cylinder (B == 2, V - E + F == 0).
+        if (cycles.size() == 2u && comp.size() >= 6u && compV + comp.size() == compE) {
+            ++diag.cylCount;
+            const double m0 = meanYOf(cycles[0]), m1 = meanYOf(cycles[1]);
+            const std::size_t botIdx = (m0 <= m1) ? 0u : 1u, topIdx = 1u - botIdx;
+            if (!std::isfinite(std::abs(m1 - m0)) || !(std::abs(m1 - m0) > minRimSepY)) {
+                cylinderRimInvalid = true;
+                continue;
+            }
+            std::vector<std::uint8_t> rimTag(pos3D.size(), 0u);
+            for (std::size_t v : cycles[botIdx]) rimTag[v] = 1u;
+            for (std::size_t v : cycles[topIdx]) rimTag[v] = 2u;
+            std::vector<double> maxTopY(pos3D.size(), -std::numeric_limits<double>::infinity());
+            std::vector<double> minBotY(pos3D.size(), std::numeric_limits<double>::infinity());
+            std::vector<bool> hasCross(pos3D.size(), false);
+            std::size_t crossN = 0u;
+            double sumDy = 0.0;
+            for (const auto& [eid, inc] : edgeInc) {
+                (void)inc;
+                const std::size_t u = elemEdges3D[eid].first, v = elemEdges3D[eid].second;
+                if ((rimTag[u] == 1u && rimTag[v] == 2u) || (rimTag[u] == 2u && rimTag[v] == 1u)) {
+                    const std::size_t bV = (rimTag[u] == 1u) ? u : v;
+                    const std::size_t tV = (rimTag[u] == 2u) ? u : v;
+                    hasCross[bV] = hasCross[tV] = true;
+                    maxTopY[bV] = maxVal(maxTopY[bV], static_cast<double>(pos3D[tV].y));
+                    minBotY[tV] = minVal(minBotY[tV], static_cast<double>(pos3D[bV].y));
+                    sumDy += static_cast<double>(pos3D[tV].y) - static_cast<double>(pos3D[bV].y);
+                    ++crossN;
+                }
+            }
+            bool crossOk = (crossN == 0u) || (sumDy / static_cast<double>(crossN) > b.baseHeightTol);
+            for (std::size_t v : cycles[botIdx]) {
+                if (crossOk && hasCross[v] && !(maxTopY[v] > static_cast<double>(pos3D[v].y) + b.baseHeightTol)) {
+                    crossOk = false;
+                }
+            }
+            for (std::size_t v : cycles[topIdx]) {
+                if (crossOk && hasCross[v] && !(minBotY[v] < static_cast<double>(pos3D[v].y) - b.baseHeightTol)) {
+                    crossOk = false;
+                }
+            }
+            if (!crossOk) {
+                cylinderRimInvalid = true;
+                continue;
+            }
+            std::vector<BoundaryPoint2D> poly;
+            std::string polyErr;
+            std::size_t chosenRim = botIdx;
+            if (!tryBuildValidatedPolygonFrom3DCycle(cycles[botIdx], pos3D, b.weldTol, poly, polyErr)) {
+                if (!tryBuildValidatedPolygonFrom3DCycle(cycles[topIdx], pos3D, b.weldTol, poly, polyErr)) {
+                    cylinderRimInvalid = true;
+                    continue;
+                }
+                chosenRim = topIdx;
+            }
+            cylinderCandidates.push_back(CylinderCandidate{cIdx, std::move(poly), cycles[chosenRim]});
             continue;
         }
-        bool allOnLoop = true;
-        for (std::size_t edgeId : subEdges) {
-            if (!edgeAlive[edgeId]) {
-                allOnLoop = false;
+
+        // Certificate B candidate: Exact topological disk (B == 1, V - E + F == 1).
+        if (cycles.size() != 1u || compV + comp.size() != compE + 1u) {
+            ++diag.otherCompCount;
+            continue;
+        }
+        ++diag.diskCount;
+
+        const auto& cyc = cycles[0];
+        const std::size_t m = cyc.size();
+        struct BEdge { double dxz = 0.0, dy = 0.0, vert = 0.0; };
+        std::vector<BEdge> bInfo(m);
+        for (std::size_t i = 0u; i < m; ++i) {
+            const Point& pa = pos3D[cyc[i]], pb = pos3D[cyc[(i + 1u) % m]];
+            const double dxz = std::hypot(static_cast<double>(pb.x) - static_cast<double>(pa.x),
+                                          static_cast<double>(pb.z) - static_cast<double>(pa.z));
+            const double dy = std::abs(static_cast<double>(pb.y) - static_cast<double>(pa.y));
+            const double len3 = std::hypot(dxz, dy);
+            bInfo[i] = BEdge{dxz, dy, (len3 > 0.0) ? (dy / len3) : 0.0};
+        }
+
+        // Single triangular wall panel (1 steep post + 2 rim edges).
+        if (m == 3u && comp.size() == 1u) {
+            std::size_t postIdx = static_cast<std::size_t>(-1), postCount = 0u;
+            for (std::size_t i = 0u; i < 3u; ++i) {
+                if (bInfo[i].vert >= kMinStripPostVert && bInfo[i].dy > b.baseHeightTol && bInfo[i].dy > bInfo[i].dxz) {
+                    postIdx = i;
+                    ++postCount;
+                }
+            }
+            if (postCount == 1u &&
+                bInfo[(postIdx + 1u) % 3u].dxz > b.weldTol &&
+                bInfo[(postIdx + 2u) % 3u].dxz > b.weldTol) {
+                const std::size_t vA = cyc[postIdx], vB = cyc[(postIdx + 1u) % 3u], vFar = cyc[(postIdx + 2u) % 3u];
+                const std::size_t vBot = (pos3D[vA].y <= pos3D[vB].y) ? vA : vB;
+                const std::size_t vTop = (vBot == vA) ? vB : vA;
+                strips.push_back(OpenWallStrip{
+                    cIdx,
+                    std::vector<std::size_t>{vBot, vFar},
+                    std::vector<std::size_t>{vTop, vFar},
+                    std::array<double, 2>{static_cast<double>(pos3D[vBot].y), static_cast<double>(pos3D[vFar].y)},
+                    std::array<double, 2>{static_cast<double>(pos3D[vTop].y), static_cast<double>(pos3D[vFar].y)},
+                });
+                ++diag.stripsValid;
+                continue;
+            }
+            ++diag.stripsRejected;
+            continue;
+        }
+        if (m < 4u) {
+            ++diag.stripsRejected;
+            continue;
+        }
+
+        // Unified post-run detection for wall quads and multi-triangle strips.
+        std::vector<bool> isPostEdge(m, false);
+        auto tryFindTwoPostRuns = [&](double minVert, bool requireMargin) -> bool {
+            isPostEdge.assign(m, false);
+            double minPostV = 1.0, maxRimV = 0.0;
+            std::size_t postCnt = 0u, rimCnt = 0u;
+            for (std::size_t i = 0u; i < m; ++i) {
+                const bool ok = (bInfo[i].vert >= minVert) && (bInfo[i].dy > b.baseHeightTol) &&
+                                (requireMargin || bInfo[i].dy > bInfo[i].dxz);
+                if (ok) {
+                    isPostEdge[i] = true;
+                    minPostV = minVal(minPostV, bInfo[i].vert);
+                    ++postCnt;
+                } else {
+                    if (requireMargin && !(bInfo[i].dxz > b.weldTol)) return false;
+                    maxRimV = maxVal(maxRimV, bInfo[i].vert);
+                    ++rimCnt;
+                }
+            }
+            if (postCnt < 2u || rimCnt < 2u) return false;
+            if (requireMargin && !(minPostV > maxRimV + 0.10)) return false;
+            std::size_t runStarts = 0u;
+            for (std::size_t i = 0u; i < m; ++i) {
+                if (isPostEdge[i] && !isPostEdge[(i + m - 1u) % m]) ++runStarts;
+            }
+            return runStarts == 2u;
+        };
+
+        bool postsValid = tryFindTwoPostRuns(kMinStripPostVert, false) ||
+                          tryFindTwoPostRuns(kMinQuadPostVert, true);
+        if (!postsValid && m == 4u && comp.size() == 2u) {
+            auto pairOk = [&](std::size_t p0, std::size_t p1, std::size_t r0, std::size_t r1) noexcept {
+                const double minP = minVal(bInfo[p0].vert, bInfo[p1].vert);
+                const double maxR = maxVal(bInfo[r0].vert, bInfo[r1].vert);
+                return minP >= kMinQuadPostVert && minP > maxR + 0.10 &&
+                       bInfo[p0].dy > b.baseHeightTol && bInfo[p1].dy > b.baseHeightTol &&
+                       bInfo[r0].dxz > b.weldTol && bInfo[r1].dxz > b.weldTol;
+            };
+            const bool ok02 = pairOk(0u, 2u, 1u, 3u), ok13 = pairOk(1u, 3u, 0u, 2u);
+            if (ok02 != ok13) {
+                isPostEdge.assign(4u, false);
+                if (ok02) isPostEdge[0] = isPostEdge[2] = true;
+                else isPostEdge[1] = isPostEdge[3] = true;
+                postsValid = true;
+            }
+        }
+        if (!postsValid) {
+            ++diag.stripsRejected;
+            continue;
+        }
+
+        std::vector<std::size_t> postStarts;
+        for (std::size_t i = 0u; i < m; ++i) {
+            if (isPostEdge[i] && !isPostEdge[(i + m - 1u) % m]) postStarts.push_back(i);
+        }
+        if (postStarts.size() != 2u) {
+            ++diag.stripsRejected;
+            continue;
+        }
+
+        std::array<std::vector<std::size_t>, 2> rimChains;
+        std::array<double, 2> pMinY{std::numeric_limits<double>::infinity(),
+                                    std::numeric_limits<double>::infinity()};
+        std::array<double, 2> pMaxY{-std::numeric_limits<double>::infinity(),
+                                    -std::numeric_limits<double>::infinity()};
+        bool splitOk = true;
+        for (std::size_t k = 0u; k < 2u; ++k) {
+            std::size_t idx = postStarts[k], steps = 0u;
+            while (steps < m && isPostEdge[idx]) {
+                const double yA = static_cast<double>(pos3D[cyc[idx]].y);
+                const double yB = static_cast<double>(pos3D[cyc[(idx + 1u) % m]].y);
+                pMinY[k] = minVal(pMinY[k], minVal(yA, yB));
+                pMaxY[k] = maxVal(pMaxY[k], maxVal(yA, yB));
+                idx = (idx + 1u) % m;
+                ++steps;
+            }
+            rimChains[k].push_back(cyc[idx]);
+            while (steps < m && !isPostEdge[idx]) {
+                idx = (idx + 1u) % m;
+                rimChains[k].push_back(cyc[idx]);
+                ++steps;
+            }
+            if (rimChains[k].size() < 2u) {
+                splitOk = false;
                 break;
             }
         }
-        if (allOnLoop) {
-            confirmedWallFace[cand.faceIndex] = true;
+        if (!splitOk) {
+            ++diag.stripsRejected;
+            continue;
+        }
+        std::reverse(rimChains[1].begin(), rimChains[1].end());
+        const double mY0 = meanYOf(rimChains[0]), mY1 = meanYOf(rimChains[1]);
+        if (!(std::abs(mY1 - mY0) > b.baseHeightTol)) {
+            ++diag.stripsRejected;
+            continue;
+        }
+
+        strips.push_back(OpenWallStrip{
+            cIdx,
+            (mY0 <= mY1) ? std::move(rimChains[0]) : std::move(rimChains[1]),
+            (mY0 <= mY1) ? std::move(rimChains[1]) : std::move(rimChains[0]),
+            pMinY, pMaxY,
+        });
+        ++diag.stripsValid;
+    }
+
+    if (diag.nonManifoldEdges > 0u) {
+        diag.rejectionClass = WallRejectionClass::NonManifold;
+        diag.reason = "non_manifold_wall_mesh";
+        return false;
+    }
+    if (cylinderCandidates.size() > 1u) {
+        diag.rejectionClass = WallRejectionClass::Ambiguous;
+        diag.reason = "multiple_wall_cylinders";
+        return false;
+    }
+
+    auto buildPolygonRimSegs = [](const std::vector<BoundaryPoint2D>& poly) {
+        std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>> segs;
+        segs.reserve(poly.size());
+        for (std::size_t i = 0u; i < poly.size(); ++i) {
+            const BoundaryPoint2D pA = poly[i];
+            const BoundaryPoint2D pB = poly[(i + 1u == poly.size()) ? 0u : (i + 1u)];
+            const double len = std::hypot(static_cast<double>(pB.x) - static_cast<double>(pA.x),
+                                          static_cast<double>(pB.y) - static_cast<double>(pA.y));
+            if (std::isfinite(len) && len > 0.0) {
+                segs.emplace_back(pA, pB);
+            }
+        }
+        return segs;
+    };
+
+    // Commit Certificate A if a unique proven 3D wall cylinder was found.
+    if (cylinderCandidates.size() == 1u) {
+        const auto& win = cylinderCandidates[0];
+        const auto& comp = components[win.compIndex];
+        std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>> rimSegsXZ;
+        std::map<std::pair<std::size_t, std::size_t>, std::size_t> rimKeyToSeg;
+        for (std::size_t i = 0u; i < win.chosenRimVerts.size(); ++i) {
+            const std::size_t u = win.chosenRimVerts[i];
+            const std::size_t v = win.chosenRimVerts[(i + 1u) % win.chosenRimVerts.size()];
+            const BoundaryPoint2D pA = toXZ(pos3D[u]), pB = toXZ(pos3D[v]);
+            const double len = std::hypot(static_cast<double>(pB.x) - static_cast<double>(pA.x),
+                                          static_cast<double>(pB.y) - static_cast<double>(pA.y));
+            if (!std::isfinite(len) || !(len > b.weldTol)) continue;
+            rimKeyToSeg.emplace(canonicalEdge(u, v), rimSegsXZ.size());
+            rimSegsXZ.emplace_back(pA, pB);
+        }
+        const auto polyRimSegs = buildPolygonRimSegs(win.polygon);
+        std::vector<bool> confirmedWallFace(mesh.triangles.size(), false);
+        std::vector<ReconstructedWallFace> wallFaces;
+        wallFaces.reserve(comp.size() * 2u);
+        buildWallFaces(comp, rimSegsXZ, rimKeyToSeg, polyRimSegs, wallFaces, &confirmedWallFace);
+        if (wallFaces.empty()) {
+            diag.reason = "cylinder_zero_confirmed_wall_faces";
+            return false;
+        }
+        outResult = finalizeBoundaryResult(
+            mesh, BoundaryExtractionMethod::WallMeshCylinder, b.weldTol,
+            candFaceIndices.size(), components.size(), win.polygon,
+            std::move(wallFaces), confirmedWallFace);
+        return true;
+    }
+
+    if (strips.empty()) {
+        diag.reason = cylinderRimInvalid ? "cylinder_rim_invalid_polygon" : "no_valid_wall_strips";
+        return false;
+    }
+
+    // 5. Commit Certificate B: Y-overlap-guarded XZ welding at weldTol + proven single 2-core cycle.
+    auto tryChainStrips = [&](bool useTopRim,
+                              MeshBoundaryDetailed& outRes,
+                              CycleGraphStats& outStats,
+                              bool& outAmbiguous) -> bool {
+        outAmbiguous = false;
+        struct StripEdgeRec {
+            std::size_t stripIdx = 0u, slotA = 0u, slotB = 0u, v3A = 0u, v3B = 0u, rawEdgeId = 0u;
+            bool validEdge = false;
+        };
+
+        std::vector<WeldInput> slots;
+        std::vector<StripEdgeRec> stripEdges;
+        for (std::size_t s = 0u; s < strips.size(); ++s) {
+            const auto& ch = useTopRim ? strips[s].topChain : strips[s].botChain;
+            if (ch.size() < 2u) continue;
+            const std::size_t baseSlot = slots.size();
+            for (std::size_t i = 0u; i < ch.size(); ++i) {
+                const Point& p = pos3D[ch[i]];
+                double yLo = static_cast<double>(p.y), yHi = static_cast<double>(p.y);
+                if (i == 0u) {
+                    yLo = strips[s].postMinY[0];
+                    yHi = strips[s].postMaxY[0];
+                } else if (i + 1u == ch.size()) {
+                    yLo = strips[s].postMinY[1];
+                    yHi = strips[s].postMaxY[1];
+                }
+                slots.push_back(WeldInput{Point{p.x, 0.f, p.z}, yLo, yHi});
+            }
+            for (std::size_t i = 0u; i + 1u < ch.size(); ++i) {
+                stripEdges.push_back(StripEdgeRec{s, baseSlot + i, baseSlot + i + 1u, ch[i], ch[i + 1u], 0u, false});
+            }
+        }
+        if (stripEdges.size() < 3u) {
+            outStats.rawEdges = stripEdges.size();
+            outStats.reasonCode = "too_few_rim_edges";
+            return false;
+        }
+
+        std::vector<Point> weldedPts;
+        std::vector<std::size_t> slotToCluster;
+        if (!weldPoints(slots, b.weldTol, true, b.baseHeightTol, weldedPts, slotToCluster)) {
+            outStats.reasonCode = "non_finite_2d_vertex";
+            return false;
+        }
+        std::vector<BoundaryPoint2D> welded2D(weldedPts.size());
+        for (std::size_t i = 0u; i < weldedPts.size(); ++i) welded2D[i] = toXZ(weldedPts[i]);
+
+        std::vector<std::pair<std::size_t, std::size_t>> rawEdges2D;
+        std::map<std::pair<std::size_t, std::size_t>, std::size_t> rawEdgeMap2D;
+        for (auto& se : stripEdges) {
+            const std::size_t u = slotToCluster[se.slotA], v = slotToCluster[se.slotB];
+            if (u == v) continue;
+            const auto key = canonicalEdge(u, v);
+            const auto [it, ins] = rawEdgeMap2D.emplace(key, rawEdges2D.size());
+            if (ins) rawEdges2D.push_back(key);
+            se.rawEdgeId = it->second;
+            se.validEdge = true;
+        }
+
+        std::vector<std::pair<std::size_t, std::size_t>> elemEdges2D;
+        std::vector<std::vector<std::size_t>> rawToElem2D;
+        std::vector<bool> edgeAlive2D;
+        std::vector<BoundaryPoint2D> polygon;
+        std::string cycleErr;
+        if (!extractSingle2CoreCycle(welded2D, rawEdges2D, b.weldTol, elemEdges2D, rawToElem2D,
+                                     edgeAlive2D, polygon, cycleErr, outAmbiguous, &outStats)) {
+            return false;
+        }
+
+        // Confirm only strips whose valid rim edges all survive on the 2-core loop.
+        std::vector<bool> stripHasValid(strips.size(), false), stripAllOnLoop(strips.size(), true);
+        std::vector<std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>> stripRimSegs(strips.size());
+        std::vector<std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>> stripFallbackRimSegs(strips.size());
+        std::vector<std::map<std::pair<std::size_t, std::size_t>, std::size_t>> stripRimKeys(strips.size());
+
+        for (const auto& se : stripEdges) {
+            if (!se.validEdge) continue;
+            stripHasValid[se.stripIdx] = true;
+            const auto& subs = rawToElem2D[se.rawEdgeId];
+            if (subs.empty()) {
+                stripAllOnLoop[se.stripIdx] = false;
+                continue;
+            }
+            for (std::size_t eid : subs) {
+                if (!edgeAlive2D[eid]) {
+                    stripAllOnLoop[se.stripIdx] = false;
+                    break;
+                }
+            }
+            const BoundaryPoint2D wA = welded2D[slotToCluster[se.slotA]];
+            const BoundaryPoint2D wB = welded2D[slotToCluster[se.slotB]];
+            const double wLen = std::hypot(static_cast<double>(wB.x) - static_cast<double>(wA.x),
+                                           static_cast<double>(wB.y) - static_cast<double>(wA.y));
+            const BoundaryPoint2D rawA = toXZ(pos3D[se.v3A]);
+            const BoundaryPoint2D rawB = toXZ(pos3D[se.v3B]);
+            const double rawLen = std::hypot(static_cast<double>(rawB.x) - static_cast<double>(rawA.x),
+                                             static_cast<double>(rawB.y) - static_cast<double>(rawA.y));
+            if (std::isfinite(wLen) && wLen > b.weldTol) {
+                stripRimKeys[se.stripIdx].emplace(canonicalEdge(se.v3A, se.v3B),
+                                                  stripRimSegs[se.stripIdx].size());
+                stripRimSegs[se.stripIdx].emplace_back(wA, wB);
+            } else if (std::isfinite(rawLen) && rawLen > b.weldTol) {
+                stripRimKeys[se.stripIdx].emplace(canonicalEdge(se.v3A, se.v3B),
+                                                  stripRimSegs[se.stripIdx].size());
+                stripRimSegs[se.stripIdx].emplace_back(rawA, rawB);
+            } else if (std::isfinite(wLen) && wLen > 0.0) {
+                stripFallbackRimSegs[se.stripIdx].emplace_back(wA, wB);
+            } else if (std::isfinite(rawLen) && rawLen > 0.0) {
+                stripFallbackRimSegs[se.stripIdx].emplace_back(rawA, rawB);
+            }
+        }
+
+        const auto polyRimSegs = buildPolygonRimSegs(polygon);
+        std::vector<bool> confirmedWallFace(mesh.triangles.size(), false);
+        std::vector<ReconstructedWallFace> wallFaces;
+        for (std::size_t s = 0u; s < strips.size(); ++s) {
+            if (!stripHasValid[s] || !stripAllOnLoop[s]) continue;
+            const auto& fallbackSegs = !polyRimSegs.empty() ? polyRimSegs : stripFallbackRimSegs[s];
+            buildWallFaces(components[strips[s].compIndex], stripRimSegs[s], stripRimKeys[s],
+                           fallbackSegs, wallFaces, &confirmedWallFace);
+        }
+        if (wallFaces.empty()) {
+            outStats.reasonCode = "zero_confirmed_wall_faces";
+            return false;
+        }
+
+        outRes = finalizeBoundaryResult(
+            mesh, BoundaryExtractionMethod::WallMeshPanelLoop, b.weldTol,
+            candFaceIndices.size(), strips.size(), std::move(polygon),
+            std::move(wallFaces), confirmedWallFace);
+        return true;
+    };
+
+    bool botAmbiguous = false;
+    if (tryChainStrips(false, outResult, diag.botStats, botAmbiguous)) return true;
+    if (botAmbiguous) {
+        diag.rejectionClass = WallRejectionClass::Ambiguous;
+        diag.reason = diag.botStats.reasonCode;
+        return false;
+    }
+    bool topAmbiguous = false;
+    diag.hasTopStats = true;
+    if (tryChainStrips(true, outResult, diag.topStats, topAmbiguous)) return true;
+    if (topAmbiguous) {
+        diag.rejectionClass = WallRejectionClass::Ambiguous;
+        diag.reason = diag.topStats.reasonCode;
+        return false;
+    }
+
+    // Retain all validated open wall strips for honest diagnostic inspection without bridging gaps.
+    if (outMeasuredOpenStrips) {
+        outMeasuredOpenStrips->reserve(strips.size());
+        for (std::size_t s = 0u; s < strips.size(); ++s) {
+            MeasuredOpenStrip mos{};
+            mos.componentIndex = strips[s].compIndex;
+            mos.bottomRimXZ.reserve(strips[s].botChain.size());
+            for (std::size_t v : strips[s].botChain) mos.bottomRimXZ.push_back(toXZ(pos3D[v]));
+            mos.topRimXZ.reserve(strips[s].topChain.size());
+            for (std::size_t v : strips[s].topChain) mos.topRimXZ.push_back(toXZ(pos3D[v]));
+
+            std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>> rimSegsXZ, fallbackRimSegsXZ;
+            std::map<std::pair<std::size_t, std::size_t>, std::size_t> rimKeyToSeg;
+            auto collectChainRims = [&](const std::vector<std::size_t>& chain, bool primary) {
+                for (std::size_t i = 0u; i + 1u < chain.size(); ++i) {
+                    const std::size_t u = chain[i], v = chain[i + 1u];
+                    const BoundaryPoint2D pA = toXZ(pos3D[u]), pB = toXZ(pos3D[v]);
+                    const double len = std::hypot(static_cast<double>(pB.x) - static_cast<double>(pA.x),
+                                                  static_cast<double>(pB.y) - static_cast<double>(pA.y));
+                    if (!std::isfinite(len) || !(len > 0.0)) continue;
+                    if (len > b.weldTol && primary) {
+                        rimKeyToSeg.emplace(canonicalEdge(u, v), rimSegsXZ.size());
+                        rimSegsXZ.emplace_back(pA, pB);
+                    } else {
+                        fallbackRimSegsXZ.emplace_back(pA, pB);
+                    }
+                }
+            };
+            collectChainRims(strips[s].botChain, true);
+            collectChainRims(strips[s].topChain, rimSegsXZ.empty());
+            buildWallFaces(components[strips[s].compIndex], rimSegsXZ, rimKeyToSeg,
+                           fallbackRimSegsXZ, mos.wallFaces, nullptr);
+            if (!mos.wallFaces.empty()) {
+                outMeasuredOpenStrips->push_back(std::move(mos));
+            }
         }
     }
 
-    MeshBoundary result{};
-    result.polygon = std::move(polygon);
-    result.visibleFaces.reserve(mesh.triangles.size());
-    for (std::size_t f = 0u; f < mesh.triangles.size(); ++f) {
-        if (!confirmedWallFace[f]) {
-            result.visibleFaces.push_back(static_cast<std::uint32_t>(f));
+    diag.reason = diag.botStats.reasonCode;
+    return false;
+}
+
+enum class MeshBoundaryExtractStatus : std::uint8_t {
+    Extracted = 0,
+    MissingClosedLoop = 1,
+    Ambiguous = 2,
+    NonManifold = 3,
+};
+
+struct MeshBoundaryExtractOutcome {
+    MeshBoundaryExtractStatus status = MeshBoundaryExtractStatus::MissingClosedLoop;
+    MeshBoundaryDetailed detailed{};
+    std::vector<MeasuredOpenStrip> measuredOpenStrips;
+    std::vector<ReconstructedWallFace> measuredWallFaces;
+    double weldTol = 0.0;
+    WallRejectionDiagnostics diagnostics{};
+    std::string errorMessage;
+};
+
+inline MeshBoundaryExtractOutcome tryExtractMeshBoundaryDetailed(const ZoneMap& mesh) {
+    MeshBoundaryExtractOutcome outcome{};
+    const MeshBoundsInfo b = computeMeshBounds(mesh);
+    outcome.weldTol = b.weldTol;
+
+    // Pass 1: Geometry-only upright vertical triangles collapsing to horizontal XZ segments.
+    std::vector<CandidateWallFace> candidates = collectUprightWallCandidates(mesh, b);
+    std::string pass1Error = "missing closed vertical perimeter wall loop";
+    bool pass1Ambiguous = false;
+    CycleGraphStats pass1Stats{};
+    pass1Stats.reasonCode = candidates.empty() ? "no_upright_faces" : "too_few_edges";
+
+    if (!candidates.empty()) {
+        std::vector<BoundaryPoint2D> uniqueRawPoints;
+        uniqueRawPoints.reserve(candidates.size() * 2u);
+        for (const auto& c : candidates) {
+            uniqueRawPoints.push_back(c.rawA);
+            uniqueRawPoints.push_back(c.rawB);
+        }
+        std::sort(uniqueRawPoints.begin(), uniqueRawPoints.end(), Point2DLess{});
+        uniqueRawPoints.erase(
+            std::unique(uniqueRawPoints.begin(), uniqueRawPoints.end(),
+                        [](const BoundaryPoint2D& a, const BoundaryPoint2D& bPt) noexcept {
+                            return a.x == bPt.x && a.y == bPt.y;
+                        }),
+            uniqueRawPoints.end());
+
+        std::vector<WeldInput> rawPts;
+        rawPts.reserve(uniqueRawPoints.size());
+        for (const auto& pt : uniqueRawPoints) rawPts.push_back(WeldInput{Point{pt.x, 0.f, pt.y}, 0.0, 0.0});
+
+        std::vector<Point> weldedPts;
+        std::vector<std::size_t> rawToCluster;
+        if (!weldPoints(rawPts, b.weldTol, false, 0.0, weldedPts, rawToCluster)) {
+            throw std::runtime_error("non-finite welded vertex during boundary extraction");
+        }
+        std::vector<BoundaryPoint2D> weldedVertices(weldedPts.size());
+        for (std::size_t i = 0u; i < weldedPts.size(); ++i) weldedVertices[i] = toXZ(weldedPts[i]);
+
+        auto findWelded = [&](BoundaryPoint2D pt) -> std::size_t {
+            const auto it = std::lower_bound(uniqueRawPoints.begin(), uniqueRawPoints.end(), pt, Point2DLess{});
+            return rawToCluster[static_cast<std::size_t>(it - uniqueRawPoints.begin())];
+        };
+
+        std::vector<std::pair<std::size_t, std::size_t>> rawEdges;
+        std::map<std::pair<std::size_t, std::size_t>, std::size_t> rawEdgeMap;
+        for (auto& cand : candidates) {
+            const std::size_t u = findWelded(cand.rawA), v = findWelded(cand.rawB);
+            if (u == v) continue;
+            const auto key = canonicalEdge(u, v);
+            const auto [it, ins] = rawEdgeMap.emplace(key, rawEdges.size());
+            if (ins) rawEdges.push_back(key);
+            cand.rawEdgeId = it->second;
+            cand.validEdge = true;
+        }
+
+        std::vector<std::pair<std::size_t, std::size_t>> elemEdges;
+        std::vector<std::vector<std::size_t>> rawEdgeElemIds;
+        std::vector<bool> edgeAlive;
+        std::vector<BoundaryPoint2D> polygon;
+        if (extractSingle2CoreCycle(weldedVertices, rawEdges, b.weldTol, elemEdges, rawEdgeElemIds,
+                                    edgeAlive, polygon, pass1Error, pass1Ambiguous, &pass1Stats)) {
+            std::vector<bool> confirmedWallFace(mesh.triangles.size(), false);
+            std::vector<ReconstructedWallFace> wallFaces;
+            wallFaces.reserve(candidates.size());
+            for (const auto& cand : candidates) {
+                if (!cand.validEdge) continue;
+                const auto& subs = rawEdgeElemIds[cand.rawEdgeId];
+                if (subs.empty()) continue;
+                bool allOnLoop = true;
+                for (std::size_t eid : subs) {
+                    if (!edgeAlive[eid]) {
+                        allOnLoop = false;
+                        break;
+                    }
+                }
+                if (allOnLoop) {
+                    confirmedWallFace[cand.faceIndex] = true;
+                    wallFaces.push_back(makeReconstructedWallFace(mesh, cand.faceIndex, cand.rawA, cand.rawB));
+                }
+            }
+            outcome.status = MeshBoundaryExtractStatus::Extracted;
+            outcome.detailed = finalizeBoundaryResult(
+                mesh, BoundaryExtractionMethod::UprightVerticalLoop, b.weldTol,
+                candidates.size(), 1u, std::move(polygon),
+                std::move(wallFaces), confirmedWallFace);
+            return outcome;
         }
     }
-    return result;
+
+    if (pass1Ambiguous) {
+        outcome.status = MeshBoundaryExtractStatus::Ambiguous;
+        outcome.errorMessage = std::move(pass1Error);
+        return outcome;
+    }
+
+    // Pass 2: Real-metadata wall extraction with proven 3D/XZ closure and exact rejection diagnostics.
+    outcome.diagnostics.pass1UprightFaces = candidates.size();
+    outcome.diagnostics.pass1Reason = pass1Stats.reasonCode;
+    if (tryExtractMetadataWallLoop(mesh, b, outcome.detailed, outcome.diagnostics, &outcome.measuredOpenStrips)) {
+        outcome.status = MeshBoundaryExtractStatus::Extracted;
+        outcome.measuredOpenStrips.clear();
+        return outcome;
+    }
+
+    if (outcome.diagnostics.rejectionClass == WallRejectionClass::NonManifold) {
+        outcome.status = MeshBoundaryExtractStatus::NonManifold;
+        outcome.measuredOpenStrips.clear();
+        outcome.errorMessage =
+            "non-manifold vertical perimeter wall mesh [" + outcome.diagnostics.format() + "]";
+        return outcome;
+    }
+    if (outcome.diagnostics.rejectionClass == WallRejectionClass::Ambiguous) {
+        outcome.status = MeshBoundaryExtractStatus::Ambiguous;
+        outcome.measuredOpenStrips.clear();
+        outcome.errorMessage =
+            "ambiguous vertical perimeter wall loop [" + outcome.diagnostics.format() + "]";
+        return outcome;
+    }
+
+    outcome.status = MeshBoundaryExtractStatus::MissingClosedLoop;
+    std::size_t totalStripFaces = 0u;
+    for (const auto& strip : outcome.measuredOpenStrips) totalStripFaces += strip.wallFaces.size();
+    outcome.measuredWallFaces.reserve(totalStripFaces);
+    for (const auto& strip : outcome.measuredOpenStrips) {
+        outcome.measuredWallFaces.insert(
+            outcome.measuredWallFaces.end(), strip.wallFaces.begin(), strip.wallFaces.end());
+    }
+    outcome.errorMessage =
+        "missing closed vertical perimeter wall loop [" + outcome.diagnostics.format() + "]";
+    return outcome;
+}
+
+} // namespace mesh_boundary
+} // namespace detail
+
+inline detail::mesh_boundary::MeshBoundaryDetailed extractMeshBoundaryDetailed(const ZoneMap& mesh) {
+    auto outcome = detail::mesh_boundary::tryExtractMeshBoundaryDetailed(mesh);
+    if (outcome.status == detail::mesh_boundary::MeshBoundaryExtractStatus::Extracted) {
+        return std::move(outcome.detailed);
+    }
+    throw std::runtime_error(outcome.errorMessage);
+}
+
+inline MeshBoundary extractMeshBoundary(const ZoneMap& mesh) {
+    return extractMeshBoundaryDetailed(mesh).boundary;
 }
 
 } // namespace pp

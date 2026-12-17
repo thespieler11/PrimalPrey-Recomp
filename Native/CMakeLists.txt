@@ -268,6 +268,15 @@ if(BUILD_TESTING)
         target_compile_options(PreyBoundaryFogTests PRIVATE -ffp-contract=off)
     endif()
     add_test(NAME boundary_fog_synthetic COMMAND PreyBoundaryFogTests)
+
+    add_executable(PreyMeshBoundaryTests tests/mesh_boundary_tests.cpp)
+    target_link_libraries(PreyMeshBoundaryTests PRIVATE PreyCore)
+    if(MSVC)
+        target_compile_options(PreyMeshBoundaryTests PRIVATE /fp:strict)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(PreyMeshBoundaryTests PRIVATE -ffp-contract=off)
+    endif()
+    add_test(NAME mesh_boundary_synthetic COMMAND PreyMeshBoundaryTests)
 endif()
 
 # Standalone header-only RGB8 image comparison metrics tests

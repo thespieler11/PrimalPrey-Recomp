@@ -13,17 +13,6 @@ constexpr double kWaterHorizMinNy = 0.95, kMinWaterTriFatness = 0.01;
 constexpr double kAdjWaterMinInsideFrac = 0.40, kFallbackWaterMinInsideFrac = 0.55;
 inline double asD(float v) noexcept { return static_cast<double>(v); }
 
-inline bool containsCI(std::string_view hay, std::string_view ndl) noexcept {
-    if (ndl.empty() || hay.size() < ndl.size()) return false;
-    for (std::size_t i = 0u; i + ndl.size() <= hay.size(); ++i) {
-        std::size_t j = 0u;
-        for (; j < ndl.size(); ++j)
-            if (((hay[i + j] >= 'A' && hay[i + j] <= 'Z') ? static_cast<char>(hay[i + j] - 'A' + 'a') : hay[i + j]) != ndl[j]) break;
-        if (j == ndl.size()) return true;
-    }
-    return false;
-}
-
 inline std::vector<BoundaryPoint2D> convexHullCCW(std::vector<BoundaryPoint2D> pts) {
     std::sort(pts.begin(), pts.end(), mesh_boundary::Point2DLess{});
     pts.erase(std::unique(pts.begin(), pts.end(), [](BoundaryPoint2D a, BoundaryPoint2D b) noexcept { return a.x == b.x && a.y == b.y; }), pts.end());
@@ -257,29 +246,32 @@ struct StillBoundaryEstimate {
     std::vector<std::uint32_t> framingVisibleFaces;
 };
 
-inline StillBoundaryEstimate estimateStillBoundaryWithFraming(const ZoneMap& mesh) {
-    try {
-        MeshBoundary exact = extractMeshBoundary(mesh);
-        std::vector<std::uint32_t> framing = exact.visibleFaces;
-        return StillBoundaryEstimate{std::move(exact), std::move(framing)};
-    } catch (const std::exception&) {}
+struct StillVisibleFaceSummary {
+    std::vector<std::uint32_t> visibleFaces;
+    std::vector<std::uint32_t> framingVisibleFaces;
+    std::size_t exclWall = 0u;
+    std::size_t exclTrans = 0u;
+    std::size_t keptWater = 0u;
+    std::size_t overlapWater = 0u;
+    std::size_t exclWater = 0u;
+    const char* overlapMode = "adjacent_surface";
+};
+
+inline StillVisibleFaceSummary filterStillVisibleFaces(
+    const ZoneMap& mesh,
+    const std::vector<BoundaryPoint2D>& polygon,
+    const std::vector<bool>* confirmedWallMask = nullptr) {
     using namespace mesh_boundary;
-    const std::size_t triN = mesh.triangles.size(), texN = mesh.textures.size(), vertN = mesh.vertices.size();
+    const std::size_t triN = mesh.triangles.size(), vertN = mesh.vertices.size();
     if (triN == 0u || triN > static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)()))
         throw std::runtime_error("invalid triangle count for still boundary");
-    std::vector<std::uint8_t> texKind(texN, 0u), faceKind(triN, 0u); // tex:1=trans,2=water,4=liq; face:1=excl,2=water
-    for (std::size_t t = 0u; t < texN; ++t) {
-        if (containsCI(mesh.textures[t], "transparent")) texKind[t] |= 1u;
-        if (containsCI(mesh.textures[t], "water")) texKind[t] |= 6u;
-        if (containsCI(mesh.textures[t], "lava") || containsCI(mesh.textures[t], "liquid")) texKind[t] |= 4u;
-    }
+    const ZoneMaterialMetadata matMeta = classifyZoneMaterials(mesh);
+    std::vector<std::uint8_t> faceKind(triN, 0u); // face:1=excl_trans/nonrendered,2=water,3=wall
     double minX = std::numeric_limits<double>::infinity(), maxX = -minX, minY = minX, maxY = -minX, minZ = minX, maxZ = -minX;
     double terrainMaxY = -std::numeric_limits<double>::infinity();
+    bool hasDryTerrain = false;
     std::vector<double> faceAbsNy(triN, 0.0);
-    std::vector<bool> usedV(vertN, false);
-    std::vector<std::size_t> terrainFaces, gVerts, vertToW(vertN, static_cast<std::size_t>(-1));
-    terrainFaces.reserve(triN);
-    std::size_t exclTransN = 0u, domTris = 0u, keptWater = 0u, overlapWater = 0u, exclWater = 0u;
+    std::size_t exclWallN = 0u, exclTransN = 0u, keptWater = 0u, overlapWater = 0u, exclWater = 0u;
     for (std::size_t f = 0u; f < triN; ++f) {
         const auto& tri = mesh.triangles[f];
         for (unsigned v : tri.vertices) {
@@ -291,85 +283,29 @@ inline StillBoundaryEstimate estimateStillBoundaryWithFraming(const ZoneMap& mes
             minY = minVal(minY, asD(p.y)); maxY = maxVal(maxY, asD(p.y));
             minZ = minVal(minZ, asD(p.z)); maxZ = maxVal(maxZ, asD(p.z));
         }
-        bool anyT = false, allT = !tri.layers.empty(), anyW = false, anyL = false, solid = tri.layers.empty();
-        for (unsigned tid : tri.layers) {
-            const std::uint8_t k = (tid < texN) ? texKind[tid] : 0u;
-            anyT = anyT || ((k & 1u) != 0u); allT = allT && ((k & 1u) != 0u); anyW = anyW || ((k & 2u) != 0u); anyL = anyL || ((k & 4u) != 0u);
-            if ((k & 5u) == 0u) solid = true;
+        if (confirmedWallMask && f < confirmedWallMask->size() && (*confirmedWallMask)[f]) {
+            faceKind[f] = 3u;
+            ++exclWallN;
+            continue;
         }
+        const FaceMaterialInfo fm = classifyFaceMaterial(tri, matMeta);
         const Point &a = mesh.vertices[tri.vertices[0]].position, &b = mesh.vertices[tri.vertices[1]].position, &c = mesh.vertices[tri.vertices[2]].position;
         const double ux = asD(b.x) - asD(a.x), uy = asD(b.y) - asD(a.y), uz = asD(b.z) - asD(a.z);
         const double vx = asD(c.x) - asD(a.x), vy = asD(c.y) - asD(a.y), vz = asD(c.z) - asD(a.z);
         const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
         const double absNy = (std::isfinite(nLen) && nLen > 0.0) ? (std::abs(ny) / nLen) : 0.0;
         faceAbsNy[f] = absNy;
-        if (allT || (anyT && !(absNy >= kHorizMinNy))) { faceKind[f] = 1u; ++exclTransN; }
-        else if (anyW && !solid) faceKind[f] = 2u;
-        else if (!anyT && !anyL && absNy > kVertMaxNy) {
-            terrainFaces.push_back(f);
+        if (fm.isNonRenderedCode || fm.allTransparentTex || (fm.anyTransparentTex && !(absNy >= kHorizMinNy))) { faceKind[f] = 1u; ++exclTransN; }
+        else if (fm.isWaterSurface) faceKind[f] = 2u;
+        else if (!fm.anyTransparentTex && !fm.anyLiquidTex && absNy > kVertMaxNy) {
+            hasDryTerrain = true;
             terrainMaxY = maxVal(terrainMaxY, maxVal(asD(a.y), maxVal(asD(b.y), asD(c.y))));
-            for (unsigned v : tri.vertices) usedV[v] = true;
         }
     }
     const double xzSpan = std::hypot(maxX - minX, maxZ - minZ);
     if (!std::isfinite(xzSpan) || !(xzSpan > 0.0)) throw std::runtime_error("mesh has degenerate XZ extent for still boundary");
-
-    // X-sweep weld, dominant terrain outer edges, and conservative convex hull backup.
-    for (std::size_t v = 0u; v < vertN; ++v) if (usedV[v]) gVerts.push_back(v);
-    std::sort(gVerts.begin(), gVerts.end(), [&](std::size_t a, std::size_t b) noexcept {
-        const auto pa = toXZ(mesh.vertices[a].position), pb = toXZ(mesh.vertices[b].position);
-        return Point2DLess{}(pa, pb) || (pa.x == pb.x && pa.y == pb.y && a < b);
-    });
     const double weldTol = maxVal(1e-5 * xzSpan, 32.0 * maxVal(maxVal(std::abs(minX), std::abs(maxX)), maxVal(std::abs(minZ), std::abs(maxZ))) * asD(std::numeric_limits<float>::epsilon()));
     const double weldTolSq = weldTol * weldTol;
-    std::vector<BoundaryPoint2D> anchors, polygon;
-    for (std::size_t v : gVerts) {
-        const BoundaryPoint2D pt = toXZ(mesh.vertices[v].position);
-        std::size_t best = static_cast<std::size_t>(-1); double bestD2 = std::numeric_limits<double>::infinity();
-        for (std::size_t c = anchors.size(); c-- > 0u && asD(pt.x) - asD(anchors[c].x) <= weldTol;) {
-            const double dx = asD(pt.x) - asD(anchors[c].x), dy = asD(pt.y) - asD(anchors[c].y), d2 = dx * dx + dy * dy;
-            if (d2 <= weldTolSq && (d2 < bestD2 || (d2 == bestD2 && c < best))) { bestD2 = d2; best = c; }
-        }
-        if (best == static_cast<std::size_t>(-1)) { best = anchors.size(); anchors.push_back(pt); }
-        vertToW[v] = best;
-    }
-    const char* method = "convex_hull";
-    std::vector<std::array<std::size_t, 3>> pTris;
-    for (std::size_t f : terrainFaces) {
-        const auto& tv = mesh.triangles[f].vertices;
-        std::array<std::size_t, 3> w{vertToW[tv[0]], vertToW[tv[1]], vertToW[tv[2]]};
-        if (w[0] != w[1] && w[1] != w[2] && w[2] != w[0]) { std::sort(w.begin(), w.end()); pTris.push_back(w); }
-    }
-    std::sort(pTris.begin(), pTris.end());
-    pTris.erase(std::unique(pTris.begin(), pTris.end()), pTris.end());
-    if (!pTris.empty()) {
-        std::vector<std::pair<std::pair<std::size_t, std::size_t>, std::size_t>> eTris; eTris.reserve(pTris.size() * 3u);
-        for (std::size_t t = 0u; t < pTris.size(); ++t)
-            for (std::size_t k = 0u; k < 3u; ++k) eTris.emplace_back(canonicalEdge(pTris[t][k], pTris[t][(k + 1u) % 3u]), t);
-        std::sort(eTris.begin(), eTris.end());
-        std::vector<std::size_t> par(pTris.size()), cTris(pTris.size(), 0u); std::iota(par.begin(), par.end(), 0u);
-        auto findR = [&](std::size_t x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; };
-        for (std::size_t i = 1u; i < eTris.size(); ++i)
-            if (eTris[i].first == eTris[i - 1u].first) par[findR(eTris[i].second)] = findR(eTris[i - 1u].second);
-        std::vector<double> cArea(pTris.size(), 0.0); std::size_t domR = findR(0u);
-        for (std::size_t t = 0u; t < pTris.size(); ++t) {
-            const std::size_t r = findR(t);
-            const auto &a = anchors[pTris[t][0]], &b = anchors[pTris[t][1]], &c = anchors[pTris[t][2]];
-            cArea[r] += 0.5 * std::abs(boundary_fog::orient2d(asD(a.x), asD(a.y), asD(b.x), asD(b.y), asD(c.x), asD(c.y)));
-            if (++cTris[r]; cArea[r] > cArea[domR] || (cArea[r] == cArea[domR] && cTris[r] > cTris[domR])) domR = r;
-        }
-        domTris = cTris[domR];
-        std::vector<std::pair<std::size_t, std::size_t>> outerEdges;
-        for (std::size_t i = 0u, j = 0u; i < eTris.size(); i = j) {
-            for (j = i + 1u; j < eTris.size() && eTris[j].first == eTris[i].first; ++j) {}
-            if (j - i == 1u && findR(eTris[i].second) == domR) outerEdges.push_back(eTris[i].first);
-        }
-        if (polygon = traceOuterPolygon(anchors, outerEdges, cArea[domR]); !polygon.empty()) method = "outer_edges";
-        else { std::vector<BoundaryPoint2D> domPts; for (std::size_t t = 0u; t < pTris.size(); ++t) if (findR(t) == domR) for (std::size_t w : pTris[t]) domPts.push_back(anchors[w]); polygon = convexHullCCW(std::move(domPts)); }
-    }
-    if (polygon.empty() && anchors.size() >= 3u) polygon = convexHullCCW(anchors);
-    if (polygon.empty()) { std::vector<BoundaryPoint2D> allPts; for (const auto& tri : mesh.triangles) for (unsigned v : tri.vertices) allPts.push_back(toXZ(mesh.vertices[v].position)); polygon = convexHullCCW(std::move(allPts)); }
-    if (polygon.size() < 3u) throw std::runtime_error("still boundary fallback failed to produce valid outline polygon");
 
     const BoundaryZonePolygon outline(polygon);
     float pMinX = polygon[0].x, pMaxX = polygon[0].x, pMinZ = polygon[0].y, pMaxZ = polygon[0].y;
@@ -560,7 +496,7 @@ inline StillBoundaryEstimate estimateStillBoundaryWithFraming(const ZoneMap& mes
             const double terrainElevCap = terrainMaxY + maxVal(yFloatTol, 0.005 * ySpan);
             for (const auto& cand : candWater) {
                 if (cand.insideFrac < kFallbackWaterMinInsideFrac) continue;
-                if (!terrainFaces.empty() && cand.maxY > terrainElevCap) continue;
+                if (hasDryTerrain && cand.maxY > terrainElevCap) continue;
                 const double outsideArea = maxVal(0.0, cand.area - cand.clippedArea);
                 if (outsideArea > 0.05 * polyArea) continue;
                 const auto& tv = mesh.triangles[cand.face].vertices;
@@ -575,36 +511,166 @@ inline StillBoundaryEstimate estimateStillBoundaryWithFraming(const ZoneMap& mes
         }
     }
 
-    StillBoundaryEstimate estimate{};
-    estimate.boundary.visibleFaces.reserve(triN);
-    estimate.framingVisibleFaces.reserve(triN);
+    StillVisibleFaceSummary summary{};
+    summary.exclWall = exclWallN;
+    summary.exclTrans = exclTransN;
+    summary.overlapMode = overlapMode;
+    summary.visibleFaces.reserve(triN);
+    summary.framingVisibleFaces.reserve(triN);
     for (std::size_t f = 0u; f < triN; ++f) {
-        if (faceKind[f] == 1u) continue;
+        if (faceKind[f] == 1u || faceKind[f] == 3u) continue;
         if (faceKind[f] == 2u) {
             if (waterInterior[f]) {
-                estimate.boundary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
-                estimate.framingVisibleFaces.push_back(static_cast<std::uint32_t>(f));
+                summary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
+                summary.framingVisibleFaces.push_back(static_cast<std::uint32_t>(f));
                 ++keptWater;
             } else if (recoverWater[f]) {
-                estimate.boundary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
+                summary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
                 ++keptWater;
                 ++overlapWater;
             } else {
                 ++exclWater;
             }
         } else {
-            estimate.boundary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
-            estimate.framingVisibleFaces.push_back(static_cast<std::uint32_t>(f));
+            summary.visibleFaces.push_back(static_cast<std::uint32_t>(f));
+            summary.framingVisibleFaces.push_back(static_cast<std::uint32_t>(f));
         }
     }
-    if (estimate.boundary.visibleFaces.empty()) throw std::runtime_error("still boundary fallback left no visible faces");
-    if (estimate.framingVisibleFaces.empty()) estimate.framingVisibleFaces = estimate.boundary.visibleFaces;
+    if (summary.visibleFaces.empty()) throw std::runtime_error("still boundary fallback left no visible faces");
+    if (summary.framingVisibleFaces.empty()) summary.framingVisibleFaces = summary.visibleFaces;
+    summary.keptWater = keptWater;
+    summary.overlapWater = overlapWater;
+    summary.exclWater = exclWater;
+    return summary;
+}
+
+inline StillBoundaryEstimate estimateStillBoundaryFallbackWithFraming(const ZoneMap& mesh) {
+    using namespace mesh_boundary;
+    const std::size_t triN = mesh.triangles.size(), vertN = mesh.vertices.size();
+    if (triN == 0u || triN > static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)()))
+        throw std::runtime_error("invalid triangle count for still boundary");
+    const ZoneMaterialMetadata matMeta = classifyZoneMaterials(mesh);
+    double minX = std::numeric_limits<double>::infinity(), maxX = -minX, minY = minX, maxY = -minX, minZ = minX, maxZ = -minX;
+    std::vector<bool> usedV(vertN, false);
+    std::vector<std::size_t> terrainFaces, gVerts, vertToW(vertN, static_cast<std::size_t>(-1));
+    terrainFaces.reserve(triN);
+    std::size_t domTris = 0u;
+    for (std::size_t f = 0u; f < triN; ++f) {
+        const auto& tri = mesh.triangles[f];
+        for (unsigned v : tri.vertices) {
+            if (v >= vertN) throw std::runtime_error("mesh triangle vertex index out of range");
+            const Point& p = mesh.vertices[v].position;
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+                throw std::runtime_error("mesh contains non-finite vertex position");
+            minX = minVal(minX, asD(p.x)); maxX = maxVal(maxX, asD(p.x));
+            minY = minVal(minY, asD(p.y)); maxY = maxVal(maxY, asD(p.y));
+            minZ = minVal(minZ, asD(p.z)); maxZ = maxVal(maxZ, asD(p.z));
+        }
+        const FaceMaterialInfo fm = classifyFaceMaterial(tri, matMeta);
+        const Point &a = mesh.vertices[tri.vertices[0]].position, &b = mesh.vertices[tri.vertices[1]].position, &c = mesh.vertices[tri.vertices[2]].position;
+        const double ux = asD(b.x) - asD(a.x), uy = asD(b.y) - asD(a.y), uz = asD(b.z) - asD(a.z);
+        const double vx = asD(c.x) - asD(a.x), vy = asD(c.y) - asD(a.y), vz = asD(c.z) - asD(a.z);
+        const double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        const double absNy = (std::isfinite(nLen) && nLen > 0.0) ? (std::abs(ny) / nLen) : 0.0;
+        const bool exclNonRend = fm.isNonRenderedCode || fm.allTransparentTex || (fm.anyTransparentTex && !(absNy >= kHorizMinNy));
+        if (!exclNonRend && !fm.isWaterSurface && !fm.anyTransparentTex && !fm.anyLiquidTex && absNy > kVertMaxNy) {
+            terrainFaces.push_back(f);
+            for (unsigned v : tri.vertices) usedV[v] = true;
+        }
+    }
+    const double xzSpan = std::hypot(maxX - minX, maxZ - minZ);
+    if (!std::isfinite(xzSpan) || !(xzSpan > 0.0)) throw std::runtime_error("mesh has degenerate XZ extent for still boundary");
+
+    // X-sweep weld, dominant terrain outer edges, and conservative convex hull backup.
+    for (std::size_t v = 0u; v < vertN; ++v) if (usedV[v]) gVerts.push_back(v);
+    std::sort(gVerts.begin(), gVerts.end(), [&](std::size_t a, std::size_t b) noexcept {
+        const auto pa = toXZ(mesh.vertices[a].position), pb = toXZ(mesh.vertices[b].position);
+        return Point2DLess{}(pa, pb) || (pa.x == pb.x && pa.y == pb.y && a < b);
+    });
+    const double weldTol = maxVal(1e-5 * xzSpan, 32.0 * maxVal(maxVal(std::abs(minX), std::abs(maxX)), maxVal(std::abs(minZ), std::abs(maxZ))) * asD(std::numeric_limits<float>::epsilon()));
+    const double weldTolSq = weldTol * weldTol;
+    std::vector<BoundaryPoint2D> anchors, polygon;
+    for (std::size_t v : gVerts) {
+        const BoundaryPoint2D pt = toXZ(mesh.vertices[v].position);
+        std::size_t best = static_cast<std::size_t>(-1); double bestD2 = std::numeric_limits<double>::infinity();
+        for (std::size_t c = anchors.size(); c-- > 0u && asD(pt.x) - asD(anchors[c].x) <= weldTol;) {
+            const double dx = asD(pt.x) - asD(anchors[c].x), dy = asD(pt.y) - asD(anchors[c].y), d2 = dx * dx + dy * dy;
+            if (d2 <= weldTolSq && (d2 < bestD2 || (d2 == bestD2 && c < best))) { bestD2 = d2; best = c; }
+        }
+        if (best == static_cast<std::size_t>(-1)) { best = anchors.size(); anchors.push_back(pt); }
+        vertToW[v] = best;
+    }
+    const char* method = "convex_hull";
+    std::vector<std::array<std::size_t, 3>> pTris;
+    for (std::size_t f : terrainFaces) {
+        const auto& tv = mesh.triangles[f].vertices;
+        std::array<std::size_t, 3> w{vertToW[tv[0]], vertToW[tv[1]], vertToW[tv[2]]};
+        if (w[0] != w[1] && w[1] != w[2] && w[2] != w[0]) { std::sort(w.begin(), w.end()); pTris.push_back(w); }
+    }
+    std::sort(pTris.begin(), pTris.end());
+    pTris.erase(std::unique(pTris.begin(), pTris.end()), pTris.end());
+    if (!pTris.empty()) {
+        std::vector<std::pair<std::pair<std::size_t, std::size_t>, std::size_t>> eTris; eTris.reserve(pTris.size() * 3u);
+        for (std::size_t t = 0u; t < pTris.size(); ++t)
+            for (std::size_t k = 0u; k < 3u; ++k) eTris.emplace_back(canonicalEdge(pTris[t][k], pTris[t][(k + 1u) % 3u]), t);
+        std::sort(eTris.begin(), eTris.end());
+        std::vector<std::size_t> par(pTris.size()), cTris(pTris.size(), 0u); std::iota(par.begin(), par.end(), 0u);
+        auto findR = [&](std::size_t x) { while (par[x] != x) x = par[x] = par[par[x]]; return x; };
+        for (std::size_t i = 1u; i < eTris.size(); ++i)
+            if (eTris[i].first == eTris[i - 1u].first) par[findR(eTris[i].second)] = findR(eTris[i - 1u].second);
+        std::vector<double> cArea(pTris.size(), 0.0); std::size_t domR = findR(0u);
+        for (std::size_t t = 0u; t < pTris.size(); ++t) {
+            const std::size_t r = findR(t);
+            const auto &a = anchors[pTris[t][0]], &b = anchors[pTris[t][1]], &c = anchors[pTris[t][2]];
+            cArea[r] += 0.5 * std::abs(boundary_fog::orient2d(asD(a.x), asD(a.y), asD(b.x), asD(b.y), asD(c.x), asD(c.y)));
+            if (++cTris[r]; cArea[r] > cArea[domR] || (cArea[r] == cArea[domR] && cTris[r] > cTris[domR])) domR = r;
+        }
+        domTris = cTris[domR];
+        std::vector<std::pair<std::size_t, std::size_t>> outerEdges;
+        for (std::size_t i = 0u, j = 0u; i < eTris.size(); i = j) {
+            for (j = i + 1u; j < eTris.size() && eTris[j].first == eTris[i].first; ++j) {}
+            if (j - i == 1u && findR(eTris[i].second) == domR) outerEdges.push_back(eTris[i].first);
+        }
+        if (polygon = traceOuterPolygon(anchors, outerEdges, cArea[domR]); !polygon.empty()) method = "outer_edges";
+        else { std::vector<BoundaryPoint2D> domPts; for (std::size_t t = 0u; t < pTris.size(); ++t) if (findR(t) == domR) for (std::size_t w : pTris[t]) domPts.push_back(anchors[w]); polygon = convexHullCCW(std::move(domPts)); }
+    }
+    if (polygon.empty() && anchors.size() >= 3u) polygon = convexHullCCW(anchors);
+    if (polygon.empty()) { std::vector<BoundaryPoint2D> allPts; for (const auto& tri : mesh.triangles) for (unsigned v : tri.vertices) allPts.push_back(toXZ(mesh.vertices[v].position)); polygon = convexHullCCW(std::move(allPts)); }
+    if (polygon.size() < 3u) throw std::runtime_error("still boundary fallback failed to produce valid outline polygon");
+
+    StillVisibleFaceSummary filtered = filterStillVisibleFaces(mesh, polygon, nullptr);
+    StillBoundaryEstimate estimate{};
+    estimate.boundary.visibleFaces = std::move(filtered.visibleFaces);
+    estimate.framingVisibleFaces = std::move(filtered.framingVisibleFaces);
     std::cerr << "still_boundary_fallback method=" << method << " poly_verts=" << polygon.size() << " terrain_tris=" << terrainFaces.size()
-              << " dom_tris=" << domTris << " visible=" << estimate.boundary.visibleFaces.size() << " excl_trans=" << exclTransN
-              << " kept_water=" << keptWater << " overlap_water=" << overlapWater << " excl_water=" << exclWater
-              << " overlap_mode=" << overlapMode << "\n";
+              << " dom_tris=" << domTris << " visible=" << estimate.boundary.visibleFaces.size() << " excl_trans=" << filtered.exclTrans
+              << " kept_water=" << filtered.keptWater << " overlap_water=" << filtered.overlapWater << " excl_water=" << filtered.exclWater
+              << " overlap_mode=" << filtered.overlapMode << "\n";
     estimate.boundary.polygon = std::move(polygon);
     return estimate;
+}
+
+inline StillBoundaryEstimate estimateStillBoundaryWithFraming(const ZoneMap& mesh) {
+    auto outcome = mesh_boundary::tryExtractMeshBoundaryDetailed(mesh);
+    if (outcome.status == mesh_boundary::MeshBoundaryExtractStatus::Extracted) {
+        std::vector<bool> confirmedWallMask(mesh.triangles.size(), false);
+        for (const auto& wf : outcome.detailed.wallFaces) {
+            if (wf.faceIndex < confirmedWallMask.size()) {
+                confirmedWallMask[wf.faceIndex] = true;
+            }
+        }
+        StillVisibleFaceSummary filtered =
+            filterStillVisibleFaces(mesh, outcome.detailed.boundary.polygon, &confirmedWallMask);
+        StillBoundaryEstimate estimate{};
+        estimate.boundary.polygon = std::move(outcome.detailed.boundary.polygon);
+        estimate.boundary.visibleFaces = std::move(filtered.visibleFaces);
+        estimate.framingVisibleFaces = std::move(filtered.framingVisibleFaces);
+        return estimate;
+    }
+    if (outcome.status != mesh_boundary::MeshBoundaryExtractStatus::MissingClosedLoop) {
+        throw std::runtime_error(outcome.errorMessage);
+    }
+    return estimateStillBoundaryFallbackWithFraming(mesh);
 }
 
 } // namespace pp::detail::still_boundary
