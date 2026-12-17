@@ -43,6 +43,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <new>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -7230,6 +7231,153 @@ HRESULT writePngViaWic(const fs::path& outputPath,
     return S_OK;
 }
 
+bool isProductionBoundaryFogRange(const pp::BoundaryFogRange& range) noexcept {
+    if (!std::isfinite(range.fogStart) ||
+        !std::isfinite(range.fogEnd) ||
+        !std::isfinite(range.farClip)) {
+        return false;
+    }
+    if (!isValidFogRangePair(range.fogStart, range.fogEnd)) {
+        return false;
+    }
+    return range.farClip >= range.fogEnd;
+}
+
+// Dedicated strict production submission wrapper for PreyZoneCapture.
+// Rejects raw stock farClipConstraint (AllowStockBelowFogEnd) or fogEnd > farClip
+// before forwarding any capture draw call to pp::d3d11::D3D11Renderer, while leaving
+// base D3D11Renderer untouched for raw stock oracle use.
+class ProductionD3D11Submitter {
+public:
+    ProductionD3D11Submitter() noexcept = default;
+    ~ProductionD3D11Submitter() noexcept = default;
+
+    ProductionD3D11Submitter(const ProductionD3D11Submitter&) = delete;
+    ProductionD3D11Submitter& operator=(const ProductionD3D11Submitter&) = delete;
+    ProductionD3D11Submitter(ProductionD3D11Submitter&&) = delete;
+    ProductionD3D11Submitter& operator=(ProductionD3D11Submitter&&) = delete;
+
+    HRESULT initialize(ID3D11Device* device, ID3D11DeviceContext* immediateContext) noexcept {
+        lastError_.clear();
+        return renderer_.initialize(device, immediateContext);
+    }
+
+    void reset() noexcept {
+        lastError_.clear();
+        renderer_.reset();
+    }
+
+    bool isInitialized() const noexcept { return renderer_.isInitialized(); }
+    D3D_FEATURE_LEVEL featureLevel() const noexcept { return renderer_.featureLevel(); }
+
+    const std::string& lastError() const noexcept {
+        return !lastError_.empty() ? lastError_ : renderer_.lastError();
+    }
+
+    HRESULT submitBatch(const pp::d3d11::OffscreenPassTarget& target,
+                        const pp::DrawBatch& batch,
+                        ID3D11ShaderResourceView* textureSrv) noexcept {
+        lastError_.clear();
+        if (!renderer_.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const HRESULT checkHr = validateProductionTarget(target, false);
+        if (FAILED(checkHr)) {
+            return checkHr;
+        }
+        return renderer_.submitBatch(target, batch, textureSrv);
+    }
+
+    HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float horizonY = 0.5f) noexcept {
+        lastError_.clear();
+        if (!renderer_.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const HRESULT checkHr = validateProductionTarget(target, true);
+        if (FAILED(checkHr)) {
+            return checkHr;
+        }
+        return renderer_.drawBoundarySky(target, zenith, horizonY);
+    }
+
+    HRESULT drawBoundarySky(const pp::d3d11::OffscreenPassTarget& target,
+                            const std::array<float, 3>& zenith,
+                            float pitchRadians,
+                            float verticalFovRadians) noexcept {
+        lastError_.clear();
+        if (!renderer_.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const HRESULT checkHr = validateProductionTarget(target, true);
+        if (FAILED(checkHr)) {
+            return checkHr;
+        }
+        return renderer_.drawBoundarySky(target, zenith, pitchRadians, verticalFovRadians);
+    }
+
+private:
+    void setError(const char* message) noexcept {
+        try {
+            lastError_ = message ? message : "";
+        } catch (...) {
+            lastError_.clear();
+        }
+    }
+
+    HRESULT validateProductionTarget(const pp::d3d11::OffscreenPassTarget& target,
+                                     bool requireBoundaryFog) noexcept {
+        if (!target.boundaryFog) {
+            if (requireBoundaryFog) {
+                setError("production boundary sky submission requires a boundary fog policy");
+                return E_INVALIDARG;
+            }
+            return S_OK;
+        }
+
+        const pp::BoundaryFogPolicy& policy = *target.boundaryFog;
+        const pp::BoundaryViewFogConfig& cfg = policy.viewConfig();
+        if (cfg.farClipConstraint != pp::BoundaryFarClipConstraint::AtLeastFogEnd) {
+            setError("production submission rejected non-production boundary farClipConstraint");
+            return E_INVALIDARG;
+        }
+        if (!isProductionBoundaryFogRange(cfg.original) ||
+            !isProductionBoundaryFogRange(cfg.custom)) {
+            setError("production submission rejected boundary fog range with fogEnd > farClip or invalid bounds");
+            return E_INVALIDARG;
+        }
+        if (!std::isfinite(target.cameraXZ.x) || !std::isfinite(target.cameraXZ.y)) {
+            setError("production submission rejected non-finite cameraXZ");
+            return E_INVALIDARG;
+        }
+
+        pp::BoundaryViewFogResult viewFog{};
+        try {
+            viewFog = policy.evaluateViewFog(target.cameraXZ);
+        } catch (const std::bad_alloc&) {
+            setError("out of memory while evaluating production boundary view fog");
+            return E_OUTOFMEMORY;
+        } catch (const std::exception&) {
+            setError("production submission failed to evaluate boundary view fog");
+            return E_INVALIDARG;
+        }
+
+        if (!viewFog.fog.enabled ||
+            !std::isfinite(viewFog.farClip) ||
+            !isValidFogRangePair(viewFog.fog.start, viewFog.fog.end) ||
+            !(viewFog.farClip >= viewFog.fog.end)) {
+            setError("production submission rejected evaluated view fog with fogEnd > farClip or invalid range");
+            return E_INVALIDARG;
+        }
+
+        return S_OK;
+    }
+
+    pp::d3d11::D3D11Renderer renderer_;
+    std::string lastError_;
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -7284,7 +7432,7 @@ int main(int argc, char** argv) {
             return 2;
         }
 
-        pp::d3d11::D3D11Renderer renderer;
+        ProductionD3D11Submitter renderer;
         hr = renderer.initialize(device.get(), context.get());
         if (FAILED(hr)) {
             std::cerr << "Failed to initialize D3D11Renderer (HRESULT 0x"
@@ -7711,7 +7859,11 @@ int main(int argc, char** argv) {
                           << " layer " << batch.layerOrdinal
                           << " material " << batch.materialGroup
                           << " (HRESULT 0x" << std::hex << static_cast<std::uint32_t>(hr)
-                          << std::dec << ")\n";
+                          << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
                 return 3;
             }
         }
