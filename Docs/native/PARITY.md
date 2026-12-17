@@ -1,5 +1,13 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-16 Offline PNG Eye-Height Wall Coverage (94f8002)
+Usage **91%** to **91%**; parallel Neon `210054` (scratch text logs: no verified numeric ranges) and `210057` (camera changes). Logs: `H:\PP-scratch\native\verify-1215\{2115-x64-build,2116-x64-test}.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
+- **Commands:** Build (`2115`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; Test (`2116`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
+- **Verified:** `94f8002` (`Native/renderer/zone_capture.cpp`, offline PNG eye-height wall coverage), x64 Release build (`2115`: `Exit=0`, `4.46s`, `RELEASED`) and CTest excluding `installed_assets` (`2116`: `Exit=0`, `0.87s`, `52/52` passed, `RELEASED`).
+- **Not verified:** No PNGs (wrapper forbids `.exe`); no collision or fog parity; no verified numeric ranges in scratch text logs; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Exact commands, exit codes, durations, and `RELEASED` state read from `2115`/`2116` `.run` logs; commit `94f8002` (`Native/renderer/zone_capture.cpp`), `52/52` pass count, parallel Neon `210054`/`210057` findings, wrapper no-exe restriction / no PNGs, and usage `91%` to `91%` from Codex handoff without running commands or reading `.out`/`.err` logs.
+- **Next:** Gated capture validation.
+
 ## 2026-12-16 Offline PNG Camera Vertical Mesh Preference & Fallback (a885cfa)
 Usage **91%** to **91%**; parallel Neon `204734` (script review: no verified fog distances in `weather.sss`, `Missions.sss`, `no_fog.sss`) and `204737` (still camera). Logs: `H:\PP-scratch\native\verify-1215\{2058-x64-build,2059-x64-test}.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
 - **Commands:** Build (`2058`): `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`; Test (`2059`): `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`.
