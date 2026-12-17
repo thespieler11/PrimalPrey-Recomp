@@ -1,5 +1,14 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Numerical Review
+Usage **91%** start/latest; no builds, tests, or captures. Prior Neon reviews: `agy-20261216-195006` and `195009`.
+- **Verified:** Codex PowerShell arithmetic: `S(2^-24) = 2.11758217880914e-21`, `1 - S` rounds to `1`, `S` times float `1e38` is `2.11758211110701e17`, and `1e200 * 5e199` overflows `double`; `native/renderer/d3d11.cpp:863` passes `blendFactor` to the sky path (`skyConstants.fogColorBlend`).
+- **Not verified:** C++ extreme behavior, sky sensitivity to `blendFactor` rounding, or visual parity; no builds, tests, or captures.
+- **Assumptions:** Geometry example is outside the `float` input domain.
+- **Next:** Check sky sensitivity to `blendFactor` and confirm other public callers use resolved ranges.
+
+---
+
 ## 2026-12-16 Cross-Config Verification (`6402b2b`)
 Usage **91%** start/latest; all 4 locks released; no captures. Codex ran `cmake --build D --config C --target T -j 8` then `ctest --test-dir D -C C -R ^boundary_ -j 2 --output-on-failure` (`D=H:\PP-scratch\native\verify-1215\ARCH`; logs `D\cmake-1943.log`, `D\ctest-1943.log`).
 - **Win32 Release (`T=PreyBoundaryFogTests`):** built; `boundary_fog_synthetic` passed `1/1` (`0.11s`).

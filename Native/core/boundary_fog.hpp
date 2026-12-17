@@ -49,6 +49,9 @@ struct BoundaryViewFogResult {
     BoundaryRegion region = BoundaryRegion::Exterior;
     float signedDistance = 0.f;
     float boundaryDistance = 0.f;
+    // Informational float32 blend weight; near blendWidth this may round to 1.f while fog
+    // components and farClip still retain a complementary contribution from original.
+    // Callers should use the resolved fog and farClip ranges directly.
     float blendFactor = 0.f;
     FogParams fog{};
     float farClip = 0.f;
@@ -361,6 +364,7 @@ inline bool segmentsIntersect(const BoundaryPoint2D& a, const BoundaryPoint2D& b
 }
 
 // Accurate, cancellation-free Euclidean distance from point P to closed segment AB.
+// Requires finite float32 coordinates promoted to double.
 inline double pointToSegmentDistance(double px, double py,
                                      double ax, double ay,
                                      double bx, double by) noexcept {
@@ -767,6 +771,8 @@ inline BoundaryViewFogResult evaluateBoundaryViewFog(const BoundaryZonePolygon& 
             config.original.farClip, config.custom.farClip, weight);
     } else {
         // Exact Sterbenz difference (width - d) and identity 1 - S(t) == S(1 - t) avoid cancellation near d == blendWidth.
+        // blendFactor may round to 1.f while complement > 0 still contributes to fog/farClip;
+        // callers should rely on the resolved fog and farClip ranges rather than blendFactor.
         const double remaining = remainingD / widthD;
         const double complement = detail::boundary_fog::smootherstep01(remaining);
         result.blendFactor = detail::boundary_fog::clampVal(static_cast<float>(1.0 - complement), 0.f, 1.f);
