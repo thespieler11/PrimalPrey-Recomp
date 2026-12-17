@@ -26,10 +26,11 @@ namespace pp {
 
 // Verified Primal Prey 1.0.0.1 constants for Section 12/13 vegetation scatter
 // (00532678, 005327A8, 004F6B80..004F7645, 004FD2C0..004FD81A), tree loader /
-// SSM anchor & skin setup (004F2CF0..004F30ED, 004F60CE..004F6734), surface
-// predicate / QuerySurface_1E4 (004E8450, 004E8911..004E8D29, 0x5FCE14..0x5FCE20),
-// TREE-* STX tags (004F15EC..004F169F, 004F26D9..004F278F), and Section 5
-// actor tails (00531C14..00531F63, 0047823A, 00478666).
+// SSM anchor & skin setup (004F2CF0..004F30ED, 004F60CE..004F6734, 00518C50),
+// terrain/water height & surface queries (004DE7B0, 004DEBE0, 004E6C50,
+// 004E8450, 004E85B1..004E8D29, 0x5FCE14..0x5FCE20), TREE-* STX tags
+// (004F15EC..004F169F, 004F26D9..004F278F), and Section 5 actor tails
+// (00531C14..00531F63, 0047823A, 00478666).
 constexpr float kVegetationWorldScale = 16.0f;                 // 005C2A18 ([SD3D6Parser+0xA4])
 constexpr double kVegetationHalfPi = 1.570795;                 // 005C5168
 constexpr double kVegetationDegToRad = 0.0174532777778;        // 005C5160
@@ -43,6 +44,7 @@ constexpr std::int32_t kVegetationDefaultTreeDensity = 1;      // SD3D6Parser ct
 constexpr std::int32_t kVegetationUiLowTreeDensity = 1;        // 0044754C (SGraphicsData+0x24 LOW=1)
 constexpr std::int32_t kVegetationUiHighTreeDensity = 3;       // 0044754C (SGraphicsData+0x24 HIGH=3)
 constexpr std::size_t kVegetationDensitySlotCount = 4u;        // 004FD4B1..004FD4ED, 004FD67B..004FD6AC
+constexpr std::uint8_t kVegetationSurfaceCodeTerrain = 0x07u;    // 004E6C50 (4E6D33 / 4E6F8B terrain/lakebed)
 constexpr std::uint8_t kVegetationSurfaceMaskTerrainBit = 0x04u; // 005FCE20[0] (mode 1: AllBits)
 constexpr std::uint8_t kVegetationSurfaceMaskWater = 0x43u;      // 005FCE20[1] (mode 0: Exact)
 constexpr float kVegetationDefaultTreeYoungScale = 2.0f;       // 004F15EC, 004F26D9 (0x40000000)
@@ -144,14 +146,24 @@ struct CatalogSsmLink {
 };
 
 // Explicit Y-height resolution policy for Section 13 vegetation instances.
-// SD3D6Parser::vtbl+0x1D4 (004E6C50, clipToWater==true) and vtbl+0x1E4 (004E84A0,
-// QuerySurface when clipToWater==false) are not yet disassembled; keep ZeroUnresolved
-// as the default so unverified terrain/water surface selection is never silently assumed.
+// Verified in Primal Prey 1.0.0.1 (004F7197..004F734F, 00518C50, 004E6C50, 004E84A0,
+// 004DE7B0, 004DEBE0; 2297-x64-trace.out & 2307-lake2121.out):
+//   - Table-0 billboards and untagged 3D .ssm models (12/14 in cretaceous13/24) query
+//     004E6C50 (highest faceCode == 0x07 terrain/lakebed; 0.0f if no 0x07 triangle hits).
+//     Authored polylines crossing shallow lake margins authentically place trees on the
+//     0x07 lakebed with zero post-scatter or render-time water exclusion.
+//   - 3D .ssm models carrying an explicit "ClipToWater" model tag (Lilly_pad.SSM,
+//     Lilly_Blossom.SSM) hit the 00518C50 by-value SModelTag quirk and query 004E84A0
+//     (highest 0x43 water crossing, else highest (code & 0x04) == 0x04 terrain, else
+//     highestAny, else 0.0f).
+// ZeroUnresolved remains the default to preserve existing generic API callers and tests;
+// opt into Stock1001 for verified stock 1.0.0.1 vertical grounding.
 enum class VegetationHeightPolicy : std::uint8_t {
-    ZeroUnresolved = 0,      // Leaves placement.y = 0.0f and hasResolvedY = false.
-    TerrainCode07Lowest = 1, // Explicit heuristic: lowest code==0x07 crossing (or lowest crossing).
-    TerrainCode07Highest = 2,// Explicit heuristic: highest code==0x07 crossing (or highest crossing).
-    TerrainCode07OrWater = 3,// Explicit heuristic: max(code==0x07, code==0x43) when clipToWater, else code==0x07.
+    ZeroUnresolved = 0,       // Leaves placement.y = 0.0f and hasResolvedY = false.
+    TerrainCode07Lowest = 1,  // Explicit heuristic: lowest code==0x07 crossing (or lowest crossing).
+    TerrainCode07Highest = 2, // Explicit heuristic: highest code==0x07 crossing (or highest crossing).
+    TerrainCode07OrWater = 3, // Explicit heuristic: max(code==0x07, code==0x43) when clipToWater, else code==0x07.
+    Stock1001 = 4,            // Verified 1.0.0.1 grounding: 004E84A0 when floatsOnWater, else 004E6C50 (code==0x07).
 };
 
 struct VegetationScatterOptions {
@@ -160,13 +172,17 @@ struct VegetationScatterOptions {
     // When false (default), ZonePlacement::model preserves the exact lossless Section 12 string.
     // When true, 3D .ssm entries emit their safe lowercased .ssm basename (e.g. "conifer.ssm").
     bool useSsmBasenameAsModel = false;
-    // Explicit vertical placement rule; defaults to ZeroUnresolved pending 004E6C50/004E84A0 trace.
+    // Explicit vertical placement rule; defaults to ZeroUnresolved for existing generic callers.
+    // Use VegetationHeightPolicy::Stock1001 for verified 1.0.0.1 grounding (004E6C50 / 004E84A0).
     VegetationHeightPolicy heightPolicy = VegetationHeightPolicy::ZeroUnresolved;
     // Multiplier applied on top of verified normalizedScale = scaleByte / 255.0 (4FD5D4..4FD5E9).
-    // Defaults to 1.0f pending 004FDCB8..004FDDF2 disassembly of 3D tree .ssm unit scale.
+    // Defaults to 1.0f; pair with VegetationScaleMode::NormalizedRaw and anchor division once.
     float modelUnitScale = 1.f;
-    // Optional per-model ClipToWater flags keyed by lowercased .ssm basename (e.g. "coral_red.ssm").
-    // Populate with ssmClipsToWater(); absent entries default to true (matching 004F7197).
+    // Optional per-model ClipToWater / floats-on-water flags keyed by lowercased .ssm basename.
+    // For heuristic policies, populate with ssmClipsToWater(); absent entries default to true.
+    // For VegetationHeightPolicy::Stock1001, populate with ssmFloatsOnWaterStock1001() (true iff
+    // an explicit "ClipToWater" model tag exists); absent entries and Table-0 billboards default
+    // to false (004E6C50 terrain-only per 004F7197..004F72D1).
     std::unordered_map<std::string, bool> clipToWaterByLowerBasename;
     // Optional custom height query (raw map X, raw map Z, clipToWater) -> raw map Y.
     // When set, overrides heightPolicy.
@@ -382,7 +398,85 @@ inline bool isValidHeightPolicy(VegetationHeightPolicy policy) noexcept {
     return policy == VegetationHeightPolicy::ZeroUnresolved ||
            policy == VegetationHeightPolicy::TerrainCode07Lowest ||
            policy == VegetationHeightPolicy::TerrainCode07Highest ||
-           policy == VegetationHeightPolicy::TerrainCode07OrWater;
+           policy == VegetationHeightPolicy::TerrainCode07OrWater ||
+           policy == VegetationHeightPolicy::Stock1001;
+}
+
+// Verified Primal Prey 1.0.0.1 Section 13 vertical placement query in raw map units
+// (004F7197..004F734F, 004E6C50, 004E84A0, 004DE7B0, 004DEBE0).
+// Returns std::nullopt when no qualifying crossing exists (decodeZoneVegetation stores
+// placement.y = 0.0f with hasResolvedY = false, matching stock 004E6C72's 0.0f fallback
+// while letting production callers explicitly skip unresolved outer-edge no-terrain misses).
+inline std::optional<float> queryStock1001Height(const ZoneMap& map,
+                                                 float rawX,
+                                                 float rawZ,
+                                                 bool floatsOnWater) {
+    if (!std::isfinite(rawX) || !std::isfinite(rawZ)) {
+        return std::nullopt;
+    }
+    const auto crossings = map.surfaces(static_cast<double>(rawX), static_cast<double>(rawZ));
+    if (crossings.empty()) {
+        return std::nullopt;
+    }
+
+    if (!floatsOnWater) {
+        // 004E6C50 (Parser_QueryHeightWater_1D4): highest faceCode == 0x07 terrain/lakebed.
+        bool foundTerrain = false;
+        double bestTerrainY = 0.0;
+        for (const auto& c : crossings) {
+            if (c.code == static_cast<unsigned>(kVegetationSurfaceCodeTerrain) && std::isfinite(c.y)) {
+                if (!foundTerrain || c.y > bestTerrainY) {
+                    bestTerrainY = c.y;
+                    foundTerrain = true;
+                }
+            }
+        }
+        if (!foundTerrain) {
+            return std::nullopt;
+        }
+        const float out = static_cast<float>(bestTerrainY);
+        return std::isfinite(out)
+            ? std::optional<float>((out == 0.f) ? 0.f : out)
+            : std::nullopt;
+    }
+
+    // 004F72F7 -> 004E84A0 (Parser_QuerySurface_1E4): water (0x43) preferred, else
+    // terrain ((code & 0x04) == 0x04), else highestAny (004E8CCD..004E8D12).
+    bool foundWater = false;
+    double bestWaterY = 0.0;
+    bool foundTerrain = false;
+    double bestTerrainY = 0.0;
+    bool foundAny = false;
+    double bestAnyY = 0.0;
+    for (const auto& c : crossings) {
+        if (!std::isfinite(c.y)) {
+            continue;
+        }
+        if (!foundAny || c.y > bestAnyY) {
+            bestAnyY = c.y;
+            foundAny = true;
+        }
+        const auto code = static_cast<std::uint8_t>(c.code & 0xFFu);
+        if (code == kVegetationSurfaceMaskWater) {
+            if (!foundWater || c.y > bestWaterY) {
+                bestWaterY = c.y;
+                foundWater = true;
+            }
+        } else if ((code & kVegetationSurfaceMaskTerrainBit) == kVegetationSurfaceMaskTerrainBit) {
+            if (!foundTerrain || c.y > bestTerrainY) {
+                bestTerrainY = c.y;
+                foundTerrain = true;
+            }
+        }
+    }
+    if (!foundAny) {
+        return std::nullopt;
+    }
+    const double chosen = foundWater ? bestWaterY : (foundTerrain ? bestTerrainY : bestAnyY);
+    const float out = static_cast<float>(chosen);
+    return std::isfinite(out)
+        ? std::optional<float>((out == 0.f) ? 0.f : out)
+        : std::nullopt;
 }
 
 inline std::optional<float> resolveHeuristicHeight(const ZoneMap& map,
@@ -392,6 +486,9 @@ inline std::optional<float> resolveHeuristicHeight(const ZoneMap& map,
                                                    VegetationHeightPolicy policy) {
     if (policy == VegetationHeightPolicy::ZeroUnresolved) {
         return std::nullopt;
+    }
+    if (policy == VegetationHeightPolicy::Stock1001) {
+        return queryStock1001Height(map, x, z, clipToWater);
     }
     const auto crossings = map.surfaces(static_cast<double>(x), static_cast<double>(z));
     if (crossings.empty()) {
@@ -1016,6 +1113,20 @@ inline bool ssmClipsToWater(const Reader& ssmReader) {
     return ssmClipsToWater(ssmReader.bytes);
 }
 
+// Verified Primal Prey 1.0.0.1 branch in Parser_PopulatePlacements_240 (004F7197..004F734F)
+// + SSMInstance_GetModelTag (00518C50 pass-by-value SModelTag quirk):
+//   - Returns true iff an explicit "ClipToWater" model tag exists (Lilly_pad.SSM,
+//     Lilly_Blossom.SSM -> 004F72F7 -> 004E84A0 water-preferred surface query).
+//   - Returns false when absent (12/14 Section 12 .ssm models -> 004E6C50 terrain-only 0x07).
+// Preserves legacy ssmClipsToWater() untouched for existing generic callers and tests.
+inline bool ssmFloatsOnWaterStock1001(const std::vector<char>& ssmBytes) {
+    return readSsmModelTag(ssmBytes, "ClipToWater").has_value();
+}
+
+inline bool ssmFloatsOnWaterStock1001(const Reader& ssmReader) {
+    return ssmFloatsOnWaterStock1001(ssmReader.bytes);
+}
+
 // ---------------------------------------------------------------------------
 // 4. Deterministic Section 13 Vegetation Scatter (004F6B80..004F7645)
 // ---------------------------------------------------------------------------
@@ -1192,7 +1303,7 @@ inline VegetationScatterResult decodeZoneVegetation(
             const auto& link = result.links[primaryId];
             const bool isDirectBillboard = (static_cast<std::size_t>(primaryId) < directCount);
 
-            bool clipToWater = true; // 4F7197
+            bool clipToWater = (options.heightPolicy != VegetationHeightPolicy::Stock1001); // 4F7197
             if (!isDirectBillboard && !link.ssmBasename.empty()) {
                 if (const auto it = options.clipToWaterByLowerBasename.find(link.ssmBasename);
                     it != options.clipToWaterByLowerBasename.end()) {
@@ -1383,9 +1494,10 @@ inline bool matchZoneSurfaceCode(std::uint8_t faceCode,
     return matchZoneSurfaceCode(faceCode, slot.mask, static_cast<std::uint8_t>(slot.mode));
 }
 
-// Exact Parser_QuerySurface_1E4 (004E8911..004E8D29) per-slot height selection in raw map units.
-// Note: Parser_QueryHeightWater_1D4 (004E6C50) and the exact maxY/branch polarity in
-// 004F71B0..004F734E remain unverified; callers must pass maxY explicitly.
+// Exact Parser_QuerySurface_1E4 (004E85B1..004E8D29) per-slot height selection in raw map units.
+// Callers pass maxY explicitly (004E84A0..004E85B0 prologue handling of maxY==0.0 is unverified,
+// though invariant across all 125/125 corpus lilies where waterY > terrainY > 0). For the
+// consolidated stock 1.0.0.1 Section 13 height query, use queryStock1001VegetationHeight().
 inline ZoneSurfaceQueryResult queryZoneSurfaces(const ZoneMap& map,
                                                 double x,
                                                 double z,
@@ -1464,6 +1576,19 @@ inline ZoneSurfaceQueryResult queryZoneTerrainAndWaterSurfaces(const ZoneMap& ma
         ZoneSurfaceQuerySlot{kVegetationSurfaceMaskWater, ZoneSurfacePredMode::Exact},
     };
     return queryZoneSurfaces(map, x, z, maxY, kDefaultSlots);
+}
+
+// Consolidated verified Primal Prey 1.0.0.1 Section 13 height query in raw map units
+// (004F7197..004F734F, 00518C50, 004E6C50, 004E84A0, 004DE7B0, 004DEBE0):
+//   - floatsOnWater == false (004E6C50): highest faceCode == 0x07 terrain/lakebed crossing;
+//     returns std::nullopt when no 0x07 triangle hits (stock 004E6C72 returns 0.0f).
+//   - floatsOnWater == true (004E84A0): highest faceCode == 0x43 water crossing, else
+//     highest (faceCode & 0x04) == 0x04 terrain crossing, else highestAny, else std::nullopt.
+inline std::optional<float> queryStock1001VegetationHeight(const ZoneMap& map,
+                                                           float rawX,
+                                                           float rawZ,
+                                                           bool floatsOnWater) {
+    return detail::vegetation::queryStock1001Height(map, rawX, rawZ, floatsOnWater);
 }
 
 // ---------------------------------------------------------------------------
@@ -1898,6 +2023,12 @@ struct VegetationSsmMetadata {
     std::vector<bool> groupVisible;
     std::vector<std::size_t> groupSkinIndex;
 };
+
+// Verified Primal Prey 1.0.0.1 branch helper (004F71EB + 00518C50 by-value SModelTag quirk):
+// true iff the inspected SSM carries an explicit "ClipToWater" model tag.
+inline bool ssmFloatsOnWaterStock1001(const VegetationSsmMetadata& meta) noexcept {
+    return meta.hasExplicitClipToWaterTag;
+}
 
 // Inspects an SSMO v1 byte buffer in memory (zero filesystem I/O) for tree/foliage anchor,
 // visibility flags, single-skin material layout, and ClipToWater/DoShadows model tags.
@@ -2374,8 +2505,10 @@ struct VegetationPopulationOptions {
     // scatter.includeDirectBillboards is false, skip it from 3D mesh output when true.
     bool skipLodFallbackBillboards = true;
     // Optional pre-inspected SSMO metadata keyed by lowercased .ssm basename (e.g. "conifer.ssm").
-    // Supplies ClipToWater (unless overridden in scatter.clipToWaterByLowerBasename), anchor
-    // metrics, groupVisible (excluding "Normal"), groupSkinIndex (all 0), and doShadows.
+    // Supplies ClipToWater (unless overridden in scatter.clipToWaterByLowerBasename: under
+    // VegetationHeightPolicy::Stock1001 uses ssmFloatsOnWaterStock1001(), otherwise legacy
+    // meta.clipToWater), anchor metrics, groupVisible (excluding "Normal"), groupSkinIndex (all 0),
+    // and doShadows.
     const std::unordered_map<std::string, VegetationSsmMetadata>* ssmMetadataByLowerBasename = nullptr;
     // Optional Dino.cat for resolving Table-0 kind-24 billboard sprites (seaweed01/02).
     const Catalog* catalog = nullptr;
@@ -2434,10 +2567,15 @@ inline VegetationPopulationResult resolveZoneVegetationPopulation(
 
     VegetationScatterOptions scatterOpts = options.scatter;
     if (options.ssmMetadataByLowerBasename != nullptr) {
+        const bool useStock1001Flag =
+            (scatterOpts.heightPolicy == VegetationHeightPolicy::Stock1001);
         for (const auto& kv : *options.ssmMetadataByLowerBasename) {
             if (scatterOpts.clipToWaterByLowerBasename.find(kv.first) ==
                 scatterOpts.clipToWaterByLowerBasename.end()) {
-                scatterOpts.clipToWaterByLowerBasename.emplace(kv.first, kv.second.clipToWater);
+                scatterOpts.clipToWaterByLowerBasename.emplace(
+                    kv.first,
+                    useStock1001Flag ? ssmFloatsOnWaterStock1001(kv.second)
+                                     : kv.second.clipToWater);
             }
         }
     }

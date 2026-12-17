@@ -18,6 +18,10 @@
 #include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
 #include "core/zone.hpp"
+#include "renderer/external_images.hpp"
+#ifdef DrawState
+#undef DrawState
+#endif
 
 #if !defined(PP_PLACED_MODELS_NO_AUTO_ZONE_PLACEMENTS) && defined(__has_include)
 #if __has_include("core/zone_placements.hpp")
@@ -327,6 +331,18 @@ struct StexMaterialMetadata {
     StexFormat format = StexFormat::Rgb888;
     StexAlphaSemantics alphaSemantics = StexAlphaSemantics::Opaque;
     std::string formatString;
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    std::uint32_t declaredLevels = 0u;
+    bool hasExternalizedTag = false;
+    bool externalizedEnabled = false;
+    std::string externalizedTagValue;
+    bool is4x4ExternalizedStub = false;
+    // Authoring metadata tags (never externalization flags and never RGB species overrides).
+    bool hasExternRgbMip0Tag = false;
+    std::string externRgbMip0TagValue;
+    bool hasExternAlphaMip0Tag = false;
+    std::string externAlphaMip0TagValue;
 
     bool hasAlphaTestTag = false;
     bool alphaTestEnabled = false;
@@ -383,6 +399,32 @@ struct ModelTextureRequest {
     bool expand5551BinaryAlpha = true;
     bool applyFogViewLift = false;
     float fogViewLiftGain = 1.85f;
+    std::uint32_t stexWidth = 0u;
+    std::uint32_t stexHeight = 0u;
+    std::uint32_t stexDeclaredLevels = 0u;
+    bool isExternalizedStub = false;
+    bool hasExternalImage = false;
+    std::uint32_t externalRgbImageId = 0u;
+    fs::path externalRgbPath;
+    std::string externalRgbRelativePath;
+    bool hasExternalAlpha = false;
+    std::uint32_t externalAlphaImageId = 0u;
+    fs::path externalAlphaPath;
+    std::string externalAlphaRelativePath;
+    ExternalImageMatchStatus externalMatchStatus = ExternalImageMatchStatus::NotApplicable;
+    std::string externalMatchDetail;
+    bool preserveCutoutMipCoverage = false;
+    float cutoutAlphaReference = 0.5f;
+};
+
+struct BuiltModelTextureInfo {
+    bool usedExternalImage = false;
+    bool usedExternalAlpha = false;
+    bool externalDecodeFallbackToStex = false;
+    std::string externalDetail;
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+    std::uint32_t mipCount = 0u;
 };
 
 struct PlacedModelBatch {
@@ -437,6 +479,14 @@ struct PlacedModelAssemblyStats {
     std::size_t skippedUnboundPrimitives = 0u;
     std::size_t normalAnchorAppliedPlacements = 0u;
     std::size_t normalAnchorMissingPlacements = 0u;
+    std::size_t externalizedStubTextureRequests = 0u;
+    std::size_t externalImageBoundRgbOnlyRequests = 0u;
+    std::size_t externalImageBoundRgbAndAlphaRequests = 0u;
+    std::size_t externalImageMissingRgbRequests = 0u;
+    std::size_t externalImageAmbiguousRgbRequests = 0u;
+    std::size_t externalImageMissingAlphaRequests = 0u;
+    std::size_t externalImageAmbiguousAlphaRequests = 0u;
+    std::size_t externalImageNoRootRequests = 0u;
 };
 
 struct PlacedModelScene {
@@ -484,6 +534,9 @@ struct PlacedModelAssemblyOptions {
     // Optional explicit per-texture color key overrides keyed by lowercased STX basename
     // (e.g. "leaf01.stx").
     std::map<std::string, ColorKeySpec> colorKeyOverridesByBasename;
+    // Optional enumerated external JPEG corpus (--images <root>) for 4x4 Externalized STEX
+    // model skins. Nullptr preserves the exact embedded-STEX path without touching disk.
+    const ExternalImageCorpus* externalImages = nullptr;
 };
 
 namespace detail {
@@ -929,6 +982,7 @@ struct StxLookupResult {
     std::optional<std::uint32_t> assetId;
     bool swappedImageExtension = false;
     std::string matchedQuery;
+    std::string pathHint;
 };
 
 inline StxLookupResult resolveStxInIndex(const MaterialIndex& index, std::string_view rawRef) {
@@ -988,6 +1042,8 @@ struct CatalogKind24Index {
         std::optional<std::uint32_t> resolvedAssetId;
         bool ambiguousStx = false;
         std::optional<std::uint32_t> scopedAssetId;
+        std::string resolvedPathHint;
+        std::string scopedPathHint;
     };
 
     std::vector<Entry> items;
@@ -1026,11 +1082,15 @@ struct CatalogKind24Index {
             std::set<std::uint32_t> childIds;
             std::vector<StxLookupResult> childResults;
             childResults.reserve(childStrings.size());
+            std::string singleResolvedHint;
             bool anyAmbig = false;
             for (const std::string& cs : childStrings) {
                 const StxLookupResult res = resolveStxInIndex(stxCorpus.index, cs);
                 if (res.status == CandidateStatus::Resolved && res.assetId.has_value()) {
                     childIds.insert(*res.assetId);
+                    if (singleResolvedHint.empty()) {
+                        singleResolvedHint = cs;
+                    }
                 } else if (res.status == CandidateStatus::Ambiguous) {
                     anyAmbig = true;
                 }
@@ -1041,6 +1101,7 @@ struct CatalogKind24Index {
             entry.catalogId = id;
             if (childIds.size() == 1u && !anyAmbig) {
                 entry.resolvedAssetId = *childIds.begin();
+                entry.resolvedPathHint = singleResolvedHint;
             } else if (anyAmbig || childIds.size() > 1u) {
                 entry.ambiguousStx = true;
                 if (scopedSubset != nullptr && scopedSubset->active) {
@@ -1048,17 +1109,25 @@ struct CatalogKind24Index {
                     scopedOpts.allowUniqueBasename = true;
                     scopedOpts.allowUnqualifiedStxExtension = true;
                     std::set<std::uint32_t> scopedIds;
+                    std::string singleScopedHint;
                     bool anyScopedAmbig = false;
-                    for (const StxLookupResult& r : childResults) {
+                    for (std::size_t ri = 0u; ri < childResults.size(); ++ri) {
+                        const StxLookupResult& r = childResults[ri];
                         if (r.status == CandidateStatus::Resolved && r.assetId.has_value()) {
                             if (scopedSubset->assetIds.find(*r.assetId) != scopedSubset->assetIds.end()) {
                                 scopedIds.insert(*r.assetId);
+                                if (singleScopedHint.empty() && ri < childStrings.size()) {
+                                    singleScopedHint = childStrings[ri];
+                                }
                             }
                         } else if (r.status == CandidateStatus::Ambiguous && !r.matchedQuery.empty()) {
                             const MaterialResolution sr =
                                 scopedSubset->index.resolve(r.matchedQuery, scopedOpts);
                             if (sr.resolved()) {
                                 scopedIds.insert(*sr.textureId);
+                                if (singleScopedHint.empty() && ri < childStrings.size()) {
+                                    singleScopedHint = childStrings[ri];
+                                }
                             } else if (sr.status == MaterialResolutionStatus::AmbiguousExactLabel ||
                                        sr.status == MaterialResolutionStatus::AmbiguousBasename) {
                                 anyScopedAmbig = true;
@@ -1067,6 +1136,7 @@ struct CatalogKind24Index {
                     }
                     if (scopedIds.size() == 1u && !anyScopedAmbig) {
                         entry.scopedAssetId = *scopedIds.begin();
+                        entry.scopedPathHint = singleScopedHint;
                     }
                 }
             }
@@ -1116,15 +1186,15 @@ struct CatalogKind24Index {
             }
             const Entry& e = items[cands[0]];
             if (e.resolvedAssetId.has_value()) {
-                return StxLookupResult{CandidateStatus::Resolved, e.resolvedAssetId, false, key};
+                return StxLookupResult{CandidateStatus::Resolved, e.resolvedAssetId, false, key, e.resolvedPathHint};
             }
             if (e.ambiguousStx && e.scopedAssetId.has_value()) {
-                return StxLookupResult{CandidateStatus::Resolved, e.scopedAssetId, false, key};
+                return StxLookupResult{CandidateStatus::Resolved, e.scopedAssetId, false, key, e.scopedPathHint};
             }
             if (e.ambiguousStx) {
-                return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, false, key};
+                return StxLookupResult{CandidateStatus::Ambiguous, std::nullopt, false, key, {}};
             }
-            return StxLookupResult{CandidateStatus::NotFound, std::nullopt, false, key};
+            return StxLookupResult{CandidateStatus::NotFound, std::nullopt, false, key, {}};
         };
 
         if (const auto it = fullKeyMap.find(key); it != fullKeyMap.end()) {
@@ -1521,6 +1591,11 @@ struct TextureRequestKey {
     bool expand5551BinaryAlpha = true;
     bool applyFogViewLift = false;
     std::uint32_t fogLiftGainBits = 0u;
+    bool hasExternalImage = false;
+    std::uint32_t externalRgbImageId = 0u;
+    std::uint32_t externalAlphaImageId = 0u;
+    bool preserveCutoutMipCoverage = false;
+    std::uint32_t cutoutAlphaRefBits = 0u;
 
     bool operator<(const TextureRequestKey& rhs) const noexcept {
         if (kind != rhs.kind) return kind < rhs.kind;
@@ -1531,6 +1606,13 @@ struct TextureRequestKey {
         }
         if (applyFogViewLift != rhs.applyFogViewLift) return applyFogViewLift < rhs.applyFogViewLift;
         if (fogLiftGainBits != rhs.fogLiftGainBits) return fogLiftGainBits < rhs.fogLiftGainBits;
+        if (hasExternalImage != rhs.hasExternalImage) return hasExternalImage < rhs.hasExternalImage;
+        if (externalRgbImageId != rhs.externalRgbImageId) return externalRgbImageId < rhs.externalRgbImageId;
+        if (externalAlphaImageId != rhs.externalAlphaImageId) return externalAlphaImageId < rhs.externalAlphaImageId;
+        if (preserveCutoutMipCoverage != rhs.preserveCutoutMipCoverage) {
+            return preserveCutoutMipCoverage < rhs.preserveCutoutMipCoverage;
+        }
+        if (cutoutAlphaRefBits != rhs.cutoutAlphaRefBits) return cutoutAlphaRefBits < rhs.cutoutAlphaRefBits;
         if (colorKey.enabled != rhs.colorKey.enabled) return colorKey.enabled < rhs.colorKey.enabled;
         if (!colorKey.enabled) return false;
         if (colorKey.rgb != rhs.colorKey.rgb) return colorKey.rgb < rhs.colorKey.rgb;
@@ -2473,6 +2555,42 @@ inline StexMaterialMetadata inspectStexMaterialMetadata(const StexTexture& stex,
     meta.format = stex.format;
     meta.alphaSemantics = stex.alphaSemantics;
     meta.formatString = stex.formatString;
+    meta.width = stex.width;
+    meta.height = stex.height;
+    meta.declaredLevels = stex.declaredLevels;
+
+    // Inspect STEX descriptorTags (with headerTags fallback) strictly for "Externalized".
+    // ExternRGBMIP-0 / ExternAlphaMIP-0 are authoring metadata and are NOT externalization flags.
+    auto findDescriptorFirstTagCI = [&](std::string_view key) -> const std::string* {
+        for (const auto& kv : stex.descriptorTags) {
+            if (detail::placed_models::equalsIgnoreCaseAscii(kv.first, key)) {
+                return &kv.second;
+            }
+        }
+        for (const auto& kv : stex.headerTags) {
+            if (detail::placed_models::equalsIgnoreCaseAscii(kv.first, key)) {
+                return &kv.second;
+            }
+        }
+        return nullptr;
+    };
+    if (const std::string* extTag = findDescriptorFirstTagCI("Externalized")) {
+        meta.hasExternalizedTag = true;
+        meta.externalizedTagValue = *extTag;
+        const std::optional<bool> parsedExtBool =
+            detail::placed_models::parseStexBoolToken(*extTag);
+        meta.externalizedEnabled = !(parsedExtBool.has_value() && !(*parsedExtBool));
+    }
+    if (const std::string* rgbMip0Tag = findDescriptorFirstTagCI("ExternRGBMIP-0")) {
+        meta.hasExternRgbMip0Tag = true;
+        meta.externRgbMip0TagValue = *rgbMip0Tag;
+    }
+    if (const std::string* alphaMip0Tag = findDescriptorFirstTagCI("ExternAlphaMIP-0")) {
+        meta.hasExternAlphaMip0Tag = true;
+        meta.externAlphaMip0TagValue = *alphaMip0Tag;
+    }
+    meta.is4x4ExternalizedStub =
+        meta.externalizedEnabled && (stex.width == 4u) && (stex.height == 4u);
 
     // TXT-RSFog via verified stock_fog helper (headerTags first, descriptorTags fallback;
     // fail-safe on embedded NUL).
@@ -2696,7 +2814,8 @@ inline ColorKeySpec resolveEffectiveColorKey(const StexMaterialMetadata& meta,
 // and caller defaultState.
 inline DrawState deriveModelDrawState(const StexMaterialMetadata& meta,
                                       const ColorKeySpec& colorKey,
-                                      const DrawState& defaultState) {
+                                      const DrawState& defaultState,
+                                      bool hasExternalAlphaCompanion = false) {
     DrawState state = defaultState;
 
     if (meta.hasAddressTag) {
@@ -2726,12 +2845,15 @@ inline DrawState deriveModelDrawState(const StexMaterialMetadata& meta,
         // Fallback when STEX carries an alpha mask with no explicit TXT-RSAlpha* tags:
         // default to cutout AlphaTest when transparent pixels are present so foliage/props
         // write depth cleanly without translucent sorting artifacts.
-        if (!meta.inspectedBaseAlpha || meta.baseHasTransparentPixels) {
+        if (!meta.inspectedBaseAlpha || meta.baseHasTransparentPixels || hasExternalAlphaCompanion) {
             enableAlphaTest = true;
-            if (meta.alphaSemantics == StexAlphaSemantics::MaskByte5551) {
+            if (!hasExternalAlphaCompanion &&
+                meta.alphaSemantics == StexAlphaSemantics::MaskByte5551) {
                 alphaRef = detail::placed_models::alphaRefForClipShader(
                     StexAlphaCompareFunc::NotEqual, 0.f);
             } else {
+                // External _alpha.jpg/_mask.jpg companions decode as 8-bit grayscale [0..255] with JPEG
+                // compression ringing near 0, so always cut out at > 128 (128.5/255).
                 alphaRef = detail::placed_models::alphaRefForClipShader(
                     StexAlphaCompareFunc::Greater, 128.f);
             }
@@ -2894,13 +3016,16 @@ inline TextureUploadPlan makeSolidColorUploadPlan(std::array<std::uint8_t, 4> rg
     return plan;
 }
 
-// Builds a CPU-validated TextureUploadPlan for one ModelTextureRequest (portable, no D3D11).
-// Tries DeclaredLevels first for STEX files, falling back to BaseOnly if lower mips fail checks.
-inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request,
-                                              TextureUploadPlan& outPlan,
-                                              bool& outUsedBaseOnlyFallback,
-                                              ColorKeyApplyStats* outColorKeyStats = nullptr,
-                                              std::string* outError = nullptr) {
+namespace detail {
+namespace placed_models {
+
+inline bool buildPlacedModelTextureUploadPlanImpl(const ModelTextureRequest& request,
+                                                  TextureUploadPlan& outPlan,
+                                                  bool& outUsedBaseOnlyFallback,
+                                                  ColorKeyApplyStats* outColorKeyStats,
+                                                  std::string* outError,
+                                                  BuiltModelTextureInfo* outInfo,
+                                                  void* sharedWicFactoryPtr) {
     outUsedBaseOnlyFallback = false;
     if (outColorKeyStats) {
         *outColorKeyStats = ColorKeyApplyStats{};
@@ -2908,15 +3033,84 @@ inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request
     if (outError) {
         outError->clear();
     }
+    BuiltModelTextureInfo info{};
 
     try {
         if (request.kind == ModelTextureKind::SolidColorRgba8) {
             outPlan = makeSolidColorUploadPlan(request.solidRgba);
+            info.width = outPlan.width;
+            info.height = outPlan.height;
+            info.mipCount = static_cast<std::uint32_t>(outPlan.levels.size());
+            if (outInfo) {
+                *outInfo = std::move(info);
+            }
             return true;
         }
         if (request.kind == ModelTextureKind::DiagnosticWhite) {
             outPlan = makeSolidColorUploadPlan({255u, 255u, 255u, 255u});
+            info.width = outPlan.width;
+            info.height = outPlan.height;
+            info.mipCount = static_cast<std::uint32_t>(outPlan.levels.size());
+            if (outInfo) {
+                *outInfo = std::move(info);
+            }
             return true;
+        }
+
+        // External RGB JPEG + optional _alpha.jpg/_mask.jpg companion path for uniquely matched
+        // 4x4 Externalized STEX stubs. Falls back cleanly to embedded STEX if decoding fails.
+        if (request.hasExternalImage && !request.externalRgbPath.empty()) {
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+            ExternalMipGenOptions mipOpts{};
+            mipOpts.hasAlpha = request.hasExternalAlpha && !request.externalAlphaPath.empty();
+            mipOpts.preserveCutoutCoverage =
+                mipOpts.hasAlpha && request.preserveCutoutMipCoverage;
+            mipOpts.cutoutAlphaReference = request.cutoutAlphaReference;
+
+            TextureUploadPlan extPlan{};
+            std::string extErr;
+            IWICImagingFactory* wicFactory =
+                static_cast<IWICImagingFactory*>(sharedWicFactoryPtr);
+            const fs::path* alphaPathPtr =
+                mipOpts.hasAlpha ? &request.externalAlphaPath : nullptr;
+            if (tryBuildExternalImageUploadPlanWic(
+                    request.externalRgbPath,
+                    alphaPathPtr,
+                    mipOpts,
+                    extPlan,
+                    &extErr,
+                    wicFactory)) {
+                if (request.colorKey.enabled) {
+                    const ColorKeyApplyStats keyStats =
+                        applyColorKeyToUploadPlan(extPlan, request.colorKey);
+                    if (outColorKeyStats) {
+                        *outColorKeyStats = keyStats;
+                    }
+                }
+                if (request.applyFogViewLift) {
+                    applySoftShoulderLift(extPlan, request.fogViewLiftGain);
+                }
+                validateTextureUploadPlan(extPlan);
+                info.usedExternalImage = true;
+                info.usedExternalAlpha = mipOpts.hasAlpha;
+                info.width = extPlan.width;
+                info.height = extPlan.height;
+                info.mipCount = static_cast<std::uint32_t>(extPlan.levels.size());
+                outPlan = std::move(extPlan);
+                if (outInfo) {
+                    *outInfo = std::move(info);
+                }
+                return true;
+            }
+            info.externalDecodeFallbackToStex = true;
+            info.externalDetail = extErr.empty() ? std::string("external JPEG decode failed") : std::move(extErr);
+#else
+            (void)sharedWicFactoryPtr;
+            info.externalDecodeFallbackToStex = true;
+            info.externalDetail = "WIC external JPEG decoding unavailable in CPU-only build";
+#endif
+        } else {
+            (void)sharedWicFactoryPtr;
         }
 
         Reader reader(request.stxPath);
@@ -2932,13 +3126,16 @@ inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request
                 if (outError) {
                     *outError = textureUploadErrorMessage(baseCheck.error);
                 }
+                if (outInfo) {
+                    *outInfo = std::move(info);
+                }
                 return false;
             }
             outUsedBaseOnlyFallback = true;
         }
 
         if (request.expand5551BinaryAlpha) {
-            detail::placed_models::maybeExpand5551BinaryAlpha(plan);
+            maybeExpand5551BinaryAlpha(plan);
         }
         if (request.colorKey.enabled) {
             const ColorKeyApplyStats keyStats = applyColorKeyToUploadPlan(plan, request.colorKey);
@@ -2947,18 +3144,49 @@ inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request
             }
         }
         if (request.applyFogViewLift) {
-            detail::placed_models::applySoftShoulderLift(plan, request.fogViewLiftGain);
+            applySoftShoulderLift(plan, request.fogViewLiftGain);
         }
 
         validateTextureUploadPlan(plan);
+        info.width = plan.width;
+        info.height = plan.height;
+        info.mipCount = static_cast<std::uint32_t>(plan.levels.size());
         outPlan = std::move(plan);
+        if (outInfo) {
+            *outInfo = std::move(info);
+        }
         return true;
     } catch (const std::exception& ex) {
         if (outError) {
             *outError = ex.what();
         }
+        if (outInfo) {
+            *outInfo = std::move(info);
+        }
         return false;
     }
+}
+
+} // namespace placed_models
+} // namespace detail
+
+// Builds a CPU-validated TextureUploadPlan for one ModelTextureRequest (portable, no D3D11).
+// Uses uniquely matched external RGB JPEG (+ _alpha.jpg/_mask.jpg) via WIC for 4x4 Externalized
+// STEX stubs when available; otherwise tries DeclaredLevels first for STEX files, falling back to BaseOnly.
+inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request,
+                                              TextureUploadPlan& outPlan,
+                                              bool& outUsedBaseOnlyFallback,
+                                              ColorKeyApplyStats* outColorKeyStats = nullptr,
+                                              std::string* outError = nullptr,
+                                              BuiltModelTextureInfo* outInfo = nullptr) {
+    return detail::placed_models::buildPlacedModelTextureUploadPlanImpl(
+        request,
+        outPlan,
+        outUsedBaseOnlyFallback,
+        outColorKeyStats,
+        outError,
+        outInfo,
+        nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -3124,7 +3352,10 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
 
     auto getOrRegisterTextureRequest = [&](const detail::placed_models::TextureRequestKey& key,
                                            const fs::path& stxPath,
-                                           const std::string& label) -> std::uint32_t {
+                                           const std::string& label,
+                                           const StexMaterialMetadata* stexMeta = nullptr,
+                                           const ExternalImageMatchResult* extMatch = nullptr,
+                                           float cutoutAlphaRef = 0.5f) -> std::uint32_t {
         if (const auto it = textureRequestDedupe.find(key); it != textureRequestDedupe.end()) {
             return it->second;
         }
@@ -3140,6 +3371,60 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         req.expand5551BinaryAlpha = key.expand5551BinaryAlpha;
         req.applyFogViewLift = key.applyFogViewLift;
         req.fogViewLiftGain = options.fogViewTextureLiftGain;
+        if (stexMeta != nullptr) {
+            req.stexWidth = stexMeta->width;
+            req.stexHeight = stexMeta->height;
+            req.stexDeclaredLevels = stexMeta->declaredLevels;
+            req.isExternalizedStub = stexMeta->is4x4ExternalizedStub;
+        }
+        if (extMatch != nullptr) {
+            req.externalMatchStatus = extMatch->status;
+            req.externalMatchDetail = extMatch->detail;
+            if (extMatch->bound()) {
+                req.hasExternalImage = true;
+                req.externalRgbImageId = extMatch->rgbImageId;
+                req.externalRgbPath = extMatch->rgbPath;
+                req.externalRgbRelativePath = extMatch->rgbRelativePath;
+                if (extMatch->hasAlpha()) {
+                    req.hasExternalAlpha = true;
+                    req.externalAlphaImageId = extMatch->alphaImageId;
+                    req.externalAlphaPath = extMatch->alphaPath;
+                    req.externalAlphaRelativePath = extMatch->alphaRelativePath;
+                }
+            }
+        }
+        req.preserveCutoutMipCoverage = key.preserveCutoutMipCoverage;
+        req.cutoutAlphaReference = cutoutAlphaRef;
+
+        if (req.isExternalizedStub) {
+            ++scene.stats.externalizedStubTextureRequests;
+            switch (req.externalMatchStatus) {
+                case ExternalImageMatchStatus::BoundRgbOnly:
+                    ++scene.stats.externalImageBoundRgbOnlyRequests;
+                    break;
+                case ExternalImageMatchStatus::BoundRgbAndAlpha:
+                    ++scene.stats.externalImageBoundRgbAndAlphaRequests;
+                    break;
+                case ExternalImageMatchStatus::MissingRgb:
+                    ++scene.stats.externalImageMissingRgbRequests;
+                    break;
+                case ExternalImageMatchStatus::AmbiguousRgb:
+                    ++scene.stats.externalImageAmbiguousRgbRequests;
+                    break;
+                case ExternalImageMatchStatus::MissingAlphaCompanion:
+                    ++scene.stats.externalImageMissingAlphaRequests;
+                    break;
+                case ExternalImageMatchStatus::AmbiguousAlphaCompanion:
+                    ++scene.stats.externalImageAmbiguousAlphaRequests;
+                    break;
+                case ExternalImageMatchStatus::NoImageRoot:
+                    ++scene.stats.externalImageNoRootRequests;
+                    break;
+                case ExternalImageMatchStatus::NotApplicable:
+                    break;
+            }
+        }
+
         scene.textureRequests.push_back(std::move(req));
         textureRequestDedupe.emplace(key, newId);
         ++scene.stats.uniqueTextureRequests;
@@ -3175,7 +3460,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         return stexMetaCache.emplace(stxAssetId, std::move(cached)).first->second;
     };
 
-    auto bindStxAsset = [&](std::uint32_t stxAssetId) -> ResolvedTextureBinding {
+    auto bindStxAsset = [&](std::uint32_t stxAssetId,
+                            std::string_view rawRefHint = {}) -> ResolvedTextureBinding {
         ResolvedTextureBinding out{};
         const auto entryIt = stxCorpus.idToEntry.find(stxAssetId);
         if (entryIt == stxCorpus.idToEntry.end()) {
@@ -3186,9 +3472,38 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         if (!metaEntry.ok) {
             return out;
         }
+
+        ExternalImageMatchResult extMatch{};
+        if (metaEntry.meta.is4x4ExternalizedStub) {
+            if (options.externalImages == nullptr) {
+                extMatch.status = ExternalImageMatchStatus::NoImageRoot;
+                extMatch.detail = "4x4 Externalized STEX without --images root";
+            } else {
+                const bool stexHasAlpha =
+                    (metaEntry.meta.alphaSemantics != StexAlphaSemantics::Opaque);
+                const bool alphaRequired = stexHasAlpha &&
+                    ((metaEntry.meta.hasAlphaTestTag && metaEntry.meta.alphaTestEnabled) ||
+                     metaEntry.meta.effectiveAlphaBlend ||
+                     metaEntry.meta.baseHasTransparentPixels);
+                extMatch = resolveExternalImagesForStex(
+                    *options.externalImages,
+                    stxEntry.indexLabel,
+                    stexHasAlpha,
+                    alphaRequired,
+                    rawRefHint,
+                    metaEntry.meta.externAlphaMip0TagValue);
+            }
+        } else {
+            extMatch.status = ExternalImageMatchStatus::NotApplicable;
+        }
+
         const std::string lowerBase = detail::placed_models::toLowerAscii(stxEntry.indexLabel);
         const ColorKeySpec keySpec = resolveEffectiveColorKey(metaEntry.meta, lowerBase, options);
-        const DrawState state = deriveModelDrawState(metaEntry.meta, keySpec, options.defaultState);
+        const DrawState state = deriveModelDrawState(
+            metaEntry.meta, keySpec, options.defaultState, extMatch.hasAlpha());
+        const bool preserveCutoutMips =
+            extMatch.hasAlpha() &&
+            (state.alpha == AlphaMode::AlphaTest || state.alpha == AlphaMode::AlphaTestAndBlend);
 
         detail::placed_models::TextureRequestKey reqKey{};
         reqKey.kind = ModelTextureKind::StexFile;
@@ -3200,9 +3515,20 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             options.applyFogViewTextureLift
                 ? detail::placed_models::floatBits(options.fogViewTextureLiftGain)
                 : 0u;
+        reqKey.hasExternalImage = extMatch.bound();
+        reqKey.externalRgbImageId = extMatch.bound() ? extMatch.rgbImageId : 0u;
+        reqKey.externalAlphaImageId = extMatch.hasAlpha() ? extMatch.alphaImageId : 0u;
+        reqKey.preserveCutoutMipCoverage = preserveCutoutMips;
+        reqKey.cutoutAlphaRefBits =
+            preserveCutoutMips ? detail::placed_models::floatBits(state.alphaReference) : 0u;
 
-        const std::uint32_t texId =
-            getOrRegisterTextureRequest(reqKey, stxEntry.filePath, stxEntry.indexLabel);
+        const std::uint32_t texId = getOrRegisterTextureRequest(
+            reqKey,
+            stxEntry.filePath,
+            stxEntry.indexLabel,
+            &metaEntry.meta,
+            &extMatch,
+            state.alphaReference);
 
         out.bound = true;
         out.binding = MaterialBinding{TextureRef{texId, true, stxEntry.indexLabel}, state};
@@ -3265,7 +3591,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
 
         // 2. Direct MaterialIndex resolution from core/materials.hpp.
         if (preResolved != nullptr && preResolved->resolved() && preResolved->textureId.has_value()) {
-            return bindStxAsset(*preResolved->textureId);
+            return bindStxAsset(*preResolved->textureId, rawRef);
         }
 
         // 3. Fallback STX lookup with image-extension swap / unqualified .stx.
@@ -3273,7 +3599,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             detail::placed_models::resolveStxInIndex(stxCorpus.index, rawRef);
         if (direct.status == detail::placed_models::CandidateStatus::Resolved &&
             direct.assetId.has_value()) {
-            return bindStxAsset(*direct.assetId);
+            return bindStxAsset(*direct.assetId, rawRef);
         }
         if (direct.status == detail::placed_models::CandidateStatus::Ambiguous &&
             scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
@@ -3281,7 +3607,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 detail::placed_models::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
             if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
                 scoped.assetId.has_value()) {
-                return bindStxAsset(*scoped.assetId);
+                return bindStxAsset(*scoped.assetId, rawRef);
             }
         }
 
@@ -3290,7 +3616,9 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             const detail::placed_models::StxLookupResult catRes = catTextures->resolve(rawRef);
             if (catRes.status == detail::placed_models::CandidateStatus::Resolved &&
                 catRes.assetId.has_value()) {
-                return bindStxAsset(*catRes.assetId);
+                const std::string_view hint =
+                    !catRes.pathHint.empty() ? std::string_view(catRes.pathHint) : rawRef;
+                return bindStxAsset(*catRes.assetId, hint);
             }
         }
 
@@ -3302,7 +3630,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 detail::placed_models::resolveStxInIndex(stxCorpus.index, *seasonalBase);
             if (seasonal.status == detail::placed_models::CandidateStatus::Resolved &&
                 seasonal.assetId.has_value()) {
-                return bindStxAsset(*seasonal.assetId);
+                return bindStxAsset(*seasonal.assetId, rawRef);
             }
             if (seasonal.status == detail::placed_models::CandidateStatus::Ambiguous &&
                 scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
@@ -3310,7 +3638,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                     detail::placed_models::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
                 if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
                     scoped.assetId.has_value()) {
-                    return bindStxAsset(*scoped.assetId);
+                    return bindStxAsset(*scoped.assetId, rawRef);
                 }
             }
         }
@@ -4162,7 +4490,13 @@ struct UploadedModelTexture {
     bool ok = false;
     ComRef<ID3D11ShaderResourceView> srv;
     bool usedBaseOnlyFallback = false;
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
     std::uint32_t mipCount = 0u;
+    bool usedExternalImage = false;
+    bool usedExternalAlpha = false;
+    bool externalDecodeFallbackToStex = false;
+    std::string externalDetail;
     ColorKeyApplyStats colorKeyStats{};
     std::string errorDetail;
 };
@@ -4174,6 +4508,9 @@ struct PlacedModelUploadStats {
     std::size_t failed = 0u;
     std::size_t colorKeyedTextures = 0u;
     std::size_t totalKeyedOutPixels = 0u;
+    std::size_t uploadedExternalRgbOnly = 0u;
+    std::size_t uploadedExternalRgbAndAlpha = 0u;
+    std::size_t externalDecodeFallbacks = 0u;
 };
 
 struct PlacedModelSubmitStats {
@@ -4214,6 +4551,27 @@ public:
             return stats;
         }
 
+        bool anyExternalRequested = false;
+        for (const ModelTextureRequest& req : scene.textureRequests) {
+            if (req.hasExternalImage && !req.externalRgbPath.empty()) {
+                anyExternalRequested = true;
+                break;
+            }
+        }
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+        std::optional<WicImageDecoderSession> wicSession;
+        if (anyExternalRequested) {
+            wicSession.emplace();
+        }
+        void* sharedWicFactoryPtr =
+            (wicSession.has_value() && wicSession->ok())
+                ? static_cast<void*>(wicSession->factory())
+                : nullptr;
+#else
+        (void)anyExternalRequested;
+        void* sharedWicFactoryPtr = nullptr;
+#endif
+
         for (const ModelTextureRequest& req : scene.textureRequests) {
             ++stats.requested;
             if (const auto it = textures_.find(req.textureId); it != textures_.end()) {
@@ -4221,6 +4579,13 @@ public:
                 if (existing.ok) {
                     if (existing.usedBaseOnlyFallback) ++stats.uploadedBaseOnly;
                     else ++stats.uploadedDeclaredMips;
+                    if (existing.usedExternalImage) {
+                        if (existing.usedExternalAlpha) ++stats.uploadedExternalRgbAndAlpha;
+                        else ++stats.uploadedExternalRgbOnly;
+                    }
+                    if (existing.externalDecodeFallbackToStex) {
+                        ++stats.externalDecodeFallbacks;
+                    }
                     if (req.colorKey.enabled) {
                         ++stats.colorKeyedTextures;
                         stats.totalKeyedOutPixels += existing.colorKeyStats.pixelsKeyedOut;
@@ -4233,16 +4598,25 @@ public:
 
             UploadedModelTexture uploaded{};
             TextureUploadPlan plan{};
-            const bool built = buildPlacedModelTextureUploadPlan(
+            BuiltModelTextureInfo builtInfo{};
+            const bool built = detail::placed_models::buildPlacedModelTextureUploadPlanImpl(
                 req,
                 plan,
                 uploaded.usedBaseOnlyFallback,
                 &uploaded.colorKeyStats,
-                &uploaded.errorDetail);
+                &uploaded.errorDetail,
+                &builtInfo,
+                sharedWicFactoryPtr);
+            uploaded.usedExternalImage = builtInfo.usedExternalImage;
+            uploaded.usedExternalAlpha = builtInfo.usedExternalAlpha;
+            uploaded.externalDecodeFallbackToStex = builtInfo.externalDecodeFallbackToStex;
+            uploaded.externalDetail = std::move(builtInfo.externalDetail);
             if (built) {
                 const HRESULT hr = createTexture2DSrv(device, plan, uploaded.srv);
                 if (SUCCEEDED(hr) && uploaded.srv) {
                     uploaded.ok = true;
+                    uploaded.width = plan.width;
+                    uploaded.height = plan.height;
                     uploaded.mipCount = static_cast<std::uint32_t>(plan.levels.size());
                 } else {
                     uploaded.errorDetail = "D3D11 CreateTexture2D/SRV failed";
@@ -4254,6 +4628,16 @@ public:
                     ++stats.uploadedBaseOnly;
                 } else {
                     ++stats.uploadedDeclaredMips;
+                }
+                if (uploaded.usedExternalImage) {
+                    if (uploaded.usedExternalAlpha) {
+                        ++stats.uploadedExternalRgbAndAlpha;
+                    } else {
+                        ++stats.uploadedExternalRgbOnly;
+                    }
+                }
+                if (uploaded.externalDecodeFallbackToStex) {
+                    ++stats.externalDecodeFallbacks;
                 }
                 if (req.colorKey.enabled) {
                     ++stats.colorKeyedTextures;

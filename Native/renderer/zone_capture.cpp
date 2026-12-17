@@ -35,6 +35,7 @@
 #include "core/zone.hpp"
 #include "core/zone_placements.hpp"
 #include "renderer/d3d11.hpp"
+#include "renderer/external_images.hpp"
 #include "renderer/mesh_boundary.hpp"
 #include "renderer/open_wall.hpp"
 #include "renderer/placed_models.hpp"
@@ -204,6 +205,7 @@ struct CliOptions {
     fs::path outputPngPath;
     std::optional<fs::path> scopePath;
     std::optional<fs::path> modelsDir;
+    std::optional<fs::path> imagesDir;
     FogViewMode fogView = FogViewMode::None;
     std::optional<std::int32_t> fogSeconds;
     std::optional<CustomFogRangeSpec> fogRange;
@@ -619,7 +621,7 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
-              << " [--models <dir>]"
+              << " [--models <dir>] [--images <root>]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
               << " [--fog-range high|low|half|double|<raw_distance>]"
@@ -756,6 +758,15 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.modelsDir = fs::path(std::string(val));
+        } else if (arg == "--images") {
+            if (i + 1 >= argc || opts.imagesDir.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val.empty()) {
+                return false;
+            }
+            opts.imagesDir = fs::path(std::string(val));
         } else if (arg == "--fog-view") {
             if (i + 1 >= argc || opts.fogView != FogViewMode::None) {
                 return false;
@@ -9601,6 +9612,10 @@ int main(int argc, char** argv) {
         const ScopedStxCorpus scopedCorpus = opts.scopePath.has_value()
             ? loadScopedStxCorpus(*opts.scopePath, corpus)
             : ScopedStxCorpus{};
+        std::optional<pp::ExternalImageCorpus> externalImages;
+        if (opts.imagesDir.has_value()) {
+            externalImages = pp::scanExternalImageFolder(*opts.imagesDir);
+        }
 
         std::size_t textureDataChildren = 0u;
         const std::vector<Kind24Item> kind24Items =
@@ -9633,12 +9648,17 @@ int main(int argc, char** argv) {
             placedModels->section5PlacementCount = placedModels->rawPlacements.size();
 
             // Decode and place authored Section 12/13 deterministic 3D SSM vegetation via
-            // core/vegetation.hpp (verified against 1.0.0.1 trace 2297-x64-trace.out):
+            // core/vegetation.hpp (verified against 1.0.0.1 traces 2297-x64-trace.out and
+            // 2307-lake2121.out):
             //   - Scatter + RNG + scaleByte + yaw: 004F6B80..004F7645
-            //   - Height query branch (004F71B0..004F734F): models without an explicit
-            //     "ClipToWater" SSM tag call 004E6C50 (highest faceCode == 0x07 terrain/seabed);
-            //     models with an explicit "ClipToWater" tag hit the by-value CString quirk at
-            //     004F7214..004F7277 and call 004E84A0 (water 0x43 preferred, else terrain 0x04).
+            //   - Consolidated stock height query (VegetationHeightPolicy::Stock1001):
+            //     models without an explicit "ClipToWater" SSM tag query 004E6C50 (highest
+            //     faceCode == 0x07 terrain/lakebed, including authentic submerged lakebed
+            //     trees/fronds with zero water-exclusion filtering); models with an explicit
+            //     "ClipToWater" tag hit the 00518C50 by-value CString quirk at
+            //     004F7214..004F7277 and query 004E84A0 (water 0x43 preferred, else terrain
+            //     0x04, else highestAny). Outer-edge cells with no qualifying surface return
+            //     hasResolvedY == false (y = 0.0f) and are skipped below.
             //   - 3D render dispatch (004FD5D0..004FDDB2 -> 00501660): passes normalizedScale =
             //     scaleByte / 255.0; Render_Tree3DObject computes (16.0 / anchorLength) *
             //     normalizedScale -> raw map scale normalizedScale / anchorLength. Since
@@ -9657,7 +9677,7 @@ int main(int argc, char** argv) {
                 popOpts.evaluateLodFallback = false;
                 popOpts.scatter.includeDirectBillboards = false;
                 popOpts.scatter.useSsmBasenameAsModel = true;
-                popOpts.scatter.heightPolicy = pp::VegetationHeightPolicy::ZeroUnresolved;
+                popOpts.scatter.heightPolicy = pp::VegetationHeightPolicy::Stock1001;
                 popOpts.ssmMetadataByLowerBasename = &ssmMetaByLowerBasename;
                 popOpts.catalog = &catalog;
 
@@ -9689,82 +9709,18 @@ int main(int argc, char** argv) {
                                 if (meta.hasExplicitClipToWaterTag) {
                                     ++placedModels->vegetationModelsExplicitClipToWater;
                                 }
-                                // Map 1.0.0.1 004F71B0..004F734F branch onto customHeightQuery's
-                                // boolean flag: true => 004E6C50 (terrain/seabed 0x07),
-                                // false => 004E84A0 (water 0x43 preferred, else terrain 0x04).
-                                const bool useTerrainOnly1D4 = !meta.hasExplicitClipToWaterTag;
-                                popOpts.scatter.clipToWaterByLowerBasename.emplace(
-                                    link.ssmBasename, useTerrainOnly1D4);
-                                if (useTerrainOnly1D4) {
-                                    ++placedModels->vegetationModelsTerrain1D4Height;
-                                } else {
+                                if (pp::ssmFloatsOnWaterStock1001(meta)) {
                                     ++placedModels->vegetationModelsWaterOrTerrain1E4Height;
+                                } else {
+                                    ++placedModels->vegetationModelsTerrain1D4Height;
                                 }
                                 ssmMetaByLowerBasename.emplace(link.ssmBasename, std::move(meta));
                             } catch (const std::exception&) {
-                                // Leave absent -> defaults to true (004E6C50) per 004F7197.
+                                // Leave absent -> Stock1001 defaults to false (004E6C50 terrain-only) per 004F7197.
                             }
                         }
                     }
                 }
-
-                popOpts.scatter.customHeightQuery =
-                    [&zoneMap](float rawX, float rawZ, bool useTerrainOnly1D4) -> std::optional<float> {
-                        const std::vector<pp::ZoneMap::Crossing> hits =
-                            zoneMap.surfaces(static_cast<double>(rawX), static_cast<double>(rawZ));
-                        if (hits.empty()) {
-                            return std::nullopt;
-                        }
-                        if (useTerrainOnly1D4) {
-                            // 004E6C50 (Parser_QueryHeightWater_1D4): highest faceCode == 0x07.
-                            bool found = false;
-                            double bestY = 0.0;
-                            for (const auto& h : hits) {
-                                if (h.code == 0x07u && std::isfinite(h.y)) {
-                                    if (!found || h.y > bestY) {
-                                        bestY = h.y;
-                                        found = true;
-                                    }
-                                }
-                            }
-                            if (!found) {
-                                return std::nullopt;
-                            }
-                            const float yf = static_cast<float>(bestY);
-                            return std::isfinite(yf)
-                                ? std::optional<float>((yf == 0.f) ? 0.f : yf)
-                                : std::nullopt;
-                        }
-                        // 004E84A0 (Parser_QuerySurface_1E4): water (0x43) preferred, else
-                        // terrain ((code & 0x04) == 0x04).
-                        bool foundWater = false;
-                        double bestWaterY = 0.0;
-                        bool foundTerrain = false;
-                        double bestTerrainY = 0.0;
-                        for (const auto& h : hits) {
-                            if (!std::isfinite(h.y)) {
-                                continue;
-                            }
-                            if (h.code == 0x43u) {
-                                if (!foundWater || h.y > bestWaterY) {
-                                    bestWaterY = h.y;
-                                    foundWater = true;
-                                }
-                            } else if ((h.code & 0x04u) == 0x04u) {
-                                if (!foundTerrain || h.y > bestTerrainY) {
-                                    bestTerrainY = h.y;
-                                    foundTerrain = true;
-                                }
-                            }
-                        }
-                        if (!foundWater && !foundTerrain) {
-                            return std::nullopt;
-                        }
-                        const float yf = static_cast<float>(foundWater ? bestWaterY : bestTerrainY);
-                        return std::isfinite(yf)
-                            ? std::optional<float>((yf == 0.f) ? 0.f : yf)
-                            : std::nullopt;
-                    };
 
                 placedModels->vegetationPopulation =
                     pp::resolveZoneVegetationPopulation(zoneMap, zoneReader, popOpts);
@@ -10145,6 +10101,7 @@ int main(int argc, char** argv) {
             modelOpts.applyFogViewTextureLift = useFogView;
             modelOpts.fogViewTextureLiftGain = kFogViewTextureLiftGain;
             modelOpts.colorKeyPolicy = pp::ColorKeyPolicy::FromStexTagsOnly;
+            modelOpts.externalImages = externalImages.has_value() ? &(*externalImages) : nullptr;
 
             placedModels->scene = pp::assemblePlacedModels(
                 placedModels->resolved.resolvedSpecs,
@@ -11147,6 +11104,25 @@ int main(int argc, char** argv) {
                   << " skipped_invalid_labels=" << corpus.skippedInvalidLabel
                   << " scoped_files=" << scopedCorpus.fileCount << "\n";
 
+        if (externalImages.has_value()) {
+            std::string imagesRootLabel = opts.imagesDir->filename().string();
+            if (imagesRootLabel.empty() && opts.imagesDir->has_parent_path()) {
+                imagesRootLabel = opts.imagesDir->parent_path().filename().string();
+            }
+            if (imagesRootLabel.empty()) {
+                imagesRootLabel = opts.imagesDir->string();
+            }
+            std::cout << "external_image_corpus"
+                      << " root=\"" << imagesRootLabel << "\""
+                      << " jpeg_files=" << externalImages->entries.size()
+                      << " rgb_candidates=" << externalImages->rgbCandidateCount
+                      << " alpha_companions=" << externalImages->alphaCompanionCount
+                      << " dirs_visited=" << externalImages->directoriesVisited
+                      << " skipped_symlinks=" << externalImages->skippedSymlinks
+                      << " skipped_unsafe=" << externalImages->skippedUnsafePaths
+                      << " skipped_non_jpeg=" << externalImages->skippedNonJpeg << "\n";
+        }
+
         std::cout << "catalog_records=" << catalog.records.size()
                   << " kind24_items=" << kind24Items.size()
                   << " stexturedata_children=" << textureDataChildren
@@ -12038,7 +12014,68 @@ int main(int argc, char** argv) {
                       << " matched_group_skins=" << matchedGroupSkinsTotal
                       << " external_skin_overrides=" << externalSkinOverridesTotal
                       << " fallback_first_skins=" << fallbackFirstSkinsTotal
+                      << " externalized_stubs=" << st.externalizedStubTextureRequests
+                      << " external_bound_rgb_only=" << st.externalImageBoundRgbOnlyRequests
+                      << " external_bound_rgb_alpha=" << st.externalImageBoundRgbAndAlphaRequests
+                      << " external_missing_rgb=" << st.externalImageMissingRgbRequests
+                      << " external_ambiguous_rgb=" << st.externalImageAmbiguousRgbRequests
+                      << " external_missing_alpha=" << st.externalImageMissingAlphaRequests
+                      << " external_ambiguous_alpha=" << st.externalImageAmbiguousAlphaRequests
+                      << " external_no_root=" << st.externalImageNoRootRequests
+                      << " gpu_uploaded_external_rgb_only=" << pm.uploadStats.uploadedExternalRgbOnly
+                      << " gpu_uploaded_external_rgb_alpha=" << pm.uploadStats.uploadedExternalRgbAndAlpha
+                      << " gpu_external_decode_fallbacks=" << pm.uploadStats.externalDecodeFallbacks
                       << "\n";
+
+            for (const auto& req : pm.scene.textureRequests) {
+                const auto* uploaded = pm.gpuCache.find(req.textureId);
+                const char* sourceLabel = "upload_failed";
+                if (req.kind == pp::ModelTextureKind::SolidColorRgba8) {
+                    sourceLabel = "solid_color";
+                } else if (req.kind == pp::ModelTextureKind::DiagnosticWhite) {
+                    sourceLabel = "diagnostic_white";
+                } else if (uploaded != nullptr && uploaded->ok) {
+                    if (uploaded->usedExternalImage) {
+                        sourceLabel = uploaded->usedExternalAlpha
+                            ? "external_rgb_alpha"
+                            : "external_rgb_only";
+                    } else if (uploaded->externalDecodeFallbackToStex) {
+                        sourceLabel = "stex_fallback";
+                    } else {
+                        sourceLabel = "stex_embedded";
+                    }
+                }
+                std::cout << "placed_model_skin[" << req.textureId << "]"
+                          << " label=\"" << req.label << "\""
+                          << " stx=\"" << req.stxPath.filename().string() << "\""
+                          << " stex_size=" << req.stexWidth << "x" << req.stexHeight
+                          << " stex_mips=" << req.stexDeclaredLevels
+                          << " externalized_stub=" << (req.isExternalizedStub ? 1 : 0)
+                          << " external_status="
+                          << pp::externalImageMatchStatusLabel(req.externalMatchStatus)
+                          << " source=" << sourceLabel;
+                if (uploaded != nullptr && uploaded->ok) {
+                    std::cout << " gpu_size=" << uploaded->width << "x" << uploaded->height
+                              << " gpu_mips=" << uploaded->mipCount;
+                }
+                if (req.hasExternalImage && !req.externalRgbRelativePath.empty()) {
+                    std::cout << " rgb_jpg=\"" << req.externalRgbRelativePath << "\"";
+                }
+                if (req.hasExternalAlpha && !req.externalAlphaRelativePath.empty()) {
+                    std::cout << " alpha_jpg=\"" << req.externalAlphaRelativePath << "\"";
+                }
+                if (req.preserveCutoutMipCoverage) {
+                    std::cout << " cutout_mip_coverage=1"
+                              << " alpha_ref=" << req.cutoutAlphaReference;
+                }
+                if (uploaded != nullptr && uploaded->externalDecodeFallbackToStex &&
+                    !uploaded->externalDetail.empty()) {
+                    std::cout << " fallback_reason=\"" << uploaded->externalDetail << "\"";
+                } else if (!req.externalMatchDetail.empty()) {
+                    std::cout << " detail=\"" << req.externalMatchDetail << "\"";
+                }
+                std::cout << "\n";
+            }
 
             std::cout << "placed_models_transform"
                       << " axis_convention=z_up_to_y_up_remap120_negyzx"
