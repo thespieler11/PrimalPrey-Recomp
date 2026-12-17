@@ -67,7 +67,12 @@ constexpr double kPi = 3.14159265358979323846;
 // PNG composition in --fog-view modes (approximations only; not authentic game fog or walls).
 constexpr std::array<float, 3> kIllustrativeFogColor{0.80f, 0.86f, 0.92f};
 constexpr std::array<float, 3> kIllustrativeSkyZenith{0.34f, 0.58f, 0.88f};
-constexpr double kIllustrativeWallFadeRatio = 0.20;
+// Narrow perimeter fade band for both --fog-view modes so inward foreground stays visible
+// while preserving the opaque boundary perimeter, camera, and distance fog ranges.
+constexpr double kIllustrativeWallFadeRatio = 0.01;
+// Preserve the wider framing fade ratio for offline camera placement/scoring so narrowing
+// kIllustrativeWallFadeRatio for still rendering keeps original camera framing unchanged.
+constexpr double kIllustrativeFramingWallFadeRatio = 0.20;
 constexpr double kIllustrativeViewBlendRatio = 0.55;
 constexpr double kIllustrativeOrigStartRatio = 0.08;
 constexpr double kIllustrativeOrigEndRatio = 0.42;
@@ -3604,7 +3609,10 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     viewConfig.color = kIllustrativeFogColor;
     viewConfig.blendWidth = makePositiveWidth(anchor.inradius, kIllustrativeViewBlendRatio);
     const float wallFadeWidth = makePositiveWidth(anchor.inradius, kIllustrativeWallFadeRatio);
+    const float framingWallFadeWidth =
+        makePositiveWidth(anchor.inradius, kIllustrativeFramingWallFadeRatio);
 
+    pp::BoundaryFogPolicy framingPolicy(boundaryPolygon, viewConfig, framingWallFadeWidth);
     pp::BoundaryFogPolicy policy(std::move(boundaryPolygon), viewConfig, wallFadeWidth);
 
     double pitchDownDeg = (mode == FogViewMode::Edge)
@@ -3622,7 +3630,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     std::optional<BoundaryWallEdgeInfo> wallEdge;
     if (mode == FogViewMode::Edge) {
         wallEdge = selectBoundaryWallEdge(
-            meshBoundary.polygon, policy, zoneMap, visibleFaceMask,
+            meshBoundary.polygon, framingPolicy, zoneMap, visibleFaceMask,
             meshBoundary.visibleFaces, bounds, visibleXzBounds,
             anchor.inradius, aspect, usedStillBoundaryFallback);
         camXZ = wallEdge->wallCamera.eye;
@@ -3689,7 +3697,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
         eyeY = wallEdge->eyeY;
     } else {
         computeFogViewEyeHeight(
-            mode, policy, zoneMap, visibleFaceMask, meshBoundary.visibleFaces, bounds,
+            mode, framingPolicy, zoneMap, visibleFaceMask, meshBoundary.visibleFaces, bounds,
             anchor.inradius, camX, camZ, viewDirX, viewDirZ, std::nullopt, groundY, eyeY,
             &visibleXzBounds);
     }
@@ -3710,7 +3718,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
 
     if (mode == FogViewMode::Edge) {
         const EdgeObliqueFraming framing = chooseEdgeObliqueFraming(
-            policy, viewFog, zoneMap, visibleFaceMask, meshBoundary.visibleFaces,
+            framingPolicy, viewFog, zoneMap, visibleFaceMask, meshBoundary.visibleFaces,
             bounds, visibleXzBounds, camXZ, eyeY, edgeOutwardX, edgeOutwardZ,
             nearPlane, farPlane, aspect, fovY);
         viewDirX = framing.viewDirX;
