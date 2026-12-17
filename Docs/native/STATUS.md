@@ -1,5 +1,14 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Offline Edge Contact Stills Verification (b37145e)
+Usage **91%** to **91%**; parallel Neon `203515` (camera) and `203517` (source review), `204404` capture blocked by worker no-exe permission (no bypass). Logs: `H:\PP-scratch\native\verify-1215\{2044-x64-build,2045-x64-test}.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
+- **Verified:** `b37145e` (`Native/renderer/zone_capture.cpp`, offline edge contact stills), x64 Release build (`2044`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`, `Exit=0`, `6.31s`, `RELEASED`) and CTest excluding `installed_assets` (`2045`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`, `Exit=0`, `1.19s`, `52/52` passed including `scene_range_synthetic` and `camera_synthetic`, `RELEASED`).
+- **Not verified:** No new PNGs (`204404` capture blocked by worker no-exe permission, no bypass); no authentic wall or original fog verification; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Still polygon fallback and configured values are approximations; exact commands, exit codes, durations, and `RELEASED` state read from `2044`/`2045` `.run` logs; commit `b37145e` (`Native/renderer/zone_capture.cpp`), `52/52` pass count (`scene_range_synthetic`, `camera_synthetic`), parallel Neon `203515`/`203517`/`204404` status, no new PNGs, and usage `91%` to `91%` from Codex handoff without running commands or reading `.out`/`.err` logs.
+- **Next:** Gated image verification by authorized operator.
+
+---
+
 ## 2026-12-16 Generic Polygon Camera Verification (42210a2)
 Usage **91%** to **91%**; parallel Neon `202610` (header) and `202613` (tests) overlapped the header despite assignments (`202610` reconciled the duplicate before finishing). Logs: `H:\PP-scratch\native\verify-1215\{2030-x64-build,2031-x64-test,2032-x64-build,2033-x64-build,2034-x64-test}.run` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
 - **Verified:** `42210a2` generic polygon camera (x64 Release). Build (`"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target PreyBoundaryFogTests -j 8 -- /nodeReuse:false`) and CTest `boundary_fog_synthetic` (`"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_fog_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`): interim `2030` build (`Exit=0`, `1.59s`) and `2031` test (`Exit=0`, `0.14s`, `1/1` passed); mid-edit `2032` build failed (`Exit=1`, `0.88s`, `C2011` duplicate struct while editing); final `2033` build (`Exit=0`, `1.62s`) and `2034` test (`Exit=0`, `0.12s`, `1/1` passed); all `RELEASED`.
