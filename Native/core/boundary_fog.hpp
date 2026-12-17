@@ -574,6 +574,61 @@ inline void validateBoundaryFogRange(
     }
 }
 
+// Mandatory playable wall fog clamp for production configs: preserves farClip verbatim,
+// clamps fogEnd to <= farClip so linear fog always reaches 100% opacity by farClip, and
+// clamps fogStart below fogEnd only when needed to maintain a valid positive fog span.
+// Raw stock ranges remain validated separately via BoundaryFarClipConstraint::AllowStockBelowFogEnd.
+inline BoundaryFogRange clampBoundaryFogRange(BoundaryFogRange range) {
+    validateBoundaryFogRange(
+        range,
+        "boundary fog range",
+        BoundaryFarClipConstraint::AllowStockBelowFogEnd);
+
+    BoundaryFogRange clamped{};
+    clamped.fogStart = detail::boundary_fog::normalizeZeroFloat(range.fogStart);
+    clamped.fogEnd = range.fogEnd;
+    clamped.farClip = range.farClip;
+
+    if (clamped.fogEnd > clamped.farClip) {
+        clamped.fogEnd = clamped.farClip;
+        if (!detail::boundary_fog::isValidFogRangePair(clamped.fogStart, clamped.fogEnd)) {
+            if (!detail::boundary_fog::isValidFogRangePair(0.f, clamped.fogEnd)) {
+                throw std::invalid_argument(
+                    "boundary fog range farClip is too small to form a valid fog distance range");
+            }
+            const double ratio = static_cast<double>(clamped.fogStart) /
+                                 static_cast<double>(range.fogEnd);
+            float scaledStart = detail::boundary_fog::normalizeZeroFloat(
+                static_cast<float>(static_cast<double>(clamped.fogEnd) * ratio));
+            if (!std::isfinite(scaledStart) || scaledStart < 0.f || scaledStart >= clamped.fogEnd) {
+                scaledStart = std::nextafter(clamped.fogEnd, 0.f);
+            }
+            if (!detail::boundary_fog::isValidFogRangePair(scaledStart, clamped.fogEnd)) {
+                const float minValidSpan = std::nextafter(
+                    1.f / (std::numeric_limits<float>::max)(),
+                    std::numeric_limits<float>::infinity());
+                float candidate = detail::boundary_fog::minVal(
+                    std::nextafter(clamped.fogEnd, 0.f),
+                    (clamped.fogEnd > minValidSpan)
+                        ? detail::boundary_fog::maxVal(0.f, clamped.fogEnd - minValidSpan)
+                        : 0.f);
+                while (candidate > 0.f &&
+                       !detail::boundary_fog::isValidFogRangePair(candidate, clamped.fogEnd)) {
+                    candidate = std::nextafter(candidate, 0.f);
+                }
+                scaledStart = detail::boundary_fog::normalizeZeroFloat(candidate);
+            }
+            clamped.fogStart = scaledStart;
+        }
+    }
+
+    validateBoundaryFogRange(
+        clamped,
+        "clamped boundary fog range",
+        BoundaryFarClipConstraint::AtLeastFogEnd);
+    return clamped;
+}
+
 inline void validateBoundaryFogColor(const std::array<float, 3>& color) {
     for (float channel : color) {
         if (!std::isfinite(channel) || channel < 0.f || channel > 1.f) {

@@ -1257,8 +1257,9 @@ struct OpenWallInput {
     const std::vector<mesh_boundary::ReconstructedWallFace>& reconstructedWallFaces;
     double reconstructedWeldTol = 0.0;
     // Optional reference policies used solely to select the winning open-wall camera so
-    // alternate TOD modes (e.g. --fog-view dawn) keep the exact same camera position as noon
-    // --fog-view open while evaluating final field/seam metrics under renderPolicy.
+    // mandatory clamped wall fog, alternate TOD modes (e.g. --fog-view dawn), and
+    // --fog-view matched preserve the exact fog2071 noon open-wall camera selection while
+    // evaluating final field/seam metrics under renderPolicy.
     const BoundaryFogPolicy* selectionRenderPolicy = nullptr;
     const BoundaryFogPolicy* selectionOuterGroundPolicy = nullptr;
 };

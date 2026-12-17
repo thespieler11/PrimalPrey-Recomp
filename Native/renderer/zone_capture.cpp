@@ -137,11 +137,12 @@ enum class FogViewMode : std::uint8_t {
     Dawn = 4,
     DawnInside = 5,
     Guarded = 6,
+    Matched = 7,
 };
 
 enum class StockTodPolicy : std::uint8_t {
     OfflineNoon = 0,
-    StockDawnTransition = 1,
+    OfflineDawn = 1,
 };
 
 struct Vec3d {
@@ -505,17 +506,24 @@ const char* fogViewModeLabel(FogViewMode mode) noexcept {
         case FogViewMode::Dawn: return "dawn";
         case FogViewMode::DawnInside: return "dawninside";
         case FogViewMode::Guarded: return "guarded";
+        case FogViewMode::Matched: return "matched";
         case FogViewMode::None: return "overview";
     }
     return "overview";
 }
 
 bool isInteriorFogView(FogViewMode mode) noexcept {
-    return mode == FogViewMode::Interior || mode == FogViewMode::DawnInside;
+    return mode == FogViewMode::Interior ||
+           mode == FogViewMode::DawnInside ||
+           mode == FogViewMode::Matched;
 }
 
 bool isOpenFogView(FogViewMode mode) noexcept {
     return mode == FogViewMode::Open || mode == FogViewMode::Dawn || mode == FogViewMode::Guarded;
+}
+
+bool usesOpenWallSelection(FogViewMode mode) noexcept {
+    return isOpenFogView(mode) || mode == FogViewMode::Matched;
 }
 
 bool isWallContactFogView(FogViewMode mode) noexcept {
@@ -556,7 +564,7 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
-              << " [--fog-view interior|edge|open|guarded|dawn|dawninside]\n";
+              << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]\n";
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -604,6 +612,8 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 opts.fogView = FogViewMode::Edge;
             } else if (val == "open") {
                 opts.fogView = FogViewMode::Open;
+            } else if (val == "matched") {
+                opts.fogView = FogViewMode::Matched;
             } else if (val == "guarded") {
                 opts.fogView = FogViewMode::Guarded;
             } else if (val == "dawn") {
@@ -1055,9 +1065,6 @@ struct ResolvedStockZoneFog {
     std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
     std::string todHhMmSs = "12:00:00";
     std::string todSelectionMode = "offline_noon_slot00";
-    bool dawnTransitionRequested = false;
-    bool dawnTransitionBelowFarAvailable = false;
-    std::string dawnTransitionNote;
     std::int32_t todGateValue = pp::kStockConfigDefaultTodGate;
     bool fogGateEnabled = pp::kStockConfigDefaultFogGate;
     float worldScale = pp::kStockWorldScale;
@@ -1198,10 +1205,7 @@ ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
         out.fullByteHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopFullByte, out.worldScale);
         out.selectedHuntFarClip = pp::computeHuntFarClip(out.gfxLandpop, out.worldScale);
 
-        if (todPolicy == StockTodPolicy::StockDawnTransition) {
-            out.dawnTransitionRequested = true;
-            const float farClipRaw = out.selectedHuntFarClip.rawMapDistance;
-
+        if (todPolicy == StockTodPolicy::OfflineDawn) {
             auto stemStartsWithCi = [](std::string_view stem, std::string_view prefix) noexcept -> bool {
                 if (stem.size() < prefix.size()) {
                     return false;
@@ -1213,204 +1217,51 @@ ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
                 }
                 return true;
             };
-            auto rgbLuma = [](pp::StockRgb8 rgb) noexcept -> double {
-                return 0.2126 * static_cast<double>(rgb[0]) +
-                       0.7152 * static_cast<double>(rgb[1]) +
-                       0.0722 * static_cast<double>(rgb[2]);
-            };
 
-            // Exhaustively scan all real 1.0.0.1 TOD seconds [0, 86400] through authentic
-            // pp::selectStockTodSlots / pp::evaluateStockTodFog (zero fudging of slots or STEX).
-            // Only recompute evaluateStockTodFog when (primarySlot, secondarySlot, blendByte) changes.
-            bool haveCache = false;
-            std::uint8_t cachedPrimary = 0u;
-            std::uint8_t cachedSecondary = 0u;
-            std::uint8_t cachedBlend = 0u;
-            pp::StockTodFogEvaluation cachedEval{};
-
-            bool haveBestTrans = false;
-            std::int32_t bestTransSec = 0;
-            bool bestTransSweetSpot = false;
-            float bestTransFogEnd = -1.f;
-            double bestTransLuma = -1.0;
-
-            std::size_t overlapSeconds = 0u;
-            bool haveFirstOverlap = false;
-            std::int32_t firstOverlapSec = 0;
-            std::string firstOverlapPrimaryStem;
-            std::string firstOverlapSecondaryStem;
-            std::uint8_t firstOverlapBlendByte = 0u;
-            float firstOverlapFogEnd = 0.f;
-
-            bool anyBright = false;
-            double minBrightFogEnd = std::numeric_limits<double>::infinity();
-            bool haveDarkBelowFar = false;
-            float darkBelowFarFogEnd = 0.f;
-            pp::StockRgb8 darkBelowFarRgb{0u, 0u, 0u};
-            std::string darkBelowFarStem;
-
-            for (std::int32_t sec = 0; sec <= pp::kStockSecondsPerDay; ++sec) {
-                const pp::StockTodSelection sel = pp::selectStockTodSlots(todSlots, sec);
-                if (!haveCache ||
-                    sel.primarySlot != cachedPrimary ||
-                    sel.secondarySlot != cachedSecondary ||
-                    sel.blendByte != cachedBlend) {
-                    cachedEval = pp::evaluateStockTodFog(
-                        todEntries, sec, out.multipliers,
+            // Directly evaluate authentic stock dawn (canonical 06:00:00 = 21600s when it lands
+            // in a configured dawn* slot; otherwise the first configured dawn* slot midpoint).
+            // No below-far night->dawn workaround is needed because mandatory playable wall fog
+            // clamps fogEnd <= farClip at production config construction for every TOD.
+            std::optional<std::int32_t> chosenDawnSec;
+            const char* dawnModeLabel = "offline_dawn_0600";
+            {
+                const pp::StockTodSelection atSix =
+                    pp::selectStockTodSlots(todSlots, kStockOfflineDawnTargetSeconds);
+                if (atSix.matchedPrimarySlot && !atSix.hasOverlapBlend &&
+                    todEntries[atSix.primarySlot].fog.hasFog &&
+                    stemStartsWithCi(todSlots[atSix.primarySlot].skyboxStem, "dawn")) {
+                    chosenDawnSec = kStockOfflineDawnTargetSeconds;
+                }
+            }
+            if (!chosenDawnSec.has_value()) {
+                for (std::size_t si = 0u; si < todEntries.size(); ++si) {
+                    if (!todEntries[si].fog.hasFog ||
+                        !stemStartsWithCi(todSlots[si].skyboxStem, "dawn")) {
+                        continue;
+                    }
+                    const std::int32_t midSec = std::max(
+                        0, std::min(pp::kStockSecondsPerDay,
+                                    (todSlots[si].startMinute + todSlots[si].endMinute) * 30));
+                    const pp::StockTodFogEvaluation ev = pp::evaluateStockTodFog(
+                        todEntries, midSec, out.multipliers,
                         pp::StockDistanceUnit::RawMap, out.worldScale);
-                    cachedPrimary = sel.primarySlot;
-                    cachedSecondary = sel.secondarySlot;
-                    cachedBlend = sel.blendByte;
-                    haveCache = true;
-                }
-                if (!cachedEval.fogConfigured || !cachedEval.fog.enabled) {
-                    continue;
-                }
-
-                const double luma = rgbLuma(cachedEval.rgb8);
-                const bool bright = (luma >= 64.0);
-                const bool belowFar = (cachedEval.fog.end < farClipRaw);
-                const std::string_view pStem = todSlots[sel.primarySlot].skyboxStem;
-                const std::string_view sStem = todSlots[sel.secondarySlot].skyboxStem;
-                const bool isNightDawnPair =
-                    (stemStartsWithCi(pStem, "night") && stemStartsWithCi(sStem, "dawn")) ||
-                    (stemStartsWithCi(pStem, "dawn") && stemStartsWithCi(sStem, "night"));
-
-                if (sel.hasOverlapBlend) {
-                    ++overlapSeconds;
-                    if (!haveFirstOverlap) {
-                        haveFirstOverlap = true;
-                        firstOverlapSec = sec;
-                        firstOverlapPrimaryStem = std::string(pStem);
-                        firstOverlapSecondaryStem = std::string(sStem);
-                        firstOverlapBlendByte = sel.blendByte;
-                        firstOverlapFogEnd = cachedEval.fog.end;
-                    }
-                }
-                if (bright) {
-                    anyBright = true;
-                    minBrightFogEnd = std::min(minBrightFogEnd, static_cast<double>(cachedEval.fog.end));
-                } else if (belowFar && !haveDarkBelowFar) {
-                    haveDarkBelowFar = true;
-                    darkBelowFarFogEnd = cachedEval.fog.end;
-                    darkBelowFarRgb = cachedEval.rgb8;
-                    darkBelowFarStem = std::string(pStem);
-                }
-
-                if (sel.hasOverlapBlend && isNightDawnPair && bright && belowFar) {
-                    const bool inSweetSpot =
-                        (cachedEval.fog.end >= farClipRaw - 3.5f &&
-                         cachedEval.fog.end <= farClipRaw - 0.5f);
-                    bool better = !haveBestTrans;
-                    if (!better) {
-                        if (inSweetSpot != bestTransSweetSpot) {
-                            better = inSweetSpot && !bestTransSweetSpot;
-                        } else if (cachedEval.fog.end != bestTransFogEnd) {
-                            better = cachedEval.fog.end > bestTransFogEnd;
-                        } else if (luma != bestTransLuma) {
-                            better = luma > bestTransLuma;
-                        }
-                    }
-                    if (better) {
-                        haveBestTrans = true;
-                        bestTransSec = sec;
-                        bestTransSweetSpot = inSweetSpot;
-                        bestTransFogEnd = cachedEval.fog.end;
-                        bestTransLuma = luma;
+                    if (ev.fogConfigured && ev.fog.enabled) {
+                        chosenDawnSec = midSec;
+                        dawnModeLabel = "offline_dawn_slot_mid";
+                        break;
                     }
                 }
             }
-
-            if (haveBestTrans) {
-                out.timeOfDaySeconds = bestTransSec;
-                out.todHhMmSs = formatTodSeconds(bestTransSec);
-                out.todSelectionMode = "stock_night_to_dawn_transition_below_far";
-                out.dawnTransitionBelowFarAvailable = true;
-                out.dawnTransitionNote = "authentic_stock_night_to_dawn_transition_fog_end_below_far_clip";
-                out.evaluation = pp::evaluateStockTodFog(
-                    todEntries, out.timeOfDaySeconds, out.multipliers,
-                    pp::StockDistanceUnit::RawMap, out.worldScale);
-            } else {
-                out.dawnTransitionBelowFarAvailable = false;
-
-                // Select authentic stock dawn slot (preferring canonical Missions.sss 06:00:00
-                // = 21600 s when it lands squarely inside a configured dawn* slot with blend=0).
-                std::optional<std::int32_t> chosenDawnSec;
-                {
-                    const pp::StockTodSelection atSix =
-                        pp::selectStockTodSlots(todSlots, kStockOfflineDawnTargetSeconds);
-                    if (atSix.matchedPrimarySlot && !atSix.hasOverlapBlend &&
-                        todEntries[atSix.primarySlot].fog.hasFog &&
-                        stemStartsWithCi(todSlots[atSix.primarySlot].skyboxStem, "dawn")) {
-                        chosenDawnSec = kStockOfflineDawnTargetSeconds;
-                    }
-                }
-                if (!chosenDawnSec.has_value()) {
-                    float bestDawnEnd = std::numeric_limits<float>::infinity();
-                    for (std::size_t si = 0u; si < todEntries.size(); ++si) {
-                        if (!todEntries[si].fog.hasFog ||
-                            !stemStartsWithCi(todSlots[si].skyboxStem, "dawn")) {
-                            continue;
-                        }
-                        const std::int32_t midSec = std::max(
-                            0, std::min(pp::kStockSecondsPerDay,
-                                        (todSlots[si].startMinute + todSlots[si].endMinute) * 30));
-                        const pp::StockTodFogEvaluation ev = pp::evaluateStockTodFog(
-                            todEntries, midSec, out.multipliers,
-                            pp::StockDistanceUnit::RawMap, out.worldScale);
-                        if (ev.fogConfigured && ev.fog.enabled && ev.fog.end < bestDawnEnd) {
-                            bestDawnEnd = ev.fog.end;
-                            chosenDawnSec = midSec;
-                        }
-                    }
-                }
-                out.timeOfDaySeconds = chosenDawnSec.value_or(kStockOfflineCaptureTodSeconds);
-                out.todHhMmSs = formatTodSeconds(out.timeOfDaySeconds);
-                out.evaluation = pp::evaluateStockTodFog(
-                    todEntries, out.timeOfDaySeconds, out.multipliers,
-                    pp::StockDistanceUnit::RawMap, out.worldScale);
-
-                const bool selectedBelowFar =
-                    out.evaluation.fogConfigured && (out.evaluation.fog.end < farClipRaw);
-                out.todSelectionMode = selectedBelowFar
-                    ? "stock_dawn_slot_below_far"
-                    : "stock_dawn_slot_fallback_no_night_dawn_transition_below_far";
-
-                std::ostringstream note;
-                note << std::fixed << std::setprecision(4)
-                     << "no_stock_night_to_dawn_overlap_in_map_tod_slots";
-                if (haveFirstOverlap) {
-                    note << ";overlap_seconds=" << overlapSeconds
-                         << "(first=" << formatTodSeconds(firstOverlapSec)
-                         << "_" << firstOverlapPrimaryStem << "_to_" << firstOverlapSecondaryStem
-                         << "_blend" << static_cast<unsigned>(firstOverlapBlendByte)
-                         << "_fog_end=" << firstOverlapFogEnd << ")";
-                } else {
-                    note << ";overlap_seconds=0";
-                }
-                if (anyBright) {
-                    note << ";min_bright_fog_end=" << minBrightFogEnd;
-                }
-                note << ";selected_authentic_"
-                     << todSlots[out.evaluation.selection.primarySlot].skyboxStem
-                     << "_" << out.todHhMmSs
-                     << "(fog_end=" << out.evaluation.fog.end
-                     << (selectedBelowFar ? "_below_far_" : "_above_far_")
-                     << farClipRaw << ")";
-                if (!selectedBelowFar && haveDarkBelowFar) {
-                    note << ";only_below_far_is_dark_" << darkBelowFarStem
-                         << "(fog_end=" << darkBelowFarFogEnd
-                         << "_rgb=" << static_cast<unsigned>(darkBelowFarRgb[0]) << "_"
-                         << static_cast<unsigned>(darkBelowFarRgb[1]) << "_"
-                         << static_cast<unsigned>(darkBelowFarRgb[2]) << ")";
-                }
-                out.dawnTransitionNote = note.str();
-            }
+            out.timeOfDaySeconds = chosenDawnSec.value_or(kStockOfflineCaptureTodSeconds);
+            out.todHhMmSs = formatTodSeconds(out.timeOfDaySeconds);
+            out.todSelectionMode = chosenDawnSec.has_value() ? dawnModeLabel : "offline_noon_slot00";
+            out.evaluation = pp::evaluateStockTodFog(
+                todEntries, out.timeOfDaySeconds, out.multipliers,
+                pp::StockDistanceUnit::RawMap, out.worldScale);
         } else {
             out.timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
             out.todHhMmSs = formatTodSeconds(out.timeOfDaySeconds);
             out.todSelectionMode = "offline_noon_slot00";
-            out.dawnTransitionRequested = false;
             out.evaluation = pp::evaluateStockTodFog(
                 todEntries,
                 out.timeOfDaySeconds,
@@ -3432,6 +3283,31 @@ struct BoundaryWallEdgeInfo {
     std::size_t validOutwardEdges = 0u;
 };
 
+struct MatchedInteriorProof {
+    std::size_t openEdgeIndex = 0u;
+    std::size_t openSampleIndex = 0u;
+    double openEdgeFrac = 0.5;
+    pp::BoundaryPoint2D openEyeXZ{};
+    double openHeadingX = 0.0;
+    double openHeadingZ = 1.0;
+    pp::Point openLookDir{};
+    double openAzimDeg = 0.0;
+    double openPitchDownDeg = 0.0;
+    double openFovYDeg = 0.0;
+    float openFovYRad = 0.f;
+    double openHorizonY = 0.5;
+    double matchedHeadingX = 0.0;
+    double matchedHeadingZ = 1.0;
+    double headingDot = 1.0;
+    bool lookDirExact = false;
+    bool azimExact = false;
+    bool pitchExact = false;
+    bool fovExact = false;
+    bool horizonExact = false;
+    bool fullCustomInterior = false;
+    double distToBoundaryAlongHeading = 0.0;
+};
+
 struct FogViewState {
     pp::BoundaryFogPolicy policy;
     pp::BoundaryFogPolicy outerGroundPolicy;
@@ -3440,6 +3316,7 @@ struct FogViewState {
     pp::BoundaryDistanceSample outerCameraDist{};
     float outerWallOpacityAtCam = 0.f;
     ResolvedStockZoneFog stockFog{};
+    bool wallFogClamped = false;
     pp::BoundaryPoint2D cameraXZ{};
     pp::BoundaryViewFogResult viewFog{};
     float cameraWallOpacity = 0.f;
@@ -3452,6 +3329,7 @@ struct FogViewState {
     std::size_t excludedFaceCount = 0u;
     std::optional<BoundaryWallEdgeInfo> wallEdge;
     std::optional<pp::detail::open_wall::OpenWallSelection> openWall;
+    std::optional<MatchedInteriorProof> matchedProof;
     bool farClipGuardRequested = false;
     bool farClipGuardActive = false;
     pp::d3d11::BoundaryFarClipGuard farClipGuard{};
@@ -6471,29 +6349,35 @@ FogViewState buildFogViewSetup(
     const VisibleFaceXzBounds visibleXzBounds =
         computeVisibleFaceXzBounds(zoneMap, framingVisibleFaces);
 
-    // Wire stock 1.0.0.1 STEX/TOD fog and Hunt far clip for the playable-boundary original range
-    // when available, preserving custom interior expansion and failing closed to illustrative
-    // scale-relative ranges on synthetic zones without MapBackground/skybox STEX assets.
+    // Apply mandatory playable wall fog clamp before blending at production config construction
+    // for every TOD and view setting (no opt-in): preserves stock RGB, UI HIGH far clip, and
+    // smooth custom interior while clamping fogEnd <= farClip (and fogStart if needed) so linear
+    // fog always reaches 100% by farClip without needing an additive guard.
     pp::BoundaryViewFogConfig viewConfig{};
+    pp::BoundaryFogRange rawOrigRange{};
     if (stockFog.resolved) {
-        viewConfig.original = stockFog.originalRange;
+        rawOrigRange = stockFog.originalRange;
+        viewConfig.original = pp::clampBoundaryFogRange(rawOrigRange);
         viewConfig.color = stockFog.evaluation.fog.color;
-        viewConfig.farClipConstraint = pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
     } else {
-        viewConfig.original = makeIllustrativeFogRange(
+        rawOrigRange = makeIllustrativeFogRange(
             anchor.inradius,
             kIllustrativeOrigStartRatio,
             kIllustrativeOrigEndRatio,
             kIllustrativeOrigFarRatio);
+        viewConfig.original = pp::clampBoundaryFogRange(rawOrigRange);
         viewConfig.color = kIllustrativeFogColor;
-        viewConfig.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
     }
-    viewConfig.custom = makeIllustrativeFogRange(
+    viewConfig.custom = pp::clampBoundaryFogRange(makeIllustrativeFogRange(
         anchor.inradius,
         kIllustrativeCustomStartRatio,
         kIllustrativeCustomEndRatio,
-        kIllustrativeCustomFarRatio);
+        kIllustrativeCustomFarRatio));
+    viewConfig.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
     viewConfig.blendWidth = makePositiveWidth(anchor.inradius, kIllustrativeViewBlendRatio);
+    const bool wallFogClamped =
+        (viewConfig.original.fogStart != rawOrigRange.fogStart ||
+         viewConfig.original.fogEnd != rawOrigRange.fogEnd);
     const float wallFadeWidth = makePositiveWidth(anchor.inradius, kIllustrativeWallFadeRatio);
     const float framingWallFadeWidth =
         makePositiveWidth(anchor.inradius, kIllustrativeFramingWallFadeRatio);
@@ -6502,7 +6386,8 @@ FogViewState buildFogViewSetup(
     pp::BoundaryFogPolicy policy(std::move(boundaryPolygon), viewConfig, wallFadeWidth);
 
     const bool isWallContactMode = isWallContactFogView(mode);
-    double pitchDownDeg = isWallContactMode
+    const bool useOpenSelection = usesOpenWallSelection(mode);
+    double pitchDownDeg = (isWallContactMode || useOpenSelection)
         ? kEdgePitchDownDeg
         : kInteriorPitchDownDeg;
     const double aspect = static_cast<double>(width) / static_cast<double>(height);
@@ -6516,6 +6401,7 @@ FogViewState buildFogViewSetup(
     double boundaryHitZ = static_cast<double>(anchor.closestBoundary.y);
     std::optional<BoundaryWallEdgeInfo> wallEdge;
     std::optional<pp::detail::open_wall::OpenWallSelection> openWallSelection;
+    std::optional<MatchedInteriorProof> matchedProof;
     std::optional<OuterGroundCutoffResult> precomputedOuterCutoff;
     if (mode == FogViewMode::Edge) {
         wallEdge = selectBoundaryWallEdge(
@@ -6543,7 +6429,7 @@ FogViewState buildFogViewSetup(
         }
         boundaryHitX = static_cast<double>(camXZ.x);
         boundaryHitZ = static_cast<double>(camXZ.y);
-    } else if (isOpenFogView(mode)) {
+    } else if (useOpenSelection) {
         if (usedStillBoundaryFallback || !reconstructedWallFaces || reconstructedWallFaces->empty()) {
             std::ostringstream oss;
             oss << "--fog-view " << fogViewModeLabel(mode)
@@ -6573,16 +6459,19 @@ FogViewState buildFogViewSetup(
                 wallFadeWidth);
         }
 
-        // Preserve identical open-wall camera selection regardless of TOD by selecting the
-        // winning wall sample under default noon stock fog when provided (e.g. --fog-view dawn),
-        // then evaluating final field/seam metrics under the active TOD renderPolicy.
+        // Preserve identical fog2071 noon open-wall camera selection across mandatory clamped
+        // wall fog, alternate TOD modes (e.g. --fog-view dawn), and --fog-view matched by
+        // running open selection under raw noon stock fog while evaluating final field/seam
+        // metrics and rendering under the clamped mandatory renderPolicy.
         std::optional<pp::BoundaryFogPolicy> selectionPolicyStorage;
         std::optional<pp::BoundaryFogPolicy> selectionOuterPolicyStorage;
-        if (openCameraSelectionStockFog != nullptr) {
+        const ResolvedStockZoneFog& selStockFog =
+            (openCameraSelectionStockFog != nullptr) ? *openCameraSelectionStockFog : stockFog;
+        if (openCameraSelectionStockFog != nullptr || (stockFog.resolved && wallFogClamped)) {
             pp::BoundaryViewFogConfig selViewConfig = viewConfig;
-            if (openCameraSelectionStockFog->resolved) {
-                selViewConfig.original = openCameraSelectionStockFog->originalRange;
-                selViewConfig.color = openCameraSelectionStockFog->evaluation.fog.color;
+            if (selStockFog.resolved) {
+                selViewConfig.original = selStockFog.originalRange;
+                selViewConfig.color = selStockFog.evaluation.fog.color;
                 selViewConfig.farClipConstraint =
                     pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
             } else {
@@ -6633,7 +6522,6 @@ FogViewState buildFogViewSetup(
         };
         openWallSelection = pp::detail::open_wall::selectOpenWallCamera(openInput);
 
-        camXZ = openWallSelection->wallCamera.eye;
         const double rawOutX = static_cast<double>(openWallSelection->wallCamera.outward.x);
         const double rawOutZ = static_cast<double>(openWallSelection->wallCamera.outward.y);
         const double rawOutLen = std::hypot(rawOutX, rawOutZ);
@@ -6643,41 +6531,73 @@ FogViewState buildFogViewSetup(
         edgeOutwardZ = rawOutZ / rawOutLen;
         viewDirX = edgeOutwardX;
         viewDirZ = edgeOutwardZ;
-        boundaryHitX = static_cast<double>(camXZ.x);
-        boundaryHitZ = static_cast<double>(camXZ.y);
 
-        BoundaryWallEdgeInfo openEdgeInfo{};
-        openEdgeInfo.edgeIndex = openWallSelection->edgeIndex;
-        openEdgeInfo.usesMeasuredOpenStripContact = false;
-        openEdgeInfo.wallCamera = openWallSelection->wallCamera;
-        openEdgeInfo.edgeLength = openWallSelection->edgeLength;
-        openEdgeInfo.outwardOpenToInfinity = openWallSelection->outwardOpenToInfinity;
-        openEdgeInfo.outwardPolygonClearance = openWallSelection->outwardPolygonClearance;
-        openEdgeInfo.outerFrustumOpenToInfinity =
-            (openWallSelection->fieldEval.seams.playableWallCrossCols == 0u);
-        openEdgeInfo.outerFrustumClearance = openWallSelection->outwardPolygonClearance;
-        openEdgeInfo.inwardPolygonDepth = openWallSelection->inwardPolygonDepth;
-        openEdgeInfo.verifiedInwardProbeX = openWallSelection->verifiedInwardProbeX;
-        openEdgeInfo.verifiedInwardProbeZ = openWallSelection->verifiedInwardProbeZ;
-        openEdgeInfo.groundY = openWallSelection->groundY;
-        openEdgeInfo.eyeY = openWallSelection->eyeY;
-        openEdgeInfo.headingX = edgeOutwardX;
-        openEdgeInfo.headingZ = edgeOutwardZ;
-        openEdgeInfo.headingYawOffNormalDeg = 0.0;
-        openEdgeInfo.headingOutwardDot = 1.0;
-        openEdgeInfo.pitchDownDeg = kEdgePitchDownDeg;
-        openEdgeInfo.backingKind = EdgeWallBackingKind::MeshVerticalLoop;
-        openEdgeInfo.framingKind = EdgeFramingKind::OpenWallStraightOutward;
-        openEdgeInfo.realWallBacked = openWallSelection->wallBacking.eyeBackedByWall;
-        openEdgeInfo.meshVerticalWallFaces = openWallSelection->meshVerticalWallFaces;
-        openEdgeInfo.representableWallBackedEdges = openWallSelection->sectionsSampled;
-        openEdgeInfo.validOutwardWallBackedEdges = openWallSelection->wallBackedSamples;
-        openEdgeInfo.edgeWallFaceCount = openWallSelection->wallBacking.wallFaceCount;
-        openEdgeInfo.edgeWallCoverage = openWallSelection->wallBacking.wallCoverageRatio;
-        openEdgeInfo.totalEdges = openWallSelection->totalEdges;
-        openEdgeInfo.representableEdges = openWallSelection->sectionsSampled;
-        openEdgeInfo.validOutwardEdges = openWallSelection->wallBackedSamples;
-        wallEdge = openEdgeInfo;
+        if (mode == FogViewMode::Matched) {
+            camXZ = anchor.deepestPoint;
+            const std::optional<double> wallHitDist = computeRayPolygonHitDistanceFromEdge(
+                meshBoundary.polygon,
+                meshBoundary.polygon.size(),
+                static_cast<double>(camXZ.x),
+                static_cast<double>(camXZ.y),
+                viewDirX,
+                viewDirZ);
+            const double distToWall =
+                (wallHitDist.has_value() && std::isfinite(*wallHitDist) && *wallHitDist > 0.0)
+                    ? *wallHitDist
+                    : anchor.inradius;
+            boundaryHitX = static_cast<double>(camXZ.x) + distToWall * viewDirX;
+            boundaryHitZ = static_cast<double>(camXZ.y) + distToWall * viewDirZ;
+
+            MatchedInteriorProof proof{};
+            proof.openEdgeIndex = openWallSelection->edgeIndex;
+            proof.openSampleIndex = openWallSelection->sampleIndexOnEdge;
+            proof.openEdgeFrac = openWallSelection->edgeFrac;
+            proof.openEyeXZ = openWallSelection->wallCamera.eye;
+            proof.openHeadingX = edgeOutwardX;
+            proof.openHeadingZ = edgeOutwardZ;
+            proof.openPitchDownDeg = kEdgePitchDownDeg;
+            proof.openFovYDeg = kFogViewFovYDeg;
+            proof.distToBoundaryAlongHeading = distToWall;
+            matchedProof = proof;
+            openWallSelection.reset();
+        } else {
+            camXZ = openWallSelection->wallCamera.eye;
+            boundaryHitX = static_cast<double>(camXZ.x);
+            boundaryHitZ = static_cast<double>(camXZ.y);
+
+            BoundaryWallEdgeInfo openEdgeInfo{};
+            openEdgeInfo.edgeIndex = openWallSelection->edgeIndex;
+            openEdgeInfo.usesMeasuredOpenStripContact = false;
+            openEdgeInfo.wallCamera = openWallSelection->wallCamera;
+            openEdgeInfo.edgeLength = openWallSelection->edgeLength;
+            openEdgeInfo.outwardOpenToInfinity = openWallSelection->outwardOpenToInfinity;
+            openEdgeInfo.outwardPolygonClearance = openWallSelection->outwardPolygonClearance;
+            openEdgeInfo.outerFrustumOpenToInfinity =
+                (openWallSelection->fieldEval.seams.playableWallCrossCols == 0u);
+            openEdgeInfo.outerFrustumClearance = openWallSelection->outwardPolygonClearance;
+            openEdgeInfo.inwardPolygonDepth = openWallSelection->inwardPolygonDepth;
+            openEdgeInfo.verifiedInwardProbeX = openWallSelection->verifiedInwardProbeX;
+            openEdgeInfo.verifiedInwardProbeZ = openWallSelection->verifiedInwardProbeZ;
+            openEdgeInfo.groundY = openWallSelection->groundY;
+            openEdgeInfo.eyeY = openWallSelection->eyeY;
+            openEdgeInfo.headingX = edgeOutwardX;
+            openEdgeInfo.headingZ = edgeOutwardZ;
+            openEdgeInfo.headingYawOffNormalDeg = 0.0;
+            openEdgeInfo.headingOutwardDot = 1.0;
+            openEdgeInfo.pitchDownDeg = kEdgePitchDownDeg;
+            openEdgeInfo.backingKind = EdgeWallBackingKind::MeshVerticalLoop;
+            openEdgeInfo.framingKind = EdgeFramingKind::OpenWallStraightOutward;
+            openEdgeInfo.realWallBacked = openWallSelection->wallBacking.eyeBackedByWall;
+            openEdgeInfo.meshVerticalWallFaces = openWallSelection->meshVerticalWallFaces;
+            openEdgeInfo.representableWallBackedEdges = openWallSelection->sectionsSampled;
+            openEdgeInfo.validOutwardWallBackedEdges = openWallSelection->wallBackedSamples;
+            openEdgeInfo.edgeWallFaceCount = openWallSelection->wallBacking.wallFaceCount;
+            openEdgeInfo.edgeWallCoverage = openWallSelection->wallBacking.wallCoverageRatio;
+            openEdgeInfo.totalEdges = openWallSelection->totalEdges;
+            openEdgeInfo.representableEdges = openWallSelection->sectionsSampled;
+            openEdgeInfo.validOutwardEdges = openWallSelection->wallBackedSamples;
+            wallEdge = openEdgeInfo;
+        }
     }
 
     const pp::BoundaryDistanceSample camDistSample = policy.measureDistance(camXZ);
@@ -6687,6 +6607,19 @@ FogViewState buildFogViewSetup(
         pp::require(camDistSample.region == pp::BoundaryRegion::Interior &&
                     viewFog.region == pp::BoundaryRegion::Interior,
                     "fog-view camera failed strict interior placement check");
+        if (mode == FogViewMode::Matched) {
+            const auto& cfg = policy.viewConfig();
+            pp::require(
+                viewFog.boundaryDistance >= cfg.blendWidth &&
+                viewFog.blendFactor == 1.f &&
+                viewFog.fog.enabled &&
+                viewFog.fog.start == cfg.custom.fogStart &&
+                viewFog.fog.end == cfg.custom.fogEnd &&
+                viewFog.farClip == cfg.custom.farClip &&
+                viewFog.fog.color == cfg.color &&
+                wallAtCam.opacity == 0.f,
+                "matched fog-view camera failed full custom interior verification");
+        }
     } else {
         const auto& cfg = policy.viewConfig();
         const bool allowExteriorStripContact =
@@ -6863,6 +6796,78 @@ FogViewState buildFogViewSetup(
     cam.azimuthDeg = azimuthDeg;
     cam.fovYDeg = kFogViewFovYDeg;
 
+    if (matchedProof.has_value()) {
+        const double openPitchRad = kEdgePitchDownDeg * kPi / 180.0;
+        const Vec3d openLookVec = normalize3(
+            Vec3d{
+                matchedProof->openHeadingX * std::cos(openPitchRad),
+                -std::sin(openPitchRad),
+                matchedProof->openHeadingZ * std::cos(openPitchRad),
+            },
+            Vec3d{0.0, -0.07, 1.0});
+        const pp::Point openLookDirF{
+            static_cast<float>(openLookVec.x),
+            static_cast<float>(openLookVec.y),
+            static_cast<float>(openLookVec.z),
+        };
+        double openAzimDeg =
+            std::atan2(matchedProof->openHeadingX, matchedProof->openHeadingZ) * 180.0 / kPi;
+        if (openAzimDeg < 0.0) {
+            openAzimDeg += 360.0;
+        }
+        const double openFovYRadD = kFogViewFovYDeg * kPi / 180.0;
+        const float openFovYRadF = static_cast<float>(openFovYRadD);
+        const double openHorizonY =
+            0.5 + 0.5 * std::tan(-openPitchRad) / std::tan(0.5 * openFovYRadD);
+
+        const double matchedHorizLen = std::hypot(cam.basisForward.x, cam.basisForward.z);
+        const double matchedHeadX =
+            (matchedHorizLen > 1e-12) ? (cam.basisForward.x / matchedHorizLen) : viewDirX;
+        const double matchedHeadZ =
+            (matchedHorizLen > 1e-12) ? (cam.basisForward.z / matchedHorizLen) : viewDirZ;
+        const double headingDot =
+            matchedHeadX * matchedProof->openHeadingX + matchedHeadZ * matchedProof->openHeadingZ;
+
+        const auto& cfg = policy.viewConfig();
+        matchedProof->openLookDir = openLookDirF;
+        matchedProof->openAzimDeg = openAzimDeg;
+        matchedProof->openFovYRad = openFovYRadF;
+        matchedProof->openHorizonY = openHorizonY;
+        matchedProof->matchedHeadingX = matchedHeadX;
+        matchedProof->matchedHeadingZ = matchedHeadZ;
+        matchedProof->headingDot = headingDot;
+        matchedProof->lookDirExact =
+            (cam.pose.lookDirection.x == openLookDirF.x &&
+             cam.pose.lookDirection.y == openLookDirF.y &&
+             cam.pose.lookDirection.z == openLookDirF.z);
+        matchedProof->azimExact = (cam.azimuthDeg == openAzimDeg);
+        matchedProof->pitchExact = (cam.elevationDeg == kEdgePitchDownDeg);
+        matchedProof->fovExact =
+            (cam.fovYDeg == kFogViewFovYDeg && cam.perspective.verticalFovRadians == openFovYRadF);
+        matchedProof->horizonExact = (horizonYD == openHorizonY);
+        matchedProof->fullCustomInterior =
+            (camDistSample.region == pp::BoundaryRegion::Interior &&
+             viewFog.region == pp::BoundaryRegion::Interior &&
+             viewFog.boundaryDistance >= cfg.blendWidth &&
+             viewFog.blendFactor == 1.f &&
+             viewFog.fog.enabled &&
+             viewFog.fog.start == cfg.custom.fogStart &&
+             viewFog.fog.end == cfg.custom.fogEnd &&
+             viewFog.farClip == cfg.custom.farClip &&
+             viewFog.fog.color == cfg.color &&
+             wallAtCam.opacity == 0.f);
+        pp::require(
+            matchedProof->lookDirExact &&
+            matchedProof->azimExact &&
+            matchedProof->pitchExact &&
+            matchedProof->fovExact &&
+            matchedProof->horizonExact &&
+            matchedProof->fullCustomInterior &&
+            std::isfinite(headingDot) &&
+            headingDot > 0.999999,
+            "matched fog-view failed exact open heading/pitch/FOV or full custom interior proof");
+    }
+
     double minNdcX = std::numeric_limits<double>::infinity();
     double maxNdcX = -std::numeric_limits<double>::infinity();
     double minNdcY = std::numeric_limits<double>::infinity();
@@ -6945,6 +6950,8 @@ FogViewState buildFogViewSetup(
             pp::d3d11::resolveBoundaryFarClipGuard(
                 farClipGuard, viewFog.farClip, viewFog.fog.end, resolvedGuard),
             "failed to resolve additive far-clip seam guard for --fog-view guarded");
+        pp::require(!resolvedGuard.active,
+                    "additive far-clip seam guard must remain inactive under mandatory wall fog");
     }
 
     outCamera = cam;
@@ -6956,6 +6963,7 @@ FogViewState buildFogViewSetup(
         outerCameraDist,
         outerWallAtCam.opacity,
         stockFog,
+        wallFogClamped,
         camXZ,
         viewFog,
         wallAtCam.opacity,
@@ -6968,6 +6976,7 @@ FogViewState buildFogViewSetup(
         zoneMap.triangles.size() - uniqueVisibleFaceCount,
         wallEdge,
         std::move(openWallSelection),
+        matchedProof,
         farClipGuardRequested,
         resolvedGuard.active,
         farClipGuard,
@@ -7441,7 +7450,7 @@ int main(int argc, char** argv) {
         std::optional<FogViewState> fogViewState;
         if (useFogView) {
             const StockTodPolicy todPolicy = isDawnFogView(opts.fogView)
-                ? StockTodPolicy::StockDawnTransition
+                ? StockTodPolicy::OfflineDawn
                 : StockTodPolicy::OfflineNoon;
             const ResolvedStockZoneFog stockFog =
                 resolveStockZoneFog(zoneMap, catalog, corpus, todPolicy);
@@ -7449,15 +7458,6 @@ int main(int argc, char** argv) {
                 std::cerr << "PreyZoneCapture warning: stock STEX/TOD fog unavailable ("
                           << stockFog.fallbackReason
                           << "); falling back to illustrative scale-relative fog\n";
-            } else if (isDawnFogView(opts.fogView) && !stockFog.dawnTransitionBelowFarAvailable) {
-                std::cerr << "PreyZoneCapture note: --fog-view " << fogViewModeLabel(opts.fogView)
-                          << " found no authentic stock night->dawn transition with fogEnd < "
-                          << stockFog.selectedHuntFarClip.rawMapDistance
-                          << "; using authentic TOD " << stockFog.todHhMmSs
-                          << " (" << stockFog.timeOfDaySeconds << "s, "
-                          << stockFog.primarySkyboxStem << ", fogEnd="
-                          << stockFog.evaluation.fog.end << "): "
-                          << stockFog.dawnTransitionNote << "\n";
             }
             std::optional<ResolvedStockZoneFog> noonCameraSelectionFog;
             if (opts.fogView == FogViewMode::Dawn) {
@@ -7668,10 +7668,10 @@ int main(int argc, char** argv) {
 
             // Terrain submission uses the outer physical ground cutoff polygon while preserving
             // the exact active distance fog and far clip resolved from the playable wall policy.
-            // In --fog-view guarded only, enable the opt-in D3D11 far-clip seam guard (active
-            // strictly when stock farClip < fogEnd).
+            // Mandatory playable wall fog already guarantees fogEnd <= farClip across every TOD
+            // and view setting, so no additive far-clip seam guard is needed.
             passTarget.boundaryFog = &fogViewState->outerGroundPolicy;
-            passTarget.farClipGuard = fogViewState->farClipGuard;
+            passTarget.farClipGuard = pp::d3d11::BoundaryFarClipGuard{};
         }
 
         std::size_t batchesResolved = 0u;
@@ -8147,29 +8147,34 @@ int main(int argc, char** argv) {
             const float blendFactor = fogViewState->viewFog.blendFactor;
             const bool atExactOrigRange = sf.resolved && (blendFactor == 0.f);
             const bool atPureCustomRange = (blendFactor == 1.f);
+            const bool wallFogClamped = fogViewState->wallFogClamped;
+            const float farClipFogOpacity = pp::evaluateLinearFogOpacity(
+                fogViewState->viewFog.fog, fogViewState->viewFog.farClip);
             const char* colorSource = sf.resolved ? "stock_stex_tod" : "illustrative_palette";
             const char* origRangeSource = !sf.resolved
                 ? "illustrative_scale_relative"
-                : "stock_stex_tod_and_hunt_ui_high_far";
+                : (wallFogClamped
+                       ? "stock_stex_tod_clamped_to_hunt_ui_high_far"
+                       : "stock_stex_tod_and_hunt_ui_high_far");
             const char* customRangeSource = "illustrative_scale_relative";
             const char* activeRangeSource = !sf.resolved
                 ? "illustrative_scale_relative"
                 : (atExactOrigRange
-                       ? (fogViewState->farClipGuardActive
-                              ? "stock_stex_tod_and_hunt_ui_high_far_with_additive_d3d11_seam_guard"
-                              : origRangeSource)
+                       ? origRangeSource
                        : (atPureCustomRange
                               ? "illustrative_custom_range_with_stock_stex_color"
-                              : "blended_stock_orig_and_illustrative_custom"));
+                              : (wallFogClamped
+                                     ? "blended_clamped_wall_orig_and_illustrative_custom"
+                                     : "blended_stock_orig_and_illustrative_custom")));
             const char* compositionScope = !sf.resolved
                 ? "offline_static_png_approximation_not_authentic_walls"
-                : (isInteriorFogView(opts.fogView)
-                       ? "offline_static_png_illustrative_interior_distances_with_stock_stex_color"
-                       : (isGuardedFogView(opts.fogView)
-                              ? (fogViewState->farClipGuardActive
-                                     ? "offline_static_png_stock_stex_fog_plus_additive_d3d11_far_clip_seam_guard"
-                                     : "offline_static_png_stock_stex_fog_and_outer_ground_cutoff_guard_inactive_far_ge_fog_end")
-                              : "offline_static_png_stock_stex_fog_and_outer_ground_cutoff"));
+                : (opts.fogView == FogViewMode::Matched
+                       ? "offline_static_png_matched_midmap_custom_interior_with_stock_stex_color"
+                       : (isInteriorFogView(opts.fogView)
+                              ? "offline_static_png_illustrative_interior_distances_with_stock_stex_color"
+                              : (wallFogClamped
+                                     ? "offline_static_png_mandatory_clamped_wall_fog_and_outer_ground_cutoff"
+                                     : "offline_static_png_stock_stex_fog_and_outer_ground_cutoff")));
             std::cout << std::setprecision(4);
             std::cout << "fog_view"
                       << " mode=" << fogViewModeLabel(opts.fogView)
@@ -8181,6 +8186,8 @@ int main(int argc, char** argv) {
                       << " orig_range_source=" << origRangeSource
                       << " custom_range_source=" << customRangeSource
                       << " active_range_source=" << activeRangeSource
+                      << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
+                      << " far_clip_fog_opacity=" << farClipFogOpacity
                       << " polygon_vertices=" << fogViewState->policy.polygon().vertices().size()
                       << " polygon_signed_area=" << fogViewState->policy.polygon().signedArea()
                       << " outer_cutoff_separated=" << (fogViewState->outerCutoffSeparated ? 1 : 0)
@@ -8218,13 +8225,8 @@ int main(int argc, char** argv) {
                           << " tod_seconds=" << sf.timeOfDaySeconds
                           << " tod_hhmmss=" << sf.todHhMmSs
                           << " tod_selection_mode=" << sf.todSelectionMode
-                          << " tod_seconds_verified=0";
-                if (sf.dawnTransitionRequested) {
-                    std::cout << " dawn_transition_below_far_available="
-                              << (sf.dawnTransitionBelowFarAvailable ? 1 : 0)
-                              << " dawn_transition_note=\"" << sf.dawnTransitionNote << "\"";
-                }
-                std::cout << " primary_slot=" << static_cast<unsigned>(sf.evaluation.selection.primarySlot)
+                          << " tod_seconds_verified=0"
+                          << " primary_slot=" << static_cast<unsigned>(sf.evaluation.selection.primarySlot)
                           << " primary_skybox=\"" << sf.primarySkyboxStem << "\""
                           << " primary_top_stx=\"" << sf.primaryTopStxFilename << "\""
                           << " secondary_slot=" << static_cast<unsigned>(sf.evaluation.selection.secondarySlot)
@@ -8268,6 +8270,9 @@ int main(int argc, char** argv) {
                           << " hunt_default_far_raw=" << sf.defaultHuntFarClip.rawMapDistance
                           << " far_clip_below_fog_end=" << (sf.farClipBelowFogEnd ? 1 : 0)
                           << " far_clip_clamped_to_fog_end=" << (sf.farClipClampedToFogEnd ? 1 : 0)
+                          << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
+                          << " clamped_wall_range_raw=(" << cfg.original.fogStart << ","
+                          << cfg.original.fogEnd << "," << cfg.original.farClip << ")"
                           << " color_scale=(" << sf.multipliers.colorScale[0] << ","
                           << sf.multipliers.colorScale[1] << "," << sf.multipliers.colorScale[2] << ")"
                           << " color_scale_cluster5_verified=1"
@@ -8291,11 +8296,11 @@ int main(int argc, char** argv) {
                           << "(" << sf.todHhMmSs << "," << sf.todSelectionMode << "),"
                           << "txt_rsfog_enable_dword(ebx_before_0x0052DE00_uncaptured),"
                           << "sky_zenith(illustrative)";
+                if (wallFogClamped) {
+                    std::cout << ",mandatory_playable_wall_fog_clamp(fog_end_clamped_to_far_clip)";
+                }
                 if (!atExactOrigRange) {
                     std::cout << ",interior_custom_range(illustrative_scale_relative_inradius)";
-                }
-                if (fogViewState->farClipGuardActive) {
-                    std::cout << ",additive_d3d11_far_clip_seam_guard(non_stock_protective_fade_before_clip)";
                 }
                 std::cout << "\"\n";
             } else {
@@ -8383,11 +8388,50 @@ int main(int argc, char** argv) {
                       << " custom_range_source=" << customRangeSource
                       << " active_range_source=" << activeRangeSource
                       << " sky_zenith_source=illustrative"
-                      << " orig_range=(" << cfg.original.fogStart << "," << cfg.original.fogEnd << "," << cfg.original.farClip << ")"
+                      << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
+                      << " far_clip_fog_opacity=" << farClipFogOpacity;
+            if (sf.resolved) {
+                std::cout << " raw_stock_orig_range=(" << sf.originalRange.fogStart << ","
+                          << sf.originalRange.fogEnd << "," << sf.originalRange.farClip << ")";
+            }
+            std::cout << " orig_range=(" << cfg.original.fogStart << "," << cfg.original.fogEnd << "," << cfg.original.farClip << ")"
                       << " custom_range=(" << cfg.custom.fogStart << "," << cfg.custom.fogEnd << "," << cfg.custom.farClip << ")"
                       << " active_range=(" << fogViewState->viewFog.fog.start << "," << fogViewState->viewFog.fog.end << "," << fogViewState->viewFog.farClip << ")"
                       << " fog_rgb=(" << fogViewState->viewFog.fog.color[0] << "," << fogViewState->viewFog.fog.color[1] << "," << fogViewState->viewFog.fog.color[2] << ")"
                       << " sky_zenith_rgb=(" << kIllustrativeSkyZenith[0] << "," << kIllustrativeSkyZenith[1] << "," << kIllustrativeSkyZenith[2] << ")\n";
+
+            if (fogViewState->matchedProof.has_value()) {
+                const auto& mp = *fogViewState->matchedProof;
+                std::cout << "matched_interior_proof"
+                          << " open_selection=selectOpenWallCamera"
+                          << " open_edge_index=" << mp.openEdgeIndex
+                          << " open_sample_index=" << mp.openSampleIndex
+                          << " open_edge_frac=" << mp.openEdgeFrac
+                          << " open_eye_xz=(" << mp.openEyeXZ.x << "," << mp.openEyeXZ.y << ")"
+                          << " open_heading_xz=(" << mp.openHeadingX << "," << mp.openHeadingZ << ")"
+                          << " matched_eye_xz=(" << fogViewState->cameraXZ.x << "," << fogViewState->cameraXZ.y << ")"
+                          << " matched_heading_xz=(" << mp.matchedHeadingX << "," << mp.matchedHeadingZ << ")"
+                          << " heading_dot=" << mp.headingDot
+                          << " open_look_dir=(" << mp.openLookDir.x << "," << mp.openLookDir.y << "," << mp.openLookDir.z << ")"
+                          << " matched_look_dir=(" << camera.pose.lookDirection.x << "," << camera.pose.lookDirection.y << "," << camera.pose.lookDirection.z << ")"
+                          << " open_azim_deg=" << mp.openAzimDeg
+                          << " matched_azim_deg=" << camera.azimuthDeg
+                          << " open_pitch_down_deg=" << mp.openPitchDownDeg
+                          << " matched_pitch_down_deg=" << camera.elevationDeg
+                          << " open_fov_y_deg=" << mp.openFovYDeg
+                          << " matched_fov_y_deg=" << camera.fovYDeg
+                          << " open_horizon_y=" << mp.openHorizonY
+                          << " matched_horizon_y=" << fogViewState->horizonY
+                          << " look_dir_exact=" << (mp.lookDirExact ? 1 : 0)
+                          << " azim_exact=" << (mp.azimExact ? 1 : 0)
+                          << " pitch_exact=" << (mp.pitchExact ? 1 : 0)
+                          << " fov_exact=" << (mp.fovExact ? 1 : 0)
+                          << " horizon_exact=" << (mp.horizonExact ? 1 : 0)
+                          << " full_custom_interior=" << (mp.fullCustomInterior ? 1 : 0)
+                          << " midmap_boundary_dist=" << fogViewState->viewFog.boundaryDistance
+                          << " blend_width=" << cfg.blendWidth
+                          << " dist_to_wall_along_heading=" << mp.distToBoundaryAlongHeading << "\n";
+            }
 
             if (fogViewState->farClipGuardRequested) {
                 const float stockOpacityAtFar = pp::evaluateLinearFogOpacity(
@@ -8414,7 +8458,8 @@ int main(int argc, char** argv) {
                           << " guard_end=" << fogViewState->farClipGuardEnd
                           << " guard_blend_curve=\"lerp(stock_linear_fog,1,smootherstep01)\""
                           << " guarded_fog_opacity_at_far_clip=" << guardedOpacityAtFar
-                          << " stock_params_preserved=1"
+                          << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
+                          << " stock_params_preserved=" << (wallFogClamped ? 0 : 1)
                           << " custom_interior_preserved=1"
                           << " camera_unchanged_vs_open=1\n";
             }

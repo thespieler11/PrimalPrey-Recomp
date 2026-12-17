@@ -1531,6 +1531,323 @@ void testStockHighFarBelowFogEndAndSmoothTransition() {
     PP_REQUIRE(bothBelowIn.fog.end == 125.f && bothBelowIn.farClip == 100.f);
 }
 
+void testClampBoundaryFogRangeAndSmoothTransition() {
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    const std::array<float, 3> stockDayColor{188.f / 255.f, 246.f / 255.f, 255.f / 255.f};
+    const std::array<float, 3> stockDay2Color{215.f / 255.f, 179.f / 255.f, 59.f / 255.f};
+    const pp::BoundaryFogRange extendedInterior{200.f, 400.f, 600.f};
+    const float blendWidth = 200.f;
+    const float wallWidth = 40.f;
+
+    // Stock Hunt far-clip values in raw map units (scaled / 16):
+    // UI LOW (landpop=8, span=20): 1151/16 = 71.9375
+    // UI HIGH (landpop=18, span=22): 1267/16 = 79.1875
+    // Intermediate (landpop=100, span=31): 1785/16 = 111.5625
+    // Full-byte (landpop=255, span=50): 2879/16 = 179.9375
+    // SHOT override (span=200): 11519/16 = 719.9375
+    constexpr float kUiLowRaw = 71.9375f;
+    constexpr float kUiHighRaw = 79.1875f;
+    constexpr float kMidLandpopRaw = 111.5625f;
+    constexpr float kFullByteRaw = 179.9375f;
+    constexpr float kShotRaw = 719.9375f;
+
+    auto verifyClampedCase = [&](const pp::BoundaryFogRange& input,
+                                 const pp::BoundaryFogRange& expected) {
+        const pp::BoundaryFogRange clamped = pp::clampBoundaryFogRange(input);
+        pp::validateBoundaryFogRange(clamped);
+        PP_REQUIRE(clamped.fogStart == expected.fogStart);
+        PP_REQUIRE(clamped.fogEnd == expected.fogEnd);
+        PP_REQUIRE(clamped.farClip == expected.farClip);
+        PP_REQUIRE(clamped.fogEnd <= clamped.farClip);
+        if (expected.fogStart == 0.f) {
+            PP_REQUIRE(!std::signbit(clamped.fogStart));
+        }
+
+        // Idempotence: clamping an already-clamped range returns the exact same values.
+        const pp::BoundaryFogRange twice = pp::clampBoundaryFogRange(clamped);
+        PP_REQUIRE(twice.fogStart == clamped.fogStart);
+        PP_REQUIRE(twice.fogEnd == clamped.fogEnd);
+        PP_REQUIRE(twice.farClip == clamped.farClip);
+
+        // Full linear fog density is guaranteed at farClip.
+        const pp::FogParams fog{true, clamped.fogStart, clamped.fogEnd, stockDayColor};
+        pp::validateFog(fog);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(fog, clamped.fogStart) == 0.f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(fog, clamped.fogEnd) == 1.f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(fog, clamped.farClip) == 1.f);
+    };
+
+    // 1. Stock day terrain13 (15.625, 125, 79.1875) clamps fogEnd to farClip while preserving
+    //    fogStart and farClip, reaching full density at clip (unlike raw unclamped stock).
+    {
+        const pp::BoundaryFogRange rawDay13High{15.625f, 125.f, kUiHighRaw};
+        verifyClampedCase(rawDay13High, pp::BoundaryFogRange{15.625f, kUiHighRaw, kUiHighRaw});
+
+        const pp::BoundaryFogRange clamped = pp::clampBoundaryFogRange(rawDay13High);
+        const pp::FogParams clampedFog{true, clamped.fogStart, clamped.fogEnd, stockDayColor};
+        const pp::FogParams rawFog{true, rawDay13High.fogStart, rawDay13High.fogEnd, stockDayColor};
+        const float midpoint = 47.40625f; // exact 0.5 * (15.625 + 79.1875)
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(clampedFog, midpoint) == 0.5f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(clampedFog, kUiHighRaw) == 1.f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(rawFog, kUiHighRaw) < 1.f);
+
+        // Scaled-world units (x16) obey the same clamp-vs-preserve behavior.
+        verifyClampedCase({250.f, 2000.f, 1267.f}, {250.f, 1267.f, 1267.f});
+        verifyClampedCase({250.f, 2000.f, 1151.f}, {250.f, 1151.f, 1151.f});
+        verifyClampedCase({250.f, 2000.f, 2879.f}, {250.f, 2000.f, 2879.f});
+    }
+
+    // 2. Terrain24 shorter stock ranges (dawn2, day2, dusk2, night2, night slot 04) are all
+    //    strictly shorter than every stock Hunt farClip and must be preserved unchanged.
+    {
+        struct StockTodRange {
+            float fogStart;
+            float fogEnd;
+        };
+        const std::array<StockTodRange, 5> terrain24Slots = {{
+            {0.f, 46.875f}, // dawn2  (0..750 scaled)
+            {0.f, 62.5f},   // day2   (0..1000 scaled)
+            {0.f, 62.5f},   // dusk2  (0..1000 scaled)
+            {0.f, 15.625f}, // night2 (0..250 scaled)
+            {0.f, 62.5f},   // night  (0..1000 scaled, slot 04)
+        }};
+        const std::array<float, 5> viewClips = {{
+            kUiLowRaw, kUiHighRaw, kMidLandpopRaw, kFullByteRaw, kShotRaw,
+        }};
+        for (const StockTodRange& slot : terrain24Slots) {
+            for (float clip : viewClips) {
+                const pp::BoundaryFogRange input{slot.fogStart, slot.fogEnd, clip};
+                verifyClampedCase(input, input);
+            }
+        }
+    }
+
+    // 3. Other terrain13 TOD slots (dawn, day, dusk, night) and overlap blend across stock view settings.
+    {
+        // dawn (0..93.75 raw): clamped at UI LOW & HIGH, exact at 93.75, preserved at mid/full-byte/SHOT.
+        verifyClampedCase({0.f, 93.75f, kUiLowRaw}, {0.f, kUiLowRaw, kUiLowRaw});
+        verifyClampedCase({0.f, 93.75f, kUiHighRaw}, {0.f, kUiHighRaw, kUiHighRaw});
+        verifyClampedCase({0.f, 93.75f, 93.75f}, {0.f, 93.75f, 93.75f});
+        verifyClampedCase({0.f, 93.75f, kMidLandpopRaw}, {0.f, 93.75f, kMidLandpopRaw});
+        verifyClampedCase({0.f, 93.75f, kFullByteRaw}, {0.f, 93.75f, kFullByteRaw});
+        verifyClampedCase({0.f, 93.75f, kShotRaw}, {0.f, 93.75f, kShotRaw});
+
+        // day (15.625..125 raw): clamped at UI LOW, UI HIGH, mid; exact at 125; preserved at full-byte/SHOT.
+        verifyClampedCase({15.625f, 125.f, kUiLowRaw}, {15.625f, kUiLowRaw, kUiLowRaw});
+        verifyClampedCase({15.625f, 125.f, kUiHighRaw}, {15.625f, kUiHighRaw, kUiHighRaw});
+        verifyClampedCase({15.625f, 125.f, kMidLandpopRaw}, {15.625f, kMidLandpopRaw, kMidLandpopRaw});
+        verifyClampedCase({15.625f, 125.f, 125.f}, {15.625f, 125.f, 125.f});
+        verifyClampedCase({15.625f, 125.f, kFullByteRaw}, {15.625f, 125.f, kFullByteRaw});
+        verifyClampedCase({15.625f, 125.f, kShotRaw}, {15.625f, 125.f, kShotRaw});
+
+        // dusk (31.25..125 raw): clamped at UI LOW, UI HIGH, mid; preserved at full-byte/SHOT.
+        verifyClampedCase({31.25f, 125.f, kUiLowRaw}, {31.25f, kUiLowRaw, kUiLowRaw});
+        verifyClampedCase({31.25f, 125.f, kUiHighRaw}, {31.25f, kUiHighRaw, kUiHighRaw});
+        verifyClampedCase({31.25f, 125.f, kMidLandpopRaw}, {31.25f, kMidLandpopRaw, kMidLandpopRaw});
+        verifyClampedCase({31.25f, 125.f, kFullByteRaw}, {31.25f, 125.f, kFullByteRaw});
+        verifyClampedCase({31.25f, 125.f, kShotRaw}, {31.25f, 125.f, kShotRaw});
+
+        // night (0..62.5 raw): always shorter than Hunt clips -> preserved.
+        verifyClampedCase({0.f, 62.5f, kUiLowRaw}, {0.f, 62.5f, kUiLowRaw});
+        verifyClampedCase({0.f, 62.5f, kUiHighRaw}, {0.f, 62.5f, kUiHighRaw});
+        verifyClampedCase({0.f, 62.5f, kFullByteRaw}, {0.f, 62.5f, kFullByteRaw});
+
+        // 06:30:00 Cluster 5 overlap blend on cretaceous13 (blendByte = 21, w = 21/255).
+        const double w = 21.0 / 255.0;
+        const float overlapStart = static_cast<float>((250.0 + (0.0 - 250.0) * w) / 16.0);
+        const float overlapEnd = static_cast<float>((2000.0 + (1500.0 - 2000.0) * w) / 16.0);
+        verifyClampedCase({overlapStart, overlapEnd, kUiHighRaw}, {overlapStart, kUiHighRaw, kUiHighRaw});
+        verifyClampedCase({overlapStart, overlapEnd, kFullByteRaw}, {overlapStart, overlapEnd, kFullByteRaw});
+    }
+
+    // 4. Smooth transition from clamped stock terrain13 day range to custom interior range under
+    //    the default AtLeastFogEnd constraint (no AllowStockBelowFogEnd opt-in required).
+    {
+        pp::BoundaryViewFogConfig cfg{};
+        cfg.original = pp::clampBoundaryFogRange(pp::BoundaryFogRange{15.625f, 125.f, kUiHighRaw});
+        cfg.custom = extendedInterior;
+        cfg.color = stockDayColor;
+        cfg.blendWidth = blendWidth;
+        PP_REQUIRE(cfg.farClipConstraint == pp::BoundaryFarClipConstraint::AtLeastFogEnd);
+        pp::validateBoundaryViewFogConfig(cfg);
+
+        const pp::BoundaryFogPolicy policy(square, cfg, wallWidth);
+        PP_REQUIRE(policy.viewConfig().farClipConstraint == pp::BoundaryFarClipConstraint::AtLeastFogEnd);
+
+        // Boundary and exterior lock to exact clamped stock range with full fog density at farClip.
+        const pp::BoundaryWallCamera wallCam = pp::boundaryWallCamera(square.vertices(), 0u);
+        const std::array<pp::BoundaryPoint2D, 4> contactAndExt = {{
+            {-500.f, 0.f},
+            wallCam.eye,
+            {-540.f, 0.f},
+            {600.f, 0.f},
+        }};
+        for (const pp::BoundaryPoint2D& p : contactAndExt) {
+            const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+            pp::validateFog(view.fog);
+            PP_REQUIRE(view.region != pp::BoundaryRegion::Interior);
+            PP_REQUIRE(view.blendFactor == 0.f);
+            PP_REQUIRE(view.fog.start == 15.625f);
+            PP_REQUIRE(view.fog.end == kUiHighRaw);
+            PP_REQUIRE(view.farClip == kUiHighRaw);
+            PP_REQUIRE(pp::evaluateLinearFogOpacity(view.fog, view.farClip) == 1.f);
+            PP_REQUIRE(policy.evaluateCombinedFogOpacity(p, view.farClip, {-420.f, 0.f}) == 1.f);
+            PP_REQUIRE(policy.evaluateWallOpacity(p).opacity == 1.f);
+        }
+
+        // Exact analytical probes at t = 0.25 (d = 50) and t = 0.50 (d = 100).
+        const double w25 = 53.0 / 512.0;
+        const pp::BoundaryViewFogResult v25 = policy.evaluateViewFog({-450.f, 0.f});
+        pp::validateFog(v25.fog);
+        PP_REQUIRE_NEAR(v25.blendFactor, static_cast<float>(w25), 1e-6f);
+        PP_REQUIRE_NEAR(v25.fog.start, static_cast<float>(15.625 + w25 * (200.0 - 15.625)), 1e-4f);
+        PP_REQUIRE_NEAR(v25.fog.end, static_cast<float>(79.1875 + w25 * (400.0 - 79.1875)), 1e-4f);
+        PP_REQUIRE_NEAR(v25.farClip, static_cast<float>(79.1875 + w25 * (600.0 - 79.1875)), 1e-4f);
+        PP_REQUIRE(v25.fog.end < v25.farClip);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(v25.fog, v25.farClip) == 1.f);
+
+        const pp::BoundaryViewFogResult v50 = policy.evaluateViewFog({-400.f, 0.f});
+        pp::validateFog(v50.fog);
+        PP_REQUIRE(v50.blendFactor == 0.5f);
+        PP_REQUIRE(v50.fog.start == 107.8125f);
+        PP_REQUIRE(v50.fog.end == 239.59375f);
+        PP_REQUIRE(v50.farClip == 339.59375f);
+        PP_REQUIRE(v50.fog.end < v50.farClip);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(v50.fog, v50.farClip) == 1.f);
+
+        // Deep interior reaches exact custom range.
+        for (const pp::BoundaryPoint2D& p : std::array<pp::BoundaryPoint2D, 2>{{{-300.f, 0.f}, {0.f, 0.f}}}) {
+            const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+            pp::validateFog(view.fog);
+            PP_REQUIRE(view.blendFactor == 1.f);
+            PP_REQUIRE(view.fog.start == 200.f && view.fog.end == 400.f && view.farClip == 600.f);
+            PP_REQUIRE(pp::evaluateLinearFogOpacity(view.fog, view.farClip) == 1.f);
+            PP_REQUIRE(policy.evaluateWallOpacity(p).opacity == 0.f);
+        }
+
+        // Full inward sweep: monotonicity, fogEnd <= farClip and full density at farClip everywhere,
+        // bounded step slope, and C2 flatness at both transition seams.
+        float prevBlend = -1.f;
+        float prevStart = -1.f;
+        float prevEnd = -1.f;
+        float prevFar = -1.f;
+        for (int i = 0; i <= 260; ++i) {
+            const float x = -520.f + static_cast<float>(i);
+            const pp::BoundaryViewFogResult view = policy.evaluateViewFog({x, 0.f});
+            pp::validateFog(view.fog);
+            PP_REQUIRE(view.fog.start >= 0.f && view.fog.end > view.fog.start && view.fog.end <= view.farClip);
+            PP_REQUIRE(pp::evaluateLinearFogOpacity(view.fog, view.farClip) == 1.f);
+            PP_REQUIRE(view.blendFactor >= prevBlend);
+            PP_REQUIRE(view.fog.start >= prevStart);
+            PP_REQUIRE(view.fog.end >= prevEnd);
+            PP_REQUIRE(view.farClip >= prevFar);
+            if (i > 0) {
+                // Max smootherstep slope: fogEnd <= 1.875*(400-79.1875)/200 = 3.008; farClip <= 4.883.
+                PP_REQUIRE((view.fog.end - prevEnd) <= 3.05f);
+                PP_REQUIRE((view.farClip - prevFar) <= 4.95f);
+            }
+            if (x > -500.f && x < -300.f) {
+                PP_REQUIRE(view.blendFactor > prevBlend);
+                PP_REQUIRE(view.fog.start > prevStart);
+                PP_REQUIRE(view.fog.end > prevEnd);
+                PP_REQUIRE(view.farClip > prevFar);
+                PP_REQUIRE(view.fog.end < view.farClip);
+            }
+            prevBlend = view.blendFactor;
+            prevStart = view.fog.start;
+            prevEnd = view.fog.end;
+            prevFar = view.farClip;
+        }
+
+        // Outward reverse sweep returns monotonically to exact clamped stock {15.625, 79.1875, 79.1875}.
+        prevStart = std::numeric_limits<float>::infinity();
+        prevEnd = std::numeric_limits<float>::infinity();
+        prevFar = std::numeric_limits<float>::infinity();
+        for (int i = 0; i <= 260; ++i) {
+            const float x = -260.f - static_cast<float>(i);
+            const pp::BoundaryViewFogResult view = policy.evaluateViewFog({x, 0.f});
+            PP_REQUIRE(view.fog.start <= prevStart && view.fog.end <= prevEnd && view.farClip <= prevFar);
+            PP_REQUIRE(view.fog.end <= view.farClip);
+            if (x <= -500.f) {
+                PP_REQUIRE(view.fog.start == 15.625f && view.fog.end == kUiHighRaw && view.farClip == kUiHighRaw);
+            }
+            prevStart = view.fog.start;
+            prevEnd = view.fog.end;
+            prevFar = view.farClip;
+        }
+
+        const float h = 2.f;
+        const float endDeltaZero = policy.evaluateViewFog({-500.f + h, 0.f}).fog.end -
+                                   policy.evaluateViewFog({-500.f, 0.f}).fog.end;
+        const float endDeltaMid = policy.evaluateViewFog({-400.f + h, 0.f}).fog.end -
+                                  policy.evaluateViewFog({-400.f, 0.f}).fog.end;
+        const float endDeltaEnd = policy.evaluateViewFog({-300.f, 0.f}).fog.end -
+                                  policy.evaluateViewFog({-300.f - h, 0.f}).fog.end;
+        PP_REQUIRE(endDeltaZero > 0.f && endDeltaEnd > 0.f);
+        PP_REQUIRE(endDeltaZero < 0.05f * endDeltaMid);
+        PP_REQUIRE(endDeltaEnd < 0.05f * endDeltaMid);
+    }
+
+    // 5. Smooth transition for preserved shorter terrain24 day2 range (0, 62.5, 79.1875) -> custom.
+    {
+        pp::BoundaryViewFogConfig cfg24{};
+        cfg24.original = pp::clampBoundaryFogRange(pp::BoundaryFogRange{0.f, 62.5f, kUiHighRaw});
+        cfg24.custom = extendedInterior;
+        cfg24.color = stockDay2Color;
+        cfg24.blendWidth = blendWidth;
+        const pp::BoundaryFogPolicy policy24(square, cfg24, wallWidth);
+
+        const pp::BoundaryViewFogResult atBoundary = policy24.evaluateViewFog({-500.f, 0.f});
+        const pp::BoundaryViewFogResult atMid = policy24.evaluateViewFog({-400.f, 0.f});
+        const pp::BoundaryViewFogResult atInterior = policy24.evaluateViewFog({0.f, 0.f});
+        PP_REQUIRE(atBoundary.fog.start == 0.f && atBoundary.fog.end == 62.5f && atBoundary.farClip == kUiHighRaw);
+        PP_REQUIRE(atMid.fog.start == 100.f && atMid.fog.end == 231.25f && atMid.farClip == 339.59375f);
+        PP_REQUIRE(atInterior.fog.start == 200.f && atInterior.fog.end == 400.f && atInterior.farClip == 600.f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(atBoundary.fog, atBoundary.farClip) == 1.f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(atMid.fog, atMid.farClip) == 1.f);
+        PP_REQUIRE(pp::evaluateLinearFogOpacity(atInterior.fog, atInterior.farClip) == 1.f);
+    }
+
+    // 6. Invalid inputs rejected cleanly with std::invalid_argument.
+    {
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{qnan, 125.f, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{15.625f, qnan, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{15.625f, 125.f, qnan})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{inf, 125.f, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{15.625f, inf, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{15.625f, 125.f, inf})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{15.625f, 125.f, -inf})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{-1.f, 125.f, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{50.f, 50.f, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{80.f, 50.f, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{0.f, 1e-40f, kUiHighRaw})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{0.f, 125.f, 0.f})));
+        PP_REQUIRE_THROWS(static_cast<void>(pp::clampBoundaryFogRange(pp::BoundaryFogRange{0.f, 125.f, -10.f})));
+
+        // Degenerate farClip <= fogStart must either fail closed with std::invalid_argument or
+        // produce a strictly valid AtLeastFogEnd range preserving farClip with full density at clip.
+        for (const pp::BoundaryFogRange& tightClip : std::array<pp::BoundaryFogRange, 2>{{
+                 {31.25f, 125.f, 31.25f},
+                 {31.25f, 125.f, 10.f},
+             }}) {
+            try {
+                const pp::BoundaryFogRange clamped = pp::clampBoundaryFogRange(tightClip);
+                pp::validateBoundaryFogRange(clamped);
+                PP_REQUIRE(clamped.farClip == tightClip.farClip);
+                PP_REQUIRE(clamped.fogEnd == clamped.farClip);
+                PP_REQUIRE(clamped.fogStart >= 0.f && clamped.fogStart < clamped.fogEnd);
+                const pp::FogParams fog{true, clamped.fogStart, clamped.fogEnd, stockDayColor};
+                PP_REQUIRE(pp::evaluateLinearFogOpacity(fog, clamped.farClip) == 1.f);
+            } catch (const std::invalid_argument&) {
+                // Fail-closed rejection is valid when clamping fogEnd to farClip leaves fogStart >= fogEnd.
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1545,6 +1862,7 @@ int main() {
         testNumericalRobustnessRegressions();
         testBoundaryWallCamera();
         testStockHighFarBelowFogEndAndSmoothTransition();
+        testClampBoundaryFogRangeAndSmoothTransition();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;
