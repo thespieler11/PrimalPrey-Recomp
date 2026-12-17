@@ -44,8 +44,7 @@ std::array<float, 3> decodeScaledRgb(const std::array<std::uint8_t, 3>& rgb) noe
     };
 }
 
-float finiteBinary32(Reader& r, const char* msg) {
-    const std::uint32_t bits = r.get<std::uint32_t>();
+float decodeFiniteBinary32(std::uint32_t bits, const char* msg) {
     require((bits & 0x7F800000u) != 0x7F800000u, msg);
     float value = 0.f;
     std::memcpy(&value, &bits, sizeof value);
@@ -53,19 +52,14 @@ float finiteBinary32(Reader& r, const char* msg) {
     return value;
 }
 
+float finiteBinary32(Reader& r, const char* msg) {
+    return decodeFiniteBinary32(r.get<std::uint32_t>(), msg);
+}
+
 unsigned boundedCount(Reader& r, std::size_t stride) {
     const unsigned n = r.dword();
     require(n <= (r.bytes.size() - r.pos) / stride, "zone count exceeds available records");
     return n;
-}
-
-void skipPairs(Reader& r) {
-    const auto pairs = r.word();
-    for (unsigned i = 0; i < pairs; ++i) {
-        const auto key = r.word();
-        const auto value = r.word();
-        r.take(key + value);
-    }
 }
 
 struct BoundedSlice {
@@ -91,6 +85,10 @@ struct BoundedSlice {
     std::uint32_t u32(const char* msg) {
         need(4, msg);
         return r.get<std::uint32_t>();
+    }
+
+    float f32Finite(const char* truncMsg, const char* nanMsg) {
+        return decodeFiniteBinary32(u32(truncMsg), nanMsg);
     }
 
     std::string cstr(std::size_t reserveAfter, const char* truncMsg, const char* nulMsg) {
@@ -145,15 +143,88 @@ ZoneMap::ZoneMap(Reader& r) : header(r) {
             break;
         }
         case 10: {
-            const auto count = boundedCount(r, 14);
-            for (unsigned i = 0; i < count; ++i) {
-                const auto at = r.pos;
-                auto name = r.str();
-                skipPairs(r);
-                r.take(8);
-                const auto points = r.word();
-                r.take(8 * points);
-                areas.push_back({std::move(name), at, points});
+            // Loader span 005322CF..00532677 (ZonLoad_Sec10_Areas): u32 region count, then per
+            // region: u16-prefixed C-string name, u16 pair count, pairs stored as
+            // (u16 keyLen, u16 valLen, keyBytes, valBytes), 8 bytes (u32 -> area+0x1C != 0,
+            // u32 skipped), u16 point count, and pointCount finite binary32 (X, Z) vertices.
+            require(declared <= r.bytes.size() - begin, "truncated zone section 10");
+            BoundedSlice slice{r, begin + declared};
+            constexpr std::size_t kMinRegion10 = 14u;   // name u16 + pairs u16 + meta 8 + points u16
+            constexpr std::size_t kMinPair10 = 4u;      // keyLen u16 + valLen u16
+            constexpr std::size_t kAfterName10 = 12u;   // pairs u16 + meta 8 + points u16
+            constexpr std::size_t kAfterPairs10 = 10u;  // meta 8 + points u16
+            constexpr std::size_t kPointBytes10 = 8u;   // binary32 X + binary32 Z
+
+            const std::uint32_t count = slice.u32("truncated zone section 10 count");
+            require(count <= slice.remaining() / kMinRegion10,
+                    "zone section 10 count exceeds declared length");
+            areas.reserve(count);
+            regions.reserve(count);
+
+            for (std::uint32_t i = 0u; i < count; ++i) {
+                const std::size_t remainingRegions =
+                    static_cast<std::size_t>(count - 1u - i) * kMinRegion10;
+                slice.need(kMinRegion10 + remainingRegions, "truncated zone section 10 record");
+
+                Region entry{};
+                entry.offset = r.pos;
+                entry.name = slice.cstr(
+                    kAfterName10 + remainingRegions,
+                    "truncated zone section 10 name",
+                    "embedded NUL in zone section 10 name");
+
+                const unsigned pairCount = slice.u16("truncated zone section 10 pair count");
+                const std::size_t minAfterPairs = kAfterPairs10 + remainingRegions;
+                require(minAfterPairs <= slice.remaining() &&
+                        static_cast<std::size_t>(pairCount) * kMinPair10 <=
+                            slice.remaining() - minAfterPairs,
+                        "zone section 10 pair count exceeds declared length");
+                entry.pairs.reserve(pairCount);
+
+                for (unsigned j = 0u; j < pairCount; ++j) {
+                    const std::size_t afterPair =
+                        static_cast<std::size_t>(pairCount - 1u - j) * kMinPair10 + minAfterPairs;
+                    slice.need(kMinPair10 + afterPair, "truncated zone section 10 pair");
+                    const std::size_t keyLen =
+                        slice.u16("truncated zone section 10 pair key length");
+                    const std::size_t valLen =
+                        slice.u16("truncated zone section 10 pair value length");
+                    require(afterPair <= slice.remaining() &&
+                            keyLen <= slice.remaining() - afterPair &&
+                            valLen <= slice.remaining() - afterPair - keyLen,
+                            "truncated zone section 10 pair data");
+                    std::string key(r.take(keyLen), keyLen);
+                    require(key.find('\0') == std::string::npos,
+                            "embedded NUL in zone section 10 pair key");
+                    std::string value(r.take(valLen), valLen);
+                    require(value.find('\0') == std::string::npos,
+                            "embedded NUL in zone section 10 pair value");
+                    entry.pairs.emplace_back(std::move(key), std::move(value));
+                }
+
+                entry.metaOffset = r.pos;
+                entry.rawMeta[0] = slice.u32("truncated zone section 10 metadata");
+                entry.rawMeta[1] = slice.u32("truncated zone section 10 metadata");
+
+                const unsigned pointCount = slice.u16("truncated zone section 10 point count");
+                require(remainingRegions <= slice.remaining() &&
+                        static_cast<std::size_t>(pointCount) * kPointBytes10 <=
+                            slice.remaining() - remainingRegions,
+                        "zone section 10 point count exceeds declared length");
+                entry.polygonOffset = r.pos;
+                entry.polygon.reserve(pointCount);
+                for (unsigned p = 0u; p < pointCount; ++p) {
+                    const float x = slice.f32Finite(
+                        "truncated zone section 10 polygon",
+                        "non-finite zone section 10 polygon coordinate");
+                    const float z = slice.f32Finite(
+                        "truncated zone section 10 polygon",
+                        "non-finite zone section 10 polygon coordinate");
+                    entry.polygon.push_back({x, z});
+                }
+
+                areas.push_back({entry.name, entry.offset, pointCount});
+                regions.push_back(std::move(entry));
             }
             break;
         }

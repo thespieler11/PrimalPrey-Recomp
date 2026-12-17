@@ -1,9 +1,11 @@
 #pragma once
 #include "assets.hpp"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pp {
@@ -47,6 +49,22 @@ struct ZoneMap {
         Point angles;
     };
     struct NamedRecord { std::string name; std::size_t offset; unsigned points; };
+    struct RegionPoint {
+        float x = 0.f;
+        float z = 0.f;
+    };
+    // Lossless Section 10 region record (ZonLoad_Sec10_Areas 005322CF..00532677).
+    // Preserves file-order key-value pairs, 8-byte post-pair metadata, and finite (X, Z)
+    // polygon vertices without assigning unverified runtime spawn semantics.
+    struct Region {
+        std::size_t offset = 0;                                 // record start in file (matches areas[i].offset)
+        std::string name;                                       // exact Section 10 name (matches areas[i].name)
+        std::vector<std::pair<std::string, std::string>> pairs; // lossless file-order key-value pairs
+        std::size_t metaOffset = 0;                             // start of 8-byte block after key-value pairs
+        std::array<std::uint32_t, 2> rawMeta{};                 // [0] -> loader area+0x1C (!= 0), [1] skipped
+        std::size_t polygonOffset = 0;                          // start of (X, Z) vertex array after u16 count
+        std::vector<RegionPoint> polygon;                       // lossless file-order finite (X, Z) vertices
+    };
     struct Placement {
         unsigned requests;
         std::array<unsigned, 10> choices;
@@ -173,6 +191,7 @@ struct ZoneMap {
     std::vector<Section> sections;
     std::vector<Actor> actors;
     std::vector<NamedRecord> records7, areas;
+    std::vector<Region> regions; // Lossless Section 10 regions (1:1 index parity with areas).
     std::array<std::vector<std::string>, 2> placementNames;
     std::vector<Placement> placements;
     std::vector<std::string> textures;

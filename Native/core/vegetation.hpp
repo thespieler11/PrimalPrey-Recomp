@@ -12,7 +12,10 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
+#include <locale>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -22,7 +25,10 @@
 namespace pp {
 
 // Verified Primal Prey 1.0.0.1 constants for Section 12/13 vegetation scatter
-// (00532678, 005327A8, 004F6B80..004F7645, 004FD519..004FD81A) and Section 5
+// (00532678, 005327A8, 004F6B80..004F7645, 004FD2C0..004FD81A), tree loader /
+// SSM anchor & skin setup (004F2CF0..004F30ED, 004F60CE..004F6734), surface
+// predicate / QuerySurface_1E4 (004E8450, 004E8911..004E8D29, 0x5FCE14..0x5FCE20),
+// TREE-* STX tags (004F15EC..004F169F, 004F26D9..004F278F), and Section 5
 // actor tails (00531C14..00531F63, 0047823A, 00478666).
 constexpr float kVegetationWorldScale = 16.0f;                 // 005C2A18 ([SD3D6Parser+0xA4])
 constexpr double kVegetationHalfPi = 1.570795;                 // 005C5168
@@ -31,6 +37,21 @@ constexpr float kVegetationHundredthF = 0.009999999776482582f; // 005C5170 (0x3C
 constexpr double kVegetationInv255 = 1.0 / 255.0;              // 005C50A0
 constexpr std::uint8_t kZoneActorStaticPropFlag = 0x80u;       // actor+0x22 bit 7 (cleared at 4785BC/478C70)
 constexpr std::uint8_t kZoneActorPlayerStartFlag = 0x01u;      // actor+0x22 on PlayerStart
+constexpr float kVegetationLodDistanceWorld = 900.0f;          // 005FCE14 (0x44610000, scaled world units)
+constexpr float kVegetationLodDistanceRaw = kVegetationLodDistanceWorld / kVegetationWorldScale; // 56.25f raw
+constexpr std::int32_t kVegetationDefaultTreeDensity = 1;      // SD3D6Parser ctor 004DB766 ([+0x4220]=1)
+constexpr std::int32_t kVegetationUiLowTreeDensity = 1;        // 0044754C (SGraphicsData+0x24 LOW=1)
+constexpr std::int32_t kVegetationUiHighTreeDensity = 3;       // 0044754C (SGraphicsData+0x24 HIGH=3)
+constexpr std::size_t kVegetationDensitySlotCount = 4u;        // 004FD4B1..004FD4ED, 004FD67B..004FD6AC
+constexpr std::uint8_t kVegetationSurfaceMaskTerrainBit = 0x04u; // 005FCE20[0] (mode 1: AllBits)
+constexpr std::uint8_t kVegetationSurfaceMaskWater = 0x43u;      // 005FCE20[1] (mode 0: Exact)
+constexpr float kVegetationDefaultTreeYoungScale = 2.0f;       // 004F15EC, 004F26D9 (0x40000000)
+constexpr float kVegetationDefaultTreeOldScale = 2.0f;         // 004F1617, 004F2707 (0x40000000)
+constexpr std::uint8_t kVegetationMaxOscillator = 9u;          // 004F168D..004F169B, 004F277D..004F278B
+constexpr std::uint32_t kVegetationSsmGroupFlagVisible = 0x02u;   // 004F6317 (visible mesh group bit)
+constexpr std::uint32_t kVegetationSsmGroupFlagAnchor = 0x08u;    // 14/14 Section 12 "Normal" anchor groups
+constexpr std::uint32_t kVegetationSsmGroupFlagCollision = 0x10u; // 004F62C9 (trunk/collision group bit)
+constexpr std::string_view kVegetationSsmAnchorGroupName = "Normal"; // 005FE74C (004F624E..004F6262)
 
 // Exact VC6 MSVCRT.dll srand/rand LCG used by Parser_PopulatePlacements_240 (004F6CE9 / 004F6D5E).
 struct MsvcrtLcg {
@@ -1317,6 +1338,1282 @@ inline std::vector<ZonePlacement> zoneAllWorldPlacements(
     bool resolvePropModelToSsmBasename = false) {
     return zoneAllWorldPlacements(
         map, zoneReader.bytes, vegOptions, catalog, resolvePropModelToSsmBasename);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Verified Surface Predicate & Parser_QuerySurface_1E4 (004E8450, 004E8911..004E8D29)
+// ---------------------------------------------------------------------------
+
+// Face-code predicate mode for SD3D6Parser::vtbl+0x23C (004E8450..004E849D).
+enum class ZoneSurfacePredMode : std::uint8_t {
+    Exact = 0u,   // faceCode == mask          (004E8454..004E8467)
+    AllBits = 1u, // (faceCode & mask) == mask (004E846A..004E8481)
+    AnyBit = 2u,  // (faceCode & mask) != 0    (004E8484..004E8498)
+};
+
+struct ZoneSurfaceQuerySlot {
+    std::uint8_t mask = 0u;
+    ZoneSurfacePredMode mode = ZoneSurfacePredMode::Exact;
+};
+
+struct ZoneSurfaceQueryResult {
+    std::uint32_t matchedMask = 0u;  // Bit k set iff slot k matched a crossing strictly below maxY.
+    std::vector<double> heights;     // Per-slot highest matching Y < maxY, or highestAny fallback if matchedMask==0.
+    std::optional<double> highestAny;// Overall highest crossing in the cell regardless of faceCode or maxY.
+};
+
+// Exact SD3D6Parser::vtbl+0x23C (004E8450..004E849D) surface face-code predicate.
+inline bool matchZoneSurfaceCode(std::uint8_t faceCode,
+                                 std::uint8_t mask,
+                                 std::uint8_t mode) noexcept {
+    if (mode == 0u) {
+        return faceCode == mask;
+    }
+    if (mode == 1u) {
+        return (faceCode & mask) == mask;
+    }
+    if (mode == 2u) {
+        return (faceCode & mask) != 0u;
+    }
+    return false;
+}
+
+inline bool matchZoneSurfaceCode(std::uint8_t faceCode,
+                                 const ZoneSurfaceQuerySlot& slot) noexcept {
+    return matchZoneSurfaceCode(faceCode, slot.mask, static_cast<std::uint8_t>(slot.mode));
+}
+
+// Exact Parser_QuerySurface_1E4 (004E8911..004E8D29) per-slot height selection in raw map units.
+// Note: Parser_QueryHeightWater_1D4 (004E6C50) and the exact maxY/branch polarity in
+// 004F71B0..004F734E remain unverified; callers must pass maxY explicitly.
+inline ZoneSurfaceQueryResult queryZoneSurfaces(const ZoneMap& map,
+                                                double x,
+                                                double z,
+                                                double maxY,
+                                                const std::vector<ZoneSurfaceQuerySlot>& slots) {
+    require(std::isfinite(x) && std::isfinite(z) && std::isfinite(maxY),
+            "non-finite queryZoneSurfaces coordinates");
+    require(slots.size() <= 32u, "queryZoneSurfaces supports at most 32 predicate slots");
+
+    ZoneSurfaceQueryResult out{};
+    out.heights.assign(slots.size(), 0.0);
+
+    const auto crossings = map.surfaces(x, z);
+    if (crossings.empty()) {
+        return out;
+    }
+
+    bool hasHighestAny = false;
+    double highestAny = 0.0;
+    std::vector<bool> matched(slots.size(), false);
+
+    for (const auto& c : crossings) {
+        if (!std::isfinite(c.y)) {
+            continue;
+        }
+        if (!hasHighestAny || c.y > highestAny) {
+            highestAny = c.y;
+            hasHighestAny = true;
+        }
+        const auto code = static_cast<std::uint8_t>(c.code & 0xFFu);
+        for (std::size_t k = 0u; k < slots.size(); ++k) {
+            if (!matchZoneSurfaceCode(code, slots[k])) {
+                continue;
+            }
+            if (!matched[k]) {
+                if (c.y < maxY) {
+                    out.heights[k] = c.y;
+                    matched[k] = true;
+                }
+            } else if (c.y > out.heights[k] && c.y < maxY) {
+                out.heights[k] = c.y;
+            }
+        }
+    }
+
+    if (hasHighestAny) {
+        out.highestAny = highestAny;
+    }
+
+    std::uint32_t mask = 0u;
+    for (std::size_t k = 0u; k < slots.size(); ++k) {
+        if (matched[k]) {
+            mask |= (std::uint32_t{1u} << k);
+        }
+    }
+    out.matchedMask = mask;
+
+    // 004E8CCD..004E8D12: when no slot matched, fill every output slot with highestAny.
+    if (mask == 0u && hasHighestAny) {
+        for (double& h : out.heights) {
+            h = highestAny;
+        }
+    }
+    return out;
+}
+
+// Convenience wrapper using the verified static QuerySurface arrays at 005FCE20/005FCE1C:
+//   slot 0: mask=0x04, mode=AllBits (terrain bit 2, matches face code 0x07)
+//   slot 1: mask=0x43, mode=Exact   (water face code 0x43)
+inline ZoneSurfaceQueryResult queryZoneTerrainAndWaterSurfaces(const ZoneMap& map,
+                                                               double x,
+                                                               double z,
+                                                               double maxY) {
+    static const std::vector<ZoneSurfaceQuerySlot> kDefaultSlots{
+        ZoneSurfaceQuerySlot{kVegetationSurfaceMaskTerrainBit, ZoneSurfacePredMode::AllBits},
+        ZoneSurfaceQuerySlot{kVegetationSurfaceMaskWater, ZoneSurfacePredMode::Exact},
+    };
+    return queryZoneSurfaces(map, x, z, maxY, kDefaultSlots);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Verified gfx_treedensity Filter & TREE-* STX Tags
+// ---------------------------------------------------------------------------
+
+// Verified Render_TreeCellWalk prologue (004FD4B1..004FD4ED):
+// builds the 4-slot density mask used at 004FD67B..004FD6AC for both 3D objects and billboards.
+//   density <  0 -> {false, false, false, false} (0%)
+//   density == 0 -> {true,  false, false, false} (25%)
+//   density == 1 -> {true,  true,  false, false} (50%, SD3D6Parser ctor / UI LOW)
+//   density == 2 -> {true,  true,  true,  false} (75%)
+//   density >= 3 -> {true,  true,  true,  true } (100%, UI HIGH)
+inline std::array<bool, kVegetationDensitySlotCount> makeTreeDensityMask(
+    std::int32_t gfxTreeDensity) noexcept {
+    return {
+        gfxTreeDensity >= 0,
+        gfxTreeDensity >= 1,
+        gfxTreeDensity >= 2,
+        gfxTreeDensity >= 3,
+    };
+}
+
+inline bool passesTreeDensityFilter(std::uint32_t densityCounter,
+                                    std::int32_t gfxTreeDensity) noexcept {
+    const auto mask = makeTreeDensityMask(gfxTreeDensity);
+    return mask[densityCounter & 3u];
+}
+
+inline std::vector<VegetationInstance> filterVegetationByDensity(
+    const std::vector<VegetationInstance>& instances,
+    std::int32_t gfxTreeDensity) {
+    const auto mask = makeTreeDensityMask(gfxTreeDensity);
+    std::vector<VegetationInstance> out;
+    out.reserve(instances.size());
+    for (const auto& inst : instances) {
+        if (mask[inst.densityCounter & 3u]) {
+            out.push_back(inst);
+        }
+    }
+    return out;
+}
+
+// Verified TREE-* STX texture tags parsed in Parser_LoadTextureFile (004F15EC..004F169F)
+// and Parser_LoadTextureCmd (004F26D9..004F278F).
+struct TreeTextureTags {
+    float youngScale = kVegetationDefaultTreeYoungScale; // "TREE-YoungScale", default 2.0f
+    float oldScale = kVegetationDefaultTreeOldScale;     // "TREE-OldScale",   default 2.0f
+    std::uint8_t oscillator1 = 0u;                       // "TREE-Oscillator1", default 0, clamped <= 9
+    std::uint8_t oscillator2 = 0u;                       // "TREE-Oscillator2", default 0, clamped <= 9
+    std::uint8_t shadeLevel = 0u;                        // "TREE-ShadeLevel",  default 0
+    bool hasYoungScale = false;
+    bool hasOldScale = false;
+    bool hasOscillator1 = false;
+    bool hasOscillator2 = false;
+    bool hasShadeLevel = false;
+};
+
+namespace detail {
+namespace vegetation {
+
+inline std::string_view trimAsciiWhitespace(std::string_view s) noexcept {
+    while (!s.empty() &&
+           (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
+        s.remove_prefix(1u);
+    }
+    while (!s.empty() &&
+           (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
+        s.remove_suffix(1u);
+    }
+    return s;
+}
+
+inline std::optional<float> parseFiniteFloatToken(std::string_view raw) {
+    if (!isSafeText(raw)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trimAsciiWhitespace(raw);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    std::istringstream iss(std::string(trimmed.data(), trimmed.size()));
+    iss.imbue(std::locale::classic());
+    double val = 0.0;
+    iss >> val;
+    if (!iss || !iss.eof() || !std::isfinite(val)) {
+        return std::nullopt;
+    }
+    if (std::abs(val) > static_cast<double>((std::numeric_limits<float>::max)())) {
+        return std::nullopt;
+    }
+    const float out = static_cast<float>(val);
+    if (!std::isfinite(out)) {
+        return std::nullopt;
+    }
+    return (out == 0.f) ? 0.f : out;
+}
+
+inline std::optional<std::uint8_t> parseByteIntToken(std::string_view raw) {
+    if (!isSafeText(raw)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trimAsciiWhitespace(raw);
+    if (trimmed.empty()) {
+        return std::nullopt;
+    }
+    std::istringstream iss(std::string(trimmed.data(), trimmed.size()));
+    iss.imbue(std::locale::classic());
+    std::int64_t val = 0;
+    iss >> val;
+    if (!iss || !iss.eof()) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint8_t>(static_cast<std::uint64_t>(val) & 0xFFu);
+}
+
+inline const std::string* findTagValueCI(
+    const std::vector<std::pair<std::string, std::string>>& primary,
+    const std::vector<std::pair<std::string, std::string>>& secondary,
+    std::string_view key) noexcept {
+    for (const auto& kv : primary) {
+        if (equalsIgnoreCaseAscii(kv.first, key)) {
+            return &kv.second;
+        }
+    }
+    for (const auto& kv : secondary) {
+        if (equalsIgnoreCaseAscii(kv.first, key)) {
+            return &kv.second;
+        }
+    }
+    return nullptr;
+}
+
+// Extracts a safe lowercased ".stx" basename from an in-memory path or "file;..." reference.
+// Rejects NUL/control bytes, "." / ".." traversal segments, trailing slashes, and non-.stx names.
+inline std::optional<std::string> extractSafeLowerStxBasename(std::string_view raw) {
+    if (raw.empty() || !isSafeText(raw)) {
+        return std::nullopt;
+    }
+    std::string_view body = trimSpaces(raw);
+    if (body.empty()) {
+        return std::nullopt;
+    }
+    if (body.size() >= 5u && equalsIgnoreCaseAscii(body.substr(0u, 5u), "file;")) {
+        body.remove_prefix(5u);
+        body = trimSpaces(body);
+        if (body.empty()) {
+            return std::nullopt;
+        }
+    }
+    if (body.back() == '/' || body.back() == '\\') {
+        return std::nullopt;
+    }
+    std::string lastSegment;
+    std::size_t pos = 0u;
+    while (pos < body.size()) {
+        while (pos < body.size() && (body[pos] == '/' || body[pos] == '\\')) {
+            ++pos;
+        }
+        if (pos >= body.size()) {
+            break;
+        }
+        const std::size_t start = pos;
+        while (pos < body.size() && body[pos] != '/' && body[pos] != '\\') {
+            ++pos;
+        }
+        const std::string_view seg = body.substr(start, pos - start);
+        if (seg == "." || seg == "..") {
+            return std::nullopt;
+        }
+        lastSegment = toLowerAscii(seg);
+    }
+    if (lastSegment.size() <= 4u || !endsWithAscii(lastSegment, ".stx")) {
+        return std::nullopt;
+    }
+    return lastSegment;
+}
+
+inline float canonicalZeroF(float v) noexcept {
+    return (v == 0.f) ? 0.f : v;
+}
+
+inline double dist3d(Point a, Point b) noexcept {
+    const double dx = static_cast<double>(b.x) - static_cast<double>(a.x);
+    const double dy = static_cast<double>(b.y) - static_cast<double>(a.y);
+    const double dz = static_cast<double>(b.z) - static_cast<double>(a.z);
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+} // namespace vegetation
+} // namespace detail
+
+inline TreeTextureTags parseTreeTextureTags(
+    const std::vector<std::pair<std::string, std::string>>& headerTags,
+    const std::vector<std::pair<std::string, std::string>>& descriptorTags = {}) {
+    TreeTextureTags out{};
+    if (const std::string* v =
+            detail::vegetation::findTagValueCI(headerTags, descriptorTags, "TREE-YoungScale")) {
+        if (const auto parsed = detail::vegetation::parseFiniteFloatToken(*v); parsed.has_value()) {
+            out.youngScale = *parsed;
+            out.hasYoungScale = true;
+        }
+    }
+    if (const std::string* v =
+            detail::vegetation::findTagValueCI(headerTags, descriptorTags, "TREE-OldScale")) {
+        if (const auto parsed = detail::vegetation::parseFiniteFloatToken(*v); parsed.has_value()) {
+            out.oldScale = *parsed;
+            out.hasOldScale = true;
+        }
+    }
+    if (const std::string* v =
+            detail::vegetation::findTagValueCI(headerTags, descriptorTags, "TREE-Oscillator1")) {
+        if (const auto parsed = detail::vegetation::parseByteIntToken(*v); parsed.has_value()) {
+            out.oscillator1 = (*parsed > kVegetationMaxOscillator) ? kVegetationMaxOscillator : *parsed;
+            out.hasOscillator1 = true;
+        }
+    }
+    if (const std::string* v =
+            detail::vegetation::findTagValueCI(headerTags, descriptorTags, "TREE-Oscillator2")) {
+        if (const auto parsed = detail::vegetation::parseByteIntToken(*v); parsed.has_value()) {
+            out.oscillator2 = (*parsed > kVegetationMaxOscillator) ? kVegetationMaxOscillator : *parsed;
+            out.hasOscillator2 = true;
+        }
+    }
+    if (const std::string* v =
+            detail::vegetation::findTagValueCI(headerTags, descriptorTags, "TREE-ShadeLevel")) {
+        if (const auto parsed = detail::vegetation::parseByteIntToken(*v); parsed.has_value()) {
+            out.shadeLevel = *parsed;
+            out.hasShadeLevel = true;
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Verified SSM Anchor/Group/Skin Inspector & Material Resolution
+//    (004F2CF0..004F30ED, 004F6247..004F650F, 004DE4B0)
+// ---------------------------------------------------------------------------
+
+// Verified Parser_LoadOrRegisterSSM (004F2E59..004F3001) SeasonalModels texture fallback:
+// when a material/texture string matches exact prefix "SeasonalModels-" (15B) and exact
+// suffix "--24-0" (6B) and primary texture load returns -1, the loader strips both affixes
+// and retries "<stem>.stx". Performs zero filesystem I/O and rejects unsafe stems.
+inline std::optional<std::string> seasonalModelTextureFallbackBasename(std::string_view rawRef) {
+    constexpr std::string_view kPrefix = "SeasonalModels-";
+    constexpr std::string_view kSuffix = "--24-0";
+    if (rawRef.size() <= kPrefix.size() + kSuffix.size() ||
+        !detail::vegetation::isSafeText(rawRef)) {
+        return std::nullopt;
+    }
+    if (rawRef.compare(0u, kPrefix.size(), kPrefix) != 0 ||
+        rawRef.compare(rawRef.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0) {
+        return std::nullopt;
+    }
+    const std::string_view stem =
+        rawRef.substr(kPrefix.size(), rawRef.size() - kPrefix.size() - kSuffix.size());
+    if (stem.empty() || stem == "." || stem == ".." ||
+        stem.find('/') != std::string_view::npos ||
+        stem.find('\\') != std::string_view::npos ||
+        stem.find(';') != std::string_view::npos) {
+        return std::nullopt;
+    }
+    if (detail::vegetation::trimSpaces(stem).empty()) {
+        return std::nullopt;
+    }
+    return detail::vegetation::toLowerAscii(stem) + ".stx";
+}
+
+struct VegetationBillboardSkinLink {
+    CatalogId itemId = 0u;
+    std::string catalogKey;
+    std::string authoredTexturePath;
+    std::string stxBasename;
+    bool resolvedViaCatalog = false;
+    bool resolvedViaSeasonalFallback = false;
+};
+
+// Resolves a Section 12 Table-0 direct billboard name (e.g. "SeasonalModels-seaweed01--24-0")
+// via Dino.cat SCatalogItem(kind=24) -> STextureData (matching 3-part full key first, then
+// 2-part key with empty subdir as stored in cretaceous13/24.zon). Fails closed on ambiguity
+// and performs zero filesystem I/O. Optionally applies the verified 004F2E59..004F3001
+// SeasonalModels fallback when catalog lookup finds no entry.
+inline std::optional<VegetationBillboardSkinLink> resolveCatalogKind24BillboardSkin(
+    const Catalog& catalog,
+    std::string_view rawName,
+    bool allowSeasonalFallback = false) {
+    if (rawName.empty() || !detail::vegetation::isSafeText(rawName)) {
+        return std::nullopt;
+    }
+    const std::string targetKey =
+        detail::vegetation::toLowerAscii(detail::vegetation::trimSpaces(rawName));
+    if (targetKey.empty()) {
+        return std::nullopt;
+    }
+
+    auto collectMatch = [&](bool twoPart) -> std::pair<std::optional<VegetationBillboardSkinLink>, bool> {
+        std::optional<VegetationBillboardSkinLink> matched;
+        for (const auto& kv : catalog.records) {
+            const CatalogId itemId = kv.first;
+            const CatalogRecord& rec = kv.second;
+            if (rec.className != "SCatalogItem" || rec.kind != 24u || rec.strings.size() < 2u ||
+                rec.strings[0].empty() || rec.strings[1].empty() ||
+                !detail::vegetation::isSafeText(rec.strings[0]) ||
+                !detail::vegetation::isSafeText(rec.strings[1])) {
+                continue;
+            }
+            const bool hasSubdir = (rec.strings.size() >= 3u && detail::vegetation::isSafeText(rec.strings[2]));
+            std::string key;
+            if (!twoPart) {
+                if (hasSubdir) {
+                    key = detail::vegetation::toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "-" + rec.strings[2] + "-24-0");
+                } else {
+                    key = detail::vegetation::toLowerAscii(
+                        rec.strings[0] + "-" + rec.strings[1] + "--24-0");
+                }
+            } else {
+                if (!hasSubdir || rec.strings[2].empty()) {
+                    continue;
+                }
+                key = detail::vegetation::toLowerAscii(
+                    rec.strings[0] + "-" + rec.strings[1] + "--24-0");
+            }
+            if (key != targetKey) {
+                continue;
+            }
+
+            for (CatalogId childId : rec.children) {
+                const auto childIt = catalog.records.find(childId);
+                if (childIt == catalog.records.end() ||
+                    childIt->second.className != "STextureData") {
+                    continue;
+                }
+                for (const std::string& texStr : childIt->second.strings) {
+                    const auto base = detail::vegetation::extractSafeLowerStxBasename(texStr);
+                    if (!base.has_value()) {
+                        continue;
+                    }
+                    if (matched.has_value()) {
+                        if (matched->stxBasename != *base) {
+                            return {std::nullopt, true}; // Ambiguous distinct .stx targets: fail closed.
+                        }
+                        continue;
+                    }
+                    VegetationBillboardSkinLink link{};
+                    link.itemId = itemId;
+                    link.catalogKey = key;
+                    link.authoredTexturePath = texStr;
+                    link.stxBasename = *base;
+                    link.resolvedViaCatalog = true;
+                    matched = std::move(link);
+                }
+            }
+        }
+        return {std::move(matched), false};
+    };
+
+    const auto full = collectMatch(false);
+    if (full.second) {
+        return std::nullopt;
+    }
+    if (full.first.has_value()) {
+        return full.first;
+    }
+
+    const auto twoPart = collectMatch(true);
+    if (twoPart.second) {
+        return std::nullopt;
+    }
+    if (twoPart.first.has_value()) {
+        return twoPart.first;
+    }
+
+    if (allowSeasonalFallback) {
+        if (const auto fb = seasonalModelTextureFallbackBasename(rawName); fb.has_value()) {
+            VegetationBillboardSkinLink link{};
+            link.catalogKey = targetKey;
+            link.authoredTexturePath = "file;" + *fb;
+            link.stxBasename = *fb;
+            link.resolvedViaSeasonalFallback = true;
+            return link;
+        }
+    }
+    return std::nullopt;
+}
+
+struct VegetationSsmGroupInfo {
+    std::size_t index = 0u;
+    std::string name;
+    std::uint32_t flags0 = 0u; // First u32 of the 8-byte SSMO group header (0x02=vis, 0x08=anchor, 0x10=collision)
+    std::uint32_t flags1 = 0u; // Second u32 of the 8-byte SSMO group header
+    std::size_t triangleCount = 0u;
+    std::vector<std::pair<std::uint16_t, std::string>> skins;
+};
+
+// In-memory SSMO v1 tree/foliage model metadata matching Hunt_Init (004F6247..004F650F),
+// Parser_LoadOrRegisterSSM (004F2CF0..004F30ED), and Parser_PopulatePlacements_240
+// (004F71B0..004F7296). Coordinates remain in raw SSM (X, Y, Z) order without guessing
+// the unverified 0051DE40 axis remap.
+struct VegetationSsmMetadata {
+    std::uint16_t vertexCount = 0u;
+    std::uint16_t triangleCount = 0u;
+    std::uint16_t materialCount = 0u;
+    std::uint16_t frameCount = 0u;
+    std::uint16_t groupCount = 0u;
+    std::vector<std::uint32_t> materialFlags;
+    std::vector<std::string> materials;
+    std::vector<std::uint8_t> frame0GroupBytes;
+    std::vector<VegetationSsmGroupInfo> groups;
+
+    // Anchor group ("Normal", 004F624E..004F6262).
+    std::optional<std::size_t> anchorGroupIndex;
+    std::size_t anchorTriangleCount = 0u;
+    Point anchorCentroidRaw{};
+    float anchorMaxTriangleEdge = 0.f; // Max triangle edge length in frame 0 of anchor group.
+
+    // Model-level tags (004F71B0..004F7296, 004F3082..004F30C1).
+    bool clipToWater = true;
+    bool hasExplicitClipToWaterTag = false;
+    bool doShadows = false;
+
+    // Raw SSM frame-0 AABBs for visible (flags0 & 0x02) and trunk/collision (flags0 & 0x10) vertices.
+    bool hasVisibleBounds = false;
+    Point visibleRawMin{};
+    Point visibleRawMax{};
+    bool hasTrunkBounds = false;
+    Point trunkRawMin{};
+    Point trunkRawMax{};
+
+    // Directly usable with pp::ModelSceneOptions (004F6317 / Section 3D / Section 4A):
+    // excludes unbound anchor groups ("Normal", flags0 & 0x02 == 0) and selects skin 0 ("NewSkin").
+    std::vector<bool> groupVisible;
+    std::vector<std::size_t> groupSkinIndex;
+};
+
+// Inspects an SSMO v1 byte buffer in memory (zero filesystem I/O) for tree/foliage anchor,
+// visibility flags, single-skin material layout, and ClipToWater/DoShadows model tags.
+inline VegetationSsmMetadata inspectVegetationSsmModel(const std::vector<char>& ssmBytes) {
+    const std::size_t end = ssmBytes.size();
+    std::size_t pos = 0u;
+    require(4u <= end, "truncated SSM signature");
+    require(std::memcmp(ssmBytes.data(), "SSMO", 4u) == 0, "wrong SSM signature");
+    pos = 4u;
+    require(detail::vegetation::readU32(ssmBytes, pos, end, "truncated SSM version") == 1u,
+            "unknown SSM version");
+
+    const std::uint16_t vertices = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+    const std::uint16_t triangles = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+    const std::uint16_t materials = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+    const std::uint16_t frameCount = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+    const std::uint16_t animations = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+    const std::uint16_t groups = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+    const std::uint16_t modelTags = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM header");
+
+    require(vertices > 0u && triangles > 0u && frameCount > 0u && groups > 0u &&
+                static_cast<std::uint64_t>(vertices) * static_cast<std::uint64_t>(frameCount) <= end / 12u,
+            "invalid SSM counts");
+
+    struct RawTri {
+        std::array<std::uint16_t, 3> idx{};
+        std::uint16_t group = 0u;
+    };
+    const std::size_t triBytes = static_cast<std::size_t>(triangles) * 36u;
+    require(triBytes <= end - pos, "truncated SSM triangles");
+    std::vector<RawTri> rawTris;
+    rawTris.reserve(triangles);
+    for (std::uint16_t t = 0u; t < triangles; ++t) {
+        RawTri tri{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            tri.idx[c] = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM tri index");
+            require(tri.idx[c] < vertices, "SSM triangle vertex index out of range");
+        }
+        pos += 2u; // padding/flags word
+        for (std::size_t uv = 0u; uv < 6u; ++uv) {
+            (void)detail::vegetation::readFiniteF32(ssmBytes, pos, end, "invalid SSM UV");
+        }
+        tri.group = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM tri group");
+        require(tri.group < groups, "SSM triangle group index out of range");
+        pos += 2u; // trailing word
+        rawTris.push_back(tri);
+    }
+
+    VegetationSsmMetadata meta{};
+    meta.vertexCount = vertices;
+    meta.triangleCount = triangles;
+    meta.materialCount = materials;
+    meta.frameCount = frameCount;
+    meta.groupCount = groups;
+    meta.materialFlags.reserve(materials);
+    meta.materials.reserve(materials);
+
+    for (std::uint16_t m = 0u; m < materials; ++m) {
+        const std::uint32_t mFlags =
+            detail::vegetation::readU32(ssmBytes, pos, end, "truncated SSM material flags");
+        std::string mName =
+            detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM material name");
+        require(mName.find('\0') == std::string::npos, "embedded NUL in SSM material name");
+        meta.materialFlags.push_back(mFlags);
+        meta.materials.push_back(std::move(mName));
+    }
+
+    std::vector<Point> frame0Verts;
+    frame0Verts.reserve(vertices);
+    const std::size_t vertexFrameBytes = static_cast<std::size_t>(vertices) * 12u;
+    for (std::uint16_t f = 0u; f < frameCount; ++f) {
+        require(8u <= end - pos, "truncated SSM frame prefix");
+        pos += 8u;
+        (void)detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM frame name");
+        require(static_cast<std::size_t>(groups) <= end - pos, "truncated SSM frame groupBytes");
+        if (f == 0u) {
+            meta.frame0GroupBytes.resize(groups);
+            for (std::uint16_t g = 0u; g < groups; ++g) {
+                meta.frame0GroupBytes[g] = static_cast<std::uint8_t>(ssmBytes[pos + g]);
+            }
+        }
+        pos += static_cast<std::size_t>(groups);
+        require(vertexFrameBytes <= end - pos, "truncated SSM frame vertices");
+        for (std::uint16_t v = 0u; v < vertices; ++v) {
+            const float vx = detail::vegetation::readFiniteF32(ssmBytes, pos, end, "invalid SSM vertex X");
+            const float vy = detail::vegetation::readFiniteF32(ssmBytes, pos, end, "invalid SSM vertex Y");
+            const float vz = detail::vegetation::readFiniteF32(ssmBytes, pos, end, "invalid SSM vertex Z");
+            if (f == 0u) {
+                frame0Verts.push_back(Point{vx, vy, vz});
+            }
+        }
+    }
+
+    for (std::uint16_t a = 0u; a < animations; ++a) {
+        require(8u <= end - pos, "truncated SSM clip prefix");
+        pos += 8u;
+        const std::uint16_t keyCount = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM clip count");
+        (void)detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM clip name");
+        const std::size_t keyBytes = static_cast<std::size_t>(keyCount) * 6u;
+        require(keyBytes <= end - pos, "truncated SSM clip keys");
+        for (std::uint16_t k = 0u; k < keyCount; ++k) {
+            const std::uint16_t frameIdx = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM clip frame");
+            require(frameIdx < frameCount, "SSM clip frame index out of range");
+        }
+        for (std::uint16_t k = 0u; k < keyCount; ++k) {
+            (void)detail::vegetation::readFiniteF32(ssmBytes, pos, end, "invalid SSM clip duration");
+        }
+    }
+
+    meta.groups.reserve(groups);
+    for (std::uint16_t g = 0u; g < groups; ++g) {
+        VegetationSsmGroupInfo gInfo{};
+        gInfo.index = g;
+        gInfo.flags0 = detail::vegetation::readU32(ssmBytes, pos, end, "truncated SSM group flags0");
+        gInfo.flags1 = detail::vegetation::readU32(ssmBytes, pos, end, "truncated SSM group flags1");
+        gInfo.name = detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM group name");
+        require(gInfo.name.find('\0') == std::string::npos, "embedded NUL in SSM group name");
+        const std::uint16_t skinCount = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM skin count");
+        gInfo.skins.reserve(skinCount);
+        for (std::uint16_t s = 0u; s < skinCount; ++s) {
+            const std::uint16_t matId = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM skin id");
+            require(matId < materials, "SSM skin material index out of range");
+            std::string skinName =
+                detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM skin name");
+            require(skinName.find('\0') == std::string::npos, "embedded NUL in SSM skin name");
+            gInfo.skins.emplace_back(matId, std::move(skinName));
+        }
+        const std::uint16_t groupTags = detail::vegetation::readU16(ssmBytes, pos, end, "truncated SSM group tags");
+        if (groupTags > 0u) {
+            (void)detail::vegetation::readU8(ssmBytes, pos, end, "truncated SSM group tag marker");
+            for (std::uint16_t t = 0u; t < groupTags; ++t) {
+                (void)detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM group tag key");
+                (void)detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM group tag value");
+            }
+        }
+        meta.groups.push_back(std::move(gInfo));
+    }
+
+    if (modelTags > 0u) {
+        (void)detail::vegetation::readU8(ssmBytes, pos, end, "truncated SSM model tag marker");
+        for (std::uint16_t t = 0u; t < modelTags; ++t) {
+            const std::string k =
+                detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM model tag key");
+            const std::string v =
+                detail::vegetation::readU16String(ssmBytes, pos, end, "truncated SSM model tag value");
+            if (!meta.hasExplicitClipToWaterTag &&
+                detail::vegetation::equalsIgnoreCaseAscii(k, "ClipToWater")) {
+                meta.hasExplicitClipToWaterTag = true;
+                meta.clipToWater = detail::vegetation::equalsIgnoreCaseAscii(v, "True");
+            }
+            if (k == "DoShadows") { // 004F308E..004F30A1: exact case-sensitive repe cmpsb
+                meta.doShadows = true;
+            }
+        }
+    }
+    require(pos == end, "SSM trailing bytes");
+
+    for (const auto& tri : rawTris) {
+        ++meta.groups[tri.group].triangleCount;
+    }
+
+    // Locate "Normal" anchor group (004F624E..004F6262): exact match first, then case-insensitive.
+    for (std::size_t g = 0u; g < meta.groups.size(); ++g) {
+        if (meta.groups[g].name == kVegetationSsmAnchorGroupName) {
+            meta.anchorGroupIndex = g;
+            break;
+        }
+    }
+    if (!meta.anchorGroupIndex.has_value()) {
+        for (std::size_t g = 0u; g < meta.groups.size(); ++g) {
+            if (detail::vegetation::equalsIgnoreCaseAscii(
+                    meta.groups[g].name, kVegetationSsmAnchorGroupName)) {
+                meta.anchorGroupIndex = g;
+                break;
+            }
+        }
+    }
+
+    // Compute anchor centroid & max triangle edge length in raw SSM frame-0 coordinates.
+    if (meta.anchorGroupIndex.has_value()) {
+        const std::size_t anchorIdx = *meta.anchorGroupIndex;
+        std::vector<std::uint8_t> anchorUsed(vertices, 0u);
+        double maxEdge = 0.0;
+        for (const auto& tri : rawTris) {
+            if (tri.group != anchorIdx) {
+                continue;
+            }
+            ++meta.anchorTriangleCount;
+            const Point& p0 = frame0Verts[tri.idx[0]];
+            const Point& p1 = frame0Verts[tri.idx[1]];
+            const Point& p2 = frame0Verts[tri.idx[2]];
+            anchorUsed[tri.idx[0]] = 1u;
+            anchorUsed[tri.idx[1]] = 1u;
+            anchorUsed[tri.idx[2]] = 1u;
+            const double e01 = detail::vegetation::dist3d(p0, p1);
+            const double e12 = detail::vegetation::dist3d(p1, p2);
+            const double e20 = detail::vegetation::dist3d(p2, p0);
+            if (e01 > maxEdge) maxEdge = e01;
+            if (e12 > maxEdge) maxEdge = e12;
+            if (e20 > maxEdge) maxEdge = e20;
+        }
+        double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+        std::size_t count = 0u;
+        for (std::size_t v = 0u; v < vertices; ++v) {
+            if (anchorUsed[v] != 0u) {
+                sumX += static_cast<double>(frame0Verts[v].x);
+                sumY += static_cast<double>(frame0Verts[v].y);
+                sumZ += static_cast<double>(frame0Verts[v].z);
+                ++count;
+            }
+        }
+        if (count > 0u) {
+            const double invN = 1.0 / static_cast<double>(count);
+            meta.anchorCentroidRaw = Point{
+                detail::vegetation::canonicalZeroF(static_cast<float>(sumX * invN)),
+                detail::vegetation::canonicalZeroF(static_cast<float>(sumY * invN)),
+                detail::vegetation::canonicalZeroF(static_cast<float>(sumZ * invN)),
+            };
+        }
+        meta.anchorMaxTriangleEdge =
+            std::isfinite(maxEdge) ? detail::vegetation::canonicalZeroF(static_cast<float>(maxEdge)) : 0.f;
+    }
+
+    // Per-vertex visible (0x02) and trunk/collision (0x10) flags matching 004F62B6..004F6375.
+    std::vector<std::uint8_t> vertFlags(vertices, 0u);
+    for (const auto& tri : rawTris) {
+        const std::uint32_t gf = meta.groups[tri.group].flags0;
+        std::uint8_t mask = 0u;
+        if ((gf & kVegetationSsmGroupFlagVisible) != 0u) {
+            mask = static_cast<std::uint8_t>(mask | 0x02u);
+        }
+        if ((gf & kVegetationSsmGroupFlagCollision) != 0u) {
+            mask = static_cast<std::uint8_t>(mask | 0x10u);
+        }
+        if (mask != 0u) {
+            vertFlags[tri.idx[0]] = static_cast<std::uint8_t>(vertFlags[tri.idx[0]] | mask);
+            vertFlags[tri.idx[1]] = static_cast<std::uint8_t>(vertFlags[tri.idx[1]] | mask);
+            vertFlags[tri.idx[2]] = static_cast<std::uint8_t>(vertFlags[tri.idx[2]] | mask);
+        }
+    }
+
+    auto expandAabb = [](bool& has, Point& mn, Point& mx, const Point& p) noexcept {
+        if (!has) {
+            mn = p;
+            mx = p;
+            has = true;
+            return;
+        }
+        if (p.x < mn.x) mn.x = p.x;
+        if (p.y < mn.y) mn.y = p.y;
+        if (p.z < mn.z) mn.z = p.z;
+        if (p.x > mx.x) mx.x = p.x;
+        if (p.y > mx.y) mx.y = p.y;
+        if (p.z > mx.z) mx.z = p.z;
+    };
+    for (std::size_t v = 0u; v < vertices; ++v) {
+        if ((vertFlags[v] & 0x02u) != 0u) {
+            expandAabb(meta.hasVisibleBounds, meta.visibleRawMin, meta.visibleRawMax, frame0Verts[v]);
+        }
+        if ((vertFlags[v] & 0x10u) != 0u) {
+            expandAabb(meta.hasTrunkBounds, meta.trunkRawMin, meta.trunkRawMax, frame0Verts[v]);
+        }
+    }
+
+    meta.groupVisible.resize(groups, false);
+    meta.groupSkinIndex.assign(groups, 0u);
+    for (std::size_t g = 0u; g < groups; ++g) {
+        meta.groupVisible[g] = ((meta.groups[g].flags0 & kVegetationSsmGroupFlagVisible) != 0u);
+    }
+
+    return meta;
+}
+
+inline VegetationSsmMetadata inspectVegetationSsmModel(const Reader& ssmReader) {
+    return inspectVegetationSsmModel(ssmReader.bytes);
+}
+
+struct VegetationMaterialRef {
+    std::size_t materialIndex = 0u;
+    std::string rawTextureRef;
+    bool isFileScheme = false;
+    std::string stxBasename;
+    std::optional<std::string> seasonalFallbackStxBasename;
+};
+
+struct VegetationGroupSkinPlan {
+    std::size_t groupIndex = 0u;
+    std::string groupName;
+    std::uint32_t groupFlags0 = 0u;
+    bool isAnchorGroup = false;
+    bool visible = false;
+    bool hasSkin = false;
+    std::size_t selectedSkinIndex = 0u; // Verified Section 3D/4A: SD3D6Parser always uses skin 0 ("NewSkin").
+    std::string selectedSkinName;
+    std::optional<std::size_t> materialIndex;
+    std::string resolvedStxBasename;
+};
+
+struct VegetationModelSkinPlan {
+    std::vector<VegetationMaterialRef> materials;
+    std::vector<VegetationGroupSkinPlan> groups;
+    std::vector<bool> groupVisible;         // Ready for pp::ModelSceneOptions::groupVisible.
+    std::vector<std::size_t> groupSkinIndex;// Ready for pp::ModelSceneOptions::groupSkinIndex.
+    std::optional<std::size_t> anchorGroupIndex;
+    bool clipToWater = true;
+    bool doShadows = false;
+};
+
+// Resolves verified tree/foliage group visibility and skin selection (skin 0 "NewSkin" for all
+// visible groups; excludes unbound "Normal" anchor groups) from a loaded pp::Model and optional
+// VegetationSsmMetadata. Performs zero filesystem I/O.
+inline VegetationModelSkinPlan resolveVegetationModelSkins(
+    const Model& model,
+    const VegetationSsmMetadata* ssmMeta = nullptr) {
+    const std::size_t groupCount = model.groupskins.size();
+    if (ssmMeta != nullptr) {
+        require(ssmMeta->groups.size() == groupCount,
+                "VegetationSsmMetadata group count does not match Model");
+        require(ssmMeta->materials.size() == model.textures.size(),
+                "VegetationSsmMetadata material count does not match Model");
+    }
+
+    VegetationModelSkinPlan plan{};
+    plan.materials.reserve(model.textures.size());
+    for (std::size_t m = 0u; m < model.textures.size(); ++m) {
+        const std::string& raw = model.textures[m];
+        require(raw.find('\0') == std::string::npos, "embedded NUL in SSM material texture ref");
+        VegetationMaterialRef ref{};
+        ref.materialIndex = m;
+        ref.rawTextureRef = raw;
+        const std::string_view trimmed = detail::vegetation::trimSpaces(raw);
+        ref.isFileScheme = (trimmed.size() >= 5u &&
+                            detail::vegetation::equalsIgnoreCaseAscii(trimmed.substr(0u, 5u), "file;"));
+        if (const auto stx = detail::vegetation::extractSafeLowerStxBasename(raw); stx.has_value()) {
+            ref.stxBasename = *stx;
+        }
+        ref.seasonalFallbackStxBasename = seasonalModelTextureFallbackBasename(trimmed);
+        plan.materials.push_back(std::move(ref));
+    }
+
+    if (ssmMeta != nullptr) {
+        plan.anchorGroupIndex = ssmMeta->anchorGroupIndex;
+        plan.clipToWater = ssmMeta->clipToWater;
+        plan.doShadows = ssmMeta->doShadows;
+    } else {
+        for (std::size_t g = 0u; g < model.groupNames.size(); ++g) {
+            if (model.groupNames[g] == kVegetationSsmAnchorGroupName) {
+                plan.anchorGroupIndex = g;
+                break;
+            }
+        }
+        if (!plan.anchorGroupIndex.has_value()) {
+            for (std::size_t g = 0u; g < model.groupNames.size(); ++g) {
+                if (detail::vegetation::equalsIgnoreCaseAscii(
+                        model.groupNames[g], kVegetationSsmAnchorGroupName)) {
+                    plan.anchorGroupIndex = g;
+                    break;
+                }
+            }
+        }
+    }
+
+    plan.groups.reserve(groupCount);
+    plan.groupVisible.assign(groupCount, false);
+    plan.groupSkinIndex.assign(groupCount, 0u);
+
+    for (std::size_t g = 0u; g < groupCount; ++g) {
+        VegetationGroupSkinPlan gp{};
+        gp.groupIndex = g;
+        if (g < model.groupNames.size()) {
+            gp.groupName = model.groupNames[g];
+        } else if (ssmMeta != nullptr) {
+            gp.groupName = ssmMeta->groups[g].name;
+        }
+
+        if (ssmMeta != nullptr) {
+            gp.groupFlags0 = ssmMeta->groups[g].flags0;
+            gp.isAnchorGroup = (plan.anchorGroupIndex.has_value() && *plan.anchorGroupIndex == g) ||
+                               ((gp.groupFlags0 & kVegetationSsmGroupFlagAnchor) != 0u);
+            gp.visible = ((gp.groupFlags0 & kVegetationSsmGroupFlagVisible) != 0u);
+        } else {
+            gp.isAnchorGroup = (plan.anchorGroupIndex.has_value() && *plan.anchorGroupIndex == g);
+            gp.visible = !gp.isAnchorGroup && !model.groupskins[g].empty();
+        }
+
+        if (!model.groupskins[g].empty()) {
+            gp.hasSkin = true;
+            gp.selectedSkinIndex = 0u;
+            const unsigned matId = model.groupskins[g][0].first;
+            gp.selectedSkinName = model.groupskins[g][0].second;
+            if (matId < plan.materials.size()) {
+                gp.materialIndex = static_cast<std::size_t>(matId);
+                if (!plan.materials[matId].stxBasename.empty()) {
+                    gp.resolvedStxBasename = plan.materials[matId].stxBasename;
+                } else if (plan.materials[matId].seasonalFallbackStxBasename.has_value()) {
+                    gp.resolvedStxBasename = *plan.materials[matId].seasonalFallbackStxBasename;
+                }
+            }
+        }
+
+        plan.groupVisible[g] = gp.visible;
+        plan.groupSkinIndex[g] = gp.selectedSkinIndex;
+        plan.groups.push_back(std::move(gp));
+    }
+
+    return plan;
+}
+
+inline std::vector<bool> buildVegetationGroupVisibilityMask(
+    const Model& model,
+    const VegetationSsmMetadata* ssmMeta = nullptr) {
+    return resolveVegetationModelSkins(model, ssmMeta).groupVisible;
+}
+
+// ---------------------------------------------------------------------------
+// 8. Tree Population Transform & Skin Resolution API for Renderer Integration
+// ---------------------------------------------------------------------------
+
+// Explicit raw-map-unit scale policy for 3D tree/foliage instances.
+// Hunt_Init (004F6247..004F650F) sets SSMInstance baseScale = 16.0f ([+0xB8]) and anchor
+// group "Normal" ([+0x10]), and scales bounding/collision extents by (16.0f / anchorMaxEdge) *
+// (scaleByte / 255.0). However, 3D render dispatch 004FDCB8..004FDDF2, SSMInstance_SetBaseScale_B8
+// (00517930), and 0051DE40 are not yet disassembled; keep NormalizedRaw as default so no
+// unverified unit conversion is silently assumed.
+enum class VegetationScaleMode : std::uint8_t {
+    NormalizedRaw = 0u,              // normalizedScale * modelUnitScale
+    DivideByAnchorMaxEdge = 1u,      // (normalizedScale / anchorMaxTriangleEdge) * modelUnitScale
+    WorldToRawDiv16 = 2u,            // (normalizedScale / 16.0f) * modelUnitScale
+    DivideByAnchorMaxEdgeAnd16 = 3u, // (normalizedScale / (16.0f * anchorMaxTriangleEdge)) * modelUnitScale
+};
+
+struct VegetationResolvedTransform {
+    float x = 0.f;                         // Raw map X (verified 004F6B80)
+    float y = 0.f;                         // Raw map Y (0.0f when hasResolvedY == false)
+    float z = 0.f;                         // Raw map Z (verified 004F6B80)
+    bool hasResolvedY = false;
+    float yawRadians = 0.f;                // Raw yawRadians (verified 004F73D5..004F742A; sign at 004FDCB8 pending)
+    float normalizedScale = 0.f;           // Verified scaleByte * (1.0 / 255.0) (005C50A0)
+    float anchorDivisor = 1.f;             // Anchor max triangle edge when applied, else 1.0f
+    float effectiveScale = 0.f;            // Final scale written to ZonePlacement::scale
+    VegetationScaleMode scaleMode = VegetationScaleMode::NormalizedRaw;
+    bool renderDispatchVerified = false;   // Remains false until 004FDCB8..004FDDF2 + 00517930 + 0051DE40 are verified.
+};
+
+struct VegetationRenderInstance {
+    ZonePlacement placement{};             // Directly consumable by pp::assemblePlacedModels.
+    VegetationInstance source{};           // Underlying scatter instance metadata.
+    VegetationResolvedTransform transform{};
+    bool passedDensityFilter = true;
+    bool usesFallbackLod = false;          // True when camera distance >= lodDistanceRaw and fallbackId != primaryId.
+    std::uint16_t activeSection12Id = 0u;
+    bool activeIsDirectBillboard = false;
+    std::string activeModelRef;
+    std::string activeSsmBasename;
+    std::optional<std::string> billboardStxBasename;
+    std::vector<bool> groupVisible;        // Excludes unbound "Normal" anchor group when metadata is supplied.
+    std::vector<std::size_t> groupSkinIndex;
+    bool hasModelMetadata = false;
+    bool doShadows = false;
+};
+
+struct VegetationPopulationOptions {
+    VegetationScatterOptions scatter{};
+    // Optional gfx_treedensity filter ([SD3D6Parser+0x4220], 004FD4B1..004FD4ED).
+    // When unset, all scattered instances are retained.
+    std::optional<std::int32_t> gfxTreeDensity;
+    // Explicit scale formula for 3D tree instances; defaults to NormalizedRaw (no guesses).
+    VegetationScaleMode scaleMode = VegetationScaleMode::NormalizedRaw;
+    // Optional LOD fallback selection using verified 0x5FCE14 = 900.0f world (56.25f raw).
+    bool evaluateLodFallback = false;
+    std::optional<Point> cameraPosRaw;
+    float lodDistanceRaw = kVegetationLodDistanceRaw;
+    // When evaluateLodFallback switches a 3D instance to a Table-0 billboard fallback and
+    // scatter.includeDirectBillboards is false, skip it from 3D mesh output when true.
+    bool skipLodFallbackBillboards = true;
+    // Optional pre-inspected SSMO metadata keyed by lowercased .ssm basename (e.g. "conifer.ssm").
+    // Supplies ClipToWater (unless overridden in scatter.clipToWaterByLowerBasename), anchor
+    // metrics, groupVisible (excluding "Normal"), groupSkinIndex (all 0), and doShadows.
+    const std::unordered_map<std::string, VegetationSsmMetadata>* ssmMetadataByLowerBasename = nullptr;
+    // Optional Dino.cat for resolving Table-0 kind-24 billboard sprites (seaweed01/02).
+    const Catalog* catalog = nullptr;
+    bool allowSeasonalBillboardFallback = true;
+};
+
+struct VegetationPopulationResult {
+    std::vector<VegetationModelLink> links;
+    std::vector<VegetationRegionDef> defs;
+    std::vector<VegetationRenderInstance> instances;
+    std::size_t totalRequests = 0u;
+    std::size_t totalAccepted2D = 0u;
+    std::size_t skippedOutOfBounds = 0u;
+    std::size_t skippedDirectBillboards = 0u;
+    std::size_t skippedByDensity = 0u;
+    std::size_t skippedLodFallbackBillboards = 0u;
+    std::size_t lodFallbackCount = 0u;
+    std::size_t emittedObjects = 0u;
+    std::size_t emittedBillboards = 0u;
+    std::size_t instancesWithModelMetadata = 0u;
+    std::size_t instancesWithNormalAnchor = 0u;
+    std::size_t resolvedYCount = 0u;
+    std::size_t unresolvedYCount = 0u;
+};
+
+namespace detail {
+namespace vegetation {
+
+inline bool isValidScaleMode(VegetationScaleMode mode) noexcept {
+    return mode == VegetationScaleMode::NormalizedRaw ||
+           mode == VegetationScaleMode::DivideByAnchorMaxEdge ||
+           mode == VegetationScaleMode::WorldToRawDiv16 ||
+           mode == VegetationScaleMode::DivideByAnchorMaxEdgeAnd16;
+}
+
+} // namespace vegetation
+} // namespace detail
+
+// Runs verified Section 12/13 scatter, optional gfx_treedensity filtering (004FD4B1..004FD4ED),
+// optional 0x5FCE14 LOD fallback selection, explicit scale resolution, and per-model anchor/skin
+// metadata binding into renderer-ready VegetationRenderInstance records. Performs zero filesystem I/O.
+inline VegetationPopulationResult resolveZoneVegetationPopulation(
+    const ZoneMap& map,
+    const std::vector<char>& zoneBytes,
+    const VegetationPopulationOptions& options = {}) {
+    require(detail::vegetation::isValidScaleMode(options.scaleMode),
+            "invalid VegetationScaleMode");
+    require(std::isfinite(options.lodDistanceRaw) && options.lodDistanceRaw > 0.f,
+            "invalid VegetationPopulationOptions::lodDistanceRaw");
+    if (options.cameraPosRaw.has_value()) {
+        require(std::isfinite(options.cameraPosRaw->x) &&
+                    std::isfinite(options.cameraPosRaw->y) &&
+                    std::isfinite(options.cameraPosRaw->z),
+                "non-finite VegetationPopulationOptions::cameraPosRaw");
+    }
+
+    VegetationScatterOptions scatterOpts = options.scatter;
+    if (options.ssmMetadataByLowerBasename != nullptr) {
+        for (const auto& kv : *options.ssmMetadataByLowerBasename) {
+            if (scatterOpts.clipToWaterByLowerBasename.find(kv.first) ==
+                scatterOpts.clipToWaterByLowerBasename.end()) {
+                scatterOpts.clipToWaterByLowerBasename.emplace(kv.first, kv.second.clipToWater);
+            }
+        }
+    }
+
+    VegetationScatterResult scatter = decodeZoneVegetation(map, zoneBytes, scatterOpts);
+
+    VegetationPopulationResult out{};
+    out.totalRequests = scatter.totalRequests;
+    out.totalAccepted2D = scatter.totalAccepted2D;
+    out.skippedOutOfBounds = scatter.skippedOutOfBounds;
+    out.skippedDirectBillboards = scatter.skippedDirectBillboards;
+    out.links = std::move(scatter.links);
+    out.defs = std::move(scatter.defs);
+    out.instances.reserve(scatter.instances.size());
+
+    for (auto& inst : scatter.instances) {
+        if (options.gfxTreeDensity.has_value() &&
+            !passesTreeDensityFilter(inst.densityCounter, *options.gfxTreeDensity)) {
+            ++out.skippedByDensity;
+            continue;
+        }
+
+        std::uint16_t activeId = inst.primaryId;
+        bool usesFallback = false;
+        if (options.evaluateLodFallback &&
+            options.cameraPosRaw.has_value() &&
+            inst.fallbackId != inst.primaryId &&
+            static_cast<std::size_t>(inst.fallbackId) < out.links.size()) {
+            const Point instPos{inst.placement.x, inst.placement.y, inst.placement.z};
+            const double dist = detail::vegetation::dist3d(*options.cameraPosRaw, instPos);
+            if (std::isfinite(dist) && dist >= static_cast<double>(options.lodDistanceRaw)) {
+                activeId = inst.fallbackId;
+                usesFallback = true;
+                ++out.lodFallbackCount;
+            }
+        }
+
+        const VegetationModelLink& activeLink = out.links[activeId];
+        if (usesFallback &&
+            activeLink.isDirectBillboard &&
+            !scatterOpts.includeDirectBillboards &&
+            options.skipLodFallbackBillboards) {
+            ++out.skippedLodFallbackBillboards;
+            continue;
+        }
+
+        const VegetationSsmMetadata* metaPtr = nullptr;
+        if (!activeLink.isDirectBillboard &&
+            options.ssmMetadataByLowerBasename != nullptr &&
+            !activeLink.ssmBasename.empty()) {
+            if (const auto it = options.ssmMetadataByLowerBasename->find(activeLink.ssmBasename);
+                it != options.ssmMetadataByLowerBasename->end()) {
+                metaPtr = &it->second;
+            }
+        }
+
+        float anchorDivisor = 1.f;
+        if (metaPtr != nullptr &&
+            (options.scaleMode == VegetationScaleMode::DivideByAnchorMaxEdge ||
+             options.scaleMode == VegetationScaleMode::DivideByAnchorMaxEdgeAnd16) &&
+            std::isfinite(metaPtr->anchorMaxTriangleEdge) &&
+            metaPtr->anchorMaxTriangleEdge > 0.f) {
+            anchorDivisor = metaPtr->anchorMaxTriangleEdge;
+        }
+
+        double effScaleD = static_cast<double>(inst.normalizedScale) *
+                           static_cast<double>(scatterOpts.modelUnitScale);
+        if (!activeLink.isDirectBillboard) {
+            if (options.scaleMode == VegetationScaleMode::DivideByAnchorMaxEdge) {
+                effScaleD = (static_cast<double>(inst.normalizedScale) /
+                             static_cast<double>(anchorDivisor)) *
+                            static_cast<double>(scatterOpts.modelUnitScale);
+            } else if (options.scaleMode == VegetationScaleMode::WorldToRawDiv16) {
+                effScaleD = (static_cast<double>(inst.normalizedScale) /
+                             static_cast<double>(kVegetationWorldScale)) *
+                            static_cast<double>(scatterOpts.modelUnitScale);
+            } else if (options.scaleMode == VegetationScaleMode::DivideByAnchorMaxEdgeAnd16) {
+                effScaleD = (static_cast<double>(inst.normalizedScale) /
+                             (static_cast<double>(kVegetationWorldScale) *
+                              static_cast<double>(anchorDivisor))) *
+                            static_cast<double>(scatterOpts.modelUnitScale);
+            }
+        }
+        require(std::isfinite(effScaleD) && effScaleD >= 0.0 &&
+                    effScaleD <= static_cast<double>((std::numeric_limits<float>::max)()),
+                "invalid resolved vegetation effectiveScale");
+        const float effectiveScale =
+            detail::vegetation::canonicalZeroF(static_cast<float>(effScaleD));
+        require(std::isfinite(effectiveScale), "vegetation effectiveScale float overflow");
+
+        VegetationRenderInstance rInst{};
+        rInst.activeSection12Id = activeId;
+        rInst.activeIsDirectBillboard = activeLink.isDirectBillboard;
+        rInst.usesFallbackLod = usesFallback;
+        rInst.activeModelRef =
+            (scatterOpts.useSsmBasenameAsModel && !activeLink.ssmBasename.empty())
+                ? activeLink.ssmBasename
+                : activeLink.rawName;
+        rInst.activeSsmBasename = activeLink.ssmBasename;
+        rInst.passedDensityFilter = true;
+
+        rInst.transform.x = inst.placement.x;
+        rInst.transform.y = inst.placement.y;
+        rInst.transform.z = inst.placement.z;
+        rInst.transform.hasResolvedY = inst.hasResolvedY;
+        rInst.transform.yawRadians = inst.placement.yawRadians;
+        rInst.transform.normalizedScale = inst.normalizedScale;
+        rInst.transform.anchorDivisor = anchorDivisor;
+        rInst.transform.effectiveScale = effectiveScale;
+        rInst.transform.scaleMode = options.scaleMode;
+        rInst.transform.renderDispatchVerified = false;
+
+        if (metaPtr != nullptr) {
+            rInst.hasModelMetadata = true;
+            rInst.doShadows = metaPtr->doShadows;
+            rInst.groupVisible = metaPtr->groupVisible;
+            rInst.groupSkinIndex = metaPtr->groupSkinIndex;
+            ++out.instancesWithModelMetadata;
+            if (metaPtr->anchorGroupIndex.has_value()) {
+                ++out.instancesWithNormalAnchor;
+            }
+        } else if (activeLink.isDirectBillboard) {
+            if (options.catalog != nullptr) {
+                if (const auto bb = resolveCatalogKind24BillboardSkin(
+                        *options.catalog, activeLink.rawName, options.allowSeasonalBillboardFallback);
+                    bb.has_value()) {
+                    rInst.billboardStxBasename = bb->stxBasename;
+                }
+            } else if (options.allowSeasonalBillboardFallback) {
+                rInst.billboardStxBasename = seasonalModelTextureFallbackBasename(activeLink.rawName);
+            }
+        }
+
+        rInst.placement = inst.placement;
+        rInst.placement.model = rInst.activeModelRef;
+        rInst.placement.kind = activeLink.kind;
+        rInst.placement.scale = effectiveScale;
+        rInst.source = std::move(inst);
+
+        if (rInst.transform.hasResolvedY) {
+            ++out.resolvedYCount;
+        } else {
+            ++out.unresolvedYCount;
+        }
+        if (rInst.activeIsDirectBillboard) {
+            ++out.emittedBillboards;
+        } else {
+            ++out.emittedObjects;
+        }
+        out.instances.push_back(std::move(rInst));
+    }
+
+    return out;
+}
+
+inline VegetationPopulationResult resolveZoneVegetationPopulation(
+    const ZoneMap& map,
+    const Reader& zoneReader,
+    const VegetationPopulationOptions& options = {}) {
+    return resolveZoneVegetationPopulation(map, zoneReader.bytes, options);
+}
+
+// Extracts ZonePlacement records from a resolved VegetationPopulationResult for direct handoff
+// to pp::assemblePlacedModels (excluding Table-0 2D billboards by default).
+inline std::vector<ZonePlacement> extractZonePlacements(
+    const VegetationPopulationResult& population,
+    bool includeDirectBillboards = false) {
+    std::vector<ZonePlacement> out;
+    out.reserve(population.instances.size());
+    for (const auto& inst : population.instances) {
+        if (inst.activeIsDirectBillboard && !includeDirectBillboards) {
+            continue;
+        }
+        out.push_back(inst.placement);
+    }
+    return out;
 }
 
 } // namespace pp

@@ -9878,10 +9878,11 @@ int main(int argc, char** argv) {
             modelOpts.viewProjection = camera.matrices.viewProjection;
             modelOpts.fog = fogViewState.has_value() ? fogViewState->viewFog.fog : pp::FogParams{};
             modelOpts.defaultState = baseState;
-            modelOpts.transform.axisConvention = pp::ModelAxisConvention::ZUpToYUpRotateXNeg90;
+            modelOpts.transform.axisConvention = pp::ModelAxisConvention::ZUpToYUpRemap120NegYZX;
             modelOpts.transform.modelUnitScale = 1.f;
             modelOpts.transform.groundBaseToPlacementY = false;
             modelOpts.transform.yawSign = 1.f;
+            modelOpts.transform.applyNormalAnchorTransform = true;
             modelOpts.groupVisibility = pp::ModelGroupVisibilityPolicy::AllGroups;
             modelOpts.externalSkinPolicy = pp::ExternalSkinOverridePolicy::SingleGroupOnly;
             modelOpts.missingMaterial = pp::MissingMaterialPolicy::Skip;
@@ -11762,13 +11763,21 @@ int main(int argc, char** argv) {
                       << "\n";
 
             std::cout << "placed_models_transform"
-                      << " axis_convention=z_up_to_y_up_rot_x_neg90"
-                      << " axis_verified=0"
+                      << " axis_convention=z_up_to_y_up_remap120_negyzx"
+                      << " axis_verified=1"
+                      << " normal_anchor_applied=" << st.normalAnchorAppliedPlacements
+                      << " normal_anchor_missing=" << st.normalAnchorMissingPlacements
+                      << " normal_anchor_chain_verified=1"
+                      << " normal_anchor_tail_c120_verified=0"
                       << " model_unit_scale=1.0000"
-                      << " unit_scale_verified=0"
+                      << " unit_scale_verified=1"
                       << " ground_snap=0"
+                      << " ground_snap_verified=1"
                       << " yaw_sign=1.0000"
-                      << " yaw_sign_verified=0"
+                      << " yaw_sign_verified=1"
+                      << " slope_tilt_active=0"
+                      << " slope_tilt_k22_flag_verified=1"
+                      << " section5_fields01_zero_verified=1"
                       << " section5_yaw_field_verified=1"
                       << " section5_tail29_scale_used="
                       << (pm.section5Decode.usedTail29Scale ? 1 : 0)

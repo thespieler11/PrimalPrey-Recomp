@@ -113,6 +113,12 @@ enum class ModelAxisConvention : std::uint8_t {
     ZUpToYUpRotateXNeg90 = 1,
     // Swaps Y and Z: (x, y, z)_ssm -> (x, z, y)_world (det = -1, flips winding; mirrors SMAP XZY).
     ZUpToYUpSwapYZ = 2,
+    // Verified 1.0.0.1 SSMObject_RemapAxes (0051DE40, called by Parser_LoadOrRegisterSSM
+    // 004F2C8D..004F2CC0 with perm={1,2,0}, signs={-1,+1,+1}):
+    //   (x, y, z)_ssm -> (-y, +z, +x)_remap (det = -1).
+    // Post-0051DE40 .ssm triangles are already D3D LH CW front-facing, so
+    // frontCounterClockwise is intentionally not inverted under this convention.
+    ZUpToYUpRemap120NegYZX = 3,
 };
 
 enum class ModelGroupVisibilityPolicy : std::uint8_t {
@@ -217,8 +223,27 @@ struct ModelTransformOptions {
     float modelUnitScale = 1.f;
     // When true, shifts frame 0 local bounds so transformed min Y rests at placement.y.
     bool groundBaseToPlacementY = false;
-    // Sign multiplier for yawRadians (+1 matches D3D LH clockwise-from-above +Y rotation).
+    // Sign multiplier for yawRadians (+1 matches D3D LH clockwise-from-above +Y rotation;
+    // verified against 004F7C92..004F7D05 + 00501C71..00501C80 + 0050E6D5..0050E7F8).
     float yawSign = 1.f;
+    // When true, applies the 1.0.0.1 frame-0 "Normal" 2-triangle anchor inverse transform
+    // and anchor-length scale normalization (00517840, 0051C5D9..0051C918,
+    // 00501BA0..00501CF9, 0050E838..0050E96F). Default false preserves legacy callers/tests.
+    bool applyNormalAnchorTransform = false;
+};
+
+// Frame-0 orthonormal anchor basis extracted from a model's 2-triangle "Normal" group
+// in post-axisConvention space (1.0.0.1: 00517840, 0051C5D9..0051C918, 00501BA0..00501CF9).
+// M_anchorRotInv has columns [right, up, forward] so row-vector multiplication maps
+// (right, up, forward) -> (+X, +Y, +Z) canonical D3D LH model space.
+struct SsmNormalAnchorFrame {
+    bool valid = false;
+    std::size_t groupIndex = 0u;
+    Point origin{};
+    Point right{1.f, 0.f, 0.f};
+    Point up{0.f, 1.f, 0.f};
+    Point forward{0.f, 0.f, 1.f};
+    float length = 1.f;
 };
 
 struct SsmCorpusEntry {
@@ -382,6 +407,8 @@ struct PlacedModelInstanceReport {
     std::size_t fallbackFirstSkins = 0u;
     std::size_t skippedUnboundGroups = 0u;
     std::string detail;
+    bool appliedNormalAnchor = false;
+    float normalAnchorLength = 1.f;
 };
 
 struct PlacedModelAssemblyStats {
@@ -404,6 +431,8 @@ struct PlacedModelAssemblyStats {
     std::size_t emittedVertices = 0u;
     std::size_t skippedInvisibleFaces = 0u;
     std::size_t skippedUnboundPrimitives = 0u;
+    std::size_t normalAnchorAppliedPlacements = 0u;
+    std::size_t normalAnchorMissingPlacements = 0u;
 };
 
 struct PlacedModelScene {
@@ -580,7 +609,8 @@ inline float narrowToFloat(double value, const char* msg) {
 inline bool isValidAxisConvention(ModelAxisConvention c) noexcept {
     return c == ModelAxisConvention::YUpIdentity ||
            c == ModelAxisConvention::ZUpToYUpRotateXNeg90 ||
-           c == ModelAxisConvention::ZUpToYUpSwapYZ;
+           c == ModelAxisConvention::ZUpToYUpSwapYZ ||
+           c == ModelAxisConvention::ZUpToYUpRemap120NegYZX;
 }
 
 inline bool isValidGroupVisibilityPolicy(ModelGroupVisibilityPolicy p) noexcept {
@@ -1600,6 +1630,28 @@ inline Vec3d normalize3d(Vec3d v, Vec3d fallback) noexcept {
     return Vec3d{v.x / len, v.y / len, v.z / len};
 }
 
+inline std::array<std::array<double, 3>, 3> axisBasis3x3(ModelAxisConvention c) noexcept {
+    switch (c) {
+        case ModelAxisConvention::YUpIdentity:
+            return {{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+        case ModelAxisConvention::ZUpToYUpRotateXNeg90:
+            return {{{1.0, 0.0, 0.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}}};
+        case ModelAxisConvention::ZUpToYUpSwapYZ:
+            return {{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}}};
+        case ModelAxisConvention::ZUpToYUpRemap120NegYZX:
+            return {{{0.0, 0.0, 1.0}, {-1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}}};
+    }
+    return {{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+}
+
+inline Vec3d mulRowVec3x3(Vec3d v, const std::array<std::array<double, 3>, 3>& m) noexcept {
+    return Vec3d{
+        v.x * m[0][0] + v.y * m[1][0] + v.z * m[2][0],
+        v.x * m[0][1] + v.y * m[1][1] + v.z * m[2][1],
+        v.x * m[0][2] + v.y * m[1][2] + v.z * m[2][2],
+    };
+}
+
 } // namespace placed_models
 } // namespace detail
 
@@ -1757,33 +1809,323 @@ inline Matrix makeModelAxisBasisMatrix(ModelAxisConvention convention) {
                 {0.f, 1.f, 0.f, 0.f},
                 {0.f, 0.f, 0.f, 1.f},
             }};
+        case ModelAxisConvention::ZUpToYUpRemap120NegYZX:
+            // [x, y, z, 1] * M = [-y, z, x, 1] (det = -1; 0051DE40 perm={1,2,0} signs={-1,+1,+1})
+            return Matrix{{
+                { 0.f, 0.f, 1.f, 0.f},
+                {-1.f, 0.f, 0.f, 0.f},
+                { 0.f, 1.f, 0.f, 0.f},
+                { 0.f, 0.f, 0.f, 1.f},
+            }};
     }
     return identityMatrix();
 }
 
-// Computes the axis-aligned bounding box of frame 0 after applying axisConvention (unscaled).
-inline Bounds computeFrame0OrientedBounds(const Model& model, ModelAxisConvention axisConvention) {
+// Extracts the frame-0 orthonormal anchor frame from the model's "Normal" 2-triangle group
+// in post-axisConvention space, matching 1.0.0.1 SSMObject_FindGroupByName (00517840),
+// SSMObject_PostLoad_C120 (0051C5D9..0051C918), and Render_Tree3DObject (00501BA0..00501CF9).
+// Returns std::nullopt when no valid 2-triangle "Normal" group exists or geometry is degenerate.
+inline std::optional<SsmNormalAnchorFrame> extractFrame0NormalAnchor(
+    const Model& model,
+    ModelAxisConvention axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX) {
+    require(detail::placed_models::isValidAxisConvention(axisConvention),
+            "invalid ModelAxisConvention");
+    if (model.frames.empty() || model.frames[0].empty() || model.groupNames.empty()) {
+        return std::nullopt;
+    }
+
+    std::optional<std::size_t> normalGroup;
+    for (std::size_t g = 0u; g < model.groupNames.size(); ++g) {
+        if (detail::placed_models::equalsIgnoreCaseAscii(model.groupNames[g], "Normal")) {
+            normalGroup = g;
+            break;
+        }
+    }
+    if (!normalGroup.has_value()) {
+        return std::nullopt;
+    }
+
+    std::array<const Face*, 2> anchorFaces{nullptr, nullptr};
+    std::size_t foundFaces = 0u;
+    for (const Face& face : model.faces) {
+        if (static_cast<std::size_t>(face.group) != *normalGroup) {
+            continue;
+        }
+        if (foundFaces < 2u) {
+            anchorFaces[foundFaces] = &face;
+        }
+        ++foundFaces;
+    }
+    // 0051C602: anchor extraction requires exactly 2 triangles.
+    if (foundFaces != 2u || anchorFaces[0] == nullptr || anchorFaces[1] == nullptr) {
+        return std::nullopt;
+    }
+
+    const Face& f0 = *anchorFaces[0];
+    const Face& f1 = *anchorFaces[1];
+    const auto& verts = model.frames[0];
+    for (std::size_t k = 0u; k < 3u; ++k) {
+        if (static_cast<std::size_t>(f0.idx[k]) >= verts.size() ||
+            static_cast<std::size_t>(f1.idx[k]) >= verts.size()) {
+            return std::nullopt;
+        }
+    }
+    if (f0.idx[0] == f0.idx[1] || f0.idx[0] == f0.idx[2] || f0.idx[1] == f0.idx[2] ||
+        f1.idx[0] == f1.idx[1] || f1.idx[0] == f1.idx[2] || f1.idx[1] == f1.idx[2]) {
+        return std::nullopt;
+    }
+
+    // 0051C67C..0051C725: identify the 2 shared spine vertices and unshared wing vertices.
+    std::array<unsigned, 2> shared{};
+    std::size_t sharedCount = 0u;
+    unsigned wing0 = 0u;
+    std::size_t unshared0Count = 0u;
+    for (std::size_t i = 0u; i < 3u; ++i) {
+        const unsigned v = f0.idx[i];
+        const bool inF1 = (v == f1.idx[0] || v == f1.idx[1] || v == f1.idx[2]);
+        if (inF1) {
+            if (sharedCount < 2u) {
+                shared[sharedCount] = v;
+            }
+            ++sharedCount;
+        } else {
+            wing0 = v;
+            ++unshared0Count;
+        }
+    }
+    if (sharedCount != 2u || unshared0Count != 1u || shared[0] == shared[1]) {
+        return std::nullopt;
+    }
+
+    unsigned wing1 = 0u;
+    std::size_t unshared1Count = 0u;
+    for (std::size_t i = 0u; i < 3u; ++i) {
+        const unsigned v = f1.idx[i];
+        if (v != shared[0] && v != shared[1]) {
+            wing1 = v;
+            ++unshared1Count;
+        }
+    }
+    if (unshared1Count != 1u || wing1 == wing0) {
+        return std::nullopt;
+    }
+
+    const auto basis = detail::placed_models::axisBasis3x3(axisConvention);
+    auto remapVert = [&](unsigned idx, detail::placed_models::Vec3d& out) noexcept -> bool {
+        const Point& p = verts[static_cast<std::size_t>(idx)];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            return false;
+        }
+        out = detail::placed_models::mulRowVec3x3(
+            detail::placed_models::Vec3d{
+                static_cast<double>(p.x),
+                static_cast<double>(p.y),
+                static_cast<double>(p.z),
+            },
+            basis);
+        return std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z);
+    };
+
+    detail::placed_models::Vec3d pShared0{};
+    detail::placed_models::Vec3d pShared1{};
+    detail::placed_models::Vec3d pWing0{};
+    detail::placed_models::Vec3d pF0_0{};
+    detail::placed_models::Vec3d pF0_1{};
+    detail::placed_models::Vec3d pF0_2{};
+    if (!remapVert(shared[0], pShared0) ||
+        !remapVert(shared[1], pShared1) ||
+        !remapVert(wing0, pWing0) ||
+        !remapVert(f0.idx[0], pF0_0) ||
+        !remapVert(f0.idx[1], pF0_1) ||
+        !remapVert(f0.idx[2], pF0_2)) {
+        return std::nullopt;
+    }
+
+    // 0051C7A0..0051C818: closer shared vertex to tri0's unshared wing is tail (origin);
+    // farther shared vertex is tip (forward arrow endpoint).
+    const detail::placed_models::Vec3d d0{
+        pShared0.x - pWing0.x, pShared0.y - pWing0.y, pShared0.z - pWing0.z};
+    const detail::placed_models::Vec3d d1{
+        pShared1.x - pWing0.x, pShared1.y - pWing0.y, pShared1.z - pWing0.z};
+    const double distSq0 = detail::placed_models::dot3d(d0, d0);
+    const double distSq1 = detail::placed_models::dot3d(d1, d1);
+    if (!std::isfinite(distSq0) || !std::isfinite(distSq1)) {
+        return std::nullopt;
+    }
+    const detail::placed_models::Vec3d tail = (distSq0 <= distSq1) ? pShared0 : pShared1;
+    const detail::placed_models::Vec3d tip = (distSq0 <= distSq1) ? pShared1 : pShared0;
+
+    const detail::placed_models::Vec3d spine{tip.x - tail.x, tip.y - tail.y, tip.z - tail.z};
+    const double spineLenSq = detail::placed_models::dot3d(spine, spine);
+    if (!std::isfinite(spineLenSq) || !(spineLenSq > 1e-18)) {
+        return std::nullopt;
+    }
+    const double spineLen = std::sqrt(spineLenSq);
+    if (!std::isfinite(spineLen) || !(spineLen > 1e-9)) {
+        return std::nullopt;
+    }
+    const detail::placed_models::Vec3d fwd{
+        spine.x / spineLen, spine.y / spineLen, spine.z / spineLen};
+
+    // Tri0 normal matches 0051DF00 (v1-v0) x (v2-v1) == (v1-v0) x (v2-v0).
+    // Post-0051DE40, tri0 normal points +Y up on all audited Primal Prey .ssm assets.
+    const detail::placed_models::Vec3d e1{pF0_1.x - pF0_0.x, pF0_1.y - pF0_0.y, pF0_1.z - pF0_0.z};
+    const detail::placed_models::Vec3d e2{pF0_2.x - pF0_0.x, pF0_2.y - pF0_0.y, pF0_2.z - pF0_0.z};
+    const detail::placed_models::Vec3d rawUp = detail::placed_models::cross3d(e1, e2);
+    const double rawUpLenSq = detail::placed_models::dot3d(rawUp, rawUp);
+    if (!std::isfinite(rawUpLenSq) || !(rawUpLenSq > 1e-24)) {
+        return std::nullopt;
+    }
+    const double rawUpLen = std::sqrt(rawUpLenSq);
+    if (!std::isfinite(rawUpLen) || !(rawUpLen > 1e-12)) {
+        return std::nullopt;
+    }
+    const detail::placed_models::Vec3d up0{
+        rawUp.x / rawUpLen, rawUp.y / rawUpLen, rawUp.z / rawUpLen};
+
+    // Orthonormal D3D LH basis: right = normalize(up0 x fwd), up = normalize(fwd x right).
+    const detail::placed_models::Vec3d rawRight = detail::placed_models::cross3d(up0, fwd);
+    const double rawRightLenSq = detail::placed_models::dot3d(rawRight, rawRight);
+    if (!std::isfinite(rawRightLenSq) || !(rawRightLenSq > 1e-18)) {
+        return std::nullopt;
+    }
+    const double rawRightLen = std::sqrt(rawRightLenSq);
+    if (!std::isfinite(rawRightLen) || !(rawRightLen > 1e-9)) {
+        return std::nullopt;
+    }
+    const detail::placed_models::Vec3d right{
+        rawRight.x / rawRightLen, rawRight.y / rawRightLen, rawRight.z / rawRightLen};
+
+    const detail::placed_models::Vec3d rawOrthoUp = detail::placed_models::cross3d(fwd, right);
+    const double rawOrthoUpLenSq = detail::placed_models::dot3d(rawOrthoUp, rawOrthoUp);
+    if (!std::isfinite(rawOrthoUpLenSq) || !(rawOrthoUpLenSq > 1e-18)) {
+        return std::nullopt;
+    }
+    const double rawOrthoUpLen = std::sqrt(rawOrthoUpLenSq);
+    if (!std::isfinite(rawOrthoUpLen) || !(rawOrthoUpLen > 1e-9)) {
+        return std::nullopt;
+    }
+    const detail::placed_models::Vec3d up{
+        rawOrthoUp.x / rawOrthoUpLen, rawOrthoUp.y / rawOrthoUpLen, rawOrthoUp.z / rawOrthoUpLen};
+
+    auto toSafeFloat = [](double v, float& out) noexcept -> bool {
+        if (!std::isfinite(v) ||
+            std::abs(v) > static_cast<double>((std::numeric_limits<float>::max)())) {
+            return false;
+        }
+        const float f = static_cast<float>(v);
+        if (!std::isfinite(f)) {
+            return false;
+        }
+        out = detail::placed_models::canonicalZero(f);
+        return true;
+    };
+
+    SsmNormalAnchorFrame frame{};
+    frame.groupIndex = *normalGroup;
+    if (!toSafeFloat(tail.x, frame.origin.x) ||
+        !toSafeFloat(tail.y, frame.origin.y) ||
+        !toSafeFloat(tail.z, frame.origin.z) ||
+        !toSafeFloat(right.x, frame.right.x) ||
+        !toSafeFloat(right.y, frame.right.y) ||
+        !toSafeFloat(right.z, frame.right.z) ||
+        !toSafeFloat(up.x, frame.up.x) ||
+        !toSafeFloat(up.y, frame.up.y) ||
+        !toSafeFloat(up.z, frame.up.z) ||
+        !toSafeFloat(fwd.x, frame.forward.x) ||
+        !toSafeFloat(fwd.y, frame.forward.y) ||
+        !toSafeFloat(fwd.z, frame.forward.z) ||
+        !toSafeFloat(spineLen, frame.length) ||
+        !(frame.length > 0.f)) {
+        return std::nullopt;
+    }
+    frame.valid = true;
+    return frame;
+}
+
+// Computes the axis-aligned bounding box of frame 0 after applying axisConvention
+// (and optional "Normal" anchor origin/rotation normalization, unscaled).
+inline Bounds computeFrame0OrientedBounds(const Model& model,
+                                          ModelAxisConvention axisConvention,
+                                          const SsmNormalAnchorFrame* normalAnchor = nullptr) {
     require(!model.frames.empty() && !model.frames[0].empty(),
             "model frame 0 is empty");
     const Matrix basis = makeModelAxisBasisMatrix(axisConvention);
+    const bool useAnchor = (normalAnchor != nullptr && normalAnchor->valid);
+    detail::placed_models::Vec3d anchorOrigin{};
+    std::array<std::array<double, 3>, 3> anchorRotInv{};
+    if (useAnchor) {
+        require(std::isfinite(normalAnchor->origin.x) &&
+                    std::isfinite(normalAnchor->origin.y) &&
+                    std::isfinite(normalAnchor->origin.z) &&
+                    std::isfinite(normalAnchor->right.x) &&
+                    std::isfinite(normalAnchor->right.y) &&
+                    std::isfinite(normalAnchor->right.z) &&
+                    std::isfinite(normalAnchor->up.x) &&
+                    std::isfinite(normalAnchor->up.y) &&
+                    std::isfinite(normalAnchor->up.z) &&
+                    std::isfinite(normalAnchor->forward.x) &&
+                    std::isfinite(normalAnchor->forward.y) &&
+                    std::isfinite(normalAnchor->forward.z),
+                "non-finite normal anchor frame");
+        anchorOrigin = {
+            static_cast<double>(normalAnchor->origin.x),
+            static_cast<double>(normalAnchor->origin.y),
+            static_cast<double>(normalAnchor->origin.z),
+        };
+        anchorRotInv = {{
+            {static_cast<double>(normalAnchor->right.x),
+             static_cast<double>(normalAnchor->up.x),
+             static_cast<double>(normalAnchor->forward.x)},
+            {static_cast<double>(normalAnchor->right.y),
+             static_cast<double>(normalAnchor->up.y),
+             static_cast<double>(normalAnchor->forward.y)},
+            {static_cast<double>(normalAnchor->right.z),
+             static_cast<double>(normalAnchor->up.z),
+             static_cast<double>(normalAnchor->forward.z)},
+        }};
+    }
+
     std::vector<Point> oriented;
     oriented.reserve(model.frames[0].size());
     for (const Point& p : model.frames[0]) {
         require(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z),
                 "non-finite frame 0 model vertex");
-        oriented.push_back(transformPoint(p, basis));
+        const Point remapped = transformPoint(p, basis);
+        if (!useAnchor) {
+            oriented.push_back(remapped);
+        } else {
+            const detail::placed_models::Vec3d shifted{
+                static_cast<double>(remapped.x) - anchorOrigin.x,
+                static_cast<double>(remapped.y) - anchorOrigin.y,
+                static_cast<double>(remapped.z) - anchorOrigin.z,
+            };
+            const detail::placed_models::Vec3d aligned =
+                detail::placed_models::mulRowVec3x3(shifted, anchorRotInv);
+            oriented.push_back(Point{
+                detail::placed_models::narrowToFloat(aligned.x, "anchor bounds x overflow"),
+                detail::placed_models::narrowToFloat(aligned.y, "anchor bounds y overflow"),
+                detail::placed_models::narrowToFloat(aligned.z, "anchor bounds z overflow"),
+            });
+        }
     }
     const ModelBounds mb = computeModelBounds({std::move(oriented)});
     return mb.overall;
 }
 
 // Builds a validated affine row-major world matrix for one placement:
-//   M_world = M_axis * M_scale * M_groundShiftY * M_rotY(yaw * yawSign) * M_translate(x, y, z)
+//   Without Normal anchor:
+//     M_world = M_axis * M_scale * M_groundShiftY * M_rotY(yaw * yawSign) * M_translate(x, y, z)
+//   With options.applyNormalAnchorTransform && normalAnchor && normalAnchor->valid
+//   (1.0.0.1 Render_Tree3DObject 00501BA0..00501CF9):
+//     M_world = M_axis * M_translate(-origin) * M_anchorRotInv * M_scale(scale / length)
+//               * M_groundShiftY * M_rotY(yaw * yawSign) * M_translate(x, y, z)
 // Evaluated in double precision with checked narrowing to float32. Column 3 is strictly
 // {0, 0, 0, 1} to satisfy D3D11Renderer::isAffineRowMajorMatrix.
 inline Matrix makePlacementWorldMatrix(const PlacedModelSpec& placement,
                                        const ModelTransformOptions& options = {},
-                                       const Bounds* frame0OrientedBounds = nullptr) {
+                                       const Bounds* frame0OrientedBounds = nullptr,
+                                       const SsmNormalAnchorFrame* normalAnchor = nullptr) {
     require(detail::placed_models::isValidAxisConvention(options.axisConvention),
             "invalid ModelAxisConvention");
     require(std::isfinite(placement.x) && std::isfinite(placement.y) && std::isfinite(placement.z),
@@ -1796,8 +2138,53 @@ inline Matrix makePlacementWorldMatrix(const PlacedModelSpec& placement,
     require(std::isfinite(options.yawSign) && options.yawSign != 0.f,
             "yawSign must be finite and non-zero");
 
-    const double effectiveScale =
+    const bool useNormalAnchor =
+        options.applyNormalAnchorTransform && normalAnchor != nullptr && normalAnchor->valid;
+    double anchorLength = 1.0;
+    detail::placed_models::Vec3d anchorOrigin{};
+    std::array<std::array<double, 3>, 3> anchorRotInv{{
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+    }};
+    if (useNormalAnchor) {
+        require(std::isfinite(normalAnchor->length) && normalAnchor->length > 0.f,
+                "normal anchor length must be finite and positive");
+        require(std::isfinite(normalAnchor->origin.x) &&
+                    std::isfinite(normalAnchor->origin.y) &&
+                    std::isfinite(normalAnchor->origin.z) &&
+                    std::isfinite(normalAnchor->right.x) &&
+                    std::isfinite(normalAnchor->right.y) &&
+                    std::isfinite(normalAnchor->right.z) &&
+                    std::isfinite(normalAnchor->up.x) &&
+                    std::isfinite(normalAnchor->up.y) &&
+                    std::isfinite(normalAnchor->up.z) &&
+                    std::isfinite(normalAnchor->forward.x) &&
+                    std::isfinite(normalAnchor->forward.y) &&
+                    std::isfinite(normalAnchor->forward.z),
+                "non-finite normal anchor frame");
+        anchorLength = static_cast<double>(normalAnchor->length);
+        anchorOrigin = {
+            static_cast<double>(normalAnchor->origin.x),
+            static_cast<double>(normalAnchor->origin.y),
+            static_cast<double>(normalAnchor->origin.z),
+        };
+        anchorRotInv = {{
+            {static_cast<double>(normalAnchor->right.x),
+             static_cast<double>(normalAnchor->up.x),
+             static_cast<double>(normalAnchor->forward.x)},
+            {static_cast<double>(normalAnchor->right.y),
+             static_cast<double>(normalAnchor->up.y),
+             static_cast<double>(normalAnchor->forward.y)},
+            {static_cast<double>(normalAnchor->right.z),
+             static_cast<double>(normalAnchor->up.z),
+             static_cast<double>(normalAnchor->forward.z)},
+        }};
+    }
+
+    const double baseScale =
         static_cast<double>(placement.scale) * static_cast<double>(options.modelUnitScale);
+    const double effectiveScale = useNormalAnchor ? (baseScale / anchorLength) : baseScale;
     require(std::isfinite(effectiveScale) && effectiveScale > 0.0,
             "effective placement scale overflow");
 
@@ -1812,21 +2199,11 @@ inline Matrix makePlacementWorldMatrix(const PlacedModelSpec& placement,
         groundShiftY = -static_cast<double>(frame0OrientedBounds->min.y) * effectiveScale;
     }
 
-    // Basis * Scale * RotY in double precision (row-vector convention):
+    // Basis * [AnchorRotInv] * Scale * RotY in double precision (row-vector convention):
     //   RotY(yaw) = [ c, 0, -s;  0, 1, 0;  s, 0, c ]
     //   [x, y, z] * RotY = [x*c + z*s, y, -x*s + z*c]
-    std::array<std::array<double, 3>, 3> basis{};
-    switch (options.axisConvention) {
-        case ModelAxisConvention::YUpIdentity:
-            basis = {{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
-            break;
-        case ModelAxisConvention::ZUpToYUpRotateXNeg90:
-            basis = {{{1.0, 0.0, 0.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}}};
-            break;
-        case ModelAxisConvention::ZUpToYUpSwapYZ:
-            basis = {{{1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}}};
-            break;
-    }
+    const std::array<std::array<double, 3>, 3> basis =
+        detail::placed_models::axisBasis3x3(options.axisConvention);
 
     const std::array<std::array<double, 3>, 3> rotY{{
         {c,   0.0, -s},
@@ -1835,21 +2212,47 @@ inline Matrix makePlacementWorldMatrix(const PlacedModelSpec& placement,
     }};
 
     Matrix world = identityMatrix();
-    for (std::size_t r = 0u; r < 3u; ++r) {
-        for (std::size_t col = 0u; col < 3u; ++col) {
-            const double m = (basis[r][0] * rotY[0][col] +
-                              basis[r][1] * rotY[1][col] +
-                              basis[r][2] * rotY[2][col]) * effectiveScale;
-            world[r][col] = detail::placed_models::narrowToFloat(m, "world matrix overflow");
+    detail::placed_models::Vec3d anchorShiftWorld{0.0, 0.0, 0.0};
+    if (!useNormalAnchor) {
+        for (std::size_t r = 0u; r < 3u; ++r) {
+            for (std::size_t col = 0u; col < 3u; ++col) {
+                const double m = (basis[r][0] * rotY[0][col] +
+                                  basis[r][1] * rotY[1][col] +
+                                  basis[r][2] * rotY[2][col]) * effectiveScale;
+                world[r][col] = detail::placed_models::narrowToFloat(m, "world matrix overflow");
+            }
+            world[r][3] = 0.f;
         }
-        world[r][3] = 0.f;
+    } else {
+        std::array<std::array<double, 3>, 3> anchorToWorld{};
+        for (std::size_t r = 0u; r < 3u; ++r) {
+            for (std::size_t col = 0u; col < 3u; ++col) {
+                anchorToWorld[r][col] = (anchorRotInv[r][0] * rotY[0][col] +
+                                         anchorRotInv[r][1] * rotY[1][col] +
+                                         anchorRotInv[r][2] * rotY[2][col]) * effectiveScale;
+            }
+        }
+        for (std::size_t r = 0u; r < 3u; ++r) {
+            for (std::size_t col = 0u; col < 3u; ++col) {
+                const double m = basis[r][0] * anchorToWorld[0][col] +
+                                 basis[r][1] * anchorToWorld[1][col] +
+                                 basis[r][2] * anchorToWorld[2][col];
+                world[r][col] = detail::placed_models::narrowToFloat(m, "world matrix overflow");
+            }
+            world[r][3] = 0.f;
+        }
+        anchorShiftWorld = detail::placed_models::mulRowVec3x3(
+            detail::placed_models::Vec3d{-anchorOrigin.x, -anchorOrigin.y, -anchorOrigin.z},
+            anchorToWorld);
     }
+
     world[3][0] = detail::placed_models::narrowToFloat(
-        static_cast<double>(placement.x), "world matrix tx overflow");
+        static_cast<double>(placement.x) + anchorShiftWorld.x, "world matrix tx overflow");
     world[3][1] = detail::placed_models::narrowToFloat(
-        static_cast<double>(placement.y) + groundShiftY, "world matrix ty overflow");
+        static_cast<double>(placement.y) + groundShiftY + anchorShiftWorld.y,
+        "world matrix ty overflow");
     world[3][2] = detail::placed_models::narrowToFloat(
-        static_cast<double>(placement.z), "world matrix tz overflow");
+        static_cast<double>(placement.z) + anchorShiftWorld.z, "world matrix tz overflow");
     world[3][3] = 1.f;
     validateMatrix(world, "non-finite placement world matrix");
     return world;
@@ -2508,6 +2911,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         bool ok = false;
         std::string error;
         std::optional<Model> model;
+        std::optional<SsmNormalAnchorFrame> normalAnchor;
         Bounds frame0OrientedBounds{};
         MaterialResolutionReport directMaterials{};
     };
@@ -2792,8 +3196,14 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 Model parsed(reader);
                 require(!parsed.frames.empty() && !parsed.frames[0].empty(),
                         "SSM model has no frame 0 vertices");
-                loaded.frame0OrientedBounds =
-                    computeFrame0OrientedBounds(parsed, options.transform.axisConvention);
+                if (options.transform.applyNormalAnchorTransform) {
+                    loaded.normalAnchor =
+                        extractFrame0NormalAnchor(parsed, options.transform.axisConvention);
+                }
+                loaded.frame0OrientedBounds = computeFrame0OrientedBounds(
+                    parsed,
+                    options.transform.axisConvention,
+                    loaded.normalAnchor.has_value() ? &(*loaded.normalAnchor) : nullptr);
 
                 MaterialResolveOptions matOpts{};
                 matOpts.allowUniqueBasename = true;
@@ -2916,10 +3326,20 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         }
 
         // 6. Build frame 0 world matrix and invoke pp::buildModelScene(..., frameIndex = 0).
+        const SsmNormalAnchorFrame* activeNormalAnchor =
+            (options.transform.applyNormalAnchorTransform &&
+             cached.normalAnchor.has_value() &&
+             cached.normalAnchor->valid)
+                ? &(*cached.normalAnchor)
+                : nullptr;
+        report.appliedNormalAnchor = (activeNormalAnchor != nullptr);
+        report.normalAnchorLength = activeNormalAnchor ? activeNormalAnchor->length : 1.f;
+
         const Matrix world = makePlacementWorldMatrix(
             p,
             options.transform,
-            options.transform.groundBaseToPlacementY ? &cached.frame0OrientedBounds : nullptr);
+            options.transform.groundBaseToPlacementY ? &cached.frame0OrientedBounds : nullptr,
+            activeNormalAnchor);
 
         ModelSceneOptions modelSceneOpts{};
         modelSceneOpts.frameIndex = 0u;
@@ -2983,7 +3403,9 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 }
             }
 
-            // Preserve front/back culling polarity under improper (det < 0) axis conventions.
+            // Preserve front/back culling polarity under improper (det < 0) swap-YZ convention.
+            // ZUpToYUpRemap120NegYZX (0051DE40) intentionally does NOT invert frontCounterClockwise:
+            // post-0051DE40 .ssm triangles are already D3D LH CW front-facing.
             if (options.transform.axisConvention == ModelAxisConvention::ZUpToYUpSwapYZ &&
                 batch.state.cull != CullMode::None) {
                 batch.state.frontCounterClockwise = !batch.state.frontCounterClockwise;
@@ -3036,6 +3458,13 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         if (report.emittedBatches > 0u) {
             report.status = PlacedModelStatus::Assembled;
             ++scene.stats.assembledPlacements;
+            if (options.transform.applyNormalAnchorTransform) {
+                if (report.appliedNormalAnchor) {
+                    ++scene.stats.normalAnchorAppliedPlacements;
+                } else {
+                    ++scene.stats.normalAnchorMissingPlacements;
+                }
+            }
         } else {
             report.status = PlacedModelStatus::SkippedNoEmittedBatches;
             report.detail = "model produced zero drawable batches";
