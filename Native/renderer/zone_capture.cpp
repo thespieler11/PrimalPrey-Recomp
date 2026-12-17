@@ -94,26 +94,33 @@ constexpr double kMaxUsableHorizonY = 0.85;
 constexpr float kFogViewTextureLiftGain = 1.85f;
 
 // Evidence-backed Primal Prey 1.0.0.1 stock Hunt fog / far-clip inputs wired via
-// core/stock_fog.hpp (Docs/native/RENDER-SPEC.md, 2165/2169/2172-x64-trace.out):
+// core/stock_fog.hpp (Docs/native/RENDER-SPEC.md, 2165/2168-70/2172/2181/2184-86/2189-90-x64-trace.out):
 //   - Verified: pp::kStockWorldScale (16.0f, 0x005C2A18), Hunt_SizeBuffers far-clip formula
 //     (0x004F34BC..0x004F3533: span = 20 + trunc((30 * gfx_landpop) / 255), far = _ftol(mid *
-//     0x3F666666); 0..255 engine formula cap -> gfx_landpop = 255, span = 50, far = 2879 scaled
-//     = 179.9375 raw), pp::kStockConfigDefaultLandpop (25, 0x004803A9 -> span = 22, far = 1267
-//     scaled = 79.1875 raw), pp::kStockConfigDefaultFogGate (true, 0x00480453), Cluster 5 RGB
-//     scale {1, 1, 1} (Hunt_Init 0x004F58AD..0x004F58B9).
+//     0x3F666666); 0 clamp/branch insns across config atoi 0x0052407C -> SGraphicsData[+0x2C] ->
+//     SGameConfig 0x005263B0 -> SGraphicsData::vtbl+0x14 0x00525F81 -> HuntSetup[+0x04] ->
+//     InitSession 0x004DC36F -> Hunt_SizeBuffers 0x004F34BC..0x004F3687),
+//     pp::kStockUiHighLandpop (18, 0x004475F0 via 0x0044759D(1) for UI 0x942 HIGH -> span = 22,
+//     far = 1267 scaled = 79.1875 raw), pp::kStockUiLowLandpop (8, 0x004475D0 via 0x0044759D(0)
+//     for UI 0x943 LOW -> span = 20, far = 1151 scaled = 71.9375 raw),
+//     pp::kStockConfigDefaultLandpop (25, 0x004803A9 -> span = 22, far = 1267 scaled = 79.1875 raw),
+//     pp::kStockHuntFullByteLandpop (255 full-byte formula endpoint -> span = 50, far = 2879 scaled
+//     = 179.9375 raw), pp::kStockConfigDefaultTodGate (2, 0x004803DB -> +0x422C),
+//     pp::kStockConfigDefaultFogGate (true, 0x00480453 -> +0x425C),
+//     pp::kStockCluster5DefaultColorScale ({1, 1, 1}, Hunt_Init 0x004F587C..0x004F58B9 /
+//     SSMV_Init 0x0050D3F2..0x0050D409 -> +0x268..+0x270), Cluster 2 initial FogColorMult
+//     (Hunt_Init 0x004F372C/0x004F3782 -> 0x004F3856..0x004F3875: +0x4840 = 0, +0x4844..+0x484C =
+//     {1, 1, 1}), and kStockParserCtorFogStartScale (1.0f, SD3D6Parser ctor 0x004DB886
+//     edi=0x3F800000 -> 0x004DBBE0 +0x4850; 0x004E0930 has 0 direct or 1-arg vtable callers).
 //   - Explicitly UNVERIFIED inputs (logged on stdout, never silently claimed verified):
-//     * In-game UI / options maximum for "gfx_landpop" (0x006000A4 is table-driven in .data
-//       with 0 traced code xrefs in 2165/2169, and 0x004F34BC..0x004F3501 itself has no 0..255
-//       clamp); wall far-clip selects the supported stock_fog.hpp 0..255 engine formula cap (255).
 //     * kStockOfflineCaptureTodSeconds = 43200 (12:00:00 noon, matching Missions.sss "12:00"
 //       and zone daytime slot 00 [390..1050] min; no live mission clock).
-//     * kUnverifiedStockFogStartScale = 1.0f (SD3D6Parser ctor edi init before 0x004DBA13
-//       -> parser +0x4850 uncaptured in 2172).
-//     * Cluster 2 initial FogColorMult (+0x4840..+0x484C) prologue before 0x004F37CE uncaptured.
+//     * TXT-RSFog exact enable dword ebx load upstream of 0x0052DE00 ([mat+0x4CC]; 2189 began
+//       mid-function at 0x0052DE00 where ebx is already live; nonzero-vs-0 semantics verified).
+//     * Interior custom range (inradius * {0.50, 1.45, 2.00}), blend_width, wall_fade_width, and
+//       sky_zenith_rgb (illustrative offline parameters; interior uses STEX only for fog_rgb).
 constexpr std::int32_t kStockOfflineCaptureTodSeconds = 12 * 3600;
-constexpr std::int32_t kStockHuntEngineCapLandpop = 255;
-constexpr float kUnverifiedStockFogStartScale = 1.0f;
-constexpr std::array<float, 3> kVerifiedCluster5FogColorScale{1.0f, 1.0f, 1.0f};
+constexpr float kStockParserCtorFogStartScale = 1.0f;
 
 enum class FogViewMode : std::uint8_t {
     None = 0,
@@ -975,23 +982,29 @@ struct ResolvedStockZoneFog {
     std::string fallbackReason;
     std::size_t todSlotCount = 0u;
     std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
+    std::int32_t todGateValue = pp::kStockConfigDefaultTodGate;
     bool fogGateEnabled = pp::kStockConfigDefaultFogGate;
     float worldScale = pp::kStockWorldScale;
-    std::int32_t gfxLandpop = kStockHuntEngineCapLandpop;
+    std::int32_t gfxLandpop = pp::kStockUiHighLandpop;
+    std::int32_t gfxLandpopUiHigh = pp::kStockUiHighLandpop;
+    std::int32_t gfxLandpopUiLow = pp::kStockUiLowLandpop;
     std::int32_t gfxLandpopCtorDefault = pp::kStockConfigDefaultLandpop;
-    std::int32_t gfxLandpopEngineCap = kStockHuntEngineCapLandpop;
+    std::int32_t gfxLandpopFullByte = pp::kStockHuntFullByteLandpop;
     pp::StockFogRuntimeMultipliers multipliers{
-        kVerifiedCluster5FogColorScale,
-        kUnverifiedStockFogStartScale,
+        pp::kStockCluster5DefaultColorScale,
+        kStockParserCtorFogStartScale,
     };
     std::string primarySkyboxStem;
     std::string primaryTopStxFilename;
     std::string secondarySkyboxStem;
     pp::StockTodFogEvaluation evaluation{};
+    pp::StockFarClipResult uiHighHuntFarClip{};
+    pp::StockFarClipResult uiLowHuntFarClip{};
     pp::StockFarClipResult defaultHuntFarClip{};
-    pp::StockFarClipResult engineCapHuntFarClip{};
+    pp::StockFarClipResult fullByteHuntFarClip{};
     pp::StockFarClipResult selectedHuntFarClip{};
     pp::BoundaryFogRange originalRange{};
+    bool farClipBelowFogEnd = false;
     bool farClipClampedToFogEnd = false;
 };
 
@@ -1101,6 +1114,7 @@ ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
             todEntries.push_back(pp::StockTodFogEntry{slot, fogData});
         }
 
+        out.multipliers = pp::makeStockCluster5RuntimeMultipliers(kStockParserCtorFogStartScale);
         out.evaluation = pp::evaluateStockTodFog(
             todEntries,
             out.timeOfDaySeconds,
@@ -1115,24 +1129,25 @@ ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
         out.primarySkyboxStem = todSlots[out.evaluation.selection.primarySlot].skyboxStem;
         out.primaryTopStxFilename = slotTopFilenames[out.evaluation.selection.primarySlot];
         out.secondarySkyboxStem = todSlots[out.evaluation.selection.secondarySlot].skyboxStem;
+        out.uiHighHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopUiHigh, out.worldScale);
+        out.uiLowHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopUiLow, out.worldScale);
         out.defaultHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopCtorDefault, out.worldScale);
-        out.engineCapHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopEngineCap, out.worldScale);
+        out.fullByteHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopFullByte, out.worldScale);
         out.selectedHuntFarClip = pp::computeHuntFarClip(out.gfxLandpop, out.worldScale);
 
         out.originalRange.fogStart = out.evaluation.fog.start;
         out.originalRange.fogEnd = out.evaluation.fog.end;
-        // Select the supported stock_fog.hpp Hunt engine formula cap (gfx_landpop=255 -> span=50
-        // -> far=2879 scaled = 179.9375 raw) at the wall while preserving measured STEX
-        // fogStart/fogEnd verbatim. BoundaryFogPolicy and D3D11Renderer::submitBatch require
-        // farClip >= fogEnd, so lift farClip only if a zone's FOG-RangeFar exceeds that maximum.
-        if (out.selectedHuntFarClip.rawMapDistance < out.evaluation.fog.end) {
-            out.originalRange.farClip = out.evaluation.fog.end;
-            out.farClipClampedToFogEnd = true;
-        } else {
-            out.originalRange.farClip = out.selectedHuntFarClip.rawMapDistance;
-            out.farClipClampedToFogEnd = false;
-        }
-        pp::validateBoundaryFogRange(out.originalRange, "stock original boundary fog range");
+        // Select exact stock UI HIGH far clip (gfx_landpop=18 -> span=22 -> far=1267 scaled =
+        // 79.1875 raw; 0x004475F0 via 0x0044759D(1)) at the wall while preserving measured STEX
+        // fogStart/fogEnd verbatim without clamping farClip up to fogEnd (e.g., cretaceous13
+        // day_top FOG-RangeFar=2000 scaled = 125.0 raw > 79.1875 raw).
+        out.originalRange.farClip = out.selectedHuntFarClip.rawMapDistance;
+        out.farClipBelowFogEnd = (out.originalRange.farClip < out.originalRange.fogEnd);
+        out.farClipClampedToFogEnd = false;
+        pp::validateBoundaryFogRange(
+            out.originalRange,
+            "stock original boundary fog range",
+            pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd);
         out.resolved = true;
     } catch (const std::exception& ex) {
         out.resolved = false;
@@ -6159,6 +6174,7 @@ FogViewState buildFogViewSetup(
     if (stockFog.resolved) {
         viewConfig.original = stockFog.originalRange;
         viewConfig.color = stockFog.evaluation.fog.color;
+        viewConfig.farClipConstraint = pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
     } else {
         viewConfig.original = makeIllustrativeFogRange(
             anchor.inradius,
@@ -6166,6 +6182,7 @@ FogViewState buildFogViewSetup(
             kIllustrativeOrigEndRatio,
             kIllustrativeOrigFarRatio);
         viewConfig.color = kIllustrativeFogColor;
+        viewConfig.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
     }
     viewConfig.custom = makeIllustrativeFogRange(
         anchor.inradius,
@@ -6450,6 +6467,7 @@ FogViewState buildFogViewSetup(
             outerViewConfig.custom = activeRange;
             outerViewConfig.color = viewFog.fog.color;
             outerViewConfig.blendWidth = policy.viewConfig().blendWidth;
+            outerViewConfig.farClipConstraint = policy.viewConfig().farClipConstraint;
 
             pp::BoundaryFogPolicy candidateOuterPolicy(
                 pp::BoundaryZonePolygon(std::move(outerRes.polygon)),
@@ -7428,17 +7446,37 @@ int main(int argc, char** argv) {
         if (fogViewState.has_value()) {
             const auto& cfg = fogViewState->policy.viewConfig();
             const auto& sf = fogViewState->stockFog;
+            const float blendFactor = fogViewState->viewFog.blendFactor;
+            const bool atExactOrigRange = sf.resolved && (blendFactor == 0.f);
+            const bool atPureCustomRange = (blendFactor == 1.f);
+            const char* colorSource = sf.resolved ? "stock_stex_tod" : "illustrative_palette";
+            const char* origRangeSource = !sf.resolved
+                ? "illustrative_scale_relative"
+                : "stock_stex_tod_and_hunt_ui_high_far";
+            const char* customRangeSource = "illustrative_scale_relative";
+            const char* activeRangeSource = !sf.resolved
+                ? "illustrative_scale_relative"
+                : (atExactOrigRange
+                       ? origRangeSource
+                       : (atPureCustomRange
+                              ? "illustrative_custom_range_with_stock_stex_color"
+                              : "blended_stock_orig_and_illustrative_custom"));
+            const char* compositionScope = !sf.resolved
+                ? "offline_static_png_approximation_not_authentic_walls"
+                : (opts.fogView == FogViewMode::Interior
+                       ? "offline_static_png_illustrative_interior_distances_with_stock_stex_color"
+                       : "offline_static_png_stock_stex_fog_and_outer_ground_cutoff");
             std::cout << std::setprecision(4);
             std::cout << "fog_view"
                       << " mode=" << fogViewModeLabel(opts.fogView)
-                      << " composition_scope="
-                      << (sf.resolved
-                              ? "offline_static_png_stock_fog_and_outer_ground_cutoff"
-                              : "offline_static_png_approximation_not_authentic_walls")
+                      << " composition_scope=" << compositionScope
                       << " boundary_source="
                       << (usedStillBoundaryFallback ? "still_approximation" : "mesh_vertical_loop")
-                      << " range_source="
-                      << (sf.resolved ? "stock_stex_tod" : "illustrative_scale_relative")
+                      << " range_source=" << activeRangeSource
+                      << " color_source=" << colorSource
+                      << " orig_range_source=" << origRangeSource
+                      << " custom_range_source=" << customRangeSource
+                      << " active_range_source=" << activeRangeSource
                       << " polygon_vertices=" << fogViewState->policy.polygon().vertices().size()
                       << " polygon_signed_area=" << fogViewState->policy.polygon().signedArea()
                       << " outer_cutoff_separated=" << (fogViewState->outerCutoffSeparated ? 1 : 0)
@@ -7478,33 +7516,48 @@ int main(int argc, char** argv) {
                           << " world_scale=" << sf.worldScale
                           << " world_scale_verified=1"
                           << " zone_header_scale=" << zoneMap.header.scale
+                          << " tod_gate=" << sf.todGateValue
+                          << " tod_gate_verified=1"
                           << " fog_gate=" << (sf.fogGateEnabled ? 1 : 0)
                           << " fog_gate_verified=1"
-                          << " far_clip_selection=stock_hunt_engine_cap"
+                          << " far_clip_selection=stock_hunt_ui_high"
                           << " gfx_landpop=" << sf.gfxLandpop
-                          << " gfx_landpop_engine_cap=" << sf.gfxLandpopEngineCap
-                          << " gfx_landpop_engine_cap_formula_verified=1"
-                          << " gfx_landpop_ui_max=unverified"
-                          << " gfx_landpop_ui_max_verified=0"
+                          << " gfx_landpop_selection_verified=1"
+                          << " gfx_landpop_ui_high=" << sf.gfxLandpopUiHigh
+                          << " gfx_landpop_ui_high_verified=1"
+                          << " gfx_landpop_ui_max=" << sf.gfxLandpopUiHigh
+                          << " gfx_landpop_ui_max_verified=1"
+                          << " gfx_landpop_ui_low=" << sf.gfxLandpopUiLow
+                          << " gfx_landpop_ui_low_verified=1"
+                          << " gfx_landpop_transfer_unclamped_verified=1"
+                          << " gfx_landpop_full_byte=" << sf.gfxLandpopFullByte
+                          << " hunt_formula_full_byte_verified=1"
                           << " gfx_landpop_ctor_default=" << sf.gfxLandpopCtorDefault
                           << " gfx_landpop_ctor_default_verified=1"
                           << " hunt_span=" << sf.selectedHuntFarClip.span
                           << " hunt_far_scaled=" << sf.selectedHuntFarClip.scaledInt
                           << " hunt_far_raw=" << sf.selectedHuntFarClip.rawMapDistance
-                          << " hunt_engine_cap_span=" << sf.engineCapHuntFarClip.span
-                          << " hunt_engine_cap_far_scaled=" << sf.engineCapHuntFarClip.scaledInt
-                          << " hunt_engine_cap_far_raw=" << sf.engineCapHuntFarClip.rawMapDistance
-                          << " hunt_ui_max_far_raw=unverified"
+                          << " hunt_ui_high_span=" << sf.uiHighHuntFarClip.span
+                          << " hunt_ui_high_far_scaled=" << sf.uiHighHuntFarClip.scaledInt
+                          << " hunt_ui_high_far_raw=" << sf.uiHighHuntFarClip.rawMapDistance
+                          << " hunt_ui_low_span=" << sf.uiLowHuntFarClip.span
+                          << " hunt_ui_low_far_scaled=" << sf.uiLowHuntFarClip.scaledInt
+                          << " hunt_ui_low_far_raw=" << sf.uiLowHuntFarClip.rawMapDistance
+                          << " hunt_full_byte_span=" << sf.fullByteHuntFarClip.span
+                          << " hunt_full_byte_far_scaled=" << sf.fullByteHuntFarClip.scaledInt
+                          << " hunt_full_byte_far_raw=" << sf.fullByteHuntFarClip.rawMapDistance
                           << " hunt_default_span=" << sf.defaultHuntFarClip.span
                           << " hunt_default_far_scaled=" << sf.defaultHuntFarClip.scaledInt
                           << " hunt_default_far_raw=" << sf.defaultHuntFarClip.rawMapDistance
+                          << " far_clip_below_fog_end=" << (sf.farClipBelowFogEnd ? 1 : 0)
                           << " far_clip_clamped_to_fog_end=" << (sf.farClipClampedToFogEnd ? 1 : 0)
                           << " color_scale=(" << sf.multipliers.colorScale[0] << ","
                           << sf.multipliers.colorScale[1] << "," << sf.multipliers.colorScale[2] << ")"
                           << " color_scale_cluster5_verified=1"
-                          << " color_scale_cluster2_init_verified=0"
+                          << " color_scale_cluster2_init_verified=1"
                           << " start_scale=" << sf.multipliers.startScale
-                          << " start_scale_verified=0"
+                          << " start_scale_verified=1"
+                          << " txt_rsfog_enable_dword_verified=0"
                           << " stex_range_scaled=(" << sf.evaluation.effectiveStartScaled << ","
                           << sf.evaluation.endScaled << ")"
                           << " stex_range_raw=(" << sf.evaluation.fog.start << ","
@@ -7518,12 +7571,10 @@ int main(int argc, char** argv) {
                               << static_cast<unsigned>(w[1]) << "," << static_cast<unsigned>(w[2]) << ")";
                 }
                 std::cout << " unverified_inputs=\"tod_seconds=43200(offline_noon_slot00),"
-                          << "gfx_landpop_ui_max(0x006000A4_table_untraced_using_engine_cap_255),"
-                          << "start_scale=1.0(+0x4850_ctor_edi_uncaptured),"
-                          << "cluster2_color_mult(+0x4844..4C_uncaptured),"
+                          << "txt_rsfog_enable_dword(ebx_before_0x0052DE00_uncaptured),"
                           << "sky_zenith(illustrative)";
-                if (sf.farClipClampedToFogEnd) {
-                    std::cout << ",far_clip_clamped_to_fog_end(boundary_fog_invariant)";
+                if (!atExactOrigRange) {
+                    std::cout << ",interior_custom_range(illustrative_scale_relative_inradius)";
                 }
                 std::cout << "\"\n";
             } else {
@@ -7603,6 +7654,11 @@ int main(int argc, char** argv) {
                       << " wall_fade_width=" << fogViewState->policy.wallFadeWidth()
                       << " outer_wall_fade_width=" << fogViewState->outerGroundPolicy.wallFadeWidth()
                       << " blend_width=" << cfg.blendWidth
+                      << " color_source=" << colorSource
+                      << " orig_range_source=" << origRangeSource
+                      << " custom_range_source=" << customRangeSource
+                      << " active_range_source=" << activeRangeSource
+                      << " sky_zenith_source=illustrative"
                       << " orig_range=(" << cfg.original.fogStart << "," << cfg.original.fogEnd << "," << cfg.original.farClip << ")"
                       << " custom_range=(" << cfg.custom.fogStart << "," << cfg.custom.fogEnd << "," << cfg.custom.farClip << ")"
                       << " active_range=(" << fogViewState->viewFog.fog.start << "," << fogViewState->viewFog.fog.end << "," << fogViewState->viewFog.farClip << ")"

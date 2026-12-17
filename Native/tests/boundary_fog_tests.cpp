@@ -1274,6 +1274,263 @@ void testBoundaryWallCamera() {
     PP_REQUIRE_THROWS(pp::boundaryWallCamera({{0.f, 0.f}, {20.f, 0.f}, {0.f, -inf}}, 0));
 }
 
+void testStockHighFarBelowFogEndAndSmoothTransition() {
+    // Stock 1.0.0.1 cretaceous13 day_top fog (15.625..125 raw) with UI HIGH far clip (79.1875 raw),
+    // smoothly transitioning over blendWidth = 200 to an extended interior range (farClip > fogEnd).
+    const pp::BoundaryZonePolygon square = makeSquarePolygon(500.f);
+    const pp::BoundaryFogRange stockHighDay{15.625f, 125.f, 79.1875f};
+    const pp::BoundaryFogRange extendedInterior{200.f, 400.f, 600.f};
+    const std::array<float, 3> stockDayColor{188.f / 255.f, 246.f / 255.f, 255.f / 255.f};
+    const float blendWidth = 200.f;
+    const float wallWidth = 40.f;
+
+    // 1. Default constraint remains AtLeastFogEnd and rejects farClip < fogEnd;
+    //    AllowStockBelowFogEnd accepts stock HIGH far 79.1875 < fogEnd 125 while still rejecting
+    //    invalid farClip <= 0, non-finite values, invalid fog ranges, and invalid enum values.
+    {
+        const pp::BoundaryViewFogConfig defaultCfg{};
+        PP_REQUIRE(defaultCfg.farClipConstraint == pp::BoundaryFarClipConstraint::AtLeastFogEnd);
+
+        PP_REQUIRE_THROWS(pp::validateBoundaryFogRange(stockHighDay));
+        PP_REQUIRE_THROWS(pp::validateBoundaryFogRange(
+            stockHighDay, "stock high", pp::BoundaryFarClipConstraint::AtLeastFogEnd));
+        pp::validateBoundaryFogRange(
+            stockHighDay, "stock high", pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd);
+
+        pp::BoundaryViewFogConfig strictCfg{};
+        strictCfg.original = stockHighDay;
+        strictCfg.custom = extendedInterior;
+        strictCfg.color = stockDayColor;
+        strictCfg.blendWidth = blendWidth;
+        PP_REQUIRE(strictCfg.farClipConstraint == pp::BoundaryFarClipConstraint::AtLeastFogEnd);
+        PP_REQUIRE_THROWS(pp::validateBoundaryViewFogConfig(strictCfg));
+        PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, strictCfg, {0.f, 0.f}));
+        PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, strictCfg, wallWidth));
+
+        const float qnan = std::numeric_limits<float>::quiet_NaN();
+        const float inf = std::numeric_limits<float>::infinity();
+        const auto invalidConstraint = static_cast<pp::BoundaryFarClipConstraint>(2);
+        const auto invalidConstraintHigh = static_cast<pp::BoundaryFarClipConstraint>(255);
+        PP_REQUIRE_THROWS(pp::validateBoundaryFarClipConstraint(invalidConstraint));
+        PP_REQUIRE_THROWS(pp::validateBoundaryFarClipConstraint(invalidConstraintHigh));
+        PP_REQUIRE_THROWS(pp::validateBoundaryFogRange(stockHighDay, "bad enum", invalidConstraint));
+
+        pp::BoundaryViewFogConfig badEnumCfg = strictCfg;
+        badEnumCfg.farClipConstraint = invalidConstraint;
+        PP_REQUIRE_THROWS(pp::validateBoundaryViewFogConfig(badEnumCfg));
+        PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, badEnumCfg, {0.f, 0.f}));
+        PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, badEnumCfg, wallWidth));
+
+        auto badStockCfg = [&](auto mutate) {
+            pp::BoundaryViewFogConfig c = strictCfg;
+            c.farClipConstraint = pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
+            mutate(c);
+            PP_REQUIRE_THROWS(pp::validateBoundaryViewFogConfig(c));
+            PP_REQUIRE_THROWS(pp::evaluateBoundaryViewFog(square, c, {0.f, 0.f}));
+            PP_REQUIRE_THROWS(pp::BoundaryFogPolicy(square, c, wallWidth));
+        };
+        badStockCfg([&](auto& c) { c.original.farClip = 0.f; });
+        badStockCfg([&](auto& c) { c.original.farClip = -0.01f; });
+        badStockCfg([&](auto& c) { c.original.farClip = -79.1875f; });
+        badStockCfg([&](auto& c) { c.original.farClip = qnan; });
+        badStockCfg([&](auto& c) { c.original.farClip = inf; });
+        badStockCfg([&](auto& c) { c.original.farClip = -inf; });
+        badStockCfg([&](auto& c) { c.custom.farClip = 0.f; });
+        badStockCfg([&](auto& c) { c.custom.farClip = -1.f; });
+        badStockCfg([&](auto& c) { c.custom.farClip = qnan; });
+        badStockCfg([&](auto& c) { c.custom.farClip = inf; });
+        badStockCfg([&](auto& c) { c.original.fogStart = -1.f; });
+        badStockCfg([&](auto& c) { c.original.fogEnd = c.original.fogStart; });
+        badStockCfg([&](auto& c) { c.original = pp::BoundaryFogRange{0.f, 1e-40f, 79.1875f}; });
+
+        // Positive farClip below fogStart is also permitted under AllowStockBelowFogEnd.
+        pp::validateBoundaryFogRange(
+            pp::BoundaryFogRange{15.625f, 125.f, 5.f},
+            "below fogStart",
+            pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd);
+    }
+
+    pp::BoundaryViewFogConfig stockCfg{};
+    stockCfg.original = stockHighDay;
+    stockCfg.custom = extendedInterior;
+    stockCfg.color = stockDayColor;
+    stockCfg.blendWidth = blendWidth;
+    stockCfg.farClipConstraint = pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
+    pp::validateBoundaryViewFogConfig(stockCfg);
+
+    const pp::BoundaryFogPolicy policy(square, stockCfg, wallWidth);
+    PP_REQUIRE(policy.viewConfig().farClipConstraint == pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd);
+
+    // 2. Boundary and exterior preserve exact stock HIGH farClip 79.1875 without clamping to fogEnd 125.
+    const pp::BoundaryWallCamera wallCam = pp::boundaryWallCamera(square.vertices(), 0u);
+    const std::array<pp::BoundaryPoint2D, 5> contactAndExterior = {{
+        {-500.f, 0.f},
+        {500.f, 500.f},
+        wallCam.eye,
+        {-540.f, 0.f},
+        {600.f, 0.f},
+    }};
+    for (const pp::BoundaryPoint2D& p : contactAndExterior) {
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+        pp::validateFog(view.fog);
+        PP_REQUIRE(view.region != pp::BoundaryRegion::Interior);
+        PP_REQUIRE(view.boundaryDistance == 0.f);
+        PP_REQUIRE(view.blendFactor == 0.f);
+        PP_REQUIRE(view.fog.enabled);
+        PP_REQUIRE(view.fog.start == 15.625f);
+        PP_REQUIRE(view.fog.end == 125.f);
+        PP_REQUIRE(view.farClip == 79.1875f);
+        PP_REQUIRE(view.farClip < view.fog.end);
+        PP_REQUIRE(view.fog.color == stockDayColor);
+        PP_REQUIRE(policy.evaluateWallOpacity(p).opacity == 1.f);
+    }
+
+    // At stock HIGH farClip 79.1875, linear view fog is strictly partial (< 1.0) while boundary wall is 1.0.
+    const pp::BoundaryViewFogResult boundaryView = policy.evaluateViewFog({-500.f, 0.f});
+    const float expectedFogAtFar = static_cast<float>((79.1875 - 15.625) / (125.0 - 15.625));
+    const float fogAtFar = pp::evaluateLinearFogOpacity(boundaryView.fog, boundaryView.farClip);
+    PP_REQUIRE(fogAtFar > 0.f && fogAtFar < 1.f);
+    PP_REQUIRE_NEAR(fogAtFar, expectedFogAtFar, 1e-6f);
+    PP_REQUIRE(policy.evaluateCombinedFogOpacity({-500.f, 0.f}, 79.1875f, {-500.f, 0.f}) == 1.f);
+    PP_REQUIRE_NEAR(
+        policy.evaluateCombinedFogOpacity({-500.f, 0.f}, 79.1875f, {-420.f, 0.f}),
+        expectedFogAtFar,
+        1e-6f);
+
+    // 3. Deep interior reaches exact extended custom range with farClip > fogEnd.
+    const std::array<pp::BoundaryPoint2D, 2> interiorEndpoints = {{
+        {-300.f, 0.f}, // exact d == blendWidth (200)
+        {0.f, 0.f},    // d == 500 > blendWidth
+    }};
+    for (const pp::BoundaryPoint2D& p : interiorEndpoints) {
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(p);
+        pp::validateFog(view.fog);
+        PP_REQUIRE(view.region == pp::BoundaryRegion::Interior);
+        PP_REQUIRE(view.blendFactor == 1.f);
+        PP_REQUIRE(view.fog.start == 200.f);
+        PP_REQUIRE(view.fog.end == 400.f);
+        PP_REQUIRE(view.farClip == 600.f);
+        PP_REQUIRE(view.farClip > view.fog.end);
+        PP_REQUIRE(policy.evaluateWallOpacity(p).opacity == 0.f);
+    }
+
+    // 4. Exact analytical probes during transition:
+    //    - d = 50 (t = 0.25, S(0.25) = 53/512): farClip still strictly below fogEnd (no upward clamp).
+    //    - d = 100 (t = 0.50, S(0.50) = 0.5): farClip smoothly crossed above fogEnd.
+    {
+        const double w25 = 53.0 / 512.0;
+        const pp::BoundaryViewFogResult v25 = policy.evaluateViewFog({-450.f, 0.f});
+        pp::validateFog(v25.fog);
+        PP_REQUIRE(v25.region == pp::BoundaryRegion::Interior);
+        PP_REQUIRE_NEAR(v25.blendFactor, static_cast<float>(w25), 1e-6f);
+        PP_REQUIRE_NEAR(v25.fog.start, static_cast<float>(15.625 + w25 * (200.0 - 15.625)), 1e-4f);
+        PP_REQUIRE_NEAR(v25.fog.end, static_cast<float>(125.0 + w25 * (400.0 - 125.0)), 1e-4f);
+        PP_REQUIRE_NEAR(v25.farClip, static_cast<float>(79.1875 + w25 * (600.0 - 79.1875)), 1e-4f);
+        PP_REQUIRE(v25.farClip > 79.1875f && v25.farClip < v25.fog.end);
+
+        const pp::BoundaryViewFogResult v50 = policy.evaluateViewFog({-400.f, 0.f});
+        pp::validateFog(v50.fog);
+        PP_REQUIRE(v50.blendFactor == 0.5f);
+        PP_REQUIRE(v50.fog.start == 107.8125f);
+        PP_REQUIRE(v50.fog.end == 262.5f);
+        PP_REQUIRE(v50.farClip == 339.59375f);
+        PP_REQUIRE(v50.farClip > v50.fog.end);
+    }
+
+    // 5. Full inward sweep from exterior (-520) through blend band (-500..-300) into interior (-260):
+    //    monotonicity, single smooth farClip/fogEnd crossover, bounded derivative (no clamp jump),
+    //    and C2 smoothness near both transition seams.
+    float prevBlend = -1.f;
+    float prevStart = -1.f;
+    float prevEnd = -1.f;
+    float prevFar = -1.f;
+    bool sawInteriorFarBelowEnd = false;
+    bool sawInteriorFarAboveEnd = false;
+    bool crossedAboveEnd = false;
+
+    for (int i = 0; i <= 260; ++i) {
+        const float x = -520.f + static_cast<float>(i);
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog({x, 0.f});
+        pp::validateFog(view.fog);
+        PP_REQUIRE(std::isfinite(view.farClip) && view.farClip > 0.f);
+        PP_REQUIRE(view.fog.start >= 0.f && view.fog.end > view.fog.start);
+
+        PP_REQUIRE(view.blendFactor >= prevBlend);
+        PP_REQUIRE(view.fog.start >= prevStart);
+        PP_REQUIRE(view.fog.end >= prevEnd);
+        PP_REQUIRE(view.farClip >= prevFar);
+
+        if (i > 0) {
+            // Smootherstep max slope for farClip is 1.875 * (600 - 79.1875) / 200 = 4.8826 / unit.
+            PP_REQUIRE((view.farClip - prevFar) <= 4.95f);
+        }
+
+        if (x > -500.f && x < -300.f) {
+            PP_REQUIRE(view.blendFactor > prevBlend);
+            PP_REQUIRE(view.fog.start > prevStart);
+            PP_REQUIRE(view.fog.end > prevEnd);
+            PP_REQUIRE(view.farClip > prevFar);
+
+            if (view.farClip < view.fog.end) {
+                PP_REQUIRE(!crossedAboveEnd);
+                sawInteriorFarBelowEnd = true;
+            } else {
+                crossedAboveEnd = true;
+                if (view.farClip > view.fog.end) {
+                    sawInteriorFarAboveEnd = true;
+                }
+            }
+        }
+
+        prevBlend = view.blendFactor;
+        prevStart = view.fog.start;
+        prevEnd = view.fog.end;
+        prevFar = view.farClip;
+    }
+    PP_REQUIRE(sawInteriorFarBelowEnd && sawInteriorFarAboveEnd && crossedAboveEnd);
+
+    // Reverse sweep outward returns monotonically to exact stock HIGH {15.625, 125, 79.1875}.
+    prevStart = std::numeric_limits<float>::infinity();
+    prevEnd = std::numeric_limits<float>::infinity();
+    prevFar = std::numeric_limits<float>::infinity();
+    for (int i = 0; i <= 260; ++i) {
+        const float x = -260.f - static_cast<float>(i);
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog({x, 0.f});
+        PP_REQUIRE(view.fog.start <= prevStart);
+        PP_REQUIRE(view.fog.end <= prevEnd);
+        PP_REQUIRE(view.farClip <= prevFar);
+        if (x <= -500.f) {
+            PP_REQUIRE(view.fog.start == 15.625f && view.fog.end == 125.f && view.farClip == 79.1875f);
+        }
+        prevStart = view.fog.start;
+        prevEnd = view.fog.end;
+        prevFar = view.farClip;
+    }
+
+    // C2 endpoint flatness for farClip across the stock-to-extended blend band.
+    const float h = 2.f;
+    const float farDeltaZero = policy.evaluateViewFog({-500.f + h, 0.f}).farClip -
+                               policy.evaluateViewFog({-500.f, 0.f}).farClip;
+    const float farDeltaMid = policy.evaluateViewFog({-400.f + h, 0.f}).farClip -
+                              policy.evaluateViewFog({-400.f, 0.f}).farClip;
+    const float farDeltaEnd = policy.evaluateViewFog({-300.f, 0.f}).farClip -
+                              policy.evaluateViewFog({-300.f - h, 0.f}).farClip;
+    PP_REQUIRE(farDeltaZero > 0.f && farDeltaEnd > 0.f);
+    PP_REQUIRE(farDeltaZero < 0.05f * farDeltaMid);
+    PP_REQUIRE(farDeltaEnd < 0.05f * farDeltaMid);
+
+    // 6. Both ranges with farClip < fogEnd remain unclamped across the entire blend band.
+    pp::BoundaryViewFogConfig bothBelowCfg = stockCfg;
+    bothBelowCfg.custom = pp::BoundaryFogRange{15.625f, 125.f, 100.f};
+    const pp::BoundaryFogPolicy bothBelowPolicy(square, bothBelowCfg, wallWidth);
+    const pp::BoundaryViewFogResult bothBelowMid = bothBelowPolicy.evaluateViewFog({-400.f, 0.f});
+    const pp::BoundaryViewFogResult bothBelowIn = bothBelowPolicy.evaluateViewFog({0.f, 0.f});
+    PP_REQUIRE(bothBelowMid.fog.end == 125.f);
+    PP_REQUIRE_NEAR(bothBelowMid.farClip, 0.5f * (79.1875f + 100.f), 1e-5f);
+    PP_REQUIRE(bothBelowMid.farClip < bothBelowMid.fog.end);
+    PP_REQUIRE(bothBelowIn.fog.end == 125.f && bothBelowIn.farClip == 100.f);
+}
+
 } // namespace
 
 int main() {
@@ -1287,6 +1544,7 @@ int main() {
         testConcavePolygons();
         testNumericalRobustnessRegressions();
         testBoundaryWallCamera();
+        testStockHighFarBelowFogEndAndSmoothTransition();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;

@@ -1968,6 +1968,362 @@ void testBoundarySkyInvalidInputRejection(WarpHarness& harness) {
     BR_REQUIRE(afterNonFinite.pixel(128u, 0u)[3] == 255u);
 }
 
+constexpr std::array<float, 3> kStockDayFogColor{
+    188.f / 255.f,
+    246.f / 255.f,
+    255.f / 255.f,
+};
+
+pp::BoundaryFogPolicy makeStockHighTransitionPolicy() {
+    const pp::BoundaryZonePolygon poly({
+        {-1000.f, -1000.f},
+        {1000.f, -1000.f},
+        {1000.f, 1000.f},
+        {-1000.f, 1000.f},
+    });
+    pp::BoundaryViewFogConfig cfg{};
+    cfg.original = pp::BoundaryFogRange{15.625f, 125.f, 79.1875f};
+    cfg.custom = pp::BoundaryFogRange{200.f, 400.f, 600.f};
+    cfg.color = kStockDayFogColor;
+    cfg.blendWidth = 200.f;
+    cfg.farClipConstraint = pp::BoundaryFarClipConstraint::AllowStockBelowFogEnd;
+    return pp::BoundaryFogPolicy(poly, cfg, 10.f);
+}
+
+void testStockHighFarClipBelowFogEndAndSmoothTransition(WarpHarness& harness) {
+    const pp::BoundaryFogPolicy policy = makeStockHighTransitionPolicy();
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const Rgb8 solidStockFogRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+
+    auto renderInteriorQuadAtDepth = [&](pp::BoundaryPoint2D camXZ,
+                                         float depth,
+                                         bool expectClipped,
+                                         const std::string& label) {
+        const pp::Point eye{camXZ.x, 0.f, camXZ.y};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::Point centerWorld = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, cx, cy);
+        const pp::BoundaryDistanceSample dist = policy.measureDistance({centerWorld.x, centerWorld.z});
+        // Keep the center pixel strictly clear of both fixed and depth-scaled angular wall fade.
+        BR_REQUIRE(policy.evaluateWallOpacity({centerWorld.x, centerWorld.z}).opacity == 0.f);
+        BR_REQUIRE(dist.boundaryDistance > depth * 0.16f + policy.wallFadeWidth());
+
+        const pp::DrawBatch quad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 0.5f, depth * 0.5f, kGeomRgb, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, quad), label.c_str());
+
+        const FrameReadback frame = harness.readback();
+        if (expectClipped) {
+            BR_EXPECT_RGB(frame.pixel(cx, cy), kClearRgb, 2, label + " (expected GPU farClip)");
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(cx, cy) == 1.f);
+            }
+        } else {
+            const float opacity = policy.evaluateCombinedFogOpacity(
+                camXZ, depth, {centerWorld.x, centerWorld.z});
+            const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, opacity);
+            const int tol = (opacity == 0.f || opacity == 1.f) ? 2 : 4;
+            BR_EXPECT_RGB(frame.pixel(cx, cy), expected, tol, label);
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(cx, cy) < 1.f);
+            }
+        }
+    };
+
+    // 1. Boundary camera (z = -1000 -> stock HIGH {15.625, 125, 79.1875} with farClip < fogEnd):
+    //    Geometry below 79.1875 renders partially fogged (< 1.0); geometry between 79.1875 and 125
+    //    is clipped on the GPU rather than clamped up to fogEnd 125.
+    {
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(boundaryCam);
+        BR_REQUIRE(view.blendFactor == 0.f);
+        BR_REQUIRE(view.fog.start == 15.625f && view.fog.end == 125.f && view.farClip == 79.1875f);
+        BR_REQUIRE(view.farClip < view.fog.end);
+
+        renderInteriorQuadAtDepth(boundaryCam, 45.f, false, "stock HIGH boundary d=45 (partial fog)");
+        renderInteriorQuadAtDepth(boundaryCam, 75.f, false, "stock HIGH boundary d=75 (partial fog < 79.1875)");
+        renderInteriorQuadAtDepth(boundaryCam, 85.f, true, "stock HIGH boundary d=85 (GPU clipped < fogEnd 125)");
+        renderInteriorQuadAtDepth(boundaryCam, 110.f, true, "stock HIGH boundary d=110 (GPU clipped < fogEnd 125)");
+        renderInteriorQuadAtDepth(boundaryCam, 140.f, true, "stock HIGH boundary d=140 (GPU clipped > fogEnd 125)");
+    }
+
+    // 2. Exterior camera (z = -1010 -> clamped to exact stock HIGH {15.625, 125, 79.1875}):
+    {
+        const pp::BoundaryPoint2D exteriorCam{0.f, -1010.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(exteriorCam);
+        BR_REQUIRE(view.blendFactor == 0.f && view.farClip == 79.1875f && view.fog.end == 125.f);
+
+        renderInteriorQuadAtDepth(exteriorCam, 70.f, false, "stock HIGH exterior d=70 (partial fog < 79.1875)");
+        renderInteriorQuadAtDepth(exteriorCam, 95.f, true, "stock HIGH exterior d=95 (GPU clipped < fogEnd 125)");
+    }
+
+    // 3. Early transition (z = -950, d = 50, t = 0.25 -> farClip ~133.10 still < fogEnd ~153.47):
+    //    d = 110 (clipped at boundary) is now visible; d = 145 (between farClip and fogEnd) is still clipped.
+    {
+        const pp::BoundaryPoint2D earlyCam{0.f, -950.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(earlyCam);
+        BR_REQUIRE(view.farClip > 79.1875f && view.farClip < view.fog.end);
+        BR_REQUIRE(view.farClip > 130.f && view.farClip < 136.f);
+        BR_REQUIRE(view.fog.end > 150.f && view.fog.end < 156.f);
+
+        renderInteriorQuadAtDepth(earlyCam, 110.f, false, "stock HIGH early transition d=110 (unclipped partial fog)");
+        renderInteriorQuadAtDepth(earlyCam, 145.f, true, "stock HIGH early transition d=145 (GPU clipped < fogEnd)");
+    }
+
+    // 4. Mid-transition (z = -900, d = 100, t = 0.5 -> {107.8125, 262.5, 339.59375}, farClip > fogEnd):
+    {
+        const pp::BoundaryPoint2D midCam{0.f, -900.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(midCam);
+        BR_REQUIRE(view.blendFactor == 0.5f);
+        BR_REQUIRE(view.fog.start == 107.8125f && view.fog.end == 262.5f && view.farClip == 339.59375f);
+        BR_REQUIRE(view.farClip > view.fog.end);
+
+        renderInteriorQuadAtDepth(midCam, 145.f, false, "stock HIGH mid transition d=145 (unclipped partial fog)");
+        renderInteriorQuadAtDepth(midCam, 300.f, false, "stock HIGH mid transition d=300 (100% fog, unclipped)");
+        renderInteriorQuadAtDepth(midCam, 360.f, true, "stock HIGH mid transition d=360 (GPU clipped > 339.59)");
+    }
+
+    // 5. Deep interior (z = -800, d = 200 -> extended custom {200, 400, 600}):
+    {
+        const pp::BoundaryPoint2D deepCam{0.f, -800.f};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(deepCam);
+        BR_REQUIRE(view.blendFactor == 1.f);
+        BR_REQUIRE(view.fog.start == 200.f && view.fog.end == 400.f && view.farClip == 600.f);
+
+        renderInteriorQuadAtDepth(deepCam, 145.f, false, "stock HIGH deep interior d=145 (0% fog)");
+        renderInteriorQuadAtDepth(deepCam, 300.f, false, "stock HIGH deep interior d=300 (50% fog)");
+        renderInteriorQuadAtDepth(deepCam, 500.f, false, "stock HIGH deep interior d=500 (100% fog, unclipped)");
+        renderInteriorQuadAtDepth(deepCam, 650.f, true, "stock HIGH deep interior d=650 (GPU clipped > 600)");
+    }
+
+    // 6. Same-frame boundary sky + stock HIGH geometry: left quad at d = 70 (< 79.1875) renders
+    //    over sky with partial fog and depth write, while right quad at d = 100 (79.1875 < 100 < 125)
+    //    is clipped by the GPU leaving untouched sky color and depth == 1.0.
+    {
+        const pp::Point eye{0.f, 0.f, -1000.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+
+        const std::array<pp::Point, 4> leftCorners{{
+            {-60.f, -30.f, -930.f},
+            {-10.f, -30.f, -930.f},
+            {-10.f, 30.f, -930.f},
+            {-60.f, 30.f, -930.f},
+        }};
+        const std::array<pp::Point, 4> rightCorners{{
+            {10.f, -40.f, -900.f},
+            {90.f, -40.f, -900.f},
+            {90.f, 40.f, -900.f},
+            {10.f, 40.f, -900.f},
+        }};
+        const pp::DrawBatch leftQuad =
+            makeWorldQuadBatch(leftCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+        const pp::DrawBatch rightQuad =
+            makeWorldQuadBatch(rightCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        // Control render without boundaryFog confirms right quad actually covers (192, 128).
+        {
+            harness.clear();
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = nullptr;
+            BR_REQUIRE_HR(harness.submit(target, rightQuad), "submit(stock HIGH sky control right quad)");
+            const FrameReadback ctrl = harness.readback();
+            BR_EXPECT_RGB(ctrl.pixel(192u, cy), kGeomRgb, 2, "control right quad at d=100 unclipped");
+            if (ctrl.hasDepth) {
+                BR_REQUIRE(ctrl.depthAt(192u, cy) < 1.f);
+            }
+        }
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "drawBoundarySky(stock HIGH boundary)");
+        BR_REQUIRE_HR(harness.submit(target, leftQuad), "submit(stock HIGH left quad d=70)");
+        BR_REQUIRE_HR(harness.submit(target, rightQuad), "submit(stock HIGH right quad d=100)");
+
+        const FrameReadback frame = harness.readback();
+        const pp::Point leftWorld = pixelCenterWorldOnDepthPlane(eye, cam.basis, 70.f, 64u, cy);
+        const float leftOpacity = policy.evaluateCombinedFogOpacity(camXZ, 70.f, {leftWorld.x, leftWorld.z});
+        BR_REQUIRE(leftOpacity > 0.45f && leftOpacity < 0.55f);
+        BR_EXPECT_RGB(frame.pixel(64u, cy),
+                      expectedFoggedRgb(kGeomRgb, kStockDayFogColor, leftOpacity),
+                      4,
+                      "stock HIGH boundary left quad d=70 partially fogged over sky");
+        BR_EXPECT_RGB(frame.pixel(192u, cy),
+                      solidStockFogRgb,
+                      2,
+                      "stock HIGH boundary right quad d=100 GPU-clipped to sky");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(64u, cy) < 1.f);
+            BR_REQUIRE(frame.depthAt(192u, cy) == 1.f);
+        }
+    }
+}
+
+void testStockHighGpuClipActualRecedingGeometry(WarpHarness& harness) {
+    // Single continuous receding horizontal ground mesh (y = -20, depth in [18, 950], fully inside
+    // projection farPlane = 1000) submitted in one DrawBatch to verify pixel-accurate GPU clipping
+    // of actual geometry across stock HIGH farClip 79.1875 (< fogEnd 125) and its smooth expansion
+    // to extended interior farClip 600.
+    const pp::BoundaryFogPolicy policy = makeStockHighTransitionPolicy();
+    const std::uint32_t cx = kWidth / 2u;
+
+    auto makeRecedingGroundBatch = [](pp::Point eye,
+                                      const pp::CameraMatrices& cam,
+                                      const pp::FogParams& batchFog) {
+        const std::array<pp::Point, 4> corners{{
+            {-120.f, -20.f, eye.z + 18.f},
+            {120.f, -20.f, eye.z + 18.f},
+            {120.f, -20.f, eye.z + 950.f},
+            {-120.f, -20.f, eye.z + 950.f},
+        }};
+        return makeWorldQuadBatch(corners, kGeomRgb, cam.viewProjection, batchFog);
+    };
+
+    // Exact planar depth on y = -20 for level eye.y = 0, verticalFov = pi/2, height = 256:
+    // depth(py) = 20 * 128 / (py - 127.5) = 2560 / (py - 127.5).
+    auto groundDepthAtRow = [](std::uint32_t py) noexcept -> float {
+        return static_cast<float>(2560.0 / (static_cast<double>(py) - 127.5));
+    };
+
+    const std::array<std::uint32_t, 16> allProbeRows{{
+        240u, 165u, 161u, 160u, 159u, 153u, 149u, 147u,
+        146u, 145u, 137u, 136u, 134u, 133u, 132u, 131u,
+    }};
+
+    // 1. Control pass (boundaryFog = nullptr, legacy fog disabled): confirms the single ground
+    //    mesh actually covers every probe row inside the 1000-unit projection frustum.
+    {
+        const pp::Point eye{0.f, 0.f, -1000.f};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::DrawBatch ground = makeRecedingGroundBatch(eye, cam, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        BR_REQUIRE_HR(harness.submit(target, ground), "submit(receding ground control)");
+
+        const FrameReadback ctrl = harness.readback();
+        float prevDepth = 0.f;
+        for (std::uint32_t py : allProbeRows) {
+            BR_EXPECT_RGB(ctrl.pixel(cx, py), kGeomRgb, 2,
+                          "receding ground control unclipped py=" + std::to_string(py));
+            if (ctrl.hasDepth) {
+                const float d = ctrl.depthAt(cx, py);
+                BR_REQUIRE(d > prevDepth && d < 1.f);
+                prevDepth = d;
+            }
+        }
+    }
+
+    auto verifyGroundPass = [&](pp::BoundaryPoint2D camXZ,
+                                const std::vector<std::uint32_t>& visibleRows,
+                                const std::vector<std::uint32_t>& clippedRows,
+                                const std::string& stageLabel) {
+        const pp::Point eye{camXZ.x, 0.f, camXZ.y};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::DrawBatch ground = makeRecedingGroundBatch(eye, cam, pp::FogParams{});
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(camXZ);
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        BR_REQUIRE_HR(harness.submit(target, ground), stageLabel.c_str());
+
+        const FrameReadback frame = harness.readback();
+        for (std::uint32_t py : visibleRows) {
+            const float depth = groundDepthAtRow(py);
+            BR_REQUIRE(depth < view.farClip);
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, cx, py);
+            const pp::BoundaryDistanceSample dist = policy.measureDistance({wp.x, wp.z});
+            BR_REQUIRE(policy.evaluateWallOpacity({wp.x, wp.z}).opacity == 0.f);
+            BR_REQUIRE(dist.boundaryDistance > depth * 0.16f + policy.wallFadeWidth());
+
+            const float opacity = policy.evaluateCombinedFogOpacity(camXZ, depth, {wp.x, wp.z});
+            const Rgb8 expected = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, opacity);
+            const int tol = (opacity == 0.f || opacity == 1.f) ? 2 : 4;
+            BR_EXPECT_RGB(frame.pixel(cx, py), expected, tol,
+                          stageLabel + " visible py=" + std::to_string(py) +
+                              " depth=" + std::to_string(depth));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(cx, py) < 1.f);
+            }
+        }
+        for (std::uint32_t py : clippedRows) {
+            const float depth = groundDepthAtRow(py);
+            BR_REQUIRE(depth > view.farClip);
+            BR_EXPECT_RGB(frame.pixel(cx, py), kClearRgb, 2,
+                          stageLabel + " GPU-clipped py=" + std::to_string(py) +
+                              " depth=" + std::to_string(depth));
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(cx, py) == 1.f);
+            }
+        }
+    };
+
+    // 2. Boundary (farClip = 79.1875 < fogEnd = 125): adjacent scanlines py=160 (d=78.77) visible
+    //    with partial fog vs py=159 (d=81.27), py=153 (d=100.39), py=149 (d=119.07) GPU-clipped
+    //    strictly below fogEnd 125.
+    verifyGroundPass(
+        {0.f, -1000.f},
+        {240u, 165u, 161u, 160u},
+        {159u, 153u, 149u, 147u, 145u, 131u},
+        "receding ground boundary (far 79.1875 < fogEnd 125)");
+
+    // 3. Early transition (d = 50, farClip ~133.10 < fogEnd ~153.47): formerly clipped rows
+    //    159..147 (up to d=131.28) become visible, while adjacent py=146 (d=138.38) and py=145
+    //    (d=146.29) remain GPU-clipped below fogEnd ~153.47.
+    verifyGroundPass(
+        {0.f, -950.f},
+        {240u, 160u, 159u, 153u, 149u, 147u},
+        {146u, 145u, 136u, 131u},
+        "receding ground early transition (far ~133.10 < fogEnd ~153.47)");
+
+    // 4. Mid-transition (d = 100, farClip = 339.59375 > fogEnd = 262.5): rows 146..136 visible
+    //    (reaching 100% fog at 137/136), rows 134..131 GPU-clipped beyond 339.59375.
+    verifyGroundPass(
+        {0.f, -900.f},
+        {149u, 146u, 145u, 137u, 136u},
+        {134u, 132u, 131u},
+        "receding ground mid transition (far 339.59 > fogEnd 262.5)");
+
+    // 5. Deep interior (d = 200, custom {200, 400, 600}): 0% fog at 159..145, partial fog at
+    //    137..134, 100% fog at 133..132 (d=568.89), adjacent py=131 (d=731.43) GPU-clipped > 600.
+    verifyGroundPass(
+        {0.f, -800.f},
+        {159u, 153u, 145u, 137u, 136u, 134u, 133u, 132u},
+        {131u},
+        "receding ground deep interior (far 600 > fogEnd 400)");
+
+    // 6. Null-reset after AllowStockBelowFogEnd passes restores unclipped legacy rendering.
+    {
+        const pp::Point eye{0.f, 0.f, -1000.f};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::DrawBatch ground = makeRecedingGroundBatch(eye, cam, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = nullptr;
+        BR_REQUIRE_HR(harness.submit(target, ground), "submit(receding ground post-stock null reset)");
+
+        const FrameReadback restored = harness.readback();
+        for (std::uint32_t py : std::array<std::uint32_t, 3>{{159u, 146u, 131u}}) {
+            BR_EXPECT_RGB(restored.pixel(cx, py), kGeomRgb, 2,
+                          "post-stock null reset restores unclipped geometry py=" + std::to_string(py));
+            if (restored.hasDepth) {
+                BR_REQUIRE(restored.depthAt(cx, py) < 1.f);
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1986,8 +2342,10 @@ int main() {
         testBoundarySkyPixelMathAndSubViewport(harness);
         testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain(harness);
         testBoundarySkyInvalidInputRejection(harness);
+        testStockHighFarClipBelowFogEndAndSmoothTransition(harness);
+        testStockHighGpuClipActualRecedingGeometry(harness);
 
-        std::cout << "BoundaryRenderTests passed (11/11 synthetic WARP D3D11 checks)\n";
+        std::cout << "BoundaryRenderTests passed (13/13 synthetic WARP D3D11 checks)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -32,11 +32,17 @@ struct BoundaryFogRange {
     float farClip = 0.f;
 };
 
+enum class BoundaryFarClipConstraint : std::uint8_t {
+    AtLeastFogEnd = 0,         // Default: requires farClip >= fogEnd (preserves existing invariants)
+    AllowStockBelowFogEnd = 1, // Explicit stock 1.0.0.1 case (e.g. UI HIGH far 79.1875 < day fogEnd 125.0): requires finite farClip > 0 without clamping up to fogEnd
+};
+
 struct BoundaryViewFogConfig {
     BoundaryFogRange original{};
     BoundaryFogRange custom{};
     std::array<float, 3> color{0.f, 0.f, 0.f};
     float blendWidth = 0.f;
+    BoundaryFarClipConstraint farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd;
 };
 
 struct BoundaryDistanceSample {
@@ -534,7 +540,18 @@ inline void validateBoundaryPoint(BoundaryPoint2D point, const char* label = "bo
     }
 }
 
-inline void validateBoundaryFogRange(const BoundaryFogRange& range, const char* label = "fog range") {
+inline void validateBoundaryFarClipConstraint(BoundaryFarClipConstraint constraint) {
+    if (constraint != BoundaryFarClipConstraint::AtLeastFogEnd &&
+        constraint != BoundaryFarClipConstraint::AllowStockBelowFogEnd) {
+        throw std::invalid_argument("invalid boundary farClip constraint");
+    }
+}
+
+inline void validateBoundaryFogRange(
+    const BoundaryFogRange& range,
+    const char* label = "fog range",
+    BoundaryFarClipConstraint farClipConstraint = BoundaryFarClipConstraint::AtLeastFogEnd) {
+    validateBoundaryFarClipConstraint(farClipConstraint);
     const std::string prefix = label ? std::string(label) : std::string("fog range");
     if (!std::isfinite(range.fogStart) || !std::isfinite(range.fogEnd) || !std::isfinite(range.farClip)) {
         throw std::invalid_argument(prefix + " values must be finite");
@@ -548,8 +565,12 @@ inline void validateBoundaryFogRange(const BoundaryFogRange& range, const char* 
     if (!detail::boundary_fog::isValidFogRangePair(range.fogStart, range.fogEnd)) {
         throw std::invalid_argument(prefix + " fog distance range and inverse range must be finite and positive");
     }
-    if (range.farClip < range.fogEnd) {
-        throw std::invalid_argument(prefix + " farClip must be greater than or equal to fogEnd");
+    if (farClipConstraint == BoundaryFarClipConstraint::AtLeastFogEnd) {
+        if (range.farClip < range.fogEnd) {
+            throw std::invalid_argument(prefix + " farClip must be greater than or equal to fogEnd");
+        }
+    } else if (!(range.farClip > 0.f)) {
+        throw std::invalid_argument(prefix + " farClip must be strictly positive");
     }
 }
 
@@ -569,8 +590,9 @@ inline void validateBoundaryWidth(float width, const char* label = "width") {
 }
 
 inline void validateBoundaryViewFogConfig(const BoundaryViewFogConfig& config) {
-    validateBoundaryFogRange(config.original, "original boundary fog range");
-    validateBoundaryFogRange(config.custom, "custom boundary fog range");
+    validateBoundaryFarClipConstraint(config.farClipConstraint);
+    validateBoundaryFogRange(config.original, "original boundary fog range", config.farClipConstraint);
+    validateBoundaryFogRange(config.custom, "custom boundary fog range", config.farClipConstraint);
     validateBoundaryFogColor(config.color);
     validateBoundaryWidth(config.blendWidth, "view blend width");
 }
@@ -815,8 +837,12 @@ inline BoundaryViewFogResult evaluateBoundaryViewFog(const BoundaryZonePolygon& 
             fogEnd = std::nextafter(fogEnd, std::numeric_limits<float>::infinity());
         }
     }
-    if (farClip < fogEnd) {
-        farClip = fogEnd;
+    if (config.farClipConstraint == BoundaryFarClipConstraint::AtLeastFogEnd) {
+        if (farClip < fogEnd) {
+            farClip = fogEnd;
+        }
+    } else if (!std::isfinite(farClip) || !(farClip > 0.f)) {
+        farClip = detail::boundary_fog::minVal(config.original.farClip, config.custom.farClip);
     }
 
     result.fog.start = fogStart;

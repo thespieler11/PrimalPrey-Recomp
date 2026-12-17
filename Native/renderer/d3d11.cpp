@@ -581,8 +581,17 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         if (!std::isfinite(wallFadeWidth) || !(wallFadeWidth > 0.f)) {
             return E_INVALIDARG;
         }
-        if (!viewFog.fog.enabled || !std::isfinite(viewFog.farClip) ||
-            viewFog.farClip < viewFog.fog.end) {
+        const BoundaryFarClipConstraint farClipConstraint =
+            target.boundaryFog->viewConfig().farClipConstraint;
+        bool farClipValid = false;
+        if (std::isfinite(viewFog.farClip)) {
+            if (farClipConstraint == BoundaryFarClipConstraint::AtLeastFogEnd) {
+                farClipValid = (viewFog.farClip >= viewFog.fog.end);
+            } else if (farClipConstraint == BoundaryFarClipConstraint::AllowStockBelowFogEnd) {
+                farClipValid = (viewFog.farClip > 0.f);
+            }
+        }
+        if (!viewFog.fog.enabled || !farClipValid) {
             return E_INVALIDARG;
         }
 

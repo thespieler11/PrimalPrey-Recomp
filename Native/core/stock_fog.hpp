@@ -22,20 +22,38 @@ namespace pp {
 
 // Evidence-backed Primal Prey 1.0.0.1 stock fog and far-clip helpers.
 //
-// Verified binary constants (image base 0x00400000):
+// Verified binary constants and defaults (image base 0x00400000):
 //   - 0x005C2A18: f32 16.0f (0x41800000) world scale (1 raw map unit = 16 scaled view-Z units)
 //   - 0x005C18F0: f64 0.5   (0x3FE0000000000000) Hunt/SHOT far-clip half-span factor
 //   - 0x005C5158: f32 0.8999999761581421f (0x3F666666) Hunt/SHOT far-clip scale before _ftol
 //   - 0x005C50A0: f64 1/255 (0x3F70101010101010) Cluster 5 TOD blend weight scale
-//   - 0x004803A9: config ctor [this+0x04] = 25 (0x19) default gfx_landpop
-//   - 0x00480453: config ctor [this+0x48] = 1  default fog gate (-> parser +0x425C)
+//   - 0x004803A9: HuntSetup ctor [this+0x04] = 25 (0x19) default gfx_landpop (-> parser +0x4218)
+//   - 0x004803DB: HuntSetup ctor [this+0x18] = 2  default TOD fog/sky gate (-> parser +0x422C)
+//   - 0x00480453: HuntSetup ctor [this+0x48] = 1  default fog gate (-> parser +0x425C)
+//   - 0x004F587C..0x004F58B9 (Hunt_Init) / 0x0050D3F2..0x0050D409 (SSMV_Init):
+//                 [parser +0x268/+0x26C/+0x270] = 1.0f (0x3F800000) Cluster 5 FOGCOLOR RGB scale
+//   - 0x004DBC7F: SD3D6Parser ctor [esi+0x50] = 3000.0f (0x453B8000) initial far clip before InitSession
+//   - 0x0052731D: SParser ctor [ebp+0x4C] = 1.0f (0x3F800000); SSMV pushes near = 1.0f at 0x004DC7B7
 //   - 0x004F98C3: 0x006497DA fallback clear/background RGB (100, 151, 218)
 //   - 0x005FEC8C..0x005FECB3: 5 skybox face suffixes (_front, _left, _back, _right, _top)
+//   - 0x0044759D(1) (0x004475F0): UI 0x942 View Distance HIGH (and Quick-Detail High 0x8FE /
+//                 post-LoadConfig level 3 0x0044748E) sets [SGraphicsData+0x2C] gfx_landpop = 18
+//                 (0x12 -> span=22, far=1267 scaled / 79.1875 raw) and [+0x28] = 46 (0x2E)
+//   - 0x0044759D(0) (0x004475D0): UI 0x943 View Distance LOW (and Quick-Detail Low/Med 0x8FC/0x8FD /
+//                 post-LoadConfig levels 1-2 0x0044743A/0x00447464) sets [SGraphicsData+0x2C]
+//                 gfx_landpop = 8 (-> span=20, far=1151 scaled / 71.9375 raw) and [+0x28] = 20 (0x14)
+//   - 0x0049E35D..0x0049E37A: UI load threshold selects HIGH (0x942) iff gfx_landpop > 10, else LOW (0x943)
+//   - 0x0052427D: SGraphicsData ctor [this+0x2C] = 20 (0x14) default gfx_landpop (-> span=22, far=1267)
+//   - 0x0052407C..0x00524089 -> 0x00525F81..0x00525F84 (via 0x005263B0) -> 0x004DC36F -> 0x004F34BC..0x004F3687:
+//                 unclamped end-to-end gfx_landpop transfer (config atoi -> SGraphicsData[+0x2C] ->
+//                 HuntSetup[+0x04] -> SD3D6Parser[+0x4218] -> Hunt_SizeBuffers, 0 clamp/branch insns;
+//                 255 is the full-byte formula endpoint, span=50 / far=2879 scaled, NOT the UI HIGH level)
 //
-// Still unverified in 1.0.0.1 (never silently defaulted here; callers must pass explicitly):
+// Still unverified in 1.0.0.1 (never silently defaulted here; callers must pass explicitly;
+// 2184-x64-trace.out ran probe.py forward from 4DBA13/4F37CE/52E363 and missed all 3 prologues):
 //   - SD3D6Parser ctor edi init before 0x004DBA13 -> +0x4850 (fog start multiplier) and +0x4C (near)
 //   - FogColorMult esi/ebx init before 0x004F37CE -> +0x4840..+0x484C (Cluster 2 color multipliers)
-//   - TXT-RSFog ebx init before 0x0052E363 -> [material+0x4CC] enable dword value
+//   - TXT-RSFog ebx init before 0x0052E363 -> [material+0x4CC] exact enable dword value
 //   - SSMV setup struct [eax+0x00] caller -> parser +0x42A4 (SSMV far-clip span)
 
 constexpr float kStockWorldScale = 16.0f;
@@ -45,8 +63,15 @@ constexpr double kStockInv255 = 1.0 / 255.0;              // exact binary64 0x3F
 constexpr std::int32_t kStockMinutesPerDay = 1440;
 constexpr std::int32_t kStockSecondsPerMinute = 60;
 constexpr std::int32_t kStockSecondsPerDay = kStockMinutesPerDay * kStockSecondsPerMinute;
+constexpr std::int32_t kStockUiHighLandpop = 18;          // 0x004475F0 via 0x0044759D(1) (UI 0x942 HIGH -> span=22, far=1267 scaled / 79.1875 raw)
+constexpr std::int32_t kStockUiLowLandpop = 8;            // 0x004475D0 via 0x0044759D(0) (UI 0x943 LOW -> span=20, far=1151 scaled / 71.9375 raw)
 constexpr std::int32_t kStockConfigDefaultLandpop = 25;   // 0x004803A9; informational, not auto-applied
+constexpr std::int32_t kStockConfigDefaultTodGate = 2;    // 0x004803DB -> parser +0x422C
 constexpr bool kStockConfigDefaultFogGate = true;         // 0x00480453; informational, not auto-applied
+constexpr std::int32_t kStockHuntFullByteLandpop = 255;   // full-byte formula endpoint (unclamped transfer 0x0052407C..0x004F3687; stock UI HIGH is 18)
+constexpr float kStockParserCtorDefaultFarClip = 3000.0f; // 0x004DBC7F (0x453B8000 -> parser +0x50)
+constexpr float kStockSParserCtorDefaultNearClip = 1.0f;  // 0x0052731D (0x3F800000 -> SParser +0x4C); SSMV 0x004DC7B7
+constexpr std::array<float, 3> kStockCluster5DefaultColorScale{1.0f, 1.0f, 1.0f}; // Hunt_Init 0x004F587C..0x004F58B9 / SSMV_Init 0x0050D3F2..0x0050D409
 constexpr std::int32_t kStockMaxSafeHuntSpan = 262143;    // keeps mid*f32 exact in double and float32
 constexpr std::int32_t kStockMaxSafeSsmvSpan = 131073;    // keeps (span-2)<<7 exact in int32 and float32
 
@@ -505,13 +530,26 @@ inline void validateStockFogRuntimeMultipliers(const StockFogRuntimeMultipliers&
     }
 }
 
+// Builds Cluster 5 runtime multipliers using verified Hunt_Init / SSMV_Init RGB scale {1, 1, 1}
+// (0x004F587C..0x004F58B9 -> +0x268..+0x270) while requiring explicit startScale (+0x4850 ctor
+// edi init before 0x004DBA13 remains unverified).
+inline StockFogRuntimeMultipliers makeStockCluster5RuntimeMultipliers(float startScale) {
+    StockFogRuntimeMultipliers multipliers{};
+    multipliers.colorScale = kStockCluster5DefaultColorScale;
+    multipliers.startScale = startScale;
+    validateStockFogRuntimeMultipliers(multipliers);
+    return multipliers;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Stock far-clip math (0x004F34BC..0x004F3533, 0x004FE0BD..0x004FE0F3, 0x004DC795..0x004DC7C6)
 // ---------------------------------------------------------------------------
 
-// Exact Hunt span formula from 0x004F34BC..0x004F3501:
+// Exact Hunt span formula from 0x004F34BC..0x004F3501 (0 clamp/branch insns across the full
+// config -> SGraphicsData -> HuntSetup -> Hunt_SizeBuffers transfer path):
 //   span = 20 + trunc((30 * gfx_landpop) / 255)
-// Requires explicit gfx_landpop in [0, 255].
+// Requires explicit gfx_landpop in the full-byte domain [0, 255] (stock UI LOW = 8, UI HIGH = 18,
+// HuntSetup ctor default = 25, full-byte formula endpoint = 255).
 inline std::int32_t computeHuntSpan(std::int32_t gfxLandpop) {
     if (gfxLandpop < 0 || gfxLandpop > 255) {
         throw std::invalid_argument("gfxLandpop must be within [0, 255]");

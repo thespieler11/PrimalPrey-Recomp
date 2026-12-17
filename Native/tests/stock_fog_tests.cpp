@@ -1061,6 +1061,100 @@ void testStockFarClipMath() {
     PP_REQUIRE(ssmvMax.scaledDistance == 16777088.f && ssmvMax.rawMapDistance == 1048568.f);
 }
 
+void testStockUiViewDistancePresets() {
+    // 0x0044759D (2190-x64-trace.out) writes SGraphicsData[+0x2C] (gfx_landpop):
+    //   arg 0 (UI LOW radio 0x943)  -> 8  (0x08) at 0x004475D0
+    //   arg 1 (UI HIGH radio 0x942) -> 18 (0x12) at 0x004475F0
+    // UI load check at 0x0049E35D compares [SGraphicsData+0x2C] against 10 (0x0A): <= 10 LOW, > 10 HIGH.
+    PP_REQUIRE(pp::kStockUiLowLandpop == 8);
+    PP_REQUIRE(pp::kStockUiHighLandpop == 18);
+    PP_REQUIRE(pp::kStockUiLowLandpop <= 10);
+    PP_REQUIRE(pp::kStockUiHighLandpop > 10);
+    PP_REQUIRE(pp::kStockUiLowLandpop < pp::kStockUiHighLandpop);
+    PP_REQUIRE(pp::kStockUiHighLandpop < pp::kStockConfigDefaultLandpop);
+    PP_REQUIRE(pp::kStockUiHighLandpop < pp::kStockHuntFullByteLandpop);
+
+    // Exact LOW preset clip values via existing stock clip formula (0x004F34BC..0x004F3533).
+    PP_REQUIRE(pp::computeHuntSpan(pp::kStockUiLowLandpop) == 20);
+    const pp::StockFarClipResult uiLow =
+        pp::computeHuntFarClip(pp::kStockUiLowLandpop, pp::kStockWorldScale);
+    const pp::StockFarClipResult uiLowFromSpan =
+        pp::computeHuntFarClipFromSpan(20, pp::kStockWorldScale);
+    PP_REQUIRE(uiLow.span == 20);
+    PP_REQUIRE(uiLow.scaledInt == 1151);
+    PP_REQUIRE(uiLow.scaledDistance == 1151.f);
+    PP_REQUIRE(floatBits(uiLow.scaledDistance) == 0x448FE000u);
+    PP_REQUIRE(uiLow.rawMapDistance == 71.9375f);
+    PP_REQUIRE(floatBits(uiLow.rawMapDistance) == 0x428FE000u);
+    PP_REQUIRE(uiLow.worldScale == pp::kStockWorldScale);
+    PP_REQUIRE(uiLow.scaledInt == uiLowFromSpan.scaledInt &&
+               uiLow.scaledDistance == uiLowFromSpan.scaledDistance &&
+               uiLow.rawMapDistance == uiLowFromSpan.rawMapDistance);
+    PP_REQUIRE(pp::convertStockDistance(
+                   uiLow.scaledDistance, pp::StockDistanceUnit::ScaledWorld,
+                   pp::StockDistanceUnit::RawMap, pp::kStockWorldScale) == 71.9375f);
+    PP_REQUIRE(pp::convertStockDistance(
+                   uiLow.rawMapDistance, pp::StockDistanceUnit::RawMap,
+                   pp::StockDistanceUnit::ScaledWorld, pp::kStockWorldScale) == 1151.f);
+
+    // Exact HIGH preset clip values via existing stock clip formula (0x004F34BC..0x004F3533).
+    PP_REQUIRE(pp::computeHuntSpan(pp::kStockUiHighLandpop) == 22);
+    const pp::StockFarClipResult uiHigh =
+        pp::computeHuntFarClip(pp::kStockUiHighLandpop, pp::kStockWorldScale);
+    const pp::StockFarClipResult uiHighFromSpan =
+        pp::computeHuntFarClipFromSpan(22, pp::kStockWorldScale);
+    PP_REQUIRE(uiHigh.span == 22);
+    PP_REQUIRE(uiHigh.scaledInt == 1267);
+    PP_REQUIRE(uiHigh.scaledDistance == 1267.f);
+    PP_REQUIRE(floatBits(uiHigh.scaledDistance) == 0x449E6000u);
+    PP_REQUIRE(uiHigh.rawMapDistance == 79.1875f);
+    PP_REQUIRE(floatBits(uiHigh.rawMapDistance) == 0x429E6000u);
+    PP_REQUIRE(uiHigh.worldScale == pp::kStockWorldScale);
+    PP_REQUIRE(uiHigh.scaledInt == uiHighFromSpan.scaledInt &&
+               uiHigh.scaledDistance == uiHighFromSpan.scaledDistance &&
+               uiHigh.rawMapDistance == uiHighFromSpan.rawMapDistance);
+    PP_REQUIRE(pp::convertStockDistance(
+                   uiHigh.scaledDistance, pp::StockDistanceUnit::ScaledWorld,
+                   pp::StockDistanceUnit::RawMap, pp::kStockWorldScale) == 79.1875f);
+    PP_REQUIRE(pp::convertStockDistance(
+                   uiHigh.rawMapDistance, pp::StockDistanceUnit::RawMap,
+                   pp::StockDistanceUnit::ScaledWorld, pp::kStockWorldScale) == 1267.f);
+
+    // UI HIGH (18) matches HuntSetup ctor default (25) span/far, while remaining strictly below
+    // the unclamped full-byte formula endpoint (255 -> span 50, 2879 scaled / 179.9375 raw).
+    const pp::StockFarClipResult ctorDefault =
+        pp::computeHuntFarClip(pp::kStockConfigDefaultLandpop, pp::kStockWorldScale);
+    PP_REQUIRE(uiHigh.span == ctorDefault.span &&
+               uiHigh.scaledInt == ctorDefault.scaledInt &&
+               uiHigh.scaledDistance == ctorDefault.scaledDistance &&
+               uiHigh.rawMapDistance == ctorDefault.rawMapDistance);
+
+    const pp::StockFarClipResult fullByte =
+        pp::computeHuntFarClip(pp::kStockHuntFullByteLandpop, pp::kStockWorldScale);
+    PP_REQUIRE(fullByte.span == 50 && fullByte.scaledInt == 2879 && fullByte.rawMapDistance == 179.9375f);
+    PP_REQUIRE(uiLow.scaledDistance < uiHigh.scaledDistance &&
+               uiHigh.scaledDistance < fullByte.scaledDistance);
+
+    // Non-16 caller worldScale preserves scaled far clip and divides rawMapDistance accordingly.
+    const pp::StockFarClipResult uiLowScale4 = pp::computeHuntFarClip(pp::kStockUiLowLandpop, 4.f);
+    PP_REQUIRE(uiLowScale4.span == 20 && uiLowScale4.scaledInt == 1151 &&
+               uiLowScale4.scaledDistance == 1151.f && uiLowScale4.rawMapDistance == 287.75f &&
+               uiLowScale4.worldScale == 4.f);
+    const pp::StockFarClipResult uiHighScale4 = pp::computeHuntFarClip(pp::kStockUiHighLandpop, 4.f);
+    PP_REQUIRE(uiHighScale4.span == 22 && uiHighScale4.scaledInt == 1267 &&
+               uiHighScale4.scaledDistance == 1267.f && uiHighScale4.rawMapDistance == 316.75f &&
+               uiHighScale4.worldScale == 4.f);
+
+    // Relationship to stock skybox FOG-RangeFar values: cretaceous13 dawn/day/dusk exceed UI HIGH,
+    // while night and all cretaceous24 slots remain inside UI LOW.
+    PP_REQUIRE(findFixtureByStem("dawn").farScaled > uiHigh.scaledDistance);
+    PP_REQUIRE(findFixtureByStem("day").farScaled > uiHigh.scaledDistance);
+    PP_REQUIRE(findFixtureByStem("dusk").farScaled > uiHigh.scaledDistance);
+    for (const char* insideStem : {"night", "dawn2", "day2", "dusk2", "night2"}) {
+        PP_REQUIRE(findFixtureByStem(insideStem).farScaled < uiLow.scaledDistance);
+    }
+}
+
 void testErrorPaths() {
     const float qnan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
@@ -1264,6 +1358,7 @@ int main() {
         testZoneTodParsingAndSelection();
         testScalingRuntimeMultipliersAndLinearFog();
         testStockFarClipMath();
+        testStockUiViewDistancePresets();
         testErrorPaths();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
