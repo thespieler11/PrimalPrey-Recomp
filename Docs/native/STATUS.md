@@ -1,5 +1,22 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Runs 191-195: Matched-Camera Edge Frustum Probe & Restored Verification, DIAGNOSTIC ONLY)
+Logs: `H:\PP-scratch\native\verify-1215\{191-x64-build,192-x64-still,193-x64-still,194-x64-build,195-x64-test}.run`, `192`/`193-x64-still.err`, and `195-x64-test.out` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`, exit `0`); usage **91%** to **91%**. **DIAGNOSTIC ONLY** standalone static PNG stills and restored-source verification (no production changes, no parity, no game recreation or animation).
+Commands (`V` = `H:\PP-scratch\native\verify-1215`, `Vf` = `H:/PP-scratch/native/verify-1215`, `C` = `H:\PP-scratch\native\captures`; `<z>` in `{13,24}`):
+- `bld_x64`: `"C:\Program Files\CMake\bin\cmake.exe" --build <Vf>/x64 --config Release -j 8 -- /nodeReuse:false`
+- `still191(<z>)`: `"<V>\x64\Release\PreyZoneCapture.exe" "<V>\corpus\zones\cretaceous<z>.zon" "<V>\stx" "<V>\corpus\catalog\Dino.cat" "<C>\fog191-terrain<z>-edge.png" --scope "<V>\scope.txt" --fog-view edge`
+- `tst_x64`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir <Vf>/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+- **191** (`2026-12-16 19:11:09 -06:00`, `idle=38.78`, `ACQUIRED`/`RELEASED`, exit `0`, `4.55s`): `bld_x64` (temporary `measure178.patch` + `camera191.patch`)
+- **192** (`2026-12-16 19:11:20 -06:00`, `idle=38.96`, `ACQUIRED`/`RELEASED`, exit `0`, `0.94s`): `still191(13)`
+- **193** (`2026-12-16 19:11:27 -06:00`, `idle=39.08`, `ACQUIRED`/`RELEASED`, exit `0`, `0.82s`): `still191(24)`
+- **194** (`2026-12-16 19:11:40 -06:00`, `idle=39.3`, `ACQUIRED`/`RELEASED`, exit `0`, `4.26s`): `bld_x64` (restored source after removing temporary `measure178.patch` + `camera191.patch`)
+- **195** (`2026-12-16 19:11:50 -06:00`, `idle=39.47`, `ACQUIRED`/`RELEASED`, exit `0`, `0.85s`): `tst_x64` (`52/52` passed in `0.76 sec` real excluding `installed_assets`, incl. `11/11` WARP)
+- **Verified:** Release `x64` runs `191`–`195` all exited `0` under host guard (`NOT_GAMING`, `ACQUIRED`, `RELEASED`). In `192`/`193-x64-still.err`, both `cretaceous13.zon` and `cretaceous24.zon` report identical `WATER_DIAG[TEMP]` counts (`kept_in_frustum=21`, `all_in_frustum=12`, `straddle_in_frustum=9`, `exp_in_frustum=21`, `exp_touches_excl_in_frustum=21`, `exp_interior_in_frustum=0`, all in `exp_comp[2/13]` at `y=85.36`, `tris=186`, `out_wall=32`) — `21` kept frustum candidates each, **NOT** pixel visibility. Codex verified SHA-256 `fog191-terrain{13,24}-edge.png` equals `fog173-terrain{13,24}-edge.png` per map, removed temporary `measure178.patch` + `camera191.patch` before `194`, rebuilt cleanly (`194`, `4.26s`), and passed CTest `52/52` in `0.76 sec` real excluding `installed_assets` (`195`, incl. `boundary_render_synthetic` `11/11` WARP).
+- **Not verified:** Frustum candidate counts (`21`) are **not** pixel visibility or occlusion; no production changes; no original parity (visual, water, boundary, fog, sky, or runtime); diagnostic static stills only (no game recreation or animation); no Win32, Debug, `installed_assets`, hardware GPU run, or viewer/game launch.
+- **Assumptions:** Recorded from `191`–`195` `.run` logs, `192`/`193-x64-still.err`, and `195-x64-test.out` without running commands, git, reading `191`/`194` `.out`/`.err`, `192`/`193` `.out`, `195` `.err`, or hashing/inspecting PNGs; SHA-256 `fog191`=`fog173` per-map equality, temporary `measure178.patch` + `camera191.patch` removal before `194`, no production changes, and usage `91%` to `91%` come from Codex handoff alongside the read logs on the approximate terrain boundary (`poly_verts=341`, `visible=32900`, `excl_trans=7394`, `kept_water=3728`, `excl_water=3512`).
+
+---
+
 ## 2026-12-16 Checkpoint (Runs 178-183, 189-190: Water-Extent Diagnostic Stills & Restored Verification, DIAGNOSTIC ONLY)
 Logs: `H:\PP-scratch\native\verify-1215\{178-x64-build,179-x64-still,180-x64-still,181-x64-still,182-x64-still,183-x64-build,189-x64-build,190-x64-test}.run`, `179`–`182-x64-still.{out,err}`, `183-x64-build.err`, `190-x64-test.{out,err}`, and `H:\PP-scratch\native\audit190-result.txt` (all `NOT_GAMING`, `ACQUIRED`, `RELEASED`; runs `184`–`188` unused). **DIAGNOSTIC ONLY** standalone static PNG probe and restored-source verification (no production change, game recreation, animation, original parity, or visual progress claims).
 Commands (`V` = `H:\PP-scratch\native\verify-1215`, `Vf` = `H:/PP-scratch/native/verify-1215`, `C` = `H:\PP-scratch\native\captures`; `<z>` in `{13,24}`, `<m>` in `{interior,edge}`):
