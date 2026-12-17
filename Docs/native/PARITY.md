@@ -1,5 +1,11 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-16 D3D11 Projected Horizon & Pitch Verification (edcc51c, 49550d1)
+Usage **91%** start/end; Neon `201525` tests, `201527` renderer, `201833` pitch checks. Runs: `2016`/`2017`, `2020`/`2021` (all four `RELEASED`).
+- **Verified:** `edcc51c` (`d3d11.cpp`/`d3d11.hpp`) and `49550d1` (`boundary_render_tests.cpp`); runs `2016`/`2017` x64 Release build (`"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false`) and CTest `boundary_render_synthetic` (`"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V`) passed 1/1, 11/11 WARP shifted and offscreen horizons; repeat runs `2020`/`2021` passed 1/1, 11/11 including pitch `+/-atan(.5)` with FOV `pi/2` vs horizons `.25`/`.75` and invalid inputs.
+- **Not verified:** Captures or scene integration. **Assumption:** Symmetric projection, no roll.
+- **Next:** Check actual camera integration.
+
 ## D3D11 Projected Horizon Verification (`57d6bd1`) | 2026-12-16 (x64 Release)
 - **Commands (`2011-x64-build.run`, `2012-x64-test.run`)**: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release --target BoundaryRenderTests -j 8 -- /nodeReuse:false` (exit `0`, `3.99s`, `RELEASED`); `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 1 -R "^boundary_render_synthetic$" -E "^installed_assets$" --no-tests=error --output-on-failure -V` (exit `0`, `0.21s`, `RELEASED`).
 - **Verified**: `57d6bd1` D3D11 projected horizon optional parameter in `d3d11.cpp/.hpp` and `scene_shaders.hpp`; x64 Release build exit `0`; CTest `boundary_render_synthetic` `1/1` (`11/11` WARP checks); both `RELEASED`; usage `91%` start/end; Neon `201114` production / `201117` review.
