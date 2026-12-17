@@ -2324,11 +2324,23 @@ pp::BoundaryFogRange scaleBoundaryFogRangeToFar(const pp::BoundaryFogRange& base
 
     const pp::BoundaryFogRange scaled =
         pp::clampBoundaryFogRange(pp::BoundaryFogRange{startF, endF, farF});
+    const float kMinNormalFloat = (std::numeric_limits<float>::min)();
+    const float spanF = scaled.fogEnd - scaled.fogStart;
+    const float invSpanF = 1.f / spanF;
     const double projFar = pp::boundaryProjectionFar(scaled.farClip, 1.f);
+    const float projFarF = static_cast<float>(projFar);
+    const float minProjNearF = static_cast<float>(projFar * 1e-4);
     pp::require(std::isfinite(projFar) &&
-                    std::isfinite(static_cast<float>(projFar)) &&
-                    static_cast<float>(projFar) > 0.f,
+                    std::isfinite(projFarF) &&
+                    projFarF >= kMinNormalFloat,
                 "custom fog distance overflows projection far clip");
+    pp::require(scaled.farClip >= kMinNormalFloat &&
+                    scaled.fogEnd >= kMinNormalFloat &&
+                    (scaled.fogStart == 0.f || scaled.fogStart >= kMinNormalFloat) &&
+                    std::isfinite(spanF) && spanF >= kMinNormalFloat &&
+                    std::isfinite(invSpanF) && invSpanF >= kMinNormalFloat &&
+                    std::isfinite(minProjNearF) && minProjNearF >= kMinNormalFloat,
+                "custom fog distance produces subnormal float32 shader fog or projection parameters");
     return scaled;
 }
 
@@ -8623,7 +8635,7 @@ int main(int argc, char** argv) {
                         if (depthRow != nullptr) {
                             const double zNdc = static_cast<double>(depthRow[x]);
                             const double denom = openFarP - zNdc * (openFarP - openNearP);
-                            viewZ = (denom > 1e-12)
+                            viewZ = (std::isfinite(denom) && denom > 0.0)
                                 ? std::min(openFarP, std::max(openNearP, (openNearP * openFarP) / denom))
                                 : openFarP;
                             hasViewZ = true;
@@ -8884,9 +8896,8 @@ int main(int argc, char** argv) {
         if (fogViewState.has_value()) {
             const auto& cfg = fogViewState->policy.viewConfig();
             const auto& sf = fogViewState->stockFog;
-            const float blendFactor = fogViewState->viewFog.blendFactor;
-            const bool atExactOrigRange = sf.resolved && (blendFactor == 0.f);
-            const bool atPureCustomRange = (blendFactor == 1.f);
+            const bool atExactOrigRange = (fogViewState->viewFog.boundaryDistance <= 0.f);
+            const bool atPureCustomRange = (fogViewState->viewFog.boundaryDistance >= cfg.blendWidth);
             const bool wallFogClamped = fogViewState->wallFogClamped;
             const float farClipFogOpacity = pp::evaluateLinearFogOpacity(
                 fogViewState->viewFog.fog, fogViewState->viewFog.farClip);
@@ -8952,7 +8963,8 @@ int main(int argc, char** argv) {
                 std::cout << " custom_range_user_distance_raw="
                           << *fogViewState->customFogRange.userDistanceRaw
                           << " custom_range_user_distance_scaled="
-                          << (*fogViewState->customFogRange.userDistanceRaw * sf.worldScale);
+                          << (static_cast<double>(*fogViewState->customFogRange.userDistanceRaw) *
+                              static_cast<double>(sf.worldScale));
             }
             std::cout << " active_range_source=" << activeRangeSource
                       << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
@@ -9170,7 +9182,8 @@ int main(int argc, char** argv) {
                 std::cout << " custom_range_user_distance_raw="
                           << *fogViewState->customFogRange.userDistanceRaw
                           << " custom_range_user_distance_scaled="
-                          << (*fogViewState->customFogRange.userDistanceRaw * sf.worldScale);
+                          << (static_cast<double>(*fogViewState->customFogRange.userDistanceRaw) *
+                              static_cast<double>(sf.worldScale));
             }
             std::cout << " active_range_source=" << activeRangeSource
                       << " sky_zenith_source=illustrative"
