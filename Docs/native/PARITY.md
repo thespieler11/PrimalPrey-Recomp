@@ -1,5 +1,11 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-17 `fog2096`–`fog2097` Verification vs `2095` (DIAGNOSTIC ONLY; no visual pass or original parity claim; usage `92%`)
+- **Commands (preceding `2090`–`2095` commands):** `Run.ps1` x64 Release builds `2234`/`2236`, CTest `2235`/`2237` (excl. `installed_assets`), and `Still2096` (`20961`–`20968`) / `Still2097` (`20971`–`20978`) with the same `--fog-range 794.5944` and view parameters as `2095`.
+- **Verified:** Builds `2234` (`2.6s`) & `2236` (`2.24s`) and CTest `2235` & `2237` passed **54/54** excl. `installed_assets` with **19/19** synthetic WARP checks (`#54 boundary_render_synthetic`) on both; `edge` coverage stays **80.92%** on both maps vs **30.87%** (`2051` baseline).
+- **Invariance & SHA (`2097` final vs `2095`):** No camera changes, no new diagnostic modes, stock STEX fog color and existing tests preserved; in `2097` final, only `matched` PNGs changed SHA vs `2095` (Codex handoff).
+- **Not verified:** No visual pass claims (PNGs not visually judged), `2097` vs `2095` SHA checks and non-`edge` still logs (Codex handoff), `installed_assets`, non-stock `--fog-range 794.5944`, original/live parity, and prior open gaps.
+
 ## 2026-12-17 `fog2095` Verification vs `2094` (DIAGNOSTIC ONLY; no original parity claim; usage `92%` cached)
 - **Commands & Verified (preceding `2090`–`2094` commands) / Gaps:** x64 Release build `2232`, CTest `2233` **54/54** (excl. `installed_assets`, no test edits), and `Still2095` `20951`–`20958` (same `--fog-range 794.5944` and views as `2094`; preserving `fog2073` cameras, stock color, no diagnostic modes) passed; only `matched` PNGs changed hashes vs `2094`, and `edge` stays **80.92%** each vs **30.87%** (`2051` baseline) (Codex handoff). **Not verified:** `2232`/`2233`/`20951`–`20958` logs, PNG visuals, and hashes (Codex handoff), `installed_assets`, non-stock `--fog-range`, original/live parity, and prior open gaps.
 

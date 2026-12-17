@@ -344,6 +344,194 @@ float4 PSBoundaryScene(BoundaryPSInput input) : SV_TARGET {
 }
 )HLSL"
 R"HLSL(
+struct WaterDepthSample {
+    bool valid;
+    bool isBank;
+    float ndcDelta;
+    float rayDeltaZ;
+    float waterStepViewZ;
+};
+
+WaterDepthSample sampleWaterShoreOffset(int2 centerCoord,
+                                        int2 offset,
+                                        int2 minCoord,
+                                        int2 maxCoord,
+                                        float waterNdcZ,
+                                        float2 waterNdcGrad,
+                                        float refViewZ) {
+    WaterDepthSample s;
+    s.valid = false;
+    s.isBank = false;
+    s.ndcDelta = 0.0f;
+    s.rayDeltaZ = 0.0f;
+    s.waterStepViewZ = 0.0f;
+
+    int2 coord = centerCoord + offset;
+    if (coord.x < minCoord.x || coord.x > maxCoord.x ||
+        coord.y < minCoord.y || coord.y > maxCoord.y) {
+        return s;
+    }
+    float terrainNdcZ = gSceneDepth.Load(int3(coord, 0));
+    if (terrainNdcZ >= 0.999999f) {
+        return s;
+    }
+    float waterStepNdc = waterNdcGrad.x * (float)offset.x + waterNdcGrad.y * (float)offset.y;
+    float sampleWaterNdcZ = waterNdcZ + waterStepNdc;
+    if (!(sampleWaterNdcZ > 0.0f && sampleWaterNdcZ < 1.0f)) {
+        return s;
+    }
+    float dSampleWater = (1.0f - sampleWaterNdcZ) + gWaterDepthParams.y;
+    float dSampleTerrain = (1.0f - terrainNdcZ) + gWaterDepthParams.y;
+    if (!(dSampleWater > 1e-7f) || !(dSampleTerrain > 1e-7f)) {
+        return s;
+    }
+
+    float ndcDelta = terrainNdcZ - sampleWaterNdcZ;
+    float terrainViewZ = gWaterDepthParams.x / dSampleTerrain;
+    s.valid = true;
+    s.isBank = (ndcDelta < -1.2e-7f);
+    s.ndcDelta = ndcDelta;
+    s.rayDeltaZ = terrainViewZ * (ndcDelta / dSampleWater);
+    s.waterStepViewZ = abs(refViewZ * (waterStepNdc / dSampleWater));
+    return s;
+}
+
+float evaluateShoreRayDistance(int2 centerCoord,
+                               int2 dir,
+                               float unitLen,
+                               int2 minCoord,
+                               int2 maxCoord,
+                               float waterNdcZ,
+                               float2 waterNdcGrad,
+                               float refViewZ,
+                               bool hasCenterTerrain,
+                               float centerNdcDelta,
+                               float centerRayDeltaZ,
+                               float baseNegRay,
+                               float basePosRay,
+                               float maxStepRay,
+                               float maxShoreDist) {
+    WaterDepthSample s1 = sampleWaterShoreOffset(
+        centerCoord, dir, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ);
+
+    bool crossingAtStep1 = s1.valid && s1.isBank;
+    WaterDepthSample sBank = s1;
+    bool hasWaterSide = false;
+    float waterNdcDelta = 0.0f;
+    float waterRayDeltaZ = 0.0f;
+    float baseDist = 0.0f;
+    float bankStepLen = unitLen;
+    float bankWaterStepViewZ = s1.waterStepViewZ;
+
+    if (crossingAtStep1) {
+        hasWaterSide = hasCenterTerrain;
+        waterNdcDelta = centerNdcDelta;
+        waterRayDeltaZ = centerRayDeltaZ;
+    } else {
+        if (unitLen >= maxShoreDist) {
+            return maxShoreDist;
+        }
+        WaterDepthSample s2 = sampleWaterShoreOffset(
+            centerCoord, dir * 2, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ);
+        if (!(s2.valid && s2.isBank)) {
+            return maxShoreDist;
+        }
+        sBank = s2;
+        hasWaterSide = s1.valid && !s1.isBank;
+        waterNdcDelta = hasWaterSide ? max(s1.ndcDelta, 0.0f) : 0.0f;
+        waterRayDeltaZ = hasWaterSide ? max(s1.rayDeltaZ, 0.0f) : 0.0f;
+        baseDist = unitLen;
+        bankStepLen = 2.0f * unitLen;
+        bankWaterStepViewZ = s2.waterStepViewZ;
+    }
+
+    float maxBankNegRay = max(
+        min(baseNegRay * bankStepLen, maxStepRay),
+        min(bankWaterStepViewZ * 2.5f, maxStepRay));
+    if (-sBank.rayDeltaZ > maxBankNegRay) {
+        return maxShoreDist;
+    }
+
+    float stepWaterViewZ = crossingAtStep1 ? bankWaterStepViewZ : (0.5f * bankWaterStepViewZ);
+    float maxWaterPosRay = max(
+        min(basePosRay * unitLen, maxStepRay),
+        min(stepWaterViewZ * 3.0f, maxStepRay));
+    bool waterSideValid = hasWaterSide && (waterRayDeltaZ <= maxWaterPosRay);
+
+    float a = -sBank.ndcDelta;
+    float dist = maxShoreDist;
+    bool resolved = false;
+    if (waterSideValid) {
+        float t = waterNdcDelta / (waterNdcDelta + a);
+        dist = baseDist + t * unitLen;
+        resolved = true;
+    }
+
+    [branch]
+    if (!waterSideValid || waterNdcDelta > 2.0f * a) {
+        int2 bank2Offset = crossingAtStep1 ? (dir * 2) : (dir * 3);
+        WaterDepthSample sBank2 = sampleWaterShoreOffset(
+            centerCoord, bank2Offset, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ);
+        float maxBank2NegRay = max(
+            min(baseNegRay * (bankStepLen + unitLen) * 1.5f, refViewZ * 0.50f),
+            min(sBank2.waterStepViewZ * 3.0f, refViewZ * 0.50f));
+        bool hasBank2 = sBank2.valid && sBank2.isBank && (-sBank2.rayDeltaZ <= maxBank2NegRay);
+
+        if (hasBank2) {
+            float b = -sBank2.ndcDelta;
+            float bankSlope = b - a;
+            if (bankSlope > 1.2e-7f) {
+                if (!waterSideValid) {
+                    float frac = saturate(a / bankSlope);
+                    dist = baseDist + (1.0f - frac) * unitLen;
+                    resolved = true;
+                } else if (b > 2.0f * a && (waterNdcDelta + a) > 3.0f * bankSlope) {
+                    float frac = saturate(a / bankSlope);
+                    dist = min(dist, baseDist + (1.0f - frac) * unitLen);
+                }
+            }
+        }
+    }
+    if (!resolved && crossingAtStep1 && (-sBank.rayDeltaZ <= baseNegRay * 0.75f)) {
+        dist = 0.5f * unitLen;
+    }
+
+    return dist;
+}
+
+float evaluateShoreKnightDistance(int2 centerCoord,
+                                  int2 offset,
+                                  int2 minCoord,
+                                  int2 maxCoord,
+                                  float waterNdcZ,
+                                  float2 waterNdcGrad,
+                                  float refViewZ,
+                                  float centerNdcDelta,
+                                  float centerRayDeltaZ,
+                                  float baseNegRay,
+                                  float basePosRay,
+                                  float maxStepRay,
+                                  float maxShoreDist) {
+    WaterDepthSample s = sampleWaterShoreOffset(
+        centerCoord, offset, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ);
+    if (!(s.valid && s.isBank)) {
+        return maxShoreDist;
+    }
+    float knightLen = 2.23606798f;
+    float maxBankNegRay = max(
+        min(baseNegRay * knightLen, maxStepRay),
+        min(s.waterStepViewZ * 2.5f, maxStepRay));
+    float maxCenterPosRay = max(
+        min(basePosRay * knightLen, maxStepRay),
+        min(s.waterStepViewZ * 3.0f, maxStepRay));
+    if (-s.rayDeltaZ > maxBankNegRay || centerRayDeltaZ > maxCenterPosRay) {
+        return maxShoreDist;
+    }
+    float t = centerNdcDelta / (centerNdcDelta - s.ndcDelta);
+    return t * knightLen;
+}
+)HLSL"
+R"HLSL(
 float evaluateWaterShorelineAlpha(float4 clipPos,
                                   float2 waterNdcGrad,
                                   float waterViewZ) {
@@ -353,24 +541,29 @@ float evaluateWaterShorelineAlpha(float4 clipPos,
     int2 minCoord = int2((int)gWaterViewportBounds.x, (int)gWaterViewportBounds.y);
     int2 maxCoord = int2((int)gWaterViewportBounds.z, (int)gWaterViewportBounds.w);
     int2 centerCoord = clamp(int2(clipPos.xy), minCoord, maxCoord);
-    float centerTerrainNdcZ = gSceneDepth.Load(int3(centerCoord, 0));
-    if (centerTerrainNdcZ >= 0.999999f) {
-        return 1.0f;
-    }
 
     float waterNdcZ = saturate(clipPos.z);
     float dWater = (1.0f - waterNdcZ) + gWaterDepthParams.y;
-    float dCenterTerrain = (1.0f - centerTerrainNdcZ) + gWaterDepthParams.y;
-    if (!(dWater > 1e-7f) || !(dCenterTerrain > 1e-7f)) {
+    if (!(dWater > 1e-7f)) {
         return 1.0f;
     }
-
-    float centerNdcDelta = max(centerTerrainNdcZ - waterNdcZ, 0.0f);
-    float centerTerrainViewZ = gWaterDepthParams.x / dCenterTerrain;
-    float centerRayDeltaZ = centerTerrainViewZ * (centerNdcDelta / dWater);
     float refViewZ = gWaterDepthParams.x / dWater;
     if (!(refViewZ > 1e-5f)) {
         refViewZ = max(waterViewZ, 0.0f);
+    }
+
+    float centerTerrainNdcZ = gSceneDepth.Load(int3(centerCoord, 0));
+    bool hasCenterTerrain = false;
+    float centerNdcDelta = 0.0f;
+    float centerRayDeltaZ = 0.0f;
+    if (centerTerrainNdcZ < 0.999999f) {
+        float dCenterTerrain = (1.0f - centerTerrainNdcZ) + gWaterDepthParams.y;
+        if (dCenterTerrain > 1e-7f) {
+            hasCenterTerrain = true;
+            centerNdcDelta = max(centerTerrainNdcZ - waterNdcZ, 0.0f);
+            float centerTerrainViewZ = gWaterDepthParams.x / dCenterTerrain;
+            centerRayDeltaZ = centerTerrainViewZ * (centerNdcDelta / dWater);
+        }
     }
 
     float fadeDepth = gWaterShoreParams.x;
@@ -378,48 +571,81 @@ float evaluateWaterShorelineAlpha(float4 clipPos,
     float baseNegRay = max(refViewZ * negRayFrac, min(fadeDepth * 1.5f, refViewZ * 0.15f));
     float basePosRay = max(refViewZ * (negRayFrac * 1.5f), min(fadeDepth * 2.0f, refViewZ * 0.20f));
     float maxStepRay = refViewZ * 0.35f;
+    float maxShoreDist = 1.90f;
 
-    float coverage = 1.0f;
-    [unroll]
-    for (int dy = -1; dy <= 1; ++dy) {
-        [unroll]
-        for (int dx = -1; dx <= 1; ++dx) {
-            if (dx != 0 || dy != 0) {
-                int2 nCoord = centerCoord + int2(dx, dy);
-                if (nCoord.x >= minCoord.x && nCoord.x <= maxCoord.x &&
-                    nCoord.y >= minCoord.y && nCoord.y <= maxCoord.y) {
-                    float nTerrainNdcZ = gSceneDepth.Load(int3(nCoord, 0));
-                    if (nTerrainNdcZ < 0.999999f) {
-                        float waterStepNdc = waterNdcGrad.x * (float)dx + waterNdcGrad.y * (float)dy;
-                        float nWaterNdcZ = waterNdcZ + waterStepNdc;
-                        if (nWaterNdcZ > 0.0f && nWaterNdcZ < 1.0f) {
-                            float nNdcDelta = nTerrainNdcZ - nWaterNdcZ;
-                            if (nNdcDelta < -2.5e-7f) {
-                                float dNWater = (1.0f - nWaterNdcZ) + gWaterDepthParams.y;
-                                float dNTerrain = (1.0f - nTerrainNdcZ) + gWaterDepthParams.y;
-                                if (dNWater > 1e-7f && dNTerrain > 1e-7f) {
-                                    float nTerrainViewZ = gWaterDepthParams.x / dNTerrain;
-                                    float nRayDeltaZ = nTerrainViewZ * (nNdcDelta / dNWater);
-                                    float waterStepViewZ = abs(refViewZ * (waterStepNdc / dNWater));
-                                    float maxBankNegRay = max(baseNegRay, min(waterStepViewZ * 2.5f, maxStepRay));
-                                    float maxCenterPosRay = max(basePosRay, min(waterStepViewZ * 3.0f, maxStepRay));
-                                    if (-nRayDeltaZ <= maxBankNegRay && centerRayDeltaZ <= maxCenterPosRay) {
-                                        float stepLen = (dx == 0 || dy == 0) ? 1.0f : 1.41421356f;
-                                        float t = centerNdcDelta / (centerNdcDelta - nNdcDelta);
-                                        coverage = min(coverage, t * stepLen);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    float dLeft = evaluateShoreRayDistance(
+        centerCoord, int2(-1, 0), 1.0f, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist);
+    float dRight = evaluateShoreRayDistance(
+        centerCoord, int2(1, 0), 1.0f, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist);
+    float dUp = evaluateShoreRayDistance(
+        centerCoord, int2(0, -1), 1.0f, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist);
+    float dDown = evaluateShoreRayDistance(
+        centerCoord, int2(0, 1), 1.0f, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist);
+
+    float dX = min(dLeft, dRight);
+    float dY = min(dUp, dDown);
+    float minDist = min(dX, dY);
+    if (dX < maxShoreDist && dY < maxShoreDist) {
+        float invX = 1.0f / max(dX, 1e-4f);
+        float invY = 1.0f / max(dY, 1e-4f);
+        minDist = min(minDist, rsqrt(invX * invX + invY * invY));
     }
 
-    return saturate(coverage);
-}
+    float diagLen = 1.41421356f;
+    minDist = min(minDist, evaluateShoreRayDistance(
+        centerCoord, int2(-1, -1), diagLen, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+    minDist = min(minDist, evaluateShoreRayDistance(
+        centerCoord, int2(1, -1), diagLen, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+    minDist = min(minDist, evaluateShoreRayDistance(
+        centerCoord, int2(-1, 1), diagLen, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+    minDist = min(minDist, evaluateShoreRayDistance(
+        centerCoord, int2(1, 1), diagLen, minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+        hasCenterTerrain, centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
 
+    [branch]
+    if (hasCenterTerrain && centerRayDeltaZ <= maxStepRay && minDist > 1e-4f) {
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(-2, -1), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(2, -1), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(-2, 1), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(2, 1), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(-1, -2), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(1, -2), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(-1, 2), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+        minDist = min(minDist, evaluateShoreKnightDistance(
+            centerCoord, int2(1, 2), minCoord, maxCoord, waterNdcZ, waterNdcGrad, refViewZ,
+            centerNdcDelta, centerRayDeltaZ, baseNegRay, basePosRay, maxStepRay, maxShoreDist));
+    }
+
+    if (minDist >= maxShoreDist) {
+        return 1.0f;
+    }
+    float u = saturate(minDist / maxShoreDist);
+    float smoothU = u * u * (3.0f - 2.0f * u);
+    return saturate(lerp(u, smoothU, 0.35f));
+}
+)HLSL"
+R"HLSL(
 float waterAlphaPassMetric(float alpha) {
     if (gWaterFlags.z == 1u) {
         return (alpha >= 0.999f) ? 1.0f : -1.0f;
