@@ -21,6 +21,7 @@
 #include "core/materials.hpp"
 #include "core/scene.hpp"
 #include "core/stex.hpp"
+#include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
 #include "core/zone.hpp"
 #include "renderer/d3d11.hpp"
@@ -41,6 +42,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -90,6 +92,28 @@ constexpr double kMaxUsableHorizonY = 0.85;
 // Modest soft-shoulder daylight lift applied to STX albedo in --fog-view modes only
 // (preserves black/white endpoints, fog policy, sky, and ordinary overview rendering).
 constexpr float kFogViewTextureLiftGain = 1.85f;
+
+// Evidence-backed Primal Prey 1.0.0.1 stock Hunt fog / far-clip inputs wired via
+// core/stock_fog.hpp (Docs/native/RENDER-SPEC.md, 2165/2169/2172-x64-trace.out):
+//   - Verified: pp::kStockWorldScale (16.0f, 0x005C2A18), Hunt_SizeBuffers far-clip formula
+//     (0x004F34BC..0x004F3533: span = 20 + trunc((30 * gfx_landpop) / 255), far = _ftol(mid *
+//     0x3F666666); 0..255 engine formula cap -> gfx_landpop = 255, span = 50, far = 2879 scaled
+//     = 179.9375 raw), pp::kStockConfigDefaultLandpop (25, 0x004803A9 -> span = 22, far = 1267
+//     scaled = 79.1875 raw), pp::kStockConfigDefaultFogGate (true, 0x00480453), Cluster 5 RGB
+//     scale {1, 1, 1} (Hunt_Init 0x004F58AD..0x004F58B9).
+//   - Explicitly UNVERIFIED inputs (logged on stdout, never silently claimed verified):
+//     * In-game UI / options maximum for "gfx_landpop" (0x006000A4 is table-driven in .data
+//       with 0 traced code xrefs in 2165/2169, and 0x004F34BC..0x004F3501 itself has no 0..255
+//       clamp); wall far-clip selects the supported stock_fog.hpp 0..255 engine formula cap (255).
+//     * kStockOfflineCaptureTodSeconds = 43200 (12:00:00 noon, matching Missions.sss "12:00"
+//       and zone daytime slot 00 [390..1050] min; no live mission clock).
+//     * kUnverifiedStockFogStartScale = 1.0f (SD3D6Parser ctor edi init before 0x004DBA13
+//       -> parser +0x4850 uncaptured in 2172).
+//     * Cluster 2 initial FogColorMult (+0x4840..+0x484C) prologue before 0x004F37CE uncaptured.
+constexpr std::int32_t kStockOfflineCaptureTodSeconds = 12 * 3600;
+constexpr std::int32_t kStockHuntEngineCapLandpop = 255;
+constexpr float kUnverifiedStockFogStartScale = 1.0f;
+constexpr std::array<float, 3> kVerifiedCluster5FogColorScale{1.0f, 1.0f, 1.0f};
 
 enum class FogViewMode : std::uint8_t {
     None = 0,
@@ -944,6 +968,403 @@ std::vector<SlotResolution> resolveZoneTextures(const pp::ZoneMap& zoneMap,
     }
 
     return results;
+}
+
+struct ResolvedStockZoneFog {
+    bool resolved = false;
+    std::string fallbackReason;
+    std::size_t todSlotCount = 0u;
+    std::int32_t timeOfDaySeconds = kStockOfflineCaptureTodSeconds;
+    bool fogGateEnabled = pp::kStockConfigDefaultFogGate;
+    float worldScale = pp::kStockWorldScale;
+    std::int32_t gfxLandpop = kStockHuntEngineCapLandpop;
+    std::int32_t gfxLandpopCtorDefault = pp::kStockConfigDefaultLandpop;
+    std::int32_t gfxLandpopEngineCap = kStockHuntEngineCapLandpop;
+    pp::StockFogRuntimeMultipliers multipliers{
+        kVerifiedCluster5FogColorScale,
+        kUnverifiedStockFogStartScale,
+    };
+    std::string primarySkyboxStem;
+    std::string primaryTopStxFilename;
+    std::string secondarySkyboxStem;
+    pp::StockTodFogEvaluation evaluation{};
+    pp::StockFarClipResult defaultHuntFarClip{};
+    pp::StockFarClipResult engineCapHuntFarClip{};
+    pp::StockFarClipResult selectedHuntFarClip{};
+    pp::BoundaryFogRange originalRange{};
+    bool farClipClampedToFogEnd = false;
+};
+
+std::string extractLowerBasename(std::string_view raw) {
+    const std::size_t slash = raw.find_last_of("/\\");
+    const std::string_view base =
+        (slash == std::string_view::npos) ? raw : raw.substr(slash + 1u);
+    return toLowerAscii(base);
+}
+
+// Resolves 1.0.0.1 stock fog and Hunt far clip via core/stock_fog.hpp strictly from zone
+// MapBackground* TOD tags, Dino.cat SkyTextures records, and enumerated flat STX files in
+// opts.stxDir (never constructing filesystem paths from metadata strings).
+ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
+                                         const pp::Catalog& catalog,
+                                         const StxCorpus& corpus) {
+    ResolvedStockZoneFog out{};
+    try {
+        const std::vector<pp::StockTodSlotSpec> todSlots = pp::parseZoneTodSlots(zoneMap);
+        out.todSlotCount = todSlots.size();
+        if (todSlots.empty()) {
+            out.fallbackReason = "zone header has no MapBackground TOD slots";
+            return out;
+        }
+
+        std::unordered_map<std::string, std::vector<std::string>> skyCatChildren;
+        for (const auto& kv : catalog.records) {
+            const pp::CatalogRecord& rec = kv.second;
+            if (rec.className != "SCatalogItem" || rec.kind != 24u || rec.strings.size() < 2u ||
+                !isValidCatalogText(rec.strings[0]) || !isValidCatalogText(rec.strings[1]) ||
+                toLowerAscii(rec.strings[0]) != "skytextures") {
+                continue;
+            }
+            auto& childList = skyCatChildren[toLowerAscii(rec.strings[1])];
+            for (pp::CatalogId childId : rec.children) {
+                const auto childIt = catalog.records.find(childId);
+                if (childIt == catalog.records.end() ||
+                    childIt->second.className != "STextureData") {
+                    continue;
+                }
+                for (const std::string& s : childIt->second.strings) {
+                    if (!s.empty() && isValidCatalogText(s)) {
+                        childList.push_back(s);
+                    }
+                }
+            }
+        }
+
+        std::unordered_map<std::uint32_t, pp::StexTexture> loadedFaces;
+        std::vector<pp::StockTodFogEntry> todEntries;
+        todEntries.reserve(todSlots.size());
+        std::vector<std::string> slotTopFilenames(todSlots.size());
+
+        for (std::size_t slotIdx = 0u; slotIdx < todSlots.size(); ++slotIdx) {
+            const pp::StockTodSlotSpec& slot = todSlots[slotIdx];
+            const std::array<std::string, 5> faceFilenames =
+                pp::makeStockSkyboxFaceFilenames(slot.skyboxStem);
+            const auto catIt = skyCatChildren.find(toLowerAscii(slot.skyboxStem));
+
+            std::vector<const pp::StexTexture*> facePtrs;
+            facePtrs.reserve(faceFilenames.size());
+
+            for (std::size_t faceIdx = 0u; faceIdx < faceFilenames.size(); ++faceIdx) {
+                const std::string& expectedFace = faceFilenames[faceIdx];
+                const std::string expectedLower = toLowerAscii(expectedFace);
+
+                StxCandidateResult resolvedFace{};
+                if (catIt != skyCatChildren.end()) {
+                    for (const std::string& childStr : catIt->second) {
+                        if (extractLowerBasename(childStr) == expectedLower) {
+                            resolvedFace = resolveStxCandidate(corpus.index, childStr);
+                            break;
+                        }
+                    }
+                }
+                if (resolvedFace.status != StxCandidateStatus::Resolved ||
+                    !resolvedFace.assetId.has_value()) {
+                    resolvedFace = resolveStxCandidate(corpus.index, expectedFace);
+                }
+                if (resolvedFace.status != StxCandidateStatus::Resolved ||
+                    !resolvedFace.assetId.has_value()) {
+                    out.fallbackReason = "missing or ambiguous skybox face STX: " + expectedFace;
+                    return out;
+                }
+
+                const std::uint32_t assetId = *resolvedFace.assetId;
+                const auto entryIt = corpus.idToEntry.find(assetId);
+                if (entryIt == corpus.idToEntry.end()) {
+                    out.fallbackReason = "resolved skybox face missing from STX corpus: " + expectedFace;
+                    return out;
+                }
+                if (faceIdx == 4u) {
+                    slotTopFilenames[slotIdx] = corpus.entries[entryIt->second].filename;
+                }
+
+                auto stexIt = loadedFaces.find(assetId);
+                if (stexIt == loadedFaces.end()) {
+                    pp::Reader faceReader(corpus.entries[entryIt->second].filePath);
+                    pp::StexTexture faceStex(faceReader);
+                    stexIt = loadedFaces.emplace(assetId, std::move(faceStex)).first;
+                }
+                facePtrs.push_back(&stexIt->second);
+            }
+
+            const pp::StockSkyboxFogData fogData =
+                pp::parseSkyboxFaceFogTags(facePtrs, out.fogGateEnabled);
+            todEntries.push_back(pp::StockTodFogEntry{slot, fogData});
+        }
+
+        out.evaluation = pp::evaluateStockTodFog(
+            todEntries,
+            out.timeOfDaySeconds,
+            out.multipliers,
+            pp::StockDistanceUnit::RawMap,
+            out.worldScale);
+        if (!out.evaluation.fogConfigured || !out.evaluation.fog.enabled) {
+            out.fallbackReason = "selected stock TOD slot has no enabled FOG-* tags";
+            return out;
+        }
+
+        out.primarySkyboxStem = todSlots[out.evaluation.selection.primarySlot].skyboxStem;
+        out.primaryTopStxFilename = slotTopFilenames[out.evaluation.selection.primarySlot];
+        out.secondarySkyboxStem = todSlots[out.evaluation.selection.secondarySlot].skyboxStem;
+        out.defaultHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopCtorDefault, out.worldScale);
+        out.engineCapHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopEngineCap, out.worldScale);
+        out.selectedHuntFarClip = pp::computeHuntFarClip(out.gfxLandpop, out.worldScale);
+
+        out.originalRange.fogStart = out.evaluation.fog.start;
+        out.originalRange.fogEnd = out.evaluation.fog.end;
+        // Select the supported stock_fog.hpp Hunt engine formula cap (gfx_landpop=255 -> span=50
+        // -> far=2879 scaled = 179.9375 raw) at the wall while preserving measured STEX
+        // fogStart/fogEnd verbatim. BoundaryFogPolicy and D3D11Renderer::submitBatch require
+        // farClip >= fogEnd, so lift farClip only if a zone's FOG-RangeFar exceeds that maximum.
+        if (out.selectedHuntFarClip.rawMapDistance < out.evaluation.fog.end) {
+            out.originalRange.farClip = out.evaluation.fog.end;
+            out.farClipClampedToFogEnd = true;
+        } else {
+            out.originalRange.farClip = out.selectedHuntFarClip.rawMapDistance;
+            out.farClipClampedToFogEnd = false;
+        }
+        pp::validateBoundaryFogRange(out.originalRange, "stock original boundary fog range");
+        out.resolved = true;
+    } catch (const std::exception& ex) {
+        out.resolved = false;
+        out.fallbackReason = ex.what();
+    }
+    return out;
+}
+
+struct OuterGroundCutoffResult {
+    bool separated = false;
+    const char* sourceLabel = "same_as_playable";
+    std::vector<pp::BoundaryPoint2D> polygon;
+};
+
+// Extracts the outer physical perimeter of rendered dry terrain faces so terrain shading masks
+// the physical map edge instead of blanking exterior scenery beyond the inner playable wall.
+OuterGroundCutoffResult extractOuterGroundCutoffPolygon(
+    const pp::ZoneMap& zoneMap,
+    const std::vector<bool>& visibleFaceMask,
+    const pp::BoundaryZonePolygon& playablePolygon,
+    pp::BoundaryPoint2D interiorAnchor) {
+    namespace mb = pp::detail::mesh_boundary;
+    namespace sb = pp::detail::still_boundary;
+
+    const std::size_t triN = zoneMap.triangles.size();
+    const std::size_t vertN = zoneMap.vertices.size();
+    if (triN == 0u || vertN < 3u) {
+        return OuterGroundCutoffResult{};
+    }
+
+    const mb::ZoneMaterialMetadata matMeta = mb::classifyZoneMaterials(zoneMap);
+    double minX = std::numeric_limits<double>::infinity();
+    double maxX = -minX;
+    double minZ = minX;
+    double maxZ = -minX;
+    std::vector<bool> usedV(vertN, false);
+    std::vector<std::size_t> terrainFaces;
+    terrainFaces.reserve(triN);
+
+    for (std::size_t f = 0u; f < triN; ++f) {
+        const auto& tri = zoneMap.triangles[f];
+        for (unsigned v : tri.vertices) {
+            if (v >= vertN) {
+                return OuterGroundCutoffResult{};
+            }
+            const pp::Point& p = zoneMap.vertices[v].position;
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+                return OuterGroundCutoffResult{};
+            }
+            minX = mb::minVal(minX, sb::asD(p.x));
+            maxX = mb::maxVal(maxX, sb::asD(p.x));
+            minZ = mb::minVal(minZ, sb::asD(p.z));
+            maxZ = mb::maxVal(maxZ, sb::asD(p.z));
+        }
+        if (f >= visibleFaceMask.size() || !visibleFaceMask[f]) {
+            continue;
+        }
+        const mb::FaceMaterialInfo fm = mb::classifyFaceMaterial(tri, matMeta);
+        const pp::Point& a = zoneMap.vertices[tri.vertices[0]].position;
+        const pp::Point& b = zoneMap.vertices[tri.vertices[1]].position;
+        const pp::Point& c = zoneMap.vertices[tri.vertices[2]].position;
+        const double ux = sb::asD(b.x) - sb::asD(a.x);
+        const double uy = sb::asD(b.y) - sb::asD(a.y);
+        const double uz = sb::asD(b.z) - sb::asD(a.z);
+        const double vx = sb::asD(c.x) - sb::asD(a.x);
+        const double vy = sb::asD(c.y) - sb::asD(a.y);
+        const double vz = sb::asD(c.z) - sb::asD(a.z);
+        const double nx = uy * vz - uz * vy;
+        const double ny = uz * vx - ux * vz;
+        const double nz = ux * vy - uy * vx;
+        const double nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        const double absNy = (std::isfinite(nLen) && nLen > 0.0) ? (std::abs(ny) / nLen) : 0.0;
+        const bool exclNonRend =
+            fm.isNonRenderedCode || fm.allTransparentTex ||
+            (fm.anyTransparentTex && !(absNy >= sb::kHorizMinNy));
+        if (!exclNonRend && !fm.isWaterSurface && !fm.anyTransparentTex &&
+            !fm.anyLiquidTex && absNy > sb::kVertMaxNy) {
+            terrainFaces.push_back(f);
+            for (unsigned v : tri.vertices) {
+                usedV[v] = true;
+            }
+        }
+    }
+
+    const double xzSpan = std::hypot(maxX - minX, maxZ - minZ);
+    if (terrainFaces.empty() || !std::isfinite(xzSpan) || !(xzSpan > 0.0)) {
+        return OuterGroundCutoffResult{};
+    }
+
+    std::vector<std::size_t> gVerts;
+    gVerts.reserve(vertN);
+    for (std::size_t v = 0u; v < vertN; ++v) {
+        if (usedV[v]) {
+            gVerts.push_back(v);
+        }
+    }
+    std::sort(gVerts.begin(), gVerts.end(), [&](std::size_t a, std::size_t b) noexcept {
+        const auto pa = mb::toXZ(zoneMap.vertices[a].position);
+        const auto pb = mb::toXZ(zoneMap.vertices[b].position);
+        return mb::Point2DLess{}(pa, pb) || (pa.x == pb.x && pa.y == pb.y && a < b);
+    });
+
+    const double weldTol = mb::maxVal(
+        1e-5 * xzSpan,
+        32.0 * mb::maxVal(mb::maxVal(std::abs(minX), std::abs(maxX)),
+                          mb::maxVal(std::abs(minZ), std::abs(maxZ))) *
+            sb::asD(std::numeric_limits<float>::epsilon()));
+    const double weldTolSq = weldTol * weldTol;
+
+    std::vector<pp::BoundaryPoint2D> anchors;
+    std::vector<std::size_t> vertToW(vertN, static_cast<std::size_t>(-1));
+    for (std::size_t v : gVerts) {
+        const pp::BoundaryPoint2D pt = mb::toXZ(zoneMap.vertices[v].position);
+        std::size_t best = static_cast<std::size_t>(-1);
+        double bestD2 = std::numeric_limits<double>::infinity();
+        for (std::size_t c = anchors.size();
+             c-- > 0u && sb::asD(pt.x) - sb::asD(anchors[c].x) <= weldTol;) {
+            const double dx = sb::asD(pt.x) - sb::asD(anchors[c].x);
+            const double dy = sb::asD(pt.y) - sb::asD(anchors[c].y);
+            const double d2 = dx * dx + dy * dy;
+            if (d2 <= weldTolSq && (d2 < bestD2 || (d2 == bestD2 && c < best))) {
+                bestD2 = d2;
+                best = c;
+            }
+        }
+        if (best == static_cast<std::size_t>(-1)) {
+            best = anchors.size();
+            anchors.push_back(pt);
+        }
+        vertToW[v] = best;
+    }
+
+    std::vector<std::array<std::size_t, 3>> pTris;
+    pTris.reserve(terrainFaces.size());
+    for (std::size_t f : terrainFaces) {
+        const auto& tv = zoneMap.triangles[f].vertices;
+        std::array<std::size_t, 3> w{vertToW[tv[0]], vertToW[tv[1]], vertToW[tv[2]]};
+        if (w[0] != w[1] && w[1] != w[2] && w[2] != w[0]) {
+            std::sort(w.begin(), w.end());
+            pTris.push_back(w);
+        }
+    }
+    std::sort(pTris.begin(), pTris.end());
+    pTris.erase(std::unique(pTris.begin(), pTris.end()), pTris.end());
+    if (pTris.empty()) {
+        return OuterGroundCutoffResult{};
+    }
+
+    std::vector<std::pair<std::pair<std::size_t, std::size_t>, std::size_t>> eTris;
+    eTris.reserve(pTris.size() * 3u);
+    for (std::size_t t = 0u; t < pTris.size(); ++t) {
+        for (std::size_t k = 0u; k < 3u; ++k) {
+            eTris.emplace_back(mb::canonicalEdge(pTris[t][k], pTris[t][(k + 1u) % 3u]), t);
+        }
+    }
+    std::sort(eTris.begin(), eTris.end());
+
+    std::vector<std::size_t> par(pTris.size());
+    std::vector<std::size_t> cTris(pTris.size(), 0u);
+    std::iota(par.begin(), par.end(), 0u);
+    auto findR = [&](std::size_t x) {
+        while (par[x] != x) {
+            x = par[x] = par[par[x]];
+        }
+        return x;
+    };
+    for (std::size_t i = 1u; i < eTris.size(); ++i) {
+        if (eTris[i].first == eTris[i - 1u].first) {
+            par[findR(eTris[i].second)] = findR(eTris[i - 1u].second);
+        }
+    }
+
+    std::vector<double> cArea(pTris.size(), 0.0);
+    std::size_t domR = findR(0u);
+    for (std::size_t t = 0u; t < pTris.size(); ++t) {
+        const std::size_t r = findR(t);
+        const auto& a = anchors[pTris[t][0]];
+        const auto& b = anchors[pTris[t][1]];
+        const auto& c = anchors[pTris[t][2]];
+        cArea[r] += 0.5 * std::abs(pp::detail::boundary_fog::orient2d(
+                              sb::asD(a.x), sb::asD(a.y),
+                              sb::asD(b.x), sb::asD(b.y),
+                              sb::asD(c.x), sb::asD(c.y)));
+        ++cTris[r];
+        if (cArea[r] > cArea[domR] || (cArea[r] == cArea[domR] && cTris[r] > cTris[domR])) {
+            domR = r;
+        }
+    }
+
+    std::vector<std::pair<std::size_t, std::size_t>> outerEdges;
+    for (std::size_t i = 0u, j = 0u; i < eTris.size(); i = j) {
+        for (j = i + 1u; j < eTris.size() && eTris[j].first == eTris[i].first; ++j) {
+        }
+        if (j - i == 1u && findR(eTris[i].second) == domR) {
+            outerEdges.push_back(eTris[i].first);
+        }
+    }
+
+    const char* sourceLabel = "terrain_outer_edges";
+    std::vector<pp::BoundaryPoint2D> poly =
+        sb::traceOuterPolygon(anchors, outerEdges, cArea[domR]);
+    if (poly.empty()) {
+        std::vector<pp::BoundaryPoint2D> domPts;
+        domPts.reserve(pTris.size() * 3u);
+        for (std::size_t t = 0u; t < pTris.size(); ++t) {
+            if (findR(t) == domR) {
+                for (std::size_t w : pTris[t]) {
+                    domPts.push_back(anchors[w]);
+                }
+            }
+        }
+        poly = sb::convexHullCCW(std::move(domPts));
+        sourceLabel = "terrain_convex_hull";
+    }
+    if (poly.size() < 3u || poly.size() > pp::d3d11::kMaxBoundaryPolygonVertices) {
+        return OuterGroundCutoffResult{};
+    }
+
+    try {
+        const pp::BoundaryZonePolygon candidate(poly);
+        const double playableArea = std::abs(playablePolygon.signedArea());
+        const double outerArea = std::abs(candidate.signedArea());
+        if (!std::isfinite(outerArea) || !(outerArea > playableArea * 1.001)) {
+            return OuterGroundCutoffResult{};
+        }
+        if (candidate.measureDistance(interiorAnchor).region != pp::BoundaryRegion::Interior) {
+            return OuterGroundCutoffResult{};
+        }
+        return OuterGroundCutoffResult{true, sourceLabel, std::move(poly)};
+    } catch (const std::exception&) {
+        return OuterGroundCutoffResult{};
+    }
 }
 
 HRESULT createWhiteDiagnosticSrv(ID3D11Device* device, ComRef<ID3D11ShaderResourceView>& outSrv) {
@@ -2701,6 +3122,12 @@ struct BoundaryWallEdgeInfo {
 
 struct FogViewState {
     pp::BoundaryFogPolicy policy;
+    pp::BoundaryFogPolicy outerGroundPolicy;
+    bool outerCutoffSeparated = false;
+    const char* outerCutoffSource = "same_as_playable";
+    pp::BoundaryDistanceSample outerCameraDist{};
+    float outerWallOpacityAtCam = 0.f;
+    ResolvedStockZoneFog stockFog{};
     pp::BoundaryPoint2D cameraXZ{};
     pp::BoundaryViewFogResult viewFog{};
     float cameraWallOpacity = 0.f;
@@ -5706,6 +6133,7 @@ FogViewState buildFogViewSetup(
     FogViewMode mode,
     const pp::ZoneMap& zoneMap,
     const pp::MeshBoundary& meshBoundary,
+    const std::vector<bool>& visibleFaceMask,
     const std::vector<std::uint32_t>& framingVisibleFaces,
     const std::vector<bool>& framingVisibleFaceMask,
     std::size_t uniqueVisibleFaceCount,
@@ -5716,6 +6144,7 @@ FogViewState buildFogViewSetup(
     const std::vector<pp::detail::mesh_boundary::ReconstructedWallFace>* reconstructedWallFaces,
     double reconstructedWeldTol,
     const std::vector<pp::detail::mesh_boundary::MeasuredOpenStrip>* measuredOpenStrips,
+    const ResolvedStockZoneFog& stockFog,
     OverviewCamera& outCamera) {
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
@@ -5723,19 +6152,26 @@ FogViewState buildFogViewSetup(
     const VisibleFaceXzBounds visibleXzBounds =
         computeVisibleFaceXzBounds(zoneMap, framingVisibleFaces);
 
-    // Explicitly illustrative fog ranges scaled solely from extracted boundary geometry.
+    // Wire stock 1.0.0.1 STEX/TOD fog and Hunt far clip for the playable-boundary original range
+    // when available, preserving custom interior expansion and failing closed to illustrative
+    // scale-relative ranges on synthetic zones without MapBackground/skybox STEX assets.
     pp::BoundaryViewFogConfig viewConfig{};
-    viewConfig.original = makeIllustrativeFogRange(
-        anchor.inradius,
-        kIllustrativeOrigStartRatio,
-        kIllustrativeOrigEndRatio,
-        kIllustrativeOrigFarRatio);
+    if (stockFog.resolved) {
+        viewConfig.original = stockFog.originalRange;
+        viewConfig.color = stockFog.evaluation.fog.color;
+    } else {
+        viewConfig.original = makeIllustrativeFogRange(
+            anchor.inradius,
+            kIllustrativeOrigStartRatio,
+            kIllustrativeOrigEndRatio,
+            kIllustrativeOrigFarRatio);
+        viewConfig.color = kIllustrativeFogColor;
+    }
     viewConfig.custom = makeIllustrativeFogRange(
         anchor.inradius,
         kIllustrativeCustomStartRatio,
         kIllustrativeCustomEndRatio,
         kIllustrativeCustomFarRatio);
-    viewConfig.color = kIllustrativeFogColor;
     viewConfig.blendWidth = makePositiveWidth(anchor.inradius, kIllustrativeViewBlendRatio);
     const float wallFadeWidth = makePositiveWidth(anchor.inradius, kIllustrativeWallFadeRatio);
     const float framingWallFadeWidth =
@@ -5991,9 +6427,60 @@ FogViewState buildFogViewSetup(
         cam.projMaxNdcY = maxNdcY;
     }
 
+    // Separate playable collision wall from outer physical terrain cutoff:
+    // - `policy` stays bound to the real playable wall for camera contact, playable-wall
+    //   view-fog blending (stock at contact -> custom in interior), and sky blendFactor.
+    // - `outerGroundPolicy` binds the outer physical terrain perimeter to the exact active
+    //   distance fog and far clip resolved by `policy`, preserving stock distance fog through
+    //   exterior scenery at wall contact while still masking the physical map edge to solid fog.
+    pp::BoundaryFogPolicy outerGroundPolicy = policy;
+    bool outerCutoffSeparated = false;
+    const char* outerCutoffSource = "same_as_playable";
+    if (!usedStillBoundaryFallback) {
+        OuterGroundCutoffResult outerRes = extractOuterGroundCutoffPolygon(
+            zoneMap, visibleFaceMask, policy.polygon(), anchor.deepestPoint);
+        if (outerRes.separated) {
+            const pp::BoundaryFogRange activeRange{
+                viewFog.fog.start,
+                viewFog.fog.end,
+                viewFog.farClip,
+            };
+            pp::BoundaryViewFogConfig outerViewConfig{};
+            outerViewConfig.original = activeRange;
+            outerViewConfig.custom = activeRange;
+            outerViewConfig.color = viewFog.fog.color;
+            outerViewConfig.blendWidth = policy.viewConfig().blendWidth;
+
+            pp::BoundaryFogPolicy candidateOuterPolicy(
+                pp::BoundaryZonePolygon(std::move(outerRes.polygon)),
+                outerViewConfig,
+                wallFadeWidth);
+            const pp::BoundaryViewFogResult outerCheck =
+                candidateOuterPolicy.evaluateViewFog(camXZ);
+            pp::require(
+                outerCheck.fog.enabled &&
+                outerCheck.fog.start == viewFog.fog.start &&
+                outerCheck.fog.end == viewFog.fog.end &&
+                outerCheck.farClip == viewFog.farClip &&
+                outerCheck.fog.color == viewFog.fog.color,
+                "outer ground cutoff policy drifted from resolved playable-wall view fog");
+            outerGroundPolicy = std::move(candidateOuterPolicy);
+            outerCutoffSeparated = true;
+            outerCutoffSource = outerRes.sourceLabel;
+        }
+    }
+    const pp::BoundaryDistanceSample outerCameraDist = outerGroundPolicy.measureDistance(camXZ);
+    const pp::BoundaryWallSample outerWallAtCam = outerGroundPolicy.evaluateWallOpacity(camXZ);
+
     outCamera = cam;
     return FogViewState{
         std::move(policy),
+        std::move(outerGroundPolicy),
+        outerCutoffSeparated,
+        outerCutoffSource,
+        outerCameraDist,
+        outerWallAtCam.opacity,
+        stockFog,
         camXZ,
         viewFog,
         wallAtCam.opacity,
@@ -6472,10 +6959,17 @@ int main(int argc, char** argv) {
         OverviewCamera camera{};
         std::optional<FogViewState> fogViewState;
         if (useFogView) {
+            const ResolvedStockZoneFog stockFog = resolveStockZoneFog(zoneMap, catalog, corpus);
+            if (!stockFog.resolved) {
+                std::cerr << "PreyZoneCapture warning: stock STEX/TOD fog unavailable ("
+                          << stockFog.fallbackReason
+                          << "); falling back to illustrative scale-relative fog\n";
+            }
             fogViewState = buildFogViewSetup(
                 opts.fogView,
                 zoneMap,
                 *meshBoundary,
+                visibleFaceMask,
                 framingVisibleFaces,
                 framingVisibleFaceMask,
                 uniqueVisibleFaceCount,
@@ -6486,6 +6980,7 @@ int main(int argc, char** argv) {
                 reconstructedWallFaces.empty() ? nullptr : &reconstructedWallFaces,
                 reconstructedWeldTol,
                 measuredOpenStrips.empty() ? nullptr : &measuredOpenStrips,
+                stockFog,
                 camera);
         } else {
             camera = buildOverviewCamera(bounds, opts.width, opts.height);
@@ -6669,6 +7164,10 @@ int main(int argc, char** argv) {
                 std::cerr << "\n";
                 return 3;
             }
+
+            // Terrain submission uses the outer physical ground cutoff polygon while preserving
+            // the exact active distance fog and far clip resolved from the playable wall policy.
+            passTarget.boundaryFog = &fogViewState->outerGroundPolicy;
         }
 
         std::size_t batchesResolved = 0u;
@@ -6928,15 +7427,30 @@ int main(int argc, char** argv) {
 
         if (fogViewState.has_value()) {
             const auto& cfg = fogViewState->policy.viewConfig();
+            const auto& sf = fogViewState->stockFog;
             std::cout << std::setprecision(4);
             std::cout << "fog_view"
                       << " mode=" << fogViewModeLabel(opts.fogView)
-                      << " composition_scope=offline_static_png_approximation_not_authentic_walls"
+                      << " composition_scope="
+                      << (sf.resolved
+                              ? "offline_static_png_stock_fog_and_outer_ground_cutoff"
+                              : "offline_static_png_approximation_not_authentic_walls")
                       << " boundary_source="
                       << (usedStillBoundaryFallback ? "still_approximation" : "mesh_vertical_loop")
-                      << " range_source=illustrative_scale_relative"
+                      << " range_source="
+                      << (sf.resolved ? "stock_stex_tod" : "illustrative_scale_relative")
                       << " polygon_vertices=" << fogViewState->policy.polygon().vertices().size()
                       << " polygon_signed_area=" << fogViewState->policy.polygon().signedArea()
+                      << " outer_cutoff_separated=" << (fogViewState->outerCutoffSeparated ? 1 : 0)
+                      << " outer_cutoff_source=" << fogViewState->outerCutoffSource
+                      << " outer_cutoff_vertices="
+                      << fogViewState->outerGroundPolicy.polygon().vertices().size()
+                      << " outer_cutoff_signed_area="
+                      << fogViewState->outerGroundPolicy.polygon().signedArea()
+                      << " outer_camera_region="
+                      << boundaryRegionLabel(fogViewState->outerCameraDist.region)
+                      << " outer_camera_dist=" << fogViewState->outerCameraDist.boundaryDistance
+                      << " outer_wall_opacity_at_cam=" << fogViewState->outerWallOpacityAtCam
                       << " visible_faces=" << fogViewState->visibleFaceCount
                       << " excluded_boundary_faces=" << fogViewState->excludedFaceCount
                       << " inradius=" << fogViewState->inradius
@@ -6948,6 +7462,76 @@ int main(int argc, char** argv) {
                       << " camera_boundary_dist=" << fogViewState->viewFog.boundaryDistance
                       << " blend_factor=" << fogViewState->viewFog.blendFactor
                       << " wall_opacity_at_cam=" << fogViewState->cameraWallOpacity << "\n";
+
+            if (sf.resolved) {
+                std::cout << "stock_fog"
+                          << " status=resolved"
+                          << " tod_slots=" << sf.todSlotCount
+                          << " tod_seconds=" << sf.timeOfDaySeconds
+                          << " tod_seconds_verified=0"
+                          << " primary_slot=" << static_cast<unsigned>(sf.evaluation.selection.primarySlot)
+                          << " primary_skybox=\"" << sf.primarySkyboxStem << "\""
+                          << " primary_top_stx=\"" << sf.primaryTopStxFilename << "\""
+                          << " secondary_slot=" << static_cast<unsigned>(sf.evaluation.selection.secondarySlot)
+                          << " secondary_skybox=\"" << sf.secondarySkyboxStem << "\""
+                          << " blend_byte=" << static_cast<unsigned>(sf.evaluation.selection.blendByte)
+                          << " world_scale=" << sf.worldScale
+                          << " world_scale_verified=1"
+                          << " zone_header_scale=" << zoneMap.header.scale
+                          << " fog_gate=" << (sf.fogGateEnabled ? 1 : 0)
+                          << " fog_gate_verified=1"
+                          << " far_clip_selection=stock_hunt_engine_cap"
+                          << " gfx_landpop=" << sf.gfxLandpop
+                          << " gfx_landpop_engine_cap=" << sf.gfxLandpopEngineCap
+                          << " gfx_landpop_engine_cap_formula_verified=1"
+                          << " gfx_landpop_ui_max=unverified"
+                          << " gfx_landpop_ui_max_verified=0"
+                          << " gfx_landpop_ctor_default=" << sf.gfxLandpopCtorDefault
+                          << " gfx_landpop_ctor_default_verified=1"
+                          << " hunt_span=" << sf.selectedHuntFarClip.span
+                          << " hunt_far_scaled=" << sf.selectedHuntFarClip.scaledInt
+                          << " hunt_far_raw=" << sf.selectedHuntFarClip.rawMapDistance
+                          << " hunt_engine_cap_span=" << sf.engineCapHuntFarClip.span
+                          << " hunt_engine_cap_far_scaled=" << sf.engineCapHuntFarClip.scaledInt
+                          << " hunt_engine_cap_far_raw=" << sf.engineCapHuntFarClip.rawMapDistance
+                          << " hunt_ui_max_far_raw=unverified"
+                          << " hunt_default_span=" << sf.defaultHuntFarClip.span
+                          << " hunt_default_far_scaled=" << sf.defaultHuntFarClip.scaledInt
+                          << " hunt_default_far_raw=" << sf.defaultHuntFarClip.rawMapDistance
+                          << " far_clip_clamped_to_fog_end=" << (sf.farClipClampedToFogEnd ? 1 : 0)
+                          << " color_scale=(" << sf.multipliers.colorScale[0] << ","
+                          << sf.multipliers.colorScale[1] << "," << sf.multipliers.colorScale[2] << ")"
+                          << " color_scale_cluster5_verified=1"
+                          << " color_scale_cluster2_init_verified=0"
+                          << " start_scale=" << sf.multipliers.startScale
+                          << " start_scale_verified=0"
+                          << " stex_range_scaled=(" << sf.evaluation.effectiveStartScaled << ","
+                          << sf.evaluation.endScaled << ")"
+                          << " stex_range_raw=(" << sf.evaluation.fog.start << ","
+                          << sf.evaluation.fog.end << ")"
+                          << " stex_fog_rgb8=(" << static_cast<unsigned>(sf.evaluation.rgb8[0]) << ","
+                          << static_cast<unsigned>(sf.evaluation.rgb8[1]) << ","
+                          << static_cast<unsigned>(sf.evaluation.rgb8[2]) << ")";
+                if (sf.evaluation.primaryWaterRgb.has_value()) {
+                    const auto& w = *sf.evaluation.primaryWaterRgb;
+                    std::cout << " stex_water_rgb8=(" << static_cast<unsigned>(w[0]) << ","
+                              << static_cast<unsigned>(w[1]) << "," << static_cast<unsigned>(w[2]) << ")";
+                }
+                std::cout << " unverified_inputs=\"tod_seconds=43200(offline_noon_slot00),"
+                          << "gfx_landpop_ui_max(0x006000A4_table_untraced_using_engine_cap_255),"
+                          << "start_scale=1.0(+0x4850_ctor_edi_uncaptured),"
+                          << "cluster2_color_mult(+0x4844..4C_uncaptured),"
+                          << "sky_zenith(illustrative)";
+                if (sf.farClipClampedToFogEnd) {
+                    std::cout << ",far_clip_clamped_to_fog_end(boundary_fog_invariant)";
+                }
+                std::cout << "\"\n";
+            } else {
+                std::cout << "stock_fog"
+                          << " status=fallback"
+                          << " tod_slots=" << sf.todSlotCount
+                          << " reason=\"" << sf.fallbackReason << "\"\n";
+            }
 
             if (fogViewState->wallEdge.has_value()) {
                 const auto& edge = *fogViewState->wallEdge;
@@ -7017,6 +7601,7 @@ int main(int argc, char** argv) {
 
             std::cout << "fog_policy"
                       << " wall_fade_width=" << fogViewState->policy.wallFadeWidth()
+                      << " outer_wall_fade_width=" << fogViewState->outerGroundPolicy.wallFadeWidth()
                       << " blend_width=" << cfg.blendWidth
                       << " orig_range=(" << cfg.original.fogStart << "," << cfg.original.fogEnd << "," << cfg.original.farClip << ")"
                       << " custom_range=(" << cfg.custom.fogStart << "," << cfg.custom.fogEnd << "," << cfg.custom.farClip << ")"

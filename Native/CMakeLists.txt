@@ -279,6 +279,18 @@ if(BUILD_TESTING)
     add_test(NAME mesh_boundary_synthetic COMMAND PreyMeshBoundaryTests)
 endif()
 
+# Portable stock fog and far-clip helper tests
+if(BUILD_TESTING)
+    add_executable(PreyStockFogTests tests/stock_fog_tests.cpp)
+    target_link_libraries(PreyStockFogTests PRIVATE PreyCore)
+    if(MSVC)
+        target_compile_options(PreyStockFogTests PRIVATE /fp:strict)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(PreyStockFogTests PRIVATE -ffp-contract=off)
+    endif()
+    add_test(NAME stock_fog_synthetic COMMAND PreyStockFogTests)
+endif()
+
 # Standalone header-only RGB8 image comparison metrics tests
 if(BUILD_TESTING)
     add_executable(ImageMetricsTests tests/image_metrics_tests.cpp)
