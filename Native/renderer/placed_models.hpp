@@ -126,6 +126,10 @@ enum class ModelGroupVisibilityPolicy : std::uint8_t {
     AllGroups = 0,
     // Hide groups whose frame 0 groupBytes entry is 0 (opt-in; exact 1.0.0.1 semantics unverified).
     Frame0GroupBytesNonZero = 1,
+    // Verified 1.0.0.1 Render_Tree3DObject (0050182C..00501857): render group g iff
+    // (ssmGroupFlags0[g] & 0x02) != 0 (visible bit; excludes "Normal" anchor groups with
+    // flags0 = 0x08) AND frame0.groupBytes[g] != 0.
+    SsmVisibleFlagAndFrame0GroupBytes = 2,
 };
 
 enum class ExternalSkinOverridePolicy : std::uint8_t {
@@ -615,7 +619,8 @@ inline bool isValidAxisConvention(ModelAxisConvention c) noexcept {
 
 inline bool isValidGroupVisibilityPolicy(ModelGroupVisibilityPolicy p) noexcept {
     return p == ModelGroupVisibilityPolicy::AllGroups ||
-           p == ModelGroupVisibilityPolicy::Frame0GroupBytesNonZero;
+           p == ModelGroupVisibilityPolicy::Frame0GroupBytesNonZero ||
+           p == ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
 }
 
 inline bool isValidExternalSkinPolicy(ExternalSkinOverridePolicy p) noexcept {
@@ -1651,6 +1656,185 @@ inline Vec3d mulRowVec3x3(Vec3d v, const std::array<std::array<double, 3>, 3>& m
         v.x * m[0][2] + v.y * m[1][2] + v.z * m[2][2],
     };
 }
+
+// Extracts the per-group flags0 u32 from an in-memory SSMO v1 byte buffer without filesystem I/O.
+// Used by ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes (0050182E: bit 0x02).
+inline std::vector<std::uint32_t> readSsmGroupFlags0(const std::vector<char>& bytes) {
+    const std::size_t end = bytes.size();
+    std::size_t pos = 0u;
+    auto readU8 = [&](std::uint8_t& out) noexcept -> bool {
+        if (1u > end - pos) return false;
+        out = static_cast<std::uint8_t>(bytes[pos]);
+        pos += 1u;
+        return true;
+    };
+    auto readU16 = [&](std::uint16_t& out) noexcept -> bool {
+        if (2u > end - pos) return false;
+        const std::uint8_t b0 = static_cast<std::uint8_t>(bytes[pos]);
+        const std::uint8_t b1 = static_cast<std::uint8_t>(bytes[pos + 1u]);
+        out = static_cast<std::uint16_t>(static_cast<std::uint16_t>(b0) |
+                                         (static_cast<std::uint16_t>(b1) << 8u));
+        pos += 2u;
+        return true;
+    };
+    auto readU32 = [&](std::uint32_t& out) noexcept -> bool {
+        if (4u > end - pos) return false;
+        const std::uint32_t b0 = static_cast<std::uint8_t>(bytes[pos]);
+        const std::uint32_t b1 = static_cast<std::uint8_t>(bytes[pos + 1u]);
+        const std::uint32_t b2 = static_cast<std::uint8_t>(bytes[pos + 2u]);
+        const std::uint32_t b3 = static_cast<std::uint8_t>(bytes[pos + 3u]);
+        out = b0 | (b1 << 8u) | (b2 << 16u) | (b3 << 24u);
+        pos += 4u;
+        return true;
+    };
+    auto skipBytes = [&](std::size_t n) noexcept -> bool {
+        if (n > end - pos) return false;
+        pos += n;
+        return true;
+    };
+    auto skipU16String = [&]() noexcept -> bool {
+        std::uint16_t len = 0u;
+        if (!readU16(len)) return false;
+        return skipBytes(static_cast<std::size_t>(len));
+    };
+
+    if (end < 22u || std::memcmp(bytes.data(), "SSMO", 4u) != 0) {
+        return {};
+    }
+    pos = 4u;
+    std::uint32_t version = 0u;
+    if (!readU32(version) || version != 1u) {
+        return {};
+    }
+    std::uint16_t vertices = 0u, triangles = 0u, materials = 0u;
+    std::uint16_t frameCount = 0u, animations = 0u, groups = 0u, modelTags = 0u;
+    if (!readU16(vertices) || !readU16(triangles) || !readU16(materials) ||
+        !readU16(frameCount) || !readU16(animations) || !readU16(groups) ||
+        !readU16(modelTags)) {
+        return {};
+    }
+    (void)modelTags;
+
+    if (!skipBytes(static_cast<std::size_t>(triangles) * 36u)) {
+        return {};
+    }
+    for (std::uint16_t m = 0u; m < materials; ++m) {
+        if (!skipBytes(4u) || !skipU16String()) {
+            return {};
+        }
+    }
+    const std::size_t vertexFrameBytes = static_cast<std::size_t>(vertices) * 12u;
+    for (std::uint16_t f = 0u; f < frameCount; ++f) {
+        if (!skipBytes(8u) || !skipU16String() ||
+            !skipBytes(static_cast<std::size_t>(groups)) ||
+            !skipBytes(vertexFrameBytes)) {
+            return {};
+        }
+    }
+    for (std::uint16_t a = 0u; a < animations; ++a) {
+        std::uint16_t keyCount = 0u;
+        if (!skipBytes(8u) || !readU16(keyCount) || !skipU16String() ||
+            !skipBytes(static_cast<std::size_t>(keyCount) * 6u)) {
+            return {};
+        }
+    }
+
+    std::vector<std::uint32_t> flags0;
+    flags0.reserve(groups);
+    for (std::uint16_t g = 0u; g < groups; ++g) {
+        std::uint32_t gFlags0 = 0u;
+        std::uint32_t gFlags1 = 0u;
+        if (!readU32(gFlags0) || !readU32(gFlags1) || !skipU16String()) {
+            return {};
+        }
+        (void)gFlags1;
+        flags0.push_back(gFlags0);
+
+        std::uint16_t skinCount = 0u;
+        if (!readU16(skinCount)) {
+            return {};
+        }
+        for (std::uint16_t s = 0u; s < skinCount; ++s) {
+            if (!skipBytes(2u) || !skipU16String()) {
+                return {};
+            }
+        }
+        std::uint16_t groupTags = 0u;
+        if (!readU16(groupTags)) {
+            return {};
+        }
+        if (groupTags > 0u) {
+            std::uint8_t marker = 0u;
+            if (!readU8(marker)) {
+                return {};
+            }
+            (void)marker;
+            for (std::uint16_t t = 0u; t < groupTags; ++t) {
+                if (!skipU16String() || !skipU16String()) {
+                    return {};
+                }
+            }
+        }
+    }
+    return flags0;
+}
+
+inline bool isAffineRowMajor4x4(const Matrix& m) noexcept {
+    return m[0][3] == 0.f && m[1][3] == 0.f &&
+           m[2][3] == 0.f && m[3][3] == 1.f;
+}
+
+struct StaticBatchMergeKey {
+    ModelRenderPass pass = ModelRenderPass::Opaque;
+    std::uint32_t textureId = 0u;
+    DrawState state{};
+    std::uint32_t alphaRefBits = 0u;
+    bool fogEnabled = false;
+    std::uint32_t fogStartBits = 0u;
+    std::uint32_t fogEndBits = 0u;
+    std::array<std::uint32_t, 3> fogColorBits{};
+    std::array<std::uint32_t, 16> viewProjBits{};
+
+    static StaticBatchMergeKey fromBatch(const PlacedModelBatch& pmb) noexcept {
+        StaticBatchMergeKey k{};
+        k.pass = pmb.pass;
+        k.textureId = pmb.batch.texture.id;
+        k.state = pmb.batch.state;
+        k.alphaRefBits = floatBits(pmb.batch.state.alphaReference);
+        k.fogEnabled = pmb.batch.fog.enabled;
+        k.fogStartBits = floatBits(pmb.batch.fog.start);
+        k.fogEndBits = floatBits(pmb.batch.fog.end);
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            k.fogColorBits[c] = floatBits(pmb.batch.fog.color[c]);
+        }
+        for (std::size_t r = 0u; r < 4u; ++r) {
+            for (std::size_t c = 0u; c < 4u; ++c) {
+                k.viewProjBits[r * 4u + c] = floatBits(pmb.batch.viewProjection[r][c]);
+            }
+        }
+        return k;
+    }
+
+    bool operator<(const StaticBatchMergeKey& rhs) const noexcept {
+        if (pass != rhs.pass) return static_cast<std::uint8_t>(pass) < static_cast<std::uint8_t>(rhs.pass);
+        if (textureId != rhs.textureId) return textureId < rhs.textureId;
+        if (state.addressU != rhs.state.addressU) return static_cast<std::uint8_t>(state.addressU) < static_cast<std::uint8_t>(rhs.state.addressU);
+        if (state.addressV != rhs.state.addressV) return static_cast<std::uint8_t>(state.addressV) < static_cast<std::uint8_t>(rhs.state.addressV);
+        if (state.filter != rhs.state.filter) return static_cast<std::uint8_t>(state.filter) < static_cast<std::uint8_t>(rhs.state.filter);
+        if (state.alpha != rhs.state.alpha) return static_cast<std::uint8_t>(state.alpha) < static_cast<std::uint8_t>(rhs.state.alpha);
+        if (alphaRefBits != rhs.alphaRefBits) return alphaRefBits < rhs.alphaRefBits;
+        if (state.depth != rhs.state.depth) return static_cast<std::uint8_t>(state.depth) < static_cast<std::uint8_t>(rhs.state.depth);
+        if (state.cull != rhs.state.cull) return static_cast<std::uint8_t>(state.cull) < static_cast<std::uint8_t>(rhs.state.cull);
+        if (state.frontCounterClockwise != rhs.state.frontCounterClockwise) return state.frontCounterClockwise < rhs.state.frontCounterClockwise;
+        if (state.colorOrder != rhs.state.colorOrder) return static_cast<std::uint8_t>(state.colorOrder) < static_cast<std::uint8_t>(rhs.state.colorOrder);
+        if (state.vertexColor != rhs.state.vertexColor) return static_cast<std::uint8_t>(state.vertexColor) < static_cast<std::uint8_t>(rhs.state.vertexColor);
+        if (fogEnabled != rhs.fogEnabled) return fogEnabled < rhs.fogEnabled;
+        if (fogStartBits != rhs.fogStartBits) return fogStartBits < rhs.fogStartBits;
+        if (fogEndBits != rhs.fogEndBits) return fogEndBits < rhs.fogEndBits;
+        if (fogColorBits != rhs.fogColorBits) return fogColorBits < rhs.fogColorBits;
+        return viewProjBits < rhs.viewProjBits;
+    }
+};
 
 } // namespace placed_models
 } // namespace detail
@@ -2911,6 +3095,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         bool ok = false;
         std::string error;
         std::optional<Model> model;
+        std::vector<std::uint32_t> ssmGroupFlags0;
         std::optional<SsmNormalAnchorFrame> normalAnchor;
         Bounds frame0OrientedBounds{};
         MaterialResolutionReport directMaterials{};
@@ -3109,6 +3294,28 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             }
         }
 
+#if defined(PP_PLACED_MODELS_HAS_VEGETATION)
+        // 5. Verified 1.0.0.1 Parser_LoadOrRegisterSSM (004F2E4E..004F3001) SeasonalModels fallback.
+        if (const auto seasonalBase = seasonalModelTextureFallbackBasename(rawRef);
+            seasonalBase.has_value()) {
+            const detail::placed_models::StxLookupResult seasonal =
+                detail::placed_models::resolveStxInIndex(stxCorpus.index, *seasonalBase);
+            if (seasonal.status == detail::placed_models::CandidateStatus::Resolved &&
+                seasonal.assetId.has_value()) {
+                return bindStxAsset(*seasonal.assetId);
+            }
+            if (seasonal.status == detail::placed_models::CandidateStatus::Ambiguous &&
+                scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
+                const detail::placed_models::StxLookupResult scoped =
+                    detail::placed_models::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
+                if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
+                    scoped.assetId.has_value()) {
+                    return bindStxAsset(*scoped.assetId);
+                }
+            }
+        }
+#endif
+
         return ResolvedTextureBinding{};
     };
 
@@ -3196,6 +3403,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 Model parsed(reader);
                 require(!parsed.frames.empty() && !parsed.frames[0].empty(),
                         "SSM model has no frame 0 vertices");
+                loaded.ssmGroupFlags0 = detail::placed_models::readSsmGroupFlags0(reader.bytes);
                 if (options.transform.applyNormalAnchorTransform) {
                     loaded.normalAnchor =
                         extractFrame0NormalAnchor(parsed, options.transform.axisConvention);
@@ -3243,6 +3451,22 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             groupVisible.resize(model.groupskins.size(), true);
             for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
                 groupVisible[g] = (model.frameInfo[0].groupBytes[g] != 0u);
+            }
+        } else if (options.groupVisibility ==
+                   ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes) {
+            const bool hasFlags0 = (cached.ssmGroupFlags0.size() == model.groupskins.size());
+            const bool hasFrame0Bytes =
+                !model.frameInfo.empty() &&
+                model.frameInfo[0].groupBytes.size() == model.groupskins.size();
+            if (hasFlags0 || hasFrame0Bytes) {
+                groupVisible.resize(model.groupskins.size(), true);
+                for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
+                    const bool flagVis =
+                        hasFlags0 ? ((cached.ssmGroupFlags0[g] & 0x02u) != 0u) : true;
+                    const bool frameVis =
+                        hasFrame0Bytes ? (model.frameInfo[0].groupBytes[g] != 0u) : true;
+                    groupVisible[g] = flagVis && frameVis;
+                }
             }
         }
 
@@ -3796,6 +4020,136 @@ inline void shadePlacedModelScene(PlacedModelScene& scene,
             };
         }
     }
+}
+
+// Merges Opaque and AlphaTest placed model batches in world space (world = identityMatrix())
+// grouped by (pass, texture.id, DrawState, FogParams, viewProjection) to collapse thousands of
+// static tree/prop batches into ~tens of D3D11 draw calls with identical depth, alpha-test,
+// shading, and fog. AlphaBlend batches (and any unbound/non-affine batches) are preserved
+// unmerged in their existing back-to-front draw order. Call AFTER shadePlacedModelScene() and
+// sortPlacedModelBatchesForDraw().
+inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& scene,
+                                                      std::size_t maxVerticesPerBatch = 500000u) {
+    require(maxVerticesPerBatch >= 3u &&
+                maxVerticesPerBatch <= static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)()),
+            "invalid maxVerticesPerBatch for static batch merge");
+
+    PlacedModelScene out{};
+    out.textureRequests = scene.textureRequests;
+    out.stats = scene.stats;
+    out.stats.batchesTotal = 0u;
+    out.stats.batchesOpaque = 0u;
+    out.stats.batchesAlphaTest = 0u;
+    out.stats.batchesAlphaBlend = 0u;
+
+    struct Bucket {
+        std::size_t outBatchIndex = 0u;
+    };
+    std::map<detail::placed_models::StaticBatchMergeKey, Bucket> activeBuckets;
+    std::vector<PlacedModelBatch> unmergedTail;
+
+    auto startMergedBatch = [&](const PlacedModelBatch& src) -> std::size_t {
+        PlacedModelBatch dst{};
+        dst.placementIndex = src.placementIndex;
+        dst.modelAssetId = src.modelAssetId;
+        dst.pass = src.pass;
+        dst.worldOrigin = src.worldOrigin;
+        dst.materialFogEnabled = src.materialFogEnabled;
+        dst.materialLit = src.materialLit;
+        dst.usesColorKey = src.usesColorKey;
+        dst.usesNonStandardBlendFactors = src.usesNonStandardBlendFactors;
+
+        dst.batch.source = src.batch.source;
+        dst.batch.materialGroup = src.batch.materialGroup;
+        dst.batch.layerOrdinal = src.batch.layerOrdinal;
+        dst.batch.sourceMaterialId = src.batch.sourceMaterialId;
+        dst.batch.texture = src.batch.texture;
+        dst.batch.world = identityMatrix();
+        dst.batch.viewProjection = src.batch.viewProjection;
+        dst.batch.fog = src.batch.fog;
+        dst.batch.state = src.batch.state;
+        const std::size_t idx = out.batches.size();
+        out.batches.push_back(std::move(dst));
+        return idx;
+    };
+
+    auto appendIntoMerged = [](PlacedModelBatch& dst, const PlacedModelBatch& src) {
+        const std::uint32_t baseVertex = static_cast<std::uint32_t>(dst.batch.vertices.size());
+        const auto& srcVerts = src.batch.vertices;
+        const auto& srcIdx = src.batch.indices;
+        dst.batch.vertices.reserve(dst.batch.vertices.size() + srcVerts.size());
+        dst.batch.indices.reserve(dst.batch.indices.size() + srcIdx.size());
+        for (const SceneVertex& sv : srcVerts) {
+            SceneVertex wv = sv;
+            wv.position = transformPoint(sv.position, src.batch.world);
+            dst.batch.vertices.push_back(wv);
+        }
+        for (std::uint32_t idx : srcIdx) {
+            dst.batch.indices.push_back(baseVertex + idx);
+        }
+    };
+
+    for (const PlacedModelBatch& pmb : scene.batches) {
+        const bool canMerge =
+            (pmb.pass == ModelRenderPass::Opaque || pmb.pass == ModelRenderPass::AlphaTest) &&
+            pmb.batch.texture.bound &&
+            !pmb.batch.vertices.empty() &&
+            !pmb.batch.indices.empty() &&
+            detail::placed_models::isAffineRowMajor4x4(pmb.batch.world) &&
+            pmb.batch.vertices.size() <= maxVerticesPerBatch;
+        if (!canMerge) {
+            unmergedTail.push_back(pmb);
+            continue;
+        }
+
+        const detail::placed_models::StaticBatchMergeKey key =
+            detail::placed_models::StaticBatchMergeKey::fromBatch(pmb);
+        auto it = activeBuckets.find(key);
+        if (it == activeBuckets.end()) {
+            const std::size_t idx = startMergedBatch(pmb);
+            appendIntoMerged(out.batches[idx], pmb);
+            activeBuckets.emplace(key, Bucket{idx});
+        } else {
+            PlacedModelBatch& existing = out.batches[it->second.outBatchIndex];
+            if (existing.batch.vertices.size() + pmb.batch.vertices.size() > maxVerticesPerBatch) {
+                const std::size_t idx = startMergedBatch(pmb);
+                appendIntoMerged(out.batches[idx], pmb);
+                it->second.outBatchIndex = idx;
+            } else {
+                appendIntoMerged(existing, pmb);
+            }
+        }
+    }
+
+    // Keep Opaque before AlphaTest, then preserve unmerged batches (including AlphaBlend
+    // in their back-to-front order) at the tail.
+    std::stable_sort(
+        out.batches.begin(),
+        out.batches.end(),
+        [](const PlacedModelBatch& a, const PlacedModelBatch& b) noexcept {
+            if (a.pass != b.pass) {
+                return static_cast<std::uint8_t>(a.pass) < static_cast<std::uint8_t>(b.pass);
+            }
+            return a.batch.texture.id < b.batch.texture.id;
+        });
+
+    for (auto& ub : unmergedTail) {
+        out.batches.push_back(std::move(ub));
+    }
+
+    for (const PlacedModelBatch& pmb : out.batches) {
+        validateDrawBatch(pmb.batch, pmb.batch.texture.bound);
+        ++out.stats.batchesTotal;
+        if (pmb.pass == ModelRenderPass::Opaque) {
+            ++out.stats.batchesOpaque;
+        } else if (pmb.pass == ModelRenderPass::AlphaTest) {
+            ++out.stats.batchesAlphaTest;
+        } else {
+            ++out.stats.batchesAlphaBlend;
+        }
+    }
+
+    return out;
 }
 
 // ---------------------------------------------------------------------------

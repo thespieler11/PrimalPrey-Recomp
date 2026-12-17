@@ -8956,6 +8956,11 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
         try {
             pp::Reader r(ssmEntry.filePath);
             pp::Model model(r);
+            const std::vector<std::uint32_t> ssmGroupFlags0 = pm::readSsmGroupFlags0(r.bytes);
+            const bool hasFlags0 = (ssmGroupFlags0.size() == model.groupskins.size());
+            const bool hasFrame0Bytes =
+                !model.frameInfo.empty() &&
+                model.frameInfo[0].groupBytes.size() == model.groupskins.size();
             const pp::ResolvedGroupSkinPlan skinPlan = pp::resolveModelGroupSkins(
                 model,
                 bind.placement.skin,
@@ -8963,6 +8968,10 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
                 pp::ExternalSkinOverridePolicy::NeverOverride);
 
             for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
+                if ((hasFlags0 && ((ssmGroupFlags0[g] & 0x02u) == 0u)) ||
+                    (hasFrame0Bytes && model.frameInfo[0].groupBytes[g] == 0u)) {
+                    continue;
+                }
                 const auto& skins = model.groupskins[g];
                 if (skins.empty()) {
                     out.push_back(MissedSkinDiagnostic{
@@ -9155,12 +9164,20 @@ bool clipTriangleToFrustum(const ClipVec4d& a,
     return poly.size() >= 3u;
 }
 
+enum class InstanceScreenPixelStatus : std::uint8_t {
+    OutsideFrustumZero = 0,
+    Measured = 1,
+    UnmeasuredCoarseAabb = 2,
+    UnmeasuredNoGpuDiff = 3,
+};
+
 struct PlacedModelInstanceVisibility {
     std::size_t rawPlacementIndex = 0u;
     std::size_t assemblySpecIndex = 0u;
     bool inFrustum = false;
     bool inFogRange = false;
     bool inVis10Range = false;
+    bool coarseVisibilityOnly = false;
     std::size_t inFrustumTriangles = 0u;
     std::size_t totalTriangles = 0u;
     double dist3D = 0.0;
@@ -9173,6 +9190,7 @@ struct PlacedModelInstanceVisibility {
     std::uint32_t projMinY = 0u;
     std::uint32_t projMaxY = 0u;
     bool hasScreenBox = false;
+    InstanceScreenPixelStatus screenPixelStatus = InstanceScreenPixelStatus::OutsideFrustumZero;
     std::uint64_t estimatedVisiblePixels = 0u;
 };
 
@@ -9201,7 +9219,15 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     const OverviewCamera& camera,
     std::uint32_t width,
     std::uint32_t height,
-    const FogViewState* fogViewState) {
+    const FogViewState* fogViewState,
+    std::size_t detailedRawPlacementLimit,
+    std::size_t* outVegInFrustum = nullptr,
+    std::size_t* outVegInFogRange = nullptr,
+    std::size_t* outVegInVis10Range = nullptr) {
+    if (outVegInFrustum != nullptr) *outVegInFrustum = 0u;
+    if (outVegInFogRange != nullptr) *outVegInFogRange = 0u;
+    if (outVegInVis10Range != nullptr) *outVegInVis10Range = 0u;
+
     const std::size_t specCount = resolved.resolvedSpecs.size();
     std::vector<PlacedModelInstanceVisibility> vis(specCount);
 
@@ -9219,6 +9245,7 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
         const auto& p = resolved.bindings[rawIdx].placement;
         vis[si].rawPlacementIndex = rawIdx;
         vis[si].assemblySpecIndex = si;
+        vis[si].coarseVisibilityOnly = (rawIdx >= detailedRawPlacementLimit);
         const double dx = static_cast<double>(p.x) - static_cast<double>(camera.pose.eye.x);
         const double dy = static_cast<double>(p.y) - static_cast<double>(camera.pose.eye.y);
         const double dz = static_cast<double>(p.z) - static_cast<double>(camera.pose.eye.z);
@@ -9234,6 +9261,20 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     const double maxPxXD = (width > 0u) ? static_cast<double>(width - 1u) : 0.0;
     const double maxPxYD = (height > 0u) ? static_cast<double>(height - 1u) : 0.0;
 
+    // For large Section 13 vegetation sets (rawPlacementIndex >= detailedRawPlacementLimit),
+    // cache one local AABB per unique modelAssetId and run O(1) 8-corner AABB frustum checks
+    // instead of expensive per-triangle clipping and per-pixel attribution.
+    struct LocalModelAabb {
+        std::size_t ownerSpecIndex = 0u;
+        bool valid = false;
+        pp::Point minP{};
+        pp::Point maxP{};
+    };
+    std::unordered_map<std::uint32_t, LocalModelAabb> coarseAabbByModel;
+    std::vector<bool> hasCoarseSpec(specCount, false);
+    std::vector<std::uint32_t> coarseSpecModelId(specCount, 0u);
+    std::vector<pp::Matrix> coarseSpecWorld(specCount, pp::identityMatrix());
+
     for (const pp::PlacedModelBatch& pmb : modelScene.batches) {
         if (pmb.placementIndex >= specCount) {
             continue;
@@ -9243,6 +9284,38 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
         const std::size_t vCount = batch.vertices.size();
         const std::size_t triCount = batch.indices.size() / 3u;
         inst.totalTriangles += triCount;
+
+        if (inst.coarseVisibilityOnly) {
+            if (!hasCoarseSpec[pmb.placementIndex]) {
+                hasCoarseSpec[pmb.placementIndex] = true;
+                coarseSpecModelId[pmb.placementIndex] = pmb.modelAssetId;
+                coarseSpecWorld[pmb.placementIndex] = batch.world;
+            }
+            auto it = coarseAabbByModel.find(pmb.modelAssetId);
+            if (it == coarseAabbByModel.end()) {
+                it = coarseAabbByModel.emplace(
+                    pmb.modelAssetId,
+                    LocalModelAabb{pmb.placementIndex, false, {}, {}}).first;
+            }
+            if (it->second.ownerSpecIndex == pmb.placementIndex) {
+                for (std::size_t vi = 0u; vi < vCount; ++vi) {
+                    const pp::Point& lp = batch.vertices[vi].position;
+                    if (!it->second.valid) {
+                        it->second.minP = lp;
+                        it->second.maxP = lp;
+                        it->second.valid = true;
+                    } else {
+                        it->second.minP.x = std::min(it->second.minP.x, lp.x);
+                        it->second.minP.y = std::min(it->second.minP.y, lp.y);
+                        it->second.minP.z = std::min(it->second.minP.z, lp.z);
+                        it->second.maxP.x = std::max(it->second.maxP.x, lp.x);
+                        it->second.maxP.y = std::max(it->second.maxP.y, lp.y);
+                        it->second.maxP.z = std::max(it->second.maxP.z, lp.z);
+                    }
+                }
+            }
+            continue;
+        }
 
         std::vector<ClipVec4d> clipVerts(vCount);
         for (std::size_t vi = 0u; vi < vCount; ++vi) {
@@ -9297,8 +9370,69 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
         }
     }
 
+    const double nearPlaneD = static_cast<double>(camera.perspective.nearPlane);
+    for (std::size_t si = 0u; si < specCount; ++si) {
+        if (!hasCoarseSpec[si]) {
+            continue;
+        }
+        const auto aabbIt = coarseAabbByModel.find(coarseSpecModelId[si]);
+        if (aabbIt == coarseAabbByModel.end() || !aabbIt->second.valid) {
+            continue;
+        }
+        const pp::Point& mn = aabbIt->second.minP;
+        const pp::Point& mx = aabbIt->second.maxP;
+        const std::array<pp::Point, 8> corners{{
+            {mn.x, mn.y, mn.z},
+            {mx.x, mn.y, mn.z},
+            {mn.x, mx.y, mn.z},
+            {mx.x, mx.y, mn.z},
+            {mn.x, mn.y, mx.z},
+            {mx.x, mn.y, mx.z},
+            {mn.x, mx.y, mx.z},
+            {mx.x, mx.y, mx.z},
+        }};
+        std::uint32_t outcodeAnd = 0x3Fu;
+        bool anyBehindNear = false;
+        double minPosW = std::numeric_limits<double>::infinity();
+        double maxPosW = 0.0;
+        for (const pp::Point& lc : corners) {
+            const pp::Point wp = pp::transformPoint(lc, coarseSpecWorld[si]);
+            const pp::ClipPoint cp = pp::transformToClip(wp, camera.matrices.viewProjection);
+            const ClipVec4d cv{
+                static_cast<double>(cp.x),
+                static_cast<double>(cp.y),
+                static_cast<double>(cp.z),
+                static_cast<double>(cp.w),
+            };
+            outcodeAnd &= clipOutcode(cv);
+            if (!std::isfinite(cv.w) || cv.w <= nearPlaneD) {
+                anyBehindNear = true;
+            } else {
+                minPosW = std::min(minPosW, cv.w);
+                maxPosW = std::max(maxPosW, cv.w);
+            }
+        }
+        if (outcodeAnd == 0u) {
+            PlacedModelInstanceVisibility& inst = vis[si];
+            inst.inFrustum = true;
+            inst.hasScreenBox = false; // Keep Section 13 trees out of the per-pixel attribution loop.
+            inst.minViewZ = anyBehindNear ? nearPlaneD : minPosW;
+            inst.maxViewZ = std::max(inst.minViewZ, maxPosW);
+        }
+    }
+
     for (PlacedModelInstanceVisibility& inst : vis) {
-        if (!inst.inFrustum || !std::isfinite(inst.minViewZ)) {
+        if (!inst.inFrustum) {
+            inst.minViewZ = 0.0;
+            inst.maxViewZ = 0.0;
+            inst.maxFogVisibility = 0.0;
+            inst.screenPixelStatus = InstanceScreenPixelStatus::OutsideFrustumZero;
+            continue;
+        }
+        inst.screenPixelStatus = inst.coarseVisibilityOnly
+            ? InstanceScreenPixelStatus::UnmeasuredCoarseAabb
+            : InstanceScreenPixelStatus::UnmeasuredNoGpuDiff;
+        if (!std::isfinite(inst.minViewZ)) {
             inst.minViewZ = 0.0;
             inst.maxViewZ = 0.0;
             inst.maxFogVisibility = 0.0;
@@ -9321,6 +9455,11 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
             inst.maxFogVisibility = std::clamp(1.0 - effFog, 0.0, 1.0);
             inst.inFogRange = guardActive ? (inst.minViewZ < guardEnd) : (inst.minViewZ < fogEnd);
             inst.inVis10Range = (inst.maxFogVisibility >= 0.10);
+        }
+        if (inst.coarseVisibilityOnly) {
+            if (outVegInFrustum != nullptr) ++(*outVegInFrustum);
+            if (inst.inFogRange && outVegInFogRange != nullptr) ++(*outVegInFogRange);
+            if (inst.inVis10Range && outVegInVis10Range != nullptr) ++(*outVegInVis10Range);
         }
     }
 
@@ -9408,14 +9547,24 @@ struct PlacedModelsPipelineState {
     pp::SsmModelCorpus modelCorpus{};
     CatalogModelResolutionTable catalogModelTable{};
     pp::VerifiedSection5PlacementsResult section5Decode{};
+    std::size_t section5PlacementCount = 0u;
     bool hasVegetationScatter = false;
-    pp::VegetationScatterResult vegetationScatter{};
-    std::size_t vegetationModelsCheckedClipToWater = 0u;
-    std::size_t vegetationModelsClipToWaterTrue = 0u;
-    std::size_t vegetationModelsClipToWaterFalse = 0u;
+    pp::VegetationPopulationResult vegetationPopulation{};
+    std::int32_t vegetationTreeDensity = pp::kVegetationUiHighTreeDensity;
+    std::size_t vegetationModelsInspected = 0u;
+    std::size_t vegetationModelsWithNormalAnchor = 0u;
+    std::size_t vegetationModelsExplicitClipToWater = 0u;
+    std::size_t vegetationModelsTerrain1D4Height = 0u;
+    std::size_t vegetationModelsWaterOrTerrain1E4Height = 0u;
+    std::size_t vegetationRenderedObjects = 0u;
+    std::size_t vegetationSkippedUnresolvedY = 0u;
+    std::size_t vegetationInFrustumCount = 0u;
+    std::size_t vegetationInFogRangeCount = 0u;
+    std::size_t vegetationInVis10RangeCount = 0u;
     std::vector<pp::ZonePlacement> rawPlacements;
     ResolvedZonePlacements resolved{};
     pp::PlacedModelScene scene{};
+    pp::PlacedModelScene mergedDrawScene{};
     pp::d3d11::PlacedModelGpuCache gpuCache;
     pp::d3d11::PlacedModelUploadStats uploadStats{};
     pp::d3d11::PlacedModelSubmitStats opaqueSubmitStats{};
@@ -9481,21 +9630,36 @@ int main(int argc, char** argv) {
             placedModels->section5Decode =
                 pp::decodeVerifiedSection5Placements(zoneMap, zoneReader, &catalog, false);
             placedModels->rawPlacements = placedModels->section5Decode.placements;
+            placedModels->section5PlacementCount = placedModels->rawPlacements.size();
 
-            // Decode verified Section 12/13 deterministic 2D vegetation scatter + SSM
-            // "ClipToWater" tags via core/vegetation.hpp (004F6B80..004F7645) when Section 13
-            // is present. Keep heightPolicy = ZeroUnresolved and do NOT emit Section 13 instances
-            // into rendered placements while surface height queries (004E6C50/004E84A0, Gap V1)
-            // and 3D tree render dispatch (004FDCB8..004FDDF2, Gap V2) remain unverified.
+            // Decode and place authored Section 12/13 deterministic 3D SSM vegetation via
+            // core/vegetation.hpp (verified against 1.0.0.1 trace 2297-x64-trace.out):
+            //   - Scatter + RNG + scaleByte + yaw: 004F6B80..004F7645
+            //   - Height query branch (004F71B0..004F734F): models without an explicit
+            //     "ClipToWater" SSM tag call 004E6C50 (highest faceCode == 0x07 terrain/seabed);
+            //     models with an explicit "ClipToWater" tag hit the by-value CString quirk at
+            //     004F7214..004F7277 and call 004E84A0 (water 0x43 preferred, else terrain 0x04).
+            //   - 3D render dispatch (004FD5D0..004FDDB2 -> 00501660): passes normalizedScale =
+            //     scaleByte / 255.0; Render_Tree3DObject computes (16.0 / anchorLength) *
+            //     normalizedScale -> raw map scale normalizedScale / anchorLength. Since
+            //     assemblePlacedModels with applyNormalAnchorTransform=true divides by
+            //     anchorLength once, pass VegetationScaleMode::NormalizedRaw here.
+            //   - Table-0 direct billboards (seaweed01/02) remain excluded from 3D SSM drawing.
             const bool hasSection13 = std::any_of(
                 zoneMap.sections.begin(),
                 zoneMap.sections.end(),
                 [](const pp::ZoneMap::Section& sec) noexcept { return sec.type == 13u; });
             if (hasSection13) {
-                pp::VegetationScatterOptions vegOpts{};
-                vegOpts.includeDirectBillboards = false;
-                vegOpts.useSsmBasenameAsModel = true;
-                vegOpts.heightPolicy = pp::VegetationHeightPolicy::ZeroUnresolved;
+                std::unordered_map<std::string, pp::VegetationSsmMetadata> ssmMetaByLowerBasename;
+                pp::VegetationPopulationOptions popOpts{};
+                popOpts.gfxTreeDensity = placedModels->vegetationTreeDensity;
+                popOpts.scaleMode = pp::VegetationScaleMode::NormalizedRaw;
+                popOpts.evaluateLodFallback = false;
+                popOpts.scatter.includeDirectBillboards = false;
+                popOpts.scatter.useSsmBasenameAsModel = true;
+                popOpts.scatter.heightPolicy = pp::VegetationHeightPolicy::ZeroUnresolved;
+                popOpts.ssmMetadataByLowerBasename = &ssmMetaByLowerBasename;
+                popOpts.catalog = &catalog;
 
                 const std::vector<pp::VegetationModelLink> vegLinks =
                     pp::decodeZoneVegetationLinks(zoneMap);
@@ -9503,8 +9667,8 @@ int main(int argc, char** argv) {
                     if (link.isDirectBillboard || link.ssmBasename.empty()) {
                         continue;
                     }
-                    if (vegOpts.clipToWaterByLowerBasename.find(link.ssmBasename) !=
-                        vegOpts.clipToWaterByLowerBasename.end()) {
+                    if (ssmMetaByLowerBasename.find(link.ssmBasename) !=
+                        ssmMetaByLowerBasename.end()) {
                         continue;
                     }
                     const auto lookup = pp::detail::placed_models::resolveSsmInCorpus(
@@ -9516,23 +9680,110 @@ int main(int argc, char** argv) {
                             try {
                                 pp::Reader ssmReader(
                                     placedModels->modelCorpus.entries[entryIt->second].filePath);
-                                const bool clips = pp::ssmClipsToWater(ssmReader);
-                                vegOpts.clipToWaterByLowerBasename.emplace(link.ssmBasename, clips);
-                                ++placedModels->vegetationModelsCheckedClipToWater;
-                                if (clips) {
-                                    ++placedModels->vegetationModelsClipToWaterTrue;
-                                } else {
-                                    ++placedModels->vegetationModelsClipToWaterFalse;
+                                pp::VegetationSsmMetadata meta =
+                                    pp::inspectVegetationSsmModel(ssmReader);
+                                ++placedModels->vegetationModelsInspected;
+                                if (meta.anchorGroupIndex.has_value()) {
+                                    ++placedModels->vegetationModelsWithNormalAnchor;
                                 }
+                                if (meta.hasExplicitClipToWaterTag) {
+                                    ++placedModels->vegetationModelsExplicitClipToWater;
+                                }
+                                // Map 1.0.0.1 004F71B0..004F734F branch onto customHeightQuery's
+                                // boolean flag: true => 004E6C50 (terrain/seabed 0x07),
+                                // false => 004E84A0 (water 0x43 preferred, else terrain 0x04).
+                                const bool useTerrainOnly1D4 = !meta.hasExplicitClipToWaterTag;
+                                popOpts.scatter.clipToWaterByLowerBasename.emplace(
+                                    link.ssmBasename, useTerrainOnly1D4);
+                                if (useTerrainOnly1D4) {
+                                    ++placedModels->vegetationModelsTerrain1D4Height;
+                                } else {
+                                    ++placedModels->vegetationModelsWaterOrTerrain1E4Height;
+                                }
+                                ssmMetaByLowerBasename.emplace(link.ssmBasename, std::move(meta));
                             } catch (const std::exception&) {
-                                // Leave absent -> defaults to true per 004F7197.
+                                // Leave absent -> defaults to true (004E6C50) per 004F7197.
                             }
                         }
                     }
                 }
-                placedModels->vegetationScatter =
-                    pp::decodeZoneVegetation(zoneMap, zoneReader, vegOpts);
+
+                popOpts.scatter.customHeightQuery =
+                    [&zoneMap](float rawX, float rawZ, bool useTerrainOnly1D4) -> std::optional<float> {
+                        const std::vector<pp::ZoneMap::Crossing> hits =
+                            zoneMap.surfaces(static_cast<double>(rawX), static_cast<double>(rawZ));
+                        if (hits.empty()) {
+                            return std::nullopt;
+                        }
+                        if (useTerrainOnly1D4) {
+                            // 004E6C50 (Parser_QueryHeightWater_1D4): highest faceCode == 0x07.
+                            bool found = false;
+                            double bestY = 0.0;
+                            for (const auto& h : hits) {
+                                if (h.code == 0x07u && std::isfinite(h.y)) {
+                                    if (!found || h.y > bestY) {
+                                        bestY = h.y;
+                                        found = true;
+                                    }
+                                }
+                            }
+                            if (!found) {
+                                return std::nullopt;
+                            }
+                            const float yf = static_cast<float>(bestY);
+                            return std::isfinite(yf)
+                                ? std::optional<float>((yf == 0.f) ? 0.f : yf)
+                                : std::nullopt;
+                        }
+                        // 004E84A0 (Parser_QuerySurface_1E4): water (0x43) preferred, else
+                        // terrain ((code & 0x04) == 0x04).
+                        bool foundWater = false;
+                        double bestWaterY = 0.0;
+                        bool foundTerrain = false;
+                        double bestTerrainY = 0.0;
+                        for (const auto& h : hits) {
+                            if (!std::isfinite(h.y)) {
+                                continue;
+                            }
+                            if (h.code == 0x43u) {
+                                if (!foundWater || h.y > bestWaterY) {
+                                    bestWaterY = h.y;
+                                    foundWater = true;
+                                }
+                            } else if ((h.code & 0x04u) == 0x04u) {
+                                if (!foundTerrain || h.y > bestTerrainY) {
+                                    bestTerrainY = h.y;
+                                    foundTerrain = true;
+                                }
+                            }
+                        }
+                        if (!foundWater && !foundTerrain) {
+                            return std::nullopt;
+                        }
+                        const float yf = static_cast<float>(foundWater ? bestWaterY : bestTerrainY);
+                        return std::isfinite(yf)
+                            ? std::optional<float>((yf == 0.f) ? 0.f : yf)
+                            : std::nullopt;
+                    };
+
+                placedModels->vegetationPopulation =
+                    pp::resolveZoneVegetationPopulation(zoneMap, zoneReader, popOpts);
                 placedModels->hasVegetationScatter = true;
+
+                placedModels->rawPlacements.reserve(
+                    placedModels->rawPlacements.size() +
+                    placedModels->vegetationPopulation.instances.size());
+                for (const auto& inst : placedModels->vegetationPopulation.instances) {
+                    if (inst.activeIsDirectBillboard) {
+                        continue;
+                    }
+                    if (!inst.transform.hasResolvedY) {
+                        ++placedModels->vegetationSkippedUnresolvedY;
+                        continue;
+                    }
+                    placedModels->rawPlacements.push_back(inst.placement);
+                    ++placedModels->vegetationRenderedObjects;
+                }
             }
 
             placedModels->resolved = resolveZonePlacementsViaCatalog(
@@ -9883,7 +10134,8 @@ int main(int argc, char** argv) {
             modelOpts.transform.groundBaseToPlacementY = false;
             modelOpts.transform.yawSign = 1.f;
             modelOpts.transform.applyNormalAnchorTransform = true;
-            modelOpts.groupVisibility = pp::ModelGroupVisibilityPolicy::AllGroups;
+            modelOpts.groupVisibility =
+                pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
             modelOpts.externalSkinPolicy = pp::ExternalSkinOverridePolicy::SingleGroupOnly;
             modelOpts.missingMaterial = pp::MissingMaterialPolicy::Skip;
             modelOpts.invalidPlacement = pp::InvalidPlacementPolicy::Skip;
@@ -9913,6 +10165,8 @@ int main(int argc, char** argv) {
                 modelLight.ambientRgb,
                 modelLight.diffuseWeight);
             pp::sortPlacedModelBatchesForDraw(placedModels->scene, camera.pose.eye);
+            placedModels->mergedDrawScene =
+                pp::mergeStaticPlacedModelBatches(placedModels->scene);
 
             placedModels->uploadStats =
                 placedModels->gpuCache.uploadSceneTextures(device.get(), placedModels->scene);
@@ -9929,7 +10183,11 @@ int main(int argc, char** argv) {
                 camera,
                 opts.width,
                 opts.height,
-                fogViewState.has_value() ? &(*fogViewState) : nullptr);
+                fogViewState.has_value() ? &(*fogViewState) : nullptr,
+                placedModels->section5PlacementCount,
+                &placedModels->vegetationInFrustumCount,
+                &placedModels->vegetationInFogRangeCount,
+                &placedModels->vegetationInVis10RangeCount);
         }
 
         // 6. Create offscreen color, depth, and readback staging surfaces.
@@ -10160,10 +10418,11 @@ int main(int argc, char** argv) {
 
         const bool hasOpaqueOrCutoutModels =
             placedModels.has_value() &&
-            (placedModels->scene.stats.batchesOpaque + placedModels->scene.stats.batchesAlphaTest) > 0u;
+            (placedModels->mergedDrawScene.stats.batchesOpaque +
+             placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u;
         const bool hasAlphaBlendModels =
             placedModels.has_value() &&
-            placedModels->scene.stats.batchesAlphaBlend > 0u;
+            placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u;
 
         ComRef<ID3D11Texture2D> preModelDepthStaging;
         ComRef<ID3D11Texture2D> postOpaqueModelDepthStaging;
@@ -10200,7 +10459,7 @@ int main(int argc, char** argv) {
             hr = pp::d3d11::submitPlacedModelPass(
                 renderer,
                 passTarget,
-                placedModels->scene,
+                placedModels->mergedDrawScene,
                 placedModels->gpuCache,
                 pp::ModelPassFilter::OpaqueAndAlphaTest,
                 &placedModels->opaqueSubmitStats,
@@ -10285,7 +10544,7 @@ int main(int argc, char** argv) {
             hr = pp::d3d11::submitPlacedModelPass(
                 renderer,
                 passTarget,
-                placedModels->scene,
+                placedModels->mergedDrawScene,
                 placedModels->gpuCache,
                 pp::ModelPassFilter::AlphaBlendOnly,
                 &placedModels->alphaSubmitStats,
@@ -10382,9 +10641,16 @@ int main(int argc, char** argv) {
         if (placedModels.has_value()) {
             placedModels->readbackVisibility.measuredGpuPixels = measureModelGpuVisibility;
             for (std::size_t vi = 0u; vi < placedModels->instanceVisibility.size(); ++vi) {
-                const auto& iv = placedModels->instanceVisibility[vi];
-                if (iv.inFrustum && iv.hasScreenBox) {
+                auto& iv = placedModels->instanceVisibility[vi];
+                if (!iv.inFrustum) {
+                    iv.screenPixelStatus = InstanceScreenPixelStatus::OutsideFrustumZero;
+                } else if (iv.coarseVisibilityOnly) {
+                    iv.screenPixelStatus = InstanceScreenPixelStatus::UnmeasuredCoarseAabb;
+                } else if (iv.hasScreenBox && measureModelGpuVisibility) {
+                    iv.screenPixelStatus = InstanceScreenPixelStatus::Measured;
                     inFrustumModelVisIndices.push_back(vi);
+                } else {
+                    iv.screenPixelStatus = InstanceScreenPixelStatus::UnmeasuredNoGpuDiff;
                 }
             }
         }
@@ -11699,12 +11965,23 @@ int main(int argc, char** argv) {
             std::size_t instancesInFrustum = 0u;
             std::size_t instancesInFogRange = 0u;
             std::size_t instancesInVis10Range = 0u;
-            std::size_t instancesWithScreenPixels = 0u;
+            std::size_t instancesScreenPixelsMeasured = 0u;
+            std::size_t instancesScreenPixelsUnmeasured = 0u;
+            std::size_t instancesWithScreenPixelsMeasured = 0u;
             for (const auto& iv : pm.instanceVisibility) {
-                if (iv.inFrustum) ++instancesInFrustum;
+                if (iv.inFrustum) {
+                    ++instancesInFrustum;
+                    if (iv.screenPixelStatus == InstanceScreenPixelStatus::Measured) {
+                        ++instancesScreenPixelsMeasured;
+                        if (iv.estimatedVisiblePixels > 0u) {
+                            ++instancesWithScreenPixelsMeasured;
+                        }
+                    } else {
+                        ++instancesScreenPixelsUnmeasured;
+                    }
+                }
                 if (iv.inFogRange) ++instancesInFogRange;
                 if (iv.inVis10Range) ++instancesInVis10Range;
-                if (iv.estimatedVisiblePixels > 0u) ++instancesWithScreenPixels;
             }
 
             std::cout << std::setprecision(4);
@@ -11730,6 +12007,7 @@ int main(int argc, char** argv) {
                       << " batches_opaque=" << st.batchesOpaque
                       << " batches_alpha_test=" << st.batchesAlphaTest
                       << " batches_alpha_blend=" << st.batchesAlphaBlend
+                      << " merged_draw_batches=" << pm.mergedDrawScene.batches.size()
                       << " batches_submitted=" << totalSubmittedBatches
                       << " triangles_emitted=" << st.emittedTriangles
                       << " triangles_submitted=" << totalSubmittedTriangles
@@ -11768,7 +12046,9 @@ int main(int argc, char** argv) {
                       << " normal_anchor_applied=" << st.normalAnchorAppliedPlacements
                       << " normal_anchor_missing=" << st.normalAnchorMissingPlacements
                       << " normal_anchor_chain_verified=1"
-                      << " normal_anchor_tail_c120_verified=0"
+                      << " normal_anchor_tail_c120_verified=1"
+                      << " group_visibility=ssm_visible_flag_and_frame0_group_bytes"
+                      << " group_visibility_verified=1"
                       << " model_unit_scale=1.0000"
                       << " unit_scale_verified=1"
                       << " ground_snap=0"
@@ -11794,20 +12074,36 @@ int main(int argc, char** argv) {
 
             if (pm.hasVegetationScatter) {
                 std::cout << "placed_models_vegetation"
-                          << " links_total=" << pm.vegetationScatter.links.size()
-                          << " defs=" << pm.vegetationScatter.defs.size()
-                          << " requests=" << pm.vegetationScatter.totalRequests
-                          << " accepted_2d=" << pm.vegetationScatter.totalAccepted2D
-                          << " skipped_oob=" << pm.vegetationScatter.skippedOutOfBounds
-                          << " skipped_billboards=" << pm.vegetationScatter.skippedDirectBillboards
-                          << " decoded_objects=" << pm.vegetationScatter.emittedObjects
-                          << " ssm_clip_checked=" << pm.vegetationModelsCheckedClipToWater
-                          << " ssm_clip_true=" << pm.vegetationModelsClipToWaterTrue
-                          << " ssm_clip_false=" << pm.vegetationModelsClipToWaterFalse
-                          << " rendered_objects=0"
-                          << " height_query_verified=0"
-                          << " render_dispatch_verified=0"
-                          << " gate_reason=\"unverified_surface_height_004E6C50_004E84A0_and_3d_dispatch_004FDCB8\""
+                          << " links_total=" << pm.vegetationPopulation.links.size()
+                          << " defs=" << pm.vegetationPopulation.defs.size()
+                          << " requests=" << pm.vegetationPopulation.totalRequests
+                          << " accepted_2d=" << pm.vegetationPopulation.totalAccepted2D
+                          << " skipped_oob=" << pm.vegetationPopulation.skippedOutOfBounds
+                          << " skipped_billboards=" << pm.vegetationPopulation.skippedDirectBillboards
+                          << " skipped_density=" << pm.vegetationPopulation.skippedByDensity
+                          << " gfx_tree_density=" << pm.vegetationTreeDensity
+                          << " decoded_objects=" << pm.vegetationPopulation.emittedObjects
+                          << " resolved_y=" << pm.vegetationPopulation.resolvedYCount
+                          << " skipped_unresolved_y=" << pm.vegetationSkippedUnresolvedY
+                          << " rendered_objects=" << pm.vegetationRenderedObjects
+                          << " ssm_inspected=" << pm.vegetationModelsInspected
+                          << " ssm_normal_anchor=" << pm.vegetationModelsWithNormalAnchor
+                          << " ssm_explicit_clip_tag=" << pm.vegetationModelsExplicitClipToWater
+                          << " ssm_height_1d4_terrain=" << pm.vegetationModelsTerrain1D4Height
+                          << " ssm_height_1e4_water=" << pm.vegetationModelsWaterOrTerrain1E4Height
+                          << " in_frustum=" << pm.vegetationInFrustumCount
+                          << " in_fog_range=" << pm.vegetationInFogRangeCount
+                          << " in_vis10_range=" << pm.vegetationInVis10RangeCount
+                          << " with_screen_pixels="
+                          << (pm.vegetationInFrustumCount > 0u ? "unmeasured" : "0")
+                          << " per_instance_pixel_attribution=unmeasured_coarse_aabb"
+                          << " height_query_verified=1"
+                          << " height_branch_clip_to_water_byval_quirk=1"
+                          << " render_dispatch_verified=1"
+                          << " scale_formula=normalized_div_anchor_length"
+                          << " scale_binary_verified=1"
+                          << " scale_visual_verified=0"
+                          << " direct_billboards_drawn=0"
                           << "\n";
             }
 
@@ -11816,12 +12112,29 @@ int main(int argc, char** argv) {
                 ? (100.0 * static_cast<double>(mv.visiblePixels) /
                    static_cast<double>(metrics.totalPixels))
                 : 0.0;
+            const char* perInstancePixelAttribution =
+                (instancesInFrustum == 0u)
+                    ? "none_in_frustum"
+                    : (instancesScreenPixelsUnmeasured == 0u
+                           ? "all_measured"
+                           : (instancesScreenPixelsMeasured > 0u
+                                  ? "partial_unmeasured"
+                                  : "unmeasured"));
             std::cout << "placed_models_visibility"
                       << " gpu_pixel_diff_measured=" << (mv.measuredGpuPixels ? 1 : 0)
                       << " instances_in_frustum=" << instancesInFrustum
                       << " instances_in_fog_range=" << instancesInFogRange
                       << " instances_in_vis10_range=" << instancesInVis10Range
-                      << " instances_with_screen_pixels=" << instancesWithScreenPixels
+                      << " instances_with_screen_pixels=";
+            if (instancesScreenPixelsUnmeasured > 0u) {
+                std::cout << "unmeasured";
+            } else {
+                std::cout << instancesWithScreenPixelsMeasured;
+            }
+            std::cout << " instances_with_screen_pixels_measured=" << instancesWithScreenPixelsMeasured
+                      << " instances_screen_pixels_measured=" << instancesScreenPixelsMeasured
+                      << " instances_screen_pixels_unmeasured=" << instancesScreenPixelsUnmeasured
+                      << " per_instance_pixel_attribution=" << perInstancePixelAttribution
                       << " rendered_model_pixels=" << mv.visiblePixels
                       << " rendered_model_coverage_pct=" << modelCovPct
                       << " opaque_model_pixels=" << mv.opaqueVisiblePixels
@@ -11848,7 +12161,11 @@ int main(int argc, char** argv) {
                 std::size_t resolved = 0u;
                 std::size_t assembled = 0u;
                 std::size_t inFrustum = 0u;
-                std::size_t withPixels = 0u;
+                std::size_t coarseOnly = 0u;
+                std::size_t inFrustumMeasured = 0u;
+                std::size_t inFrustumUnmeasured = 0u;
+                std::size_t inFrustumUnmeasuredCoarse = 0u;
+                std::size_t withPixelsMeasured = 0u;
             };
             std::map<std::string, KindCounts> kindMap;
             for (const auto& b : pm.resolved.bindings) {
@@ -11862,23 +12179,81 @@ int main(int argc, char** argv) {
                         ++kc.assembled;
                     }
                     if (si < pm.instanceVisibility.size()) {
-                        if (pm.instanceVisibility[si].inFrustum) ++kc.inFrustum;
-                        if (pm.instanceVisibility[si].estimatedVisiblePixels > 0u) ++kc.withPixels;
+                        const auto& iv = pm.instanceVisibility[si];
+                        if (iv.coarseVisibilityOnly) {
+                            ++kc.coarseOnly;
+                        }
+                        if (iv.inFrustum) {
+                            ++kc.inFrustum;
+                            if (iv.screenPixelStatus == InstanceScreenPixelStatus::Measured) {
+                                ++kc.inFrustumMeasured;
+                                if (iv.estimatedVisiblePixels > 0u) {
+                                    ++kc.withPixelsMeasured;
+                                }
+                            } else {
+                                ++kc.inFrustumUnmeasured;
+                                if (iv.screenPixelStatus ==
+                                    InstanceScreenPixelStatus::UnmeasuredCoarseAabb) {
+                                    ++kc.inFrustumUnmeasuredCoarse;
+                                }
+                            }
+                        }
                     }
                 }
             }
             for (const auto& kv : kindMap) {
+                const auto& kc = kv.second;
+                const char* scopeLabel = "none_in_frustum";
+                if (kc.inFrustumUnmeasured > 0u) {
+                    if (kc.inFrustumMeasured > 0u) {
+                        scopeLabel = "partial_unmeasured";
+                    } else if (kc.inFrustumUnmeasuredCoarse == kc.inFrustumUnmeasured) {
+                        scopeLabel = "unmeasured_coarse_aabb";
+                    } else {
+                        scopeLabel = "unmeasured_no_gpu_diff";
+                    }
+                } else if (kc.inFrustumMeasured > 0u) {
+                    scopeLabel = "per_instance_measured";
+                } else if (kc.coarseOnly > 0u && kc.coarseOnly == kc.resolved) {
+                    scopeLabel = "coarse_aabb_none_in_frustum";
+                }
                 std::cout << "placed_models_kind"
                           << " kind=" << kv.first
-                          << " decoded=" << kv.second.decoded
-                          << " resolved=" << kv.second.resolved
-                          << " assembled=" << kv.second.assembled
-                          << " in_frustum=" << kv.second.inFrustum
-                          << " with_screen_pixels=" << kv.second.withPixels << "\n";
+                          << " decoded=" << kc.decoded
+                          << " resolved=" << kc.resolved
+                          << " assembled=" << kc.assembled
+                          << " in_frustum=" << kc.inFrustum
+                          << " with_screen_pixels=";
+                if (kc.inFrustumUnmeasured > 0u) {
+                    std::cout << "unmeasured";
+                } else {
+                    std::cout << kc.withPixelsMeasured;
+                }
+                std::cout << " with_screen_pixels_measured=" << kc.withPixelsMeasured
+                          << " screen_pixels_measured=" << kc.inFrustumMeasured
+                          << " screen_pixels_unmeasured=" << kc.inFrustumUnmeasured
+                          << " screen_pixels_scope=" << scopeLabel << "\n";
             }
 
+            std::size_t omittedCoarseInFrustum = 0u;
+            std::size_t omittedCoarseInFogRange = 0u;
+            std::size_t omittedCoarseInVis10Range = 0u;
+            bool omittedHasDepthRange = false;
+            double omittedMinViewZ = std::numeric_limits<double>::infinity();
+            double omittedMaxViewZ = 0.0;
             for (const auto& iv : pm.instanceVisibility) {
                 if (!iv.inFrustum) {
+                    continue;
+                }
+                if (iv.coarseVisibilityOnly) {
+                    ++omittedCoarseInFrustum;
+                    if (iv.inFogRange) ++omittedCoarseInFogRange;
+                    if (iv.inVis10Range) ++omittedCoarseInVis10Range;
+                    if (std::isfinite(iv.minViewZ) && iv.minViewZ > 0.0) {
+                        omittedHasDepthRange = true;
+                        omittedMinViewZ = std::min(omittedMinViewZ, iv.minViewZ);
+                        omittedMaxViewZ = std::max(omittedMaxViewZ, iv.maxViewZ);
+                    }
                     continue;
                 }
                 const auto& b = pm.resolved.bindings[iv.rawPlacementIndex];
@@ -11902,7 +12277,27 @@ int main(int argc, char** argv) {
                 } else {
                     std::cout << " screen_px=none";
                 }
-                std::cout << " est_visible_pixels=" << iv.estimatedVisiblePixels << "\n";
+                if (iv.screenPixelStatus == InstanceScreenPixelStatus::Measured) {
+                    std::cout << " est_visible_pixels=" << iv.estimatedVisiblePixels << "\n";
+                } else {
+                    std::cout << " est_visible_pixels=unmeasured\n";
+                }
+            }
+            if (omittedCoarseInFrustum > 0u) {
+                std::cout << "placed_model_visible_omitted"
+                          << " count=" << omittedCoarseInFrustum
+                          << " in_fog_range=" << omittedCoarseInFogRange
+                          << " in_vis10_range=" << omittedCoarseInVis10Range;
+                if (omittedHasDepthRange) {
+                    std::cout << " min_z=" << omittedMinViewZ
+                              << " max_z=" << omittedMaxViewZ;
+                } else {
+                    std::cout << " min_z=none max_z=none";
+                }
+                std::cout << " frustum_tris=unmeasured"
+                          << " screen_px=unmeasured"
+                          << " est_visible_pixels=unmeasured"
+                          << " reason=coarse_aabb_merged_draw\n";
             }
 
             const std::size_t missedModelCount =
