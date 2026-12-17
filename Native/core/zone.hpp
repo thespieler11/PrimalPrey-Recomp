@@ -2,8 +2,37 @@
 #include "assets.hpp"
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace pp {
+// Verified Section 20 tailDword0F flag bits (Hunt_Init 004F5D62, 0050C46E).
+constexpr std::uint32_t kZoneTimeLightFlagBillboard = 0x1u;
+constexpr std::uint32_t kZoneTimeLightFlagDirectional = 0x4u;
+
+constexpr std::uint32_t kZoneMinutesPerDay = 1440u;
+constexpr std::uint32_t kZoneSecondsPerMinute = 60u;
+constexpr std::uint32_t kZoneSecondsPerDay = kZoneMinutesPerDay * kZoneSecondsPerMinute;
+
+// Dispatch slots [0x79E080] and [0x79E07C] called in Hunt_Init 004F5A72..004F5B4B:
+//   Y = (-f80(a0)) * f80(a1)
+//   X = (-f80(a0) * f7c(a1)) * f80(a2) - (-f7c(a0)) * f7c(a2)
+//   Z = (-f80(a0) * f7c(a1)) * f7c(a2) + (-f7c(a0)) * f80(a2)
+// The sin/cos identity of [0x79E080] (0x5BA5E0/0x5BA6C0) vs [0x79E07C] (0x5BA440/0x5BA520)
+// is unresolved in local traces. Keep Unresolved as the default so unverified trig
+// ordering is never assumed; callers receive raw key values and radian angles only.
+enum class ZoneLightTrigOrder : std::uint8_t {
+    Unresolved = 0,
+    Slot80Cos_Slot7cSin = 1, // Explicit hypothesis: [0x79E080]=cos, [0x79E07C]=sin
+    Slot80Sin_Slot7cCos = 2, // Explicit alternate:  [0x79E080]=sin, [0x79E07C]=cos
+};
+
+struct ZoneLightDirection {
+    Point rayDirection{};     // D3DLIGHT7::dvDirection (004F5A72..004F5B4B -> 0050A582..0050A591)
+    Point toLightDirection{}; // -rayDirection (points from surface toward light source)
+};
+
 struct ZoneMap {
     struct Section { unsigned type; std::size_t offset, end; unsigned declared; };
     struct Actor {
@@ -74,6 +103,70 @@ struct ZoneMap {
         std::size_t tailOffset = 0;                   // start of 12-byte tail after text
         std::array<std::uint32_t, 3> tailDwords00{};  // tail +00, +04, +08; struct +08, +0C, +10
     };
+    struct TimeLightKey {
+        std::size_t recordIndex = 0;                  // index in ZoneMap::records20
+        std::size_t offset = 0;                       // record start in file
+        std::uint8_t bodyIndex = 0;                   // raw byte00 (0=Sun, 1=Moon in hunts)
+        std::uint8_t runtimeBodyId = 0;               // Hunt_Init 004F590B: uint8_t(byte00 + 1)
+        std::uint16_t timeMinutes = 0;                // raw word01 (minutes of day)
+        std::uint32_t timeSeconds = 0;                // timeMinutes * 60
+        std::array<std::uint32_t, 3> rawAngleBits{};  // raw dwords03 (struct +04, +08, +0C)
+        std::array<float, 3> anglesRad{};             // binary32 radians from dwords03 (0 if non-finite)
+        bool anglesFinite = false;                    // true iff all 3 dwords03 decode to finite binary32
+        std::array<std::uint8_t, 3> primaryRgb8{};    // raw bytes0F (struct +14, +15, +16)
+        std::array<float, 3> primaryRgb{};            // bytes0F * (1.0 / 255.0) (004F59A1..004F59BF)
+        std::array<std::uint32_t, 3> rawTailDwords{}; // raw tailDwords00 (struct +1C, +20, +24)
+        std::array<float, 3> tailFloats{};            // binary32 floats from tailDwords00 (0 if non-finite)
+        bool tailFloatsFinite = false;                // true iff all 3 tailDwords00 decode to finite binary32
+        std::array<std::uint8_t, 3> tailRgb8{};       // raw tailBytes0C (struct +28, +29, +2A)
+        std::array<float, 3> tailRgb{};               // tailBytes0C * (1.0 / 255.0) (004F5A3D..004F5A6B)
+        std::uint32_t flags = 0;                      // raw tailDword0F (struct +2C)
+        std::vector<std::string> strings;             // sprite/model paths from Record20::strings
+
+        bool enablesBillboard() const noexcept {
+            return (flags & kZoneTimeLightFlagBillboard) != 0u;
+        }
+        bool allocatesDirectionalLight() const noexcept {
+            return (flags & kZoneTimeLightFlagDirectional) != 0u;
+        }
+    };
+    struct TimeLightTrack {
+        std::uint8_t bodyIndex = 0;                // raw byte00
+        std::uint8_t runtimeBodyId = 0;            // uint8_t(byte00 + 1)
+        std::uint32_t bodyFlags = 0;               // first record's tailDword0F (004DF892)
+        std::int32_t directionalLightSlot = -1;    // 0..N-1 if (bodyFlags & 4), else -1 (004F5D62..004F5D86)
+        std::vector<TimeLightKey> keys;            // chronologically sorted by (timeMinutes, recordIndex)
+        std::vector<std::size_t> fileOrderIndices; // original indices in ZoneMap::records20
+
+        bool allocatesDirectionalLight() const noexcept {
+            return directionalLightSlot >= 0;
+        }
+    };
+    struct TimeLightSample {
+        std::uint8_t bodyIndex = 0;
+        std::uint8_t runtimeBodyId = 0;
+        std::uint32_t bodyFlags = 0;
+        std::int32_t directionalLightSlot = -1;
+        std::int32_t timeOfDaySeconds = 0;               // normalized into [0, 86400)
+        ZoneLightTrigOrder trigOrder = ZoneLightTrigOrder::Unresolved;
+        bool exactKeyMatch = false;                      // true iff query time == prevKey.timeSeconds
+        bool wrappedMidnight = false;                    // true iff bracketing span crosses 86400 -> 0
+        double intervalFraction = 0.0;                   // [0.0, 1.0) chronological fraction prevKey -> nextKey
+        TimeLightKey prevKey{};                          // raw key values and decoded angles at/before query time
+        TimeLightKey nextKey{};                          // raw key values and decoded angles after query time
+        std::optional<ZoneLightDirection> prevDirection; // populated only when trigOrder != Unresolved
+        std::optional<ZoneLightDirection> nextDirection; // populated only when trigOrder != Unresolved
+        std::optional<ZoneLightDirection> direction;     // exact key dir or nlerp; nullopt when Unresolved
+        std::array<float, 3> primaryRgb{};               // exact on exactKeyMatch; linear blend otherwise
+        std::array<float, 3> tailRgb{};                  // exact on exactKeyMatch; linear blend otherwise
+
+        bool allocatesDirectionalLight() const noexcept {
+            return directionalLightSlot >= 0;
+        }
+        bool hasResolvedDirection() const noexcept {
+            return direction.has_value();
+        }
+    };
     struct Crossing { unsigned face, code; double y; };
 
     Zone header;
@@ -98,7 +191,40 @@ struct ZoneMap {
     std::vector<PlayerStart> playerStarts() const;
     // Raw map units. Keep all intersections, including water or stacked layers.
     std::vector<Crossing> surfaces(double x, double z) const;
+    // Decodes Section 20 records in file order without rejecting non-finite raw fields.
+    std::vector<TimeLightKey> timeLightKeys() const;
+    // Groups Section 20 keys by body in Hunt_Init discovery order with chronologically sorted keys.
+    std::vector<TimeLightTrack> timeLightTracks() const;
+    // Samples one body track at timeOfDaySeconds in [0, 86400]. Returns nullopt if absent.
+    // Defaults to ZoneLightTrigOrder::Unresolved (exposes angles and raw key values only).
+    std::optional<TimeLightSample> sampleTimeLight(
+        std::uint8_t bodyIndex,
+        std::int32_t timeOfDaySeconds,
+        ZoneLightTrigOrder trigOrder = ZoneLightTrigOrder::Unresolved) const;
+    // Samples all tracks (or only directional-light tracks when directionalOnly is true).
+    // Returns empty when Section 20 has no matching tracks.
+    std::vector<TimeLightSample> sampleTimeLights(
+        std::int32_t timeOfDaySeconds,
+        ZoneLightTrigOrder trigOrder = ZoneLightTrigOrder::Unresolved,
+        bool directionalOnly = true) const;
 };
+
+// Decodes one Section 20 Record20 into raw and binary32 key fields without assuming trig order.
+ZoneMap::TimeLightKey decodeSection20Key(const ZoneMap::Record20& record,
+                                         std::size_t recordIndex = 0);
+
+// Evaluates Hunt_Init 004F5A72..004F5B4B world-space direction for an explicit trig ordering.
+// Returns std::nullopt when trigOrder is Unresolved or any input angle is non-finite.
+std::optional<ZoneLightDirection> computeSection20Direction(
+    const std::array<float, 3>& anglesRad,
+    ZoneLightTrigOrder trigOrder = ZoneLightTrigOrder::Unresolved);
+
+// Samples a single Section 20 body track at timeOfDaySeconds in [0, 86400].
+// Returns std::nullopt when track.keys is empty. Defaults to ZoneLightTrigOrder::Unresolved.
+std::optional<ZoneMap::TimeLightSample> sampleTimeLightTrack(
+    const ZoneMap::TimeLightTrack& track,
+    std::int32_t timeOfDaySeconds,
+    ZoneLightTrigOrder trigOrder = ZoneLightTrigOrder::Unresolved);
 
 struct StartHeightQuery {
     double first{};        // query +00 when bit 0 of flags is set

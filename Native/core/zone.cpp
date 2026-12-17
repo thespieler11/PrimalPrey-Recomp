@@ -5,6 +5,45 @@
 
 namespace pp {
 namespace {
+constexpr double kInv255 = 1.0 / 255.0; // binary64 0x3F70101010101010 at 005C50A0
+
+bool tryDecodeFiniteBinary32(std::uint32_t bits, float& out) noexcept {
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        out = 0.f;
+        return false;
+    }
+    float value = 0.f;
+    std::memcpy(&value, &bits, sizeof value);
+    if (!std::isfinite(value)) {
+        out = 0.f;
+        return false;
+    }
+    out = value;
+    return true;
+}
+
+bool isValidTrigOrder(ZoneLightTrigOrder order) noexcept {
+    return order == ZoneLightTrigOrder::Unresolved ||
+           order == ZoneLightTrigOrder::Slot80Cos_Slot7cSin ||
+           order == ZoneLightTrigOrder::Slot80Sin_Slot7cCos;
+}
+
+std::uint32_t normalizeTimeOfDaySeconds(std::int32_t timeOfDaySeconds) {
+    require(timeOfDaySeconds >= 0 &&
+            static_cast<std::uint32_t>(timeOfDaySeconds) <= kZoneSecondsPerDay,
+            "zone time of day seconds out of range");
+    const auto sec = static_cast<std::uint32_t>(timeOfDaySeconds);
+    return (sec == kZoneSecondsPerDay) ? 0u : sec;
+}
+
+std::array<float, 3> decodeScaledRgb(const std::array<std::uint8_t, 3>& rgb) noexcept {
+    return {
+        static_cast<float>(static_cast<double>(rgb[0]) * kInv255),
+        static_cast<float>(static_cast<double>(rgb[1]) * kInv255),
+        static_cast<float>(static_cast<double>(rgb[2]) * kInv255),
+    };
+}
+
 float finiteBinary32(Reader& r, const char* msg) {
     const std::uint32_t bits = r.get<std::uint32_t>();
     require((bits & 0x7F800000u) != 0x7F800000u, msg);
@@ -396,5 +435,348 @@ bool applyStartHeight(Point& position, const StartHeightQuery& query) noexcept {
         return true;
     }
     return false;
+}
+
+ZoneMap::TimeLightKey decodeSection20Key(const ZoneMap::Record20& record,
+                                         std::size_t recordIndex) {
+    ZoneMap::TimeLightKey key{};
+    key.recordIndex = recordIndex;
+    key.offset = record.offset;
+    key.bodyIndex = record.byte00;
+    key.runtimeBodyId = static_cast<std::uint8_t>(record.byte00 + 1u);
+    key.timeMinutes = record.word01;
+    key.timeSeconds = static_cast<std::uint32_t>(record.word01) * kZoneSecondsPerMinute;
+    key.rawAngleBits = record.dwords03;
+    key.anglesFinite = true;
+    for (std::size_t i = 0u; i < 3u; ++i) {
+        if (!tryDecodeFiniteBinary32(record.dwords03[i], key.anglesRad[i])) {
+            key.anglesFinite = false;
+        }
+    }
+    key.primaryRgb8 = record.bytes0F;
+    key.primaryRgb = decodeScaledRgb(record.bytes0F);
+    key.rawTailDwords = record.tailDwords00;
+    key.tailFloatsFinite = true;
+    for (std::size_t i = 0u; i < 3u; ++i) {
+        if (!tryDecodeFiniteBinary32(record.tailDwords00[i], key.tailFloats[i])) {
+            key.tailFloatsFinite = false;
+        }
+    }
+    key.tailRgb8 = record.tailBytes0C;
+    key.tailRgb = decodeScaledRgb(record.tailBytes0C);
+    key.flags = record.tailDword0F;
+    key.strings = record.strings;
+    return key;
+}
+
+std::optional<ZoneLightDirection> computeSection20Direction(
+    const std::array<float, 3>& anglesRad,
+    ZoneLightTrigOrder trigOrder) {
+    require(isValidTrigOrder(trigOrder), "invalid section 20 trig order");
+    if (trigOrder == ZoneLightTrigOrder::Unresolved) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(anglesRad[0]) || !std::isfinite(anglesRad[1]) ||
+        !std::isfinite(anglesRad[2])) {
+        return std::nullopt;
+    }
+
+    const double a0 = static_cast<double>(anglesRad[0]);
+    const double a1 = static_cast<double>(anglesRad[1]);
+    const double a2 = static_cast<double>(anglesRad[2]);
+    double g0 = 0.0, h0 = 0.0;
+    double g1 = 0.0, h1 = 0.0;
+    double g2 = 0.0, h2 = 0.0;
+    if (trigOrder == ZoneLightTrigOrder::Slot80Cos_Slot7cSin) {
+        g0 = std::cos(a0);
+        h0 = std::sin(a0);
+        g1 = std::cos(a1);
+        h1 = std::sin(a1);
+        g2 = std::cos(a2);
+        h2 = std::sin(a2);
+    } else {
+        g0 = std::sin(a0);
+        h0 = std::cos(a0);
+        g1 = std::sin(a1);
+        h1 = std::cos(a1);
+        g2 = std::sin(a2);
+        h2 = std::cos(a2);
+    }
+
+    // Hunt_Init 004F5A72..004F5B4B:
+    //   Y = (-f80(a0)) * f80(a1)
+    //   X = (-f80(a0) * f7c(a1)) * f80(a2) - (-f7c(a0)) * f7c(a2)
+    //   Z = (-f80(a0) * f7c(a1)) * f7c(a2) + (-f7c(a0)) * f80(a2)
+    const double negG0 = -g0;
+    const double negH0 = -h0;
+    const double y = negG0 * g1;
+    const double t = negG0 * h1;
+    const double x = t * g2 - negH0 * h2;
+    const double z = t * h2 + negH0 * g2;
+
+    const float fx = static_cast<float>(x);
+    const float fy = static_cast<float>(y);
+    const float fz = static_cast<float>(z);
+    if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(fz)) {
+        return std::nullopt;
+    }
+    return ZoneLightDirection{Point{fx, fy, fz}, Point{-fx, -fy, -fz}};
+}
+
+std::vector<ZoneMap::TimeLightKey> ZoneMap::timeLightKeys() const {
+    std::vector<TimeLightKey> keys;
+    keys.reserve(records20.size());
+    for (std::size_t i = 0u; i < records20.size(); ++i) {
+        keys.push_back(decodeSection20Key(records20[i], i));
+    }
+    return keys;
+}
+
+std::vector<ZoneMap::TimeLightTrack> ZoneMap::timeLightTracks() const {
+    // Grouping and slot assignment follow Hunt_Init 004F5B4B..004F5BA4, 004DF7E0,
+    // and 004F5D59..004F5D86: bodies are discovered in record order, bodyFlags comes
+    // from the first record for that body, and bit 2 allocates sequential slots.
+    std::vector<TimeLightTrack> tracks;
+    for (std::size_t i = 0u; i < records20.size(); ++i) {
+        TimeLightKey key = decodeSection20Key(records20[i], i);
+        std::size_t trackIndex = tracks.size();
+        for (std::size_t t = 0u; t < tracks.size(); ++t) {
+            if (tracks[t].runtimeBodyId == key.runtimeBodyId) {
+                trackIndex = t;
+                break;
+            }
+        }
+        if (trackIndex == tracks.size()) {
+            TimeLightTrack track{};
+            track.bodyIndex = key.bodyIndex;
+            track.runtimeBodyId = key.runtimeBodyId;
+            track.bodyFlags = key.flags;
+            track.directionalLightSlot = -1;
+            tracks.push_back(std::move(track));
+        }
+        tracks[trackIndex].fileOrderIndices.push_back(i);
+        tracks[trackIndex].keys.push_back(std::move(key));
+    }
+
+    std::int32_t nextSlot = 0;
+    for (auto& track : tracks) {
+        if ((track.bodyFlags & kZoneTimeLightFlagDirectional) != 0u) {
+            track.directionalLightSlot = nextSlot++;
+        }
+        std::sort(track.keys.begin(), track.keys.end(),
+                  [](const TimeLightKey& a, const TimeLightKey& b) {
+                      if (a.timeMinutes != b.timeMinutes) {
+                          return a.timeMinutes < b.timeMinutes;
+                      }
+                      return a.recordIndex < b.recordIndex;
+                  });
+    }
+    return tracks;
+}
+
+std::optional<ZoneMap::TimeLightSample> sampleTimeLightTrack(
+    const ZoneMap::TimeLightTrack& track,
+    std::int32_t timeOfDaySeconds,
+    ZoneLightTrigOrder trigOrder) {
+    require(isValidTrigOrder(trigOrder), "invalid section 20 trig order");
+    const std::uint32_t querySeconds = normalizeTimeOfDaySeconds(timeOfDaySeconds);
+    if (track.keys.empty()) {
+        return std::nullopt;
+    }
+
+    std::vector<std::size_t> order(track.keys.size());
+    for (std::size_t i = 0u; i < track.keys.size(); ++i) {
+        const auto& key = track.keys[i];
+        require(key.timeMinutes < kZoneMinutesPerDay,
+                "zone section 20 key minute out of day range");
+        const std::uint32_t expectedSeconds =
+            static_cast<std::uint32_t>(key.timeMinutes) * kZoneSecondsPerMinute;
+        require(key.timeSeconds == expectedSeconds,
+                "zone section 20 key seconds mismatch");
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t lhs, std::size_t rhs) {
+        const auto& a = track.keys[lhs];
+        const auto& b = track.keys[rhs];
+        if (a.timeMinutes != b.timeMinutes) {
+            return a.timeMinutes < b.timeMinutes;
+        }
+        if (a.recordIndex != b.recordIndex) {
+            return a.recordIndex < b.recordIndex;
+        }
+        return lhs < rhs;
+    });
+
+    ZoneMap::TimeLightSample sample{};
+    sample.bodyIndex = track.bodyIndex;
+    sample.runtimeBodyId = track.runtimeBodyId;
+    sample.bodyFlags = track.bodyFlags;
+    sample.directionalLightSlot = track.directionalLightSlot;
+    sample.timeOfDaySeconds = static_cast<std::int32_t>(querySeconds);
+    sample.trigOrder = trigOrder;
+
+    // 1. Exact timestamp match (deterministic first key in sorted order on duplicate times).
+    std::size_t exactPos = order.size();
+    for (std::size_t i = 0u; i < order.size(); ++i) {
+        if (track.keys[order[i]].timeSeconds == querySeconds) {
+            exactPos = i;
+            break;
+        }
+    }
+
+    if (exactPos < order.size()) {
+        sample.exactKeyMatch = true;
+        sample.wrappedMidnight = false;
+        sample.intervalFraction = 0.0;
+        sample.prevKey = track.keys[order[exactPos]];
+        sample.nextKey = sample.prevKey;
+    } else if (order.size() == 1u) {
+        sample.exactKeyMatch = false;
+        sample.wrappedMidnight = true;
+        sample.intervalFraction = 0.0;
+        sample.prevKey = track.keys[order[0]];
+        sample.nextKey = sample.prevKey;
+    } else {
+        std::size_t prevPos = order.size();
+        std::size_t nextPos = order.size();
+        for (std::size_t i = 0u; i < order.size(); ++i) {
+            const std::uint32_t keySec = track.keys[order[i]].timeSeconds;
+            if (keySec < querySeconds) {
+                prevPos = i;
+            } else if (keySec > querySeconds && nextPos == order.size()) {
+                nextPos = i;
+            }
+        }
+        if (prevPos < order.size() && nextPos < order.size()) {
+            sample.prevKey = track.keys[order[prevPos]];
+            sample.nextKey = track.keys[order[nextPos]];
+            const std::uint32_t span = sample.nextKey.timeSeconds - sample.prevKey.timeSeconds;
+            const std::uint32_t elapsed = querySeconds - sample.prevKey.timeSeconds;
+            sample.exactKeyMatch = false;
+            sample.wrappedMidnight = false;
+            sample.intervalFraction =
+                static_cast<double>(elapsed) / static_cast<double>(span);
+        } else {
+            sample.prevKey = track.keys[order.back()];
+            sample.nextKey = track.keys[order.front()];
+            sample.exactKeyMatch = false;
+            sample.wrappedMidnight = true;
+            if (sample.prevKey.timeSeconds == sample.nextKey.timeSeconds) {
+                const std::uint32_t elapsed = (querySeconds > sample.prevKey.timeSeconds)
+                    ? (querySeconds - sample.prevKey.timeSeconds)
+                    : ((kZoneSecondsPerDay - sample.prevKey.timeSeconds) + querySeconds);
+                sample.intervalFraction =
+                    static_cast<double>(elapsed) / static_cast<double>(kZoneSecondsPerDay);
+            } else {
+                const std::uint32_t span =
+                    (kZoneSecondsPerDay - sample.prevKey.timeSeconds) +
+                    sample.nextKey.timeSeconds;
+                const std::uint32_t elapsed = (querySeconds > sample.prevKey.timeSeconds)
+                    ? (querySeconds - sample.prevKey.timeSeconds)
+                    : ((kZoneSecondsPerDay - sample.prevKey.timeSeconds) + querySeconds);
+                sample.intervalFraction =
+                    static_cast<double>(elapsed) / static_cast<double>(span);
+            }
+        }
+    }
+
+    if (sample.exactKeyMatch || sample.intervalFraction == 0.0) {
+        sample.primaryRgb = sample.prevKey.primaryRgb;
+        sample.tailRgb = sample.prevKey.tailRgb;
+    } else {
+        const double f = sample.intervalFraction;
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            sample.primaryRgb[c] = static_cast<float>(
+                static_cast<double>(sample.prevKey.primaryRgb[c]) +
+                (static_cast<double>(sample.nextKey.primaryRgb[c]) -
+                 static_cast<double>(sample.prevKey.primaryRgb[c])) * f);
+            sample.tailRgb[c] = static_cast<float>(
+                static_cast<double>(sample.prevKey.tailRgb[c]) +
+                (static_cast<double>(sample.nextKey.tailRgb[c]) -
+                 static_cast<double>(sample.prevKey.tailRgb[c])) * f);
+        }
+    }
+
+    if (trigOrder != ZoneLightTrigOrder::Unresolved) {
+        if (sample.prevKey.anglesFinite) {
+            sample.prevDirection =
+                computeSection20Direction(sample.prevKey.anglesRad, trigOrder);
+        }
+        if (sample.exactKeyMatch) {
+            sample.nextDirection = sample.prevDirection;
+            sample.direction = sample.prevDirection;
+        } else {
+            if (sample.nextKey.anglesFinite) {
+                sample.nextDirection =
+                    computeSection20Direction(sample.nextKey.anglesRad, trigOrder);
+            }
+            if (sample.intervalFraction == 0.0) {
+                sample.direction = sample.prevDirection;
+            } else if (sample.prevDirection.has_value() && sample.nextDirection.has_value()) {
+                const double f = sample.intervalFraction;
+                const double oneMinusF = 1.0 - f;
+                const double rx =
+                    oneMinusF * static_cast<double>(sample.prevDirection->rayDirection.x) +
+                    f * static_cast<double>(sample.nextDirection->rayDirection.x);
+                const double ry =
+                    oneMinusF * static_cast<double>(sample.prevDirection->rayDirection.y) +
+                    f * static_cast<double>(sample.nextDirection->rayDirection.y);
+                const double rz =
+                    oneMinusF * static_cast<double>(sample.prevDirection->rayDirection.z) +
+                    f * static_cast<double>(sample.nextDirection->rayDirection.z);
+                const double lenSq = rx * rx + ry * ry + rz * rz;
+                if (std::isfinite(lenSq) && lenSq > 1e-12) {
+                    const double invLen = 1.0 / std::sqrt(lenSq);
+                    const float fx = static_cast<float>(rx * invLen);
+                    const float fy = static_cast<float>(ry * invLen);
+                    const float fz = static_cast<float>(rz * invLen);
+                    if (std::isfinite(fx) && std::isfinite(fy) && std::isfinite(fz)) {
+                        sample.direction = ZoneLightDirection{
+                            Point{fx, fy, fz},
+                            Point{-fx, -fy, -fz},
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    return sample;
+}
+
+std::optional<ZoneMap::TimeLightSample> ZoneMap::sampleTimeLight(
+    std::uint8_t bodyIndex,
+    std::int32_t timeOfDaySeconds,
+    ZoneLightTrigOrder trigOrder) const {
+    require(isValidTrigOrder(trigOrder), "invalid section 20 trig order");
+    (void)normalizeTimeOfDaySeconds(timeOfDaySeconds);
+    const auto tracks = timeLightTracks();
+    for (const auto& track : tracks) {
+        if (track.bodyIndex == bodyIndex) {
+            return sampleTimeLightTrack(track, timeOfDaySeconds, trigOrder);
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<ZoneMap::TimeLightSample> ZoneMap::sampleTimeLights(
+    std::int32_t timeOfDaySeconds,
+    ZoneLightTrigOrder trigOrder,
+    bool directionalOnly) const {
+    require(isValidTrigOrder(trigOrder), "invalid section 20 trig order");
+    (void)normalizeTimeOfDaySeconds(timeOfDaySeconds);
+    const auto tracks = timeLightTracks();
+    std::vector<TimeLightSample> samples;
+    samples.reserve(tracks.size());
+    for (const auto& track : tracks) {
+        if (directionalOnly && !track.allocatesDirectionalLight()) {
+            continue;
+        }
+        auto sampled = sampleTimeLightTrack(track, timeOfDaySeconds, trigOrder);
+        if (sampled.has_value()) {
+            samples.push_back(std::move(*sampled));
+        }
+    }
+    return samples;
 }
 } // namespace pp
