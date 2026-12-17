@@ -1,5 +1,18 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Offline Straight-Outward Preference & 22° Fallback (`zone_capture.cpp`; DIAGNOSTIC ONLY)
+Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2139-x64-build,2141-x64-build,2142-x64-test,20521-20524-x64-still,2143-x64-build,2144-x64-test,20531-20534-x64-still}.run` (all 13 `NOT_GAMING`, `ACQUIRED`, `RELEASED`; `2139` `Exit=1`, other 12 `Exit=0`).
+- **Commands (`<p>` in `{2052,2053}`; suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**
+  - `2139`, `2141`, `2143` build: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`
+  - `2142`, `2144` CTest: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+  - `20521`–`20524`, `20531`–`20534` stills: `"H:\PP-scratch\native\verify-1215\x64\Release\PreyZoneCapture.exe" "H:\PP-scratch\native\verify-1215\corpus\zones\cretaceous<z>.zon" "H:\PP-scratch\native\verify-1215\stx" "H:\PP-scratch\native\verify-1215\corpus\catalog\Dino.cat" "H:\PP-scratch\native\captures\fog<p>-terrain<z>-<m>.png" --scope "H:\PP-scratch\native\verify-1215\scope.txt" --fog-view <m>`
+- **Verified:** Build `2139` failed (`Exit=1`, `1.9s`) on `C2975` (`std::array` non-constant `_Size` in `Native/renderer/zone_capture.cpp:3381,3382,3496`), then fixed. First passing pass (`2141` build `4.59s`, `2142` CTest `0.92s` `52/52` in `0.84s` real excluding `installed_assets`, incl. `11/11` WARP; stills `20521`–`20524` `0.68s`/`0.72s`/`0.63s`/`0.72s`) exited `0` (`RELEASED`) with blank `edge` (`0.00%` depth coverage, `0/921600`, `open_outward_fallback`, `0°` yaw) and `63.94%` `interior` (`589244/921600`). Final pass (`2143` build `4.66s`, `2144` CTest `0.8s` `52/52` in `0.73s` real excluding `installed_assets`, incl. `11/11` WARP; stills `20531`–`20534` `0.8s`/`0.65s`/`0.71s`/`0.65s`) exited `0` (`RELEASED`) using offline straight-outward preference with `22°` fallback on both `terrain13` and `terrain24` (`oblique_outward_fallback`, `heading_yaw_deg=22.0000`, `heading_outward_dot=0.9272`, `edge_index=109`), giving `7.88%` `edge` depth (`72584/921600`) and `63.94%` `interior` depth (`589244/921600`).
+- **Not verified:** Diagnostic only; no real collision or original values confirmed; no PNG visual inspection; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Usage `91%` recorded from Codex handoff; all 13 `.run` logs, `2139-x64-build.out`, `2142`/`2144-x64-test.out`, and `20521`–`20524`/`20531`–`20534-x64-still.out` read directly without running commands, reading `.err` logs, reading `zone_capture.cpp`, or inspecting PNGs.
+- **Next:** Confirm real collision and original values.
+
+---
+
 ## 2026-12-16 Depth-Scaled Illustrative Perimeter Fade (`scene_shaders.hpp`; DIAGNOSTIC ONLY)
 Usage **91%** to **91%**. Logs: `H:\PP-scratch\native\verify-1215\{2137-x64-build,2138-x64-test,20511-20514-x64-still}.run` (all 6 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
 - **Commands (suffixes `1..4` `<z>,<m>` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`):**
