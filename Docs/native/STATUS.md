@@ -1,5 +1,18 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Oblique Still Camera & Capture Runs (`f34ac05`, `a43a5c5`, `zone_capture.cpp`; DIAGNOSTIC ONLY)
+Usage **91%** to **91%**; parallel Neon `211717` / `211720` (reviews) and `211854` (camera). Logs: `H:\PP-scratch\native\verify-1215\{2117-2122-x64-{build,test},20461-20464-x64-still,20471-20474-x64-still,20481-20484-x64-still}.run` (all 18 `NOT_GAMING`, `ACQUIRED`, `RELEASED`, `Exit=0`).
+- **Commands (`V`=`H:\PP-scratch\native\verify-1215`, `Vf`=`H:/PP-scratch/native/verify-1215`, `C`=`H:\PP-scratch\native\captures`; `<p>` in `{2046,2047,2048}`, `<z>` in `{13,24}`, `<m>` in `{edge,interior}`):**
+  - `bld`: `"C:\Program Files\CMake\bin\cmake.exe" --build <Vf>/x64 --config Release -j 8 -- /nodeReuse:false`
+  - `tst`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir <Vf>/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`
+  - `still(<p>,<z>,<m>)`: `"<V>\x64\Release\PreyZoneCapture.exe" "<V>\corpus\zones\cretaceous<z>.zon" "<V>\stx" "<V>\corpus\catalog\Dino.cat" "<C>\fog<p>-terrain<z>-<m>.png" --scope "<V>\scope.txt" --fog-view <m>` (suffixes `1..4` = `(13,edge)`, `(13,interior)`, `(24,edge)`, `(24,interior)`).
+- **Verified:** All 3 x64 Release build/CTest pairs and 12 diagnostic still runs exited `0` (`RELEASED`): `f34ac05` (`2117` `bld` `4.34s`, `2118` `tst` `0.81s` `52/52`, `20461`-`20464` `fog2046` `0.72/0.71/0.67/0.7s`); `a43a5c5` (`2119` `bld` `4.38s`, `2120` `tst` `0.89s` `52/52`, `20471`-`20474` `fog2047` `0.72/0.76/0.62/0.7s`); oblique still camera in `Native/renderer/zone_capture.cpp` (`2121` `bld` `4.32s`, `2122` `tst` `0.82s` `52/52`, `20481`-`20484` `fog2048` `0.72/0.7/0.68/0.71s`). Diagnostic findings: `fog2046` and `fog2047` are identical with zero coverage on `edge`; `fog2048` `edge` has `30.87%` depth coverage, still very pale, `78°` off normal with positive outward dot `0.2079`.
+- **Not verified:** Diagnostic stills only; no verified original fog or collision parity; no wall-source validation; no `installed_assets`, Win32, Debug, or visual/original parity.
+- **Assumptions:** Exact commands, exit codes, elapsed times, and `NOT_GAMING`/`ACQUIRED`/`RELEASED` states read directly from the 18 `.run` logs; commit mapping (`f34ac05`, `a43a5c5`, `Native/renderer/zone_capture.cpp` oblique still camera), `52/52` CTest counts, diagnostic image/depth metrics (`fog2046`=`fog2047` zero edge coverage; `fog2048` `30.87%` depth coverage, very pale, `78°` off normal, dot `0.2079`), Neon `211717`/`211720`/`211854` attribution, and usage `91%` to `91%` recorded from Codex handoff without running commands, reading `.out`/`.err` logs, or inspecting PNGs.
+- **Next:** Validate wall source.
+
+---
+
 ## 2026-12-16 Offline PNG Eye-Height Wall Coverage (94f8002)
 Usage **91%** to **91%**; parallel Neon `210054` (scratch text logs: no verified numeric ranges) and `210057` (camera changes). Logs: `H:\PP-scratch\native\verify-1215\{2115-x64-build,2116-x64-test}.run` (both `NOT_GAMING`, `ACQUIRED`, `RELEASED`).
 - **Verified:** `94f8002` (`Native/renderer/zone_capture.cpp`, offline PNG eye-height wall coverage), x64 Release build (`2115`: `"C:\Program Files\CMake\bin\cmake.exe" --build H:/PP-scratch/native/verify-1215/x64 --config Release -j 8 -- /nodeReuse:false`, `Exit=0`, `4.46s`, `RELEASED`) and CTest excluding `installed_assets` (`2116`: `"C:\Program Files\CMake\bin\ctest.exe" --test-dir H:/PP-scratch/native/verify-1215/x64 -C Release -j 8 -E "^installed_assets$" --no-tests=error --output-on-failure -V`, `Exit=0`, `0.87s`, `52/52` passed, `RELEASED`).

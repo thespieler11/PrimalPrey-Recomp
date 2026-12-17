@@ -77,7 +77,8 @@ constexpr double kIllustrativeCustomEndRatio = 1.45;
 constexpr double kIllustrativeCustomFarRatio = 2.00;
 constexpr double kFogViewFovYDeg = 55.0;
 constexpr double kInteriorPitchDownDeg = 4.0;
-constexpr double kEdgePitchDownDeg = 4.0;
+constexpr double kEdgePitchDownDeg = 10.0;
+constexpr double kEdgeObliqueYawDeg = 78.0;
 constexpr double kMinUsableHorizonY = 0.15;
 constexpr double kMaxUsableHorizonY = 0.85;
 // Modest soft-shoulder daylight lift applied to STX albedo in --fog-view modes only
@@ -2443,6 +2444,11 @@ struct BoundaryWallEdgeInfo {
     double verifiedInwardProbeZ = 0.0;
     double groundY = 0.0;
     double eyeY = 0.0;
+    double headingX = 0.0;
+    double headingZ = 1.0;
+    double headingYawOffNormalDeg = 0.0;
+    double headingOutwardDot = 1.0;
+    double pitchDownDeg = kEdgePitchDownDeg;
     EdgeWallBackingKind backingKind = EdgeWallBackingKind::GroundOutlineApproximation;
     bool realWallBacked = false;
     std::size_t meshVerticalWallFaces = 0u;
@@ -3364,6 +3370,209 @@ BoundaryWallEdgeInfo selectBoundaryWallEdge(const std::vector<pp::BoundaryPoint2
     throw std::runtime_error(oss.str());
 }
 
+struct EdgeObliqueFraming {
+    double viewDirX = 0.0;
+    double viewDirZ = 1.0;
+    double pitchDownDeg = kEdgePitchDownDeg;
+};
+
+// Offline static-PNG edge-view framing helper: keeps the exact boundary-contact eye and
+// policy/fog/far-clip unchanged, while turning obliquely off the outward normal (positive
+// outward dot) and pitching downward so inward terrain is visible alongside the fog wall.
+EdgeObliqueFraming chooseEdgeObliqueFraming(const pp::BoundaryFogPolicy& policy,
+                                            const pp::BoundaryViewFogResult& viewFog,
+                                            const pp::ZoneMap& zoneMap,
+                                            const std::vector<bool>& visibleFaceMask,
+                                            const std::vector<std::uint32_t>& visibleFaces,
+                                            const TerrainBounds& bounds,
+                                            const VisibleFaceXzBounds& visibleXzBounds,
+                                            pp::BoundaryPoint2D camXZ,
+                                            double eyeY,
+                                            double outX,
+                                            double outZ,
+                                            double nearPlane,
+                                            double farPlane,
+                                            double aspect,
+                                            double fovYRad) {
+    const double yawRad = kEdgeObliqueYawDeg * kPi / 180.0;
+    const double cosYaw = std::cos(yawRad);
+    const double sinYaw = std::sin(yawRad);
+
+    auto makeSideDir = [&](double sideSign) noexcept -> std::pair<double, double> {
+        // Right tangent when facing outward N=(outX,outZ) is R_out=(outZ,-outX).
+        // Rotating toward +R_out places inward terrain on the right side of the frame;
+        // rotating toward -R_out places inward terrain on the left side of the frame.
+        const double rawX = outX * cosYaw + sideSign * outZ * sinYaw;
+        const double rawZ = outZ * cosYaw - sideSign * outX * sinYaw;
+        const double len = std::hypot(rawX, rawZ);
+        if (std::isfinite(len) && len > 1e-12) {
+            return {rawX / len, rawZ / len};
+        }
+        return {outX, outZ};
+    };
+
+    const auto defaultDir = makeSideDir(1.0);
+    EdgeObliqueFraming best{defaultDir.first, defaultDir.second, kEdgePitchDownDeg};
+
+    const double safeAspect = (std::isfinite(aspect) && aspect > 0.1) ? aspect : (16.0 / 9.0);
+    const double halfFovXRad = std::atan(std::tan(0.5 * fovYRad) * safeAspect);
+    const double boundaryAngleRad = 0.5 * kPi - yawRad;
+    if (!std::isfinite(halfFovXRad) || !(halfFovXRad > boundaryAngleRad + 1e-4)) {
+        return best;
+    }
+
+    const double camX = static_cast<double>(camXZ.x);
+    const double camZ = static_cast<double>(camXZ.y);
+    const double fogEnd = static_cast<double>(viewFog.fog.end);
+    const double minProbeR = std::max(nearPlane * 1.5, 0.12 * fogEnd);
+    const double maxProbeR = std::max(minProbeR, std::min(farPlane * 0.95, 1.25 * fogEnd));
+
+    struct PitchCandidate {
+        double pitchDownDeg = kEdgePitchDownDeg;
+        double comfortWeight = 1.0;
+    };
+    static constexpr std::array<PitchCandidate, 4> kPitchCandidates = {{
+        {kEdgePitchDownDeg, 1.00},
+        {14.0, 0.96},
+        {18.0, 0.90},
+        {7.0, 0.96},
+    }};
+
+    struct SurfaceProbe {
+        pp::Point point{};
+        float wallOpacity = 1.f;
+    };
+
+    constexpr int kAngleSamples = 6;
+    constexpr int kDistSamples = 8;
+    const double angleSpan = halfFovXRad - boundaryAngleRad;
+
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians = static_cast<float>(fovYRad);
+    persp.aspectRatio = static_cast<float>(aspect);
+    persp.nearPlane = static_cast<float>(nearPlane);
+    persp.farPlane = viewFog.farClip;
+    persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    bool haveBest = false;
+    double bestScore = -1.0;
+
+    for (double sideSign : {1.0, -1.0}) {
+        const auto [dirX, dirZ] = makeSideDir(sideSign);
+        // Unit horizontal vector perpendicular to (dirX, dirZ) pointing into the interior (-N).
+        const double tx = sideSign * outZ;
+        const double tz = -sideSign * outX;
+        const double inPerpX = -sinYaw * outX + cosYaw * tx;
+        const double inPerpZ = -sinYaw * outZ + cosYaw * tz;
+
+        std::vector<SurfaceProbe> probes;
+        probes.reserve(static_cast<std::size_t>(kAngleSamples * kDistSamples));
+
+        for (int ia = 0; ia < kAngleSamples; ++ia) {
+            const double fa = (kAngleSamples > 1)
+                ? (static_cast<double>(ia) / static_cast<double>(kAngleSamples - 1))
+                : 0.5;
+            const double gamma = boundaryAngleRad + (0.10 + 0.85 * fa) * angleSpan;
+            const double rayX = std::cos(gamma) * dirX + std::sin(gamma) * inPerpX;
+            const double rayZ = std::cos(gamma) * dirZ + std::sin(gamma) * inPerpZ;
+
+            for (int id = 0; id < kDistSamples; ++id) {
+                const double fd = (kDistSamples > 1)
+                    ? (static_cast<double>(id) / static_cast<double>(kDistSamples - 1))
+                    : 0.5;
+                const double r = minProbeR + fd * (maxProbeR - minProbeR);
+                const double px = camX + r * rayX;
+                const double pz = camZ + r * rayZ;
+                const float fpx = static_cast<float>(px);
+                const float fpz = static_cast<float>(pz);
+                if (!std::isfinite(fpx) || !std::isfinite(fpz)) {
+                    continue;
+                }
+                const pp::BoundaryWallSample wall =
+                    policy.evaluateWallOpacity(pp::BoundaryPoint2D{fpx, fpz});
+                if (wall.region != pp::BoundaryRegion::Interior) {
+                    continue;
+                }
+                const TerrainSurfaceSample surf = sampleTerrainSurface(
+                    zoneMap, visibleFaceMask, visibleFaces, bounds, px, pz, &visibleXzBounds, false);
+                if (!surf.hasFace || !std::isfinite(surf.y) ||
+                    !std::isfinite(static_cast<float>(surf.y))) {
+                    continue;
+                }
+                probes.push_back(SurfaceProbe{
+                    pp::Point{fpx, static_cast<float>(surf.y), fpz},
+                    wall.opacity,
+                });
+            }
+        }
+
+        if (probes.empty()) {
+            continue;
+        }
+
+        for (const PitchCandidate& pitchCand : kPitchCandidates) {
+            const double pitchRad = pitchCand.pitchDownDeg * kPi / 180.0;
+            const double horizonY = 0.5 + 0.5 * std::tan(-pitchRad) / std::tan(0.5 * fovYRad);
+            if (!std::isfinite(horizonY) ||
+                horizonY < kMinUsableHorizonY || horizonY > kMaxUsableHorizonY) {
+                continue;
+            }
+            const double cosP = std::cos(pitchRad);
+            const double sinP = std::sin(pitchRad);
+            const Vec3d lookDir = normalize3(
+                Vec3d{dirX * cosP, -sinP, dirZ * cosP},
+                Vec3d{dirX, -0.17, dirZ});
+
+            pp::CameraPose pose{};
+            pose.eye = pp::Point{camXZ.x, static_cast<float>(eyeY), camXZ.y};
+            pose.lookDirection = pp::Point{
+                static_cast<float>(lookDir.x),
+                static_cast<float>(lookDir.y),
+                static_cast<float>(lookDir.z),
+            };
+            pose.up = pp::Point{0.f, 1.f, 0.f};
+            pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+            pp::CameraMatrices mats{};
+            try {
+                mats = pp::buildCameraMatrices(pose, persp);
+            } catch (const std::exception&) {
+                continue;
+            }
+
+            double visScore = 0.0;
+            std::size_t inFrustumCount = 0u;
+            for (const SurfaceProbe& probe : probes) {
+                const pp::ClipPoint clip = pp::transformToClip(probe.point, mats.viewProjection);
+                if (!pp::isInsideClipVolume(clip)) {
+                    continue;
+                }
+                ++inFrustumCount;
+                const pp::Point ndc = pp::perspectiveDivide(clip);
+                const double yMargin = std::max(
+                    0.0, std::min(1.0, (1.0 - std::abs(static_cast<double>(ndc.y))) / 0.25));
+                const double yWeight = 0.5 + 0.5 * yMargin;
+                const float distFog = pp::evaluateLinearFogOpacity(viewFog.fog, clip.w);
+                const float combinedFog = pp::combineBoundaryFogOpacity(distFog, probe.wallOpacity);
+                const double vis = std::max(0.0, 1.0 - static_cast<double>(combinedFog));
+                visScore += (vis + 0.02) * yWeight;
+            }
+
+            if (inFrustumCount == 0u) {
+                continue;
+            }
+            const double totalScore = visScore * pitchCand.comfortWeight;
+            if (!haveBest || totalScore > bestScore) {
+                haveBest = true;
+                bestScore = totalScore;
+                best = EdgeObliqueFraming{dirX, dirZ, pitchCand.pitchDownDeg};
+            }
+        }
+    }
+
+    return best;
+}
+
 FogViewState buildFogViewSetup(FogViewMode mode,
                                const pp::ZoneMap& zoneMap,
                                const pp::MeshBoundary& meshBoundary,
@@ -3398,7 +3607,7 @@ FogViewState buildFogViewSetup(FogViewMode mode,
 
     pp::BoundaryFogPolicy policy(std::move(boundaryPolygon), viewConfig, wallFadeWidth);
 
-    const double pitchDownDeg = (mode == FogViewMode::Edge)
+    double pitchDownDeg = (mode == FogViewMode::Edge)
         ? kEdgePitchDownDeg
         : kInteriorPitchDownDeg;
     const double aspect = static_cast<double>(width) / static_cast<double>(height);
@@ -3406,6 +3615,8 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     pp::BoundaryPoint2D camXZ = anchor.deepestPoint;
     double viewDirX = anchor.outwardDirX;
     double viewDirZ = anchor.outwardDirZ;
+    double edgeOutwardX = 0.0;
+    double edgeOutwardZ = 1.0;
     double boundaryHitX = static_cast<double>(anchor.closestBoundary.x);
     double boundaryHitZ = static_cast<double>(anchor.closestBoundary.y);
     std::optional<BoundaryWallEdgeInfo> wallEdge;
@@ -3420,8 +3631,10 @@ FogViewState buildFogViewSetup(FogViewMode mode,
         const double rawOutLen = std::hypot(rawOutX, rawOutZ);
         pp::require(std::isfinite(rawOutLen) && rawOutLen > 0.0,
                     "pp::boundaryWallCamera returned degenerate outward normal");
-        viewDirX = rawOutX / rawOutLen;
-        viewDirZ = rawOutZ / rawOutLen;
+        edgeOutwardX = rawOutX / rawOutLen;
+        edgeOutwardZ = rawOutZ / rawOutLen;
+        viewDirX = edgeOutwardX;
+        viewDirZ = edgeOutwardZ;
         boundaryHitX = static_cast<double>(camXZ.x);
         boundaryHitZ = static_cast<double>(camXZ.y);
     }
@@ -3485,6 +3698,26 @@ FogViewState buildFogViewSetup(FogViewMode mode,
                 "fog-view camera eye height is non-finite");
     const double actualEyeOffset = eyeY - groundY;
 
+    const double fovY = kFogViewFovYDeg * kPi / 180.0;
+    const double farPlane = (mode == FogViewMode::Edge)
+        ? static_cast<double>(viewFog.farClip)
+        : std::max(
+              static_cast<double>(viewFog.farClip) * 1.05,
+              static_cast<double>(std::nextafter(viewFog.farClip, std::numeric_limits<float>::infinity())));
+    const double nearPlane = std::max(
+        farPlane * 1e-4,
+        std::min(farPlane * 0.01, std::min(0.20 * actualEyeOffset, 0.005 * anchor.inradius)));
+
+    if (mode == FogViewMode::Edge) {
+        const EdgeObliqueFraming framing = chooseEdgeObliqueFraming(
+            policy, viewFog, zoneMap, visibleFaceMask, meshBoundary.visibleFaces,
+            bounds, visibleXzBounds, camXZ, eyeY, edgeOutwardX, edgeOutwardZ,
+            nearPlane, farPlane, aspect, fovY);
+        viewDirX = framing.viewDirX;
+        viewDirZ = framing.viewDirZ;
+        pitchDownDeg = framing.pitchDownDeg;
+    }
+
     const double pitchRad = pitchDownDeg * kPi / 180.0;
     const double cosPitch = std::cos(pitchRad);
     const double sinPitch = std::sin(pitchRad);
@@ -3497,22 +3730,12 @@ FogViewState buildFogViewSetup(FogViewMode mode,
         azimuthDeg += 360.0;
     }
 
-    const double fovY = kFogViewFovYDeg * kPi / 180.0;
     const double pitchUpRadiansD = -pitchRad;
     const double horizonYD = 0.5 + 0.5 * std::tan(pitchUpRadiansD) / std::tan(0.5 * fovY);
     pp::require(std::isfinite(horizonYD) &&
                 horizonYD >= kMinUsableHorizonY &&
                 horizonYD <= kMaxUsableHorizonY,
                 "fog-view projected horizon is outside usable viewport band");
-
-    const double farPlane = (mode == FogViewMode::Edge)
-        ? static_cast<double>(viewFog.farClip)
-        : std::max(
-              static_cast<double>(viewFog.farClip) * 1.05,
-              static_cast<double>(std::nextafter(viewFog.farClip, std::numeric_limits<float>::infinity())));
-    const double nearPlane = std::max(
-        farPlane * 1e-4,
-        std::min(farPlane * 0.01, std::min(0.20 * actualEyeOffset, 0.005 * anchor.inradius)));
 
     OverviewCamera cam{};
     cam.pose.eye = pp::Point{
@@ -3544,6 +3767,21 @@ FogViewState buildFogViewSetup(FogViewMode mode,
     cam.basisRight = Vec3d{cam.matrices.basis.right.x, cam.matrices.basis.right.y, cam.matrices.basis.right.z};
     cam.basisUp = Vec3d{cam.matrices.basis.up.x, cam.matrices.basis.up.y, cam.matrices.basis.up.z};
     cam.basisForward = Vec3d{cam.matrices.basis.forward.x, cam.matrices.basis.forward.y, cam.matrices.basis.forward.z};
+
+    if (wallEdge.has_value()) {
+        const double horizLen = std::hypot(cam.basisForward.x, cam.basisForward.z);
+        const double actualHeadingX = (horizLen > 1e-12) ? (cam.basisForward.x / horizLen) : viewDirX;
+        const double actualHeadingZ = (horizLen > 1e-12) ? (cam.basisForward.z / horizLen) : viewDirZ;
+        const double outwardDot = actualHeadingX * edgeOutwardX + actualHeadingZ * edgeOutwardZ;
+        pp::require(std::isfinite(outwardDot) && outwardDot > 0.0,
+                    "edge fog-view oblique heading must remain outward-facing");
+        const double rightDot = actualHeadingX * edgeOutwardZ - actualHeadingZ * edgeOutwardX;
+        wallEdge->headingX = actualHeadingX;
+        wallEdge->headingZ = actualHeadingZ;
+        wallEdge->headingOutwardDot = outwardDot;
+        wallEdge->headingYawOffNormalDeg = std::atan2(rightDot, outwardDot) * 180.0 / kPi;
+        wallEdge->pitchDownDeg = pitchDownDeg;
+    }
 
     cam.distance = (mode == FogViewMode::Edge)
         ? static_cast<double>(viewFog.farClip)
@@ -4498,6 +4736,11 @@ int main(int argc, char** argv) {
                           << " edge_length=" << edge.edgeLength
                           << " eye_xz=(" << edge.wallCamera.eye.x << "," << edge.wallCamera.eye.y << ")"
                           << " outward_xz=(" << edge.wallCamera.outward.x << "," << edge.wallCamera.outward.y << ")"
+                          << " heading_xz=(" << edge.headingX << "," << edge.headingZ << ")"
+                          << " heading_yaw_deg=" << edge.headingYawOffNormalDeg
+                          << " heading_outward_dot=" << edge.headingOutwardDot
+                          << " inward_side=" << ((edge.headingYawOffNormalDeg >= 0.0) ? "right" : "left")
+                          << " pitch_down_deg=" << edge.pitchDownDeg
                           << " outward_clearance=";
                 if (edge.outwardOpenToInfinity) {
                     std::cout << "open";
