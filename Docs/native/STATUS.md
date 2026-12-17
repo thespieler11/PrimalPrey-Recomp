@@ -1,5 +1,14 @@
 # pp-native | 2026-12-16 | lane/native
 
+## 2026-12-16 Checkpoint (Existing Edge Still Luma, DIAGNOSTIC ONLY)
+**DIAGNOSTIC ONLY** handoff from existing stills only. Usage **91%** start/end. No new builds, tests, captures, code, or game work.
+- **Verified:** Prior Dec 16 measurements under `H:\PP-scratch\native\captures\fog{178,191}-terrain{13,24}-edge.png` (`1280x720`), sampling every eighth pixel each axis starting `(4,4)`, luma `.2126R+.7152G+.0722B`. Mean/p05/p95: `178` `terrain13` `148.8/112.7/208.3`, `terrain24` `148.8/107.0/208.3`, `191` both `192.3/173.3/212.8`. Decoded 32bpp ARGB SHA256 differs across maps within each pair.
+- **Not verified:** Cause or matched cameras. No new builds, tests, or captures.
+- **Assumptions:** Grid is representative, recorded from prior handoff without commands.
+- **Next:** Skip repeats unless new matched still evidence arrives.
+
+---
+
 ## 2026-12-16 Checkpoint (Existing PNG Inventory, DIAGNOSTIC ONLY)
 **Integrator warning:** Existing `H:\PP-scratch\native\captures\fog*.png` edge files differ across runs for each terrain (`NN` in `{13,24}`): unnumbered `fog-terrainNN-edge.png` differs from every numbered edge; `fog153-terrainNN-edge.png` and `fog161-terrainNN-edge.png` are each unique; `fog167-terrainNN-edge.png` = `fog178-terrainNN-edge.png`; `fog173-terrainNN-edge.png` = `fog191-terrainNN-edge.png`. Usage **91%**; no new captures or builds (**DIAGNOSTIC ONLY**).
 - **Verified:** Codex ran `Get-ChildItem H:\PP-scratch\native\captures\fog*.png | Get-FileHash | Group-Object Hash`, verifying for `terrain13` and `terrain24` separately that `fog-terrainNN-interior.png` is hash-identical to `fog153-terrainNN-interior.png`, `fog161-terrainNN-interior.png`, `fog167-terrainNN-interior.png`, and `fog178-terrainNN-interior.png`, while edge hashes partition into `{unnumbered}`, `{153}`, `{161}`, `{167,178}`, and `{173,191}`.
