@@ -49,8 +49,8 @@ cbuffer BoundaryFogConstants : register(b1) {
 };
 
 cbuffer BoundarySkyConstants : register(b2) {
-    float4 gSkyFogColor;
-    float4 gSkyZenithColor;
+    float4 gSkyFogColor;     // rgb = fog color, w = boundary view blendFactor
+    float4 gSkyZenithColor;  // rgb = zenith color, w = normalized projected horizonY from viewport top
 };
 
 struct BoundaryEdge {
@@ -278,7 +278,7 @@ SkyPSInput VSBoundarySky(uint vertexId : SV_VertexID) {
 }
 
 float4 PSBoundarySky(SkyPSInput input) : SV_TARGET {
-    float t = saturate(1.0f - 2.0f * input.uv.y);
+    float t = saturate(2.0f * (gSkyZenithColor.w - input.uv.y));
     float skyWeight = saturate(gSkyFogColor.w) * smoothstep(0.0f, 1.0f, t);
     float3 color = lerp(gSkyFogColor.rgb, gSkyZenithColor.rgb, skyWeight);
     return float4(color, 1.0f);
@@ -332,8 +332,8 @@ static_assert(offsetof(BoundaryEdgeGpu, ab) == 0u, "BoundaryEdgeGpu ab offset");
 static_assert(offsetof(BoundaryEdgeGpu, dirLen) == 16u, "BoundaryEdgeGpu dirLen offset");
 
 struct alignas(16) BoundarySkyConstants {
-    std::array<float, 4> fogColorBlend{};
-    std::array<float, 4> zenithColor{};
+    std::array<float, 4> fogColorBlend{}; // rgb = fog color, w = boundary view blendFactor
+    std::array<float, 4> zenithColor{};   // rgb = zenith color, w = normalized projected horizonY from viewport top
 };
 
 static_assert(std::is_standard_layout_v<BoundarySkyConstants>, "BoundarySkyConstants must be standard-layout");

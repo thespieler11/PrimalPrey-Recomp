@@ -795,7 +795,8 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
 }
 
 HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
-                                       const std::array<float, 3>& zenith) noexcept {
+                                       const std::array<float, 3>& zenith,
+                                       float horizonY) noexcept {
     if (!initialized_ || !device_ || !context_ ||
         !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
         !belongsToDevice(context_.get(), device_.get())) {
@@ -805,6 +806,9 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
         return E_INVALIDARG;
     }
     if (!isNormalizedRgb(zenith)) {
+        return E_INVALIDARG;
+    }
+    if (!std::isfinite(horizonY)) {
         return E_INVALIDARG;
     }
     if (!std::isfinite(target.cameraXZ.x) || !std::isfinite(target.cameraXZ.y)) {
@@ -866,7 +870,7 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
         zenith[0],
         zenith[1],
         zenith[2],
-        0.f,
+        horizonY,
     };
     const HRESULT hr = uploadDynamicBuffer(skyConstantBuffer_.get(), &skyConstants, sizeof(skyConstants));
     if (FAILED(hr)) {

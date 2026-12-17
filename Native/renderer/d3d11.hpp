@@ -118,9 +118,14 @@ public:
 
     // Fullscreen viewport-only boundary sky pass intended before terrain submission.
     // Performs no depth test or depth writes; blends policy fog color to zenith by viewport y
-    // and boundary view blendFactor with alpha 1. Rejects invalid targets/policies/camera/zenith.
+    // relative to horizonY and boundary view blendFactor with alpha 1.
+    // horizonY is the normalized projected horizon measured from the viewport top (0 = top,
+    // 0.5 = center, 1 = bottom); any finite value is accepted, including offscreen values
+    // (< 0 or > 1). Rejects invalid targets/policies/camera/zenith or non-finite horizonY
+    // before any draws.
     HRESULT drawBoundarySky(const OffscreenPassTarget& target,
-                            const std::array<float, 3>& zenith) noexcept;
+                            const std::array<float, 3>& zenith,
+                            float horizonY = 0.5f) noexcept;
 
 private:
     HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
