@@ -1707,14 +1707,21 @@ InteriorAnchor locateInteriorAnchor(const pp::BoundaryZonePolygon& polygon,
     return anchor;
 }
 
-double sampleTerrainHeight(const pp::ZoneMap& zoneMap,
-                           const std::vector<bool>& visibleFaceMask,
-                           const std::vector<std::uint32_t>& visibleFaces,
-                           const TerrainBounds& bounds,
-                           double x,
-                           double z) {
+struct TerrainSurfaceSample {
+    double y = 0.0;
+    std::uint32_t face = 0u;
+    bool hasFace = false;
+};
+
+TerrainSurfaceSample sampleTerrainSurface(const pp::ZoneMap& zoneMap,
+                                          const std::vector<bool>& visibleFaceMask,
+                                          const std::vector<std::uint32_t>& visibleFaces,
+                                          const TerrainBounds& bounds,
+                                          double x,
+                                          double z) {
     bool found = false;
     double highestY = -std::numeric_limits<double>::infinity();
+    std::uint32_t bestFace = 0u;
 
     // 1. Prefer grid-accelerated ZoneMap::surfaces filtered to visible terrain faces.
     const std::vector<pp::ZoneMap::Crossing> crossings = zoneMap.surfaces(x, z);
@@ -1724,12 +1731,13 @@ double sampleTerrainHeight(const pp::ZoneMap& zoneMap,
             std::isfinite(crossing.y)) {
             if (!found || crossing.y > highestY) {
                 highestY = crossing.y;
+                bestFace = static_cast<std::uint32_t>(crossing.face);
                 found = true;
             }
         }
     }
     if (found) {
-        return highestY;
+        return TerrainSurfaceSample{highestY, bestFace, true};
     }
 
     // 2. Fallback: direct barycentric XZ check over visible faces (handles arbitrary coordinates).
@@ -1766,11 +1774,12 @@ double sampleTerrainHeight(const pp::ZoneMap& zoneMap,
                          v * (static_cast<double>(c.y) - static_cast<double>(a.y));
         if (std::isfinite(y) && (!found || y > highestY)) {
             highestY = y;
+            bestFace = faceIdx;
             found = true;
         }
     }
     if (found) {
-        return highestY;
+        return TerrainSurfaceSample{highestY, bestFace, true};
     }
 
     // 3. Final fallback: nearest visible vertex in XZ.
@@ -1785,7 +1794,16 @@ double sampleTerrainHeight(const pp::ZoneMap& zoneMap,
             nearestY = static_cast<double>(p.y);
         }
     }
-    return nearestY;
+    return TerrainSurfaceSample{nearestY, 0u, false};
+}
+
+double sampleTerrainHeight(const pp::ZoneMap& zoneMap,
+                           const std::vector<bool>& visibleFaceMask,
+                           const std::vector<std::uint32_t>& visibleFaces,
+                           const TerrainBounds& bounds,
+                           double x,
+                           double z) {
+    return sampleTerrainSurface(zoneMap, visibleFaceMask, visibleFaces, bounds, x, z).y;
 }
 
 struct FogViewState {
@@ -2053,9 +2071,77 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
     const double sinPitch = std::sin(pitchRad);
     const double tanHalfFovY = std::tan(0.5 * fovYDeg * kPi / 180.0);
 
-    static constexpr std::size_t kSearchDirections = 36u;
+    static constexpr std::size_t kSearchDirections = 72u;
     static constexpr std::array<double, 5> kFanAnglesDeg = {-24.0, -12.0, 0.0, 12.0, 24.0};
     static constexpr std::array<double, 5> kDepthFracs = {0.20, 0.36, 0.54, 0.72, 0.90};
+
+    // Classify liquid (water/lava/liquid) vs dry terrain faces so edge-photo selection
+    // strongly favors dry varied-relief foreground over flat water expanses.
+    std::vector<bool> isLiquidTex(zoneMap.textures.size(), false);
+    std::vector<bool> isTransparentTex(zoneMap.textures.size(), false);
+    for (std::size_t t = 0u; t < zoneMap.textures.size(); ++t) {
+        const std::string lower = toLowerAscii(zoneMap.textures[t]);
+        if (lower.find("water") != std::string::npos ||
+            lower.find("lava") != std::string::npos ||
+            lower.find("liquid") != std::string::npos) {
+            isLiquidTex[t] = true;
+        }
+        if (lower.find("transparent") != std::string::npos) {
+            isTransparentTex[t] = true;
+        }
+    }
+    std::vector<bool> liquidFaceMask(zoneMap.triangles.size(), false);
+    for (std::size_t f = 0u; f < zoneMap.triangles.size(); ++f) {
+        const auto& layers = zoneMap.triangles[f].layers;
+        if (layers.empty()) {
+            continue;
+        }
+        if (layers[0] < isLiquidTex.size() && isLiquidTex[layers[0]]) {
+            liquidFaceMask[f] = true;
+            continue;
+        }
+        bool anyLiquid = false;
+        bool anyDrySolid = false;
+        for (unsigned tid : layers) {
+            if (tid >= isLiquidTex.size()) {
+                continue;
+            }
+            if (isLiquidTex[tid]) {
+                anyLiquid = true;
+            } else if (!isTransparentTex[tid]) {
+                anyDrySolid = true;
+            }
+        }
+        if (anyLiquid && !anyDrySolid) {
+            liquidFaceMask[f] = true;
+        }
+    }
+
+    auto recordDryFaceTextures = [&](std::uint32_t faceIdx, std::vector<unsigned>& seenTex) {
+        if (faceIdx >= zoneMap.triangles.size()) {
+            return;
+        }
+        const auto& tri = zoneMap.triangles[faceIdx];
+        for (std::size_t li = 0u; li < tri.layers.size(); ++li) {
+            const unsigned tid = tri.layers[li];
+            if (tid >= isLiquidTex.size() || isLiquidTex[tid] || isTransparentTex[tid]) {
+                continue;
+            }
+            if (li > 0u) {
+                if (tri.firstLayer > zoneMap.layerAttributes.size() ||
+                    li >= zoneMap.layerAttributes.size() - tri.firstLayer) {
+                    continue;
+                }
+                const auto& corners = zoneMap.layerAttributes[tri.firstLayer + li].corners;
+                if (corners[0].alpha < 32u && corners[1].alpha < 32u && corners[2].alpha < 32u) {
+                    continue;
+                }
+            }
+            if (std::find(seenTex.begin(), seenTex.end(), tid) == seenTex.end()) {
+                seenTex.push_back(tid);
+            }
+        }
+    };
 
     std::vector<std::pair<double, double>> dirs;
     dirs.reserve(kSearchDirections + 1u);
@@ -2068,6 +2154,7 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
     bool foundBest = false;
     double bestScore = -std::numeric_limits<double>::infinity();
     EdgeViewPlacement bestPlacement{};
+    std::vector<unsigned> seenDryTextures;
 
     for (const auto& dir : dirs) {
         const double dirX = dir.first;
@@ -2090,6 +2177,13 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
         const pp::BoundaryDistanceSample& camSample = cand->sample;
         const double forwardDist = cand->forwardDist;
 
+        const TerrainSurfaceSample camSurface = sampleTerrainSurface(
+            zoneMap, visibleFaceMask, visibleFaces, bounds,
+            static_cast<double>(candXZ.x), static_cast<double>(candXZ.y));
+        const bool camIsLiquid =
+            !camSurface.hasFace ||
+            (camSurface.face < liquidFaceMask.size() && liquidFaceMask[camSurface.face]);
+
         double groundY = 0.0;
         double eyeY = 0.0;
         computeFogViewEyeHeight(
@@ -2098,15 +2192,39 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
             dirX, dirZ, groundY, eyeY);
 
         int interiorProbes = 0;
+        int fgProbes = 0;
+        int dryProbes = 0;
+        int dryFgProbes = 0;
+        int liquidProbes = 0;
+        int liquidFgProbes = 0;
         int clearFgProbes = 0;
+        int dryClearFgProbes = 0;
         int visibleFogProbes = 0;
+        int dryVisibleFogProbes = 0;
         int validCols = 0;
-        double minSampleY = groundY;
-        double maxSampleY = groundY;
+        int dryYCount = 0;
+        int fgDryYCount = 0;
+        int dryStepCount = 0;
+        double dryMinY = std::numeric_limits<double>::infinity();
+        double dryMaxY = -std::numeric_limits<double>::infinity();
+        double fgDryMinY = std::numeric_limits<double>::infinity();
+        double fgDryMaxY = -std::numeric_limits<double>::infinity();
+        double dryAbsSlopeSum = 0.0;
         double maxAboveEye = 0.0;
         double maxUpSlope = 0.0;
         double sumColHorizonNdcY = 0.0;
         double peakNdcY = -1.0;
+
+        seenDryTextures.clear();
+        if (!camIsLiquid) {
+            dryMinY = groundY;
+            dryMaxY = groundY;
+            fgDryMinY = groundY;
+            fgDryMaxY = groundY;
+            dryYCount = 1;
+            fgDryYCount = 1;
+            recordDryFaceTextures(camSurface.face, seenDryTextures);
+        }
 
         for (double angDeg : kFanAnglesDeg) {
             const double angRad = angDeg * kPi / 180.0;
@@ -2117,6 +2235,7 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
 
             double prevY = groundY;
             double prevDist = 0.0;
+            bool prevIsDry = !camIsLiquid;
             double colMaxNdcY = -1.0;
             bool colHasInterior = false;
 
@@ -2134,20 +2253,53 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
                 }
 
                 ++interiorProbes;
+                if (k <= 1u) {
+                    ++fgProbes;
+                }
                 colHasInterior = true;
 
-                const double sy = sampleTerrainHeight(
+                const TerrainSurfaceSample surf = sampleTerrainSurface(
                     zoneMap, visibleFaceMask, visibleFaces, bounds, sx, sz);
-                minSampleY = std::min(minSampleY, sy);
-                maxSampleY = std::max(maxSampleY, sy);
+                const double sy = surf.y;
+                const bool probeIsLiquid =
+                    surf.hasFace &&
+                    (surf.face < liquidFaceMask.size() && liquidFaceMask[surf.face]);
+                const bool probeIsDry = surf.hasFace && !probeIsLiquid;
+
+                if (probeIsDry) {
+                    ++dryProbes;
+                    dryMinY = std::min(dryMinY, sy);
+                    dryMaxY = std::max(dryMaxY, sy);
+                    ++dryYCount;
+                    if (k <= 1u) {
+                        ++dryFgProbes;
+                    }
+                    if (k <= 2u) {
+                        fgDryMinY = std::min(fgDryMinY, sy);
+                        fgDryMaxY = std::max(fgDryMaxY, sy);
+                        ++fgDryYCount;
+                        recordDryFaceTextures(surf.face, seenDryTextures);
+                    }
+                } else if (probeIsLiquid) {
+                    ++liquidProbes;
+                    if (k <= 1u) {
+                        ++liquidFgProbes;
+                    }
+                }
+
                 maxAboveEye = std::max(maxAboveEye, sy - eyeY);
 
                 const double stepDist = dist - prevDist;
                 if (stepDist > 1e-3) {
                     maxUpSlope = std::max(maxUpSlope, (sy - prevY) / stepDist);
+                    if (probeIsDry && prevIsDry) {
+                        dryAbsSlopeSum += std::abs(sy - prevY) / stepDist;
+                        ++dryStepCount;
+                    }
                 }
                 prevY = sy;
                 prevDist = dist;
+                prevIsDry = probeIsDry;
 
                 const double fwdD = dist * cosAng;
                 const double dyEye = sy - eyeY;
@@ -2158,16 +2310,22 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
                     : 2.0;
 
                 if (k <= 1u &&
-                    ndcY >= -0.95 && ndcY <= 0.30 &&
+                    ndcY >= -0.95 && ndcY <= 0.45 &&
                     static_cast<double>(ps.boundaryDistance) >= 0.48 * wallFadeWidth &&
                     (k == 0u || ndcY >= colMaxNdcY - 0.03)) {
                     ++clearFgProbes;
+                    if (probeIsDry) {
+                        ++dryClearFgProbes;
+                    }
                 }
                 if (k >= 2u &&
-                    ndcY >= -0.85 && ndcY <= 0.60 &&
+                    ndcY >= -0.85 && ndcY <= 0.78 &&
                     static_cast<double>(ps.boundaryDistance) < 0.55 * wallFadeWidth &&
                     ndcY >= colMaxNdcY - 0.03) {
                     ++visibleFogProbes;
+                    if (probeIsDry) {
+                        ++dryVisibleFogProbes;
+                    }
                 }
                 colMaxNdcY = std::max(colMaxNdcY, ndcY);
             }
@@ -2189,29 +2347,58 @@ EdgeViewPlacement selectEdgeViewPlacement(const InteriorAnchor& anchor,
         const double fadeFrac = dCam / wallFadeWidth;
         const double obliquity = forwardDist / std::max(dCam, 1e-6);
         const double aboveEyeNorm = maxAboveEye / scaleH;
-        const double reliefNorm = (maxSampleY - minSampleY) / scaleH;
+        const double dryFgFrac =
+            (fgProbes > 0) ? (static_cast<double>(dryFgProbes) / static_cast<double>(fgProbes)) : 0.0;
+        const double dryAllFrac =
+            (interiorProbes > 0) ? (static_cast<double>(dryProbes) / static_cast<double>(interiorProbes)) : 0.0;
+        const double liquidFgFrac =
+            (fgProbes > 0) ? (static_cast<double>(liquidFgProbes) / static_cast<double>(fgProbes)) : 0.0;
+        const double liquidAllFrac =
+            (interiorProbes > 0) ? (static_cast<double>(liquidProbes) / static_cast<double>(interiorProbes)) : 0.0;
+        const double dryReliefNorm =
+            (dryYCount >= 2) ? ((dryMaxY - dryMinY) / scaleH) : 0.0;
+        const double fgDryReliefNorm =
+            (fgDryYCount >= 2) ? ((fgDryMaxY - fgDryMinY) / scaleH) : 0.0;
+        const double dryRoughness =
+            (dryStepCount > 0) ? (dryAbsSlopeSum / static_cast<double>(dryStepCount)) : 0.0;
         const double clearFgFrac = static_cast<double>(clearFgProbes) / 10.0;
+        const double dryClearFgFrac = static_cast<double>(dryClearFgProbes) / 10.0;
         const double visibleFogFrac = static_cast<double>(visibleFogProbes) / 15.0;
+        const double dryVisibleFogFrac = static_cast<double>(dryVisibleFogProbes) / 15.0;
         const double contextFrac = static_cast<double>(interiorProbes) / 25.0;
 
+        const double dryScore =
+            (camIsLiquid ? -8.0 : 2.0) +
+            10.0 * dryFgFrac +
+            6.0 * dryAllFrac -
+            10.0 * liquidFgFrac -
+            6.0 * liquidAllFrac +
+            0.6 * std::min(3.0, static_cast<double>(seenDryTextures.size()));
         const double coverageScore =
             -4.0 * std::abs(estCoverage - 0.68) -
-            3.0 * std::max(0.0, peakNdcY - 0.55);
+            5.0 * std::max(0.0, peakNdcY - 0.72) -
+            5.0 * std::max(0.0, meanColNdcY - 0.65);
         const double reliefScore =
-            -3.0 * aboveEyeNorm -
-            1.5 * reliefNorm -
-            2.5 * std::max(0.0, maxUpSlope - 0.18);
+            4.5 * std::min(1.0, fgDryReliefNorm / 0.12) +
+            3.5 * std::min(1.0, dryReliefNorm / 0.22) +
+            2.5 * std::min(1.0, dryRoughness / 0.22) +
+            ((dryReliefNorm < 0.015) ? -4.0 : 0.0) -
+            6.0 * std::max(0.0, aboveEyeNorm - 0.08) -
+            4.0 * std::max(0.0, maxUpSlope - 0.42);
         const double compositionScore =
-            3.0 * clearFgFrac +
-            2.0 * visibleFogFrac +
+            2.5 * clearFgFrac +
+            1.5 * dryClearFgFrac +
+            3.5 * visibleFogFrac +
+            1.5 * dryVisibleFogFrac +
             1.2 * contextFrac -
-            (clearFgProbes == 0 ? 3.0 : 0.0);
+            (clearFgProbes == 0 ? 3.0 : 0.0) -
+            (visibleFogProbes == 0 ? 4.0 : 0.0);
         const double edgeBandScore =
             -8.0 * std::abs(fadeFrac - kEdgeTargetWallFadeFraction) -
             1.5 * std::max(0.0, obliquity - 1.35);
 
         const double totalScore =
-            coverageScore + reliefScore + compositionScore + edgeBandScore;
+            dryScore + coverageScore + reliefScore + compositionScore + edgeBandScore;
         if (!foundBest || totalScore > bestScore) {
             foundBest = true;
             bestScore = totalScore;
