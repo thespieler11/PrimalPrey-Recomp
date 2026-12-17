@@ -151,6 +151,12 @@ enum class StockTodPolicy : std::uint8_t {
     OfflineDawn = 1,
 };
 
+enum class CustomFogRange : std::uint8_t {
+    Default = 0,
+    Half = 1,
+    Double = 2,
+};
+
 struct Vec3d {
     double x = 0.0;
     double y = 0.0;
@@ -171,6 +177,7 @@ struct CliOptions {
     std::optional<fs::path> scopePath;
     FogViewMode fogView = FogViewMode::None;
     std::optional<std::int32_t> fogSeconds;
+    std::optional<CustomFogRange> fogRange;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
 };
@@ -545,6 +552,24 @@ bool isGuardedFogView(FogViewMode mode) noexcept {
     return mode == FogViewMode::Guarded;
 }
 
+const char* customFogRangeLabel(CustomFogRange range) noexcept {
+    switch (range) {
+        case CustomFogRange::Half: return "half";
+        case CustomFogRange::Double: return "double";
+        case CustomFogRange::Default: return "default";
+    }
+    return "default";
+}
+
+double customFogRangeScaleValue(CustomFogRange range) noexcept {
+    switch (range) {
+        case CustomFogRange::Half: return 0.5;
+        case CustomFogRange::Double: return 2.0;
+        case CustomFogRange::Default: return 1.0;
+    }
+    return 1.0;
+}
+
 std::string formatTodSeconds(std::int32_t todSeconds) {
     const std::int32_t clamped = std::max(0, std::min(pp::kStockSecondsPerDay, todSeconds));
     const std::int32_t hh = clamped / 3600;
@@ -572,7 +597,8 @@ void printUsage(const char* prog) {
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
-              << " [--fog-seconds <0..86399>]\n";
+              << " [--fog-seconds <0..86399>]"
+              << " [--fog-range half|double]\n";
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -660,6 +686,18 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.fogSeconds = parsedSeconds;
+        } else if (arg == "--fog-range") {
+            if (i + 1 >= argc || opts.fogRange.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val == "half") {
+                opts.fogRange = CustomFogRange::Half;
+            } else if (val == "double") {
+                opts.fogRange = CustomFogRange::Double;
+            } else {
+                return false;
+            }
         } else if (arg == "--help" || arg == "-h") {
             return false;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -669,6 +707,11 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
         }
     }
     if (opts.fogSeconds.has_value() &&
+        opts.fogView != FogViewMode::Open &&
+        opts.fogView != FogViewMode::Matched) {
+        return false;
+    }
+    if (opts.fogRange.has_value() &&
         opts.fogView != FogViewMode::Open &&
         opts.fogView != FogViewMode::Matched) {
         return false;
@@ -3396,6 +3439,8 @@ struct FogViewState {
     pp::d3d11::BoundaryFarClipGuard farClipGuard{};
     float farClipGuardStart = 0.f;
     float farClipGuardEnd = 0.f;
+    CustomFogRange customFogRange = CustomFogRange::Default;
+    double customFogRangeScale = 1.0;
 };
 
 std::optional<double> computeRayPolygonHitDistanceFromEdge(
@@ -6405,6 +6450,7 @@ FogViewState buildFogViewSetup(
     const std::vector<pp::detail::mesh_boundary::MeasuredOpenStrip>* measuredOpenStrips,
     const ResolvedStockZoneFog& stockFog,
     const ResolvedStockZoneFog* openCameraSelectionStockFog,
+    CustomFogRange customFogRange,
     OverviewCamera& outCamera) {
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
@@ -6431,8 +6477,9 @@ FogViewState buildFogViewSetup(
         viewConfig.original = pp::clampBoundaryFogRange(rawOrigRange);
         viewConfig.color = kIllustrativeFogColor;
     }
+    const double customRangeScale = customFogRangeScaleValue(customFogRange);
     viewConfig.custom = pp::clampBoundaryFogRange(makeIllustrativeFogRange(
-        anchor.inradius,
+        anchor.inradius * customRangeScale,
         kIllustrativeCustomStartRatio,
         kIllustrativeCustomEndRatio,
         kIllustrativeCustomFarRatio));
@@ -7046,6 +7093,8 @@ FogViewState buildFogViewSetup(
         farClipGuard,
         resolvedGuard.guardStart,
         resolvedGuard.guardEnd,
+        customFogRange,
+        customRangeScale,
     };
 }
 
@@ -7692,6 +7741,7 @@ int main(int argc, char** argv) {
                 measuredOpenStrips.empty() ? nullptr : &measuredOpenStrips,
                 stockFog,
                 noonCameraSelectionFog.has_value() ? &(*noonCameraSelectionFog) : nullptr,
+                opts.fogRange.value_or(CustomFogRange::Default),
                 camera);
         } else {
             camera = buildOverviewCamera(bounds, opts.width, opts.height);
@@ -8400,6 +8450,8 @@ int main(int argc, char** argv) {
                       << " color_source=" << colorSource
                       << " orig_range_source=" << origRangeSource
                       << " custom_range_source=" << customRangeSource
+                      << " custom_range_preset=" << customFogRangeLabel(fogViewState->customFogRange)
+                      << " custom_range_scale=" << fogViewState->customFogRangeScale
                       << " active_range_source=" << activeRangeSource
                       << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
                       << " far_clip_fog_opacity=" << farClipFogOpacity
@@ -8603,6 +8655,8 @@ int main(int argc, char** argv) {
                       << " color_source=" << colorSource
                       << " orig_range_source=" << origRangeSource
                       << " custom_range_source=" << customRangeSource
+                      << " custom_range_preset=" << customFogRangeLabel(fogViewState->customFogRange)
+                      << " custom_range_scale=" << fogViewState->customFogRangeScale
                       << " active_range_source=" << activeRangeSource
                       << " sky_zenith_source=illustrative"
                       << " mandatory_wall_fog_clamped=" << (wallFogClamped ? 1 : 0)
