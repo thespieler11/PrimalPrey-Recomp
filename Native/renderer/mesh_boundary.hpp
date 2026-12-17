@@ -374,6 +374,192 @@ inline double triangleMaxPerpToLineXZ(const Point& p0, const Point& p1, const Po
                          pointToLinePerpDistanceXZ(p2, a, b)));
 }
 
+inline double segmentToSegmentDistSq3D(const Point& p0, const Point& p1,
+                                       const Point& q0, const Point& q1) noexcept {
+    const double d1x = static_cast<double>(p1.x) - static_cast<double>(p0.x);
+    const double d1y = static_cast<double>(p1.y) - static_cast<double>(p0.y);
+    const double d1z = static_cast<double>(p1.z) - static_cast<double>(p0.z);
+    const double d2x = static_cast<double>(q1.x) - static_cast<double>(q0.x);
+    const double d2y = static_cast<double>(q1.y) - static_cast<double>(q0.y);
+    const double d2z = static_cast<double>(q1.z) - static_cast<double>(q0.z);
+    const double rx = static_cast<double>(p0.x) - static_cast<double>(q0.x);
+    const double ry = static_cast<double>(p0.y) - static_cast<double>(q0.y);
+    const double rz = static_cast<double>(p0.z) - static_cast<double>(q0.z);
+
+    const double a = d1x * d1x + d1y * d1y + d1z * d1z;
+    const double e = d2x * d2x + d2y * d2y + d2z * d2z;
+    const double f = d2x * rx + d2y * ry + d2z * rz;
+
+    double s = 0.0;
+    double t = 0.0;
+    if (!(a > 0.0) && !(e > 0.0)) {
+        return rx * rx + ry * ry + rz * rz;
+    }
+    if (!(a > 0.0)) {
+        t = maxVal(0.0, minVal(1.0, f / e));
+    } else {
+        const double c = d1x * rx + d1y * ry + d1z * rz;
+        if (!(e > 0.0)) {
+            s = maxVal(0.0, minVal(1.0, -c / a));
+        } else {
+            const double bDot = d1x * d2x + d1y * d2y + d1z * d2z;
+            const double denom = a * e - bDot * bDot;
+            if (denom > 0.0) {
+                s = maxVal(0.0, minVal(1.0, (bDot * f - c * e) / denom));
+            }
+            t = (bDot * s + f) / e;
+            if (t < 0.0) {
+                t = 0.0;
+                s = maxVal(0.0, minVal(1.0, -c / a));
+            } else if (t > 1.0) {
+                t = 1.0;
+                s = maxVal(0.0, minVal(1.0, (bDot - c) / a));
+            }
+        }
+    }
+
+    const double dx = rx + s * d1x - t * d2x;
+    const double dy = ry + s * d1y - t * d2y;
+    const double dz = rz + s * d1z - t * d2z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+inline bool pointNearTrianglePlaneInterior3D(double px, double py, double pz,
+                                             const Point& t0, const Point& t1, const Point& t2,
+                                             double unx, double uny, double unz,
+                                             double tol) noexcept {
+    const double minX = minVal(static_cast<double>(t0.x),
+                               minVal(static_cast<double>(t1.x), static_cast<double>(t2.x))) - tol;
+    const double maxX = maxVal(static_cast<double>(t0.x),
+                               maxVal(static_cast<double>(t1.x), static_cast<double>(t2.x))) + tol;
+    const double minY = minVal(static_cast<double>(t0.y),
+                               minVal(static_cast<double>(t1.y), static_cast<double>(t2.y))) - tol;
+    const double maxY = maxVal(static_cast<double>(t0.y),
+                               maxVal(static_cast<double>(t1.y), static_cast<double>(t2.y))) + tol;
+    const double minZ = minVal(static_cast<double>(t0.z),
+                               minVal(static_cast<double>(t1.z), static_cast<double>(t2.z))) - tol;
+    const double maxZ = maxVal(static_cast<double>(t0.z),
+                               maxVal(static_cast<double>(t1.z), static_cast<double>(t2.z))) + tol;
+    if (px < minX || px > maxX || py < minY || py > maxY || pz < minZ || pz > maxZ) {
+        return false;
+    }
+
+    const Point verts[3] = {t0, t1, t2};
+    for (std::size_t k = 0u; k < 3u; ++k) {
+        const Point& va = verts[k];
+        const Point& vb = verts[(k + 1u == 3u) ? 0u : (k + 1u)];
+        const double ex = static_cast<double>(vb.x) - static_cast<double>(va.x);
+        const double ey = static_cast<double>(vb.y) - static_cast<double>(va.y);
+        const double ez = static_cast<double>(vb.z) - static_cast<double>(va.z);
+        const double eLen = std::sqrt(ex * ex + ey * ey + ez * ez);
+        if (!std::isfinite(eLen) || !(eLen > 0.0)) return false;
+        const double ix = uny * ez - unz * ey;
+        const double iy = unz * ex - unx * ez;
+        const double iz = unx * ey - uny * ex;
+        const double signedInward =
+            (px - static_cast<double>(va.x)) * ix +
+            (py - static_cast<double>(va.y)) * iy +
+            (pz - static_cast<double>(va.z)) * iz;
+        if (signedInward < -tol * eLen) return false;
+    }
+    return true;
+}
+
+inline bool segmentIntersectsTriangle3D(const Point& s0, const Point& s1,
+                                        const Point& t0, const Point& t1, const Point& t2,
+                                        double tol) noexcept {
+    const double e1x = static_cast<double>(t1.x) - static_cast<double>(t0.x);
+    const double e1y = static_cast<double>(t1.y) - static_cast<double>(t0.y);
+    const double e1z = static_cast<double>(t1.z) - static_cast<double>(t0.z);
+    const double e2x = static_cast<double>(t2.x) - static_cast<double>(t0.x);
+    const double e2y = static_cast<double>(t2.y) - static_cast<double>(t0.y);
+    const double e2z = static_cast<double>(t2.z) - static_cast<double>(t0.z);
+
+    const double nx = e1y * e2z - e1z * e2y;
+    const double ny = e1z * e2x - e1x * e2z;
+    const double nz = e1x * e2y - e1y * e2x;
+    const double nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+    if (!std::isfinite(nLen) || !(nLen > 0.0)) return false;
+
+    const double unx = nx / nLen;
+    const double uny = ny / nLen;
+    const double unz = nz / nLen;
+
+    const double s0x = static_cast<double>(s0.x), s0y = static_cast<double>(s0.y), s0z = static_cast<double>(s0.z);
+    const double s1x = static_cast<double>(s1.x), s1y = static_cast<double>(s1.y), s1z = static_cast<double>(s1.z);
+    const double d0 = (s0x - static_cast<double>(t0.x)) * unx +
+                      (s0y - static_cast<double>(t0.y)) * uny +
+                      (s0z - static_cast<double>(t0.z)) * unz;
+    const double d1 = (s1x - static_cast<double>(t0.x)) * unx +
+                      (s1y - static_cast<double>(t0.y)) * uny +
+                      (s1z - static_cast<double>(t0.z)) * unz;
+
+    if ((d0 > tol && d1 > tol) || (d0 < -tol && d1 < -tol)) return false;
+    if (std::abs(d0) <= tol &&
+        pointNearTrianglePlaneInterior3D(s0x, s0y, s0z, t0, t1, t2, unx, uny, unz, tol)) {
+        return true;
+    }
+    if (std::abs(d1) <= tol &&
+        pointNearTrianglePlaneInterior3D(s1x, s1y, s1z, t0, t1, t2, unx, uny, unz, tol)) {
+        return true;
+    }
+    if ((d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0)) {
+        const double a0 = std::abs(d0);
+        const double a1 = std::abs(d1);
+        const double den = a0 + a1;
+        if (std::isfinite(den) && den > 0.0) {
+            const double px = (a0 <= a1) ? (s0x + (a0 / den) * (s1x - s0x)) : (s1x + (a1 / den) * (s0x - s1x));
+            const double py = (a0 <= a1) ? (s0y + (a0 / den) * (s1y - s0y)) : (s1y + (a1 / den) * (s0y - s1y));
+            const double pz = (a0 <= a1) ? (s0z + (a0 / den) * (s1z - s0z)) : (s1z + (a1 / den) * (s0z - s1z));
+            if (pointNearTrianglePlaneInterior3D(px, py, pz, t0, t1, t2, unx, uny, unz, tol)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+inline bool trianglesIntersect3D(const Point& a0, const Point& a1, const Point& a2,
+                                 const Point& b0, const Point& b1, const Point& b2,
+                                 double tol) noexcept {
+    const double aMinX = minVal(static_cast<double>(a0.x), minVal(static_cast<double>(a1.x), static_cast<double>(a2.x)));
+    const double aMaxX = maxVal(static_cast<double>(a0.x), maxVal(static_cast<double>(a1.x), static_cast<double>(a2.x)));
+    const double bMinX = minVal(static_cast<double>(b0.x), minVal(static_cast<double>(b1.x), static_cast<double>(b2.x)));
+    const double bMaxX = maxVal(static_cast<double>(b0.x), maxVal(static_cast<double>(b1.x), static_cast<double>(b2.x)));
+    if (aMaxX + tol < bMinX || bMaxX + tol < aMinX) return false;
+
+    const double aMinY = minVal(static_cast<double>(a0.y), minVal(static_cast<double>(a1.y), static_cast<double>(a2.y)));
+    const double aMaxY = maxVal(static_cast<double>(a0.y), maxVal(static_cast<double>(a1.y), static_cast<double>(a2.y)));
+    const double bMinY = minVal(static_cast<double>(b0.y), minVal(static_cast<double>(b1.y), static_cast<double>(b2.y)));
+    const double bMaxY = maxVal(static_cast<double>(b0.y), maxVal(static_cast<double>(b1.y), static_cast<double>(b2.y)));
+    if (aMaxY + tol < bMinY || bMaxY + tol < aMinY) return false;
+
+    const double aMinZ = minVal(static_cast<double>(a0.z), minVal(static_cast<double>(a1.z), static_cast<double>(a2.z)));
+    const double aMaxZ = maxVal(static_cast<double>(a0.z), maxVal(static_cast<double>(a1.z), static_cast<double>(a2.z)));
+    const double bMinZ = minVal(static_cast<double>(b0.z), minVal(static_cast<double>(b1.z), static_cast<double>(b2.z)));
+    const double bMaxZ = maxVal(static_cast<double>(b0.z), maxVal(static_cast<double>(b1.z), static_cast<double>(b2.z)));
+    if (aMaxZ + tol < bMinZ || bMaxZ + tol < aMinZ) return false;
+
+    const Point aVerts[3] = {a0, a1, a2};
+    const Point bVerts[3] = {b0, b1, b2};
+    for (std::size_t k = 0u; k < 3u; ++k) {
+        const std::size_t kn = (k + 1u == 3u) ? 0u : (k + 1u);
+        if (segmentIntersectsTriangle3D(aVerts[k], aVerts[kn], b0, b1, b2, tol)) return true;
+        if (segmentIntersectsTriangle3D(bVerts[k], bVerts[kn], a0, a1, a2, tol)) return true;
+    }
+    const double tolSq = tol * tol;
+    for (std::size_t ka = 0u; ka < 3u; ++ka) {
+        const std::size_t kan = (ka + 1u == 3u) ? 0u : (ka + 1u);
+        for (std::size_t kb = 0u; kb < 3u; ++kb) {
+            const std::size_t kbn = (kb + 1u == 3u) ? 0u : (kb + 1u);
+            if (segmentToSegmentDistSq3D(aVerts[ka], aVerts[kan], bVerts[kb], bVerts[kbn]) <= tolSq) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 inline ReconstructedWallFace makeReconstructedWallFace(const ZoneMap& mesh,
                                                        std::uint32_t faceIndex,
                                                        BoundaryPoint2D rimA,
@@ -1586,22 +1772,58 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
         return false;
     }
 
-    // 5. Commit Certificate B: Y-overlap-guarded XZ welding at weldTol + proven single 2-core cycle.
+    // 5. Commit Certificate B: Y-overlap-guarded XZ welding at weldTol + (on bottom rim only)
+    //    Y-overlap- and 3D-surface-guarded proper 2D crossing splits + proven single 2-core cycle.
     auto tryChainStrips = [&](bool useTopRim,
+                              bool allowProperCrossings,
                               MeshBoundaryDetailed& outRes,
                               CycleGraphStats& outStats,
                               bool& outAmbiguous) -> bool {
         outAmbiguous = false;
         struct StripEdgeRec {
-            std::size_t stripIdx = 0u, slotA = 0u, slotB = 0u, v3A = 0u, v3B = 0u, rawEdgeId = 0u;
+            std::size_t stripIdx = 0u, chainEdgeIdx = 0u, slotA = 0u, slotB = 0u, v3A = 0u, v3B = 0u;
+            std::size_t clusterA = 0u, clusterB = 0u;
             bool validEdge = false;
+            std::vector<std::size_t> splitRawEdgeIds;
         };
 
         std::vector<WeldInput> slots;
         std::vector<StripEdgeRec> stripEdges;
         for (std::size_t s = 0u; s < strips.size(); ++s) {
             const auto& ch = useTopRim ? strips[s].topChain : strips[s].botChain;
+            const auto& oppCh = useTopRim ? strips[s].botChain : strips[s].topChain;
             if (ch.size() < 2u) continue;
+
+            std::vector<std::vector<std::size_t>> adjOpp(ch.size());
+            if (ch.size() > 2u && !oppCh.empty()) {
+                std::map<std::size_t, std::size_t> chIndexByV;
+                for (std::size_t i = 1u; i + 1u < ch.size(); ++i) chIndexByV.emplace(ch[i], i);
+                std::map<std::size_t, std::size_t> oppIndexByV;
+                for (std::size_t j = 0u; j < oppCh.size(); ++j) oppIndexByV.emplace(oppCh[j], j);
+                for (std::size_t t : components[strips[s].compIndex]) {
+                    std::size_t chHits[3], oppHits[3];
+                    std::size_t chN = 0u, oppN = 0u;
+                    for (std::size_t v : uniqueTris[t].v) {
+                        if (const auto it = chIndexByV.find(v); it != chIndexByV.end()) {
+                            chHits[chN++] = it->second;
+                        }
+                        if (const auto it = oppIndexByV.find(v); it != oppIndexByV.end()) {
+                            oppHits[oppN++] = it->second;
+                        }
+                    }
+                    for (std::size_t a = 0u; a < chN; ++a) {
+                        for (std::size_t k = 0u; k < oppN; ++k) {
+                            adjOpp[chHits[a]].push_back(oppHits[k]);
+                        }
+                    }
+                }
+                for (std::size_t i = 1u; i + 1u < ch.size(); ++i) {
+                    auto& ojs = adjOpp[i];
+                    std::sort(ojs.begin(), ojs.end());
+                    ojs.erase(std::unique(ojs.begin(), ojs.end()), ojs.end());
+                }
+            }
+
             const std::size_t baseSlot = slots.size();
             for (std::size_t i = 0u; i < ch.size(); ++i) {
                 const Point& p = pos3D[ch[i]];
@@ -1612,11 +1834,59 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
                 } else if (i + 1u == ch.size()) {
                     yLo = strips[s].postMinY[1];
                     yHi = strips[s].postMaxY[1];
+                } else if (!oppCh.empty()) {
+                    const auto& ojs = adjOpp[i];
+                    bool haveOppY = false;
+                    double oppY = static_cast<double>(p.y);
+                    if (ch.size() == oppCh.size() &&
+                        std::binary_search(ojs.begin(), ojs.end(), i)) {
+                        oppY = static_cast<double>(pos3D[oppCh[i]].y);
+                        haveOppY = true;
+                    } else if (!ojs.empty()) {
+                        const double px = static_cast<double>(p.x);
+                        const double pz = static_cast<double>(p.z);
+                        double bestD2 = std::numeric_limits<double>::infinity();
+                        for (std::size_t oj : ojs) {
+                            const Point& op = pos3D[oppCh[oj]];
+                            const double dx = static_cast<double>(op.x) - px;
+                            const double dz = static_cast<double>(op.z) - pz;
+                            const double d2 = dx * dx + dz * dz;
+                            if (d2 < bestD2) {
+                                bestD2 = d2;
+                                oppY = static_cast<double>(op.y);
+                                haveOppY = true;
+                            }
+                        }
+                        for (std::size_t k = 0u; k + 1u < ojs.size(); ++k) {
+                            if (ojs[k + 1u] != ojs[k] + 1u) continue;
+                            const Point& oa = pos3D[oppCh[ojs[k]]];
+                            const Point& ob = pos3D[oppCh[ojs[k + 1u]]];
+                            const double ax = static_cast<double>(oa.x), az = static_cast<double>(oa.z);
+                            const double dx = static_cast<double>(ob.x) - ax, dz = static_cast<double>(ob.z) - az;
+                            const double len2 = dx * dx + dz * dz;
+                            if (!(len2 > 0.0) || !std::isfinite(len2)) continue;
+                            double alpha = ((px - ax) * dx + (pz - az) * dz) / len2;
+                            alpha = maxVal(0.0, minVal(1.0, alpha));
+                            const double qx = ax + alpha * dx, qz = az + alpha * dz;
+                            const double d2 = (px - qx) * (px - qx) + (pz - qz) * (pz - qz);
+                            if (d2 < bestD2) {
+                                bestD2 = d2;
+                                oppY = static_cast<double>(oa.y) +
+                                       alpha * (static_cast<double>(ob.y) - static_cast<double>(oa.y));
+                                haveOppY = true;
+                            }
+                        }
+                    }
+                    if (haveOppY && std::isfinite(oppY)) {
+                        yLo = minVal(static_cast<double>(p.y), oppY);
+                        yHi = maxVal(static_cast<double>(p.y), oppY);
+                    }
                 }
                 slots.push_back(WeldInput{Point{p.x, 0.f, p.z}, yLo, yHi});
             }
             for (std::size_t i = 0u; i + 1u < ch.size(); ++i) {
-                stripEdges.push_back(StripEdgeRec{s, baseSlot + i, baseSlot + i + 1u, ch[i], ch[i + 1u], 0u, false});
+                stripEdges.push_back(StripEdgeRec{
+                    s, i, baseSlot + i, baseSlot + i + 1u, ch[i], ch[i + 1u], 0u, 0u, false, {}});
             }
         }
         if (stripEdges.size() < 3u) {
@@ -1634,16 +1904,231 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
         std::vector<BoundaryPoint2D> welded2D(weldedPts.size());
         for (std::size_t i = 0u; i < weldedPts.size(); ++i) welded2D[i] = toXZ(weldedPts[i]);
 
+        for (auto& se : stripEdges) {
+            se.clusterA = slotToCluster[se.slotA];
+            se.clusterB = slotToCluster[se.slotB];
+            se.validEdge = (se.clusterA != se.clusterB);
+        }
+
+        // Split strict proper 2D segment-segment crossings between distinct strips whose
+        // interpolated 3D vertical intervals overlap AND whose local 3D strip triangles actually
+        // intersect (resolves overlapping-corner wall strips on bottom rim without bridging gaps
+        // or allowing tilt-induced top-rim false closures).
+        struct ProperCrossingCand {
+            std::size_t edgeA = 0u;
+            std::size_t edgeB = 0u;
+            double tA = 0.0;
+            double tB = 0.0;
+            BoundaryPoint2D pt{};
+            double overlapLo = 0.0;
+            double overlapHi = 0.0;
+        };
+        std::vector<std::vector<std::pair<double, std::size_t>>> edgeSplits(stripEdges.size());
+        std::vector<ProperCrossingCand> newCrossings;
+
+        if (allowProperCrossings) {
+            std::vector<std::vector<std::size_t>> stripEdgeLocalTris(stripEdges.size());
+            for (std::size_t idx = 0u; idx < stripEdges.size(); ++idx) {
+                const auto& se = stripEdges[idx];
+                if (!se.validEdge) continue;
+                const auto& compTris = components[strips[se.stripIdx].compIndex];
+                const auto& priCh = useTopRim ? strips[se.stripIdx].topChain : strips[se.stripIdx].botChain;
+                const auto& oppCh = useTopRim ? strips[se.stripIdx].botChain : strips[se.stripIdx].topChain;
+                const bool hasPairedOpp = (priCh.size() == oppCh.size() &&
+                                           se.chainEdgeIdx + 1u < oppCh.size());
+                const std::size_t oppA = hasPairedOpp ? oppCh[se.chainEdgeIdx] : static_cast<std::size_t>(-1);
+                const std::size_t oppB = hasPairedOpp ? oppCh[se.chainEdgeIdx + 1u] : static_cast<std::size_t>(-1);
+                auto& dst = stripEdgeLocalTris[idx];
+                for (std::size_t t : compTris) {
+                    const auto& tv = uniqueTris[t].v;
+                    const bool hit =
+                        tv[0] == se.v3A || tv[1] == se.v3A || tv[2] == se.v3A ||
+                        tv[0] == se.v3B || tv[1] == se.v3B || tv[2] == se.v3B ||
+                        (hasPairedOpp && (tv[0] == oppA || tv[1] == oppA || tv[2] == oppA ||
+                                          tv[0] == oppB || tv[1] == oppB || tv[2] == oppB));
+                    if (hit) dst.push_back(t);
+                }
+                if (dst.empty()) dst = compTris;
+            }
+            const double crossTol3D = maxVal(weldTol3D, b.baseHeightTol);
+
+            for (std::size_t i = 0u; i < stripEdges.size(); ++i) {
+                const auto& eA = stripEdges[i];
+                if (!eA.validEdge) continue;
+                const double ax = static_cast<double>(welded2D[eA.clusterA].x);
+                const double ay = static_cast<double>(welded2D[eA.clusterA].y);
+                const double bx = static_cast<double>(welded2D[eA.clusterB].x);
+                const double by = static_cast<double>(welded2D[eA.clusterB].y);
+                const double minXA = minVal(ax, bx), maxXA = maxVal(ax, bx);
+                const double minYA = minVal(ay, by), maxYA = maxVal(ay, by);
+                const double aYLo0 = slots[eA.slotA].yMin, aYHi0 = slots[eA.slotA].yMax;
+                const double aYLo1 = slots[eA.slotB].yMin, aYHi1 = slots[eA.slotB].yMax;
+
+                for (std::size_t j = i + 1u; j < stripEdges.size(); ++j) {
+                    const auto& eB = stripEdges[j];
+                    if (!eB.validEdge) continue;
+                    if (eA.stripIdx == eB.stripIdx) continue;
+                    if (eA.clusterA == eB.clusterA || eA.clusterA == eB.clusterB ||
+                        eA.clusterB == eB.clusterA || eA.clusterB == eB.clusterB) {
+                        continue;
+                    }
+                    const double cx = static_cast<double>(welded2D[eB.clusterA].x);
+                    const double cy = static_cast<double>(welded2D[eB.clusterA].y);
+                    const double dx = static_cast<double>(welded2D[eB.clusterB].x);
+                    const double dy = static_cast<double>(welded2D[eB.clusterB].y);
+                    if (maxXA < minVal(cx, dx) || maxVal(cx, dx) < minXA ||
+                        maxYA < minVal(cy, dy) || maxVal(cy, dy) < minYA) {
+                        continue;
+                    }
+
+                    const int s1 = detail::boundary_fog::orient2dSign(ax, ay, bx, by, cx, cy);
+                    const int s2 = detail::boundary_fog::orient2dSign(ax, ay, bx, by, dx, dy);
+                    const bool straddleAB = (s1 > 0 && s2 < 0) || (s1 < 0 && s2 > 0);
+                    if (!straddleAB) continue;
+                    const int s3 = detail::boundary_fog::orient2dSign(cx, cy, dx, dy, ax, ay);
+                    const int s4 = detail::boundary_fog::orient2dSign(cx, cy, dx, dy, bx, by);
+                    const bool straddleCD = (s3 > 0 && s4 < 0) || (s3 < 0 && s4 > 0);
+                    if (!straddleCD) continue;
+
+                    const double oA = std::abs(detail::boundary_fog::orient2d(cx, cy, dx, dy, ax, ay));
+                    const double oB = std::abs(detail::boundary_fog::orient2d(cx, cy, dx, dy, bx, by));
+                    const double oC = std::abs(detail::boundary_fog::orient2d(ax, ay, bx, by, cx, cy));
+                    const double oD = std::abs(detail::boundary_fog::orient2d(ax, ay, bx, by, dx, dy));
+                    const double denA = oA + oB;
+                    const double denB = oC + oD;
+                    if (!std::isfinite(denA) || !(denA > 0.0) || !std::isfinite(denB) || !(denB > 0.0)) {
+                        continue;
+                    }
+                    const double tA = oA / denA;
+                    const double tB = oC / denB;
+                    if (!std::isfinite(tA) || !(tA > 0.0 && tA < 1.0) ||
+                        !std::isfinite(tB) || !(tB > 0.0 && tB < 1.0)) {
+                        continue;
+                    }
+
+                    const double bYLo0 = slots[eB.slotA].yMin, bYHi0 = slots[eB.slotA].yMax;
+                    const double bYLo1 = slots[eB.slotB].yMin, bYHi1 = slots[eB.slotB].yMax;
+                    const double yLoA = aYLo0 + tA * (aYLo1 - aYLo0);
+                    const double yHiA = aYHi0 + tA * (aYHi1 - aYHi0);
+                    const double yLoB = bYLo0 + tB * (bYLo1 - bYLo0);
+                    const double yHiB = bYHi0 + tB * (bYHi1 - bYHi0);
+                    const double loA = minVal(yLoA, yHiA), hiA = maxVal(yLoA, yHiA);
+                    const double loB = minVal(yLoB, yHiB), hiB = maxVal(yLoB, yHiB);
+                    const double overlapLo = maxVal(loA, loB);
+                    const double overlapHi = minVal(hiA, hiB);
+                    if (!std::isfinite(overlapLo) || !std::isfinite(overlapHi) ||
+                        overlapLo > overlapHi + b.baseHeightTol) {
+                        continue;
+                    }
+
+                    bool has3DHit = false;
+                    for (std::size_t tIdxA : stripEdgeLocalTris[i]) {
+                        const auto& ta = uniqueTris[tIdxA].v;
+                        const Point& pa0 = pos3D[ta[0]];
+                        const Point& pa1 = pos3D[ta[1]];
+                        const Point& pa2 = pos3D[ta[2]];
+                        for (std::size_t tIdxB : stripEdgeLocalTris[j]) {
+                            const auto& tb = uniqueTris[tIdxB].v;
+                            if (trianglesIntersect3D(pa0, pa1, pa2,
+                                                     pos3D[tb[0]], pos3D[tb[1]], pos3D[tb[2]],
+                                                     crossTol3D)) {
+                                has3DHit = true;
+                                break;
+                            }
+                        }
+                        if (has3DHit) break;
+                    }
+                    if (!has3DHit) continue;
+
+                    const double ixA = (oA <= oB) ? (ax + tA * (bx - ax)) : (bx + (oB / denA) * (ax - bx));
+                    const double iyA = (oA <= oB) ? (ay + tA * (by - ay)) : (by + (oB / denA) * (ay - by));
+                    const double ixB = (oC <= oD) ? (cx + tB * (dx - cx)) : (dx + (oD / denB) * (cx - dx));
+                    const double iyB = (oC <= oD) ? (cy + tB * (dy - cy)) : (dy + (oD / denB) * (cy - dy));
+                    double ix = 0.5 * (ixA + ixB);
+                    double iy = 0.5 * (iyA + iyB);
+                    if (ax == bx) ix = ax;
+                    else if (cx == dx) ix = cx;
+                    if (ay == by) iy = ay;
+                    else if (cy == dy) iy = cy;
+
+                    const BoundaryPoint2D pCross{
+                        canonicalZero(static_cast<float>(ix)),
+                        canonicalZero(static_cast<float>(iy)),
+                    };
+                    if (!std::isfinite(pCross.x) || !std::isfinite(pCross.y)) continue;
+
+                    const double px = static_cast<double>(pCross.x);
+                    const double py = static_cast<double>(pCross.y);
+                    const bool nearA0 = (std::hypot(px - ax, py - ay) <= b.weldTol);
+                    const bool nearA1 = (std::hypot(px - bx, py - by) <= b.weldTol);
+                    const bool nearB0 = (std::hypot(px - cx, py - cy) <= b.weldTol);
+                    const bool nearB1 = (std::hypot(px - dx, py - dy) <= b.weldTol);
+                    if (!nearA0 && !nearA1 && !nearB0 && !nearB1) {
+                        newCrossings.push_back(ProperCrossingCand{
+                            i, j, tA, tB, pCross, overlapLo, overlapHi});
+                    } else if ((nearA0 != nearA1) && !nearB0 && !nearB1) {
+                        edgeSplits[j].emplace_back(tB, nearA0 ? eA.clusterA : eA.clusterB);
+                    } else if ((nearB0 != nearB1) && !nearA0 && !nearA1) {
+                        edgeSplits[i].emplace_back(tA, nearB0 ? eB.clusterA : eB.clusterB);
+                    }
+                }
+            }
+
+            if (!newCrossings.empty()) {
+                std::vector<WeldInput> crossInputs;
+                crossInputs.reserve(newCrossings.size());
+                for (const auto& cc : newCrossings) {
+                    crossInputs.push_back(WeldInput{Point{cc.pt.x, 0.f, cc.pt.y}, cc.overlapLo, cc.overlapHi});
+                }
+                std::vector<Point> weldedCrossPts;
+                std::vector<std::size_t> crossMap;
+                if (!weldPoints(crossInputs, b.weldTol, true, b.baseHeightTol, weldedCrossPts, crossMap)) {
+                    outStats.reasonCode = "non_finite_crossing_vertex";
+                    return false;
+                }
+                const std::size_t baseCrossVid = welded2D.size();
+                welded2D.reserve(baseCrossVid + weldedCrossPts.size());
+                for (const Point& cp : weldedCrossPts) {
+                    welded2D.push_back(toXZ(cp));
+                }
+                for (std::size_t k = 0u; k < newCrossings.size(); ++k) {
+                    const std::size_t crossVid = baseCrossVid + crossMap[k];
+                    edgeSplits[newCrossings[k].edgeA].emplace_back(newCrossings[k].tA, crossVid);
+                    edgeSplits[newCrossings[k].edgeB].emplace_back(newCrossings[k].tB, crossVid);
+                }
+            }
+        }
+
         std::vector<std::pair<std::size_t, std::size_t>> rawEdges2D;
         std::map<std::pair<std::size_t, std::size_t>, std::size_t> rawEdgeMap2D;
-        for (auto& se : stripEdges) {
-            const std::size_t u = slotToCluster[se.slotA], v = slotToCluster[se.slotB];
-            if (u == v) continue;
-            const auto key = canonicalEdge(u, v);
+        auto addRawEdge2D = [&](std::size_t aVert, std::size_t bVert) -> std::size_t {
+            const auto key = canonicalEdge(aVert, bVert);
             const auto [it, ins] = rawEdgeMap2D.emplace(key, rawEdges2D.size());
             if (ins) rawEdges2D.push_back(key);
-            se.rawEdgeId = it->second;
-            se.validEdge = true;
+            return it->second;
+        };
+        for (std::size_t idx = 0u; idx < stripEdges.size(); ++idx) {
+            auto& se = stripEdges[idx];
+            if (!se.validEdge) continue;
+            auto& sp = edgeSplits[idx];
+            if (sp.empty()) {
+                se.splitRawEdgeIds.push_back(addRawEdge2D(se.clusterA, se.clusterB));
+            } else {
+                std::sort(sp.begin(), sp.end(), [](const auto& lhs, const auto& rhs) noexcept {
+                    return (lhs.first < rhs.first) || (lhs.first == rhs.first && lhs.second < rhs.second);
+                });
+                std::size_t prev = se.clusterA;
+                for (const auto& [tVal, vid] : sp) {
+                    (void)tVal;
+                    if (vid != prev && vid != se.clusterB) {
+                        se.splitRawEdgeIds.push_back(addRawEdge2D(prev, vid));
+                        prev = vid;
+                    }
+                }
+                if (prev != se.clusterB) {
+                    se.splitRawEdgeIds.push_back(addRawEdge2D(prev, se.clusterB));
+                }
+            }
         }
 
         std::vector<std::pair<std::size_t, std::size_t>> elemEdges2D;
@@ -1656,44 +2141,96 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
             return false;
         }
 
-        // Confirm only strips whose valid rim edges all survive on the 2-core loop.
-        std::vector<bool> stripHasValid(strips.size(), false), stripAllOnLoop(strips.size(), true);
+        // Confirm every strip that contributes at least one alive rim sub-edge to the 2-core loop.
+        // Overhanging spur faces of participating strips are still excluded from visibleFaces,
+        // while active loop faces attach to their surviving clipped rim sub-segments.
+        std::vector<bool> stripHasAliveEdge(strips.size(), false);
         std::vector<std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>> stripRimSegs(strips.size());
+        std::vector<std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>> stripDeadRimSegs(strips.size());
         std::vector<std::vector<std::pair<BoundaryPoint2D, BoundaryPoint2D>>> stripFallbackRimSegs(strips.size());
         std::vector<std::map<std::pair<std::size_t, std::size_t>, std::size_t>> stripRimKeys(strips.size());
+        std::vector<std::map<std::pair<std::size_t, std::size_t>, std::size_t>> stripDeadRimKeys(strips.size());
 
         for (const auto& se : stripEdges) {
             if (!se.validEdge) continue;
-            stripHasValid[se.stripIdx] = true;
-            const auto& subs = rawToElem2D[se.rawEdgeId];
-            if (subs.empty()) {
-                stripAllOnLoop[se.stripIdx] = false;
-                continue;
-            }
-            for (std::size_t eid : subs) {
-                if (!edgeAlive2D[eid]) {
-                    stripAllOnLoop[se.stripIdx] = false;
-                    break;
+            const auto& priCh = useTopRim ? strips[se.stripIdx].topChain : strips[se.stripIdx].botChain;
+            const auto& oppCh = useTopRim ? strips[se.stripIdx].botChain : strips[se.stripIdx].topChain;
+            const bool hasPairedOpp = (priCh.size() == oppCh.size() &&
+                                       se.chainEdgeIdx + 1u < oppCh.size());
+
+            const BoundaryPoint2D wA = welded2D[se.clusterA];
+            const BoundaryPoint2D wB = welded2D[se.clusterB];
+            const double dirX = static_cast<double>(wB.x) - static_cast<double>(wA.x);
+            const double dirY = static_cast<double>(wB.y) - static_cast<double>(wA.y);
+
+            bool hasAlive = false;
+            bool hasDead = false;
+            double minProj = std::numeric_limits<double>::infinity();
+            double maxProj = -std::numeric_limits<double>::infinity();
+            BoundaryPoint2D aliveA = wA, aliveB = wB;
+
+            for (std::size_t rawEid : se.splitRawEdgeIds) {
+                for (std::size_t eid : rawToElem2D[rawEid]) {
+                    if (edgeAlive2D[eid]) {
+                        hasAlive = true;
+                        const std::size_t verts[2] = {elemEdges2D[eid].first, elemEdges2D[eid].second};
+                        for (std::size_t vid : verts) {
+                            const BoundaryPoint2D pt = welded2D[vid];
+                            const double proj =
+                                (static_cast<double>(pt.x) - static_cast<double>(wA.x)) * dirX +
+                                (static_cast<double>(pt.y) - static_cast<double>(wA.y)) * dirY;
+                            if (proj < minProj) {
+                                minProj = proj;
+                                aliveA = pt;
+                            }
+                            if (proj > maxProj) {
+                                maxProj = proj;
+                                aliveB = pt;
+                            }
+                        }
+                    } else {
+                        hasDead = true;
+                    }
                 }
             }
-            const BoundaryPoint2D wA = welded2D[slotToCluster[se.slotA]];
-            const BoundaryPoint2D wB = welded2D[slotToCluster[se.slotB]];
-            const double wLen = std::hypot(static_cast<double>(wB.x) - static_cast<double>(wA.x),
-                                           static_cast<double>(wB.y) - static_cast<double>(wA.y));
+
+            if (!hasAlive) {
+                const BoundaryPoint2D rawA = toXZ(pos3D[se.v3A]);
+                const BoundaryPoint2D rawB = toXZ(pos3D[se.v3B]);
+                const std::size_t deadIdx = stripDeadRimSegs[se.stripIdx].size();
+                stripDeadRimSegs[se.stripIdx].emplace_back(rawA, rawB);
+                stripDeadRimKeys[se.stripIdx].emplace(canonicalEdge(se.v3A, se.v3B), deadIdx);
+                if (hasPairedOpp) {
+                    stripDeadRimKeys[se.stripIdx].emplace(
+                        canonicalEdge(oppCh[se.chainEdgeIdx], oppCh[se.chainEdgeIdx + 1u]), deadIdx);
+                }
+                continue;
+            }
+
+            stripHasAliveEdge[se.stripIdx] = true;
+            const BoundaryPoint2D segA = hasDead ? aliveA : wA;
+            const BoundaryPoint2D segB = hasDead ? aliveB : wB;
+            const double segLen = std::hypot(static_cast<double>(segB.x) - static_cast<double>(segA.x),
+                                             static_cast<double>(segB.y) - static_cast<double>(segA.y));
             const BoundaryPoint2D rawA = toXZ(pos3D[se.v3A]);
             const BoundaryPoint2D rawB = toXZ(pos3D[se.v3B]);
             const double rawLen = std::hypot(static_cast<double>(rawB.x) - static_cast<double>(rawA.x),
                                              static_cast<double>(rawB.y) - static_cast<double>(rawA.y));
-            if (std::isfinite(wLen) && wLen > b.weldTol) {
-                stripRimKeys[se.stripIdx].emplace(canonicalEdge(se.v3A, se.v3B),
-                                                  stripRimSegs[se.stripIdx].size());
-                stripRimSegs[se.stripIdx].emplace_back(wA, wB);
+            auto registerAliveSeg = [&](BoundaryPoint2D aPt, BoundaryPoint2D bPt) {
+                const std::size_t segIdx = stripRimSegs[se.stripIdx].size();
+                stripRimKeys[se.stripIdx].emplace(canonicalEdge(se.v3A, se.v3B), segIdx);
+                if (hasPairedOpp) {
+                    stripRimKeys[se.stripIdx].emplace(
+                        canonicalEdge(oppCh[se.chainEdgeIdx], oppCh[se.chainEdgeIdx + 1u]), segIdx);
+                }
+                stripRimSegs[se.stripIdx].emplace_back(aPt, bPt);
+            };
+            if (std::isfinite(segLen) && segLen > b.weldTol) {
+                registerAliveSeg(segA, segB);
             } else if (std::isfinite(rawLen) && rawLen > b.weldTol) {
-                stripRimKeys[se.stripIdx].emplace(canonicalEdge(se.v3A, se.v3B),
-                                                  stripRimSegs[se.stripIdx].size());
-                stripRimSegs[se.stripIdx].emplace_back(rawA, rawB);
-            } else if (std::isfinite(wLen) && wLen > 0.0) {
-                stripFallbackRimSegs[se.stripIdx].emplace_back(wA, wB);
+                registerAliveSeg(rawA, rawB);
+            } else if (std::isfinite(segLen) && segLen > 0.0) {
+                stripFallbackRimSegs[se.stripIdx].emplace_back(segA, segB);
             } else if (std::isfinite(rawLen) && rawLen > 0.0) {
                 stripFallbackRimSegs[se.stripIdx].emplace_back(rawA, rawB);
             }
@@ -1703,10 +2240,56 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
         std::vector<bool> confirmedWallFace(mesh.triangles.size(), false);
         std::vector<ReconstructedWallFace> wallFaces;
         for (std::size_t s = 0u; s < strips.size(); ++s) {
-            if (!stripHasValid[s] || !stripAllOnLoop[s]) continue;
+            if (!stripHasAliveEdge[s]) continue;
+            const auto& compTris = components[strips[s].compIndex];
+            for (std::size_t t : compTris) {
+                for (std::uint32_t faceIdx : uniqueTris[t].faceIndices) {
+                    confirmedWallFace[faceIdx] = true;
+                }
+            }
             const auto& fallbackSegs = !polyRimSegs.empty() ? polyRimSegs : stripFallbackRimSegs[s];
-            buildWallFaces(components[strips[s].compIndex], stripRimSegs[s], stripRimKeys[s],
-                           fallbackSegs, wallFaces, &confirmedWallFace);
+            if (stripDeadRimKeys[s].empty()) {
+                buildWallFaces(compTris, stripRimSegs[s], stripRimKeys[s],
+                               fallbackSegs, wallFaces, &confirmedWallFace);
+            } else {
+                std::vector<std::size_t> activeTris;
+                activeTris.reserve(compTris.size());
+                for (std::size_t t : compTris) {
+                    bool touchesAlive = false;
+                    bool touchesDead = false;
+                    for (std::size_t eid : uniqueTris[t].elemEdgeIds) {
+                        if (stripRimKeys[s].find(elemEdges3D[eid]) != stripRimKeys[s].end()) {
+                            touchesAlive = true;
+                            break;
+                        }
+                        if (stripDeadRimKeys[s].find(elemEdges3D[eid]) != stripDeadRimKeys[s].end()) {
+                            touchesDead = true;
+                        }
+                    }
+                    if (touchesAlive) {
+                        activeTris.push_back(t);
+                    } else if (!touchesDead) {
+                        const Point& p0 = pos3D[uniqueTris[t].v[0]];
+                        const Point& p1 = pos3D[uniqueTris[t].v[1]];
+                        const Point& p2 = pos3D[uniqueTris[t].v[2]];
+                        double minAliveD = std::numeric_limits<double>::infinity();
+                        for (const auto& seg : stripRimSegs[s]) {
+                            minAliveD = minVal(minAliveD,
+                                               triangleMaxDistToSegmentXZ(p0, p1, p2, seg.first, seg.second));
+                        }
+                        double minDeadD = std::numeric_limits<double>::infinity();
+                        for (const auto& seg : stripDeadRimSegs[s]) {
+                            minDeadD = minVal(minDeadD,
+                                              triangleMaxDistToSegmentXZ(p0, p1, p2, seg.first, seg.second));
+                        }
+                        if (minAliveD <= minDeadD) {
+                            activeTris.push_back(t);
+                        }
+                    }
+                }
+                buildWallFaces(activeTris, stripRimSegs[s], stripRimKeys[s],
+                               fallbackSegs, wallFaces, &confirmedWallFace);
+            }
         }
         if (wallFaces.empty()) {
             outStats.reasonCode = "zero_confirmed_wall_faces";
@@ -1721,7 +2304,7 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
     };
 
     bool botAmbiguous = false;
-    if (tryChainStrips(false, outResult, diag.botStats, botAmbiguous)) return true;
+    if (tryChainStrips(false, true, outResult, diag.botStats, botAmbiguous)) return true;
     if (botAmbiguous) {
         diag.rejectionClass = WallRejectionClass::Ambiguous;
         diag.reason = diag.botStats.reasonCode;
@@ -1729,7 +2312,9 @@ inline bool tryExtractMetadataWallLoop(const ZoneMap& mesh,
     }
     bool topAmbiguous = false;
     diag.hasTopStats = true;
-    if (tryChainStrips(true, outResult, diag.topStats, topAmbiguous)) return true;
+    // Top-rim fallback permits welded/T-junction loops only; disallow proper crossing splits
+    // here so inward-tilted walls cannot falsely close over an open bottom-rim gap.
+    if (tryChainStrips(true, false, outResult, diag.topStats, topAmbiguous)) return true;
     if (topAmbiguous) {
         diag.rejectionClass = WallRejectionClass::Ambiguous;
         diag.reason = diag.topStats.reasonCode;

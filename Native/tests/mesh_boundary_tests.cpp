@@ -828,6 +828,189 @@ void testAmbiguousAndNonManifoldCases() {
     }
 }
 
+void addStripPolyline(ZoneMap& mesh,
+                      const std::vector<BoundaryPoint2D>& botRimXZ,
+                      float yBot,
+                      float yTop,
+                      float tiltX,
+                      float tiltZ,
+                      unsigned code,
+                      const std::vector<unsigned>& layers,
+                      std::vector<std::uint32_t>* outFaces = nullptr) {
+    MB_REQUIRE(botRimXZ.size() >= 2u);
+    std::vector<unsigned> botVerts;
+    std::vector<unsigned> topVerts;
+    botVerts.reserve(botRimXZ.size());
+    topVerts.reserve(botRimXZ.size());
+    for (const BoundaryPoint2D& pt : botRimXZ) {
+        botVerts.push_back(addVertex(mesh, {pt.x, yBot, pt.y}));
+        topVerts.push_back(addVertex(mesh, {pt.x + tiltX, yTop, pt.y + tiltZ}));
+    }
+    for (std::size_t i = 0u; i + 1u < botRimXZ.size(); ++i) {
+        addQuadByVerts(mesh, botVerts[i], botVerts[i + 1u], topVerts[i + 1u], topVerts[i], code,
+                       layers, outFaces);
+    }
+}
+
+void testCrossingTiltedStripsPublicApi() {
+    // 1. Positive: four single-quad tilted strips arranged in a '#' layout with proper
+    //    mid-segment XZ crossings at all 4 corners and staggered overlapping Y intervals.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        std::vector<std::uint32_t> terrainFaces;
+        addTerrainRect(mesh, 0.f, 140.f, 0.f, 140.f, 0.f, 7u, {0u}, &terrainFaces);
+
+        // South, East, North, West strips overhang past all 4 corners (20,20)-(120,120).
+        addStripQuad(mesh, 0.f, 20.f, 140.f, 20.f, 10.f, 30.f, 0.f, 5.f, 2u, {1u});
+        addStripQuad(mesh, 120.f, 0.f, 120.f, 140.f, 14.f, 34.f, -5.f, 0.f, 2u, {1u});
+        addStripQuad(mesh, 140.f, 120.f, 0.f, 120.f, 12.f, 32.f, 0.f, -5.f, 2u, {1u});
+        addStripQuad(mesh, 20.f, 140.f, 20.f, 0.f, 18.f, 38.f, 5.f, 0.f, 2u, {1u});
+
+        const MeshBoundary boundary = pp::extractMeshBoundary(mesh);
+        const std::vector<BoundaryPoint2D> expectedPoly = {
+            {20.f, 20.f}, {120.f, 20.f}, {120.f, 120.f}, {20.f, 120.f},
+        };
+        requirePolygonEquals(boundary.polygon, expectedPoly, 1e-5);
+        MB_REQUIRE(boundary.visibleFaces == terrainFaces);
+
+        const BoundaryZonePolygon poly(boundary.polygon);
+        MB_REQUIRE(poly.measureDistance({70.f, 70.f}).region == BoundaryRegion::Interior);
+        MB_REQUIRE(poly.measureDistance({10.f, 70.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({130.f, 70.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({70.f, 10.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({70.f, 130.f}).region == BoundaryRegion::Exterior);
+    }
+
+    // 2. Positive: multi-segment oblique '#' enclosure mirroring S0-S3 in closure2061.md,
+    //    including a bent south strip, outward-tilted oblique east strip, collinear interior
+    //    west vertex, and a 2-segment north-west overhang spur tail.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        std::vector<std::uint32_t> terrainFaces;
+        addTerrainRect(mesh, 0.f, 200.f, 0.f, 200.f, 0.f, 7u, {0u}, &terrainFaces);
+
+        // S0 (South, 2 quads): crosses S2 at (28, 36) and S1 at (172, 36).
+        addStripPolyline(mesh, {{10.f, 39.f}, {100.f, 24.f}, {190.f, 39.f}}, 10.f, 30.f, 0.f, 5.f,
+                         2u, {1u});
+        // S1 (East, 1 oblique quad, outward tilt): crosses S0 at (172, 36) and S3 at (160, 156).
+        addStripPolyline(mesh, {{174.f, 16.f}, {158.f, 176.f}}, 14.f, 34.f, 5.f, 0.f, 2u, {1u});
+        // S2 (West, 2 collinear quads along X=28): crosses S0 at (28, 36) and S3 at (28, 162).
+        addStripPolyline(mesh, {{28.f, 10.f}, {28.f, 100.f}, {28.f, 190.f}}, 18.f, 38.f, 5.f, 0.f,
+                         2u, {1u});
+        // S3 (North, 2 quads with 2-segment west overhang tail): crosses S2 at (28, 162) and S1 at
+        // (160, 156).
+        addStripPolyline(mesh, {{0.f, 158.f}, {6.f, 163.f}, {182.f, 155.f}}, 12.f, 32.f, 0.f, -5.f,
+                         2u, {1u});
+
+        const MeshBoundary boundary = pp::extractMeshBoundary(mesh);
+        const std::vector<BoundaryPoint2D> expectedPoly = {
+            {28.f, 36.f}, {100.f, 24.f}, {172.f, 36.f}, {160.f, 156.f}, {28.f, 162.f},
+        };
+        requirePolygonEquals(boundary.polygon, expectedPoly, 1e-5);
+        MB_REQUIRE(boundary.visibleFaces == terrainFaces);
+
+        const BoundaryZonePolygon poly(boundary.polygon);
+        MB_REQUIRE(poly.measureDistance({100.f, 100.f}).region == BoundaryRegion::Interior);
+        // Exterior terrain skirt and peeled overhang spur tips must lie outside the enclosure.
+        MB_REQUIRE(poly.measureDistance({10.f, 39.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({0.f, 158.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({28.f, 10.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({174.f, 16.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({10.f, 100.f}).region == BoundaryRegion::Exterior);
+        MB_REQUIRE(poly.measureDistance({185.f, 100.f}).region == BoundaryRegion::Exterior);
+    }
+
+    // 3. Negative: identical '#' XZ layout as case 2, but West strip S2 sits in a disjoint Y
+    //    range [300, 320] (non-overlapping with S0 [10, 30] and S3 [12, 32]); must reject.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        addTerrainRect(mesh, 0.f, 200.f, 0.f, 200.f, 0.f, 7u, {0u});
+
+        addStripPolyline(mesh, {{10.f, 39.f}, {100.f, 24.f}, {190.f, 39.f}}, 10.f, 30.f, 0.f, 5.f,
+                         2u, {1u});
+        addStripPolyline(mesh, {{174.f, 16.f}, {158.f, 176.f}}, 14.f, 34.f, 5.f, 0.f, 2u, {1u});
+        addStripPolyline(mesh, {{28.f, 10.f}, {28.f, 100.f}, {28.f, 190.f}}, 300.f, 320.f, 5.f,
+                         0.f, 2u, {1u});
+        addStripPolyline(mesh, {{0.f, 158.f}, {6.f, 163.f}, {182.f, 155.f}}, 12.f, 32.f, 0.f, -5.f,
+                         2u, {1u});
+
+        const std::string err = MB_REQUIRE_THROWS(pp::extractMeshBoundary(mesh));
+        MB_REQUIRE(!err.empty());
+    }
+
+    // 4. Negative: alternating Y-disjoint crossing strips (South/North in [10, 25], East/West in
+    //    [30, 45]; 5-unit vertical gap at all 4 XZ crossings); must reject.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        addTerrainRect(mesh, 0.f, 140.f, 0.f, 140.f, 0.f, 7u, {0u});
+
+        addStripQuad(mesh, 0.f, 20.f, 140.f, 20.f, 10.f, 25.f, 0.f, 3.5f, 2u, {1u});
+        addStripQuad(mesh, 120.f, 0.f, 120.f, 140.f, 30.f, 45.f, -3.5f, 0.f, 2u, {1u});
+        addStripQuad(mesh, 140.f, 120.f, 0.f, 120.f, 10.f, 25.f, 0.f, -3.5f, 2u, {1u});
+        addStripQuad(mesh, 20.f, 140.f, 20.f, 0.f, 30.f, 45.f, 3.5f, 0.f, 2u, {1u});
+
+        const std::string err = MB_REQUIRE_THROWS(pp::extractMeshBoundary(mesh));
+        MB_REQUIRE(!err.empty());
+    }
+
+    // 5. Negative: 3 corners properly cross with overlapping Y, but West strip S2 stops short at
+    //    Z=150 leaving a real open gap at NW on both bottom and top rims; must not bridge gap.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        addTerrainRect(mesh, 0.f, 200.f, 0.f, 200.f, 0.f, 7u, {0u});
+
+        addStripPolyline(mesh, {{10.f, 39.f}, {100.f, 24.f}, {190.f, 39.f}}, 10.f, 30.f, 0.f, 5.f,
+                         2u, {1u});
+        addStripPolyline(mesh, {{174.f, 16.f}, {158.f, 176.f}}, 14.f, 34.f, 5.f, 0.f, 2u, {1u});
+        addStripPolyline(mesh, {{28.f, 10.f}, {28.f, 100.f}, {28.f, 150.f}}, 18.f, 38.f, 5.f, 0.f,
+                         2u, {1u});
+        addStripPolyline(mesh, {{0.f, 158.f}, {6.f, 163.f}, {182.f, 155.f}}, 12.f, 32.f, 0.f, -5.f,
+                         2u, {1u});
+
+        const std::string err = MB_REQUIRE_THROWS(pp::extractMeshBoundary(mesh));
+        MB_REQUIRE(!err.empty());
+    }
+
+    // 6. Negative: four tilted strips with overlapping Y but open corner gaps at all 4 corners
+    //    (non-crossing on both bottom and top rims); must reject without fabricating connectors.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        addTerrainRect(mesh, 0.f, 140.f, 0.f, 140.f, 0.f, 7u, {0u});
+
+        addStripQuad(mesh, 35.f, 20.f, 105.f, 20.f, 10.f, 30.f, 0.f, 5.f, 2u, {1u});
+        addStripQuad(mesh, 120.f, 35.f, 120.f, 105.f, 14.f, 34.f, -5.f, 0.f, 2u, {1u});
+        addStripQuad(mesh, 105.f, 120.f, 35.f, 120.f, 12.f, 32.f, 0.f, -5.f, 2u, {1u});
+        addStripQuad(mesh, 20.f, 105.f, 20.f, 35.f, 18.f, 38.f, 5.f, 0.f, 2u, {1u});
+
+        const std::string err = MB_REQUIRE_THROWS(pp::extractMeshBoundary(mesh));
+        MB_REQUIRE(!err.empty());
+    }
+
+    // 7. Negative (ambiguous): closed '#' crossing enclosure plus a 5th tilted divider strip
+    //    crossing South and North walls internally with overlapping Y; must reject.
+    {
+        ZoneMap mesh = makeEmptyZoneMap();
+        mesh.textures = {"GroundTexture-grass--24-0", "GroundTexture-transparent--24-0"};
+        addTerrainRect(mesh, 0.f, 140.f, 0.f, 140.f, 0.f, 7u, {0u});
+
+        addStripQuad(mesh, 0.f, 20.f, 140.f, 20.f, 10.f, 30.f, 0.f, 5.f, 2u, {1u});
+        addStripQuad(mesh, 120.f, 0.f, 120.f, 140.f, 14.f, 34.f, -5.f, 0.f, 2u, {1u});
+        addStripQuad(mesh, 140.f, 120.f, 0.f, 120.f, 12.f, 32.f, 0.f, -5.f, 2u, {1u});
+        addStripQuad(mesh, 20.f, 140.f, 20.f, 0.f, 18.f, 38.f, 5.f, 0.f, 2u, {1u});
+        // Interior divider crossing South at (70, 20) and North at (70, 120).
+        addStripQuad(mesh, 70.f, 0.f, 70.f, 140.f, 15.f, 35.f, 5.f, 0.f, 2u, {1u});
+
+        const std::string err = MB_REQUIRE_THROWS(pp::extractMeshBoundary(mesh));
+        MB_REQUIRE(!err.empty());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -837,6 +1020,7 @@ int main() {
         testOpenStripsRejectedNoFabrication();
         testClosedMetadataGeometry();
         testAmbiguousAndNonManifoldCases();
+        testCrossingTiltedStripsPublicApi();
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << '\n';
         return 1;

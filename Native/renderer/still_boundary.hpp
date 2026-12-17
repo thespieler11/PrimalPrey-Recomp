@@ -653,7 +653,12 @@ inline StillBoundaryEstimate estimateStillBoundaryFallbackWithFraming(const Zone
 inline StillBoundaryEstimate estimateStillBoundaryWithFraming(const ZoneMap& mesh) {
     auto outcome = mesh_boundary::tryExtractMeshBoundaryDetailed(mesh);
     if (outcome.status == mesh_boundary::MeshBoundaryExtractStatus::Extracted) {
-        std::vector<bool> confirmedWallMask(mesh.triangles.size(), false);
+        std::vector<bool> confirmedWallMask(mesh.triangles.size(), true);
+        for (std::uint32_t faceIdx : outcome.detailed.boundary.visibleFaces) {
+            if (faceIdx < confirmedWallMask.size()) {
+                confirmedWallMask[faceIdx] = false;
+            }
+        }
         for (const auto& wf : outcome.detailed.wallFaces) {
             if (wf.faceIndex < confirmedWallMask.size()) {
                 confirmedWallMask[wf.faceIndex] = true;
