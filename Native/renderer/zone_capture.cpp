@@ -127,6 +127,7 @@ constexpr float kFogViewTextureLiftGain = 1.85f;
 //       heuristic nearPlane, pitch_down_deg).
 constexpr std::int32_t kStockOfflineCaptureTodSeconds = 12 * 3600;
 constexpr std::int32_t kStockOfflineDawnTargetSeconds = 6 * 3600;
+constexpr std::int32_t kMaxCliFogSeconds = pp::kStockSecondsPerDay - 1;
 constexpr float kStockParserCtorFogStartScale = 1.0f;
 // Opt-in additive far-clip seam guard parameters for --fog-view guarded only (non-stock;
 // activates strictly when stock farClip < fogEnd while keeping stock STEX linear fog parameters,
@@ -169,6 +170,7 @@ struct CliOptions {
     fs::path outputPngPath;
     std::optional<fs::path> scopePath;
     FogViewMode fogView = FogViewMode::None;
+    std::optional<std::int32_t> fogSeconds;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
 };
@@ -569,7 +571,8 @@ void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
-              << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]\n";
+              << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
+              << " [--fog-seconds <0..86399>]\n";
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -582,6 +585,26 @@ bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
         return false;
     }
     out = static_cast<std::uint32_t>(val);
+    return true;
+}
+
+bool parseFogSecondsArg(const char* text, std::int32_t& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    constexpr std::uint32_t kMaxVal = static_cast<std::uint32_t>(kMaxCliFogSeconds);
+    std::uint32_t val = 0u;
+    for (const char* p = text; *p != '\0'; ++p) {
+        if (!isAsciiDigit(*p)) {
+            return false;
+        }
+        const std::uint32_t digit = static_cast<std::uint32_t>(*p - '0');
+        if (val > (kMaxVal - digit) / 10u) {
+            return false;
+        }
+        val = val * 10u + digit;
+    }
+    out = static_cast<std::int32_t>(val);
     return true;
 }
 
@@ -628,6 +651,15 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             } else {
                 return false;
             }
+        } else if (arg == "--fog-seconds") {
+            if (i + 1 >= argc || opts.fogSeconds.has_value()) {
+                return false;
+            }
+            std::int32_t parsedSeconds = 0;
+            if (!parseFogSecondsArg(argv[++i], parsedSeconds)) {
+                return false;
+            }
+            opts.fogSeconds = parsedSeconds;
         } else if (arg == "--help" || arg == "-h") {
             return false;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -635,6 +667,11 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
         } else {
             positional.emplace_back(arg);
         }
+    }
+    if (opts.fogSeconds.has_value() &&
+        opts.fogView != FogViewMode::Open &&
+        opts.fogView != FogViewMode::Matched) {
+        return false;
     }
     if (positional.size() != 4u) {
         return false;
@@ -1109,8 +1146,14 @@ std::string extractLowerBasename(std::string_view raw) {
 ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
                                          const pp::Catalog& catalog,
                                          const StxCorpus& corpus,
-                                         StockTodPolicy todPolicy = StockTodPolicy::OfflineNoon) {
+                                         StockTodPolicy todPolicy = StockTodPolicy::OfflineNoon,
+                                         std::optional<std::int32_t> explicitTodSeconds = std::nullopt) {
     ResolvedStockZoneFog out{};
+    if (explicitTodSeconds.has_value()) {
+        out.timeOfDaySeconds = *explicitTodSeconds;
+        out.todHhMmSs = formatTodSeconds(*explicitTodSeconds);
+        out.todSelectionMode = "cli_fog_seconds";
+    }
     try {
         const std::vector<pp::StockTodSlotSpec> todSlots = pp::parseZoneTodSlots(zoneMap);
         out.todSlotCount = todSlots.size();
@@ -1210,7 +1253,20 @@ ResolvedStockZoneFog resolveStockZoneFog(const pp::ZoneMap& zoneMap,
         out.fullByteHuntFarClip = pp::computeHuntFarClip(out.gfxLandpopFullByte, out.worldScale);
         out.selectedHuntFarClip = pp::computeHuntFarClip(out.gfxLandpop, out.worldScale);
 
-        if (todPolicy == StockTodPolicy::OfflineDawn) {
+        if (explicitTodSeconds.has_value()) {
+            pp::require(*explicitTodSeconds >= 0 &&
+                            *explicitTodSeconds <= kMaxCliFogSeconds,
+                        "explicit --fog-seconds must be within [0, 86399]");
+            out.timeOfDaySeconds = *explicitTodSeconds;
+            out.todHhMmSs = formatTodSeconds(out.timeOfDaySeconds);
+            out.todSelectionMode = "cli_fog_seconds";
+            out.evaluation = pp::evaluateStockTodFog(
+                todEntries,
+                out.timeOfDaySeconds,
+                out.multipliers,
+                pp::StockDistanceUnit::RawMap,
+                out.worldScale);
+        } else if (todPolicy == StockTodPolicy::OfflineDawn) {
             auto stemStartsWithCi = [](std::string_view stem, std::string_view prefix) noexcept -> bool {
                 if (stem.size() < prefix.size()) {
                     return false;
@@ -6467,9 +6523,9 @@ FogViewState buildFogViewSetup(
         }
 
         // Preserve identical fog2071 noon open-wall camera selection across mandatory clamped
-        // wall fog, alternate TOD modes (e.g. --fog-view dawn), and --fog-view matched by
-        // running open selection under raw noon stock fog while evaluating final field/seam
-        // metrics and rendering under the clamped mandatory renderPolicy.
+        // wall fog, alternate TOD modes (e.g. --fog-view dawn and --fog-seconds), and
+        // --fog-view matched by running open selection under raw noon stock fog while
+        // evaluating final field/seam metrics and rendering under the clamped mandatory renderPolicy.
         std::optional<pp::BoundaryFogPolicy> selectionPolicyStorage;
         std::optional<pp::BoundaryFogPolicy> selectionOuterPolicyStorage;
         const ResolvedStockZoneFog& selStockFog =
@@ -7608,14 +7664,14 @@ int main(int argc, char** argv) {
                 ? StockTodPolicy::OfflineDawn
                 : StockTodPolicy::OfflineNoon;
             const ResolvedStockZoneFog stockFog =
-                resolveStockZoneFog(zoneMap, catalog, corpus, todPolicy);
+                resolveStockZoneFog(zoneMap, catalog, corpus, todPolicy, opts.fogSeconds);
             if (!stockFog.resolved) {
                 std::cerr << "PreyZoneCapture warning: stock STEX/TOD fog unavailable ("
                           << stockFog.fallbackReason
                           << "); falling back to illustrative scale-relative fog\n";
             }
             std::optional<ResolvedStockZoneFog> noonCameraSelectionFog;
-            if (opts.fogView == FogViewMode::Dawn) {
+            if (opts.fogView == FogViewMode::Dawn || opts.fogSeconds.has_value()) {
                 noonCameraSelectionFog = resolveStockZoneFog(
                     zoneMap, catalog, corpus, StockTodPolicy::OfflineNoon);
             }
