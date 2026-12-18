@@ -5,6 +5,7 @@
 #include "core/ground_walk.hpp"
 #include "core/shot_trace.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -48,6 +49,30 @@ inline const char* wildlifeBehaviorStateName(WildlifeBehaviorState state) noexce
     }
     return "Unknown";
 }
+
+// Weapon categories matching Dinosaurs.sss Fear*/Anger* 8-slot modifier keys.
+// Slot index in WildlifeSpeciesTuning::fearWeapon / angerWeapon is (value - 1).
+enum class WildlifeGunKind : std::uint8_t {
+    None = 0u,
+    AnyGun = 1u,
+    TranqPistol = 2u,
+    Shotgun = 3u,
+    SonicGun = 4u,
+    ElectronRod = 5u,
+    TranqRifle = 6u,
+    ShrinkRay = 7u,
+    FoamGun = 8u,
+    Rifle = 9u,
+    StasisGun = 10u,
+    RailGun = 11u,
+};
+
+inline constexpr std::size_t kWildlifeGunKindCount = 11u;
+
+struct WildlifeWeaponEmotionMods {
+    float fear = 0.0f;
+    float anger = 0.0f;
+};
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell species tuning defaults (bounds, vitals, speeds, turn rates, perception, thresholds, flee/charge rules).
 struct WildlifeSpeciesTuning {
@@ -113,6 +138,8 @@ struct WildlifeSpeciesTuning {
     float herdRadius = 0.0f;           // Dinosaurs.sss HerdRadius (0 disables herd propagation until populated)
     float fearPain = 0.0f;             // Dinosaurs.sss FearPain (pain-driven flee impulse)
     float angerPain = 0.0f;            // Dinosaurs.sss AngerPain (pain-driven anger/charge impulse)
+    std::array<float, kWildlifeGunKindCount> fearWeapon{};  // Dinosaurs.sss FearAnyGun..FearRailGun
+    std::array<float, kWildlifeGunKindCount> angerWeapon{}; // Dinosaurs.sss AngerAnyGun..AngerRailGun
     float aggression = 0.0f;
     float chargeAggressionThreshold = 0.5f;
     float chargeTriggerRange = 18.0f;
@@ -161,7 +188,32 @@ struct WildlifePlayerStimulus {
     bool emittedLoudImpulse = false;
     Point impulsePosition{0.0f, 0.0f, 0.0f};
     float impulseNoise = 0.0f;
+    WildlifeGunKind impulseGunKind = WildlifeGunKind::None;
 };
+
+// Resolves Dinosaurs.sss Fear*/Anger* modifier for a given weapon category.
+// Takes max(AnyGun, specific) so species specifying both (e.g. Gastonia FearAnyGun & FearSonicGun)
+// do not double-count, while specific overrides (e.g. TRex AngerRailGun, Styracosaurus FearShotgun)
+// apply on top of a zero AnyGun base.
+// PLACEHOLDER: pending PrimalPrey.exe parity — exact exe combination formula is not yet extracted.
+inline WildlifeWeaponEmotionMods resolveWildlifeWeaponEmotion(const WildlifeSpeciesTuning& s,
+                                                              WildlifeGunKind gunKind) noexcept {
+    if (gunKind == WildlifeGunKind::None) return {};
+    const auto sanitize = [](float v) noexcept -> float {
+        return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
+    };
+    const float anyFear = sanitize(s.fearWeapon[0]);
+    const float anyAnger = sanitize(s.angerWeapon[0]);
+    if (gunKind == WildlifeGunKind::AnyGun) return {anyFear, anyAnger};
+    const std::size_t idx = static_cast<std::size_t>(gunKind) - 1u;
+    if (idx >= kWildlifeGunKindCount) return {anyFear, anyAnger};
+    const float specFear = sanitize(s.fearWeapon[idx]);
+    const float specAnger = sanitize(s.angerWeapon[idx]);
+    return {
+        specFear > anyFear ? specFear : anyFear,
+        specAnger > anyAnger ? specAnger : anyAnger,
+    };
+}
 
 // Reduces player scentLevel when CoverScent equipment (Equip.sss) is active.
 // PLACEHOLDER: pending PrimalPrey.exe parity — exact reduction multiplier is not yet extracted from original-1.0.0.1.bin.
@@ -592,25 +644,29 @@ inline void enterIdle(WildlifeAgent& agent, const WildlifeSpeciesTuning& species
 
 inline bool tryEscalateThreat(WildlifeAgent& agent, const WildlifeSpeciesTuning& species,
                               const WildlifeMissionTuning& mission, bool allowAlertFallback,
-                              bool fromPain = false) noexcept {
+                              bool fromPain = false,
+                              WildlifeGunKind gunKind = WildlifeGunKind::None) noexcept {
     const ReactionPolicy policy = resolveReactionPolicy(species, mission);
     const double hpFrac = agentHealthFraction(agent);
     const double threatDist =
         agent.hasLastStimulus ? horizDistD(agent.position, agent.lastStimulusPosition) : 0.0;
     bool prefersCharge = policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
                          (!agent.hasLastStimulus || threatDist <= policy.effChargeRange);
-    // Derived from Dinosaurs.sss FearPain / AngerPain: when provoked by pain, bias between
-    // charging (AngerPain > FearPain) and fleeing (FearPain > AngerPain).
-    if (fromPain) {
-        const double fearP = sanitizeNonNegativeD(species.fearPain);
-        const double angerP = sanitizeNonNegativeD(species.angerPain);
-        if (fearP > 0.0 || angerP > 0.0) {
-            if (fearP > angerP && policy.canFlee) {
-                prefersCharge = false;
-            } else if (angerP > fearP && policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
-                       (!agent.hasLastStimulus || threatDist <= policy.effChargeRange)) {
-                prefersCharge = true;
-            }
+    // Derived from Dinosaurs.sss FearPain / AngerPain and weapon-specific Fear* / Anger* modifiers:
+    // bias between charging (anger > fear) and fleeing (fear > anger).
+    double fearBias = fromPain ? sanitizeNonNegativeD(species.fearPain) : 0.0;
+    double angerBias = fromPain ? sanitizeNonNegativeD(species.angerPain) : 0.0;
+    if (gunKind != WildlifeGunKind::None) {
+        const WildlifeWeaponEmotionMods gunMods = resolveWildlifeWeaponEmotion(species, gunKind);
+        fearBias += sanitizeNonNegativeD(gunMods.fear);
+        angerBias += sanitizeNonNegativeD(gunMods.anger);
+    }
+    if (fearBias > 0.0 || angerBias > 0.0) {
+        if (fearBias > angerBias && policy.canFlee) {
+            prefersCharge = false;
+        } else if (angerBias > fearBias && policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
+                   (!agent.hasLastStimulus || threatDist <= policy.effChargeRange)) {
+            prefersCharge = true;
         }
     }
 
@@ -756,7 +812,8 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
                                             const WildlifeSpeciesTuning& species,
                                             const WildlifeMissionTuning& mission = WildlifeMissionTuning{},
                                             Point sourcePosition = Point{0.0f, 0.0f, 0.0f},
-                                            bool hasSourcePosition = false) noexcept {
+                                            bool hasSourcePosition = false,
+                                            WildlifeGunKind gunKind = WildlifeGunKind::None) noexcept {
     namespace dw = detail::wildlife;
     WildlifeShotImpact out{};
     out.previousBehavior = agent.behavior;
@@ -786,7 +843,7 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
                 agent.hasLastStimulus = true;
             }
             agent.fleeCooldownSeconds = 0.0f;
-            if (!dw::tryEscalateThreat(agent, species, mission, true, true)) {
+            if (!dw::tryEscalateThreat(agent, species, mission, true, true, gunKind)) {
                 dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
             }
         } else if (wasIncap) {
@@ -1032,7 +1089,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     switch (agent.behavior) {
         case WildlifeBehaviorState::Idle: {
             if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
-                dw::tryEscalateThreat(agent, species, mission, true);
+                dw::tryEscalateThreat(agent, species, mission, true, false,
+                                      result.heardImpulse ? stimulus.impulseGunKind : WildlifeGunKind::None);
             } else if (awarenessD >= thresh.alert) {
                 dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
             } else {
@@ -1056,7 +1114,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
 
         case WildlifeBehaviorState::Wander: {
             if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
-                dw::tryEscalateThreat(agent, species, mission, true);
+                dw::tryEscalateThreat(agent, species, mission, true, false,
+                                      result.heardImpulse ? stimulus.impulseGunKind : WildlifeGunKind::None);
             } else if (awarenessD >= thresh.alert) {
                 dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
             } else {
@@ -1091,7 +1150,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
                 }
             }
             if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
-                dw::tryEscalateThreat(agent, species, mission, false);
+                dw::tryEscalateThreat(agent, species, mission, false, false,
+                                      result.heardImpulse ? stimulus.impulseGunKind : WildlifeGunKind::None);
             } else if (awarenessD < thresh.calm &&
                        agent.stateElapsedSeconds >=
                            dw::safeNarrowF(dw::sanitizeNonNegativeD(species.alertMinDurationSeconds))) {

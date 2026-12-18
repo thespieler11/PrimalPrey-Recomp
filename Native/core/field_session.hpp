@@ -656,7 +656,8 @@ public:
                     hitAnimal.species,
                     config_.wildlife,
                     ray.origin,
-                    true);
+                    true,
+                    static_cast<WildlifeGunKind>(weaponConfig_.gunKind));
                 ++hitAnimal.timesHit;
                 hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
 
@@ -747,6 +748,9 @@ public:
                                     ? dfs::safeNarrowF(dfs::sanitizeNonNegativeD(
                                           config_.player.gunshotImpulseNoise))
                                     : 0.0f;
+        stimulus.impulseGunKind = result.weapon.fired
+                                      ? static_cast<WildlifeGunKind>(weaponConfig_.gunKind)
+                                      : WildlifeGunKind::None;
 
         result.animalSteps.reserve(animals_.size());
         for (std::size_t i = 0u; i < animals_.size(); ++i) {

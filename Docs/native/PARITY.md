@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Dinosaurs.sss` weapon-specific `Fear*`/`Anger*` runtime wiring & `Equip.sss` corpus check)
+- **Wired:**
+  - `Native/core/wildlife.hpp`: added `WildlifeGunKind` (`None`, `AnyGun`, `TranqPistol`, `Shotgun`, `SonicGun`, `ElectronRod`, `TranqRifle`, `ShrinkRay`, `FoamGun`, `Rifle`, `StasisGun`, `RailGun`), `WildlifeWeaponEmotionMods`, `WildlifeSpeciesTuning::fearWeapon`/`angerWeapon` (11 slots), `WildlifePlayerStimulus::impulseGunKind`, and `resolveWildlifeWeaponEmotion` (`max(AnyGun, specific)` pending exe formula parity). Updated `detail::wildlife::tryEscalateThreat` to combine `FearPain`/`AngerPain` with weapon-specific `Fear*`/`Anger*` modifiers; updated `applyWildlifeShot` and all 3 `stepWildlifeAgent` call sites to pass `gunKind`.
+  - `Native/core/field_weapon.hpp`: added `FieldWeaponConfig::gunKind` and `fieldGunKindFromProjectileId`, populated automatically in `applyProjectileSpecToWeaponConfig`.
+  - `Native/core/field_session.hpp`: forwarded `weaponConfig_.gunKind` into `applyWildlifeShot` and `stimulus.impulseGunKind` on weapon fire.
+  - `Native/renderer/field_runtime.hpp`: populated all 11 `t.fearWeapon` / `t.angerWeapon` slots from `DinosaurSpec::fearAnyGun..fearRailGun` / `angerAnyGun..angerRailGun` in `makeDefaultSpeciesTuning`.
+  - `Native/tests/field_runtime_tests.cpp`: extended block 18 with `resolveWildlifeWeaponEmotion`, `fieldGunKindFromProjectileId`, and `FieldSession::step` gunshot-impulse tests (`Styracosaurus` night `Shotgun` -> `Flee`, `ElectronRod` -> `Charge`); added 9-item `Equip.sss` validation in `field_runtime_corpus`.
+- **Source:** `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss` (`FearAnyGun..FearRailGun` lines `126`–`136`, `AngerAnyGun..AngerRailGun` lines `156`–`166`, species overrides cited below) and `Equip.sss` (9 stock items).
+- **Still pending (placeholders):** exact exe `Fear*`/`Anger*` combination formula (currently `max(AnyGun, specific)`), `kCoverScentMultiplierPlaceholder` (`0.5f`), `PrimalPrey.exe` player `maxHealth`/physics/camera, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`Equip.sss` typed loader, `CoverScent` helper & `Dinosaurs.sss` `DeathDropSoundDelay`/`TreeColDistance`/weapon emotion modifiers)
 - **Wired:**
   - `Native/core/equipment.hpp`: added typed `Equip.sss` loader (`EquipmentKind`, `EquipmentUiMetadata`, `EquipmentSpec`, `EquipmentScript`, `parseEquipmentScript`) covering all 9 equipment items (`CallBox`, `Binoculars`, `WeaponScope`, `DinoBait`, `Nightvision`, `StasisMine`, `ThermalOptics`, `MappingDevice`, `CoverScent`), separating shop/UI ratings (`price`, `uiRangeBar`, `uiStunBar`, `uiAmmoBar`, `baseEpisode`, `subEpisode`, `ssm*`) from capability flags (`isOptics`, `attachesToWeapon`, `reducesPlayerScent`, `emitsLureScent`, `emitsDinoCall`, `isProximityMine`, `showsOverheadMap`).

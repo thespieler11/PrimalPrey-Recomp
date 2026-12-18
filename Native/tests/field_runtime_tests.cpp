@@ -2163,9 +2163,102 @@ object TRex:Dinosaur {
 
         pp::HuntDinosaurSpawn spTrex{};
         spTrex.species = pp::DinosaurSpecies::TRex;
+        spTrex.randFactor = 0.5f;
         const pp::WildlifeSpeciesTuning wtTrex = pp::makeDefaultSpeciesTuning(spTrex, trex, nullptr, 12);
         FR_REQUIRE_NEAR(wtTrex.deathDropSoundDelay, 2.95, 1e-5);
         FR_REQUIRE_NEAR(wtTrex.treeColDistance, 14.0, 1e-5);
+        const auto trexRailMods = pp::resolveWildlifeWeaponEmotion(wtTrex, pp::WildlifeGunKind::RailGun);
+        FR_REQUIRE_NEAR(trexRailMods.anger, 1750.0, 1e-4);
+        FR_REQUIRE_NEAR(trexRailMods.fear, 0.0, 1e-4);
+
+        pp::HuntDinosaurSpawn spGas{};
+        spGas.species = pp::DinosaurSpecies::Gastonia;
+        spGas.randFactor = 0.5f;
+        const pp::WildlifeSpeciesTuning wtGas = pp::makeDefaultSpeciesTuning(spGas, gas, nullptr, 12);
+        const auto gasSonicMods = pp::resolveWildlifeWeaponEmotion(wtGas, pp::WildlifeGunKind::SonicGun);
+        FR_REQUIRE_NEAR(gasSonicMods.fear, 1750.0, 1e-4); // max(AnyGun=1750, SonicGun=1750)
+
+        pp::HuntDinosaurSpawn spSty{};
+        spSty.species = pp::DinosaurSpecies::Styracosaurus;
+        spSty.randFactor = 1.0f;
+        const pp::WildlifeSpeciesTuning wtStyDay = pp::makeDefaultSpeciesTuning(spSty, sty, nullptr, 12);
+        const pp::WildlifeSpeciesTuning wtStyNight = pp::makeDefaultSpeciesTuning(spSty, sty, nullptr, 20);
+        FR_REQUIRE_NEAR(pp::resolveWildlifeWeaponEmotion(wtStyDay, pp::WildlifeGunKind::Shotgun).fear, 0.0, 1e-4);
+        FR_REQUIRE_NEAR(pp::resolveWildlifeWeaponEmotion(wtStyNight, pp::WildlifeGunKind::Shotgun).fear, 600.0, 1e-4);
+        FR_REQUIRE_NEAR(pp::resolveWildlifeWeaponEmotion(wtStyNight, pp::WildlifeGunKind::ElectronRod).anger, 1500.0, 1e-4);
+
+        // Verify fieldGunKindFromProjectileId mapping.
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("TrankProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::TranqPistol));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("ShotgunProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::Shotgun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("FoamProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::FoamGun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("RailProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::RailGun));
+        FR_REQUIRE(pp::fieldGunKindFromProjectileId("UnknownProj") == static_cast<std::uint8_t>(pp::WildlifeGunKind::AnyGun));
+
+        // Verify FieldSession gunshot impulse routes weapon gunKind into wildlife emotion bias.
+        // Styracosaurus at night with Shotgun (FearShotgun = 600 > 0) should flee even though canCharge = true.
+        {
+            pp::WildlifeSpeciesTuning styNight = wtStyNight;
+            styNight.canCharge = true;
+            styNight.canFlee = true;
+            styNight.aggression = 0.75f;
+            styNight.hearingRange = 50.0f;
+            styNight.impulseAwarenessGain = 1.0f;
+            styNight.threatThreshold = 0.5f;
+            styNight.chargeTriggerRange = 40.0f;
+
+            pp::FieldSessionConfig sCfg{};
+            pp::FieldObjectiveSpec obj{};
+            obj.id = "obj_test";
+            obj.label = "Test";
+            obj.role = pp::ObjectiveRole::Required;
+            obj.outcomeReq = pp::ObjectiveOutcomeReq::Any;
+            obj.targetCount = 1u;
+            obj.reward = 100;
+            sCfg.mission.objectives.push_back(std::move(obj));
+            sCfg.weapon.payload = pp::makeDamageShotPayload(25.0f);
+            sCfg.weapon.gunKind = static_cast<std::uint8_t>(pp::WildlifeGunKind::Shotgun);
+            sCfg.weapon.fireIntervalSeconds = 0.1f;
+            sCfg.weapon.magazineCapacity = 5u;
+            sCfg.player.gunshotAlertsWildlife = true;
+            sCfg.player.gunshotImpulseNoise = 2.0f;
+
+            pp::FieldAnimalSpawn sp{};
+            sp.actorId = 700u;
+            sp.position = pp::Point{0.0f, 0.0f, 20.0f};
+            sp.species = styNight;
+            pp::FieldSession sess(sCfg, {sp});
+
+            pp::FieldSessionInput in{};
+            in.player.present = true;
+            in.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+            in.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+            in.player.aimDirection = pp::Point{1.0f, 0.0f, 0.0f}; // fire away from animal to test impulse only
+            in.weapon.focused = true;
+            in.weapon.fireHeld = true;
+
+            const auto flatGround = [](float, float) {
+                pp::GroundSample g{};
+                g.valid = true;
+                g.groundY = 0.0f;
+                g.hasNormal = true;
+                g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+                return g;
+            };
+            const auto stepRes = sess.step(in, 0.05f, flatGround);
+            FR_REQUIRE(stepRes.weapon.fired && !stepRes.shotHitAnimal);
+            FR_REQUIRE(stepRes.animalSteps.size() == 1u);
+            FR_REQUIRE(stepRes.animalSteps[0].wildlife.heardImpulse);
+            FR_REQUIRE(stepRes.animalSteps[0].newBehavior == pp::WildlifeBehaviorState::Flee);
+
+            // Switch to ElectronRod (AngerElectronRod = 1500 > 0) on a fresh session -> Charge.
+            sCfg.weapon.gunKind = static_cast<std::uint8_t>(pp::WildlifeGunKind::ElectronRod);
+            pp::FieldSession sessAnger(sCfg, {sp});
+            const auto stepAnger = sessAnger.step(in, 0.05f, flatGround);
+            FR_REQUIRE(stepAnger.weapon.fired && !stepAnger.shotHitAnimal);
+            FR_REQUIRE(stepAnger.animalSteps.size() == 1u);
+            FR_REQUIRE(stepAnger.animalSteps[0].wildlife.heardImpulse);
+            FR_REQUIRE(stepAnger.animalSteps[0].newBehavior == pp::WildlifeBehaviorState::Charge);
+        }
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
@@ -2190,6 +2283,23 @@ void runCorpusTests(const fs::path& sssRoot,
                     std::optional<std::uint32_t> seedOverride) {
     const pp::MissionScript missions = pp::parseMissionScript(readTextFile(sssRoot / "Missions.sss"));
     const pp::DinosaurScript dinos = pp::parseDinosaurScript(readTextFile(sssRoot / "Dinosaurs.sss"));
+    const fs::path equipPath = sssRoot / "Equip.sss";
+    std::size_t equipCount = 0u;
+    if (fs::exists(equipPath)) {
+        const pp::EquipmentScript equip = pp::parseEquipmentScript(readTextFile(equipPath));
+        FR_REQUIRE(equip.diagnostics.empty());
+        FR_REQUIRE(equip.items.size() == 9u);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::CallBox) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::Binoculars) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::WeaponScope) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::DinoBait) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::Nightvision) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::StasisMine) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::ThermalOptics) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::MappingDevice) != nullptr);
+        FR_REQUIRE(equip.findByKind(pp::EquipmentKind::CoverScent) != nullptr);
+        equipCount = equip.items.size();
+    }
 
     std::optional<pp::Catalog> catalog;
     if (catalogPath.has_value()) {
@@ -2268,7 +2378,8 @@ void runCorpusTests(const fs::path& sssRoot,
     FR_REQUIRE(ranCount >= 1u);
     std::cout << "field_runtime_corpus PASS missions=" << ranCount
               << " credited_c13=" << creditedC13
-              << " credited_c24=" << creditedC24 << '\n';
+              << " credited_c24=" << creditedC24
+              << " equip_items=" << equipCount << '\n';
 }
 
 } // namespace

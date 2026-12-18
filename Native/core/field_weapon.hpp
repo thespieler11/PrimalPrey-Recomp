@@ -63,6 +63,7 @@ struct FieldWeaponConfig {
     float projectileDeceleration = 0.0f;   // Deceleration (m/s/s; >= 0)
     float projectileDropAcceleration = 0.0f; // DropAcceleration (m/s/s; >= 0)
     float projectileDrift = 0.0f;          // Drift (wind acceleration multiplier; >= 0)
+    std::uint8_t gunKind = 0u;             // Matches pp::WildlifeGunKind (0=None, 1=AnyGun..11=RailGun)
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell initial weapon runtime state defaults.
@@ -265,6 +266,25 @@ inline bool makeShotPayloadFromProjectile(const ProjectileSpec& spec,
 // Leaves maxRange, sweepDurationSeconds, fire rate, magazine/reload, and zoom untouched
 // (ActorSpan in Projectiles.sss is post-hit persistence time, not range; weapon cadence is pending exe parity).
 // Returns false (leaving config unchanged) if spec has an unsupported DmgType or invalid DmgHead range.
+// Maps a Projectiles.sss objectName to its Dinosaurs.sss Fear*/Anger* weapon slot (matches pp::WildlifeGunKind).
+inline std::uint8_t fieldGunKindFromProjectileId(std::string_view projName) noexcept {
+    if (detail::hunt::iequalsAscii(projName, "TrankProj") ||
+        detail::hunt::iequalsAscii(projName, "TranqProj")) return 2u;       // TranqPistol
+    if (detail::hunt::iequalsAscii(projName, "ShotgunProj")) return 3u;     // Shotgun
+    if (detail::hunt::iequalsAscii(projName, "SonicProj") ||
+        detail::hunt::iequalsAscii(projName, "SonicWave")) return 4u;       // SonicGun
+    if (detail::hunt::iequalsAscii(projName, "ElectronProj") ||
+        detail::hunt::iequalsAscii(projName, "ElectronRod")) return 5u;     // ElectronRod
+    if (detail::hunt::iequalsAscii(projName, "TrankRifleProj") ||
+        detail::hunt::iequalsAscii(projName, "TranqRifleProj")) return 6u;  // TranqRifle
+    if (detail::hunt::iequalsAscii(projName, "ShrinkProj")) return 7u;      // ShrinkRay
+    if (detail::hunt::iequalsAscii(projName, "FoamProj")) return 8u;        // FoamGun
+    if (detail::hunt::iequalsAscii(projName, "RifleProj")) return 9u;       // Rifle
+    if (detail::hunt::iequalsAscii(projName, "StasisProj")) return 10u;     // StasisGun
+    if (detail::hunt::iequalsAscii(projName, "RailProj")) return 11u;       // RailGun
+    return 1u;                                                              // AnyGun
+}
+
 inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
                                               const ProjectileSpec& spec,
                                               float roll01 = 0.5f) noexcept {
@@ -284,6 +304,7 @@ inline bool applyProjectileSpecToWeaponConfig(FieldWeaponConfig& config,
         (std::isfinite(spec.dropAcceleration) && spec.dropAcceleration >= 0.0) ? spec.dropAcceleration : 0.0);
     config.projectileDrift = detail::shot_trace::safeNarrowF(
         (std::isfinite(spec.drift) && spec.drift >= 0.0) ? spec.drift : 0.0);
+    config.gunKind = fieldGunKindFromProjectileId(spec.id);
     return true;
 }
 

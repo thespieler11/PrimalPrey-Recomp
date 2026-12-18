@@ -934,6 +934,30 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
             const float interpAnger = spec->angerPain.interpolate(clampedHour, spawn.sex, rf);
             if (std::isfinite(interpAnger) && interpAnger >= 0.0f) t.angerPain = interpAnger;
         }
+        // Derived from Dinosaurs.sss weapon-specific Fear*/Anger* 8-slot modifier ranges.
+        auto setGunRange = [&](std::size_t slot,
+                               const DinosaurStatRange& fearRange,
+                               const DinosaurStatRange& angerRange) noexcept {
+            if (fearRange.valid) {
+                const float v = fearRange.interpolate(clampedHour, spawn.sex, rf);
+                if (std::isfinite(v) && v >= 0.0f) t.fearWeapon[slot] = v;
+            }
+            if (angerRange.valid) {
+                const float v = angerRange.interpolate(clampedHour, spawn.sex, rf);
+                if (std::isfinite(v) && v >= 0.0f) t.angerWeapon[slot] = v;
+            }
+        };
+        setGunRange(0u, spec->fearAnyGun, spec->angerAnyGun);
+        setGunRange(1u, spec->fearTranqPistol, spec->angerTranqPistol);
+        setGunRange(2u, spec->fearShotgun, spec->angerShotgun);
+        setGunRange(3u, spec->fearSonicGun, spec->angerSonicGun);
+        setGunRange(4u, spec->fearElectronRod, spec->angerElectronRod);
+        setGunRange(5u, spec->fearTranqRifle, spec->angerTranqRifle);
+        setGunRange(6u, spec->fearShrinkRay, spec->angerShrinkRay);
+        setGunRange(7u, spec->fearFoamGun, spec->angerFoamGun);
+        setGunRange(8u, spec->fearRifle, spec->angerRifle);
+        setGunRange(9u, spec->fearStasisGun, spec->angerStasisGun);
+        setGunRange(10u, spec->fearRailGun, spec->angerRailGun);
     }
     t.maxSlopeRadians = policy.maxSlopeRadians;
     t.maxWaterDepth = policy.maxWaterDepth;
