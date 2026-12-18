@@ -35,12 +35,18 @@ namespace pp::visuals {
 //       (reused from pp::kStockFallbackClearColorRgb in core/stock_fog.hpp)
 //   - 0x004803DB: HuntSetup default TOD fog/sky gate = 2 (pp::kStockConfigDefaultTodGate)
 //   - 0x004F587C..0x004F58B9: default Cluster 5 FOGCOLOR RGB scale = 1.0f
+//   - 0x005C5240: f64 21600.0 (6h * 3600s sunrise offset, xref 0x0050C588)
+//   - 0x005C5238: f64 4.6296296e-05 (1.0 / 21600.0, xref 0x0050C594, 0x0050C5D4)
+//   - 0x005C49D0: f64 1000.0 (SWeatherElement::vtable[24] xref 0x004D9CCA)
 //   - Corpus scripts: weather.sss, todite.sss, alpha.sss, bark.sss, branches.sss, no_fog.sss
 
 inline constexpr float kMphToMps = 0.44704f; // SI exact conversion: 1 mph = 0.44704 m/s
 inline constexpr float kDegToRadF = 0.017453292519943295f;
 inline constexpr float kPiF = 3.14159265358979323846f;
 inline constexpr float kTwoPiF = 6.28318530717958647692f;
+inline constexpr double kStockTodQuarterDaySeconds = 21600.0; // 0x005C5240 (xref 0x0050C588)
+inline constexpr double kStockTodInvQuarterDaySeconds = 1.0 / 21600.0; // 0x005C5238 (xref 0x0050C594)
+inline constexpr double kStockWeatherMsScale = 1000.0; // 0x005C49D0 (SWeatherElement::vtable[24])
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -579,6 +585,62 @@ inline TimeOfDayLighting evaluateTimeOfDayLighting(std::int32_t minuteOfDay,
         std::clamp((0.20f + 0.26f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
     };
 
+    return out;
+}
+
+// Evaluates time-of-day lighting integrated with verified skybox .stx FOG-* tags
+// via pp::StockTodFogEvaluation (core/stock_fog.hpp).
+// Overrides clear/fog color with the exact evaluated skybox fog RGB when configured,
+// and forwards FOG-WaterRGB when present.
+inline TimeOfDayLighting evaluateTimeOfDayLightingFromStockFog(
+    std::int32_t minuteOfDay,
+    const StockTodFogEvaluation& stockFog,
+    const WeatherSimulationState* weather = nullptr,
+    std::int32_t todGate = kStockConfigDefaultTodGate) noexcept {
+    TimeOfDayLighting out = evaluateTimeOfDayLighting(minuteOfDay, weather, todGate);
+    if (stockFog.fogConfigured) {
+        const float rainDim = weather ? (1.0f - 0.35f * std::clamp(weather->precipitation, 0.0f, 1.0f)) : 1.0f;
+        const float flashBoost = weather ? (0.65f * std::clamp(weather->lightningFlash, 0.0f, 1.0f)) : 0.0f;
+        out.clearColor = {
+            std::clamp(static_cast<float>(stockFog.rgb8[0]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
+            std::clamp(static_cast<float>(stockFog.rgb8[1]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
+            std::clamp(static_cast<float>(stockFog.rgb8[2]) / 255.0f * rainDim + flashBoost, 0.0f, 1.0f),
+        };
+    }
+    return out;
+}
+
+struct SkyboxTodEvaluationResult {
+    bool hasStockFog = false;
+    StockTodFogEvaluation stockFog{};
+    TimeOfDayLighting lighting{};
+    std::optional<StockRgb8> waterFogRgb;
+};
+
+// Convenience wrapper that evaluates pp::evaluateStockTodFog across loaded skybox
+// .stx entries and combines the result with WeatherSimulationState lighting.
+inline SkyboxTodEvaluationResult evaluateSkyboxTod(
+    const std::vector<StockTodFogEntry>& entries,
+    std::int32_t minuteOfDay,
+    const WeatherSimulationState* weather = nullptr,
+    std::int32_t todGate = kStockConfigDefaultTodGate,
+    const StockFogRuntimeMultipliers& multipliers = {{1.0f, 1.0f, 1.0f}, 1.0f},
+    StockDistanceUnit outputUnit = StockDistanceUnit::ScaledWorld,
+    float worldScale = kStockWorldScale) {
+    SkyboxTodEvaluationResult out{};
+    std::int32_t wrappedMin = minuteOfDay % kStockMinutesPerDay;
+    if (wrappedMin < 0) {
+        wrappedMin += kStockMinutesPerDay;
+    }
+    if (entries.empty()) {
+        out.lighting = evaluateTimeOfDayLighting(wrappedMin, weather, todGate);
+        return out;
+    }
+    const std::int32_t todSec = wrappedMin * kStockSecondsPerMinute;
+    out.stockFog = evaluateStockTodFog(entries, todSec, multipliers, outputUnit, worldScale);
+    out.hasStockFog = out.stockFog.fogConfigured;
+    out.waterFogRgb = out.stockFog.primaryWaterRgb;
+    out.lighting = evaluateTimeOfDayLightingFromStockFog(wrappedMin, out.stockFog, weather, todGate);
     return out;
 }
 

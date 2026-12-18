@@ -1,3 +1,5 @@
+#include "core/stex.hpp"
+#include "core/stock_fog.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -242,6 +244,64 @@ void testWaterAndAnimationsSynthetic() {
     check(wep.current == pp::visuals::WeaponAnimState::Load2Open, "Load -> Load2Open");
     wep.step(0.35f);
     check(wep.current == pp::visuals::WeaponAnimState::Idle, "Load2Open -> Idle");
+
+    // SSM clip timing extraction + table overrides
+    const std::vector<pp::Clip> dinoClips{
+        {"Stand", {0, 1, 2}, {0.5f, 0.5f, 0.5f}, {0, 0}},
+        {"Walk", {0, 1}, {0.4f, 0.4f}, {0, 0}},
+        {"Roar", {0, 1}, {0.2f, 0.3f}, {0, 0}},
+    };
+    const auto dinoTable = pp::visuals::buildDinoClipTableFromClips(dinoClips);
+    check(dinoTable.matchedCount == 3, "matched 3 dino clips from Clip vector");
+    check(dinoTable.hasSsmClip(pp::visuals::DinoAnimState::Roar), "Roar mapped from Clip");
+    check(approx(dinoTable.get(pp::visuals::DinoAnimState::Roar).durationSec, 0.5f), "Roar duration summed");
+    check(!dinoTable.hasSsmClip(pp::visuals::DinoAnimState::Death), "unmatched Death stays default");
+
+    dino.reset(pp::visuals::DinoAnimState::Idle);
+    dino.setClipTable(&dinoTable);
+    dino.transitionTo(pp::visuals::DinoAnimState::Roar);
+    dino.step(0.6f);
+    check(dino.completedEventThisStep && dino.current == pp::visuals::DinoAnimState::Idle,
+          "DinoAnimMachine honors clip table Roar duration (0.5s)");
+
+    const std::vector<pp::Clip> wepClips{
+        {"Anim_Open2Load", {0, 1}, {0.1f, 0.1f}, {0, 0}},
+        {"Anim_Load", {0, 1}, {0.15f, 0.15f}, {0, 0}},
+        {"Anim_Load2Open", {0, 1}, {0.05f, 0.05f}, {0, 0}},
+        {"Anim_Fire", {0}, {0.1f}, {0, 0}},
+    };
+    const auto wepTable = pp::visuals::buildWeaponClipTableFromClips(wepClips);
+    check(wepTable.matchedCount == 4, "matched 4 weapon clips");
+    wep.setClipTable(&wepTable);
+    check(wep.triggerFire(), "weapon Fire with clip table");
+    wep.step(0.12f);
+    check(wep.current == pp::visuals::WeaponAnimState::Idle, "weapon Fire completes at 0.1s from table");
+
+    // Skybox STX FOG-* tag integration with WeatherSimulationState and WaterSurfaceState
+    const pp::StockTagList skyTags{
+        {"FOG-ColorRGB", "128 160 200"},
+        {"FOG-WaterRGB", "10 40 60"},
+        {"FOG-RangeNear", "100"},
+        {"FOG-RangeFar", "900"},
+    };
+    pp::StockTodFogEntry dayEntry{};
+    dayEntry.slot.slotIndex = 0;
+    dayEntry.slot.backgroundFile = "day.stx";
+    dayEntry.slot.skyboxStem = "day";
+    dayEntry.slot.startMinute = 0;
+    dayEntry.slot.endMinute = 1440;
+    dayEntry.fog = pp::parseStexFogTags(skyTags, true);
+    check(dayEntry.fog.hasFog && dayEntry.fog.waterRgb.has_value(), "synthetic STX fog + water RGB parsed");
+
+    const auto skyEval = pp::visuals::evaluateSkyboxTod({dayEntry}, 720);
+    check(skyEval.hasStockFog, "evaluateSkyboxTod reports configured stock fog");
+    check(approx(skyEval.lighting.clearColor[0], 128.0f / 255.0f, 1e-3f), "clearColor uses STX FOG-ColorRGB R");
+    check(approx(skyEval.lighting.clearColor[2], 200.0f / 255.0f, 1e-3f), "clearColor uses STX FOG-ColorRGB B");
+    check(skyEval.waterFogRgb.has_value(), "evaluateSkyboxTod forwards FOG-WaterRGB");
+
+    water.applyWaterFogRgb(skyEval.waterFogRgb);
+    check(approx(water.waterFogRgb[0], 10.0f / 255.0f, 1e-3f), "water fog R updated from STX FOG-WaterRGB");
+    check(approx(water.waterFogRgb[2], 60.0f / 255.0f, 1e-3f), "water fog B updated from STX FOG-WaterRGB");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
@@ -292,11 +352,147 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
     }
 }
 
+void testCorpusModels(const std::filesystem::path& modelRoot) {
+    std::size_t parsedModels = 0;
+    std::size_t totalClips = 0;
+    std::size_t totalMatchedDinoStates = 0;
+    std::cout << "Corpus SSM clip timings:\n";
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext != ".ssm") {
+            continue;
+        }
+        try {
+            pp::Reader r(entry.path());
+            pp::Model m(r);
+            ++parsedModels;
+            totalClips += m.clips.size();
+            if (!m.clips.empty()) {
+                const auto table = pp::visuals::buildDinoClipTableFromModel(m);
+                totalMatchedDinoStates += table.matchedCount;
+                const std::string stem = entry.path().stem().string();
+                if (stem == "t_rex" || stem == "utahraptor" || stem == "triceratops" ||
+                    stem == "gastonia" || stem == "troodon") {
+                    std::cout << "  " << entry.path().filename().string()
+                              << ": clips=" << m.clips.size()
+                              << " matched=" << table.matchedCount;
+                    for (std::size_t i = 0; i < 9; ++i) {
+                        if (table.fromSsm[i]) {
+                            const auto st = static_cast<pp::visuals::DinoAnimState>(i);
+                            std::cout << " " << pp::visuals::dinoAnimKey(st)
+                                      << "=" << table.specs[i].durationSec << "s"
+                                      << "(" << table.specs[i].keyCount << "k)";
+                        }
+                    }
+                    std::cout << "\n";
+                }
+            }
+        } catch (const std::exception& ex) {
+            std::cerr << "WARN: failed to parse SSM " << entry.path().filename().string()
+                      << ": " << ex.what() << "\n";
+        }
+    }
+    check(parsedModels > 0, "parsed at least one corpus .ssm model");
+    check(totalClips > 0, "extracted at least one .ssm clip from corpus");
+    check(totalMatchedDinoStates > 0, "matched at least one DinoAnimState from corpus .ssm");
+    std::cout << "  total_ssm=" << parsedModels << " total_clips=" << totalClips
+              << " total_matched_dino_states=" << totalMatchedDinoStates << "\n";
+}
+
+void testCorpusSkyStx(const std::filesystem::path& textureRoot) {
+    std::size_t skyTopCount = 0;
+    std::vector<pp::StockTodFogEntry> entries;
+    std::cout << "Corpus skybox STX FOG-* tags:\n";
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string name = entry.path().filename().string();
+        std::string low = name;
+        for (char& c : low) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (low.size() < 8 || low.substr(low.size() - 8) != "_top.stx") {
+            continue;
+        }
+        try {
+            pp::Reader r(entry.path());
+            pp::StexTexture tex(r);
+            const auto fog = pp::parseStexFogTags(tex, true);
+            ++skyTopCount;
+            std::cout << "  " << name
+                      << ": hasFog=" << (fog.hasFog ? 1 : 0)
+                      << " color=(" << static_cast<int>(fog.colorRgb[0]) << ","
+                      << static_cast<int>(fog.colorRgb[1]) << ","
+                      << static_cast<int>(fog.colorRgb[2]) << ")"
+                      << " near=" << fog.rangeNearScaled
+                      << " far=" << fog.rangeFarScaled;
+            if (fog.waterRgb.has_value()) {
+                std::cout << " water=(" << static_cast<int>((*fog.waterRgb)[0]) << ","
+                          << static_cast<int>((*fog.waterRgb)[1]) << ","
+                          << static_cast<int>((*fog.waterRgb)[2]) << ")";
+            }
+            std::cout << "\n";
+            if (fog.hasFog && entries.empty()) {
+                pp::StockTodFogEntry tod{};
+                tod.slot.slotIndex = 0;
+                tod.slot.backgroundFile = name;
+                tod.slot.skyboxStem = name.substr(0, name.size() - 8);
+                tod.slot.startMinute = 0;
+                tod.slot.endMinute = 1440;
+                tod.fog = fog;
+                entries.push_back(std::move(tod));
+            }
+        } catch (const std::exception& ex) {
+            std::cerr << "WARN: failed to parse skybox STX " << name << ": " << ex.what() << "\n";
+        }
+    }
+    check(skyTopCount > 0, "found at least one *_top.stx skybox texture");
+    check(!entries.empty(), "at least one skybox *_top.stx contains full FOG-* tags");
+    if (!entries.empty()) {
+        const auto eval = pp::visuals::evaluateSkyboxTod(entries, 720);
+        check(eval.hasStockFog, "evaluateSkyboxTod succeeds on real corpus skybox STX");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc >= 3 && std::string_view(argv[1]) == "--sss") {
-        testCorpusScripts(argv[2]);
+    std::filesystem::path sssRoot;
+    std::filesystem::path modelRoot;
+    std::filesystem::path textureRoot;
+    bool corpusMode = false;
+
+    for (int i = 1; i + 1 < argc; ++i) {
+        const std::string_view arg(argv[i]);
+        if (arg == "--sss") {
+            sssRoot = argv[++i];
+            corpusMode = true;
+        } else if (arg == "--models") {
+            modelRoot = argv[++i];
+            corpusMode = true;
+        } else if (arg == "--textures") {
+            textureRoot = argv[++i];
+            corpusMode = true;
+        }
+    }
+
+    if (corpusMode) {
+        if (!sssRoot.empty()) {
+            testCorpusScripts(sssRoot);
+        }
+        if (!modelRoot.empty()) {
+            testCorpusModels(modelRoot);
+        }
+        if (!textureRoot.empty()) {
+            testCorpusSkyStx(textureRoot);
+        }
     } else {
         testWindAndWeatherSynthetic();
         testSkyCloudAndTodSynthetic();

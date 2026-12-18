@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets.hpp"
 #include "core/vegetation.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -8,8 +9,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace pp::visuals {
 
@@ -91,6 +94,18 @@ struct WaterSurfaceState {
         return std::clamp(t * wave, 0.0f, 1.0f);
     }
 
+    // Applies parsed skybox .stx FOG-WaterRGB (0x005FEDD8) when present.
+    void applyWaterFogRgb(const std::optional<StockRgb8>& rgb8) noexcept {
+        if (!rgb8.has_value()) {
+            return;
+        }
+        waterFogRgb = {
+            static_cast<float>((*rgb8)[0]) / 255.0f,
+            static_cast<float>((*rgb8)[1]) / 255.0f,
+            static_cast<float>((*rgb8)[2]) / 255.0f,
+        };
+    }
+
     // Schlick-style Fresnel reflection factor [0..1] from cosine of view angle to surface normal.
     float reflectionFactor(float cosViewAngle) const noexcept {
         const float c = std::clamp(cosViewAngle, 0.0f, 1.0f);
@@ -144,7 +159,46 @@ struct DinoAnimClipSpec {
     float durationSec = 1.0f; // PLACEHOLDER: pending original binary parity (.ssm frame counts)
     float blendInSec = 0.15f; // PLACEHOLDER: pending original binary parity
     bool looping = true;
+    std::size_t keyCount = 0; // Populated when derived from a real .ssm Clip
 };
+
+// Exact animation timing metadata extracted from a parsed pp::Model (.ssm).
+struct SsmClipTiming {
+    std::string name;
+    std::size_t keyCount = 0;
+    float totalDurationSec = 0.0f;
+    float averageKeyDurationSec = 0.0f;
+};
+
+inline std::vector<SsmClipTiming> extractClipTimings(const std::vector<Clip>& clips) {
+    std::vector<SsmClipTiming> out;
+    out.reserve(clips.size());
+    for (const auto& clip : clips) {
+        SsmClipTiming timing{};
+        timing.name = clip.name;
+        timing.keyCount = clip.keys.size();
+        float total = 0.0f;
+        for (float d : clip.duration) {
+            if (std::isfinite(d) && d > 0.0f) {
+                total += d;
+            }
+        }
+        timing.totalDurationSec = total;
+        timing.averageKeyDurationSec = (timing.keyCount > 0)
+            ? (total / static_cast<float>(timing.keyCount))
+            : 0.0f;
+        out.push_back(std::move(timing));
+    }
+    return out;
+}
+
+inline std::vector<SsmClipTiming> extractSsmClipTimings(const Model& model) {
+    return extractClipTimings(model.clips);
+}
+
+inline constexpr std::size_t dinoAnimStateIndex(DinoAnimState state) noexcept {
+    return static_cast<std::size_t>(state);
+}
 
 constexpr DinoAnimClipSpec defaultDinoClipSpec(DinoAnimState state) noexcept {
     switch (state) {
@@ -161,6 +215,96 @@ constexpr DinoAnimClipSpec defaultDinoClipSpec(DinoAnimState state) noexcept {
     return {1.0f, 0.15f, true};
 }
 
+struct DinoAnimClipTable {
+    std::array<DinoAnimClipSpec, 9> specs{{
+        defaultDinoClipSpec(DinoAnimState::Idle),
+        defaultDinoClipSpec(DinoAnimState::Walk),
+        defaultDinoClipSpec(DinoAnimState::Run),
+        defaultDinoClipSpec(DinoAnimState::Roar),
+        defaultDinoClipSpec(DinoAnimState::Attack),
+        defaultDinoClipSpec(DinoAnimState::Hurt),
+        defaultDinoClipSpec(DinoAnimState::Stunned),
+        defaultDinoClipSpec(DinoAnimState::Sleep),
+        defaultDinoClipSpec(DinoAnimState::Death),
+    }};
+    std::array<bool, 9> fromSsm{};
+    std::array<std::string, 9> sourceClipNames{};
+    std::size_t matchedCount = 0;
+
+    const DinoAnimClipSpec& get(DinoAnimState state) const noexcept {
+        return specs[dinoAnimStateIndex(state)];
+    }
+
+    bool hasSsmClip(DinoAnimState state) const noexcept {
+        return fromSsm[dinoAnimStateIndex(state)];
+    }
+};
+
+namespace detail {
+
+inline std::optional<DinoAnimState> classifyDinoClipName(std::string_view rawName) {
+    const std::string low = toLowerAscii(rawName);
+    if (low.find("sleep") != std::string::npos) {
+        return DinoAnimState::Sleep;
+    }
+    if (low.find("stun") != std::string::npos || low.find("tranq") != std::string::npos) {
+        return DinoAnimState::Stunned;
+    }
+    if (low.find("death") != std::string::npos || low.find("die") != std::string::npos || low.find("dead") != std::string::npos) {
+        return DinoAnimState::Death;
+    }
+    if (low.find("roar") != std::string::npos || low.find("call") != std::string::npos) {
+        return DinoAnimState::Roar;
+    }
+    if (low.find("attack") != std::string::npos || low.find("bite") != std::string::npos || low.find("eat") != std::string::npos) {
+        return DinoAnimState::Attack;
+    }
+    if (low.find("hurt") != std::string::npos || low.find("pain") != std::string::npos || low.find("hit") != std::string::npos) {
+        return DinoAnimState::Hurt;
+    }
+    if (low.find("run") != std::string::npos || low.find("sprint") != std::string::npos || low.find("charge") != std::string::npos) {
+        return DinoAnimState::Run;
+    }
+    if (low.find("walk") != std::string::npos || low.find("trot") != std::string::npos) {
+        return DinoAnimState::Walk;
+    }
+    if (low.find("idle") != std::string::npos || low.find("stand") != std::string::npos || low.find("rest") != std::string::npos) {
+        return DinoAnimState::Idle;
+    }
+    return std::nullopt;
+}
+
+} // namespace detail
+
+// Builds a DinoAnimClipTable populated with exact durations extracted from Clip entries.
+// Any state without a matching clip retains defaultDinoClipSpec() (fromSsm[i] == false).
+inline DinoAnimClipTable buildDinoClipTableFromClips(const std::vector<Clip>& clips) {
+    DinoAnimClipTable table{};
+    const auto timings = extractClipTimings(clips);
+    for (const auto& t : timings) {
+        if (t.totalDurationSec <= 0.0f) {
+            continue;
+        }
+        const auto stateOpt = detail::classifyDinoClipName(t.name);
+        if (!stateOpt.has_value()) {
+            continue;
+        }
+        const std::size_t idx = dinoAnimStateIndex(*stateOpt);
+        if (!table.fromSsm[idx]) {
+            table.specs[idx].durationSec = t.totalDurationSec;
+            table.specs[idx].keyCount = t.keyCount;
+            table.sourceClipNames[idx] = t.name;
+            table.fromSsm[idx] = true;
+            ++table.matchedCount;
+        }
+    }
+    return table;
+}
+
+inline DinoAnimClipTable buildDinoClipTableFromModel(const Model& model) {
+    return buildDinoClipTableFromClips(model.clips);
+}
+
 struct DinoAnimMachine {
     DinoAnimState current = DinoAnimState::Idle;
     DinoAnimState previous = DinoAnimState::Idle;
@@ -169,6 +313,20 @@ struct DinoAnimMachine {
     float blendDurationSec = 0.0f;
     bool finishedOneShot = false;
     bool completedEventThisStep = false;
+    const DinoAnimClipTable* clipTable = nullptr;
+
+    void setClipTable(const DinoAnimClipTable* table) noexcept {
+        clipTable = table;
+    }
+
+    const DinoAnimClipSpec& currentSpec(DinoAnimState state) const noexcept {
+        return clipTable ? clipTable->get(state) : defaultDinoClipSpecRef(state);
+    }
+
+    static const DinoAnimClipSpec& defaultDinoClipSpecRef(DinoAnimState state) noexcept {
+        static const DinoAnimClipTable kDefaults{};
+        return kDefaults.get(state);
+    }
 
     float blendWeight() const noexcept {
         if (blendDurationSec <= 0.0f) {
@@ -178,7 +336,7 @@ struct DinoAnimMachine {
     }
 
     float normalizedTime() const noexcept {
-        const auto spec = defaultDinoClipSpec(current);
+        const auto& spec = currentSpec(current);
         if (spec.durationSec <= 0.0f) {
             return 0.0f;
         }
@@ -203,7 +361,7 @@ struct DinoAnimMachine {
         current = next;
         clipTimeSec = 0.0f;
         blendElapsedSec = 0.0f;
-        blendDurationSec = defaultDinoClipSpec(next).blendInSec;
+        blendDurationSec = currentSpec(next).blendInSec;
         finishedOneShot = false;
         completedEventThisStep = false;
         return true;
@@ -226,7 +384,7 @@ struct DinoAnimMachine {
             blendElapsedSec = std::min(blendDurationSec, blendElapsedSec + dt);
         }
 
-        const auto spec = defaultDinoClipSpec(current);
+        const auto& spec = currentSpec(current);
         if (spec.looping) {
             clipTimeSec = (spec.durationSec > 0.0f)
                 ? std::fmod(clipTimeSec + dt, spec.durationSec)
@@ -287,10 +445,96 @@ constexpr float defaultWeaponClipDurationSec(WeaponAnimState state) noexcept {
     return 1.0f;
 }
 
+inline constexpr std::size_t weaponAnimStateIndex(WeaponAnimState state) noexcept {
+    return static_cast<std::size_t>(state);
+}
+
+struct WeaponAnimClipTable {
+    std::array<float, 5> durationsSec{{
+        defaultWeaponClipDurationSec(WeaponAnimState::Idle),
+        defaultWeaponClipDurationSec(WeaponAnimState::Open2Load),
+        defaultWeaponClipDurationSec(WeaponAnimState::Load),
+        defaultWeaponClipDurationSec(WeaponAnimState::Load2Open),
+        defaultWeaponClipDurationSec(WeaponAnimState::Fire),
+    }};
+    std::array<std::size_t, 5> keyCounts{};
+    std::array<bool, 5> fromSsm{};
+    std::array<std::string, 5> sourceClipNames{};
+    std::size_t matchedCount = 0;
+
+    float durationSec(WeaponAnimState state) const noexcept {
+        return durationsSec[weaponAnimStateIndex(state)];
+    }
+
+    bool hasSsmClip(WeaponAnimState state) const noexcept {
+        return fromSsm[weaponAnimStateIndex(state)];
+    }
+};
+
+namespace detail {
+
+inline std::optional<WeaponAnimState> classifyWeaponClipName(std::string_view rawName) {
+    const std::string low = toLowerAscii(rawName);
+    if (low.find("open2load") != std::string::npos || low.find("open_to_load") != std::string::npos) {
+        return WeaponAnimState::Open2Load;
+    }
+    if (low.find("load2open") != std::string::npos || low.find("load_to_open") != std::string::npos) {
+        return WeaponAnimState::Load2Open;
+    }
+    if (low.find("load") != std::string::npos || low.find("reload") != std::string::npos) {
+        return WeaponAnimState::Load;
+    }
+    if (low.find("fire") != std::string::npos || low.find("shoot") != std::string::npos) {
+        return WeaponAnimState::Fire;
+    }
+    if (low.find("idle") != std::string::npos || low.find("stand") != std::string::npos) {
+        return WeaponAnimState::Idle;
+    }
+    return std::nullopt;
+}
+
+} // namespace detail
+
+inline WeaponAnimClipTable buildWeaponClipTableFromClips(const std::vector<Clip>& clips) {
+    WeaponAnimClipTable table{};
+    const auto timings = extractClipTimings(clips);
+    for (const auto& t : timings) {
+        if (t.totalDurationSec <= 0.0f) {
+            continue;
+        }
+        const auto stateOpt = detail::classifyWeaponClipName(t.name);
+        if (!stateOpt.has_value()) {
+            continue;
+        }
+        const std::size_t idx = weaponAnimStateIndex(*stateOpt);
+        if (!table.fromSsm[idx]) {
+            table.durationsSec[idx] = t.totalDurationSec;
+            table.keyCounts[idx] = t.keyCount;
+            table.sourceClipNames[idx] = t.name;
+            table.fromSsm[idx] = true;
+            ++table.matchedCount;
+        }
+    }
+    return table;
+}
+
+inline WeaponAnimClipTable buildWeaponClipTableFromModel(const Model& model) {
+    return buildWeaponClipTableFromClips(model.clips);
+}
+
 struct WeaponAnimMachine {
     WeaponAnimState current = WeaponAnimState::Idle;
     float clipTimeSec = 0.0f;
     bool reloadRequested = false;
+    const WeaponAnimClipTable* clipTable = nullptr;
+
+    void setClipTable(const WeaponAnimClipTable* table) noexcept {
+        clipTable = table;
+    }
+
+    float currentDurationSec(WeaponAnimState state) const noexcept {
+        return clipTable ? clipTable->durationSec(state) : defaultWeaponClipDurationSec(state);
+    }
 
     bool triggerFire() noexcept {
         if (current != WeaponAnimState::Idle) {
@@ -318,7 +562,7 @@ struct WeaponAnimMachine {
 
     void step(float dtSec) noexcept {
         const float dt = std::max(0.0f, dtSec);
-        const float dur = defaultWeaponClipDurationSec(current);
+        const float dur = currentDurationSec(current);
         if (current == WeaponAnimState::Idle) {
             clipTimeSec = (dur > 0.0f) ? std::fmod(clipTimeSec + dt, dur) : 0.0f;
             return;
