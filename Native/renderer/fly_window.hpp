@@ -648,6 +648,8 @@ struct FlyInputState {
     }
 };
 
+struct FlyWindowHostTestAccess;
+
 class FlyWindowHost {
 public:
     static constexpr DWORD kWindowStyle =
@@ -1121,6 +1123,8 @@ public:
     }
 
 private:
+    friend struct FlyWindowHostTestAccess;
+
     bool canContinueStartup(HWND expectedHwnd) const noexcept {
         return canContinueFlyStartup(
             quitRequested_,

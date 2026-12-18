@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Message-Only `WndProc` Close Verification (`2461`–`2466`): `x64` Build (`2461`) / Test (`2462`, `63/64` fixture lookup) -> Corrected Fixture `x64` Build (`2463`) / CTest (`2464`, `64/64` `-E installed_assets`, WARP `33/33` + CPU `1/1`) & `Win32` Build (`2465`) / CTest (`2466`, `62/62` `-E installed_assets`, all locks released) (GENERIC VIEWER ONLY; NO VISIBLE STARTUP, FOCUS, GPU PRESENTATION, OR CAPTURES; usage `93%`)
+- **Code & Scope:** Generic viewer only—`free_fly_synthetic` tested production `WndProc` immediate and deferred close on message-only windows on both architectures (`x64`, `Win32`); no game data or recreation.
+- **Verified by Dispatcher (`Release`, `installed_assets` excluded, all locks released):** `Run.ps1 -Arch x64 -Action build -Num 2461` passed, while `test` `2462` ran `63/64` because the new fixture's `FindWindowExW` null lookup included message windows. After correcting the fixture to explicitly check `HWND_MESSAGE` and a non-desktop parent, `x64` `build` `2463` / `test` `2464` passed `64/64` (WARP `33/33` + CPU `1/1`) and `Win32` `build` `2465` / `test` `2466` passed `62/62`.
+- **Limits / Not Verified / Next Step:** Generic viewer only; no visible startup, focus, GPU presentation, or captures; usage `93%`. **Next:** attended lifecycle.
+
 ## 2026-12-18 Generic Close Teardown Guards (`2456`–`2459`): `x64` Build (`2456`), CTest (`2457`, `64/64` `-E installed_assets`, WARP `33/33` + CPU `1/1`), `Win32` Build (`2458`) & CTest (`2459`, `62/62` `-E installed_assets`, all exit `0`, locks released) (GENERIC RENDERER ONLY; NO NEW FOCUS CALLS; NO LIVE HWND OR CAPTURES; usage `93%`)
 - **Code & Scope:** Generic renderer only—generic close teardown guards only, no new focus calls; no game data or recreation.
 - **Verified by Dispatcher (`Release`, all exit `0`, locks released, `installed_assets` excluded):** `Run.ps1 -Arch x64 -Action build -Num 2456`, `test` `2457` (`64/64`, WARP `33/33` + CPU `1/1`), and `Win32` `build` `2458` / `test` `2459` (`62/62`); `free_fly_synthetic` passed both.

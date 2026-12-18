@@ -2559,6 +2559,329 @@ void testFlyWindowTeardownInputGuards() {
 
 } // namespace
 
+#if defined(_WIN32)
+namespace pp {
+namespace detail {
+
+struct FlyWindowHostTestAccess {
+    static HWND createMessageOnlyWindow(FlyWindowHost& host) noexcept {
+        host.teardown();
+
+        const HINSTANCE hInstance = GetModuleHandleW(nullptr);
+        if (!hInstance) {
+            return nullptr;
+        }
+        wchar_t candidateClassName[64]{};
+        formatFlyWindowClassName(candidateClassName, reinterpret_cast<std::uintptr_t>(&host));
+
+        WNDCLASSEXW existing{};
+        existing.cbSize = sizeof(WNDCLASSEXW);
+        if (GetClassInfoExW(hInstance, candidateClassName, &existing) != FALSE) {
+            return nullptr;
+        }
+
+        host.hInstance_ = hInstance;
+        for (std::size_t i = 0u; i < 64u; ++i) {
+            host.className_[i] = candidateClassName[i];
+        }
+
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(WNDCLASSEXW);
+        wc.lpfnWndProc = &FlyWindowHost::windowProc;
+        wc.hInstance = host.hInstance_;
+        wc.lpszClassName = host.className_;
+        if (RegisterClassExW(&wc) == 0u) {
+            host.teardown();
+            return nullptr;
+        }
+        host.classRegistered_ = true;
+
+        const HWND createdHwnd = CreateWindowExW(
+            0u,
+            host.className_,
+            L"",
+            0u,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            nullptr,
+            host.hInstance_,
+            &host);
+        if (!createdHwnd || host.hwnd_ != createdHwnd || IsWindow(createdHwnd) == FALSE) {
+            if (createdHwnd != nullptr && createdHwnd != host.hwnd_) {
+                host.destroyAndDetachWindow(createdHwnd);
+            }
+            host.teardown();
+            return nullptr;
+        }
+        return createdHwnd;
+    }
+
+    static WNDPROC productionWndProc() noexcept { return &FlyWindowHost::windowProc; }
+    static HINSTANCE instance(const FlyWindowHost& host) noexcept { return host.hInstance_; }
+    static const wchar_t* className(const FlyWindowHost& host) noexcept { return host.className_; }
+    static bool classRegistered(const FlyWindowHost& host) noexcept { return host.classRegistered_; }
+    static HWND hwnd(const FlyWindowHost& host) noexcept { return host.hwnd_; }
+    static bool quitRequested(const FlyWindowHost& host) noexcept { return host.quitRequested_; }
+    static std::size_t& activeFrameRefDepth(FlyWindowHost& host) noexcept {
+        return host.activeFrameRefDepth_;
+    }
+    static bool canContinueStartup(const FlyWindowHost& host, HWND target) noexcept {
+        return host.canContinueStartup(target);
+    }
+    static bool canAcceptWindowInput(const FlyWindowHost& host, HWND target) noexcept {
+        return host.canAcceptWindowInput(target);
+    }
+    static void seedNonCursorState(FlyWindowHost& host) noexcept {
+        host.occlusion_.occluded = true;
+        host.occlusion_.probeImmediately = true;
+        host.occlusion_.nextProbeAtMs = 4321u;
+        host.input_.hasFocus = true;
+        host.input_.keyW = true;
+        host.input_.keyLeftCtrl = true;
+        host.input_.pendingMouseX = 12.0;
+        host.inMenuLoop_ = true;
+        host.inSizeMove_ = true;
+    }
+    static bool isStateCleared(const FlyWindowHost& host) noexcept {
+        return !host.occlusion_.occluded &&
+               !host.occlusion_.probeImmediately &&
+               host.occlusion_.nextProbeAtMs == 0u &&
+               !host.input_.hasFocus &&
+               !host.input_.engaged &&
+               !host.input_.keyW &&
+               !host.input_.hasSystemModifier() &&
+               host.input_.pendingMouseX == 0.0 &&
+               host.input_.pendingMouseY == 0.0 &&
+               !host.inMenuLoop_ &&
+               !host.inSizeMove_ &&
+               !host.hasCursorHold() &&
+               !host.rawInputRegistered_;
+    }
+};
+
+} // namespace detail
+} // namespace pp
+
+namespace {
+
+void testFlyWindowMessageOnlyWndProcTeardown() {
+    using pp::detail::FlyFrameRefScope;
+    using pp::detail::FlyWindowHost;
+    using pp::detail::FlyWindowHostTestAccess;
+
+    auto drainAndDetectQuit = []() noexcept -> bool {
+        MSG msg{};
+        bool found = false;
+        while (PeekMessageW(&msg, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE) != FALSE) {
+            found = true;
+        }
+        return found;
+    };
+
+    auto isClassRegistered = [](HINSTANCE hInstance, const wchar_t* className) noexcept -> bool {
+        WNDCLASSEXW probe{};
+        probe.cbSize = sizeof(WNDCLASSEXW);
+        return hInstance != nullptr && className != nullptr && className[0] != L'\0' &&
+               GetClassInfoExW(hInstance, className, &probe) != FALSE;
+    };
+
+    struct MessageWindowCleanup {
+        FlyWindowHost& host;
+        HINSTANCE hInstance = nullptr;
+        wchar_t className[64]{};
+        HWND hwnd = nullptr;
+
+        explicit MessageWindowCleanup(FlyWindowHost& target) noexcept : host(target) {}
+        MessageWindowCleanup(const MessageWindowCleanup&) = delete;
+        MessageWindowCleanup& operator=(const MessageWindowCleanup&) = delete;
+
+        ~MessageWindowCleanup() noexcept {
+            if (hwnd != nullptr && IsWindow(hwnd) != FALSE &&
+                FlyWindowHostTestAccess::hwnd(host) != hwnd) {
+                DestroyWindow(hwnd);
+            }
+            host.teardown();
+            if (hwnd != nullptr && IsWindow(hwnd) != FALSE) {
+                DestroyWindow(hwnd);
+            }
+            if (hInstance != nullptr && className[0] != L'\0') {
+                WNDCLASSEXW probe{};
+                probe.cbSize = sizeof(WNDCLASSEXW);
+                if (GetClassInfoExW(hInstance, className, &probe) != FALSE) {
+                    UnregisterClassW(className, hInstance);
+                }
+            }
+            MSG msg{};
+            while (PeekMessageW(&msg, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE) != FALSE) {
+            }
+        }
+    };
+
+    auto createVerifiedMessageWindow = [&](FlyWindowHost& host,
+                                           MessageWindowCleanup& cleanup) -> HWND {
+        PP_REQUIRE(!drainAndDetectQuit());
+        const HWND hwnd = FlyWindowHostTestAccess::createMessageOnlyWindow(host);
+        PP_REQUIRE(hwnd != nullptr);
+
+        cleanup.hwnd = hwnd;
+        cleanup.hInstance = FlyWindowHostTestAccess::instance(host);
+        const wchar_t* name = FlyWindowHostTestAccess::className(host);
+        for (std::size_t i = 0u; i < 64u; ++i) {
+            cleanup.className[i] = name[i];
+            if (name[i] == L'\0') {
+                break;
+            }
+        }
+        cleanup.className[63] = L'\0';
+
+        WNDCLASSEXW classInfo{};
+        classInfo.cbSize = sizeof(WNDCLASSEXW);
+        PP_REQUIRE(GetClassInfoExW(cleanup.hInstance, cleanup.className, &classInfo) != FALSE);
+        PP_REQUIRE(classInfo.lpfnWndProc == FlyWindowHostTestAccess::productionWndProc());
+        PP_REQUIRE(FlyWindowHostTestAccess::classRegistered(host));
+
+        // Verify strictly HWND_MESSAGE (never desktop, never visible, never focused/active).
+        PP_REQUIRE(IsWindow(hwnd) != FALSE);
+        PP_REQUIRE(IsWindowVisible(hwnd) == FALSE);
+        PP_REQUIRE((GetWindowLongPtrW(hwnd, GWL_STYLE) & static_cast<LONG_PTR>(WS_VISIBLE)) == 0);
+        const HWND messageParent = GetAncestor(hwnd, GA_PARENT);
+        PP_REQUIRE(messageParent != nullptr && messageParent != GetDesktopWindow());
+        PP_REQUIRE(GetParent(hwnd) == nullptr);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == hwnd);
+        PP_REQUIRE(GetForegroundWindow() != hwnd);
+        PP_REQUIRE(GetActiveWindow() != hwnd);
+        PP_REQUIRE(GetFocus() != hwnd);
+
+        // Verify production WM_NCCREATE attached host and GWLP_USERDATA.
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+        PP_REQUIRE(GetWindowLongPtrW(hwnd, GWLP_USERDATA) ==
+                   reinterpret_cast<LONG_PTR>(&host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 0u);
+        PP_REQUIRE(FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+        PP_REQUIRE(FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+        return hwnd;
+    };
+
+    // 1. Synchronous WM_CLOSE at zero frame-ref depth destroys the HWND_MESSAGE window
+    //    immediately via production wndproc (WM_CLOSE -> WM_DESTROY -> WM_NCDESTROY),
+    //    clears state without posting WM_QUIT, and teardown unregisters the class cleanly.
+    {
+        FlyWindowHost host;
+        MessageWindowCleanup cleanup{host};
+        const HWND hwnd = createVerifiedMessageWindow(host, cleanup);
+
+        FlyWindowHostTestAccess::seedNonCursorState(host);
+        PP_REQUIRE(!FlyWindowHostTestAccess::isStateCleared(host));
+
+        const LRESULT closeResult = SendMessageW(hwnd, WM_CLOSE, 0u, 0);
+        PP_REQUIRE(closeResult == 0);
+        PP_REQUIRE(IsWindow(hwnd) == FALSE);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+        PP_REQUIRE(!FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+        PP_REQUIRE(FlyWindowHostTestAccess::isStateCleared(host));
+        PP_REQUIRE(!drainAndDetectQuit());
+
+        host.teardown();
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(!FlyWindowHostTestAccess::classRegistered(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+
+        host.teardown();
+        PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+    }
+
+    // 2. Direct DestroyWindow exercises production WM_DESTROY + WM_NCDESTROY teardown
+    //    (specifically WM_NCDESTROY clearing self->hwnd_ and GWLP_USERDATA) with no WM_QUIT.
+    {
+        FlyWindowHost host;
+        MessageWindowCleanup cleanup{host};
+        const HWND hwnd = createVerifiedMessageWindow(host, cleanup);
+
+        FlyWindowHostTestAccess::seedNonCursorState(host);
+        PP_REQUIRE(!FlyWindowHostTestAccess::isStateCleared(host));
+
+        PP_REQUIRE(DestroyWindow(hwnd) != FALSE);
+        PP_REQUIRE(IsWindow(hwnd) == FALSE);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+        PP_REQUIRE(!FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+        PP_REQUIRE(FlyWindowHostTestAccess::isStateCleared(host));
+        PP_REQUIRE(!drainAndDetectQuit());
+
+        host.teardown();
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(!FlyWindowHostTestAccess::classRegistered(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+    }
+
+    // 3. Deferred WM_CLOSE while activeFrameRefDepth_ > 0 marks quitRequested_, resets
+    //    state, and blocks startup/input while keeping the HWND_MESSAGE window alive until
+    //    the frame scope unwinds and host teardown completes destruction & class cleanup.
+    {
+        FlyWindowHost host;
+        MessageWindowCleanup cleanup{host};
+        const HWND hwnd = createVerifiedMessageWindow(host, cleanup);
+
+        FlyWindowHostTestAccess::seedNonCursorState(host);
+        PP_REQUIRE(!FlyWindowHostTestAccess::isStateCleared(host));
+
+        {
+            FlyFrameRefScope activeScope{FlyWindowHostTestAccess::activeFrameRefDepth(host)};
+            PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 1u);
+
+            const LRESULT deferredCloseResult = SendMessageW(hwnd, WM_CLOSE, 0u, 0);
+            PP_REQUIRE(deferredCloseResult == 0);
+            PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+            PP_REQUIRE(!FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+            PP_REQUIRE(!FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+            PP_REQUIRE(FlyWindowHostTestAccess::isStateCleared(host));
+
+            // Destruction stays deferred while activeFrameRefDepth_ > 0 (even on repeat WM_CLOSE).
+            PP_REQUIRE(IsWindow(hwnd) != FALSE);
+            PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == hwnd);
+            PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+            PP_REQUIRE(GetWindowLongPtrW(hwnd, GWLP_USERDATA) ==
+                       reinterpret_cast<LONG_PTR>(&host));
+            PP_REQUIRE(SendMessageW(hwnd, WM_CLOSE, 0u, 0) == 0);
+            PP_REQUIRE(IsWindow(hwnd) != FALSE);
+            PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+            PP_REQUIRE(!drainAndDetectQuit());
+        }
+
+        // Frame scope exited: window remains alive until host teardown runs.
+        PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 0u);
+        PP_REQUIRE(IsWindow(hwnd) != FALSE);
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+        PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+
+        host.teardown();
+        PP_REQUIRE(IsWindow(hwnd) == FALSE);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(!FlyWindowHostTestAccess::classRegistered(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+    }
+}
+
+} // namespace
+#endif
+
 int main() {
     try {
         testZeroDefaultsAndIdle();
@@ -2583,6 +2906,7 @@ int main() {
         testFlyWindowFrameRefScopeAndDeferredRelease();
         testFlyWindowCanContinueFlyStartup();
         testFlyWindowTeardownInputGuards();
+        testFlyWindowMessageOnlyWndProcTeardown();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;
