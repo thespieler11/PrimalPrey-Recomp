@@ -135,11 +135,13 @@ bool SoundRuntime::loadCorpus(const std::filesystem::path& audioDir,
 
     boundScriptCues_ = bindScriptAudioCues(cues_, scriptConfig_);
     boundProjectileCues_ = bindProjectileCollisionCues(cues_, scriptConfig_.projectileCollisions);
+    boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
     return ok;
 }
 
 void SoundRuntime::populateDefaultCues() {
     cues_.populateDefaultsFromBank(bank_);
+    boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
 }
 
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,

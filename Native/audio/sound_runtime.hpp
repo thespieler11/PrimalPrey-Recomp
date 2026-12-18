@@ -188,6 +188,7 @@ public:
 
     std::size_t boundScriptCues() const noexcept { return boundScriptCues_; }
     std::size_t boundProjectileCues() const noexcept { return boundProjectileCues_; }
+    std::size_t boundPlayerCues() const noexcept { return boundPlayerCues_; }
 
 private:
     SpatialSoundParams scaleParams(SpatialSoundParams params,
@@ -213,6 +214,7 @@ private:
     SoundRuntimeStats stats_{};
     std::size_t boundScriptCues_ = 0;
     std::size_t boundProjectileCues_ = 0;
+    std::size_t boundPlayerCues_ = 0;
     bool soundEnabled_ = true;
     bool sound3DEnabled_ = true;
     bool ambientSoundsEnabled_ = true;

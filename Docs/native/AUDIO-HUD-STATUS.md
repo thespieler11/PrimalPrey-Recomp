@@ -448,3 +448,26 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2183` (`Run-AudioHud.ps1 -Action build -Num 2183`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.71s` with 0 errors and 0 warnings (after fixing `HudSnapshot`/`HudWeaponState` field names from `2180` and `setbinoc 1` syntax from `2182`).
 - Filtered CTest `2184` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2185` (no filter, 82 tests): `82/82` passed (`100%`, `20.02 sec`, `Exit=0`).
+
+## Implemented (Turn 22)
+
+### 1. Authentic `PlayerSounds` Table & Surface Footsteps (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `pp::audio::FootstepSurface` (`Dirt`, `Water`, `Mud`, `Stone`), `footstepSurfaceCueId()`, and `bindPlayerSoundCues(cues, bank)` grounded in `PrimalPrey.exe` `_local_disasm/strings_gameplay.txt`:
+  - `footstep01` (`0x005FAC64`), `footstep02` (`0x005FAC80`) -> `player:foot:dirt`
+  - `footstep-water01` (`0x005FAC9C`), `footstep-water02` (`0x005FACC0`) -> `player:foot:water`
+  - `footstep-mud01` (`0x005FACE4`), `footstep-mud02` (`0x005FAD04`) -> `player:foot:mud`
+  - `footstep-stone01` (`0x005FAD24`), `footstep-stone02` (`0x005FAD48`) -> `player:foot:stone`
+  - `player-pain01` (`0x005FAD90`), `player-pain02` (`0x005FADB0`), `player-pain03` (`0x005FADD0`) -> `player:pain`
+  - `bone crunch` (`0x005FAE10`) -> `player:bone_crunch`
+- Extended `HudAudioTriggers` with `footstepSurface` (preserving legacy `footstepInWater` override) and `boneCrunch`.
+- Updated `HudAudioDispatcher::diff()` to emit `player:foot:*`, `player:pain` on `vitals.health` decrease, and `player:bone_crunch` on `boneCrunch` trigger, keeping category fallback intact for minimal synthetic banks.
+- Wired `bindPlayerSoundCues(cues_, bank_)` into `SoundRuntime::loadCorpus()` and `SoundRuntime::populateDefaultCues()`, exposing `SoundRuntime::boundPlayerCues()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic test coverage in `testHudAudioBridge()` for all 12 `PlayerSounds` bindings, `FootstepSurface::Mud`/`Stone`, `vitals.health` pain edge, and `boneCrunch`.
+- Added corpus assertions in `runCorpusTests()` verifying all 12 authentic `PlayerSounds` WAVs bind and resolve (`footstep-mud01`, `footstep-stone01`, `player-pain01`, `bone crunch`).
+
+## Verification (Turn 22)
+- Build `2190` (`Run-AudioHud.ps1 -Action build -Num 2190`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.73s` with 0 errors and 0 warnings.
+- Filtered CTest `2191` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2192` (no filter, 82 tests): `82/82` passed (`100%`, `19.85 sec`, `Exit=0`).

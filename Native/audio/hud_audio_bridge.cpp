@@ -19,6 +19,47 @@ SpatialSoundParams makeNonPositionalParams(const Vec3& pos, float gain = 1.0f) n
 
 } // namespace
 
+const char* footstepSurfaceCueId(FootstepSurface surface) noexcept {
+    switch (surface) {
+    case FootstepSurface::Dirt:  return "player:foot:dirt";
+    case FootstepSurface::Water: return "player:foot:water";
+    case FootstepSurface::Mud:   return "player:foot:mud";
+    case FootstepSurface::Stone: return "player:foot:stone";
+    }
+    return "player:foot:dirt";
+}
+
+std::size_t bindPlayerSoundCues(AudioCueTable& cues, const AudioBank& bank) {
+    struct Binding {
+        std::string_view cueId;
+        std::string_view wavStem;
+    };
+    // Exact PlayerSounds table from PrimalPrey.exe strings_gameplay.txt
+    // (VAs 0x005FAC64..0x005FAE10).
+    static constexpr Binding kBindings[] = {
+        {kPlayerCueFootDirt,   "footstep01"},       // 0x005FAC64
+        {kPlayerCueFootDirt,   "footstep02"},       // 0x005FAC80
+        {kPlayerCueFootWater,  "footstep-water01"}, // 0x005FAC9C
+        {kPlayerCueFootWater,  "footstep-water02"}, // 0x005FACC0
+        {kPlayerCueFootMud,    "footstep-mud01"},   // 0x005FACE4
+        {kPlayerCueFootMud,    "footstep-mud02"},   // 0x005FAD04
+        {kPlayerCueFootStone,  "footstep-stone01"}, // 0x005FAD24
+        {kPlayerCueFootStone,  "footstep-stone02"}, // 0x005FAD48
+        {kPlayerCuePain,       "player-pain01"},    // 0x005FAD90
+        {kPlayerCuePain,       "player-pain02"},    // 0x005FADB0
+        {kPlayerCuePain,       "player-pain03"},    // 0x005FADD0
+        {kPlayerCueBoneCrunch, "bone crunch"},      // 0x005FAE10
+    };
+    std::size_t bound = 0;
+    for (const auto& b : kBindings) {
+        if (bank.findClip(b.wavStem) != nullptr) {
+            cues.bind(b.cueId, b.wavStem);
+            ++bound;
+        }
+    }
+    return bound;
+}
+
 ListenerState computeListenerFromHud(const pp::hud::HudSnapshot& snapshot,
                                      float eyeHeight) noexcept {
     const float yawRad = pp::hud::normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;
@@ -68,6 +109,13 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 makeNonPositionalParams(pos, 0.7f),
             });
         }
+        if (current.vitals.health < previous_.vitals.health) {
+            events.push_back(HudAudioEvent{
+                AudioCueCategory::Unknown,
+                std::string(kPlayerCuePain),
+                makeNonPositionalParams(pos, 0.9f),
+            });
+        }
     }
 
     if (triggers.dryFireAttempt) {
@@ -78,13 +126,23 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
         });
     }
     if (triggers.footstep) {
-        const AudioCueCategory cat = triggers.footstepInWater
+        const FootstepSurface surface = triggers.footstepInWater
+            ? FootstepSurface::Water
+            : triggers.footstepSurface;
+        const AudioCueCategory cat = (surface == FootstepSurface::Water)
             ? AudioCueCategory::FootstepWater
             : AudioCueCategory::FootstepDirt;
         events.push_back(HudAudioEvent{
             cat,
-            audioCueCategoryName(cat),
+            footstepSurfaceCueId(surface),
             makeNonPositionalParams(pos, 0.65f),
+        });
+    }
+    if (triggers.boneCrunch) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::Unknown,
+            std::string(kPlayerCueBoneCrunch),
+            makeNonPositionalParams(pos, 0.95f),
         });
     }
 

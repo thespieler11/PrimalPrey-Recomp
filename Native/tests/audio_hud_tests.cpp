@@ -835,10 +835,33 @@ void runCorpusTests(int argc, char** argv) {
         check(!res.hudFrame.mergedSprites.empty(), "corpus session emits merged HUD sprites");
         check(session.stats().stepCalls == 1 && session.stats().forwardedCallBoxEvents > 0,
               "corpus session forwards callbox audio events");
+        check(session.sound().boundPlayerCues() == 12,
+              "corpus session binds all 12 authentic PlayerSounds stems");
+        // Verify mud/stone footsteps, player pain damage edge, and bone crunch resolve to corpus WAVs.
+        pp::audio::HudAudioTriggers mudTr{};
+        mudTr.footstep = true;
+        mudTr.footstepSurface = pp::audio::FootstepSurface::Mud;
+        const auto mudRes = session.step(snap, 0.1, {}, mudTr, 1.7f, &mixer);
+        check(mudRes.soundEvents.size() == 1 && mudRes.soundEvents[0].ok() &&
+                  mudRes.soundEvents[0].stem == "footstep-mud01",
+              "corpus mud footstep plays footstep-mud01");
+        pp::hud::HudSnapshot hurtSnap = snap;
+        hurtSnap.vitals.health = 75.0f;
+        pp::audio::HudAudioTriggers hurtTr{};
+        hurtTr.footstep = true;
+        hurtTr.footstepSurface = pp::audio::FootstepSurface::Stone;
+        hurtTr.boneCrunch = true;
+        const auto hurtRes = session.step(hurtSnap, 0.1, {}, hurtTr, 1.7f, &mixer);
+        check(hurtRes.soundEvents.size() == 3 &&
+                  hurtRes.soundEvents[0].stem == "player-pain01" &&
+                  hurtRes.soundEvents[1].stem == "footstep-stone01" &&
+                  hurtRes.soundEvents[2].stem == "bone crunch",
+              "corpus damage/stone/boneCrunch resolve to authentic PlayerSounds WAVs");
         std::cout << "AUDIO_HUD_SESSION_CORPUS sprites=" << res.hudFrame.mergedSprites.size()
                   << " texts=" << res.hudFrame.mergedTexts.size()
                   << " soundEvents=" << res.soundEvents.size()
-                  << " callBoxEvents=" << res.callBoxSoundEvents.size() << "\n";
+                  << " callBoxEvents=" << res.callBoxSoundEvents.size()
+                  << " playerCues=" << session.sound().boundPlayerCues() << "\n";
     }
 }
 
@@ -998,6 +1021,47 @@ void testHudAudioBridge() {
     check(resFallback.size() == 1 && resFallback[0].ok() &&
               resFallback[0].stem == "footstep-dirt-1",
           "HudAudioDispatcher falls back to playCategoryAt when cue table is empty");
+
+    // Authentic PrimalPrey.exe PlayerSounds bindings & surface/pain/boneCrunch dispatch.
+    AudioBank playerBank;
+    const char* kPlayerStems[] = {
+        "footstep01",       "footstep02",
+        "footstep-water01", "footstep-water02",
+        "footstep-mud01",   "footstep-mud02",
+        "footstep-stone01", "footstep-stone02",
+        "player-pain01",    "player-pain02",    "player-pain03",
+        "bone crunch",
+    };
+    for (const char* stem : kPlayerStems) {
+        playerBank.addClip(makeConstClip(stem, 22050, 32, 500));
+    }
+    AudioCueTable playerCues;
+    const std::size_t bound = bindPlayerSoundCues(playerCues, playerBank);
+    check(bound == 12, "bindPlayerSoundCues binds all 12 authentic PlayerSounds stems");
+
+    dispatcher.reset();
+    HudSnapshot pSnap = snap;
+    pSnap.vitals.health = 100.0f;
+    (void)dispatcher.diff(pSnap, {}); // baseline
+
+    HudAudioTriggers mudTr{};
+    mudTr.footstep = true;
+    mudTr.footstepSurface = FootstepSurface::Mud;
+    auto mudEv = dispatcher.diff(pSnap, mudTr);
+    check(mudEv.size() == 1 && mudEv[0].cueId == kPlayerCueFootMud,
+          "HudAudioDispatcher emits player:foot:mud");
+
+    pSnap.vitals.health = 80.0f;
+    HudAudioTriggers stoneTr{};
+    stoneTr.footstep = true;
+    stoneTr.footstepSurface = FootstepSurface::Stone;
+    stoneTr.boneCrunch = true;
+    auto stoneRes = dispatcher.dispatch(mixer, playerBank, playerCues, pSnap, stoneTr);
+    check(stoneRes.size() == 3 &&
+              stoneRes[0].ok() && stoneRes[0].stem == "player-pain01" &&
+              stoneRes[1].ok() && stoneRes[1].stem == "footstep-stone01" &&
+              stoneRes[2].ok() && stoneRes[2].stem == "bone crunch",
+          "HudAudioDispatcher dispatches player pain, stone footstep, and bone crunch");
 }
 
 void testWeatherAudio() {

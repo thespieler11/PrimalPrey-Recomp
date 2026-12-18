@@ -4,17 +4,49 @@
 #include "hud/hud_callbox.hpp"
 #include "hud/hud_layout.hpp"
 
+#include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pp::audio {
+
+// Authentic PlayerSounds surface footstep variants cited from PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) strings_gameplay.txt:
+// - footstep01 (0x005FAC64), footstep02 (0x005FAC80)
+// - footstep-water01 (0x005FAC9C), footstep-water02 (0x005FACC0)
+// - footstep-mud01 (0x005FACE4), footstep-mud02 (0x005FAD04)
+// - footstep-stone01 (0x005FAD24), footstep-stone02 (0x005FAD48)
+// - player-pain01 (0x005FAD90), player-pain02 (0x005FADB0), player-pain03 (0x005FADD0)
+// - bone crunch (0x005FAE10)
+enum class FootstepSurface {
+    Dirt = 0,
+    Water,
+    Mud,
+    Stone,
+};
+
+inline constexpr std::string_view kPlayerCueFootDirt = "player:foot:dirt";
+inline constexpr std::string_view kPlayerCueFootWater = "player:foot:water";
+inline constexpr std::string_view kPlayerCueFootMud = "player:foot:mud";
+inline constexpr std::string_view kPlayerCueFootStone = "player:foot:stone";
+inline constexpr std::string_view kPlayerCuePain = "player:pain";
+inline constexpr std::string_view kPlayerCueBoneCrunch = "player:bone_crunch";
+
+const char* footstepSurfaceCueId(FootstepSurface surface) noexcept;
+
+// Bind authentic PrimalPrey.exe PlayerSounds WAV stems present in `bank` into
+// `cues` under the `player:*` cue identifiers. Returns number of bound stems.
+std::size_t bindPlayerSoundCues(AudioCueTable& cues, const AudioBank& bank);
 
 // Explicit edge/action triggers that are not derivable purely by diffing
 // two HudSnapshot values (e.g. a dry-fire click or a footstep contact).
 struct HudAudioTriggers {
     bool dryFireAttempt = false;
     bool footstep = false;
-    bool footstepInWater = false;
+    bool footstepInWater = false; // legacy shorthand: overrides footstepSurface to Water
+    FootstepSurface footstepSurface = FootstepSurface::Dirt;
+    bool boneCrunch = false;
 };
 
 struct HudAudioEvent {
