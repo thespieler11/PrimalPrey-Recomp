@@ -5624,6 +5624,111 @@ void testViewModelAssetKeyWiringAndLastMissionController() {
 
 } // namespace
 
+static void testLoadoutEquipmentCapEnforcement() {
+    using namespace pp::ui;
+
+    CareerCatalog catalog;
+    auto makeEquip = [](const char* id, const char* name, std::int64_t price) {
+        StoreItem item;
+        item.kind = StoreItem::Kind::Equipment;
+        item.id = id;
+        item.displayName = name;
+        item.price = price;
+        item.baseEpisode = 1;
+        item.subEpisode = 1;
+        return item;
+    };
+    catalog.equipment.push_back(makeEquip("Binoculars", "Binoculars", 50));
+    catalog.equipment.push_back(makeEquip("CoverScent", "Cover Scent", 50));
+    catalog.equipment.push_back(makeEquip("CallBox", "Call Box", 50));
+    catalog.equipment.push_back(makeEquip("ThermalOptics", "Thermal Optics", 50));
+
+    StoreItem weapon;
+    weapon.kind = StoreItem::Kind::Weapon;
+    weapon.id = "TranqPistol";
+    weapon.displayName = "Tranq Pistol";
+    weapon.price = 100;
+    weapon.baseEpisode = 1;
+    weapon.subEpisode = 1;
+    catalog.weapons.push_back(weapon);
+
+    ScopedTempDir tmp("loadout_eq_cap");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.createHunter("CapHunter").ok, "eq_cap: createHunter");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "eq_cap: to ContractSelect");
+    pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "eq_cap: to LoadoutStore");
+
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TranqPistol").ok,
+                "eq_cap: buy weapon");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars").ok,
+                "eq_cap: buy 1");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "CoverScent").ok,
+                "eq_cap: buy 2");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "CallBox").ok,
+                "eq_cap: buy 3");
+    pp::require(ctrl.flow().activeProfile()->equippedEquipmentIds.size() == kMaxLoadoutEquipment,
+                "eq_cap: 3 equipment items equipped");
+
+    // Re-equipping an already-equipped item is idempotent and succeeds.
+    pp::require(ctrl.equipEquipmentAndSave("Binoculars", true).ok,
+                "eq_cap: re-equip existing item succeeds");
+
+    // Buying a 4th item with autoEquip=true succeeds as a purchase without exceeding cap.
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "ThermalOptics", true).ok,
+                "eq_cap: buy 4th with autoEquip still succeeds");
+    pp::require(ctrl.flow().activeProfile()->ownedEquipment.count("ThermalOptics") == 1u,
+                "eq_cap: 4th item owned");
+    pp::require(ctrl.flow().activeProfile()->equippedEquipmentIds.size() == kMaxLoadoutEquipment &&
+                    ctrl.flow().activeProfile()->equippedEquipmentIds.count("ThermalOptics") == 0u,
+                "eq_cap: autoEquip respects 3-item cap");
+
+    // Explicitly equipping a 4th distinct owned item fails with clear error and trace.
+    const auto capRes = ctrl.equipEquipmentAndSave("ThermalOptics", true);
+    pp::require(!capRes.ok, "eq_cap: 4th equip rejected");
+    pp::require(capRes.error == "cannot equip more than 3 equipment items",
+                "eq_cap: expected error text");
+    pp::require(ctrl.lastStatusMessage() == capRes.error,
+                "eq_cap: status synced on cap failure");
+    pp::require(!trace.entries().empty() &&
+                    trace.entries().back().actionId == "equip_equipment" &&
+                    !trace.entries().back().ok,
+                "eq_cap: trace records cap failure");
+
+    // View model displays N/3 and locks owned-but-unequipped equipment rows only.
+    const auto vm = buildLoadoutStoreView(ctrl.flow(), catalog);
+    bool hasGearRatio = false;
+    for (const auto& line : vm.summaryLines) {
+        if (line == "Equipped gear: 3/3") hasGearRatio = true;
+    }
+    pp::require(hasGearRatio, "eq_cap: summary shows Equipped gear: 3/3");
+    const auto* thermalRow = vm.findRow("ThermalOptics");
+    const auto* binocRow = vm.findRow("Binoculars");
+    const auto* weaponRow = vm.findRow("TranqPistol");
+    pp::require(thermalRow != nullptr && thermalRow->locked &&
+                    thermalRow->lockReason == "Max 3 equipment items equipped.",
+                "eq_cap: unequipped owned equipment locked at cap");
+    pp::require(binocRow != nullptr && !binocRow->locked && binocRow->selected,
+                "eq_cap: equipped equipment remains unlocked");
+    pp::require(weaponRow != nullptr && !weaponRow->locked,
+                "eq_cap: weapon row not locked by equipment cap");
+
+    // Unequipping one frees a slot so the 4th item can be equipped and persisted.
+    pp::require(ctrl.equipEquipmentAndSave("CallBox", false).ok, "eq_cap: unequip CallBox");
+    pp::require(ctrl.equipEquipmentAndSave("ThermalOptics", true).ok,
+                "eq_cap: equip ThermalOptics after freeing slot");
+    const auto reloaded = pp::profile::loadProfileState(store, "CapHunter");
+    pp::require(reloaded.has_value() &&
+                    reloaded->equippedEquipmentIds.size() == kMaxLoadoutEquipment &&
+                    reloaded->equippedEquipmentIds.count("ThermalOptics") == 1u &&
+                    reloaded->equippedEquipmentIds.count("CallBox") == 0u,
+                "eq_cap: updated 3-item loadout persisted");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -5684,6 +5789,7 @@ int main(int argc, char** argv) {
         testLoadingCreditsInHuntAndSettingsViewModels();
         testLastMissionAndPreviewAssetKeys();
         testViewModelAssetKeyWiringAndLastMissionController();
+        testLoadoutEquipmentCapEnforcement();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

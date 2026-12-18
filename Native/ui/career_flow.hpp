@@ -87,6 +87,12 @@ inline std::string_view screenName(ScreenId id) noexcept {
     return "unknown";
 }
 
+// Authentic loadout selection limits from _local_disasm/strings_gameplay.txt:
+//   0x005F8180  "Choose any two weapons to take on the hunt."
+//   0x005F81B8  "Choose any three equipment items to take on the hunt."
+inline constexpr std::size_t kMaxLoadoutWeapons = 2u;
+inline constexpr std::size_t kMaxLoadoutEquipment = 3u;
+
 struct EpisodeRank {
     int baseEpisode = 1; // 1..4
     int subEpisode = 1;  // 1..3
@@ -514,6 +520,12 @@ public:
         if (equipped) {
             if (activeProfile_->ownedEquipment.count(key) == 0) {
                 return TransitionResult::fail("equipment not owned: " + key);
+            }
+            if (activeProfile_->equippedEquipmentIds.count(key) == 0 &&
+                activeProfile_->equippedEquipmentIds.size() >= kMaxLoadoutEquipment) {
+                return TransitionResult::fail(
+                    "cannot equip more than " + std::to_string(kMaxLoadoutEquipment) +
+                    " equipment items");
             }
             activeProfile_->equippedEquipmentIds.insert(key);
         } else {

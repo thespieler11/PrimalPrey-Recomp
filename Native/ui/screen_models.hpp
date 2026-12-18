@@ -131,11 +131,8 @@ inline std::string_view missionStarAssetKey(bool big, bool highlighted) noexcept
     return highlighted ? "choose_mission:small_star_hi" : "choose_mission:small_star_lo";
 }
 
-// Authentic loadout selection limits from _local_disasm/strings_gameplay.txt:
-//   0x005F8180  "Choose any two weapons to take on the hunt."
-//   0x005F81B8  "Choose any three equipment items to take on the hunt."
-inline constexpr std::size_t kMaxLoadoutWeapons = 2u;
-inline constexpr std::size_t kMaxLoadoutEquipment = 3u;
+// kMaxLoadoutWeapons (2) and kMaxLoadoutEquipment (3) are defined in career_flow.hpp
+// from _local_disasm/strings_gameplay.txt (0x005F8180 / 0x005F81B8).
 
 inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
     ScreenViewModel vm;
@@ -282,7 +279,8 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
                                   (hasNonWhitespace(profile->equippedWeaponId) ? profile->equippedWeaponId
                                                                                : std::string("None")));
         vm.summaryLines.push_back("Equipped gear: " +
-                                  std::to_string(profile->equippedEquipmentIds.size()));
+                                  std::to_string(profile->equippedEquipmentIds.size()) + "/" +
+                                  std::to_string(kMaxLoadoutEquipment));
     }
     if (assetReport != nullptr) {
         vm.summaryLines.push_back(assetReport->summaryLine());
@@ -307,6 +305,13 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         } else if (owned) {
             row.badge = "Owned";
             row.value = "Owned";
+            if (item.kind == StoreItem::Kind::Equipment &&
+                profile.has_value() &&
+                profile->equippedEquipmentIds.size() >= kMaxLoadoutEquipment) {
+                row.locked = true;
+                row.lockReason = "Max " + std::to_string(kMaxLoadoutEquipment) +
+                                 " equipment items equipped.";
+            }
         } else {
             row.badge = formatEpisodeBadge(item.baseEpisode, item.subEpisode);
             row.value = std::to_string(item.price) + " Credits";
