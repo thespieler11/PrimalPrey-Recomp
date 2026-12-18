@@ -36,16 +36,6 @@ struct HuntLaunchDescriptor {
         return hasNonWhitespace(hunterName) && hasNonWhitespace(contractObjectName) &&
                hasNonWhitespace(zoneName);
     }
-
-private:
-    static bool hasNonWhitespace(std::string_view value) noexcept {
-        for (const char ch : value) {
-            if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
-                return true;
-            }
-        }
-        return false;
-    }
 };
 
 class CareerSessionBridge {
@@ -68,23 +58,24 @@ public:
             desc.winWeight = contract->winWeight;
             desc.isTrophyHunt = contract->isTrophyHunt;
             desc.isRandom = contract->isRandom;
-            if (desc.contractObjectName.empty()) {
+            if (!hasNonWhitespace(desc.contractObjectName)) {
                 desc.contractObjectName = contract->objectName;
             }
-            if (desc.contractDisplayName.empty()) {
-                desc.contractDisplayName = contract->displayName.empty()
-                                               ? contract->objectName
-                                               : contract->displayName;
+            if (!hasNonWhitespace(desc.contractDisplayName)) {
+                desc.contractDisplayName = hasNonWhitespace(contract->displayName)
+                                               ? contract->displayName
+                                               : contract->objectName;
             }
-            if (desc.zoneName.empty()) {
+            if (!hasNonWhitespace(desc.zoneName)) {
                 desc.zoneName = contract->mapName;
             }
-            if (desc.timeOfDay.empty()) {
+            if (!hasNonWhitespace(desc.timeOfDay)) {
                 desc.timeOfDay = contract->timeOfDay;
             }
         }
 
-        if (desc.contractDisplayName.empty() && !desc.contractObjectName.empty()) {
+        if (!hasNonWhitespace(desc.contractDisplayName) &&
+            hasNonWhitespace(desc.contractObjectName)) {
             desc.contractDisplayName = desc.contractObjectName;
         }
 

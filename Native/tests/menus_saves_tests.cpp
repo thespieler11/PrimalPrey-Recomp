@@ -4562,10 +4562,13 @@ void testTrophyBoundsAdapterAndControllerErrorPaths() {
 
         pp::require(!ctrl.loadLastHunter(),
                     "ctrl corrupt: loadLastHunter returns false on corrupt DinoPrefs.txt");
+        const auto failsBeforeSelect = trace.failureCount();
         const auto selBad = ctrl.selectHunter("BadHunter");
         pp::require(!selBad.ok,
                     "ctrl corrupt: selectHunter fails cleanly on corrupt DinoPrefs.txt");
-        pp::require(trace.failureCount() == 1u,
+        pp::require(trace.failureCount() == failsBeforeSelect + 1u &&
+                        trace.entries().back().actionId == "select_profile" &&
+                        !trace.entries().back().ok,
                     "ctrl corrupt: selectHunter failure recorded in trace");
 
         // Valid DinoPrefs.txt but corrupt config.cfg during selectHunter.
@@ -4577,7 +4580,9 @@ void testTrophyBoundsAdapterAndControllerErrorPaths() {
         const auto selCfgBad = ctrl.selectHunter("GoodHunter");
         pp::require(!selCfgBad.ok,
                     "ctrl corrupt: selectHunter fails cleanly on corrupt config.cfg");
-        pp::require(trace.failureCount() == 2u,
+        pp::require(trace.failureCount() == failsBeforeSelect + 2u &&
+                        trace.entries().back().actionId == "select_profile" &&
+                        !trace.entries().back().ok,
                     "ctrl corrupt: second selectHunter failure recorded in trace");
     }
 }
@@ -5129,6 +5134,140 @@ void testControllerPersistenceAndCatalogBoundaries() {
     }
 }
 
+void testSessionBridgeAndHostFallbackEdgeCases() {
+    using namespace pp::ui;
+
+    // 1) CareerSessionBridge::buildDescriptor falls back from whitespace-only briefing fields.
+    {
+        ContractEntry contract;
+        contract.objectName = "Mission21";
+        contract.displayName = "   ";
+        contract.mapName = "jurassic21.zon";
+        contract.timeOfDay = "06:30";
+        contract.rewardCredits = 1200;
+        contract.winWeight = 4500;
+        contract.isTrophyHunt = true;
+
+        HuntBriefingData briefing;
+        briefing.hunterName = "HostHunter";
+        briefing.contractObjectName = "  \t ";
+        briefing.contractDisplayName = "   ";
+        briefing.mapName = " \r\n ";
+        briefing.timeOfDay = "  ";
+        briefing.rewardCredits = 1200;
+
+        const HuntLaunchDescriptor withContract =
+            CareerSessionBridge::buildDescriptor(briefing, &contract, nullptr);
+        pp::require(withContract.isValid() &&
+                        withContract.contractObjectName == "Mission21" &&
+                        withContract.contractDisplayName == "Mission21" &&
+                        withContract.zoneName == "jurassic21.zon" &&
+                        withContract.timeOfDay == "06:30" &&
+                        withContract.winWeight == 4500 &&
+                        withContract.isTrophyHunt,
+                    "session_bridge: whitespace-only briefing fields fall back to ContractEntry");
+
+        HuntBriefingData bareBriefing;
+        bareBriefing.hunterName = "HostHunter";
+        bareBriefing.contractObjectName = "Mission22";
+        bareBriefing.contractDisplayName = "   ";
+        bareBriefing.mapName = "cretaceous22.zon";
+        const HuntLaunchDescriptor withoutContract =
+            CareerSessionBridge::buildDescriptor(bareBriefing, nullptr, nullptr);
+        pp::require(withoutContract.isValid() &&
+                        withoutContract.contractDisplayName == "Mission22",
+                    "session_bridge: whitespace-only displayName falls back to contractObjectName");
+    }
+
+    // 2) MenuController host fallback paths when config.cfg is a directory (unreadable):
+    //    - buildLaunchDescriptor() falls back to default SettingsSnapshot values without throwing
+    //    - loadLastHunter() updates lastStatusMessage() and records a failed trace entry
+    //    - buildCurrentView() on ProfileSelect omits lastHunter without throwing
+    {
+        ScopedTempDir tmp("m6_host_fallback");
+        const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+        pp::profile::SandboxProfileStore store(root);
+
+        pp::MissionScript ms;
+        decltype(ms.missions)::value_type m;
+        m.objectName = "Mission31";
+        m.displayName = "Mission 31";
+        m.mapName = "cretaceous31.zon";
+        ms.missions.push_back(m);
+        const CareerCatalog catalog =
+            CareerCatalog::build(ms, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+
+        ScreenFlowTrace trace;
+        MenuController ctrl(store, catalog, nullptr, false);
+        ctrl.setFlowTrace(&trace);
+
+        pp::require(ctrl.createHunter("HostHunter", true).ok, "host_fallback: create HostHunter");
+        pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok &&
+                        ctrl.selectContract("Mission31").ok &&
+                        ctrl.flow().enterHuntBriefing().ok,
+                    "host_fallback: enter HuntBriefing");
+
+        // Replace config.cfg with a directory so store_.loadConfig() throws.
+        const auto cfgPath = root.resolveChild(pp::profile::kConfigFileName);
+        pp::require(root.removeFileIfExists(cfgPath), "host_fallback: remove config.cfg");
+        std::filesystem::create_directory(cfgPath);
+
+        const auto desc = ctrl.buildLaunchDescriptor();
+        pp::require(desc.has_value() && desc->isValid() &&
+                        desc->contractObjectName == "Mission31" &&
+                        desc->fov == 90 &&
+                        desc->autoReloadEnabled &&
+                        desc->hudEnabled,
+                    "host_fallback: buildLaunchDescriptor uses default SettingsSnapshot when config.cfg unreadable");
+
+        const std::size_t failsBefore = trace.failureCount();
+        pp::require(!ctrl.loadLastHunter(), "host_fallback: loadLastHunter returns false when config.cfg unreadable");
+        pp::require(trace.failureCount() == failsBefore + 1u &&
+                        trace.entries().back().actionId == "load_last_hunter" &&
+                        !trace.entries().back().ok &&
+                        ctrl.lastStatusMessage() == trace.entries().back().message,
+                    "host_fallback: loadLastHunter records failed trace and syncs lastStatusMessage");
+
+        pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok &&
+                        ctrl.flow().transitionTo(ScreenId::MainMenu).ok &&
+                        ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                    "host_fallback: navigate to ProfileSelect");
+        const auto vm = ctrl.buildCurrentView();
+        pp::require(vm.screenId == ScreenId::ProfileSelect && vm.rows.size() == 1u &&
+                        vm.rows[0].id == "HostHunter" && vm.rows[0].badge == "Active",
+                    "host_fallback: ProfileSelect buildCurrentView stays resilient when config.cfg unreadable");
+    }
+
+    // 3) MenuController::loadLastHunter() succeeds and records a trace entry when config.cfg is valid.
+    {
+        ScopedTempDir tmp("m6_load_last_hunter_ok");
+        const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+        pp::profile::SandboxProfileStore store(root);
+
+        pp::ui::HunterProfileState saved;
+        saved.name = "ResumeHunter";
+        saved.credits = 750;
+        pp::profile::saveProfileState(store, saved, true);
+
+        const CareerCatalog catalog =
+            CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+        ScreenFlowTrace trace;
+        MenuController ctrl(store, catalog, nullptr, true);
+        ctrl.setFlowTrace(&trace);
+
+        pp::require(ctrl.loadLastHunter() &&
+                        ctrl.flow().activeProfile().has_value() &&
+                        ctrl.flow().activeProfile()->name == "ResumeHunter" &&
+                        ctrl.flow().activeProfile()->credits == 750 &&
+                        ctrl.lastStatusMessage() == "Loaded hunter ResumeHunter" &&
+                        !trace.entries().empty() &&
+                        trace.entries().back().actionId == "load_last_hunter" &&
+                        trace.entries().back().ok &&
+                        trace.entries().back().payload == "ResumeHunter",
+                    "host_fallback: loadLastHunter records OK trace and updates lastStatusMessage");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5187,6 +5326,7 @@ int main(int argc, char** argv) {
         testSandboxSizeLimitsAndSerializationBounds();
         testTrophyBoundsAdapterAndControllerErrorPaths();
         testControllerPersistenceAndCatalogBoundaries();
+        testSessionBridgeAndHostFallbackEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

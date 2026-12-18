@@ -83,6 +83,8 @@ public:
     ScreenFlowTrace* flowTrace() const noexcept { return flowTrace_; }
     void setFlowTrace(ScreenFlowTrace* trace) noexcept { flowTrace_ = trace; }
 
+    // Returns nullopt if no HuntBriefing is active; falls back to default
+    // SettingsSnapshot values if config.cfg is missing, corrupt, or unreadable.
     std::optional<HuntLaunchDescriptor> buildLaunchDescriptor() const {
         const SettingsSnapshot settings = loadSettings();
         return CareerSessionBridge::buildDescriptor(flow_, &settings);
@@ -98,15 +100,23 @@ public:
 
     // Load last_hunter from config.cfg inside the sandbox, if present.
     bool loadLastHunter() {
+        const ScreenId cur = flow_.currentScreen();
         try {
             auto profile = profile::loadLastHunterProfile(store_);
             if (!profile.has_value()) {
                 return false;
             }
+            const std::string name = profile->name;
             const TransitionResult res = flow_.selectProfile(std::move(*profile));
-            return res.ok;
+            if (!res.ok) {
+                failAndTrace(cur, flow_.currentScreen(), "load_last_hunter", name, res.error);
+                return false;
+            }
+            lastStatus_ = "Loaded hunter " + name;
+            recordTrace(cur, flow_.currentScreen(), "load_last_hunter", name, true, lastStatus_);
+            return true;
         } catch (const std::exception& ex) {
-            lastStatus_ = ex.what();
+            failAndTrace(cur, cur, "load_last_hunter", {}, ex.what());
             return false;
         }
     }
