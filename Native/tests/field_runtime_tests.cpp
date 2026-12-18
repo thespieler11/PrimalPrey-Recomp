@@ -7,6 +7,7 @@
 
 #include "animated_triangle.hpp"
 #include "assets.hpp"
+#include "core/audio_router.hpp"
 #include "core/catalog.hpp"
 #include "core/equipment.hpp"
 #include "core/hunt.hpp"
@@ -3657,6 +3658,156 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!stats.outOfBoundsMessageActive);
         FR_REQUIRE(stats.outOfBoundsMessageDurationMs == 0u);
         FR_REQUIRE(stats.outOfBoundsMessageKey == nullptr);
+        FR_REQUIRE(stats.audioCuesDispatched == 0u);
+        FR_REQUIRE(stats.audioLoopsStarted == 0u);
+        FR_REQUIRE(stats.audioLoopsStopped == 0u);
+        FR_REQUIRE(stats.audioActiveVoices == 0u);
+        FR_REQUIRE(stats.audioActiveLoops == 0u);
+        FR_REQUIRE(!stats.playerHurtVoiceActive);
+    }
+
+    // 38. AudioCueRouter voice tracking, SoundIndex stem resolution, weapon loop lifecycle,
+    // and SPlayer::vtable[36] (0x004B68D0) voice->isPlaying() (0x518750) gate in FieldSession.
+    {
+        pp::SoundIndex soundIndex({"RailLoop.wav", "DinoCall.wav"});
+        pp::AudioCueRouter router{};
+        router.setDefaultOneShotDurationSeconds(0.5f);
+
+        // Player hurt one-shot voice (slot 11): active while playing, retires after duration.
+        pp::FieldAudioCueEvent hurtCue{};
+        hurtCue.actorId = 1u;
+        hurtCue.soundGroup = pp::kPlayerSoundGroup;
+        hurtCue.soundSlot = pp::kPlayerHurtSlotFirst;
+        const auto hurtRec = router.submitCue(hurtCue, &soundIndex);
+        FR_REQUIRE(hurtRec.voiceId != 0u);
+        FR_REQUIRE(router.hasActiveVoice(hurtRec.voiceId));
+        FR_REQUIRE(router.isPlayerHurtVoicePlaying());
+        FR_REQUIRE(router.isPlayerHurtAndPlaying(pp::kPlayerStateHurtMedium));
+        FR_REQUIRE(!router.isPlayerHurtAndPlaying(pp::kPlayerStateUnhurt));
+        FR_REQUIRE(!router.isPlayerHurtAndPlaying(pp::kPlayerStateDeathDefault));
+
+        router.advance(0.6);
+        FR_REQUIRE(!router.hasActiveVoice(hurtRec.voiceId));
+        FR_REQUIRE(!router.isPlayerHurtVoicePlaying());
+        FR_REQUIRE(!router.isPlayerHurtAndPlaying(pp::kPlayerStateHurtMedium));
+        FR_REQUIRE(router.stats().playerHurtCues == 1u);
+        FR_REQUIRE(router.stats().voicesRetired == 1u);
+
+        // Player death cues (slots 10 & 9) and dinosaur call cue.
+        pp::FieldAudioCueEvent deathCue{};
+        deathCue.actorId = 1u;
+        deathCue.soundGroup = pp::kPlayerSoundGroup;
+        deathCue.soundSlot = pp::kPlayerDeathSoundSlotPrimary;
+        router.submitCue(deathCue, &soundIndex);
+        deathCue.soundSlot = pp::kPlayerDeathSoundSlotSecondary;
+        router.submitCue(deathCue, &soundIndex);
+        FR_REQUIRE(router.stats().playerDeathCues == 2u);
+
+        pp::FieldAudioCueEvent callCue{};
+        callCue.actorId = 42u;
+        callCue.pitchScale = 1.2f;
+        router.submitCue(callCue, &soundIndex);
+        FR_REQUIRE(router.stats().dinosaurCallCues == 1u);
+
+        // Weapon loop start -> refresh (dedupe) -> stopLoop with SoundIndex resolution.
+        pp::FieldAudioCueEvent loopStart{};
+        loopStart.actorId = 1u;
+        loopStart.soundGroup = pp::kWeaponSoundGroup;
+        loopStart.soundName = "RailLoop";
+        loopStart.looping = true;
+        const auto loopRec1 = router.submitCue(loopStart, &soundIndex);
+        const auto loopRec2 = router.submitCue(loopStart, &soundIndex);
+        FR_REQUIRE(loopRec1.voiceId == loopRec2.voiceId);
+        FR_REQUIRE(loopRec1.resolvedWavIndices.size() == 1u);
+        FR_REQUIRE(router.hasActiveLoop(1u, pp::kWeaponSoundGroup, "RailLoop"));
+        FR_REQUIRE(router.stats().loopsStarted == 1u);
+        FR_REQUIRE(router.stats().activeLoopCount == 1u);
+        FR_REQUIRE(router.stats().wavResolutions >= 1u);
+
+        pp::FieldAudioCueEvent loopStop = loopStart;
+        loopStop.looping = false;
+        loopStop.stopLoop = true;
+        const auto stopRec = router.submitCue(loopStop, &soundIndex);
+        FR_REQUIRE(stopRec.stoppedLoop);
+        FR_REQUIRE(!router.hasActiveLoop(1u, pp::kWeaponSoundGroup, "RailLoop"));
+        FR_REQUIRE(router.stats().loopsStopped == 1u);
+        FR_REQUIRE(router.stats().activeLoopCount == 0u);
+
+        // FieldSession external hurt-voice gate matching SPlayer::vtable[36] (0x004B68D0).
+        pp::FieldSessionConfig cfg{};
+        cfg.player.maxHealth = 100.0f;
+        cfg.player.useSpeciesAttackDamage = true;
+        cfg.player.useExeDamageScale = false;
+        cfg.player.chargeDamageCooldownSeconds = 0.0f;
+        cfg.mission.missionId = "hurt_voice_gate";
+        cfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        cfg.mission.objectives = {obj};
+
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 9101u;
+        spawn.position = pp::Point{0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species.maxHealth = 100.0f;
+        spawn.species.attackDamage = 25.0f;
+        spawn.species.canCharge = true;
+        spawn.species.canFlee = false;
+        spawn.species.aggression = 1.0f;
+        spawn.species.chargeSpeed = 10.0f;
+        spawn.species.chargeContactRadius = 3.0f;
+        spawn.species.chargeCooldownSeconds = 0.0f;
+        spawn.species.chargeTriggerRange = 20.0f;
+        spawn.species.sightRange = 30.0f;
+        spawn.species.halfExtents = pp::Point{1.0f, 1.0f, 1.0f};
+
+        pp::FieldSession session(cfg, {spawn});
+        auto flatGround = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+        session.placeAnimals(flatGround);
+        if (auto* a = session.findMutableAnimal(9101u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  cfg.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+        }
+
+        pp::FieldSessionInput input{};
+        input.player.present = true;
+        input.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        input.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+        input.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+
+        // First hit (100 -> 75): unhurt -> hurtFlash emitted.
+        session.setPlayerHurtVoicePlaying(false, true);
+        pp::FieldSessionStepResult s1{};
+        for (int i = 0; i < 40 && !s1.anyChargeContact; ++i) {
+            s1 = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(s1.anyChargeContact);
+        FR_REQUIRE(s1.hurtFlash.active);
+
+        // Second hit (75 -> 50) while voice IS playing: vtable[36] returns true -> suppresses flash.
+        session.setPlayerHurtVoicePlaying(true, true);
+        pp::FieldSessionStepResult s2{};
+        for (int i = 0; i < 40 && !s2.anyChargeContact; ++i) {
+            s2 = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(s2.anyChargeContact);
+        FR_REQUIRE(!s2.hurtFlash.active);
+
+        // Third hit (50 -> 25) after voice STOPS: vtable[36] returns false -> re-emits flash!
+        session.setPlayerHurtVoicePlaying(false, true);
+        pp::FieldSessionStepResult s3{};
+        for (int i = 0; i < 40 && !s3.anyChargeContact; ++i) {
+            s3 = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(s3.anyChargeContact);
+        FR_REQUIRE(s3.hurtFlash.active);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

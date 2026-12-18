@@ -6,6 +6,7 @@
 #undef DrawState
 #endif
 
+#include "core/audio_router.hpp"
 #include "core/bounds.hpp"
 #include "core/camera.hpp"
 #include "core/field_objectives.hpp"
@@ -124,6 +125,16 @@ struct FieldBridgeStats {
     std::uint64_t hurtFlashDrawCalls = 0u;
     std::uint64_t outOfBoundsMessageEvents = 0u;
     std::uint64_t outOfBoundsBannerDrawCalls = 0u;
+    std::uint64_t audioCuesDispatched = 0u;
+    std::uint64_t audioLoopsStarted = 0u;
+    std::uint64_t audioLoopsStopped = 0u;
+    std::uint64_t audioPlayerHurtCues = 0u;
+    std::uint64_t audioPlayerDeathCues = 0u;
+    std::uint64_t audioDinosaurCallCues = 0u;
+    std::uint64_t audioWeaponLoopCues = 0u;
+    std::size_t audioActiveVoices = 0u;
+    std::size_t audioActiveLoops = 0u;
+    bool playerHurtVoiceActive = false;
     PlayerCollisionKind lastCollisionKind = PlayerCollisionKind::None;
     bool outOfBoundsMessageActive = false;
     std::uint32_t outOfBoundsMessageDurationMs = 0u;
@@ -1192,6 +1203,13 @@ public:
     std::size_t visualActorCount() const noexcept { return visualActors_.size(); }
     const FieldRuntime& runtime() const noexcept { return runtime_; }
     const FieldBridgeConfig& config() const noexcept { return config_; }
+    const AudioCueRouter& audioRouter() const noexcept { return audioRouter_; }
+    const AudioRouterStats& audioStats() const noexcept { return audioRouter_.stats(); }
+    void setSoundIndex(const SoundIndex* index) noexcept { soundIndex_ = index; }
+    bool isPlayerHurtAndPlaying() const noexcept {
+        return audioRouter_.isPlayerHurtAndPlaying(runtime_.session().player().hurtState);
+    }
+
     const FieldBridgeStats& stats() const noexcept { return stats_; }
 
     void recordOffscreenReticleReadbackPixels(std::uint64_t changedPixels) noexcept {
@@ -1259,6 +1277,10 @@ public:
            << " hurt_flash_draws=" << stats_.hurtFlashDrawCalls
            << " oob_events=" << stats_.outOfBoundsMessageEvents
            << " oob_banner_draws=" << stats_.outOfBoundsBannerDrawCalls
+           << " audio_cues=" << stats_.audioCuesDispatched
+           << " audio_active_voices=" << stats_.audioActiveVoices
+           << " audio_active_loops=" << stats_.audioActiveLoops
+           << " audio_hurt_voice=" << (stats_.playerHurtVoiceActive ? 1 : 0)
            << " last_collision=" << playerCollisionKindLabel(stats_.lastCollisionKind)
            << " wall_elapsed_seconds=" << stats_.wallElapsedSeconds
            << " sim_elapsed_seconds=" << stats_.simulatedElapsedSeconds
@@ -1329,6 +1351,21 @@ private:
         if (tick.sim.hurtFlash.active) {
             ++stats_.hurtFlashTriggers;
         }
+        audioRouter_.advance(wallDtSeconds);
+        for (const FieldAudioCueEvent& cue : tick.sim.audioCues) {
+            audioRouter_.submitCue(cue, soundIndex_);
+        }
+        const AudioRouterStats& aStats = audioRouter_.stats();
+        stats_.audioCuesDispatched = aStats.cuesReceived;
+        stats_.audioLoopsStarted = aStats.loopsStarted;
+        stats_.audioLoopsStopped = aStats.loopsStopped;
+        stats_.audioPlayerHurtCues = aStats.playerHurtCues;
+        stats_.audioPlayerDeathCues = aStats.playerDeathCues;
+        stats_.audioDinosaurCallCues = aStats.dinosaurCallCues;
+        stats_.audioWeaponLoopCues = aStats.weaponLoopCues;
+        stats_.audioActiveVoices = aStats.activeVoiceCount;
+        stats_.audioActiveLoops = aStats.activeLoopCount;
+        stats_.playerHurtVoiceActive = aStats.playerHurtVoiceActive;
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
         hitTimer_.advance(wallDtSeconds);
         if (tick.sim.shotHitAnimal) {
@@ -1429,12 +1466,24 @@ private:
                << " duration_ms=" << tick.walk.outOfBoundsMessageDurationMs
                << " collision=" << playerCollisionKindLabel(tick.walk.collisionKind) << "\n";
         }
+        for (const FieldAudioCueEvent& cue : tick.sim.audioCues) {
+            os << "field_event type=audio_cue"
+               << " actor=" << cue.actorId
+               << " group=" << (cue.soundGroup ? cue.soundGroup : "")
+               << " name=" << (cue.soundName ? cue.soundName : "")
+               << " slot=" << cue.soundSlot
+               << " pitch=" << cue.pitchScale
+               << " loop=" << (cue.looping ? 1 : 0)
+               << " stop_loop=" << (cue.stopLoop ? 1 : 0) << "\n";
+        }
     }
 
     FieldBridgeConfig config_{};
     FieldRuntime runtime_{};
     FieldWeaponPayloadMode payloadMode_ = FieldWeaponPayloadMode::Damage;
     FieldBridgeStats stats_{};
+    AudioCueRouter audioRouter_{};
+    const SoundIndex* soundIndex_ = nullptr;
     float lastAimBlend_ = 0.0f;
     bool prevPadZoomIn_ = false;
     bool prevPadZoomOut_ = false;

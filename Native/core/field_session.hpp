@@ -281,6 +281,8 @@ struct FieldPlayerState {
     float health = 100.0f;
     bool downed = false;
     std::uint32_t hurtState = kPlayerStateUnhurt; // SPlayer::vtable[37]: 0 (unhurt), 4 (>50%), 5 (>25%), 6 (<=25%)
+    bool useExternalHurtVoiceGate = false; // True when live audio backend/router supplies 0x518750 isPlaying()
+    bool hurtVoicePlaying = false;         // Result of voice->isPlaying() (0x518750) for SPlayer::vtable[36] (0x004B68D0)
     bool coverScentActive = false;
     float damageCooldownRemainingSeconds = 0.0f;
     float type3EffectTimerRemainingSeconds = 0.0f; // SPlayer::vtable[27] (0x004B6093): 30.0f on damageType == 3
@@ -532,6 +534,11 @@ public:
     std::uint64_t tickCount() const noexcept { return tickCount_; }
 
     const FieldSessionConfig& config() const noexcept { return config_; }
+    void setPlayerHurtVoicePlaying(bool playing, bool enableGate = true) noexcept {
+        player_.useExternalHurtVoiceGate = enableGate;
+        player_.hurtVoicePlaying = playing;
+    }
+
     const FieldPlayerState& player() const noexcept { return player_; }
     const FieldWeaponConfig& weaponConfig() const noexcept { return weaponConfig_; }
     const FieldWeaponState& weaponState() const noexcept { return weaponState_; }
@@ -1142,7 +1149,11 @@ private:
             player_.type3EffectTimerRemainingSeconds = kPlayerType3EffectTimerSeconds;
         }
 
-        const bool wasHurt = playerStateIsHurt(player_.hurtState);
+        // SPlayer::vtable[36] (0x004B68D0, vt=0x005C43A0): hurt state in {4,5,6} AND voice->isPlaying() (0x518750).
+        // Falls back to hurtState-only when no audio router/backend is attached.
+        const bool wasHurt = player_.useExternalHurtVoiceGate
+                                 ? (playerStateIsHurt(player_.hurtState) && player_.hurtVoicePlaying)
+                                 : playerStateIsHurt(player_.hurtState);
         const double prevHp = static_cast<double>(player_.health);
         const double nextHp = prevHp > dmg ? (prevHp - dmg) : 0.0;
         const double applied = prevHp - nextHp;
