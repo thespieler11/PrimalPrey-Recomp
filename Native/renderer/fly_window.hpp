@@ -131,6 +131,13 @@ enum class FlyEscAction : std::uint8_t {
     CloseWindow = 2,
 };
 
+inline LRESULT mouseActivateResult(bool canAcceptForegroundInput, WORD hitTest) noexcept {
+    if (!canAcceptForegroundInput && hitTest == HTCLIENT) {
+        return MA_ACTIVATEANDEAT;
+    }
+    return MA_ACTIVATE;
+}
+
 struct FlyInputState {
     bool hasFocus = false;
     bool engaged = false;
@@ -143,10 +150,22 @@ struct FlyInputState {
     bool keyE = false;
     bool keyLeftShift = false;
     bool keyRightShift = false;
+    bool keyLeftCtrl = false;
+    bool keyRightCtrl = false;
+    bool keyLeftAlt = false;
+    bool keyRightAlt = false;
+    bool keyLeftWin = false;
+    bool keyRightWin = false;
     bool keyEsc = false;
 
     double pendingMouseX = 0.0;
     double pendingMouseY = 0.0;
+
+    bool hasSystemModifier() const noexcept {
+        return keyLeftCtrl || keyRightCtrl ||
+               keyLeftAlt || keyRightAlt ||
+               keyLeftWin || keyRightWin;
+    }
 
     void clearKeys() noexcept {
         keyW = false;
@@ -157,6 +176,12 @@ struct FlyInputState {
         keyE = false;
         keyLeftShift = false;
         keyRightShift = false;
+        keyLeftCtrl = false;
+        keyRightCtrl = false;
+        keyLeftAlt = false;
+        keyRightAlt = false;
+        keyLeftWin = false;
+        keyRightWin = false;
         keyEsc = false;
     }
 
@@ -171,7 +196,10 @@ struct FlyInputState {
         engaged = false;
     }
 
-    FlyEscAction onRawKeyboard(USHORT vkey, USHORT makeCode, USHORT flags) noexcept {
+    FlyEscAction onRawKeyboard(USHORT vkey,
+                               USHORT makeCode,
+                               USHORT flags,
+                               bool externalSystemModifier = false) noexcept {
         if (!hasFocus || vkey == 0xFFu) {
             return FlyEscAction::None;
         }
@@ -179,29 +207,81 @@ struct FlyInputState {
         const bool keyDown = !keyUp;
 
         switch (vkey) {
+            case VK_LCONTROL:
+                keyLeftCtrl = keyDown;
+                return FlyEscAction::None;
+            case VK_RCONTROL:
+                keyRightCtrl = keyDown;
+                return FlyEscAction::None;
+            case VK_CONTROL:
+                if ((flags & RI_KEY_E1) != 0u) {
+                    return FlyEscAction::None;
+                }
+                if ((flags & RI_KEY_E0) != 0u) {
+                    keyRightCtrl = keyDown;
+                } else {
+                    keyLeftCtrl = keyDown;
+                }
+                return FlyEscAction::None;
+            case VK_LMENU:
+                keyLeftAlt = keyDown;
+                return FlyEscAction::None;
+            case VK_RMENU:
+                keyRightAlt = keyDown;
+                return FlyEscAction::None;
+            case VK_MENU:
+                if ((flags & RI_KEY_E1) != 0u) {
+                    return FlyEscAction::None;
+                }
+                if ((flags & RI_KEY_E0) != 0u) {
+                    keyRightAlt = keyDown;
+                } else {
+                    keyLeftAlt = keyDown;
+                }
+                return FlyEscAction::None;
+            case VK_LWIN:
+                keyLeftWin = keyDown;
+                return FlyEscAction::None;
+            case VK_RWIN:
+                keyRightWin = keyDown;
+                return FlyEscAction::None;
+            default:
+                break;
+        }
+
+        const bool systemModifier = externalSystemModifier || hasSystemModifier();
+        const auto updateKey = [keyDown, systemModifier](bool& slot) noexcept {
+            if (!keyDown) {
+                slot = false;
+            } else if (!systemModifier) {
+                slot = true;
+            }
+        };
+
+        switch (vkey) {
             case 'W':
-                keyW = keyDown;
+                updateKey(keyW);
                 break;
             case 'A':
-                keyA = keyDown;
+                updateKey(keyA);
                 break;
             case 'S':
-                keyS = keyDown;
+                updateKey(keyS);
                 break;
             case 'D':
-                keyD = keyDown;
+                updateKey(keyD);
                 break;
             case 'Q':
-                keyQ = keyDown;
+                updateKey(keyQ);
                 break;
             case 'E':
-                keyE = keyDown;
+                updateKey(keyE);
                 break;
             case VK_LSHIFT:
-                keyLeftShift = keyDown;
+                updateKey(keyLeftShift);
                 break;
             case VK_RSHIFT:
-                keyRightShift = keyDown;
+                updateKey(keyRightShift);
                 break;
             case VK_SHIFT: {
                 // Ignore fake E0/E1-prefixed shift scancodes synthesized for extended keys.
@@ -210,9 +290,9 @@ struct FlyInputState {
                 }
                 const UINT mapped = MapVirtualKeyW(makeCode, MAPVK_VSC_TO_VK_EX);
                 if (mapped == VK_RSHIFT) {
-                    keyRightShift = keyDown;
+                    updateKey(keyRightShift);
                 } else {
-                    keyLeftShift = keyDown;
+                    updateKey(keyLeftShift);
                 }
                 break;
             }
@@ -220,8 +300,11 @@ struct FlyInputState {
                 if (keyDown) {
                     if (!keyEsc) {
                         keyEsc = true;
-                        return engaged ? FlyEscAction::DisengageCursor
-                                       : FlyEscAction::CloseWindow;
+                        if (engaged) {
+                            return FlyEscAction::DisengageCursor;
+                        }
+                        return systemModifier ? FlyEscAction::None
+                                              : FlyEscAction::CloseWindow;
                     }
                 } else {
                     keyEsc = false;
@@ -782,7 +865,13 @@ private:
                 return;
             }
             const RAWKEYBOARD& kb = raw->data.keyboard;
-            const FlyEscAction escAction = input_.onRawKeyboard(kb.VKey, kb.MakeCode, kb.Flags);
+            const bool externalSystemModifier =
+                ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
+                ((GetKeyState(VK_MENU) & 0x8000) != 0) ||
+                ((GetKeyState(VK_LWIN) & 0x8000) != 0) ||
+                ((GetKeyState(VK_RWIN) & 0x8000) != 0);
+            const FlyEscAction escAction =
+                input_.onRawKeyboard(kb.VKey, kb.MakeCode, kb.Flags, externalSystemModifier);
             if (escAction == FlyEscAction::DisengageCursor) {
                 disengageCursor();
             } else if (escAction == FlyEscAction::CloseWindow) {
@@ -797,6 +886,15 @@ private:
                 handleRawInput(wParam, lParam);
                 // DefWindowProcW performs required system cleanup for RIM_INPUT handles.
                 return DefWindowProcW(hwnd, msg, wParam, lParam);
+            }
+            case WM_MOUSEACTIVATE: {
+                // Two-step focus safety: clicking an inactive client area focuses/raises the
+                // window without delivering WM_LBUTTONDOWN and immediately trapping the cursor.
+                if (mouseActivateResult(canAcceptForegroundInput(), LOWORD(lParam)) ==
+                    MA_ACTIVATEANDEAT) {
+                    return MA_ACTIVATEANDEAT;
+                }
+                break;
             }
             case WM_LBUTTONDOWN: {
                 if (canAcceptForegroundInput()) {
@@ -1023,10 +1121,11 @@ private:
 // Win32 Raw Input (mouse + keyboard), VSync presentation, and safe RAII cursor release.
 //
 // Controls (foreground only, no global hooks):
-//   - Left click in client area: engage mouse look (clip + capture + hide cursor)
+//   - First click on an inactive client area activates/focuses the window without trapping the cursor
+//   - Left click in focused client area: engage mouse look (clip + capture + hide cursor)
 //   - WASD / Q / E: horizontal and vertical fly axes (+forward/-forward, +right/-right, +up/-up)
 //   - Left/Right Shift: fast speed modifier
-//   - Esc: disengage cursor if engaged; close window if already disengaged
+//   - Esc: disengage cursor if engaged; close window if already disengaged (ignored with Ctrl/Alt/Win)
 //   - Focus loss / minimize / capture loss / close: clears all input state and releases cursor safely
 //
 // Callback signature: void(const FlyPose&, ID3D11RenderTargetView*).

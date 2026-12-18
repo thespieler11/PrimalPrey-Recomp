@@ -76,6 +76,10 @@ inline double normalizeZero(double value) noexcept {
     return value == 0.0 ? 0.0 : value;
 }
 
+inline float normalizeZeroF(float value) noexcept {
+    return value == 0.0f ? 0.0f : value;
+}
+
 inline double clampDouble(double value, double lo, double hi) noexcept {
     if (value < lo) {
         return lo;
@@ -162,31 +166,42 @@ inline FlyBasisD computeFlyBasisD(double yaw, double pitch) noexcept {
 inline float clampFlyPitch(float pitchRadians,
                            float maxPitchRadians = kDefaultFlyMaxPitchRadians) {
     const double maxPitch = detail::sanitizeMaxPitchD(maxPitchRadians);
-    return static_cast<float>(detail::clampPitchD(static_cast<double>(pitchRadians), maxPitch));
+    return detail::normalizeZeroF(
+        static_cast<float>(detail::clampPitchD(static_cast<double>(pitchRadians), maxPitch)));
 }
 
 inline float wrapFlyYaw(float yawRadians) {
-    return static_cast<float>(detail::wrapYawD(static_cast<double>(yawRadians)));
+    return detail::normalizeZeroF(
+        static_cast<float>(detail::wrapYawD(static_cast<double>(yawRadians))));
 }
 
 inline float clampFlyDt(float dtSeconds, float maxDtSeconds = kDefaultFlyMaxDtSeconds) {
     const double maxDt = detail::sanitizeFinite(static_cast<double>(maxDtSeconds));
-    return static_cast<float>(detail::clampDtD(static_cast<double>(dtSeconds), maxDt));
+    return detail::normalizeZeroF(
+        static_cast<float>(detail::clampDtD(static_cast<double>(dtSeconds), maxDt)));
 }
 
 // Returns the orthonormal D3D left-handed basis (+X right, +Y up, +Z forward) for a FlyPose.
-// Passing pose.(x,y,z) as eye, basis.forward as lookDirection, and {0,1,0} as up into
-// Native/core/camera.hpp computeCameraBasis reproduces this exact basis.
+// Clamps pitch to the hard singularity guard (strictly inside (-pi/2, +pi/2)) so poses
+// stepped with custom FlyConfig::maxPitchRadians above kDefaultFlyMaxPitchRadians stay
+// consistent with stepFlyWithConfig while remaining well-conditioned for
+// Native/core/camera.hpp computeCameraBasis.
 inline FlyBasis flyBasis(const FlyPose& pose) {
     const double yaw = detail::wrapYawD(static_cast<double>(pose.yaw));
     const double pitch = detail::clampPitchD(
         static_cast<double>(pose.pitch),
-        static_cast<double>(kDefaultFlyMaxPitchRadians));
+        detail::kFlyHardMaxPitchRadians);
     const detail::FlyBasisD b = detail::computeFlyBasisD(yaw, pitch);
     return FlyBasis{
-        FlyVec3{static_cast<float>(b.rx), static_cast<float>(b.ry), static_cast<float>(b.rz)},
-        FlyVec3{static_cast<float>(b.ux), static_cast<float>(b.uy), static_cast<float>(b.uz)},
-        FlyVec3{static_cast<float>(b.fx), static_cast<float>(b.fy), static_cast<float>(b.fz)},
+        FlyVec3{detail::normalizeZeroF(static_cast<float>(b.rx)),
+                detail::normalizeZeroF(static_cast<float>(b.ry)),
+                detail::normalizeZeroF(static_cast<float>(b.rz))},
+        FlyVec3{detail::normalizeZeroF(static_cast<float>(b.ux)),
+                detail::normalizeZeroF(static_cast<float>(b.uy)),
+                detail::normalizeZeroF(static_cast<float>(b.uz))},
+        FlyVec3{detail::normalizeZeroF(static_cast<float>(b.fx)),
+                detail::normalizeZeroF(static_cast<float>(b.fy)),
+                detail::normalizeZeroF(static_cast<float>(b.fz))},
     };
 }
 
@@ -217,8 +232,8 @@ inline void stepFlyWithConfig(FlyPose& pose,
     const double yaw = detail::wrapYawD(startYaw + mouseX * mouseSens);
     const double pitch = detail::clampPitchD(startPitch - mouseY * mouseSens, maxPitch);
 
-    pose.yaw = static_cast<float>(yaw);
-    pose.pitch = static_cast<float>(pitch);
+    pose.yaw = detail::normalizeZeroF(static_cast<float>(yaw));
+    pose.pitch = detail::normalizeZeroF(static_cast<float>(pitch));
 
     const double dt = detail::clampDtD(static_cast<double>(dtSeconds), maxDt);
     if (dt == 0.0 || baseSpeed == 0.0) {

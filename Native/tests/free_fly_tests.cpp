@@ -1,4 +1,8 @@
 #include "core/free_fly.hpp"
+#include "core/camera.hpp"
+#if defined(_WIN32)
+#include "renderer/fly_window.hpp"
+#endif
 
 #include <array>
 #include <cmath>
@@ -806,6 +810,481 @@ void testCustomConfig() {
     PP_REQUIRE_NEAR(pSafe.z, 0.0, 1e-6);
 }
 
+void testScalarHelpersAndCanonicalization() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float posInf = std::numeric_limits<float>::infinity();
+    const float negInf = -posInf;
+    const float fltMax = (std::numeric_limits<float>::max)();
+
+    // Direct pp::clampFlyPitch checks.
+    PP_REQUIRE_NEAR(pp::clampFlyPitch(0.5f), 0.5, 1e-6);
+    PP_REQUIRE_NEAR(pp::clampFlyPitch(3.0f), pp::kDefaultFlyMaxPitchRadians, 1e-6);
+    PP_REQUIRE_NEAR(pp::clampFlyPitch(-3.0f), -pp::kDefaultFlyMaxPitchRadians, 1e-6);
+    PP_REQUIRE_NEAR(pp::clampFlyPitch(1.56f, 1.565f), 1.56, 1e-6);
+    PP_REQUIRE_NEAR(pp::clampFlyPitch(-1.56f, 1.565f), -1.56, 1e-6);
+
+    const float hardMaxHi = pp::clampFlyPitch(2.0f, 2.0f);
+    const float hardMaxLo = pp::clampFlyPitch(-2.0f, 2.0f);
+    PP_REQUIRE_NEAR(hardMaxHi, pp::detail::kFlyHardMaxPitchRadians, 1e-6);
+    PP_REQUIRE_NEAR(hardMaxLo, -pp::detail::kFlyHardMaxPitchRadians, 1e-6);
+    PP_REQUIRE(hardMaxHi < static_cast<float>(kHalfPi));
+    PP_REQUIRE(hardMaxLo > static_cast<float>(-kHalfPi));
+
+    for (float badPitch : {-0.0f, qnan, posInf, negInf}) {
+        const float out = pp::clampFlyPitch(badPitch);
+        PP_REQUIRE(out == 0.0f && !std::signbit(out));
+    }
+    for (float badLimit : {-1.0f, 0.0f, -0.0f, qnan, posInf, negInf}) {
+        const float out = pp::clampFlyPitch(0.5f, badLimit);
+        PP_REQUIRE(out == 0.0f && !std::signbit(out));
+    }
+
+    // Direct pp::wrapFlyYaw checks.
+    PP_REQUIRE_NEAR(pp::wrapFlyYaw(0.5f), 0.5, 1e-6);
+    PP_REQUIRE_NEAR(pp::wrapFlyYaw(static_cast<float>(2.0 * kPi + 0.25)), 0.25, 1e-5);
+    PP_REQUIRE_NEAR(pp::wrapFlyYaw(static_cast<float>(-2.0 * kPi - 0.25)), -0.25, 1e-5);
+    for (float badYaw : {-0.0f, qnan, posInf, negInf}) {
+        const float out = pp::wrapFlyYaw(badYaw);
+        PP_REQUIRE(out == 0.0f && !std::signbit(out));
+    }
+
+    // Direct pp::clampFlyDt checks.
+    PP_REQUIRE_NEAR(pp::clampFlyDt(0.05f), 0.05, 1e-6);
+    PP_REQUIRE_NEAR(pp::clampFlyDt(0.5f), pp::kDefaultFlyMaxDtSeconds, 1e-6);
+    PP_REQUIRE_NEAR(pp::clampFlyDt(0.5f, 0.25f), 0.25, 1e-6);
+    for (float badDt : {-1.0f, 0.0f, -0.0f, qnan, posInf, negInf}) {
+        const float out = pp::clampFlyDt(badDt);
+        PP_REQUIRE(out == 0.0f && !std::signbit(out));
+    }
+    for (float badCap : {-0.1f, 0.0f, -0.0f, qnan, posInf, negInf}) {
+        const float out = pp::clampFlyDt(0.05f, badCap);
+        PP_REQUIRE(out == 0.0f && !std::signbit(out));
+    }
+
+    // -0.0f canonicalization across flyBasis and stepFly (zero-dt and active-dt paths).
+    {
+        const pp::FlyBasis b = pp::flyBasis(pp::FlyPose{0.0f, 0.0f, 0.0f, -0.0f, -0.0f});
+        PP_REQUIRE(!std::signbit(b.right.x) && !std::signbit(b.right.y) && !std::signbit(b.right.z));
+        PP_REQUIRE(!std::signbit(b.up.x) && !std::signbit(b.up.y) && !std::signbit(b.up.z));
+        PP_REQUIRE(!std::signbit(b.forward.x) && !std::signbit(b.forward.y) &&
+                   !std::signbit(b.forward.z));
+
+        for (float dt : {0.0f, 0.05f}) {
+            pp::FlyPose p{-0.0f, -0.0f, -0.0f, -0.0f, -0.0f};
+            pp::stepFly(p, pp::FlyInput{}, dt);
+            PP_REQUIRE(p.x == 0.0f && !std::signbit(p.x));
+            PP_REQUIRE(p.y == 0.0f && !std::signbit(p.y));
+            PP_REQUIRE(p.z == 0.0f && !std::signbit(p.z));
+            PP_REQUIRE(p.yaw == 0.0f && !std::signbit(p.yaw));
+            PP_REQUIRE(p.pitch == 0.0f && !std::signbit(p.pitch));
+        }
+    }
+
+    // float::max translation overflow falls back cleanly to prior finite coordinates.
+    {
+        pp::FlyConfig hugeCfg{};
+        hugeCfg.moveSpeed = fltMax;
+        hugeCfg.fastMultiplier = 10.0f;
+
+        pp::FlyPose p{fltMax, -fltMax, fltMax, 0.0f, 0.0f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        in.right = 1.0f;
+        in.up = -1.0f;
+        in.fast = true;
+        pp::stepFlyWithConfig(p, in, 0.1f, hugeCfg);
+        requireFinitePose(p);
+        PP_REQUIRE(p.x == fltMax);
+        PP_REQUIRE(p.y == -fltMax);
+        PP_REQUIRE(p.z == fltMax);
+    }
+    {
+        pp::FlyConfig hugeCfg{};
+        hugeCfg.moveSpeed = 1.0e38f;
+        hugeCfg.fastMultiplier = 100.0f;
+
+        pp::FlyPose p{12.5f, -7.25f, 3.5f, 0.0f, 0.0f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        in.fast = true;
+        pp::stepFlyWithConfig(p, in, 0.1f, hugeCfg);
+        requireFinitePose(p);
+        PP_REQUIRE_NEAR(p.x, 12.5, 1e-6);
+        PP_REQUIRE_NEAR(p.y, -7.25, 1e-6);
+        PP_REQUIRE_NEAR(p.z, 3.5, 1e-6);
+    }
+}
+
+void testFlyBasisCameraParityAndHighPitch() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float posInf = std::numeric_limits<float>::infinity();
+    const float negInf = -posInf;
+    const float hardMax = static_cast<float>(pp::detail::kFlyHardMaxPitchRadians);
+
+    // Direct cross-check against Native/core/camera.hpp pp::computeCameraBasis across
+    // standard pitches, high custom pitches (89..89.94 deg), and clamped out-of-range pitches.
+    const std::array<float, 7> yaws = {
+        static_cast<float>(-kPi),
+        static_cast<float>(-kHalfPi),
+        -0.7f,
+        0.0f,
+        0.4f,
+        static_cast<float>(kHalfPi),
+        2.3f,
+    };
+    const std::array<float, 11> pitches = {
+        -2.0f,
+        -hardMax,
+        -1.56f,
+        -pp::kDefaultFlyMaxPitchRadians,
+        -0.5f,
+        0.0f,
+        0.5f,
+        pp::kDefaultFlyMaxPitchRadians,
+        1.56f,
+        hardMax,
+        2.0f,
+    };
+
+    for (float yaw : yaws) {
+        for (float pitch : pitches) {
+            pp::FlyPose pose{};
+            pose.yaw = yaw;
+            pose.pitch = pitch;
+            const pp::FlyBasis fb = pp::flyBasis(pose);
+
+            pp::CameraPose camPose{};
+            camPose.eye = pp::Point{1.0f, 2.0f, 3.0f};
+            camPose.lookDirection = pp::Point{fb.forward.x, fb.forward.y, fb.forward.z};
+            camPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+            camPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+            const pp::CameraBasis cb = pp::computeCameraBasis(camPose);
+            PP_REQUIRE_NEAR(fb.right.x, cb.right.x, 1e-5);
+            PP_REQUIRE_NEAR(fb.right.y, cb.right.y, 1e-5);
+            PP_REQUIRE_NEAR(fb.right.z, cb.right.z, 1e-5);
+            PP_REQUIRE_NEAR(fb.up.x, cb.up.x, 1e-5);
+            PP_REQUIRE_NEAR(fb.up.y, cb.up.y, 1e-5);
+            PP_REQUIRE_NEAR(fb.up.z, cb.up.z, 1e-5);
+            PP_REQUIRE_NEAR(fb.forward.x, cb.forward.x, 1e-5);
+            PP_REQUIRE_NEAR(fb.forward.y, cb.forward.y, 1e-5);
+            PP_REQUIRE_NEAR(fb.forward.z, cb.forward.z, 1e-5);
+        }
+    }
+
+    // Non-finite angles passed directly to flyBasis sanitize cleanly and remain camera-valid.
+    {
+        const pp::FlyBasis fb = pp::flyBasis(pp::FlyPose{0.0f, 0.0f, 0.0f, qnan, posInf});
+        pp::CameraPose camPose{};
+        camPose.eye = pp::Point{0.0f, 0.0f, 0.0f};
+        camPose.lookDirection = pp::Point{fb.forward.x, fb.forward.y, fb.forward.z};
+        camPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+        const pp::CameraBasis cb = pp::computeCameraBasis(camPose);
+        PP_REQUIRE_NEAR(fb.forward.x, cb.forward.x, 1e-6);
+        PP_REQUIRE_NEAR(fb.forward.y, cb.forward.y, 1e-6);
+        PP_REQUIRE_NEAR(fb.forward.z, cb.forward.z, 1e-6);
+
+        const pp::FlyBasis fbNeg = pp::flyBasis(pp::FlyPose{0.0f, 0.0f, 0.0f, negInf, negInf});
+        PP_REQUIRE_NEAR(fbNeg.forward.z, 1.0, 1e-6);
+    }
+
+    // Regression: flyBasis must match stepFlyWithConfig forward vector for custom
+    // maxPitchRadians in (89 deg, kFlyHardMaxPitchRadians].
+    for (float targetPitch : {1.56f, -1.56f}) {
+        pp::FlyConfig cfg{};
+        cfg.moveSpeed = 10.0f;
+        cfg.maxPitchRadians = 1.565f;
+
+        pp::FlyPose pose{0.0f, 0.0f, 0.0f, 0.45f, targetPitch};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        pp::stepFlyWithConfig(pose, in, 0.1f, cfg);
+
+        PP_REQUIRE_NEAR(pose.pitch, targetPitch, 1e-6);
+        const pp::FlyBasis b = pp::flyBasis(pose);
+        const Vec3d actualDir = norm3(Vec3d{pose.x, pose.y, pose.z});
+        PP_REQUIRE_NEAR(b.forward.x, actualDir.x, 1e-5);
+        PP_REQUIRE_NEAR(b.forward.y, actualDir.y, 1e-5);
+        PP_REQUIRE_NEAR(b.forward.z, actualDir.z, 1e-5);
+
+        // Confirm pitch was NOT silently re-clamped to 89 degrees (cos differs by ~6.65e-3).
+        const double expectedHoriz = std::cos(static_cast<double>(targetPitch));
+        const double actualHoriz = std::hypot(static_cast<double>(b.forward.x),
+                                              static_cast<double>(b.forward.z));
+        PP_REQUIRE_NEAR(actualHoriz, expectedHoriz, 1e-5);
+    }
+
+    // Regression: config.maxPitchRadians > pi/2 clamps to kFlyHardMaxPitchRadians in both
+    // stepFlyWithConfig and flyBasis so movement and basis remain consistent.
+    {
+        pp::FlyConfig cfg{};
+        cfg.moveSpeed = 10.0f;
+        cfg.maxPitchRadians = 2.0f;
+
+        pp::FlyPose pose{0.0f, 0.0f, 0.0f, -0.8f, 2.0f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        pp::stepFlyWithConfig(pose, in, 0.1f, cfg);
+
+        PP_REQUIRE_NEAR(pose.pitch, pp::detail::kFlyHardMaxPitchRadians, 1e-6);
+        const pp::FlyBasis b = pp::flyBasis(pose);
+        const Vec3d actualDir = norm3(Vec3d{pose.x, pose.y, pose.z});
+        PP_REQUIRE_NEAR(b.forward.x, actualDir.x, 1e-5);
+        PP_REQUIRE_NEAR(b.forward.y, actualDir.y, 1e-5);
+        PP_REQUIRE_NEAR(b.forward.z, actualDir.z, 1e-5);
+    }
+}
+
+#if defined(_WIN32)
+void testFlyWindowInputAndFocusPolicies() {
+    using pp::detail::FlyEscAction;
+    using pp::detail::FlyInputState;
+
+    // Two-step click activation: first click on inactive client area focuses without
+    // delivering WM_LBUTTONDOWN; focused client clicks and non-client clicks pass through.
+    PP_REQUIRE(pp::detail::mouseActivateResult(false, HTCLIENT) == MA_ACTIVATEANDEAT);
+    PP_REQUIRE(pp::detail::mouseActivateResult(true, HTCLIENT) == MA_ACTIVATE);
+    PP_REQUIRE(pp::detail::mouseActivateResult(false, HTCAPTION) == MA_ACTIVATE);
+    PP_REQUIRE(pp::detail::mouseActivateResult(false, HTCLOSE) == MA_ACTIVATE);
+    PP_REQUIRE(pp::detail::mouseActivateResult(false, HTMINBUTTON) == MA_ACTIVATE);
+    PP_REQUIRE(pp::detail::mouseActivateResult(false, HTSYSMENU) == MA_ACTIVATE);
+
+    const auto makeMouse = [](LONG dx, LONG dy, USHORT flags = 0u) noexcept {
+        RAWMOUSE m{};
+        m.usFlags = flags;
+        m.lLastX = dx;
+        m.lLastY = dy;
+        return m;
+    };
+
+    // Unfocused state ignores raw keyboard and mouse input.
+    {
+        FlyInputState state{};
+        PP_REQUIRE(state.onRawKeyboard('W', 0x11u, RI_KEY_MAKE) == FlyEscAction::None);
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+        state.onRawMouse(makeMouse(40, -25));
+        const pp::FlyInput out = state.consumeFrameInput();
+        PP_REQUIRE(out.forward == 0.0f && out.right == 0.0f && out.up == 0.0f);
+        PP_REQUIRE(out.mouseX == 0.0f && out.mouseY == 0.0f && !out.fast);
+    }
+
+    // Esc lifecycle: engaged -> disengage -> held auto-repeat suppressed -> release -> close.
+    {
+        FlyInputState state{};
+        state.hasFocus = true;
+        state.engaged = true;
+
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) ==
+                   FlyEscAction::DisengageCursor);
+        state.engaged = false;
+        state.clearMouseDelta();
+
+        // Holding Esc must not auto-repeat into CloseWindow.
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK) == FlyEscAction::None);
+
+        // Fresh Esc press while disengaged closes the window.
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) ==
+                   FlyEscAction::CloseWindow);
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK) == FlyEscAction::None);
+    }
+
+    // Regression: Ctrl+Esc, Alt+Esc, Win+Esc, Ctrl+Shift+Esc, and pre-focus external modifiers
+    // must NOT close a disengaged window, while still allowing Esc to disengage an engaged cursor.
+    {
+        struct ModifierKey {
+            USHORT vkey;
+            USHORT makeCode;
+            USHORT extraFlags;
+        };
+        const std::array<ModifierKey, 10> modifiers = {{
+            {VK_CONTROL, 0x1Du, 0u},
+            {VK_CONTROL, 0x1Du, RI_KEY_E0},
+            {VK_LCONTROL, 0x1Du, 0u},
+            {VK_RCONTROL, 0x1Du, RI_KEY_E0},
+            {VK_MENU, 0x38u, 0u},
+            {VK_MENU, 0x38u, RI_KEY_E0},
+            {VK_LMENU, 0x38u, 0u},
+            {VK_RMENU, 0x38u, RI_KEY_E0},
+            {VK_LWIN, 0x5Bu, RI_KEY_E0},
+            {VK_RWIN, 0x5Cu, RI_KEY_E0},
+        }};
+
+        for (const ModifierKey& mod : modifiers) {
+            FlyInputState state{};
+            state.hasFocus = true;
+            state.engaged = false;
+
+            PP_REQUIRE(state.onRawKeyboard(mod.vkey, mod.makeCode,
+                                           static_cast<USHORT>(RI_KEY_MAKE | mod.extraFlags)) ==
+                       FlyEscAction::None);
+            PP_REQUIRE(state.hasSystemModifier());
+
+            // Disengaged modifier+Esc must not close.
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+
+            // Releasing modifier before Esc must not allow held Esc auto-repeat to close.
+            PP_REQUIRE(state.onRawKeyboard(mod.vkey, mod.makeCode,
+                                           static_cast<USHORT>(RI_KEY_BREAK | mod.extraFlags)) ==
+                       FlyEscAction::None);
+            PP_REQUIRE(!state.hasSystemModifier());
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK) == FlyEscAction::None);
+
+            // Plain Esc after full release closes normally.
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) ==
+                       FlyEscAction::CloseWindow);
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK) == FlyEscAction::None);
+
+            // Engaged modifier+Esc still disengages so the cursor is never trapped.
+            state.engaged = true;
+            PP_REQUIRE(state.onRawKeyboard(mod.vkey, mod.makeCode,
+                                           static_cast<USHORT>(RI_KEY_MAKE | mod.extraFlags)) ==
+                       FlyEscAction::None);
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) ==
+                       FlyEscAction::DisengageCursor);
+            state.engaged = false;
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+            PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK) == FlyEscAction::None);
+            PP_REQUIRE(state.onRawKeyboard(mod.vkey, mod.makeCode,
+                                           static_cast<USHORT>(RI_KEY_BREAK | mod.extraFlags)) ==
+                       FlyEscAction::None);
+        }
+
+        // Pre-focus external system modifier (e.g., Alt held across Alt+Tab) suppresses close
+        // while disengaged and still disengages when engaged.
+        FlyInputState extState{};
+        extState.hasFocus = true;
+        PP_REQUIRE(extState.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE, true) ==
+                   FlyEscAction::None);
+        PP_REQUIRE(extState.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE, false) ==
+                   FlyEscAction::None);
+        PP_REQUIRE(extState.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK, false) ==
+                   FlyEscAction::None);
+
+        extState.engaged = true;
+        PP_REQUIRE(extState.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE, true) ==
+                   FlyEscAction::DisengageCursor);
+
+        // Ctrl+Shift+Esc does not close and does not latch Shift.
+        FlyInputState taskMgr{};
+        taskMgr.hasFocus = true;
+        taskMgr.onRawKeyboard(VK_LCONTROL, 0x1Du, RI_KEY_MAKE);
+        taskMgr.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_MAKE);
+        PP_REQUIRE(taskMgr.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) == FlyEscAction::None);
+        PP_REQUIRE(!taskMgr.consumeFrameInput().fast);
+    }
+
+    // Regression: Ctrl/Alt/Win chords ignore movement/shift key-downs while still honoring
+    // key-ups so previously held keys never stick.
+    {
+        FlyInputState state{};
+        state.hasFocus = true;
+
+        state.onRawKeyboard(VK_CONTROL, 0x1Du, RI_KEY_MAKE);
+        for (USHORT vk : {static_cast<USHORT>('W'), static_cast<USHORT>('A'),
+                          static_cast<USHORT>('S'), static_cast<USHORT>('D'),
+                          static_cast<USHORT>('Q'), static_cast<USHORT>('E'),
+                          static_cast<USHORT>(VK_LSHIFT), static_cast<USHORT>(VK_RSHIFT)}) {
+            state.onRawKeyboard(vk, 0u, RI_KEY_MAKE);
+        }
+        pp::FlyInput blocked = state.consumeFrameInput();
+        PP_REQUIRE(blocked.forward == 0.0f && blocked.right == 0.0f && blocked.up == 0.0f);
+        PP_REQUIRE(!blocked.fast);
+        state.onRawKeyboard(VK_CONTROL, 0x1Du, RI_KEY_BREAK);
+
+        // External modifier also blocks movement key-down.
+        state.onRawKeyboard('W', 0x11u, RI_KEY_MAKE, true);
+        PP_REQUIRE(state.consumeFrameInput().forward == 0.0f);
+
+        // Hold W and Left Shift cleanly, then press Alt and release W and Left Shift while Alt
+        // is still held: releases must clear the held keys cleanly.
+        state.onRawKeyboard('W', 0x11u, RI_KEY_MAKE);
+        state.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_MAKE);
+        pp::FlyInput moving = state.consumeFrameInput();
+        PP_REQUIRE(moving.forward == 1.0f && moving.fast);
+
+        state.onRawKeyboard(VK_MENU, 0x38u, RI_KEY_MAKE);
+        state.onRawKeyboard('W', 0x11u, RI_KEY_BREAK);
+        state.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_BREAK);
+        pp::FlyInput released = state.consumeFrameInput();
+        PP_REQUIRE(released.forward == 0.0f && !released.fast);
+        state.onRawKeyboard(VK_MENU, 0x38u, RI_KEY_BREAK);
+
+        // Plain Shift is not a system modifier: Shift+W and Shift+Esc remain functional.
+        state.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_MAKE);
+        state.onRawKeyboard(VK_RSHIFT, 0x36u, RI_KEY_MAKE);
+        state.onRawKeyboard('W', 0x11u, RI_KEY_MAKE);
+        pp::FlyInput fastMove = state.consumeFrameInput();
+        PP_REQUIRE(fastMove.forward == 1.0f && fastMove.fast);
+        state.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_BREAK);
+        PP_REQUIRE(state.consumeFrameInput().fast); // Right Shift still held.
+        state.onRawKeyboard(VK_RSHIFT, 0x36u, RI_KEY_BREAK);
+        PP_REQUIRE(!state.consumeFrameInput().fast);
+
+        state.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_MAKE);
+        PP_REQUIRE(state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_MAKE) ==
+                   FlyEscAction::CloseWindow);
+        state.onRawKeyboard(VK_ESCAPE, 0x01u, RI_KEY_BREAK);
+        state.onRawKeyboard(VK_LSHIFT, 0x2Au, RI_KEY_BREAK);
+        state.onRawKeyboard('W', 0x11u, RI_KEY_BREAK);
+
+        // Fake E0/E1 scancode prefixes and overrun vkey 0xFF are ignored.
+        state.onRawKeyboard(0xFFu, 0u, RI_KEY_MAKE);
+        state.onRawKeyboard(VK_SHIFT, 0x2Au, RI_KEY_MAKE | RI_KEY_E0);
+        state.onRawKeyboard(VK_SHIFT, 0x2Au, RI_KEY_MAKE | RI_KEY_E1);
+        state.onRawKeyboard(VK_CONTROL, 0x1Du, RI_KEY_MAKE | RI_KEY_E1);
+        state.onRawKeyboard(VK_MENU, 0x38u, RI_KEY_MAKE | RI_KEY_E1);
+        PP_REQUIRE(!state.hasSystemModifier());
+        PP_REQUIRE(!state.consumeFrameInput().fast);
+    }
+
+    // Mouse accumulation, MOUSE_MOVE_ABSOLUTE rejection, consumeFrameInput delta reset,
+    // and focus-loss clearAll().
+    {
+        FlyInputState state{};
+        state.hasFocus = true;
+        state.engaged = false;
+
+        // Disengaged ignores mouse deltas.
+        state.onRawMouse(makeMouse(25, -15));
+        PP_REQUIRE(state.consumeFrameInput().mouseX == 0.0f);
+
+        state.engaged = true;
+        state.onRawMouse(makeMouse(1000, 2000, MOUSE_MOVE_ABSOLUTE));
+        state.onRawMouse(makeMouse(12, -5));
+        state.onRawMouse(makeMouse(-2, 8));
+        state.onRawKeyboard('D', 0x20u, RI_KEY_MAKE);
+        state.onRawKeyboard('E', 0x12u, RI_KEY_MAKE);
+
+        const pp::FlyInput frame1 = state.consumeFrameInput();
+        PP_REQUIRE_NEAR(frame1.right, 1.0, 1e-6);
+        PP_REQUIRE_NEAR(frame1.up, 1.0, 1e-6);
+        PP_REQUIRE_NEAR(frame1.mouseX, 10.0, 1e-6);
+        PP_REQUIRE_NEAR(frame1.mouseY, 3.0, 1e-6);
+
+        // Second consumeFrameInput resets mouse deltas to 0 while keeping held keys.
+        const pp::FlyInput frame2 = state.consumeFrameInput();
+        PP_REQUIRE_NEAR(frame2.right, 1.0, 1e-6);
+        PP_REQUIRE_NEAR(frame2.up, 1.0, 1e-6);
+        PP_REQUIRE(frame2.mouseX == 0.0f && frame2.mouseY == 0.0f);
+
+        // Focus loss clears keys, modifiers, engaged state, and pending deltas.
+        state.onRawKeyboard(VK_CONTROL, 0x1Du, RI_KEY_MAKE);
+        state.onRawMouse(makeMouse(7, -9));
+        state.hasFocus = false;
+        state.clearAll();
+        PP_REQUIRE(!state.engaged);
+        PP_REQUIRE(!state.hasSystemModifier());
+        PP_REQUIRE(!state.keyD && !state.keyE && !state.keyEsc);
+        const pp::FlyInput cleared = state.consumeFrameInput();
+        PP_REQUIRE(cleared.forward == 0.0f && cleared.right == 0.0f && cleared.up == 0.0f);
+        PP_REQUIRE(cleared.mouseX == 0.0f && cleared.mouseY == 0.0f && !cleared.fast);
+    }
+}
+#endif
+
 } // namespace
 
 int main() {
@@ -819,6 +1298,11 @@ int main() {
         testDtAndPitchClamping();
         testNonFiniteSafety();
         testCustomConfig();
+        testScalarHelpersAndCanonicalization();
+        testFlyBasisCameraParityAndHighPitch();
+#if defined(_WIN32)
+        testFlyWindowInputAndFocusPolicies();
+#endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;
     } catch (const std::exception& ex) {

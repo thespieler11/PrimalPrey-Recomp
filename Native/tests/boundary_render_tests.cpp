@@ -389,6 +389,11 @@ public:
         return renderer_.drawBoundarySky(target, zenith, pitchRadians, verticalFovRadians);
     }
 
+    HRESULT drawBoundarySkybox(const pp::d3d11::OffscreenPassTarget& target,
+                               const pp::d3d11::BoundarySkyboxParams& params) noexcept {
+        return renderer_.drawBoundarySkybox(target, params);
+    }
+
     FrameReadback readback() {
         FrameReadback frame{};
         frame.color.resize(static_cast<std::size_t>(kWidth) * kHeight);
@@ -3960,6 +3965,620 @@ void testTerrainTintRegression() {
     check(0.5f, 0.5f, 0.5f, {255u, 255u, 255u, 127u}, {128u, 128u, 128u, 127u}, "rounding half midpoint", __LINE__);
 }
 
+struct SyntheticSolidTexture {
+    ComRef<ID3D11Texture2D> texture;
+    ComRef<ID3D11ShaderResourceView> srv;
+};
+
+SyntheticSolidTexture createSolidRgba8Texture(ID3D11Device* device,
+                                              const Rgb8& rgb,
+                                              const char* label) {
+    SyntheticSolidTexture out{};
+    const std::array<std::uint8_t, 4> pixel{rgb[0], rgb[1], rgb[2], 255u};
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 1u;
+    desc.Height = 1u;
+    desc.MipLevels = 1u;
+    desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{};
+    init.pSysMem = pixel.data();
+    init.SysMemPitch = 4u;
+    BR_REQUIRE_HR(device->CreateTexture2D(&desc, &init, out.texture.put()), label);
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = desc.Format;
+    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Texture2D.MipLevels = 1u;
+    BR_REQUIRE_HR(device->CreateShaderResourceView(out.texture.get(), &srvDesc, out.srv.put()), label);
+    return out;
+}
+
+void testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(WarpHarness& harness) {
+    BR_REQUIRE(pp::skyFaceIndex(pp::SkyFace::Front) == 0u);
+    BR_REQUIRE(pp::skyFaceIndex(pp::SkyFace::Left) == 1u);
+    BR_REQUIRE(pp::skyFaceIndex(pp::SkyFace::Back) == 2u);
+    BR_REQUIRE(pp::skyFaceIndex(pp::SkyFace::Right) == 3u);
+    BR_REQUIRE(pp::skyFaceIndex(pp::SkyFace::Top) == 4u);
+
+    // High-separation synthetic face colors in stock load order (Front, Left, Back, Right, Top).
+    // Every pair among these 5 faces, kClearRgb, kPolicyFogColor, kSkyZenithColor, and
+    // kStockDayFogColor has >= 90 max-channel separation.
+    constexpr std::array<Rgb8, pp::kSkyFaceCount> kFaceColors{{
+        {235u, 40u, 35u},   // [0] Front (+Z): red
+        {35u, 225u, 45u},   // [1] Left  (-X): green
+        {245u, 225u, 30u},  // [2] Back  (-Z): yellow
+        {95u, 45u, 235u},   // [3] Right (+X): indigo
+        {235u, 130u, 30u},  // [4] Top   (+Y): orange
+    }};
+
+    std::array<SyntheticSolidTexture, pp::kSkyFaceCount> faceTextures{};
+    std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> allFaceSrvs{};
+    for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
+        faceTextures[i] = createSolidRgba8Texture(
+            harness.device(), kFaceColors[i], "CreateTexture2D/SRV(skybox face)");
+        allFaceSrvs[i] = faceTextures[i].srv.get();
+    }
+
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const pp::BoundaryPoint2D deepCam{0.f, 0.f};
+    const pp::BoundaryPoint2D midCam{0.f, -450.f};
+    const pp::BoundaryPoint2D boundaryCam{0.f, -500.f};
+    const pp::BoundaryPoint2D exteriorCam{0.f, -560.f};
+    BR_REQUIRE(policy.evaluateViewFog(deepCam).blendFactor == 1.f);
+    BR_REQUIRE(std::abs(policy.evaluateViewFog(midCam).blendFactor - 0.5f) < 1e-5f);
+    BR_REQUIRE(policy.evaluateViewFog(boundaryCam).blendFactor == 0.f);
+    BR_REQUIRE(policy.evaluateViewFog(exteriorCam).blendFactor == 0.f);
+
+    const float halfPiF = static_cast<float>(kPi * 0.5);
+    const float aspect = static_cast<float>(kWidth) / static_cast<float>(kHeight);
+    const Rgb8 solidFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+    const Rgb8 solidZenithRgb = expectedFoggedRgb(kGeomRgb, kSkyZenithColor, 1.f);
+
+    auto expectedSkyboxRgb = [](const Rgb8& faceRgb,
+                                const std::array<float, 3>& fogColor,
+                                float skyWeight) noexcept -> Rgb8 {
+        return expectedFoggedRgb(faceRgb, fogColor, 1.f - std::clamp(skyWeight, 0.f, 1.f));
+    };
+    auto maxRgbChannelDiff = [](const Rgba8& a, const Rgb8& b) noexcept -> int {
+        const int dr = std::abs(static_cast<int>(a[0]) - static_cast<int>(b[0]));
+        const int dg = std::abs(static_cast<int>(a[1]) - static_cast<int>(b[1]));
+        const int db = std::abs(static_cast<int>(a[2]) - static_cast<int>(b[2]));
+        return (std::max)(dr, (std::max)(dg, db));
+    };
+    auto makeBasis = [](pp::SkyVec3 lookDir, pp::SkyVec3 upHint) -> pp::SkyCameraBasis {
+        const std::optional<pp::SkyCameraBasis> basis = pp::makeSkyCameraBasis(lookDir, upHint);
+        BR_REQUIRE(basis.has_value());
+        return *basis;
+    };
+    auto makeSkyboxParams = [&](const pp::SkyCameraBasis& basis,
+                                const std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount>& srvs,
+                                float horizonFadeSin = 0.08f,
+                                pp::SkyUvBounds uvBounds = pp::kSkyUvUnit) {
+        pp::d3d11::BoundarySkyboxParams params{};
+        params.faceSrvs = srvs;
+        params.cameraBasis = basis;
+        params.verticalFovRadians = halfPiF;
+        params.aspectRatio = aspect;
+        params.fallbackZenith = kSkyZenithColor;
+        params.uvBounds = uvBounds;
+        params.horizonFadeSin = horizonFadeSin;
+        return params;
+    };
+
+    struct HeadingCase {
+        const char* name;
+        pp::SkyFace face;
+        pp::SkyVec3 lookDir;
+        pp::SkyVec3 upHint;
+        std::uint32_t sampleX;
+        std::uint32_t sampleY;
+        bool isHorizontal;
+    };
+    const std::array<HeadingCase, pp::kSkyFaceCount> headings{{
+        {"Front (+Z)", pp::SkyFace::Front, {0.f, 0.f, 1.f}, {0.f, 1.f, 0.f}, 128u, 64u, true},
+        {"Left (-X)", pp::SkyFace::Left, {-1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, 128u, 64u, true},
+        {"Back (-Z)", pp::SkyFace::Back, {0.f, 0.f, -1.f}, {0.f, 1.f, 0.f}, 128u, 64u, true},
+        {"Right (+X)", pp::SkyFace::Right, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, 128u, 64u, true},
+        {"Top (+Y)", pp::SkyFace::Top, {0.f, 1.f, 0.f}, {0.f, 0.f, -1.f}, 128u, 128u, false},
+    }};
+
+    // 1. Deep interior (blendFactor == 1.0): identifiable face colors at four cardinal headings
+    //    and straight up, smooth horizon mist fade above y = 0, solid fog floor below horizon,
+    //    depth buffer preservation, left-handed diagonal adjacency, and sharp horizonFadeSin = 0.
+    for (const HeadingCase& hc : headings) {
+        const std::size_t faceIdx = pp::skyFaceIndex(hc.face);
+        const pp::SkyCameraBasis basis = makeBasis(hc.lookDir, hc.upHint);
+        const pp::d3d11::BoundarySkyboxParams params = makeSkyboxParams(basis, allFaceSrvs);
+
+        harness.clearWithDepth(kClearColor, 0.5f);
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, params), hc.name);
+
+        const FrameReadback frame = harness.readback();
+        const std::array<std::array<std::uint32_t, 2>, 3> facePoints = hc.isHorizontal
+            ? std::array<std::array<std::uint32_t, 2>, 3>{{{64u, 64u}, {hc.sampleX, hc.sampleY}, {192u, 64u}}}
+            : std::array<std::array<std::uint32_t, 2>, 3>{{{64u, 64u}, {hc.sampleX, hc.sampleY}, {192u, 192u}}};
+        for (const auto& pt : facePoints) {
+            const Rgba8 actual = frame.pixel(pt[0], pt[1]);
+            BR_EXPECT_RGB(actual, kFaceColors[faceIdx], 2,
+                          std::string("skybox interior ") + hc.name + " face match");
+            BR_REQUIRE(actual[3] == 255u);
+            for (std::size_t other = 0u; other < pp::kSkyFaceCount; ++other) {
+                if (other != faceIdx) {
+                    BR_REQUIRE(maxRgbChannelDiff(actual, kFaceColors[other]) >= 80);
+                }
+            }
+            BR_REQUIRE(maxRgbChannelDiff(actual, solidFogRgb) >= 80);
+            BR_REQUIRE(maxRgbChannelDiff(actual, solidZenithRgb) >= 80);
+            BR_REQUIRE(maxRgbChannelDiff(actual, kClearRgb) >= 80);
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(pt[0], pt[1]) == 0.5f);
+            }
+        }
+
+        if (hc.isHorizontal) {
+            // Smooth horizon mist band at py = 124 (0 < dirY < 0.08).
+            const std::optional<pp::SkyVec3> fadeRay = pp::computeSkyViewRay(
+                basis, halfPiF, aspect, 128.5f / static_cast<float>(kWidth),
+                124.5f / static_cast<float>(kHeight));
+            BR_REQUIRE(fadeRay.has_value());
+            const float horizonFade = smoothstep01(fadeRay->y / 0.08f);
+            BR_REQUIRE(horizonFade > 0.20f && horizonFade < 0.35f);
+            BR_EXPECT_RGB(frame.pixel(128u, 124u),
+                          expectedSkyboxRgb(kFaceColors[faceIdx], kPolicyFogColor, horizonFade), 4,
+                          std::string("skybox interior ") + hc.name + " horizon mist fade");
+
+            // At/below horizon matches policy fog seamlessly without touching depth.
+            for (std::uint32_t py : std::array<std::uint32_t, 2>{{128u, 192u}}) {
+                const Rgba8 below = frame.pixel(128u, py);
+                BR_EXPECT_RGB(below, solidFogRgb, 2,
+                              std::string("skybox interior ") + hc.name +
+                                  " below-horizon fog py=" + std::to_string(py));
+                BR_REQUIRE(below[3] == 255u);
+                if (frame.hasDepth) {
+                    BR_REQUIRE(frame.depthAt(128u, py) == 0.5f);
+                }
+            }
+        }
+    }
+
+    // Diagonal (+X, +Z) heading with stock UV inset confirms left-handed yaw adjacency
+    // (Front on left half, Right on right half).
+    {
+        const pp::SkyCameraBasis diagBasis = makeBasis({1.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        const pp::d3d11::BoundarySkyboxParams params =
+            makeSkyboxParams(diagBasis, allFaceSrvs, 0.08f, pp::kStockSkyUvInset);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, params), "skybox diagonal (+X, +Z)");
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(32u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Front)], 2,
+                      "skybox diagonal left side shows Front (+Z)");
+        BR_EXPECT_RGB(frame.pixel(224u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Right)], 2,
+                      "skybox diagonal right side shows Right (+X)");
+    }
+
+    // horizonFadeSin == 0.0f switches sharply at dirY == 0 (py=127 full face, py=128 full fog).
+    {
+        const pp::SkyCameraBasis frontBasis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        const pp::d3d11::BoundarySkyboxParams params =
+            makeSkyboxParams(frontBasis, allFaceSrvs, 0.f, pp::kSkyUvUnit);
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, params), "skybox horizonFadeSin=0");
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(128u, 127u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Front)], 2,
+                      "skybox horizonFadeSin=0 row 127 full Front color");
+        BR_EXPECT_RGB(frame.pixel(128u, 128u), solidFogRgb, 2,
+                      "skybox horizonFadeSin=0 row 128 solid fog");
+    }
+
+    // 2. Boundary suppression: 50% fade in mid-transition, and complete suppression to solid
+    //    policy fog on the boundary and outside it across all four headings and up.
+    {
+        const float midBlend = policy.evaluateViewFog(midCam).blendFactor;
+        for (const HeadingCase& hc : std::array<HeadingCase, 2>{{headings[0], headings[4]}}) {
+            const std::size_t faceIdx = pp::skyFaceIndex(hc.face);
+            const pp::SkyCameraBasis basis = makeBasis(hc.lookDir, hc.upHint);
+            harness.clear();
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &policy;
+            target.cameraXZ = midCam;
+            BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(basis, allFaceSrvs)),
+                          "skybox mid-transition");
+
+            const Rgba8 actual = harness.readback().pixel(hc.sampleX, hc.sampleY);
+            BR_EXPECT_RGB(actual, expectedSkyboxRgb(kFaceColors[faceIdx], kPolicyFogColor, midBlend), 4,
+                          std::string("skybox mid-transition 50% ") + hc.name);
+            BR_REQUIRE(actual[3] == 255u);
+            BR_REQUIRE(maxRgbChannelDiff(actual, solidFogRgb) >= 40);
+            BR_REQUIRE(maxRgbChannelDiff(actual, kFaceColors[faceIdx]) >= 40);
+        }
+
+        for (pp::BoundaryPoint2D suppressedCam : std::array<pp::BoundaryPoint2D, 2>{{boundaryCam, exteriorCam}}) {
+            for (const HeadingCase& hc : headings) {
+                const pp::SkyCameraBasis basis = makeBasis(hc.lookDir, hc.upHint);
+                harness.clearWithDepth(kClearColor, 0.5f);
+                pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+                target.boundaryFog = &policy;
+                target.cameraXZ = suppressedCam;
+                BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(basis, allFaceSrvs)),
+                              "skybox boundary/exterior suppression");
+
+                const FrameReadback frame = harness.readback();
+                for (std::uint32_t py : std::array<std::uint32_t, 3>{{64u, 128u, 192u}}) {
+                    const Rgba8 actual = frame.pixel(128u, py);
+                    BR_EXPECT_RGB(actual, solidFogRgb, 2,
+                                  std::string("skybox suppressed to solid fog ") + hc.name +
+                                      " py=" + std::to_string(py));
+                    BR_REQUIRE(actual[3] == 255u);
+                    if (frame.hasDepth) {
+                        BR_REQUIRE(frame.depthAt(128u, py) == 0.5f);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Fallback coverage:
+    //    3a. All-null face SRVs fall back cleanly to the boundary sky gradient (matching
+    //        drawBoundarySky) at level heading, solid zenith looking straight up, and solid
+    //        policy fog at the boundary.
+    {
+        const std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> nullSrvs{};
+        const pp::SkyCameraBasis frontBasis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        const pp::SkyCameraBasis topBasis = makeBasis({0.f, 1.f, 0.f}, {0.f, 0.f, -1.f});
+
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor, 0.5f),
+                      "reference drawBoundarySky(level)");
+        const FrameReadback refSky = harness.readback();
+
+        harness.clearWithDepth(kClearColor, 0.5f);
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(frontBasis, nullSrvs)),
+                      "skybox all-null fallback level");
+        const FrameReadback fallbackLevel = harness.readback();
+        for (std::uint32_t py : std::array<std::uint32_t, 7>{{0u, 32u, 64u, 127u, 128u, 192u, 255u}}) {
+            const float normY = (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight);
+            const Rgb8 expected = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, normY, 0.5f);
+            const Rgba8 actual = fallbackLevel.pixel(128u, py);
+            const Rgba8 refPx = refSky.pixel(128u, py);
+            BR_EXPECT_RGB(actual, expected, 3, "skybox all-null fallback gradient py=" + std::to_string(py));
+            BR_EXPECT_RGB(actual, (Rgb8{refPx[0], refPx[1], refPx[2]}), 1,
+                          "skybox all-null fallback matches drawBoundarySky py=" + std::to_string(py));
+            BR_REQUIRE(actual[3] == 255u);
+            if (fallbackLevel.hasDepth) {
+                BR_REQUIRE(fallbackLevel.depthAt(128u, py) == 0.5f);
+            }
+        }
+
+        harness.clearWithDepth(kClearColor, 0.5f);
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(topBasis, nullSrvs)),
+                      "skybox all-null fallback up");
+        const FrameReadback fallbackUp = harness.readback();
+        for (std::uint32_t py : std::array<std::uint32_t, 3>{{64u, 128u, 192u}}) {
+            const Rgba8 actual = fallbackUp.pixel(128u, py);
+            BR_EXPECT_RGB(actual, solidZenithRgb, 2, "skybox all-null fallback up solid zenith");
+            BR_REQUIRE(actual[3] == 255u);
+            if (fallbackUp.hasDepth) {
+                BR_REQUIRE(fallbackUp.depthAt(128u, py) == 0.5f);
+            }
+        }
+
+        target.cameraXZ = boundaryCam;
+        for (const pp::SkyCameraBasis& basis : std::array<pp::SkyCameraBasis, 2>{{frontBasis, topBasis}}) {
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(basis, nullSrvs)),
+                          "skybox all-null fallback boundary suppression");
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), solidFogRgb, 2, "skybox all-null boundary upper fog");
+            BR_EXPECT_RGB(frame.pixel(128u, 128u), solidFogRgb, 2, "skybox all-null boundary center fog");
+        }
+    }
+
+    //    3b. Partial missing face SRVs (Front and Top null; Left, Back, Right bound): missing faces
+    //        fall back to the sky gradient/zenith while present faces render their identifiable
+    //        colors, including side-by-side within a single diagonal draw.
+    {
+        std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> partialSrvs = allFaceSrvs;
+        partialSrvs[pp::skyFaceIndex(pp::SkyFace::Front)] = nullptr;
+        partialSrvs[pp::skyFaceIndex(pp::SkyFace::Top)] = nullptr;
+
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+
+        const Rgb8 expectedFallbackRow64 = expectedBoundarySkyRgb(
+            kPolicyFogColor, kSkyZenithColor, 1.f, 64.5f / static_cast<float>(kHeight), 0.5f);
+
+        // Missing Front falls back to gradient above horizon and fog below.
+        {
+            const pp::SkyCameraBasis basis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(basis, partialSrvs)),
+                          "skybox partial missing Front");
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), expectedFallbackRow64, 3,
+                          "skybox missing Front uses fallback gradient");
+            BR_REQUIRE(maxRgbChannelDiff(frame.pixel(128u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Front)]) >= 80);
+            BR_EXPECT_RGB(frame.pixel(128u, 192u), solidFogRgb, 2,
+                          "skybox missing Front below horizon solid fog");
+        }
+
+        // Missing Top falls back to solid zenith.
+        {
+            const pp::SkyCameraBasis basis = makeBasis({0.f, 1.f, 0.f}, {0.f, 0.f, -1.f});
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(basis, partialSrvs)),
+                          "skybox partial missing Top");
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 128u), solidZenithRgb, 2,
+                          "skybox missing Top uses fallback zenith");
+            BR_REQUIRE(maxRgbChannelDiff(frame.pixel(128u, 128u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Top)]) >= 80);
+        }
+
+        // Remaining bound faces (Left, Back, Right) still render their exact face colors.
+        for (std::size_t idx : std::array<std::size_t, 3>{{1u, 2u, 3u}}) {
+            const HeadingCase& hc = headings[idx];
+            const pp::SkyCameraBasis basis = makeBasis(hc.lookDir, hc.upHint);
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(basis, partialSrvs)),
+                          "skybox partial present side face");
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(hc.sampleX, hc.sampleY), kFaceColors[pp::skyFaceIndex(hc.face)], 2,
+                          std::string("skybox partial present ") + hc.name);
+        }
+
+        // Single diagonal draw: missing Front on left shows fallback gradient; present Right on right shows Right face.
+        {
+            const pp::SkyCameraBasis diagBasis = makeBasis({1.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+            harness.clear();
+            BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(diagBasis, partialSrvs)),
+                          "skybox partial diagonal mixed fallback + face");
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(32u, 64u), expectedFallbackRow64, 3,
+                          "skybox partial diagonal left falls back to gradient");
+            BR_EXPECT_RGB(frame.pixel(224u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Right)], 2,
+                          "skybox partial diagonal right renders Right (+X)");
+        }
+    }
+
+    //    3c. Open -Y bottom hemisphere fallback with all 5 faces bound: looking straight down
+    //        fills the viewport with solid policy fog and preserves depth (never leaks clear color).
+    {
+        const pp::SkyCameraBasis downBasis = makeBasis({0.f, -1.f, 0.f}, {0.f, 0.f, 1.f});
+        harness.clearWithDepth(kClearColor, 0.5f);
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(downBasis, allFaceSrvs)),
+                      "skybox open -Y bottom fallback");
+
+        const FrameReadback frame = harness.readback();
+        for (const auto& pt : std::array<std::array<std::uint32_t, 2>, 3>{{{64u, 64u}, {128u, 128u}, {192u, 192u}}}) {
+            const Rgba8 actual = frame.pixel(pt[0], pt[1]);
+            BR_EXPECT_RGB(actual, solidFogRgb, 2, "skybox open -Y bottom solid policy fog");
+            BR_REQUIRE(actual[3] == 255u);
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(pt[0], pt[1]) == 0.5f);
+            }
+        }
+    }
+
+    // 4. Subsequent terrain composition: drawBoundarySkybox leaves depth cleared at 1.0 so near
+    //    terrain submitted afterward occludes the skybox while uncovered sky retains the face color.
+    {
+        const pp::Point eye{0.f, 0.f, -350.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        BR_REQUIRE(policy.evaluateViewFog(camXZ).blendFactor == 1.f);
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const std::array<pp::Point, 4> nearRidgeCorners{{
+            {16.f, -64.f, -270.f},
+            {64.f, -64.f, -270.f},
+            {64.f, 24.f, -270.f},
+            {16.f, 24.f, -270.f},
+        }};
+        const pp::DrawBatch nearRidge =
+            makeWorldQuadBatch(nearRidgeCorners, kGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        harness.clear();
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+        const pp::SkyCameraBasis frontBasis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        BR_REQUIRE_HR(harness.drawBoundarySkybox(target, makeSkyboxParams(frontBasis, allFaceSrvs)),
+                      "skybox before terrain");
+        BR_REQUIRE_HR(harness.submit(target, nearRidge), "terrain after skybox");
+
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(64u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Front)], 2,
+                      "skybox uncovered left sky retains Front color");
+        BR_EXPECT_RGB(frame.pixel(192u, 32u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Front)], 2,
+                      "skybox uncovered sky above near ridge retains Front color");
+        BR_EXPECT_RGB(frame.pixel(192u, 104u), kGeomRgb, 2,
+                      "near terrain renders cleanly over skybox");
+        if (frame.hasDepth) {
+            BR_REQUIRE(frame.depthAt(64u, 64u) == 1.f);
+            BR_REQUIRE(frame.depthAt(192u, 32u) == 1.f);
+            BR_REQUIRE(frame.depthAt(192u, 104u) < 1.f);
+        }
+    }
+
+    // 5. Fail-closed invalid-input rejection on D3D11Renderer::drawBoundarySkybox leaves target untouched.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        const pp::SkyCameraBasis frontBasis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        const pp::d3d11::BoundarySkyboxParams validParams = makeSkyboxParams(frontBasis, allFaceSrvs);
+        pp::d3d11::OffscreenPassTarget validTarget = harness.makeBaseTarget();
+        validTarget.boundaryFog = &policy;
+        validTarget.cameraXZ = deepCam;
+
+        pp::d3d11::D3D11Renderer uninit;
+        BR_REQUIRE(uninit.drawBoundarySkybox(validTarget, validParams) == E_UNEXPECTED);
+
+        harness.clear();
+        {
+            pp::d3d11::OffscreenPassTarget t = validTarget;
+            t.boundaryFog = nullptr;
+            BR_REQUIRE(harness.drawBoundarySkybox(t, validParams) == E_INVALIDARG);
+
+            t = validTarget;
+            t.colorTarget = nullptr;
+            BR_REQUIRE(harness.drawBoundarySkybox(t, validParams) == E_INVALIDARG);
+
+            t = validTarget;
+            t.cameraXZ = pp::BoundaryPoint2D{nanVal, 0.f};
+            BR_REQUIRE(harness.drawBoundarySkybox(t, validParams) == E_INVALIDARG);
+        }
+        {
+            pp::d3d11::BoundarySkyboxParams p = validParams;
+            p.cameraBasis = pp::SkyCameraBasis{};
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.verticalFovRadians = 0.f;
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.aspectRatio = 0.f;
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.fallbackZenith = {-0.1f, 0.5f, 0.5f};
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.uvBounds = pp::SkyUvBounds{0.8f, 0.2f};
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.horizonFadeSin = -0.01f;
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.horizonFadeSin = 1.01f;
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+
+            p = validParams;
+            p.horizonFadeSin = nanVal;
+            BR_REQUIRE(harness.drawBoundarySkybox(validTarget, p) == E_INVALIDARG);
+        }
+
+        const FrameReadback untouched = harness.readback();
+        BR_EXPECT_RGB(untouched.pixel(128u, 64u), kClearRgb, 2,
+                      "invalid drawBoundarySkybox calls leave color target untouched");
+        BR_REQUIRE(untouched.pixel(128u, 64u)[3] == 0u);
+        if (untouched.hasDepth) {
+            BR_REQUIRE(untouched.depthAt(128u, 64u) == 1.f);
+        }
+    }
+
+    // 6. ProductionD3D11Submitter::drawBoundarySkybox enforces production boundary policy,
+    //    renders interior face color, falls back when face SRV is null, and suppresses at boundary.
+    {
+        const pp::BoundaryFogPolicy clampedDay13 = makeClampedStockTransitionPolicy(
+            pp::BoundaryFogRange{15.625f, 125.f, 79.1875f}, kStockDayFogColor);
+        const pp::BoundaryFogPolicy unclampedDay13 = makeStockHighTransitionPolicy();
+        const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+        const pp::SkyCameraBasis frontBasis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        const pp::SkyCameraBasis topBasis = makeBasis({0.f, 1.f, 0.f}, {0.f, 0.f, -1.f});
+        const pp::d3d11::BoundarySkyboxParams frontParams = makeSkyboxParams(frontBasis, allFaceSrvs);
+        const pp::d3d11::BoundarySkyboxParams topParams = makeSkyboxParams(topBasis, allFaceSrvs);
+
+        pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+        prodTarget.boundaryFog = &clampedDay13;
+        prodTarget.cameraXZ = pp::BoundaryPoint2D{0.f, -800.f};
+        prodTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        pp::d3d11::ProductionD3D11Submitter submitter;
+        BR_REQUIRE(submitter.drawBoundarySkybox(prodTarget, frontParams) == E_UNEXPECTED);
+        BR_REQUIRE_HR(submitter.initialize(harness.device(), harness.context()),
+                      "ProductionD3D11Submitter::initialize(skybox)");
+
+        // Reject null policy, RespectPolicyConstraint, and unclamped stock policy.
+        harness.clear();
+        {
+            pp::d3d11::OffscreenPassTarget bad = prodTarget;
+            bad.boundaryFog = nullptr;
+            BR_REQUIRE(submitter.drawBoundarySkybox(bad, frontParams) == E_INVALIDARG);
+            BR_REQUIRE(!submitter.lastError().empty());
+
+            bad = prodTarget;
+            bad.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+            BR_REQUIRE(submitter.drawBoundarySkybox(bad, frontParams) == E_INVALIDARG);
+            BR_REQUIRE(!submitter.lastError().empty());
+
+            bad = prodTarget;
+            bad.boundaryFog = &unclampedDay13;
+            BR_REQUIRE(submitter.drawBoundarySkybox(bad, frontParams) == E_INVALIDARG);
+            BR_REQUIRE(!submitter.lastError().empty());
+        }
+        BR_EXPECT_RGB(harness.readback().pixel(128u, 64u), kClearRgb, 2,
+                      "ProductionD3D11Submitter::drawBoundarySkybox rejections leave target untouched");
+
+        // Deep interior: Front face color above horizon, stock fog below horizon.
+        harness.clear();
+        BR_REQUIRE_HR(submitter.drawBoundarySkybox(prodTarget, frontParams),
+                      "ProductionD3D11Submitter::drawBoundarySkybox(interior Front)");
+        BR_REQUIRE(submitter.lastError().empty());
+        const FrameReadback prodInterior = harness.readback();
+        BR_EXPECT_RGB(prodInterior.pixel(128u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Front)], 2,
+                      "ProductionD3D11Submitter interior renders Front face color");
+        BR_EXPECT_RGB(prodInterior.pixel(128u, 192u), solidStockDayRgb, 2,
+                      "ProductionD3D11Submitter interior below horizon uses stock fog");
+
+        // Deep interior with null Front SRV falls back to zenith-to-stock-fog gradient.
+        std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> missingFrontSrvs = allFaceSrvs;
+        missingFrontSrvs[pp::skyFaceIndex(pp::SkyFace::Front)] = nullptr;
+        harness.clear();
+        BR_REQUIRE_HR(submitter.drawBoundarySkybox(prodTarget, makeSkyboxParams(frontBasis, missingFrontSrvs)),
+                      "ProductionD3D11Submitter::drawBoundarySkybox(interior fallback)");
+        BR_EXPECT_RGB(harness.readback().pixel(128u, 64u),
+                      expectedBoundarySkyRgb(kStockDayFogColor, kSkyZenithColor, 1.f,
+                                             64.5f / static_cast<float>(kHeight), 0.5f),
+                      3,
+                      "ProductionD3D11Submitter missing Front falls back to stock sky gradient");
+
+        // Boundary ({0, -1000}): suppresses both Front and Top faces to solid stock fog without writing depth.
+        pp::d3d11::OffscreenPassTarget prodBoundary = prodTarget;
+        prodBoundary.cameraXZ = pp::BoundaryPoint2D{0.f, -1000.f};
+        for (const pp::d3d11::BoundarySkyboxParams& p :
+             std::array<pp::d3d11::BoundarySkyboxParams, 2>{{frontParams, topParams}}) {
+            harness.clearWithDepth(kClearColor, 0.5f);
+            BR_REQUIRE_HR(submitter.drawBoundarySkybox(prodBoundary, p),
+                          "ProductionD3D11Submitter::drawBoundarySkybox(boundary suppression)");
+            const FrameReadback bndFrame = harness.readback();
+            BR_EXPECT_RGB(bndFrame.pixel(128u, 64u), solidStockDayRgb, 2,
+                          "ProductionD3D11Submitter boundary suppresses upper sky to stock fog");
+            BR_EXPECT_RGB(bndFrame.pixel(128u, 128u), solidStockDayRgb, 2,
+                          "ProductionD3D11Submitter boundary suppresses center sky to stock fog");
+            if (bndFrame.hasDepth) {
+                BR_REQUIRE(bndFrame.depthAt(128u, 64u) == 0.5f);
+                BR_REQUIRE(bndFrame.depthAt(128u, 128u) == 0.5f);
+            }
+        }
+
+        submitter.reset();
+        BR_REQUIRE(submitter.drawBoundarySkybox(prodTarget, frontParams) == E_UNEXPECTED);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -3988,9 +4607,10 @@ int main() {
         testMandatoryClampSkyBothOverloadsAndFullFrameComposition(harness);
         testProductionD3D11SubmitterContractAndRendering(harness);
         testTightClipOpaqueWaterMatchesTerrainRgb(harness);
+        testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (21/21 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        std::cout << "BoundaryRenderTests passed (22/22 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
