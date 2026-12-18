@@ -2634,6 +2634,9 @@ struct FlyWindowHostTestAccess {
     static bool canAcceptWindowInput(const FlyWindowHost& host, HWND target) noexcept {
         return host.canAcceptWindowInput(target);
     }
+    static bool pumpOneMessage(FlyWindowHost& host, int& exitCode) noexcept {
+        return host.pumpOneMessage(exitCode);
+    }
     static void seedNonCursorState(FlyWindowHost& host) noexcept {
         host.occlusion_.occluded = true;
         host.occlusion_.probeImmediately = true;
@@ -2973,6 +2976,130 @@ void testFlyWindowMessageOnlyWndProcTeardown() {
     }
 }
 
+struct PeerMarkerWindow {
+    static constexpr UINT kFirst = WM_APP + 1u;
+    static constexpr UINT kSecond = WM_APP + 2u;
+    HINSTANCE hInstance = GetModuleHandleW(nullptr);
+    wchar_t className[64]{};
+    ATOM classAtom = 0u;
+    HWND hwnd = nullptr;
+    std::size_t firstCount = 0u, secondCount = 0u;
+
+    PeerMarkerWindow() noexcept {
+        if (!hInstance) { return; }
+        pp::detail::formatFlyWindowClassName(className, reinterpret_cast<std::uintptr_t>(this));
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(WNDCLASSEXW);
+        wc.lpfnWndProc = &wndProc;
+        wc.hInstance = hInstance;
+        wc.lpszClassName = className;
+        if ((classAtom = RegisterClassExW(&wc)) == 0u) { return; }
+        hwnd = CreateWindowExW(
+            0u, className, L"", 0u, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hInstance, nullptr);
+        if (hwnd != nullptr) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        }
+    }
+    PeerMarkerWindow(const PeerMarkerWindow&) = delete;
+    PeerMarkerWindow& operator=(const PeerMarkerWindow&) = delete;
+    ~PeerMarkerWindow() noexcept {
+        if (hwnd != nullptr && IsWindow(hwnd) != FALSE) {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            MSG msg{};
+            while (PeekMessageW(&msg, hwnd, 0u, 0u, PM_REMOVE) != FALSE) {}
+            DestroyWindow(hwnd);
+        }
+        if (classAtom != 0u) { UnregisterClassW(className, hInstance); }
+    }
+    static LRESULT CALLBACK wndProc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp) noexcept {
+        auto* self = reinterpret_cast<PeerMarkerWindow*>(GetWindowLongPtrW(wnd, GWLP_USERDATA));
+        if (self != nullptr && (msg == kFirst || msg == kSecond)) {
+            ++(msg == kFirst ? self->firstCount : self->secondCount);
+            return 0;
+        }
+        return DefWindowProcW(wnd, msg, wp, lp);
+    }
+};
+
+struct ScopedCloseDuringPeekHook;
+thread_local ScopedCloseDuringPeekHook* gCloseDuringPeekHook = nullptr;
+
+struct ScopedCloseDuringPeekHook {
+    HHOOK hook = nullptr;
+    HWND hostHwnd = nullptr, peerHwnd = nullptr;
+    bool triggered = false;
+    LRESULT closeResult = -1;
+    ScopedCloseDuringPeekHook* prev = nullptr;
+
+    ScopedCloseDuringPeekHook(HWND host, HWND peer) noexcept
+        : hostHwnd(host), peerHwnd(peer), prev(gCloseDuringPeekHook) {
+        gCloseDuringPeekHook = this;
+        hook = SetWindowsHookExW(WH_GETMESSAGE, &getMsgProc, nullptr, GetCurrentThreadId());
+    }
+    ScopedCloseDuringPeekHook(const ScopedCloseDuringPeekHook&) = delete;
+    ScopedCloseDuringPeekHook& operator=(const ScopedCloseDuringPeekHook&) = delete;
+    ~ScopedCloseDuringPeekHook() noexcept { unhook(); }
+    void unhook() noexcept {
+        if (hook != nullptr) { UnhookWindowsHookEx(hook); hook = nullptr; }
+        if (gCloseDuringPeekHook == this) { gCloseDuringPeekHook = prev; }
+    }
+    static LRESULT CALLBACK getMsgProc(int code, WPARAM wParam, LPARAM lParam) noexcept {
+        ScopedCloseDuringPeekHook* self = gCloseDuringPeekHook;
+        const HHOOK nextHook = self ? self->hook : nullptr;
+        if (code == HC_ACTION && self != nullptr && !self->triggered &&
+            (wParam & static_cast<WPARAM>(PM_REMOVE)) != 0u && lParam != 0) {
+            const auto* msg = reinterpret_cast<const MSG*>(lParam);
+            if (msg->hwnd == self->peerHwnd && msg->message == PeerMarkerWindow::kFirst) {
+                self->triggered = true;
+                self->closeResult = SendMessageW(self->hostHwnd, WM_CLOSE, 0u, 0);
+            }
+        }
+        return CallNextHookEx(nextHook, code, wParam, lParam);
+    }
+};
+
+void testFlyWindowPumpOneMessageCloseDuringPeek() {
+    using Access = pp::detail::FlyWindowHostTestAccess;
+    constexpr UINT kFirst = PeerMarkerWindow::kFirst, kSecond = PeerMarkerWindow::kSecond;
+
+    pp::detail::FlyWindowHost host;
+    const HWND hostHwnd = Access::createMessageOnlyWindow(host);
+    PP_REQUIRE(hostHwnd != nullptr);
+    PeerMarkerWindow peer;
+    PP_REQUIRE(peer.hwnd != nullptr && IsWindow(peer.hwnd) != FALSE && peer.hwnd != hostHwnd);
+
+    MSG msg{};
+    for (int i = 0; i < 64 && PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE) != FALSE; ++i) {
+        PP_REQUIRE(msg.message != WM_QUIT);
+        DispatchMessageW(&msg);
+    }
+    PP_REQUIRE(PostMessageW(peer.hwnd, kFirst, 0u, 0) != FALSE);
+    PP_REQUIRE(PostMessageW(peer.hwnd, kSecond, 0u, 0) != FALSE);
+
+    int exitCode = 77;
+    ScopedCloseDuringPeekHook hookGuard{hostHwnd, peer.hwnd};
+    PP_REQUIRE(hookGuard.hook != nullptr);
+    const std::size_t pumped = pp::detail::pumpFlyMessages([&]() noexcept -> bool {
+        return Access::pumpOneMessage(host, exitCode);
+    });
+    hookGuard.unhook();
+
+    PP_REQUIRE(hookGuard.triggered && hookGuard.closeResult == 0);
+    PP_REQUIRE(Access::quitRequested(host) && Access::hwnd(host) == nullptr &&
+               IsWindow(hostHwnd) == FALSE);
+    PP_REQUIRE(pumped < pp::detail::kMaxFlyMessagesPerPump);
+    PP_REQUIRE(peer.firstCount == 1u && peer.secondCount == 0u);
+    PP_REQUIRE(!Access::pumpOneMessage(host, exitCode));
+    PP_REQUIRE(peer.firstCount == 1u && peer.secondCount == 0u && exitCode == 77);
+    PP_REQUIRE(PeekMessageW(&msg, peer.hwnd, kSecond, kSecond, PM_REMOVE) != FALSE &&
+               msg.hwnd == peer.hwnd && msg.message == kSecond);
+    PP_REQUIRE(PeekMessageW(&msg, peer.hwnd, kFirst, kFirst, PM_REMOVE) == FALSE);
+    PP_REQUIRE(PeekMessageW(&msg, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE) == FALSE);
+
+    host.teardown();
+    PP_REQUIRE(!Access::classRegistered(host) && !Access::quitRequested(host));
+}
+
 } // namespace
 #endif
 
@@ -3001,6 +3128,7 @@ int main() {
         testFlyWindowCanContinueFlyStartup();
         testFlyWindowTeardownInputGuards();
         testFlyWindowMessageOnlyWndProcTeardown();
+        testFlyWindowPumpOneMessageCloseDuringPeek();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;

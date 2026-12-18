@@ -813,11 +813,6 @@ public:
                 std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
         };
 
-        auto isHostAlive = [&]() noexcept {
-            return !quitRequested_ && hwnd_ != nullptr && context_ &&
-                   swapChain_ && backBufferRtv_;
-        };
-
         auto waitForMessageOrTimeout = [&](DWORD timeoutMs) noexcept {
             if (timeoutMs == 0u || !isHostAlive()) {
                 return;
@@ -837,21 +832,7 @@ public:
                 if (!isHostAlive()) {
                     return false;
                 }
-                MSG msg{};
-                if (PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE) == FALSE) {
-                    return false;
-                }
-                if (msg.message == WM_QUIT) {
-                    quitRequested_ = true;
-                    exitCode = static_cast<int>(msg.wParam);
-                    return false;
-                }
-                if (!isHostAlive()) {
-                    return false;
-                }
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-                return true;
+                return pumpOneMessage(exitCode) && isHostAlive();
             });
             if (!isHostAlive()) {
                 break;
@@ -1124,6 +1105,47 @@ public:
 
 private:
     friend struct FlyWindowHostTestAccess;
+
+    bool isWindowAlive() const noexcept {
+        return !quitRequested_ && hwnd_ != nullptr;
+    }
+
+    bool isHostAlive() const noexcept {
+        return isWindowAlive() && context_ &&
+               swapChain_ && backBufferRtv_;
+    }
+
+    bool pumpOneMessage(int& exitCode) noexcept {
+        if (!isWindowAlive()) {
+            return false;
+        }
+        const HWND hostHwnd = hwnd_;
+        MSG msg{};
+        if (PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE) == FALSE) {
+            return false;
+        }
+        if (msg.message == WM_QUIT) {
+            quitRequested_ = true;
+            exitCode = static_cast<int>(msg.wParam);
+            return false;
+        }
+        if (!isWindowAlive()) {
+            // PeekMessageW(..., nullptr, ..., PM_REMOVE) may synchronously dispatch a
+            // sent shutdown message before removing a queued message for another live
+            // same-thread window; deliver it once without translating before stopping.
+            if (msg.hwnd != nullptr &&
+                msg.hwnd != hostHwnd &&
+                msg.hwnd != hwnd_ &&
+                IsWindow(msg.hwnd) != FALSE &&
+                GetWindowThreadProcessId(msg.hwnd, nullptr) == GetCurrentThreadId()) {
+                DispatchMessageW(&msg);
+            }
+            return false;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        return isWindowAlive();
+    }
 
     bool canContinueStartup(HWND expectedHwnd) const noexcept {
         return canContinueFlyStartup(
