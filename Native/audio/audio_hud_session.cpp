@@ -18,14 +18,14 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
                                          const pp::hud::HudRuntimeInputs& hudInputs,
                                          const HudAudioTriggers& audioTriggers,
                                          float eyeHeight,
-                                         SoftwareAudioMixer* mixer) {
+                                         IAudioBackend* liveTarget) {
     AudioHudStepResult out{};
     ++stats_.stepCalls;
 
     out.hudFrame = hud_.update(snapshot, dtSec, hudInputs);
 
     // Sync listener, AreaLimitations, HUD edge triggers, scheduler, and emitters.
-    out.soundEvents = sound_.update(snapshot, dtSec, audioTriggers, eyeHeight, mixer);
+    out.soundEvents = sound_.update(snapshot, dtSec, audioTriggers, eyeHeight, liveTarget);
     stats_.dispatchedSoundEvents += out.soundEvents.size();
 
     // Forward callbox audio events drained by HudRuntime through SoundRuntime.

@@ -48,7 +48,7 @@ public:
                             const pp::hud::HudRuntimeInputs& hudInputs = {},
                             const HudAudioTriggers& audioTriggers = {},
                             float eyeHeight = 0.0f,
-                            SoftwareAudioMixer* mixer = nullptr);
+                            IAudioBackend* liveTarget = nullptr);
 
     // Route a console command to SoundRuntime or HudRuntime.
     // Returns true if either runtime handled the command.

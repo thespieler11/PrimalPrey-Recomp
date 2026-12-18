@@ -1024,6 +1024,8 @@ void testWasapiSmoke(bool probeDevice) {
     check(!backend.renderPumpActive(), "WASAPI smoke pump inactive before init");
     check(backend.bufferFrameCount() == 0, "WASAPI smoke buffer frames zero before init");
     check(backend.activeVoiceCount() == 0, "WASAPI smoke zero active voices");
+    check(!backend.updateVoiceParams(pp::audio::kInvalidVoice, pp::audio::SpatialSoundParams{}),
+          "WASAPI smoke updateVoiceParams(kInvalidVoice) returns false");
     check(!backend.statusMessage().empty(), "WASAPI smoke status message non-empty");
 
     auto created = pp::audio::createAudioBackend(pp::audio::AudioBackendKind::Wasapi, 48000);
@@ -2864,6 +2866,106 @@ void testAudioHudSession() {
           "AudioHudSession::reset clears session, HUD, and sound state");
 }
 
+void testLiveTargetAndEmitterLifecycle() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    struct RecordingBackend final : IAudioBackend {
+        std::uint32_t outputSampleRate() const noexcept override { return 44100; }
+        VoiceHandle play(const AudioClip&, const SpatialSoundParams&) override { return kInvalidVoice; }
+        void stop(VoiceHandle) override {}
+        void stopAll() override {}
+        bool isPlaying(VoiceHandle) const noexcept override { return false; }
+        std::size_t activeVoiceCount() const noexcept override { return 0; }
+        void setListener(const ListenerState&) noexcept override {}
+        void setMasterGain(float g) noexcept override { gain = g; }
+        float masterGain() const noexcept override { return gain; }
+        bool updateVoiceParams(VoiceHandle h, const SpatialSoundParams& p) noexcept override {
+            ++updateCalls;
+            lastHandle = h;
+            lastBaseGain = p.baseGain;
+            return true;
+        }
+        float gain = 1.0f;
+        std::size_t updateCalls = 0;
+        VoiceHandle lastHandle = kInvalidVoice;
+        float lastBaseGain = -1.0f;
+    };
+
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+    session.sound().bank().addClip(makeConstClip("rain", 22050, 256, 1200));
+    session.sound().bank().addClip(makeConstClip("wind_loop", 22050, 256, 800));
+    session.sound().populateDefaultCues();
+
+    WeatherAudioConfig wcfg;
+    WeatherElementAudio rain;
+    rain.name = "WeatherElementRain";
+    rain.loopSoundRef = "Ambient:rain";
+    rain.loopSoundStem = "rain";
+    rain.loopMinVolumeMb = -2000;
+    rain.minElements = 0;
+    rain.maxElements = 100;
+    wcfg.elements.push_back(rain);
+    session.sound().weather().setConfig(wcfg);
+
+    AmbientEmitter em;
+    em.id = "wind_1";
+    em.cueOrStem = "wind_loop";
+    em.params.position = {0.0f, 0.0f, 5.0f};
+    em.params.minDistance = 1.0f;
+    em.params.maxDistance = 50.0f;
+    em.params.baseGain = 0.8f;
+    em.params.loop = true;
+    check(session.sound().addEmitter(em), "addEmitter registers looping emitter");
+    check(session.sound().setWeather("WeatherElementRain", 50.0f),
+          "setWeather starts rain loop");
+    const VoiceHandle wxVoice = session.sound().weather().loopVoice();
+    check(wxVoice != kInvalidVoice, "weather loop voice active");
+
+    HudSnapshot snap{};
+    snap.viewerX = 0.0f;
+    snap.viewerZ = 0.0f;
+    session.step(snap, 0.016);
+    check(session.sound().stats().activeEmitters == 1, "activeEmitters == 1 while looping");
+
+    // Passing a custom IAudioBackend* liveTarget routes updateVoiceParams through it.
+    RecordingBackend spy;
+    session.step(snap, 0.016, {}, {}, 0.0f, &spy);
+    check(spy.updateCalls >= 2, "AudioHudSession::step routes emitter + weather updates to IAudioBackend*");
+
+    const std::size_t beforeWeather = spy.updateCalls;
+    session.sound().updateWeatherIntensity(80.0f, &spy);
+    check(spy.updateCalls == beforeWeather + 1 && spy.lastHandle == wxVoice,
+          "updateWeatherIntensity routes live update to IAudioBackend*");
+
+    // External stop on backend should be pruned by updateWeatherIntensity().
+    mixer.stop(wxVoice);
+    session.sound().updateWeatherIntensity(40.0f, &spy);
+    check(session.sound().weather().loopVoice() == kInvalidVoice,
+          "updateWeatherIntensity prunes stale weather loop handle");
+
+    // activeEmitters drops to 0 immediately on ambisounds 0 / stopsound / sound 0.
+    session.sound().setAmbientSoundsEnabled(false);
+    check(session.sound().stats().activeEmitters == 0,
+          "setAmbientSoundsEnabled(false) clears activeEmitters immediately");
+
+    session.sound().setAmbientSoundsEnabled(true);
+    session.step(snap, 0.016);
+    check(session.sound().stats().activeEmitters == 1,
+          "activeEmitters restored when ambisounds re-enabled");
+    session.sound().stopAllSounds();
+    check(session.sound().stats().activeEmitters == 0,
+          "stopAllSounds clears activeEmitters immediately");
+
+    session.step(snap, 0.016);
+    check(session.sound().stats().activeEmitters == 1,
+          "activeEmitters restored after stopAllSounds");
+    session.sound().setSoundEnabled(false);
+    check(session.sound().stats().activeEmitters == 0,
+          "setSoundEnabled(false) clears activeEmitters immediately");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -2888,6 +2990,7 @@ int main(int argc, char** argv) {
         testSoundRuntimeConsoleAndToggles();
         testHudRuntime();
         testAudioHudSession();
+        testLiveTargetAndEmitterLifecycle();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

@@ -611,3 +611,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2244` (`Run-AudioHud.ps1 -Action build -Num 2244`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `9.68s` with 0 errors and 0 warnings (`Exit=0`).
 - Filtered CTest `2245` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.22s).
 - Full CTest `2246` (no filter, 82 tests): `82/82` passed (`100%`, `20.52 sec`, `Exit=0`).
+
+## Implemented (Turn 30)
+
+### 1. Backend-Agnostic `IAudioBackend*` Live Targets & Emitter Lifecycle (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`, `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Generalized the optional live-update override parameter on `SoundRuntime::update(...)`, `SoundRuntime::updateEmitters(...)`, `SoundRuntime::updateWeatherIntensity(...)`, and `AudioHudSession::step(...)` from `SoftwareAudioMixer*` to `IAudioBackend*` (100% source-compatible with existing `&mixer` callers).
+- Updated `SoundRuntime::updateWeatherIntensity(...)` to prune a stale `weather_.loopVoice()` handle if the backend stopped it externally.
+- Cleared `stats_.activeEmitters = 0` immediately in `SoundRuntime::setSoundEnabled(false)`, `SoundRuntime::setAmbientSoundsEnabled(false)`, and `SoundRuntime::stopAllSounds()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `WasapiAudioBackend::updateVoiceParams(kInvalidVoice, ...)` check in `testWasapiSmoke`.
+- Added `testLiveTargetAndEmitterLifecycle()` verifying:
+  - `AudioHudSession::step(...)` and `SoundRuntime::updateWeatherIntensity(...)` route live `updateVoiceParams` calls to a custom `IAudioBackend*` override.
+  - `SoundRuntime::updateWeatherIntensity(...)` prunes a stale weather loop handle stopped externally on the backend.
+  - `stats_.activeEmitters` drops to `0` immediately on `setAmbientSoundsEnabled(false)`, `stopAllSounds()`, and `setSoundEnabled(false)`.
+
+## Verification (Turn 30)
+- Build `2252` (`Run-AudioHud.ps1 -Action build -Num 2252`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `1.94s` with 0 errors and 0 warnings (`Exit=0`). (Earlier build `2250` + test `2251` caught an unintended duplicate `activeEmitters = 0` replacement at the end of `SoundRuntime::update()`.)
+- Filtered CTest `2253` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.01s, `audio_hud_corpus` 0.20s).
+- Full CTest `2254` (no filter, 82 tests): `82/82` passed (`100%`, `20.16 sec`, `Exit=0`).

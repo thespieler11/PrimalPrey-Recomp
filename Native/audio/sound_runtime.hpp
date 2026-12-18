@@ -91,12 +91,13 @@ public:
     // Advance one frame: sync listener from HUD snapshot, cache AreaLimitations,
     // dispatch HUD edge/action audio events, tick scheduled one-shots, and
     // update positioned ambient map emitters (range culling & periodic shots).
-    // If `mixer` is non-null, looping emitters receive live gain/pan updates.
+    // If `liveTarget` is non-null, looping emitters, weather, and CallBox loops
+    // receive live gain/pan updates through it; otherwise `backend_` is used.
     std::vector<CuePlayResult> update(const pp::hud::HudSnapshot& snapshot,
                                       double dtSec,
                                       const HudAudioTriggers& triggers = {},
                                       float eyeHeight = 0.0f,
-                                      SoftwareAudioMixer* mixer = nullptr);
+                                      IAudioBackend* liveTarget = nullptr);
 
     // Positioned ambient map emitter management (SSoundEmitter / "ambisounds").
     // Returns false if `id` is empty. Replaces an existing emitter with the same `id`.
@@ -154,7 +155,7 @@ public:
 
     // Weather ambient loop & thunder helpers (using current listener/area limits).
     bool setWeather(std::string_view elementName, float elementCount);
-    float updateWeatherIntensity(float elementCount, SoftwareAudioMixer* mixer = nullptr) noexcept;
+    float updateWeatherIntensity(float elementCount, IAudioBackend* liveTarget = nullptr) noexcept;
     void stopWeather() noexcept;
     CuePlayResult triggerThunder(float precipLevel, const SpatialSoundParams& params = {});
 
@@ -216,7 +217,7 @@ private:
     SpatialSoundParams scaleParams(SpatialSoundParams params,
                                    AudioBus bus = AudioBus::Sfx) const noexcept;
     void updateEmitters(double dtSec,
-                        SoftwareAudioMixer* mixer,
+                        IAudioBackend* liveTarget,
                         std::vector<CuePlayResult>& outResults);
     CuePlayResult playEmitterSound(AmbientEmitter& emitter,
                                    const SpatialSoundParams& scaled);
