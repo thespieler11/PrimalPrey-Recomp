@@ -2997,6 +2997,24 @@ void testHudRuntime() {
               !hud.screens().isVisible(ScreenLayoutSlot::MissionDialog),
           "HudRuntime routes layout h command to HudScreenState");
 
+    // Player death cancels active optics, unequips callbox, and drains LoopStop.
+    HudSnapshot deadSnap{};
+    deadSnap.vitals.health = 0.0f;
+    deadSnap.callboxActive = true;
+    const HudFrameOutput deadFrame = hud.update(deadSnap, 0.05);
+    check(hud.optics().mode() == OpticsMode::None && !hud.callBox().isEquipped(),
+          "HudRuntime::update clears optics and unequips callbox on player death");
+    check(!hud.screens().isVisible(ScreenLayoutSlot::HudCallbox) &&
+              deadFrame.opticsLayout.sprites.empty(),
+          "HudRuntime::update hides HudCallbox and optics overlay on player death");
+    bool sawStop = false;
+    for (const auto& ev : deadFrame.callBoxAudioEvents) {
+        if (ev.kind == CallBoxAudioEventKind::LoopStop) {
+            sawStop = true;
+        }
+    }
+    check(sawStop, "HudRuntime::update emits CallBox LoopStop on player death");
+
     hud.reset();
     check(near(hud.hudDepth(), 0.0f) && !hud.showTsuKeyLegend() &&
               hud.config().clHud && hud.optics().mode() == OpticsMode::None &&
@@ -3068,6 +3086,27 @@ void testAudioHudSession() {
               status.find("depth=1.50") != std::string::npos &&
               status.find("forwardedCallBox=") != std::string::npos,
           "AudioHudSession::formatStatus combines session, HUD, and sound status");
+
+    // Player death stops active CallBox loop and refuses to restart it from queued events.
+    check(session.sound().activeCallBoxLoop() != kInvalidVoice,
+          "AudioHudSession has active CallBox loop before player death");
+    check(session.executeConsoleCommand("callbox use", &msg),
+          "AudioHudSession queues second callbox use before death");
+    HudSnapshot deadSnap = snap;
+    deadSnap.vitals.health = 0.0f;
+    const auto deadRes = session.step(deadSnap, 0.05, {}, {}, 1.6f, &mixer);
+    check(session.sound().activeCallBoxLoop() == kInvalidVoice &&
+              !session.hud().callBox().isEquipped() &&
+              session.hud().optics().mode() == OpticsMode::None,
+          "AudioHudSession::step tears down CallBox loop and optics on player death");
+    bool sawNonStopPlay = false;
+    for (const auto& r : deadRes.callBoxSoundEvents) {
+        if (r.ok()) {
+            sawNonStopPlay = true;
+        }
+    }
+    check(!sawNonStopPlay,
+          "AudioHudSession::step does not start CallBox audio on player death");
 
     // Reset restores clean baseline.
     session.reset();

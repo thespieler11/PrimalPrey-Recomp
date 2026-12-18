@@ -105,8 +105,15 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
     HudFrameOutput out{};
     HudSnapshot effective = snapshot;
 
-    // Advance callbox timer and drain events before rendering snapshot.
-    callBox_.update(dtSec);
+    // Cancel active optics and callbox when player is dead (health <= 0).
+    if (effective.vitals.health <= 0.0f) {
+        optics_.clearOptics();
+        callBox_.unequip(&screens_);
+        effective.callboxActive = false;
+    } else {
+        // Advance callbox timer before draining events.
+        callBox_.update(dtSec);
+    }
     out.callBoxAudioEvents = callBox_.drainAudioEvents();
     stats_.drainedCallBoxEvents += out.callBoxAudioEvents.size();
 

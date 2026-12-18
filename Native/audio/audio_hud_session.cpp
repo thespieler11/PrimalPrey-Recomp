@@ -29,9 +29,24 @@ AudioHudStepResult AudioHudSession::step(const pp::hud::HudSnapshot& snapshot,
     stats_.dispatchedSoundEvents += out.soundEvents.size();
 
     // Forward callbox audio events drained by HudRuntime through SoundRuntime.
+    // On player death (health <= 0), only forward LoopStop so queued
+    // LoopStart/Roar/Switch events cannot restart equipment audio after death.
     if (!out.hudFrame.callBoxAudioEvents.empty()) {
-        out.callBoxSoundEvents = sound_.dispatchCallBoxEvents(out.hudFrame.callBoxAudioEvents);
-        stats_.forwardedCallBoxEvents += out.hudFrame.callBoxAudioEvents.size();
+        if (snapshot.vitals.health <= 0.0f) {
+            std::vector<pp::hud::CallBoxAudioEvent> stopOnly;
+            for (const auto& ev : out.hudFrame.callBoxAudioEvents) {
+                if (ev.kind == pp::hud::CallBoxAudioEventKind::LoopStop) {
+                    stopOnly.push_back(ev);
+                }
+            }
+            if (!stopOnly.empty()) {
+                out.callBoxSoundEvents = sound_.dispatchCallBoxEvents(stopOnly);
+                stats_.forwardedCallBoxEvents += stopOnly.size();
+            }
+        } else {
+            out.callBoxSoundEvents = sound_.dispatchCallBoxEvents(out.hudFrame.callBoxAudioEvents);
+            stats_.forwardedCallBoxEvents += out.hudFrame.callBoxAudioEvents.size();
+        }
     }
 
     return out;

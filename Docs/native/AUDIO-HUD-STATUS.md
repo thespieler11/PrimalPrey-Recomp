@@ -799,3 +799,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2283` (`Run-AudioHud.ps1 -Action build -Num 2283`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.19s` (`Exit=0`).
 - Filtered CTest `2284` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.22s).
 - Full CTest `2285` (no filter, 82 tests): `82/82` passed (`100%`, `20.77 sec`, `Exit=0`).
+
+## Implemented (Turn 40)
+
+### HUD & Audio Session (`Native/hud/hud_runtime.cpp`, `Native/audio/audio_hud_session.cpp`)
+- Updated `HudRuntime::update()` to cancel active optics (`optics_.clearOptics()`), unequip the CallBox (`callBox_.unequip(&screens_)`, emitting `LoopStop` if calling), and clear `effective.callboxActive` when `snapshot.vitals.health <= 0.0f` so binocular/NVG/scope overlays and CallBox timers do not persist after player death.
+- Updated `AudioHudSession::step()` to forward only `CallBoxAudioEventKind::LoopStop` events when `snapshot.vitals.health <= 0.0f`, preventing queued `LoopStart`/`Roar`/`Switch` events from restarting CallBox audio immediately after `SoundRuntime::update()` tears it down on death.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudRuntime()` to verify that player death clears optics, unequips the CallBox, hides `HudCallbox`, clears the optics overlay, and drains `LoopStop`.
+- Extended `testAudioHudSession()` to verify that player death tears down an active CallBox loop and optics while refusing to start CallBox audio from a queued `callbox use` event.
+
+## Verification (Turn 40)
+- Build `2286` (`Run-AudioHud.ps1 -Action build -Num 2286`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.24s` (`Exit=0`).
+- Filtered CTest `2287` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2288` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
