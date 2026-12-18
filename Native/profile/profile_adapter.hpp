@@ -152,14 +152,16 @@ inline TrophyObserved toObservedTrophy(const ui::TrophyRecord& record, std::int3
 }
 
 // Persist HunterProfileState strictly inside the SandboxProfileStore:
-//   - config.cfg: updates `last_hunter` (VA 0x005F4EA0) while preserving other cvars.
 //   - profiles/<name>/DinoPrefs.txt: full lossless career state via `set` records.
 //   - profiles/<name>/trophies.txt: observed 6-line record when at least one trophy exists.
+//   - config.cfg: updates `last_hunter` (VA 0x005F4EA0) while preserving other cvars.
+// Pre-loads and pre-validates all touched payloads in memory before creating the
+// profile directory or writing any file, avoiding partial cross-file writes on
+// corrupt/oversized existing files or serialization errors.
 inline void saveProfileState(const SandboxProfileStore& store,
                              const ui::HunterProfileState& state,
                              bool updateLastHunter = true) {
     SandboxRoot::validateComponent(state.name);
-    store.createProfile(state.name);
 
     SaveScript prefs = store.loadDinoPrefs(state.name).value_or(SaveScript{});
     // PLACEHOLDER: pending PrimalPrey.exe parity for exact DinoPrefs.txt key names
@@ -199,16 +201,31 @@ inline void saveProfileState(const SandboxProfileStore& store,
                        }),
         prefs.entries.end());
 
-    store.saveDinoPrefs(state.name, prefs);
+    // Pre-validate all serialized payloads before writing any file on disk.
+    const std::string prefsText = serializeSaveScript(prefs);
 
+    std::optional<std::string> trophyText;
     if (!state.trophies.empty()) {
-        store.saveTrophies(state.name, toObservedTrophy(state.trophies.front(), trophyCount));
+        trophyText = serializeTrophyObserved(toObservedTrophy(state.trophies.front(), trophyCount));
     }
 
+    std::optional<std::string> configText;
     if (updateLastHunter) {
         GameConfig cfg = store.loadConfig();
         cfg.setLastHunter(state.name);
-        store.saveConfig(cfg);
+        configText = serializeSaveScript(cfg.script);
+    }
+
+    const auto& root = store.root();
+    store.createProfile(state.name);
+    root.writeTextFileAtomic(root.resolveNested({"profiles", state.name, kDinoPrefsFileName}), prefsText);
+
+    if (trophyText.has_value()) {
+        root.writeTextFileAtomic(root.resolveNested({"profiles", state.name, kTrophiesFileName}), *trophyText);
+    }
+
+    if (configText.has_value()) {
+        root.writeTextFileAtomic(root.resolveChild(kConfigFileName), *configText);
     }
 }
 

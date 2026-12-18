@@ -4812,6 +4812,65 @@ void testControllerPersistenceAndCatalogBoundaries() {
                     "ctrl rb: equipEquipmentAndSave rolls back on save throw");
     }
 
+    // 2c) Verify saveProfileState pre-validates config.cfg before writing DinoPrefs.txt,
+    // trophies.txt, or ep*.dat (prevents partial cross-file writes on corrupt config.cfg).
+    {
+        ScopedTempDir pvTmp("profile_prevalidate_cfg");
+        const auto pvRoot = pp::profile::SandboxRoot::fromPath(pvTmp.dir);
+        pp::profile::SandboxProfileStore pvStore(pvRoot);
+
+        pp::MissionScript ms;
+        decltype(ms.missions)::value_type m;
+        m.objectName = "Mission11";
+        m.displayName = "Mission 11";
+        m.mapName = "cretaceous11.zon";
+        ms.missions.push_back(m);
+        const CareerCatalog cat = CareerCatalog::build(ms, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+
+        pp::ui::MenuController pvCtrl(pvStore, cat, nullptr, true);
+        pp::require(pvCtrl.flow().transitionTo(ScreenId::ProfileSelect).ok, "preval: enter ProfileSelect");
+        pp::require(pvCtrl.createHunter("PrevalHunter", true).ok, "preval: create hunter");
+
+        const auto prefsPath = pvRoot.resolveNested({"profiles", "PrevalHunter", pp::profile::kDinoPrefsFileName});
+        const auto trophiesPath = pvRoot.resolveNested({"profiles", "PrevalHunter", pp::profile::kTrophiesFileName});
+        const auto ep12Path = pvRoot.resolveNested({"profiles", "PrevalHunter", "ep12.dat"});
+        const std::string prefsBefore = pvRoot.readTextFile(prefsPath);
+
+        // Corrupt config.cfg with an oversized payload (> 1 MiB).
+        {
+            std::ofstream out(pvRoot.resolveChild(pp::profile::kConfigFileName), std::ios::binary);
+            out << std::string(pp::kMaxSaveInputBytes + 1u, 'x');
+        }
+
+        pp::require(pvCtrl.flow().transitionTo(ScreenId::ContractSelect).ok &&
+                        pvCtrl.selectContract("Mission11").ok &&
+                        pvCtrl.flow().enterHuntBriefing().ok &&
+                        pvCtrl.flow().transitionTo(ScreenId::Loading).ok &&
+                        pvCtrl.flow().transitionTo(ScreenId::InHunt).ok,
+                    "preval: enter InHunt");
+        const auto prevCredits = pvCtrl.flow().activeProfile()->credits;
+        const auto prevEp = pvCtrl.flow().activeProfile()->unlockedEpisode;
+
+        PostHuntOutcome pvOutcome;
+        pvOutcome.succeeded = true;
+        pvOutcome.missionObjectName = "Mission11";
+        pvOutcome.prizeMoney = 500;
+        pvOutcome.trophy = pp::ui::TrophyRecord{"TRex", "male", 4500, "cretaceous11.zon", "Mission11"};
+        const auto pvRes = pvCtrl.completeHuntAndSave(pvOutcome, true);
+        pp::require(!pvRes.ok, "preval: completeHuntAndSave fails on oversized config.cfg");
+        pp::require(pvCtrl.currentScreen() == ScreenId::InHunt &&
+                        pvCtrl.flow().activeProfile()->credits == prevCredits &&
+                        pvCtrl.flow().activeProfile()->trophies.empty() &&
+                        pvCtrl.flow().activeProfile()->unlockedEpisode == prevEp,
+                    "preval: completeHuntAndSave rolls back CareerFlow on corrupt config.cfg");
+        pp::require(pvRoot.readTextFile(prefsPath) == prefsBefore,
+                    "preval: DinoPrefs.txt untouched when config.cfg fails pre-validation");
+        pp::require(!std::filesystem::exists(trophiesPath),
+                    "preval: trophies.txt not created when config.cfg fails pre-validation");
+        pp::require(!std::filesystem::exists(ep12Path),
+                    "preval: ep12.dat not created when config.cfg fails pre-validation");
+    }
+
     // 3) Trophy/screen model audit checks: ASCII-only toLowerKey and PostHuntSummary row.id fallback.
     {
         pp::require(pp::ui::toLowerKey("T-ReX\xC0") == std::string("t-rex\xC0"),

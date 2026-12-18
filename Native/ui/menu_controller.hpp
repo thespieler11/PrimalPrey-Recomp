@@ -367,29 +367,27 @@ public:
         const std::string missionName = outcome.missionObjectName;
         const bool succeeded = outcome.succeeded;
         CareerFlow prevFlow = flow_;
-        TransitionResult res;
-        try {
-            res = profile::finishHuntAndSave(store_, flow_, std::move(outcome));
-        } catch (const std::exception& ex) {
-            flow_ = std::move(prevFlow);
-            res = TransitionResult::fail(ex.what());
-        }
+        TransitionResult res = flow_.finishHunt(std::move(outcome));
         if (!res.ok) {
             recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false, res.error);
             return res;
         }
+        bool unlockedNext = false;
         if (succeeded && unlockNextOnSuccess && flow_.activeProfile().has_value()) {
-            if (flow_.unlockNextEpisode()) {
-                try {
-                    profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            unlockedNext = flow_.unlockNextEpisode();
+        }
+        if (flow_.activeProfile().has_value()) {
+            try {
+                profile::saveProfileState(store_, *flow_.activeProfile(), true);
+                if (unlockedNext) {
                     profile::saveEpisodeProgress(store_, *flow_.activeProfile());
-                } catch (const std::exception& ex) {
-                    flow_ = std::move(prevFlow);
-                    const auto failRes = TransitionResult::fail(ex.what());
-                    recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false,
-                                failRes.error);
-                    return failRes;
                 }
+            } catch (const std::exception& ex) {
+                flow_ = std::move(prevFlow);
+                const auto failRes = TransitionResult::fail(ex.what());
+                recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false,
+                            failRes.error);
+                return failRes;
             }
         }
         lastStatus_ = succeeded ? "Mission complete" : "Mission failed";
