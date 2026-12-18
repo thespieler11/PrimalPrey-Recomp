@@ -587,6 +587,43 @@ void testProgressionTrophySortingAndScreenModels() {
                     trophyVm.rows[0].badge == "Best",
                 "trophy room view model sorted");
 
+    const auto trophyZeroVm = buildTrophyRoomView(gallery, TrophySortOrder::WeightDescending, "NoSuchSpecies");
+    bool hasShowingZero = false;
+    for (const auto& line : trophyZeroVm.summaryLines) {
+        if (line == "Showing: 0") {
+            hasShowingZero = true;
+            break;
+        }
+    }
+    pp::require(trophyZeroVm.rows.empty() && hasShowingZero &&
+                    trophyZeroVm.findAction("clear_filter") != nullptr &&
+                    trophyZeroVm.findAction("clear_filter")->enabled,
+                "trophy room zero-result filter shows Showing: 0 and enables clear_filter");
+
+    // TrophyRoomGallery edge cases: zero/negative weights and hyphenated species names.
+    const std::vector<TrophyRecord> edgeTrophies = {
+        {"A", "male", 0, "z1.zon", "M0"},
+        {"A-0", "female", -5, "z1.zon", "M1"},
+        {"A-0", "male", -2, "z1.zon", "M2"},
+    };
+    const auto edgeGallery = TrophyRoomGallery::build(edgeTrophies);
+    pp::require(edgeGallery.signs().size() == 3u &&
+                    edgeGallery.findBySlot(0)->actorName == "Trophy-A-0" &&
+                    edgeGallery.findBySlot(1)->actorName == "Trophy-A-0-1" &&
+                    edgeGallery.findBySlot(2)->actorName == "Trophy-A-0-2",
+                "hyphenated species names keep distinct Trophy- actor names");
+    pp::require(edgeGallery.findBySlot(0)->isPersonalBestForSpecies &&
+                    !edgeGallery.findBySlot(1)->isPersonalBestForSpecies &&
+                    edgeGallery.findBySlot(2)->isPersonalBestForSpecies,
+                "personal best handles zero and negative trophy weights");
+    const auto* bestNeg = edgeGallery.heaviestForSpecies("A-0");
+    pp::require(bestNeg != nullptr && bestNeg->trophy.weight == -2,
+                "heaviestForSpecies picks least-negative weight");
+    const auto edgeSorted = edgeGallery.sortedSigns(TrophySortOrder::WeightDescending);
+    pp::require(edgeSorted.size() == 3u && edgeSorted[0]->trophy.weight == 0 &&
+                    edgeSorted[1]->trophy.weight == -2 && edgeSorted[2]->trophy.weight == -5,
+                "WeightDescending orders 0 > -2 > -5");
+
     const auto dinoAllVm = buildDinopediaView(dinos);
     const auto dinoCarnVm = buildDinopediaView(dinos, true);
     pp::require(dinoAllVm.rows.size() == 2u && dinoCarnVm.rows.size() == 1u &&
@@ -1120,6 +1157,132 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
         pp::require(shrunkReload.has_value() && shrunkReload->trophies.size() == 1u &&
                         shrunkReload->trophies[0].species == gastonia->speciesName,
                     "corpus career: shrunk trophy list reloads cleanly");
+    }
+
+    // Verify MenuController store round-trip against real Projectiles.sss / Equip.sss / Dino.cat:
+    // credit deduction, episode gating, insufficient credits, duplicate rejection,
+    // DinoPrefs.txt persistence, equip/unequip persistence, and StoreAssetReport diagnostics.
+    {
+        ScopedTempDir storeTmp("corpus_store_roundtrip");
+        const auto storeRoot = pp::profile::SandboxRoot::fromPath(storeTmp.dir);
+        pp::profile::SandboxProfileStore storeSave(storeRoot);
+        MenuController storeCtrl(storeSave, catalog, &dinos, true);
+
+        std::unique_ptr<StoreAssetReport> storeReport;
+        if (dinoCat) {
+            storeReport = std::make_unique<StoreAssetReport>(validateStoreAssets(catalog, *dinoCat));
+            storeCtrl.setStoreAssetReport(storeReport.get());
+        }
+
+        const StoreItem* ep1Weapon = nullptr;
+        const StoreItem* gatedWeapon = nullptr;
+        for (const auto& w : catalog.weapons) {
+            if (!ep1Weapon && w.baseEpisode == 1 && w.subEpisode == 1 && w.price > 0) {
+                ep1Weapon = &w;
+            }
+            if (!gatedWeapon && (w.baseEpisode > 1 || w.subEpisode > 1) && w.price > 0) {
+                gatedWeapon = &w;
+            }
+        }
+        const StoreItem* ep1Equip = nullptr;
+        for (const auto& e : catalog.equipment) {
+            if (!ep1Equip && e.baseEpisode == 1 && e.subEpisode == 1 && e.price > 0) {
+                ep1Equip = &e;
+            }
+        }
+        pp::require(ep1Weapon != nullptr && ep1Equip != nullptr,
+                    "corpus store: found ep 1.1 weapon and equipment items");
+
+        HunterProfileState shopper;
+        shopper.name = "StoreHunter";
+        shopper.unlockedEpisode = {1, 1};
+        shopper.credits = static_cast<std::int64_t>(ep1Weapon->price) +
+                          static_cast<std::int64_t>(ep1Equip->price) + 100LL;
+        pp::profile::saveProfileState(storeSave, shopper, true);
+        pp::require(storeCtrl.selectHunter("StoreHunter").ok, "corpus store: select StoreHunter");
+        pp::require(storeCtrl.dispatchAction("contracts").ok &&
+                        storeCtrl.dispatchAction("loadout").ok &&
+                        storeCtrl.currentScreen() == ScreenId::LoadoutStore,
+                    "corpus store: navigate to LoadoutStore");
+
+        if (storeReport) {
+            const auto vm = storeCtrl.buildCurrentView();
+            const std::string expected = storeReport->summaryLine();
+            bool found = false;
+            for (const auto& line : vm.summaryLines) {
+                if (line == expected) {
+                    found = true;
+                    break;
+                }
+            }
+            pp::require(found, "corpus store: LoadoutStore surfaces StoreAssetReport summary");
+        }
+
+        // Gated weapon must be rejected at episode 1.1 even if player has enough credits.
+        if (gatedWeapon != nullptr) {
+            shopper.credits = std::max(shopper.credits, static_cast<std::int64_t>(gatedWeapon->price) + 500LL);
+            pp::profile::saveProfileState(storeSave, shopper, true);
+            pp::require(storeCtrl.selectHunter("StoreHunter").ok, "corpus store: reload funded StoreHunter");
+            const std::int64_t beforeGate = storeCtrl.flow().activeProfile()->credits;
+            pp::require(!storeCtrl.purchaseItemAndSave(StoreItem::Kind::Weapon, gatedWeapon->id, false).ok,
+                        "corpus store: episode gate rejects locked weapon");
+            pp::require(storeCtrl.flow().activeProfile()->credits == beforeGate,
+                        "corpus store: rejected gated purchase leaves credits unchanged");
+        }
+
+        // Purchase ep 1.1 weapon and equipment, verifying exact credit deduction,
+        // idempotent re-purchase (no double-charge), and auto-equip.
+        const std::int64_t beforeBuy = storeCtrl.flow().activeProfile()->credits;
+        pp::require(storeCtrl.purchaseItemAndSave(StoreItem::Kind::Weapon, ep1Weapon->id, true).ok,
+                    "corpus store: purchase ep 1.1 weapon");
+        pp::require(storeCtrl.purchaseItemAndSave(StoreItem::Kind::Weapon, ep1Weapon->id, true).ok &&
+                        storeCtrl.flow().activeProfile()->credits ==
+                            beforeBuy - static_cast<std::int64_t>(ep1Weapon->price),
+                    "corpus store: duplicate weapon purchase is idempotent without double-charging");
+        pp::require(storeCtrl.purchaseItemAndSave(StoreItem::Kind::Equipment, ep1Equip->id, true).ok,
+                    "corpus store: purchase ep 1.1 equipment");
+        const std::int64_t expectedAfterBuy =
+            beforeBuy - static_cast<std::int64_t>(ep1Weapon->price) -
+            static_cast<std::int64_t>(ep1Equip->price);
+        pp::require(storeCtrl.flow().activeProfile()->credits == expectedAfterBuy,
+                    "corpus store: credits deducted accurately");
+
+        // Verify DinoPrefs.txt round-trip preserves credits, owned sets, and equipped state.
+        const auto reloadedStore = pp::profile::loadProfileState(storeSave, "StoreHunter");
+        pp::require(reloadedStore.has_value() &&
+                        reloadedStore->credits == expectedAfterBuy &&
+                        reloadedStore->ownedWeapons.count(ep1Weapon->id) == 1u &&
+                        reloadedStore->equippedWeaponId == ep1Weapon->id &&
+                        reloadedStore->ownedEquipment.count(ep1Equip->id) == 1u &&
+                        reloadedStore->equippedEquipmentIds.count(ep1Equip->id) == 1u,
+                    "corpus store: purchases & equip persisted in DinoPrefs.txt");
+
+        // Unequip equipment and verify persistence.
+        pp::require(storeCtrl.equipEquipmentAndSave(ep1Equip->id, false).ok,
+                    "corpus store: unequip equipment");
+        const auto reloadedUnequip = pp::profile::loadProfileState(storeSave, "StoreHunter");
+        pp::require(reloadedUnequip.has_value() &&
+                        reloadedUnequip->ownedEquipment.count(ep1Equip->id) == 1u &&
+                        reloadedUnequip->equippedEquipmentIds.count(ep1Equip->id) == 0u,
+                    "corpus store: unequip persisted while ownership retained");
+
+        // Unlock episode 4.3 and verify gated weapon can now be purchased and persisted.
+        if (gatedWeapon != nullptr) {
+            HunterProfileState unlocked = *reloadedUnequip;
+            unlocked.unlockedEpisode = {4, 3};
+            unlocked.credits = static_cast<std::int64_t>(gatedWeapon->price);
+            pp::profile::saveProfileState(storeSave, unlocked, true);
+            pp::require(storeCtrl.selectHunter("StoreHunter").ok,
+                        "corpus store: reload unlocked StoreHunter");
+            pp::require(storeCtrl.purchaseItemAndSave(StoreItem::Kind::Weapon, gatedWeapon->id, true).ok,
+                        "corpus store: gated weapon purchasable once episode unlocked");
+            const auto reloadedGated = pp::profile::loadProfileState(storeSave, "StoreHunter");
+            pp::require(reloadedGated.has_value() &&
+                            reloadedGated->credits == 0 &&
+                            reloadedGated->ownedWeapons.count(gatedWeapon->id) == 1u &&
+                            reloadedGated->equippedWeaponId == gatedWeapon->id,
+                        "corpus store: gated weapon purchase persisted with zero remaining credits");
+        }
     }
 }
 

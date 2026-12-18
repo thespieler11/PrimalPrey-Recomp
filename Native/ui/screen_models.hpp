@@ -395,6 +395,9 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
         row.value = s->weightLabel;
         vm.rows.push_back(std::move(row));
     }
+    if (!speciesFilter.empty()) {
+        vm.summaryLines.push_back("Showing: " + std::to_string(vm.rows.size()));
+    }
 
     vm.actions.push_back({"cycle_sort", "Sort: " + std::string(sortOrderName(sort)), true, std::nullopt, {}});
     vm.actions.push_back({"sort_slot", "Sort by Slot", true, std::nullopt, {}});
