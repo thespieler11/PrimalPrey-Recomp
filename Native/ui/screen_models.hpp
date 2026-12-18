@@ -355,8 +355,10 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
     }
     if (outcome->trophy.has_value()) {
         const auto& t = *outcome->trophy;
-        vm.rows.push_back({t.species,
-                           hasNonWhitespace(t.species) ? t.species : "Unknown",
+        const std::string displaySpecies =
+            hasNonWhitespace(t.species) ? t.species : std::string("Unknown");
+        vm.rows.push_back({displaySpecies,
+                           displaySpecies,
                            hasNonWhitespace(t.sex) ? t.sex : "unknown",
                            "Trophy",
                            std::to_string(t.weight) + " lbs",

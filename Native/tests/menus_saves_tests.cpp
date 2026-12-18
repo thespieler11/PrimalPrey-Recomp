@@ -4624,6 +4624,11 @@ void testControllerPersistenceAndCatalogBoundaries() {
         const SandboxProfileStore store(root);
 
         pp::MissionScript ms;
+        decltype(ms.missions)::value_type m;
+        m.objectName = "Mission11";
+        m.displayName = "Mission 11";
+        m.mapName = "cretaceous11.zon";
+        ms.missions.push_back(m);
         pp::ProjectileScript ps;
         pp::EquipmentScript es;
         decltype(es.items)::value_type eq;
@@ -4711,9 +4716,62 @@ void testControllerPersistenceAndCatalogBoundaries() {
         const auto finishRes = ctrl.completeHuntAndSave(outcome, true);
         pp::require(!finishRes.ok,
                     "ctrl err: completeHuntAndSave fails cleanly");
+
+        // Now actually enter ScreenId::InHunt with a corrupt DinoPrefs.txt and verify
+        // completeHuntAndSave catches the save failure without throwing and records a failed trace.
+        const std::size_t failCountBeforeInHunt = trace.failureCount();
+        pp::require(ctrl.selectContract("Mission11").ok &&
+                        ctrl.dispatchAction("briefing").ok &&
+                        ctrl.dispatchAction("launch").ok &&
+                        ctrl.flow().transitionTo(ScreenId::InHunt).ok,
+                    "ctrl err: transition to InHunt");
+        const auto inHuntFinishRes = ctrl.completeHuntAndSave(outcome, true);
+        pp::require(!inHuntFinishRes.ok,
+                    "ctrl err: completeHuntAndSave fails cleanly in InHunt on corrupt DinoPrefs.txt");
+        pp::require(trace.failureCount() == failCountBeforeInHunt + 1u &&
+                        !trace.entries().empty() &&
+                        trace.entries().back().actionId == "complete_hunt" &&
+                        !trace.entries().back().ok,
+                    "ctrl err: failed completeHuntAndSave in InHunt records failed trace entry");
     }
 
-    // 3) DinopediaCatalog handles malformed stat/speed lines cleanly.
+    // 3) Trophy/screen model audit checks: ASCII-only toLowerKey and PostHuntSummary row.id fallback.
+    {
+        pp::require(pp::ui::toLowerKey("T-ReX\xC0") == std::string("t-rex\xC0"),
+                    "trophy audit: toLowerKey preserves non-ASCII bytes");
+
+        pp::MissionScript ms;
+        decltype(ms.missions)::value_type m;
+        m.objectName = "Mission11";
+        m.displayName = "Mission 11";
+        m.mapName = "cretaceous11.zon";
+        ms.missions.push_back(m);
+        const CareerCatalog cat = CareerCatalog::build(ms, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+
+        pp::ui::CareerFlow summaryFlow;
+        HunterProfileState hp;
+        hp.name = "AuditHunter";
+        pp::require(summaryFlow.selectProfile(hp).ok &&
+                        summaryFlow.transitionTo(ScreenId::ContractSelect).ok &&
+                        summaryFlow.selectContract(cat, "Mission11", false).ok &&
+                        summaryFlow.enterHuntBriefing().ok &&
+                        summaryFlow.transitionTo(ScreenId::Loading).ok &&
+                        summaryFlow.transitionTo(ScreenId::InHunt).ok,
+                    "screen audit: enter InHunt for PostHuntSummary check");
+        PostHuntOutcome blankTrophyOutcome;
+        blankTrophyOutcome.succeeded = true;
+        blankTrophyOutcome.missionObjectName = "Mission11";
+        blankTrophyOutcome.trophy = pp::ui::TrophyRecord{"   ", " ", 100, "map", "Mission11"};
+        pp::require(summaryFlow.finishHunt(blankTrophyOutcome).ok, "screen audit: finishHunt");
+        const auto vm = pp::ui::buildPostHuntSummaryView(summaryFlow);
+        pp::require(vm.rows.size() == 1u &&
+                        vm.rows[0].id == "Unknown" &&
+                        vm.rows[0].title == "Unknown" &&
+                        vm.rows[0].subtitle == "unknown",
+                    "screen audit: PostHuntSummary row.id falls back to Unknown on whitespace species");
+    }
+
+    // 4) DinopediaCatalog handles malformed stat/speed lines cleanly.
     {
         const DinopediaCatalog dino = DinopediaCatalog::buildFromSss(
             "object TestDino:Herbivore\n"

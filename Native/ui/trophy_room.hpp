@@ -35,7 +35,11 @@ inline std::string toLowerKey(std::string_view s) {
     std::string out;
     out.reserve(s.size());
     for (unsigned char c : s) {
-        out.push_back(static_cast<char>(std::tolower(c)));
+        if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c - 'A' + 'a'));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
     }
     return out;
 }
