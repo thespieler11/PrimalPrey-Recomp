@@ -31,20 +31,31 @@ bool belongsToDevice(Child* child, ID3D11Device* expectedDevice) noexcept {
     return owner.get() == expectedDevice;
 }
 
-bool sameComObject(IUnknown* a, IUnknown* b) noexcept {
+bool sameComObjectWithCachedIdentity(IUnknown* a,
+                                     IUnknown* b,
+                                     ComRef<IUnknown>& cachedUnkB,
+                                     bool canMatchWhenDifferentPointers = true) noexcept {
     if (!a || !b) {
         return false;
     }
     if (a == b) {
         return true;
     }
-    ComRef<IUnknown> unkA;
-    ComRef<IUnknown> unkB;
-    if (FAILED(a->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(unkA.put()))) ||
-        FAILED(b->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(unkB.put())))) {
+    if (!canMatchWhenDifferentPointers) {
         return false;
     }
-    return unkA.get() == unkB.get();
+    ComRef<IUnknown> unkA;
+    if (FAILED(a->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(unkA.put()))) ||
+        !unkA) {
+        return false;
+    }
+    if (!cachedUnkB) {
+        if (FAILED(b->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(cachedUnkB.put()))) ||
+            !cachedUnkB) {
+            return false;
+        }
+    }
+    return unkA.get() == cachedUnkB.get();
 }
 
 UINT mipDimension(UINT baseSize, UINT mipSlice) noexcept {
@@ -85,6 +96,7 @@ struct RenderTargetSurfaceShape {
     UINT arraySize = 1u;
     UINT sampleCount = 1u;
     UINT sampleQuality = 0u;
+    UINT bindFlags = 0u;
 
     bool matches(const RenderTargetSurfaceShape& other) const noexcept {
         return kind == other.kind &&
@@ -129,6 +141,7 @@ bool extractRtvSurfaceShape(ID3D11Resource* resource,
             out.arraySize = arraySize;
             out.sampleCount = 1u;
             out.sampleQuality = 0u;
+            out.bindFlags = texDesc.BindFlags;
             return out.width > 0u && out.arraySize > 0u;
         }
         case D3D11_RTV_DIMENSION_TEXTURE2D:
@@ -175,6 +188,7 @@ bool extractRtvSurfaceShape(ID3D11Resource* resource,
             out.arraySize = arraySize;
             out.sampleCount = texDesc.SampleDesc.Count;
             out.sampleQuality = texDesc.SampleDesc.Quality;
+            out.bindFlags = texDesc.BindFlags;
             return out.width > 0u && out.height > 0u && out.arraySize > 0u && out.sampleCount > 0u;
         }
         default:
@@ -215,6 +229,7 @@ bool extractDsvSurfaceShape(ID3D11Resource* resource,
             out.arraySize = arraySize;
             out.sampleCount = 1u;
             out.sampleQuality = 0u;
+            out.bindFlags = texDesc.BindFlags;
             return out.width > 0u && out.arraySize > 0u;
         }
         case D3D11_DSV_DIMENSION_TEXTURE2D:
@@ -261,6 +276,7 @@ bool extractDsvSurfaceShape(ID3D11Resource* resource,
             out.arraySize = arraySize;
             out.sampleCount = texDesc.SampleDesc.Count;
             out.sampleQuality = texDesc.SampleDesc.Quality;
+            out.bindFlags = texDesc.BindFlags;
             return out.width > 0u && out.height > 0u && out.arraySize > 0u && out.sampleCount > 0u;
         }
         default:
@@ -292,13 +308,8 @@ bool texture2DSrvContainsSliceMip(const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc
     return (targetMip - mostDetailedMip) < mipLevels;
 }
 
-bool rtvOverlapsTexture2DSrv(ID3D11Resource* rtvResource,
-                             const D3D11_RENDER_TARGET_VIEW_DESC& rtvDesc,
-                             ID3D11Resource* srvResource,
-                             const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc) noexcept {
-    if (!sameComObject(rtvResource, srvResource)) {
-        return false;
-    }
+bool rtvDescOverlapsTexture2DSrv(const D3D11_RENDER_TARGET_VIEW_DESC& rtvDesc,
+                                 const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc) noexcept {
     switch (rtvDesc.ViewDimension) {
         case D3D11_RTV_DIMENSION_TEXTURE2D:
             return texture2DSrvContainsSliceMip(srvDesc, rtvDesc.Texture2D.MipSlice, 0u, 1u);
@@ -317,18 +328,26 @@ bool rtvOverlapsTexture2DSrv(ID3D11Resource* rtvResource,
     }
 }
 
+bool rtvOverlapsTexture2DSrv(ID3D11Resource* rtvResource,
+                             const D3D11_RENDER_TARGET_VIEW_DESC& rtvDesc,
+                             ID3D11Resource* srvResource,
+                             const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc,
+                             ComRef<IUnknown>& cachedSrvIdentity,
+                             bool rtvCanBindAsSrv = true) noexcept {
+    if (!rtvDescOverlapsTexture2DSrv(rtvDesc, srvDesc)) {
+        return false;
+    }
+    return sameComObjectWithCachedIdentity(
+        rtvResource, srvResource, cachedSrvIdentity, rtvCanBindAsSrv);
+}
+
 bool isStencilOnlySrvFormat(DXGI_FORMAT format) noexcept {
     return format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
            format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
 }
 
-bool dsvHazardsTexture2DSrv(ID3D11Resource* dsvResource,
-                            const D3D11_DEPTH_STENCIL_VIEW_DESC& dsvDesc,
-                            ID3D11Resource* srvResource,
-                            const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc) noexcept {
-    if (!sameComObject(dsvResource, srvResource)) {
-        return false;
-    }
+bool dsvDescHazardsTexture2DSrv(const D3D11_DEPTH_STENCIL_VIEW_DESC& dsvDesc,
+                                const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc) noexcept {
     const bool readOnlyForSrvPlane = isStencilOnlySrvFormat(srvDesc.Format)
         ? ((dsvDesc.Flags & D3D11_DSV_READ_ONLY_STENCIL) != 0u)
         : ((dsvDesc.Flags & D3D11_DSV_READ_ONLY_DEPTH) != 0u);
@@ -351,6 +370,19 @@ bool dsvHazardsTexture2DSrv(ID3D11Resource* dsvResource,
         default:
             return true;
     }
+}
+
+bool dsvHazardsTexture2DSrv(ID3D11Resource* dsvResource,
+                            const D3D11_DEPTH_STENCIL_VIEW_DESC& dsvDesc,
+                            ID3D11Resource* srvResource,
+                            const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc,
+                            ComRef<IUnknown>& cachedSrvIdentity,
+                            bool dsvCanBindAsSrv = true) noexcept {
+    if (!dsvDescHazardsTexture2DSrv(dsvDesc, srvDesc)) {
+        return false;
+    }
+    return sameComObjectWithCachedIdentity(
+        dsvResource, srvResource, cachedSrvIdentity, dsvCanBindAsSrv);
 }
 
 bool isValidD3D11Viewport(const Viewport& viewport) noexcept {
@@ -1564,8 +1596,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
                                    BlendMode blendMode) noexcept {
     if (!initialized_ || !device_ || !context_ || !vertexShader_ || !pixelShader_ ||
         !boundaryVertexShader_ || !boundaryPixelShader_ ||
-        !constantBuffer_ || !boundaryConstantBuffer_ ||
-        !belongsToDevice(context_.get(), device_.get())) {
+        !constantBuffer_ || !boundaryConstantBuffer_) {
         return E_UNEXPECTED;
     }
     if (!target.colorTarget || !textureSrv) {
@@ -1621,10 +1652,8 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (!srvResource) {
         return E_INVALIDARG;
     }
-    if (rtvOverlapsTexture2DSrv(rtvResource.get(), rtvDesc, srvResource.get(), srvDesc)) {
-        return E_INVALIDARG;
-    }
 
+    ComRef<IUnknown> srvIdentity;
     if (batch.state.depth != DepthMode::Disabled) {
         D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
         target.depthTarget->GetDesc(&dsvDesc);
@@ -1647,9 +1676,19 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
             !rtvShape.matches(dsvShape)) {
             return E_INVALIDARG;
         }
-        if (dsvHazardsTexture2DSrv(dsvResource.get(), dsvDesc, srvResource.get(), srvDesc)) {
+        const bool rtvCanBindAsSrv = (rtvShape.bindFlags & D3D11_BIND_SHADER_RESOURCE) != 0u;
+        if (rtvOverlapsTexture2DSrv(
+                rtvResource.get(), rtvDesc, srvResource.get(), srvDesc, srvIdentity, rtvCanBindAsSrv)) {
             return E_INVALIDARG;
         }
+        const bool dsvCanBindAsSrv = (dsvShape.bindFlags & D3D11_BIND_SHADER_RESOURCE) != 0u;
+        if (dsvHazardsTexture2DSrv(
+                dsvResource.get(), dsvDesc, srvResource.get(), srvDesc, srvIdentity, dsvCanBindAsSrv)) {
+            return E_INVALIDARG;
+        }
+    } else if (rtvOverlapsTexture2DSrv(
+                   rtvResource.get(), rtvDesc, srvResource.get(), srvDesc, srvIdentity, true)) {
+        return E_INVALIDARG;
     }
 
     BatchConstants constants{};
@@ -1787,8 +1826,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
                                         float fadeDepth) noexcept {
     if (!initialized_ || !device_ || !context_ ||
         !waterVertexShader_ || !waterPixelShader_ || !boundaryWaterPixelShader_ ||
-        !constantBuffer_ || !boundaryConstantBuffer_ || !waterConstantBuffer_ ||
-        !belongsToDevice(context_.get(), device_.get())) {
+        !constantBuffer_ || !boundaryConstantBuffer_ || !waterConstantBuffer_) {
         return E_UNEXPECTED;
     }
     if (!target.colorTarget || !target.depthTarget || !textureSrv || !sceneDepthSrv) {
@@ -2078,8 +2116,7 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
                                        const std::array<float, 3>& zenith,
                                        float horizonY) noexcept {
     if (!initialized_ || !device_ || !context_ ||
-        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
-        !belongsToDevice(context_.get(), device_.get())) {
+        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_) {
         return E_UNEXPECTED;
     }
     if (!target.colorTarget || !target.boundaryFog) {
@@ -2228,8 +2265,7 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
                                        float pitchRadians,
                                        float verticalFovRadians) noexcept {
     if (!initialized_ || !device_ || !context_ ||
-        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
-        !belongsToDevice(context_.get(), device_.get())) {
+        !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_) {
         return E_UNEXPECTED;
     }
     if (!std::isfinite(pitchRadians) || !std::isfinite(verticalFovRadians)) {
@@ -2268,8 +2304,7 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
     if (!initialized_ || !device_ || !context_ ||
         !skyVertexShader_ || !skyPixelShader_ || !skyConstantBuffer_ ||
         !skyboxVertexShader_ || !skyboxPixelShader_ || !skyboxInputLayout_ ||
-        !skyboxConstantBuffer_ ||
-        !belongsToDevice(context_.get(), device_.get())) {
+        !skyboxConstantBuffer_) {
         return E_UNEXPECTED;
     }
     if (!target.colorTarget || !target.boundaryFog) {
@@ -2314,6 +2349,15 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         return E_INVALIDARG;
     }
 
+    std::size_t nonNullFaceCount = 0u;
+    for (ID3D11ShaderResourceView* srv : params.faceSrvs) {
+        if (srv) {
+            ++nonNullFaceCount;
+        }
+    }
+    bool rtvBindFlagChecked = false;
+    bool rtvCanBindAsSrv = true;
+    ComRef<IUnknown> rtvIdentity;
     for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
         ID3D11ShaderResourceView* srv = params.faceSrvs[i];
         if (!srv) {
@@ -2335,8 +2379,21 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         if (!srvResource) {
             return E_INVALIDARG;
         }
-        if (rtvOverlapsTexture2DSrv(rtvResource.get(), rtvDesc, srvResource.get(), srvDesc)) {
-            return E_INVALIDARG;
+        if (rtvDescOverlapsTexture2DSrv(rtvDesc, srvDesc)) {
+            if (srvResource.get() == rtvResource.get()) {
+                return E_INVALIDARG;
+            }
+            if (!rtvBindFlagChecked && nonNullFaceCount >= 2u) {
+                rtvBindFlagChecked = true;
+                RenderTargetSurfaceShape rtvShape{};
+                if (extractRtvSurfaceShape(rtvResource.get(), rtvDesc, rtvShape)) {
+                    rtvCanBindAsSrv = (rtvShape.bindFlags & D3D11_BIND_SHADER_RESOURCE) != 0u;
+                }
+            }
+            if (sameComObjectWithCachedIdentity(
+                    srvResource.get(), rtvResource.get(), rtvIdentity, rtvCanBindAsSrv)) {
+                return E_INVALIDARG;
+            }
         }
     }
 
