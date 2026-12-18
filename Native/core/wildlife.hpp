@@ -264,6 +264,21 @@ inline void setWildlifeWindFromMphAndDeg(WildlifeMissionTuning& mission,
     mission.windDirection = {static_cast<float>(std::sin(rad)), 0.0f, static_cast<float>(std::cos(rad))};
 }
 
+struct DinosaurCallTimerState {
+    bool active = false;
+    std::int32_t nextCallMs = 0;      // [this + 0x32c]
+    std::int32_t remainingMs = 0;     // [this + 0x330]
+    float baseCallScale = 1.0f;       // [this + 0x334]
+    std::int32_t minIntervalMs = 0;   // [this + 0x338]
+    std::int32_t maxIntervalMs = 0;   // [this + 0x33c]
+};
+
+struct DinosaurCallStepResult {
+    bool emittedCall = false;
+    float callScale = 0.0f;
+    bool deactivated = false;
+};
+
 struct WildlifeAgent {
     ActorId id = kInvalidActorId;
     std::uint32_t speciesId = 0u;
@@ -285,6 +300,7 @@ struct WildlifeAgent {
     float surroundAngleOffsetRadians = 0.0f;
     std::uint64_t rngState = 0x9E3779B97F4A7C15ull;
     ActorVitalState vitals{};
+    DinosaurCallTimerState callTimer{};
 };
 
 struct WildlifeStepResult {
@@ -301,6 +317,9 @@ struct WildlifeStepResult {
     bool chargeContact = false;
     bool wokeFromSleep = false;
     bool fellAsleep = false;
+    bool emittedCall = false;
+    float callScale = 0.0f;
+    bool callDeactivated = false;
     GroundRejectReason rejectReason = GroundRejectReason::None;
     float clampedDtSeconds = 0.0f;
     float horizontalDistance = 0.0f;
@@ -766,21 +785,6 @@ inline constexpr std::uint32_t kDinosaurExeIdGastonia = 2u;
 inline constexpr std::uint32_t kDinosaurExeIdUtahraptor = 3u;
 inline constexpr std::uint32_t kDinosaurExeIdStyracosaurus = 4u;
 inline constexpr std::uint32_t kDinosaurExeIdIguanodon = 5u;
-
-struct DinosaurCallTimerState {
-    bool active = false;
-    std::int32_t nextCallMs = 0;      // [this + 0x32c]
-    std::int32_t remainingMs = 0;     // [this + 0x330]
-    float baseCallScale = 1.0f;       // [this + 0x334]
-    std::int32_t minIntervalMs = 0;   // [this + 0x338]
-    std::int32_t maxIntervalMs = 0;   // [this + 0x33c]
-};
-
-struct DinosaurCallStepResult {
-    bool emittedCall = false;
-    float callScale = 0.0f;
-    bool deactivated = false;
-};
 
 // Matches SDinosaur::vtable[38] (0x0044DB44): returns runSpeed * scaleFactor (0 when invalid).
 inline float resolveDinosaurMaxSpeed(const WildlifeSpeciesTuning& species,
@@ -1440,6 +1444,20 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         };
     } else {
         agent.velocity = Point{0.0f, 0.0f, 0.0f};
+    }
+
+    // 5.5. Timed vocal/call emitter (SDinosaur::vtable[42], 0x0044F08A).
+    if (agent.callTimer.active &&
+        agent.behavior != WildlifeBehaviorState::Asleep &&
+        agent.behavior != WildlifeBehaviorState::Defeated) {
+        const double pitchRand = dw::nextRngUnitD(agent.rngState);
+        const double intervalRand = dw::nextRngUnitD(agent.rngState);
+        const float actorScale = wildlifeShrinkSpeedFactor(agent.vitals);
+        const DinosaurCallStepResult callRes = stepDinosaurCallTimer(
+            agent.callTimer, static_cast<float>(dt), actorScale, pitchRand, intervalRand);
+        result.emittedCall = callRes.emittedCall;
+        result.callScale = callRes.callScale;
+        result.callDeactivated = callRes.deactivated;
     }
 
     result.newBehavior = agent.behavior;

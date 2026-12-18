@@ -1,5 +1,29 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `canWeaponKeepZoom` into `stepCore`, `SPlayer::vtable[26]` collision flags, and `FieldSession::audioCues`)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `FieldWeaponState::exeWeaponState` (default `kWeaponStateActive = 2`) and checked `!canWeaponKeepZoom(state.exeWeaponState)` inside `detail::field_weapon::stepCore` so exe weapon states `3` and `4` clear `aiming` and `aimLatched`.
+  - `Native/core/field_session.hpp`: added `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`) collision flag constants (`kPlayerCollideTree = 0x01u`, `kPlayerCollideTreePixel = 0x02u`, `kPlayerCollideStaticActor = 0x10u`, `kPlayerCollideActor = 0x20u`, `kPlayerCollideTerrain = 0x100u`, `kPlayerCollideWater = 0x400u`, `kPlayerOutOfBoundsMessageDurationMs = 5000u`, `kPlayerOutOfBoundsMessageKey = "screens.scr:outofbounds"`), added `FieldAnimalSpawn::callTimer` (copied in `addAnimal`), and added `FieldAudioCueEvent` / `FieldSessionStepResult::audioCues` populated whenever `wStep.emittedCall` fires during `FieldSession::step`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 26 covering `exeWeaponState` zoom gating (`2`/`3`/`4`), `SPlayer::vtable[26]` constants, and `FieldSession::step` `audioCues` emission.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`): collision bitmasks `0x10` (static actor), `0x02` (tree pixel), `0x01` (tree), `0x100` (terrain + `0x1388` = `5000` ms `"screens.scr:outofbounds"`), `0x400` (water), `0x20` (another actor).
+  - `SDWRail::vtable[2]` (`0x00463E2B`), `SDWRifle::vtable[2]` (`0x00465025`), `SDWTranqR::vtable[2]` (`0x00466C68`): weapon state `3`/`4` clears `"zoomed"` (`[this+0x1a0] = 0`).
+  - `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`): call timer emission wired through to `FieldSessionStepResult::audioCues`.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics::vtable[1]` non-virtual method at `0x0042AF93..0x0042B42B` not in `disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
+## 2026-12-18 (`SDWRail`/`SDWRifle`/`SDWShrink`/`SDWTranqR` weapon state/scope/beam constants, `SDinosaur::vtable[42]` wired into `stepWildlifeAgent`)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `PrimalPrey.exe` weapon constants & helpers (`kWeaponSoundGroup = "Weapon"`, `kRailgunLoopSoundName = "ws-railgun-loop"`, `kWeaponStateActive = 2`, `kWeaponStateZoomBlocked3 = 3`, `kWeaponStateZoomBlocked4 = 4`, `kTranqRifleDataOffset3C = -4.0f`, `canWeaponKeepZoom`, `shouldShowShrinkBeam`).
+  - `Native/core/wildlife.hpp`: moved `DinosaurCallTimerState` / `DinosaurCallStepResult` above `WildlifeAgent`, added `WildlifeAgent::callTimer` and `WildlifeStepResult::{emittedCall, callScale, callDeactivated}`, and ticked `agent.callTimer` inside `stepWildlifeAgent` (skipped when `Asleep`/`Defeated`) using `dw::nextRngUnitD(agent.rngState)` and `wildlifeShrinkSpeedFactor(agent.vitals)`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 25 covering the weapon constants/helpers and `WildlifeAgent::callTimer` emission, pitch scaling, deactivation, and sleep gating.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDWRail::vtable[1]` (`0x00463D3B`, `vt=0x005C2254`): loads `"ws-railgun-loop"` (`0x00463D85`) in group `"Weapon"` (`0x00463DA7`), handle stored at `[this+0x1a4]`. `vtable[17]` (`0x00464086`) plays looping `(1,0,0)`; `vtable[18]` (`0x004640C8`) stops it.
+  - `SDWRail::vtable[2]` (`0x00463E2B`), `SDWRifle::vtable[2]` (`0x00465025`), `SDWTranqR::vtable[2]` (`0x00466C68`): checks signed word `[this+0x80] == 3` or `4` and clears `[this+0x1a0]` (`"zoomed"`) = `0`. `"loadscope"` sets `[this+0x198] = 1`; `"usescope"` checks `[this+0x198] != 0`.
+  - `SDWShrink::vtable[4]` (`0x00465A8D`, `vt=0x005C2350`): sets beam visibility `[([this+0x194])+0x14] = 1` iff `[this+0x80] == 2 && ([this+0x188] & 1) != 0`.
+  - `SDWTranqR::vtable[1]` (`0x0046689D`, `vt=0x005C24A0`): `0x004668EA` writes `0xC0800000` (`-4.0f`) to `[([this+0xe0])+0x3c]`.
+  - `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`): call timer wired into `stepWildlifeAgent`.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics::vtable[1]` non-virtual method at `0x0042AF93..0x0042B42B` not in `disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SPlayer::vtable[35..40]` state machine, `SDinosaur::vtable[34]/[38]/[42]`)
 - **Wired:**
   - `Native/core/field_session.hpp`: added `SPlayer` state constants & helpers (`kPlayerStateAction1 = 1u`, `kPlayerStateAction2 = 2u`, `kPlayerStateHurtLight = 4u`, `kPlayerStateHurtMedium = 5u`, `kPlayerStateHurtHeavy = 6u`, `kPlayerStateDeathDefault = 7u`, `kPlayerStateDeathAnim1 = 8u`, `kPlayerStateDeathAnim2 = 9u`, `kPlayerDeathSoundSlotSecondary = 9u`, `kPlayerDeathSoundSlotPrimary = 10u`, `kPlayerHurtSoundSlotMin = 11u`, `kPlayerHurtSoundSlotCount = 3u`, `playerDeathStateFromKillType`, `playerStateIsDead`, `playerStateIsHurt`). Updated fatal charge contact in `FieldSession` to transition `player_.hurtState` to `playerDeathStateFromKillType(0)` (`7u`).

@@ -38,6 +38,33 @@ enum class FieldWeaponBlockReason : std::uint8_t {
     InvalidRay = 7,
 };
 
+// PrimalPrey.exe weapon state machine / scope / beam / audio constants:
+//   - SDWRail::vtable[1] (0x00463D3B, vt=0x005C2254):
+//       0x00463D85 pushes "ws-railgun-loop", 0x00463DA7 pushes "Weapon", handle stored at [this+0x1a4].
+//       vtable[17] (0x00464086) starts loop (1,0,0); vtable[18] (0x004640C8) stops loop.
+//   - SDWRail::vtable[2] (0x00463E2B), SDWRifle::vtable[2] (0x00465025), SDWTranqR::vtable[2] (0x00466C68):
+//       checks signed word [this+0x80] == 3 or 4 and clears [this+0x1a0] ("zoomed") = 0.
+//       "loadscope" sets [this+0x198] = 1; "usescope" checks [this+0x198] != 0.
+//   - SDWShrink::vtable[4] (0x00465A8D, vt=0x005C2350):
+//       beam visibility [([this+0x194])+0x14] = 1 iff [this+0x80] == 2 && ([this+0x188] & 1) != 0.
+//   - SDWTranqR::vtable[1] (0x0046689D, vt=0x005C24A0):
+//       0x004668EA writes 0xC0800000 (-4.0f) to [([this+0xe0])+0x3c].
+inline constexpr const char* kWeaponSoundGroup = "Weapon";
+inline constexpr const char* kRailgunLoopSoundName = "ws-railgun-loop";
+inline constexpr std::int16_t kWeaponStateActive = 2;
+inline constexpr std::int16_t kWeaponStateZoomBlocked3 = 3;
+inline constexpr std::int16_t kWeaponStateZoomBlocked4 = 4;
+inline constexpr float kTranqRifleDataOffset3C = -4.0f;
+
+inline constexpr bool canWeaponKeepZoom(std::int16_t weaponState) noexcept {
+    return weaponState != kWeaponStateZoomBlocked3 && weaponState != kWeaponStateZoomBlocked4;
+}
+
+inline constexpr bool shouldShowShrinkBeam(std::int16_t weaponState,
+                                           std::uint32_t weaponFlags) noexcept {
+    return weaponState == kWeaponStateActive && (weaponFlags & 1u) != 0u;
+}
+
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell weapon tuning defaults (fire rate, mag/reserve, reload, aim/zoom, range, damage).
 struct FieldWeaponConfig {
     WeaponFireMode fireMode = WeaponFireMode::SemiAuto;
@@ -82,6 +109,7 @@ struct FieldWeaponState {
     bool prevAimHeld = false;
     bool prevReloadHeld = false;
     std::uint64_t shotsFired = 0u;
+    std::int16_t exeWeaponState = kWeaponStateActive; // PrimalPrey.exe [this+0x80]: 3/4 clear zoom
 };
 
 struct FieldWeaponInput {
@@ -643,7 +671,8 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
 
     // 3. Update aim state, adjustable zoom target, aim blend, and effective magnification.
     const bool aimBlockedByReload = state.reloading && !config.allowAimWhileReloading;
-    if (!input.focused || aimBlockedByReload) {
+    const bool aimBlockedByExeState = !canWeaponKeepZoom(state.exeWeaponState);
+    if (!input.focused || aimBlockedByReload || aimBlockedByExeState) {
         state.aiming = false;
         state.aimLatched = false;
     } else if (config.toggleAim) {

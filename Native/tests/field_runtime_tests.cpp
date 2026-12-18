@@ -2796,6 +2796,172 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::playerStateIsDead(session.player().hurtState));
     }
 
+    // 25. PrimalPrey.exe weapon state/scope/beam/audio constants (SDWRail/SDWRifle/SDWShrink/SDWTranqR)
+    //     and SDinosaur::vtable[42] call timer wired into stepWildlifeAgent.
+    {
+        FR_REQUIRE(std::string(pp::kWeaponSoundGroup) == "Weapon");
+        FR_REQUIRE(std::string(pp::kRailgunLoopSoundName) == "ws-railgun-loop");
+        FR_REQUIRE(pp::kWeaponStateActive == 2);
+        FR_REQUIRE(pp::kWeaponStateZoomBlocked3 == 3);
+        FR_REQUIRE(pp::kWeaponStateZoomBlocked4 == 4);
+        FR_REQUIRE(std::fabs(pp::kTranqRifleDataOffset3C - (-4.0f)) < 1e-6f);
+
+        FR_REQUIRE(pp::canWeaponKeepZoom(0));
+        FR_REQUIRE(pp::canWeaponKeepZoom(pp::kWeaponStateActive));
+        FR_REQUIRE(!pp::canWeaponKeepZoom(pp::kWeaponStateZoomBlocked3));
+        FR_REQUIRE(!pp::canWeaponKeepZoom(pp::kWeaponStateZoomBlocked4));
+
+        FR_REQUIRE(pp::shouldShowShrinkBeam(pp::kWeaponStateActive, 1u));
+        FR_REQUIRE(!pp::shouldShowShrinkBeam(pp::kWeaponStateActive, 0u));
+        FR_REQUIRE(!pp::shouldShowShrinkBeam(1, 1u));
+
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifeSpeciesTuning sp{};
+        sp.idleMinSeconds = 10.0f;
+        sp.idleMaxSeconds = 10.0f;
+        sp.wanderMinSeconds = 10.0f;
+        sp.wanderMaxSeconds = 10.0f;
+        pp::WildlifeMissionTuning mt{};
+        pp::WildlifeAgent agent = pp::makeWildlifeAgent(55u, {0.0f, 0.0f, 0.0f}, 0.0f, 0x12345u, sp, mt);
+        FR_REQUIRE(pp::placeWildlifeAgent(agent, sp, mt, flatGround) == pp::GroundRejectReason::None);
+        agent.callTimer.active = true;
+        agent.callTimer.nextCallMs = 150;
+        agent.callTimer.remainingMs = 250;
+        agent.callTimer.baseCallScale = 1.0f;
+        agent.callTimer.minIntervalMs = 500;
+        agent.callTimer.maxIntervalMs = 700;
+        agent.vitals.shrinkScale = 0.5f;
+
+        pp::WildlifePlayerStimulus stim{};
+        stim.present = false;
+        const auto s1 = pp::stepWildlifeAgent(agent, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(!s1.emittedCall);
+        FR_REQUIRE(!s1.callDeactivated);
+
+        const auto s2 = pp::stepWildlifeAgent(agent, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(s2.emittedCall);
+        FR_REQUIRE(s2.callScale >= 0.4f - 1e-4f && s2.callScale <= 0.6f + 1e-4f);
+        FR_REQUIRE(agent.callTimer.nextCallMs >= 500 && agent.callTimer.nextCallMs <= 700);
+
+        const auto s3 = pp::stepWildlifeAgent(agent, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(s3.callDeactivated);
+        FR_REQUIRE(!agent.callTimer.active);
+
+        // Asleep agents must not tick callTimer.
+        agent.callTimer.active = true;
+        agent.callTimer.nextCallMs = 50;
+        agent.callTimer.remainingMs = 50;
+        agent.vitals.status = pp::ActorVitalStatus::Asleep;
+        agent.vitals.sleepThreshold = 100.0f;
+        agent.vitals.sleepMeter = 100.0f;
+        agent.vitals.sleepRemainingSeconds = 10.0f;
+        const auto sAsleep = pp::stepWildlifeAgent(agent, stim, 0.1f, sp, mt, flatGround);
+        FR_REQUIRE(!sAsleep.emittedCall);
+        FR_REQUIRE(!sAsleep.callDeactivated);
+        FR_REQUIRE(agent.callTimer.active);
+    }
+
+    // 26. Wire canWeaponKeepZoom into stepFieldWeaponState, SPlayer::vtable[26] collision flags,
+    //     and FieldSession audioCues emission for SDinosaur::vtable[42] calls.
+    {
+        // canWeaponKeepZoom wired into FieldWeaponState::exeWeaponState
+        pp::FieldWeaponConfig wCfg{};
+        wCfg.toggleAim = true;
+        wCfg.aimTransitionSeconds = 0.0f;
+        pp::FieldWeaponState wState = pp::makeFieldWeaponState(wCfg);
+        pp::FieldWeaponInput aimIn{};
+        aimIn.focused = true;
+        aimIn.aimHeld = true;
+        const auto rActive = pp::stepFieldWeaponState(wState, wCfg, aimIn, 0.05f);
+        FR_REQUIRE(rActive.aiming);
+        FR_REQUIRE(wState.aimLatched);
+        FR_REQUIRE_NEAR(rActive.effectiveZoom, 2.0, 1e-5);
+
+        // State 3 clears aiming & latch even when aimHeld remains true.
+        wState.exeWeaponState = pp::kWeaponStateZoomBlocked3;
+        const auto rBlk3 = pp::stepFieldWeaponState(wState, wCfg, aimIn, 0.05f);
+        FR_REQUIRE(!rBlk3.aiming);
+        FR_REQUIRE(!wState.aimLatched);
+        FR_REQUIRE_NEAR(rBlk3.effectiveZoom, 1.0, 1e-5);
+
+        // State 4 also blocks zoom.
+        wState.exeWeaponState = pp::kWeaponStateZoomBlocked4;
+        aimIn.aimHeld = false;
+        (void)pp::stepFieldWeaponState(wState, wCfg, aimIn, 0.05f);
+        aimIn.aimHeld = true;
+        const auto rBlk4 = pp::stepFieldWeaponState(wState, wCfg, aimIn, 0.05f);
+        FR_REQUIRE(!rBlk4.aiming);
+        FR_REQUIRE(!wState.aimLatched);
+
+        // Restoring active state allows aiming again.
+        wState.exeWeaponState = pp::kWeaponStateActive;
+        aimIn.aimHeld = false;
+        (void)pp::stepFieldWeaponState(wState, wCfg, aimIn, 0.05f);
+        aimIn.aimHeld = true;
+        const auto rRestore = pp::stepFieldWeaponState(wState, wCfg, aimIn, 0.05f);
+        FR_REQUIRE(rRestore.aiming);
+        FR_REQUIRE(wState.aimLatched);
+
+        // SPlayer::vtable[26] (0x004B6AED) collision flag constants
+        FR_REQUIRE(pp::kPlayerCollideTree == 0x01u);
+        FR_REQUIRE(pp::kPlayerCollideTreePixel == 0x02u);
+        FR_REQUIRE(pp::kPlayerCollideStaticActor == 0x10u);
+        FR_REQUIRE(pp::kPlayerCollideActor == 0x20u);
+        FR_REQUIRE(pp::kPlayerCollideTerrain == 0x100u);
+        FR_REQUIRE(pp::kPlayerCollideWater == 0x400u);
+        FR_REQUIRE(pp::kPlayerOutOfBoundsMessageDurationMs == 5000u);
+        FR_REQUIRE(std::string(pp::kPlayerOutOfBoundsMessageKey) == "screens.scr:outofbounds");
+
+        // FieldSession::step emits audioCues when a dinosaur's callTimer fires.
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::FieldSessionConfig sCfg{};
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "call_test";
+        obj.targetCount = 1u;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 77u;
+        spawn.position = {10.0f, 0.0f, 20.0f};
+        spawn.species.idleMinSeconds = 10.0f;
+        spawn.species.idleMaxSeconds = 10.0f;
+        spawn.species.wanderMinSeconds = 10.0f;
+        spawn.species.wanderMaxSeconds = 10.0f;
+        spawn.callTimer.active = true;
+        spawn.callTimer.nextCallMs = 150;
+        spawn.callTimer.remainingMs = 500;
+        spawn.callTimer.baseCallScale = 1.0f;
+        spawn.callTimer.minIntervalMs = 500;
+        spawn.callTimer.maxIntervalMs = 700;
+
+        pp::FieldSession session(sCfg, {spawn});
+        FR_REQUIRE(session.isValid());
+        session.placeAnimals(flatGround);
+        pp::FieldSessionInput sIn{};
+        sIn.player.present = false;
+        const auto st1 = session.step(sIn, 0.1f, flatGround);
+        FR_REQUIRE(st1.audioCues.empty());
+        const auto st2 = session.step(sIn, 0.1f, flatGround);
+        FR_REQUIRE(st2.audioCues.size() == 1u);
+        FR_REQUIRE(st2.audioCues[0].actorId == 77u);
+        FR_REQUIRE(st2.audioCues[0].animalIndex == 0u);
+        FR_REQUIRE(st2.audioCues[0].pitchScale >= 0.8f - 1e-4f &&
+                   st2.audioCues[0].pitchScale <= 1.2f + 1e-4f);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

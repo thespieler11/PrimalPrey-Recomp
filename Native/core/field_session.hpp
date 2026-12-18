@@ -130,6 +130,33 @@ inline bool playerStateIsHurt(std::uint32_t state) noexcept {
            state == kPlayerStateHurtHeavy;
 }
 
+// PrimalPrey.exe SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask
+// and terrain out-of-bounds warning constants:
+//   - 0x004B6B02: bit 0x10  -> "Collided with static actor"
+//   - 0x004B6B2D: bit 0x02  -> "Collided with a tree pixel"
+//   - 0x004B6B58: bit 0x01  -> "Collided with a tree"
+//   - 0x004B6B83: bit 0x100 -> "Collided with terrain"
+//       0x004B6BD0: push 0x1388 (5000 ms), 0x004B6BD5: push "screens.scr:outofbounds"
+//   - 0x004B6BEE: bit 0x400 -> "Collided with water"
+//   - 0x004B6C19: bit 0x20  -> "Collided with another actor"
+inline constexpr std::uint32_t kPlayerCollideTree = 0x01u;
+inline constexpr std::uint32_t kPlayerCollideTreePixel = 0x02u;
+inline constexpr std::uint32_t kPlayerCollideStaticActor = 0x10u;
+inline constexpr std::uint32_t kPlayerCollideActor = 0x20u;
+inline constexpr std::uint32_t kPlayerCollideTerrain = 0x100u;
+inline constexpr std::uint32_t kPlayerCollideWater = 0x400u;
+inline constexpr std::uint32_t kPlayerOutOfBoundsMessageDurationMs = 5000u;
+inline constexpr const char* kPlayerOutOfBoundsMessageKey = "screens.scr:outofbounds";
+
+// Audio cue event emitted by FieldSession::step when a dinosaur call timer fires
+// (SDinosaur::vtable[42], 0x0044F08A).
+struct FieldAudioCueEvent {
+    ActorId actorId = kInvalidActorId;
+    std::size_t animalIndex = 0u;
+    Point position{0.0f, 0.0f, 0.0f};
+    float pitchScale = 1.0f;
+};
+
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
 struct FieldPlayerConfig {
     ActorId actorId = 1u;                    // Excluded from actor shot hits via ShotQuery::ownerId
@@ -172,6 +199,7 @@ struct FieldAnimalSpawn {
     Point initialVelocity{0.0f, 0.0f, 0.0f};
     std::uint64_t rngSeed = 0x9E3779B97F4A7C15ull;
     WildlifeSpeciesTuning species{};
+    DinosaurCallTimerState callTimer{};      // Optional SDinosaur::vtable[42] call timer state
 };
 
 struct FieldPlayerPose {
@@ -270,6 +298,7 @@ struct FieldSessionStepResult {
     bool playerDowned = false;
     std::uint32_t playerHurtState = 4u;
     std::vector<FieldAnimalStepInfo> animalSteps;
+    std::vector<FieldAudioCueEvent> audioCues;
 };
 
 struct FieldNoWorldOcclusion {
@@ -484,6 +513,7 @@ public:
             state.agent.vitals.status == ActorVitalStatus::Awake) {
             state.agent.velocity = detail::field_session::sanitizePoint(spawn.initialVelocity);
         }
+        state.agent.callTimer = spawn.callTimer;
         state.identity = spawn.identity;
         state.identity.actorId = assignedId;
         state.worldBounds = wildlifeWorldBounds(state.agent, state.species);
@@ -883,6 +913,15 @@ public:
             info.wildlife = wStep;
             info.worldBounds = animal.worldBounds;
             result.animalSteps.push_back(info);
+
+            if (wStep.emittedCall) {
+                FieldAudioCueEvent cue{};
+                cue.actorId = animal.agent.id;
+                cue.animalIndex = i;
+                cue.position = animal.agent.position;
+                cue.pitchScale = wStep.callScale;
+                result.audioCues.push_back(cue);
+            }
 
             if (wStep.fellAsleep) {
                 FieldTargetEvent ev{};
