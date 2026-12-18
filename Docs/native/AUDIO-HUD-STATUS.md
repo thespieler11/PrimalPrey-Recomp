@@ -428,3 +428,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2177` (`Run-AudioHud.ps1 -Action build -Num 2177`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.62s` with 0 errors and 0 warnings (after fixing `HudWeaponState` field names, `deriveDigitFontMetrics` signature, and `makeConstClip` + `populateDefaultCues()` in the new test following `2174`/`2175`/`2176`).
 - Filtered CTest `2178` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.18 sec`: `audio_hud_synthetic` 0.01s, `audio_hud_wasapi_smoke` 0.01s, `audio_hud_corpus` 0.17s).
 - Full CTest `2179` (no filter, 82 tests): `82/82` passed (`100%`, `20.37 sec`, `Exit=0`).
+
+## Implemented (Turn 21)
+
+### 1. Unified Audio + HUD Session Coordinator (`Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `pp::audio::AudioHudSession` tying together `pp::audio::SoundRuntime` and `pp::hud::HudRuntime` into a single deterministic headless coordinator:
+  - `loadCorpus(audioDir, scriptsDir, stxDir, errors)`: loads WAV corpus + scripts into `SoundRuntime` and STX metadata into `HudRuntime`, collecting diagnostics from both.
+  - `step(snapshot, dtSec, hudInputs, audioTriggers, eyeHeight, mixer)`: advances `HudRuntime::update()`, runs `SoundRuntime::update()` (syncing listener + `AreaLimitations`, edge triggers, scheduler, emitters), and forwards drained `CallBoxAudioEvent`s straight into `SoundRuntime::dispatchCallBoxEvents()`.
+  - `executeConsoleCommand()`: unified routing across `SoundRuntime` and `HudRuntime`.
+  - `formatStatus()`: combined multi-line status report (`AudioHudSession:`, `HudRuntime`, and `SoundRuntime`).
+  - `reset()`: resets HUD state, sound runtime state, and session counters.
+- Registered `audio/audio_hud_session.cpp` in `Native/CMakeLists.txt` under `PreyAudioHudTests`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testAudioHudSession()` covering console command routing (`sound off/on`, `cl_huddepth`, `setbinoc 1`, `callbox on/use`, unknown command), listener sync with eye height, footstep trigger dispatch, automatic CallBox audio event forwarding, `formatStatus()`, and `reset()`.
+- Added corpus-level `AudioHudSession::loadCorpus()` + `step()` verification in `runCorpusTests()`.
+
+## Verification (Turn 21)
+- Build `2183` (`Run-AudioHud.ps1 -Action build -Num 2183`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.71s` with 0 errors and 0 warnings (after fixing `HudSnapshot`/`HudWeaponState` field names from `2180` and `setbinoc 1` syntax from `2182`).
+- Filtered CTest `2184` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2185` (no filter, 82 tests): `82/82` passed (`100%`, `20.02 sec`, `Exit=0`).

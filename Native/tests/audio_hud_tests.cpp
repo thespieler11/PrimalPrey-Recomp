@@ -1,6 +1,7 @@
 #include "audio/audio_mixer.hpp"
 #include "audio/wasapi_backend.hpp"
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
+#include "audio/audio_hud_session.hpp"
 #include "audio/hud_audio_bridge.hpp"
 #include "audio/script_audio.hpp"
 #include "audio/sound_runtime.hpp"
@@ -810,6 +811,34 @@ void runCorpusTests(int argc, char** argv) {
                   box.spriteCommands[1].textureStem == "hud_icon_0" &&
                   box.spriteCommands[2].textureStem == "hud_icon_4",
               "corpus digit atlas lays out sprite commands for '204'");
+    }
+
+    if (!waveRoot.empty() && !sssRoot.empty() && !texRoot.empty()) {
+        pp::audio::SoftwareAudioMixer mixer(44100);
+        pp::audio::AudioHudSession session(mixer);
+        std::vector<std::string> sessionErrors;
+        const bool loaded = session.loadCorpus(waveRoot, sssRoot, texRoot, &sessionErrors);
+        check(loaded, "AudioHudSession::loadCorpus loads waves, scripts, and STX corpus");
+        std::string msg;
+        check(session.executeConsoleCommand("callbox on", &msg), "session callbox on");
+        check(session.executeConsoleCommand("callbox use", &msg), "session callbox use");
+        pp::hud::HudSnapshot snap{};
+        snap.viewerX = 10.0f;
+        snap.viewerZ = 20.0f;
+        snap.viewerYawDeg = 90.0f;
+        snap.weapon.name = "Shotgun";
+        snap.weapon.ammoInMag = 4;
+        snap.weapon.ammoReserve = 12;
+        pp::audio::HudAudioTriggers triggers{};
+        triggers.footstep = true;
+        const auto res = session.step(snap, 0.1, {}, triggers, 1.7f, &mixer);
+        check(!res.hudFrame.mergedSprites.empty(), "corpus session emits merged HUD sprites");
+        check(session.stats().stepCalls == 1 && session.stats().forwardedCallBoxEvents > 0,
+              "corpus session forwards callbox audio events");
+        std::cout << "AUDIO_HUD_SESSION_CORPUS sprites=" << res.hudFrame.mergedSprites.size()
+                  << " texts=" << res.hudFrame.mergedTexts.size()
+                  << " soundEvents=" << res.soundEvents.size()
+                  << " callBoxEvents=" << res.callBoxSoundEvents.size() << "\n";
     }
 }
 
@@ -2286,6 +2315,80 @@ void testHudRuntime() {
           "HudRuntime::reset restores default HUD state");
 }
 
+void testAudioHudSession() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100);
+    AudioHudSession session(mixer);
+
+    // Inject minimal synthetic clips for callbox & footsteps.
+    session.sound().bank().addClip(makeConstClip(kCallBoxLoopSoundStem, 22050, 256, 1000));
+    session.sound().bank().addClip(makeConstClip(kCallBoxSwitchSoundStem, 22050, 128, 1000));
+    session.sound().bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 1000));
+    session.sound().bank().addClip(makeConstClip("footstep_dirt_01", 22050, 128, 1000));
+    session.sound().populateDefaultCues();
+
+    std::string msg;
+    // Route console commands to both SoundRuntime and HudRuntime.
+    check(session.executeConsoleCommand("sound off", &msg) && !session.sound().soundEnabled(),
+          "AudioHudSession routes sound off to SoundRuntime");
+    check(session.executeConsoleCommand("sound on", &msg) && session.sound().soundEnabled(),
+          "AudioHudSession routes sound on to SoundRuntime");
+    check(session.executeConsoleCommand("cl_huddepth 1.5", &msg) &&
+              near(session.hud().hudDepth(), 1.5f),
+          "AudioHudSession routes cl_huddepth to HudRuntime");
+    check(session.executeConsoleCommand("setbinoc 1", &msg) &&
+              session.hud().optics().mode() == OpticsMode::Binoculars,
+          "AudioHudSession routes setbinoc to HudRuntime");
+    check(session.executeConsoleCommand("callbox on", &msg) &&
+              session.hud().callBox().isEquipped(),
+          "AudioHudSession routes callbox on to HudRuntime");
+    check(session.executeConsoleCommand("callbox use", &msg),
+          "AudioHudSession routes callbox use to HudRuntime");
+    check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
+          "AudioHudSession returns false for unknown console command");
+    check(session.stats().consoleCommands == 6,
+          "AudioHudSession counts handled console commands");
+
+    // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.
+    HudSnapshot snap{};
+    snap.viewerX = 5.0f;
+    snap.viewerZ = 15.0f;
+    snap.viewerYawDeg = 90.0f;
+    snap.weapon.name = "Rifle";
+    snap.weapon.ammoInMag = 5;
+    snap.weapon.ammoReserve = 20;
+    HudAudioTriggers triggers{};
+    triggers.footstep = true;
+
+    const auto res = session.step(snap, 0.05, {}, triggers, 1.6f, &mixer);
+    check(session.stats().stepCalls == 1, "AudioHudSession records step call");
+    check(near(session.sound().listener().position.x, 5.0f) &&
+              near(session.sound().listener().position.y, 1.6f) &&
+              near(session.sound().listener().position.z, 15.0f),
+          "AudioHudSession syncs listener position with eye height");
+    check(!res.hudFrame.mergedSprites.empty(), "AudioHudSession produces HUD sprites");
+    check(!res.soundEvents.empty(), "AudioHudSession dispatches footstep sound event");
+    check(!res.callBoxSoundEvents.empty() && session.stats().forwardedCallBoxEvents > 0,
+          "AudioHudSession forwards drained CallBox events to SoundRuntime");
+
+    // Status formatting includes session, HUD, and sound summaries.
+    const std::string status = session.formatStatus();
+    check(status.find("AudioHudSession:") != std::string::npos &&
+              status.find("depth=1.50") != std::string::npos &&
+              status.find("forwardedCallBox=") != std::string::npos,
+          "AudioHudSession::formatStatus combines session, HUD, and sound status");
+
+    // Reset restores clean baseline.
+    session.reset();
+    check(session.stats().stepCalls == 0 && session.stats().forwardedCallBoxEvents == 0 &&
+              session.stats().consoleCommands == 0 && near(session.hud().hudDepth(), 0.0f) &&
+              session.hud().optics().mode() == OpticsMode::None &&
+              !session.hud().callBox().isEquipped(),
+          "AudioHudSession::reset clears session, HUD, and sound state");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -2309,6 +2412,7 @@ int main(int argc, char** argv) {
         testAudioBusController();
         testSoundRuntimeConsoleAndToggles();
         testHudRuntime();
+        testAudioHudSession();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

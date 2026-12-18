@@ -622,6 +622,7 @@ if(BUILD_TESTING)
     add_executable(PreyAudioHudTests
         tests/audio_hud_tests.cpp
         audio/audio_bus.cpp
+        audio/audio_hud_session.cpp
         audio/audio_mixer.cpp
         audio/hud_audio_bridge.cpp
         audio/script_audio.cpp
