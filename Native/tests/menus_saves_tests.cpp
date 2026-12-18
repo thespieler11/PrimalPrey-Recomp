@@ -725,10 +725,21 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(corpusCtrl.dispatchAction("briefing").ok &&
                     corpusCtrl.currentScreen() == ScreenId::HuntBriefing,
                 "corpus trace: LoadoutStore -> HuntBriefing");
+    SettingsSnapshot corpusSettings;
+    corpusSettings.lastHunter = "TraceHunter";
+    corpusSettings.fov = 78;
+    corpusSettings.autoReloadEnabled = false;
+    corpusSettings.hudEnabled = false;
+    corpusCtrl.saveSettings(corpusSettings);
     const auto corpusLaunch = corpusCtrl.buildLaunchDescriptor();
     pp::require(corpusLaunch.has_value() && corpusLaunch->isValid() &&
-                    corpusLaunch->contractObjectName == "Mission11",
-                "corpus trace: launch descriptor valid");
+                    corpusLaunch->contractObjectName == "Mission11" &&
+                    corpusLaunch->fov == 78 &&
+                    !corpusLaunch->autoReloadEnabled &&
+                    !corpusLaunch->hudEnabled &&
+                    corpusLaunch->equippedEquipmentIds.size() == 1u &&
+                    corpusLaunch->equippedEquipmentIds[0] == "Binoculars",
+                "corpus trace: launch descriptor valid with settings and Binoculars");
     pp::require(corpusCtrl.dispatchAction("launch").ok &&
                     corpusCtrl.currentScreen() == ScreenId::Loading,
                 "corpus trace: HuntBriefing -> Loading");
@@ -758,6 +769,8 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                 "corpus transcript has mission_select -> loadout_store");
     pp::require(corpusTranscript.find("loadout_store --[briefing]--> missionstartdialog [OK]") != std::string::npos,
                 "corpus transcript has loadout_store -> missionstartdialog");
+    pp::require(corpusTranscript.find("missionstartdialog --[save_settings(TraceHunter)]--> missionstartdialog [OK]") != std::string::npos,
+                "corpus transcript has save_settings(TraceHunter) on missionstartdialog");
     pp::require(corpusTranscript.find("missionstartdialog --[launch]--> loading_screen [OK]") != std::string::npos,
                 "corpus transcript has missionstartdialog -> loading_screen");
     pp::require(corpusTranscript.find("complete_hunt") != std::string::npos &&

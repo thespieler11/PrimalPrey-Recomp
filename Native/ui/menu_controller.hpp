@@ -66,7 +66,7 @@ public:
     }
     void clearDinopediaDietFilter() noexcept { dinopediaDietFilter_.reset(); }
 
-    void resetFilters() noexcept {
+    void resetFilters() {
         trophySpeciesFilter_.clear();
         dinopediaDietFilter_.reset();
         lastStatus_ = "Cleared filters";
@@ -192,7 +192,7 @@ public:
         return TransitionResult::success();
     }
 
-    void cancelDeleteHunter() noexcept {
+    void cancelDeleteHunter() {
         const ScreenId cur = flow_.currentScreen();
         pendingDeleteHunter_.reset();
         lastStatus_ = "Cancelled delete hunter";
