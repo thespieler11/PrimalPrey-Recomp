@@ -405,10 +405,77 @@ inline VisualFrameUniforms extractFrameUniforms(const VisualFrameState& frame) n
     return out;
 }
 
+struct FloraInstanceDesc {
+    std::string_view modelStem;    // e.g. "Lilly_pad.SSM", "Lilly_Blossom.SSM", "conifer.SSM"
+    std::string_view materialStem; // e.g. "branches", "alpha", "todite"
+    std::uint32_t meshId = 0;
+    std::uint16_t materialId = 0;
+    float cameraDistanceRaw = 0.0f;
+    float groundYRaw = 0.0f;
+    float candidateWaterRaw = 0.0f;
+    std::uint8_t surfaceCode = kVegetationSurfaceCodeTerrain;
+};
+
+struct EvaluatedFloraInstance {
+    std::uint32_t meshId = 0;
+    float renderYRaw = 0.0f;
+    float billboardAlpha = 1.0f;
+    float shorelineFoam = 0.0f;
+    bool visible = true;
+    bool floatingOnWater = false;
+};
+
+// Evaluates vegetation LOD cutoff, billboard fade alpha, and ClipToWater shoreline
+// clearance for a flora instance, submitting visible instances into batcher.
+// Floating water plants submerged on water cells are routed into VisualDrawPass::Water
+// so they sort back-to-front with the water plane; other flora uses submitAuto.
+inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
+    RenderDrawBatcher& batcher,
+    const VisualFrameState& frame,
+    const VisualMaterialCache& cache,
+    const FloraInstanceDesc& desc) {
+    EvaluatedFloraInstance out{};
+    out.meshId = desc.meshId;
+    out.renderYRaw = desc.groundYRaw;
+
+    if (!isWithinVegetationLodDistance(desc.cameraDistanceRaw)) {
+        out.visible = false;
+        out.billboardAlpha = 0.0f;
+        return out;
+    }
+
+    out.billboardAlpha = evaluateVegetationBillboardAlpha(desc.cameraDistanceRaw);
+    if (out.billboardAlpha <= 0.0f) {
+        out.visible = false;
+        return out;
+    }
+
+    if (isFloatingWaterPlantStem(desc.modelStem)) {
+        WaterSurfaceState waterState{};
+        waterState.elevationRaw = frame.water.elevationRaw;
+        waterState.shorelineFoamWidthRaw = frame.water.shorelineFoamWidthRaw;
+        waterState.ripplePhaseRad = frame.water.ripplePhaseRad;
+        const FloatingFloraPlacement placement = evaluateFloatingWaterPlacement(
+            waterState, desc.groundYRaw, desc.candidateWaterRaw, desc.surfaceCode);
+        out.renderYRaw = placement.renderYRaw;
+        out.shorelineFoam = placement.shorelineFoam;
+        out.floatingOnWater = placement.usesWaterSurface && placement.submerged;
+        if (out.floatingOnWater) {
+            batcher.submit(VisualDrawPass::Water, cache, desc.materialStem,
+                           desc.meshId, desc.materialId, desc.cameraDistanceRaw);
+            return out;
+        }
+    }
+
+    batcher.submitAuto(cache, desc.materialStem, desc.meshId, desc.materialId, desc.cameraDistanceRaw);
+    return out;
+}
+
 struct VisualDrawSubmission {
     VisualFrameState frame{};
     VisualFrameUniforms uniforms{};
     std::vector<DrawQueueItem> sortedItems;
+    std::vector<EvaluatedFloraInstance> floraInstances;
     std::array<DrawQueueRange, kVisualDrawPassCount> passRanges{};
     DrawBatchStats stats{};
 };
@@ -453,6 +520,57 @@ inline VisualDrawSubmission buildDefaultSceneBatch(
         batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
     }
     return finalizeVisualSubmission(frame, batcher);
+}
+
+// Builds a deterministic scene submission containing the 5 skybox faces, cloud plane,
+// water plane, extra world/overlay material stems, and evaluated flora instances
+// (routed through ClipToWater shoreline clearance and vegetation LOD/billboard fade).
+inline VisualDrawSubmission buildSceneBatchWithFlora(
+    const VisualFrameState& frame,
+    const VisualMaterialCache& cache,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances) {
+    RenderDrawBatcher batcher;
+    batcher.reserve(kStockSkyboxFaceSuffixes.size() + 2 + extraMaterialStems.size() + floraInstances.size());
+
+    const SkyboxFaceNames faces = buildSkyboxFaceNames(skyboxBaseName);
+    std::uint32_t meshId = 1;
+    for (std::size_t i = 0; i < faces.faces.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                       static_cast<std::uint16_t>(i), 1000.0f);
+    }
+    batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                   static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
+    batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId++, 100u, 200.0f);
+
+    std::uint16_t extraMatId = 200u;
+    for (std::string_view stem : extraMaterialStems) {
+        batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
+    }
+
+    std::vector<EvaluatedFloraInstance> evaluated;
+    evaluated.reserve(floraInstances.size());
+    for (const auto& flora : floraInstances) {
+        FloraInstanceDesc desc = flora;
+        if (desc.meshId == 0) {
+            desc.meshId = meshId++;
+        }
+        evaluated.push_back(evaluateAndSubmitFloraInstance(batcher, frame, cache, desc));
+    }
+
+    VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
+    sub.floraInstances = std::move(evaluated);
+    return sub;
+}
+
+inline VisualDrawSubmission buildSceneBatchWithFlora(
+    const VisualRig& rig,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances) {
+    return buildSceneBatchWithFlora(rig.lastFrame, rig.materials, skyboxBaseName,
+                                    extraMaterialStems, floraInstances);
 }
 
 // Invokes callback(const DrawQueueItem& item, const DrawStateDiff& diff) for
@@ -615,6 +733,17 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressU));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressV));
         detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.filter));
+    }
+    if (!submission.floraInstances.empty()) {
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(submission.floraInstances.size()));
+        for (const auto& f : submission.floraInstances) {
+            detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(f.meshId));
+            detail::fnv1aMixFloatQ(qh, f.renderYRaw);
+            detail::fnv1aMixFloatQ(qh, f.billboardAlpha);
+            detail::fnv1aMixFloatQ(qh, f.shorelineFoam);
+            detail::fnv1aMixU8(qh, f.visible ? 1u : 0u);
+            detail::fnv1aMixU8(qh, f.floatingOnWater ? 1u : 0u);
+        }
     }
 
     std::uint64_t ch = kFnvOffset;

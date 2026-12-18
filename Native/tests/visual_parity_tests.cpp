@@ -1267,6 +1267,52 @@ void testDrawBatcherSynthetic() {
               approx(evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw), 0.0f) &&
               approx(evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw + 5.0f), 0.0f),
           "evaluateVegetationBillboardAlpha fades smoothly inside trailing 15% of LOD range");
+
+    // Verify buildSceneBatchWithFlora routes submerged lily pads to Water pass,
+    // keeps dry shoreline/terrain flora in material-auto pass, and culls past LOD cutoff.
+    VisualFrameState floraFrame = fogFrame;
+    floraFrame.water.elevationRaw = 10.0f;
+    const std::vector<FloraInstanceDesc> floraDescs = {
+        {"Lilly_pad.SSM",     "branches", 901u, 301u, 15.0f,  9.75f, 10.1f, pp::kVegetationSurfaceMaskWater},
+        {"Lilly_Blossom.SSM", "branches", 902u, 302u, 52.0f,  9.80f, 10.0f, pp::kVegetationSurfaceMaskWater},
+        {"Lilly_pad.SSM",     "branches", 903u, 303u, 18.0f, 10.50f, 10.0f, pp::kVegetationSurfaceMaskWater},
+        {"conifer.SSM",       "branches", 904u, 304u, 22.0f, 12.00f, 10.0f, pp::kVegetationSurfaceCodeTerrain},
+        {"Lilly_pad.SSM",     "branches", 905u, 305u, 60.0f,  9.70f, 10.0f, pp::kVegetationSurfaceMaskWater},
+    };
+    const VisualDrawSubmission floraSub = buildSceneBatchWithFlora(
+        floraFrame, cache, "day", {"bark"}, floraDescs);
+    check(floraSub.floraInstances.size() == 5, "floraSub records all 5 evaluated flora descriptors");
+    check(floraSub.stats.totalItems == 7 + 1 + 4,
+          "floraSub culls past-LOD lily pad and submits 4 visible flora draws");
+    check(floraSub.passRanges[visualDrawPassIndex(VisualDrawPass::Water)].count == 3,
+          "floraSub routes 2 submerged lily pads into Water pass alongside water plane");
+    check(floraSub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldAlphaTest)].count == 2,
+          "floraSub routes dry lily pad and conifer into WorldAlphaTest pass");
+    check(floraSub.floraInstances[0].visible &&
+              floraSub.floraInstances[0].floatingOnWater &&
+              approx(floraSub.floraInstances[0].renderYRaw, 10.1f + pp::kVegetationFloatingWaterClearanceRaw) &&
+              floraSub.floraInstances[0].shorelineFoam > 0.0f &&
+              approx(floraSub.floraInstances[0].billboardAlpha, 1.0f),
+          "floraSub submerged lily pad gets ClipToWater clearance and shoreline foam");
+    check(floraSub.floraInstances[1].visible &&
+              floraSub.floraInstances[1].floatingOnWater &&
+              floraSub.floraInstances[1].billboardAlpha > 0.0f &&
+              floraSub.floraInstances[1].billboardAlpha < 1.0f,
+          "floraSub fading lily blossom applies trailing 15% LOD billboard fade");
+    check(floraSub.floraInstances[2].visible && !floraSub.floraInstances[2].floatingOnWater &&
+              approx(floraSub.floraInstances[2].renderYRaw, 10.50f),
+          "floraSub dry lily pad stays on terrain without water lift");
+    check(!floraSub.floraInstances[4].visible && approx(floraSub.floraInstances[4].billboardAlpha, 0.0f),
+          "floraSub culls lily pad beyond kVegetationLodDistanceRaw");
+
+    const VisualSubmissionDigest floraDigestA = computeSubmissionDigest(floraSub);
+    VisualFrameState floraFrameHigher = floraFrame;
+    floraFrameHigher.water.elevationRaw = 10.5f;
+    const VisualDrawSubmission floraSubHigher = buildSceneBatchWithFlora(
+        floraFrameHigher, cache, "day", {"bark"}, floraDescs);
+    const VisualSubmissionDigest floraDigestB = computeSubmissionDigest(floraSubHigher);
+    check(floraDigestA.combinedHash != floraDigestB.combinedHash,
+          "computeSubmissionDigest changes when floating flora elevation changes");
 }
 
 void testVisualSoakSequenceSynthetic() {
@@ -1602,11 +1648,13 @@ void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
     }
     check(skyboxFogByStem.size() == 8, "corpus soak loaded all 8 stock skybox fog entries");
 
-    // Load real SSM clip tables for one dinosaur and one weapon viewmodel if present.
+    // Load real SSM clip tables for one dinosaur and one weapon viewmodel if present,
+    // and collect floating water plant SSM stems (Lilly_pad / Lilly_Blossom).
     DinoAnimClipTable dinoClips{};
     WeaponAnimClipTable weaponClips{};
     bool loadedDinoSsm = false;
     bool loadedWeaponSsm = false;
+    std::vector<std::string> floatingPlantFilenames;
     std::vector<std::filesystem::path> ssmPaths;
     for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
         if (!entry.is_regular_file()) {
@@ -1642,10 +1690,58 @@ void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
                 loadedWeaponSsm = weaponClips.matchedCount > 0;
             } catch (const std::exception&) {
             }
+        } else if (isFloatingWaterPlantStem(p.filename().string())) {
+            try {
+                pp::Reader r(p);
+                pp::Model m(r);
+                if (!m.frames.empty()) {
+                    floatingPlantFilenames.push_back(p.filename().string());
+                }
+            } catch (const std::exception&) {
+            }
         }
     }
     check(loadedDinoSsm && loadedWeaponSsm,
           "corpus soak loaded real t_rex.ssm and v_rifle.ssm clip tables");
+    check(floatingPlantFilenames.size() >= 2,
+          "corpus soak parsed real floating water plant SSM models (Lilly_pad / Lilly_Blossom)");
+
+    const std::vector<std::string_view> allStemsVec(
+        kStockAllMaterialTagStems.begin(),
+        kStockAllMaterialTagStems.end());
+
+    // Verify buildSceneBatchWithFlora against real corpus lily-pad/blossom stems and stock materials.
+    if (!floatingPlantFilenames.empty()) {
+        VisualFrameState floraFrame{};
+        floraFrame.water.elevationRaw = 8.0f;
+        std::vector<FloraInstanceDesc> corpusFlora;
+        std::uint32_t nextId = 5000u;
+        for (const auto& fname : floatingPlantFilenames) {
+            corpusFlora.push_back(FloraInstanceDesc{
+                fname, "branches", nextId++, 400u, 14.0f, 7.65f, 8.1f, pp::kVegetationSurfaceMaskWater});
+        }
+        // Add one out-of-LOD copy to verify culling.
+        corpusFlora.push_back(FloraInstanceDesc{
+            floatingPlantFilenames.front(), "branches", nextId++, 401u,
+            pp::kVegetationLodDistanceRaw + 4.0f, 7.65f, 8.1f, pp::kVegetationSurfaceMaskWater});
+
+        const VisualDrawSubmission floraBatch = buildSceneBatchWithFlora(
+            floraFrame, allMatCache, "day", allStemsVec, corpusFlora);
+        check(floraBatch.floraInstances.size() == corpusFlora.size(),
+              "corpus flora batch evaluated all lily-pad/blossom instances");
+        check(floraBatch.passRanges[visualDrawPassIndex(VisualDrawPass::Water)].count ==
+                  1 + floatingPlantFilenames.size(),
+              "corpus flora batch routed visible floating lily-pad/blossom instances into Water pass");
+        check(!floraBatch.floraInstances.back().visible,
+              "corpus flora batch culled out-of-LOD lily-pad instance");
+        for (std::size_t i = 0; i < floatingPlantFilenames.size(); ++i) {
+            const auto& inst = floraBatch.floraInstances[i];
+            check(inst.visible && inst.floatingOnWater &&
+                      approx(inst.renderYRaw, 8.1f + pp::kVegetationFloatingWaterClearanceRaw) &&
+                      inst.shorelineFoam > 0.0f,
+                  "corpus floating lily-pad/blossom received ClipToWater clearance and shoreline foam");
+        }
+    }
 
     // Gather sorted zone files with matched TOD slots.
     std::vector<std::filesystem::path> zonePaths;
@@ -1662,10 +1758,6 @@ void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
         }
     }
     std::sort(zonePaths.begin(), zonePaths.end());
-
-    const std::vector<std::string_view> allStemsVec(
-        kStockAllMaterialTagStems.begin(),
-        kStockAllMaterialTagStems.end());
 
     auto runZoneSoak = [&](const std::vector<pp::StockTodFogEntry>& entries,
                            const WeatherElementSpec* primarySpec,
