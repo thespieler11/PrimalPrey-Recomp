@@ -623,6 +623,7 @@ if(BUILD_TESTING)
         tests/audio_hud_tests.cpp
         audio/audio_mixer.cpp
         audio/hud_audio_bridge.cpp
+        audio/script_audio.cpp
         audio/wasapi_backend.cpp
         audio/weather_audio.cpp
         hud/hud_layout.cpp)

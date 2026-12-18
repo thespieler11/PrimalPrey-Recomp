@@ -118,6 +118,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Registered `audio_hud_wasapi_smoke` in CTest (runs without opening an audio device by default, catching COM/GUID link errors such as `IsEqualGUID` / `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT` on every build/test pass; supports `--probe` for manual interactive device checks).
 - Added `audio/hud_audio_bridge.cpp` to `PreyAudioHudTests` and added `testHudAudioBridge()` to `audio_hud_synthetic`.
 
+## Implemented (Turn 7 — `script_audio`)
+
+### 1. SSS Script Audio Manifest & Cue Binder (`Native/audio/script_audio.hpp`, `Native/audio/script_audio.cpp`)
+- Added `EquipAudioEntry` (`Sound_Use` `0x005F2064`/`0x005F6F00`, `Sound_NoAmmo` `0x005F2070`), `DinoAudioEntry` (`DeathDropSoundDelay` `0x005F29FC`, `FootSound00`/`FootSound%02d` `0x005F2AC0`/`0x005F2AD8`, `SplashSound00`/`SplashSound%02d` `0x005F2AE8`/`0x005F2B04`, and normalized `*Sound*` groups), and `ScriptAudioConfig`.
+- Added `parseEquipAudio` and `parseDinoAudio` with `"Child:Parent"` SSS inheritance chains and bare WAV stem support (e.g. `Dinosaurs.sss` `"As-footstep-small01"`).
+- Added `bindScriptAudioCues(AudioCueTable&, const ScriptAudioConfig&)` registering deterministic `equip:<name>:use|noammo` and `dino:<name>:foot|splash|<group>` cues, plus `findMissingScriptAudioStems(cfg, bank)` for corpus validation.
+
+### 2. Build & Tests (`Native/CMakeLists.txt`, `Native/tests/audio_hud_tests.cpp`)
+- Added `audio/script_audio.cpp` to `PreyAudioHudTests`.
+- Added `testScriptAudio()` to `audio_hud_synthetic` verifying inheritance, bare/prefixed refs, `"none"` filtering, round-robin cue binding, and missing-stem reporting.
+- Added `SCRIPT_AUDIO_CORPUS` validation in `audio_hud_corpus` asserting non-empty cue bindings and zero missing WAV stems against the 118-WAV `AudioBank`.
+- Verified corpus result: `SCRIPT_AUDIO_CORPUS equip=0 dinos=12 cues=72 refs=10 missing=0` (`Equip.sss` in the verify corpus has no `Sound_Use`/`Sound_NoAmmo` entries; parser remains covered synthetically).
+
+### 3. Verification
+- Build `2060` + `2063` (`Run-AudioHud.ps1 -Action build`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly with 0 errors and 0 warnings.
+- Filtered CTest `2061` + `2064` (`-Filter audio_hud`): `3/3` passed (`100%`).
+- Full CTest `2062` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.61 sec`). The 8 failures are Python oracle scripts failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
+
 ## Implemented (Turn 6)
 
 ### 1. Weather Audio Parser & Controller (`Native/audio/weather_audio.hpp`, `Native/audio/weather_audio.cpp`)

@@ -2,6 +2,7 @@
 #include "audio/wasapi_backend.hpp"
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 #include "audio/hud_audio_bridge.hpp"
+#include "audio/script_audio.hpp"
 #include "audio/weather_audio.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
@@ -497,6 +498,38 @@ void runCorpusTests(int argc, char** argv) {
         }
         std::cout << "WEATHER_SSS_CORPUS thunder=" << weatherConfig.thunder.size()
                   << " elements=" << weatherConfig.elements.size() << "\n";
+
+        pp::audio::ScriptAudioConfig scriptCfg;
+        const auto equipPath = root / "Equip.sss";
+        if (std::filesystem::is_regular_file(equipPath)) {
+            scriptCfg.equip = pp::audio::parseEquipAudio(
+                pp::sss::parse(readTextFile(equipPath)));
+        }
+        const auto dinoPath = root / "Dinosaurs.sss";
+        if (std::filesystem::is_regular_file(dinoPath)) {
+            scriptCfg.dinos = pp::audio::parseDinoAudio(
+                pp::sss::parse(readTextFile(dinoPath)));
+        }
+        pp::audio::AudioCueTable scriptCues;
+        const std::size_t boundCount = pp::audio::bindScriptAudioCues(scriptCues, scriptCfg);
+        const auto refs = scriptCfg.allReferencedStems();
+        std::size_t missingCount = 0;
+        if (!waveRoot.empty()) {
+            const auto missing = pp::audio::findMissingScriptAudioStems(scriptCfg, bank);
+            missingCount = missing.size();
+            for (const auto& stem : missing) {
+                std::cerr << "SCRIPT_AUDIO MISSING WAV: " << stem << "\n";
+            }
+        }
+        std::cout << "SCRIPT_AUDIO_CORPUS equip=" << scriptCfg.equip.size()
+                  << " dinos=" << scriptCfg.dinos.size()
+                  << " cues=" << boundCount
+                  << " refs=" << refs.size()
+                  << " missing=" << missingCount << "\n";
+        check(!scriptCfg.dinos.empty() && boundCount > 0 && !refs.empty(),
+              "corpus Dinosaurs.sss produced non-empty script audio bindings");
+        check(missingCount == 0,
+              "all script_audio referenced WAV stems exist in corpus AudioBank");
     }
 
     if (!texRoot.empty()) {
@@ -812,6 +845,99 @@ object WeatherElementSnow:WeatherElement
     check(!tNone.ok(), "thunder suppressed below minPrecip");
 }
 
+void testScriptAudio() {
+    using namespace pp::audio;
+
+    const std::string equipSrc = R"(
+object BaseWeapon
+{
+    set Sound_NoAmmo "[Weapon:dryfire]"
+}
+object Rifle:BaseWeapon
+{
+    set Sound_Use "[Weapon:rifle_shot]"
+}
+object SilentItem
+{
+    set Sound_Use ""
+}
+)";
+    const std::string dinoSrc = R"(
+object BaseDino
+{
+    set DeathDropSoundDelay 0.75
+    set FootSound00 "[Dino:step_a]"
+    set FootSound01 "[Dino:step_b]"
+    set SplashSound00 "[Water:splash_a]"
+}
+object Raptor:BaseDino
+{
+    set PainSound00 "[Dino:raptor_pain]"
+    set DeathSound00 "[Dino:raptor_die]"
+    set UnusedSound "none"
+}
+)";
+
+    ScriptAudioConfig cfg;
+    cfg.equip = parseEquipAudio(pp::sss::parse(equipSrc));
+    cfg.dinos = parseDinoAudio(pp::sss::parse(dinoSrc));
+
+    check(cfg.equip.size() == 2, "parseEquipAudio skips empty entry and keeps BaseWeapon + Rifle");
+    const auto* rifle = cfg.findEquip("rifle");
+    check(rifle != nullptr, "findEquip is case-insensitive");
+    if (rifle) {
+        check(rifle->parentName == "BaseWeapon", "Rifle parentName is BaseWeapon");
+        check(rifle->soundUseStem == "rifle_shot", "Rifle Sound_Use stem");
+        check(rifle->soundNoAmmoStem == "dryfire", "Rifle inherits Sound_NoAmmo stem");
+    }
+
+    check(cfg.dinos.size() == 2, "parseDinoAudio keeps BaseDino + Raptor");
+    const auto* raptor = cfg.findDino("RAPTOR");
+    check(raptor != nullptr, "findDino is case-insensitive");
+    if (raptor) {
+        check(near(raptor->deathDropSoundDelaySec, 0.75f), "Raptor inherits DeathDropSoundDelay");
+        check(raptor->footSoundStems.size() == 2 &&
+                  raptor->footSoundStems[0] == "step_a" &&
+                  raptor->footSoundStems[1] == "step_b",
+              "Raptor inherits FootSound00/01");
+        check(raptor->splashSoundStems.size() == 1 && raptor->splashSoundStems[0] == "splash_a",
+              "Raptor inherits SplashSound00");
+        check(raptor->otherSoundStems.count("pain") == 1 &&
+                  raptor->otherSoundStems.at("pain")[0] == "raptor_pain",
+              "Raptor PainSound00 grouped under pain");
+        check(raptor->otherSoundStems.count("death") == 1 &&
+                  raptor->otherSoundStems.at("death")[0] == "raptor_die",
+              "Raptor DeathSound00 grouped under death");
+        check(raptor->otherSoundStems.count("unused") == 0,
+              "Raptor ignores 'none' sound value");
+    }
+
+    AudioCueTable cues;
+    const std::size_t bound = bindScriptAudioCues(cues, cfg);
+    check(bound >= 10, "bindScriptAudioCues registers equip and dino cues");
+    check(cues.nextVariant("equip:rifle:use") == "rifle_shot", "cue equip:rifle:use");
+    check(cues.nextVariant("equip:rifle:noammo") == "dryfire", "cue equip:rifle:noammo");
+    check(cues.nextVariant("dino:raptor:foot") == "step_a", "cue dino:raptor:foot #0");
+    check(cues.nextVariant("dino:raptor:foot") == "step_b", "cue dino:raptor:foot #1");
+    check(cues.nextVariant("dino:raptor:foot") == "step_a", "cue dino:raptor:foot wraps");
+    check(cues.nextVariant("dino:raptor:pain") == "raptor_pain", "cue dino:raptor:pain");
+
+    AudioBank bank;
+    for (const auto& stem : cfg.allReferencedStems()) {
+        if (stem != "raptor_die") {
+            AudioClip clip;
+            clip.stem = stem;
+            clip.formatTag = pp::kWaveFormatPcm;
+            clip.sampleRate = 44100;
+            clip.pcm.assign(64, 1000);
+            bank.addClip(std::move(clip));
+        }
+    }
+    const auto missing = findMissingScriptAudioStems(cfg, bank);
+    check(missing.size() == 1 && missing[0] == "raptor_die",
+          "findMissingScriptAudioStems reports exact missing stem");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -823,6 +949,7 @@ int main(int argc, char** argv) {
         testHudReticleCompassAndLayout();
         testHudAudioBridge();
         testWeatherAudio();
+        testScriptAudio();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
