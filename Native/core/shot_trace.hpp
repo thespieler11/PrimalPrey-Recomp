@@ -62,6 +62,87 @@ inline float scaleShotDamageByZone(float baseDamage, float damageScale = kDefaul
     return static_cast<float>(static_cast<double>(baseDamage) * scale);
 }
 
+// PrimalPrey.exe SDinosaur::vtable[27] (0x0044BA54..0x0044BF50, vt=0x005C1EA4)
+// verified constants for hit VFX scaling, damage-type fallback, actor-scale division,
+// hit-reaction threshold, and discrete foam hit counting.
+inline constexpr float kDinosaurHitVfxSmallScaleThreshold = 0.5f;   // 0x0044BA8E: fcomp [0x5c1f6c]
+inline constexpr float kDinosaurHitVfxScaleBase = 2.0f;              // 0x0044BAA6: fsubr [0x5c1630]
+inline constexpr float kDinosaurHitVfxSizeSlope = 0.15f;             // 0x0044BABD: fmul  [0x5c1f68]
+inline constexpr float kDinosaurHitVfxSizeOffset = 0.85f;            // 0x0044BAC3: fadd  [0x5c1a20]
+inline constexpr std::uint32_t kDinosaurHitVfxCooldownMs = 200u;     // 0x0044BB41: add eax, 0xc8
+inline constexpr float kDinosaurMinKnockbackDamage = 1.0f;           // 0x0044BD37: fcomp [0x5c0ee8]
+inline constexpr std::uint32_t kDinosaurDamageTypeLethal = 1u;       // 0x0044BBDA
+inline constexpr std::uint32_t kDinosaurDamageTypeTranq = 2u;        // 0x0044BE7E
+inline constexpr std::uint32_t kDinosaurDamageTypeStasis = 3u;       // 0x0044BD74
+inline constexpr std::uint32_t kDinosaurDamageTypeFoam = 4u;         // 0x0044BDF9
+
+struct DinosaurHitVfxScale {
+    float scaleA = 1.0f; // 0x0044BA65: [ebp-0x124]
+    float scaleB = 1.0f; // 0x0044BA6F: [ebp-0x128]
+};
+
+// Mirrors SDinosaur::vtable[27] (0x0044BA65..0x0044BAC9):
+// When actorScale < 0.5f, scaleA = 2.0f - actorScale and scaleB = actorScale * 0.15f + 0.85f.
+inline DinosaurHitVfxScale computeDinosaurHitVfxScale(float actorScale) noexcept {
+    DinosaurHitVfxScale out{};
+    if (std::isfinite(actorScale) && actorScale < kDinosaurHitVfxSmallScaleThreshold) {
+        out.scaleA = kDinosaurHitVfxScaleBase - actorScale;
+        out.scaleB = actorScale * kDinosaurHitVfxSizeSlope + kDinosaurHitVfxSizeOffset;
+    }
+    return out;
+}
+
+// Mirrors SDinosaur::vtable[27] (0x0044BBA2..0x0044BBD0):
+// When actor [+0x1dc] <= 0.0f, Stasis (3) and Foam (4) convert to Lethal (1).
+inline std::uint32_t resolveDinosaurEffectiveDamageType(float field1dc,
+                                                        std::uint32_t damageType) noexcept {
+    if (std::isfinite(field1dc) && field1dc <= 0.0f &&
+        (damageType == kDinosaurDamageTypeStasis || damageType == kDinosaurDamageTypeFoam)) {
+        return kDinosaurDamageTypeLethal;
+    }
+    return damageType;
+}
+
+// Mirrors SDinosaur::vtable[27] (0x0044BBE4..0x0044BBF5 for type 1, 0x0044BE88..0x0044BE99 for type 2):
+// Divides scaledDamage by actorScale (getScale(), 0x425a70). Non-finite or <= 0 actorScale returns 0.
+inline float scaleDinosaurDamageByActorScale(float scaledDamage, float actorScale) noexcept {
+    if (!std::isfinite(scaledDamage) || scaledDamage <= 0.0f ||
+        !std::isfinite(actorScale) || actorScale <= 0.0f) {
+        return 0.0f;
+    }
+    return static_cast<float>(static_cast<double>(scaledDamage) / static_cast<double>(actorScale));
+}
+
+// Mirrors SDinosaur::vtable[27] (0x0044BC1A..0x0044BC59 for type 1, 0x0044BEBD..0x0044BF1E for type 2):
+// Returns 0.0f when remaining < 1.0f or maxPoints < 1.0f, else remaining / maxPoints.
+inline float normalizeDinosaurRemainingRatio(float remaining, float maxPoints) noexcept {
+    if (!std::isfinite(remaining) || !std::isfinite(maxPoints) ||
+        remaining < 1.0f || maxPoints < 1.0f) {
+        return 0.0f;
+    }
+    return static_cast<float>(static_cast<double>(remaining) / static_cast<double>(maxPoints));
+}
+
+struct DinosaurFoamHitResult {
+    std::int32_t remainingHits = 0;
+    bool completed = false;
+};
+
+// Mirrors SDinosaur::vtable[27] (0x0044BDF6..0x0044BE76):
+// Each DmgType 4 (Foam) hit decrements [+0x390] by 1; reaching <= 0 clamps to 0 and completes foam capture.
+inline DinosaurFoamHitResult stepDinosaurFoamHitCount(std::int32_t currentHitsRemaining) noexcept {
+    DinosaurFoamHitResult out{};
+    const std::int32_t next = currentHitsRemaining - 1;
+    if (next <= 0) {
+        out.remainingHits = 0;
+        out.completed = true;
+    } else {
+        out.remainingHits = next;
+        out.completed = false;
+    }
+    return out;
+}
+
 enum class ShotTraceStatus : std::uint8_t {
     Ok = 0,
     InvalidRay = 1,

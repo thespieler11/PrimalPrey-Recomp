@@ -4350,6 +4350,60 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(session.activeRailTrails()[0].id == 1u);
     }
 
+    // 44. SDinosaur::vtable[27] (0x0044BA54..0x0044BF50) damage/VFX/foam rules & SPlayer anim table (0x004B08D8..0x004B0A54)
+    {
+        FR_REQUIRE_NEAR(pp::kDinosaurHitVfxSmallScaleThreshold, 0.5, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurHitVfxScaleBase, 2.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurHitVfxSizeSlope, 0.15, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDinosaurHitVfxSizeOffset, 0.85, 1e-6);
+        FR_REQUIRE(pp::kDinosaurHitVfxCooldownMs == 200u);
+        FR_REQUIRE_NEAR(pp::kDinosaurMinKnockbackDamage, 1.0, 1e-6);
+
+        const pp::DinosaurHitVfxScale normalVfx = pp::computeDinosaurHitVfxScale(1.0f);
+        FR_REQUIRE_NEAR(normalVfx.scaleA, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(normalVfx.scaleB, 1.0, 1e-6);
+        const pp::DinosaurHitVfxScale halfVfx = pp::computeDinosaurHitVfxScale(0.5f);
+        FR_REQUIRE_NEAR(halfVfx.scaleA, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(halfVfx.scaleB, 1.0, 1e-6);
+        const pp::DinosaurHitVfxScale smallVfx = pp::computeDinosaurHitVfxScale(0.2f);
+        FR_REQUIRE_NEAR(smallVfx.scaleA, 1.8, 1e-5);
+        FR_REQUIRE_NEAR(smallVfx.scaleB, 0.88, 1e-5);
+
+        FR_REQUIRE(pp::resolveDinosaurEffectiveDamageType(0.0f, pp::kDinosaurDamageTypeStasis) == pp::kDinosaurDamageTypeLethal);
+        FR_REQUIRE(pp::resolveDinosaurEffectiveDamageType(-1.0f, pp::kDinosaurDamageTypeFoam) == pp::kDinosaurDamageTypeLethal);
+        FR_REQUIRE(pp::resolveDinosaurEffectiveDamageType(0.0f, pp::kDinosaurDamageTypeTranq) == pp::kDinosaurDamageTypeTranq);
+        FR_REQUIRE(pp::resolveDinosaurEffectiveDamageType(1.0f, pp::kDinosaurDamageTypeStasis) == pp::kDinosaurDamageTypeStasis);
+        FR_REQUIRE(pp::resolveDinosaurEffectiveDamageType(1.0f, pp::kDinosaurDamageTypeFoam) == pp::kDinosaurDamageTypeFoam);
+
+        FR_REQUIRE_NEAR(pp::scaleDinosaurDamageByActorScale(100.0f, 2.0f), 50.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleDinosaurDamageByActorScale(100.0f, 0.5f), 200.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleDinosaurDamageByActorScale(100.0f, 0.0f), 0.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::scaleDinosaurDamageByActorScale(100.0f, std::numeric_limits<float>::quiet_NaN()), 0.0, 1e-6);
+
+        FR_REQUIRE_NEAR(pp::normalizeDinosaurRemainingRatio(75.0f, 100.0f), 0.75, 1e-5);
+        FR_REQUIRE_NEAR(pp::normalizeDinosaurRemainingRatio(0.9f, 100.0f), 0.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::normalizeDinosaurRemainingRatio(50.0f, 0.0f), 0.0, 1e-6);
+
+        const pp::DinosaurFoamHitResult f1 = pp::stepDinosaurFoamHitCount(3);
+        FR_REQUIRE(f1.remainingHits == 2 && !f1.completed);
+        const pp::DinosaurFoamHitResult f2 = pp::stepDinosaurFoamHitCount(1);
+        FR_REQUIRE(f2.remainingHits == 0 && f2.completed);
+        const pp::DinosaurFoamHitResult f3 = pp::stepDinosaurFoamHitCount(0);
+        FR_REQUIRE(f3.remainingHits == 0 && f3.completed);
+
+        FR_REQUIRE(pp::kPlayerAnimTableCount == 10u);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[0].name) == "xxx" && pp::kPlayerAnimTable[0].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[1].name) == "stand" && pp::kPlayerAnimTable[1].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[2].name) == "walk" && pp::kPlayerAnimTable[2].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[3].name) == "run" && pp::kPlayerAnimTable[3].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[4].name) == "pain1" && !pp::kPlayerAnimTable[4].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[5].name) == "pain2" && !pp::kPlayerAnimTable[5].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[6].name) == "pain3" && !pp::kPlayerAnimTable[6].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[7].name) == "death" && !pp::kPlayerAnimTable[7].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[8].name) == "death2" && !pp::kPlayerAnimTable[8].looping);
+        FR_REQUIRE(std::string_view(pp::kPlayerAnimTable[9].name) == "death3" && !pp::kPlayerAnimTable[9].looping);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

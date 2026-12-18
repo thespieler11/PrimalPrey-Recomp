@@ -92,12 +92,35 @@ inline constexpr float kPlayerHurtFlashG = 0.0f;
 inline constexpr float kPlayerHurtFlashB = 0.0f;
 inline constexpr float kPlayerHurtFlashAlpha = 0.8f;
 // Sound group & pain names from strings_gameplay.txt (lines 1064..1088, 0x005FAD90..0x005FADD0).
-// Exact slot-to-name mapping for slots 9..13 is pending SPlayer ctor (0x004B04A1) disassembly.
+// Note: 0x004B04A1 is SPlayer::~SPlayer (dtor); 0x004B06DB..0x004B0A8E initializes the 10-entry
+// animation table below ([player + 0x280]). Sound slot-to-name mapping for slots 9..13 remains pending.
 inline constexpr const char* kPlayerSoundGroup = "PlayerSounds";
 inline constexpr const char* kPlayerPainSoundNames[3] = {
     "player-pain01",
     "player-pain02",
     "player-pain03",
+};
+
+// PrimalPrey.exe SPlayer init (0x004B08D8..0x004B0A54, [player + 0x280], 10 entries x 12 bytes):
+//   entry { int32 animId = -1, const char* name, int32 looping }.
+// Slots 0..3 keep looping=1 (default from 0x004B09F1); slots 4..9 are cleared to 0 (0x004B09FB..0x004B0A54).
+struct PlayerAnimEntry {
+    const char* name = "";
+    bool looping = false;
+};
+
+inline constexpr std::size_t kPlayerAnimTableCount = 10u;
+inline constexpr PlayerAnimEntry kPlayerAnimTable[kPlayerAnimTableCount] = {
+    {"xxx",    true},  // 0x004B08D8 (0x005FAC1C)
+    {"stand",  true},  // 0x004B08EE (0x005FAC20)
+    {"walk",   true},  // 0x004B0904 (0x005FAC28)
+    {"run",    true},  // 0x004B091A (0x005FAC30)
+    {"pain1",  false}, // 0x004B0930 (0x005FAC34)
+    {"pain2",  false}, // 0x004B0946 (0x005FAC3C)
+    {"pain3",  false}, // 0x004B095C (0x005FAC44)
+    {"death",  false}, // 0x004B0972 (0x005FAC4C)
+    {"death2", false}, // 0x004B0988 (0x005FAC54)
+    {"death3", false}, // 0x004B099E (0x005FAC5C)
 };
 
 inline constexpr std::uint32_t selectPlayerHurtSoundSlot(std::uint32_t sample) noexcept {
