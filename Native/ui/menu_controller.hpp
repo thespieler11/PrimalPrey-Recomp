@@ -245,10 +245,13 @@ public:
 
     TransitionResult completeHuntAndSave(PostHuntOutcome outcome,
                                          bool unlockNextOnSuccess = false) {
+        const ScreenId cur = flow_.currentScreen();
+        const std::string missionName = outcome.missionObjectName;
         const bool succeeded = outcome.succeeded;
         const TransitionResult res =
             profile::finishHuntAndSave(store_, flow_, std::move(outcome));
         if (!res.ok) {
+            recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false, res.error);
             return res;
         }
         if (succeeded && unlockNextOnSuccess && flow_.activeProfile().has_value()) {
@@ -258,6 +261,7 @@ public:
             }
         }
         lastStatus_ = succeeded ? "Mission complete" : "Mission failed";
+        recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, true, lastStatus_);
         return TransitionResult::success();
     }
 
@@ -277,10 +281,8 @@ public:
                                     std::string_view payload = {}) {
         const ScreenId cur = flow_.currentScreen();
         const auto finish = [&](TransitionResult res) -> TransitionResult {
-            if (flowTrace_ != nullptr) {
-                flowTrace_->record(cur, flow_.currentScreen(), actionId, payload, res.ok,
-                                   res.ok ? lastStatus_ : res.error);
-            }
+            recordTrace(cur, flow_.currentScreen(), actionId, payload, res.ok,
+                        res.ok ? lastStatus_ : res.error);
             return res;
         };
 
@@ -428,6 +430,17 @@ public:
     }
 
 private:
+    void recordTrace(ScreenId from,
+                     ScreenId to,
+                     std::string_view actionId,
+                     std::string_view payload,
+                     bool ok,
+                     std::string_view message) const {
+        if (flowTrace_ != nullptr) {
+            flowTrace_->record(from, to, actionId, payload, ok, message);
+        }
+    }
+
     const profile::SandboxProfileStore& store_;
     const CareerCatalog& catalog_;
     const DinopediaCatalog* dinopedia_ = nullptr;

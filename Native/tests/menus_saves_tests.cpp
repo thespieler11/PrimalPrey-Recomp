@@ -71,12 +71,34 @@ void testSandboxSafety() {
     expectThrow([] { SandboxRoot::fromPath("C:\\temp\\..\\temp"); }, "parent traversal must fail");
     expectThrow([] { SandboxRoot::fromPath("C:\\Users\\x\\AppData\\Roaming\\PrimalPrey"); },
                 "AppData path must fail");
+    expectThrow([] { SandboxRoot::fromPath("C:\\Users\\x\\AppData"); },
+                "trailing AppData path must fail");
+    expectThrow([] { SandboxRoot::fromPath("C:\\Users\\x\\AppData\\Local\\Temp\\AppData\\Roaming\\PP"); },
+                "AppData/Roaming even under Temp must fail");
     expectThrow([] { SandboxRoot::fromPath("C:\\GameVault\\Primal Prey"); },
                 "GameVault path must fail");
+    expectThrow([] { SandboxRoot::fromPath("h:/gamevault/primalprey/saves"); },
+                "mixed-case forward-slash GameVault path must fail");
     expectThrow([] { SandboxRoot::fromPath("%APPDATA%\\PrimalPrey"); },
                 "unexpanded %APPDATA% must fail");
     expectThrow([] { SandboxRoot::fromPath("%LOCALAPPDATA%\\PrimalPrey"); },
                 "unexpanded %LOCALAPPDATA% must fail");
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+    if (const char* appData = std::getenv("APPDATA"); appData != nullptr && appData[0] != '\0') {
+        expectThrow([&] { SandboxRoot::fromPath(std::filesystem::path(appData) / "PrimalPreySandbox"); },
+                    "expanded APPDATA path must fail");
+    }
+    if (const char* localAppData = std::getenv("LOCALAPPDATA");
+        localAppData != nullptr && localAppData[0] != '\0') {
+        expectThrow([&] { SandboxRoot::fromPath(std::filesystem::path(localAppData) / "PrimalPreySandbox"); },
+                    "expanded LOCALAPPDATA path must fail");
+    }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
     expectThrow([] { SandboxRoot::validateComponent(""); }, "empty component must fail");
     expectThrow([] { SandboxRoot::validateComponent("."); }, "dot component must fail");
@@ -676,6 +698,76 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(validCount == catalog.contracts.size(), "all corpus mission descriptors are valid");
     pp::require(timeFormattedCount > 0u, "corpus has missions with HH:MM timeOfDay");
     pp::require(trophyHuntCount > 0u, "corpus has trophy hunt missions");
+
+    // End-to-end MenuController + ScreenFlowTrace smoke test against corpus scripts.
+    ScopedTempDir corpusTmp("corpus_flow_trace");
+    const auto corpusRoot = pp::profile::SandboxRoot::fromPath(corpusTmp.dir);
+    pp::profile::SandboxProfileStore corpusStore(corpusRoot);
+    ScreenFlowTrace corpusTrace;
+    MenuController corpusCtrl(corpusStore, catalog, &dinos, true);
+    corpusCtrl.setFlowTrace(&corpusTrace);
+
+    pp::require(corpusCtrl.dispatchAction("profiles").ok &&
+                    corpusCtrl.currentScreen() == ScreenId::ProfileSelect,
+                "corpus trace: MainMenu -> ProfileSelect");
+    pp::require(corpusCtrl.dispatchAction("create", "TraceHunter").ok,
+                "corpus trace: create TraceHunter");
+    pp::require(corpusCtrl.dispatchAction("continue").ok &&
+                    corpusCtrl.currentScreen() == ScreenId::ContractSelect,
+                "corpus trace: ProfileSelect -> ContractSelect");
+    pp::require(corpusCtrl.dispatchAction("select_contract", "Mission11").ok,
+                "corpus trace: select Mission11");
+    pp::require(corpusCtrl.dispatchAction("loadout").ok &&
+                    corpusCtrl.currentScreen() == ScreenId::LoadoutStore,
+                "corpus trace: ContractSelect -> LoadoutStore");
+    pp::require(corpusCtrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars", true).ok,
+                "corpus trace: purchase & equip Binoculars");
+    pp::require(corpusCtrl.dispatchAction("briefing").ok &&
+                    corpusCtrl.currentScreen() == ScreenId::HuntBriefing,
+                "corpus trace: LoadoutStore -> HuntBriefing");
+    const auto corpusLaunch = corpusCtrl.buildLaunchDescriptor();
+    pp::require(corpusLaunch.has_value() && corpusLaunch->isValid() &&
+                    corpusLaunch->contractObjectName == "Mission11",
+                "corpus trace: launch descriptor valid");
+    pp::require(corpusCtrl.dispatchAction("launch").ok &&
+                    corpusCtrl.currentScreen() == ScreenId::Loading,
+                "corpus trace: HuntBriefing -> Loading");
+    pp::require(corpusCtrl.flow().transitionTo(ScreenId::InHunt).ok,
+                "corpus trace: Loading -> InHunt");
+
+    PostHuntOutcome corpusOutcome;
+    corpusOutcome.succeeded = true;
+    corpusOutcome.missionObjectName = "Mission11";
+    corpusOutcome.prizeMoney = m11->rewardCredits;
+    corpusOutcome.elapsedSeconds = 90;
+    corpusOutcome.trophy = TrophyRecord{"Gastonia", "female", 2100, m11->mapName, m11->displayName};
+    pp::require(corpusCtrl.completeHuntAndSave(corpusOutcome, true).ok &&
+                    corpusCtrl.currentScreen() == ScreenId::PostHuntSummary,
+                "corpus trace: completeHuntAndSave -> PostHuntSummary");
+    pp::require(corpusCtrl.dispatchAction("trophy_room").ok &&
+                    corpusCtrl.currentScreen() == ScreenId::TrophyRoom,
+                "corpus trace: PostHuntSummary -> TrophyRoom");
+
+    pp::require(corpusTrace.failureCount() == 0u, "corpus trace has zero failures");
+    const std::string corpusTranscript = corpusTrace.formatTranscript();
+    pp::require(corpusTranscript.find("mainmenu --[profiles]--> create_hunter [OK]") != std::string::npos,
+                "corpus transcript has mainmenu -> create_hunter");
+    pp::require(corpusTranscript.find("create_hunter --[continue]--> mission_select [OK]") != std::string::npos,
+                "corpus transcript has create_hunter -> mission_select");
+    pp::require(corpusTranscript.find("mission_select --[loadout]--> loadout_store [OK]") != std::string::npos,
+                "corpus transcript has mission_select -> loadout_store");
+    pp::require(corpusTranscript.find("loadout_store --[briefing]--> missionstartdialog [OK]") != std::string::npos,
+                "corpus transcript has loadout_store -> missionstartdialog");
+    pp::require(corpusTranscript.find("missionstartdialog --[launch]--> loading_screen [OK]") != std::string::npos,
+                "corpus transcript has missionstartdialog -> loading_screen");
+    pp::require(corpusTranscript.find("complete_hunt") != std::string::npos &&
+                    corpusTranscript.find("missioncompletedialog --[trophy_room]--> trophy_gallery [OK]") != std::string::npos,
+                "corpus transcript has complete_hunt -> trophy_gallery");
+
+    const auto traceReloaded = pp::profile::loadProfileState(corpusStore, "TraceHunter");
+    pp::require(traceReloaded.has_value() && traceReloaded->trophies.size() == 1u &&
+                    traceReloaded->equippedEquipmentIds.count("Binoculars") == 1u,
+                "corpus trace hunter persisted to sandbox");
 }
 
 void testMenuControllerAndSettings() {
@@ -1251,6 +1343,58 @@ void testFlowTraceAndResetFilters() {
                 "trace clear resets entries");
 }
 
+void testTrophyTieAndInfoCardFormatting() {
+    using namespace pp::ui;
+
+    const std::vector<TrophyRecord> trophies = {
+        {"Gastonia", "male", 2400, "cretaceous11.zon", "First Tie"},
+        {"Gastonia", "", 2400, "cretaceous12.zon", "Second Tie"},
+        {"Gastonia", "female", 1800, "cretaceous13.zon", "Lighter"},
+    };
+    const auto gallery = TrophyRoomGallery::build(trophies);
+    pp::require(gallery.totalCount() == 3u && gallery.speciesCount() == 1u,
+                "tie gallery counts 3 trophies and 1 species");
+
+    const auto bests = gallery.personalBests();
+    pp::require(bests.size() == 1u && bests[0]->slotIndex == 0u,
+                "multi-trophy species tie awards personal best to first slot only");
+
+    const auto sorted = gallery.sortedSigns(TrophySortOrder::WeightDescending);
+    pp::require(sorted.size() == 3u &&
+                    sorted[0]->slotIndex == 0u &&
+                    sorted[1]->slotIndex == 1u &&
+                    sorted[2]->slotIndex == 2u,
+                "WeightDescending breaks equal-weight ties by slotIndex ascending");
+
+    const auto card0 = gallery.buildInfoCard(0);
+    const auto card1 = gallery.buildInfoCard(1);
+    pp::require(card0.has_value() && card1.has_value(), "tie info cards present");
+    pp::require(card0->isPersonalBest && card0->title == "Gastonia (Personal Best)",
+                "card0 marked Personal Best");
+    pp::require(!card1->isPersonalBest && card1->title == "Gastonia",
+                "card1 not marked Personal Best");
+    pp::require(card1->sexLabel == "unknown", "empty sex defaults to unknown");
+
+    const std::string text0 = card0->formatText();
+    pp::require(text0.find("Gastonia (Personal Best)\n") == 0u &&
+                    text0.find("Actor: Trophy-Gastonia-0\n") != std::string::npos &&
+                    text0.find("Sign: ssm:trophy_sign_gastonia\n") != std::string::npos &&
+                    text0.find("Weight: 2400 lbs\n") != std::string::npos &&
+                    text0.find("Sex: male\n") != std::string::npos &&
+                    text0.find("Mission: First Tie\n") != std::string::npos &&
+                    text0.find("Zone: cretaceous11.zon\n") != std::string::npos,
+                "card0 formatText contains all expected fields");
+
+    const std::string exported = gallery.exportInfoText(TrophySortOrder::WeightDescending, "gastonia");
+    const std::size_t posFirst = exported.find("First Tie");
+    const std::size_t posSecond = exported.find("Second Tie");
+    const std::size_t posLighter = exported.find("Lighter");
+    pp::require(posFirst != std::string::npos && posSecond != std::string::npos &&
+                    posLighter != std::string::npos &&
+                    posFirst < posSecond && posSecond < posLighter,
+                "exportInfoText preserves deterministic tie ordering");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1286,6 +1430,7 @@ int main(int argc, char** argv) {
         testMenuControllerEdgeCasesAndStoreDiagnostics();
         testDinopediaFilterAndSessionBridge();
         testFlowTraceAndResetFilters();
+        testTrophyTieAndInfoCardFormatting();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
