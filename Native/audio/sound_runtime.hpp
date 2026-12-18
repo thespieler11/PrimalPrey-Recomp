@@ -16,6 +16,20 @@
 
 namespace pp::audio {
 
+// Engine sound console commands and status messages from PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) strings_gameplay.txt:
+inline constexpr std::string_view kCmdStopSound = "stopsound";           // 0x005F3C1C
+inline constexpr std::string_view kCmdAmbiSounds = "ambisounds";         // 0x005F36BC
+inline constexpr std::string_view kMsgSound3DOn = "Set 3D sound buffers on.";   // 0x005F94BC
+inline constexpr std::string_view kMsgSound3DOff = "Set 3D sound buffers off."; // 0x005F9528
+inline constexpr std::string_view kMsgSoundOn = "Set sound on.";                // 0x005F9594
+inline constexpr std::string_view kMsgSoundOff = "Set sound off.";              // 0x005F95F4
+inline constexpr std::string_view kMsgStopDisabled = "[SSound::Stop] : Sound is disabled."; // 0x005FBE28
+inline constexpr std::string_view kMsgStopNoSounds = "[SSound::Stop] : No sounds playing."; // 0x005FBE50
+inline constexpr std::string_view kMsgPlayDisabled = "[SSound::Play] : Sound is disabled."; // 0x005FBF18
+inline constexpr std::string_view kMsgListener3DDisabled =
+    "[SSound::_Create3DListener] : 3D Sound is disabled."; // 0x005FBF54
+
 struct SoundRuntimeStats {
     std::size_t updateCalls = 0;
     std::size_t dispatchedHudEvents = 0;
@@ -97,6 +111,34 @@ public:
     std::string formatSoundStatus() const;
     std::string formatSoundEmitters() const;
 
+    // Runtime sound toggles matching PrimalPrey.exe console messages:
+    // - "Set sound on." / "Set sound off." (VAs 0x005F9594, 0x005F95F4)
+    // - "Set 3D sound buffers on." / "Set 3D sound buffers off." (VAs 0x005F94BC, 0x005F9528)
+    // - "ambisounds" (VA 0x005F36BC)
+    void setSoundEnabled(bool enabled) noexcept;
+    bool soundEnabled() const noexcept { return soundEnabled_; }
+
+    void setSound3DEnabled(bool enabled) noexcept { sound3DEnabled_ = enabled; }
+    bool sound3DEnabled() const noexcept { return sound3DEnabled_; }
+
+    void setAmbientSoundsEnabled(bool enabled) noexcept;
+    bool ambientSoundsEnabled() const noexcept { return ambientSoundsEnabled_; }
+
+    // Stops all active voices, emitters, weather/callbox loops, and scheduled
+    // one-shots ("stopsound", VA 0x005F3C1C). Returns the number of voices
+    // stopped (0 if sound is disabled or nothing was playing).
+    std::size_t stopAllSounds(std::string* outMessage = nullptr) noexcept;
+
+    // Unified console command dispatcher handling:
+    //   "SHOW" / "SOUND SHOW"
+    //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
+    //   "stopsound" / "SOUND STOP"
+    //   "[set] sound <0|1|on|off>"
+    //   "[set] sound3d <0|1|on|off>" / "[set] 3dsound <0|1|on|off>"
+    //   "[set] ambisounds <0|1|on|off>"
+    // and delegating music/bus/duck commands to AudioBusController.
+    bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
+
     // Weather ambient loop & thunder helpers (using current listener/area limits).
     bool setWeather(std::string_view elementName, float elementCount);
     float updateWeatherIntensity(float elementCount, SoftwareAudioMixer* mixer = nullptr) noexcept;
@@ -171,6 +213,9 @@ private:
     SoundRuntimeStats stats_{};
     std::size_t boundScriptCues_ = 0;
     std::size_t boundProjectileCues_ = 0;
+    bool soundEnabled_ = true;
+    bool sound3DEnabled_ = true;
+    bool ambientSoundsEnabled_ = true;
 };
 
 } // namespace pp::audio

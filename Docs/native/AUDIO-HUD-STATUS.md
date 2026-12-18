@@ -383,3 +383,27 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2160` (`Run-AudioHud.ps1 -Action build -Num 2160`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.16s` with 0 errors and 0 warnings.
 - Filtered CTest `2161` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
 - Full CTest `2162` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.83 sec`). The 8 failures are unrelated Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).
+
+## Implemented (Turn 19)
+
+### 1. `SoundRuntime` Engine Toggles & Console Dispatcher (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants:
+  - `kCmdStopSound = "stopsound"` (`0x005F3C1C`), `kCmdAmbiSounds = "ambisounds"` (`0x005F36BC`)
+  - `kMsgSound3DOn = "Set 3D sound buffers on."` (`0x005F94BC`), `kMsgSound3DOff = "Set 3D sound buffers off."` (`0x005F9528`)
+  - `kMsgSoundOn = "Set sound on."` (`0x005F9594`), `kMsgSoundOff = "Set sound off."` (`0x005F95F4`)
+  - `kMsgStopDisabled = "[SSound::Stop] : Sound is disabled."` (`0x005FBE28`), `kMsgStopNoSounds = "[SSound::Stop] : No sounds playing."` (`0x005FBE50`)
+  - `kMsgPlayDisabled = "[SSound::Play] : Sound is disabled."` (`0x005FBF18`), `kMsgListener3DDisabled = "[SSound::_Create3DListener] : 3D Sound is disabled."` (`0x005FBF54`)
+- Added runtime toggles (`setSoundEnabled` / `soundEnabled`, `setSound3DEnabled` / `sound3DEnabled`, `setAmbientSoundsEnabled` / `ambientSoundsEnabled`) and `stopAllSounds(std::string*)`.
+  - Disabling sound stops active voices/loops/emitters, clears scheduled one-shots, and suppresses new playback across `update()`, `setWeather()`, `triggerThunder()`, `playDinoCueAt()`, `playProjectileImpactAt()`, `scheduleDinoDeathDrop()`, and `dispatchCallBoxEvents()`.
+  - Disabling 3D sound forces `params.positional = false` in `scaleParams()`.
+  - Disabling ambient sounds stops and suppresses `AmbientEmitter` playback while leaving SFX/UI active.
+- Added unified `executeConsoleCommand()` handling `SHOW` / `SOUND SHOW`, `SHOWEMITTER` / `SOUND SHOWEMITTER`, `stopsound` / `SOUND STOP`, `[set] sound`, `[set] sound3d` / `[set] 3dsound`, `[set] ambisounds`, and delegating music/bus/duck commands to `AudioBusController`.
+- Added `snd=`, `3d=`, and `ambi=` fields to `formatSoundStatus()` and restored all three flags to `true` in `SoundRuntime::reset()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testSoundRuntimeConsoleAndToggles()` covering idle/disabled/active `stopsound`, `set sound3d 0|1` centered stereo fallback, `ambisounds 0|1` keeping SFX playable, `sound 0|1` playback suppression, `SOUND SHOW` / `SHOWEMITTER`, delegated `set interfacemusic 0`, and `SoundRuntime::reset()`.
+
+## Verification (Turn 19)
+- Build `2171` (`Run-AudioHud.ps1 -Action build -Num 2171`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.55s` with 0 errors and 0 warnings (after adding `using namespace pp::audio; using namespace pp::hud;` to `testSoundRuntimeConsoleAndToggles()` following `2170`).
+- Filtered CTest `2172` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
+- Full CTest `2173` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.32 sec`). The 8 failures are unrelated Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).

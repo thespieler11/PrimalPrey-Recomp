@@ -3,6 +3,7 @@
 #include "core/sss.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <exception>
 #include <fstream>
 #include <iomanip>
@@ -11,6 +12,45 @@
 namespace pp::audio {
 
 namespace {
+
+std::string toLowerAscii(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+std::vector<std::string> tokenizeAscii(std::string_view sv) {
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    while (i < sv.size()) {
+        while (i < sv.size() && std::isspace(static_cast<unsigned char>(sv[i]))) {
+            ++i;
+        }
+        const std::size_t start = i;
+        while (i < sv.size() && !std::isspace(static_cast<unsigned char>(sv[i]))) {
+            ++i;
+        }
+        if (i > start) {
+            tokens.push_back(toLowerAscii(sv.substr(start, i - start)));
+        }
+    }
+    return tokens;
+}
+
+bool parseBoolToken(std::string_view tok, bool& outValue) noexcept {
+    if (tok == "1" || tok == "on" || tok == "true") {
+        outValue = true;
+        return true;
+    }
+    if (tok == "0" || tok == "off" || tok == "false") {
+        outValue = false;
+        return true;
+    }
+    return false;
+}
 
 bool readTextFile(const std::filesystem::path& path, std::string& out) {
     std::ifstream in(path, std::ios::binary);
@@ -104,6 +144,9 @@ void SoundRuntime::populateDefaultCues() {
 
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
                                               AudioBus bus) const noexcept {
+    if (!sound3DEnabled_) {
+        params.positional = false;
+    }
     return buses_.applyBusGain(bus, applyAreaSoundLimitation(params, areaLimits_));
 }
 
@@ -119,6 +162,12 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
     backend_.setListener(listener_);
 
     std::vector<CuePlayResult> results;
+    if (!soundEnabled_) {
+        stats_.activeVoices = backend_.activeVoiceCount();
+        stats_.pendingScheduled = scheduler_.pendingCount();
+        stats_.activeEmitters = 0;
+        return results;
+    }
 
     // Edge-detect HUD events, then play with AreaLimitations soundPct & bus scaling.
     const auto events = hudDispatcher_.diff(snapshot, triggers);
@@ -183,7 +232,7 @@ void SoundRuntime::updateEmitters(double dtSec,
 
         const bool inRange = !scaled.positional ||
                              (scaled.maxDistance > 0.0f && em.lastGains.distance < scaled.maxDistance);
-        const bool audible = em.active && inRange && scaled.baseGain > 0.0f;
+        const bool audible = ambientSoundsEnabled_ && em.active && inRange && scaled.baseGain > 0.0f;
 
         if (!audible) {
             if (em.activeVoice != kInvalidVoice) {
@@ -324,8 +373,132 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " em_plays=" << stats_.emitterPlays
        << " thunder=" << stats_.playedThunder
        << " imus=" << (buses_.interfaceMusicEnabled() ? 1 : 0)
-       << " duck=" << buses_.currentDuckGain();
+       << " duck=" << buses_.currentDuckGain()
+       << " snd=" << (soundEnabled_ ? 1 : 0)
+       << " 3d=" << (sound3DEnabled_ ? 1 : 0)
+       << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0);
     return ss.str();
+}
+
+void SoundRuntime::setSoundEnabled(bool enabled) noexcept {
+    if (soundEnabled_ == enabled) {
+        return;
+    }
+    soundEnabled_ = enabled;
+    if (!enabled) {
+        scheduler_.clear();
+        weather_.stopLoop(backend_);
+        stopCallBoxLoop();
+        stopAllEmitters();
+        backend_.stopAll();
+        stats_.activeVoices = backend_.activeVoiceCount();
+        stats_.pendingScheduled = scheduler_.pendingCount();
+    }
+}
+
+void SoundRuntime::setAmbientSoundsEnabled(bool enabled) noexcept {
+    ambientSoundsEnabled_ = enabled;
+    if (!enabled) {
+        stopAllEmitters();
+        stats_.activeVoices = backend_.activeVoiceCount();
+    }
+}
+
+std::size_t SoundRuntime::stopAllSounds(std::string* outMessage) noexcept {
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgStopDisabled);
+        }
+        return 0;
+    }
+
+    const std::size_t voicesBefore = backend_.activeVoiceCount();
+    const std::size_t pendingBefore = scheduler_.pendingCount();
+    if (voicesBefore == 0 && pendingBefore == 0 && callBoxLoopVoice_ == kInvalidVoice) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgStopNoSounds);
+        }
+        return 0;
+    }
+
+    scheduler_.clear();
+    weather_.stopLoop(backend_);
+    stopCallBoxLoop();
+    stopAllEmitters();
+    backend_.stopAll();
+    stats_.activeVoices = backend_.activeVoiceCount();
+    stats_.pendingScheduled = scheduler_.pendingCount();
+
+    if (outMessage) {
+        *outMessage = "Stopping " + std::to_string(voicesBefore) + " sound(s).";
+    }
+    return voicesBefore;
+}
+
+bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
+    const auto tokens = tokenizeAscii(command);
+    if (tokens.empty()) {
+        return false;
+    }
+
+    if (tokens.size() == 1 && tokens[0] == "show") {
+        if (outMessage) *outMessage = formatSoundStatus();
+        return true;
+    }
+    if (tokens.size() == 1 && tokens[0] == "showemitter") {
+        if (outMessage) *outMessage = formatSoundEmitters();
+        return true;
+    }
+    if (tokens.size() == 1 && tokens[0] == kCmdStopSound) {
+        stopAllSounds(outMessage);
+        return true;
+    }
+
+    if (tokens[0] == "sound") {
+        if (tokens.size() == 2 && tokens[1] == "show") {
+            if (outMessage) *outMessage = formatSoundStatus();
+            return true;
+        }
+        if (tokens.size() == 2 && tokens[1] == "showemitter") {
+            if (outMessage) *outMessage = formatSoundEmitters();
+            return true;
+        }
+        if (tokens.size() == 2 && tokens[1] == "stop") {
+            stopAllSounds(outMessage);
+            return true;
+        }
+    }
+
+    std::size_t varIdx = (tokens[0] == "set" && tokens.size() >= 3) ? 1 : 0;
+    if (tokens.size() == varIdx + 2) {
+        const std::string_view var = tokens[varIdx];
+        const std::string_view valTok = tokens[varIdx + 1];
+        bool flag = false;
+
+        if (var == "sound" && parseBoolToken(valTok, flag)) {
+            setSoundEnabled(flag);
+            if (outMessage) {
+                *outMessage = std::string(flag ? kMsgSoundOn : kMsgSoundOff);
+            }
+            return true;
+        }
+        if ((var == "sound3d" || var == "3dsound") && parseBoolToken(valTok, flag)) {
+            setSound3DEnabled(flag);
+            if (outMessage) {
+                *outMessage = std::string(flag ? kMsgSound3DOn : kMsgSound3DOff);
+            }
+            return true;
+        }
+        if (var == kCmdAmbiSounds && parseBoolToken(valTok, flag)) {
+            setAmbientSoundsEnabled(flag);
+            if (outMessage) {
+                *outMessage = flag ? "Ambient sounds enabled." : "Ambient sounds disabled.";
+            }
+            return true;
+        }
+    }
+
+    return buses_.executeCommand(command, outMessage);
 }
 
 std::string SoundRuntime::formatSoundEmitters() const {
@@ -350,6 +523,9 @@ std::string SoundRuntime::formatSoundEmitters() const {
 }
 
 bool SoundRuntime::setWeather(std::string_view elementName, float elementCount) {
+    if (!soundEnabled_) {
+        return false;
+    }
     const bool ok = weather_.setActiveElement(backend_, bank_, elementName, elementCount);
     stats_.activeVoices = backend_.activeVoiceCount();
     return ok;
@@ -367,6 +543,9 @@ void SoundRuntime::stopWeather() noexcept {
 
 CuePlayResult SoundRuntime::triggerThunder(float precipLevel,
                                            const SpatialSoundParams& params) {
+    if (!soundEnabled_) {
+        return {};
+    }
     CuePlayResult res = weather_.triggerThunder(
         backend_, bank_, precipLevel, listener_, scaleParams(params, AudioBus::Ambient));
     if (res.ok()) {
@@ -380,6 +559,9 @@ CuePlayResult SoundRuntime::playDinoCueAt(std::string_view dinoName,
                                           DinoCueKind kind,
                                           const SpatialSoundParams& params,
                                           std::size_t fallbackVariantIndex) {
+    if (!soundEnabled_) {
+        return {};
+    }
     CuePlayResult res = playDinoCue(
         backend_, bank_, cues_, dinoName, kind, listener_, scaleParams(params), fallbackVariantIndex);
     if (res.ok()) {
@@ -392,6 +574,9 @@ CuePlayResult SoundRuntime::playDinoCueAt(std::string_view dinoName,
 CuePlayResult SoundRuntime::playProjectileImpactAt(std::string_view schemeName,
                                                    std::string_view material,
                                                    const SpatialSoundParams& params) {
+    if (!soundEnabled_) {
+        return {};
+    }
     CuePlayResult res = playProjectileImpact(
         backend_, bank_, cues_, schemeName, material, listener_, scaleParams(params));
     if (res.ok()) {
@@ -404,6 +589,9 @@ CuePlayResult SoundRuntime::playProjectileImpactAt(std::string_view schemeName,
 void SoundRuntime::scheduleDinoDeathDrop(std::string_view dinoName,
                                          const SpatialSoundParams& params,
                                          std::size_t fallbackVariantIndex) {
+    if (!soundEnabled_) {
+        return;
+    }
     scheduler_.scheduleDinoDeathDrop(
         scriptConfig_, dinoName, scaleParams(params), fallbackVariantIndex);
     stats_.pendingScheduled = scheduler_.pendingCount();
@@ -415,7 +603,7 @@ std::vector<CuePlayResult> SoundRuntime::dispatchCallBox(pp::hud::CallBoxState& 
 
 std::vector<CuePlayResult> SoundRuntime::dispatchCallBoxEvents(
     const std::vector<pp::hud::CallBoxAudioEvent>& events) {
-    if (events.empty()) {
+    if (events.empty() || !soundEnabled_) {
         return {};
     }
     const float areaScale = areaLimits_.valid
@@ -451,6 +639,9 @@ void SoundRuntime::reset() noexcept {
     areaLimits_ = {};
     listener_ = {};
     buses_.reset();
+    soundEnabled_ = true;
+    sound3DEnabled_ = true;
+    ambientSoundsEnabled_ = true;
     stats_ = {};
 }
 

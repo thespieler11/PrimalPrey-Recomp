@@ -2099,6 +2099,96 @@ void testAudioBusController() {
           "SoundRuntime::reset restores AudioBusController defaults");
 }
 
+void testSoundRuntimeConsoleAndToggles() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime runtime(mixer);
+    runtime.bank().addClip(makeConstClip("wind_loop", 22050, 256, 4000));
+    runtime.bank().addClip(makeConstClip("trex_roar", 22050, 128, 6000));
+    runtime.populateDefaultCues();
+    runtime.cues().bind("trex:vocal", {"trex_roar"});
+
+    AmbientEmitter em{};
+    em.id = "camp_wind";
+    em.cueOrStem = "wind_loop";
+    em.params.positional = true;
+    em.params.position = {10.0f, 0.0f, 0.0f};
+    em.params.minDistance = 2.0f;
+    em.params.maxDistance = 50.0f;
+    em.params.baseGain = 1.0f;
+    em.params.loop = true;
+    check(runtime.addEmitter(em), "add emitter for console toggle test");
+
+    HudSnapshot snap{};
+    std::string msg;
+
+    // stopsound when nothing is playing.
+    check(runtime.executeConsoleCommand(kCmdStopSound, &msg) && msg == kMsgStopNoSounds,
+          "stopsound reports no sounds playing when idle");
+
+    // 3D off forces centered non-positional playback.
+    check(runtime.executeConsoleCommand("set sound3d 0", &msg) && msg == kMsgSound3DOff &&
+              !runtime.sound3DEnabled(),
+          "set sound3d 0 disables 3D sound buffers");
+    auto res = runtime.update(snap, 0.016, {}, 0.0f, &mixer);
+    check(res.size() == 1 && res[0].ok() &&
+              near(res[0].gains.leftGain, res[0].gains.rightGain, 1e-4f),
+          "3D disabled produces centered stereo gains for offset emitter");
+    check(runtime.executeConsoleCommand("sound3d 1", &msg) && msg == kMsgSound3DOn &&
+              runtime.sound3DEnabled(),
+          "sound3d 1 re-enables 3D sound buffers");
+
+    // ambisounds 0 stops emitters while keeping SFX playable.
+    check(runtime.executeConsoleCommand("ambisounds 0", &msg) &&
+              !runtime.ambientSoundsEnabled() && runtime.stats().activeEmitters == 0 &&
+              mixer.activeVoiceCount() == 0,
+          "ambisounds 0 stops active ambient emitters");
+    auto sfx = runtime.playDinoCueAt("trex", DinoCueKind::Vocal, SpatialSoundParams{});
+    check(sfx.ok() && mixer.activeVoiceCount() == 1,
+          "SFX still plays when ambisounds is disabled");
+    check(runtime.executeConsoleCommand("ambisounds 1", &msg) &&
+              runtime.ambientSoundsEnabled(),
+          "ambisounds 1 re-enables ambient emitters");
+
+    // stopsound stops active voices.
+    check(runtime.executeConsoleCommand(kCmdStopSound, &msg) &&
+              mixer.activeVoiceCount() == 0,
+          "stopsound halts active voices");
+
+    // sound 0 stops and suppresses all playback.
+    check(runtime.executeConsoleCommand("sound 0", &msg) && msg == kMsgSoundOff &&
+              !runtime.soundEnabled(),
+          "sound 0 disables sound runtime");
+    check(runtime.executeConsoleCommand(kCmdStopSound, &msg) && msg == kMsgStopDisabled,
+          "stopsound reports disabled message when sound is off");
+    check(!runtime.playDinoCueAt("trex", DinoCueKind::Vocal, SpatialSoundParams{}).ok() &&
+              runtime.update(snap, 0.016, {}, 0.0f, &mixer).empty() &&
+              mixer.activeVoiceCount() == 0,
+          "sound disabled suppresses dino cues and emitter updates");
+
+    // SHOW / SHOWEMITTER / delegated bus command.
+    check(runtime.executeConsoleCommand("SOUND SHOW", &msg) &&
+              msg.find("snd=0") != std::string::npos &&
+              msg.find("3d=1") != std::string::npos &&
+              msg.find("ambi=1") != std::string::npos,
+          "SOUND SHOW reports snd, 3d, and ambi flags");
+    check(runtime.executeConsoleCommand("SHOWEMITTER", &msg) &&
+              msg.find("camp_wind") != std::string::npos,
+          "SHOWEMITTER lists registered emitter");
+    check(runtime.executeConsoleCommand(kCmdSetInterfaceMusicOff, &msg) &&
+              !runtime.buses().interfaceMusicEnabled(),
+          "SoundRuntime delegates interfacemusic command to AudioBusController");
+    check(runtime.executeConsoleCommand("sound 1", &msg) && msg == kMsgSoundOn &&
+              runtime.soundEnabled(),
+          "sound 1 re-enables sound runtime");
+
+    runtime.reset();
+    check(runtime.soundEnabled() && runtime.sound3DEnabled() &&
+              runtime.ambientSoundsEnabled(),
+          "SoundRuntime::reset restores sound/3D/ambient flags");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -2120,6 +2210,7 @@ int main(int argc, char** argv) {
         testHudCallBox();
         testCallBoxAudioBridge();
         testAudioBusController();
+        testSoundRuntimeConsoleAndToggles();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
