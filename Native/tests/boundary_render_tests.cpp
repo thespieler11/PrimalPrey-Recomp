@@ -6104,6 +6104,381 @@ void testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(WarpHarness& harne
     }
 }
 
+void testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp(WarpHarness& harness) {
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const pp::FogParams noFog{};
+
+    auto blendOverRgb = [](const Rgb8& src, std::uint8_t srcAlpha, const Rgb8& dst) noexcept -> Rgb8 {
+        const float a = static_cast<float>(srcAlpha) / 255.f;
+        Rgb8 out{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const float blended =
+                static_cast<float>(src[c]) * a + static_cast<float>(dst[c]) * (1.f - a);
+            out[c] = static_cast<std::uint8_t>(std::lround(std::clamp(blended, 0.f, 255.f)));
+        }
+        return out;
+    };
+
+    auto makeTwoQuadTransparentBatch = [&](pp::BatchSourceKind source,
+                                           float zFirst,
+                                           const Rgb8& rgbFirst,
+                                           float zSecond,
+                                           const Rgb8& rgbSecond,
+                                           float halfX,
+                                           float minY,
+                                           float maxY,
+                                           std::uint8_t alphaByte,
+                                           const pp::Matrix& viewProjection) {
+        pp::DrawBatch batch{};
+        batch.source = source;
+        batch.texture = pp::TextureRef{1u, true, "synthetic_model_alpha"};
+        batch.world = pp::identityMatrix();
+        batch.viewProjection = viewProjection;
+        batch.fog = noFog;
+
+        batch.state.addressU = pp::AddressMode::Clamp;
+        batch.state.addressV = pp::AddressMode::Clamp;
+        batch.state.filter = pp::FilterMode::Point;
+        batch.state.alpha = pp::AlphaMode::AlphaBlend;
+        batch.state.depth = pp::DepthMode::ReadOnly;
+        batch.state.cull = pp::CullMode::None;
+        batch.state.frontCounterClockwise = false;
+        batch.state.colorOrder = pp::ColorChannelOrder::Rgb;
+        batch.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+        auto appendQuad = [&](float z, const Rgb8& rgb) {
+            const std::uint32_t base = static_cast<std::uint32_t>(batch.vertices.size());
+            const std::array<pp::Point, 4> corners{{
+                {-halfX, minY, z},
+                {+halfX, minY, z},
+                {+halfX, maxY, z},
+                {-halfX, maxY, z},
+            }};
+            const std::array<std::array<float, 2>, 4> uvs{{
+                {0.f, 1.f},
+                {1.f, 1.f},
+                {1.f, 0.f},
+                {0.f, 0.f},
+            }};
+            for (std::size_t i = 0u; i < 4u; ++i) {
+                pp::SceneVertex v{};
+                v.position = corners[i];
+                v.u = uvs[i][0];
+                v.v = uvs[i][1];
+                v.color = rgb;
+                v.alpha = alphaByte;
+                batch.vertices.push_back(v);
+            }
+            batch.indices.push_back(base + 0u);
+            batch.indices.push_back(base + 1u);
+            batch.indices.push_back(base + 2u);
+            batch.indices.push_back(base + 0u);
+            batch.indices.push_back(base + 2u);
+            batch.indices.push_back(base + 3u);
+        };
+
+        appendQuad(zFirst, rgbFirst);
+        appendQuad(zSecond, rgbSecond);
+        return batch;
+    };
+
+    // 1. Free-fly 180-degree orbit + non-identity world rotation on a single multi-triangle
+    //    BatchSourceKind::Model (AlphaBlend + ReadOnly) with fixed front-to-back file index order.
+    {
+        constexpr std::array<float, 4> kBgClear{40.f / 255.f, 40.f / 255.f, 40.f / 255.f, 1.f};
+        constexpr Rgb8 kBgRgb{40u, 40u, 40u};
+        constexpr Rgb8 kRedRgb{220u, 30u, 30u};
+        constexpr Rgb8 kBlueRgb{30u, 60u, 230u};
+        constexpr std::uint8_t kAlphaByte = 192u;
+
+        const Rgb8 expectedAOverB =
+            blendOverRgb(kRedRgb, kAlphaByte, blendOverRgb(kBlueRgb, kAlphaByte, kBgRgb));
+        const Rgb8 expectedBOverA =
+            blendOverRgb(kBlueRgb, kAlphaByte, blendOverRgb(kRedRgb, kAlphaByte, kBgRgb));
+
+        const pp::CameraMatrices camFront =
+            makeTestCamera(pp::Point{0.f, 0.f, 80.f}, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::CameraMatrices camRear =
+            makeTestCamera(pp::Point{4.f, 6.f, 124.f}, pp::Point{-4.f, -6.f, -22.f}, 1.f, 1000.f);
+
+        pp::DrawBatch modelBatch = makeTwoQuadTransparentBatch(
+            pp::BatchSourceKind::Model,
+            100.f, kRedRgb,
+            104.f, kBlueRgb,
+            12.f, -12.f, 12.f,
+            kAlphaByte,
+            camFront.viewProjection);
+        const std::vector<std::uint32_t> originalIndices = modelBatch.indices;
+        const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+
+        // 1a. Front view: static index order [A(z=100), B(z=104)] is front-to-back;
+        //     BatchSourceKind::Model must sort back-to-front to [B, A] -> A over B.
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(harness.submit(baseTarget, modelBatch), "alpha model front view");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), expectedAOverB, 3,
+                      "BatchSourceKind::Model must sort intra-batch AlphaBlend triangles back-to-front");
+        BR_REQUIRE(modelBatch.indices == originalIndices);
+
+        // Non-vacuous unsorted contrast control: BatchSourceKind::Custom preserves raw order [A, B]
+        // and reproduces the inverted B-over-A compositing error.
+        pp::DrawBatch customControl = modelBatch;
+        customControl.source = pp::BatchSourceKind::Custom;
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(harness.submit(baseTarget, customControl), "alpha custom unsorted control");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), expectedBOverA, 3,
+                      "Unsorted Custom contrast control must preserve raw index order (inverted blend)");
+
+        // 1b. Free-fly 180-degree opposite pitched/yawed camera pose (same vertices/indices, only
+        //     viewProjection updated): B(z=104) is now nearer than A(z=100) -> B over A.
+        modelBatch.viewProjection = camRear.viewProjection;
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(harness.submit(baseTarget, modelBatch), "alpha model free-fly rear orbit");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), expectedBOverA, 3,
+                      "Free-fly opposite camera orbit must dynamically flip intra-batch sort to B over A");
+
+        // 1c. Non-identity batch.world (180-degree Y rotation about z=102) from front camera:
+        //     moves B to world z=100 (near) and A to world z=104 (far) -> B over A.
+        modelBatch.viewProjection = camFront.viewProjection;
+        modelBatch.world = pp::Matrix{{
+            {-1.f, 0.f,  0.f, 0.f},
+            { 0.f, 1.f,  0.f, 0.f},
+            { 0.f, 0.f, -1.f, 0.f},
+            { 0.f, 0.f, 204.f, 1.f},
+        }};
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(harness.submit(baseTarget, modelBatch), "alpha model rotated world matrix");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), expectedBOverA, 3,
+                      "Non-identity world matrix rotation must sort via world * viewProjection");
+    }
+
+    // 2. AlphaTestAndBlend + DepthMode::ReadWrite self-occlusion protection + alpha-test clip:
+    //    without back-to-front sorting, front quad A writes depth at z=100 and Z-culls rear quad B
+    //    behind A's semi-transparent right half; sorted Model draws B then A and keeps clip on left.
+    {
+        constexpr std::array<float, 4> kBgClear{40.f / 255.f, 40.f / 255.f, 40.f / 255.f, 1.f};
+        constexpr Rgb8 kBgRgb{40u, 40u, 40u};
+        constexpr Rgb8 kRedRgb{220u, 30u, 30u};
+        constexpr Rgb8 kBlueRgb{30u, 60u, 230u};
+        constexpr std::uint8_t kPassAlpha = 192u;
+
+        const Rgb8 expectedAOverB =
+            blendOverRgb(kRedRgb, kPassAlpha, blendOverRgb(kBlueRgb, kPassAlpha, kBgRgb));
+        const Rgb8 expectedAOnlyOverBg = blendOverRgb(kRedRgb, kPassAlpha, kBgRgb);
+
+        const ComRef<ID3D11ShaderResourceView> splitAlphaSrv = createSplitRgba4x4Srv(
+            harness.device(), Rgba8{255u, 255u, 255u, 64u}, Rgba8{255u, 255u, 255u, kPassAlpha});
+        const pp::CameraMatrices camFront =
+            makeTestCamera(pp::Point{0.f, 0.f, 80.f}, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+
+        pp::DrawBatch atbModel = makeTwoQuadTransparentBatch(
+            pp::BatchSourceKind::Model,
+            100.f, kRedRgb,
+            104.f, kBlueRgb,
+            12.f, -12.f, 12.f,
+            255u,
+            camFront.viewProjection);
+        atbModel.state.alpha = pp::AlphaMode::AlphaTestAndBlend;
+        atbModel.state.alphaReference = 128.5f / 255.f;
+        atbModel.state.depth = pp::DepthMode::ReadWrite;
+        atbModel.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(harness.submitWithSrv(baseTarget, atbModel, splitAlphaSrv.get()),
+                      "AlphaTestAndBlend ReadWrite sorted model");
+        const FrameReadback sortedFrame = harness.readback();
+        BR_EXPECT_RGB(sortedFrame.pixel(96u, cy), kBgRgb, 1,
+                      "AlphaTestAndBlend left half (alpha=64) must remain clipped");
+        BR_EXPECT_RGB(sortedFrame.pixel(160u, cy), expectedAOverB, 3,
+                      "AlphaTestAndBlend ReadWrite Model must sort back-to-front without Z-culling rear quad");
+        if (sortedFrame.hasDepth) {
+            BR_REQUIRE(sortedFrame.depthAt(96u, cy) == 1.f);
+            BR_REQUIRE(sortedFrame.depthAt(160u, cy) < 1.f);
+        }
+
+        // Non-vacuous contrast control: unsorted Custom draws A(z=100) first, writing depth and
+        // Z-culling B(z=104) behind A's semi-transparent right half.
+        pp::DrawBatch atbCustom = atbModel;
+        atbCustom.source = pp::BatchSourceKind::Custom;
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(harness.submitWithSrv(baseTarget, atbCustom, splitAlphaSrv.get()),
+                      "AlphaTestAndBlend ReadWrite unsorted control");
+        BR_EXPECT_RGB(harness.readback().pixel(160u, cy), expectedAOnlyOverBg, 3,
+                      "Unsorted ReadWrite contrast control must show Z-cull of rear quad B");
+    }
+
+    // 3. Full ProductionD3D11Submitter scene: lakebed -> terrain depth snapshot -> AlphaTest cutout
+    //    tree -> submitWaterBatch -> AlphaBlend multi-triangle placed model straddling waterline
+    //    and tree, plus submitWaterBatch writable-DSV/SRV aliasing rejection under DepthMode::ReadOnly.
+    {
+        const pp::Point eye{0.f, 20.f, 0.f};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+
+        constexpr Rgb8 kBedRgb{90u, 70u, 50u};
+        constexpr Rgb8 kTreeRgb{35u, 165u, 45u};
+        constexpr Rgb8 kWaterRgb{30u, 110u, 220u};
+        constexpr Rgb8 kModelFrontRgb{220u, 30u, 30u};
+        constexpr Rgb8 kModelBackRgb{235u, 220u, 30u};
+        constexpr std::uint8_t kAlphaByte = 192u;
+        constexpr float kFadeDepth = 2.0f;
+
+        const Rgb8 expectedSortedOverWater =
+            blendOverRgb(kModelFrontRgb, kAlphaByte,
+                         blendOverRgb(kModelBackRgb, kAlphaByte, kWaterRgb));
+
+        const pp::DrawBatch lakebedBatch = makeWorldQuadBatch(
+            std::array<pp::Point, 4>{{
+                {-120.f, -12.f, 25.f},
+                {120.f, -12.f, 25.f},
+                {120.f, -12.f, 250.f},
+                {-120.f, -12.f, 250.f},
+            }},
+            kBedRgb,
+            cam.viewProjection,
+            noFog);
+
+        const pp::DrawBatch waterBatch = makeWorldQuadBatch(
+            std::array<pp::Point, 4>{{
+                {-120.f, 0.f, 25.f},
+                {120.f, 0.f, 25.f},
+                {120.f, 0.f, 250.f},
+                {-120.f, 0.f, 250.f},
+            }},
+            kWaterRgb,
+            cam.viewProjection,
+            noFog);
+
+        // AlphaTest cutout tree at z = 90 (left half clipped gap, right half opaque foliage).
+        const ComRef<ID3D11ShaderResourceView> treeCutoutSrv = createSplitRgba4x4Srv(
+            harness.device(),
+            Rgba8{0u, 0u, 0u, 0u},
+            Rgba8{kTreeRgb[0], kTreeRgb[1], kTreeRgb[2], 255u});
+        pp::DrawBatch cutoutTree = makeWorldQuadBatch(
+            std::array<pp::Point, 4>{{
+                {-12.f, -4.f, 90.f},
+                {12.f, -4.f, 90.f},
+                {12.f, 24.f, 90.f},
+                {-12.f, 24.f, 90.f},
+            }},
+            Rgb8{255u, 255u, 255u},
+            cam.viewProjection,
+            noFog);
+        cutoutTree.source = pp::BatchSourceKind::Model;
+        cutoutTree.state.alpha = pp::AlphaMode::AlphaTest;
+        cutoutTree.state.alphaReference = 128.5f / 255.f;
+        cutoutTree.state.depth = pp::DepthMode::ReadWrite;
+        cutoutTree.state.vertexColor = pp::VertexColorMode::Ignore;
+
+        // Multi-triangle AlphaBlend placed model straddling waterline (z=98 front, z=102 back,
+        // emitted in front-to-back index order).
+        const pp::DrawBatch wadingAlphaModel = makeTwoQuadTransparentBatch(
+            pp::BatchSourceKind::Model,
+            98.f, kModelFrontRgb,
+            102.f, kModelBackRgb,
+            14.f, -8.f, 16.f,
+            kAlphaByte,
+            cam.viewProjection);
+
+        D3D11_TEXTURE2D_DESC snapDesc{};
+        snapDesc.Width = kWidth;
+        snapDesc.Height = kHeight;
+        snapDesc.MipLevels = 1u;
+        snapDesc.ArraySize = 1u;
+        snapDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+        snapDesc.SampleDesc.Count = 1u;
+        snapDesc.Usage = D3D11_USAGE_DEFAULT;
+        snapDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+
+        ComRef<ID3D11Texture2D> depthSnapshotTex;
+        BR_REQUIRE_HR(harness.device()->CreateTexture2D(&snapDesc, nullptr, depthSnapshotTex.put()),
+                      "CreateTexture2D(alphaSortTreeWaterDepthSnapshot)");
+
+        D3D11_SHADER_RESOURCE_VIEW_DESC snapSrvDesc{};
+        snapSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+        snapSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        snapSrvDesc.Texture2D.MostDetailedMip = 0u;
+        snapSrvDesc.Texture2D.MipLevels = 1u;
+
+        ComRef<ID3D11ShaderResourceView> depthSnapshotSrv;
+        BR_REQUIRE_HR(harness.device()->CreateShaderResourceView(
+                          depthSnapshotTex.get(), &snapSrvDesc, depthSnapshotSrv.put()),
+                      "CreateShaderResourceView(alphaSortTreeWaterDepthSnapshot)");
+
+        pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+        BR_REQUIRE_HR(prodSubmitter.initialize(harness.device(), harness.context()),
+                      "ProductionD3D11Submitter::initialize(placed model alpha sorting)");
+
+        pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+        prodTarget.boundaryFog = &policy;
+        prodTarget.cameraXZ = pp::BoundaryPoint2D{eye.x, eye.z};
+        prodTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        harness.clear();
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, lakebedBatch, harness.whiteSrv()),
+                      "prod tree/water/model lakebed");
+        harness.context()->CopyResource(depthSnapshotTex.get(), harness.depthTex());
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, cutoutTree, treeCutoutSrv.get()),
+                      "prod tree/water/model cutout tree");
+        BR_REQUIRE_HR(prodSubmitter.submitWaterBatch(
+                          prodTarget, waterBatch, harness.whiteSrv(), depthSnapshotSrv.get(), kFadeDepth),
+                      "prod tree/water/model water");
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, wadingAlphaModel, harness.whiteSrv()),
+                      "prod tree/water/model alpha model");
+
+        const FrameReadback frame = harness.readback();
+        // (120, 148): emergent above water, visible through left cutout gap of tree -> sorted A over B over water.
+        BR_EXPECT_RGB(frame.pixel(120u, 148u), expectedSortedOverWater, 3,
+                      "Emergent AlphaBlend model through cutout tree gap must composite sorted A over B over water");
+        // (136, 148): emergent above water, behind opaque right half of cutout tree -> occluded by tree.
+        BR_EXPECT_RGB(frame.pixel(136u, 148u), kTreeRgb, 2,
+                      "AlphaBlend model behind opaque cutout tree foliage must stay depth-occluded by tree");
+        // (120, 158): submerged behind opaque water Pass 1 -> occluded by water depth.
+        BR_EXPECT_RGB(frame.pixel(120u, 158u), kWaterRgb, 2,
+                      "Submerged AlphaBlend model below waterline must stay depth-occluded by opaque water");
+
+        // 3b. submitWaterBatch D3D11 SRV/DSV aliasing guard under DepthMode::ReadOnly:
+        //     aliasing the same texture as a writable DSV (Flags == 0) and sceneDepthSrv must fail
+        //     with E_INVALIDARG, while D3D11_DSV_READ_ONLY_DEPTH succeeds.
+        D3D11_DEPTH_STENCIL_VIEW_DESC writableDsvDesc{};
+        writableDsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+        writableDsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        writableDsvDesc.Flags = 0u;
+        ComRef<ID3D11DepthStencilView> writableSnapDsv;
+        BR_REQUIRE_HR(harness.device()->CreateDepthStencilView(
+                          depthSnapshotTex.get(), &writableDsvDesc, writableSnapDsv.put()),
+                      "CreateDepthStencilView(writableSnapDsv)");
+
+        D3D11_DEPTH_STENCIL_VIEW_DESC roDsvDesc = writableDsvDesc;
+        roDsvDesc.Flags = D3D11_DSV_READ_ONLY_DEPTH;
+        ComRef<ID3D11DepthStencilView> readOnlySnapDsv;
+        BR_REQUIRE_HR(harness.device()->CreateDepthStencilView(
+                          depthSnapshotTex.get(), &roDsvDesc, readOnlySnapDsv.put()),
+                      "CreateDepthStencilView(readOnlySnapDsv)");
+
+        pp::DrawBatch readOnlyWater = waterBatch;
+        readOnlyWater.state.depth = pp::DepthMode::ReadOnly;
+
+        pp::d3d11::OffscreenPassTarget aliasedWritableTarget = prodTarget;
+        aliasedWritableTarget.depthTarget = writableSnapDsv.get();
+        BR_REQUIRE(harness.renderer().submitWaterBatch(
+                       aliasedWritableTarget, readOnlyWater, harness.whiteSrv(),
+                       depthSnapshotSrv.get(), kFadeDepth) == E_INVALIDARG);
+        BR_REQUIRE(prodSubmitter.submitWaterBatch(
+                       aliasedWritableTarget, readOnlyWater, harness.whiteSrv(),
+                       depthSnapshotSrv.get(), kFadeDepth) == E_INVALIDARG);
+
+        pp::d3d11::OffscreenPassTarget aliasedReadOnlyTarget = prodTarget;
+        aliasedReadOnlyTarget.depthTarget = readOnlySnapDsv.get();
+        BR_REQUIRE_HR(prodSubmitter.submitWaterBatch(
+                          aliasedReadOnlyTarget, readOnlyWater, harness.whiteSrv(),
+                          depthSnapshotSrv.get(), kFadeDepth),
+                      "submitWaterBatch ReadOnly with D3D11_DSV_READ_ONLY_DEPTH aliased SRV");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -6136,9 +6511,10 @@ int main() {
         testAdditiveBlendAndMaterialRoutingWarp(harness);
         testAdditiveFogAttenuationWarp(harness);
         testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(harness);
+        testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (25/25 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        std::cout << "BoundaryRenderTests passed (26/26 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

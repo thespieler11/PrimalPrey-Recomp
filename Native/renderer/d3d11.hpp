@@ -238,7 +238,11 @@ public:
 
     // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
     // Rejects invalid batches, unbound textures, invalid/contradictory blend modes, or missing
-    // required surfaces before upload.
+    // required surfaces before upload. For non-commutative standard alpha-blended placed models
+    // (BatchSourceKind::Model with AlphaBlend or AlphaTestAndBlend under BlendMode::Standard),
+    // multi-triangle batches are stably sorted back-to-front in camera space (world * viewProjection)
+    // prior to index upload without mutating the caller's DrawBatch. ZoneTerrain, Custom, Opaque,
+    // AlphaTest, and commutative BlendMode::Additive batches preserve exact caller index order.
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,
                         ID3D11ShaderResourceView* textureSrv,
@@ -291,6 +295,11 @@ public:
                                const BoundarySkyboxParams& params) noexcept;
 
 private:
+    struct TransparentTriangleSortEntry {
+        double depth = 0.0;
+        std::uint32_t firstIndex = 0u;
+    };
+
     HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
                                 std::size_t& capacityBytes,
                                 std::size_t requiredBytes,
@@ -299,6 +308,9 @@ private:
                                 const void* data,
                                 std::size_t byteCount) noexcept;
     HRESULT ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexcept;
+    HRESULT prepareSortedTransparentModelIndices(
+        const DrawBatch& batch,
+        const std::uint32_t*& outIndicesPtr) noexcept;
 
     bool initialized_ = false;
     D3D_FEATURE_LEVEL featureLevel_ = D3D_FEATURE_LEVEL_9_1;
@@ -331,6 +343,8 @@ private:
     std::size_t vertexCapacityBytes_ = 0u;
     std::size_t indexCapacityBytes_ = 0u;
     std::size_t boundaryEdgeCapacity_ = 0u;
+    std::vector<TransparentTriangleSortEntry> transparentTriangleScratch_;
+    std::vector<std::uint32_t> sortedIndicesScratch_;
 
     // Indexed by (addressU * 4 + addressV * 2 + filter).
     std::array<ComRef<ID3D11SamplerState>, 8> samplers_;

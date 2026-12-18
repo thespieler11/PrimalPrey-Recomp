@@ -102,6 +102,31 @@ bool isBlendedAlphaMode(AlphaMode mode) noexcept {
     return mode == AlphaMode::AlphaBlend || mode == AlphaMode::AlphaTestAndBlend;
 }
 
+bool shouldSortTransparentModelTriangles(const DrawBatch& batch, BlendMode blendMode) noexcept {
+    return batch.source == BatchSourceKind::Model &&
+           blendMode == BlendMode::Standard &&
+           isBlendedAlphaMode(batch.state.alpha) &&
+           batch.indices.size() >= 6u;
+}
+
+struct Matrix4d {
+    std::array<std::array<double, 4u>, 4u> m{};
+};
+
+Matrix4d multiplyMatricesD(const Matrix& a, const Matrix& b) noexcept {
+    Matrix4d out{};
+    for (std::size_t r = 0u; r < 4u; ++r) {
+        for (std::size_t c = 0u; c < 4u; ++c) {
+            double sum = 0.0;
+            for (std::size_t k = 0u; k < 4u; ++k) {
+                sum += static_cast<double>(a[r][k]) * static_cast<double>(b[k][c]);
+            }
+            out.m[r][c] = sum;
+        }
+    }
+    return out;
+}
+
 std::size_t blendIndex(AlphaMode mode, BlendMode blendMode = BlendMode::Standard) noexcept {
     if (!isBlendedAlphaMode(mode)) {
         return kBlendOpaqueIndex;
@@ -574,6 +599,8 @@ void D3D11Renderer::reset() noexcept {
     vertexCapacityBytes_ = 0u;
     indexCapacityBytes_ = 0u;
     boundaryEdgeCapacity_ = 0u;
+    sortedIndicesScratch_.clear();
+    transparentTriangleScratch_.clear();
     for (auto& state : rasterizerStates_) state.reset();
     for (auto& state : blendStates_) state.reset();
     for (auto& state : depthStates_) state.reset();
@@ -1043,6 +1070,94 @@ HRESULT D3D11Renderer::ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexc
     return S_OK;
 }
 
+HRESULT D3D11Renderer::prepareSortedTransparentModelIndices(
+    const DrawBatch& batch,
+    const std::uint32_t*& outIndicesPtr) noexcept {
+    outIndicesPtr = batch.indices.data();
+    const std::size_t indexCount = batch.indices.size();
+    if (indexCount < 6u || (indexCount % 3u) != 0u) {
+        return S_OK;
+    }
+
+    const Matrix4d wvp = multiplyMatricesD(batch.world, batch.viewProjection);
+    for (std::size_t r = 0u; r < 4u; ++r) {
+        if (!std::isfinite(wvp.m[r][2]) || !std::isfinite(wvp.m[r][3])) {
+            return S_OK;
+        }
+    }
+
+    const double wDirMag =
+        std::abs(wvp.m[0][3]) + std::abs(wvp.m[1][3]) + std::abs(wvp.m[2][3]);
+    const bool useClipW = (wDirMag > 1e-12);
+    const double orthoInvW = (!useClipW && std::abs(wvp.m[3][3]) > 1e-12)
+                                 ? (1.0 / wvp.m[3][3])
+                                 : 0.0;
+    if (!useClipW && (!std::isfinite(orthoInvW) || orthoInvW == 0.0)) {
+        return S_OK;
+    }
+
+    const std::size_t triCount = indexCount / 3u;
+    try {
+        transparentTriangleScratch_.clear();
+        transparentTriangleScratch_.reserve(triCount);
+
+        bool alreadySorted = true;
+        double prevDepth = 0.0;
+        for (std::size_t t = 0u; t < triCount; ++t) {
+            const std::size_t base = t * 3u;
+            const Point& p0 = batch.vertices[batch.indices[base + 0u]].position;
+            const Point& p1 = batch.vertices[batch.indices[base + 1u]].position;
+            const Point& p2 = batch.vertices[batch.indices[base + 2u]].position;
+            const double cx = (static_cast<double>(p0.x) +
+                               static_cast<double>(p1.x) +
+                               static_cast<double>(p2.x)) * (1.0 / 3.0);
+            const double cy = (static_cast<double>(p0.y) +
+                               static_cast<double>(p1.y) +
+                               static_cast<double>(p2.y)) * (1.0 / 3.0);
+            const double cz = (static_cast<double>(p0.z) +
+                               static_cast<double>(p1.z) +
+                               static_cast<double>(p2.z)) * (1.0 / 3.0);
+            const double depth = useClipW
+                ? (cx * wvp.m[0][3] + cy * wvp.m[1][3] + cz * wvp.m[2][3] + wvp.m[3][3])
+                : ((cx * wvp.m[0][2] + cy * wvp.m[1][2] + cz * wvp.m[2][2] + wvp.m[3][2]) * orthoInvW);
+            if (!std::isfinite(depth)) {
+                return S_OK;
+            }
+            transparentTriangleScratch_.push_back(
+                TransparentTriangleSortEntry{depth, static_cast<std::uint32_t>(base)});
+            if (t > 0u && prevDepth < depth) {
+                alreadySorted = false;
+            }
+            prevDepth = depth;
+        }
+
+        if (alreadySorted) {
+            return S_OK;
+        }
+
+        std::stable_sort(
+            transparentTriangleScratch_.begin(),
+            transparentTriangleScratch_.end(),
+            [](const TransparentTriangleSortEntry& a,
+               const TransparentTriangleSortEntry& b) noexcept {
+                return a.depth > b.depth;
+            });
+
+        sortedIndicesScratch_.clear();
+        sortedIndicesScratch_.reserve(indexCount);
+        for (const TransparentTriangleSortEntry& entry : transparentTriangleScratch_) {
+            const std::size_t base = static_cast<std::size_t>(entry.firstIndex);
+            sortedIndicesScratch_.push_back(batch.indices[base + 0u]);
+            sortedIndicesScratch_.push_back(batch.indices[base + 1u]);
+            sortedIndicesScratch_.push_back(batch.indices[base + 2u]);
+        }
+        outIndicesPtr = sortedIndicesScratch_.data();
+        return S_OK;
+    } catch (const std::bad_alloc&) {
+        return E_OUTOFMEMORY;
+    }
+}
+
 HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
                                    const DrawBatch& batch,
                                    ID3D11ShaderResourceView* textureSrv,
@@ -1120,6 +1235,14 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         return hr;
     }
 
+    const std::uint32_t* uploadIndicesPtr = batch.indices.data();
+    if (shouldSortTransparentModelTriangles(batch, blendMode)) {
+        hr = prepareSortedTransparentModelIndices(batch, uploadIndicesPtr);
+        if (FAILED(hr)) {
+            return hr;
+        }
+    }
+
     const bool useBoundaryFog = (target.boundaryFog != nullptr);
     hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
                              D3D11_BIND_VERTEX_BUFFER);
@@ -1141,7 +1264,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(hr)) {
         return hr;
     }
-    hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes);
+    hr = uploadDynamicBuffer(indexBuffer_.get(), uploadIndicesPtr, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -1327,7 +1450,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     if (!dsvResource) {
         return E_INVALIDARG;
     }
-    if (allowOpaqueDepthWrite && dsvResource.get() == depthSrvResource.get()) {
+    if (!readOnlyDsv && dsvResource.get() == depthSrvResource.get()) {
         return E_INVALIDARG;
     }
 
