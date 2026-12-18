@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Synthetic Dynamic Buffer Replacement Profile (`2406`–`2408`): `x64` Build (`2406`), CTest (`2407`, `64/64` `-E installed_assets`, WARP `29/29`), RTX 5090 `boundary_render_synthetic` (`2408`, `29/29`, locks released) (NO TIMING OR DRIVER MEMORY CLAIM; GENERIC D3D11 ONLY; usage `93%`)
+- **Code & Scope (`Native/tests/boundary_render_tests.cpp`):** Generic D3D11 engineering only—synthetic 16 growing draws measured 4 vertex and 3 index buffer replacements on both backends vs modeled 15 each exact-fit, with 4 shrinks at zero replacements; no game recreation, assets, or launches.
+- **Verified by Dispatcher (Guarded `x64 Release`, all released):** `Run.ps1 -Arch x64 -Action build -Num 2406`, `test` `2407` (`64/64` excluding `installed_assets`, WARP `29/29`), and `PP_TEST_HARDWARE=1` `test` `2408` `-Only boundary_render_synthetic` (RTX 5090, `29/29`).
+- **Limits / Not Verified / Next Step:** Synthetic D3D11 coverage only; no timing or driver memory claim, no live parity, no game recreation/assets, and no launches; usage `93%`. **Next:** measure upload costs.
+
 ## 2026-12-18 Bounded Dynamic Buffer Growth (`2403`–`2405`): `x64` Build (`2403`), CTest (`2404`, `64/64` `-E installed_assets`, WARP `28/28`), RTX 5090 `boundary_render_synthetic` (`2405`, `28/28`, locks released) (NO TIMING OR ALLOCATION-FAILURE CLAIM; GENERIC RENDERER ONLY; usage `93%`)
 - **Code & Scope (`Native/renderer/d3d11.cpp`, `Native/tests/boundary_render_tests.cpp`):** Generic renderer engineering only—bounded dynamic buffer growth with exact fallback in `d3d11.cpp` and small-large-small pixel checks in `boundary_render_tests.cpp`; no game recreation, game data, or launches.
 - **Verified by Dispatcher (Guarded `x64 Release`, all released):** `Run.ps1 -Arch x64 -Action build -Num 2403`, `test` `2404` (`64/64` excluding `installed_assets`, WARP `28/28`), and `PP_TEST_HARDWARE=1` `test` `2405` `-Only boundary_render_synthetic` (RTX 5090, `28/28`).

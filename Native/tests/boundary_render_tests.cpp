@@ -7770,6 +7770,307 @@ void testDynamicVertexPoseUpdatesReuseMeshStorageWarp(WarpHarness& harness) {
     }
 }
 
+void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
+    struct IaBufferUnbindGuard {
+        ID3D11DeviceContext* context = nullptr;
+
+        void unbind() const noexcept {
+            if (!context) {
+                return;
+            }
+            ID3D11Buffer* nullVb = nullptr;
+            const UINT zeroStride = 0u;
+            const UINT zeroOffset = 0u;
+            context->IASetVertexBuffers(0u, 1u, &nullVb, &zeroStride, &zeroOffset);
+            context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0u);
+        }
+
+        ~IaBufferUnbindGuard() noexcept { unbind(); }
+    };
+
+    pp::d3d11::D3D11Renderer freshRenderer;
+    BR_REQUIRE_HR(freshRenderer.initialize(harness.device(), harness.context()),
+                  "D3D11Renderer::initialize(dynamic buffer growth/shrink reuse)");
+
+    std::vector<ComRef<ID3D11Buffer>> retainedVbs;
+    std::vector<ComRef<ID3D11Buffer>> retainedIbs;
+    IaBufferUnbindGuard iaGuard{harness.context()};
+    iaGuard.unbind();
+
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 500.f);
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+    auto makeScreenQuadVertices = [&](std::uint32_t x0,
+                                      std::uint32_t y0,
+                                      std::uint32_t x1,
+                                      std::uint32_t y1,
+                                      float depth,
+                                      const Rgb8& rgb) -> std::array<pp::SceneVertex, 4u> {
+        const std::array<pp::Point, 4u> corners{{
+            pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x0, y1),
+            pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x1, y1),
+            pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x1, y0),
+            pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x0, y0),
+        }};
+        const std::array<std::array<float, 2u>, 4u> uvs{{
+            {0.f, 1.f},
+            {1.f, 1.f},
+            {1.f, 0.f},
+            {0.f, 0.f},
+        }};
+        std::array<pp::SceneVertex, 4u> verts{};
+        for (std::size_t i = 0u; i < 4u; ++i) {
+            verts[i].position = corners[i];
+            verts[i].u = uvs[i][0];
+            verts[i].v = uvs[i][1];
+            verts[i].color = rgb;
+            verts[i].alpha = 255u;
+        }
+        return verts;
+    };
+
+    const std::array<pp::SceneVertex, 4u> growQuadTemplate =
+        makeScreenQuadVertices(24u, 24u, 48u, 48u, 50.f, kGeomRgb);
+    const std::array<pp::SceneVertex, 4u> shrinkQuadTemplate =
+        makeScreenQuadVertices(180u, 180u, 212u, 212u, 40.f, kAltGeomRgb);
+
+    pp::DrawBatch batch{};
+    batch.source = pp::BatchSourceKind::Custom;
+    batch.texture = pp::TextureRef{1u, true, "synthetic_white"};
+    batch.world = pp::identityMatrix();
+    batch.viewProjection = cam.viewProjection;
+    batch.fog = pp::FogParams{};
+    batch.state.addressU = pp::AddressMode::Clamp;
+    batch.state.addressV = pp::AddressMode::Clamp;
+    batch.state.filter = pp::FilterMode::Point;
+    batch.state.alpha = pp::AlphaMode::Opaque;
+    batch.state.depth = pp::DepthMode::ReadWrite;
+    batch.state.cull = pp::CullMode::None;
+    batch.state.frontCounterClockwise = false;
+    batch.state.colorOrder = pp::ColorChannelOrder::Rgb;
+    batch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+    auto populateQuads = [&](std::size_t quadCount,
+                             const std::array<pp::SceneVertex, 4u>& quadTemplate) {
+        batch.vertices.clear();
+        batch.indices.clear();
+        batch.vertices.reserve(quadCount * 4u);
+        batch.indices.reserve(quadCount * 6u);
+        for (std::size_t q = 0u; q < quadCount; ++q) {
+            const std::uint32_t baseVertex = static_cast<std::uint32_t>(q * 4u);
+            for (const pp::SceneVertex& v : quadTemplate) {
+                batch.vertices.push_back(v);
+            }
+            batch.indices.push_back(baseVertex + 0u);
+            batch.indices.push_back(baseVertex + 1u);
+            batch.indices.push_back(baseVertex + 2u);
+            batch.indices.push_back(baseVertex + 0u);
+            batch.indices.push_back(baseVertex + 2u);
+            batch.indices.push_back(baseVertex + 3u);
+        }
+    };
+
+    auto containsBuffer = [](const std::vector<ComRef<ID3D11Buffer>>& refs,
+                             const ID3D11Buffer* targetPtr) noexcept -> bool {
+        for (const ComRef<ID3D11Buffer>& ref : refs) {
+            if (ref.get() == targetPtr) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    constexpr std::size_t kGrowDrawCount = 16u;
+    constexpr std::size_t kQuadsPerGrowStep = 64u;
+    constexpr std::array<std::size_t, 4u> kShrinkQuadCounts{{512u, 256u, 64u, 1u}};
+
+    ID3D11Buffer* activeVb = nullptr;
+    ID3D11Buffer* activeIb = nullptr;
+    UINT activeVbBytes = 0u;
+    UINT activeIbBytes = 0u;
+
+    std::size_t vbAllocations = 0u;
+    std::size_t ibAllocations = 0u;
+    std::size_t growVbReplacements = 0u;
+    std::size_t growIbReplacements = 0u;
+    std::size_t growVbReuses = 0u;
+    std::size_t growIbReuses = 0u;
+    std::size_t shrinkVbReplacements = 0u;
+    std::size_t shrinkIbReplacements = 0u;
+    std::size_t shrinkVbReuses = 0u;
+    std::size_t shrinkIbReuses = 0u;
+
+    std::size_t exactFitVbCap = 0u;
+    std::size_t exactFitIbCap = 0u;
+    std::size_t exactFitVbAllocations = 0u;
+    std::size_t exactFitIbAllocations = 0u;
+    std::size_t exactFitVbReplacements = 0u;
+    std::size_t exactFitIbReplacements = 0u;
+
+    auto submitAndObserve = [&](std::size_t quadCount,
+                                const std::array<pp::SceneVertex, 4u>& quadTemplate,
+                                bool isShrinkPhase,
+                                const char* label) {
+        populateQuads(quadCount, quadTemplate);
+        const std::size_t requiredVbBytes = batch.vertices.size() * sizeof(pp::SceneVertex);
+        const std::size_t requiredIbBytes = batch.indices.size() * sizeof(std::uint32_t);
+
+        if (requiredVbBytes > exactFitVbCap) {
+            if (exactFitVbAllocations > 0u) {
+                ++exactFitVbReplacements;
+            }
+            ++exactFitVbAllocations;
+            exactFitVbCap = requiredVbBytes;
+        }
+        if (requiredIbBytes > exactFitIbCap) {
+            if (exactFitIbAllocations > 0u) {
+                ++exactFitIbReplacements;
+            }
+            ++exactFitIbAllocations;
+            exactFitIbCap = requiredIbBytes;
+        }
+
+        harness.clear();
+        BR_REQUIRE_HR(freshRenderer.submitBatch(target, batch, harness.whiteSrv()), label);
+
+        ComRef<ID3D11Buffer> boundVb;
+        UINT vbStride = 0u;
+        UINT vbOffset = 0u;
+        harness.context()->IAGetVertexBuffers(0u, 1u, boundVb.put(), &vbStride, &vbOffset);
+        BR_REQUIRE(boundVb.get() != nullptr);
+        BR_REQUIRE(vbStride == static_cast<UINT>(sizeof(pp::SceneVertex)));
+        BR_REQUIRE(vbOffset == 0u);
+
+        D3D11_BUFFER_DESC vbDesc{};
+        boundVb->GetDesc(&vbDesc);
+        BR_REQUIRE(vbDesc.Usage == D3D11_USAGE_DYNAMIC);
+        BR_REQUIRE((vbDesc.BindFlags & D3D11_BIND_VERTEX_BUFFER) != 0u);
+        BR_REQUIRE(static_cast<std::size_t>(vbDesc.ByteWidth) >= requiredVbBytes);
+
+        ComRef<ID3D11Buffer> boundIb;
+        DXGI_FORMAT ibFormat = DXGI_FORMAT_UNKNOWN;
+        UINT ibOffset = 0u;
+        harness.context()->IAGetIndexBuffer(boundIb.put(), &ibFormat, &ibOffset);
+        BR_REQUIRE(boundIb.get() != nullptr);
+        BR_REQUIRE(ibFormat == DXGI_FORMAT_R32_UINT);
+        BR_REQUIRE(ibOffset == 0u);
+
+        D3D11_BUFFER_DESC ibDesc{};
+        boundIb->GetDesc(&ibDesc);
+        BR_REQUIRE(ibDesc.Usage == D3D11_USAGE_DYNAMIC);
+        BR_REQUIRE((ibDesc.BindFlags & D3D11_BIND_INDEX_BUFFER) != 0u);
+        BR_REQUIRE(static_cast<std::size_t>(ibDesc.ByteWidth) >= requiredIbBytes);
+
+        if (!activeVb) {
+            retainedVbs.push_back(boundVb);
+            activeVb = boundVb.get();
+            activeVbBytes = vbDesc.ByteWidth;
+            vbAllocations = 1u;
+        } else if (boundVb.get() != activeVb) {
+            BR_REQUIRE(!containsBuffer(retainedVbs, boundVb.get()));
+            BR_REQUIRE(vbDesc.ByteWidth > activeVbBytes);
+            retainedVbs.push_back(boundVb);
+            activeVb = boundVb.get();
+            activeVbBytes = vbDesc.ByteWidth;
+            ++vbAllocations;
+            if (isShrinkPhase) {
+                ++shrinkVbReplacements;
+            } else {
+                ++growVbReplacements;
+            }
+        } else {
+            BR_REQUIRE(vbDesc.ByteWidth == activeVbBytes);
+            if (isShrinkPhase) {
+                ++shrinkVbReuses;
+            } else {
+                ++growVbReuses;
+            }
+        }
+
+        if (!activeIb) {
+            retainedIbs.push_back(boundIb);
+            activeIb = boundIb.get();
+            activeIbBytes = ibDesc.ByteWidth;
+            ibAllocations = 1u;
+        } else if (boundIb.get() != activeIb) {
+            BR_REQUIRE(!containsBuffer(retainedIbs, boundIb.get()));
+            BR_REQUIRE(ibDesc.ByteWidth > activeIbBytes);
+            retainedIbs.push_back(boundIb);
+            activeIb = boundIb.get();
+            activeIbBytes = ibDesc.ByteWidth;
+            ++ibAllocations;
+            if (isShrinkPhase) {
+                ++shrinkIbReplacements;
+            } else {
+                ++growIbReplacements;
+            }
+        } else {
+            BR_REQUIRE(ibDesc.ByteWidth == activeIbBytes);
+            if (isShrinkPhase) {
+                ++shrinkIbReuses;
+            } else {
+                ++growIbReuses;
+            }
+        }
+    };
+
+    for (std::size_t step = 1u; step <= kGrowDrawCount; ++step) {
+        submitAndObserve(step * kQuadsPerGrowStep, growQuadTemplate, false,
+                         "submit(dynamic buffer incremental growth)");
+    }
+    const ID3D11Buffer* const peakVb = activeVb;
+    const ID3D11Buffer* const peakIb = activeIb;
+    const UINT peakVbBytes = activeVbBytes;
+    const UINT peakIbBytes = activeIbBytes;
+
+    for (std::size_t shrinkQuads : kShrinkQuadCounts) {
+        submitAndObserve(shrinkQuads, shrinkQuadTemplate, true,
+                         "submit(dynamic buffer shrink reuse)");
+        BR_REQUIRE(activeVb == peakVb && activeIb == peakIb);
+    }
+
+    const FrameReadback shrunkFrame = harness.readback();
+    BR_EXPECT_RGB(shrunkFrame.pixel(196u, 196u), kAltGeomRgb, 1,
+                  "Shrunk draw renders active quad on reused dynamic buffers");
+    BR_EXPECT_RGB(shrunkFrame.pixel(36u, 36u), kClearRgb, 1,
+                  "Shrunk draw clears prior growing-phase footprint");
+
+    std::cout << "DynamicBufferGrowthReuse: growDraws=" << kGrowDrawCount
+              << " shrinkDraws=" << kShrinkQuadCounts.size()
+              << " vbReplacements=" << growVbReplacements
+              << " (shrink=" << shrinkVbReplacements
+              << ", allocs=" << vbAllocations
+              << ", exactFitBaseline=" << exactFitVbReplacements
+              << " replacements/" << exactFitVbAllocations << " allocs"
+              << ", peakBytes=" << peakVbBytes << ")"
+              << " ibReplacements=" << growIbReplacements
+              << " (shrink=" << shrinkIbReplacements
+              << ", allocs=" << ibAllocations
+              << ", exactFitBaseline=" << exactFitIbReplacements
+              << " replacements/" << exactFitIbAllocations << " allocs"
+              << ", peakBytes=" << peakIbBytes << ")\n"
+              << std::flush;
+
+    BR_REQUIRE(exactFitVbAllocations == kGrowDrawCount && exactFitIbAllocations == kGrowDrawCount);
+    BR_REQUIRE(exactFitVbReplacements == kGrowDrawCount - 1u &&
+               exactFitIbReplacements == kGrowDrawCount - 1u);
+    BR_REQUIRE(vbAllocations == 1u + growVbReplacements &&
+               ibAllocations == 1u + growIbReplacements);
+    BR_REQUIRE(retainedVbs.size() == vbAllocations && retainedIbs.size() == ibAllocations);
+    BR_REQUIRE(growVbReplacements > 0u && growIbReplacements > 0u);
+    BR_REQUIRE(growVbReplacements < exactFitVbReplacements &&
+               growIbReplacements < exactFitIbReplacements);
+    BR_REQUIRE(growVbReplacements <= exactFitVbReplacements / 2u &&
+               growIbReplacements <= exactFitIbReplacements / 2u);
+    BR_REQUIRE(growVbReuses > 0u && growIbReuses > 0u);
+    BR_REQUIRE(growVbReplacements + growVbReuses == kGrowDrawCount - 1u);
+    BR_REQUIRE(growIbReplacements + growIbReuses == kGrowDrawCount - 1u);
+    BR_REQUIRE(shrinkVbReplacements == 0u && shrinkIbReplacements == 0u);
+    BR_REQUIRE(shrinkVbReuses == kShrinkQuadCounts.size() &&
+               shrinkIbReuses == kShrinkQuadCounts.size());
+}
+
 } // namespace
 
 int main() {
@@ -7826,6 +8127,7 @@ int main() {
          &testPlacedModelVisibilityCacheAndCulledPassWarp},
         {"testDynamicVertexPoseUpdatesReuseMeshStorageWarp",
          &testDynamicVertexPoseUpdatesReuseMeshStorageWarp},
+        {"testDynamicBufferGrowthAndShrinkReuse", &testDynamicBufferGrowthAndShrinkReuse},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
