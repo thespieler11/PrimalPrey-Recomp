@@ -300,7 +300,27 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Filtered CTest `2121` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.18 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
 - Full CTest `2122` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.10 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
 
+## Implemented (Turn 15)
+
+### 1. Bitmap Font Atlas & Text Box Layout (`Native/hud/hud_font.hpp`, `Native/hud/hud_font.cpp`)
+- Added `pp::hud::BitmapFontAtlas`, `GlyphMetrics`, `TextBoxStyle`, `WrappedTextLine`, `TextBoxLayout`, `TextAlignH`, and `TextAlignV` grounded in `PrimalPrey.exe` `strings_gameplay.txt` and `floats_and_tables.txt`:
+  - `kFontLargeName = "f_16"` (`"font:f_16"` VAs `0x005F8B4C`, `0x005F8B60`).
+  - `kFontSmallName = "f_11"` (`"Font:f_11"` VAs `0x005F94AC..0x005F99F0`).
+  - `"Before the call to SetGlobalFont"` (`0x005F5530`), `SFont` RTTI (`0x005F6CC8`).
+  - `kSFontScaleFactor = 0.7` (`0x005C1A28`, xref `0x0058012A` `SFont::vtable[40]`, `vt=0x005C7530`).
+- Implemented per-glyph metric overrides with fallback `BitmapFontMetrics`, multi-line measurement (`measureTextWidth`), explicit newline + word-boundary wrapping with overlong word force-breaking (`wrapLines`), horizontal/vertical alignment and vertical clipping (`layoutTextBox`), sprite-backed character layout (`layoutSpriteTextBox`), and authentic digit atlas population from `HudSpriteCatalog` (`populateDigitsFromCatalog` using `hud_icon_0..9`). Default glyph pixel sizes marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.
+- Registered `hud/hud_font.cpp` in `PreyAudioHudTests` in `Native/CMakeLists.txt`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testHudFontAtlas()` to `audio_hud_synthetic` covering `SFont` constants, large/small presets, per-glyph overrides, word wrapping, overlong word force-breaking, centering + vertical clipping, and right-aligned sprite-backed digit layout from a synthetic `HudSpriteCatalog`.
+- Extended `audio_hud_corpus` to populate a `BitmapFontAtlas` from the real `hud_icon_0..9` STX corpus textures and lay out sprite commands for `"204"`.
+
+### 3. Verification (Turn 15)
+- Build `2130` (`Run-AudioHud.ps1 -Action build -Num 2130`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly in `4.08s` with 0 errors and 0 warnings.
+- Filtered CTest `2131` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
+- Full CTest `2132` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.81 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
-3. Add STX/font atlas glyph width tables and `screens.scr` exact anchor offsets once extracted to replace remaining `// PLACEHOLDER: pending PrimalPrey.exe parity` layout metrics.
+3. Add extracted `f_16`/`f_11` glyph width tables and `screens.scr` exact anchor offsets once extracted to replace remaining `// PLACEHOLDER: pending PrimalPrey.exe parity` layout metrics.

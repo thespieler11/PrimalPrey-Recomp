@@ -8,6 +8,7 @@
 #include "audio/weather_audio.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
+#include "hud/hud_font.hpp"
 #include "hud/hud_layout.hpp"
 #include "hud/hud_optics.hpp"
 #include "hud/hud_screens.hpp"
@@ -772,6 +773,23 @@ void runCorpusTests(int argc, char** argv) {
         std::cout << "\n";
         check(missing == 0 && fontOk,
               "all required HUD/reticle/radar/digit STX metadata loaded with valid dimensions");
+
+        pp::hud::BitmapFontAtlas digitAtlas("digits");
+        const std::size_t digitCount = digitAtlas.populateDigitsFromCatalog(catalog, 0.5f);
+        check(digitCount == 10, "digit atlas populates all 10 hud_icon_0..9 glyphs from corpus");
+        const auto* zeroGlyph = digitAtlas.findGlyph('0');
+        check(zeroGlyph && zeroGlyph->textureStem == "hud_icon_0" &&
+                  near(zeroGlyph->width, digitFont.glyphWidth * 0.5f),
+              "digit atlas glyph '0' matches half-scale corpus dimensions");
+        pp::hud::TextBoxStyle style{};
+        style.alignH = pp::hud::TextAlignH::Right;
+        style.wordWrap = false;
+        const auto box = digitAtlas.layoutSpriteTextBox("204", {0.0f, 0.0f, 200.0f, 64.0f}, style);
+        check(box.spriteCommands.size() == 3 &&
+                  box.spriteCommands[0].textureStem == "hud_icon_2" &&
+                  box.spriteCommands[1].textureStem == "hud_icon_0" &&
+                  box.spriteCommands[2].textureStem == "hud_icon_4",
+              "corpus digit atlas lays out sprite commands for '204'");
     }
 }
 
@@ -1707,6 +1725,85 @@ void testHudOptics() {
           "disabling scope resets snapshot reticleMode and binocTarget");
 }
 
+void testHudFontAtlas() {
+    using namespace pp::hud;
+
+    check(std::string(kFontLargeName) == "f_16" &&
+              std::string(kFontSmallName) == "f_11" &&
+              kSFontScaleFactor == 0.7,
+          "SFont identifiers and 0.7 scale constant match PrimalPrey.exe");
+
+    auto large = BitmapFontAtlas::makeDefaultLarge();
+    auto small = BitmapFontAtlas::makeDefaultSmall();
+    check(large.name() == "f_16" && small.name() == "f_11" &&
+              large.lineHeight() > small.lineHeight(),
+          "default large/small fonts have expected names and line heights");
+
+    // Per-glyph override affects measurement.
+    GlyphMetrics wide{};
+    wide.ch = 'W';
+    wide.width = 16.0f;
+    wide.height = 16.0f;
+    wide.advanceX = 18.0f;
+    large.setGlyph(wide);
+    check(large.findGlyph('W') != nullptr &&
+              near(large.measureTextWidth("WA"), 18.0f + 9.0f),
+          "custom glyph advanceX overrides fallback metrics");
+    check(near(large.measureTextWidth("A\nWW"), 36.0f),
+          "measureTextWidth returns widest line across newlines");
+
+    // Word wrap & explicit newline handling.
+    BitmapFontAtlas fixed("fixed", {8.0f, 12.0f, 10.0f, 14.0f});
+    const auto wrapped = fixed.wrapLines("alpha beta\ngamma", 60.0f, 1.0f, true);
+    check(wrapped.size() == 3 && wrapped[0] == "alpha" &&
+              wrapped[1] == "beta" && wrapped[2] == "gamma",
+          "wrapLines wraps on word boundaries and preserves explicit newlines");
+
+    // Force-break overlong single word.
+    const auto broken = fixed.wrapLines("ABCDEFG", 30.0f, 1.0f, true);
+    check(broken.size() == 3 && broken[0] == "ABC" &&
+              broken[1] == "DEF" && broken[2] == "G",
+          "wrapLines force-breaks words wider than maxWidth");
+
+    // Alignment and vertical clipping.
+    TextBoxStyle centerClip{};
+    centerClip.alignH = TextAlignH::Center;
+    centerClip.alignV = TextAlignV::Middle;
+    centerClip.clipToRect = true;
+    centerClip.idPrefix = "box";
+    const auto box = fixed.layoutTextBox("HI\nOK", {10.0f, 20.0f, 100.0f, 40.0f}, centerClip);
+    check(!box.truncated && box.textCommands.size() == 2 &&
+              near(box.textCommands[0].x, 50.0f) &&
+              near(box.textCommands[0].y, 26.0f) &&
+              near(box.textCommands[1].y, 40.0f),
+          "layoutTextBox centers lines horizontally and vertically");
+
+    const auto clipped = fixed.layoutTextBox("L1\nL2\nL3", {0.0f, 0.0f, 80.0f, 28.0f}, centerClip);
+    check(clipped.truncated && clipped.textCommands.size() < 3,
+          "layoutTextBox clips lines outside bounds when clipToRect is enabled");
+
+    // Sprite-backed digit atlas from HudSpriteCatalog.
+    HudSpriteCatalog synthCatalog;
+    for (int d = 0; d <= 9; ++d) {
+        synthCatalog.addEntry({"hud_icon_" + std::to_string(d), "", 64, 64, 1, true});
+    }
+    BitmapFontAtlas digits("digits");
+    check(digits.populateDigitsFromCatalog(synthCatalog, 0.25f) == 10,
+          "populateDigitsFromCatalog loads 10 digit glyphs");
+    TextBoxStyle digitStyle{};
+    digitStyle.alignH = TextAlignH::Right;
+    digitStyle.wordWrap = false;
+    digitStyle.idPrefix = "ammo";
+    const auto spriteBox = digits.layoutSpriteTextBox("42", {0.0f, 0.0f, 100.0f, 32.0f}, digitStyle);
+    check(spriteBox.spriteCommands.size() == 2 &&
+              spriteBox.spriteCommands[0].textureStem == "hud_icon_4" &&
+              spriteBox.spriteCommands[1].textureStem == "hud_icon_2" &&
+              near(spriteBox.spriteCommands[0].rect.x, 68.0f) &&
+              near(spriteBox.spriteCommands[1].rect.x, 84.0f) &&
+              near(spriteBox.spriteCommands[0].rect.w, 16.0f),
+          "layoutSpriteTextBox right-aligns scaled digit sprites");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1724,6 +1821,7 @@ int main(int argc, char** argv) {
         testSoundEmittersAndDiagnostics();
         testHudScreensAndDialogs();
         testHudOptics();
+        testHudFontAtlas();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
