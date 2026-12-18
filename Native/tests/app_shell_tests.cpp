@@ -1,4 +1,5 @@
 #include "app/app_shell.hpp"
+#include "app/app_shell_win32_host.hpp"
 #include "app/app_settings.hpp"
 #include "app/briefing_card.hpp"
 #include "app/contract_catalog.hpp"
@@ -12,6 +13,7 @@
 #include "app/shell_cli_args.hpp"
 #include "app/shell_controller.hpp"
 #include "app/shell_host_entry.hpp"
+#include "app/shell_session_driver.hpp"
 #include "app/trophy_card.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
@@ -1978,6 +1980,161 @@ void testSettingsMenuModelAndLoadingCoordinator() {
     CHECK(ctrl.shell().router().loadProgress() == 1.0f);
 }
 
+void testShellSessionDriverAndWin32HostSmoke() {
+    using namespace pp::app;
+
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_app_shell_win32_host_smoke";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    const std::filesystem::path iniPath = tmpDir / "settings.ini";
+    const std::filesystem::path sssPath = tmpDir / "Missions.sss";
+
+    {
+        std::ofstream out(sssPath);
+        out << "object smoke_m1:Mission\n"
+            << "{\n"
+            << "    set name \"Smoke Host Hunt\"\n"
+            << "    set mapname \"cretaceous13.zon\"\n"
+            << "    set timeofday \"07:15\"\n"
+            << "    set trigger1 \"TRex 1800 male no 1 1 300 0 0 0 1 0\"\n"
+            << "}\n";
+    }
+
+    const std::string iniStr = iniPath.string();
+    const std::string sssStr = sssPath.string();
+    const char* argv1[] = {
+        "app_shell_smoke",
+        "--settings", iniStr.c_str(),
+        "--sss", sssStr.c_str(),
+    };
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // Session 1: open settings, edit, verify revert, re-edit, apply, persist INI on shutdown.
+    AppShellWin32Host host1;
+    const auto start1 = host1.startup(5, argv1);
+    CHECK(start1.ok && !start1.exitEarly);
+    CHECK(start1.loadedCatalog);
+    CHECK(host1.isInitialized());
+    CHECK(!host1.shouldQuit());
+
+    CHECK(host1.driver().openSettings());
+    CHECK(host1.driver().controller().isSettingsOpen());
+    CHECK(!host1.driver().settingsModel().isDirty());
+
+    const float origFov = host1.driver().controller().shell().display().verticalFovDegrees;
+    host1.driver().settingsModel().setVerticalFovDegrees(82.0f);
+    host1.driver().settingsModel().setInvertMouseY(true);
+    CHECK(host1.driver().settingsModel().isDirty());
+
+    // Dismissing settings via Escape auto-reverts unsaved working edits.
+    host1.dispatchWindowMessage(win32_msg::kKeyDown, 0x1Bu /* VK_ESCAPE */, 0);
+    const auto dismissRep = host1.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(!dismissRep.session.controller.settingsOpen);
+    CHECK(dismissRep.session.settingsSynced);
+    CHECK(!dismissRep.session.settingsDirty);
+    CHECK(approxEq(host1.driver().controller().shell().display().verticalFovDegrees, origFov, 1e-3));
+    CHECK(!host1.driver().controller().shell().controls().settings().invertMouseY);
+    host1.dispatchWindowMessage(win32_msg::kKeyUp, 0x1Bu /* VK_ESCAPE */, 0);
+    host1.stepFrame(1.0 / 144.0, 0.002, noopStep);
+
+    // Re-open settings, apply changes, verify FrameLimiter reconfigured for 144 Hz uncapped.
+    CHECK(host1.driver().openSettings());
+    host1.driver().settingsModel().setDisplayMode(DisplayMode::BorderlessFullscreen);
+    host1.driver().settingsModel().setResolution(1920, 1080);
+    host1.driver().settingsModel().setRefreshHz(144);
+    host1.driver().settingsModel().setVsync(false);
+    host1.driver().settingsModel().setVerticalFovDegrees(76.0f);
+    host1.driver().settingsModel().setMouseSensitivity(0.13f, 0.11f);
+    host1.driver().settingsModel().setInvertMouseY(true);
+    host1.driver().settingsModel().setAutoReload(false);
+    CHECK(host1.driver().settingsModel().rebindKey(AppAction::ToggleRadar, AppKey::Tab, false));
+    CHECK(host1.applyWorkingSettings());
+    CHECK(!host1.driver().settingsModel().isDirty());
+    CHECK(host1.frameLimiter().isActive());
+    CHECK(host1.frameLimiter().config().targetFps == 144);
+
+    // Shutdown persists INI.
+    CHECK(host1.shutdown(true));
+    CHECK(!host1.isInitialized());
+    CHECK(host1.shouldQuit());
+
+    // Session 2: restart loading the persisted INI and verify full round-trip + load retry.
+    const char* argv2[] = {
+        "app_shell_smoke",
+        "--settings", iniStr.c_str(),
+        "--sss", sssStr.c_str(),
+        "--contract", "smoke_m1",
+    };
+
+    AppShellWin32Host host2;
+    const auto start2 = host2.startup(7, argv2);
+    CHECK(start2.ok && !start2.exitEarly);
+    CHECK(start2.loadedSettings);
+    CHECK(start2.loadedCatalog);
+    CHECK(start2.selectedInitialContract);
+
+    const auto& disp2 = host2.driver().controller().shell().display();
+    const auto& sens2 = host2.driver().controller().shell().controls().settings();
+    CHECK(disp2.mode == DisplayMode::BorderlessFullscreen);
+    CHECK(disp2.width == 1920 && disp2.height == 1080);
+    CHECK(disp2.refreshHz == 144 && !disp2.vsync);
+    CHECK(approxEq(disp2.verticalFovDegrees, 76.0f, 1e-3));
+    CHECK(approxEq(sens2.mouseYawDegPerCount, 0.13f, 1e-4));
+    CHECK(approxEq(sens2.mousePitchDegPerCount, 0.11f, 1e-4));
+    CHECK(sens2.invertMouseY);
+    CHECK(!sens2.autoReload);
+    CHECK(host2.driver().controller().shell().controls().bindings().get(AppAction::ToggleRadar).primaryKey == AppKey::Tab);
+    CHECK(host2.driver().controller().shell().router().state() == AppState::ContractBriefing);
+
+    // Trigger start_hunt via Enter key and confirm auto-started LoadingCoordinator.
+    host2.dispatchWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    const auto loadStartRep = host2.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(loadStartRep.session.loadAutoStarted);
+    CHECK(loadStartRep.session.controller.stateAfter == AppState::Loading);
+    CHECK(host2.driver().loader().isActive());
+    CHECK(host2.driver().loader().stage() == LoadStage::ZoneGeometry);
+    host2.dispatchWindowMessage(win32_msg::kKeyUp, 0x0Du /* VK_RETURN */, 0);
+
+    // Simulate load failure -> returns to ContractBriefing with error surfaced.
+    CHECK(host2.driver().failLoad("corrupt zone header"));
+    CHECK(host2.driver().loader().isFailed());
+    CHECK(host2.driver().controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(host2.driver().controller().shell().router().lastError() == "corrupt zone header");
+
+    // Retry and step deterministically through all load stages -> LiveHunt.
+    host2.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    host2.dispatchWindowMessage(win32_msg::kKeyDown, 0x0Du /* VK_RETURN */, 0);
+    const auto retryRep = host2.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(retryRep.session.loadAutoStarted);
+    CHECK(host2.driver().advanceLoadStage()); // CatalogAssets
+    CHECK(host2.driver().advanceLoadStage()); // SessionEntities
+    CHECK(host2.driver().advanceLoadStage()); // Finalize
+    CHECK(host2.driver().advanceLoadStage()); // Completed -> LiveHunt
+    CHECK(host2.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+    // WM_SIZE updates display dimensions, WM_DISPLAYCHANGE surfaces flag, WM_CLOSE quits cleanly.
+    const std::intptr_t lParamSize = (static_cast<std::intptr_t>(720) << 16) | 1280;
+    host2.dispatchWindowMessage(win32_window_msg::kSize, 0, lParamSize);
+    host2.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, lParamSize);
+    const auto resizeRep = host2.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(resizeRep.displayResized && resizeRep.displayChanged);
+    CHECK(resizeRep.clientWidth == 1280 && resizeRep.clientHeight == 720);
+    CHECK(host2.driver().controller().shell().display().width == 1280);
+    CHECK(host2.driver().controller().shell().display().height == 720);
+    CHECK(resizeRep.pace.active && !resizeRep.pace.overBudget);
+
+    host2.dispatchWindowMessage(win32_window_msg::kClose, 0, 0);
+    const auto closeRep = host2.stepFrame(1.0 / 144.0, 0.002, noopStep);
+    CHECK(closeRep.shouldQuit);
+    CHECK(host2.driver().controller().shell().router().isExiting());
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2001,6 +2158,7 @@ int main(int argc, char** argv) {
             testMenuNavTrophyCardAndCliArgs();
             testPauseSnapshotControllerAndHostEntry();
             testSettingsMenuModelAndLoadingCoordinator();
+            testShellSessionDriverAndWin32HostSmoke();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -1,0 +1,247 @@
+#pragma once
+
+#include "app/frame_limiter.hpp"
+#include "app/shell_host_entry.hpp"
+#include "app/shell_session_driver.hpp"
+#include "app/win32_display.hpp"
+#include "app/win32_window_pump.hpp"
+
+#include <cstdint>
+#include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace pp::app {
+
+// Portable M5 Win32 host loop contract combining:
+//   - ShellHostSession (CLI parsing, INI load/save, Missions.sss catalog)
+//   - ShellSessionDriver (ShellController + SettingsMenuModel + LoadingCoordinator)
+//   - Win32WindowPump (keyboard/mouse/raw-input + lifecycle messages)
+//   - FrameLimiter (60/120/144/240 Hz hybrid sleep/spin pacing decisions)
+//
+// Core message dispatch and frame stepping remain completely portable and
+// unit-testable without creating a visible OS window; OS message pumping and
+// high-resolution frame sleep/spin are guarded under _WIN32.
+
+struct Win32HostFrameReport {
+    bool shouldQuit = false;
+    bool displayResized = false;
+    bool displayChanged = false;
+    std::int32_t clientWidth = 0;
+    std::int32_t clientHeight = 0;
+    ShellSessionStepReport session{};
+    FramePaceDecision pace{};
+};
+
+class AppShellWin32Host {
+public:
+    AppShellWin32Host() = default;
+
+    ShellHostSession& hostSession() noexcept { return hostSession_; }
+    const ShellHostSession& hostSession() const noexcept { return hostSession_; }
+
+    ShellSessionDriver& driver() noexcept { return driver_; }
+    const ShellSessionDriver& driver() const noexcept { return driver_; }
+
+    Win32WindowPump& windowPump() noexcept { return windowPump_; }
+    const Win32WindowPump& windowPump() const noexcept { return windowPump_; }
+
+    FrameLimiter& frameLimiter() noexcept { return hostSession_.frameLimiter; }
+    const FrameLimiter& frameLimiter() const noexcept { return hostSession_.frameLimiter; }
+
+    bool isInitialized() const noexcept { return initialized_; }
+    bool shouldQuit() const noexcept {
+        return closeRequested_ || driver_.controller().shell().router().isExiting();
+    }
+
+    ShellHostStartupResult startup(int argc, const char* const* argv) {
+        const ShellHostStartupResult res = initializeShellHost(hostSession_, argc, argv);
+        if (res.ok && !res.exitEarly) {
+            // Mirror initialized controller state into driver's controller & settings model.
+            applySettings(driver_.controller().shell(), hostSession_.settings);
+            driver_.controller().setCatalog(hostSession_.controller.catalog());
+            if (hostSession_.startup.selectedInitialContract) {
+                driver_.controller().selectCatalogContractById(hostSession_.cli.initialContractId);
+            }
+            driver_.syncSettingsFromShell();
+            hostSession_.frameLimiter.configureFromDisplay(
+                driver_.controller().shell().display(),
+                hostSession_.startup.effectiveFpsCap);
+            closeRequested_ = false;
+            pendingResize_ = false;
+            pendingDisplayChange_ = false;
+            initialized_ = true;
+        }
+        return res;
+    }
+
+    bool shutdown(bool persistSettings = true) {
+#ifdef _WIN32
+        windowPump_.detachRawMouse();
+#endif
+        windowPump_.clearTransientState();
+        // Sync live driver settings back to hostSession_ before persistence.
+        applySettings(hostSession_.controller.shell(), captureSettings(driver_.controller().shell()));
+        const bool saved = shutdownShellHost(hostSession_, persistSettings);
+        if (!driver_.controller().shell().router().isExiting()) {
+            driver_.controller().shell().router().requestExit();
+        }
+        driver_.controller().syncAfterExternalTransition();
+        initialized_ = false;
+        return saved;
+    }
+
+    bool applyWorkingSettings() noexcept {
+        const bool changed = driver_.applySettings(
+            &hostSession_.frameLimiter,
+            hostSession_.startup.effectiveFpsCap);
+        hostSession_.settings = captureSettings(driver_.controller().shell());
+        return changed;
+    }
+
+    // Dispatches a single Win32 message into input accumulation and host lifecycle state.
+    WindowPumpResult dispatchWindowMessage(std::uint32_t msg,
+                                           std::uintptr_t wParam,
+                                           std::intptr_t lParam) noexcept {
+        const WindowPumpResult res = windowPump_.dispatchMessage(msg, wParam, lParam);
+
+        if (res.closeRequested || res.destroyReceived) {
+            closeRequested_ = true;
+            windowPump_.clearTransientState();
+            if (!driver_.controller().shell().router().isExiting()) {
+                driver_.controller().shell().router().requestExit();
+            }
+            driver_.controller().syncAfterExternalTransition();
+        }
+
+        if (res.sizeChanged && res.width > 0 && res.height > 0) {
+            DisplayConfig cfg = driver_.controller().shell().display();
+            cfg.width = res.width;
+            cfg.height = res.height;
+            driver_.controller().shell().setDisplay(sanitizeDisplayConfig(cfg));
+            lastClientWidth_ = res.width;
+            lastClientHeight_ = res.height;
+            pendingResize_ = true;
+        }
+
+        if (res.displayChanged) {
+            pendingDisplayChange_ = true;
+        }
+
+        return res;
+    }
+
+    template <typename FixedStepFn>
+    Win32HostFrameReport stepFrame(double rawFrameDtSeconds,
+                                   double workElapsedSeconds,
+                                   FixedStepFn&& onFixedStep,
+                                   float zoomFactor = 1.0f,
+                                   float externalZoomSensScale = 1.0f,
+                                   int hoveredMenuIndex = -1,
+                                   bool menuConfirmClick = false) {
+        Win32HostFrameReport report{};
+        report.displayResized = pendingResize_;
+        report.displayChanged = pendingDisplayChange_;
+        report.clientWidth = lastClientWidth_;
+        report.clientHeight = lastClientHeight_;
+        pendingResize_ = false;
+        pendingDisplayChange_ = false;
+
+        const RawFrameInput rawInput = windowPump_.consumeFrameInput();
+        report.session = driver_.advanceFrame(
+            rawFrameDtSeconds,
+            rawInput,
+            static_cast<FixedStepFn&&>(onFixedStep),
+            zoomFactor,
+            externalZoomSensScale,
+            hoveredMenuIndex,
+            menuConfirmClick);
+
+        report.pace = hostSession_.frameLimiter.evaluate(workElapsedSeconds);
+        report.shouldQuit = shouldQuit();
+        return report;
+    }
+
+#ifdef _WIN32
+    // Non-blocking Win32 message pump.
+    // Set forwardToHost=false if your WndProc already calls dispatchWindowMessage().
+    int pumpPendingMessages(HWND hwnd = nullptr, bool forwardToHost = true) noexcept {
+        int pumped = 0;
+        MSG msg{};
+        while (PeekMessageW(&msg, hwnd, 0, 0, PM_REMOVE) != 0) {
+            if (msg.message == WM_QUIT) {
+                closeRequested_ = true;
+                windowPump_.clearTransientState();
+                if (!driver_.controller().shell().router().isExiting()) {
+                    driver_.controller().shell().router().requestExit();
+                }
+                driver_.controller().syncAfterExternalTransition();
+                ++pumped;
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if (forwardToHost) {
+                dispatchWindowMessage(
+                    static_cast<std::uint32_t>(msg.message),
+                    static_cast<std::uintptr_t>(msg.wParam),
+                    static_cast<std::intptr_t>(msg.lParam));
+            }
+            ++pumped;
+        }
+        return pumped;
+    }
+
+    // Applies hybrid sleep + QPC spin pacing for an active FramePaceDecision.
+    static void paceFrame(const FramePaceDecision& decision) noexcept {
+        if (!decision.active || decision.overBudget || decision.remainingSeconds <= 0.0) {
+            return;
+        }
+        LARGE_INTEGER freq{};
+        LARGE_INTEGER start{};
+        if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) {
+            return;
+        }
+        QueryPerformanceCounter(&start);
+
+        if (decision.sleepSeconds >= 0.001) {
+            const DWORD sleepMs = static_cast<DWORD>(decision.sleepSeconds * 1000.0);
+            if (sleepMs > 0) {
+                Sleep(sleepMs);
+            }
+        }
+
+        const double targetTicks = decision.remainingSeconds * static_cast<double>(freq.QuadPart);
+        LARGE_INTEGER now{};
+        for (;;) {
+            QueryPerformanceCounter(&now);
+            const double elapsedTicks = static_cast<double>(now.QuadPart - start.QuadPart);
+            if (elapsedTicks >= targetTicks) {
+                break;
+            }
+            YieldProcessor();
+        }
+    }
+#endif
+
+private:
+    ShellHostSession hostSession_{};
+    ShellSessionDriver driver_{};
+    Win32WindowPump windowPump_{};
+    bool initialized_ = false;
+    bool closeRequested_ = false;
+    bool pendingResize_ = false;
+    bool pendingDisplayChange_ = false;
+    std::int32_t lastClientWidth_ = 0;
+    std::int32_t lastClientHeight_ = 0;
+};
+
+} // namespace pp::app

@@ -20,6 +20,8 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/shell_host_entry.hpp` — Portable startup/shutdown sequence helper (`ShellHostSession`, `ShellHostStartupResult`, `initializeShellHost`, `shutdownShellHost`) coordinating CLI parsing, INI load/save, CLI overrides, `Missions.sss` catalog loading, initial contract selection, and `FrameLimiter` configuration.
 - `Native/app/settings_menu_model.hpp` — UI-agnostic settings screen model (`SettingsMenuModel`, `SettingsActionRow`, `SettingsRebindSlot`) exposing display mode/resolution/refresh/vsync/`cl_fov`, mouse/scope sensitivity, invert-Y, deadzones, crouch/sprint/`game_autoreload` toggles, and rebindable action rows with working-copy dirty tracking, `apply`, `revert`, and `resetWorkingToDefaults`.
 - `Native/app/loading_coordinator.hpp` — Deterministic staged loading helper (`LoadingCoordinator`, `LoadStage`, `LoadCoordinatorStatus`) tracking `ZoneGeometry` -> `CatalogAssets` -> `SessionEntities` -> `Finalize` progress (`[0, 1]`), surfacing load failures back to `ContractBriefing`, and advancing `Loading -> LiveHunt` via `ShellController::syncAfterExternalTransition()`.
+- `Native/app/shell_session_driver.hpp` — Unified session driver (`ShellSessionDriver`, `ShellSessionStepReport`) wiring `ShellController`, `SettingsMenuModel`, and `LoadingCoordinator` with automatic settings sync/revert on overlay toggle and automatic `LoadingCoordinator::begin` on `Loading` entry.
+- `Native/app/app_shell_win32_host.hpp` — Portable Win32 host loop contract (`AppShellWin32Host`, `Win32HostFrameReport`) combining `ShellHostSession`, `ShellSessionDriver`, `Win32WindowPump`, and `FrameLimiter`, with `_WIN32`-guarded non-blocking `pumpPendingMessages` and QPC hybrid sleep/spin `paceFrame`.
 - `Native/app/shell_cli_args.hpp` — Portable command-line parser (`ShellCliArgs`, `parseShellCliArgs`, `applyCliOverrides`, `formatShellCliUsage`) supporting `--flag value` and `--flag=value` syntax for resolution, refresh rate, display mode, vsync, fps cap, FOV, settings INI path, contract ID, SSS path, and headless flag.
 - `Native/app/frame_limiter.hpp` — Portable high-refresh frame pacing helper (`FrameLimiter`, `FrameLimiterConfig`, `FramePaceDecision`) computing hybrid sleep/spin budgets decoupled from OS sleep calls and honoring `vsync` / uncapped / `DisplayConfig::refreshHz`.
 - `Native/app/headless_shell_runner.hpp` — Scripted headless driver (`HeadlessScenarioConfig`, `HeadlessScenarioResult`, `runHeadlessShellScenario`) executing `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary` against a `ContractCatalogEntry` and `AppSettings` round-trip.
@@ -43,12 +45,12 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5151` (`Run-AppShell.ps1 -Action build -Num 5151`): `Exit=0`, `5.99s`
-- Full CTest `5152` (`Run-AppShell.ps1 -Action test -Num 5152`): `Exit=0`, `81/81` tests passed (`100%`, `19.82s` elapsed / `19.76s` CTest), including:
+- Build `5161` (`Run-AppShell.ps1 -Action build -Num 5161`): `Exit=0`, `5.99s`
+- Full CTest `5162` (`Run-AppShell.ps1 -Action test -Num 5162`): `Exit=0`, `81/81` tests passed (`100%`, `20.4s` elapsed / `20.33s` CTest), including:
   - `app_shell_synthetic`: Passed
   - `app_shell_corpus`: Passed
 
 ## Next 3 Steps
-1. Wire `SettingsMenuModel` and `LoadingCoordinator` into `ShellController` directly (or add a thin `ShellSessionDriver` helper) so opening/editing/applying settings and staged loading work seamlessly from a single frame loop.
-2. Add a `Native/app/app_shell_win32_host.hpp` portable Win32 loop contract combining `Win32WindowPump`, `FrameLimiter`, `ShellHostSession`, and `LoadingCoordinator` (with `_WIN32`-guarded `PeekMessage`/sleep wrapper).
-3. Add a `app_shell_smoke` CLI/host scenario covering settings-menu edit -> apply -> INI persist -> restart -> reload round-trip plus simulated load failure retry.
+1. Add a thin `Native/app/shell_hud_bridge.hpp` view-state export struct consolidating `AppState`, active `BriefingCard`/`PauseSnapshot`/`TrophyCard`, `LoadCoordinatorStatus`, `AppShellDiagnostics`, and settings dirty state for Worker 3 (`Native/hud/*`, `Native/ui/*`) to consume without coupling to shell internals.
+2. Add a `SettingsMenuModel` quick-bind conflict report helper returning which previous action lost a key/button during `rebindKey`/`rebindMouse`/`rebindPad` so UI dialogs can surface conflict feedback.
+3. Add a `SimulationClock` fixed-step budget telemetry test verifying `FrameLimiter` + `AppShell` stability across sustained 60/120/144/240 Hz frame sequences with transient spike clamping and pause/focus-loss recovery in `AppShellWin32Host`.

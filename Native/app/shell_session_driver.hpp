@@ -1,0 +1,153 @@
+#pragma once
+
+#include "app/frame_limiter.hpp"
+#include "app/loading_coordinator.hpp"
+#include "app/settings_menu_model.hpp"
+#include "app/shell_controller.hpp"
+
+#include <string>
+#include <string_view>
+
+namespace pp::app {
+
+// Thin unified M5 session driver wiring:
+//   - ShellController (AppShell + MenuNavigator + catalog + view cards)
+//   - SettingsMenuModel (working-copy editing, dirty tracking, apply/revert)
+//   - LoadingCoordinator (staged hunt loading + failure recovery)
+//
+// Automatically synchronizes SettingsMenuModel when settings open, reverts
+// unsaved edits when settings are dismissed without applying, and starts
+// LoadingCoordinator whenever a frame transitions into AppState::Loading.
+
+struct ShellSessionStepReport {
+    ShellControllerStepReport controller{};
+    LoadCoordinatorStatus loadStatus{};
+    bool settingsDirty = false;
+    bool settingsSynced = false;
+    bool loadAutoStarted = false;
+};
+
+class ShellSessionDriver {
+public:
+    ShellSessionDriver() {
+        settingsModel_.syncFromShell(controller_.shell());
+    }
+
+    ShellController& controller() noexcept { return controller_; }
+    const ShellController& controller() const noexcept { return controller_; }
+
+    SettingsMenuModel& settingsModel() noexcept { return settingsModel_; }
+    const SettingsMenuModel& settingsModel() const noexcept { return settingsModel_; }
+
+    LoadingCoordinator& loader() noexcept { return loader_; }
+    const LoadingCoordinator& loader() const noexcept { return loader_; }
+
+    void syncSettingsFromShell() noexcept {
+        settingsModel_.syncFromShell(controller_.shell());
+    }
+
+    void reset() {
+        controller_.reset();
+        loader_.reset();
+        settingsModel_.syncFromShell(controller_.shell());
+    }
+
+    // Explicitly opens the settings overlay on MainMenu and syncs the working copy.
+    bool openSettings() {
+        if (controller_.shell().router().state() != AppState::MainMenu) {
+            return false;
+        }
+        if (!controller_.isSettingsOpen()) {
+            controller_.activateMenuItemId("settings");
+        }
+        settingsModel_.syncFromShell(controller_.shell());
+        return true;
+    }
+
+    // Applies pending working-copy edits to the live AppShell and optionally
+    // refreshes a FrameLimiter using the updated DisplayConfig.
+    bool applySettings(FrameLimiter* limiter = nullptr, int fpsCapOverride = 0) noexcept {
+        const bool changed = settingsModel_.apply(controller_.shell());
+        if (limiter != nullptr) {
+            limiter->configureFromDisplay(controller_.shell().display(), fpsCapOverride);
+        }
+        return changed;
+    }
+
+    void revertSettings() noexcept {
+        settingsModel_.revert();
+    }
+
+    void resetSettingsToDefaults() noexcept {
+        settingsModel_.resetWorkingToDefaults();
+    }
+
+    bool beginLoad(std::string_view message = "Loading zone geometry") {
+        return loader_.begin(controller_, message);
+    }
+
+    bool setLoadStageProgress(LoadStage stage,
+                              float stageFraction,
+                              std::string_view message = {}) {
+        return loader_.setStageProgress(controller_, stage, stageFraction, message);
+    }
+
+    bool advanceLoadStage() {
+        return loader_.advanceStage(controller_);
+    }
+
+    bool completeLoad() {
+        return loader_.complete(controller_);
+    }
+
+    bool failLoad(const std::string& reason) {
+        return loader_.fail(controller_, reason);
+    }
+
+    template <typename FixedStepFn>
+    ShellSessionStepReport advanceFrame(double rawFrameDtSeconds,
+                                        const RawFrameInput& rawInput,
+                                        FixedStepFn&& onFixedStep,
+                                        float zoomFactor = 1.0f,
+                                        float externalZoomSensScale = 1.0f,
+                                        int hoveredMenuIndex = -1,
+                                        bool menuConfirmClick = false) {
+        ShellSessionStepReport out{};
+        const bool wasSettingsOpen = controller_.isSettingsOpen();
+        const AppState stateBefore = controller_.shell().router().state();
+
+        out.controller = controller_.advanceFrame(
+            rawFrameDtSeconds,
+            rawInput,
+            static_cast<FixedStepFn&&>(onFixedStep),
+            zoomFactor,
+            externalZoomSensScale,
+            hoveredMenuIndex,
+            menuConfirmClick);
+
+        const bool isSettingsOpen = controller_.isSettingsOpen();
+        if (!wasSettingsOpen && isSettingsOpen) {
+            settingsModel_.syncFromShell(controller_.shell());
+            out.settingsSynced = true;
+        } else if (wasSettingsOpen && !isSettingsOpen && settingsModel_.isDirty()) {
+            settingsModel_.revert();
+            out.settingsSynced = true;
+        }
+
+        const AppState stateAfter = controller_.shell().router().state();
+        if (stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
+            out.loadAutoStarted = loader_.begin(controller_);
+        }
+
+        out.loadStatus = loader_.status();
+        out.settingsDirty = settingsModel_.isDirty();
+        return out;
+    }
+
+private:
+    ShellController controller_{};
+    SettingsMenuModel settingsModel_{};
+    LoadingCoordinator loader_{};
+};
+
+} // namespace pp::app
