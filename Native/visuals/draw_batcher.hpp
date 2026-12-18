@@ -634,4 +634,26 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     return digest;
 }
 
+// Rolling FNV-1a accumulator over a multi-frame sequence of VisualSubmissionDigest values.
+struct VisualSequenceDigest {
+    std::uint64_t hash = 14695981039346656037ULL;
+    std::size_t frameCount = 0u;
+    std::size_t totalItems = 0u;
+
+    void append(const VisualSubmissionDigest& frameDigest) noexcept {
+        detail::fnv1aMixU64(hash, frameDigest.combinedHash);
+        detail::fnv1aMixU64(hash, static_cast<std::uint64_t>(frameDigest.itemCount));
+        detail::fnv1aMixU64(hash, static_cast<std::uint64_t>(frameDigest.passChanges));
+        detail::fnv1aMixU64(hash, static_cast<std::uint64_t>(frameDigest.materialChanges));
+        ++frameCount;
+        totalItems += frameDigest.itemCount;
+    }
+
+    bool operator==(const VisualSequenceDigest& other) const noexcept {
+        return hash == other.hash &&
+               frameCount == other.frameCount &&
+               totalItems == other.totalItems;
+    }
+};
+
 } // namespace pp::visuals

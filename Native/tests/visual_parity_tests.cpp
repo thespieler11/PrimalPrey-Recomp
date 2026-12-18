@@ -1269,6 +1269,283 @@ void testDrawBatcherSynthetic() {
           "evaluateVegetationBillboardAlpha fades smoothly inside trailing 15% of LOD range");
 }
 
+void testVisualSoakSequenceSynthetic() {
+    using namespace pp::visuals;
+
+    auto makeRig = []() {
+        VisualRig rig{};
+        VisualMaterialTags opaqueTags{};
+        opaqueTags.fogEnabled = true;
+        rig.materials.setFromTags("bark", opaqueTags);
+
+        VisualMaterialTags noFogTags{};
+        noFogTags.fogEnabled = false;
+        rig.materials.setFromTags("no_fog", noFogTags);
+
+        VisualMaterialTags testTags{};
+        testTags.alphaTest = true;
+        testTags.alphaRef = 128;
+        rig.materials.setFromTags("branches", testTags);
+
+        VisualMaterialTags blendTags{};
+        blendTags.alphaBlend = true;
+        blendTags.srcBlend = "SrcAlpha";
+        blendTags.dstBlend = "InvSrcAlpha";
+        blendTags.zWrite = false;
+        blendTags.fogEnabled = false;
+        rig.materials.setFromTags("alpha", blendTags);
+
+        VisualMaterialTags overlayTags{};
+        overlayTags.alphaBlend = true;
+        overlayTags.srcBlend = "One";
+        overlayTags.dstBlend = "One";
+        overlayTags.zTest = false;
+        overlayTags.zWrite = false;
+        rig.materials.setFromTags("crosshair_add", overlayTags);
+
+        // Configure 4 stock-like TOD slots (dawn, day, dusk, night) with dusk water override.
+        auto makeEntry = [](std::int32_t idx, std::string_view stem,
+                            std::int32_t startMin, std::int32_t endMin,
+                            pp::StockRgb8 fogRgb, float nearScaled, float farScaled,
+                            pp::StockRgb8 waterRgb) {
+            pp::StockTodFogEntry e{};
+            e.slot.slotIndex = idx;
+            e.slot.backgroundFile = std::string(stem) + "_top.stx";
+            e.slot.skyboxStem = std::string(stem);
+            e.slot.startMinute = startMin;
+            e.slot.endMinute = endMin;
+            e.fog.hasFog = true;
+            e.fog.colorRgb = fogRgb;
+            e.fog.rangeNearScaled = nearScaled;
+            e.fog.rangeFarScaled = farScaled;
+            e.fog.waterRgb = waterRgb;
+            return e;
+        };
+        rig.sky.entries = {
+            makeEntry(0, "night_am",    0,  300, {  2,   0,   4},   0.0f, 1000.0f, { 19,  17,  35}),
+            makeEntry(1, "dawn",      300,  480, {247, 215, 255},   0.0f, 1500.0f, { 19,  17,  35}),
+            makeEntry(2, "day",       480, 1080, {188, 246, 255}, 250.0f, 2000.0f, { 19,  17,  35}),
+            makeEntry(3, "dusk",     1080, 1260, {255, 177,  25}, 500.0f, 2000.0f, {240, 213, 188}),
+            makeEntry(4, "night_pm", 1260, 1440, {  2,   0,   4},   0.0f, 1000.0f, { 19,  17,  35}),
+        };
+
+        rig.water.elevationRaw = 8.0f;
+        return rig;
+    };
+
+    WeatherElementSpec rainSpec{};
+    rainSpec.name = "WeatherElementRain";
+    rainSpec.minElements = 0;
+    rainSpec.maxElements = 120;
+    rainSpec.loopMinVolume = -2400;
+    rainSpec.dragFactor = 0.5f;
+    rainSpec.fallRate = 12.0f;
+    rainSpec.isWet = true;
+
+    auto runSoak = [&](float windMphOverride,
+                       bool& sawRainParticles,
+                       bool& sawWetSurface,
+                       bool& sawLightningPeak,
+                       bool& lightningDecayed,
+                       bool& sawDuskWaterOverride,
+                       bool& sawBaseWaterFogAfterDusk,
+                       bool& dinoDeathLatched,
+                       bool& weaponLowerLatched,
+                       bool& timestampsMonotonic,
+                       bool& passesMonotonicAllFrames,
+                       bool& transitionStatsMatchedAllFrames,
+                       bool& cloudUvAdvanced,
+                       bool& waterUvAdvanced,
+                       std::size_t& eventCount) {
+        VisualRig rig = makeRig();
+        rig.sky.activeWeatherSpec = &rainSpec;
+        WindState wind{};
+        wind.setFromMph(53.13f, windMphOverride);
+
+        const std::vector<std::string_view> sceneStems = {"bark", "branches", "alpha", "crosshair_add"};
+        constexpr int kFrames = 240;
+        constexpr float kDt = 0.1f;
+
+        VisualSequenceDigest seq{};
+        float prevLightning = 0.0f;
+        bool hadLightning = false;
+        float prevCloudU = rig.sky.clouds.uvOffsetU;
+        float prevWaterRipple = rig.water.ripplePhaseRad;
+
+        sawRainParticles = false;
+        sawWetSurface = false;
+        sawLightningPeak = false;
+        lightningDecayed = false;
+        sawDuskWaterOverride = false;
+        sawBaseWaterFogAfterDusk = false;
+        dinoDeathLatched = false;
+        weaponLowerLatched = false;
+        timestampsMonotonic = true;
+        passesMonotonicAllFrames = true;
+        transitionStatsMatchedAllFrames = true;
+        cloudUvAdvanced = false;
+        waterUvAdvanced = false;
+
+        for (int f = 0; f < kFrames; ++f) {
+            // Sweep a full 24h cycle (6 minutes per frame -> 1440 minutes over 240 frames).
+            const std::int32_t minute = (360 + f * 6) % pp::kStockMinutesPerDay;
+
+            // Rain storm between frames 40 and 120, lightning trigger at frame 60.
+            rig.sky.weather.precipitation = (f >= 40 && f <= 120) ? 0.85f : 0.0f;
+            if (f == 60) {
+                triggerLightningFlash(rig.sky.weather, 1.0f);
+            }
+
+            // Scripted dinosaur animation lifecycle.
+            if (f == 10)  { rig.anim.dino.transitionTo(DinoAnimState::Walk); }
+            if (f == 30)  { rig.anim.dino.transitionTo(DinoAnimState::Run); }
+            if (f == 50)  { rig.anim.dino.transitionTo(DinoAnimState::Roar); }
+            if (f == 95)  { rig.anim.dino.transitionTo(DinoAnimState::Attack); }
+            if (f == 120) { rig.anim.dino.transitionTo(DinoAnimState::Hurt); }
+            if (f == 140) { rig.anim.dino.transitionTo(DinoAnimState::Stunned); }
+            if (f == 165) { rig.anim.dino.transitionTo(DinoAnimState::Sleep); }
+            if (f == 190) { rig.anim.dino.transitionTo(DinoAnimState::Death); }
+            if (f == 220) {
+                // Attempt leaving Death — must remain latched.
+                const bool leftDeath = rig.anim.dino.transitionTo(DinoAnimState::Walk);
+                dinoDeathLatched = !leftDeath && rig.anim.dino.current == DinoAnimState::Death;
+            }
+
+            // Scripted weapon animation lifecycle.
+            if (f == 5)   { rig.anim.weapon.triggerRaise(); }
+            if (f == 25)  { rig.anim.weapon.triggerFire(); }
+            if (f == 26)  { rig.anim.weapon.triggerReload(); } // queued during Fire
+            if (f == 150) { rig.anim.weapon.triggerLower(); }
+            if (f == 200) {
+                const bool firedLowered = rig.anim.weapon.triggerFire();
+                weaponLowerLatched = !firedLowered && rig.anim.weapon.current == WeaponAnimState::Lower;
+            }
+
+            const VisualDrawSubmission sub = stepAndSubmitVisualRig(rig, minute, kDt, wind, "day", sceneStems);
+            seq.append(computeSubmissionDigest(sub));
+
+            if (sub.uniforms.weather.activeParticles > 0) {
+                sawRainParticles = true;
+            }
+            if (sub.uniforms.weather.wetSurface) {
+                sawWetSurface = true;
+            }
+            if (f == 60) {
+                sawLightningPeak = sub.uniforms.weather.lightningFlash > 0.0f &&
+                                   sub.uniforms.weather.lightningFlash < 1.0f;
+                hadLightning = true;
+                prevLightning = sub.uniforms.weather.lightningFlash;
+            } else if (hadLightning && f > 60 && f <= 70) {
+                if (sub.uniforms.weather.lightningFlash > prevLightning) {
+                    lightningDecayed = false;
+                } else {
+                    lightningDecayed = true;
+                }
+                prevLightning = sub.uniforms.weather.lightningFlash;
+            }
+
+            if (minute >= 1100 && minute < 1240 &&
+                approx(sub.uniforms.fog.waterFogRgb[0], 240.0f / 255.0f, 1e-3f) &&
+                approx(sub.uniforms.fog.waterFogRgb[1], 213.0f / 255.0f, 1e-3f) &&
+                approx(sub.uniforms.fog.waterFogRgb[2], 188.0f / 255.0f, 1e-3f)) {
+                sawDuskWaterOverride = true;
+            }
+            if (sawDuskWaterOverride && minute >= 1290 &&
+                approx(sub.uniforms.fog.waterFogRgb[0], 19.0f / 255.0f, 1e-3f) &&
+                approx(sub.uniforms.fog.waterFogRgb[1], 17.0f / 255.0f, 1e-3f) &&
+                approx(sub.uniforms.fog.waterFogRgb[2], 35.0f / 255.0f, 1e-3f)) {
+                sawBaseWaterFogAfterDusk = true;
+            }
+
+            if (sub.uniforms.clouds.uvOffsetU != prevCloudU) {
+                cloudUvAdvanced = true;
+            }
+            if (sub.uniforms.water.ripplePhaseRad != prevWaterRipple) {
+                waterUvAdvanced = true;
+            }
+            prevCloudU = sub.uniforms.clouds.uvOffsetU;
+            prevWaterRipple = sub.uniforms.water.ripplePhaseRad;
+
+            for (std::size_t i = 1; i < sub.sortedItems.size(); ++i) {
+                if (static_cast<std::uint8_t>(sub.sortedItems[i].pass) <
+                    static_cast<std::uint8_t>(sub.sortedItems[i - 1].pass)) {
+                    passesMonotonicAllFrames = false;
+                }
+            }
+            std::size_t cbCount = 0;
+            std::size_t cbPass = 0;
+            std::size_t cbAlpha = 0;
+            std::size_t cbDepth = 0;
+            std::size_t cbCull = 0;
+            std::size_t cbFog = 0;
+            forEachDrawTransition(sub, [&](const DrawQueueItem&, const DrawStateDiff& diff) {
+                ++cbCount;
+                if (diff.passChanged)  { ++cbPass; }
+                if (diff.alphaChanged) { ++cbAlpha; }
+                if (diff.depthChanged) { ++cbDepth; }
+                if (diff.cullChanged)  { ++cbCull; }
+                if (diff.fogChanged)   { ++cbFog; }
+            });
+            if (cbCount != sub.stats.totalItems ||
+                cbPass != sub.stats.passChanges ||
+                cbAlpha != sub.stats.alphaStateChanges ||
+                cbDepth != sub.stats.depthStateChanges ||
+                cbCull != sub.stats.cullStateChanges ||
+                cbFog != sub.stats.fogStateChanges) {
+                transitionStatsMatchedAllFrames = false;
+            }
+        }
+
+        eventCount = rig.anim.events.size();
+        for (std::size_t i = 1; i < rig.anim.events.size(); ++i) {
+            if (rig.anim.events[i].timeSec < rig.anim.events[i - 1].timeSec) {
+                timestampsMonotonic = false;
+                break;
+            }
+        }
+        return seq;
+    };
+
+    bool rainA = false, wetA = false, flashA = false, decayA = false;
+    bool duskA = false, postDuskA = false, dinoLatchA = false, wepLatchA = false;
+    bool monoTsA = false, monoPassA = false, statsMatchA = false, cloudA = false, waterA = false;
+    std::size_t eventsA = 0;
+    const VisualSequenceDigest seqA = runSoak(12.0f, rainA, wetA, flashA, decayA, duskA, postDuskA,
+                                              dinoLatchA, wepLatchA, monoTsA, monoPassA, statsMatchA,
+                                              cloudA, waterA, eventsA);
+
+    bool rainB = false, wetB = false, flashB = false, decayB = false;
+    bool duskB = false, postDuskB = false, dinoLatchB = false, wepLatchB = false;
+    bool monoTsB = false, monoPassB = false, statsMatchB = false, cloudB = false, waterB = false;
+    std::size_t eventsB = 0;
+    const VisualSequenceDigest seqB = runSoak(12.0f, rainB, wetB, flashB, decayB, duskB, postDuskB,
+                                              dinoLatchB, wepLatchB, monoTsB, monoPassB, statsMatchB,
+                                              cloudB, waterB, eventsB);
+
+    bool rainC = false, wetC = false, flashC = false, decayC = false;
+    bool duskC = false, postDuskC = false, dinoLatchC = false, wepLatchC = false;
+    bool monoTsC = false, monoPassC = false, statsMatchC = false, cloudC = false, waterC = false;
+    std::size_t eventsC = 0;
+    const VisualSequenceDigest seqC = runSoak(22.0f, rainC, wetC, flashC, decayC, duskC, postDuskC,
+                                              dinoLatchC, wepLatchC, monoTsC, monoPassC, statsMatchC,
+                                              cloudC, waterC, eventsC);
+
+    check(seqA == seqB && seqA.frameCount == 240 && seqA.totalItems == 240 * 11,
+          "240-frame visual soak sequence digest is bit-identical across runs");
+    check(!(seqA == seqC) && seqA.hash != seqC.hash,
+          "240-frame visual soak sequence digest diverges when wind speed changes");
+    check(rainA && wetA && flashA && decayA,
+          "visual soak covers rain particles, wet surface, lightning flash, and decay");
+    check(duskA && postDuskA,
+          "visual soak applies dusk water fog override and restores base fog at night");
+    check(dinoLatchA && wepLatchA,
+          "visual soak enforces Death and Lower terminal latches");
+    check(eventsA >= 10 && eventsA == eventsB && monoTsA,
+          "visual soak produces deterministic monotonic AnimPlaybackBridge event log");
+    check(monoPassA && statsMatchA && cloudA && waterA,
+          "visual soak maintains pass order, transition stats, cloud UV, and water ripple progression");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1311,6 +1588,7 @@ int main(int argc, char** argv) {
         testMaterialTagsSynthetic();
         testWaterAndAnimationsSynthetic();
         testDrawBatcherSynthetic();
+        testVisualSoakSequenceSynthetic();
     }
 
     if (g_failures != 0) {
