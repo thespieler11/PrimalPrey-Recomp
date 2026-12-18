@@ -1,5 +1,6 @@
 #include "app/app_shell.hpp"
 #include "app/app_settings.hpp"
+#include "app/field_session_bridge.hpp"
 #include "app/win32_display.hpp"
 #include "core/sss.hpp"
 
@@ -542,6 +543,183 @@ void testWin32DisplayHelpers() {
     CHECK(!chooseClosestDisplayMode({}, 1920, 1080, 60, best));
 }
 
+void testAppSettingsFileRoundTrip() {
+    using namespace pp::app;
+
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_app_shell_settings_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    const std::filesystem::path iniPath = tmpDir / "nested" / "app_settings.ini";
+
+    AppShell src;
+    DisplayConfig cfg{};
+    cfg.width = 2560;
+    cfg.height = 1440;
+    cfg.refreshHz = 240;
+    cfg.mode = DisplayMode::BorderlessFullscreen;
+    cfg.verticalFovDegrees = 80.0f;
+    src.setDisplay(cfg);
+
+    SensitivitySettings sens{};
+    sens.mouseYawDegPerCount = 0.06f;
+    sens.mousePitchDegPerCount = 0.05f;
+    sens.invertMouseY = true;
+    sens.autoReload = false;
+    src.controls().setSettings(sens);
+    src.controls().bindings().bindKey(AppAction::ToggleRadar, AppKey::Tab, false);
+
+    CHECK(saveAppSettingsFile(iniPath, captureSettings(src)));
+    CHECK(std::filesystem::exists(iniPath));
+
+    AppSettings loaded{};
+    const auto parseRes = loadAppSettingsFile(iniPath, loaded);
+    CHECK(parseRes.ok);
+    CHECK(parseRes.malformedLines == 0);
+    CHECK(parseRes.ignoredKeys == 0);
+
+    AppShell dst;
+    applySettings(dst, loaded);
+    CHECK(dst.display().width == 2560);
+    CHECK(dst.display().height == 1440);
+    CHECK(dst.display().refreshHz == 240);
+    CHECK(approxEq(dst.display().verticalFovDegrees, 80.0));
+    CHECK(approxEq(dst.controls().settings().mouseYawDegPerCount, 0.06));
+    CHECK(dst.controls().settings().invertMouseY);
+    CHECK(!dst.controls().settings().autoReload);
+    CHECK(dst.controls().bindings().get(AppAction::ToggleRadar).primaryKey == AppKey::Tab);
+
+    // Loading a missing file fails cleanly with ok == false.
+    AppSettings missing{};
+    const auto missingRes = loadAppSettingsFile(tmpDir / "does_not_exist.ini", missing);
+    CHECK(!missingRes.ok);
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
+void testAppShellDiagnostics() {
+    using namespace pp::app;
+
+    AppShell shell;
+    ContractSelection c{};
+    c.contractId = "diag_test";
+    c.title = "Diagnostics Test";
+    c.zoneFile = "cretaceous13.zon";
+    CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    RawFrameInput active{};
+    shell.advanceFrame(1.0 / 60.0, active, noop);
+    shell.advanceFrame(0.5, active, noop); // triggers droppedTime clamping to 0.1s
+
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    shell.advanceFrame(1.0 / 60.0, unfocused, noop);
+    shell.advanceFrame(1.0 / 60.0, unfocused, noop); // still unfocused -> only 1 focus-loss event
+
+    RawFrameInput pauseIn{};
+    pauseIn.focused = true;
+    pauseIn.setKey(AppKey::Escape, true);
+    shell.advanceFrame(1.0 / 60.0, pauseIn, noop);
+
+    const auto& d = shell.diagnostics();
+    CHECK(d.framesProcessed == 5);
+    CHECK(d.droppedTimeFrames == 1);
+    CHECK(d.focusLossEvents == 1);
+    CHECK(d.pauseTransitions == 1);
+    CHECK(d.totalStepsExecuted >= 6);
+    CHECK(d.hasDtSample);
+    CHECK(d.maxClampedDtSeconds >= 0.099);
+    CHECK(d.averageClampedDtSeconds() > 0.0);
+    CHECK(d.averageStepsPerFrame() > 0.0);
+
+    shell.resetDiagnostics();
+    CHECK(shell.diagnostics().framesProcessed == 0);
+    CHECK(!shell.diagnostics().hasDtSample);
+}
+
+void testAppShellFieldSessionBridge() {
+    using namespace pp::app;
+
+    AppShell shell;
+    ContractSelection c{};
+    c.contractId = "bridge_hunt";
+    c.title = "Bridge Hunt";
+    c.zoneFile = "cretaceous13.zon";
+    CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "bridge_hunt";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 750;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    pp::GroundWalkState walkState{};
+    pp::GroundWalkConfig walkCfg{};
+    auto flatGround = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 10.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
+    // Walk forward & look right on a multi-step 1/30s frame:
+    // look delta should only be applied once, movement runs both steps.
+    RawFrameInput moveIn{};
+    moveIn.setKey(AppKey::W, true);
+    moveIn.mouseDeltaX = 100.0f;
+    const auto r1 = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 30.0, moveIn, flatGround, walkCfg);
+    CHECK(r1.frame.state == AppState::LiveHunt);
+    CHECK(r1.frame.stepsExecuted == 2);
+    CHECK(r1.walkedThisFrame);
+    CHECK(r1.steppedSessionThisFrame);
+    CHECK(!r1.missionCompletedThisFrame);
+    CHECK(walkState.z > 0.0f);
+    CHECK(walkState.yaw > 0.0f);
+    const float expectedYaw = 100.0f * shell.controls().settings().mouseYawDegPerCount *
+                              static_cast<float>(kDegToRad);
+    CHECK(approxEq(walkState.yaw, expectedYaw, 1e-4));
+    CHECK(approxEq(session.player().footPosition.y, 10.0f, 1e-3));
+
+    // Pause freezes both GroundWalk and FieldSession stepping.
+    RawFrameInput pauseIn{};
+    pauseIn.setKey(AppKey::Escape, true);
+    const float zBeforePause = walkState.z;
+    const auto rPause = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 30.0, pauseIn, flatGround, walkCfg);
+    CHECK(rPause.frame.state == AppState::PauseMenu);
+    CHECK(!rPause.walkedThisFrame);
+    CHECK(!rPause.steppedSessionThisFrame);
+    CHECK(approxEq(walkState.z, zBeforePause, 1e-6));
+
+    // Resume and abort mission -> bridge auto-transitions router to TrophySummary.
+    RawFrameInput resumeIn{};
+    resumeIn.setKey(AppKey::Escape, true);
+    const auto rResume = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, resumeIn, flatGround, walkCfg);
+    CHECK(rResume.frame.state == AppState::LiveHunt);
+
+    RawFrameInput idle{};
+    const auto rEnd = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, idle, flatGround, walkCfg, false, true);
+    CHECK(rEnd.missionCompletedThisFrame);
+    CHECK(rEnd.frame.state == AppState::TrophySummary);
+    CHECK(shell.router().hasSummary());
+    CHECK(shell.router().lastSummary().missionId == "bridge_hunt");
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
         testCorpusMissionFlow(argv[2]);
@@ -552,6 +730,9 @@ int main(int argc, char** argv) {
         testAppShellIntegration();
         testAppSettingsRoundTripAndSanitization();
         testWin32DisplayHelpers();
+        testAppSettingsFileRoundTrip();
+        testAppShellDiagnostics();
+        testAppShellFieldSessionBridge();
     }
 
     if (gFailures != 0) {

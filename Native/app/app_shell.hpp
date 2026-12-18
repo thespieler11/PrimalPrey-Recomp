@@ -4,6 +4,8 @@
 #include "app/game_state_router.hpp"
 #include "app/input_controls.hpp"
 
+#include <cstdint>
+
 namespace pp::app {
 
 // Top-level M5 App Shell integrating:
@@ -11,6 +13,32 @@ namespace pp::app {
 //   - ControlsState   (unified action bindings, mouse/scope sensitivity, toggles, focus release)
 //   - DisplayConfig   (mode/aspect/FOV/borderless configuration)
 //   - SimulationClock (fixed-timestep accumulator + high-refresh interpolation)
+
+struct AppShellDiagnostics {
+    std::uint64_t framesProcessed = 0;
+    std::uint64_t totalStepsExecuted = 0;
+    std::uint64_t droppedTimeFrames = 0;
+    std::uint64_t focusLossEvents = 0;
+    std::uint64_t pauseTransitions = 0;
+    double accumulatedClampedDtSeconds = 0.0;
+    double minClampedDtSeconds = 0.0;
+    double maxClampedDtSeconds = 0.0;
+    double lastClampedDtSeconds = 0.0;
+    double lastInterpolationAlpha = 0.0;
+    bool hasDtSample = false;
+
+    double averageClampedDtSeconds() const noexcept {
+        return framesProcessed > 0
+            ? (accumulatedClampedDtSeconds / static_cast<double>(framesProcessed))
+            : 0.0;
+    }
+
+    double averageStepsPerFrame() const noexcept {
+        return framesProcessed > 0
+            ? (static_cast<double>(totalStepsExecuted) / static_cast<double>(framesProcessed))
+            : 0.0;
+    }
+};
 
 struct AppFrameReport {
     AppState state = AppState::MainMenu;
@@ -41,11 +69,18 @@ public:
     SimulationClock& clock() noexcept { return clock_; }
     const SimulationClock& clock() const noexcept { return clock_; }
 
+    const AppShellDiagnostics& diagnostics() const noexcept { return diagnostics_; }
+    void resetDiagnostics() noexcept {
+        diagnostics_ = AppShellDiagnostics{};
+    }
+
     void reset() {
         router_.reset();
         controls_.resetAll();
         clock_.reset();
         display_ = DisplayConfig{};
+        diagnostics_ = AppShellDiagnostics{};
+        prevFocused_ = true;
     }
 
     template <typename FixedStepFn>
@@ -55,11 +90,16 @@ public:
                                 float zoomFactor = 1.0f,
                                 float externalZoomSensScale = 1.0f) {
         AppFrameReport report{};
+        const AppState stateBefore = router_.state();
+        if (prevFocused_ && !rawInput.focused) {
+            diagnostics_.focusLossEvents += 1;
+        }
+        prevFocused_ = rawInput.focused;
 
         router_.setFocused(rawInput.focused);
         clock_.setFocused(rawInput.focused);
 
-        const bool inHuntBefore = (router_.state() == AppState::LiveHunt);
+        const bool inHuntBefore = (stateBefore == AppState::LiveHunt);
         FrameInputSnapshot input = controls_.update(
             rawInput,
             rawFrameDtSeconds,
@@ -72,6 +112,10 @@ public:
             } else if (router_.state() == AppState::PauseMenu) {
                 router_.resume();
             }
+        }
+
+        if (stateBefore != AppState::PauseMenu && router_.state() == AppState::PauseMenu) {
+            diagnostics_.pauseTransitions += 1;
         }
 
         const bool releasedByRouter = router_.consumeInputRelease();
@@ -96,8 +140,30 @@ public:
             }
         }
 
+        const int executed = simAllowed ? clockRes.stepsToRun : 0;
+        diagnostics_.framesProcessed += 1;
+        diagnostics_.totalStepsExecuted += static_cast<std::uint64_t>(executed);
+        if (clockRes.droppedTime) {
+            diagnostics_.droppedTimeFrames += 1;
+        }
+        diagnostics_.accumulatedClampedDtSeconds += clockRes.clampedDtSeconds;
+        diagnostics_.lastClampedDtSeconds = clockRes.clampedDtSeconds;
+        diagnostics_.lastInterpolationAlpha = clockRes.interpolationAlpha;
+        if (!diagnostics_.hasDtSample) {
+            diagnostics_.minClampedDtSeconds = clockRes.clampedDtSeconds;
+            diagnostics_.maxClampedDtSeconds = clockRes.clampedDtSeconds;
+            diagnostics_.hasDtSample = true;
+        } else {
+            if (clockRes.clampedDtSeconds < diagnostics_.minClampedDtSeconds) {
+                diagnostics_.minClampedDtSeconds = clockRes.clampedDtSeconds;
+            }
+            if (clockRes.clampedDtSeconds > diagnostics_.maxClampedDtSeconds) {
+                diagnostics_.maxClampedDtSeconds = clockRes.clampedDtSeconds;
+            }
+        }
+
         report.state = router_.state();
-        report.stepsExecuted = simAllowed ? clockRes.stepsToRun : 0;
+        report.stepsExecuted = executed;
         report.interpolationAlpha = clockRes.interpolationAlpha;
         report.clampedDtSeconds = clockRes.clampedDtSeconds;
         report.droppedTime = clockRes.droppedTime;
@@ -113,6 +179,8 @@ private:
     ControlsState controls_{};
     DisplayConfig display_{};
     SimulationClock clock_{};
+    AppShellDiagnostics diagnostics_{};
+    bool prevFocused_ = true;
 };
 
 } // namespace pp::app

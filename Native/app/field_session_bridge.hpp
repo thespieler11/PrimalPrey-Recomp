@@ -1,0 +1,128 @@
+#pragma once
+
+#include "app/app_shell.hpp"
+#include "core/field_session.hpp"
+
+#include <cmath>
+
+namespace pp::app {
+
+// Headless M5 bridge wiring AppShell (GameStateRouter + ControlsState + DisplayConfig
+// + SimulationClock) to pp::GroundWalkState and pp::FieldSession without modifying
+// Native/core/*.
+//
+// Each frame:
+//   1. Queries effective zoom and look sensitivity scale from FieldSession.
+//   2. Calls AppShell::advanceFrame(...) which handles focus loss, pause toggle,
+//      input release, fixed-timestep accumulation, and frame-pacing diagnostics.
+//   3. For each fixed sim step while in LiveHunt:
+//        - Translates FrameInputSnapshot -> GroundWalkInput
+//        - Steps GroundWalkState via pp::stepGroundWalk(...)
+//        - Builds FieldPlayerPose via pp::makeFieldPlayerPose(...)
+//        - Translates FrameInputSnapshot -> FieldSessionInput
+//        - Steps FieldSession via session.step(...)
+//   4. If missionStatus transitions out of Active, routes AppShell to TrophySummary
+//      with session.summary().
+
+struct FieldSessionBridgeResult {
+    AppFrameReport frame{};
+    GroundStepResult lastWalkStep{};
+    FieldSessionStepResult lastSessionStep{};
+    bool walkedThisFrame = false;
+    bool steppedSessionThisFrame = false;
+    bool missionCompletedThisFrame = false;
+};
+
+inline GroundWalkInput toGroundWalkInput(const FrameInputSnapshot& snap,
+                                         float walkMouseSensitivity = 1.0f) noexcept {
+    GroundWalkInput out{};
+    out.forward = snap.moveForward;
+    out.right = snap.moveRight;
+    out.crouch = snap.crouch;
+    out.sprint = snap.sprint;
+
+    // FrameInputSnapshot look deltas are already scaled in radians (+yaw right, +pitch up).
+    // GroundWalkInput expects mouseX (+yaw right) and mouseY (-pitch down) multiplied by
+    // walkConfig.mouseSensitivity inside stepGroundWalk().
+    const float safeSens = (std::isfinite(walkMouseSensitivity) && walkMouseSensitivity > 1e-6f)
+        ? walkMouseSensitivity
+        : 1.0f;
+    out.mouseX = snap.lookYawDeltaRad / safeSens;
+    out.mouseY = -snap.lookPitchDeltaRad / safeSens;
+    return out;
+}
+
+inline FieldWeaponInput toFieldWeaponInput(const FrameInputSnapshot& snap,
+                                           bool focused,
+                                           float zoomDelta = 0.0f) noexcept {
+    FieldWeaponInput out{};
+    out.fireHeld = snap.primaryFire && focused && !snap.released;
+    out.aimHeld = snap.secondaryAim && focused && !snap.released;
+    out.reloadHeld = snap.reloadPressed && focused && !snap.released;
+    out.zoomDelta = zoomDelta;
+    out.focused = focused;
+    return out;
+}
+
+template <typename Sampler>
+inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
+    AppShell& shell,
+    GroundWalkState& walkState,
+    FieldSession& session,
+    double rawFrameDtSeconds,
+    const RawFrameInput& rawInput,
+    const Sampler& groundSampler,
+    const GroundWalkConfig& walkConfig = GroundWalkConfig{},
+    bool requestExtract = false,
+    bool requestAbort = false,
+    float zoomDelta = 0.0f) {
+    FieldSessionBridgeResult result{};
+
+    const float zoomFactor = session.weaponState().effectiveZoom;
+    const float extSensScale = session.lookSensitivityScale();
+
+    // Only apply edge/look deltas once per render frame across multi-step frames so
+    // mouse counts are never double-applied when the fixed-step accumulator runs >1 tick.
+    bool consumedLook = false;
+
+    result.frame = shell.advanceFrame(
+        rawFrameDtSeconds,
+        rawInput,
+        [&](double fixedDtSeconds, const FrameInputSnapshot& snap) {
+            FrameInputSnapshot stepSnap = snap;
+            if (consumedLook) {
+                stepSnap.lookYawDeltaRad = 0.0f;
+                stepSnap.lookPitchDeltaRad = 0.0f;
+                stepSnap.reloadPressed = false;
+            }
+            consumedLook = true;
+
+            const GroundWalkInput walkIn = toGroundWalkInput(stepSnap, walkConfig.mouseSensitivity);
+            result.lastWalkStep = stepGroundWalk(
+                walkState, walkIn, static_cast<float>(fixedDtSeconds), groundSampler, walkConfig);
+            result.walkedThisFrame = true;
+
+            FieldSessionInput sessionIn{};
+            sessionIn.player = makeFieldPlayerPose(walkState);
+            sessionIn.weapon = toFieldWeaponInput(stepSnap, rawInput.focused, zoomDelta);
+            sessionIn.requestExtract = requestExtract;
+            sessionIn.requestAbort = requestAbort;
+
+            result.lastSessionStep = session.step(
+                sessionIn, static_cast<float>(fixedDtSeconds), groundSampler);
+            result.steppedSessionThisFrame = true;
+
+            if (result.lastSessionStep.missionStatus != MissionStatus::Active &&
+                shell.router().state() == AppState::LiveHunt) {
+                shell.router().completeHunt(session.summary());
+                result.missionCompletedThisFrame = true;
+            }
+        },
+        zoomFactor,
+        extSensScale);
+
+    result.frame.state = shell.router().state();
+    return result;
+}
+
+} // namespace pp::app
