@@ -3,6 +3,7 @@
 #include "core/camera.hpp"
 #include "core/field_objectives.hpp"
 #include "core/field_weapon.hpp"
+#include "core/ground_walk.hpp"
 #include "core/wildlife.hpp"
 
 #include <cmath>
@@ -130,23 +131,8 @@ inline bool playerStateIsHurt(std::uint32_t state) noexcept {
            state == kPlayerStateHurtHeavy;
 }
 
-// PrimalPrey.exe SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask
-// and terrain out-of-bounds warning constants:
-//   - 0x004B6B02: bit 0x10  -> "Collided with static actor"
-//   - 0x004B6B2D: bit 0x02  -> "Collided with a tree pixel"
-//   - 0x004B6B58: bit 0x01  -> "Collided with a tree"
-//   - 0x004B6B83: bit 0x100 -> "Collided with terrain"
-//       0x004B6BD0: push 0x1388 (5000 ms), 0x004B6BD5: push "screens.scr:outofbounds"
-//   - 0x004B6BEE: bit 0x400 -> "Collided with water"
-//   - 0x004B6C19: bit 0x20  -> "Collided with another actor"
-inline constexpr std::uint32_t kPlayerCollideTree = 0x01u;
-inline constexpr std::uint32_t kPlayerCollideTreePixel = 0x02u;
-inline constexpr std::uint32_t kPlayerCollideStaticActor = 0x10u;
-inline constexpr std::uint32_t kPlayerCollideActor = 0x20u;
-inline constexpr std::uint32_t kPlayerCollideTerrain = 0x100u;
-inline constexpr std::uint32_t kPlayerCollideWater = 0x400u;
-inline constexpr std::uint32_t kPlayerOutOfBoundsMessageDurationMs = 5000u;
-inline constexpr const char* kPlayerOutOfBoundsMessageKey = "screens.scr:outofbounds";
+// SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask and
+// "screens.scr:outofbounds" (5000 ms) constants live in Native/core/ground_walk.hpp.
 
 // Audio cue event emitted by FieldSession::step when a dinosaur call timer fires
 // (SDinosaur::vtable[42], 0x0044F08A).

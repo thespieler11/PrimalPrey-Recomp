@@ -1201,6 +1201,71 @@ void verifyOutdoorZoneWalk(const pp::fs::path& zonePath) {
               << " visited_faces=" << bestFaceCount << '\n';
 }
 
+void testPlayerCollisionFlagsAndOutOfBoundsMessage() {
+    // Pure SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) helpers.
+    ZW_REQUIRE(pp::playerCollisionMaskFromGroundReject(pp::GroundRejectReason::None) == 0u);
+    ZW_REQUIRE(pp::playerCollisionMaskFromGroundReject(pp::GroundRejectReason::OutOfBounds) ==
+               pp::kPlayerCollideTerrain);
+    ZW_REQUIRE(pp::playerCollisionMaskFromGroundReject(pp::GroundRejectReason::InvalidTerrain) ==
+               pp::kPlayerCollideTerrain);
+    ZW_REQUIRE(pp::playerCollisionMaskFromGroundReject(pp::GroundRejectReason::SteepSlope) ==
+               pp::kPlayerCollideTerrain);
+    ZW_REQUIRE(pp::playerCollisionMaskFromGroundReject(pp::GroundRejectReason::Water) ==
+               pp::kPlayerCollideWater);
+
+    ZW_REQUIRE(pp::shouldTriggerOutOfBoundsMessage(pp::kPlayerCollideTerrain, true, false));
+    ZW_REQUIRE(!pp::shouldTriggerOutOfBoundsMessage(pp::kPlayerCollideTerrain, true, true));
+    ZW_REQUIRE(!pp::shouldTriggerOutOfBoundsMessage(pp::kPlayerCollideTerrain, false, false));
+    ZW_REQUIRE(!pp::shouldTriggerOutOfBoundsMessage(pp::kPlayerCollideWater, true, false));
+    ZW_REQUIRE(!pp::shouldTriggerOutOfBoundsMessage(0u, true, false));
+
+    // Integration: walking into a zone boundary emits kPlayerCollideTerrain +
+    // "screens.scr:outofbounds" (5000 ms), suppresses re-emission while active,
+    // and re-emits after 5.0 seconds elapse.
+    pp::ZoneMap map = makeBaseZoneMap(10.0f, 10.0f, 5.0f, 0.0f);
+    addQuad(map, {0.0f, 0.0f, 0.0f}, {20.0f, 0.0f, 0.0f},
+            {20.0f, 0.0f, 20.0f}, {0.0f, 0.0f, 20.0f}, 0x07u, {});
+    pp::ZoneWalkOptions opts{};
+    opts.sampler.boundaryMode = pp::ZoneWalkBoundaryMode::Explicit;
+    opts.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {20.0f, 0.0f}, {20.0f, 20.0f}, {0.0f, 20.0f},
+    };
+    opts.controller.ground.walkSpeed = 10.0f;
+    pp::ZoneWalkSession session = pp::ZoneWalkSession::create(map, opts);
+    ZW_REQUIRE(session.isGrounded());
+    ZW_REQUIRE(session.placeAt(19.5f, 10.0f, 0.0f, 0.0f) == pp::GroundRejectReason::None);
+
+    pp::GroundWalkInput pushRight{};
+    pushRight.right = 1.0f;
+    const pp::ZoneWalkFrame hit1 = session.stepGround(pushRight, 0.1f);
+    ZW_REQUIRE(hit1.blockedByBoundary);
+    ZW_REQUIRE(hit1.rejectReason == pp::GroundRejectReason::OutOfBounds);
+    ZW_REQUIRE(hit1.collisionFlags == pp::kPlayerCollideTerrain);
+    ZW_REQUIRE(hit1.outOfBoundsMessage);
+    ZW_REQUIRE(hit1.outOfBoundsMessageDurationMs == pp::kPlayerOutOfBoundsMessageDurationMs);
+    ZW_REQUIRE(hit1.outOfBoundsMessageKey != nullptr &&
+               std::string(hit1.outOfBoundsMessageKey) == pp::kPlayerOutOfBoundsMessageKey);
+
+    // Still within 5000 ms cooldown: collision flag stays set, message suppressed.
+    const pp::ZoneWalkFrame hit2 = session.stepGround(pushRight, 0.5f);
+    ZW_REQUIRE(hit2.blockedByBoundary);
+    ZW_REQUIRE(hit2.collisionFlags == pp::kPlayerCollideTerrain);
+    ZW_REQUIRE(!hit2.outOfBoundsMessage);
+    ZW_REQUIRE(hit2.outOfBoundsMessageKey == nullptr);
+
+    // Advance past remaining cooldown (4.5s + 0.1s) in smaller steps -> re-triggers.
+    pp::ZoneWalkFrame afterCooldown{};
+    for (int i = 0; i < 46; ++i) {
+        afterCooldown = session.stepGround(pushRight, 0.1f);
+    }
+    ZW_REQUIRE(afterCooldown.blockedByBoundary);
+    ZW_REQUIRE(afterCooldown.collisionFlags == pp::kPlayerCollideTerrain);
+    ZW_REQUIRE(afterCooldown.outOfBoundsMessage);
+    ZW_REQUIRE(afterCooldown.outOfBoundsMessageDurationMs == 5000u);
+    ZW_REQUIRE(afterCooldown.outOfBoundsMessageKey != nullptr &&
+               std::string(afterCooldown.outOfBoundsMessageKey) == "screens.scr:outofbounds");
+}
+
 void runOutdoorZoneCorpus(const pp::fs::path& root, const std::string& onlyFile) {
     if (!onlyFile.empty()) {
         verifyOutdoorZoneWalk(root / onlyFile);
@@ -1223,6 +1288,7 @@ int main(int argc, char** argv) {
             testSyntheticTerrainSlopesAndWater();
             testSyntheticBoundaryPolygonsAndMargins();
             testSyntheticValidationAndEdgeCases();
+            testPlayerCollisionFlagsAndOutOfBoundsMessage();
             std::cout << "zone_walk_synthetic PASS\n";
             return 0;
         }

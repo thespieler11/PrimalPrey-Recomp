@@ -63,6 +63,49 @@ enum class GroundRejectReason : std::uint8_t {
     SteepSlope = 4,
 };
 
+// PrimalPrey.exe SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision flag bitmask
+// and terrain out-of-bounds warning constants:
+//   - 0x004B6B02: bit 0x10  -> "Collided with static actor"
+//   - 0x004B6B2D: bit 0x02  -> "Collided with a tree pixel"
+//   - 0x004B6B58: bit 0x01  -> "Collided with a tree"
+//   - 0x004B6B83: bit 0x100 -> "Collided with terrain"
+//       0x004B6BD0: push 0x1388 (5000 ms), 0x004B6BD5: push "screens.scr:outofbounds"
+//   - 0x004B6BEE: bit 0x400 -> "Collided with water"
+//   - 0x004B6C19: bit 0x20  -> "Collided with another actor"
+inline constexpr std::uint32_t kPlayerCollideTree = 0x01u;
+inline constexpr std::uint32_t kPlayerCollideTreePixel = 0x02u;
+inline constexpr std::uint32_t kPlayerCollideStaticActor = 0x10u;
+inline constexpr std::uint32_t kPlayerCollideActor = 0x20u;
+inline constexpr std::uint32_t kPlayerCollideTerrain = 0x100u;
+inline constexpr std::uint32_t kPlayerCollideWater = 0x400u;
+inline constexpr std::uint32_t kPlayerOutOfBoundsMessageDurationMs = 5000u;
+inline constexpr const char* kPlayerOutOfBoundsMessageKey = "screens.scr:outofbounds";
+
+inline constexpr std::uint32_t playerCollisionMaskFromGroundReject(GroundRejectReason reason) noexcept {
+    switch (reason) {
+    case GroundRejectReason::OutOfBounds:
+    case GroundRejectReason::InvalidTerrain:
+    case GroundRejectReason::SteepSlope:
+        return kPlayerCollideTerrain;
+    case GroundRejectReason::Water:
+        return kPlayerCollideWater;
+    case GroundRejectReason::None:
+    default:
+        return 0u;
+    }
+}
+
+// Matches SPlayer::vtable[26] (0x004B6B83..0x004B6BE1): triggers "screens.scr:outofbounds"
+// for 5000 ms when bit 0x100 (terrain) is set, byte [collisionInfo+0x8d] != 0, and the
+// message is not already active.
+inline constexpr bool shouldTriggerOutOfBoundsMessage(std::uint32_t collisionFlags,
+                                                      bool terrainOutOfBoundsFlag,
+                                                      bool messageAlreadyShowing) noexcept {
+    return (collisionFlags & kPlayerCollideTerrain) != 0u &&
+           terrainOutOfBoundsFlag &&
+           !messageAlreadyShowing;
+}
+
 struct GroundSample {
     bool valid = false;             // false if outside terrain coverage or missing surface
     float groundY = 0.0f;           // walkable terrain altitude at (x, z)

@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SPlayer::vtable[26]` collision bitmasks & `"screens.scr:outofbounds"` into `ground_walk`/`zone_walk`)
+- **Wired:**
+  - `Native/core/ground_walk.hpp`: moved `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`) collision flag constants (`kPlayerCollideTree = 0x01u`, `kPlayerCollideTreePixel = 0x02u`, `kPlayerCollideStaticActor = 0x10u`, `kPlayerCollideActor = 0x20u`, `kPlayerCollideTerrain = 0x100u`, `kPlayerCollideWater = 0x400u`, `kPlayerOutOfBoundsMessageDurationMs = 5000u`, `kPlayerOutOfBoundsMessageKey = "screens.scr:outofbounds"`) here so all walk/session headers share one definition, and added pure helpers `playerCollisionMaskFromGroundReject(GroundRejectReason)` and `shouldTriggerOutOfBoundsMessage(collisionFlags, terrainOutOfBoundsFlag, messageAlreadyShowing)`.
+  - `Native/core/field_session.hpp`: included `core/ground_walk.hpp` directly and removed the duplicate constant definitions.
+  - `Native/core/zone_walk.hpp`: added `ZoneWalkFrame::{collisionFlags, outOfBoundsMessage, outOfBoundsMessageDurationMs, outOfBoundsMessageKey}`, populated `collisionFlags` in `makeFrame`, and wired the 5000 ms `"screens.scr:outofbounds"` cooldown timer into `ZoneWalkSession::stepInput` / `stepGround` (reset in `placeAt` and `resetInput`).
+  - `Native/tests/zone_walk_tests.cpp`: added `testPlayerCollisionFlagsAndOutOfBoundsMessage()` covering the pure helpers, boundary contact emission, cooldown suppression, and re-trigger after 5.0 s.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`): bit `0x100` (`kPlayerCollideTerrain`), `byte [collisionInfo+0x8d] != 0`, message-not-showing check, `push 0x1388` (`5000 ms`), `push "screens.scr:outofbounds"`; bit `0x400` (`kPlayerCollideWater`).
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`; direct read of `H:\PP-scratch\native\original-1.0.0.1.bin` denied by sandbox), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `canWeaponKeepZoom` into `stepCore`, `SPlayer::vtable[26]` collision flags, and `FieldSession::audioCues`)
 - **Wired:**
   - `Native/core/field_weapon.hpp`: added `FieldWeaponState::exeWeaponState` (default `kWeaponStateActive = 2`) and checked `!canWeaponKeepZoom(state.exeWeaponState)` inside `detail::field_weapon::stepCore` so exe weapon states `3` and `4` clear `aiming` and `aimLatched`.

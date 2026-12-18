@@ -152,6 +152,12 @@ struct ZoneWalkFrame {
     std::uint32_t terrainFace = kInvalidZoneFace;
     bool blockedByBoundary = false;
     GroundRejectReason rejectReason = GroundRejectReason::None;
+    // SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision bitmask and
+    // "screens.scr:outofbounds" (5000 ms) warning emitted on terrain boundary contact.
+    std::uint32_t collisionFlags = 0u;
+    bool outOfBoundsMessage = false;
+    std::uint32_t outOfBoundsMessageDurationMs = 0u;
+    const char* outOfBoundsMessageKey = nullptr;
 };
 
 namespace detail {
@@ -1332,11 +1338,13 @@ public:
         if (reason == GroundRejectReason::InvalidTerrain && firstInvalidWasBoundary) {
             reason = GroundRejectReason::OutOfBounds;
         }
+        outOfBoundsMessageRemainingSeconds_ = 0.0f;
         return reason;
     }
 
     void resetInput() noexcept {
         controller_.resetInput();
+        outOfBoundsMessageRemainingSeconds_ = 0.0f;
     }
 
     void setControllerConfig(const pp::input::WalkControllerConfig& config,
@@ -1394,7 +1402,9 @@ public:
             trackedSampler,
             controller_.config().ground);
         walkOut.camera = controller_.cameraState();
-        return makeFrame(walkOut, firstInvalidWasBoundary);
+        ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
+        applyOutOfBoundsMessage(frame, dtSeconds);
+        return frame;
     }
 
     ZoneWalkFrame currentFrame() const {
@@ -1434,7 +1444,24 @@ private:
             return ground;
         };
         const pp::input::WalkStepOutput walkOut = controller_.step(input, dtSeconds, trackedSampler);
-        return makeFrame(walkOut, firstInvalidWasBoundary);
+        ZoneWalkFrame frame = makeFrame(walkOut, firstInvalidWasBoundary);
+        applyOutOfBoundsMessage(frame, dtSeconds);
+        return frame;
+    }
+
+    void applyOutOfBoundsMessage(ZoneWalkFrame& frame, float dtSeconds) noexcept {
+        if (std::isfinite(dtSeconds) && dtSeconds > 0.0f && outOfBoundsMessageRemainingSeconds_ > 0.0f) {
+            outOfBoundsMessageRemainingSeconds_ =
+                std::max(0.0f, outOfBoundsMessageRemainingSeconds_ - dtSeconds);
+        }
+        const bool alreadyShowing = outOfBoundsMessageRemainingSeconds_ > 0.0f;
+        if (shouldTriggerOutOfBoundsMessage(frame.collisionFlags, frame.blockedByBoundary, alreadyShowing)) {
+            frame.outOfBoundsMessage = true;
+            frame.outOfBoundsMessageDurationMs = kPlayerOutOfBoundsMessageDurationMs;
+            frame.outOfBoundsMessageKey = kPlayerOutOfBoundsMessageKey;
+            outOfBoundsMessageRemainingSeconds_ =
+                static_cast<float>(kPlayerOutOfBoundsMessageDurationMs) / 1000.0f;
+        }
     }
 
     ZoneWalkFrame makeFrame(const pp::input::WalkStepOutput& walkOut,
@@ -1466,6 +1493,7 @@ private:
         frame.rejectReason = frame.blockedByBoundary
                                  ? GroundRejectReason::OutOfBounds
                                  : walkOut.step.rejectReason;
+        frame.collisionFlags = playerCollisionMaskFromGroundReject(frame.rejectReason);
         return frame;
     }
 
@@ -1473,6 +1501,7 @@ private:
     ZonePlayerStartInfo playerStart_{};
     pp::input::WalkController controller_{};
     GroundRejectReason initialPlacementReason_ = GroundRejectReason::None;
+    float outOfBoundsMessageRemainingSeconds_ = 0.0f;
 };
 
 } // namespace pp
