@@ -54,6 +54,13 @@ constexpr std::uint32_t kVegetationSsmGroupFlagVisible = 0x02u;   // 004F6317 (v
 constexpr std::uint32_t kVegetationSsmGroupFlagAnchor = 0x08u;    // 14/14 Section 12 "Normal" anchor groups
 constexpr std::uint32_t kVegetationSsmGroupFlagCollision = 0x10u; // 004F62C9 (trunk/collision group bit)
 constexpr std::string_view kVegetationSsmAnchorGroupName = "Normal"; // 005FE74C (004F624E..004F6262)
+// Small positive raw-map-unit clearance above 0x43 water faces for Stock1001 floating water
+// plants (explicit "ClipToWater" SSM tag: Lilly_pad.SSM, Lilly_Blossom.SSM) so floating leaves
+// sit strictly in front of both depth-biased waterBatches and zero-bias waterOverlayBatches
+// without altering terrain shoreline depth or submerged lakebed trees.
+constexpr float kVegetationFloatingWaterClearanceRaw = 0.0625f; // 1.0 scaled world unit (1/16 raw)
+constexpr float kVegetationFloatingWaterProbeRadiusRaw = 0.75f; // Horizontal footprint water probe radius
+constexpr double kVegetationFloatingWaterMaxProbeStepRaw = 0.5; // Ignore adjacent higher water bodies
 
 // Exact VC6 MSVCRT.dll srand/rand LCG used by Parser_PopulatePlacements_240 (004F6CE9 / 004F6D5E).
 struct MsvcrtLcg {
@@ -479,6 +486,78 @@ inline std::optional<float> queryStock1001Height(const ZoneMap& map,
         : std::nullopt;
 }
 
+inline std::optional<double> queryWater0x43HeightAt(const ZoneMap& map,
+                                                    double rawX,
+                                                    double rawZ) {
+    if (!std::isfinite(rawX) || !std::isfinite(rawZ)) {
+        return std::nullopt;
+    }
+    const auto crossings = map.surfaces(rawX, rawZ);
+    bool foundWater = false;
+    double bestWaterY = 0.0;
+    for (const auto& c : crossings) {
+        if (!std::isfinite(c.y)) {
+            continue;
+        }
+        const auto code = static_cast<std::uint8_t>(c.code & 0xFFu);
+        if (code == kVegetationSurfaceMaskWater) {
+            if (!foundWater || c.y > bestWaterY) {
+                bestWaterY = c.y;
+                foundWater = true;
+            }
+        }
+    }
+    if (!foundWater) {
+        return std::nullopt;
+    }
+    return bestWaterY;
+}
+
+// Stock1001 placement height with water-surface clearance for floating water plants
+// (floatsOnWater == true when an explicit "ClipToWater" SSM tag selects 0x43 water).
+// Leaves terrain-grounded/lakebed trees (floatsOnWater == false) and dry-land fallbacks
+// (no 0x43 water face at (rawX, rawZ)) bit-for-bit unchanged.
+inline std::optional<float> queryStock1001PlacementHeight(const ZoneMap& map,
+                                                          float rawX,
+                                                          float rawZ,
+                                                          bool floatsOnWater) {
+    if (!floatsOnWater) {
+        return queryStock1001Height(map, rawX, rawZ, false);
+    }
+    if (!std::isfinite(rawX) || !std::isfinite(rawZ)) {
+        return std::nullopt;
+    }
+    const double cx = static_cast<double>(rawX);
+    const double cz = static_cast<double>(rawZ);
+    const std::optional<double> centerWaterY = queryWater0x43HeightAt(map, cx, cz);
+    if (!centerWaterY.has_value()) {
+        return queryStock1001Height(map, rawX, rawZ, true);
+    }
+
+    double maxWaterY = *centerWaterY;
+    const double r = static_cast<double>(kVegetationFloatingWaterProbeRadiusRaw);
+    const std::array<std::pair<double, double>, 4> probes{{
+        {cx - r, cz},
+        {cx + r, cz},
+        {cx, cz - r},
+        {cx, cz + r},
+    }};
+    for (const auto& pt : probes) {
+        const std::optional<double> wy = queryWater0x43HeightAt(map, pt.first, pt.second);
+        if (wy.has_value() &&
+            *wy > maxWaterY &&
+            (*wy - *centerWaterY) <= kVegetationFloatingWaterMaxProbeStepRaw) {
+            maxWaterY = *wy;
+        }
+    }
+
+    const double cleared = maxWaterY + static_cast<double>(kVegetationFloatingWaterClearanceRaw);
+    const float out = static_cast<float>(cleared);
+    return std::isfinite(out)
+        ? std::optional<float>((out == 0.f) ? 0.f : out)
+        : std::nullopt;
+}
+
 inline std::optional<float> resolveHeuristicHeight(const ZoneMap& map,
                                                    float x,
                                                    float z,
@@ -488,7 +567,7 @@ inline std::optional<float> resolveHeuristicHeight(const ZoneMap& map,
         return std::nullopt;
     }
     if (policy == VegetationHeightPolicy::Stock1001) {
-        return queryStock1001Height(map, x, z, clipToWater);
+        return queryStock1001PlacementHeight(map, x, z, clipToWater);
     }
     const auto crossings = map.surfaces(static_cast<double>(x), static_cast<double>(z));
     if (crossings.empty()) {

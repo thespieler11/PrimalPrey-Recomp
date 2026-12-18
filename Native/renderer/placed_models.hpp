@@ -2022,33 +2022,39 @@ inline Vec3d mulRowVec3x3(Vec3d v, const std::array<std::array<double, 3>, 3>& m
     };
 }
 
-// Extracts the per-group flags0 u32 from an in-memory SSMO v1 byte buffer without filesystem I/O.
-// Used by ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes (0050182E: bit 0x02).
-inline std::vector<std::uint32_t> readSsmGroupFlags0(const std::vector<char>& bytes) {
+struct SsmGroupAndWaterTagInfo {
+    std::vector<std::uint32_t> groupFlags0;
+    bool hasExplicitClipToWaterTag = false;
+};
+
+// Extracts per-group flags0 u32 values and checks whether the SSMO v1 model carries an explicit
+// "ClipToWater" model tag in a single in-memory pass without filesystem I/O.
+inline SsmGroupAndWaterTagInfo readSsmGroupFlags0AndWaterTag(const std::vector<char>& bytes) {
+    SsmGroupAndWaterTagInfo out{};
     const std::size_t end = bytes.size();
     std::size_t pos = 0u;
-    auto readU8 = [&](std::uint8_t& out) noexcept -> bool {
+    auto readU8 = [&](std::uint8_t& val) noexcept -> bool {
         if (1u > end - pos) return false;
-        out = static_cast<std::uint8_t>(bytes[pos]);
+        val = static_cast<std::uint8_t>(bytes[pos]);
         pos += 1u;
         return true;
     };
-    auto readU16 = [&](std::uint16_t& out) noexcept -> bool {
+    auto readU16 = [&](std::uint16_t& val) noexcept -> bool {
         if (2u > end - pos) return false;
         const std::uint8_t b0 = static_cast<std::uint8_t>(bytes[pos]);
         const std::uint8_t b1 = static_cast<std::uint8_t>(bytes[pos + 1u]);
-        out = static_cast<std::uint16_t>(static_cast<std::uint16_t>(b0) |
+        val = static_cast<std::uint16_t>(static_cast<std::uint16_t>(b0) |
                                          (static_cast<std::uint16_t>(b1) << 8u));
         pos += 2u;
         return true;
     };
-    auto readU32 = [&](std::uint32_t& out) noexcept -> bool {
+    auto readU32 = [&](std::uint32_t& val) noexcept -> bool {
         if (4u > end - pos) return false;
         const std::uint32_t b0 = static_cast<std::uint8_t>(bytes[pos]);
         const std::uint32_t b1 = static_cast<std::uint8_t>(bytes[pos + 1u]);
         const std::uint32_t b2 = static_cast<std::uint8_t>(bytes[pos + 2u]);
         const std::uint32_t b3 = static_cast<std::uint8_t>(bytes[pos + 3u]);
-        out = b0 | (b1 << 8u) | (b2 << 16u) | (b3 << 24u);
+        val = b0 | (b1 << 8u) | (b2 << 16u) | (b3 << 24u);
         pos += 4u;
         return true;
     };
@@ -2064,28 +2070,27 @@ inline std::vector<std::uint32_t> readSsmGroupFlags0(const std::vector<char>& by
     };
 
     if (end < 22u || std::memcmp(bytes.data(), "SSMO", 4u) != 0) {
-        return {};
+        return out;
     }
     pos = 4u;
     std::uint32_t version = 0u;
     if (!readU32(version) || version != 1u) {
-        return {};
+        return out;
     }
     std::uint16_t vertices = 0u, triangles = 0u, materials = 0u;
     std::uint16_t frameCount = 0u, animations = 0u, groups = 0u, modelTags = 0u;
     if (!readU16(vertices) || !readU16(triangles) || !readU16(materials) ||
         !readU16(frameCount) || !readU16(animations) || !readU16(groups) ||
         !readU16(modelTags)) {
-        return {};
+        return out;
     }
-    (void)modelTags;
 
     if (!skipBytes(static_cast<std::size_t>(triangles) * 36u)) {
-        return {};
+        return out;
     }
     for (std::uint16_t m = 0u; m < materials; ++m) {
         if (!skipBytes(4u) || !skipU16String()) {
-            return {};
+            return out;
         }
     }
     const std::size_t vertexFrameBytes = static_cast<std::size_t>(vertices) * 12u;
@@ -2093,55 +2098,88 @@ inline std::vector<std::uint32_t> readSsmGroupFlags0(const std::vector<char>& by
         if (!skipBytes(8u) || !skipU16String() ||
             !skipBytes(static_cast<std::size_t>(groups)) ||
             !skipBytes(vertexFrameBytes)) {
-            return {};
+            return out;
         }
     }
     for (std::uint16_t a = 0u; a < animations; ++a) {
         std::uint16_t keyCount = 0u;
         if (!skipBytes(8u) || !readU16(keyCount) || !skipU16String() ||
             !skipBytes(static_cast<std::size_t>(keyCount) * 6u)) {
-            return {};
+            return out;
         }
     }
 
-    std::vector<std::uint32_t> flags0;
-    flags0.reserve(groups);
+    out.groupFlags0.reserve(groups);
     for (std::uint16_t g = 0u; g < groups; ++g) {
         std::uint32_t gFlags0 = 0u;
         std::uint32_t gFlags1 = 0u;
         if (!readU32(gFlags0) || !readU32(gFlags1) || !skipU16String()) {
-            return {};
+            out.groupFlags0.clear();
+            return out;
         }
         (void)gFlags1;
-        flags0.push_back(gFlags0);
+        out.groupFlags0.push_back(gFlags0);
 
         std::uint16_t skinCount = 0u;
         if (!readU16(skinCount)) {
-            return {};
+            out.groupFlags0.clear();
+            return out;
         }
         for (std::uint16_t s = 0u; s < skinCount; ++s) {
             if (!skipBytes(2u) || !skipU16String()) {
-                return {};
+                out.groupFlags0.clear();
+                return out;
             }
         }
         std::uint16_t groupTags = 0u;
         if (!readU16(groupTags)) {
-            return {};
+            out.groupFlags0.clear();
+            return out;
         }
         if (groupTags > 0u) {
             std::uint8_t marker = 0u;
             if (!readU8(marker)) {
-                return {};
+                out.groupFlags0.clear();
+                return out;
             }
             (void)marker;
             for (std::uint16_t t = 0u; t < groupTags; ++t) {
                 if (!skipU16String() || !skipU16String()) {
-                    return {};
+                    out.groupFlags0.clear();
+                    return out;
                 }
             }
         }
     }
-    return flags0;
+
+    if (modelTags > 0u) {
+        std::uint8_t marker = 0u;
+        if (!readU8(marker)) {
+            return out;
+        }
+        (void)marker;
+        for (std::uint16_t t = 0u; t < modelTags; ++t) {
+            std::uint16_t keyLen = 0u;
+            if (!readU16(keyLen) || static_cast<std::size_t>(keyLen) > end - pos) {
+                return out;
+            }
+            const std::string_view key(bytes.data() + pos, static_cast<std::size_t>(keyLen));
+            pos += static_cast<std::size_t>(keyLen);
+            if (!skipU16String()) {
+                return out;
+            }
+            if (equalsIgnoreCaseAscii(key, "ClipToWater")) {
+                out.hasExplicitClipToWaterTag = true;
+            }
+        }
+    }
+    return out;
+}
+
+// Extracts the per-group flags0 u32 from an in-memory SSMO v1 byte buffer without filesystem I/O.
+// Used by ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes (0050182E: bit 0x02).
+inline std::vector<std::uint32_t> readSsmGroupFlags0(const std::vector<char>& bytes) {
+    return readSsmGroupFlags0AndWaterTag(bytes).groupFlags0;
 }
 
 inline bool isAffineRowMajor4x4(const Matrix& m) noexcept {
@@ -2701,6 +2739,94 @@ inline Bounds computeFrame0OrientedBounds(const Model& model,
     }
     const ModelBounds mb = computeModelBounds({std::move(oriented)});
     return mb.overall;
+}
+
+// Computes the minimum frame-0 Y coordinate across only visible groups' referenced vertices
+// after applying axisConvention and optional "Normal" anchor normalization (unscaled).
+// Excludes hidden anchor groups (e.g. "Normal") so floating water plants can lift only
+// genuinely sub-anchor visible geometry above placement.y without affecting authored elevation.
+inline std::optional<float> computeVisibleFrame0OrientedMinY(
+    const Model& model,
+    ModelAxisConvention axisConvention,
+    const SsmNormalAnchorFrame* normalAnchor,
+    const std::vector<bool>& groupVisible) {
+    if (model.frames.empty() || model.frames[0].empty() || model.faces.empty()) {
+        return std::nullopt;
+    }
+    const auto& verts = model.frames[0];
+    std::vector<std::uint8_t> used(verts.size(), 0u);
+    bool anyUsed = false;
+    for (const Face& face : model.faces) {
+        const std::size_t g = static_cast<std::size_t>(face.group);
+        if (!groupVisible.empty() && (g >= groupVisible.size() || !groupVisible[g])) {
+            continue;
+        }
+        for (unsigned corner = 0u; corner < 3u; ++corner) {
+            const std::size_t vi = static_cast<std::size_t>(face.idx[corner]);
+            if (vi < verts.size()) {
+                used[vi] = 1u;
+                anyUsed = true;
+            }
+        }
+    }
+    if (!anyUsed) {
+        return std::nullopt;
+    }
+
+    const Matrix basis = makeModelAxisBasisMatrix(axisConvention);
+    const bool useAnchor = (normalAnchor != nullptr && normalAnchor->valid);
+    double originX = 0.0, originY = 0.0, originZ = 0.0;
+    double upX = 0.0, upY = 1.0, upZ = 0.0;
+    if (useAnchor) {
+        if (!std::isfinite(normalAnchor->origin.x) ||
+            !std::isfinite(normalAnchor->origin.y) ||
+            !std::isfinite(normalAnchor->origin.z) ||
+            !std::isfinite(normalAnchor->up.x) ||
+            !std::isfinite(normalAnchor->up.y) ||
+            !std::isfinite(normalAnchor->up.z)) {
+            return std::nullopt;
+        }
+        originX = static_cast<double>(normalAnchor->origin.x);
+        originY = static_cast<double>(normalAnchor->origin.y);
+        originZ = static_cast<double>(normalAnchor->origin.z);
+        upX = static_cast<double>(normalAnchor->up.x);
+        upY = static_cast<double>(normalAnchor->up.y);
+        upZ = static_cast<double>(normalAnchor->up.z);
+    }
+
+    bool hasMinY = false;
+    double minY = 0.0;
+    for (std::size_t vi = 0u; vi < verts.size(); ++vi) {
+        if (used[vi] == 0u) {
+            continue;
+        }
+        const Point& p = verts[vi];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            return std::nullopt;
+        }
+        const Point remapped = transformPoint(p, basis);
+        double y = static_cast<double>(remapped.y);
+        if (useAnchor) {
+            const double sx = static_cast<double>(remapped.x) - originX;
+            const double sy = static_cast<double>(remapped.y) - originY;
+            const double sz = static_cast<double>(remapped.z) - originZ;
+            y = sx * upX + sy * upY + sz * upZ;
+        }
+        if (!std::isfinite(y)) {
+            return std::nullopt;
+        }
+        if (!hasMinY || y < minY) {
+            minY = y;
+            hasMinY = true;
+        }
+    }
+    if (!hasMinY || !std::isfinite(minY)) {
+        return std::nullopt;
+    }
+    const float out = static_cast<float>(minY);
+    return std::isfinite(out)
+        ? std::optional<float>(detail::placed_models::canonicalZero(out))
+        : std::nullopt;
 }
 
 // Builds a validated affine row-major world matrix for one placement:
@@ -4025,6 +4151,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         std::vector<std::size_t> groupFaceCounts;
         std::optional<SsmNormalAnchorFrame> normalAnchor;
         Bounds frame0OrientedBounds{};
+        bool hasExplicitClipToWaterTag = false;
+        std::optional<float> visibleFrame0OrientedMinY;
         MaterialResolutionReport directMaterials{};
     };
     struct CachedStexMeta {
@@ -4497,7 +4625,10 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 Model parsed(reader);
                 require(!parsed.frames.empty() && !parsed.frames[0].empty(),
                         "SSM model has no frame 0 vertices");
-                loaded.ssmGroupFlags0 = detail::placed_models::readSsmGroupFlags0(reader.bytes);
+                const detail::placed_models::SsmGroupAndWaterTagInfo ssmMetaInfo =
+                    detail::placed_models::readSsmGroupFlags0AndWaterTag(reader.bytes);
+                loaded.ssmGroupFlags0 = ssmMetaInfo.groupFlags0;
+                loaded.hasExplicitClipToWaterTag = ssmMetaInfo.hasExplicitClipToWaterTag;
                 loaded.groupFaceCounts.assign(parsed.groupskins.size(), 0u);
                 for (const Face& f : parsed.faces) {
                     if (static_cast<std::size_t>(f.group) < loaded.groupFaceCounts.size()) {
@@ -4512,6 +4643,15 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                     parsed,
                     options.transform.axisConvention,
                     loaded.normalAnchor.has_value() ? &(*loaded.normalAnchor) : nullptr);
+                if (loaded.hasExplicitClipToWaterTag) {
+                    const ResolvedGroupVisibilityPlan defaultVisPlan = resolveModelGroupVisibility(
+                        parsed, loaded.ssmGroupFlags0, options.groupVisibility);
+                    loaded.visibleFrame0OrientedMinY = computeVisibleFrame0OrientedMinY(
+                        parsed,
+                        options.transform.axisConvention,
+                        loaded.normalAnchor.has_value() ? &(*loaded.normalAnchor) : nullptr,
+                        defaultVisPlan.groupVisible);
+                }
 
                 MaterialResolveOptions matOpts{};
                 matOpts.allowUniqueBasename = true;
@@ -4863,8 +5003,34 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         report.appliedNormalAnchor = (activeNormalAnchor != nullptr);
         report.normalAnchorLength = activeNormalAnchor ? activeNormalAnchor->length : 1.f;
 
+        // Floating water plants (explicit "ClipToWater" SSM tag: Lilly_pad.SSM, Lilly_Blossom.SSM)
+        // must not dip visible geometry below placement.y into the water plane. Lift only sub-anchor
+        // visible vertices (visibleMinY < 0) while preserving authored positive elevation above anchor.
+        PlacedModelSpec effectivePlacement = p;
+        if (!options.transform.groundBaseToPlacementY && cached.hasExplicitClipToWaterTag) {
+            const std::optional<float> visibleMinY = p.groupVisibilityOverrides.empty()
+                ? cached.visibleFrame0OrientedMinY
+                : computeVisibleFrame0OrientedMinY(
+                      model, options.transform.axisConvention, activeNormalAnchor, groupVisible);
+            if (visibleMinY.has_value() && *visibleMinY < 0.f) {
+                const double baseScale =
+                    static_cast<double>(p.scale) * static_cast<double>(options.transform.modelUnitScale);
+                const double anchorLength =
+                    (activeNormalAnchor != nullptr)
+                        ? static_cast<double>(activeNormalAnchor->length)
+                        : 1.0;
+                const double effectiveScale = baseScale / anchorLength;
+                const double subAnchorLift = -static_cast<double>(*visibleMinY) * effectiveScale;
+                if (std::isfinite(subAnchorLift) && subAnchorLift > 0.0) {
+                    effectivePlacement.y = detail::placed_models::narrowToFloat(
+                        static_cast<double>(p.y) + subAnchorLift,
+                        "floating water placement y lift overflow");
+                }
+            }
+        }
+
         const Matrix world = makePlacementWorldMatrix(
-            p,
+            effectivePlacement,
             options.transform,
             options.transform.groundBaseToPlacementY ? &cached.frame0OrientedBounds : nullptr,
             activeNormalAnchor);
@@ -5022,7 +5188,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             pmb.placementIndex = pi;
             pmb.modelAssetId = modelId;
             pmb.pass = pass;
-            pmb.worldOrigin = Point{p.x, p.y, p.z};
+            pmb.worldOrigin = Point{effectivePlacement.x, effectivePlacement.y, effectivePlacement.z};
             pmb.materialFogEnabled = metaBinding.materialFogEnabled;
             pmb.materialLit = metaBinding.materialLit;
             pmb.usesColorKey = metaBinding.usesColorKey;
