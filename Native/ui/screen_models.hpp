@@ -51,12 +51,15 @@ struct ScreenRow {
     bool selected = false;
     bool locked = false;
     std::string lockReason;
+    std::string previewAssetKey;
 };
 
 struct ScreenViewModel {
     ScreenId screenId = ScreenId::MainMenu;
     std::string screenKey;
     std::string title;
+    std::string creditsBadge;
+    std::string backgroundAssetKey;
     std::vector<std::string> summaryLines;
     std::vector<ScreenRow> rows;
     std::vector<ScreenAction> actions;
@@ -116,6 +119,24 @@ inline std::string dinopediaPreviewAssetKey(std::string_view speciesId) {
     return "dino_pedia_previews:" + toLowerKey(speciesId);
 }
 
+// Authentic mission-select star icon keys from _local_disasm/strings_gameplay.txt:
+//   0x005F7ADC / 0x005F8784  "choose_mission:big_star_hi"
+//   0x005F7AF8 / 0x005F867C  "choose_mission:big_star_lo"
+//   0x005F75F8 / 0x005F8E78  "choose_mission:small_star_hi"
+//   0x005F7618 / 0x005F8E98  "choose_mission:small_star_lo"
+inline std::string_view missionStarAssetKey(bool big, bool highlighted) noexcept {
+    if (big) {
+        return highlighted ? "choose_mission:big_star_hi" : "choose_mission:big_star_lo";
+    }
+    return highlighted ? "choose_mission:small_star_hi" : "choose_mission:small_star_lo";
+}
+
+// Authentic loadout selection limits from _local_disasm/strings_gameplay.txt:
+//   0x005F8180  "Choose any two weapons to take on the hunt."
+//   0x005F81B8  "Choose any three equipment items to take on the hunt."
+inline constexpr std::size_t kMaxLoadoutWeapons = 2u;
+inline constexpr std::size_t kMaxLoadoutEquipment = 3u;
+
 inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
@@ -125,6 +146,7 @@ inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
     const bool hasProfile = flow.activeProfile().has_value();
     if (hasProfile) {
         const auto& p = *flow.activeProfile();
+        vm.creditsBadge = formatCreditsBadge(p.credits);
         vm.summaryLines.push_back("Hunter: " + p.name);
         vm.summaryLines.push_back("Credits: " + std::to_string(p.credits));
         vm.summaryLines.push_back("Total money earned to date: $" + std::to_string(p.totalEarned));
@@ -191,6 +213,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
     const auto& profile = flow.activeProfile();
     const auto& selected = flow.selectedContract();
     if (profile.has_value()) {
+        vm.creditsBadge = formatCreditsBadge(profile->credits);
         vm.summaryLines.push_back(
             "Hunter: " + profile->name + " (" +
             formatEpisodeBadge(profile->unlockedEpisode.baseEpisode,
@@ -205,6 +228,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         row.subtitle = c.mapName;
         row.value = std::to_string(c.rewardCredits) + " Credits";
         row.selected = (selected.has_value() && selected->objectName == c.objectName);
+        row.previewAssetKey = missionPreviewAssetKey(c);
 
         const bool completed = profile.has_value() &&
                                profile->completedMissions.count(c.objectName) > 0;
@@ -252,6 +276,7 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
 
     const auto& profile = flow.activeProfile();
     if (profile.has_value()) {
+        vm.creditsBadge = formatCreditsBadge(profile->credits);
         vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
         vm.summaryLines.push_back("Equipped weapon: " +
                                   (hasNonWhitespace(profile->equippedWeaponId) ? profile->equippedWeaponId
@@ -375,6 +400,9 @@ inline ScreenViewModel buildLoadingView(const CareerFlow& flow) {
     vm.title = "Loading Hunt";
 
     const bool hasProfile = flow.activeProfile().has_value();
+    const bool isTrophyHunt =
+        flow.selectedContract().has_value() && flow.selectedContract()->isTrophyHunt;
+    vm.backgroundAssetKey = loadingBackgroundAssetKey(isTrophyHunt);
     const auto& b = flow.currentBriefing();
     const bool hasBriefing = b.has_value();
     if (hasBriefing) {
@@ -551,6 +579,7 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
         row.title = c.speciesName;
         row.subtitle = c.description;
         row.badge = c.isCarnivore ? "Carnivore" : "Herbivore";
+        row.previewAssetKey = dinopediaPreviewAssetKey(c.speciesName);
         if (c.weightLbs.valid) {
             row.value = std::to_string(c.weightLbs.minValue()) + "-" +
                         std::to_string(c.weightLbs.maxValue()) + " lbs";

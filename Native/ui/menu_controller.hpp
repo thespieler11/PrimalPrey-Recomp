@@ -401,6 +401,34 @@ public:
         }
     }
 
+    // Returns last_mission from sandbox config.cfg (0x005F8950), or empty string if
+    // unset, whitespace-only, missing, corrupt, or unreadable.
+    std::string loadLastMission() const {
+        try {
+            return store_.loadConfig().lastMission();
+        } catch (const std::exception&) {
+            return {};
+        }
+    }
+
+    // Persists last_mission into sandbox config.cfg (0x005F8950), normalizing
+    // whitespace-only values to empty string.
+    TransitionResult saveLastMission(std::string_view missionObjectName) {
+        const ScreenId cur = flow_.currentScreen();
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            cfg.setLastMission(missionObjectName);
+            const std::string normalized = cfg.lastMission();
+            store_.saveConfig(cfg);
+            lastStatus_ = normalized.empty() ? "Cleared last mission"
+                                             : "Saved last mission " + normalized;
+            recordTrace(cur, cur, "save_last_mission", normalized, true, lastStatus_);
+            return TransitionResult::success();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "save_last_mission", missionObjectName, ex.what());
+        }
+    }
+
     // Builds the Settings view model backed by sandbox config.cfg (falling back
     // to default SettingsSnapshot values if config.cfg is missing, corrupt, or unreadable).
     ScreenViewModel buildSettingsViewModel() const {

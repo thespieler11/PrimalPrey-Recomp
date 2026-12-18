@@ -5491,6 +5491,137 @@ void testLastMissionAndPreviewAssetKeys() {
     }
 }
 
+void testViewModelAssetKeyWiringAndLastMissionController() {
+    using namespace pp::ui;
+
+    // Star asset keys and authentic loadout limit constants.
+    pp::require(missionStarAssetKey(true, true) == "choose_mission:big_star_hi",
+                "star_keys: big highlighted");
+    pp::require(missionStarAssetKey(true, false) == "choose_mission:big_star_lo",
+                "star_keys: big dim");
+    pp::require(missionStarAssetKey(false, true) == "choose_mission:small_star_hi",
+                "star_keys: small highlighted");
+    pp::require(missionStarAssetKey(false, false) == "choose_mission:small_star_lo",
+                "star_keys: small dim");
+    pp::require(kMaxLoadoutWeapons == 2u, "loadout_caps: max weapons is 2");
+    pp::require(kMaxLoadoutEquipment == 3u, "loadout_caps: max equipment is 3");
+
+    // View-model wiring without active profile leaves creditsBadge empty.
+    CareerFlow emptyFlow;
+    pp::require(buildMainMenuView(emptyFlow).creditsBadge.empty(),
+                "vm_wiring: main menu creditsBadge empty without profile");
+
+    CareerCatalog catalog;
+    ContractEntry regular;
+    regular.objectName = "E1M2";
+    regular.displayName = "Valley Hunt";
+    regular.mapName = "Zone1";
+    regular.rewardCredits = 250;
+    regular.requiredBaseEpisode = 1;
+    regular.requiredSubEpisode = 2;
+    catalog.contracts.push_back(regular);
+
+    ContractEntry trophy;
+    trophy.objectName = "TrophyRex";
+    trophy.displayName = "Rex Trophy";
+    trophy.mapName = "Zone4";
+    trophy.rewardCredits = 1000;
+    trophy.isTrophyHunt = true;
+    trophy.requiredBaseEpisode = 1;
+    trophy.requiredSubEpisode = 1;
+    catalog.contracts.push_back(trophy);
+
+    ContractEntry random;
+    random.objectName = "RandomMission";
+    random.displayName = "Random Hunt";
+    random.isRandom = true;
+    random.requiredBaseEpisode = 1;
+    random.requiredSubEpisode = 1;
+    catalog.contracts.push_back(random);
+
+    HunterProfileState profile;
+    profile.name = "AssetHunter";
+    profile.credits = 1500;
+    profile.unlockedEpisode = EpisodeRank{1, 2};
+    CareerFlow flow;
+    pp::require(flow.selectProfile(profile).ok, "vm_wiring: selectProfile");
+
+    const auto mainVm = buildMainMenuView(flow);
+    pp::require(mainVm.creditsBadge == "CREDIT: $1500", "vm_wiring: main menu creditsBadge");
+
+    const auto contractVm = buildContractSelectView(flow, catalog);
+    pp::require(contractVm.creditsBadge == "CREDIT: $1500", "vm_wiring: contract creditsBadge");
+    pp::require(contractVm.findRow("E1M2") != nullptr &&
+                    contractVm.findRow("E1M2")->previewAssetKey == "mission_previews:e1_m2",
+                "vm_wiring: regular contract previewAssetKey");
+    pp::require(contractVm.findRow("RandomMission") != nullptr &&
+                    contractVm.findRow("RandomMission")->previewAssetKey == "mission_previews:random",
+                "vm_wiring: random contract previewAssetKey");
+
+    const auto loadoutVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(loadoutVm.creditsBadge == "CREDIT: $1500", "vm_wiring: loadout creditsBadge");
+
+    // Loading view backgroundAssetKey reflects trophy vs non-trophy contract.
+    pp::require(flow.selectContract(catalog, "E1M2").ok, "vm_wiring: select regular contract");
+    pp::require(buildLoadingView(flow).backgroundAssetKey.empty(),
+                "vm_wiring: non-trophy loading background empty");
+    pp::require(flow.selectContract(catalog, "TrophyRex").ok, "vm_wiring: select trophy contract");
+    pp::require(buildLoadingView(flow).backgroundAssetKey == "loading_screen:trophy_bg",
+                "vm_wiring: trophy loading background populated");
+
+    // Dinopedia previewAssetKey wired into each row.
+    const std::string dinoScript =
+        "object Dinosaur\n{\n"
+        "  set Carnivore false\n"
+        "}\n"
+        "object Carnivore:Dinosaur\n{\n"
+        "  set Carnivore true\n"
+        "}\n"
+        "object TRex:Carnivore\n{\n"
+        "  set Desc \"Apex predator\"\n"
+        "}\n";
+    const auto dinoCatalog = DinopediaCatalog::buildFromSss(dinoScript);
+    const auto dinoVm = buildDinopediaView(dinoCatalog);
+    pp::require(dinoVm.findRow("TRex") != nullptr &&
+                    dinoVm.findRow("TRex")->previewAssetKey == "dino_pedia_previews:trex",
+                "vm_wiring: dinopedia previewAssetKey");
+
+    // MenuController loadLastMission / saveLastMission round-trip, whitespace clear, and error path.
+    ScopedTempDir tmp("last_mission_ctrl");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.loadLastMission().empty(), "ctrl_last_mission: initially empty");
+    pp::require(ctrl.saveLastMission("E1M2").ok, "ctrl_last_mission: save E1M2");
+    pp::require(ctrl.loadLastMission() == "E1M2", "ctrl_last_mission: load E1M2");
+    pp::require(ctrl.lastStatusMessage() == "Saved last mission E1M2",
+                "ctrl_last_mission: status after save");
+    pp::require(!trace.entries().empty() && trace.entries().back().actionId == "save_last_mission" &&
+                    trace.entries().back().payload == "E1M2" && trace.entries().back().ok,
+                "ctrl_last_mission: trace recorded save");
+
+    pp::require(ctrl.saveLastMission("   \t").ok, "ctrl_last_mission: whitespace clears");
+    pp::require(ctrl.loadLastMission().empty(), "ctrl_last_mission: cleared after whitespace");
+    pp::require(ctrl.lastStatusMessage() == "Cleared last mission",
+                "ctrl_last_mission: status after clear");
+
+    // Corrupt config.cfg (directory) -> load returns empty, save fails and records trace.
+    const auto cfgPath = tmp.dir / "config.cfg";
+    std::filesystem::remove(cfgPath);
+    std::filesystem::create_directory(cfgPath);
+    pp::require(ctrl.loadLastMission().empty(), "ctrl_last_mission: dir config returns empty");
+    const auto failRes = ctrl.saveLastMission("TrophyRex");
+    pp::require(!failRes.ok, "ctrl_last_mission: save fails on directory config.cfg");
+    pp::require(ctrl.lastStatusMessage() == failRes.error,
+                "ctrl_last_mission: status matches failure error");
+    pp::require(!trace.entries().back().ok &&
+                    trace.entries().back().actionId == "save_last_mission",
+                "ctrl_last_mission: failed save traced");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5552,6 +5683,7 @@ int main(int argc, char** argv) {
         testSessionBridgeAndHostFallbackEdgeCases();
         testLoadingCreditsInHuntAndSettingsViewModels();
         testLastMissionAndPreviewAssetKeys();
+        testViewModelAssetKeyWiringAndLastMissionController();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
