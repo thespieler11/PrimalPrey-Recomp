@@ -8,6 +8,7 @@
 #include "audio/weather_audio.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
+#include "hud/hud_callbox.hpp"
 #include "hud/hud_font.hpp"
 #include "hud/hud_layout.hpp"
 #include "hud/hud_optics.hpp"
@@ -521,6 +522,24 @@ void runCorpusTests(int argc, char** argv) {
         check(cues.lookup("footstep_water") != nullptr, "corpus has footstep_water cues");
         check(cues.lookup("dino_pain") != nullptr, "corpus has dino_pain cues");
         check(cues.lookup("dino_vocal") != nullptr, "corpus has dino_vocal cues");
+
+        // Verify SDECallBox audio stems cited from PrimalPrey.exe strings_gameplay.txt.
+        check(bank.findClip(pp::hud::kCallBoxSwitchSoundStem) != nullptr,
+              "corpus has callbox-changecall-switch WAV");
+        check(bank.findClip(pp::hud::kCallBoxLoopSoundStem) != nullptr,
+              "corpus has callbox-loop WAV");
+        const auto callboxTargets = pp::hud::makeDefaultCallBoxTargets();
+        std::size_t missingRoars = 0;
+        for (const auto& t : callboxTargets) {
+            if (bank.findClip(t.roarStem) == nullptr) {
+                std::cerr << "MISSING CALLBOX ROAR WAV: " << t.roarStem << "\n";
+                ++missingRoars;
+            }
+        }
+        check(missingRoars == 0 && callboxTargets.size() == 9,
+              "corpus has all 9 default SDECallBox As-<Name>-roar WAVs");
+        std::cout << "CALLBOX_AUDIO_CORPUS targets=" << callboxTargets.size()
+                  << " missingRoars=" << missingRoars << "\n";
     }
 
     if (!sssRoot.empty()) {
@@ -1804,6 +1823,91 @@ void testHudFontAtlas() {
           "layoutSpriteTextBox right-aligns scaled digit sprites");
 }
 
+void testHudCallBox() {
+    using namespace pp::hud;
+
+    check(std::string(kCallBoxSwitchSoundStem) == "callbox-changecall-switch",
+          "SDECallBox switch sound stem");
+    check(std::string(kCallBoxLoopSoundStem) == "callbox-loop",
+          "SDECallBox loop sound stem");
+    check(makeCallBoxRoarStem("TRex") == "As-TRex-roar",
+          "makeCallBoxRoarStem formats As-<Dino>-roar");
+    check(makeCallBoxRoarStem("").empty(), "makeCallBoxRoarStem empty guard");
+
+    CallBoxState cb;
+    cb.setTargets(makeDefaultCallBoxTargets());
+    cb.setCallDurationSec(2.0);
+    check(cb.targets().size() == 9, "default callbox target count == 9");
+    check(cb.phase() == CallBoxPhase::Inactive && !cb.isEquipped(),
+          "callbox starts inactive");
+    check(!cb.triggerCall(), "cannot trigger call while unequipped");
+
+    HudScreenState screens;
+    cb.equip(&screens);
+    check(cb.phase() == CallBoxPhase::Idle && cb.isEquipped() &&
+              std::string(callBoxPhaseName(cb.phase())) == "stand",
+          "equip moves callbox to stand/idle phase");
+    check(screens.isVisible(ScreenLayoutSlot::HudCallbox),
+          "equip shows screens.scr:hudcallbox");
+
+    // Cycle next emits Switch event.
+    check(cb.selectByName("Quetzalcoatlus"), "selectByName Quetzalcoatlus");
+    check(cb.selectedTarget() != nullptr && cb.selectedTarget()->isSpecialGroup,
+          "Quetzalcoatlus flagged as special group");
+    auto events = cb.drainAudioEvents();
+    check(events.size() == 1 &&
+              events[0].kind == CallBoxAudioEventKind::Switch &&
+              events[0].stem == kCallBoxSwitchSoundStem &&
+              events[0].dinoName == "Quetzalcoatlus",
+          "select emits callbox-changecall-switch");
+
+    // Trigger call emits LoopStart + Roar.
+    check(cb.triggerCall(), "triggerCall succeeds when equipped");
+    check(cb.isCalling() && std::string(callBoxPhaseName(cb.phase())) == "call",
+          "triggerCall enters call phase");
+    events = cb.drainAudioEvents();
+    check(events.size() == 2 &&
+              events[0].kind == CallBoxAudioEventKind::LoopStart &&
+              events[0].stem == kCallBoxLoopSoundStem && events[0].loop &&
+              events[1].kind == CallBoxAudioEventKind::Roar &&
+              events[1].stem == "As-Quetzalcoatlus-roar",
+          "triggerCall emits LoopStart + As-Quetzalcoatlus-roar");
+
+    // HudSnapshot sync + layout.
+    HudSnapshot snap;
+    cb.applyToSnapshot(snap);
+    check(snap.callboxActive && snap.callboxText == "Quetzalcoatlus [CALL]",
+          "applyToSnapshot reflects active calling state");
+
+    HudConfig cfg;
+    const HudScreenAnchors anchors = computeHudScreenAnchors(cfg.viewportWidth, cfg.viewportHeight);
+    const auto layout = cb.buildLayout(cfg, anchors);
+    check(layout.visible && layout.sprites.size() == 2 && layout.texts.size() == 3,
+          "calling layout emits panel, progress bar, title, group, and phase");
+
+    // Advance past call duration -> auto-stops and emits LoopStop.
+    check(!cb.update(1.0), "call still active at 1.0s < 2.0s");
+    check(cb.update(1.5), "call auto-stops at 2.5s >= 2.0s");
+    check(cb.phase() == CallBoxPhase::Idle, "auto-stop returns to idle");
+    events = cb.drainAudioEvents();
+    check(events.size() == 1 &&
+              events[0].kind == CallBoxAudioEventKind::LoopStop &&
+              events[0].stem == kCallBoxLoopSoundStem,
+          "auto-stop emits LoopStop");
+
+    // Console commands + unequip.
+    check(cb.executeCommand("callbox select TRex", &screens), "cmd select TRex");
+    check(cb.executeCommand("callbox use", &screens), "cmd use");
+    check(cb.isCalling(), "cmd use enters calling state");
+    check(cb.executeCommand("callbox off", &screens), "cmd off");
+    check(!cb.isEquipped() && !screens.isVisible(ScreenLayoutSlot::HudCallbox),
+          "cmd off hides hudcallbox and unequips");
+    events = cb.drainAudioEvents();
+    check(!events.empty() && events.back().kind == CallBoxAudioEventKind::LoopStop,
+          "unequip while calling emits LoopStop");
+    check(!cb.executeCommand("callbox bogus"), "invalid callbox command returns false");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1822,6 +1926,7 @@ int main(int argc, char** argv) {
         testHudScreensAndDialogs();
         testHudOptics();
         testHudFontAtlas();
+        testHudCallBox();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

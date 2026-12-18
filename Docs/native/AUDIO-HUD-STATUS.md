@@ -324,3 +324,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
 3. Add extracted `f_16`/`f_11` glyph width tables and `screens.scr` exact anchor offsets once extracted to replace remaining `// PLACEHOLDER: pending PrimalPrey.exe parity` layout metrics.
+
+
+## Implemented (Turn 16)
+
+### 1. HUD (`Native/hud/hud_callbox.hpp`, `Native/hud/hud_callbox.cpp`)
+- **`SDECallBox` / `SCallBox` State Machine, Audio-Event Queue, & HUD Layout**:
+  - Grounded in `PrimalPrey.exe` (SHA-256 `4FE6AEB8...B6278`) `strings_gameplay.txt`:
+    - `.?AVSDECallBox@@` (`0x005F1730`), `.?AVSCallBox@@` (`0x005F1A38`)
+    - `"callbox-changecall-switch"` (`0x005F178C`), `"callbox-loop"` (`0x005F17B4`), `"-roar"` (`0x005F19A0`)
+    - `"SDECallBox::Init : stand animation not found"` (`0x005F17F4`), `"SDECallBox::Init : call animation not found"` (`0x005F1840`)
+    - `"Normal_dinosaurs"` (`0x005F1898`, `0x005F19E4`), `"Quetzalcoatlus"` (`0x005F19D4`)
+    - `"layout s hudcallbox screens.scr:hudcallbox"` (`0x005F18E4`), `"layout h hudcallbox screens.scr:hudcallbox"` (`0x005F1A00`)
+  - Implemented `CallBoxState` with `Inactive` / `Idle` (`stand`) / `Calling` (`call`) phases, target selection/cycling (`selectIndex`, `selectByName`, `cycleNext`, `cyclePrev`), queued audio events (`Switch`, `LoopStart`, `LoopStop`, `Roar`) keeping `hud/` free of `audio/` header dependencies, `HudScreenState::HudCallbox` visibility syncing, `HudSnapshot` sync (`applyToSnapshot`), `buildLayout()` anchored to `anchors.hudCallbox`, and console helper `executeCommand("callbox ...")`.
+  - Default lure range (`150.0f`) and call duration (`4.0s`) marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.
+- `Native/CMakeLists.txt`: registered `hud/hud_callbox.cpp` in `PreyAudioHudTests`.
+- `Native/tests/audio_hud_tests.cpp`: added `testHudCallBox()` to `audio_hud_synthetic` and extended `audio_hud_corpus` to verify `callbox-changecall-switch`, `callbox-loop`, and all 9 default `As-<Name>-roar` WAVs exist in the 118-file corpus.
+
+## Verification (Turn 16)
+- Build `2141` (`Run-AudioHud.ps1 -Action build -Num 2141`): built `PreyAudioHudTests.exe` (Release x64) cleanly in `1.67s` with 0 errors and 0 warnings.
+- Filtered CTest `2142` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
+- Full CTest `2143` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `21.23 sec`). The 8 failures are unrelated Python oracle scripts failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).

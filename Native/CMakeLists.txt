@@ -628,6 +628,7 @@ if(BUILD_TESTING)
         audio/sound_scene.cpp
         audio/wasapi_backend.cpp
         audio/weather_audio.cpp
+        hud/hud_callbox.cpp
         hud/hud_font.cpp
         hud/hud_layout.cpp
         hud/hud_optics.cpp
