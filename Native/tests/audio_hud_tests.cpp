@@ -1,0 +1,389 @@
+#include "audio/audio_mixer.hpp"
+#include "core/sound_refs.hpp"
+#include "core/sss.hpp"
+#include "hud/hud_layout.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+int gFailures = 0;
+
+void check(bool cond, const char* msg) {
+    if (!cond) {
+        std::cerr << "FAIL: " << msg << "\n";
+        ++gFailures;
+    }
+}
+
+bool near(float a, float b, float eps = 1e-3f) {
+    return std::fabs(a - b) <= eps;
+}
+
+std::string readTextFile(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    return std::string(std::istreambuf_iterator<char>(in),
+                       std::istreambuf_iterator<char>());
+}
+
+pp::audio::AudioClip makeConstClip(std::string stem,
+                                   std::uint32_t sampleRate,
+                                   std::size_t frames,
+                                   std::int16_t value) {
+    pp::audio::AudioClip clip;
+    clip.basename = stem + ".wav";
+    clip.stem = stem;
+    clip.formatTag = pp::kWaveFormatPcm;
+    clip.channels = 1;
+    clip.sampleRate = sampleRate;
+    clip.decodedFrames = static_cast<std::uint64_t>(frames);
+    clip.pcm.assign(frames, value);
+    return clip;
+}
+
+void testMillibels() {
+    using namespace pp::audio;
+    check(near(millibelsToLinear(0), 1.0f), "0 mB == 1.0 gain");
+    check(near(millibelsToLinear(-10000), 0.0f), "-10000 mB == 0.0 gain");
+    check(near(millibelsToLinear(-2000), 0.1f, 1e-4f), "weather.sss -2000 mB == 0.1 gain");
+    check(near(millibelsToLinear(-602), 0.5f, 1e-3f), "-602 mB ~= 0.5 gain");
+    check(linearToMillibels(0.0f) == kMinMillibels, "0.0 gain -> -10000 mB");
+    check(linearToMillibels(1.0f) == kMaxMillibels, "1.0 gain -> 0 mB");
+    check(std::abs(linearToMillibels(0.1f) - (-2000)) <= 1, "0.1 gain -> -2000 mB");
+}
+
+void testSpatialAttenuationAndPan() {
+    using namespace pp::audio;
+    ListenerState listener;
+    listener.position = {0.0f, 0.0f, 0.0f};
+    listener.forward = {0.0f, 0.0f, 1.0f};
+    listener.right = {1.0f, 0.0f, 0.0f};
+    listener.up = {0.0f, 1.0f, 0.0f};
+
+    SpatialSoundParams p;
+    p.minDistance = 2.0f;
+    p.maxDistance = 100.0f;
+    p.rolloffFactor = 1.0f;
+    p.baseGain = 1.0f;
+
+    // Directly in front inside minDistance.
+    p.position = {0.0f, 0.0f, 1.0f};
+    auto gFront = computeSpatialGains(listener, p);
+    check(near(gFront.attenuation, 1.0f), "front inside minDistance atten == 1");
+    check(near(gFront.pan, 0.0f), "front pan == 0");
+    check(near(gFront.leftGain, gFront.rightGain), "front L == R");
+
+    // Hard right.
+    p.position = {10.0f, 0.0f, 0.0f};
+    auto gRight = computeSpatialGains(listener, p);
+    check(near(gRight.pan, 1.0f), "right pan == +1");
+    check(gRight.rightGain > gRight.leftGain && near(gRight.leftGain, 0.0f, 1e-4f),
+          "right silences left");
+
+    // Hard left.
+    p.position = {-10.0f, 0.0f, 0.0f};
+    auto gLeft = computeSpatialGains(listener, p);
+    check(near(gLeft.pan, -1.0f), "left pan == -1");
+    check(gLeft.leftGain > gLeft.rightGain && near(gLeft.rightGain, 0.0f, 1e-4f),
+          "left silences right");
+
+    // Monotonic rolloff and max distance cutoff.
+    p.position = {0.0f, 0.0f, 50.0f};
+    auto gFar = computeSpatialGains(listener, p);
+    check(gFar.attenuation < gRight.attenuation && gFar.attenuation > 0.0f,
+          "rolloff decreases with distance");
+
+    p.position = {0.0f, 0.0f, 100.0f};
+    auto gMax = computeSpatialGains(listener, p);
+    check(near(gMax.attenuation, 0.0f), "maxDistance atten == 0");
+}
+
+void testSoftwareMixer() {
+    using namespace pp::audio;
+    SoftwareAudioMixer mixer(44100);
+    AudioClip clip22 = makeConstClip("As-footstep-small01", 22050, 100, 16384);
+    check(classifyWavStem(clip22.basename) == AudioCueCategory::FootstepDirt,
+          "classify footstep dirt");
+    check(classifyWavStem("As-footstep-big-water01.wav") == AudioCueCategory::FootstepWater,
+          "classify footstep water");
+    check(classifyWavStem("As-Gastonia-pain.wav") == AudioCueCategory::DinoPain,
+          "classify dino pain");
+    check(classifyWavStem("As-Iguanodon-roar.wav") == AudioCueCategory::DinoVocal,
+          "classify dino vocal");
+
+    SpatialSoundParams p;
+    p.positional = false;
+    p.baseGain = 1.0f;
+    p.loop = false;
+
+    VoiceHandle h1 = mixer.play(clip22, p);
+    check(h1 != kInvalidVoice, "play returns valid handle");
+    check(mixer.activeVoiceCount() == 1, "active voice count == 1");
+
+    std::vector<float> bufA;
+    mixer.mixFloat(64, bufA);
+    check(bufA.size() == 128, "mixFloat produces 2*frames samples");
+    check(near(bufA[0], 0.5f, 1e-3f) && near(bufA[1], 0.5f, 1e-3f),
+          "non-positional clip mixes evenly at 0.5");
+
+    // 100 frames at 22050 Hz ~= 200 frames at 44100 Hz, so mixing 200 more ends it.
+    std::vector<float> tail;
+    mixer.mixFloat(200, tail);
+    check(mixer.activeVoiceCount() == 0, "non-looping voice finishes cleanly");
+
+    // Looping voice stays alive and int16 determinism matches across mixers.
+    p.loop = true;
+    p.positional = true;
+    p.position = {10.0f, 0.0f, 0.0f};
+    p.minDistance = 10.0f;
+    p.maxDistance = 100.0f;
+
+    SoftwareAudioMixer m1(44100);
+    SoftwareAudioMixer m2(44100);
+    m1.play(clip22, p);
+    m2.play(clip22, p);
+    std::vector<std::int16_t> i1, i2;
+    m1.mixInt16(256, i1);
+    m2.mixInt16(256, i2);
+    check(i1 == i2, "SoftwareAudioMixer output is bit-identical across runs");
+    check(i1[1] > i1[0] && i1[0] == 0, "hard right pan routes int16 to right channel");
+    check(m1.activeVoiceCount() == 1, "looping voice remains active");
+
+    // Cue table round-robin.
+    AudioBank bank;
+    bank.addClip(makeConstClip("As-footstep-big01", 22050, 32, 1000));
+    bank.addClip(makeConstClip("As-footstep-big02", 22050, 32, 1000));
+    AudioCueTable cues;
+    cues.populateDefaultsFromBank(bank);
+    auto v0 = cues.nextVariant("footstep_dirt");
+    auto v1 = cues.nextVariant("footstep_dirt");
+    auto v2 = cues.nextVariant("footstep_dirt");
+    check(v0 && v1 && v2 && *v0 != *v1 && *v0 == *v2,
+          "AudioCueTable cycles deterministically");
+
+    // NullAudioBackend sanity.
+    NullAudioBackend nullBackend(22050);
+    check(nullBackend.play(clip22, p) == kInvalidVoice, "NullAudioBackend returns invalid voice");
+    check(nullBackend.activeVoiceCount() == 0, "NullAudioBackend has 0 active voices");
+}
+
+void testCrosshairBlendModes() {
+    using namespace pp::hud;
+    const std::string sMod =
+        "Object Tags\n{\n\tset TXT-RSSrcBlend \"DstColor\"\n\tset TXT-RSDstBlend \"SrcColor\"\n}\n";
+    const std::string sAdd =
+        "Object Tags\n{\n\tset TXT-RSSrcBlend \"One\"\n\tset TXT-RSDstBlend \"One\"\n}\n";
+    const std::string sMul =
+        "Object Tags\n{\n\tset TXT-RSSrcBlend \"Zero\"\n\tset TXT-RSDstBlend \"SrcColor\"\n}\n";
+
+    check(parseCrosshairBlendMode(pp::sss::parse(sMod)) == CrosshairBlendMode::Modulate2X,
+          "crosshair.sss parses as Modulate2X");
+    check(parseCrosshairBlendMode(pp::sss::parse(sAdd)) == CrosshairBlendMode::Additive,
+          "crosshair_add.sss parses as Additive");
+    check(parseCrosshairBlendMode(pp::sss::parse(sMul)) == CrosshairBlendMode::Multiply,
+          "crosshair_multiply.sss parses as Multiply");
+}
+
+void testHudReticleCompassAndLayout() {
+    using namespace pp::hud;
+
+    // Reticle centering & spread expansion.
+    auto r0 = computeReticleLayout(1024.0f, 768.0f, ReticleMode::Default, ReticleColor::Neutral, 0.0f);
+    auto r1 = computeReticleLayout(1024.0f, 768.0f, ReticleMode::Default, ReticleColor::Green, 8.0f);
+    check(!r0.sprites.empty() && near(r0.sprites[0].rect.centerX(), 512.0f) &&
+              near(r0.sprites[0].rect.centerY(), 384.0f),
+          "reticle centered at viewport midpoint");
+    check(r1.sprites[0].rect.w > r0.sprites[0].rect.w,
+          "reticle expands with spreadPixels");
+    check(r1.sprites[0].textureStem == "crosshair_reticle_green",
+          "green reticle uses crosshair_reticle_green");
+
+    auto rInd = computeReticleLayout(800.0f, 600.0f, ReticleMode::Indicator, ReticleColor::Red, 0.0f);
+    check(rInd.sprites.size() == 3, "indicator reticle emits primary + ring + dot");
+
+    // Bearing math.
+    check(near(computeBearingDegrees(0.0f, 10.0f), 0.0f), "+Z is North (0 deg)");
+    check(near(computeBearingDegrees(10.0f, 0.0f), 90.0f), "+X is East (90 deg)");
+    check(near(computeBearingDegrees(0.0f, -10.0f), 180.0f), "-Z is South (180 deg)");
+    check(near(computeBearingDegrees(-10.0f, 0.0f), 270.0f), "-X is West (270 deg)");
+
+    // Radar blip projection.
+    RadarBlipInput northDino{"d1", CompassBlipKind::Dino, 0.0f, 50.0f};
+    auto bNorth = projectRadarBlip(0.0f, 0.0f, 0.0f, 100.0f, 120.0f, northDino);
+    check(near(bNorth.radarX, 0.0f) && near(bNorth.radarY, -0.5f),
+          "north blip projects to (0, -0.5)");
+    check(bNorth.visibleOnCompassStrip && near(bNorth.compassStripU, 0.5f),
+          "north blip sits at compass center");
+
+    RadarBlipInput farEast{"g1", CompassBlipKind::Goal, 200.0f, 0.0f};
+    auto bEast = projectRadarBlip(0.0f, 0.0f, 0.0f, 100.0f, 120.0f, farEast);
+    check(bEast.clampedToEdge && near(bEast.radarX, 1.0f),
+          "out-of-range east blip clamps to radar edge");
+    check(!bEast.visibleOnCompassStrip, "90 deg blip outside 120 deg compass FOV");
+
+    // Full HUD layout.
+    HudConfig cfg;
+    cfg.viewportWidth = 1024.0f;
+    cfg.viewportHeight = 768.0f;
+    cfg.clHud = true;
+    cfg.clAmmoString = true;
+    cfg.clShowWind = true;
+
+    HudSnapshot snap;
+    snap.viewerYawDeg = 0.0f;
+    snap.weapon = {1, "Rifle", HudAmmoIcon::Bullet, 7, 10, 42, false, 0.0f};
+    snap.equipment.push_back({1, "Binoculars", true, true, 1.0f});
+    snap.vitals.health = 75.0f;
+    snap.vitals.maxHealth = 100.0f;
+    snap.vitals.coverScentActive = true;
+    snap.vitals.coverScentRemaining = 0.6f;
+    snap.vitals.windDirDeg = 45.0f;
+    snap.vitals.windSpeedMps = 4.0f;
+    snap.blips.push_back(northDino);
+    snap.blips.push_back(farEast);
+
+    HudLayout layout = computeHudLayout(cfg, snap);
+    check(layout.projectedBlips.size() == 2, "layout projects all blips");
+    check(!layout.texts.empty(), "layout emits HUD texts when cl_hud=1");
+
+    bool sawHealth = false;
+    bool sawScent = false;
+    bool sawCompass = false;
+    for (const auto& sp : layout.sprites) {
+        if (sp.id == "hud_health_bar_fill") {
+            sawHealth = near(sp.fillFraction, 0.75f);
+        }
+        if (sp.id == "hud_cover_scent") sawScent = true;
+        if (sp.id == "hud_compass_strip") sawCompass = true;
+    }
+    check(sawHealth && sawScent && sawCompass,
+          "layout emits compass, 75% health bar, and cover scent icon");
+
+    // Digit sprite layout.
+    auto digits = layoutNumericDigits(409, 0.0f, 0.0f, 12.0f, 16.0f);
+    check(digits.size() == 3 &&
+              digits[0].textureStem == "hud_icon_4" &&
+              digits[1].textureStem == "hud_icon_0" &&
+              digits[2].textureStem == "hud_icon_9",
+          "layoutNumericDigits maps 409 to hud_icon_4/0/9");
+
+    // cl_hud=0 hides HUD chrome while keeping reticle.
+    cfg.clHud = false;
+    HudLayout hidden = computeHudLayout(cfg, snap);
+    check(hidden.texts.empty(), "cl_hud=0 emits no HUD text");
+    check(hidden.sprites.size() == hidden.reticle.sprites.size(),
+          "cl_hud=0 keeps only reticle sprites");
+}
+
+void runCorpusTests(int argc, char** argv) {
+    std::string waveRoot, sssRoot, texRoot;
+    for (int i = 1; i + 1 < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--waves") waveRoot = argv[++i];
+        else if (arg == "--sss") sssRoot = argv[++i];
+        else if (arg == "--textures") texRoot = argv[++i];
+    }
+
+    if (!waveRoot.empty()) {
+        pp::audio::AudioBank bank;
+        std::vector<std::string> errors;
+        const bool ok = bank.loadDirectory(waveRoot, &errors);
+        if (!ok) {
+            for (const auto& e : errors) std::cerr << "WAVE ERR: " << e << "\n";
+        }
+        const auto& st = bank.stats();
+        std::cout << "AUDIO_CORPUS files=" << st.fileCount
+                  << " failed=" << st.failedCount
+                  << " adpcm=" << st.adpcmCount
+                  << " pcm=" << st.pcmCount
+                  << " decoded=" << st.totalDecodedFrames
+                  << " trimmed=" << st.totalTrimmedFrames << "\n";
+        check(ok && st.fileCount == 118, "AudioBank validates all 118 corpus WAVs");
+        check(st.adpcmCount == 106 && st.pcmCount == 12, "AudioBank matches 106 ADPCM + 12 PCM");
+        check(st.totalTrimmedFrames == 48012, "AudioBank trims 48012 ADPCM excess frames");
+
+        pp::audio::AudioCueTable cues;
+        cues.populateDefaultsFromBank(bank);
+        check(cues.lookup("footstep_dirt") != nullptr, "corpus has footstep_dirt cues");
+        check(cues.lookup("footstep_water") != nullptr, "corpus has footstep_water cues");
+        check(cues.lookup("dino_pain") != nullptr, "corpus has dino_pain cues");
+        check(cues.lookup("dino_vocal") != nullptr, "corpus has dino_vocal cues");
+    }
+
+    if (!sssRoot.empty()) {
+        using namespace pp::hud;
+        const std::filesystem::path root(sssRoot);
+        check(parseCrosshairBlendMode(pp::sss::parse(readTextFile(root / "crosshair.sss"))) ==
+                  CrosshairBlendMode::Modulate2X,
+              "corpus crosshair.sss == Modulate2X");
+        check(parseCrosshairBlendMode(pp::sss::parse(readTextFile(root / "crosshair_add.sss"))) ==
+                  CrosshairBlendMode::Additive,
+              "corpus crosshair_add.sss == Additive");
+        check(parseCrosshairBlendMode(pp::sss::parse(readTextFile(root / "crosshair_multiply.sss"))) ==
+                  CrosshairBlendMode::Multiply,
+              "corpus crosshair_multiply.sss == Multiply");
+        std::cout << "CROSSHAIR_SSS_CORPUS ok\n";
+    }
+
+    if (!texRoot.empty()) {
+        std::set<std::string> stems;
+        for (const auto& entry : std::filesystem::directory_iterator(texRoot)) {
+            if (!entry.is_regular_file()) continue;
+            std::string name = pp::normalizeAsciiLower(entry.path().stem().string());
+            // Corpus STX filenames are prefixed "NNNN-<stem>.stx".
+            const auto dash = name.find('-');
+            if (dash != std::string::npos) {
+                name = name.substr(dash + 1);
+            }
+            stems.insert(name);
+        }
+        const std::vector<const char*> required = {
+            "hud_compass", "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item", "tsu_blip_player",
+            "crosshair_indicator", "crosshair_indicator_ring",
+            "crosshair_reticle_cross", "crosshair_reticle_green", "crosshair_reticle_red",
+            "hud_bar_empty", "hud_bar_full", "hud_bar_solid_empty", "hud_bar_solid_full",
+            "hud_icon_health", "hud_icon_bullet", "hud_icon_shell", "hud_icon_tranq",
+            "hud_icon_battery", "cover_scent", "binoculars",
+            "hud_icon_0", "hud_icon_1", "hud_icon_2", "hud_icon_3", "hud_icon_4",
+            "hud_icon_5", "hud_icon_6", "hud_icon_7", "hud_icon_8", "hud_icon_9",
+        };
+        std::size_t missing = 0;
+        for (const char* req : required) {
+            if (stems.find(req) == stems.end()) {
+                std::cerr << "MISSING STX STEM: " << req << "\n";
+                ++missing;
+            }
+        }
+        std::cout << "HUD_STX_CORPUS required=" << required.size()
+                  << " missing=" << missing << "\n";
+        check(missing == 0, "all required HUD/reticle/compass/digit STX stems present");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1) {
+        runCorpusTests(argc, argv);
+    } else {
+        testMillibels();
+        testSpatialAttenuationAndPan();
+        testSoftwareMixer();
+        testCrosshairBlendModes();
+        testHudReticleCompassAndLayout();
+    }
+    if (gFailures != 0) {
+        std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
+        return 1;
+    }
+    std::cout << "AUDIO_HUD_TESTS passed\n";
+    return 0;
+}

@@ -1,0 +1,243 @@
+#pragma once
+
+#include "core/sound_refs.hpp"
+#include "core/wave.hpp"
+#include "core/wave_decode.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::audio {
+
+// DirectSound (DSOUND.dll, VA 0x005EC552) millibel range used by weather.sss
+// LoopMinVolume (-10000 mB = -100 dB = silence, 0 mB = full volume).
+inline constexpr std::int32_t kMinMillibels = -10000;
+inline constexpr std::int32_t kMaxMillibels = 0;
+
+// Convert DirectSound millibels [-10000, 0] to linear amplitude [0.0, 1.0].
+float millibelsToLinear(std::int32_t millibels) noexcept;
+
+// Convert linear amplitude [0.0, 1.0] to DirectSound millibels [-10000, 0].
+std::int32_t linearToMillibels(float gain) noexcept;
+
+enum class AudioCueCategory {
+    Unknown = 0,
+    WeaponFire,
+    WeaponReload,
+    WeaponNoAmmo,
+    FootstepDirt,
+    FootstepWater,
+    DinoVocal,
+    DinoPain,
+    DinoDeath,
+    AmbientLoop,
+    WeatherThunder,
+    UiClick,
+};
+
+const char* audioCueCategoryName(AudioCueCategory category) noexcept;
+
+// Classify a WAV stem (case-insensitive, with or without ".wav") into a
+// high-level gameplay cue category using Primal Prey's corpus naming.
+AudioCueCategory classifyWavStem(std::string_view wavName);
+
+struct Vec3 {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct ListenerState {
+    Vec3 position{};
+    Vec3 forward{0.0f, 0.0f, 1.0f};
+    Vec3 right{1.0f, 0.0f, 0.0f};
+    Vec3 up{0.0f, 1.0f, 0.0f};
+};
+
+struct SpatialSoundParams {
+    Vec3 position{};
+    float minDistance = 2.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
+    float maxDistance = 120.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float rolloffFactor = 1.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float baseGain = 1.0f;
+    bool positional = true;
+    bool loop = false;
+};
+
+struct SpatialGainResult {
+    float distance = 0.0f;
+    float attenuation = 1.0f; // [0.0, 1.0]
+    float pan = 0.0f;         // [-1.0 left, +1.0 right]
+    float leftGain = 1.0f;
+    float rightGain = 1.0f;
+};
+
+// Compute deterministic 3D inverse-distance-clamped attenuation and constant-power
+// stereo panning relative to the listener. Exact SDXSound (005C7B24) /
+// SSoundEmitter (005C7C68) curve constants remain pending disassembly parity.
+SpatialGainResult computeSpatialGains(const ListenerState& listener,
+                                      const SpatialSoundParams& params) noexcept;
+
+struct AudioClip {
+    std::string stem;      // normalized lowercase stem (no .wav)
+    std::string basename;  // original filename
+    std::uint16_t formatTag = 0;
+    std::uint16_t channels = 1;
+    std::uint32_t sampleRate = 0;
+    std::uint64_t decodedFrames = 0;
+    std::uint64_t trimmedFrames = 0;
+    AudioCueCategory category = AudioCueCategory::Unknown;
+    std::vector<std::int16_t> pcm; // mono signed 16-bit PCM
+};
+
+struct AudioBankStats {
+    std::size_t fileCount = 0;
+    std::size_t failedCount = 0;
+    std::size_t adpcmCount = 0;
+    std::size_t pcmCount = 0;
+    std::uint64_t totalDecodedFrames = 0;
+    std::uint64_t totalTrimmedFrames = 0;
+    std::map<AudioCueCategory, std::size_t> byCategory;
+};
+
+class AudioBank {
+public:
+    // Validate and decode all regular .wav files in a flat directory using
+    // pp::Wave and pp::decodeWave. Returns false if the directory cannot be read
+    // or if any .wav file fails validation/decoding.
+    bool loadDirectory(const std::filesystem::path& dir,
+                       std::vector<std::string>* errors = nullptr);
+
+    // Add an in-memory mono PCM16 clip directly (useful for synthetic tests).
+    void addClip(AudioClip clip);
+
+    const AudioClip* findClip(std::string_view nameOrStem) const;
+    const std::vector<AudioClip>& clips() const noexcept { return clips_; }
+    const AudioBankStats& stats() const noexcept { return stats_; }
+
+    // Select a variant stem for the given category using deterministic modulo.
+    const AudioClip* pickVariant(AudioCueCategory category, std::size_t index) const;
+
+private:
+    void rebuildIndices();
+
+    std::vector<AudioClip> clips_;
+    std::map<std::string, std::size_t> byStem_;
+    std::map<AudioCueCategory, std::vector<std::size_t>> byCategory_;
+    AudioBankStats stats_;
+};
+
+// Maps logical cue identifiers (e.g. "footstep_dirt", "weapon_rifle_fire") to
+// ordered lists of WAV stems for deterministic variant playback.
+class AudioCueTable {
+public:
+    void bind(std::string_view cueId, std::string_view wavStem);
+    void populateDefaultsFromBank(const AudioBank& bank);
+
+    const std::vector<std::string>* lookup(std::string_view cueId) const;
+    std::optional<std::string> nextVariant(std::string_view cueId);
+    std::size_t cueCount() const noexcept { return cues_.size(); }
+    void resetCursors() noexcept { cursors_.clear(); }
+
+private:
+    std::map<std::string, std::vector<std::string>> cues_;
+    std::map<std::string, std::size_t> cursors_;
+};
+
+using VoiceHandle = std::uint32_t;
+inline constexpr VoiceHandle kInvalidVoice = 0;
+
+// Clean platform abstraction so headless CTest uses SoftwareAudioMixer and a
+// future Windows WASAPI / XAudio2 backend can plug in without changing callers.
+class IAudioBackend {
+public:
+    virtual ~IAudioBackend() = default;
+    virtual std::uint32_t outputSampleRate() const noexcept = 0;
+    virtual VoiceHandle play(const AudioClip& clip,
+                             const SpatialSoundParams& params) = 0;
+    virtual void stop(VoiceHandle handle) = 0;
+    virtual void stopAll() = 0;
+    virtual bool isPlaying(VoiceHandle handle) const noexcept = 0;
+    virtual std::size_t activeVoiceCount() const noexcept = 0;
+    virtual void setListener(const ListenerState& listener) noexcept = 0;
+    virtual void setMasterGain(float gain) noexcept = 0;
+    virtual float masterGain() const noexcept = 0;
+};
+
+class NullAudioBackend final : public IAudioBackend {
+public:
+    explicit NullAudioBackend(std::uint32_t sampleRate = 44100) noexcept
+        : sampleRate_(sampleRate) {}
+
+    std::uint32_t outputSampleRate() const noexcept override { return sampleRate_; }
+    VoiceHandle play(const AudioClip&, const SpatialSoundParams&) override {
+        return kInvalidVoice;
+    }
+    void stop(VoiceHandle) override {}
+    void stopAll() override {}
+    bool isPlaying(VoiceHandle) const noexcept override { return false; }
+    std::size_t activeVoiceCount() const noexcept override { return 0; }
+    void setListener(const ListenerState& listener) noexcept override { listener_ = listener; }
+    void setMasterGain(float gain) noexcept override { masterGain_ = gain; }
+    float masterGain() const noexcept override { return masterGain_; }
+
+private:
+    std::uint32_t sampleRate_ = 44100;
+    ListenerState listener_{};
+    float masterGain_ = 1.0f;
+};
+
+// Deterministic headless stereo software mixer supporting linear resampling,
+// looping, 3D attenuation/panning, and soft clamping to [-1, 1] / int16.
+class SoftwareAudioMixer final : public IAudioBackend {
+public:
+    static constexpr std::size_t kMaxVoices = 32;
+
+    explicit SoftwareAudioMixer(std::uint32_t outputSampleRate = 44100) noexcept;
+
+    std::uint32_t outputSampleRate() const noexcept override { return outputSampleRate_; }
+    VoiceHandle play(const AudioClip& clip,
+                     const SpatialSoundParams& params) override;
+    void stop(VoiceHandle handle) override;
+    void stopAll() override;
+    bool isPlaying(VoiceHandle handle) const noexcept override;
+    std::size_t activeVoiceCount() const noexcept override;
+    void setListener(const ListenerState& listener) noexcept override;
+    void setMasterGain(float gain) noexcept override;
+    float masterGain() const noexcept override { return masterGain_; }
+
+    bool updateVoiceParams(VoiceHandle handle, const SpatialSoundParams& params) noexcept;
+
+    // Mixes `frames` stereo frames (2 * frames floats) into `outInterleaved`.
+    void mixFloat(std::size_t frames, std::vector<float>& outInterleaved);
+
+    // Mixes `frames` stereo frames (2 * frames int16 samples) into `outInterleaved`.
+    void mixInt16(std::size_t frames, std::vector<std::int16_t>& outInterleaved);
+
+private:
+    struct Voice {
+        bool active = false;
+        VoiceHandle handle = kInvalidVoice;
+        const AudioClip* clip = nullptr;
+        SpatialSoundParams params{};
+        double frameCursor = 0.0;
+        SpatialGainResult cachedGains{};
+    };
+
+    void refreshAllGains() noexcept;
+
+    std::uint32_t outputSampleRate_ = 44100;
+    ListenerState listener_{};
+    float masterGain_ = 1.0f;
+    VoiceHandle nextHandle_ = 1;
+    std::array<Voice, kMaxVoices> voices_{};
+};
+
+} // namespace pp::audio

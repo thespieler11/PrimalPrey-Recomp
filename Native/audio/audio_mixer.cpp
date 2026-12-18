@@ -1,0 +1,470 @@
+#include "audio/audio_mixer.hpp"
+
+#include "assets.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iterator>
+#include <limits>
+#include <sstream>
+
+namespace pp::audio {
+
+namespace {
+
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kHalfPi = 0.5f * kPi;
+
+float clampf(float v, float lo, float hi) noexcept {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+bool contains(std::string_view haystack, std::string_view needle) noexcept {
+    return haystack.find(needle) != std::string_view::npos;
+}
+
+} // namespace
+
+float millibelsToLinear(std::int32_t millibels) noexcept {
+    if (millibels <= kMinMillibels) return 0.0f;
+    if (millibels >= kMaxMillibels) return 1.0f;
+    return std::pow(10.0f, static_cast<float>(millibels) / 2000.0f);
+}
+
+std::int32_t linearToMillibels(float gain) noexcept {
+    if (gain <= 0.0f) return kMinMillibels;
+    if (gain >= 1.0f) return kMaxMillibels;
+    const float mb = 2000.0f * std::log10(gain);
+    const std::int32_t rounded = static_cast<std::int32_t>(std::lround(mb));
+    return std::clamp(rounded, kMinMillibels, kMaxMillibels);
+}
+
+const char* audioCueCategoryName(AudioCueCategory category) noexcept {
+    switch (category) {
+    case AudioCueCategory::WeaponFire:     return "weapon_fire";
+    case AudioCueCategory::WeaponReload:   return "weapon_reload";
+    case AudioCueCategory::WeaponNoAmmo:   return "weapon_no_ammo";
+    case AudioCueCategory::FootstepDirt:   return "footstep_dirt";
+    case AudioCueCategory::FootstepWater:  return "footstep_water";
+    case AudioCueCategory::DinoVocal:      return "dino_vocal";
+    case AudioCueCategory::DinoPain:       return "dino_pain";
+    case AudioCueCategory::DinoDeath:      return "dino_death";
+    case AudioCueCategory::AmbientLoop:    return "ambient_loop";
+    case AudioCueCategory::WeatherThunder: return "weather_thunder";
+    case AudioCueCategory::UiClick:        return "ui_click";
+    case AudioCueCategory::Unknown:
+    default:                               return "unknown";
+    }
+}
+
+AudioCueCategory classifyWavStem(std::string_view wavName) {
+    const std::string s = normalizeWavStem(wavName);
+    if (s.empty()) return AudioCueCategory::Unknown;
+
+    if (contains(s, "footstep")) {
+        return contains(s, "water") ? AudioCueCategory::FootstepWater
+                                    : AudioCueCategory::FootstepDirt;
+    }
+    if (contains(s, "thunder")) {
+        return AudioCueCategory::WeatherThunder;
+    }
+    if (contains(s, "noammo") || contains(s, "empty") || contains(s, "dryfire")) {
+        return AudioCueCategory::WeaponNoAmmo;
+    }
+    if (contains(s, "reload") || contains(s, "cock") || contains(s, "pump") ||
+        (contains(s, "ws-") && contains(s, "load"))) {
+        return AudioCueCategory::WeaponReload;
+    }
+    if (contains(s, "ws-") || contains(s, "wp-") || contains(s, "weapon") ||
+        contains(s, "fire") || contains(s, "shot") || contains(s, "gun") ||
+        contains(s, "rifle") || contains(s, "laser") || contains(s, "rail")) {
+        return AudioCueCategory::WeaponFire;
+    }
+    if (contains(s, "death") || contains(s, "die") || contains(s, "fall")) {
+        return AudioCueCategory::DinoDeath;
+    }
+    if (contains(s, "pain") || contains(s, "hurt") || contains(s, "hit")) {
+        return AudioCueCategory::DinoPain;
+    }
+    if (contains(s, "roar") || contains(s, "bark") || contains(s, "call") ||
+        contains(s, "growl") || contains(s, "screech") || contains(s, "hiss") ||
+        contains(s, "snarl") || contains(s, "grunt") || contains(s, "vocal")) {
+        return AudioCueCategory::DinoVocal;
+    }
+    if (contains(s, "rain") || contains(s, "wind") || contains(s, "ambient") ||
+        contains(s, "an-") || contains(s, "am-") || contains(s, "anphibian") ||
+        contains(s, "cricket") || contains(s, "bird") || contains(s, "insect") ||
+        contains(s, "water") || contains(s, "loop")) {
+        return AudioCueCategory::AmbientLoop;
+    }
+    if (contains(s, "click") || contains(s, "menu") || contains(s, "button") ||
+        contains(s, "ui-")) {
+        return AudioCueCategory::UiClick;
+    }
+    return AudioCueCategory::Unknown;
+}
+
+SpatialGainResult computeSpatialGains(const ListenerState& listener,
+                                      const SpatialSoundParams& params) noexcept {
+    SpatialGainResult out{};
+    const float clampedBase = clampf(params.baseGain, 0.0f, 4.0f);
+
+    if (!params.positional) {
+        out.distance = 0.0f;
+        out.attenuation = 1.0f;
+        out.pan = 0.0f;
+        out.leftGain = clampedBase;
+        out.rightGain = clampedBase;
+        return out;
+    }
+
+    const float dx = params.position.x - listener.position.x;
+    const float dy = params.position.y - listener.position.y;
+    const float dz = params.position.z - listener.position.z;
+    const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    out.distance = dist;
+
+    const float minD = (params.minDistance > 0.001f) ? params.minDistance : 0.001f;
+    const float maxD = (params.maxDistance > minD) ? params.maxDistance : minD;
+    const float rolloff = (params.rolloffFactor >= 0.0f) ? params.rolloffFactor : 0.0f;
+
+    float atten = 1.0f;
+    if (dist >= maxD) {
+        atten = 0.0f;
+    } else if (dist > minD) {
+        // Inverse-distance clamped rolloff faded smoothly to 0 at maxDistance.
+        // PLACEHOLDER: pending PrimalPrey.exe parity (SDXSound / SSoundEmitter).
+        const float inv = minD / (minD + rolloff * (dist - minD));
+        const float window = 1.0f - (dist - minD) / (maxD - minD);
+        atten = clampf(inv * window, 0.0f, 1.0f);
+    }
+    out.attenuation = atten;
+
+    float pan = 0.0f;
+    if (dist > 1e-4f) {
+        const float invDist = 1.0f / dist;
+        const float rx = listener.right.x;
+        const float ry = listener.right.y;
+        const float rz = listener.right.z;
+        const float rightLen = std::sqrt(rx * rx + ry * ry + rz * rz);
+        if (rightLen > 1e-4f) {
+            const float dot = (dx * rx + dy * ry + dz * rz) * (invDist / rightLen);
+            pan = clampf(dot, -1.0f, 1.0f);
+        }
+    }
+    out.pan = pan;
+
+    // Constant-power stereo pan law: angle in [0, pi/2].
+    const float angle = (pan + 1.0f) * 0.5f * kHalfPi;
+    const float gain = clampedBase * atten;
+    out.leftGain = gain * std::cos(angle);
+    out.rightGain = gain * std::sin(angle);
+    return out;
+}
+
+bool AudioBank::loadDirectory(const std::filesystem::path& dir,
+                              std::vector<std::string>* errors) {
+    clips_.clear();
+    byStem_.clear();
+    byCategory_.clear();
+    stats_ = AudioBankStats{};
+
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) {
+        if (errors) errors->push_back("not a directory: " + dir.string());
+        return false;
+    }
+
+    std::vector<std::filesystem::path> wavPaths;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec) || entry.is_symlink(ec)) continue;
+        const std::string ext = normalizeAsciiLower(entry.path().extension().string());
+        if (ext == ".wav") {
+            wavPaths.push_back(entry.path());
+        }
+    }
+    std::sort(wavPaths.begin(), wavPaths.end());
+
+    for (const auto& path : wavPaths) {
+        try {
+            Reader reader(path);
+            Wave wave(reader);
+            DecodedWave decoded = decodeWave(wave, reader);
+
+            AudioClip clip;
+            clip.basename = path.filename().string();
+            clip.stem = normalizeWavStem(clip.basename);
+            clip.formatTag = wave.formatTag;
+            clip.channels = wave.channels;
+            clip.sampleRate = decoded.sampleRate;
+            clip.decodedFrames = static_cast<std::uint64_t>(decoded.samples.size());
+            clip.trimmedFrames = wave.excessFrames;
+            clip.category = classifyWavStem(clip.basename);
+            clip.pcm = std::move(decoded.samples);
+
+            if (wave.isAdpcm()) ++stats_.adpcmCount;
+            if (wave.isPcm()) ++stats_.pcmCount;
+            stats_.totalDecodedFrames += clip.decodedFrames;
+            stats_.totalTrimmedFrames += clip.trimmedFrames;
+            clips_.push_back(std::move(clip));
+        } catch (const std::exception& ex) {
+            ++stats_.failedCount;
+            if (errors) {
+                std::ostringstream oss;
+                oss << path.filename().string() << ": " << ex.what();
+                errors->push_back(oss.str());
+            }
+        }
+    }
+
+    rebuildIndices();
+    stats_.fileCount = clips_.size();
+    return stats_.failedCount == 0;
+}
+
+void AudioBank::addClip(AudioClip clip) {
+    if (clip.stem.empty() && !clip.basename.empty()) {
+        clip.stem = normalizeWavStem(clip.basename);
+    } else {
+        clip.stem = normalizeWavStem(clip.stem);
+    }
+    if (clip.category == AudioCueCategory::Unknown && !clip.stem.empty()) {
+        clip.category = classifyWavStem(clip.stem);
+    }
+    if (clip.decodedFrames == 0) {
+        clip.decodedFrames = static_cast<std::uint64_t>(clip.pcm.size());
+    }
+    if (clip.formatTag == kWaveFormatAdpcm) ++stats_.adpcmCount;
+    if (clip.formatTag == kWaveFormatPcm) ++stats_.pcmCount;
+    stats_.totalDecodedFrames += clip.decodedFrames;
+    stats_.totalTrimmedFrames += clip.trimmedFrames;
+
+    clips_.push_back(std::move(clip));
+    rebuildIndices();
+    stats_.fileCount = clips_.size();
+}
+
+void AudioBank::rebuildIndices() {
+    byStem_.clear();
+    byCategory_.clear();
+    stats_.byCategory.clear();
+    for (std::size_t i = 0; i < clips_.size(); ++i) {
+        const AudioClip& c = clips_[i];
+        if (!c.stem.empty()) {
+            byStem_.emplace(c.stem, i);
+        }
+        byCategory_[c.category].push_back(i);
+        ++stats_.byCategory[c.category];
+    }
+}
+
+const AudioClip* AudioBank::findClip(std::string_view nameOrStem) const {
+    const std::string key = normalizeWavStem(nameOrStem);
+    auto it = byStem_.find(key);
+    if (it == byStem_.end()) return nullptr;
+    return &clips_[it->second];
+}
+
+const AudioClip* AudioBank::pickVariant(AudioCueCategory category,
+                                        std::size_t index) const {
+    auto it = byCategory_.find(category);
+    if (it == byCategory_.end() || it->second.empty()) return nullptr;
+    const std::size_t slot = it->second[index % it->second.size()];
+    return &clips_[slot];
+}
+
+void AudioCueTable::bind(std::string_view cueId, std::string_view wavStem) {
+    if (cueId.empty() || wavStem.empty()) return;
+    const std::string key = normalizeAsciiLower(cueId);
+    const std::string stem = normalizeWavStem(wavStem);
+    cues_[key].push_back(stem);
+}
+
+void AudioCueTable::populateDefaultsFromBank(const AudioBank& bank) {
+    for (const auto& clip : bank.clips()) {
+        if (clip.category == AudioCueCategory::Unknown) continue;
+        bind(audioCueCategoryName(clip.category), clip.stem);
+    }
+}
+
+const std::vector<std::string>* AudioCueTable::lookup(std::string_view cueId) const {
+    auto it = cues_.find(normalizeAsciiLower(cueId));
+    if (it == cues_.end()) return nullptr;
+    return &it->second;
+}
+
+std::optional<std::string> AudioCueTable::nextVariant(std::string_view cueId) {
+    const std::string key = normalizeAsciiLower(cueId);
+    auto it = cues_.find(key);
+    if (it == cues_.end() || it->second.empty()) return std::nullopt;
+    std::size_t& cursor = cursors_[key];
+    const std::string& chosen = it->second[cursor % it->second.size()];
+    cursor = (cursor + 1) % it->second.size();
+    return chosen;
+}
+
+SoftwareAudioMixer::SoftwareAudioMixer(std::uint32_t outputSampleRate) noexcept
+    : outputSampleRate_(outputSampleRate > 0 ? outputSampleRate : 44100) {}
+
+VoiceHandle SoftwareAudioMixer::play(const AudioClip& clip,
+                                     const SpatialSoundParams& params) {
+    if (clip.pcm.empty() || clip.sampleRate == 0) return kInvalidVoice;
+
+    std::size_t slotIndex = kMaxVoices;
+    for (std::size_t i = 0; i < kMaxVoices; ++i) {
+        if (!voices_[i].active) {
+            slotIndex = i;
+            break;
+        }
+    }
+    if (slotIndex == kMaxVoices) return kInvalidVoice;
+
+    Voice& v = voices_[slotIndex];
+    v.active = true;
+    v.handle = nextHandle_++;
+    if (nextHandle_ == kInvalidVoice) nextHandle_ = 1;
+    v.clip = &clip;
+    v.params = params;
+    v.frameCursor = 0.0;
+    v.cachedGains = computeSpatialGains(listener_, params);
+    return v.handle;
+}
+
+void SoftwareAudioMixer::stop(VoiceHandle handle) {
+    if (handle == kInvalidVoice) return;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v = Voice{};
+            return;
+        }
+    }
+}
+
+void SoftwareAudioMixer::stopAll() {
+    for (auto& v : voices_) {
+        v = Voice{};
+    }
+}
+
+bool SoftwareAudioMixer::isPlaying(VoiceHandle handle) const noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (const auto& v : voices_) {
+        if (v.active && v.handle == handle) return true;
+    }
+    return false;
+}
+
+std::size_t SoftwareAudioMixer::activeVoiceCount() const noexcept {
+    std::size_t count = 0;
+    for (const auto& v : voices_) {
+        if (v.active) ++count;
+    }
+    return count;
+}
+
+void SoftwareAudioMixer::setListener(const ListenerState& listener) noexcept {
+    listener_ = listener;
+    refreshAllGains();
+}
+
+void SoftwareAudioMixer::setMasterGain(float gain) noexcept {
+    masterGain_ = clampf(gain, 0.0f, 4.0f);
+}
+
+bool SoftwareAudioMixer::updateVoiceParams(VoiceHandle handle,
+                                           const SpatialSoundParams& params) noexcept {
+    if (handle == kInvalidVoice) return false;
+    for (auto& v : voices_) {
+        if (v.active && v.handle == handle) {
+            v.params = params;
+            v.cachedGains = computeSpatialGains(listener_, params);
+            return true;
+        }
+    }
+    return false;
+}
+
+void SoftwareAudioMixer::refreshAllGains() noexcept {
+    for (auto& v : voices_) {
+        if (v.active) {
+            v.cachedGains = computeSpatialGains(listener_, v.params);
+        }
+    }
+}
+
+void SoftwareAudioMixer::mixFloat(std::size_t frames,
+                                  std::vector<float>& outInterleaved) {
+    outInterleaved.assign(frames * 2, 0.0f);
+    if (frames == 0 || masterGain_ <= 0.0f) return;
+
+    constexpr float kInvInt16 = 1.0f / 32768.0f;
+
+    for (auto& v : voices_) {
+        if (!v.active || !v.clip || v.clip->pcm.empty() || v.clip->sampleRate == 0) {
+            v = Voice{};
+            continue;
+        }
+
+        const auto& pcm = v.clip->pcm;
+        const std::size_t srcLen = pcm.size();
+        const double step = static_cast<double>(v.clip->sampleRate) /
+                            static_cast<double>(outputSampleRate_);
+        const float lGain = v.cachedGains.leftGain * masterGain_;
+        const float rGain = v.cachedGains.rightGain * masterGain_;
+
+        for (std::size_t i = 0; i < frames; ++i) {
+            const std::size_t idx0 = static_cast<std::size_t>(v.frameCursor);
+            if (idx0 >= srcLen) {
+                if (v.params.loop) {
+                    v.frameCursor = std::fmod(v.frameCursor, static_cast<double>(srcLen));
+                } else {
+                    v = Voice{};
+                    break;
+                }
+            }
+
+            const std::size_t cur0 = static_cast<std::size_t>(v.frameCursor);
+            const double frac = v.frameCursor - static_cast<double>(cur0);
+            std::size_t cur1 = cur0 + 1;
+            if (cur1 >= srcLen) {
+                cur1 = v.params.loop ? 0 : cur0;
+            }
+
+            const float s0 = static_cast<float>(pcm[cur0]) * kInvInt16;
+            const float s1 = static_cast<float>(pcm[cur1]) * kInvInt16;
+            const float sample = s0 + static_cast<float>(frac) * (s1 - s0);
+
+            outInterleaved[i * 2 + 0] += sample * lGain;
+            outInterleaved[i * 2 + 1] += sample * rGain;
+
+            v.frameCursor += step;
+            if (v.params.loop && v.frameCursor >= static_cast<double>(srcLen)) {
+                v.frameCursor = std::fmod(v.frameCursor, static_cast<double>(srcLen));
+            } else if (!v.params.loop && v.frameCursor >= static_cast<double>(srcLen)) {
+                v = Voice{};
+                break;
+            }
+        }
+    }
+
+    for (float& s : outInterleaved) {
+        s = clampf(s, -1.0f, 1.0f);
+    }
+}
+
+void SoftwareAudioMixer::mixInt16(std::size_t frames,
+                                  std::vector<std::int16_t>& outInterleaved) {
+    std::vector<float> tmp;
+    mixFloat(frames, tmp);
+    outInterleaved.resize(tmp.size());
+    for (std::size_t i = 0; i < tmp.size(); ++i) {
+        const float scaled = clampf(tmp[i], -1.0f, 1.0f) * 32767.0f;
+        outInterleaved[i] = static_cast<std::int16_t>(std::lround(scaled));
+    }
+}
+
+} // namespace pp::audio

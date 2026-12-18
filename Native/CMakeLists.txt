@@ -615,3 +615,28 @@ if(BUILD_TESTING)
         add_test(NAME projectiles_corpus COMMAND PreyProjectilesTests --sss "${PREY_SSS_ROOT}")
     endif()
 endif()
+
+# M5 portable Audio mixer/cue table and HUD layout model tests
+if(BUILD_TESTING)
+    add_executable(PreyAudioHudTests
+        tests/audio_hud_tests.cpp
+        audio/audio_mixer.cpp
+        hud/hud_layout.cpp)
+    target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
+    if(WIN32)
+        target_compile_definitions(PreyAudioHudTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    endif()
+    if(MSVC)
+        target_compile_options(PreyAudioHudTests PRIVATE /fp:strict)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(PreyAudioHudTests PRIVATE -ffp-contract=off)
+    endif()
+    add_test(NAME audio_hud_synthetic COMMAND PreyAudioHudTests)
+    if(PREY_WAVE_ROOT AND PREY_SSS_ROOT AND PREY_TEXTURE_ROOT)
+        add_test(NAME audio_hud_corpus COMMAND PreyAudioHudTests
+            --waves "${PREY_WAVE_ROOT}"
+            --sss "${PREY_SSS_ROOT}"
+            --textures "${PREY_TEXTURE_ROOT}")
+        set_tests_properties(audio_hud_corpus PROPERTIES TIMEOUT 60)
+    endif()
+endif()

@@ -1,0 +1,249 @@
+#pragma once
+
+#include "core/sss.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::hud {
+
+// Blend modes grounded in corpus crosshair*.sss Object Tags:
+// - crosshair.sss:          RSSrcBlend="DstColor", RSDstBlend="SrcColor" (Modulate2X)
+// - crosshair_add.sss:      RSSrcBlend="One",      RSDstBlend="One"      (Additive)
+// - crosshair_multiply.sss: RSSrcBlend="Zero",     RSDstBlend="SrcColor" (Multiply)
+enum class CrosshairBlendMode {
+    Unknown = 0,
+    Modulate2X,
+    Additive,
+    Multiply,
+    AlphaBlend,
+};
+
+const char* crosshairBlendModeName(CrosshairBlendMode mode) noexcept;
+CrosshairBlendMode parseCrosshairBlendMode(const pp::sss::Document& doc);
+
+// Reticle modes matching PrimalPrey.exe strings:
+//   crosshair (VA 0x005F043C), crosshair_indicator (VA 0x005F1B2C),
+//   crosshair_scope (VA 0x005F1B74), crosshair_binoculars (VA 0x005F1BA4).
+enum class ReticleMode {
+    Default = 0,
+    Indicator,
+    Scope,
+    Binoculars,
+};
+
+// Reticle colors matching reticle_dot (0x005F1D68), reticle_red (0x005F1D74),
+// reticle_green (0x005F1D80) and crosshair_reticle_*.stx assets.
+enum class ReticleColor {
+    Neutral = 0,
+    Green,
+    Red,
+};
+
+enum class CompassBlipKind {
+    Player = 0,
+    Dino,
+    Goal,
+    Item,
+};
+
+enum class HudAmmoIcon {
+    Bullet = 0,
+    Shell,
+    Tranq,
+    Battery,
+};
+
+enum class HudBarState {
+    Full = 0,
+    Empty,
+    Unavailable,
+};
+
+// Authentic STX asset stem lookup helpers (names verified against verify-1215/stx).
+const char* reticleSpriteStem(ReticleMode mode, ReticleColor color) noexcept;
+const char* blipSpriteStem(CompassBlipKind kind) noexcept;
+const char* ammoIconSpriteStem(HudAmmoIcon icon) noexcept;
+const char* hudBarSpriteStem(HudBarState state, bool solid) noexcept;
+const char* hudDigitSpriteStem(int digit) noexcept; // 0..9 -> "hud_icon_0".."hud_icon_9"
+
+struct HudRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+
+    float centerX() const noexcept { return x + w * 0.5f; }
+    float centerY() const noexcept { return y + h * 0.5f; }
+    float right() const noexcept { return x + w; }
+    float bottom() const noexcept { return y + h; }
+};
+
+struct HudColorRgba {
+    std::uint8_t r = 255;
+    std::uint8_t g = 255;
+    std::uint8_t b = 255;
+    std::uint8_t a = 255;
+};
+
+struct HudSpriteCommand {
+    std::string id;
+    std::string textureStem;
+    HudRect rect{};
+    HudColorRgba tint{};
+    CrosshairBlendMode blend = CrosshairBlendMode::AlphaBlend;
+    float uvOffsetU = 0.0f;
+    float uvWidth = 1.0f;
+    float fillFraction = 1.0f; // [0..1] for bars
+    int layer = 0;
+};
+
+struct HudTextCommand {
+    std::string id;
+    std::string text;
+    float x = 0.0f;
+    float y = 0.0f;
+    float scale = 1.0f;
+    HudColorRgba color{};
+    int layer = 10;
+};
+
+struct ReticleLayout {
+    ReticleMode mode = ReticleMode::Default;
+    ReticleColor color = ReticleColor::Neutral;
+    std::vector<HudSpriteCommand> sprites;
+};
+
+// Compute centered reticle sprite layout. Exact pixel sizes are provisional
+// pending SDECrosshair (005C1B30) full draw-path disassembly.
+ReticleLayout computeReticleLayout(float viewportW,
+                                   float viewportH,
+                                   ReticleMode mode,
+                                   ReticleColor color,
+                                   float spreadPixels = 0.0f);
+
+// Compass / radar / tracker bearing & blip projection.
+// World convention: +Z = North (0 deg), +X = East (90 deg), clockwise.
+float normalizeAngleDeg(float deg) noexcept;
+float computeBearingDegrees(float dx, float dz) noexcept;
+float computeRelativeBearingDegrees(float targetBearingDeg, float viewerYawDeg) noexcept;
+
+struct RadarBlipInput {
+    std::string id;
+    CompassBlipKind kind = CompassBlipKind::Dino;
+    float worldX = 0.0f;
+    float worldZ = 0.0f;
+};
+
+struct ProjectedBlip {
+    std::string id;
+    CompassBlipKind kind = CompassBlipKind::Dino;
+    float distance = 0.0f;
+    float worldBearingDeg = 0.0f;
+    float relativeBearingDeg = 0.0f; // [-180, +180]
+    float radarX = 0.0f;             // [-1, +1] normalized inside radar disc
+    float radarY = 0.0f;             // [-1, +1], -1 = forward/top
+    float compassStripU = 0.5f;      // [0, 1] across visible compass FOV
+    bool clampedToEdge = false;
+    bool visibleOnCompassStrip = false;
+};
+
+ProjectedBlip projectRadarBlip(float viewerX,
+                               float viewerZ,
+                               float viewerYawDeg,
+                               float radarRange,
+                               float compassFovDeg,
+                               const RadarBlipInput& input) noexcept;
+
+// Weapon, ammo, and equipment HUD state.
+struct HudWeaponState {
+    int slotIndex = 0;
+    std::string name;
+    HudAmmoIcon ammoIcon = HudAmmoIcon::Bullet;
+    int ammoInMag = 0;
+    int maxMag = 0;
+    int ammoReserve = 0;
+    bool reloading = false;
+    float reloadProgress = 0.0f; // [0..1]
+};
+
+struct HudEquipmentSlot {
+    int slotIndex = 0;
+    std::string name;
+    bool equipped = false;
+    bool active = false;
+    float charge = 1.0f; // [0..1]
+};
+
+// Vitals, cover scent, and wind HUD state (cvars cl_hud, cl_ammostring,
+// cl_huddepth, cl_showwind, game_wind_dir, game_wind_mph, game_wind_mps).
+struct HudVitalsState {
+    float health = 100.0f;
+    float maxHealth = 100.0f;
+    float stamina = 100.0f;
+    float maxStamina = 100.0f;
+    bool coverScentActive = false;
+    float coverScentRemaining = 0.0f; // [0..1]
+    float windDirDeg = 0.0f;          // game_wind_dir
+    float windSpeedMps = 0.0f;        // game_wind_mps
+};
+
+inline float mpsToMph(float mps) noexcept { return mps * 2.23693629f; }
+
+struct BitmapFontMetrics {
+    float glyphWidth = 10.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
+    float glyphHeight = 14.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity
+    float advanceX = 9.0f;      // PLACEHOLDER: pending PrimalPrey.exe parity
+    float lineSpacing = 16.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity
+
+    float measureTextWidth(std::string_view text, float scale = 1.0f) const noexcept;
+};
+
+struct HudConfig {
+    float viewportWidth = 1024.0f;
+    float viewportHeight = 768.0f;
+    bool clHud = true;         // VA 0x005EECFC
+    bool clAmmoString = true;  // VA 0x005EED28
+    bool clShowWind = true;    // VA 0x005EEE04
+    float radarRange = 120.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float compassFovDeg = 120.0f;
+    BitmapFontMetrics font{};
+};
+
+struct HudSnapshot {
+    float viewerX = 0.0f;
+    float viewerZ = 0.0f;
+    float viewerYawDeg = 0.0f;
+    ReticleMode reticleMode = ReticleMode::Default;
+    ReticleColor reticleColor = ReticleColor::Neutral;
+    float reticleSpreadPixels = 0.0f;
+    HudWeaponState weapon{};
+    std::vector<HudEquipmentSlot> equipment;
+    HudVitalsState vitals{};
+    std::vector<RadarBlipInput> blips;
+};
+
+struct HudLayout {
+    ReticleLayout reticle{};
+    std::vector<ProjectedBlip> projectedBlips;
+    std::vector<HudSpriteCommand> sprites;
+    std::vector<HudTextCommand> texts;
+};
+
+// Build a deterministic headless HUD layout without any window or GPU context.
+HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot);
+
+// Lay out an integer as authentic hud_icon_0..hud_icon_9 digit sprites.
+std::vector<HudSpriteCommand> layoutNumericDigits(int value,
+                                                  float x,
+                                                  float y,
+                                                  float digitW,
+                                                  float digitH,
+                                                  float spacing = 1.0f,
+                                                  std::string_view idPrefix = "digit");
+
+} // namespace pp::hud
