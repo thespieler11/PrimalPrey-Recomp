@@ -3,6 +3,7 @@
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 #include "audio/hud_audio_bridge.hpp"
 #include "audio/script_audio.hpp"
+#include "audio/sound_scene.hpp"
 #include "audio/weather_audio.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
@@ -624,6 +625,39 @@ void runCorpusTests(int argc, char** argv) {
                       << " cues=" << projBound
                       << " refs=" << projRefs.size()
                       << " missing=" << projMissing << "\n";
+
+            // SoundScene integration check against corpus bank + Dinosaurs.sss.
+            if (!bank.clips().empty()) {
+                using namespace pp::audio;
+                AudioCueTable sceneCues;
+                sceneCues.populateDefaultsFromBank(bank);
+                bindScriptAudioCues(sceneCues, scriptCfg);
+                SoftwareAudioMixer sceneMixer(44100);
+                ListenerState sceneListener{};
+                SpatialSoundParams sceneParams{};
+                sceneParams.position = {4.0f, 0.0f, 6.0f};
+                auto dinoStep = playDinoCue(sceneMixer,
+                                            bank,
+                                            sceneCues,
+                                            "T-Rex",
+                                            DinoCueKind::Foot,
+                                            sceneListener,
+                                            sceneParams);
+                check(dinoStep.ok(), "corpus playDinoCue(T-Rex, Foot) plays valid clip");
+                ScheduledSoundQueue deathQ;
+                pp::hud::AreaLimitations quietArea{};
+                quietArea.valid = true;
+                quietArea.soundPct = 50.0f;
+                deathQ.scheduleDinoDeathDrop(
+                    scriptCfg,
+                    "TRex",
+                    applyAreaSoundLimitation(sceneParams, quietArea));
+                auto fired = deathQ.tick(10.0, sceneMixer, bank, sceneCues, sceneListener);
+                check(fired.size() == 1 && fired[0].ok(),
+                      "corpus ScheduledSoundQueue death-drop fires valid clip");
+                std::cout << "SOUND_SCENE_CORPUS step=" << dinoStep.stem
+                          << " deathdrop=" << fired[0].stem << "\n";
+            }
         }
     }
 
@@ -1081,6 +1115,92 @@ object EmptyProj:Projectile
           "findMissingProjectileStems reports all 4 missing projectile stems");
 }
 
+void testSoundScene() {
+    using namespace pp::audio;
+
+    // Area Limitations sound percentage scaling (VA 0x005F331C).
+    SpatialSoundParams base{};
+    base.baseGain = 0.8f;
+    check(near(applyAreaSoundLimitation(base, 100.0f).baseGain, 0.8f),
+          "soundPct 100% preserves baseGain");
+    check(near(applyAreaSoundLimitation(base, 50.0f).baseGain, 0.4f),
+          "soundPct 50% halves baseGain");
+    check(near(applyAreaSoundLimitation(base, 0.0f).baseGain, 0.0f),
+          "soundPct 0% silences baseGain");
+    check(near(applyAreaSoundLimitation(base, 150.0f).baseGain, 0.8f),
+          "soundPct >100% clamped to 100%");
+    check(near(applyAreaSoundLimitation(base, -10.0f).baseGain, 0.0f),
+          "soundPct <0% clamped to 0%");
+
+    pp::hud::AreaLimitations limits{};
+    limits.valid = false;
+    limits.soundPct = 10.0f;
+    check(near(applyAreaSoundLimitation(base, limits).baseGain, 0.8f),
+          "invalid AreaLimitations leaves baseGain unchanged");
+    limits.valid = true;
+    limits.soundPct = 25.0f;
+    check(near(applyAreaSoundLimitation(base, limits).baseGain, 0.2f),
+          "valid AreaLimitations scales baseGain by soundPct");
+
+    AudioBank bank;
+    auto addClip = [&](std::string stem, AudioCueCategory cat = AudioCueCategory::Unknown) {
+        AudioClip clip = makeConstClip(std::move(stem), 44100, 128, 6000);
+        clip.category = cat;
+        bank.addClip(std::move(clip));
+    };
+    addClip("raptor_step", AudioCueCategory::FootstepDirt);
+    addClip("generic_death", AudioCueCategory::DinoDeath);
+    addClip("generic_step", AudioCueCategory::FootstepDirt);
+    addClip("ps-bhit-dirt01");
+    addClip("ps-bhit-default");
+
+    ScriptAudioConfig cfg;
+    DinoAudioEntry raptor{};
+    raptor.name = "Utahraptor";
+    raptor.deathDropSoundDelaySec = 0.5f;
+    raptor.footSoundStems = {"raptor_step"};
+    cfg.dinos.push_back(raptor);
+
+    ProjectileCollisionAudio bullet{};
+    bullet.name = "ProjBullet";
+    bullet.stemsByMaterial["dirt"] = {"ps-bhit-dirt01"};
+    bullet.stemsByMaterial["default"] = {"ps-bhit-default"};
+    cfg.projectileCollisions.push_back(bullet);
+
+    AudioCueTable cues;
+    bindScriptAudioCues(cues, cfg);
+    bindProjectileCollisionCues(cues, cfg.projectileCollisions);
+
+    SoftwareAudioMixer mixer(44100);
+    ListenerState listener{};
+    SpatialSoundParams p{};
+    p.position = {3.0f, 0.0f, 0.0f};
+
+    auto r0 = playDinoCue(mixer, bank, cues, "UTAHRAPTOR", DinoCueKind::Foot, listener, p);
+    check(r0.ok() && r0.stem == "raptor_step", "playDinoCue resolves case-insensitive dino cue");
+    auto r1 = playDinoCue(mixer, bank, cues, "UnknownDino", DinoCueKind::Death, listener, p);
+    check(r1.ok() && r1.stem == "generic_death",
+          "playDinoCue falls back to DinoDeath category");
+
+    auto p0 = playProjectileImpact(mixer, bank, cues, "ProjBullet", "DIRT", listener, p);
+    check(p0.ok() && p0.stem == "ps-bhit-dirt01",
+          "playProjectileImpact resolves exact material");
+    auto p1 = playProjectileImpact(mixer, bank, cues, "ProjBullet", "metal", listener, p);
+    check(p1.ok() && p1.stem == "ps-bhit-default",
+          "playProjectileImpact falls back to scheme default");
+
+    ScheduledSoundQueue q;
+    q.scheduleDinoDeathDrop(cfg, "Utahraptor", p);
+    check(q.pendingCount() == 1, "scheduleDinoDeathDrop queues one pending event");
+    auto noneYet = q.tick(0.25, mixer, bank, cues, listener);
+    check(noneYet.empty() && q.pendingCount() == 1,
+          "ScheduledSoundQueue holds event before delay expires");
+    auto due = q.tick(0.30, mixer, bank, cues, listener);
+    check(due.size() == 1 && due[0].ok() && due[0].stem == "generic_death" &&
+              q.pendingCount() == 0,
+          "ScheduledSoundQueue fires death-drop when delay expires");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1093,6 +1213,7 @@ int main(int argc, char** argv) {
         testHudAudioBridge();
         testWeatherAudio();
         testScriptAudio();
+        testSoundScene();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

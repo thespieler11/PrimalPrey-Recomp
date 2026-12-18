@@ -189,6 +189,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Filtered CTest `2081` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.12 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.10s).
 - Full CTest `2082` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.72 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
 
+## Implemented (Turn 10 — `sound_scene`)
+
+### 1. Sound Scene Routing, Area Limitations Scaling & Delayed Cue Queue (`Native/audio/sound_scene.hpp`, `Native/audio/sound_scene.cpp`)
+- Added `DinoCueKind` (`Foot`, `Splash`, `Vocal`, `Pain`, `Death`) and `playDinoCue()` resolving `dino:<lower_name>:<group>` cues registered by `bindScriptAudioCues()` with clean fallback to `AudioCueCategory` (`FootstepDirt`, `FootstepWater`, `DinoVocal`, `DinoPain`, `DinoDeath`).
+- Added `playProjectileImpact()` resolving `proj:<lower_scheme>:<lower_material>` with fallback to `proj:<lower_scheme>:default`.
+- Added `applyAreaSoundLimitation()` scaling `SpatialSoundParams::baseGain` by `AreaLimitations::soundPct` (`0..100%`, matching `PrimalPrey.exe` VA `0x005F331C`: `"Area Limitations: Vision:%.0f%% Scent:%.0f%% Sound:%.0f%%"`). Marked `// PLACEHOLDER: pending PrimalPrey.exe parity` for exact engine attenuation mapping.
+- Added deterministic `ScheduledSoundQueue` (`schedule()`, `scheduleDinoDeathDrop()`, `tick()`) supporting `Dinosaurs.sss` `DeathDropSoundDelay` (VA `0x005F29FC`).
+
+### 2. Build & Tests (`Native/CMakeLists.txt`, `Native/tests/audio_hud_tests.cpp`)
+- Registered `audio/sound_scene.cpp` in `PreyAudioHudTests`.
+- Added `testSoundScene()` to `audio_hud_synthetic` verifying `AreaLimitations` scaling/clamping, `playDinoCue` case-insensitive lookup & category fallback, `playProjectileImpact` material/default fallback, and `ScheduledSoundQueue` delayed death-drop firing.
+- Added `SOUND_SCENE_CORPUS` validation in `audio_hud_corpus` asserting `playDinoCue(T-Rex, Foot)` (`as-footstep-big01`) and `ScheduledSoundQueue` death-drop (`dyno-death-drop`) against the 118-WAV `AudioBank` + `Dinosaurs.sss`.
+
+### 3. Verification (Turn 10)
+- Build `2091` (`Run-AudioHud.ps1 -Action build -Num 2091`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly in `2.2s` with 0 errors and 0 warnings (after adding `using namespace pp::audio;` in the corpus block following `2090`).
+- Filtered CTest `2092` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.12 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.10s).
+- Full CTest `2093` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.25 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+- Direct corpus output: `SOUND_SCENE_CORPUS step=as-footstep-big01 deathdrop=dyno-death-drop`, `AUDIO_HUD_TESTS passed`.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
