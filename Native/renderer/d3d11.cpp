@@ -591,6 +591,34 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
     return S_OK;
 }
 
+std::size_t computeDynamicBufferTargetBytes(std::size_t requiredBytes) noexcept {
+    constexpr std::size_t kMaxBytes =
+        static_cast<std::size_t>(std::numeric_limits<UINT>::max());
+    constexpr std::size_t kMinBytes = 4096u;
+    constexpr std::size_t kAlignBytes = 4096u;
+    constexpr std::size_t kMaxHeadroomBytes = std::size_t{8u} * 1024u * 1024u;
+
+    if (requiredBytes >= kMaxBytes) {
+        return kMaxBytes;
+    }
+    const std::size_t maxAdditional = kMaxBytes - requiredBytes;
+    const std::size_t headroomCap = std::min(kMaxHeadroomBytes, maxAdditional);
+    const std::size_t geometricHeadroom = std::min(requiredBytes / 2u, headroomCap);
+    std::size_t target = requiredBytes + geometricHeadroom;
+    if (target < kMinBytes) {
+        target = kMinBytes;
+    }
+    const std::size_t remainder = target % kAlignBytes;
+    if (remainder != 0u) {
+        const std::size_t pad = kAlignBytes - remainder;
+        const std::size_t currentHeadroom = target - requiredBytes;
+        if (currentHeadroom <= headroomCap && pad <= headroomCap - currentHeadroom) {
+            target += pad;
+        }
+    }
+    return target;
+}
+
 } // namespace
 
 void D3D11Renderer::reset() noexcept {
@@ -982,18 +1010,31 @@ HRESULT D3D11Renderer::ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
     if (buffer && capacityBytes >= requiredBytes) {
         return S_OK;
     }
+
+    std::size_t allocatedBytes = computeDynamicBufferTargetBytes(requiredBytes);
+
     D3D11_BUFFER_DESC desc{};
-    desc.ByteWidth = static_cast<UINT>(requiredBytes);
+    desc.ByteWidth = static_cast<UINT>(allocatedBytes);
     desc.Usage = D3D11_USAGE_DYNAMIC;
     desc.BindFlags = bindFlags;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
     ComRef<ID3D11Buffer> replacement;
-    const HRESULT hr = device_->CreateBuffer(&desc, nullptr, replacement.put());
+    HRESULT hr = device_->CreateBuffer(&desc, nullptr, replacement.put());
+    if ((FAILED(hr) || !replacement) && allocatedBytes > requiredBytes) {
+        allocatedBytes = requiredBytes;
+        desc.ByteWidth = static_cast<UINT>(allocatedBytes);
+        hr = device_->CreateBuffer(&desc, nullptr, replacement.put());
+    }
     if (FAILED(hr)) {
         return hr;
     }
+    if (!replacement) {
+        return E_FAIL;
+    }
+
     buffer = std::move(replacement);
-    capacityBytes = requiredBytes;
+    capacityBytes = allocatedBytes;
     return S_OK;
 }
 

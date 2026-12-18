@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Bounded Dynamic Buffer Growth (`2403`–`2405`): `x64` Build (`2403`), CTest (`2404`, `64/64` `-E installed_assets`, WARP `28/28`), RTX 5090 `boundary_render_synthetic` (`2405`, `28/28`, locks released) (NO TIMING OR ALLOCATION-FAILURE CLAIM; GENERIC RENDERER ONLY; usage `93%`)
+- **Scope (`Native/renderer/d3d11.cpp`, `Native/tests/boundary_render_tests.cpp`):** Generic renderer engineering only—bounded dynamic buffer growth with exact fallback in `d3d11.cpp` and small-large-small pixel checks in `boundary_render_tests.cpp`; no game recreation, game data, or launches.
+- **Verified by Dispatcher (Guarded `x64 Release`, all released):** `Run.ps1 -Arch x64 -Action build -Num 2403`, `test` `2404` (`64/64` excluding `installed_assets`, WARP `28/28`), and `PP_TEST_HARDWARE=1` `test` `2405` `-Only boundary_render_synthetic` (RTX 5090, `28/28`).
+- **Limits / Not Verified / Next Step:** Synthetic D3D11 coverage only; no timing or allocation-failure claim, no live parity, no game recreation/data, and no launches; usage `93%`. **Next:** profile allocations.
+
 ## 2026-12-18 Synthetic Five-Face Quadrant & Top-Front Seam Checks (`2400`–`2402`): `x64` Build (`2400`), CTest (`2401`, `64/64` `-E installed_assets`, WARP `28/28`), RTX 5090 `boundary_render_synthetic` (`2402`, `28/28`, locks released) (TEST ONLY; NO PRODUCTION EDITS OR LIVE PARITY; usage `93%`)
 - **Scope (`Native/tests/boundary_render_tests.cpp`):** Generic D3D11 viewer synthetic test coverage only—five-face quadrant and top-front seam checks; no production edits, game data, recreation, or launches.
 - **Verified by Dispatcher (Guarded `x64 Release`, all released):** `Run.ps1 -Arch x64 -Action build -Num 2400`, `test` `2401` (`64/64` excluding `installed_assets`, WARP `28/28`), and `PP_TEST_HARDWARE=1` `test` `2402` `-Only boundary_render_synthetic` (RTX 5090, `28/28`).

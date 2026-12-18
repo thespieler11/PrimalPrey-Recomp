@@ -7527,6 +7527,247 @@ void testDynamicVertexPoseUpdatesReuseMeshStorageWarp(WarpHarness& harness) {
     if (frameReturn.hasDepth) {
         BR_REQUIRE(frameReturn.depth == frameA.depth);
     }
+
+    // Small -> Large -> Small sequence on a fresh D3D11Renderer (0 initial VB/IB capacity)
+    // varying both vertex and index counts across initial allocation, buffer growth, and reuse.
+    {
+        pp::d3d11::D3D11Renderer growthRenderer;
+        BR_REQUIRE_HR(growthRenderer.initialize(harness.device(), harness.context()),
+                      "D3D11Renderer::initialize(dynamic mesh buffer growth)");
+
+        auto isRgbNear = [](const Rgba8& actual, const Rgb8& expected, int maxChannelDiff) noexcept -> bool {
+            return std::abs(static_cast<int>(actual[0]) - static_cast<int>(expected[0])) <= maxChannelDiff &&
+                   std::abs(static_cast<int>(actual[1]) - static_cast<int>(expected[1])) <= maxChannelDiff &&
+                   std::abs(static_cast<int>(actual[2]) - static_cast<int>(expected[2])) <= maxChannelDiff;
+        };
+
+        auto appendScreenQuad = [&](pp::DrawBatch& batch,
+                                    std::uint32_t x0,
+                                    std::uint32_t y0,
+                                    std::uint32_t x1,
+                                    std::uint32_t y1,
+                                    float depth,
+                                    const Rgb8& rgb) {
+            const std::uint32_t baseVertex = static_cast<std::uint32_t>(batch.vertices.size());
+            const std::array<pp::Point, 4> corners{{
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x0, y1),
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x1, y1),
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x1, y0),
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x0, y0),
+            }};
+            const std::array<std::array<float, 2>, 4> uvs{{
+                {0.f, 1.f},
+                {1.f, 1.f},
+                {1.f, 0.f},
+                {0.f, 0.f},
+            }};
+            for (std::size_t i = 0u; i < 4u; ++i) {
+                pp::SceneVertex v{};
+                v.position = corners[i];
+                v.u = uvs[i][0];
+                v.v = uvs[i][1];
+                v.color = rgb;
+                v.alpha = 255u;
+                batch.vertices.push_back(v);
+            }
+            batch.indices.push_back(baseVertex + 0u);
+            batch.indices.push_back(baseVertex + 1u);
+            batch.indices.push_back(baseVertex + 2u);
+            batch.indices.push_back(baseVertex + 0u);
+            batch.indices.push_back(baseVertex + 2u);
+            batch.indices.push_back(baseVertex + 3u);
+        };
+
+        auto appendScreenTriangle = [&](pp::DrawBatch& batch,
+                                        std::uint32_t x0,
+                                        std::uint32_t y0,
+                                        std::uint32_t x1,
+                                        std::uint32_t y1,
+                                        std::uint32_t x2,
+                                        std::uint32_t y2,
+                                        float depth,
+                                        const Rgb8& rgb) {
+            const std::uint32_t baseVertex = static_cast<std::uint32_t>(batch.vertices.size());
+            const std::array<pp::Point, 3> corners{{
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x0, y0),
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x1, y1),
+                pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, x2, y2),
+            }};
+            const std::array<std::array<float, 2>, 3> uvs{{
+                {0.f, 1.f},
+                {1.f, 1.f},
+                {0.5f, 0.f},
+            }};
+            for (std::size_t i = 0u; i < 3u; ++i) {
+                pp::SceneVertex v{};
+                v.position = corners[i];
+                v.u = uvs[i][0];
+                v.v = uvs[i][1];
+                v.color = rgb;
+                v.alpha = 255u;
+                batch.vertices.push_back(v);
+            }
+            batch.indices.push_back(baseVertex + 0u);
+            batch.indices.push_back(baseVertex + 1u);
+            batch.indices.push_back(baseVertex + 2u);
+        };
+
+        auto renderVaryingMesh = [&](const pp::DrawBatch& batch, const char* label) -> FrameReadback {
+            harness.clear();
+            BR_REQUIRE_HR(growthRenderer.submitBatch(target, batch, harness.whiteSrv()), label);
+            return harness.readback();
+        };
+
+        pp::DrawBatch varyingMesh =
+            makeWorldQuadBatch(poseA, kGeomRgb, cam.viewProjection, pp::FogParams{});
+
+        // Step 1 (Small): 4 vertices, 6 indices (1 quad at [34, 45] x [34, 45], depth 50).
+        varyingMesh.vertices.clear();
+        varyingMesh.indices.clear();
+        appendScreenQuad(varyingMesh, 34u, 34u, 45u, 45u, 50.f, kGeomRgb);
+        BR_REQUIRE(varyingMesh.vertices.size() == 4u && varyingMesh.indices.size() == 6u);
+
+        const FrameReadback frameSmall1 =
+            renderVaryingMesh(varyingMesh, "submit(dynamic mesh small initial)");
+        BR_EXPECT_RGB(frameSmall1.pixel(40u, 40u), kGeomRgb, 1,
+                      "Initial small mesh renders at upper-left cell");
+        BR_EXPECT_RGB(frameSmall1.pixel(247u, 250u), kClearRgb, 1,
+                      "Initial small mesh leaves future last-triangle cell clear");
+        BR_EXPECT_RGB(frameSmall1.pixel(128u, 132u), kClearRgb, 1,
+                      "Initial small mesh leaves center cell clear");
+        if (frameSmall1.hasDepth) {
+            BR_REQUIRE(frameSmall1.depthAt(40u, 40u) < 1.f);
+            BR_REQUIRE(frameSmall1.depthAt(247u, 250u) == 1.f);
+        }
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                if (x >= 33u && x <= 46u && y >= 33u && y <= 46u) {
+                    continue;
+                }
+                const Rgba8& px = frameSmall1.pixel(x, y);
+                if (!isRgbNear(px, kClearRgb, 1)) {
+                    BR_EXPECT_RGB(px, kClearRgb, 1,
+                                  "Initial small mesh leaves outside pixels clear");
+                }
+                if (frameSmall1.hasDepth) {
+                    BR_REQUIRE(frameSmall1.depthAt(x, y) == 1.f);
+                }
+            }
+        }
+
+        // Step 2 (Large): 1023 vertices, 1533 indices (255 quads at depth 60 + 1 final standalone
+        // triangle at depth 45 in cell (15, 15)), forcing growth of both dynamic VB and IB.
+        varyingMesh.vertices.clear();
+        varyingMesh.indices.clear();
+        for (std::uint32_t gy = 0u; gy < 16u; ++gy) {
+            for (std::uint32_t gx = 0u; gx < 16u; ++gx) {
+                if (gy == 15u && gx == 15u) {
+                    appendScreenTriangle(
+                        varyingMesh, 242u, 253u, 253u, 253u, 247u, 242u, 45.f, kAltGeomRgb);
+                } else {
+                    appendScreenQuad(
+                        varyingMesh,
+                        gx * 16u + 2u,
+                        gy * 16u + 2u,
+                        gx * 16u + 13u,
+                        gy * 16u + 13u,
+                        60.f,
+                        kGeomRgb);
+                }
+            }
+        }
+        BR_REQUIRE(varyingMesh.vertices.size() == 1023u && varyingMesh.indices.size() == 1533u);
+        const std::size_t grownVertexCapacity = varyingMesh.vertices.capacity();
+        const std::size_t grownIndexCapacity = varyingMesh.indices.capacity();
+        const pp::SceneVertex* const grownVertexStorage = varyingMesh.vertices.data();
+        const std::uint32_t* const grownIndexStorage = varyingMesh.indices.data();
+
+        const FrameReadback frameLarge =
+            renderVaryingMesh(varyingMesh, "submit(dynamic mesh large growth)");
+        for (std::uint32_t gy = 0u; gy < 16u; ++gy) {
+            for (std::uint32_t gx = 0u; gx < 16u; ++gx) {
+                if (gy == 15u && gx == 15u) {
+                    continue;
+                }
+                const Rgba8& px = frameLarge.pixel(gx * 16u + 8u, gy * 16u + 8u);
+                if (!isRgbNear(px, kGeomRgb, 1)) {
+                    BR_EXPECT_RGB(px, kGeomRgb, 1,
+                                  "Large grown mesh quad cell renders expected color");
+                }
+            }
+        }
+        BR_EXPECT_RGB(frameLarge.pixel(247u, 250u), kAltGeomRgb, 1,
+                      "Large grown mesh renders final triangle at tail of grown VB/IB");
+        BR_EXPECT_RGB(frameLarge.pixel(0u, 0u), kClearRgb, 1,
+                      "Large grown mesh preserves top-left clear gutter");
+        BR_EXPECT_RGB(frameLarge.pixel(15u, 15u), kClearRgb, 1,
+                      "Large grown mesh preserves interior clear gutter");
+        BR_EXPECT_RGB(frameLarge.pixel(240u, 240u), kClearRgb, 1,
+                      "Large grown mesh preserves clear gutter beside final triangle");
+        BR_EXPECT_RGB(frameLarge.pixel(242u, 242u), kClearRgb, 1,
+                      "Large grown mesh leaves outside of final triangle clear");
+        if (frameLarge.hasDepth) {
+            BR_REQUIRE(frameLarge.depthAt(247u, 250u) < frameLarge.depthAt(8u, 8u));
+            BR_REQUIRE(frameLarge.depthAt(8u, 8u) < 1.f);
+            BR_REQUIRE(frameLarge.depthAt(0u, 0u) == 1.f);
+        }
+
+        // Step 3 (Small): shrink to 3 vertices, 3 indices (1 triangle at depth 35 in center),
+        // reusing grown CPU storage and grown GPU VB/IB with zero stale geometry anywhere.
+        varyingMesh.vertices.clear();
+        varyingMesh.indices.clear();
+        appendScreenTriangle(varyingMesh, 116u, 140u, 140u, 140u, 128u, 116u, 35.f, kAltGeomRgb);
+        BR_REQUIRE(varyingMesh.vertices.size() == 3u && varyingMesh.indices.size() == 3u);
+        BR_REQUIRE(varyingMesh.vertices.capacity() == grownVertexCapacity);
+        BR_REQUIRE(varyingMesh.indices.capacity() == grownIndexCapacity);
+        BR_REQUIRE(varyingMesh.vertices.data() == grownVertexStorage);
+        BR_REQUIRE(varyingMesh.indices.data() == grownIndexStorage);
+
+        const FrameReadback frameSmall2 =
+            renderVaryingMesh(varyingMesh, "submit(dynamic mesh shrunk reuse)");
+        BR_EXPECT_RGB(frameSmall2.pixel(128u, 132u), kAltGeomRgb, 1,
+                      "Shrunk mesh renders active triangle on reused grown buffers");
+        BR_EXPECT_RGB(frameSmall2.pixel(40u, 40u), kClearRgb, 1,
+                      "Shrunk mesh clears initial small quad footprint");
+        BR_EXPECT_RGB(frameSmall2.pixel(8u, 8u), kClearRgb, 1,
+                      "Shrunk mesh clears large first quad footprint");
+        BR_EXPECT_RGB(frameSmall2.pixel(232u, 248u), kClearRgb, 1,
+                      "Shrunk mesh clears large penultimate quad footprint");
+        BR_EXPECT_RGB(frameSmall2.pixel(247u, 250u), kClearRgb, 1,
+                      "Shrunk mesh clears large final triangle footprint");
+        if (frameSmall2.hasDepth) {
+            if (frameLarge.hasDepth) {
+                BR_REQUIRE(frameSmall2.depthAt(128u, 132u) < frameLarge.depthAt(247u, 250u));
+            }
+            BR_REQUIRE(frameSmall2.depthAt(128u, 132u) < 1.f);
+            BR_REQUIRE(frameSmall2.depthAt(40u, 40u) == 1.f);
+            BR_REQUIRE(frameSmall2.depthAt(247u, 250u) == 1.f);
+        }
+
+        std::size_t small2GeomPixels = 0u;
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const bool inSmall2Bounds =
+                    (x >= 115u && x <= 141u && y >= 115u && y <= 141u);
+                const Rgba8& px = frameSmall2.pixel(x, y);
+                if (!inSmall2Bounds) {
+                    if (!isRgbNear(px, kClearRgb, 1)) {
+                        BR_EXPECT_RGB(px, kClearRgb, 1,
+                                      "Shrunk mesh leaves no stale geometry outside active bounds");
+                    }
+                    if (frameSmall2.hasDepth) {
+                        BR_REQUIRE(frameSmall2.depthAt(x, y) == 1.f);
+                    }
+                } else if (isRgbNear(px, kAltGeomRgb, 1)) {
+                    ++small2GeomPixels;
+                } else if (!isRgbNear(px, kClearRgb, 1)) {
+                    BR_EXPECT_RGB(px, kClearRgb, 1,
+                                  "Shrunk mesh leaves no stale geometry inside active bounds");
+                }
+            }
+        }
+        BR_REQUIRE(small2GeomPixels >= 240u && small2GeomPixels <= 340u);
+    }
 }
 
 } // namespace
