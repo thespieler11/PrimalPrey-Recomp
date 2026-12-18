@@ -90,10 +90,25 @@ constexpr float kHuntSsmBaseScale = static_cast<float>(kHuntWorldUnitScale);
 constexpr float kHuntRawScaleFactor =
     kHuntSsmBaseScale / static_cast<float>(kHuntWorldUnitScale);
 
-// Verified SActor_ctor (00409A16) -> SActor::Reset (00409C4A): initializes SActor+0x4C
-// (rotation) and SActor+0x94 (rotation offset) to (0.0f, 0.0f, 0.0f). Exhaustive scan
-// confirms zero writes to SActor+0x4C across the entire spawn/placement/brain-reset chain.
+// Verified 1.0.0.1 initial spawn orientation (SActor_ctor 00409A16 -> SActor::Reset
+// 00409C4A -> SDinosaur_ctor 00448B40 -> SActor::UpdateRenderObj 0040B584):
+//   - SActor+0x4C (rot, deg) and SActor+0x94 (rotOffset, deg) initialize to (0, 0, 0)
+//     (00409AB8/00409C9F, 00409B18/00409D08); zero writes across spawn/placement/brain-reset
+//     (00450B86 -> 0045B590 zeroes brain state only; 0040EA7D at 00448FF7 sets SActor+0xF8 =
+//     90.0f turn rate deg/s, read by 004512B0 during turning, not initial orientation).
+//   - RenderObj+0x3C (yaw, rad, 0040B695..0040B6BD): (rot.y + rotOffset.y) * deg2rad via
+//     00403200 (SVector::YPtr) == 0.0f.
+//   - RenderObj+0x40 (roll, rad, 0040B6C0..0040B745): SDinosaur_ctor clears RollToSlope
+//     (flags1 & 0x1000) via 00425A90(this, 0) at 00448FB1, so 00410DC0 == 0 and fallback
+//     0040B71D computes (rot.z + rotOffset.z) * deg2rad via 00403220 (SVector::ZPtr) == 0.0f.
+//   - RenderObj+0x38 (pitch, rad, 0040B684 -> 0040EFAE): SActor::Reset sets OnGround
+//     (flags2 & 0x40, 00411A90 -> 00410F60) = 1 at 00409DE4 and PitchToSlope (flags1 & 0x200,
+//     004113D0 -> 00410D60) = 1 at 00409DBA & 00448FA3 (while flags1 & 0x800, 00410DA0, is 0
+//     and parent SActor+0x114, 00408EB0, is 0), so 0040EFAE calls SDinosaur::vtable+0x28
+//     (0040C741(0.0f)) to align pitch to the slot-0 terrain normal at spawn.
+constexpr float kHuntDefaultInitialPitchRadians = 0.0f;
 constexpr float kHuntDefaultInitialYawRadians = 0.0f;
+constexpr float kHuntDefaultInitialRollRadians = 0.0f;
 
 // Verified SZoneActor / Section 10 classification bitmask (00475B3F..00475EA1).
 constexpr std::uint32_t kHuntRegionBitFood = 0x001u;
@@ -1321,6 +1336,7 @@ struct HuntGroundQueryResult {
     bool hasGround = false;
     float groundY = 0.0f;
     unsigned surfaceCode = 0u;
+    std::optional<std::uint32_t> faceIndex;
 };
 
 inline HuntGroundQueryResult queryHuntGroundHeight(
@@ -1348,22 +1364,27 @@ inline HuntGroundQueryResult queryHuntGroundHeight(
     bool foundAny = false;
     double bestAnyY = 0.0;
     unsigned bestAnyCode = 0u;
+    unsigned bestAnyFace = 0u;
 
     bool foundAnyBelow = false;
     double bestAnyBelowY = 0.0;
     unsigned bestAnyBelowCode = 0u;
+    unsigned bestAnyBelowFace = 0u;
 
     bool foundTerrain07 = false;
     double bestTerrain07Y = 0.0;
     unsigned bestTerrain07Code = 0u;
+    unsigned bestTerrain07Face = 0u;
 
     bool foundTerrainBit = false;
     double bestTerrainBitY = 0.0;
     unsigned bestTerrainBitCode = 0u;
+    unsigned bestTerrainBitFace = 0u;
 
     bool foundWater = false;
     double bestWaterY = 0.0;
     unsigned bestWaterCode = 0u;
+    unsigned bestWaterFace = 0u;
 
     for (const auto& c : crossings) {
         if (!std::isfinite(c.y)) {
@@ -1375,6 +1396,7 @@ inline HuntGroundQueryResult queryHuntGroundHeight(
         if (!foundAny || c.y > bestAnyY) {
             bestAnyY = c.y;
             bestAnyCode = c.code;
+            bestAnyFace = c.face;
             foundAny = true;
         }
         // Verified 004E84A0 (4E8714/4E873E/4E88AF/4E88D9/4E8A43/4E8A6D/4E8C14/4E8C3E):
@@ -1385,22 +1407,26 @@ inline HuntGroundQueryResult queryHuntGroundHeight(
         if (!foundAnyBelow || c.y > bestAnyBelowY) {
             bestAnyBelowY = c.y;
             bestAnyBelowCode = c.code;
+            bestAnyBelowFace = c.face;
             foundAnyBelow = true;
         }
         if (code8 == kCodeTerrain && (!foundTerrain07 || c.y > bestTerrain07Y)) {
             bestTerrain07Y = c.y;
             bestTerrain07Code = c.code;
+            bestTerrain07Face = c.face;
             foundTerrain07 = true;
         }
         if ((code8 & kCodeTerrainBit) == kCodeTerrainBit &&
             (!foundTerrainBit || c.y > bestTerrainBitY)) {
             bestTerrainBitY = c.y;
             bestTerrainBitCode = c.code;
+            bestTerrainBitFace = c.face;
             foundTerrainBit = true;
         }
         if (code8 == kCodeWater && (!foundWater || c.y > bestWaterY)) {
             bestWaterY = c.y;
             bestWaterCode = c.code;
+            bestWaterFace = c.face;
             foundWater = true;
         }
     }
@@ -1411,35 +1437,43 @@ inline HuntGroundQueryResult queryHuntGroundHeight(
 
     double chosenY = bestAnyY;
     unsigned chosenCode = bestAnyCode;
+    unsigned chosenFace = bestAnyFace;
 
     if (policy == HuntGroundSurfacePolicy::TerrainCode07Highest) {
         if (foundTerrain07) {
             chosenY = bestTerrain07Y;
             chosenCode = bestTerrain07Code;
+            chosenFace = bestTerrain07Face;
         } else if (foundTerrainBit) {
             chosenY = bestTerrainBitY;
             chosenCode = bestTerrainBitCode;
+            chosenFace = bestTerrainBitFace;
         }
     } else if (policy == HuntGroundSurfacePolicy::WaterOrTerrainStock1001) {
         if (foundWater) {
             chosenY = bestWaterY;
             chosenCode = bestWaterCode;
+            chosenFace = bestWaterFace;
         } else if (foundTerrainBit) {
             chosenY = bestTerrainBitY;
             chosenCode = bestTerrainBitCode;
+            chosenFace = bestTerrainBitFace;
         }
     } else if (policy == HuntGroundSurfacePolicy::HighestAnySurface) {
         if (foundAnyBelow) {
             chosenY = bestAnyBelowY;
             chosenCode = bestAnyBelowCode;
+            chosenFace = bestAnyBelowFace;
         }
     } else if (policy == HuntGroundSurfacePolicy::StockSlotZeroHighest) {
         if (foundTerrainBit) {
             chosenY = bestTerrainBitY;
             chosenCode = bestTerrainBitCode;
+            chosenFace = bestTerrainBitFace;
         } else if (foundWater) {
             chosenY = bestWaterY;
             chosenCode = bestWaterCode;
+            chosenFace = bestWaterFace;
         }
     }
 
@@ -1450,6 +1484,230 @@ inline HuntGroundQueryResult queryHuntGroundHeight(
     res.hasGround = true;
     res.groundY = (outY == 0.0f) ? 0.0f : outY;
     res.surfaceCode = chosenCode;
+    res.faceIndex = static_cast<std::uint32_t>(chosenFace);
+    return res;
+}
+
+// ---------------------------------------------------------------------------
+// Initial Spawn Orientation / Terrain Slope Pitch (0040B684 -> 0040EFAE -> 0040C741)
+// ---------------------------------------------------------------------------
+
+// Computes a unit Section 23 triangle normal matching 004F5152 -> 004F44E0:
+// normalize((v1 - v0) x (v1 - v2)). Returns nullopt for invalid or degenerate triangles.
+inline std::optional<std::array<float, 3>> computeZoneTriangleNormal(
+    const ZoneMap& map,
+    std::size_t faceIndex) noexcept {
+    if (faceIndex >= map.triangles.size()) {
+        return std::nullopt;
+    }
+    const ZoneMap::Triangle& tri = map.triangles[faceIndex];
+    const std::size_t i0 = tri.vertices[0];
+    const std::size_t i1 = tri.vertices[1];
+    const std::size_t i2 = tri.vertices[2];
+    if (i0 >= map.vertices.size() || i1 >= map.vertices.size() || i2 >= map.vertices.size()) {
+        return std::nullopt;
+    }
+    const Point& p0 = map.vertices[i0].position;
+    const Point& p1 = map.vertices[i1].position;
+    const Point& p2 = map.vertices[i2].position;
+    if (!std::isfinite(p0.x) || !std::isfinite(p0.y) || !std::isfinite(p0.z) ||
+        !std::isfinite(p1.x) || !std::isfinite(p1.y) || !std::isfinite(p1.z) ||
+        !std::isfinite(p2.x) || !std::isfinite(p2.y) || !std::isfinite(p2.z)) {
+        return std::nullopt;
+    }
+    const double e1x = static_cast<double>(p1.x) - static_cast<double>(p0.x);
+    const double e1y = static_cast<double>(p1.y) - static_cast<double>(p0.y);
+    const double e1z = static_cast<double>(p1.z) - static_cast<double>(p0.z);
+    const double e2x = static_cast<double>(p1.x) - static_cast<double>(p2.x);
+    const double e2y = static_cast<double>(p1.y) - static_cast<double>(p2.y);
+    const double e2z = static_cast<double>(p1.z) - static_cast<double>(p2.z);
+
+    const double nx = e1y * e2z - e1z * e2y;
+    const double ny = e1z * e2x - e1x * e2z;
+    const double nz = e1x * e2y - e1y * e2x;
+    const double lenSq = nx * nx + ny * ny + nz * nz;
+    if (!std::isfinite(lenSq) || lenSq <= 0.0) {
+        return std::nullopt;
+    }
+    const double invLen = 1.0 / std::sqrt(lenSq);
+    const float fnx = static_cast<float>(nx * invLen);
+    const float fny = static_cast<float>(ny * invLen);
+    const float fnz = static_cast<float>(nz * invLen);
+    if (!std::isfinite(fnx) || !std::isfinite(fny) || !std::isfinite(fnz)) {
+        return std::nullopt;
+    }
+    return std::array<float, 3>{
+        (fnx == 0.0f) ? 0.0f : fnx,
+        (fny == 0.0f) ? 0.0f : fny,
+        (fnz == 0.0f) ? 0.0f : fnz,
+    };
+}
+
+// Verified SActor::GetTerrainSlopeAngle (0040C741, SDinosaur::vtable+0x28) -> 0040EFAE:
+//   1. Heading unit vector dir = (sin(yaw), 0, cos(yaw)) (00572620).
+//   2. side = normal x dir; slopeDir = side x normal = (normal x dir) x normal
+//      (005BB280 / [0x79E0AC]; invariant to +/-normal sign).
+//   3. Signed slope pitch atan2(slopeDir.y, hypot(slopeDir.x, slopeDir.z)) in [-pi/2, +pi/2],
+//      trig-identical to 00572680 -> 00572700 -> 0040EFAE's [0, 2*pi) wrapped pitch consumed
+//      by MatRotEuler (+pitch, -yaw, -roll) at 00501A43..00501A5E / 005BCD90.
+// Returns 0.0f for degenerate or non-finite inputs.
+inline float computeHuntTerrainSlopePitchRadians(
+    const std::array<float, 3>& surfaceNormal,
+    float yawRadians = kHuntDefaultInitialYawRadians) noexcept {
+    if (!std::isfinite(surfaceNormal[0]) || !std::isfinite(surfaceNormal[1]) ||
+        !std::isfinite(surfaceNormal[2]) || !std::isfinite(yawRadians)) {
+        return kHuntDefaultInitialPitchRadians;
+    }
+    const double nLenSq =
+        static_cast<double>(surfaceNormal[0]) * static_cast<double>(surfaceNormal[0]) +
+        static_cast<double>(surfaceNormal[1]) * static_cast<double>(surfaceNormal[1]) +
+        static_cast<double>(surfaceNormal[2]) * static_cast<double>(surfaceNormal[2]);
+    if (!std::isfinite(nLenSq) || nLenSq <= 0.0) {
+        return kHuntDefaultInitialPitchRadians;
+    }
+    const double invNLen = 1.0 / std::sqrt(nLenSq);
+    const double nx = static_cast<double>(surfaceNormal[0]) * invNLen;
+    const double ny = static_cast<double>(surfaceNormal[1]) * invNLen;
+    const double nz = static_cast<double>(surfaceNormal[2]) * invNLen;
+
+    const double dx = std::sin(static_cast<double>(yawRadians));
+    const double dz = std::cos(static_cast<double>(yawRadians));
+
+    // side = normal x dir (with dir.y == 0)
+    const double sx = ny * dz;
+    const double sy = nz * dx - nx * dz;
+    const double sz = -ny * dx;
+
+    // slopeDir = side x normal = (normal x dir) x normal
+    const double rx = sy * nz - sz * ny;
+    const double ry = sz * nx - sx * nz;
+    const double rz = sx * ny - sy * nx;
+
+    const double slopeLenSq = rx * rx + ry * ry + rz * rz;
+    if (!std::isfinite(slopeLenSq) || slopeLenSq <= 1e-18) {
+        return kHuntDefaultInitialPitchRadians;
+    }
+    const double horiz = std::hypot(rx, rz);
+    const double pitch = std::atan2(ry, horiz);
+    const float out = static_cast<float>(pitch);
+    if (!std::isfinite(out) || out == 0.0f) {
+        return 0.0f;
+    }
+    return out;
+}
+
+struct HuntSlopePitchQueryResult {
+    bool hasSurfaceNormal = false;
+    unsigned surfaceCode = 0u;
+    std::optional<std::uint32_t> faceIndex;
+    std::array<float, 3> surfaceNormal{0.0f, 1.0f, 0.0f};
+    float pitchRadians = kHuntDefaultInitialPitchRadians;
+};
+
+// Verified SDinosaur::vtable+0x28 (0040C741(0.0f)) -> SurfaceQuery_Init(&pos, 0) (00403C99) ->
+// Parser_QuerySurface_1E4 (004E84A0) -> GetNormal(0) (00403FD7; ClipToWater 00408F10 == 0):
+// queries slot-0 surface normal (highest (code & 0x04) == 0x04 strictly below posY + 0.01/16.0;
+// or global highest any when all 4 stock slots {0x04, 0x43, 0x01, 0x08} miss at 004E8CC9).
+// Fails safe to hasSurfaceNormal=false / pitchRadians=0.0f when flags != 0 and bit 0 is clear.
+inline HuntSlopePitchQueryResult queryHuntInitialSlopePitch(
+    const ZoneMap& map,
+    float x,
+    float posY,
+    float z,
+    float yawRadians = kHuntDefaultInitialYawRadians) {
+    HuntSlopePitchQueryResult res{};
+    if (!std::isfinite(x) || !std::isfinite(posY) || !std::isfinite(z) ||
+        !std::isfinite(yawRadians)) {
+        return res;
+    }
+    const auto crossings = map.surfaces(static_cast<double>(x), static_cast<double>(z));
+    if (crossings.empty()) {
+        return res;
+    }
+
+    const double rayCeilingY =
+        static_cast<double>(posY) + (kHuntSurfaceRayOffsetWorld / kHuntWorldUnitScale);
+    if (!std::isfinite(rayCeilingY)) {
+        return res;
+    }
+
+    constexpr unsigned kMaskSlot0 = 0x04u; // predModeArr[0]=1 (AllBits)
+    constexpr unsigned kMaskSlot1 = 0x43u; // predModeArr[1]=0 (Exact)
+    constexpr unsigned kMaskSlot2 = 0x01u; // predModeArr[2]=0 (Exact)
+    constexpr unsigned kMaskSlot3 = 0x08u; // predModeArr[3]=1 (AllBits)
+
+    bool foundAny = false;
+    double bestAnyY = 0.0;
+    unsigned bestAnyCode = 0u;
+    unsigned bestAnyFace = 0u;
+
+    bool foundSlot0 = false;
+    double bestSlot0Y = 0.0;
+    unsigned bestSlot0Code = 0u;
+    unsigned bestSlot0Face = 0u;
+
+    std::uint32_t slotFlags = 0u;
+
+    for (const auto& c : crossings) {
+        if (!std::isfinite(c.y)) {
+            continue;
+        }
+        const unsigned code8 = c.code & 0xFFu;
+        if (!foundAny || c.y > bestAnyY) {
+            bestAnyY = c.y;
+            bestAnyCode = c.code;
+            bestAnyFace = c.face;
+            foundAny = true;
+        }
+        if (!(c.y < rayCeilingY)) {
+            continue;
+        }
+        if ((code8 & kMaskSlot0) == kMaskSlot0) {
+            slotFlags |= 0x1u;
+            if (!foundSlot0 || c.y > bestSlot0Y) {
+                bestSlot0Y = c.y;
+                bestSlot0Code = c.code;
+                bestSlot0Face = c.face;
+                foundSlot0 = true;
+            }
+        }
+        if (code8 == kMaskSlot1) {
+            slotFlags |= 0x2u;
+        }
+        if (code8 == kMaskSlot2) {
+            slotFlags |= 0x4u;
+        }
+        if ((code8 & kMaskSlot3) == kMaskSlot3) {
+            slotFlags |= 0x8u;
+        }
+    }
+
+    unsigned chosenCode = 0u;
+    unsigned chosenFace = 0u;
+    bool haveChoice = false;
+    if ((slotFlags & 0x1u) != 0u && foundSlot0) {
+        chosenCode = bestSlot0Code;
+        chosenFace = bestSlot0Face;
+        haveChoice = true;
+    } else if (slotFlags == 0u && foundAny) {
+        // Verified 004E8CC9..004E8D12: when flags == 0, bestAny normal is copied to all slots.
+        chosenCode = bestAnyCode;
+        chosenFace = bestAnyFace;
+        haveChoice = true;
+    }
+    if (!haveChoice) {
+        return res;
+    }
+
+    const auto normal = computeZoneTriangleNormal(map, chosenFace);
+    if (!normal.has_value()) {
+        return res;
+    }
+    res.hasSurfaceNormal = true;
+    res.surfaceCode = chosenCode;
+    res.faceIndex = static_cast<std::uint32_t>(chosenFace);
+    res.surfaceNormal = *normal;
+    res.pitchRadians = computeHuntTerrainSlopePitchRadians(*normal, yawRadians);
     return res;
 }
 
@@ -1514,7 +1772,10 @@ struct HuntDinosaurSpawn {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
-    float yawRadians = kHuntDefaultInitialYawRadians; // Verified 0.0f at spawn (SActor_ctor 00409A16 -> 00409C4A, SActor+0x4C)
+    float pitchRadians = kHuntDefaultInitialPitchRadians; // Proven 0040B684 -> 0040EFAE -> SDinosaur::vtable+0x28 (0040C741(0.0f)) slot-0 terrain slope pitch at spawn (OnGround=1, PitchToSlope=1)
+    float yawRadians = kHuntDefaultInitialYawRadians;     // Proven 0.0f at spawn (SActor_ctor 00409A16 -> 00409C4A, SActor::UpdateRenderObj 0040B695..0040B6BD via 00403200)
+    float rollRadians = kHuntDefaultInitialRollRadians;   // Proven 0.0f at spawn (SDinosaur_ctor 00448FB1 clears RollToSlope 00425A90(this, 0) -> 00410DC0==0 -> 0040B71D via 00403220)
+    bool hasInitialSlopePitch = false;                    // True iff 0040C741 slot-0 (or flags==0 bestAny) surface normal resolved at spawn
 
     // Provenance & diagnostics:
     float groundY = 0.0f;
@@ -1999,6 +2260,14 @@ inline HuntSpawnResult spawnHuntDinosaurs(
                 leaderZ = posZ;
             }
 
+            // Verified 1.0.0.1 initial spawn orientation (0040B584 -> 0040EFAE -> 0040C741(0.0f)):
+            // yaw=0.0f (00403200), roll=0.0f (00410DC0==0 via 00448FB1 -> 00403220), and
+            // pitch=slopePitch(pos, yaw=0) (00410F60==1 & 00410D60==1 -> SDinosaur::vtable+0x28).
+            const HuntSlopePitchQueryResult initialSlopePitch =
+                ground.hasGround
+                    ? queryHuntInitialSlopePitch(map, posX, posY, posZ, kHuntDefaultInitialYawRadians)
+                    : HuntSlopePitchQueryResult{};
+
             HuntDinosaurSpawn rec{};
             rec.actorName = m.actorName;
             rec.herdIndex = herdIndex;
@@ -2018,7 +2287,10 @@ inline HuntSpawnResult spawnHuntDinosaurs(
             rec.x = (posX == 0.0f) ? 0.0f : posX;
             rec.y = (posY == 0.0f) ? 0.0f : posY;
             rec.z = (posZ == 0.0f) ? 0.0f : posZ;
+            rec.pitchRadians = initialSlopePitch.pitchRadians;
             rec.yawRadians = kHuntDefaultInitialYawRadians;
+            rec.rollRadians = kHuntDefaultInitialRollRadians;
+            rec.hasInitialSlopePitch = initialSlopePitch.hasSurfaceNormal;
             rec.groundY = baseGroundY;
             rec.hasResolvedGround = ground.hasGround;
             rec.groundSurfaceCode = ground.surfaceCode;

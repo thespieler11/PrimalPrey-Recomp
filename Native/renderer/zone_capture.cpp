@@ -10274,6 +10274,180 @@ const char* huntGroundSurfacePolicyLabel(pp::HuntGroundSurfacePolicy policy) noe
     return "unknown";
 }
 
+using Mat3d = std::array<std::array<double, 3>, 3>;
+
+Mat3d mulMat3d(const Mat3d& a, const Mat3d& b) noexcept {
+    Mat3d out{};
+    for (std::size_t r = 0u; r < 3u; ++r) {
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+        }
+    }
+    return out;
+}
+
+// Static 1.0.0.1 Renderer::RenderObject (00501A43..00501A5E, 00501C65..00501C80,
+// 00501D8F..00501DAA) -> MatRotEuler(+pitch, -yaw * yawSign, -roll) (005BCD90):
+//   MatRotEuler(a, b, c) = RotZ(c) * RotX(a) * RotY(b)
+// with single-axis row-vector matrices 005BBEE0 (RotX), 005BBF20 (RotY), 005BBF60 (RotZ).
+// Returns R_delta = RotY(+assembledYaw * yawSign) * MatRotEuler(+pitch, -yaw * yawSign, -roll)
+// so composing M_assembled * T(-pivot) * R_delta * T(+pivot) replaces placed_models.hpp's
+// yaw-only RotY(-assembledYaw * yawSign) with the full stock Euler rotation without duplicating
+// makePlacementWorldMatrix() or re-parsing SSM files / Normal anchors from disk.
+Mat3d makeStockEulerDelta3x3(double assembledYawRad,
+                             double pitchRad,
+                             double yawRad,
+                             double rollRad,
+                             double yawSign) {
+    const double effAssembledYaw = assembledYawRad * yawSign;
+    const double effYaw = yawRad * yawSign;
+    const double ca = std::cos(effAssembledYaw);
+    const double sa = std::sin(effAssembledYaw);
+    const double cx = std::cos(pitchRad);
+    const double sx = std::sin(pitchRad);
+    const double cy = std::cos(effYaw);
+    const double sy = std::sin(effYaw);
+    const double cz = std::cos(rollRad);
+    const double sz = std::sin(rollRad);
+    pp::require(std::isfinite(ca) && std::isfinite(sa) &&
+                    std::isfinite(cx) && std::isfinite(sx) &&
+                    std::isfinite(cy) && std::isfinite(sy) &&
+                    std::isfinite(cz) && std::isfinite(sz),
+                "non-finite hunt orientation trig");
+
+    const Mat3d invAssembledRotY{{
+        { ca, 0.0, sa},
+        {0.0, 1.0, 0.0},
+        {-sa, 0.0, ca},
+    }};
+    const Mat3d rotZ{{
+        { cz,  sz, 0.0},
+        {-sz,  cz, 0.0},
+        {0.0, 0.0, 1.0},
+    }};
+    const Mat3d rotX{{
+        {1.0, 0.0, 0.0},
+        {0.0,  cx, -sx},
+        {0.0,  sx,  cx},
+    }};
+    const Mat3d rotY{{
+        { cy, 0.0, -sy},
+        {0.0, 1.0, 0.0},
+        { sy, 0.0,  cy},
+    }};
+    const Mat3d objRot = mulMat3d(mulMat3d(rotZ, rotX), rotY);
+    return mulMat3d(invAssembledRotY, objRot);
+}
+
+// Applies an orthonormal right-multiplied rotation about the placement world pivot:
+//   M_out = M_assembled * T(-pivot) * rotDelta * T(+pivot)
+// preserving M_axis, Normal-anchor origin/inverse/length-scale, and column 3 == {0, 0, 0, 1}.
+pp::Matrix applyWorldRotationAboutPivot(const pp::Matrix& assembledWorld,
+                                        const pp::Point& pivot,
+                                        const Mat3d& rotDelta) {
+    namespace pm = pp::detail::placed_models;
+    pp::require(pm::isAffineRowMajor4x4(assembledWorld),
+                "hunt placement world matrix must be affine row-major");
+    pp::require(std::isfinite(pivot.x) && std::isfinite(pivot.y) && std::isfinite(pivot.z),
+                "non-finite hunt placement pivot");
+
+    Mat3d linearAsm{};
+    for (std::size_t r = 0u; r < 3u; ++r) {
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            linearAsm[r][c] = static_cast<double>(assembledWorld[r][c]);
+        }
+    }
+    const Mat3d linearNew = mulMat3d(linearAsm, rotDelta);
+
+    const pm::Vec3d relShift{
+        static_cast<double>(assembledWorld[3][0]) - static_cast<double>(pivot.x),
+        static_cast<double>(assembledWorld[3][1]) - static_cast<double>(pivot.y),
+        static_cast<double>(assembledWorld[3][2]) - static_cast<double>(pivot.z),
+    };
+    const pm::Vec3d rotShift = pm::mulRowVec3x3(relShift, rotDelta);
+
+    pp::Matrix out = pp::identityMatrix();
+    for (std::size_t r = 0u; r < 3u; ++r) {
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            out[r][c] = pm::narrowToFloat(linearNew[r][c], "hunt world matrix overflow");
+        }
+        out[r][3] = 0.f;
+    }
+    out[3][0] = pm::narrowToFloat(
+        static_cast<double>(pivot.x) + rotShift.x, "hunt world matrix tx overflow");
+    out[3][1] = pm::narrowToFloat(
+        static_cast<double>(pivot.y) + rotShift.y, "hunt world matrix ty overflow");
+    out[3][2] = pm::narrowToFloat(
+        static_cast<double>(pivot.z) + rotShift.z, "hunt world matrix tz overflow");
+    out[3][3] = 1.f;
+    pp::validateMatrix(out, "non-finite hunt placement world matrix");
+    return out;
+}
+
+std::size_t applyHuntInitialOrientationsToPlacedScene(
+    pp::PlacedModelScene& scene,
+    const ResolvedZonePlacements& resolved,
+    const pp::HuntSpawnResult& huntSpawnResult,
+    const pp::ModelTransformOptions& transformOpts) {
+    pp::require(!transformOpts.groundBaseToPlacementY,
+                "hunt Euler placement transform requires groundBaseToPlacementY=false");
+    pp::require(std::isfinite(transformOpts.yawSign) && transformOpts.yawSign != 0.f,
+                "yawSign must be finite and non-zero");
+
+    const std::size_t specCount = resolved.resolvedSpecs.size();
+    std::vector<std::optional<Mat3d>> rotDeltaCache(specCount);
+    std::vector<bool> instanceCounted(specCount, false);
+    std::size_t orientedInstances = 0u;
+
+    for (pp::PlacedModelBatch& pmb : scene.batches) {
+        const std::size_t si = pmb.placementIndex;
+        if (si >= resolved.specToRawPlacementIndex.size() || si >= specCount) {
+            continue;
+        }
+        const std::size_t rawIdx = resolved.specToRawPlacementIndex[si];
+        if (rawIdx >= resolved.bindings.size()) {
+            continue;
+        }
+        const PlacementModelBinding& bind = resolved.bindings[rawIdx];
+        if (bind.source != PlacementSource::HuntFrame0 || !bind.huntSpawnIndex.has_value()) {
+            continue;
+        }
+        pp::require(*bind.huntSpawnIndex < huntSpawnResult.spawns.size(),
+                    "hunt spawn index out of range when applying initial orientation");
+        const pp::HuntDinosaurSpawn& dino = huntSpawnResult.spawns[*bind.huntSpawnIndex];
+        const pp::PlacedModelSpec& spec = resolved.resolvedSpecs[si];
+        pp::require(std::isfinite(dino.pitchRadians) &&
+                        std::isfinite(dino.yawRadians) &&
+                        std::isfinite(dino.rollRadians) &&
+                        std::isfinite(spec.yawRadians),
+                    "non-finite hunt placement Euler orientation");
+
+        if (dino.pitchRadians != 0.f || dino.rollRadians != 0.f ||
+            dino.yawRadians != spec.yawRadians) {
+            if (!rotDeltaCache[si].has_value()) {
+                rotDeltaCache[si] = makeStockEulerDelta3x3(
+                    static_cast<double>(spec.yawRadians),
+                    static_cast<double>(dino.pitchRadians),
+                    static_cast<double>(dino.yawRadians),
+                    static_cast<double>(dino.rollRadians),
+                    static_cast<double>(transformOpts.yawSign));
+            }
+            pmb.batch.world = applyWorldRotationAboutPivot(
+                pmb.batch.world,
+                pp::Point{spec.x, spec.y, spec.z},
+                *rotDeltaCache[si]);
+            pp::validateDrawBatch(pmb.batch, pmb.batch.texture.bound);
+        }
+
+        if (!instanceCounted[si]) {
+            instanceCounted[si] = true;
+            ++orientedInstances;
+        }
+    }
+
+    return orientedInstances;
+}
+
 struct PlacedModelsPipelineState {
     pp::SsmModelCorpus modelCorpus{};
     CatalogModelResolutionTable catalogModelTable{};
@@ -10291,6 +10465,7 @@ struct PlacedModelsPipelineState {
     pp::HuntSpawnResult huntSpawnResult{};
     std::size_t huntPlacementCount = 0u;
     std::size_t huntSkippedUnresolvedGround = 0u;
+    std::size_t huntOrientationAppliedInstances = 0u;
     std::vector<std::optional<std::size_t>> huntSpawnToRawPlacementIndex;
     bool hasVegetationScatter = false;
     pp::VegetationPopulationResult vegetationPopulation{};
@@ -11140,6 +11315,11 @@ int main(int argc, char** argv) {
                         ++placedModels->huntSkippedUnresolvedGround;
                         continue;
                     }
+                    pp::require(
+                        std::isfinite(dino.pitchRadians) &&
+                            std::isfinite(dino.yawRadians) &&
+                            std::isfinite(dino.rollRadians),
+                        "non-finite hunt spawn initial orientation");
                     pp::PlacedModelSpec spec{};
                     spec.model = dino.model;
                     spec.skin.clear();
@@ -11683,6 +11863,19 @@ int main(int argc, char** argv) {
                 modelOpts,
                 &catalog,
                 modelScopedStx.active ? &modelScopedStx : nullptr);
+
+            // Apply static-evidence-backed hunt.hpp initial (pitch, yaw, roll) to hunt dinosaur
+            // world matrices before shading, batch merging, GPU submission, and visibility metrics,
+            // composing RotY(+assembledYaw) * MatRotEuler(+pitch, -yaw, -roll) about each
+            // placement pivot onto placed_models.hpp's Normal-anchor world matrix.
+            if (placedModels->hasHuntSpawns) {
+                placedModels->huntOrientationAppliedInstances =
+                    applyHuntInitialOrientationsToPlacedScene(
+                        placedModels->scene,
+                        placedModels->resolved,
+                        placedModels->huntSpawnResult,
+                        modelOpts.transform);
+            }
 
             const PlacedModelsLightingParams modelLight = resolvePlacedModelsLighting(
                 camera,
@@ -14081,8 +14274,12 @@ int main(int argc, char** argv) {
                       << " yaw_sign=1.0000"
                       << " yaw_sign_verified=1"
                       << " slope_tilt_active=0"
-                      << " slope_tilt_k22_flag_verified=1"
-                      << " section5_fields01_zero_verified=1"
+                      << " slope_tilt_k22_flag_verified=1";
+            if (pm.hasHuntSpawns) {
+                std::cout << " hunt_initial_euler_active="
+                          << (pm.huntOrientationAppliedInstances > 0u ? 1 : 0);
+            }
+            std::cout << " section5_fields01_zero_verified=1"
                       << " section5_yaw_field_verified=1"
                       << " section5_tail29_scale_used="
                       << (pm.section5Decode.usedTail29Scale ? 1 : 0)
@@ -14105,6 +14302,8 @@ int main(int argc, char** argv) {
                 std::size_t huntFlyers = 0u;
                 std::size_t huntClamped = 0u;
                 std::size_t huntMapFallback = 0u;
+                std::size_t huntWithSlopePitch = 0u;
+                std::size_t huntNonZeroPitch = 0u;
                 std::size_t huntResolvedModels = 0u;
                 std::size_t huntAssembled = 0u;
                 std::size_t huntInFrustum = 0u;
@@ -14143,6 +14342,12 @@ int main(int argc, char** argv) {
                     }
                     if (dino.usedMapFallback) {
                         ++huntMapFallback;
+                    }
+                    if (dino.hasInitialSlopePitch) {
+                        ++huntWithSlopePitch;
+                    }
+                    if (std::abs(dino.pitchRadians) > 1e-6f) {
+                        ++huntNonZeroPitch;
                     }
                     huntSkinOverridesRequested += dino.skinOverrides.size();
 
@@ -14235,6 +14440,9 @@ int main(int argc, char** argv) {
                           << " spawns_flyers=" << huntFlyers
                           << " spawns_clamped=" << huntClamped
                           << " spawns_map_fallback=" << huntMapFallback
+                          << " spawns_with_slope_pitch=" << huntWithSlopePitch
+                          << " spawns_nonzero_pitch=" << huntNonZeroPitch
+                          << " orientation_applied=" << pm.huntOrientationAppliedInstances
                           << " skipped_unresolved_ground=" << pm.huntSkippedUnresolvedGround
                           << " resolved_models=" << huntResolvedModels
                           << " assembled=" << huntAssembled
@@ -14282,7 +14490,21 @@ int main(int argc, char** argv) {
                           << " ssm_base_scale_combination_verified=1"
                           << " scale_binary_verified=1"
                           << " scale_visual_verified=0"
-                          << " initial_yaw_verified=0"
+                          // Static 1.0.0.1 binary evidence only (no live-game/visual parity claim):
+                          // SActor_ctor (00409A16) -> SActor::Reset (00409C4A) -> SDinosaur_ctor
+                          // (00448B40) -> SActor::UpdateRenderObj (0040B584) yields yaw=0 (00403200),
+                          // roll=0 (00448FB1 clears RollToSlope -> 00403220), and slot-0 slope pitch
+                          // via 0040EFAE -> SDinosaur::vtable+0x28 (0040C741(0.0f)); rendered via
+                          // 00501BA0..00501CF9 / MatRotEuler(+pitch, -yaw, -roll) (005BCD90) after
+                          // Normal-anchor inverse and scale. Live/visual orientation parity remains
+                          // unverified (*_live_verified=0, *_visual_verified=0).
+                          << " orientation_formula=anchor_then_matroteuler_pos_pitch_neg_yaw_neg_roll"
+                          << " initial_orientation_binary_verified=1"
+                          << " initial_orientation_live_verified=0"
+                          << " initial_orientation_visual_verified=0"
+                          << " initial_pitch_binary_verified=1"
+                          << " initial_yaw_binary_verified=1"
+                          << " initial_roll_binary_verified=1"
                           << " ground_surface_policy="
                           << huntGroundSurfacePolicyLabel(pm.huntGroundSurfacePolicy)
                           << " diagnostics=" << huntRes.diagnostics.size()
@@ -14340,7 +14562,10 @@ int main(int argc, char** argv) {
                               << " ground_code=0x" << std::hex << dino.groundSurfaceCode << std::dec
                               << " flight_h=" << dino.flightHeight
                               << " clamped=" << (dino.clampedToWorldBounds ? 1 : 0)
+                              << " pitch=" << dino.pitchRadians
                               << " yaw=" << dino.yawRadians
+                              << " roll=" << dino.rollRadians
+                              << " slope_pitch=" << (dino.hasInitialSlopePitch ? 1 : 0)
                               << " size=" << dino.interpolatedSize
                               << " scale=" << dino.scale;
                     if (dino.sourceRegionIndex.has_value()) {
@@ -14605,9 +14830,18 @@ int main(int argc, char** argv) {
                           << " model=\"" << b.placement.model << "\""
                           << " ssm=\"" << b.matchedSsmFilename << "\""
                           << " kind=" << b.placement.kind
-                          << " pos=(" << b.placement.x << "," << b.placement.y << "," << b.placement.z << ")"
-                          << " yaw=" << b.placement.yawRadians
-                          << " scale=" << b.placement.scale
+                          << " pos=(" << b.placement.x << "," << b.placement.y << "," << b.placement.z << ")";
+                if (b.source == PlacementSource::HuntFrame0 &&
+                    b.huntSpawnIndex.has_value() &&
+                    *b.huntSpawnIndex < pm.huntSpawnResult.spawns.size()) {
+                    const pp::HuntDinosaurSpawn& dino = pm.huntSpawnResult.spawns[*b.huntSpawnIndex];
+                    std::cout << " pitch=" << dino.pitchRadians
+                              << " yaw=" << dino.yawRadians
+                              << " roll=" << dino.rollRadians;
+                } else {
+                    std::cout << " yaw=" << b.placement.yawRadians;
+                }
+                std::cout << " scale=" << b.placement.scale
                           << " dist_3d=" << iv.dist3D
                           << " min_z=" << iv.minViewZ
                           << " max_z=" << iv.maxViewZ

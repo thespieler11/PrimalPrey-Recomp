@@ -2255,11 +2255,14 @@ inline Matrix makeModelAxisBasisMatrix(ModelAxisConvention convention) {
 
 // Extracts the frame-0 orthonormal anchor frame from the model's "Normal" 2-triangle group
 // in post-axisConvention space, matching 1.0.0.1 SSMObject_FindGroupByName (00517840),
-// SSMObject_PostLoad_C120 (0051C5D9..0051C918), and Render_Tree3DObject (00501BA0..00501CF9).
-// Returns std::nullopt when no valid 2-triangle "Normal" group exists or geometry is degenerate.
+// SSMObject_PostLoad_C120 (0051C5D9..0051CE82), and Render_Tree3DObject (00501BA0..00501CF9).
+// When ssmGroupFlags0 is provided and non-empty, enforces the 0051C5F8 flags0 bit 0x08 gate
+// (groups without bit 0x08 remain identity / length 1.0f at 0051CDC8..0051CE6B).
+// Returns std::nullopt when no valid 2-triangle "Normal" anchor exists or spine length is zero.
 inline std::optional<SsmNormalAnchorFrame> extractFrame0NormalAnchor(
     const Model& model,
-    ModelAxisConvention axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX) {
+    ModelAxisConvention axisConvention = ModelAxisConvention::ZUpToYUpRemap120NegYZX,
+    const std::vector<std::uint32_t>* ssmGroupFlags0 = nullptr) {
     require(detail::placed_models::isValidAxisConvention(axisConvention),
             "invalid ModelAxisConvention");
     if (model.frames.empty() || model.frames[0].empty() || model.groupNames.empty()) {
@@ -2275,6 +2278,16 @@ inline std::optional<SsmNormalAnchorFrame> extractFrame0NormalAnchor(
     }
     if (!normalGroup.has_value()) {
         return std::nullopt;
+    }
+
+    // 0051C5F8..0051C607: SSMObject_PostLoad_C120 only computes an anchor frame when the
+    // group's header flags0 has bit 0x08 set (otherwise 0051CDC8 leaves identity, length = 1.0f).
+    if (ssmGroupFlags0 != nullptr && !ssmGroupFlags0->empty()) {
+        require(ssmGroupFlags0->size() == model.groupNames.size(),
+                "ssmGroupFlags0 size mismatch");
+        if (((*ssmGroupFlags0)[*normalGroup] & 0x08u) == 0u) {
+            return std::nullopt;
+        }
     }
 
     std::array<const Face*, 2> anchorFaces{nullptr, nullptr};
@@ -2399,46 +2412,71 @@ inline std::optional<SsmNormalAnchorFrame> extractFrame0NormalAnchor(
     const detail::placed_models::Vec3d fwd{
         spine.x / spineLen, spine.y / spineLen, spine.z / spineLen};
 
-    // Tri0 normal matches 0051DF00 (v1-v0) x (v2-v1) == (v1-v0) x (v2-v0).
+    // Tri0 normal matches 0051CB68..0051CC9D: (v1-v0) x (v2-v1) == (v1-v0) x (v2-v0).
     // Post-0051DE40, tri0 normal points +Y up on all audited Primal Prey .ssm assets.
+    // 0051CC44..0051CC92: if tri0 has zero area, 1.0.0.1 falls back to up0 = (0, 1, 0).
     const detail::placed_models::Vec3d e1{pF0_1.x - pF0_0.x, pF0_1.y - pF0_0.y, pF0_1.z - pF0_0.z};
     const detail::placed_models::Vec3d e2{pF0_2.x - pF0_0.x, pF0_2.y - pF0_0.y, pF0_2.z - pF0_0.z};
     const detail::placed_models::Vec3d rawUp = detail::placed_models::cross3d(e1, e2);
     const double rawUpLenSq = detail::placed_models::dot3d(rawUp, rawUp);
-    if (!std::isfinite(rawUpLenSq) || !(rawUpLenSq > 1e-24)) {
+    if (!std::isfinite(rawUpLenSq)) {
         return std::nullopt;
     }
-    const double rawUpLen = std::sqrt(rawUpLenSq);
-    if (!std::isfinite(rawUpLen) || !(rawUpLen > 1e-12)) {
-        return std::nullopt;
+    detail::placed_models::Vec3d up0{0.0, 1.0, 0.0};
+    if (rawUpLenSq > 1e-24) {
+        const double rawUpLen = std::sqrt(rawUpLenSq);
+        if (!std::isfinite(rawUpLen)) {
+            return std::nullopt;
+        }
+        if (rawUpLen > 1e-12) {
+            up0 = {rawUp.x / rawUpLen, rawUp.y / rawUpLen, rawUp.z / rawUpLen};
+        }
     }
-    const detail::placed_models::Vec3d up0{
-        rawUp.x / rawUpLen, rawUp.y / rawUpLen, rawUp.z / rawUpLen};
 
-    // Orthonormal D3D LH basis: right = normalize(up0 x fwd), up = normalize(fwd x right).
-    const detail::placed_models::Vec3d rawRight = detail::placed_models::cross3d(up0, fwd);
-    const double rawRightLenSq = detail::placed_models::dot3d(rawRight, rawRight);
-    if (!std::isfinite(rawRightLenSq) || !(rawRightLenSq > 1e-18)) {
+    // Exact 1.0.0.1 Euler extraction (0051CCDA..0051CDB7) and transpose-inverse rotation
+    // (00501C1B..00501C45, MatRotEuler 005BCD90, RotX/Y/Z 005BBEE0/005BBF20/005BBF60):
+    //   M_anchorRotInv = (RotZ(rz) * RotX(-rx) * RotY(ry))^T
+    //                  = RotY(-ry) * RotX(+rx) * RotZ(-rz)
+    // Columns [right, up, fwdOut] form a proper orthonormal D3D LH basis (det = +1) for
+    // every unit spine including degenerate tri0 normals and vertical spines.
+    const double ry = (fwd.x == 0.0 && fwd.z == 0.0) ? 0.0 : -std::atan2(fwd.x, fwd.z);
+    const double cy = std::cos(ry);
+    const double sy = std::sin(ry);
+    const double dzPrime = fwd.z * cy - fwd.x * sy;
+    const double nxPrime = up0.x * cy + up0.z * sy;
+    const double nzPrime = up0.z * cy - up0.x * sy;
+
+    const double rx = (fwd.y == 0.0 && dzPrime == 0.0) ? 0.0 : -std::atan2(fwd.y, dzPrime);
+    const double cx = std::cos(rx);
+    const double sx = std::sin(rx);
+    const double nyDoublePrime = up0.y * cx + nzPrime * sx;
+
+    const double rz =
+        (nxPrime == 0.0 && nyDoublePrime == 0.0) ? 0.0 : -std::atan2(-nxPrime, nyDoublePrime);
+    const double cz = std::cos(rz);
+    const double sz = std::sin(rz);
+    if (!std::isfinite(ry) || !std::isfinite(rx) || !std::isfinite(rz) ||
+        !std::isfinite(cy) || !std::isfinite(sy) ||
+        !std::isfinite(cx) || !std::isfinite(sx) ||
+        !std::isfinite(cz) || !std::isfinite(sz)) {
         return std::nullopt;
     }
-    const double rawRightLen = std::sqrt(rawRightLenSq);
-    if (!std::isfinite(rawRightLen) || !(rawRightLen > 1e-9)) {
-        return std::nullopt;
-    }
+
     const detail::placed_models::Vec3d right{
-        rawRight.x / rawRightLen, rawRight.y / rawRightLen, rawRight.z / rawRightLen};
-
-    const detail::placed_models::Vec3d rawOrthoUp = detail::placed_models::cross3d(fwd, right);
-    const double rawOrthoUpLenSq = detail::placed_models::dot3d(rawOrthoUp, rawOrthoUp);
-    if (!std::isfinite(rawOrthoUpLenSq) || !(rawOrthoUpLenSq > 1e-18)) {
-        return std::nullopt;
-    }
-    const double rawOrthoUpLen = std::sqrt(rawOrthoUpLenSq);
-    if (!std::isfinite(rawOrthoUpLen) || !(rawOrthoUpLen > 1e-9)) {
-        return std::nullopt;
-    }
+        cy * cz + sy * sx * sz,
+        -cx * sz,
+        sy * cz - cy * sx * sz,
+    };
     const detail::placed_models::Vec3d up{
-        rawOrthoUp.x / rawOrthoUpLen, rawOrthoUp.y / rawOrthoUpLen, rawOrthoUp.z / rawOrthoUpLen};
+        cy * sz - sy * sx * cz,
+        cx * cz,
+        sy * sz + cy * sx * cz,
+    };
+    const detail::placed_models::Vec3d fwdOut{
+        -sy * cx,
+        -sx,
+        cy * cx,
+    };
 
     auto toSafeFloat = [](double v, float& out) noexcept -> bool {
         if (!std::isfinite(v) ||
@@ -2464,9 +2502,9 @@ inline std::optional<SsmNormalAnchorFrame> extractFrame0NormalAnchor(
         !toSafeFloat(up.x, frame.up.x) ||
         !toSafeFloat(up.y, frame.up.y) ||
         !toSafeFloat(up.z, frame.up.z) ||
-        !toSafeFloat(fwd.x, frame.forward.x) ||
-        !toSafeFloat(fwd.y, frame.forward.y) ||
-        !toSafeFloat(fwd.z, frame.forward.z) ||
+        !toSafeFloat(fwdOut.x, frame.forward.x) ||
+        !toSafeFloat(fwdOut.y, frame.forward.y) ||
+        !toSafeFloat(fwdOut.z, frame.forward.z) ||
         !toSafeFloat(spineLen, frame.length) ||
         !(frame.length > 0.f)) {
         return std::nullopt;
@@ -4196,8 +4234,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                     }
                 }
                 if (options.transform.applyNormalAnchorTransform) {
-                    loaded.normalAnchor =
-                        extractFrame0NormalAnchor(parsed, options.transform.axisConvention);
+                    loaded.normalAnchor = extractFrame0NormalAnchor(
+                        parsed, options.transform.axisConvention, &loaded.ssmGroupFlags0);
                 }
                 loaded.frame0OrientedBounds = computeFrame0OrientedBounds(
                     parsed,

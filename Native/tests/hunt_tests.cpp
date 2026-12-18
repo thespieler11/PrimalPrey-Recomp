@@ -51,7 +51,9 @@ static_assert(pp::kHuntFollowerSpread == 10.0f &&
                   pp::kHuntSsmBaseScale == 16.0f &&
                   pp::kHuntSsmBaseScale == static_cast<float>(pp::kHuntWorldUnitScale) &&
                   pp::kHuntRawScaleFactor == 1.0f &&
-                  pp::kHuntDefaultInitialYawRadians == 0.0f,
+                  pp::kHuntDefaultInitialPitchRadians == 0.0f &&
+                  pp::kHuntDefaultInitialYawRadians == 0.0f &&
+                  pp::kHuntDefaultInitialRollRadians == 0.0f,
               "hunt.hpp verified constants mismatch");
 
 static_assert(std::is_same_v<decltype(pp::parseMissionScript(std::string_view{})),
@@ -74,6 +76,18 @@ static_assert(std::is_same_v<decltype(pp::spawnHuntDinosaurs(
 static_assert(std::is_same_v<decltype(pp::HuntGroundSurfacePolicy::StockSlotZeroHighest),
                              pp::HuntGroundSurfacePolicy>,
               "HuntGroundSurfacePolicy::StockSlotZeroHighest enum value required");
+static_assert(std::is_same_v<decltype(pp::computeZoneTriangleNormal(
+                                 std::declval<const pp::ZoneMap&>(), std::size_t{})),
+                             std::optional<std::array<float, 3>>>,
+              "computeZoneTriangleNormal return type");
+static_assert(std::is_same_v<decltype(pp::computeHuntTerrainSlopePitchRadians(
+                                 std::declval<const std::array<float, 3>&>(), float{})),
+                             float>,
+              "computeHuntTerrainSlopePitchRadians return type");
+static_assert(std::is_same_v<decltype(pp::queryHuntInitialSlopePitch(
+                                 std::declval<const pp::ZoneMap&>(), float{}, float{}, float{}, float{})),
+                             pp::HuntSlopePitchQueryResult>,
+              "queryHuntInitialSlopePitch return type");
 static_assert(std::is_same_v<decltype(pp::PlacedModelSpec::groupSkinOverrides),
                              std::vector<pp::PlacedModelGroupSkinOverride>>,
               "PlacedModelSpec::groupSkinOverrides type mismatch");
@@ -223,7 +237,10 @@ bool sameHuntSpawnExact(const pp::HuntDinosaurSpawn& a,
            floatBits(a.x) == floatBits(b.x) &&
            floatBits(a.y) == floatBits(b.y) &&
            floatBits(a.z) == floatBits(b.z) &&
+           floatBits(a.pitchRadians) == floatBits(b.pitchRadians) &&
            floatBits(a.yawRadians) == floatBits(b.yawRadians) &&
+           floatBits(a.rollRadians) == floatBits(b.rollRadians) &&
+           a.hasInitialSlopePitch == b.hasInitialSlopePitch &&
            floatBits(a.groundY) == floatBits(b.groundY) &&
            a.hasResolvedGround == b.hasResolvedGround &&
            a.groundSurfaceCode == b.groundSurfaceCode &&
@@ -344,6 +361,8 @@ struct SyntheticRegionSpec {
 struct SyntheticSurfaceLayer {
     std::uint8_t code = 0x07u;
     float y = 0.0f;
+    float slopeX = 0.0f;
+    float slopeZ = 0.0f;
 };
 
 std::vector<char> buildSyntheticZone(
@@ -421,11 +440,14 @@ std::vector<char> buildSyntheticZone(
     ByteBuilder s16;
     s16.u32(static_cast<std::uint32_t>(fullMapLayers.size() * 4u));
     for (const auto& layer : fullMapLayers) {
+        auto evalLayerY = [&](float px, float pz) -> float {
+            return layer.y + layer.slopeX * px + layer.slopeZ * pz;
+        };
         const std::array<pp::Point, 4> quad{{
-            {0.0f, layer.y, 0.0f},
-            {maxX, layer.y, 0.0f},
-            {maxX, layer.y, maxZ},
-            {0.0f, layer.y, maxZ},
+            {0.0f, evalLayerY(0.0f, 0.0f), 0.0f},
+            {maxX, evalLayerY(maxX, 0.0f), 0.0f},
+            {maxX, evalLayerY(maxX, maxZ), maxZ},
+            {0.0f, evalLayerY(0.0f, maxZ), maxZ},
         }};
         for (const pp::Point& pt : quad) {
             s16.f32(pt.x);
@@ -2464,6 +2486,216 @@ void testSyntheticStockSlotZeroHighestGroundPolicy() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Synthetic Test 9: Initial Spawn Orientation (0040B584 -> 0040EFAE -> 0040C741)
+// ---------------------------------------------------------------------------
+
+void testSyntheticInitialSpawnOrientation() {
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr float kQuarterPi = static_cast<float>(kPi * 0.25);
+    constexpr float kHalfPi = static_cast<float>(kPi * 0.5);
+    const float invSqrt2 = static_cast<float>(1.0 / std::sqrt(2.0));
+
+    // 1. Direct computeHuntTerrainSlopePitchRadians checks (0040C741 -> 00572620 ->
+    //    005BB280 -> 00572680 -> 00572700 -> 0040EFAE):
+    pp::require(pp::computeHuntTerrainSlopePitchRadians({0.0f, 1.0f, 0.0f}, 0.0f) == 0.0f,
+                "flat terrain normal must yield 0.0f slope pitch");
+    // Uphill 45 deg along +Z (y = +z -> normal (0, +1/sqrt2, -1/sqrt2)): nose pitches UP (+pi/4).
+    const float uphillPitch =
+        pp::computeHuntTerrainSlopePitchRadians({0.0f, invSqrt2, -invSqrt2}, 0.0f);
+    pp::require(nearFloat(uphillPitch, kQuarterPi, 1e-5f),
+                "45 deg uphill +Z slope must yield +pi/4 pitch at yaw=0");
+    // Downhill 45 deg along +Z (y = -z -> normal (0, +1/sqrt2, +1/sqrt2)): nose pitches DOWN (-pi/4).
+    const float downhillPitch =
+        pp::computeHuntTerrainSlopePitchRadians({0.0f, invSqrt2, invSqrt2}, 0.0f);
+    pp::require(nearFloat(downhillPitch, -kQuarterPi, 1e-5f),
+                "45 deg downhill +Z slope must yield -pi/4 pitch at yaw=0");
+    // Pure cross-slope along X (y = +x -> normal (-1/sqrt2, +1/sqrt2, 0)) at yaw=0: 0 pitch.
+    pp::require(nearFloat(pp::computeHuntTerrainSlopePitchRadians({-invSqrt2, invSqrt2, 0.0f}, 0.0f),
+                          0.0f, 1e-5f),
+                "pure lateral cross-slope must yield 0.0f pitch at yaw=0");
+    // Sign invariance: (normal x dir) x normal == ((-normal) x dir) x (-normal).
+    pp::require(nearFloat(pp::computeHuntTerrainSlopePitchRadians({0.0f, -invSqrt2, invSqrt2}, 0.0f),
+                          uphillPitch, 1e-6f),
+                "slope pitch must be invariant to surface normal sign flip");
+    // Non-zero heading yaw: facing +X (yaw=+pi/2) on y=+x slope pitches UP (+pi/4),
+    // facing -X (yaw=-pi/2) pitches DOWN (-pi/4).
+    pp::require(nearFloat(pp::computeHuntTerrainSlopePitchRadians({-invSqrt2, invSqrt2, 0.0f}, kHalfPi),
+                          kQuarterPi, 1e-5f),
+                "yaw=+pi/2 facing uphill +X must yield +pi/4 pitch");
+    pp::require(nearFloat(pp::computeHuntTerrainSlopePitchRadians({-invSqrt2, invSqrt2, 0.0f}, -kHalfPi),
+                          -kQuarterPi, 1e-5f),
+                "yaw=-pi/2 facing downhill -X must yield -pi/4 pitch");
+    // Degenerate / non-finite fail-safe checks.
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const float infVal = std::numeric_limits<float>::infinity();
+    pp::require(pp::computeHuntTerrainSlopePitchRadians({0.0f, 0.0f, 0.0f}, 0.0f) == 0.0f &&
+                    pp::computeHuntTerrainSlopePitchRadians({0.0f, 0.0f, 1.0f}, 0.0f) == 0.0f &&
+                    pp::computeHuntTerrainSlopePitchRadians({nanVal, 1.0f, 0.0f}, 0.0f) == 0.0f &&
+                    pp::computeHuntTerrainSlopePitchRadians({0.0f, 1.0f, 0.0f}, infVal) == 0.0f,
+                "degenerate or non-finite slope pitch inputs must fail-safe to 0.0f");
+
+    const pp::MissionScript missions = pp::parseMissionScript(buildSyntheticMissionsSss());
+    const pp::DinosaurScript dinos = pp::parseDinosaurScript(buildSyntheticDinosaursSss());
+
+    // 2. Direct computeZoneTriangleNormal & queryHuntInitialSlopePitch on sloped + stacked zone:
+    //    - 0x07 uphill plane y = 20 + 0.5*z -> pitch = +atan(0.5)
+    //    - 0x26 flat plane at y = 550       -> pitch = 0.0f
+    //    - 0x43 water plane at y = 600      -> excluded from slot 0 (ClipToWater == 0)
+    {
+        const float expectedPitch = static_cast<float>(std::atan(0.5));
+        const std::vector<SyntheticSurfaceLayer> slopedStack{
+            {0x07u, 20.0f, 0.0f, 0.5f},
+            {0x26u, 550.0f, 0.0f, 0.0f},
+            {0x43u, 600.0f, 0.0f, 0.0f},
+        };
+        const auto zoneBytes =
+            buildSyntheticZone(10u, 10u, 100.0f, buildSyntheticHuntRegions(), slopedStack);
+        pp::Reader reader(zoneBytes);
+        const pp::ZoneMap map(reader);
+
+        const auto tri0Normal = pp::computeZoneTriangleNormal(map, 0u);
+        const float invSqrt5 = static_cast<float>(1.0 / std::sqrt(5.0));
+        pp::require(tri0Normal.has_value() &&
+                        nearFloat((*tri0Normal)[0], 0.0f, 1e-5f) &&
+                        nearFloat((*tri0Normal)[1], 2.0f * invSqrt5, 1e-5f) &&
+                        nearFloat((*tri0Normal)[2], -1.0f * invSqrt5, 1e-5f),
+                    "computeZoneTriangleNormal must match 004F5152 -> 004F44E0 unit normal");
+        pp::require(!pp::computeZoneTriangleNormal(map, map.triangles.size()).has_value(),
+                    "out-of-range computeZoneTriangleNormal must return nullopt");
+
+        // At posY=170 (on 0x07 at z=300), ray ceiling 170.000625 excludes overhead 0x26 at y=550.
+        const auto qOn07 = pp::queryHuntInitialSlopePitch(map, 300.0f, 170.0f, 300.0f, 0.0f);
+        pp::require(qOn07.hasSurfaceNormal && qOn07.surfaceCode == 0x07u &&
+                        qOn07.faceIndex.has_value() &&
+                        nearFloat(qOn07.pitchRadians, expectedPitch, 1e-4f),
+                    "queryHuntInitialSlopePitch on sloped 0x07 must resolve +atan(0.5)");
+
+        // At posY=550 (on flat 0x26), slot 0 selects flat 0x26 and returns 0.0f pitch.
+        const auto qOn26 = pp::queryHuntInitialSlopePitch(map, 300.0f, 550.0f, 300.0f, 0.0f);
+        pp::require(qOn26.hasSurfaceNormal && qOn26.surfaceCode == 0x26u &&
+                        nearFloat(qOn26.pitchRadians, 0.0f, 1e-5f),
+                    "queryHuntInitialSlopePitch on flat 0x26 must resolve 0.0f pitch");
+
+        // Out-of-bounds or non-finite inputs fail-safe cleanly.
+        const auto qOut = pp::queryHuntInitialSlopePitch(map, -5.0f, 170.0f, 300.0f, 0.0f);
+        const auto qNan = pp::queryHuntInitialSlopePitch(map, 300.0f, nanVal, 300.0f, 0.0f);
+        pp::require(!qOut.hasSurfaceNormal && qOut.pitchRadians == 0.0f &&
+                        !qNan.hasSurfaceNormal && qNan.pitchRadians == 0.0f,
+                    "out-of-bounds or non-finite queryHuntInitialSlopePitch must fail-safe to 0.0f");
+    }
+
+    // 3. Slot-0 miss semantics in 0040C741 -> 00403C99 -> 004E84A0 (flags != 0 vs flags == 0):
+    {
+        // Water-only (0x43): slot 1 sets flags=2 while slot 0 misses -> fail-safe 0.0f (no uninit read).
+        const auto waterOnlyBytes = buildSyntheticZone(
+            4u, 4u, 100.0f, {}, std::vector<SyntheticSurfaceLayer>{{0x43u, 25.0f, 0.0f, 0.5f}});
+        pp::Reader waterReader(waterOnlyBytes);
+        const pp::ZoneMap waterMap(waterReader);
+        const auto qWaterOnly = pp::queryHuntInitialSlopePitch(waterMap, 150.0f, 100.0f, 150.0f, 0.0f);
+        pp::require(!qWaterOnly.hasSurfaceNormal && qWaterOnly.pitchRadians == 0.0f,
+                    "water-only zone (flags=2, slot0 clear) must fail-safe to hasSurfaceNormal=false, pitch=0");
+
+        // Unmatched code 0x02 (none of stock slots {0x04, 0x43, 0x01, 0x08}): flags==0 triggers
+        // 004E8CC9 bestAnyNormal fallback into all slots, resolving the sloped normal.
+        const auto anyFallbackBytes = buildSyntheticZone(
+            4u, 4u, 100.0f, {}, std::vector<SyntheticSurfaceLayer>{{0x02u, 25.0f, 0.0f, 0.5f}});
+        pp::Reader anyReader(anyFallbackBytes);
+        const pp::ZoneMap anyMap(anyReader);
+        const auto qAnyFallback = pp::queryHuntInitialSlopePitch(anyMap, 150.0f, 100.0f, 150.0f, 0.0f);
+        pp::require(qAnyFallback.hasSurfaceNormal && qAnyFallback.surfaceCode == 0x02u &&
+                        nearFloat(qAnyFallback.pitchRadians, static_cast<float>(std::atan(0.5)), 1e-4f),
+                    "flags==0 unmatched code must trigger 004E8CC9 bestAnyNormal fallback");
+    }
+
+    // 4. End-to-end spawnHuntDinosaurs on uphill (+0.5) and downhill (-0.5) sloped terrain,
+    //    covering both terrestrial (Mission21) and frame-0 flyer (Mission31 Quetzalcoatlus).
+    {
+        const float expectedUp = static_cast<float>(std::atan(0.5));
+        const float expectedDown = static_cast<float>(std::atan(-0.5));
+
+        const auto upBytes = buildSyntheticZone(
+            10u, 10u, 100.0f, buildSyntheticHuntRegions(),
+            std::vector<SyntheticSurfaceLayer>{{0x07u, 20.0f, 0.0f, 0.5f}});
+        pp::Reader upReader(upBytes);
+        const pp::ZoneMap upMap(upReader);
+
+        const auto downBytes = buildSyntheticZone(
+            10u, 10u, 100.0f, buildSyntheticHuntRegions(),
+            std::vector<SyntheticSurfaceLayer>{{0x07u, 600.0f, 0.0f, -0.5f}});
+        pp::Reader downReader(downBytes);
+        const pp::ZoneMap downMap(downReader);
+
+        pp::HuntSpawnOptions opts{};
+        opts.groundSurfacePolicy = pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
+
+        const auto m31Up = pp::spawnHuntDinosaurs(missions, dinos, upMap, "Mission31", 0x3131u, opts);
+        const auto m31UpRepeat = pp::spawnHuntDinosaurs(missions, dinos, upMap, "Mission31", 0x3131u, opts);
+        const auto m31Down = pp::spawnHuntDinosaurs(missions, dinos, downMap, "Mission31", 0x3131u, opts);
+
+        pp::require(sameHuntResultExact(m31Up, m31UpRepeat),
+                    "sloped terrain Mission31 spawn orientation must be bit-deterministic");
+        pp::require(!m31Up.spawns.empty() && m31Up.spawns.size() == m31Down.spawns.size() &&
+                        m31Up.rngDraws == m31Down.rngDraws &&
+                        m31Up.finalRngState == m31Down.finalRngState,
+                    "initial slope pitch computation must consume 0 RNG draws");
+        bool sawFlyer = false;
+        bool sawTerrestrial = false;
+        for (std::size_t i = 0u; i < m31Up.spawns.size(); ++i) {
+            const auto& su = m31Up.spawns[i];
+            const auto& sd = m31Down.spawns[i];
+            if (su.species == pp::DinosaurSpecies::Quetzalcoatlus) {
+                sawFlyer = true;
+            } else {
+                sawTerrestrial = true;
+            }
+            pp::require(su.yawRadians == 0.0f && su.rollRadians == 0.0f &&
+                            su.hasInitialSlopePitch && nearFloat(su.pitchRadians, expectedUp, 1e-4f),
+                        "uphill sloped spawn must have yaw=0, roll=0, pitch=+atan(0.5)");
+            pp::require(sd.yawRadians == 0.0f && sd.rollRadians == 0.0f &&
+                            sd.hasInitialSlopePitch && nearFloat(sd.pitchRadians, expectedDown, 1e-4f),
+                        "downhill sloped spawn must have yaw=0, roll=0, pitch=-atan(0.5)");
+        }
+        pp::require(sawFlyer && sawTerrestrial,
+                    "Mission31 sloped orientation regression must exercise both flyers and terrestrial dinos");
+    }
+
+    // 5. Stacked sloped 0x07 (y = 20 + 0.25*z <= 252.5) + flat 0x26 (y = 300):
+    //    TerrainCode07Highest places terrestrial dinos on sloped 0x07 (pitch = +atan(0.25)),
+    //    while StockSlotZeroHighest lifts them onto flat 0x26 (pitch = 0.0f).
+    {
+        const float expectedSlope = static_cast<float>(std::atan(0.25));
+        const std::vector<SyntheticSurfaceLayer> stacked{
+            {0x07u, 20.0f, 0.0f, 0.25f},
+            {0x26u, 300.0f, 0.0f, 0.0f},
+        };
+        const auto bytes =
+            buildSyntheticZone(10u, 10u, 100.0f, buildSyntheticHuntRegions(), stacked);
+        pp::Reader reader(bytes);
+        const pp::ZoneMap map(reader);
+
+        pp::HuntSpawnOptions legacyOpts{};
+        legacyOpts.groundSurfacePolicy = pp::HuntGroundSurfacePolicy::TerrainCode07Highest;
+        pp::HuntSpawnOptions slot0Opts{};
+        slot0Opts.groundSurfacePolicy = pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
+
+        const auto rLegacy = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, legacyOpts);
+        const auto rSlot0 = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, slot0Opts);
+        pp::require(!rLegacy.spawns.empty() && rLegacy.spawns.size() == rSlot0.spawns.size(),
+                    "stacked sloped Mission21 spawn counts must match");
+        for (std::size_t i = 0u; i < rLegacy.spawns.size(); ++i) {
+            const auto& leg = rLegacy.spawns[i];
+            const auto& s0 = rSlot0.spawns[i];
+            pp::require(leg.yawRadians == 0.0f && leg.rollRadians == 0.0f &&
+                            leg.hasInitialSlopePitch && nearFloat(leg.pitchRadians, expectedSlope, 1e-4f),
+                        "TerrainCode07Highest spawns on sloped 0x07 must align pitch to 0x07 normal");
+            pp::require(s0.yawRadians == 0.0f && s0.rollRadians == 0.0f &&
+                            s0.hasInitialSlopePitch && nearFloat(s0.pitchRadians, 0.0f, 1e-5f),
+                        "StockSlotZeroHighest spawns lifted to flat 0x26 must resolve 0.0f pitch");
+        }
+    }
+}
+
 void runSyntheticTests() {
     testHuntRngAndStatRanges();
     testSyntheticSssParsingAndInheritance();
@@ -2473,7 +2705,8 @@ void runSyntheticTests() {
     testSyntheticFrillsMismatchAndMissedBindingAccounting();
     testSyntheticFrame0TransformBoundsNormalsAndVisibility();
     testSyntheticStockSlotZeroHighestGroundPolicy();
-    std::cout << "hunt_synthetic ok tests=8\n";
+    testSyntheticInitialSpawnOrientation();
+    std::cout << "hunt_synthetic ok tests=9\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -2666,6 +2899,12 @@ void verifyCorpusSpawnResultInvariants(
                     "corpus spawn must respect Stock0044DE11Clamp bounds");
         pp::require(s.hasResolvedGround && !s.usedMapFallback && !s.territorySampleExhausted,
                     "corpus spawn must resolve ground from authored Territory polygon");
+        pp::require(s.yawRadians == pp::kHuntDefaultInitialYawRadians &&
+                        s.rollRadians == pp::kHuntDefaultInitialRollRadians &&
+                        s.hasInitialSlopePitch &&
+                        std::isfinite(s.pitchRadians) &&
+                        std::abs(s.pitchRadians) <= 1.5707964f + 1e-4f,
+                    "corpus spawn must have verified yaw=0, roll=0, and finite slope pitch in [-pi/2, pi/2]");
         if (s.species == pp::DinosaurSpecies::Quetzalcoatlus) {
             if (flightHeightPolicy == pp::HuntFlightHeightPolicy::Stock0044E2FAPlusFlightHeight) {
                 float yStart = pp::kHuntGroundQueryStartY;
@@ -3154,19 +3393,25 @@ void verifyMission21StockSlotZeroHighestAgainstSection23(
                         floatBits(s.yawRadians) == floatBits(leg.yawRadians),
                     "Mission21 StockSlotZeroHighest must keep XZ coordinates and spawn identity unchanged");
 
-        // 2. Direct indexed queryHuntGroundHeight parity with spawnHuntDinosaurs record.
+        // 2. Direct indexed queryHuntGroundHeight & queryHuntInitialSlopePitch parity with spawn record.
         const pp::HuntGroundQueryResult indexed = pp::queryHuntGroundHeight(
             map24,
             s.x,
             s.z,
             pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
             pp::kHuntDefaultGroundQueryCeilingY);
+        const pp::HuntSlopePitchQueryResult slopePitch = pp::queryHuntInitialSlopePitch(
+            map24, s.x, s.y, s.z, s.yawRadians);
         pp::require(indexed.hasGround &&
                         indexed.hasGround == s.hasResolvedGround &&
                         indexed.surfaceCode == s.groundSurfaceCode &&
                         floatBits(indexed.groundY) == floatBits(s.groundY) &&
-                        floatBits(s.y) == floatBits(s.groundY),
-                    "Mission21 StockSlotZeroHighest indexed ground query must match spawn record");
+                        floatBits(s.y) == floatBits(s.groundY) &&
+                        slopePitch.hasSurfaceNormal == s.hasInitialSlopePitch &&
+                        floatBits(slopePitch.pitchRadians) == floatBits(s.pitchRadians) &&
+                        s.yawRadians == pp::kHuntDefaultInitialYawRadians &&
+                        s.rollRadians == pp::kHuntDefaultInitialRollRadians,
+                    "Mission21 StockSlotZeroHighest indexed ground and initial slope pitch must match spawn record");
 
         // 3. Independent exhaustive Section 23 eligible floor (highest AllBits 0x04 < rayStartY).
         pp::require(ex.foundTerrainBit && ex.crossingCount > 0u,
@@ -3201,6 +3446,7 @@ void verifyMission21StockSlotZeroHighestAgainstSection23(
                 (s.groundSurfaceCode & 0xFFu) == 0x26u &&
                 nearFloat(s.groundY, 83.7f, 1e-3f) &&
                 nearFloat(s.y, 83.7f, 1e-3f) &&
+                nearFloat(s.pitchRadians, 0.0f, 1e-4f) &&
                 (leg.groundSurfaceCode & 0xFFu) == 0x07u &&
                 s.groundY > leg.groundY + 3.0f &&
                 ex.foundCode26 &&
