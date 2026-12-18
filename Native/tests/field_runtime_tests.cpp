@@ -4225,6 +4225,131 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(stepAfter.textureName == nullptr);
     }
 
+    // 43. FieldSession SRailTrail lifecycle wiring (miss, actor hit, 100 ms frames, 1100 ms expiry, reset)
+    {
+        pp::FieldSessionConfig scfg{};
+        scfg.mission.missionId = "rail_trail_test";
+        scfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec trailObj{};
+        trailObj.id = "rail_target";
+        trailObj.role = pp::ObjectiveRole::Required;
+        trailObj.filter.speciesTag = "Utahraptor";
+        trailObj.targetCount = 1u;
+        scfg.mission.objectives.push_back(trailObj);
+        scfg.weapon.gunKind = pp::kWeaponGunKindShrinkRay;
+        scfg.weapon.maxRange = 80.0f;
+        scfg.weapon.fireIntervalSeconds = 0.05f;
+        scfg.weapon.magazineCapacity = 5u;
+        scfg.weapon.initialReserveAmmo = 10u;
+
+        pp::FieldSession session(scfg);
+        pp::FieldAnimalSpawn targetSpawn{};
+        targetSpawn.actorId = 42u;
+        targetSpawn.position = {0.0f, 0.0f, 20.0f};
+        targetSpawn.species.halfExtents = {2.0f, 2.0f, 2.0f};
+        targetSpawn.species.maxHealth = 200.0f;
+        targetSpawn.identity.species = pp::DinosaurSpecies::Utahraptor;
+        targetSpawn.identity.speciesTag = "Utahraptor";
+        FR_REQUIRE(session.addAnimal(targetSpawn) == 42u);
+
+        auto flatGround = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            s.hasNormal = true;
+            s.normal = {0.0f, 1.0f, 0.0f};
+            return s;
+        };
+
+        pp::FieldSessionInput inp{};
+        inp.player.present = true;
+        inp.player.footPosition = {0.0f, 0.0f, 0.0f};
+        inp.player.eyePosition = {0.0f, 1.5f, 0.0f};
+        inp.player.aimDirection = {0.0f, 0.0f, 1.0f};
+        inp.weapon.fireHeld = true;
+
+        // Non-railgun shot does NOT spawn a rail trail.
+        const auto nonRail = session.step(inp, 0.1f, flatGround);
+        FR_REQUIRE(nonRail.weapon.fired);
+        FR_REQUIRE(!nonRail.railTrailSpawned);
+        FR_REQUIRE(nonRail.activeRailTrailCount == 0u);
+        FR_REQUIRE(session.activeRailTrails().empty());
+
+        // Switch to RailGun and release trigger.
+        pp::FieldWeaponConfig railCfg = scfg.weapon;
+        railCfg.gunKind = pp::kWeaponGunKindRailGun;
+        railCfg.maxRange = 80.0f;
+        railCfg.payload.healthDamage = 20.0f;
+        FR_REQUIRE(session.setWeapon(railCfg, true));
+        inp.weapon.fireHeld = false;
+        (void)session.step(inp, 0.1f, flatGround);
+
+        // Miss shot spawns a rail trail terminating at maxRange (80m along +Z).
+        inp.player.aimDirection = {1.0f, 0.0f, 0.0f};
+        inp.weapon.fireHeld = true;
+        const auto missStep = session.step(inp, 0.1f, flatGround);
+        FR_REQUIRE(missStep.weapon.fired);
+        FR_REQUIRE(missStep.railTrailSpawned);
+        FR_REQUIRE(missStep.activeRailTrailCount == 1u);
+        FR_REQUIRE(session.activeRailTrails().size() == 1u);
+        const auto& missTrail = session.activeRailTrails()[0];
+        FR_REQUIRE(missTrail.id == 1u);
+        FR_REQUIRE(missTrail.state.currentFrame == 0);
+        FR_REQUIRE_NEAR(missTrail.origin.x, 0.0f, 1e-4f);
+        FR_REQUIRE_NEAR(missTrail.origin.y, 1.5f, 1e-4f);
+        FR_REQUIRE_NEAR(missTrail.origin.z, 0.0f, 1e-4f);
+        FR_REQUIRE_NEAR(missTrail.endPoint.x, 80.0f, 1e-3f);
+        FR_REQUIRE_NEAR(missTrail.endPoint.y, 1.5f, 1e-3f);
+        FR_REQUIRE_NEAR(missTrail.endPoint.z, 0.0f, 1e-3f);
+
+        // Release trigger and advance 100 ms -> frame 1.
+        inp.weapon.fireHeld = false;
+        const auto adv1 = session.step(inp, 0.1f, flatGround);
+        FR_REQUIRE(adv1.activeRailTrailCount == 1u);
+        FR_REQUIRE(session.activeRailTrails()[0].state.currentFrame == 1);
+        FR_REQUIRE(std::string(session.activeRailTrails()[0].state.currentTextureName()) ==
+                   "RailTrail-rail_trail0001--24-0");
+
+        // Hit shot toward animal at Z=20 spawns a second trail terminating at hitPoint (< 20m).
+        inp.player.aimDirection = {0.0f, 0.0f, 1.0f};
+        inp.weapon.fireHeld = true;
+        const auto hitStep = session.step(inp, 0.1f, flatGround);
+        FR_REQUIRE(hitStep.weapon.fired);
+        FR_REQUIRE(hitStep.shotHitAnimal);
+        FR_REQUIRE(hitStep.railTrailSpawned);
+        FR_REQUIRE(hitStep.activeRailTrailCount == 2u);
+        FR_REQUIRE(session.activeRailTrails()[0].id == 1u);
+        FR_REQUIRE(session.activeRailTrails()[0].state.currentFrame == 2);
+        FR_REQUIRE(session.activeRailTrails()[1].id == 2u);
+        FR_REQUIRE(session.activeRailTrails()[1].state.currentFrame == 0);
+        FR_REQUIRE_NEAR(session.activeRailTrails()[1].endPoint.z,
+                        hitStep.weapon.shot.trace.hitPoint.z,
+                        1e-3f);
+        FR_REQUIRE(session.activeRailTrails()[1].endPoint.z < railCfg.maxRange);
+
+        // Advance 9 ticks * 100 ms (respecting maxDtSeconds = 0.1f):
+        // trail 1 reaches 1100 ms (expired & pruned); trail 2 reaches 900 ms (frame 9).
+        inp.weapon.fireHeld = false;
+        pp::FieldSessionStepResult pruneStep{};
+        for (int tick = 0; tick < 9; ++tick) {
+            pruneStep = session.step(inp, 0.1f, flatGround);
+        }
+        FR_REQUIRE(pruneStep.activeRailTrailCount == 1u);
+        FR_REQUIRE(session.activeRailTrails().size() == 1u);
+        FR_REQUIRE(session.activeRailTrails()[0].id == 2u);
+        FR_REQUIRE(session.activeRailTrails()[0].state.currentFrame == 9);
+
+        // reset() clears active rail trails and resets ID counter.
+        session.reset();
+        FR_REQUIRE(session.activeRailTrails().empty());
+        FR_REQUIRE(session.setWeapon(railCfg, true));
+        inp.weapon.fireHeld = true;
+        const auto postReset = session.step(inp, 0.1f, flatGround);
+        FR_REQUIRE(postReset.railTrailSpawned);
+        FR_REQUIRE(session.activeRailTrails().size() == 1u);
+        FR_REQUIRE(session.activeRailTrails()[0].id == 1u);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

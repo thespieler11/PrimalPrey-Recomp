@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `FieldRailTrailState` lifecycle into `FieldSession` & `FieldBridge`)
+- **Added / wired:**
+  - `Native/core/field_session.hpp`: added `FieldRailTrailInstance` (`id`, `origin`, `endPoint`, `FieldRailTrailState`), `FieldSessionStepResult::railTrailSpawned` / `activeRailTrailCount`, `FieldSession::activeRailTrails()`, per-tick advancement/pruning (using `clampedDt` after `simulationFrozen` gate, expiring at `1100` ms per `SRailTrail::vtable[24]` `0x00464520`), railgun shot emission (`kWeaponGunKindRailGun`, terminating at `hitPoint` on hit or `origin + dir * maxRange` on miss), and `reset()` cleanup.
+  - `Native/renderer/field_bridge.hpp`: added `FieldBridge::activeRailTrails()` forwarding `runtime_.session().activeRailTrails()`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 43 verifying non-railgun suppression, miss trail at `maxRange`, actor hit trail at `hitPoint`, 100 ms frame progression (`0 -> 1 -> 2 -> 9`), 1100 ms pruning, and `reset()` cleanup (stepping 9 × `0.1f` ticks to respect `FieldSessionConfig::maxDtSeconds = 0.1f`).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2848` (`x64 Release build`, `Exit=0`, `36.94s`, `NOT_GAMING`, `idle=1227.75`, `ACQUIRED` -> `RELEASED`).
+  - `2849` (`x64 Release test`, `Exit=0`, `20.61s`, archive manifest verified, `NOT_GAMING`, `idle=1228.44`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `43/43`: `39/39` WARP D3D11 + `4/4` CPU).
+  - `2850` (`Win32 Release build`, `Exit=0`, `27.32s`, `NOT_GAMING`, `idle=1231.91`, `ACQUIRED` -> `RELEASED`).
+  - `2851` (`Win32 Release test`, `Exit=0`, `1.01s`, archive manifest verified, `NOT_GAMING`, `idle=1232.5`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets`.
+- **Still pending (placeholders):** rendering active `FieldRailTrailInstance` segments in the D3D11 scene pass, exact `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings (no `.scr` files staged under `verify-1215`), hardware XAudio2 live audio endpoint verification, `SSoundEmitter` / DirectSound3D `SetMinDistance` / `SetMaxDistance` / rolloff constants, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, player movement speeds/eye heights/slope/water limits (`SClientPhysics` `0x0042AF93..0x0042B42B`), `SPlayer` ctor `0x004B04A1` sound-slot mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Port `SRailTrail::vtable[24]` 100 ms / 11-frame railgun trail timing and texture table)
 - **Added / fixed:**
   - `Native/core/field_weapon.hpp`: added `kRailTrailTexturePrefix` (`"rail_trail"`, `0x005F3FE8`), `kRailTrailActorName` (`"RailTrailTempActor"`, `0x005F3FF4`), `kRailTrailFrameDurationMs` (`100u`, `0x64` at `0x0046456D`), `kRailTrailFrameCount` (`11u`, `0x0b` at `0x00464585`), `kRailTrailLifetimeSeconds` (`1.1f`), `kRailTrailTextureNames[11]` (`"RailTrail-rail_trail0000--24-0"` at `0x005F3FAC` through `"RailTrail-rail_trail0010--24-0"` at `0x005F3E6C`), `railTrailFrameForElapsedMs`, `railTrailFrameTextureName`, `FieldRailTrailStepResult`, and `FieldRailTrailState` (`advanceMs`, `advanceSeconds` using `std::llround` to avoid float32 truncation such as `0.9f * 1000.0 -> 899.999976`).

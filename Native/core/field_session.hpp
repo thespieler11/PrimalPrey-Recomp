@@ -313,6 +313,13 @@ struct FieldAnimalStepInfo {
     Bounds worldBounds{};
 };
 
+struct FieldRailTrailInstance {
+    std::uint64_t id = 0u;
+    Point origin{0.0f, 0.0f, 0.0f};
+    Point endPoint{0.0f, 0.0f, 0.0f};
+    FieldRailTrailState state{};
+};
+
 struct FieldSessionStepResult {
     std::uint64_t tickIndex = 0u;
     float clampedDtSeconds = 0.0f;
@@ -332,6 +339,8 @@ struct FieldSessionStepResult {
     bool showShrinkBeam = false;
     bool weaponLoopSoundActive = false;
     const char* weaponLoopSoundName = nullptr;
+    bool railTrailSpawned = false;
+    std::size_t activeRailTrailCount = 0u;
     float crosshairRangeMeters = kCrosshairDefaultRange;
     bool crosshairRangeUpdateDue = false;
     bool shotHitAnimal = false;
@@ -498,6 +507,8 @@ public:
         crosshairState_ = FieldCrosshairState{};
         weaponLoopSoundActive_ = false;
         weaponLoopSoundName_ = nullptr;
+        railTrails_.clear();
+        nextRailTrailId_ = 1u;
         tracker_.reset();
 
         player_ = FieldPlayerState{};
@@ -543,6 +554,9 @@ public:
     const FieldWeaponConfig& weaponConfig() const noexcept { return weaponConfig_; }
     const FieldWeaponState& weaponState() const noexcept { return weaponState_; }
     const FieldCrosshairState& crosshairState() const noexcept { return crosshairState_; }
+    const std::vector<FieldRailTrailInstance>& activeRailTrails() const noexcept {
+        return railTrails_;
+    }
     void setCrosshairAttachments(bool binocActive, bool scopeActive) noexcept {
         crosshairState_.binocActive = binocActive;
         crosshairState_.scopeActive = scopeActive;
@@ -727,6 +741,9 @@ public:
             result.effectiveZoom = weaponState_.effectiveZoom;
             result.lookSensitivityScale = lookSensitivityScale();
             result.showWeaponViewmodel = crosshairState_.showWeaponViewmodel();
+            result.weaponLoopSoundActive = weaponLoopSoundActive_;
+            result.weaponLoopSoundName = weaponLoopSoundName_;
+            result.activeRailTrailCount = railTrails_.size();
             result.crosshairRangeMeters = crosshairState_.rangeMeters;
             result.playerHealth = player_.health;
             result.playerDowned = player_.downed;
@@ -736,6 +753,23 @@ public:
         const std::uint64_t currentTick = tickCount_;
         ++tickCount_;
         result.tickIndex = tickCount_;
+
+        // Advance active SRailTrail instances (vtable[24], 0x00464520: 100 ms / 11 frames)
+        // and prune expired trails before spawning any new railgun shot trail this tick.
+        if (clampedDt > 0.0f && !railTrails_.empty()) {
+            std::size_t writeIdx = 0u;
+            for (std::size_t readIdx = 0u; readIdx < railTrails_.size(); ++readIdx) {
+                FieldRailTrailInstance& trail = railTrails_[readIdx];
+                trail.state.advanceSeconds(clampedDt);
+                if (!trail.state.expired) {
+                    if (writeIdx != readIdx) {
+                        railTrails_[writeIdx] = trail;
+                    }
+                    ++writeIdx;
+                }
+            }
+            railTrails_.resize(writeIdx);
+        }
 
         // 1. Explicit mission abort short-circuits before modifying world state.
         if (input.requestAbort && tracker_.status() == MissionStatus::Active) {
@@ -901,6 +935,30 @@ public:
 
         // 4. Apply wildlife shot reaction and deduplicated objective transition for every hit pellet.
         if (result.weapon.fired && result.weapon.shotResolved) {
+            if (weaponConfig_.gunKind == kWeaponGunKindRailGun) {
+                FieldRailTrailInstance trail{};
+                trail.id = nextRailTrailId_++;
+                trail.origin = ray.origin;
+                if (result.weapon.shot.trace.hitKind != ShotHitKind::None) {
+                    trail.endPoint = result.weapon.shot.trace.hitPoint;
+                } else {
+                    double ux = 0.0;
+                    double uy = 0.0;
+                    double uz = 0.0;
+                    if (detail::shot_trace::tryNormalizeDirection(ray.direction, ux, uy, uz)) {
+                        const double range = dfs::sanitizeNonNegativeD(weaponConfig_.maxRange);
+                        trail.endPoint = Point{
+                            dfs::safeNarrowF(static_cast<double>(ray.origin.x) + ux * range),
+                            dfs::safeNarrowF(static_cast<double>(ray.origin.y) + uy * range),
+                            dfs::safeNarrowF(static_cast<double>(ray.origin.z) + uz * range),
+                        };
+                    } else {
+                        trail.endPoint = ray.origin;
+                    }
+                }
+                railTrails_.push_back(trail);
+                result.railTrailSpawned = true;
+            }
             auto applyPelletHit = [&](const ShotResolution& pellet) {
                 if (pellet.trace.hitKind != ShotHitKind::Actor ||
                     pellet.trace.hitActorIndex >= animals_.size()) {
@@ -1291,6 +1349,7 @@ private:
         result.showShrinkBeam = result.weapon.showShrinkBeam;
         result.weaponLoopSoundActive = weaponLoopSoundActive_;
         result.weaponLoopSoundName = weaponLoopSoundName_;
+        result.activeRailTrailCount = railTrails_.size();
         result.crosshairRangeMeters = crosshairState_.rangeMeters;
         result.playerHealth = player_.health;
         result.playerDowned = player_.downed;
@@ -1304,6 +1363,8 @@ private:
     FieldCrosshairState crosshairState_{};
     bool weaponLoopSoundActive_ = false;
     const char* weaponLoopSoundName_ = nullptr;
+    std::vector<FieldRailTrailInstance> railTrails_;
+    std::uint64_t nextRailTrailId_ = 1u;
     FieldMissionTracker tracker_;
     FieldPlayerState player_{};
     std::vector<FieldAnimalState> animals_;

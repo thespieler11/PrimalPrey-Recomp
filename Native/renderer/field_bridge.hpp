@@ -1416,6 +1416,9 @@ public:
     const AudioCueRouter& audioRouter() const noexcept { return audioRouter_; }
     const AudioRouterStats& audioStats() const noexcept { return audioRouter_.stats(); }
     const SoundIndex* soundIndex() const noexcept { return soundIndex_; }
+    const std::vector<FieldRailTrailInstance>& activeRailTrails() const noexcept {
+        return runtime_.session().activeRailTrails();
+    }
     void setSoundIndex(const SoundIndex* index) noexcept { soundIndex_ = index; }
     void setAudioPlaybackBackend(IAudioPlaybackBackend* backend) noexcept {
         audioRouter_.setPlaybackBackend(backend);
