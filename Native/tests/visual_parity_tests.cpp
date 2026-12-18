@@ -1,6 +1,7 @@
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
 #include "core/zone.hpp"
+#include "visuals/draw_batcher.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -757,6 +758,41 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
         }
     }
     check(nonDecreasingBucket, "corpus sortedStems buckets are non-decreasing");
+
+    // Verify RenderDrawBatcher across all 9 stock material scripts + sky/water passes
+    pp::visuals::RenderDrawBatcher corpusBatcher;
+    corpusBatcher.submit(pp::visuals::VisualDrawPass::Water, allMatCache, "alpha", 101, 1, 80.0f);
+    corpusBatcher.submit(pp::visuals::VisualDrawPass::Water, allMatCache, "alpha", 102, 1, 120.0f);
+    corpusBatcher.submit(pp::visuals::VisualDrawPass::Sky, allMatCache, "no_fog", 100, 0, 500.0f);
+    std::uint32_t nextMesh = 200;
+    for (const auto stem : pp::visuals::kStockAllMaterialTagStems) {
+        corpusBatcher.submitAuto(allMatCache, stem, nextMesh++, 0, static_cast<float>(nextMesh));
+    }
+    const pp::visuals::VisualFrameState emptyFrame{};
+    const auto sub = pp::visuals::finalizeVisualSubmission(emptyFrame, corpusBatcher);
+    check(sub.stats.totalItems == 12, "corpus draw batcher totalItems == 12");
+    check(sub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Sky)].count == 1,
+          "corpus draw batcher has 1 Sky item");
+    check(sub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Water)].count == 2,
+          "corpus draw batcher has 2 Water items");
+    check(sub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::WorldOpaque)].count == 2,
+          "corpus draw batcher has 2 WorldOpaque items (bark, no_fog)");
+    check(sub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Overlay)].count >= 2,
+          "corpus draw batcher has Overlay items (crosshair_add, crosshair_multiply)");
+    bool nonDecreasingPass = true;
+    for (std::size_t i = 1; i < sub.sortedItems.size(); ++i) {
+        if (static_cast<std::uint8_t>(sub.sortedItems[i].pass) <
+            static_cast<std::uint8_t>(sub.sortedItems[i - 1].pass)) {
+            nonDecreasingPass = false;
+            break;
+        }
+    }
+    check(nonDecreasingPass, "corpus draw batcher passes are non-decreasing");
+    const std::size_t waterOffset =
+        sub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Water)].offset;
+    check(sub.sortedItems[waterOffset].meshId == 102 &&
+              sub.sortedItems[waterOffset + 1].meshId == 101,
+          "corpus draw batcher sorts Water pass back-to-front");
 }
 
 void testCorpusModels(const std::filesystem::path& modelRoot) {
@@ -932,6 +968,120 @@ void testCorpusSkyStx(const std::filesystem::path& textureRoot,
     }
 }
 
+void testDrawBatcherSynthetic() {
+    using namespace pp::visuals;
+
+    check(std::string_view(visualDrawPassName(VisualDrawPass::Sky)) == "Sky",
+          "visualDrawPassName Sky");
+    check(std::string_view(visualDrawPassName(VisualDrawPass::WorldOpaque)) == "WorldOpaque",
+          "visualDrawPassName WorldOpaque");
+    check(std::string_view(visualDrawPassName(VisualDrawPass::WorldAlphaTest)) == "WorldAlphaTest",
+          "visualDrawPassName WorldAlphaTest");
+    check(std::string_view(visualDrawPassName(VisualDrawPass::Water)) == "Water",
+          "visualDrawPassName Water");
+    check(std::string_view(visualDrawPassName(VisualDrawPass::WorldAlphaBlend)) == "WorldAlphaBlend",
+          "visualDrawPassName WorldAlphaBlend");
+    check(std::string_view(visualDrawPassName(VisualDrawPass::Overlay)) == "Overlay",
+          "visualDrawPassName Overlay");
+
+    check(passForMaterialBucket(MaterialSortBucket::Opaque) == VisualDrawPass::WorldOpaque,
+          "Opaque bucket maps to WorldOpaque");
+    check(passForMaterialBucket(MaterialSortBucket::AlphaTest) == VisualDrawPass::WorldAlphaTest,
+          "AlphaTest bucket maps to WorldAlphaTest");
+    check(passForMaterialBucket(MaterialSortBucket::AlphaBlend) == VisualDrawPass::WorldAlphaBlend,
+          "AlphaBlend bucket maps to WorldAlphaBlend");
+    check(passForMaterialBucket(MaterialSortBucket::Overlay) == VisualDrawPass::Overlay,
+          "Overlay bucket maps to Overlay");
+
+    check(!isBackToFrontPass(VisualDrawPass::Sky) &&
+              !isBackToFrontPass(VisualDrawPass::WorldOpaque) &&
+              !isBackToFrontPass(VisualDrawPass::WorldAlphaTest) &&
+              isBackToFrontPass(VisualDrawPass::Water) &&
+              isBackToFrontPass(VisualDrawPass::WorldAlphaBlend) &&
+              !isBackToFrontPass(VisualDrawPass::Overlay),
+          "isBackToFrontPass matches Water and WorldAlphaBlend only");
+
+    VisualMaterialCache cache;
+    VisualMaterialTags opaqueTags{};
+    opaqueTags.fogEnabled = true;
+    cache.setFromTags("bark", opaqueTags);
+
+    VisualMaterialTags noFogTags{};
+    noFogTags.fogEnabled = false;
+    cache.setFromTags("no_fog", noFogTags);
+
+    VisualMaterialTags testTags{};
+    testTags.alphaTest = true;
+    testTags.alphaRef = 128;
+    cache.setFromTags("branches", testTags);
+
+    VisualMaterialTags blendTags{};
+    blendTags.alphaBlend = true;
+    blendTags.srcBlend = "SrcAlpha";
+    blendTags.dstBlend = "InvSrcAlpha";
+    blendTags.zWrite = false;
+    blendTags.fogEnabled = false;
+    cache.setFromTags("alpha", blendTags);
+
+    VisualMaterialTags overlayTags{};
+    overlayTags.alphaBlend = true;
+    overlayTags.srcBlend = "One";
+    overlayTags.dstBlend = "One";
+    overlayTags.zTest = false;
+    overlayTags.zWrite = false;
+    cache.setFromTags("crosshair_add", overlayTags);
+
+    RenderDrawBatcher batcher;
+    batcher.reserve(9);
+    // Submit intentionally out of order
+    batcher.submitAuto(cache, "crosshair_add", 9, 0, 1.0f);
+    batcher.submitAuto(cache, "alpha", 7, 1, 10.0f);
+    batcher.submitAuto(cache, "alpha", 8, 1, 50.0f);
+    batcher.submit(VisualDrawPass::Water, cache, "alpha", 5, 2, 20.0f);
+    batcher.submit(VisualDrawPass::Water, cache, "alpha", 6, 2, 60.0f);
+    batcher.submitAuto(cache, "branches", 4, 3, 15.0f);
+    batcher.submitAuto(cache, "bark", 2, 4, 30.0f);
+    batcher.submitAuto(cache, "bark", 3, 4, 12.0f);
+    batcher.submit(VisualDrawPass::Sky, cache, "NO_FOG.SSS", 1, 0, 1000.0f);
+
+    VisualRig rig;
+    rig.materials = cache;
+    const WindState wind{};
+    const VisualFrameState& frame = rig.step(720, 0.1f, wind);
+    const VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
+
+    check(sub.sortedItems.size() == 9, "draw batcher preserves all 9 items");
+    check(sub.stats.totalItems == 9, "stats totalItems == 9");
+    check(sub.stats.passChanges == 6, "stats passChanges == 6 across all 6 passes");
+    check(sub.stats.materialChanges == 6, "stats materialChanges coalesces duplicate sort keys");
+    check(sub.frame.sky.minuteOfDay == 720, "submission carries VisualFrameState");
+
+    // Expected order: Sky(1), Opaque(3@12, 2@30), AlphaTest(4), Water(6@60, 5@20), AlphaBlend(8@50, 7@10), Overlay(9)
+    check(sub.sortedItems[0].meshId == 1 && sub.sortedItems[0].materialStem == "no_fog" &&
+              !sub.sortedItems[0].fogEnabled,
+          "Sky item normalized and sorted first");
+    check(sub.sortedItems[1].meshId == 3 && sub.sortedItems[2].meshId == 2,
+          "WorldOpaque same-material draws sorted front-to-back");
+    check(sub.sortedItems[3].meshId == 4 && sub.sortedItems[3].pass == VisualDrawPass::WorldAlphaTest,
+          "AlphaTest item sorted after Opaque");
+    check(sub.sortedItems[4].meshId == 6 && sub.sortedItems[5].meshId == 5,
+          "Water draws sorted back-to-front");
+    check(sub.sortedItems[6].meshId == 8 && sub.sortedItems[7].meshId == 7,
+          "WorldAlphaBlend draws sorted back-to-front");
+    check(sub.sortedItems[8].meshId == 9 && sub.sortedItems[8].pass == VisualDrawPass::Overlay,
+          "Overlay item sorted last");
+
+    check(sub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldOpaque)].offset == 1 &&
+              sub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldOpaque)].count == 2,
+          "WorldOpaque passRange offset=1 count=2");
+    check(sub.passRanges[visualDrawPassIndex(VisualDrawPass::Water)].offset == 4 &&
+              sub.passRanges[visualDrawPassIndex(VisualDrawPass::Water)].count == 2,
+          "Water passRange offset=4 count=2");
+    check(sub.passRanges[visualDrawPassIndex(VisualDrawPass::Overlay)].offset == 8 &&
+              sub.passRanges[visualDrawPassIndex(VisualDrawPass::Overlay)].count == 1,
+          "Overlay passRange offset=8 count=1");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -973,6 +1123,7 @@ int main(int argc, char** argv) {
         testSkyCloudAndTodSynthetic();
         testMaterialTagsSynthetic();
         testWaterAndAnimationsSynthetic();
+        testDrawBatcherSynthetic();
     }
 
     if (g_failures != 0) {

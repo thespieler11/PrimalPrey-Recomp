@@ -19,6 +19,9 @@ M3/M4 clean-room visual parity modules under `Native/visuals/`.
 - **Animation playback bridge (`AnimPlaybackBridge`, `AnimPlaybackSnapshot`, `AnimEvent`)**: Lightweight non-owning bridge pairing `DinoAnimMachine` and `WeaponAnimMachine` with a deterministic event log (`StateChanged` / `OneShotCompleted` events tagged with exe string keys and timestamps) ready for `field_session` / renderer polling without coupling to other workers' files.
 - **Combined renderer frame snapshot (`WaterFrameSnapshot`, `VisualFrameState`, `VisualRig`)**: Aggregates `SkyTodFrame`, `WaterFrameSnapshot` (via `snapshotWaterSurface`), and `AnimPlaybackSnapshot` via `buildVisualFrameState` for single-call renderer submission. `VisualRig::step` advances `SkyTodRig`, `WaterSurfaceState`, and `AnimPlaybackBridge` in one synchronized call. `VisualRig` also owns a `VisualMaterialCache` (`materials`) with `resolveMaterialDrawState()`, `isMaterialFogEnabled()`, `materialSortBucket()`, and `materialSortKey()` helpers.
 
+### `Native/visuals/draw_batcher.hpp`
+- **Deterministic draw batcher (`VisualDrawPass`, `visualDrawPassName`, `visualDrawPassIndex`, `passForMaterialBucket`, `isBackToFrontPass`, `DrawQueueItem`, `DrawQueueRange`, `DrawBatchStats`, `RenderDrawBatcher`, `VisualDrawSubmission`, `finalizeVisualSubmission`)**: Resolves material stems against `VisualMaterialCache` (with `submit` and `submitAuto`) and sorts draw items deterministically across 6 ordered passes: `Sky` -> `WorldOpaque` -> `WorldAlphaTest` -> `Water` -> `WorldAlphaBlend` -> `Overlay`. Uses back-to-front `cameraDistance` ordering for `Water` and `WorldAlphaBlend`, and packed `MaterialSortKey` ascending (then front-to-back distance for early-Z) for the remaining passes. Computes contiguous `passRanges()` and `DrawBatchStats` (`totalItems`, `passCounts`, `passChanges`, `materialChanges`), and bundles everything with `VisualFrameState` in `finalizeVisualSubmission`.
+
 ## Corpus Verification Data
 - **All 8 stock skybox `*_top.stx` textures** contain full `FOG-*` tags:
   - `0059-dawn2_top.stx`: color `(230,245,92)`, near `0`, far `750`, water `(19,17,35)`
@@ -40,11 +43,11 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 5. Dino Hurt/Sleep default durations, dino blend-in durations, and standalone weapon `Anim_Load` default duration (`0.65s`).
 
 ## Verification
-- Build `4026`: `Exit=0`, `Elapsed=3.42s` (`PreyVisualParityTests` built cleanly).
-- Full CTest `4027`: **81/81 passed (100%)** in `19.79s` (including both `visual_parity_synthetic` and `visual_parity_corpus`).
+- Build `4028`: `Exit=0`, `Elapsed=3.44s` (`PreyVisualParityTests` built cleanly).
+- Full CTest `4029`: **81/81 passed (100%)** in `20.50s` (including both `visual_parity_synthetic` and `visual_parity_corpus`).
 - Previous corpus binary check (`4013`): `total_ssm=113 total_clips=240 total_matched_dino_states=61 total_matched_weapon_states=64`; 8/8 `*_top.stx` skyboxes; 5/5 TOD slots matched on `cretaceous13.zon`, `cretaceous24.zon`, `trophy_gallery.ZON`.
 
 ## Next Steps
 1. Disassemble cloud plane, skybox, and lightning render/update routines in the original binary (outside `_local_disasm/disasm_gameplay.txt`) to replace remaining placeholder altitude, scroll, and decay constants.
 2. Audit `DinoAnimState` blend-in durations and `Hurt`/`Sleep` fallback timings against any remaining dinosaur `.ssm` clips or disassembly references.
-3. Add a lightweight `RenderDrawBatcher` / `DrawQueueItem` sort helper over `VisualFrameState` + `VisualMaterialCache` so the renderer can emit sky/water/world/overlay draws in verified bucket order without coupling to other workers' files.
+3. Add a lightweight `VisualRig::submitFrame` / `buildDefaultSceneBatch` helper or extend `draw_batcher.hpp` with explicit fog/water/cloud uniform binding structs for zero-coupling renderer consumption.
