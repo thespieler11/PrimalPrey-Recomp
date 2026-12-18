@@ -9,7 +9,9 @@
 #define NOMINMAX
 #endif
 
+#include <windows.h>
 #include <d3d11.h>
+#include <dxgi.h>
 #ifdef DrawState
 #undef DrawState
 #endif
@@ -194,16 +196,197 @@ struct FrameReadback {
     }
 };
 
-HRESULT createWarpD3D11Device(ComRef<ID3D11Device>& outDevice,
-                              ComRef<ID3D11DeviceContext>& outContext,
-                              D3D_FEATURE_LEVEL& outLevel) noexcept {
+enum class D3D11BackendMode : std::uint8_t {
+    Warp = 0,
+    Hardware = 1,
+};
+
+constexpr const char* backendModeName(D3D11BackendMode mode) noexcept {
+    return (mode == D3D11BackendMode::Hardware) ? "HARDWARE" : "WARP";
+}
+
+constexpr const char* backendDriverTypeName(D3D11BackendMode mode) noexcept {
+    return (mode == D3D11BackendMode::Hardware) ? "D3D_DRIVER_TYPE_HARDWARE" : "D3D_DRIVER_TYPE_WARP";
+}
+
+constexpr D3D_DRIVER_TYPE backendDriverType(D3D11BackendMode mode) noexcept {
+    return (mode == D3D11BackendMode::Hardware) ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP;
+}
+
+bool envRequestsHardwareD3D11() noexcept {
+    char value[64]{};
+    const DWORD len = GetEnvironmentVariableA(
+        "PP_TEST_HARDWARE", value, static_cast<DWORD>(sizeof(value)));
+    if (len == 0u || len >= sizeof(value)) {
+        return false;
+    }
+    return std::string_view(value, static_cast<std::size_t>(len)) == "1";
+}
+
+std::string wideBufferToUtf8(const wchar_t* wide, std::size_t maxChars) {
+    if (!wide || maxChars == 0u) {
+        return {};
+    }
+    std::size_t wideLen = 0u;
+    while (wideLen < maxChars && wide[wideLen] != L'\0') {
+        ++wideLen;
+    }
+    if (wideLen == 0u) {
+        return {};
+    }
+    const int srcLen = static_cast<int>(wideLen);
+    const int needed = WideCharToMultiByte(CP_UTF8, 0u, wide, srcLen, nullptr, 0, nullptr, nullptr);
+    if (needed > 0) {
+        std::string out(static_cast<std::size_t>(needed), '\0');
+        const int written =
+            WideCharToMultiByte(CP_UTF8, 0u, wide, srcLen, out.data(), needed, nullptr, nullptr);
+        if (written > 0) {
+            out.resize(static_cast<std::size_t>(written));
+            return out;
+        }
+    }
+    std::string fallback;
+    fallback.reserve(wideLen);
+    for (std::size_t i = 0u; i < wideLen; ++i) {
+        const wchar_t ch = wide[i];
+        fallback.push_back((ch >= 0x20 && ch <= 0x7E) ? static_cast<char>(ch) : '?');
+    }
+    return fallback;
+}
+
+std::string formatFeatureLevel(D3D_FEATURE_LEVEL level) {
+    switch (level) {
+        case D3D_FEATURE_LEVEL_11_1: return "11_1";
+        case D3D_FEATURE_LEVEL_11_0: return "11_0";
+        case D3D_FEATURE_LEVEL_10_1: return "10_1";
+        case D3D_FEATURE_LEVEL_10_0: return "10_0";
+        case D3D_FEATURE_LEVEL_9_3:  return "9_3";
+        case D3D_FEATURE_LEVEL_9_2:  return "9_2";
+        case D3D_FEATURE_LEVEL_9_1:  return "9_1";
+        default: {
+            std::ostringstream oss;
+            oss << "0x" << std::hex << std::uppercase << static_cast<std::uint32_t>(level);
+            return oss.str();
+        }
+    }
+}
+
+struct D3D11DeviceDiagnostics {
+    D3D11BackendMode requestedMode = D3D11BackendMode::Warp;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_9_1;
+    bool hasAdapterDesc = false;
+    bool hasAdapterFlags = false;
+    bool depthStaging = false;
+    std::string adapterDescription;
+    UINT vendorId = 0u;
+    UINT deviceId = 0u;
+    UINT subSysId = 0u;
+    UINT revision = 0u;
+    UINT adapterFlags = 0u;
+
+    bool isSoftwareAdapter() const noexcept {
+        if (hasAdapterFlags && ((adapterFlags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0u)) {
+            return true;
+        }
+        // Microsoft Basic Render Driver (WARP) PCI IDs.
+        return hasAdapterDesc && vendorId == 0x1414u && deviceId == 0x008Cu;
+    }
+};
+
+D3D11DeviceDiagnostics queryDeviceDiagnostics(ID3D11Device* device,
+                                              D3D11BackendMode requestedMode,
+                                              D3D_FEATURE_LEVEL featureLevel) {
+    D3D11DeviceDiagnostics diag{};
+    diag.requestedMode = requestedMode;
+    diag.featureLevel = featureLevel;
+    if (!device) {
+        return diag;
+    }
+
+    ComRef<IDXGIDevice> dxgiDevice;
+    if (FAILED(device->QueryInterface(
+            __uuidof(IDXGIDevice),
+            reinterpret_cast<void**>(dxgiDevice.put()))) ||
+        !dxgiDevice) {
+        return diag;
+    }
+
+    ComRef<IDXGIAdapter> adapter;
+    if (FAILED(dxgiDevice->GetAdapter(adapter.put())) || !adapter) {
+        return diag;
+    }
+
+    ComRef<IDXGIAdapter1> adapter1;
+    if (SUCCEEDED(adapter->QueryInterface(
+            __uuidof(IDXGIAdapter1),
+            reinterpret_cast<void**>(adapter1.put()))) &&
+        adapter1) {
+        DXGI_ADAPTER_DESC1 desc1{};
+        if (SUCCEEDED(adapter1->GetDesc1(&desc1))) {
+            diag.hasAdapterDesc = true;
+            diag.hasAdapterFlags = true;
+            diag.adapterDescription = wideBufferToUtf8(
+                desc1.Description,
+                sizeof(desc1.Description) / sizeof(desc1.Description[0]));
+            diag.vendorId = desc1.VendorId;
+            diag.deviceId = desc1.DeviceId;
+            diag.subSysId = desc1.SubSysId;
+            diag.revision = desc1.Revision;
+            diag.adapterFlags = desc1.Flags;
+            return diag;
+        }
+    }
+
+    DXGI_ADAPTER_DESC desc{};
+    if (SUCCEEDED(adapter->GetDesc(&desc))) {
+        diag.hasAdapterDesc = true;
+        diag.adapterDescription = wideBufferToUtf8(
+            desc.Description,
+            sizeof(desc.Description) / sizeof(desc.Description[0]));
+        diag.vendorId = desc.VendorId;
+        diag.deviceId = desc.DeviceId;
+        diag.subSysId = desc.SubSysId;
+        diag.revision = desc.Revision;
+    }
+    return diag;
+}
+
+std::string formatDeviceDiagnostics(const D3D11DeviceDiagnostics& diag, bool includeDepthStaging) {
+    std::ostringstream oss;
+    oss << "mode=" << backendModeName(diag.requestedMode)
+        << " driver=" << backendDriverTypeName(diag.requestedMode)
+        << " featureLevel=" << formatFeatureLevel(diag.featureLevel);
+    if (diag.hasAdapterDesc) {
+        oss << " adapter=\"" << (diag.adapterDescription.empty() ? "<unnamed>" : diag.adapterDescription) << "\""
+            << " vendorId=0x" << std::hex << std::uppercase << std::setw(4) << std::setfill('0') << diag.vendorId
+            << " deviceId=0x" << std::setw(4) << std::setfill('0') << diag.deviceId
+            << " subSysId=0x" << std::setw(8) << std::setfill('0') << diag.subSysId
+            << " revision=" << std::dec << diag.revision;
+        if (diag.hasAdapterFlags) {
+            oss << " flags=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << diag.adapterFlags
+                << std::dec
+                << " software=" << (diag.isSoftwareAdapter() ? "true" : "false");
+        }
+    } else {
+        oss << " adapter=<unavailable>";
+    }
+    if (includeDepthStaging) {
+        oss << " depthStaging=" << (diag.depthStaging ? "true" : "false");
+    }
+    return oss.str();
+}
+
+HRESULT createD3D11Device(D3D_DRIVER_TYPE driverType,
+                          ComRef<ID3D11Device>& outDevice,
+                          ComRef<ID3D11DeviceContext>& outContext,
+                          D3D_FEATURE_LEVEL& outLevel) noexcept {
     static constexpr D3D_FEATURE_LEVEL kLevelsWith11_1[] = {
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
     };
     HRESULT hr = D3D11CreateDevice(
         nullptr,
-        D3D_DRIVER_TYPE_WARP,
+        driverType,
         nullptr,
         D3D11_CREATE_DEVICE_SINGLETHREADED,
         kLevelsWith11_1,
@@ -218,7 +401,7 @@ HRESULT createWarpD3D11Device(ComRef<ID3D11Device>& outDevice,
         };
         hr = D3D11CreateDevice(
             nullptr,
-            D3D_DRIVER_TYPE_WARP,
+            driverType,
             nullptr,
             D3D11_CREATE_DEVICE_SINGLETHREADED,
             kLevel11_0,
@@ -231,13 +414,38 @@ HRESULT createWarpD3D11Device(ComRef<ID3D11Device>& outDevice,
     return hr;
 }
 
-class WarpHarness {
+class D3D11TestHarness {
 public:
-    void initialize() {
+    void initialize(D3D11BackendMode mode = D3D11BackendMode::Warp) {
+        deviceDiagnostics_ = D3D11DeviceDiagnostics{};
+        deviceDiagnostics_.requestedMode = mode;
+
         D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_9_1;
-        HRESULT hr = createWarpD3D11Device(device_, context_, level);
-        BR_REQUIRE_HR(hr, "D3D11CreateDevice(WARP)");
+        HRESULT hr = createD3D11Device(backendDriverType(mode), device_, context_, level);
+        BR_REQUIRE_HR(
+            hr,
+            (mode == D3D11BackendMode::Hardware)
+                ? "D3D11CreateDevice(HARDWARE, no WARP fallback)"
+                : "D3D11CreateDevice(WARP)");
         BR_REQUIRE(device_ && context_ && level >= D3D_FEATURE_LEVEL_11_0);
+
+        deviceDiagnostics_ = queryDeviceDiagnostics(device_.get(), mode, level);
+        if (mode == D3D11BackendMode::Hardware) {
+            if (!deviceDiagnostics_.hasAdapterDesc) {
+                failTest(
+                    "PP_TEST_HARDWARE=1 requested hardware D3D11 with no fallback, "
+                    "but DXGI adapter query failed: " +
+                        formatDeviceDiagnostics(deviceDiagnostics_, false),
+                    __LINE__);
+            }
+            if (deviceDiagnostics_.isSoftwareAdapter()) {
+                failTest(
+                    "PP_TEST_HARDWARE=1 requested hardware D3D11 with no fallback, "
+                    "but D3D11CreateDevice resolved to a software adapter: " +
+                        formatDeviceDiagnostics(deviceDiagnostics_, false),
+                    __LINE__);
+            }
+        }
 
         hr = renderer_.initialize(device_.get(), context_.get());
         if (FAILED(hr)) {
@@ -296,6 +504,7 @@ public:
         hasDepthStaging_ =
             SUCCEEDED(device_->CreateTexture2D(&depthStagingDesc, nullptr, depthStaging_.put())) &&
             static_cast<bool>(depthStaging_);
+        deviceDiagnostics_.depthStaging = hasDepthStaging_;
 
         // 1x1 white RGBA8 texture so vertex RGB controls the exact base color.
         const std::array<std::uint8_t, 4> whitePixel{255u, 255u, 255u, 255u};
@@ -470,8 +679,10 @@ public:
     ID3D11Texture2D* depthTex() const noexcept { return depthTex_.get(); }
     ID3D11ShaderResourceView* whiteSrv() const noexcept { return whiteSrv_.get(); }
     ID3D11ShaderResourceView* waterSceneDepthSrv() const noexcept { return waterSceneDepthSrv_.get(); }
+    const D3D11DeviceDiagnostics& deviceDiagnostics() const noexcept { return deviceDiagnostics_; }
 
 private:
+    D3D11DeviceDiagnostics deviceDiagnostics_{};
     ComRef<ID3D11Device> device_;
     ComRef<ID3D11DeviceContext> context_;
     pp::d3d11::D3D11Renderer renderer_;
@@ -487,6 +698,8 @@ private:
     ComRef<ID3D11Texture2D> waterSceneDepthTex_;
     ComRef<ID3D11ShaderResourceView> waterSceneDepthSrv_;
 };
+
+using WarpHarness = D3D11TestHarness;
 
 pp::Point addScaled(pp::Point base, pp::Point dir, float s) noexcept {
     return pp::Point{
@@ -7138,44 +7351,110 @@ void testDynamicVertexPoseUpdatesReuseMeshStorageWarp(WarpHarness& harness) {
 } // namespace
 
 int main() {
+    struct GpuTestCase {
+        const char* name;
+        void (*fn)(WarpHarness&);
+    };
+    struct CpuTestCase {
+        const char* name;
+        void (*fn)();
+    };
+
+    const GpuTestCase kGpuTests[] = {
+        {"testContractDefaultsAndInvalidCamera", &testContractDefaultsAndInvalidCamera},
+        {"testWallVsInteriorSingleQuadAndBothAxes", &testWallVsInteriorSingleQuadAndBothAxes},
+        {"testConcavePolygonBayPerPixel", &testConcavePolygonBayPerPixel},
+        {"testViewExtensionAndFarClipProgression", &testViewExtensionAndFarClipProgression},
+        {"testNullResetPreservesLegacyPath", &testNullResetPreservesLegacyPath},
+        {"testClockwisePolygonAndPolicySwap", &testClockwisePolygonAndPolicySwap},
+        {"testMultiBatchDepthCoherenceWithBoundaryWall", &testMultiBatchDepthCoherenceWithBoundaryWall},
+        {"testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore",
+         &testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore},
+        {"testBoundarySkyPixelMathAndSubViewport", &testBoundarySkyPixelMathAndSubViewport},
+        {"testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain",
+         &testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain},
+        {"testBoundarySkyInvalidInputRejection", &testBoundarySkyInvalidInputRejection},
+        {"testStockHighFarClipBelowFogEndAndSmoothTransition",
+         &testStockHighFarClipBelowFogEndAndSmoothTransition},
+        {"testStockHighGpuClipActualRecedingGeometry", &testStockHighGpuClipActualRecedingGeometry},
+        {"testClampedStockDayTerrain13FullDensityAtClipAndTransition",
+         &testClampedStockDayTerrain13FullDensityAtClipAndTransition},
+        {"testClampedTerrain24PreservedAndOtherTodViewWarp",
+         &testClampedTerrain24PreservedAndOtherTodViewWarp},
+        {"testMandatoryClampContractAndInvalidPolicyAllCallers",
+         &testMandatoryClampContractAndInvalidPolicyAllCallers},
+        {"testMandatoryClampSubmitBatchWithUnclampedPolicy",
+         &testMandatoryClampSubmitBatchWithUnclampedPolicy},
+        {"testMandatoryClampWaterBatchWithUnclampedPolicy",
+         &testMandatoryClampWaterBatchWithUnclampedPolicy},
+        {"testMandatoryClampSkyBothOverloadsAndFullFrameComposition",
+         &testMandatoryClampSkyBothOverloadsAndFullFrameComposition},
+        {"testProductionD3D11SubmitterContractAndRendering",
+         &testProductionD3D11SubmitterContractAndRendering},
+        {"testTightClipOpaqueWaterMatchesTerrainRgb", &testTightClipOpaqueWaterMatchesTerrainRgb},
+        {"testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback",
+         &testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback},
+        {"testAdditiveBlendAndMaterialRoutingWarp", &testAdditiveBlendAndMaterialRoutingWarp},
+        {"testAdditiveFogAttenuationWarp", &testAdditiveFogAttenuationWarp},
+        {"testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp",
+         &testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp},
+        {"testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp",
+         &testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp},
+        {"testPlacedModelVisibilityCacheAndCulledPassWarp",
+         &testPlacedModelVisibilityCacheAndCulledPassWarp},
+        {"testDynamicVertexPoseUpdatesReuseMeshStorageWarp",
+         &testDynamicVertexPoseUpdatesReuseMeshStorageWarp},
+    };
+    const CpuTestCase kCpuTests[] = {
+        {"testTerrainTintRegression", &testTerrainTintRegression},
+    };
+    constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
+    constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);
+    constexpr std::size_t kTotalTestCount = kGpuTestCount + kCpuTestCount;
+
+    const D3D11BackendMode mode =
+        envRequestsHardwareD3D11() ? D3D11BackendMode::Hardware : D3D11BackendMode::Warp;
+    std::string deviceDiagSummary =
+        std::string("mode=") + backendModeName(mode) + " driver=" + backendDriverTypeName(mode);
+    const char* activePhase = "device initialization";
+    std::size_t gpuPassed = 0u;
+    std::size_t cpuPassed = 0u;
+
     try {
-        WarpHarness harness;
-        harness.initialize();
+        D3D11TestHarness harness;
+        harness.initialize(mode);
+        deviceDiagSummary = formatDeviceDiagnostics(harness.deviceDiagnostics(), true);
+        std::cout << "BoundaryRenderTests device: " << deviceDiagSummary << '\n' << std::flush;
 
-        testContractDefaultsAndInvalidCamera(harness);
-        testWallVsInteriorSingleQuadAndBothAxes(harness);
-        testConcavePolygonBayPerPixel(harness);
-        testViewExtensionAndFarClipProgression(harness);
-        testNullResetPreservesLegacyPath(harness);
-        testClockwisePolygonAndPolicySwap(harness);
-        testMultiBatchDepthCoherenceWithBoundaryWall(harness);
-        testTranslatedWorldNonzeroInteriorVsOutwardWallAndOrdinaryRestore(harness);
-        testBoundarySkyPixelMathAndSubViewport(harness);
-        testBoundarySkyHorizonContinuityDepthAndSubsequentTerrain(harness);
-        testBoundarySkyInvalidInputRejection(harness);
-        testStockHighFarClipBelowFogEndAndSmoothTransition(harness);
-        testStockHighGpuClipActualRecedingGeometry(harness);
-        testClampedStockDayTerrain13FullDensityAtClipAndTransition(harness);
-        testClampedTerrain24PreservedAndOtherTodViewWarp(harness);
-        testMandatoryClampContractAndInvalidPolicyAllCallers(harness);
-        testMandatoryClampSubmitBatchWithUnclampedPolicy(harness);
-        testMandatoryClampWaterBatchWithUnclampedPolicy(harness);
-        testMandatoryClampSkyBothOverloadsAndFullFrameComposition(harness);
-        testProductionD3D11SubmitterContractAndRendering(harness);
-        testTightClipOpaqueWaterMatchesTerrainRgb(harness);
-        testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(harness);
-        testAdditiveBlendAndMaterialRoutingWarp(harness);
-        testAdditiveFogAttenuationWarp(harness);
-        testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(harness);
-        testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp(harness);
-        testPlacedModelVisibilityCacheAndCulledPassWarp(harness);
-        testDynamicVertexPoseUpdatesReuseMeshStorageWarp(harness);
-        testTerrainTintRegression();
+        for (const GpuTestCase& test : kGpuTests) {
+            activePhase = test.name;
+            test.fn(harness);
+            ++gpuPassed;
+        }
+        for (const CpuTestCase& test : kCpuTests) {
+            activePhase = test.name;
+            test.fn();
+            ++cpuPassed;
+        }
 
-        std::cout << "BoundaryRenderTests passed (28/28 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        const std::size_t totalPassed = gpuPassed + cpuPassed;
+        std::cout << "BoundaryRenderTests passed ("
+                  << gpuPassed << '/' << kGpuTestCount << " synthetic "
+                  << backendModeName(mode) << " D3D11 checks + "
+                  << cpuPassed << '/' << kCpuTestCount
+                  << " CPU terrain tint check; total "
+                  << totalPassed << '/' << kTotalTestCount << ")\n";
         return 0;
     } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
+        const std::size_t totalPassed = gpuPassed + cpuPassed;
+        std::cerr << "BoundaryRenderTests failed during " << activePhase
+                  << " (" << gpuPassed << '/' << kGpuTestCount << " synthetic "
+                  << backendModeName(mode) << " D3D11 checks + "
+                  << cpuPassed << '/' << kCpuTestCount
+                  << " CPU terrain tint check; total "
+                  << totalPassed << '/' << kTotalTestCount << ") ["
+                  << deviceDiagSummary << "]: "
+                  << error.what() << '\n';
         return 1;
     }
 }

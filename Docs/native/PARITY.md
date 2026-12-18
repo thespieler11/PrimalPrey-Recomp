@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Hardware D3D11 & WARP Boundary Render Verification (`2392`–`2394`): `x64` Build (`2392`), RTX 5090 `boundary_render_synthetic` (`2393`, `28/28` D3D11 + `1/1` CPU), Default CTest (`2394`, `64/64` `-E installed_assets`, WARP `28/28`) (SYNTHETIC MOTION ONLY; LIVE INPUT & PARITY UNVERIFIED; usage `93%`)
+- **Scope (`Native/tests/boundary_render_tests.cpp`):** Hardware D3D11 and default WARP verification of `boundary_render_synthetic` covering synthetic motion only (no live input or game parity).
+- **Verified by Dispatcher (Guarded `x64 Release`):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2392`, then `Run.ps1 -Arch x64 -Action test -Num 2393 -Only boundary_render_synthetic` with `PP_TEST_HARDWARE=1` (RTX 5090, `FL11_1`, `software=false`, `depthStaging=true`, `28/28` D3D11 + `1/1` CPU), then default `Run.ps1 -Arch x64 -Action test -Num 2394` (`64/64` excluding `installed_assets`, WARP `28/28`).
+- **Limits / Not Verified / Next Step:** Synthetic motion only; live input and game/visual parity remain unverified; usage `93%`. **Next:** attended interactive checks for live input, focus/capture, and visual/game parity.
+
 ## 2026-12-18 Synthetic Three-Frame WARP Dynamic Vertex Test (`2390`–`2391`): `x64` Build (`2390`), CTest (`2391`, 64/64 `-E installed_assets`, `11.09s`, WARP `28/28`) (TEST ONLY; NO PRODUCTION CHANGES, GAME PARITY, CAPTURES, OR LIVE VERIFICATION; usage `93%`)
 - **Scope (`Native/tests/boundary_render_tests.cpp`):** Added synthetic three-frame WARP dynamic vertex test reusing the same storage (`A` -> `B` -> `A`) with pixel and available depth checks. No production changes.
 - **Verified by Dispatcher (Guarded `x64 Release`, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2390` then `Run.ps1 -Arch x64 -Action test -Num 2391` passed `64/64` in `11.09s` excluding `installed_assets`, with WARP `28/28`.
