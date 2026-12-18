@@ -1,5 +1,11 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Owned Context & Synthetic Deferred Frame References (`2440`–`2443`): `x64` Build (`2440`), CTest (`2441`, `64/64` `-E installed_assets`, WARP `32/32` + CPU `1/1`), `Win32` Build (`2442`) & CTest (`2443`, `62/62` `-E installed_assets`, locks released) (GENERIC RENDERER ONLY; NO LIVE OR PARITY CLAIM; usage `93%`)
+- **Scope:** Generic renderer only—owned context and synthetic deferred frame references; no new programs, game data, or other edits.
+- **Verified (`Release`, locks released, `installed_assets` excluded):** `Run.ps1 -Arch x64 -Action build -Num 2440` passed, `test` `2441` (`64/64`, WARP `32/32` + CPU `1/1`), and `Win32` `build` `2442` / `test` `2443` (`62/62`).
+- **Limits / Not Verified:** Generic renderer only; no live or parity claim; usage `93%`.
+- **Startup Ownership & Close Guards (`2444`–`2447`):** After startup ownership and close guards, `Release` `Run.ps1 -Arch x64 -Action build -Num 2444` passed, `test` `2445` (`64/64`, WARP `32/32` + CPU `1/1`), and `Win32` `build` `2446` / `test` `2447` (`62/62`), locks released, `installed_assets` excluded. Windowless startup policy only; actual synchronous close not verified.
+
 ## 2026-12-18 Alternating Targets, Cleanup Policy & Deferred `WM_CLOSE` During Active Frame Refs (`2437`–`2439`): `x64` Build (`2437`), CTest (`2438`, `64/64` `-E installed_assets`, WARP `32/32` + CPU `1/1`), Hardware `boundary_render_synthetic` (`2439`, `1/1`, `32/32` + CPU `1/1`, locks released) (GENERIC RENDERER ONLY; NO LIVE WINDOW, CAPTURES, FPS, OR PARITY CLAIM; usage `93%`)
 - **Scope:** Generic renderer only—alternating targets, cleanup policy, and deferred `WM_CLOSE` during active frame refs (normal `Present` already skipped `Flush` before changes); no new programs, game data, or other edits.
 - **Verified by Dispatcher (`x64 Release`, locks released, `installed_assets` excluded):** `Run.ps1 -Arch x64 -Action build -Num 2437` (`exit 0`), `test` `2438` (`64/64`, WARP `32/32` + CPU `1/1`), and `PP_TEST_HARDWARE=1` `test` `2439` `-Only boundary_render_synthetic` (`1/1`, hardware `32/32` + CPU `1/1`).

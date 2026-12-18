@@ -1831,31 +1831,31 @@ void testFlyWindowCaptureAndFocusSafetyPolicies() {
     }
 }
 
+struct FakeComObject {
+    int id = 0;
+    int refs = 1;
+    int addRefs = 0;
+    int releases = 0;
+    std::array<int, 4>* destroyLog = nullptr;
+    std::size_t* destroyCount = nullptr;
+
+    ULONG AddRef() noexcept {
+        ++addRefs;
+        return static_cast<ULONG>(++refs);
+    }
+
+    ULONG Release() noexcept {
+        ++releases;
+        --refs;
+        if (refs == 0 && destroyLog && destroyCount && *destroyCount < destroyLog->size()) {
+            (*destroyLog)[(*destroyCount)++] = id;
+        }
+        return static_cast<ULONG>(refs);
+    }
+};
+
 void testFlyWindowFrameComLifetimeAndPresentPolicy() {
     using pp::detail::FlyComRef;
-
-    struct FakeComObject {
-        int id = 0;
-        int refs = 1;
-        int addRefs = 0;
-        int releases = 0;
-        std::array<int, 4>* destroyLog = nullptr;
-        std::size_t* destroyCount = nullptr;
-
-        ULONG AddRef() noexcept {
-            ++addRefs;
-            return static_cast<ULONG>(++refs);
-        }
-
-        ULONG Release() noexcept {
-            ++releases;
-            --refs;
-            if (refs == 0 && destroyLog && destroyCount && *destroyCount < destroyLog->size()) {
-                (*destroyLog)[(*destroyCount)++] = id;
-            }
-            return static_cast<ULONG>(refs);
-        }
-    };
 
     // acquire(nullptr) yields an empty ref cleanly.
     {
@@ -2345,6 +2345,180 @@ void testFlyWindowShouldFlushFrameCleanup() {
     PP_REQUIRE(shouldFlushFrameCleanup(
         true, false, DXGI_ERROR_DEVICE_REMOVED, FlyPresentAction::Fail));
 }
+
+void testFlyWindowFrameRefScopeAndDeferredRelease() {
+    using pp::detail::FlyComRef;
+    using pp::detail::FlyFrameRefScope;
+    using pp::detail::FlyPresentAction;
+    using pp::detail::canPresentFrame;
+    using pp::detail::canReleaseFlyResources;
+    using pp::detail::shouldFlushFrameCleanup;
+
+    static_assert(std::is_same_v<decltype(canReleaseFlyResources(std::size_t{0u})), bool>,
+                  "pp::detail::canReleaseFlyResources must return bool");
+    static_assert(!std::is_copy_constructible_v<FlyFrameRefScope>,
+                  "pp::detail::FlyFrameRefScope must be non-copyable");
+    static_assert(!std::is_copy_assignable_v<FlyFrameRefScope>,
+                  "pp::detail::FlyFrameRefScope must be non-copy-assignable");
+
+    // canReleaseFlyResources is true strictly at zero depth.
+    PP_REQUIRE(canReleaseFlyResources(0u));
+    PP_REQUIRE(!canReleaseFlyResources(1u));
+    PP_REQUIRE(!canReleaseFlyResources(2u));
+    PP_REQUIRE(!canReleaseFlyResources((std::numeric_limits<std::size_t>::max)()));
+
+    // Nested FlyFrameRefScope tracks depth cleanly and blocks release until outermost exits.
+    {
+        std::size_t depth = 0u;
+        PP_REQUIRE(canReleaseFlyResources(depth));
+        {
+            FlyFrameRefScope outer(depth);
+            PP_REQUIRE(depth == 1u);
+            PP_REQUIRE(!canReleaseFlyResources(depth));
+            {
+                FlyFrameRefScope inner(depth);
+                PP_REQUIRE(depth == 2u);
+                PP_REQUIRE(!canReleaseFlyResources(depth));
+            }
+            PP_REQUIRE(depth == 1u);
+            PP_REQUIRE(!canReleaseFlyResources(depth));
+        }
+        PP_REQUIRE(depth == 0u);
+        PP_REQUIRE(canReleaseFlyResources(depth));
+    }
+
+    // Reentrant shutdown during a frame defers COM release until frame refs and scope drop,
+    // then teardown destroys RTV (id 2) strictly before swapchain (id 1).
+    {
+        std::array<int, 4> destroyLog{};
+        std::size_t destroyCount = 0u;
+        FakeComObject swapObj{1, 1, 0, 0, &destroyLog, &destroyCount};
+        FakeComObject rtvObj{2, 1, 0, 0, &destroyLog, &destroyCount};
+
+        FlyComRef<FakeComObject> hostSwapChain;
+        *hostSwapChain.put() = &swapObj;
+        FlyComRef<FakeComObject> hostRtv;
+        *hostRtv.put() = &rtvObj;
+
+        std::size_t activeDepth = 0u;
+        bool quitRequested = false;
+        auto tryReleaseHostResources = [&]() {
+            if (canReleaseFlyResources(activeDepth)) {
+                hostRtv.reset();
+                hostSwapChain.reset();
+            }
+        };
+
+        {
+            FlyFrameRefScope frameScope(activeDepth);
+            FlyComRef<FakeComObject> frameSwapChain =
+                FlyComRef<FakeComObject>::acquire(hostSwapChain.get());
+            FlyComRef<FakeComObject> frameRtv =
+                FlyComRef<FakeComObject>::acquire(hostRtv.get());
+
+            PP_REQUIRE(activeDepth == 1u && !canReleaseFlyResources(activeDepth));
+            PP_REQUIRE(swapObj.refs == 2 && rtvObj.refs == 2);
+            PP_REQUIRE(canPresentFrame(
+                quitRequested, true, hostSwapChain.get(), frameSwapChain.get(),
+                hostRtv.get(), frameRtv.get()));
+
+            // Simulate reentrant WM_CLOSE / WM_DESTROY during callback: release is deferred.
+            quitRequested = true;
+            tryReleaseHostResources();
+
+            PP_REQUIRE(hostSwapChain.get() == &swapObj && hostRtv.get() == &rtvObj);
+            PP_REQUIRE(swapObj.refs == 2 && rtvObj.refs == 2);
+            PP_REQUIRE(destroyCount == 0u);
+            PP_REQUIRE(!canPresentFrame(
+                quitRequested, true, hostSwapChain.get(), frameSwapChain.get(),
+                hostRtv.get(), frameRtv.get()));
+            PP_REQUIRE(shouldFlushFrameCleanup(false, false, S_OK, FlyPresentAction::Continue));
+        }
+
+        // Frame refs and scope have dropped; host shutdown can now release in COM order.
+        PP_REQUIRE(activeDepth == 0u && canReleaseFlyResources(activeDepth));
+        PP_REQUIRE(swapObj.refs == 1 && rtvObj.refs == 1);
+        PP_REQUIRE(swapObj.releases == 1 && rtvObj.releases == 1);
+        PP_REQUIRE(destroyCount == 0u);
+
+        tryReleaseHostResources();
+        PP_REQUIRE(!hostSwapChain && !hostRtv);
+        PP_REQUIRE(rtvObj.refs == 0 && swapObj.refs == 0);
+        PP_REQUIRE(rtvObj.releases == 2 && swapObj.releases == 2);
+        PP_REQUIRE(destroyCount == 2u);
+        PP_REQUIRE(destroyLog[0] == 2 && destroyLog[1] == 1);
+    }
+
+    // Callback exception unwinds nested FlyFrameRefScope and borrowed COM refs cleanly,
+    // returning depth to zero so subsequent shutdown releases RTV before swapchain.
+    {
+        std::array<int, 4> destroyLog{};
+        std::size_t destroyCount = 0u;
+        FakeComObject swapObj{1, 1, 0, 0, &destroyLog, &destroyCount};
+        FakeComObject rtvObj{2, 1, 0, 0, &destroyLog, &destroyCount};
+
+        FlyComRef<FakeComObject> hostSwapChain;
+        *hostSwapChain.put() = &swapObj;
+        FlyComRef<FakeComObject> hostRtv;
+        *hostRtv.put() = &rtvObj;
+
+        struct SimulatedCallbackError {};
+        std::size_t activeDepth = 0u;
+        bool caught = false;
+        auto throwingCallback = [&]() {
+            FlyFrameRefScope nestedScope(activeDepth);
+            PP_REQUIRE(activeDepth == 2u && !canReleaseFlyResources(activeDepth));
+            throw SimulatedCallbackError{};
+        };
+
+        try {
+            FlyFrameRefScope frameScope(activeDepth);
+            FlyComRef<FakeComObject> frameSwapChain =
+                FlyComRef<FakeComObject>::acquire(hostSwapChain.get());
+            FlyComRef<FakeComObject> frameRtv =
+                FlyComRef<FakeComObject>::acquire(hostRtv.get());
+            PP_REQUIRE(activeDepth == 1u && !canReleaseFlyResources(activeDepth));
+            PP_REQUIRE(swapObj.refs == 2 && rtvObj.refs == 2);
+            throwingCallback();
+        } catch (const SimulatedCallbackError&) {
+            caught = true;
+        }
+
+        PP_REQUIRE(caught);
+        PP_REQUIRE(activeDepth == 0u && canReleaseFlyResources(activeDepth));
+        PP_REQUIRE(swapObj.refs == 1 && rtvObj.refs == 1);
+        PP_REQUIRE(swapObj.releases == 1 && rtvObj.releases == 1);
+        PP_REQUIRE(destroyCount == 0u);
+        PP_REQUIRE(shouldFlushFrameCleanup(false, true, S_OK, FlyPresentAction::Continue));
+
+        if (canReleaseFlyResources(activeDepth)) {
+            hostRtv.reset();
+            hostSwapChain.reset();
+        }
+        PP_REQUIRE(rtvObj.refs == 0 && swapObj.refs == 0);
+        PP_REQUIRE(rtvObj.releases == 2 && swapObj.releases == 2);
+        PP_REQUIRE(destroyCount == 2u);
+        PP_REQUIRE(destroyLog[0] == 2 && destroyLog[1] == 1);
+    }
+}
+
+void testFlyWindowCanContinueFlyStartup() {
+    using pp::detail::canContinueFlyStartup;
+
+    static_assert(std::is_same_v<decltype(canContinueFlyStartup(false, true, true)), bool>,
+                  "pp::detail::canContinueFlyStartup must return bool");
+
+    // Full truth table for (quitRequested, sameWindow, windowAlive):
+    // true only when !quitRequested && sameWindow && windowAlive.
+    PP_REQUIRE(!canContinueFlyStartup(false, false, false));
+    PP_REQUIRE(!canContinueFlyStartup(false, false, true));
+    PP_REQUIRE(!canContinueFlyStartup(false, true, false));
+    PP_REQUIRE(canContinueFlyStartup(false, true, true));
+    PP_REQUIRE(!canContinueFlyStartup(true, false, false));
+    PP_REQUIRE(!canContinueFlyStartup(true, false, true));
+    PP_REQUIRE(!canContinueFlyStartup(true, true, false));
+    PP_REQUIRE(!canContinueFlyStartup(true, true, true));
+}
 #endif
 
 } // namespace
@@ -2370,6 +2544,8 @@ int main() {
         testFlyWindowOcclusionAndPresentClassification();
         testFlyWindowPumpFlyMessages();
         testFlyWindowShouldFlushFrameCleanup();
+        testFlyWindowFrameRefScopeAndDeferredRelease();
+        testFlyWindowCanContinueFlyStartup();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;

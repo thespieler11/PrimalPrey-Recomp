@@ -69,9 +69,9 @@ public:
     }
 
     void reset() noexcept {
-        if (ptr_) {
-            ptr_->Release();
+        if (T* ptr = ptr_) {
             ptr_ = nullptr;
+            ptr->Release();
         }
     }
 
@@ -208,6 +208,30 @@ inline bool canPresentFrame(bool quitRequested,
            liveSwapChain == frameSwapChain &&
            liveBackBufferRtv != nullptr &&
            liveBackBufferRtv == frameBackBufferRtv;
+}
+
+inline bool canContinueFlyStartup(bool quitRequested,
+                                  bool sameWindow,
+                                  bool windowAlive) noexcept {
+    return !quitRequested && sameWindow && windowAlive;
+}
+
+struct FlyFrameRefScope {
+    std::size_t& depth;
+
+    explicit FlyFrameRefScope(std::size_t& targetDepth) noexcept : depth(targetDepth) {
+        ++depth;
+    }
+    ~FlyFrameRefScope() noexcept {
+        --depth;
+    }
+
+    FlyFrameRefScope(const FlyFrameRefScope&) = delete;
+    FlyFrameRefScope& operator=(const FlyFrameRefScope&) = delete;
+};
+
+inline bool canReleaseFlyResources(std::size_t depth) noexcept {
+    return depth == 0u;
 }
 
 enum class FlyPresentStatus : std::uint8_t {
@@ -663,7 +687,11 @@ public:
             return false;
         }
 
-        context_ = context;
+        context_ = FlyComRef<ID3D11DeviceContext>::acquire(context);
+        if (!context_) {
+            teardown();
+            return false;
+        }
         width_ = width;
         height_ = height;
         hInstance_ = GetModuleHandleW(nullptr);
@@ -696,7 +724,7 @@ public:
 
         // No WS_VISIBLE / WS_EX_TOPMOST: window is shown via SetWindowPos(SWP_NOACTIVATE | SWP_SHOWWINDOW)
         // so it never activates or steals focus.
-        hwnd_ = CreateWindowExW(
+        const HWND createdHwnd = CreateWindowExW(
             kWindowExStyle,
             className_,
             L"Primal Prey / Free-Fly",
@@ -709,34 +737,53 @@ public:
             nullptr,
             hInstance_,
             this);
-        if (!hwnd_) {
+        auto failStartup = [&]() noexcept -> bool {
+            if (createdHwnd != nullptr && createdHwnd != hwnd_) {
+                releaseSwapChainResources();
+                destroyAndDetachWindow(createdHwnd);
+            }
             teardown();
             return false;
+        };
+        if (!canContinueStartup(createdHwnd)) {
+            return failStartup();
         }
 
-        if (!createSwapChainAndRtv(device)) {
-            teardown();
-            return false;
+        if (!createSwapChainAndRtv(device, createdHwnd) ||
+            !canContinueStartup(createdHwnd) ||
+            !context_ ||
+            !swapChain_ ||
+            !backBufferRtv_) {
+            return failStartup();
         }
 
-        if (!registerForegroundRawInput()) {
-            teardown();
-            return false;
+        if (!registerForegroundRawInput(createdHwnd) ||
+            !canContinueStartup(createdHwnd) ||
+            !context_ ||
+            !swapChain_ ||
+            !backBufferRtv_) {
+            return failStartup();
         }
 
         // Show without activating or stealing focus from the user's current foreground window.
         // Use SetWindowPos rather than ShowWindow(..., SW_SHOWNOACTIVATE) because Windows
         // overrides the first ShowWindow() call in a process with STARTUPINFO::wShowWindow
         // (typically SW_SHOWNORMAL), which would activate the window and steal focus.
-        SetWindowPos(
-            hwnd_,
-            nullptr,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
-                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (!SetWindowPos(
+                createdHwnd,
+                nullptr,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW) ||
+            !canContinueStartup(createdHwnd) ||
+            !context_ ||
+            !swapChain_ ||
+            !backBufferRtv_) {
+            return failStartup();
+        }
         return true;
     }
 
@@ -759,7 +806,7 @@ public:
         };
 
         auto isHostAlive = [&]() noexcept {
-            return !quitRequested_ && hwnd_ != nullptr && context_ != nullptr &&
+            return !quitRequested_ && hwnd_ != nullptr && context_ &&
                    swapChain_ && backBufferRtv_;
         };
 
@@ -868,38 +915,47 @@ public:
                 HRESULT testHr = S_OK;
                 bool probeStillValid = false;
                 {
-                    FrameRefScope probeRefScope{activeFrameRefDepth_};
+                    FlyFrameRefScope probeRefScope{activeFrameRefDepth_};
+                    FlyComRef<ID3D11DeviceContext> probeContext =
+                        FlyComRef<ID3D11DeviceContext>::acquire(context_.get());
                     FlyComRef<IDXGISwapChain> probeSwapChain =
                         FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
                     FlyComRef<ID3D11RenderTargetView> probeRtv =
                         FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
-                    if (!canPresentFrame(quitRequested_,
+                    if (!probeContext ||
+                        context_.get() != probeContext.get() ||
+                        !canPresentFrame(quitRequested_,
                                          hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
                                          swapChain_.get(),
                                          probeSwapChain.get(),
                                          backBufferRtv_.get(),
                                          probeRtv.get())) {
                         probeRtv.reset();
-                        if (context_) {
-                            context_->Flush();
+                        if (probeContext) {
+                            probeContext->Flush();
                         }
                         probeSwapChain.reset();
+                        probeContext.reset();
                         break;
                     }
 
                     testHr = probeSwapChain->Present(0u, DXGI_PRESENT_TEST);
-                    probeStillValid = canPresentFrame(
-                        quitRequested_,
-                        hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
-                        swapChain_.get(),
-                        probeSwapChain.get(),
-                        backBufferRtv_.get(),
-                        probeRtv.get());
+                    probeStillValid =
+                        context_.get() != nullptr &&
+                        context_.get() == probeContext.get() &&
+                        canPresentFrame(
+                            quitRequested_,
+                            hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                            swapChain_.get(),
+                            probeSwapChain.get(),
+                            backBufferRtv_.get(),
+                            probeRtv.get());
                     probeRtv.reset();
-                    if (!probeStillValid && context_) {
-                        context_->Flush();
+                    if (!probeStillValid && probeContext) {
+                        probeContext->Flush();
                     }
                     probeSwapChain.reset();
+                    probeContext.reset();
                 }
 
                 if (!probeStillValid) {
@@ -931,20 +987,25 @@ public:
             stepFly(pose, frameInput, static_cast<float>(dt));
 
             // Hold local COM references through callback and Present so synchronous close/destroy
-            // during callback cannot release borrowed swapchain/RTV pointers out from under us.
-            // Track active frame-ref depth so reentrant WM_CLOSE defers swapchain release and
-            // DestroyWindow until local refs are released and host teardown runs.
-            FrameRefScope frameRefScope{activeFrameRefDepth_};
+            // during callback cannot release borrowed context/swapchain/RTV pointers out from
+            // under us. Track active frame-ref depth so reentrant WM_CLOSE/WM_DESTROY defers
+            // swapchain release and DestroyWindow until local refs are released and host teardown
+            // runs.
+            FlyFrameRefScope frameRefScope{activeFrameRefDepth_};
+            FlyComRef<ID3D11DeviceContext> frameContext =
+                FlyComRef<ID3D11DeviceContext>::acquire(context_.get());
             FlyComRef<IDXGISwapChain> frameSwapChain =
                 FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
             FlyComRef<ID3D11RenderTargetView> frameRtv =
                 FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
-            if (!frameSwapChain || !frameRtv) {
+            if (!frameContext || !frameSwapChain || !frameRtv) {
                 break;
             }
 
             auto isFrameStillValid = [&]() noexcept {
-                return canPresentFrame(quitRequested_,
+                return context_.get() != nullptr &&
+                       context_.get() == frameContext.get() &&
+                       canPresentFrame(quitRequested_,
                                        hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
                                        swapChain_.get(),
                                        frameSwapChain.get(),
@@ -953,17 +1014,18 @@ public:
             };
 
             auto releaseFrameRefs = [&](bool flushContext) noexcept {
-                if (context_) {
-                    context_->OMSetRenderTargets(0u, nullptr, nullptr);
+                if (frameContext) {
+                    frameContext->OMSetRenderTargets(0u, nullptr, nullptr);
                 }
                 const bool needFlush = flushContext || !isFrameStillValid();
                 frameRtv.reset();
-                if (needFlush && context_) {
-                    context_->Flush();
+                if (needFlush && frameContext) {
+                    frameContext->Flush();
                 }
                 frameSwapChain.reset();
+                frameContext.reset();
             };
-            // Always unbind OM and release local COM refs in order (RTV before swapchain) on
+            // Always unbind OM and release local COM refs in order (RTV, swapchain, context) on
             // scope exit. Flush the immediate context on exceptions, early exits, occlusion
             // transitions, or teardown/invalidation, but avoid a redundant Flush after a
             // successful ordinary Present while the host swapchain/RTV remain valid.
@@ -980,7 +1042,7 @@ public:
             }
 
             ID3D11RenderTargetView* rtv = frameRtv.get();
-            context_->OMSetRenderTargets(1u, &rtv, nullptr);
+            frameContext->OMSetRenderTargets(1u, &rtv, nullptr);
             D3D11_VIEWPORT viewport{};
             viewport.TopLeftX = 0.f;
             viewport.TopLeftY = 0.f;
@@ -988,7 +1050,7 @@ public:
             viewport.Height = static_cast<float>(height_);
             viewport.MinDepth = 0.f;
             viewport.MaxDepth = 1.f;
-            context_->RSSetViewports(1u, &viewport);
+            frameContext->RSSetViewports(1u, &viewport);
 
             callback(static_cast<const FlyPose&>(pose), rtv);
 
@@ -1033,36 +1095,49 @@ public:
         loseFocusAndResetInput();
         unregisterRawInput();
         releaseSwapChainResources();
-        context_ = nullptr;
 
         if (hwnd_) {
             HWND target = hwnd_;
             hwnd_ = nullptr;
-            DestroyWindow(target);
+            destroyAndDetachWindow(target);
         }
         if (classRegistered_) {
             UnregisterClassW(className_, hInstance_);
             classRegistered_ = false;
         }
+        context_.reset();
+        width_ = 0u;
+        height_ = 0u;
         rawInputBuffer_.clear();
         wasMinimized_ = false;
         quitRequested_ = false;
     }
 
 private:
-    struct FrameRefScope {
-        std::size_t& depth;
+    bool canContinueStartup(HWND expectedHwnd) const noexcept {
+        return canContinueFlyStartup(
+            quitRequested_,
+            expectedHwnd != nullptr && hwnd_ == expectedHwnd,
+            expectedHwnd != nullptr && IsWindow(expectedHwnd) != FALSE);
+    }
 
-        explicit FrameRefScope(std::size_t& targetDepth) noexcept : depth(targetDepth) {
-            ++depth;
+    void detachWindowUserData(HWND target) noexcept {
+        if (target &&
+            IsWindow(target) &&
+            GetWindowLongPtrW(target, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(this)) {
+            SetWindowLongPtrW(target, GWLP_USERDATA, 0);
         }
-        ~FrameRefScope() noexcept {
-            --depth;
-        }
+    }
 
-        FrameRefScope(const FrameRefScope&) = delete;
-        FrameRefScope& operator=(const FrameRefScope&) = delete;
-    };
+    void destroyAndDetachWindow(HWND target) noexcept {
+        if (!target) {
+            return;
+        }
+        if (IsWindow(target)) {
+            DestroyWindow(target);
+            detachWindowUserData(target);
+        }
+    }
 
     void releaseSwapChainResources() noexcept {
         const bool hadResources = static_cast<bool>(backBufferRtv_) || static_cast<bool>(swapChain_);
@@ -1075,7 +1150,16 @@ private:
         }
         swapChain_.reset();
     }
-    bool createSwapChainAndRtv(ID3D11Device* device) noexcept {
+
+    bool createSwapChainAndRtv(ID3D11Device* device, HWND targetHwnd) noexcept {
+        if (!canContinueStartup(targetHwnd)) {
+            return false;
+        }
+
+        // Defer reentrant WM_CLOSE/WM_DESTROY DestroyWindow and keep COM ownership local
+        // until all startup calls succeed and the window is still live and unclosed.
+        FlyFrameRefScope startupRefScope{activeFrameRefDepth_};
+
         FlyComRef<IDXGIDevice> dxgiDevice;
         if (FAILED(device->QueryInterface(
                 __uuidof(IDXGIDevice),
@@ -1097,41 +1181,58 @@ private:
             return false;
         }
 
-        FlyComRef<IDXGIFactory2> factory2;
-        if (SUCCEEDED(factory->QueryInterface(
-                __uuidof(IDXGIFactory2),
-                reinterpret_cast<void**>(factory2.put()))) &&
-            factory2) {
-            DXGI_SWAP_CHAIN_DESC1 desc1{};
-            desc1.Width = width_;
-            desc1.Height = height_;
-            desc1.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-            desc1.Stereo = FALSE;
-            desc1.SampleDesc.Count = 1u;
-            desc1.SampleDesc.Quality = 0u;
-            desc1.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-            desc1.BufferCount = 2u;
-            desc1.Scaling = DXGI_SCALING_STRETCH;
-            desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-            desc1.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-            desc1.Flags = 0u;
+        if (!canContinueStartup(targetHwnd)) {
+            return false;
+        }
 
-            FlyComRef<IDXGISwapChain1> swapChain1;
-            HRESULT hr = factory2->CreateSwapChainForHwnd(
-                device, hwnd_, &desc1, nullptr, nullptr, swapChain1.put());
-            if (FAILED(hr)) {
-                desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-                hr = factory2->CreateSwapChainForHwnd(
-                    device, hwnd_, &desc1, nullptr, nullptr, swapChain1.put());
-            }
-            if (SUCCEEDED(hr) && swapChain1) {
-                swapChain1->QueryInterface(
-                    __uuidof(IDXGISwapChain),
-                    reinterpret_cast<void**>(swapChain_.put()));
+        FlyComRef<IDXGISwapChain> localSwapChain;
+        {
+            FlyComRef<IDXGIFactory2> factory2;
+            if (SUCCEEDED(factory->QueryInterface(
+                    __uuidof(IDXGIFactory2),
+                    reinterpret_cast<void**>(factory2.put()))) &&
+                factory2) {
+                DXGI_SWAP_CHAIN_DESC1 desc1{};
+                desc1.Width = width_;
+                desc1.Height = height_;
+                desc1.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                desc1.Stereo = FALSE;
+                desc1.SampleDesc.Count = 1u;
+                desc1.SampleDesc.Quality = 0u;
+                desc1.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+                desc1.BufferCount = 2u;
+                desc1.Scaling = DXGI_SCALING_STRETCH;
+                desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+                desc1.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+                desc1.Flags = 0u;
+
+                FlyComRef<IDXGISwapChain1> swapChain1;
+                HRESULT hr = factory2->CreateSwapChainForHwnd(
+                    device, targetHwnd, &desc1, nullptr, nullptr, swapChain1.put());
+                if (!canContinueStartup(targetHwnd)) {
+                    return false;
+                }
+                if (FAILED(hr)) {
+                    desc1.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+                    hr = factory2->CreateSwapChainForHwnd(
+                        device, targetHwnd, &desc1, nullptr, nullptr, swapChain1.put());
+                    if (!canContinueStartup(targetHwnd)) {
+                        return false;
+                    }
+                }
+                if (SUCCEEDED(hr) && swapChain1) {
+                    swapChain1->QueryInterface(
+                        __uuidof(IDXGISwapChain),
+                        reinterpret_cast<void**>(localSwapChain.put()));
+                }
             }
         }
 
-        if (!swapChain_) {
+        if (!canContinueStartup(targetHwnd)) {
+            return false;
+        }
+
+        if (!localSwapChain) {
             DXGI_SWAP_CHAIN_DESC desc{};
             desc.BufferDesc.Width = width_;
             desc.BufferDesc.Height = height_;
@@ -1140,60 +1241,81 @@ private:
             desc.SampleDesc.Quality = 0u;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             desc.BufferCount = 2u;
-            desc.OutputWindow = hwnd_;
+            desc.OutputWindow = targetHwnd;
             desc.Windowed = TRUE;
             desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
             desc.Flags = 0u;
 
-            if (FAILED(factory->CreateSwapChain(device, &desc, swapChain_.put())) || !swapChain_) {
+            if (FAILED(factory->CreateSwapChain(
+                    device, &desc, localSwapChain.put())) ||
+                !localSwapChain ||
+                !canContinueStartup(targetHwnd)) {
                 return false;
             }
         }
 
         // Disable DXGI Alt+Enter fullscreen toggle and automatic window state changes.
-        FlyComRef<IDXGIFactory> swapChainFactory;
-        if (SUCCEEDED(swapChain_->GetParent(
-                __uuidof(IDXGIFactory),
-                reinterpret_cast<void**>(swapChainFactory.put()))) &&
-            swapChainFactory) {
-            swapChainFactory->MakeWindowAssociation(
-                hwnd_, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
-        } else {
-            factory->MakeWindowAssociation(
-                hwnd_, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+        {
+            FlyComRef<IDXGIFactory> swapChainFactory;
+            if (SUCCEEDED(localSwapChain->GetParent(
+                    __uuidof(IDXGIFactory),
+                    reinterpret_cast<void**>(swapChainFactory.put()))) &&
+                swapChainFactory) {
+                swapChainFactory->MakeWindowAssociation(
+                    targetHwnd, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+            } else {
+                factory->MakeWindowAssociation(
+                    targetHwnd, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER);
+            }
         }
-
-        FlyComRef<ID3D11Texture2D> backBuffer;
-        if (FAILED(swapChain_->GetBuffer(
-                0u,
-                __uuidof(ID3D11Texture2D),
-                reinterpret_cast<void**>(backBuffer.put()))) ||
-            !backBuffer) {
+        if (!canContinueStartup(targetHwnd)) {
             return false;
         }
 
-        if (FAILED(device->CreateRenderTargetView(
-                backBuffer.get(), nullptr, backBufferRtv_.put())) ||
-            !backBufferRtv_) {
+        FlyComRef<ID3D11RenderTargetView> localRtv;
+        {
+            FlyComRef<ID3D11Texture2D> backBuffer;
+            if (FAILED(localSwapChain->GetBuffer(
+                    0u,
+                    __uuidof(ID3D11Texture2D),
+                    reinterpret_cast<void**>(backBuffer.put()))) ||
+                !backBuffer ||
+                !canContinueStartup(targetHwnd)) {
+                return false;
+            }
+
+            if (FAILED(device->CreateRenderTargetView(
+                    backBuffer.get(), nullptr, localRtv.put())) ||
+                !localRtv) {
+                return false;
+            }
+        }
+
+        if (!canContinueStartup(targetHwnd)) {
             return false;
         }
 
+        swapChain_ = std::move(localSwapChain);
+        backBufferRtv_ = std::move(localRtv);
         return true;
     }
 
-    bool registerForegroundRawInput() noexcept {
+    bool registerForegroundRawInput(HWND targetHwnd) noexcept {
+        if (!canContinueStartup(targetHwnd)) {
+            return false;
+        }
         // Foreground-only raw mouse and raw keyboard: explicitly NO RIDEV_INPUTSINK,
         // NO RIDEV_NOLEGACY, and NO global input hooks.
         RAWINPUTDEVICE devices[2]{};
         devices[0].usUsagePage = 0x01u;
         devices[0].usUsage = 0x02u; // HID Generic Desktop: Mouse
         devices[0].dwFlags = 0u;
-        devices[0].hwndTarget = hwnd_;
+        devices[0].hwndTarget = targetHwnd;
 
         devices[1].usUsagePage = 0x01u;
         devices[1].usUsage = 0x06u; // HID Generic Desktop: Keyboard
         devices[1].dwFlags = 0u;
-        devices[1].hwndTarget = hwnd_;
+        devices[1].hwndTarget = targetHwnd;
 
         if (!RegisterRawInputDevices(devices, 2u, sizeof(RAWINPUTDEVICE))) {
             return false;
@@ -1667,10 +1789,11 @@ private:
                 occlusion_.reset();
                 loseFocusAndResetInput();
                 unregisterRawInput();
-                if (activeFrameRefDepth_ == 0u) {
+                if (canReleaseFlyResources(activeFrameRefDepth_)) {
                     releaseSwapChainResources();
                     if (hwnd_ == hwnd) {
-                        DestroyWindow(hwnd);
+                        hwnd_ = nullptr;
+                        destroyAndDetachWindow(hwnd);
                     }
                 }
                 return 0;
@@ -1680,7 +1803,7 @@ private:
                 occlusion_.reset();
                 loseFocusAndResetInput();
                 unregisterRawInput();
-                if (activeFrameRefDepth_ == 0u) {
+                if (canReleaseFlyResources(activeFrameRefDepth_)) {
                     releaseSwapChainResources();
                 }
                 return 0;
@@ -1705,7 +1828,7 @@ private:
         auto* self = reinterpret_cast<FlyWindowHost*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (msg == WM_NCDESTROY) {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            if (self) {
+            if (self && self->hwnd_ == hwnd) {
                 self->hwnd_ = nullptr;
             }
             return DefWindowProcW(hwnd, msg, wParam, lParam);
@@ -1723,7 +1846,7 @@ private:
     HWND hwnd_ = nullptr;
     bool rawInputRegistered_ = false;
 
-    ID3D11DeviceContext* context_ = nullptr;
+    FlyComRef<ID3D11DeviceContext> context_;
     unsigned width_ = 0u;
     unsigned height_ = 0u;
     FlyComRef<IDXGISwapChain> swapChain_;
