@@ -24,7 +24,9 @@ namespace pp::ui {
 // Binary / string citations (_local_disasm/strings_gameplay.txt):
 //   0x005F11EC  "deletehunterconfirm"
 //   0x005F1200  "layout h create_hunter screens.scr:confirmdeletehunter"
+//   0x005F4E90  "last_mission"
 //   0x005F4EA0  "last_hunter"
+//   0x005F8950  "last_mission"
 class MenuController {
 public:
     MenuController(const profile::SandboxProfileStore& store,
@@ -501,8 +503,13 @@ public:
             cancelDeleteHunter();
             return TransitionResult::success();
         }
-        if (actionId == "select_contract" && cur == ScreenId::ContractSelect) {
-            return selectContract(payload);
+        if (cur == ScreenId::ContractSelect) {
+            if (actionId == "select_contract") {
+                return selectContract(payload);
+            }
+            if (actionId == "save_last_mission") {
+                return saveLastMission(payload);
+            }
         }
         if (cur == ScreenId::LoadoutStore) {
             if (actionId == "buy_weapon") {

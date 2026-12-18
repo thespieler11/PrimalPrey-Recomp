@@ -6019,6 +6019,74 @@ void testLoadoutStoreDispatchActions() {
                 "ld: dispatched loadout mutations persisted");
 }
 
+void testSaveLastMissionDispatchAction() {
+    using namespace pp::ui;
+
+    CareerCatalog catalog;
+    ContractEntry c1;
+    c1.objectName = "Mission11";
+    c1.displayName = "First Hunt";
+    c1.requiredBaseEpisode = 1;
+    c1.requiredSubEpisode = 1;
+    c1.mapName = "Zone1";
+    c1.rewardCredits = 100;
+    catalog.contracts.push_back(c1);
+
+    ScopedTempDir tmp("save_last_mission_dispatch");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    // Must not fire outside ContractSelect.
+    const auto mainRes = ctrl.dispatchAction("save_last_mission", "Mission11");
+    pp::require(!mainRes.ok &&
+                    mainRes.error.find("unknown action") != std::string::npos,
+                "slm: rejected on MainMenu");
+
+    pp::require(ctrl.createHunter("MissionDispatchHunter").ok, "slm: createHunter");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "slm: to ContractSelect");
+
+    // Persist mission name via dispatchAction with single trace entry.
+    const std::size_t beforeSave = trace.entries().size();
+    const auto saveRes = ctrl.dispatchAction("save_last_mission", "Mission11");
+    pp::require(saveRes.ok, "slm: save_last_mission succeeded");
+    pp::require(trace.entries().size() == beforeSave + 1u &&
+                    trace.entries().back().actionId == "save_last_mission" &&
+                    trace.entries().back().payload == "Mission11" &&
+                    trace.entries().back().ok,
+                "slm: single save_last_mission trace recorded");
+    pp::require(ctrl.loadLastMission() == "Mission11", "slm: loadLastMission matches");
+    pp::require(ctrl.lastStatusMessage() == "Saved last mission Mission11",
+                "slm: status updated on save");
+
+    // Whitespace-only payload clears last_mission.
+    const std::size_t beforeClear = trace.entries().size();
+    const auto clearRes = ctrl.dispatchAction("save_last_mission", "   \t  ");
+    pp::require(clearRes.ok, "slm: whitespace clear succeeded");
+    pp::require(trace.entries().size() == beforeClear + 1u &&
+                    trace.entries().back().actionId == "save_last_mission" &&
+                    trace.entries().back().payload.empty() &&
+                    trace.entries().back().ok,
+                "slm: whitespace clear records normalized empty payload");
+    pp::require(ctrl.loadLastMission().empty(), "slm: loadLastMission cleared");
+    pp::require(ctrl.lastStatusMessage() == "Cleared last mission",
+                "slm: status updated on clear");
+
+    // Corrupt config.cfg propagates failure, syncs status, and records failed trace.
+    const auto cfgPath = root.resolveChild(pp::profile::kConfigFileName);
+    root.writeTextFileAtomic(cfgPath, "set last_mission\n");
+    const std::size_t beforeFail = trace.entries().size();
+    const auto failRes = ctrl.dispatchAction("save_last_mission", "Mission11");
+    pp::require(!failRes.ok, "slm: corrupt config.cfg fails");
+    pp::require(ctrl.lastStatusMessage() == failRes.error, "slm: status synced on failure");
+    pp::require(trace.entries().size() == beforeFail + 1u &&
+                    trace.entries().back().actionId == "save_last_mission" &&
+                    !trace.entries().back().ok,
+                "slm: failed save_last_mission traced");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6082,6 +6150,7 @@ int main(int argc, char** argv) {
         testLoadoutEquipmentCapEnforcement();
         testMultiWeaponLoadoutSlots();
         testLoadoutStoreDispatchActions();
+        testSaveLastMissionDispatchAction();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
