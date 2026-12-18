@@ -114,4 +114,92 @@ std::vector<CuePlayResult> HudAudioDispatcher::dispatch(IAudioBackend& backend,
     return results;
 }
 
+namespace {
+
+CuePlayResult playCueOrStem(IAudioBackend& backend,
+                            const AudioBank& bank,
+                            AudioCueTable& cues,
+                            const std::string& stem,
+                            AudioCueCategory fallbackCategory,
+                            const ListenerState& listener,
+                            const SpatialSoundParams& params) {
+    CuePlayResult res;
+    if (!stem.empty()) {
+        res = playCueAt(backend, bank, cues, stem, listener, params);
+        if (!res.ok()) {
+            if (const AudioClip* clip = bank.findClip(stem)) {
+                res.gains = computeSpatialGains(listener, params);
+                res.handle = backend.play(*clip, params);
+                if (res.ok()) {
+                    res.stem = clip->stem;
+                }
+            }
+        }
+    }
+    if (!res.ok() && fallbackCategory != AudioCueCategory::Unknown) {
+        res = playCategoryAt(backend, bank, fallbackCategory, 0, listener, params);
+    }
+    return res;
+}
+
+} // namespace
+
+std::vector<CuePlayResult> dispatchCallBoxEvents(
+    IAudioBackend& backend,
+    const AudioBank& bank,
+    AudioCueTable& cues,
+    const std::vector<pp::hud::CallBoxAudioEvent>& events,
+    const ListenerState& listener,
+    VoiceHandle& activeLoopVoice,
+    float gainScale) {
+    std::vector<CuePlayResult> results;
+    results.reserve(events.size());
+    const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
+
+    for (const auto& ev : events) {
+        switch (ev.kind) {
+            case pp::hud::CallBoxAudioEventKind::Switch: {
+                SpatialSoundParams params = makeNonPositionalParams(listener.position, 0.75f * clampedScale);
+                CuePlayResult res = playCueOrStem(
+                    backend, bank, cues, ev.stem, AudioCueCategory::UiClick, listener, params);
+                results.push_back(std::move(res));
+                break;
+            }
+            case pp::hud::CallBoxAudioEventKind::LoopStart: {
+                if (activeLoopVoice != kInvalidVoice) {
+                    backend.stop(activeLoopVoice);
+                    activeLoopVoice = kInvalidVoice;
+                }
+                SpatialSoundParams params = makeNonPositionalParams(listener.position, 0.6f * clampedScale);
+                params.loop = true;
+                CuePlayResult res = playCueOrStem(
+                    backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
+                if (res.ok()) {
+                    activeLoopVoice = res.handle;
+                }
+                results.push_back(std::move(res));
+                break;
+            }
+            case pp::hud::CallBoxAudioEventKind::LoopStop: {
+                if (activeLoopVoice != kInvalidVoice) {
+                    backend.stop(activeLoopVoice);
+                    activeLoopVoice = kInvalidVoice;
+                }
+                break;
+            }
+            case pp::hud::CallBoxAudioEventKind::Roar: {
+                SpatialSoundParams params = makeNonPositionalParams(listener.position, 1.0f * clampedScale);
+                if (ev.lureRangeMeters > 0.0f) {
+                    params.maxDistance = ev.lureRangeMeters;
+                }
+                CuePlayResult res = playCueOrStem(
+                    backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
+                results.push_back(std::move(res));
+                break;
+            }
+        }
+    }
+    return results;
+}
+
 } // namespace pp::audio

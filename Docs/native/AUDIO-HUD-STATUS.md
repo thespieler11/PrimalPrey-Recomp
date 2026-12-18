@@ -345,3 +345,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2141` (`Run-AudioHud.ps1 -Action build -Num 2141`): built `PreyAudioHudTests.exe` (Release x64) cleanly in `1.67s` with 0 errors and 0 warnings.
 - Filtered CTest `2142` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
 - Full CTest `2143` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `21.23 sec`). The 8 failures are unrelated Python oracle scripts failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).
+
+## Implemented (Turn 17)
+
+### 1. CallBox Audio Bridge (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `pp::audio::dispatchCallBoxEvents()` bridging `pp::hud::CallBoxAudioEvent` (`Switch`, `LoopStart`, `LoopStop`, `Roar`) directly into `IAudioBackend` / `AudioBank` / `AudioCueTable` with cue-then-stem fallback (and `UiClick` fallback for `Switch`).
+- Tracks the active looping voice handle so `LoopStop` (and repeated `LoopStart`) cleanly stops the prior callbox loop voice without leaking voices.
+- Wired `SoundRuntime::dispatchCallBox(pp::hud::CallBoxState&)`, `SoundRuntime::dispatchCallBoxEvents()`, `SoundRuntime::stopCallBoxLoop()`, `SoundRuntime::activeCallBoxLoop()`, and `SoundRuntimeStats::dispatchedCallBoxEvents` (`cb_ev` in `formatSoundStatus()`), applying `AreaLimitations::soundPct` scaling and stopping any active loop voice on `SoundRuntime::reset()`.
+- Keeps `Native/hud/` free of `Native/audio/` header dependencies.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testCallBoxAudioBridge()` verifying `callbox-changecall-switch` playback with `AreaLimitations` scaling (`soundPct = 50`), `LoopStart` + `as-trex-roar` playback, active loop voice tracking, `LoopStop` termination, repeated `LoopStart` replacement without leaking voices, `cb_ev=` reporting in `formatSoundStatus()`, and `SoundRuntime::reset()` cleanup.
+
+## Verification (Turn 17)
+- Build `2153` (`Run-AudioHud.ps1 -Action build -Num 2153`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.5s` with 0 errors and 0 warnings (after fixing `testCallBoxAudioBridge()` expectations in `2151`/`2152` for non-positional gain and lowercased `AudioBank` stem normalization).
+- Filtered CTest `2154` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.13s).
+- Full CTest `2155` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.95 sec`). The 8 failures are unrelated Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).

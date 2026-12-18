@@ -18,6 +18,7 @@ namespace pp::audio {
 struct SoundRuntimeStats {
     std::size_t updateCalls = 0;
     std::size_t dispatchedHudEvents = 0;
+    std::size_t dispatchedCallBoxEvents = 0;
     std::size_t firedScheduledEvents = 0;
     std::size_t playedDinoCues = 0;
     std::size_t playedProjectileImpacts = 0;
@@ -115,6 +116,14 @@ public:
                                const SpatialSoundParams& params,
                                std::size_t fallbackVariantIndex = 0);
 
+    // Drain and dispatch SDECallBox audio events (Switch, LoopStart, LoopStop, Roar)
+    // through backend_ with current AreaLimitations soundPct scaling.
+    std::vector<CuePlayResult> dispatchCallBox(pp::hud::CallBoxState& callBox);
+    std::vector<CuePlayResult> dispatchCallBoxEvents(
+        const std::vector<pp::hud::CallBoxAudioEvent>& events);
+    void stopCallBoxLoop() noexcept;
+    VoiceHandle activeCallBoxLoop() const noexcept { return callBoxLoopVoice_; }
+
     void reset() noexcept;
 
     IAudioBackend& backend() noexcept { return backend_; }
@@ -151,6 +160,7 @@ private:
     HudAudioDispatcher hudDispatcher_;
     ScheduledSoundQueue scheduler_;
     std::vector<AmbientEmitter> emitters_;
+    VoiceHandle callBoxLoopVoice_ = kInvalidVoice;
     ListenerState listener_{};
     pp::hud::AreaLimitations areaLimits_{};
     SoundRuntimeStats stats_{};

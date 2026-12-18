@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/audio_mixer.hpp"
+#include "hud/hud_callbox.hpp"
 #include "hud/hud_layout.hpp"
 
 #include <string>
@@ -54,5 +55,19 @@ private:
     bool hasPrevious_ = false;
     pp::hud::HudSnapshot previous_{};
 };
+
+// Dispatch queued CallBoxAudioEvent entries (Switch / LoopStart / LoopStop / Roar)
+// through an IAudioBackend using cue lookup with AudioBank stem fallback.
+// Tracks the active callbox loop voice handle in `activeLoopVoice` so LoopStop
+// (and repeated LoopStart) cleanly stops the previous looping voice.
+// `gainScale` allows callers (such as SoundRuntime) to apply AreaLimitations scaling.
+std::vector<CuePlayResult> dispatchCallBoxEvents(
+    IAudioBackend& backend,
+    const AudioBank& bank,
+    AudioCueTable& cues,
+    const std::vector<pp::hud::CallBoxAudioEvent>& events,
+    const ListenerState& listener,
+    VoiceHandle& activeLoopVoice,
+    float gainScale = 1.0f);
 
 } // namespace pp::audio

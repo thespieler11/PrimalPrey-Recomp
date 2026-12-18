@@ -1908,6 +1908,88 @@ void testHudCallBox() {
     check(!cb.executeCommand("callbox bogus"), "invalid callbox command returns false");
 }
 
+void testCallBoxAudioBridge() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime runtime(mixer);
+    runtime.bank().addClip(makeConstClip(kCallBoxSwitchSoundStem, 22050, 128, 8000));
+    runtime.bank().addClip(makeConstClip(kCallBoxLoopSoundStem, 22050, 256, 6000));
+    runtime.bank().addClip(makeConstClip("As-TRex-roar", 22050, 512, 12000));
+    runtime.bank().addClip(makeConstClip("As-Quetzalcoatlus-roar", 22050, 512, 12000));
+    runtime.populateDefaultCues();
+
+    HudSnapshot snap;
+    snap.areaLimitations.valid = true;
+    snap.areaLimitations.soundPct = 50.0f;
+    runtime.update(snap, 0.016);
+
+    CallBoxState cb;
+    cb.setTargets(makeDefaultCallBoxTargets());
+    cb.setCallDurationSec(2.0);
+    cb.equip();
+
+    // Switch event dispatches callbox-changecall-switch scaled by AreaLimitations.
+    check(cb.selectByName("TRex"), "callbox bridge selects TRex");
+    auto res = runtime.dispatchCallBox(cb);
+    check(res.size() == 1 && res[0].ok() && res[0].stem == kCallBoxSwitchSoundStem,
+          "dispatchCallBox plays callbox-changecall-switch");
+    check(near(res[0].gains.leftGain, 0.75f * 0.5f, 1e-3f) &&
+              near(res[0].gains.rightGain, 0.75f * 0.5f, 1e-3f),
+          "dispatchCallBox applies AreaLimitations soundPct scaling");
+    check(runtime.activeCallBoxLoop() == kInvalidVoice,
+          "Switch event does not set activeCallBoxLoop");
+
+    // triggerCall dispatches LoopStart + Roar.
+    check(cb.triggerCall(), "callbox bridge triggerCall");
+    res = runtime.dispatchCallBox(cb);
+    check(res.size() == 2 && res[0].ok() && res[0].stem == kCallBoxLoopSoundStem &&
+              res[1].ok() && res[1].stem == "as-trex-roar",
+          "dispatchCallBox plays callbox-loop and As-TRex-roar");
+    const VoiceHandle firstLoop = runtime.activeCallBoxLoop();
+    check(firstLoop != kInvalidVoice && mixer.isPlaying(firstLoop),
+          "activeCallBoxLoop tracks playing loop voice");
+    check(runtime.stats().dispatchedCallBoxEvents == 3,
+          "SoundRuntime counts dispatched callbox events");
+
+    // Calling stopCall() emits LoopStop and terminates the looping voice.
+    check(cb.stopCall(), "callbox bridge stopCall");
+    res = runtime.dispatchCallBox(cb);
+    check(res.empty(), "LoopStop does not append a play result");
+    check(runtime.activeCallBoxLoop() == kInvalidVoice && !mixer.isPlaying(firstLoop),
+          "LoopStop stops active callbox loop voice");
+
+    // Repeated LoopStart without LoopStop replaces the previous loop voice cleanly.
+    VoiceHandle loopVoice = kInvalidVoice;
+    std::vector<CallBoxAudioEvent> doubleStart = {
+        {CallBoxAudioEventKind::LoopStart, kCallBoxLoopSoundStem, "TRex", true, 150.0f},
+        {CallBoxAudioEventKind::LoopStart, kCallBoxLoopSoundStem, "TRex", true, 150.0f},
+    };
+    const auto dblRes = dispatchCallBoxEvents(
+        mixer, runtime.bank(), runtime.cues(), doubleStart, runtime.listener(), loopVoice, 1.0f);
+    check(dblRes.size() == 2 && dblRes[0].ok() && dblRes[1].ok() &&
+              !mixer.isPlaying(dblRes[0].handle) && mixer.isPlaying(dblRes[1].handle) &&
+              loopVoice == dblRes[1].handle,
+          "repeated LoopStart stops previous loop voice before starting new one");
+    mixer.stop(loopVoice);
+
+    // Status line includes cb_ev counter.
+    check(runtime.formatSoundStatus().find("cb_ev=3") != std::string::npos,
+          "formatSoundStatus reports cb_ev count");
+
+    // Reset stops any active callbox loop and clears stats.
+    check(cb.triggerCall(), "callbox bridge re-trigger before reset");
+    runtime.dispatchCallBox(cb);
+    const VoiceHandle loopBeforeReset = runtime.activeCallBoxLoop();
+    check(loopBeforeReset != kInvalidVoice && mixer.isPlaying(loopBeforeReset),
+          "loop voice active before SoundRuntime::reset");
+    runtime.reset();
+    check(runtime.activeCallBoxLoop() == kInvalidVoice && !mixer.isPlaying(loopBeforeReset) &&
+              runtime.stats().dispatchedCallBoxEvents == 0,
+          "SoundRuntime::reset stops active callbox loop and resets cb_ev");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1927,6 +2009,7 @@ int main(int argc, char** argv) {
         testHudOptics();
         testHudFontAtlas();
         testHudCallBox();
+        testCallBoxAudioBridge();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

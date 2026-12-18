@@ -316,6 +316,7 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " master=" << backend_.masterGain()
        << " area_sound_pct=" << (areaLimits_.valid ? areaLimits_.soundPct : 100.0f)
        << " hud_ev=" << stats_.dispatchedHudEvents
+       << " cb_ev=" << stats_.dispatchedCallBoxEvents
        << " sched_ev=" << stats_.firedScheduledEvents
        << " em_plays=" << stats_.emitterPlays
        << " thunder=" << stats_.playedThunder;
@@ -403,10 +404,42 @@ void SoundRuntime::scheduleDinoDeathDrop(std::string_view dinoName,
     stats_.pendingScheduled = scheduler_.pendingCount();
 }
 
+std::vector<CuePlayResult> SoundRuntime::dispatchCallBox(pp::hud::CallBoxState& callBox) {
+    return dispatchCallBoxEvents(callBox.drainAudioEvents());
+}
+
+std::vector<CuePlayResult> SoundRuntime::dispatchCallBoxEvents(
+    const std::vector<pp::hud::CallBoxAudioEvent>& events) {
+    if (events.empty()) {
+        return {};
+    }
+    const float gainScale = areaLimits_.valid
+        ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+        : 1.0f;
+    auto results = pp::audio::dispatchCallBoxEvents(
+        backend_, bank_, cues_, events, listener_, callBoxLoopVoice_, gainScale);
+    for (const auto& res : results) {
+        if (res.ok()) {
+            ++stats_.dispatchedCallBoxEvents;
+        }
+    }
+    stats_.activeVoices = backend_.activeVoiceCount();
+    return results;
+}
+
+void SoundRuntime::stopCallBoxLoop() noexcept {
+    if (callBoxLoopVoice_ != kInvalidVoice) {
+        backend_.stop(callBoxLoopVoice_);
+        callBoxLoopVoice_ = kInvalidVoice;
+        stats_.activeVoices = backend_.activeVoiceCount();
+    }
+}
+
 void SoundRuntime::reset() noexcept {
     hudDispatcher_.reset();
     scheduler_.clear();
     weather_.stopLoop(backend_);
+    stopCallBoxLoop();
     clearEmitters();
     cues_.resetCursors();
     areaLimits_ = {};
