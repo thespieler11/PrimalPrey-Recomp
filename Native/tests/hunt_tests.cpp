@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -1226,6 +1227,58 @@ void testSyntheticRegionDecodingAndGroundQueries() {
     pp::require(!concave.containsXZ(440.0f, 440.0f), "point in concave notch must be outside");
     pp::require(!concave.containsXZ(300.0f, 380.0f), "point outside AABB must be outside");
 
+    // Verified SZoneActor::ContainsXZ (004DB0EF) boundary-edge parity on [220..320] x [250..350]:
+    // vertical-X ray-cast (xnew < x) == (x <= xold) with (z - z1)*(x2 - x1) < (z2 - z1)*(x - x1)
+    // includes right (x == maxX) and bottom (z == minZ) edges and excludes left (x == minX) and top (z == maxZ).
+    const pp::HuntRegion& rect = decoded[1];
+    pp::require(rect.containsXZ(270.0f, 300.0f), "rect interior point must be inside");
+    pp::require(rect.containsXZ(320.0f, 300.0f), "004DB0EF right edge (x==maxX) must be inside");
+    pp::require(rect.containsXZ(270.0f, 250.0f), "004DB0EF bottom edge (z==minZ) must be inside");
+    pp::require(rect.containsXZ(320.0f, 250.0f), "004DB0EF bottom-right corner must be inside");
+    pp::require(!rect.containsXZ(220.0f, 300.0f), "004DB0EF left edge (x==minX) must be outside");
+    pp::require(!rect.containsXZ(270.0f, 350.0f), "004DB0EF top edge (z==maxZ) must be outside");
+    pp::require(!rect.containsXZ(220.0f, 250.0f), "004DB0EF bottom-left corner must be outside");
+    pp::require(!rect.containsXZ(220.0f, 350.0f), "004DB0EF top-left corner must be outside");
+    pp::require(!rect.containsXZ(320.0f, 350.0f), "004DB0EF top-right corner must be outside");
+    pp::require(!rect.containsXZ(std::numeric_limits<float>::quiet_NaN(), 300.0f),
+                "non-finite containsXZ coordinate must be outside");
+
+    // Verified SGameWorld_LoadRegions (00475F47..00476071) multi-tag priority regression:
+    // Food (0x01) > Territory (0x02) > Bland (0x20) > Nest (0x40) >
+    // Visibility (0x04) > Scent (0x08) > Sound (0x10) > Fish (0x80) > DragonFly (0x100).
+    {
+        const std::vector<pp::ZoneMap::RegionPoint> quad{
+            {100.0f, 100.0f}, {200.0f, 100.0f}, {200.0f, 200.0f}, {100.0f, 200.0f}};
+        const std::vector<SyntheticRegionSpec> prioRegs{
+            {"Bland+Visibility", {{"Visibility", "1"}, {"Bland", "1"}}, quad},
+            {"Nest+Sensory", {{"Visibility", "1"}, {"Scent", "1"}, {"Sound", "1"}, {"Nest", "Iguanodon"}}, quad},
+            {"Bland+Nest", {{"Nest", "Iguanodon"}, {"Bland", "1"}}, quad},
+            {"Territory+Bland", {{"Bland", "1"}, {"Territory", "Troodon"}}, quad},
+            {"Visibility+Scent", {{"Scent", "1"}, {"Visibility", "1"}}, quad},
+            {"Sound+Fish", {{"Fish", "1"}, {"Sound", "1"}}, quad},
+        };
+        const auto prioZoneBytes = buildSyntheticZone(4u, 4u, 100.0f, prioRegs, layers);
+        pp::Reader prioReader(prioZoneBytes);
+        const pp::ZoneMap prioMap(prioReader);
+        const auto prioDecoded = pp::decodeHuntRegions(prioMap);
+        pp::require(prioDecoded.size() == 6u, "expected 6 priority regression regions");
+        pp::require(prioDecoded[0].kind == pp::HuntRegionKind::Bland,
+                    "00475F8B: Bland (0x20) must beat Visibility (0x04)");
+        pp::require(prioDecoded[1].kind == pp::HuntRegionKind::Nest &&
+                        prioDecoded[1].species == pp::DinosaurSpecies::Iguanodon,
+                    "00475FAD: Nest (0x40) must beat Visibility/Scent/Sound and preserve species");
+        pp::require(prioDecoded[2].kind == pp::HuntRegionKind::Bland &&
+                        prioDecoded[2].species == pp::DinosaurSpecies::Unknown,
+                    "00475F8B: Bland (0x20) must beat Nest (0x40)");
+        pp::require(prioDecoded[3].kind == pp::HuntRegionKind::Territory &&
+                        prioDecoded[3].species == pp::DinosaurSpecies::Troodon,
+                    "00475F69: Territory (0x02) must beat Bland (0x20)");
+        pp::require(prioDecoded[4].kind == pp::HuntRegionKind::Visibility,
+                    "00475FCF: Visibility (0x04) must beat Scent (0x08)");
+        pp::require(prioDecoded[5].kind == pp::HuntRegionKind::Sound,
+                    "00476010: Sound (0x10) must beat Fish (0x80)");
+    }
+
     // Ground height query policies on stacked layers.
     const auto gTerrain = pp::queryHuntGroundHeight(
         map, 300.0f, 300.0f, pp::HuntGroundSurfacePolicy::TerrainCode07Highest);
@@ -2199,6 +2252,22 @@ void verifyCorpusScripts(const pp::MissionScript& missions,
                         "corpus mission mapName split mismatch");
         }
     }
+
+    const pp::MissionSpec* m21 = missions.findMission("Mission21");
+    pp::require(m21 != nullptr && toLowerAscii(m21->mapName) == "cretaceous24.zon" &&
+                    m21->timeOfDayHour == 18 && m21->timeOfDayMinute == 0 &&
+                    !m21->isRandom && !m21->isTrophyHunt && m21->numNeed == 0 &&
+                    m21->triggers.size() == 1u &&
+                    m21->triggers[0].targetSpecies == pp::DinosaurSpecies::Iguanodon &&
+                    m21->triggers[0].otherDinosMask == 21u,
+                "Mission21 authored Missions.sss trigger/map/tod parity check");
+    const auto m21Species = pp::collectMissionSpeciesNames(*m21);
+    const auto m21SpeciesDedup = pp::collectMissionSpeciesNames(
+        *m21, std::nullopt, pp::HuntSpeciesListPolicy::DeduplicatedOrder);
+    pp::require(m21Species == std::vector<std::string>(
+                                  {"Iguanodon", "Gastonia", "Styracosaurus", "Troodon"}) &&
+                    m21Species == m21SpeciesDedup,
+                "Mission21 species list must be Iguanodon/Gastonia/Styracosaurus/Troodon with no duplicates");
 
     const pp::MissionSpec* m31 = missions.findMission("Mission31");
     const pp::MissionSpec* m37 = missions.findMission("Mission37");

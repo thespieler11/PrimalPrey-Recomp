@@ -111,7 +111,7 @@ enum class MissionGenderReq : std::uint8_t {
 };
 
 // Verified Section 10 region kind priority (00475F47..00476071):
-// Food > Territory > Visibility > Scent > Sound > Bland > Nest > Fish > DragonFly.
+// Food > Territory > Bland > Nest > Visibility > Scent > Sound > Fish > DragonFly.
 enum class HuntRegionKind : std::uint8_t {
     Unknown = 0u,
     Food = 1u,
@@ -1109,7 +1109,9 @@ struct HuntRegion {
     bool hasValidPolygon = false;
 
     // Verified SZoneActor::ContainsXZ (004DB0EF):
-    // AABB guard followed by even-odd horizontal ray-cast in XZ.
+    // AABB guard followed by division-free vertical-X ray-cast (Bob Stein algorithm):
+    // for each edge (xold,zold)->(xnew,znew), order endpoints so x1 <= x2, and toggle
+    // when (xnew < x) == (x <= xold) and (z - z1)*(x2 - x1) < (z2 - z1)*(x - x1).
     bool containsXZ(float x, float z) const noexcept {
         if (!hasValidPolygon || !std::isfinite(x) || !std::isfinite(z)) {
             return false;
@@ -1117,17 +1119,41 @@ struct HuntRegion {
         if (x < minX || x > maxX || z < minZ || z > maxZ) {
             return false;
         }
-        bool inside = false;
         const std::size_t n = polygon.size();
-        for (std::size_t i = 0u, j = n - 1u; i < n; j = i++) {
-            const float xi = polygon[i].x;
-            const float zi = polygon[i].z;
-            const float xj = polygon[j].x;
-            const float zj = polygon[j].z;
-            if (((zi > z) != (zj > z)) &&
-                (x < (xj - xi) * (z - zi) / (zj - zi) + xi)) {
-                inside = !inside;
+        float xold = polygon[n - 1u].x;
+        float zold = polygon[n - 1u].z;
+        bool inside = false;
+        for (std::size_t i = 0u; i < n; ++i) {
+            const float xnew = polygon[i].x;
+            const float znew = polygon[i].z;
+            float x1 = 0.0f;
+            float z1 = 0.0f;
+            float x2 = 0.0f;
+            float z2 = 0.0f;
+            if (xnew > xold) {
+                x1 = xold;
+                z1 = zold;
+                x2 = xnew;
+                z2 = znew;
+            } else {
+                x1 = xnew;
+                z1 = znew;
+                x2 = xold;
+                z2 = zold;
             }
+            if ((xnew < x) == (x <= xold)) {
+                const double lhs =
+                    (static_cast<double>(z) - static_cast<double>(z1)) *
+                    (static_cast<double>(x2) - static_cast<double>(x1));
+                const double rhs =
+                    (static_cast<double>(z2) - static_cast<double>(z1)) *
+                    (static_cast<double>(x) - static_cast<double>(x1));
+                if (lhs < rhs) {
+                    inside = !inside;
+                }
+            }
+            xold = xnew;
+            zold = znew;
         }
         return inside;
     }
@@ -1203,7 +1229,9 @@ inline std::vector<HuntRegion> decodeHuntRegions(const ZoneMap& map) {
         }
 
         // Exact 00475F47..00476071 if/else-if priority chain:
-        // a region carrying both Food and Territory is classified as Food and is NOT
+        // Food (0x01) > Territory (0x02) > Bland (0x20) > Nest (0x40) >
+        // Visibility (0x04) > Scent (0x08) > Sound (0x10) > Fish (0x80) > DragonFly (0x100).
+        // A region carrying both Food and Territory is classified as Food and is NOT
         // registered in SAnimalWorld::GetTerritoryList() (00451380).
         if ((reg.kindBitmask & kHuntRegionBitFood) != 0u) {
             reg.kind = HuntRegionKind::Food;
@@ -1211,18 +1239,18 @@ inline std::vector<HuntRegion> decodeHuntRegions(const ZoneMap& map) {
             reg.kind = HuntRegionKind::Territory;
             reg.speciesRaw = territorySpeciesRaw;
             reg.species = detail::hunt::parseHuntSpeciesWithAliases(territorySpeciesRaw);
-        } else if ((reg.kindBitmask & kHuntRegionBitVisibility) != 0u) {
-            reg.kind = HuntRegionKind::Visibility;
-        } else if ((reg.kindBitmask & kHuntRegionBitScent) != 0u) {
-            reg.kind = HuntRegionKind::Scent;
-        } else if ((reg.kindBitmask & kHuntRegionBitSound) != 0u) {
-            reg.kind = HuntRegionKind::Sound;
         } else if ((reg.kindBitmask & kHuntRegionBitBland) != 0u) {
             reg.kind = HuntRegionKind::Bland;
         } else if ((reg.kindBitmask & kHuntRegionBitNest) != 0u) {
             reg.kind = HuntRegionKind::Nest;
             reg.speciesRaw = nestSpeciesRaw;
             reg.species = detail::hunt::parseHuntSpeciesWithAliases(nestSpeciesRaw);
+        } else if ((reg.kindBitmask & kHuntRegionBitVisibility) != 0u) {
+            reg.kind = HuntRegionKind::Visibility;
+        } else if ((reg.kindBitmask & kHuntRegionBitScent) != 0u) {
+            reg.kind = HuntRegionKind::Scent;
+        } else if ((reg.kindBitmask & kHuntRegionBitSound) != 0u) {
+            reg.kind = HuntRegionKind::Sound;
         } else if ((reg.kindBitmask & kHuntRegionBitFish) != 0u) {
             reg.kind = HuntRegionKind::Fish;
         } else if ((reg.kindBitmask & kHuntRegionBitDragonFly) != 0u) {
