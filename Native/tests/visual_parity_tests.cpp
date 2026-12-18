@@ -1313,6 +1313,38 @@ void testDrawBatcherSynthetic() {
     const VisualSubmissionDigest floraDigestB = computeSubmissionDigest(floraSubHigher);
     check(floraDigestA.combinedHash != floraDigestB.combinedHash,
           "computeSubmissionDigest changes when floating flora elevation changes");
+
+    // Verify stepAndSubmitSceneWithFlora + wave bob / wind sway offsets
+    VisualRig floraRig{};
+    floraRig.materials = cache;
+    floraRig.water.elevationRaw = 10.0f;
+    WindState breezy{};
+    breezy.setFromMph(45.0f, 12.0f);
+    const VisualDrawSubmission floraStep1 = stepAndSubmitSceneWithFlora(
+        floraRig, 720, 0.25f, breezy, "day", {"bark"}, floraDescs);
+    const VisualDrawSubmission floraStep2 = stepAndSubmitSceneWithFlora(
+        floraRig, 720, 0.25f, breezy, "day", {"bark"}, floraDescs);
+    check(floraStep1.floraInstances.size() == 5 && floraStep2.floraInstances.size() == 5,
+          "stepAndSubmitSceneWithFlora evaluates all flora descriptors");
+    check(floraStep1.floraInstances[0].floatingOnWater &&
+              std::abs(floraStep1.floraInstances[0].waveBobOffsetRaw) <=
+                  floraStep1.uniforms.water.rippleAmplitude + 1e-6f &&
+              approx(floraStep1.floraInstances[0].effectiveRenderYRaw(),
+                     floraStep1.floraInstances[0].renderYRaw +
+                         floraStep1.floraInstances[0].waveBobOffsetRaw),
+          "floating lily pad waveBobOffsetRaw is bounded by rippleAmplitude");
+    check(floraStep1.floraInstances[0].waveBobOffsetRaw !=
+              floraStep2.floraInstances[0].waveBobOffsetRaw,
+          "floating lily pad wave bob advances with ripplePhaseRad across steps");
+    check(approx(floraStep1.floraInstances[2].waveBobOffsetRaw, 0.0f) &&
+              approx(floraStep1.floraInstances[3].waveBobOffsetRaw, 0.0f),
+          "dry lily pad and conifer have zero waveBobOffsetRaw");
+    check(floraStep1.floraInstances[3].windSwayOffset != 0.0f &&
+              approx(floraSub.floraInstances[3].windSwayOffset, 0.0f),
+          "windSwayOffset responds to windSpeedMps and is zero in calm air");
+    check(computeSubmissionDigest(floraStep1).combinedHash !=
+              computeSubmissionDigest(floraStep2).combinedHash,
+          "computeSubmissionDigest reflects advancing flora wave bob and wind sway");
 }
 
 void testVisualSoakSequenceSynthetic() {

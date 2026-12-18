@@ -419,21 +419,29 @@ struct FloraInstanceDesc {
 struct EvaluatedFloraInstance {
     std::uint32_t meshId = 0;
     float renderYRaw = 0.0f;
+    float waveBobOffsetRaw = 0.0f; // PLACEHOLDER: pending original binary parity
+    float windSwayOffset = 0.0f;   // PLACEHOLDER: pending original binary parity
     float billboardAlpha = 1.0f;
     float shorelineFoam = 0.0f;
     bool visible = true;
     bool floatingOnWater = false;
+
+    float effectiveRenderYRaw() const noexcept {
+        return renderYRaw + waveBobOffsetRaw;
+    }
 };
 
-// Evaluates vegetation LOD cutoff, billboard fade alpha, and ClipToWater shoreline
-// clearance for a flora instance, submitting visible instances into batcher.
-// Floating water plants submerged on water cells are routed into VisualDrawPass::Water
-// so they sort back-to-front with the water plane; other flora uses submitAuto.
+// Evaluates vegetation LOD cutoff, billboard fade alpha, ClipToWater shoreline
+// clearance, wave bobbing, and wind sway for a flora instance, submitting visible
+// instances into batcher. Floating water plants submerged on water cells are routed
+// into VisualDrawPass::Water so they sort back-to-front with the water plane; other
+// flora uses submitAuto.
 inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
     RenderDrawBatcher& batcher,
     const VisualFrameState& frame,
     const VisualMaterialCache& cache,
-    const FloraInstanceDesc& desc) {
+    const FloraInstanceDesc& desc,
+    float windSpeedMps = 0.0f) {
     EvaluatedFloraInstance out{};
     out.meshId = desc.meshId;
     out.renderYRaw = desc.groundYRaw;
@@ -450,17 +458,25 @@ inline EvaluatedFloraInstance evaluateAndSubmitFloraInstance(
         return out;
     }
 
+    // PLACEHOLDER: pending original binary parity (per-instance phase & wind sway gain).
+    const float instancePhase =
+        frame.water.ripplePhaseRad + static_cast<float>(desc.meshId) * 0.73f;
+    const float clampedWind = std::max(0.0f, windSpeedMps);
+    out.windSwayOffset = std::sin(instancePhase) * clampedWind * 0.015f;
+
     if (isFloatingWaterPlantStem(desc.modelStem)) {
         WaterSurfaceState waterState{};
         waterState.elevationRaw = frame.water.elevationRaw;
         waterState.shorelineFoamWidthRaw = frame.water.shorelineFoamWidthRaw;
         waterState.ripplePhaseRad = frame.water.ripplePhaseRad;
+        waterState.rippleAmplitude = frame.water.rippleAmplitude;
         const FloatingFloraPlacement placement = evaluateFloatingWaterPlacement(
             waterState, desc.groundYRaw, desc.candidateWaterRaw, desc.surfaceCode);
         out.renderYRaw = placement.renderYRaw;
         out.shorelineFoam = placement.shorelineFoam;
         out.floatingOnWater = placement.usesWaterSurface && placement.submerged;
         if (out.floatingOnWater) {
+            out.waveBobOffsetRaw = std::sin(instancePhase) * frame.water.rippleAmplitude;
             batcher.submit(VisualDrawPass::Water, cache, desc.materialStem,
                            desc.meshId, desc.materialId, desc.cameraDistanceRaw);
             return out;
@@ -524,13 +540,14 @@ inline VisualDrawSubmission buildDefaultSceneBatch(
 
 // Builds a deterministic scene submission containing the 5 skybox faces, cloud plane,
 // water plane, extra world/overlay material stems, and evaluated flora instances
-// (routed through ClipToWater shoreline clearance and vegetation LOD/billboard fade).
+// (routed through ClipToWater shoreline clearance, wave bob, wind sway, and vegetation LOD).
 inline VisualDrawSubmission buildSceneBatchWithFlora(
     const VisualFrameState& frame,
     const VisualMaterialCache& cache,
     std::string_view skyboxBaseName,
     const std::vector<std::string_view>& extraMaterialStems,
-    const std::vector<FloraInstanceDesc>& floraInstances) {
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    float windSpeedMps = 0.0f) {
     RenderDrawBatcher batcher;
     batcher.reserve(kStockSkyboxFaceSuffixes.size() + 2 + extraMaterialStems.size() + floraInstances.size());
 
@@ -556,7 +573,8 @@ inline VisualDrawSubmission buildSceneBatchWithFlora(
         if (desc.meshId == 0) {
             desc.meshId = meshId++;
         }
-        evaluated.push_back(evaluateAndSubmitFloraInstance(batcher, frame, cache, desc));
+        evaluated.push_back(
+            evaluateAndSubmitFloraInstance(batcher, frame, cache, desc, windSpeedMps));
     }
 
     VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
@@ -568,9 +586,26 @@ inline VisualDrawSubmission buildSceneBatchWithFlora(
     const VisualRig& rig,
     std::string_view skyboxBaseName,
     const std::vector<std::string_view>& extraMaterialStems,
-    const std::vector<FloraInstanceDesc>& floraInstances) {
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    float windSpeedMps = 0.0f) {
     return buildSceneBatchWithFlora(rig.lastFrame, rig.materials, skyboxBaseName,
-                                    extraMaterialStems, floraInstances);
+                                    extraMaterialStems, floraInstances, windSpeedMps);
+}
+
+// Advances VisualRig by one frame and immediately returns the finalized scene
+// submission including evaluated flora instances (with wave bob & wind sway).
+inline VisualDrawSubmission stepAndSubmitSceneWithFlora(
+    VisualRig& rig,
+    std::int32_t minuteOfDay,
+    float dtSec,
+    const WindState& wind,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    float dinoSpeedScale = 1.0f) {
+    const VisualFrameState& frame = rig.step(minuteOfDay, dtSec, wind, dinoSpeedScale);
+    return buildSceneBatchWithFlora(frame, rig.materials, skyboxBaseName,
+                                    extraMaterialStems, floraInstances, wind.speedMps);
 }
 
 // Invokes callback(const DrawQueueItem& item, const DrawStateDiff& diff) for
@@ -739,6 +774,8 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
         for (const auto& f : submission.floraInstances) {
             detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(f.meshId));
             detail::fnv1aMixFloatQ(qh, f.renderYRaw);
+            detail::fnv1aMixFloatQ(qh, f.waveBobOffsetRaw);
+            detail::fnv1aMixFloatQ(qh, f.windSwayOffset);
             detail::fnv1aMixFloatQ(qh, f.billboardAlpha);
             detail::fnv1aMixFloatQ(qh, f.shorelineFoam);
             detail::fnv1aMixU8(qh, f.visible ? 1u : 0u);
