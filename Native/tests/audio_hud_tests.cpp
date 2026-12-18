@@ -2,6 +2,7 @@
 #include "audio/wasapi_backend.hpp"
 #if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 #include "audio/hud_audio_bridge.hpp"
+#include "audio/weather_audio.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_layout.hpp"
@@ -422,8 +423,8 @@ void runCorpusTests(int argc, char** argv) {
         else if (arg == "--textures") texRoot = argv[++i];
     }
 
+    pp::audio::AudioBank bank;
     if (!waveRoot.empty()) {
-        pp::audio::AudioBank bank;
         std::vector<std::string> errors;
         const bool ok = bank.loadDirectory(waveRoot, &errors);
         if (!ok) {
@@ -464,6 +465,38 @@ void runCorpusTests(int argc, char** argv) {
                   CrosshairBlendMode::AlphaBlend,
               "corpus tsu.sss == AlphaBlend");
         std::cout << "CROSSHAIR_SSS_CORPUS ok\n";
+
+        const auto weatherConfig = pp::audio::parseWeatherAudioConfig(
+            pp::sss::parse(readTextFile(root / "weather.sss")));
+        const auto* rain = weatherConfig.findElement("WeatherElementRain");
+        const auto* snow = weatherConfig.findElement("WeatherElementSnow");
+        check(weatherConfig.thunder.size() >= 2, "corpus weather.sss has >=2 thunder entries");
+        check(rain != nullptr, "corpus weather.sss has WeatherElementRain");
+        if (rain) {
+            check(rain->loopSoundStem == "rain", "corpus rain loopSoundStem == rain");
+            check(rain->loopMinVolumeMb == -2000, "corpus rain loopMinVolumeMb == -2000");
+            check(rain->minElements == 80 && rain->maxElements == 240,
+                  "corpus rain elements 80..240");
+            check(rain->hasThunder && rain->isWet, "corpus rain hasThunder & isWet");
+            if (!waveRoot.empty()) {
+                check(bank.findClip(rain->loopSoundStem) != nullptr,
+                      "corpus AudioBank contains rain loop WAV");
+            }
+        }
+        check(snow != nullptr, "corpus weather.sss has WeatherElementSnow");
+        if (snow) {
+            check(snow->voiceClass == "snow", "corpus snow voiceClass == snow");
+            check(snow->loopSoundStem.empty(), "corpus snow has no LoopSound");
+            check(!snow->hasThunder && !snow->isWet, "corpus snow !hasThunder & !isWet");
+        }
+        if (!waveRoot.empty()) {
+            for (const auto& t : weatherConfig.thunder) {
+                check(bank.findClip(t.soundStem) != nullptr,
+                      "corpus AudioBank contains weather.sss thunder WAV");
+            }
+        }
+        std::cout << "WEATHER_SSS_CORPUS thunder=" << weatherConfig.thunder.size()
+                  << " elements=" << weatherConfig.elements.size() << "\n";
     }
 
     if (!texRoot.empty()) {
@@ -668,6 +701,117 @@ void testHudAudioBridge() {
           "HudAudioDispatcher falls back to playCategoryAt when cue table is empty");
 }
 
+void testWeatherAudio() {
+    using namespace pp::audio;
+
+    check(extractSoundStem("Ambient:rain") == "rain", "extractSoundStem Ambient:rain");
+    check(extractSoundStem("[Weather:thunder01]") == "thunder01",
+          "extractSoundStem [Weather:thunder01]");
+    check(extractSoundStem("Weather:THUNDER02.WAV") == "thunder02",
+          "extractSoundStem uppercase with .wav");
+    check(extractSoundStem("") == "", "extractSoundStem empty");
+
+    const char* kSampleWeather = R"(
+object Weather
+{
+    set Thunder00 "0.2:1.0:[Weather:thunder01]"
+    set Thunder01 "0.5:1.0:[Weather:thunder02]"
+}
+object WeatherElement
+{
+    set LoopMinVolume -10000
+    set HasThunder 0
+    set IsWet 0
+    set VoiceClass "base"
+}
+object WeatherElementRain:WeatherElement
+{
+    set MinElements 80
+    set MaxElements 240
+    set LoopSound "Ambient:rain"
+    set LoopMinVolume -2000
+    set HasThunder 1
+    set IsWet 1
+    set VoiceClass "rain"
+}
+object WeatherElementSnow:WeatherElement
+{
+    set MinElements 100
+    set MaxElements 300
+    set VoiceClass "snow"
+}
+)";
+    const auto cfg = parseWeatherAudioConfig(pp::sss::parse(kSampleWeather));
+    check(cfg.thunder.size() == 2, "parseWeatherAudioConfig thunder count");
+    const auto* rain = cfg.findElement("WeatherElementRain");
+    const auto* snow = cfg.findElement("WeatherElementSnow");
+    check(rain != nullptr && snow != nullptr, "parseWeatherAudioConfig rain & snow");
+    if (rain) {
+        check(computeWeatherLoopMillibels(*rain, 0.0f) == -2000, "rain 0 elements == -2000 mB");
+        check(computeWeatherLoopMillibels(*rain, 120.0f) == -1000, "rain half elements == -1000 mB");
+        check(computeWeatherLoopMillibels(*rain, 240.0f) == 0, "rain max elements == 0 mB");
+        check(computeWeatherLoopMillibels(*rain, 500.0f) == 0, "rain over-max clamped to 0 mB");
+        check(near(computeWeatherLoopGain(*rain, 0.0f), millibelsToLinear(-2000), 1e-4f),
+              "rain 0 gain matches millibelsToLinear(-2000)");
+        check(near(computeWeatherLoopGain(*rain, 240.0f), 1.0f, 1e-4f),
+              "rain max gain == 1.0");
+    }
+    if (snow) {
+        check(snow->loopMinVolumeMb == -10000, "snow inherits LoopMinVolume=-10000");
+        check(snow->loopSoundStem.empty() && !snow->hasThunder && !snow->isWet,
+              "snow inherits default flags");
+    }
+
+    check(cfg.eligibleThunder(0.1f).empty(), "no thunder below 0.2");
+    check(cfg.eligibleThunder(0.3f).size() == 1, "one thunder at 0.3");
+    check(cfg.eligibleThunder(0.8f).size() == 2, "two thunder entries at 0.8");
+
+    AudioBank bank;
+    auto addTone = [&](const char* stem, std::int16_t amp) {
+        AudioClip c;
+        c.stem = stem;
+        c.formatTag = pp::kWaveFormatPcm;
+        c.sampleRate = 44100;
+        c.pcm.assign(512, amp);
+        bank.addClip(std::move(c));
+    };
+    addTone("rain", 10000);
+    addTone("thunder01", 12000);
+    addTone("thunder02", 14000);
+
+    SoftwareAudioMixer mixer(44100);
+    WeatherAudioController ctrl(cfg);
+
+    check(ctrl.setActiveElement(mixer, bank, "WeatherElementRain", 0.0f),
+          "WeatherAudioController starts rain loop");
+    check(ctrl.loopVoice() != kInvalidVoice, "WeatherAudioController valid loop voice");
+    std::vector<float> quietBuf;
+    mixer.mixFloat(64, quietBuf);
+    const float quietAbs = std::fabs(quietBuf[0]);
+
+    const float loudGain = ctrl.updateElementCount(240.0f, &mixer);
+    check(near(loudGain, 1.0f, 1e-4f), "WeatherAudioController updates gain to 1.0");
+    std::vector<float> loudBuf;
+    mixer.mixFloat(64, loudBuf);
+    const float loudAbs = std::fabs(loudBuf[0]);
+    check(quietAbs > 0.0f && loudAbs > quietAbs * 5.0f,
+          "WeatherAudioController live volume fade increases mixed amplitude");
+
+    ctrl.stopLoop(mixer);
+    check(ctrl.loopVoice() == kInvalidVoice && mixer.activeVoiceCount() == 0,
+          "WeatherAudioController stopLoop clears voice");
+
+    ListenerState listener{};
+    auto t0 = ctrl.triggerThunder(mixer, bank, 0.8f, listener);
+    auto t1 = ctrl.triggerThunder(mixer, bank, 0.8f, listener);
+    auto t2 = ctrl.triggerThunder(mixer, bank, 0.8f, listener);
+    check(t0.ok() && t0.stem == "thunder01", "thunder round-robin 0 == thunder01");
+    check(t1.ok() && t1.stem == "thunder02", "thunder round-robin 1 == thunder02");
+    check(t2.ok() && t2.stem == "thunder01", "thunder round-robin wraps to thunder01");
+    auto tNone = ctrl.triggerThunder(mixer, bank, 0.05f, listener);
+    check(!tNone.ok(), "thunder suppressed below minPrecip");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -678,6 +822,7 @@ int main(int argc, char** argv) {
         testCrosshairBlendModes();
         testHudReticleCompassAndLayout();
         testHudAudioBridge();
+        testWeatherAudio();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

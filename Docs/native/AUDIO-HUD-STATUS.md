@@ -118,11 +118,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Registered `audio_hud_wasapi_smoke` in CTest (runs without opening an audio device by default, catching COM/GUID link errors such as `IsEqualGUID` / `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT` on every build/test pass; supports `--probe` for manual interactive device checks).
 - Added `audio/hud_audio_bridge.cpp` to `PreyAudioHudTests` and added `testHudAudioBridge()` to `audio_hud_synthetic`.
 
+## Implemented (Turn 6)
+
+### 1. Weather Audio Parser & Controller (`Native/audio/weather_audio.hpp`, `Native/audio/weather_audio.cpp`)
+- Parses `weather.sss` `Weather` (`Thunder00`, `Thunder01`, ... formatted as `"min:max:[Category:stem]"`) and `WeatherElement*` objects with inheritance (`WeatherElementRain:WeatherElement`, `WeatherElementSnow:WeatherElement`).
+- Extracts `LoopSound` (`"Ambient:rain"` -> `"rain"`), `LoopMinVolume` (`-10000` mB default, `-2000` mB for rain), `MinElements`, `MaxElements`, `HasThunder`, `IsWet`, and `VoiceClass`.
+- Adds `computeWeatherLoopMillibels` / `computeWeatherLoopGain` matching the `weather.sss` contract (`LoopMinVolume` at 0 elements, `0` mB at `maxElements`, converted via `millibelsToLinear`).
+- Adds `WeatherAudioController` managing a looping ambient weather bed voice (`IAudioBackend` + optional `SoftwareAudioMixer*` for live `updateVoiceParams` volume fading) and deterministic round-robin thunder one-shots gated by precipitation level.
+- Registered `audio/weather_audio.cpp` in `Native/CMakeLists.txt` (`PreyAudioHudTests`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testWeatherAudio()` to `audio_hud_synthetic` covering `extractSoundStem`, `parseWeatherAudioConfig` inheritance/defaults, millibel/linear interpolation, `WeatherAudioController` live volume fade on `SoftwareAudioMixer`, `stopLoop()`, and `triggerThunder()` precipitation gating & round-robin cycling.
+- Added `weather.sss` corpus validation to `audio_hud_corpus` cross-checking `WeatherElementRain` (`rain.wav`), `WeatherElementSnow`, and all `ThunderXX` entries (`thunder01.wav`, `thunder02.wav`) against the loaded 118-WAV `AudioBank`.
+
 ## Verification (Latest)
-- Build `2044` (`Run-AudioHud.ps1 -Action build -Num 2044`): built `PreyAudioWasapiCheck.lib`, `PreyAudioWasapiSmoke.exe` (`PP_AUDIO_ENABLE_WASAPI=1`, full `ole32 uuid` link), and `PreyAudioHudTests.exe` (Release x64) with 0 errors and 0 warnings.
-- Filtered CTest `2045` (`-Filter audio_hud`): `3/3` passed in `0.12 sec` (`audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.09s).
-- Full CTest `2046` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.87 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
-- Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
+- Build `2051` (`Run-AudioHud.ps1 -Action build -Num 2051`): built `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) with 0 errors and 0 warnings (after hoisting `AudioBank bank;` scope in `runCorpusTests` following `2050`).
+- Filtered CTest `2052` (`-Filter audio_hud`): `3/3` passed in `0.12 sec` (`audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.09s).
+- Full CTest `2053` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.41 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
+- Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from command output.
 
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.

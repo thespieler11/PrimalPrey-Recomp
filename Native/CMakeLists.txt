@@ -624,6 +624,7 @@ if(BUILD_TESTING)
         audio/audio_mixer.cpp
         audio/hud_audio_bridge.cpp
         audio/wasapi_backend.cpp
+        audio/weather_audio.cpp
         hud/hud_layout.cpp)
     target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
     if(WIN32)
