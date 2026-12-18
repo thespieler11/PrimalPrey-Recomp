@@ -571,6 +571,7 @@ public:
         FieldActionBridgeOutput out{};
         out.tickInput.focused = focused;
         if (!focused) {
+            out.tickInput.weapon.focused = false;
             prevPadZoomIn_ = false;
             prevPadZoomOut_ = false;
             return out;

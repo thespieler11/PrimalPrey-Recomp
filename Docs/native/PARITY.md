@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 `2596`–`2597` & `Walk2598` (`25981`–`25982`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (DIAGNOSTIC CAPTURES IDENTICAL TO `walk2589`; HARDWARE FOCUS & ORIGINAL PARITY NOT VERIFIED; usage `94%` to `94%`)
+- **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
+  - `Run.ps1 -Arch x64 -Action build -Num 2596` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2597` (`77/77` excluding `installed_assets`, incl. `field_runtime_synthetic`).
+  - `Walk2598.ps1 -Num 25981` and `-Num 25982`: both exit `0`, released.
+  - **Diagnostic captures:** `walk2598-terrain13-start.png` and `walk2598-terrain13-2s.png` SHA256-identical to matching `walk2589` captures.
+- **Helium changes:** `120524` (`field_bridge.hpp` weapon focus flag correction and `field_runtime_tests.cpp`) and `120527` (terrain review, no change).
+- **Not verified / assumptions / next:** Hardware focus and original parity not verified. Assumption: internal focus flag contract. Usage `94%` to `94%`. **Next:** hardware check when permitted.
+
+## 2026-12-18 `2590`–`2591` / `Walk2592` (`25922`) & Restored `314e3bb` `2593`–`2594` / `Walk2595` (`25952`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (SEPARATE RUNS, NOT LIVE TRANSITION; LIVE INPUT & ORIGINAL PARITY NOT VERIFIED; usage `94%` to `94%`)
+- **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
+  - *Temporary deterministic edit (`weaponInput.aimHeld=true` on positive duration in `zone_capture.cpp`):* `Run.ps1 -Arch x64 -Action build -Num 2590` (exit `0`), `Run.ps1 -Arch x64 -Action test -Num 2591` (`77/77` excluding `installed_assets`), and `Walk2592.ps1 -Num 25922` (exit `0`, released at `2s`: zoom `2`, base `55`, effective and projected `29.1789` degrees).
+  - *Restored `314e3bb` (test edit removed entirely):* `Run.ps1 -Arch x64 -Action build -Num 2593` (exit `0`), `Run.ps1 -Arch x64 -Action test -Num 2594` (`77/77` excluding `installed_assets`), and `Walk2595.ps1 -Num 25952` (exit `0`, released: zoom `1`, effective and projected `55` degrees).
+  - **Diagnostic captures:** `walk2592-terrain13-2s.png` differs; `walk2595-terrain13-2s.png` is SHA256-identical to the `walk2589` baseline. Separate runs, not a live transition.
+- **Not verified / assumptions / next:** Live input and original parity not verified. Assumption: shell only. No commit per no doc-only rule. Usage `94%` to `94%`. **Next:** live check when permitted.
+
 ## 2026-12-18 `2587`–`2588` & `Walk2589` (`25891`–`25892`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (DIAGNOSTIC CAPTURES IDENTICAL TO `walk2586`; LIVE INPUT, ZOOMED RENDER & GAMEPLAY PARITY NOT VERIFIED; usage `94%` to `94%`)
 - **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
   - `Run.ps1 -Arch x64 -Action build -Num 2587` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2588` (`77/77` excluding `installed_assets`, incl. `field_runtime_synthetic` aim press/hold/release projection regression and `field_runtime_corpus`).

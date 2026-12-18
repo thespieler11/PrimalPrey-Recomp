@@ -1,5 +1,10 @@
 #include "renderer/field_runtime.hpp"
 
+#ifndef PP_FIELD_BRIDGE_CPU_ONLY
+#define PP_FIELD_BRIDGE_CPU_ONLY 1
+#endif
+#include "renderer/field_bridge.hpp"
+
 #include "assets.hpp"
 #include "core/catalog.hpp"
 #include "core/hunt.hpp"
@@ -771,6 +776,110 @@ OBJECT Utahraptor:Dinosaur
     FR_REQUIRE_NEAR(pad2.zoomDelta, 0.0, 1e-6);
     const pp::FieldWeaponInput unfocused = bridge.updateWeapon({}, pad, false);
     FR_REQUIRE(!unfocused.focused && !unfocused.aimHeld);
+
+    // Focus-loss regression: FieldBridge::translateWalkActionInput must clear weapon.focused
+    // and edge memory, and FieldRuntime::step must ignore stale moving/aiming inputs across
+    // repeated unfocused ticks.
+    {
+        pp::FieldBridge actionBridge{};
+        pp::input::WalkInput activeWalk{};
+        activeWalk.forward = 1.0f;
+        activeWalk.lookYawDeltaRad = 0.15f;
+        activeWalk.sprint = true;
+        pp::WalkActionInput activeActions{};
+        activeActions.fireHeld = true;
+        activeActions.aimHeld = true;
+        activeActions.reloadHeld = true;
+        activeActions.payloadSwitchDelta = 1;
+        activeActions.mouseWheelNotches = 1;
+        pp::input::Pad activePad{};
+        activePad.connected = true;
+        activePad.lt = 0.8f;
+        activePad.rt = 0.8f;
+        activePad.buttons.set(pp::input::index(pp::input::Control::RB), true);
+
+        const pp::FieldActionBridgeOutput focusedOut =
+            actionBridge.translateWalkActionInput(activeWalk, activeActions, activePad, true);
+        FR_REQUIRE(focusedOut.tickInput.focused && focusedOut.tickInput.weapon.focused);
+        FR_REQUIRE(focusedOut.tickInput.weapon.aimHeld && focusedOut.tickInput.weapon.fireHeld);
+        FR_REQUIRE_NEAR(focusedOut.zoomDelta, 2.0, 1e-6);
+
+        for (int i = 0; i < 3; ++i) {
+            const pp::FieldActionBridgeOutput lostOut =
+                actionBridge.translateWalkActionInput(activeWalk, activeActions, activePad, false);
+            FR_REQUIRE(!lostOut.tickInput.focused && !lostOut.tickInput.weapon.focused);
+            FR_REQUIRE(lostOut.tickInput.walk.forward == 0.0f &&
+                       lostOut.tickInput.walk.right == 0.0f &&
+                       lostOut.tickInput.walk.lookYawDeltaRad == 0.0f &&
+                       lostOut.tickInput.walk.lookPitchDeltaRad == 0.0f &&
+                       !lostOut.tickInput.walk.sprint && !lostOut.tickInput.walk.crouch);
+            FR_REQUIRE(!lostOut.tickInput.weapon.fireHeld &&
+                       !lostOut.tickInput.weapon.aimHeld &&
+                       !lostOut.tickInput.weapon.reloadHeld);
+            FR_REQUIRE_NEAR(lostOut.tickInput.weapon.zoomDelta, 0.0, 1e-6);
+            FR_REQUIRE_NEAR(lostOut.zoomDelta, 0.0, 1e-6);
+            FR_REQUIRE(lostOut.payloadSwitchDelta == 0);
+        }
+
+        // Regaining focus with RB still held emits a fresh rising zoom edge.
+        pp::WalkActionInput quietActions{};
+        quietActions.aimHeld = true;
+        const pp::FieldActionBridgeOutput refocusOut =
+            actionBridge.translateWalkActionInput({}, quietActions, activePad, true);
+        FR_REQUIRE(refocusOut.tickInput.focused && refocusOut.tickInput.weapon.focused);
+        FR_REQUIRE_NEAR(refocusOut.zoomDelta, 1.0, 1e-6);
+
+        pp::WalkRuntime flWalk = pp::WalkRuntime::create(map, walkCfg);
+        pp::FieldRuntime flRt = pp::FieldRuntime::create(flWalk, &lethalHunt, lethalSpec, &dinos, cfg);
+        pp::FieldInputBridge flBridge{};
+        pp::FieldTickResult activeTick{};
+        for (int i = 0; i < 4; ++i) {
+            pp::FieldTickInput in = flBridge.update(activeWalk, activePad, true);
+            in.weapon.zoomDelta = (i == 0) ? 1.0f : 0.0f;
+            activeTick = flRt.step(flWalk, in, 0.05f);
+        }
+        FR_REQUIRE(activeTick.sim.aiming && activeTick.sim.effectiveZoom > 1.5f);
+
+        const pp::Point frozenFoot = activeTick.walk.footPosition;
+        const float frozenYaw = activeTick.walk.flyPose.yaw;
+        const float frozenPitch = activeTick.walk.flyPose.pitch;
+        const std::uint64_t shotsBeforeLoss = flRt.stats().shotsFired;
+
+        // Pass stale non-zero walk & weapon (with weapon.focused = true) while tick focused = false.
+        pp::FieldTickInput staleUnfocused{};
+        staleUnfocused.focused = false;
+        staleUnfocused.walk = activeWalk;
+        staleUnfocused.weapon.focused = true;
+        staleUnfocused.weapon.aimHeld = true;
+        staleUnfocused.weapon.fireHeld = true;
+        staleUnfocused.weapon.reloadHeld = true;
+        staleUnfocused.weapon.zoomDelta = 1.0f;
+
+        pp::FieldTickResult lossTick{};
+        for (int i = 0; i < 5; ++i) {
+            lossTick = flRt.step(flWalk, staleUnfocused, 0.05f);
+            FR_REQUIRE(!lossTick.sim.aiming);
+            FR_REQUIRE(flRt.stats().shotsFired == shotsBeforeLoss);
+            FR_REQUIRE(!lossTick.reloading);
+            FR_REQUIRE_NEAR(lossTick.walk.footPosition.x, frozenFoot.x, 1e-6);
+            FR_REQUIRE_NEAR(lossTick.walk.footPosition.z, frozenFoot.z, 1e-6);
+            FR_REQUIRE_NEAR(lossTick.walk.flyPose.yaw, frozenYaw, 1e-6);
+            FR_REQUIRE_NEAR(lossTick.walk.flyPose.pitch, frozenPitch, 1e-6);
+        }
+        FR_REQUIRE_NEAR(lossTick.sim.aimBlend, 0.0, 1e-5);
+        FR_REQUIRE_NEAR(lossTick.sim.effectiveZoom, 1.0, 1e-5);
+
+        // Refocus via bridge with trigger in hysteresis dead-band: must not re-latch aim or fire.
+        const pp::FieldTickInput bridgeLoss = flBridge.update(activeWalk, activePad, false);
+        FR_REQUIRE(!bridgeLoss.focused && !bridgeLoss.weapon.focused);
+        pp::input::Pad midPad{};
+        midPad.connected = true;
+        midPad.lt = 0.45f;
+        midPad.rt = 0.45f;
+        const pp::FieldTickInput midRefocus = flBridge.update({}, midPad, true);
+        FR_REQUIRE(midRefocus.focused && midRefocus.weapon.focused);
+        FR_REQUIRE(!midRefocus.weapon.aimHeld && !midRefocus.weapon.fireHeld);
+    }
 
     for (int i = 0; i < 40; ++i) {
         pp::FieldTickInput stepIn{};
