@@ -1,0 +1,411 @@
+#pragma once
+
+#include "ui/career_flow.hpp"
+#include "ui/dinopedia.hpp"
+#include "ui/trophy_room.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::ui {
+
+// Lightweight, deterministic screen view-model layer for M5 Menus, Career Flow,
+// Trophy Room, and Dinopedia. Renderer-agnostic so tests and future UI frontends
+// share exact rows, status badges, and enabled/disabled action states.
+//
+// Screen layout string citations (_local_disasm/strings_gameplay.txt):
+//   0x005F0269  "layout s screen:mainmenu mainmenu.scr"
+//   0x005F8900  "screens.scr:createhunter"
+//   0x005F1200  "layout h create_hunter screens.scr:confirmdeletehunter"
+//   0x005F6158  "layout s screen:mission_select screens.scr:choosemission"
+//   0x005F5EE4  "gameinfo screens.scr:missionstartdialog"
+//   0x005F543C  "layout s gameinfo screens.scr:missioncompletedialog"
+//   0x005F1250  "layout s gameinfo screens.scr:windialog"
+//   0x005F108C  "layout s gameinfo screens.scr:trophydialog"
+//   0x005FAFB4  "layout s gameinfo screens.scr:trophyroominfo"
+//   0x005FC6C4  "layout s screen:dinopedia_screen screens.scr:dinopedia"
+//   0x005F04D4  "layout s screen:credit_screen screens.scr:credits"
+//   0x005EE714  "Total money earned to date: $"
+//   0x005EE8E8  "will cost %d Credits."
+//   0x005EE974  "Prize money: "
+
+struct ScreenAction {
+    std::string id;
+    std::string label;
+    bool enabled = true;
+    std::optional<ScreenId> targetScreen;
+    std::string disabledReason;
+};
+
+struct ScreenRow {
+    std::string id;
+    std::string title;
+    std::string subtitle;
+    std::string badge;
+    std::string value;
+    bool selectable = true;
+    bool selected = false;
+    bool locked = false;
+    std::string lockReason;
+};
+
+struct ScreenViewModel {
+    ScreenId screenId = ScreenId::MainMenu;
+    std::string screenKey;
+    std::string title;
+    std::vector<std::string> summaryLines;
+    std::vector<ScreenRow> rows;
+    std::vector<ScreenAction> actions;
+
+    const ScreenAction* findAction(std::string_view id) const noexcept {
+        for (const auto& a : actions) {
+            if (a.id == id) return &a;
+        }
+        return nullptr;
+    }
+
+    const ScreenRow* findRow(std::string_view id) const noexcept {
+        for (const auto& r : rows) {
+            if (r.id == id) return &r;
+        }
+        return nullptr;
+    }
+};
+
+inline std::string formatEpisodeBadge(int baseEp, int subEp) {
+    return "Ep " + std::to_string(baseEp) + "." + std::to_string(subEp);
+}
+
+inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = std::string(screenName(ScreenId::MainMenu));
+    vm.title = "Primal Prey";
+
+    const bool hasProfile = flow.activeProfile().has_value();
+    if (hasProfile) {
+        const auto& p = *flow.activeProfile();
+        vm.summaryLines.push_back("Hunter: " + p.name);
+        vm.summaryLines.push_back("Credits: " + std::to_string(p.credits));
+        vm.summaryLines.push_back("Total money earned to date: $" + std::to_string(p.totalEarned));
+    } else {
+        vm.summaryLines.push_back("No active hunter profile selected.");
+    }
+
+    vm.actions.push_back({"profiles", "Select / Create Hunter", true, ScreenId::ProfileSelect, {}});
+    vm.actions.push_back({"contracts", "Contracts", hasProfile, ScreenId::ContractSelect,
+                          hasProfile ? "" : "Select a hunter profile first."});
+    vm.actions.push_back({"trophy_room", "Trophy Room", hasProfile, ScreenId::TrophyRoom,
+                          hasProfile ? "" : "Select a hunter profile first."});
+    vm.actions.push_back({"dinopedia", "Dinopedia", true, ScreenId::Dinopedia, {}});
+    vm.actions.push_back({"credits", "Credits", true, ScreenId::Credits, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& profileNames,
+                                              std::string_view activeName = {},
+                                              std::string_view lastHunter = {}) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::ProfileSelect;
+    vm.screenKey = std::string(screenName(ScreenId::ProfileSelect));
+    vm.title = "Select Hunter";
+
+    if (!lastHunter.empty()) {
+        vm.summaryLines.push_back("Last hunter: " + std::string(lastHunter));
+    }
+    vm.summaryLines.push_back("Profiles: " + std::to_string(profileNames.size()));
+
+    for (const auto& name : profileNames) {
+        ScreenRow row;
+        row.id = name;
+        row.title = name;
+        row.selected = (!activeName.empty() && name == activeName);
+        if (row.selected) {
+            row.badge = "Active";
+        } else if (!lastHunter.empty() && name == lastHunter) {
+            row.badge = "Last";
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.actions.push_back({"create", "Create Hunter", true, std::nullopt, {}});
+    vm.actions.push_back({"delete", "Delete Hunter", !activeName.empty(), std::nullopt,
+                          activeName.empty() ? "No hunter selected." : ""});
+    vm.actions.push_back({"continue", "Continue to Contracts", !activeName.empty(),
+                          ScreenId::ContractSelect,
+                          activeName.empty() ? "Select or create a hunter." : ""});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
+                                               const CareerCatalog& catalog,
+                                               bool enforceEpisodeGate = true) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::ContractSelect;
+    vm.screenKey = std::string(screenName(ScreenId::ContractSelect));
+    vm.title = "Select Contract";
+
+    const auto& profile = flow.activeProfile();
+    const auto& selected = flow.selectedContract();
+    if (profile.has_value()) {
+        vm.summaryLines.push_back(
+            "Hunter: " + profile->name + " (" +
+            formatEpisodeBadge(profile->unlockedEpisode.baseEpisode,
+                               profile->unlockedEpisode.subEpisode) + ")");
+        vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
+    }
+
+    for (const auto& c : catalog.contracts) {
+        ScreenRow row;
+        row.id = c.objectName;
+        row.title = c.displayName;
+        row.subtitle = c.mapName;
+        row.value = std::to_string(c.rewardCredits) + " Credits";
+        row.selected = (selected.has_value() && selected->objectName == c.objectName);
+
+        const bool completed = profile.has_value() &&
+                               profile->completedMissions.count(c.objectName) > 0;
+        const bool unlocked = !enforceEpisodeGate ||
+                              (profile.has_value() &&
+                               profile->unlockedEpisode.meets(c.requiredBaseEpisode,
+                                                              c.requiredSubEpisode));
+        if (completed) {
+            row.badge = "Completed";
+        } else if (c.isTrophyHunt) {
+            row.badge = "Trophy";
+        } else if (c.isRandom) {
+            row.badge = "Random";
+        } else {
+            row.badge = formatEpisodeBadge(c.requiredBaseEpisode, c.requiredSubEpisode);
+        }
+
+        if (!unlocked) {
+            row.locked = true;
+            row.selectable = false;
+            row.lockReason = "Requires " +
+                             formatEpisodeBadge(c.requiredBaseEpisode, c.requiredSubEpisode);
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.actions.push_back({"loadout", "Loadout / Store", profile.has_value(),
+                          ScreenId::LoadoutStore, profile.has_value() ? "" : "No active profile."});
+    vm.actions.push_back({"briefing", "Hunt Briefing", selected.has_value(),
+                          ScreenId::HuntBriefing,
+                          selected.has_value() ? "" : "Select a contract first."});
+    vm.actions.push_back({"trophy_room", "Trophy Room", profile.has_value(),
+                          ScreenId::TrophyRoom, profile.has_value() ? "" : "No active profile."});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
+                                             const CareerCatalog& catalog) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::LoadoutStore;
+    vm.screenKey = std::string(screenName(ScreenId::LoadoutStore));
+    vm.title = "Loadout & Store";
+
+    const auto& profile = flow.activeProfile();
+    if (profile.has_value()) {
+        vm.summaryLines.push_back("Credits: " + std::to_string(profile->credits));
+        vm.summaryLines.push_back("Equipped weapon: " +
+                                  (profile->equippedWeaponId.empty() ? std::string("None")
+                                                                     : profile->equippedWeaponId));
+        vm.summaryLines.push_back("Equipped gear: " +
+                                  std::to_string(profile->equippedEquipmentIds.size()));
+    }
+
+    auto appendItem = [&](const StoreItem& item, bool owned, bool equipped) {
+        ScreenRow row;
+        row.id = item.id;
+        row.title = item.displayName.empty() ? item.id : item.displayName;
+        row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
+        row.selected = equipped;
+
+        if (equipped) {
+            row.badge = "Equipped";
+            row.value = "Owned";
+        } else if (owned) {
+            row.badge = "Owned";
+            row.value = "Owned";
+        } else {
+            row.badge = formatEpisodeBadge(item.baseEpisode, item.subEpisode);
+            row.value = std::to_string(item.price) + " Credits";
+            if (profile.has_value()) {
+                if (!profile->unlockedEpisode.meets(item.baseEpisode, item.subEpisode)) {
+                    row.locked = true;
+                    row.lockReason = "Requires " +
+                                     formatEpisodeBadge(item.baseEpisode, item.subEpisode);
+                } else if (profile->credits < item.price) {
+                    row.locked = true;
+                    row.lockReason = item.id + " will cost " + std::to_string(item.price) +
+                                     " Credits.";
+                }
+            }
+        }
+        vm.rows.push_back(std::move(row));
+    };
+
+    for (const auto& w : catalog.weapons) {
+        const bool owned = profile.has_value() && profile->ownedWeapons.count(w.id) > 0;
+        const bool equipped = profile.has_value() && profile->equippedWeaponId == w.id;
+        appendItem(w, owned, equipped);
+    }
+    for (const auto& e : catalog.equipment) {
+        const bool owned = profile.has_value() && profile->ownedEquipment.count(e.id) > 0;
+        const bool equipped = profile.has_value() && profile->equippedEquipmentIds.count(e.id) > 0;
+        appendItem(e, owned, equipped);
+    }
+
+    const bool hasContract = flow.selectedContract().has_value();
+    vm.actions.push_back({"briefing", "Proceed to Briefing", hasContract,
+                          ScreenId::HuntBriefing,
+                          hasContract ? "" : "Select a contract first."});
+    vm.actions.push_back({"back", "Back to Contracts", true, ScreenId::ContractSelect, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::HuntBriefing;
+    vm.screenKey = std::string(screenName(ScreenId::HuntBriefing));
+    vm.title = "Hunt Briefing";
+
+    const auto& b = flow.currentBriefing();
+    if (!b.has_value()) {
+        vm.summaryLines.push_back("No briefing prepared.");
+        vm.actions.push_back({"back", "Back", true, ScreenId::ContractSelect, {}});
+        return vm;
+    }
+
+    vm.title = b->contractDisplayName;
+    vm.summaryLines.push_back("Hunter: " + b->hunterName);
+    vm.summaryLines.push_back("Zone: " + b->mapName);
+    if (!b->timeOfDay.empty()) {
+        vm.summaryLines.push_back("Time: " + b->timeOfDay);
+    }
+    vm.summaryLines.push_back("Prize money: " + std::to_string(b->rewardCredits));
+    if (!b->description.empty()) {
+        vm.summaryLines.push_back(b->description);
+    }
+
+    vm.rows.push_back({"weapon",
+                       b->equippedWeaponId.empty() ? "None" : b->equippedWeaponId,
+                       "Primary Weapon",
+                       "Equipped",
+                       {},
+                       false,
+                       true,
+                       false,
+                       {}});
+    for (const auto& eq : b->equippedEquipmentIds) {
+        vm.rows.push_back({eq, eq, "Equipment", "Equipped", {}, false, true, false, {}});
+    }
+
+    vm.actions.push_back({"launch", "Launch Hunt", true, ScreenId::Loading, {}});
+    vm.actions.push_back({"loadout", "Change Loadout", true, ScreenId::LoadoutStore, {}});
+    vm.actions.push_back({"back", "Back to Contracts", true, ScreenId::ContractSelect, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::PostHuntSummary;
+    vm.screenKey = std::string(screenName(ScreenId::PostHuntSummary));
+
+    const auto& outcome = flow.lastOutcome();
+    if (!outcome.has_value()) {
+        vm.title = "Hunt Summary";
+        vm.summaryLines.push_back("No hunt outcome recorded.");
+        vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {}});
+        return vm;
+    }
+
+    vm.title = outcome->succeeded ? "Mission Complete" : "Mission Failed";
+    vm.summaryLines.push_back("Mission: " + outcome->missionObjectName);
+    vm.summaryLines.push_back("Prize money: " + std::to_string(outcome->prizeMoney));
+    vm.summaryLines.push_back("Elapsed: " + std::to_string(outcome->elapsedSeconds) + "s");
+    if (flow.activeProfile().has_value()) {
+        vm.summaryLines.push_back("Total money earned to date: $" +
+                                  std::to_string(flow.activeProfile()->totalEarned));
+    }
+    if (outcome->trophy.has_value()) {
+        const auto& t = *outcome->trophy;
+        vm.rows.push_back({t.species,
+                           t.species,
+                           t.sex,
+                           "Trophy",
+                           std::to_string(t.weight) + " lbs",
+                           false,
+                           true,
+                           false,
+                           {}});
+    }
+
+    vm.actions.push_back({"trophy_room", "Trophy Room", true, ScreenId::TrophyRoom, {}});
+    vm.actions.push_back({"contracts", "Contracts", true, ScreenId::ContractSelect, {}});
+    vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
+                                           TrophySortOrder sort = TrophySortOrder::SlotIndex) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::TrophyRoom;
+    vm.screenKey = std::string(screenName(ScreenId::TrophyRoom));
+    vm.title = "Trophy Room";
+    vm.summaryLines.push_back("Trophies: " + std::to_string(gallery.totalCount()));
+    vm.summaryLines.push_back("Species: " + std::to_string(gallery.speciesCount()));
+
+    for (const auto* s : gallery.sortedSigns(sort)) {
+        ScreenRow row;
+        row.id = s->actorName;
+        row.title = s->trophy.species;
+        row.subtitle = s->sexLabel + " - " + s->missionLabel;
+        row.badge = s->isPersonalBestForSpecies ? "Best" : "Trophy";
+        row.value = s->weightLabel;
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.actions.push_back({"dinopedia", "Dinopedia", true, ScreenId::Dinopedia, {}});
+    vm.actions.push_back({"contracts", "Contracts", true, ScreenId::ContractSelect, {}});
+    vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
+inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
+                                          std::optional<bool> carnivoreFilter = std::nullopt) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::Dinopedia;
+    vm.screenKey = std::string(screenName(ScreenId::Dinopedia));
+    vm.title = "Dinopedia";
+
+    const auto& cards = catalog.cards();
+    for (const auto& c : cards) {
+        if (carnivoreFilter.has_value() && c.isCarnivore != *carnivoreFilter) {
+            continue;
+        }
+        ScreenRow row;
+        row.id = c.speciesName;
+        row.title = c.speciesName;
+        row.subtitle = c.description;
+        row.badge = c.isCarnivore ? "Carnivore" : "Herbivore";
+        if (c.weightLbs.valid) {
+            row.value = std::to_string(c.weightLbs.minValue()) + "-" +
+                        std::to_string(c.weightLbs.maxValue()) + " lbs";
+        }
+        vm.rows.push_back(std::move(row));
+    }
+
+    vm.summaryLines.push_back("Entries: " + std::to_string(vm.rows.size()));
+    vm.actions.push_back({"trophy_room", "Trophy Room", true, ScreenId::TrophyRoom, {}});
+    vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
+} // namespace pp::ui

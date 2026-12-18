@@ -8,6 +8,7 @@
 #include "profile/sandbox_io.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
+#include "ui/screen_models.hpp"
 #include "ui/trophy_room.hpp"
 
 #include <chrono>
@@ -403,6 +404,152 @@ void testDinopediaSynthetic() {
     pp::require(dinoCat.filterByDiet(false).size() == 1u, "dinopedia herbivore filter");
 }
 
+void testProgressionTrophySortingAndScreenModels() {
+    using namespace pp::ui;
+
+    // EpisodeRank progression
+    EpisodeRank rank{1, 1};
+    pp::require(rank.advance() && rank == EpisodeRank{1, 2}, "1.1 -> 1.2");
+    pp::require(rank.advance() && rank == EpisodeRank{1, 3}, "1.2 -> 1.3");
+    pp::require(rank.advance() && rank == EpisodeRank{2, 1}, "1.3 -> 2.1");
+    rank = EpisodeRank{4, 3};
+    pp::require(!rank.advance() && rank == EpisodeRank{4, 3}, "4.3 caps advance");
+
+    const std::string missionsText =
+        "object Mission\n{\n  set mapname \"cretaceous13.zon\"\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Starter\"\n"
+        "  set trigger1 \"Gastonia 200 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n"
+        "object Mission21:Mission\n{\n"
+        "  set name \"Episode Two\"\n"
+        "  set trigger1 \"TRex 800 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n  set Name \"Tranq Pistol\"\n  set Price 200\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n"
+        "object PlasmaProj:Projectile\n{\n  set Name \"Plasma Gun\"\n  set Price 900\n  set BaseEpisode 2\n  set SubEpisode 1\n}\n";
+    const std::string equipText =
+        "object CoverScent\n{\n  set Name \"Cover Scent\"\n  set Price 150\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string dinosText =
+        "object Dinosaur\n{\n  set Carnivore false\n  set Weight \"100:200:150:250:100:200:150:250\"\n}\n"
+        "object Carnivore:Dinosaur\n{\n  set Carnivore true\n}\n"
+        "object AlphaRaptor:Carnivore\n{\n  set Desc \"Pack hunter.\"\n}\n"
+        "object BetaStego:Dinosaur\n{\n  set Desc \"Plated grazer.\"\n}\n";
+
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+    const auto dinos = DinopediaCatalog::buildFromSss(dinosText);
+
+    CareerFlow flow;
+    // MainMenu before profile selection disables Contracts & Trophy Room
+    const auto mainNoProfile = buildMainMenuView(flow);
+    pp::require(mainNoProfile.findAction("contracts") != nullptr &&
+                    !mainNoProfile.findAction("contracts")->enabled,
+                "main menu contracts disabled without profile");
+    pp::require(mainNoProfile.findAction("trophy_room") != nullptr &&
+                    !mainNoProfile.findAction("trophy_room")->enabled,
+                "main menu trophy room disabled without profile");
+
+    HunterProfileState profile;
+    profile.name = "ViewModelHunter";
+    profile.credits = 500;
+    pp::require(flow.selectProfile(profile).ok, "vm select profile");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "vm to ContractSelect");
+
+    const auto mainWithProfile = buildMainMenuView(flow);
+    pp::require(mainWithProfile.findAction("contracts")->enabled &&
+                    mainWithProfile.findAction("trophy_room")->enabled,
+                "main menu actions enabled with profile");
+
+    const auto profileVm = buildProfileSelectView({"Alpha", "ViewModelHunter"}, "ViewModelHunter", "Alpha");
+    pp::require(profileVm.rows.size() == 2u &&
+                    profileVm.findRow("ViewModelHunter")->selected &&
+                    profileVm.findRow("Alpha")->badge == "Last",
+                "profile select view badges");
+
+    // Gated contract listing & selection
+    pp::require(flow.availableContracts(catalog, true).size() == 1u, "only Mission11 unlocked at 1.1");
+    pp::require(!flow.selectContract(catalog, "Mission21", true).ok, "gated select rejects Mission21");
+    const auto contractsVm = buildContractSelectView(flow, catalog, true);
+    pp::require(contractsVm.findRow("Mission11") != nullptr &&
+                    !contractsVm.findRow("Mission11")->locked &&
+                    contractsVm.findRow("Mission21") != nullptr &&
+                    contractsVm.findRow("Mission21")->locked,
+                "contract select view shows locked Mission21");
+
+    pp::require(flow.unlockNextEpisode() && flow.activeProfile()->unlockedEpisode == EpisodeRank{1, 2},
+                "unlockNextEpisode 1.1 -> 1.2");
+    pp::require(flow.unlockEpisode({2, 1}) && flow.activeProfile()->unlockedEpisode == EpisodeRank{2, 1},
+                "unlockEpisode advances to 2.1");
+    pp::require(!flow.unlockEpisode({1, 3}) && flow.activeProfile()->unlockedEpisode == EpisodeRank{2, 1},
+                "unlockEpisode is monotonic");
+    pp::require(flow.availableContracts(catalog, true).size() == 2u, "both contracts unlocked at 2.1");
+    pp::require(flow.selectContract(catalog, "Mission21", true).ok, "gated select accepts Mission21");
+
+    // Loadout store view: TrankProj affordable, PlasmaProj locked by credits
+    const auto storeVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(storeVm.findRow("TrankProj") != nullptr && !storeVm.findRow("TrankProj")->locked,
+                "TrankProj affordable in store view");
+    pp::require(storeVm.findRow("PlasmaProj") != nullptr && storeVm.findRow("PlasmaProj")->locked,
+                "PlasmaProj locked by credits in store view");
+    pp::require(flow.purchaseItem(catalog, StoreItem::Kind::Weapon, "TrankProj").ok, "buy TrankProj");
+    pp::require(flow.equipWeapon("TrankProj").ok, "equip TrankProj");
+    pp::require(flow.enterHuntBriefing().ok, "enter briefing");
+
+    const auto briefingVm = buildHuntBriefingView(flow);
+    pp::require(briefingVm.title == "Episode Two" &&
+                    briefingVm.findRow("weapon") != nullptr &&
+                    briefingVm.findRow("weapon")->title == "TrankProj",
+                "briefing view populated");
+
+    pp::require(flow.transitionTo(ScreenId::Loading).ok, "vm loading");
+    pp::require(flow.transitionTo(ScreenId::InHunt).ok, "vm in hunt");
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "Mission21";
+    outcome.prizeMoney = 800;
+    outcome.elapsedSeconds = 110;
+    outcome.trophy = TrophyRecord{"TRex", "male", 14000, "cretaceous13.zon", "Episode Two"};
+    pp::require(flow.finishHunt(outcome).ok, "vm finish hunt");
+
+    const auto summaryVm = buildPostHuntSummaryView(flow);
+    pp::require(summaryVm.title == "Mission Complete" && summaryVm.rows.size() == 1u &&
+                    summaryVm.rows[0].value == "14000 lbs",
+                "post-hunt summary view populated");
+
+    // TrophyRoomGallery sorting, personalBests, and filtering
+    std::vector<TrophyRecord> trophies = {
+        {"Gastonia", "female", 3500, "cretaceous13.zon", "M1"},
+        {"TRex", "male", 14000, "cretaceous13.zon", "M2"},
+        {"Gastonia", "male", 4200, "cretaceous13.zon", "M3"},
+    };
+    const auto gallery = TrophyRoomGallery::build(trophies);
+    const auto byWeight = gallery.sortedSigns(TrophySortOrder::WeightDescending);
+    pp::require(byWeight.size() == 3u && byWeight[0]->trophy.weight == 14000 &&
+                    byWeight[1]->trophy.weight == 4200 && byWeight[2]->trophy.weight == 3500,
+                "sortedSigns WeightDescending");
+    const auto bySpecies = gallery.sortedSigns(TrophySortOrder::SpeciesAscending);
+    pp::require(bySpecies.size() == 3u && bySpecies[0]->trophy.species == "Gastonia" &&
+                    bySpecies[0]->trophy.weight == 4200 && bySpecies[2]->trophy.species == "TRex",
+                "sortedSigns SpeciesAscending");
+    pp::require(gallery.personalBests().size() == 2u, "personalBests count");
+    pp::require(gallery.filter("gastonia", "male", 4000).size() == 1u, "trophy filter species/sex/weight");
+
+    const auto trophyVm = buildTrophyRoomView(gallery, TrophySortOrder::WeightDescending);
+    pp::require(trophyVm.rows.size() == 3u && trophyVm.rows[0].title == "TRex" &&
+                    trophyVm.rows[0].badge == "Best",
+                "trophy room view model sorted");
+
+    const auto dinoAllVm = buildDinopediaView(dinos);
+    const auto dinoCarnVm = buildDinopediaView(dinos, true);
+    pp::require(dinoAllVm.rows.size() == 2u && dinoCarnVm.rows.size() == 1u &&
+                    dinoCarnVm.rows[0].id == "AlphaRaptor",
+                "dinopedia view model diet filter");
+}
+
 void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::path& catalogPath) {
     using namespace pp::ui;
 
@@ -456,6 +603,16 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     const auto* quetz = dinos.find("Quetzalcoatlus");
     pp::require(quetz != nullptr && quetz->flightHeight > 0.0,
                 "corpus Quetzalcoatlus flies");
+
+    // Verify screen view-models against corpus data.
+    const auto corpusContractVm = buildContractSelectView(flow, catalog, false);
+    pp::require(corpusContractVm.rows.size() == catalog.contracts.size(),
+                "corpus contract select view matches catalog");
+    const auto corpusStoreVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(corpusStoreVm.rows.size() == catalog.weapons.size() + catalog.equipment.size(),
+                "corpus loadout store view matches catalog");
+    const auto corpusDinoVm = buildDinopediaView(dinos);
+    pp::require(corpusDinoVm.rows.size() == 9u, "corpus dinopedia view has 9 rows");
 }
 
 } // namespace
@@ -487,6 +644,7 @@ int main(int argc, char** argv) {
         testCareerFlowSynthetic();
         testProfileAdapterAndTrophyRoom();
         testDinopediaSynthetic();
+        testProgressionTrophySortingAndScreenModels();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -51,6 +51,12 @@ struct TrophyRoomSign {
     bool isPersonalBestForSpecies = false;
 };
 
+enum class TrophySortOrder : std::uint8_t {
+    SlotIndex = 0u,
+    WeightDescending,
+    SpeciesAscending,
+};
+
 class TrophyRoomGallery {
 public:
     static TrophyRoomGallery build(const std::vector<TrophyRecord>& trophies) {
@@ -123,6 +129,56 @@ public:
             }
         }
         return best;
+    }
+
+    std::vector<const TrophyRoomSign*> sortedSigns(TrophySortOrder order) const {
+        std::vector<const TrophyRoomSign*> out;
+        out.reserve(signs_.size());
+        for (const auto& s : signs_) {
+            out.push_back(&s);
+        }
+        if (order == TrophySortOrder::WeightDescending) {
+            std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
+                if (a->trophy.weight != b->trophy.weight) {
+                    return a->trophy.weight > b->trophy.weight;
+                }
+                return a->slotIndex < b->slotIndex;
+            });
+        } else if (order == TrophySortOrder::SpeciesAscending) {
+            std::sort(out.begin(), out.end(), [](const TrophyRoomSign* a, const TrophyRoomSign* b) {
+                const std::string ka = toLowerKey(a->trophy.species);
+                const std::string kb = toLowerKey(b->trophy.species);
+                if (ka != kb) return ka < kb;
+                if (a->trophy.weight != b->trophy.weight) return a->trophy.weight > b->trophy.weight;
+                return a->slotIndex < b->slotIndex;
+            });
+        }
+        return out;
+    }
+
+    std::vector<const TrophyRoomSign*> personalBests() const {
+        std::vector<const TrophyRoomSign*> out;
+        for (const auto& s : signs_) {
+            if (s.isPersonalBestForSpecies) {
+                out.push_back(&s);
+            }
+        }
+        return out;
+    }
+
+    std::vector<const TrophyRoomSign*> filter(std::string_view species = {},
+                                              std::string_view sex = {},
+                                              std::int32_t minWeight = 0) const {
+        const std::string speciesKey = toLowerKey(species);
+        const std::string sexKey = toLowerKey(sex);
+        std::vector<const TrophyRoomSign*> out;
+        for (const auto& s : signs_) {
+            if (!speciesKey.empty() && toLowerKey(s.trophy.species) != speciesKey) continue;
+            if (!sexKey.empty() && toLowerKey(s.trophy.sex) != sexKey) continue;
+            if (s.trophy.weight < minWeight) continue;
+            out.push_back(&s);
+        }
+        return out;
     }
 
 private:

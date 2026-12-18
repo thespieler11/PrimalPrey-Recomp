@@ -6,9 +6,10 @@ Workspace: `H:\PP-lanes\native-menus-saves`
 ## Owned Files
 - `Native/profile/sandbox_io.hpp` — strictly sandboxed filesystem root (`SandboxRoot`), component/episode basename validators, atomic text file writer, script writers (`serializeSaveScript`, `upsertSetRecord`, `upsertSetInt`, `getLastSetValue`, `getLastSetInt`), episode marker writer (`serializeEpisodeMarker`), trophy writer (`serializeTrophyObserved`), `GameConfig`, and `SandboxProfileStore`.
 - `Native/profile/profile_adapter.hpp` — adapter wiring `pp::ui::HunterProfileState` / `CareerFlow` <-> `SandboxProfileStore` (`saveProfileState`, `loadProfileState`, `loadLastHunterProfile`, `saveEpisodeProgress`, `finishHuntAndSave`, `toObservedTrophy`).
-- `Native/ui/career_flow.hpp` — screen/career flow state machine (`CareerFlow`), `CareerCatalog` (constructed from `Missions.sss`, `Projectiles.sss`, `Equip.sss`, and optional `Dino.cat`), `HunterProfileState`, store purchase/episode gating, loadout equip/unequip, `HuntBriefingData`, `PostHuntOutcome`, and Trophy Room records.
-- `Native/ui/trophy_room.hpp` — Trophy Room display & sign metadata (`TrophyRoomSign`, `TrophyRoomGallery`) with `ssm:trophy_sign_` asset keys, `Trophy-` actor names, and per-species personal best tracking.
+- `Native/ui/career_flow.hpp` — screen/career flow state machine (`CareerFlow`), `CareerCatalog` (constructed from `Missions.sss`, `Projectiles.sss`, `Equip.sss`, and optional `Dino.cat`), `HunterProfileState`, `EpisodeRank` progression (`advance`, `unlockEpisode`, `unlockNextEpisode`, `availableContracts`, gated `selectContract`), store purchase/episode gating, loadout equip/unequip, `HuntBriefingData`, `PostHuntOutcome`, and Trophy Room records.
+- `Native/ui/trophy_room.hpp` — Trophy Room display & sign metadata (`TrophyRoomSign`, `TrophyRoomGallery`, `TrophySortOrder`) with `ssm:trophy_sign_` asset keys, `Trophy-` actor names, per-species personal best tracking, `sortedSigns`, `personalBests`, and `filter`.
 - `Native/ui/dinopedia.hpp` — Dinopedia species card builder (`StatRange8`, `DinopediaCard`, `DinopediaCatalog`) parsing `Dinosaurs.sss` with `object Name:Parent` inheritance.
+- `Native/ui/screen_models.hpp` — renderer-agnostic screen view-model layer (`ScreenAction`, `ScreenRow`, `ScreenViewModel`) for `MainMenu`, `ProfileSelect`, `ContractSelect`, `LoadoutStore`, `HuntBriefing`, `PostHuntSummary`, `TrophyRoom`, and `Dinopedia`.
 - `Native/tests/menus_saves_tests.cpp` — `menus_saves_synthetic` and `menus_saves_corpus` test suite.
 - `Native/CMakeLists.txt` — minimal append registering `PreyMenusSavesTests`, `menus_saves_synthetic`, and `menus_saves_corpus`.
 
@@ -46,6 +47,6 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Exact starting credits value for a newly created hunter profile.
 
 ## Verification
-- Build `5011` / `5013`: `PreyMenusSavesTests.exe` and all targets built cleanly. (Note: `Run-MenusSaves.ps1` reports empty `$exit` on PowerShell 5.1 exit path even on clean success; `.out` logs inspected directly.)
-- Filtered CTest run `5012` (`-Filter menus_saves`): `menus_saves_corpus` passed; `menus_saves_synthetic` failed due to missing `object Projectile` base in new synthetic test fixture (fixed and rebuilt in `5013`).
-- Full CTest run `5014`: **73/73 C++ tests passed** (`menus_saves_synthetic` and `menus_saves_corpus` passed). 8/81 Python oracle tests failed due to missing `pefile`/`capstone` in Python 3.12 (`29, 30, 31, 33, 35, 37, 39, 40`).
+- Build `5021` / `5023`: `PreyMenusSavesTests.exe` and all targets built cleanly. (Note: `Run-MenusSaves.ps1` reports empty `$exit` on PowerShell 5.1 exit path even on clean success; `.out` logs inspected directly.)
+- Filtered CTest run `5022` (`-Filter menus_saves`): `menus_saves_corpus` passed; `menus_saves_synthetic` failed on missing `transitionTo(ScreenId::ContractSelect)` in new test (fixed and rebuilt in `5023`).
+- Full CTest run `5024`: **73/73 C++ tests passed** (`menus_saves_synthetic` and `menus_saves_corpus` passed). 8/81 Python oracle tests failed due to missing `pefile`/`capstone` in Python 3.12 (`29, 30, 31, 33, 35, 37, 39, 40`).

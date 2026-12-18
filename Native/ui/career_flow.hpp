@@ -85,6 +85,35 @@ struct EpisodeRank {
         if (baseEpisode != reqBase) return baseEpisode > reqBase;
         return subEpisode >= reqSub;
     }
+
+    bool meets(const EpisodeRank& req) const noexcept {
+        return meets(req.baseEpisode, req.subEpisode);
+    }
+
+    bool operator==(const EpisodeRank& rhs) const noexcept {
+        return baseEpisode == rhs.baseEpisode && subEpisode == rhs.subEpisode;
+    }
+
+    bool operator<(const EpisodeRank& rhs) const noexcept {
+        if (baseEpisode != rhs.baseEpisode) return baseEpisode < rhs.baseEpisode;
+        return subEpisode < rhs.subEpisode;
+    }
+
+    // Advance one sub-episode (1.1->1.2->1.3->2.1 ... capped at 4.3).
+    bool advance() noexcept {
+        if (baseEpisode >= 4 && subEpisode >= 3) {
+            baseEpisode = 4;
+            subEpisode = 3;
+            return false;
+        }
+        if (subEpisode < 3) {
+            ++subEpisode;
+        } else {
+            ++baseEpisode;
+            subEpisode = 1;
+        }
+        return true;
+    }
 };
 
 struct StoreItem {
@@ -354,7 +383,9 @@ public:
         screen_ = ScreenId::MainMenu;
     }
 
-    TransitionResult selectContract(const CareerCatalog& catalog, std::string_view contractObjectName) {
+    TransitionResult selectContract(const CareerCatalog& catalog,
+                                    std::string_view contractObjectName,
+                                    bool enforceEpisodeGate = false) {
         if (!activeProfile_.has_value()) {
             return TransitionResult::fail("no active hunter profile");
         }
@@ -362,8 +393,49 @@ public:
         if (!entry) {
             return TransitionResult::fail("contract not found: " + std::string(contractObjectName));
         }
+        if (enforceEpisodeGate &&
+            !activeProfile_->unlockedEpisode.meets(entry->requiredBaseEpisode,
+                                                   entry->requiredSubEpisode)) {
+            return TransitionResult::fail("episode requirement not met for contract " + entry->objectName);
+        }
         selectedContract_ = *entry;
         return TransitionResult::success();
+    }
+
+    std::vector<const ContractEntry*> availableContracts(const CareerCatalog& catalog,
+                                                         bool enforceEpisodeGate = true) const {
+        std::vector<const ContractEntry*> out;
+        for (const auto& c : catalog.contracts) {
+            if (!enforceEpisodeGate ||
+                (activeProfile_.has_value() &&
+                 activeProfile_->unlockedEpisode.meets(c.requiredBaseEpisode,
+                                                       c.requiredSubEpisode))) {
+                out.push_back(&c);
+            }
+        }
+        return out;
+    }
+
+    bool unlockEpisode(EpisodeRank rank) {
+        if (!activeProfile_.has_value()) {
+            return false;
+        }
+        if (rank.baseEpisode < 1) rank.baseEpisode = 1;
+        if (rank.baseEpisode > 4) rank.baseEpisode = 4;
+        if (rank.subEpisode < 1) rank.subEpisode = 1;
+        if (rank.subEpisode > 3) rank.subEpisode = 3;
+        if (activeProfile_->unlockedEpisode < rank) {
+            activeProfile_->unlockedEpisode = rank;
+            return true;
+        }
+        return false;
+    }
+
+    bool unlockNextEpisode() {
+        if (!activeProfile_.has_value()) {
+            return false;
+        }
+        return activeProfile_->unlockedEpisode.advance();
     }
 
     TransitionResult purchaseItem(const CareerCatalog& catalog, StoreItem::Kind kind, std::string_view itemId) {
