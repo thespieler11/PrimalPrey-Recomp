@@ -24,17 +24,31 @@ namespace pp {
 //   Any callable invocable as `GroundSample sample = sampler(float x, float z);`
 //   (also accepts callables taking `(double, double)` without narrowing warnings).
 
+// Movement, stance, eye-height, slope, water, and substep defaults below are standalone
+// tuning values with no verified player-physics constants in Docs/native/PHYSICS.md or
+// Docs/native/CAMERA.md (Dinosaurs.sss WalkSpeed/RunSpeed apply to animal objects only).
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundWalkSpeed = 5.0f;                // world units per second
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundCrouchMultiplier = 0.5f;         // crouch speed scale vs walk
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundSprintMultiplier = 1.8f;         // sprint speed scale vs walk
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultStandEyeHeight = 1.7f;                 // eye height above groundY while standing
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultCrouchEyeHeight = 1.0f;                // eye height above groundY while crouching
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultEyeHeightTransitionSpeed = 8.0f;       // eye offset transition rate (units/sec; 0 = instant)
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundMaxSlopeRadians = 0.7853981634f; // 45 degrees in radians
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundMaxWaterDepth = 0.0f;            // max walkable waterY - groundY depth
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr float kDefaultGroundMaxSubstepDistance = 0.25f;      // max horizontal travel per substep
+// PLACEHOLDER: pending PrimalPrey.exe parity
 constexpr std::uint32_t kDefaultGroundMaxSubsteps = 64u;       // hard cap on substeps per frame
 
+// PLACEHOLDER: pending PrimalPrey.exe parity
 enum class GroundStance : std::uint8_t {
     Standing = 0,
     Crouching = 1,
@@ -81,6 +95,8 @@ struct GroundWalkConfig {
     float walkSpeed = kDefaultGroundWalkSpeed;
     float crouchSpeedMultiplier = kDefaultGroundCrouchMultiplier;
     float sprintSpeedMultiplier = kDefaultGroundSprintMultiplier;
+    // Look defaults inherited from standalone Native/core/free_fly.hpp.
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     float mouseSensitivity = kDefaultFlyMouseSensitivity;
     float maxDtSeconds = kDefaultFlyMaxDtSeconds;
     float maxPitchRadians = kDefaultFlyMaxPitchRadians;
@@ -91,7 +107,9 @@ struct GroundWalkConfig {
     float maxWaterDepth = kDefaultGroundMaxWaterDepth;
     float maxSubstepDistance = kDefaultGroundMaxSubstepDistance;
     std::uint32_t maxSubsteps = kDefaultGroundMaxSubsteps;
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     bool rejectSteepDownhill = true;
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     bool allowAxisSlide = true;
     GroundWalkBounds bounds{};
 };
@@ -307,6 +325,8 @@ inline CandidateEval evaluateCandidate(double candX,
         }
     }
 
+    // Temporary hard rejection on water; no wading/swimming model.
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     if (sample.waterOnly) {
         out.reason = GroundRejectReason::Water;
         return out;
@@ -320,6 +340,8 @@ inline CandidateEval evaluateCandidate(double candX,
         }
     }
 
+    // Temporary surface-normal slope cutoff.
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     if (sample.hasNormal) {
         if (unitNormalY <= 0.0 || (unitNormalY + kSlopeEpsilon) < cosMaxSlope) {
             out.reason = GroundRejectReason::SteepSlope;
@@ -338,6 +360,8 @@ inline CandidateEval evaluateCandidate(double candX,
                 out.reason = GroundRejectReason::InvalidTerrain;
                 return out;
             }
+            // Temporary symmetric rise/drop transition guard.
+            // PLACEHOLDER: pending PrimalPrey.exe parity
             const double maxRise = horizDist * (tanMaxSlope + kSlopeEpsilon) + kRiseAbsEpsilon;
             if (deltaY > maxRise) {
                 out.reason = GroundRejectReason::SteepSlope;
@@ -421,6 +445,8 @@ inline GroundRejectReason placeGroundWalk(GroundWalkState& state,
     state.yaw = ground_detail::narrowWrappedYawF(yaw);
     state.pitch = ground_detail::normalizeZeroF(static_cast<float>(pitch));
 
+    // Temporary stance normalization & instant eye offset on placement.
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     const bool crouched = (state.stance == GroundStance::Crouching);
     state.stance = crouched ? GroundStance::Crouching : GroundStance::Standing;
     const double targetEye = crouched ? crouchEye : standEye;
@@ -533,6 +559,8 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
         }
     }
 
+    // Temporary crouch-over-sprint priority & speed multipliers.
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     double speed = walkSpeed;
     if (input.crouch) {
         state.stance = GroundStance::Crouching;
@@ -550,6 +578,8 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
     result.speedApplied = ground_detail::safeNarrowFloat(speed, 0.0);
 
     // 3. Deterministic frame-rate-independent linear eye-height transition.
+    // Temporary linear eye-height transition rate/curve.
+    // PLACEHOLDER: pending PrimalPrey.exe parity
     const double targetEye = (state.stance == GroundStance::Crouching) ? crouchEye : standEye;
     double curEyeOffset = std::isfinite(state.eyeOffset)
                               ? static_cast<double>(state.eyeOffset)
@@ -704,7 +734,9 @@ inline GroundStepResult stepGroundWalk(GroundWalkState& state,
             const float curXF = ground_detail::normalizeZeroF(static_cast<float>(curX));
             const float curZF = ground_detail::normalizeZeroF(static_cast<float>(curZ));
 
+            // Temporary axis-priority slide fallback.
             // Deterministic priority: attempt the larger axis component first (X before Z on ties).
+            // PLACEHOLDER: pending PrimalPrey.exe parity
             const bool tryXFirst = std::abs(stepDx) >= std::abs(stepDz);
             for (int attempt = 0; attempt < 2; ++attempt) {
                 const bool tryX = (attempt == 0) ? tryXFirst : !tryXFirst;

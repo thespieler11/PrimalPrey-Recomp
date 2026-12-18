@@ -37,6 +37,7 @@ enum class FieldWeaponBlockReason : std::uint8_t {
     InvalidRay = 7,
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell weapon tuning defaults (fire rate, mag/reserve, reload, aim/zoom, range, damage).
 struct FieldWeaponConfig {
     WeaponFireMode fireMode = WeaponFireMode::SemiAuto;
     float fireIntervalSeconds = 0.5f;      // Minimum interval between shots (>= 0)
@@ -56,6 +57,7 @@ struct FieldWeaponConfig {
     ShotPayload payload{ShotEffectMode::Damage, 25.0f, 0.0f, false};
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell initial weapon runtime state defaults.
 struct FieldWeaponState {
     std::uint32_t ammoInMagazine = 5u;
     std::uint32_t reserveAmmo = 20u;
@@ -307,6 +309,7 @@ inline float fieldWeaponReloadProgress(const FieldWeaponState& state,
     return detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(1.0 - (rem / dur), 0.0, 1.0));
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell optical zoom FOV projection and look sensitivity scaling.
 // Computes optical zoomed vertical FOV (radians) compatible with pp::PerspectiveParams:
 //   zoomedFov = 2 * atan(tan(baseFov / 2) / max(1, zoomFactor)).
 // Returns 0 if baseVerticalFovRadians is non-finite or outside (0, pi).
@@ -350,6 +353,7 @@ inline ShotQuery buildFieldWeaponShotQuery(const FieldWeaponConfig& config,
 namespace detail {
 namespace field_weapon {
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell weapon step ordering, reload/aim gating, and auto-reload rules.
 template <typename ShotResolver>
 inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
                                       const FieldWeaponConfig& config,

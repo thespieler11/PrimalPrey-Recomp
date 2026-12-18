@@ -1,5 +1,17 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Engine Provenance Audit & `2578`–`2579` / `Walk2580` (`25801`–`25802`) Status: `x64 Release` `77/77` Excluding `installed_assets` (SHELL-ONLY; NO PARITY VERIFIED; usage `94%`)
+- **Guarded scratch `verify-1215` verification (`x64 Release`, excluding `installed_assets`):**
+  - `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2578` and `-Action test -Num 2579`: `77/77` passing excluding `installed_assets` (**shell-only; no parity verified**).
+  - `Walk2580.ps1 -Num 25801` and `-Num 25802`: both exit `0`; `walk_start_source` diagnostics in `Native/renderer/zone_capture.cpp` (`movement_defaults=placeholder_ground_walk`, `walk_speed_source=placeholder_default`, `eye_height_source=placeholder_default`, `pitch_source`, `fov_y_source=placeholder_kFogViewFovYDeg`, `mouse_sens_source=placeholder_walk_input_default`, `stick_deadzone_source=placeholder_walk_input_default`, `controls_source=placeholder_native_bindings`) emit explicit shell labels.
+  - Prior verification (`2576`–`2577`, `x64 Release`): `77/77` excluding `installed_assets` (likewise shell-only, not parity).
+- **Provenance audit reconciled with concurrent edits (`// PLACEHOLDER: pending PrimalPrey.exe parity`, comment/diagnostic-only; no parity verified):**
+  - **Gameplay & bridge headers (`7` files, `31` markers):** `Native/core/{field_objectives,field_session,field_weapon,shot_trace,wildlife}.hpp` and `Native/renderer/{field_bridge,field_runtime}.hpp`.
+  - **Player physics, walk, input & capture headers/source (`7` files, `49` markers + `8` `walk_start_source` shell labels):** `Native/core/{ground_walk,zone_walk}.hpp`, `Native/input/{walk_controller,walk_input}.hpp`, `Native/renderer/{walk_device,walk_runtime}.hpp`, and `Native/renderer/zone_capture.cpp`.
+  - **Inspected without inline markers (still unverified / viewer-only):** `Native/core/{free_fly,camera,motion}.hpp`.
+  - Full inventory and parsed data sources vs shell logic are maintained in [PARITY.md](PARITY.md).
+- **Not verified / limits:** No builds, tests, launches, or commits run in this doc reconciliation pass; `installed_assets` excluded; no `PrimalPrey.exe` `1.0.0.1` gameplay/physics/camera/AI/weapon/mission parity verified; `H:\PP-scratch\native\verify-1215\corpus\scripts` checked by filename listing only (`14` `.sss` files; no file contents copied); usage `94%`.
+
 ## 2026-12-18 Integrated Field Session & Input Compilation Verification (`2565`–`2568`): `x64 Release` `Run.ps1` `75/75` (`2565`–`2566`, incl. `field_session_synthetic`) & `75/75` (`2567`–`2568`, input compilation, excluding `installed_assets`) (SYNTHETIC SESSION & INPUT COMPILATION ONLY; LIVE HARDWARE UNVERIFIED)
 - **Integration (`Native/core/field_session.hpp`, `Native/tests/field_session_tests.cpp`, `Native/CMakeLists.txt`, `Native/renderer/walk_device.hpp`, `Native/renderer/fly_window.hpp`):** Original portable C++17 integrated `FieldSession` simulation (`wildlife`, `field_weapon`, `field_objectives`, walk-pose adapters) with synthetic CTest target `field_session_synthetic`, plus walk-device gameplay action bindings (`WalkActionConfig`, `WalkActionInput`, `WalkWindowFrame::actions`) compiled into existing targets.
 - **Verified by Dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215\Run.ps1`, excluding `installed_assets`):**

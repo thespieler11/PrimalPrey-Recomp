@@ -40,6 +40,7 @@ namespace pp {
 // boundary fog evaluation (core/boundary_fog.hpp), deterministic 60Hz forward simulation,
 // live frame stepping, and structured eye/movement telemetry.
 
+// PLACEHOLDER: pending PrimalPrey.exe parity (standalone deterministic simulation cadence; engine tick rate unverified)
 inline constexpr double kWalkDeterministicHz = 60.0;
 inline constexpr float kWalkDeterministicDtSeconds =
     static_cast<float>(1.0 / kWalkDeterministicHz);
@@ -289,6 +290,8 @@ inline WalkFrameView buildWalkFrameView(const ZoneWalkFrame& frame,
         0.0,
         static_cast<double>(frame.cameraPose.eye.y) -
             static_cast<double>(frame.footPosition.y));
+    // PLACEHOLDER: pending PrimalPrey.exe parity (standalone D3D11 near-plane/eye-clearance heuristic;
+    // Docs/native/PARITY.md cites stock 004DC770..004DC7D7 using fov=60, near=1.0)
     const double eyeClearance = detail::walk_runtime::maxVal(0.05, eyeOffset);
     const double inradiusBase = detail::walk_runtime::maxVal(1.0, inradius);
     const double farPlane = boundaryProjectionFar(out.viewFog.farClip, out.viewFog.blendFactor);
@@ -337,6 +340,7 @@ public:
         }
 
         if (resolvedConfig.initialPitchRadians.has_value()) {
+            // PLACEHOLDER: pending PrimalPrey.exe parity (spawn pitch override; original spawn pitch unverified)
             const double rawPitch = *resolvedConfig.initialPitchRadians;
             if (!std::isfinite(rawPitch)) {
                 throw std::invalid_argument("walk runtime initial pitch must be finite");

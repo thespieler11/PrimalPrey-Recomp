@@ -82,6 +82,7 @@ inline const char* fieldWeaponPayloadModeLabel(FieldWeaponPayloadMode mode) noex
     return "damage";
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell bridge gameplay defaults (zoom range/step, damage/sleep per shot, reticle feedback tuning).
 struct FieldBridgeConfig {
     FieldRuntimeConfig runtime = [] {
         FieldRuntimeConfig cfg{};
@@ -250,6 +251,7 @@ struct StreamStateGuard {
 } // namespace field_bridge
 } // namespace detail
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell fallback damage (25.0f) and sleep (50.0f) payload values.
 inline FieldWeaponConfig makeFieldWeaponConfigForPayload(
     const FieldWeaponConfig& base,
     FieldWeaponPayloadMode mode,
@@ -452,6 +454,7 @@ public:
         return config_.enableReticle && reticle_ != nullptr && reticle_->isInitialized();
     }
 
+    // PLACEHOLDER: pending PrimalPrey.exe parity — shell aim-reticle gap tightening formula.
     d3d11::FieldReticleParams currentReticleParams() const noexcept {
         namespace fb = detail::field_bridge;
         d3d11::FieldReticleParams params = config_.reticle;
@@ -558,6 +561,7 @@ public:
     // While aiming: mouse wheel and gamepad RB/LB adjust optical magnification without switching
     // payload; Q / Mouse3 / gamepad North still switch payload. When un-aimed: all payloadSwitchDelta
     // sources switch weapon payload (damage <-> sleep).
+    // PLACEHOLDER: pending PrimalPrey.exe parity — shell input arbitration rules (zoom vs payload switch while aiming).
     FieldActionBridgeOutput translateWalkActionInput(
         const pp::input::WalkInput& walkInput,
         const WalkActionInput& actions,

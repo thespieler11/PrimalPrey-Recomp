@@ -31,6 +31,12 @@ namespace pp::input {
 //     stick bleed-through); otherwise the connected controller move stick drives
 //     movement after radial deadzone and curve shaping.
 
+// PLACEHOLDER: pending PrimalPrey.exe parity
+// Default deadzones, max dt, and mouse sensitivity match Native/input/input.hpp
+// (StickSettings / Profile) adapter defaults only; no verified PrimalPrey.exe
+// player sensitivity, deadzone, or timing table is wired here.
+// Verified in Docs/native/PHYSICS.md: Dinosaurs.sss animal WalkSpeed/RunSpeed/
+// WalkTurnRate/RunTurnRate keys only (not player input/camera tuning).
 inline constexpr float kWalkDefaultMoveDeadzone = 0.20f;
 inline constexpr float kWalkDefaultLookDeadzone = 0.16f;
 inline constexpr float kWalkDefaultMaxDtSeconds = 0.1f;
@@ -44,6 +50,10 @@ enum class WalkStance : std::uint8_t {
 };
 
 struct WalkInputConfig {
+    // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Default sensitivity, invert, bindings, toggle rules, and Action::Walk ->
+    // sprint mapping are native adapter conventions until player config keys
+    // and executable input paths are verified.
     StickSettings sticks{};
     float mouseYawDegreesPerCount = kWalkDefaultMouseDegreesPerCount;
     float mousePitchDegreesPerCount = kWalkDefaultMouseDegreesPerCount;
@@ -181,6 +191,8 @@ inline double shapeStickCurve(double amount, StickCurve curve) noexcept {
     return amount;
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity
+// Control rule: crouch always overrides sprint so both cannot be active at once.
 inline void resolveWalkStance(bool rawCrouch, bool rawSprint, WalkInput& out) noexcept {
     if (rawCrouch) {
         out.crouch = true;
@@ -348,6 +360,8 @@ inline WalkInput adaptWalkInput(const WalkRawInput& raw,
         padSprint = raw.controller.sprint;
     }
 
+    // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Control rule: any pressed keyboard move key overrides the connected stick.
     const Vec move = hasDigitalMove
         ? normalizeKeyboardWasd(
               raw.keyboard.forward, raw.keyboard.backward,

@@ -111,6 +111,11 @@ constexpr double kIllustrativeViewBlendRatio = 0.55;
 constexpr double kIllustrativeOrigStartRatio = 0.08;
 constexpr double kIllustrativeOrigEndRatio = 0.42;
 constexpr double kIllustrativeOrigFarRatio = 0.68;
+// PLACEHOLDER: pending PrimalPrey.exe parity
+// Offline/live camera FOV and framing constants below are temporary native
+// parameters (Docs/native/CAMERA.md). Verified 1.0.0.1 optics cover Hunt
+// far-clip formula (Hunt_SizeBuffers 0x004F34BC..0x004F3533) and STEX TOD fog
+// ranges (0x004F8890, 0x0050CE70), not player FOV or pitch limits.
 constexpr double kFogViewFovYDeg = 55.0;
 constexpr double kInteriorPitchDownDeg = 4.0;
 constexpr double kEdgePitchDownDeg = 10.0;
@@ -2313,6 +2318,8 @@ OverviewCamera buildOverviewCamera(const TerrainBounds& bounds,
                                    std::uint32_t width,
                                    std::uint32_t height) {
     constexpr double kElevationDeg = 56.0;
+    // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Overview capture framing FOV (native offline utility choice, not game FOV).
     constexpr double kFovYDeg = 42.0;
     constexpr double kEdgeMargin = 0.06;
     constexpr double kNdcLimit = 1.0 - 2.0 * kEdgeMargin; // 6% margin on each edge -> [-0.88, +0.88]
@@ -7879,6 +7886,55 @@ FogViewState buildFogViewSetup(
     };
 }
 
+void logWalkStartProvenance(std::ostream& os,
+                            const pp::WalkRuntime& runtime,
+                            double baseFovYDeg,
+                            bool hasPitchOverride) {
+    const std::ios::fmtflags savedFlags = os.flags();
+    const std::streamsize savedPrecision = os.precision();
+    const auto& icfg = runtime.config().session.controller.input;
+    const auto& gcfg = runtime.session().controller().config().ground;
+    const auto& acfg = runtime.config().device.actions;
+    os << std::fixed << std::setprecision(4)
+       << "walk_start_source"
+       << " movement_defaults=placeholder_ground_walk"
+       << " walk_speed_source=placeholder_default"
+       << " walk_speed=" << gcfg.walkSpeed
+       // PLACEHOLDER: pending PrimalPrey.exe parity
+       << " crouch_mult_source=placeholder_default"
+       << " crouch_speed_mult=" << gcfg.crouchSpeedMultiplier
+       << " sprint_mult_source=placeholder_default"
+       << " sprint_speed_mult=" << gcfg.sprintSpeedMultiplier
+       << " eye_height_source=placeholder_default"
+       << " stand_eye_height=" << gcfg.standEyeHeight
+       << " crouch_eye_height=" << gcfg.crouchEyeHeight
+       // PLACEHOLDER: pending PrimalPrey.exe parity
+       << " slope_source=placeholder_default"
+       << " max_slope_rad=" << gcfg.maxSlopeRadians
+       << " reject_steep_downhill=" << (gcfg.rejectSteepDownhill ? 1 : 0)
+       // PLACEHOLDER: pending PrimalPrey.exe parity
+       << " water_source=placeholder_default"
+       << " max_water_depth=" << gcfg.maxWaterDepth
+       << " pitch_source=" << (hasPitchOverride ? "cli_pitch_deg_override" : "placeholder_default")
+       << " fov_y_source=placeholder_kFogViewFovYDeg"
+       << " base_fov_y_deg=" << baseFovYDeg
+       << " camera_convention_source=native_d3d_lh_01"
+       << " mouse_sens_source=placeholder_walk_input_default"
+       << " mouse_yaw_deg_per_count=" << icfg.mouseYawDegreesPerCount
+       << " mouse_pitch_deg_per_count=" << icfg.mousePitchDegreesPerCount
+       << " stick_deadzone_source=placeholder_walk_input_default"
+       << " move_deadzone=" << icfg.sticks.moveDeadzone
+       << " look_deadzone=" << icfg.sticks.lookDeadzone
+       << " controls_source=placeholder_native_bindings"
+       << " toggle_crouch=" << (icfg.toggleCrouch ? 1 : 0)
+       << " toggle_sprint=" << (icfg.toggleSprint ? 1 : 0)
+       << " mouse_fire=" << (acfg.mousePrimaryFires ? 1 : 0)
+       << " mouse_aim=" << (acfg.mouseSecondaryAims ? 1 : 0)
+       << "\n";
+    os.flags(savedFlags);
+    os.precision(savedPrecision);
+}
+
 void applyWalkFrameToCameraAndFog(const pp::ZoneWalkFrame& walkFrame,
                                   std::uint32_t width,
                                   std::uint32_t height,
@@ -12220,6 +12276,9 @@ int main(int argc, char** argv) {
         if (isWalkAny) {
             pp::require(fogViewState.has_value(),
                         "walk mode requires mandatory boundary fog state");
+            // PLACEHOLDER: pending PrimalPrey.exe parity
+            // Uses default WalkRuntimeConfig (WalkInputConfig, GroundWalkConfig,
+            // WalkDeviceOptions); only --pitch-deg overrides initialPitchRadians.
             pp::WalkRuntimeConfig walkConfig{};
             if (opts.pitchDeg.has_value()) {
                 walkConfig.initialPitchRadians = *opts.pitchDeg * kPi / 180.0;
@@ -12811,6 +12870,8 @@ int main(int argc, char** argv) {
             std::cout << "\n";
             if (isWalkViewer) {
                 pp::logWalkStart(std::cout, *walkRuntime);
+                logWalkStartProvenance(
+                    std::cout, *walkRuntime, kFogViewFovYDeg, opts.pitchDeg.has_value());
                 if (fieldBridge.has_value()) {
                     fieldBridge->logStart(std::cout);
                 }
@@ -16090,6 +16151,8 @@ int main(int argc, char** argv) {
 
         if (walkRuntime.has_value()) {
             pp::logWalkStart(std::cout, *walkRuntime);
+            logWalkStartProvenance(
+                std::cout, *walkRuntime, kFogViewFovYDeg, opts.pitchDeg.has_value());
             pp::logWalkStats(std::cout, *walkRuntime, "offscreen_deterministic");
         }
         if (fieldBridge.has_value()) {

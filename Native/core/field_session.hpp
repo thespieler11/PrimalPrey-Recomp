@@ -43,6 +43,7 @@ namespace pp {
 //   5. Consume `session.animals()` (position, yaw, velocity, `worldBounds`, behavior, vitals),
 //      `session.player()`, `step`, and `session.summary()` (`pp::HuntSummary`) for rendering & HUD.
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
 struct FieldPlayerConfig {
     ActorId actorId = 1u;                    // Excluded from actor shot hits via ShotQuery::ownerId
     float maxHealth = 100.0f;                // <= 0 disables hunter downing
@@ -60,6 +61,7 @@ struct FieldPlayerConfig {
     bool gunshotAlertsWildlife = true;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell session policy defaults (dt cap, trace/freeze/exhaustion flags).
 struct FieldSessionConfig {
     FieldMissionConfig mission{};
     FieldWeaponConfig weapon{};
@@ -497,6 +499,7 @@ public:
 
     // Advances player pose/stimuli, weapon aim/fire/swept shot, wildlife reaction/motion,
     // charge contact damage, objective tracking, and mission clock by one deterministic tick.
+    // PLACEHOLDER: pending PrimalPrey.exe parity — shell simulation tick ordering, player stimulus derivation, and charge-contact damage rules.
     template <typename GroundSampler,
               typename WorldOccluder = FieldNoWorldOcclusion,
               typename SightChecker = WildlifeAlwaysClearSight>

@@ -114,6 +114,7 @@ struct FieldLoadedActor {
     std::optional<WildlifeSpeciesTuning> speciesOverride;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell default gamepad weapon bindings.
 struct FieldPadWeaponBindings {
     pp::input::Control reloadButton = pp::input::Control::West;
     pp::input::Control zoomInButton = pp::input::Control::RB;
@@ -132,6 +133,7 @@ struct FieldTickInput {
     bool requestAbort = false;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell fallback species tuning defaults (bounds, HP, aggression, speeds, slope/water limits).
 struct FieldSpeciesTuningPolicy {
     float minHalfExtent = 0.35f;
     float defaultHalfExtentXZ = 0.85f;
@@ -147,6 +149,7 @@ struct FieldSpeciesTuningPolicy {
     bool scaleHealthFromDinosaurScript = true;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell runtime policy defaults (occlusion/sight march params, incapacitated roll, freeze flags).
 struct FieldRuntimeConfig {
     FieldSessionConfig session{};
     HuntMissionAdapterOptions missionAdapter{};
@@ -429,6 +432,7 @@ struct StreamStateGuard {
 } // namespace detail
 
 // Terrain ray occluder backed by ZoneWalkSampler::sampleRaw (invoked only when a shot fires).
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell terrain ray-march step/bisection heuristic.
 struct ZoneTerrainRayOccluder {
     const ZoneWalkSampler* sampler = nullptr;
     float stepDistance = 1.0f;
@@ -508,6 +512,7 @@ struct ZoneTerrainRayOccluder {
 };
 
 // Terrain line-of-sight checker backed by ZoneWalkSampler::sampleRaw.
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell terrain line-of-sight step/clearance heuristic.
 struct ZoneTerrainSightChecker {
     const ZoneWalkSampler* sampler = nullptr;
     float stepDistance = 2.0f;
@@ -704,6 +709,7 @@ private:
 
 // Derives original WildlifeSpeciesTuning from a HuntDinosaurSpawn, optional DinosaurSpec,
 // and optional measured frame-0 world AABB.
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell mapping of parsed DinosaurSpec/bounds to placeholder WildlifeSpeciesTuning coefficients.
 inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     const HuntDinosaurSpawn& spawn,
     const DinosaurSpec* spec = nullptr,
@@ -847,6 +853,7 @@ inline std::vector<FieldAnimalSpawn> convertLoadedActorsToFieldSpawns(
 }
 
 // Optionally selects a nonlethal sleep payload when every required mission objective requires SedatedOnly.
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell auto-selection of sleep payload (default 50.0f dose) for SedatedOnly missions.
 inline FieldWeaponConfig makeFieldWeaponForMission(
     const FieldMissionConfig& mission,
     const FieldWeaponConfig& base = {}) noexcept {

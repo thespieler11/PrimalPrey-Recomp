@@ -50,6 +50,7 @@ enum class ShotEffectMode : std::uint8_t {
     Combined = 2, // Applies both health damage and sleep buildup (Defeated takes precedence)
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell swept-AABB shot query defaults (range/sweep mode).
 struct ShotQuery {
     Point origin{0.0f, 0.0f, 0.0f};
     Point direction{0.0f, 0.0f, 1.0f};
@@ -98,6 +99,7 @@ struct ShotPayload {
     bool wakeOnDamage = false;             // If true, non-fatal health damage wakes an Asleep actor
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell actor vital-state defaults (health/sleep meter/decay/duration).
 struct ActorVitalState {
     float maxHealth = 100.0f;
     float health = 100.0f;
@@ -387,6 +389,7 @@ inline ShotQuery makeShotQueryFromSegment(Point start,
     return q;
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell hit resolution, owner exclusion, tie-breaking, and world occlusion rules.
 // Traces a simulated first-person shot segment against moving actor AABBs with:
 //   - Owner exclusion (`query.ownerId != kInvalidActorId && target.id == query.ownerId`)
 //   - World occlusion cap (actors must be hit strictly before `worldOcclusionDistance`)
@@ -688,6 +691,7 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
     state.sleepRemainingSeconds = 0.0f;
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell damage/sleep vital-state transition and wake-on-damage rules.
 // Applies a game shot payload (health damage and/or nonlethal sleep dose) to an actor's vital state.
 inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayload& payload) noexcept {
     normalizeActorVitalState(state);

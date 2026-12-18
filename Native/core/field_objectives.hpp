@@ -143,6 +143,7 @@ struct FieldObjectiveSpec {
     std::int64_t reward = 0;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell mission rule defaults (time limit, unauthorized limit, auto-complete, dedup, allocation).
 struct FieldMissionConfig {
     std::string missionId;
     std::string missionName;
@@ -243,6 +244,7 @@ struct HuntSummary {
     std::vector<RecordedTargetTake> recordedTakes;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell adapter policies mapping parsed MissionSpec triggers to FieldObjectiveSpec.
 struct HuntMissionAdapterOptions {
     std::optional<int> needIndex;         // Required (1..numNeed) for random/trophy missions
     bool normalizeSpeciesAliases = true;
@@ -551,7 +553,8 @@ inline MissionConfigValidation validateMissionConfig(const FieldMissionConfig& c
     return MissionConfigValidation{true, {}};
 }
 
-// Adapts an existing core/hunt.hpp MissionSpec into a FieldMissionConfig.
+// Adapts parsed core/hunt.hpp MissionSpec (data source) into shell FieldMissionConfig rules.
+// PLACEHOLDER: pending PrimalPrey.exe parity — trigger outcome/failure/time-limit/weight interpretation and unmapped special flag.
 inline HuntMissionAdaptResult adaptHuntMissionSpec(
     const MissionSpec& mission,
     const HuntMissionAdapterOptions& options = {}) {
@@ -1137,6 +1140,7 @@ private:
         }
     }
 
+    // PLACEHOLDER: pending PrimalPrey.exe parity — shell objective evaluation order (Prohibited, Pass A credit, Pass B wrong-outcome, unauthorized limit, auto-complete).
     void evaluateTakeAgainstObjectives(const FieldTargetIdentity& target,
                                        TargetOutcome outcome,
                                        RecordedTargetTake& take,

@@ -43,8 +43,10 @@ struct WalkStepOutput {
 
 namespace controller_detail {
 
+// PLACEHOLDER: pending PrimalPrey.exe parity
 // Exceeds pi/2 so pp::clampFlyPitch clamps to kFlyHardMaxPitchRadians, matching
 // pp::flyBasis while preserving custom GroundWalkConfig::maxPitchRadians limits.
+// Live PrimalPrey.exe pitch clamp limits are not yet verified.
 inline constexpr float kHardPitchProbeF = 1.5707964f;
 
 inline float sanitizeFiniteF(float value) noexcept {
@@ -63,8 +65,10 @@ inline float sanitizeNonNegativeF(float value) noexcept {
 
 } // namespace controller_detail
 
-// Returns a copy of config whose mouseSensitivity is 1.0 rad/unit so radian
-// deltas emitted by toGroundWalkInput apply directly in pp::stepGroundWalk.
+// PLACEHOLDER: pending PrimalPrey.exe parity
+// Runtime override: forces mouseSensitivity = 1.0 rad/unit so radian deltas
+// emitted by toGroundWalkInput are not double-scaled in pp::stepGroundWalk.
+// Not a verified PrimalPrey.exe sensitivity value.
 inline pp::GroundWalkConfig makeRadianLookGroundConfig(
     const pp::GroundWalkConfig& config = pp::GroundWalkConfig{}) noexcept {
     pp::GroundWalkConfig out = config;
@@ -83,6 +87,8 @@ inline pp::GroundWalkInput toGroundWalkInput(const WalkInput& walkInput) noexcep
     out.mouseY = detail::normalizeZeroF(
         -controller_detail::sanitizeFiniteF(walkInput.lookPitchDeltaRad));
     out.crouch = walkInput.crouch;
+    // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Control rule: crouch suppresses sprint during GroundWalkInput conversion.
     out.sprint = walkInput.crouch ? false : walkInput.sprint;
     return out;
 }
@@ -112,8 +118,10 @@ inline WalkCameraState makeWalkCameraState(const pp::GroundWalkState& state) {
     return out;
 }
 
-// Converts GroundWalkState into a sanitized pp::CameraPose ready for
-// pp::computeCameraBasis, pp::makeViewMatrix, and pp::buildCameraMatrices.
+// PLACEHOLDER: pending PrimalPrey.exe parity
+// Converts GroundWalkState into a sanitized pp::CameraPose using the native
+// D3DLeftHandedZeroToOne math contract (Docs/native/CAMERA.md). Original
+// 1.0.0.1 camera handedness, up vector, eye height, and direction remain unverified.
 inline pp::CameraPose makeWalkCameraPose(const pp::GroundWalkState& state) {
     const WalkCameraState cam = makeWalkCameraState(state);
     pp::CameraPose pose{};
@@ -206,6 +214,9 @@ class WalkController {
 public:
     explicit WalkController(const WalkControllerConfig& config = WalkControllerConfig{}) noexcept
         : config_(config), inputAdapter_(config.input) {
+        // PLACEHOLDER: pending PrimalPrey.exe parity
+        // Default standEyeHeight (1.7f in core/ground_walk.hpp) is unverified
+        // per Docs/native/CAMERA.md and Docs/native/PHYSICS.md.
         const float standEye = controller_detail::sanitizeNonNegativeF(config_.ground.standEyeHeight);
         state_.eyeOffset = standEye;
         state_.eyeY = standEye;
@@ -335,6 +346,8 @@ public:
 
     template <typename Sampler>
     WalkStepOutput step(const Frame& frame, float dtSeconds, const Sampler& sampler) {
+        // PLACEHOLDER: pending PrimalPrey.exe parity
+        // Runtime override: clears stateful input latches on Frame::requestPause.
         if (frame.requestPause) {
             inputAdapter_.reset();
         }

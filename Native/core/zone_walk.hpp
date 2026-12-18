@@ -91,7 +91,9 @@ struct ZoneWalkSample {
 struct ZoneWalkSamplerOptions {
     ZoneWalkBoundaryMode boundaryMode = ZoneWalkBoundaryMode::Auto;
     std::vector<BoundaryPoint2D> explicitBoundaryPolygon;
+    // PLACEHOLDER: pending PrimalPrey.exe parity (player collision hull standoff radius unverified)
     float boundaryMargin = 0.0f; // Inward standoff from boundary polygon edges (>= 0)
+    // PLACEHOLDER: pending PrimalPrey.exe parity (water surface inclusion policy unverified)
     bool includeWater = true;
     std::uint32_t maxGridDimension = 128u;
     std::size_t globalTriangleCellThreshold = 512u;
@@ -164,6 +166,9 @@ inline constexpr double kBaryEpsilon = 1.0e-7;
 inline constexpr double kHeightTieEpsilon = 1.0e-7;
 inline constexpr double kExactBoundaryVerifyTol = 1.0e-4;
 inline constexpr std::uint32_t kHardMaxGridDim = 256u;
+// Data source: Docs/native/PARITY.md (004E8D30..004E8F5B checks code==0x07 and code==0x43;
+// 0044DF01 slot-0 filter selects (code & 0x04)==0x04 incl. 0x07 and 0x26, else 0x43)
+// and Docs/native/ZON-SPEC.md (archived spawn cells hit face code 7).
 inline constexpr unsigned kTerrainFaceCode = 0x07u;
 inline constexpr unsigned kWaterFaceCode = 0x43u;
 
@@ -535,6 +540,9 @@ inline void testTriangleAt(double qx,
 
 // Resolves a ZoneMap PlayerStart into raw XZ coordinates and wrapped yaw radians.
 // Ignores stored actor Y for ground height (storedActorY is returned for diagnostics only).
+// Data source: Native/core/zone.cpp ZoneMap::playerStarts() and Docs/native/ZON-SPEC.md
+// ("Spawn and axes" / "PlayerStart construction": 00478EBE substring match, 00478F20 zero Y,
+// 00478F3F + 005C2920 = 180/pi for actor.fields[1]; archived maps have fields[1] == 0).
 inline ZonePlayerStartInfo resolveZonePlayerStart(const ZoneMap& map,
                                                   std::size_t startIndex = 0u) {
     ZonePlayerStartInfo info{};
@@ -550,8 +558,10 @@ inline ZonePlayerStartInfo resolveZonePlayerStart(const ZoneMap& map,
         info.actorIndex = ps.actorIndex;
         info.x = detail::zone_walk::normalizeZeroF(ps.position.x);
         info.z = detail::zone_walk::normalizeZeroF(ps.position.z);
+        // PLACEHOLDER: pending PrimalPrey.exe parity (yaw sign/zero-axis vs live camera unverified; Docs/native/PARITY.md initial_yaw_verified=0)
         info.yawRadians = wrapFlyYaw(
             static_cast<float>(static_cast<double>(ps.angles.y) * detail::zone_walk::kDegToRad));
+        // PLACEHOLDER: pending PrimalPrey.exe parity (spawn pitch assumed level)
         info.pitchRadians = 0.0f;
         if (ps.actorIndex < map.actors.size() &&
             std::isfinite(map.actors[ps.actorIndex].position.y)) {
@@ -568,6 +578,7 @@ inline ZonePlayerStartInfo resolveZonePlayerStart(const ZoneMap& map,
             info.fromActor = false;
             info.x = detail::zone_walk::normalizeZeroF(headerStart.x);
             info.z = detail::zone_walk::normalizeZeroF(headerStart.z);
+            // PLACEHOLDER: pending PrimalPrey.exe parity (header fallback orientation assumed zero)
             info.yawRadians = 0.0f;
             info.pitchRadians = 0.0f;
             if (std::isfinite(headerStart.y)) {
@@ -710,6 +721,7 @@ public:
 
             bool isWater = false;
             if (hasSurfaceFaceCodes) {
+                // PLACEHOLDER: pending PrimalPrey.exe parity (excludes non-0x07/0x43 codes such as 0x26; see Docs/native/PARITY.md 0044DF01)
                 if (tri.code == detail::zone_walk::kTerrainFaceCode) {
                     isWater = false;
                 } else if (tri.code == detail::zone_walk::kWaterFaceCode) {
@@ -789,6 +801,7 @@ public:
 
             // Steep transparent overlay faces without solid backing are non-terrain walls
             // when explicit SMAP terrain/water face codes are absent.
+            // PLACEHOLDER: pending PrimalPrey.exe parity
             if (!hasSurfaceFaceCodes && !isWater && fm.anyTransparentTex && uny < 0.70) {
                 ++sampler.stats_.excludedTriangleCount;
                 continue;
@@ -1211,6 +1224,7 @@ private:
                 out.waterDepth = (depth > 0.0) ? detail::zone_walk::safeNarrowF(depth) : 0.0f;
             } else {
                 // Impassable water surface with no underlying walkable terrain bed.
+                // PLACEHOLDER: pending PrimalPrey.exe parity (temporary water-only blocking rule)
                 out.ground.valid = true;
                 out.ground.waterOnly = true;
                 out.ground.groundY = out.ground.waterY;

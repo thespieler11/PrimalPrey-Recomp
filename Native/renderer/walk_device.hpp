@@ -57,6 +57,8 @@ inline constexpr std::uint32_t kWalkXInputAutoSlot = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kWalkXInputNoSlot = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kWalkXInputStatusSuccess = 0u;
 inline constexpr std::uint32_t kWalkXInputStatusNotConnected = 1167u;
+// PLACEHOLDER: pending PrimalPrey.exe parity
+// Native device reconnect polling cadence; not derived from PrimalPrey.exe.
 inline constexpr std::uint32_t kWalkDefaultXInputRescanIntervalMs = 250u;
 
 // XInput gamepad button bitmasks in pp::input::Control order (South..Right),
@@ -89,6 +91,10 @@ static_assert(sizeof(WalkXInputGamepad) == 12u, "WalkXInputGamepad must match XI
 static_assert(sizeof(WalkXInputState) == 16u, "WalkXInputState must match XINPUT_STATE ABI");
 
 struct WalkActionConfig {
+    // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Default mouse/keyboard/XInput action bindings and trigger hysteresis
+    // (press=55%, release=40% from pp::input::TriggerThresholds) are native
+    // ergonomic defaults; original 1.0.0.1 control bindings are not verified here.
     // XInput trigger press/release hysteresis (percentages; default press=55, release=40).
     pp::input::TriggerSettings triggers{};
 
@@ -912,6 +918,10 @@ struct WalkKeyboardState {
                 break;
         }
 
+        // PLACEHOLDER: pending PrimalPrey.exe parity
+        // Runtime control rule: system-modifier chord suppression (allowing
+        // Ctrl+WASD when Ctrl is bound) and Esc disengage-before-close lifecycle
+        // are native desktop safety policies.
         const bool ctrlActive = externalCtrl || keyLeftCtrl || keyRightCtrl;
         const bool escCloseBlocked = altOrWinActive || ctrlActive;
         const bool movementBlocked =
@@ -984,6 +994,9 @@ struct WalkKeyboardState {
         return WalkDeviceEscAction::None;
     }
 
+    // PLACEHOLDER: pending PrimalPrey.exe parity
+    // Native sign convention override: negates Win32 screen-down lLastY to
+    // walk_input +Y-up convention (paired with WalkInputConfig::invertMouseY = false).
     // Accepts screen-space relative mouse delta (+X right, +Y down) and converts
     // to walk_input convention (+X right, +Y up).
     void onRawMouseDelta(std::int32_t screenDeltaX,

@@ -49,6 +49,7 @@ inline const char* wildlifeBehaviorStateName(WildlifeBehaviorState state) noexce
     return "Unknown";
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell species tuning defaults (bounds, vitals, speeds, turn rates, perception, thresholds, flee/charge rules).
 struct WildlifeSpeciesTuning {
     std::uint32_t speciesId = 0u;
     Point halfExtents{0.6f, 0.9f, 1.0f};
@@ -110,6 +111,7 @@ struct WildlifeSpeciesTuning {
     bool provokeOnHit = true;
 };
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell mission-wide wildlife multiplier and dt-cap defaults.
 struct WildlifeMissionTuning {
     float speedScale = 1.0f;
     float sightRangeScale = 1.0f;
@@ -212,6 +214,7 @@ inline constexpr double kRiseAbsEpsilon = 1.0e-6;
 inline constexpr double kSubstepDistRelEpsilon = 1.0e-6;
 inline constexpr double kMinDirSq = 1.0e-12;
 inline constexpr float kMaxWrappedYawF = 0x1.921fb4p+1f;
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell wander sampling attempt limit.
 inline constexpr int kWanderSampleAttempts = 8;
 
 inline float normalizeZeroF(float v) noexcept { return v == 0.0f ? 0.0f : v; }
@@ -451,6 +454,7 @@ inline MoveAttemptResult advanceOnGround(WildlifeAgent& agent, double moveYaw, d
     double curZ = static_cast<double>(agent.position.z);
     double activeYaw = moveYaw;
 
+    // PLACEHOLDER: pending PrimalPrey.exe parity — shell obstacle-avoidance steering probe angles.
     static constexpr double kProbeOffsets[6] = {
         0.5235987756, -0.5235987756, 1.0471975512, -1.0471975512, 1.5707963268, -1.5707963268,
     };
@@ -729,6 +733,7 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
     return out;
 }
 
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell perception (sight/hearing/impulse), awareness decay, and behavior FSM rules.
 template <typename Sampler, typename SightChecker = WildlifeAlwaysClearSight>
 inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const WildlifePlayerStimulus& stimulus,
                                             float dtSeconds, const WildlifeSpeciesTuning& species,
