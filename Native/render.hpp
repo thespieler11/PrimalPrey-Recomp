@@ -8,6 +8,21 @@ struct Canvas {
     vector<unsigned> pixels;
     vector<float> depth;
     Canvas(int width,int height):w(width),h(height),pixels(w*h),depth(w*h){}
+    static bool groupInBounds(const Model& model,unsigned group) noexcept {
+        if(group<model.groupFlags0.size()){
+            const std::uint32_t flags0=model.groupFlags0[group];
+            return (flags0&0x08u)==0u && (flags0&0x02u)!=0u;
+        }
+        return true;
+    }
+    static bool groupVisible(const Model& model,unsigned frame,unsigned group) noexcept {
+        if(group<model.groupFlags0.size() && (model.groupFlags0[group]&0x02u)==0u)return false;
+        if(frame<model.frameInfo.size()){
+            const auto& gb=model.frameInfo[frame].groupBytes;
+            if(group<gb.size() && gb[group]==0u)return false;
+        }
+        return true;
+    }
     void triangle(Point a,Point b,Point c,const Face& face,const Skin& skin){
         unsigned group=face.group;
         const float ux=b.x-a.x,uy=b.y-a.y,uz=b.z-a.z;
@@ -45,6 +60,7 @@ struct Canvas {
     void draw(const Model& model,unsigned clip,double seconds,float angle){
         fill(depth.begin(),depth.end(),-1e30f);
         for(int y=0;y<h;++y)fill_n(pixels.begin()+w*y,w,0x0c161d+0x010101*(y*17/h));
+        if(model.frames.empty()||model.frames[0].empty())return;
         unsigned a=0,b=0;
         float mix=0;
         if(clip<model.clips.size()){
@@ -62,14 +78,26 @@ struct Canvas {
                 }
             }
         }
-        Point lo=model.frames[0][0],hi=lo;
-        for(auto p:model.frames[0]){
-            lo={min(lo.x,p.x),min(lo.y,p.y),min(lo.z,p.z)};
-            hi={max(hi.x,p.x),max(hi.y,p.y),max(hi.z,p.z)};
+        Point lo{},hi{};
+        bool hasBounds=false;
+        auto include=[&](Point p){
+            if(!hasBounds){lo=hi=p;hasBounds=true;}
+            else{
+                lo={min(lo.x,p.x),min(lo.y,p.y),min(lo.z,p.z)};
+                hi={max(hi.x,p.x),max(hi.y,p.y),max(hi.z,p.z)};
+            }
+        };
+        for(const auto& f:model.faces){
+            if(!groupInBounds(model,f.group))continue;
+            for(unsigned idx:f.idx)if(idx<model.frames[0].size())include(model.frames[0][idx]);
+        }
+        if(!hasBounds){
+            for(auto p:model.frames[0])include(p);
         }
         const float scale=min(.81f*w/max({.001f,hi.y-lo.y,hi.x-lo.x}),.69f*h/max(.001f,hi.z-lo.z));
         const float cs=cos(angle),sn=sin(angle);
         vector<Point> projected;
+        projected.reserve(model.frames[a].size());
         for(size_t i=0;i<model.frames[a].size();++i){
             auto p=model.frames[a][i],q=model.frames[b][i];
             float x=p.x+(q.x-p.x)*mix-(hi.x+lo.x)*.5f;
@@ -80,7 +108,10 @@ struct Canvas {
                 clamp(h*.51f+scale*(d*.14f-z*.99f),-1e5f,1e5f),scale*(d*.99f+z*.14f)});
         }
         static const Skin fallback;
-        for(auto& f:model.faces)triangle(projected[f.idx[0]],projected[f.idx[1]],projected[f.idx[2]],f,f.group<model.skin.size()?model.skin[f.group]:fallback);
+        for(auto& f:model.faces){
+            if(!groupVisible(model,a,f.group))continue;
+            triangle(projected[f.idx[0]],projected[f.idx[1]],projected[f.idx[2]],f,f.group<model.skin.size()?model.skin[f.group]:fallback);
+        }
     }
 };
 }

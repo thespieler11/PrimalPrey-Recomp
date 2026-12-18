@@ -78,6 +78,8 @@ struct Model {
     std::vector<Clip> clips;
     std::vector<FrameInfo> frameInfo;
     std::vector<std::string> groupNames;
+    std::vector<std::uint32_t> groupFlags0;
+    std::vector<std::uint32_t> groupFlags1;
     explicit Model(Reader& r);
 };
 struct Zone {

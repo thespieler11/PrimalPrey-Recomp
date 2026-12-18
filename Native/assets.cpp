@@ -52,7 +52,9 @@ Model::Model(Reader& r){
         for(unsigned j=0;j<n;++j) clip.duration.push_back(r.real());
     }
     for(unsigned k=0;k<groups;++k){
-        r.take(8);groupNames.push_back(r.str());
+        groupFlags0.push_back(r.get<uint32_t>());
+        groupFlags1.push_back(r.get<uint32_t>());
+        groupNames.push_back(r.str());
         auto& list=groupskins.emplace_back();
         auto n=r.word();
         for(unsigned j=0;j<n;++j){
