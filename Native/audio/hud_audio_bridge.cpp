@@ -315,6 +315,13 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             makeNonPositionalParams(pos, 0.7f),
         });
     }
+    if (triggers.mineBeep) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::Unknown,
+            std::string(kWeaponCueMineBeep),
+            makeNonPositionalParams(pos, 0.85f),
+        });
+    }
     if (triggers.mineExplosion) {
         events.push_back(HudAudioEvent{
             AudioCueCategory::Unknown,
@@ -327,6 +334,20 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             AudioCueCategory::Unknown,
             std::string(kWorldCueVortexClaim),
             makeNonPositionalParams(pos, 0.9f),
+        });
+    }
+    if (triggers.tsuOn) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::UiClick,
+            std::string(kUiCueTsuOn),
+            makeNonPositionalParams(pos, 0.7f),
+        });
+    }
+    if (triggers.tsuOff) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::UiClick,
+            std::string(kUiCueTsuOff),
+            makeNonPositionalParams(pos, 0.7f),
         });
     }
 

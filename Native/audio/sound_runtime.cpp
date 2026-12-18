@@ -238,7 +238,10 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
 
     // Keep live SDECallBox standby loop scaled by Sfx bus, ducking, and
     // AreaLimitations, and prune stale handles if the backend stopped it.
-    if (callBoxLoopVoice_ != kInvalidVoice) {
+    // Stop the loop when the player is dead (health <= 0).
+    if (snapshot.vitals.health <= 0.0f) {
+        stopCallBoxLoop();
+    } else if (callBoxLoopVoice_ != kInvalidVoice) {
         if (!backend_.isPlaying(callBoxLoopVoice_)) {
             callBoxLoopVoice_ = kInvalidVoice;
             callBoxLoopEffectiveGain_ = 0.0f;

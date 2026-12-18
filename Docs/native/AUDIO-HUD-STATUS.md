@@ -783,3 +783,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2280` (`Run-AudioHud.ps1 -Action build -Num 2280`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.27s` (`Exit=0`).
 - Filtered CTest `2281` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.27 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.25s).
 - Full CTest `2282` (no filter, 82 tests): `82/82` passed (`100%`, `20.61 sec`, `Exit=0`).
+
+## Implemented (Turn 39)
+
+### Audio (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.cpp`)
+- Added `mineBeep`, `tsuOn`, and `tsuOff` fields to `HudAudioTriggers`.
+- Updated `HudAudioDispatcher::diff()` to emit `kWeaponCueMineBeep` (`"weapon:mine:beep"`, gain `0.85f`), `kUiCueTsuOn` (`"ui:tsu_on"`, `AudioCueCategory::UiClick`, gain `0.7f`), and `kUiCueTsuOff` (`"ui:tsu_off"`, `AudioCueCategory::UiClick`, gain `0.7f`) when triggered.
+- Updated `SoundRuntime::update()` to call `stopCallBoxLoop()` when `snapshot.vitals.health <= 0.0f`, matching Turn 38's `weaponLoop_` death teardown so no player-equipment standby hum continues after player death.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `HudAudioDispatcher` trigger checks in `testHudAudioBridge()` to cover `mineBeep`, `tsuOn`, and `tsuOff` (including `AudioCueCategory::UiClick` routing on `tsuOn`/`tsuOff`).
+- Extended `testSoundRuntimeWeaponLoop()` to verify that player death (`health <= 0.0f`) stops an active CallBox standby loop and clears `callBoxLoopGain()`.
+
+## Verification (Turn 39)
+- Build `2283` (`Run-AudioHud.ps1 -Action build -Num 2283`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.19s` (`Exit=0`).
+- Filtered CTest `2284` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.22s).
+- Full CTest `2285` (no filter, 82 tests): `82/82` passed (`100%`, `20.77 sec`, `Exit=0`).

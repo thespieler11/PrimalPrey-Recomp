@@ -1376,14 +1376,22 @@ void testHudAudioBridge() {
 
         HudAudioTriggers hazardTriggers{};
         hazardTriggers.quicksand = true;
+        hazardTriggers.mineBeep = true;
         hazardTriggers.mineExplosion = true;
         hazardTriggers.vortexClaim = true;
+        hazardTriggers.tsuOn = true;
+        hazardTriggers.tsuOff = true;
         auto hazardEv = wDisp.diff(wSnap, hazardTriggers);
-        check(hazardEv.size() == 3 &&
+        check(hazardEv.size() == 6 &&
                   hazardEv[0].cueId == kPlayerCueQuicksand &&
-                  hazardEv[1].cueId == kWeaponCueMineExplosion &&
-                  hazardEv[2].cueId == kWorldCueVortexClaim,
-              "HudAudioDispatcher emits quicksand, mine_explosion, and vortex_claim triggers");
+                  hazardEv[1].cueId == kWeaponCueMineBeep &&
+                  hazardEv[2].cueId == kWeaponCueMineExplosion &&
+                  hazardEv[3].cueId == kWorldCueVortexClaim &&
+                  hazardEv[4].cueId == kUiCueTsuOn &&
+                  hazardEv[4].category == AudioCueCategory::UiClick &&
+                  hazardEv[5].cueId == kUiCueTsuOff &&
+                  hazardEv[5].category == AudioCueCategory::UiClick,
+              "HudAudioDispatcher emits quicksand, mine, vortex_claim, and TSU toggle triggers");
     }
 
     // World / Ambient / Vortex / UI / Player-Hazard explicit cue bindings.
@@ -3400,16 +3408,27 @@ void testSoundRuntimeWeaponLoop() {
               rt.weaponLoopGain() == 0.0f,
           "SoundRuntime::reset stops active weapon loop and clears gain");
 
-    // Player death (health <= 0) stops an active weapon idle loop.
+    // Player death (health <= 0) stops an active weapon idle loop and callbox standby loop.
+    rt.bank().addClip(makeConstClip(pp::hud::kCallBoxLoopSoundStem, 22050, 32, 4000));
+    rt.populateDefaultCues();
     snap.vitals.health = 100.0f;
     snap.weapon.name = "Railgun";
     session.step(snap, 0.016);
+    pp::hud::CallBoxAudioEvent cbStart{};
+    cbStart.kind = pp::hud::CallBoxAudioEventKind::LoopStart;
+    cbStart.stem = pp::hud::kCallBoxLoopSoundStem;
+    cbStart.loop = true;
+    rt.dispatchCallBoxEvents({cbStart});
     check(rt.activeWeaponLoop() != kInvalidVoice,
           "Railgun loop starts while player is alive");
+    check(rt.activeCallBoxLoop() != kInvalidVoice && rt.callBoxLoopGain() > 0.0f,
+          "CallBox loop starts while player is alive");
     snap.vitals.health = 0.0f;
     session.step(snap, 0.016);
     check(rt.activeWeaponLoop() == kInvalidVoice && rt.weaponLoopGain() == 0.0f,
           "player death stops active weapon idle loop");
+    check(rt.activeCallBoxLoop() == kInvalidVoice && rt.callBoxLoopGain() == 0.0f,
+          "player death stops active callbox standby loop");
 }
 
 int main(int argc, char** argv) {

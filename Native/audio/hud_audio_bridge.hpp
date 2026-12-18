@@ -120,8 +120,11 @@ struct HudAudioTriggers {
     FootstepSurface footstepSurface = FootstepSurface::Dirt;
     bool boneCrunch = false;
     bool quicksand = false;
+    bool mineBeep = false;
     bool mineExplosion = false;
     bool vortexClaim = false;
+    bool tsuOn = false;
+    bool tsuOff = false;
 };
 
 struct HudAudioEvent {
