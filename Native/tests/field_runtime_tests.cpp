@@ -2486,6 +2486,97 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE_NEAR(rtDay.session().animals()[0].species.maxHealth, 100.0, 1e-4);
     }
 
+    // 21. SDinosaur::vtable[27] (0x0044B8E8) DamageScale multiplier and material id defaults.
+    {
+        FR_REQUIRE_NEAR(pp::kDefaultDamageScale, 1.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::kDefaultDinosaurFallbackDamage, 400.0, 1e-6);
+        FR_REQUIRE(pp::kInvalidHitMaterialId == -1);
+        FR_REQUIRE(pp::kDinosaurDamageTypeNoCrit == 6u);
+
+        pp::ShotTraceResult defaultTrace{};
+        FR_REQUIRE(defaultTrace.hitMaterialId == -1);
+
+        FR_REQUIRE_NEAR(pp::scaleShotDamageByZone(100.0f), 100.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleShotDamageByZone(100.0f, 2.5f), 250.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleShotDamageByZone(100.0f, 0.0f), 0.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleShotDamageByZone(100.0f, -1.0f), 0.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleShotDamageByZone(100.0f, std::numeric_limits<float>::quiet_NaN()), 100.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scaleShotDamageByZone(-20.0f, 2.0f), 0.0, 1e-5);
+
+        // applyShotPayload applies damageScale to healthDamage without altering sleepDose.
+        pp::ActorVitalState v{};
+        v.maxHealth = 500.0f;
+        v.health = 500.0f;
+        v.sleepThreshold = 100.0f;
+        pp::ShotPayload p{};
+        p.mode = pp::ShotEffectMode::Combined;
+        p.healthDamage = 40.0f;
+        p.damageScale = 1.5f;
+        p.sleepDose = 25.0f;
+        const pp::ShotApplyResult applyRes = pp::applyShotPayload(v, p);
+        FR_REQUIRE(applyRes.affected);
+        FR_REQUIRE_NEAR(applyRes.damageApplied, 60.0, 1e-5);
+        FR_REQUIRE_NEAR(v.health, 440.0, 1e-5);
+        FR_REQUIRE_NEAR(applyRes.sleepApplied, 25.0, 1e-5);
+        FR_REQUIRE_NEAR(v.sleepMeter, 25.0, 1e-5);
+
+        // applyWildlifeShot combines payload.damageScale and species.defaultDamageScale.
+        pp::WildlifeSpeciesTuning sp{};
+        sp.maxHealth = 500.0f;
+        sp.defaultDamageScale = 2.0f;
+        pp::WildlifeAgent ag = pp::makeWildlifeAgent(401u, {0.0f, 0.0f, 10.0f}, 0.0f, 1u, sp);
+        pp::ShotPayload wp{};
+        wp.mode = pp::ShotEffectMode::Damage;
+        wp.healthDamage = 30.0f;
+        wp.damageScale = 1.25f; // 30 * 1.25 * 2.0 = 75
+        const pp::WildlifeShotImpact wi = pp::applyWildlifeShot(ag, wp, sp);
+        FR_REQUIRE_NEAR(wi.vital.damageApplied, 75.0, 1e-5);
+        FR_REQUIRE_NEAR(ag.vitals.health, 425.0, 1e-5);
+
+        // FieldSession::step applies weapon damageScale * species.defaultDamageScale end-to-end.
+        pp::FieldSessionConfig sCfg{};
+        sCfg.weapon.maxRange = 100.0f;
+        sCfg.weapon.fireIntervalSeconds = 0.1f;
+        sCfg.weapon.magazineCapacity = 5u;
+        sCfg.weapon.infiniteReserve = true;
+        sCfg.weapon.payload.mode = pp::ShotEffectMode::Damage;
+        sCfg.weapon.payload.healthDamage = 50.0f;
+        sCfg.weapon.payload.damageScale = 1.5f;
+        sCfg.mission.missionId = "damage_scale_test";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "defeat";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        sCfg.mission.objectives = {obj};
+        pp::FieldAnimalSpawn asp{};
+        asp.actorId = 402u;
+        asp.position = {0.0f, 0.0f, 15.0f};
+        asp.species = sp; // maxHealth = 500, defaultDamageScale = 2.0 -> 50 * 1.5 * 2.0 = 150 dmg
+        asp.species.halfExtents = {1.5f, 1.5f, 1.5f};
+        pp::FieldSession sess(sCfg, {asp});
+        FR_REQUIRE(sess.isValid());
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::FieldSessionInput inp{};
+        inp.player.present = true;
+        inp.player.footPosition = {0.0f, 0.0f, 0.0f};
+        inp.player.eyePosition = {0.0f, 1.5f, 0.0f};
+        inp.player.aimDirection = {0.0f, 0.0f, 1.0f};
+        inp.weapon.focused = true;
+        inp.weapon.fireHeld = true;
+        const auto sr = sess.step(inp, 0.0f, flatGround);
+        FR_REQUIRE(sr.shotHitAnimal);
+        const auto* hitA = sess.findAnimal(402u);
+        FR_REQUIRE(hitA != nullptr);
+        FR_REQUIRE_NEAR(hitA->agent.vitals.health, 350.0, 1e-5);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

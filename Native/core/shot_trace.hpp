@@ -26,6 +26,30 @@ using ActorId = std::uint32_t;
 inline constexpr ActorId kInvalidActorId = 0xFFFFFFFFu;
 inline constexpr std::size_t kInvalidShotTargetIndex = static_cast<std::size_t>(-1);
 
+// PrimalPrey.exe SDinosaur::vtable[27] (0x0044B8E8, vt=0x005C1EA4) damage-scaling constants:
+//   - 0x0044B90D: mov [ebp-0x11c], 0x43c80000 (400.0f) — default damage before projectile lookup
+//   - 0x0044B92C: mov [ebp-0x14],  0xffffffff (-1)     — default hitzone/material id
+//   - 0x0044B933: mov [ebp-0x118], 0x3f800000 (1.0f)   — default "DamageScale" multiplier
+//   - 0x0044B9BB..0x0044BA14: reads material "DamageScale" via 0x404320 and multiplies [proj+0x18]
+//   - 0x0044BA4A: cmp [proj+0x20], 6                   — damage type excluded from armor/crit branch
+inline constexpr float kDefaultDamageScale = 1.0f;
+inline constexpr float kDefaultDinosaurFallbackDamage = 400.0f;
+inline constexpr std::int32_t kInvalidHitMaterialId = -1;
+inline constexpr std::uint32_t kDinosaurDamageTypeNoCrit = 6u;
+
+// Applies SDinosaur::vtable[27] (0x0044BA0B..0x0044BA14) DamageScale multiplier to base projectile damage.
+// Invalid/non-finite damageScale falls back to kDefaultDamageScale (1.0f); negative scale clamps to 0.0f.
+inline float scaleShotDamageByZone(float baseDamage, float damageScale = kDefaultDamageScale) noexcept {
+    if (!std::isfinite(baseDamage) || baseDamage <= 0.0f) {
+        return 0.0f;
+    }
+    double scale = static_cast<double>(kDefaultDamageScale);
+    if (std::isfinite(static_cast<double>(damageScale))) {
+        scale = damageScale > 0.0f ? static_cast<double>(damageScale) : 0.0;
+    }
+    return static_cast<float>(static_cast<double>(baseDamage) * scale);
+}
+
 enum class ShotTraceStatus : std::uint8_t {
     Ok = 0,
     InvalidRay = 1,
@@ -88,6 +112,7 @@ struct ShotTraceResult {
     float hitTimeSeconds = 0.0f;           // u * sweepDurationSeconds
     Point hitPoint{0.0f, 0.0f, 0.0f};
     Point hitNormal{0.0f, 0.0f, 0.0f};
+    std::int32_t hitMaterialId = kInvalidHitMaterialId; // SDinosaur::vtable[27] (0x0044B92C): -1 default
     bool startedInside = false;
     bool occludedByWorld = false;
     std::size_t testedActors = 0u;
@@ -97,12 +122,13 @@ struct ShotTraceResult {
 
 struct ShotPayload {
     ShotEffectMode mode = ShotEffectMode::Damage;
-    float healthDamage = 0.0f;             // Abstract game health reduction (>= 0)
+    float healthDamage = 0.0f;             // Base health reduction before DamageScale (>= 0)
     float sleepDose = 0.0f;                // Abstract nonlethal sleep buildup (>= 0)
     bool wakeOnDamage = false;             // If true, non-fatal health damage wakes an Asleep actor
     float stunDose = 0.0f;                 // Projectiles.sss DmgType 3 (StasisProj) buildup (>= 0)
     float foamDose = 0.0f;                 // Projectiles.sss DmgType 4 (FoamProj) buildup (>= 0)
     float shrinkDose = 0.0f;               // Projectiles.sss DmgType 5 (ShrinkProj) buildup (>= 0)
+    float damageScale = kDefaultDamageScale; // SDinosaur::vtable[27] "DamageScale" multiplier (default 1.0f)
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell actor vital-state defaults (health/sleep meter/decay/duration).
@@ -1036,7 +1062,10 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
         (payload.mode == ShotEffectMode::Sleep || payload.mode == ShotEffectMode::Combined) &&
         !state.immuneToSleep;
 
-    const double damageIn = applyDamage ? detail::shot_trace::sanitizeNonNegativeD(payload.healthDamage) : 0.0;
+    const double damageIn = applyDamage
+                                ? detail::shot_trace::sanitizeNonNegativeD(
+                                      scaleShotDamageByZone(payload.healthDamage, payload.damageScale))
+                                : 0.0;
     const double sleepIn = applySleep ? detail::shot_trace::sanitizeNonNegativeD(payload.sleepDose) : 0.0;
 
     if (damageIn > 0.0) {

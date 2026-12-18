@@ -152,6 +152,7 @@ struct WildlifeSpeciesTuning {
     float fleeMaxDurationSeconds = 10.0f;
     float fleeCooldownSeconds = 2.0f;
     float lowHealthFleeFraction = 0.25f;
+    float defaultDamageScale = kDefaultDamageScale; // SDinosaur::vtable[27] (0x0044B933): default DamageScale = 1.0f
     bool provokeOnHit = true;
 };
 
@@ -851,7 +852,15 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
     namespace dw = detail::wildlife;
     WildlifeShotImpact out{};
     out.previousBehavior = agent.behavior;
-    out.vital = applyShotPayload(agent.vitals, payload);
+    ShotPayload scaledPayload = payload;
+    const float speciesScale = (std::isfinite(species.defaultDamageScale) && species.defaultDamageScale >= 0.0f)
+                                   ? species.defaultDamageScale
+                                   : kDefaultDamageScale;
+    const float payloadScale = (std::isfinite(payload.damageScale) && payload.damageScale >= 0.0f)
+                                   ? payload.damageScale
+                                   : kDefaultDamageScale;
+    scaledPayload.damageScale = payloadScale * speciesScale;
+    out.vital = applyShotPayload(agent.vitals, scaledPayload);
 
     if (agent.vitals.status == ActorVitalStatus::Defeated) {
         agent.behavior = WildlifeBehaviorState::Defeated;

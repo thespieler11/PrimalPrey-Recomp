@@ -1,5 +1,20 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SDinosaur::vtable[27]` `DamageScale` multiplier & material id defaults)
+- **Wired:**
+  - `Native/core/shot_trace.hpp`: added `PrimalPrey.exe` `SDinosaur::vtable[27]` constants (`kDefaultDamageScale = 1.0f`, `kDefaultDinosaurFallbackDamage = 400.0f`, `kInvalidHitMaterialId = -1`, `kDinosaurDamageTypeNoCrit = 6u`), `scaleShotDamageByZone(baseDamage, damageScale)`, `ShotTraceResult::hitMaterialId` (default `-1`), and `ShotPayload::damageScale` (default `1.0f`), applied in `applyShotPayload` for `Damage` and `Combined` modes without altering `sleepDose`.
+  - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::defaultDamageScale` (default `1.0f`) and combined `payload.damageScale * species.defaultDamageScale` in `applyWildlifeShot`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 21 verifying constants, `scaleShotDamageByZone`, `ShotTraceResult::hitMaterialId`, `applyShotPayload` (`Combined`), `applyWildlifeShot` scaling, and `FieldSession::step` end-to-end scaling.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDinosaur::vtable[27]` (`0x0044B8E8`, `vt=0x005C1EA4`):
+    - `0x0044B90D`: `mov dword ptr [ebp - 0x11c], 0x43c80000` (`400.0f` default fallback damage)
+    - `0x0044B92C`: `mov dword ptr [ebp - 0x14], 0xffffffff` (`-1` default hitzone/material id)
+    - `0x0044B933`: `mov dword ptr [ebp - 0x118], 0x3f800000` (`1.0f` default `DamageScale`)
+    - `0x0044B9BB..0x0044BA02`: calls `0x404320(matId, u, v, "DamageScale", buf, 0x100)` and parses float via `atof` (`[0x5c07ac]`)
+    - `0x0044BA0B..0x0044BA14`: `fld [damageScale]; fmul [proj+0x18]; fstp [scaledDamage]`
+    - `0x0044BA4A`: `cmp dword ptr [edx + 0x20], 6` (damage type excluded from armor/crit branch)
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`FieldRuntime`/`FieldSession` `SWeather` wind & `MissionSpec` time-of-day wiring)
 - **Wired:**
   - `Native/core/field_session.hpp`: added `FieldSession::setWindFromMphAndDeg(double windMph, double windDirDeg)` delegating to `setWildlifeWindFromMphAndDeg` (`SWeather::vtable[1]` constants).
