@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`2603`–`2604`) Verification & Parallel Field Bridge/Review Jobs: `x64 Release` `77/77` Excluding `installed_assets` (`19.28s`, incl. `field_runtime_synthetic`) (HARDWARE & ORIGINAL PARITY NOT VERIFIED; usage `94` to `94`)
+- **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2603` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2604` (`77/77` excluding `installed_assets`, `19.28s`, incl. `field_runtime_synthetic` requested vs simulated time live-style deterministic and frozen tests). No captures.
+- **Parallel `gemini-helium-medium` jobs:** `121744` (`field_bridge.hpp` counters, `field_runtime_tests.cpp`), `121747` (independent review), and `121849` (preserved timer behavior).
+- **Not verified / assumptions / next:** Hardware and original parity not verified. Assumption: wall means requested dt. Usage `94` to `94`. **Next:** compare runtime counters under live input when permitted.
+
 ## 2026-12-18 (`2601`–`2602`) Verification & Parallel Field/Camera Jobs: `x64 Release` `77/77` Excluding `installed_assets` (`19.12s`, incl. `field_runtime_synthetic`) (HARDWARE INPUT & ORIGINAL PARITY NOT VERIFIED; usage `94%` to `94%`)
 - **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2601` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2602` (`77/77` excluding `installed_assets`, `19.12s`, incl. `field_runtime_synthetic`). No captures.
 - **Parallel `gemini-helium-medium` jobs:** `121339` (camera review, unchanged) and `121342` (`field_bridge.hpp` wheel saturation and aim sanitization, `walk_runtime.hpp` clamped simulation time, and `field_runtime_tests.cpp`).

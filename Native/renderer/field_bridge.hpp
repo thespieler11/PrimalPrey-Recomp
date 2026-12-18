@@ -117,6 +117,8 @@ struct FieldBridgeStats {
     std::uint64_t offscreenReticleChangedPixels = 0u;
     std::size_t actorsMovedCount = 0u;
     double maxActorDisplacementXZ = 0.0;
+    double wallElapsedSeconds = 0.0;
+    double simulatedElapsedSeconds = 0.0;
 };
 
 namespace detail {
@@ -1047,6 +1049,8 @@ public:
            << " reward=" << sum.earnedReward << "/" << sum.maxPossibleReward
            << " reticle_draws=" << stats_.reticleDrawCalls
            << " reticle_offscreen_changed_px=" << stats_.offscreenReticleChangedPixels
+           << " wall_elapsed_seconds=" << stats_.wallElapsedSeconds
+           << " sim_elapsed_seconds=" << stats_.simulatedElapsedSeconds
            << "\n";
     }
 
@@ -1085,7 +1089,19 @@ private:
         BatchRef ref{};
     };
 
-    void recordTickEffects(const FieldTickResult& tick, float dtSeconds) noexcept {
+    void recordTickEffects(const FieldTickResult& tick, float wallDtSeconds) noexcept {
+        if (std::isfinite(wallDtSeconds) && wallDtSeconds > 0.0f) {
+            stats_.wallElapsedSeconds += static_cast<double>(wallDtSeconds);
+        }
+        const float simDtSeconds =
+            (!tick.sim.simulationFrozen &&
+             std::isfinite(tick.sim.clampedDtSeconds) &&
+             tick.sim.clampedDtSeconds > 0.0f)
+                ? tick.sim.clampedDtSeconds
+                : 0.0f;
+        if (simDtSeconds > 0.0f) {
+            stats_.simulatedElapsedSeconds += static_cast<double>(simDtSeconds);
+        }
         lastAimBlend_ = std::isfinite(tick.sim.aimBlend)
                             ? detail::field_bridge::clampVal(tick.sim.aimBlend, 0.0f, 1.0f)
                             : 0.0f;
@@ -1093,14 +1109,12 @@ private:
             stats_.maxAimZoom = tick.sim.effectiveZoom;
         }
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
-        hitTimer_.advance(dtSeconds);
+        hitTimer_.advance(wallDtSeconds);
         if (tick.sim.shotHitAnimal) {
             hitTimer_.trigger(
                 tick.sim.wildlifeShotImpact.incapacitated,
                 config_.hitFeedbackDurationSeconds);
         }
-#else
-        (void)dtSeconds;
 #endif
     }
 

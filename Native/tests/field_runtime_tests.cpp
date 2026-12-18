@@ -1127,6 +1127,62 @@ OBJECT Utahraptor:Dinosaur
         FR_REQUIRE(slowWalk.stats().stepsExecuted == 1u);
         FR_REQUIRE_NEAR(slowWalk.stats().elapsedSeconds,
                         static_cast<double>(slowFrame.walk.step.clampedDtSeconds), 1e-6);
+
+        // Regression: FieldBridge::recordTickEffects must distinguish wall (requested) dt from
+        // simulated (clamped, unfrozen) dt across stepLive, runDeterministicForward, and frozen
+        // mission-end ticks.
+        {
+            pp::WalkRuntime capWalk = pp::WalkRuntime::create(map, slowCfg);
+            const pp::ActorPlaybackScene emptyPlayback{};
+            pp::FieldBridgeConfig capBridgeCfg{};
+            capBridgeCfg.runtime = cfg;
+            capBridgeCfg.runtime.session.maxDtSeconds = 0.08f;
+            capBridgeCfg.enableReticle = false;
+
+            pp::FieldBridge capBridge = pp::FieldBridge::create(
+                capWalk, emptyPlayback, lethalHunt, lethalSpec, &dinos, capBridgeCfg);
+
+            // 1) stepLive with oversized wall dt (0.5s > session cap 0.08s).
+            const pp::FieldTickResult liveCapTick =
+                capBridge.stepLive(capWalk, {}, {}, {}, true, 0.5f);
+            FR_REQUIRE(!liveCapTick.sim.simulationFrozen);
+            FR_REQUIRE_NEAR(static_cast<double>(liveCapTick.sim.clampedDtSeconds), 0.08, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.stats().wallElapsedSeconds, 0.5, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.stats().simulatedElapsedSeconds, 0.08, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.runtime().stats().elapsedSeconds, 0.08, 1e-6);
+            FR_REQUIRE_NEAR(capWalk.stats().elapsedSeconds,
+                            static_cast<double>(liveCapTick.walk.walk.step.clampedDtSeconds), 1e-6);
+
+            // 2) runDeterministicForward with deterministicHz=2.0 (fixedDt=0.5s > cap 0.08s).
+            const pp::FieldTickResult detCapTick = capBridge.runDeterministicForward(capWalk, 0.5);
+            FR_REQUIRE(!detCapTick.sim.simulationFrozen);
+            FR_REQUIRE_NEAR(static_cast<double>(detCapTick.sim.clampedDtSeconds), 0.08, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.stats().wallElapsedSeconds, 1.0, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.stats().simulatedElapsedSeconds, 0.16, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.runtime().stats().elapsedSeconds, 0.16, 1e-6);
+            FR_REQUIRE_NEAR(capWalk.stats().elapsedSeconds,
+                            static_cast<double>(liveCapTick.walk.walk.step.clampedDtSeconds) +
+                                static_cast<double>(detCapTick.walk.walk.step.clampedDtSeconds),
+                            1e-6);
+
+            // 3) After mission ends and simulation freezes, wall time advances while simulated time stays flat.
+            pp::FieldRuntime& mutableRt = const_cast<pp::FieldRuntime&>(capBridge.runtime());
+            FR_REQUIRE(mutableRt.abortMission("synthetic cap-dt freeze"));
+
+            const double simBeforeFreeze = capBridge.stats().simulatedElapsedSeconds;
+            const double wallBeforeFreeze = capBridge.stats().wallElapsedSeconds;
+            const pp::FieldTickResult frozenTick =
+                capBridge.stepLive(capWalk, {}, {}, {}, true, 0.25f);
+            FR_REQUIRE(frozenTick.sim.simulationFrozen);
+            FR_REQUIRE_NEAR(capBridge.stats().wallElapsedSeconds, wallBeforeFreeze + 0.25, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.stats().simulatedElapsedSeconds, simBeforeFreeze, 1e-6);
+            FR_REQUIRE_NEAR(capBridge.runtime().stats().elapsedSeconds, simBeforeFreeze, 1e-6);
+
+            std::ostringstream bridgeLog;
+            capBridge.logSummary(bridgeLog, "cap_dt_test");
+            FR_REQUIRE(bridgeLog.str().find("wall_elapsed_seconds=") != std::string::npos);
+            FR_REQUIRE(bridgeLog.str().find("sim_elapsed_seconds=") != std::string::npos);
+        }
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
