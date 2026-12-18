@@ -1,0 +1,260 @@
+#pragma once
+
+#include "profile/sandbox_io.hpp"
+#include "ui/career_flow.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pp::profile {
+
+namespace detail {
+
+inline std::string joinCsv(const std::set<std::string>& items) {
+    std::string out;
+    bool first = true;
+    for (const auto& item : items) {
+        if (!first) {
+            out.push_back(',');
+        }
+        first = false;
+        out.append(item);
+    }
+    return out;
+}
+
+inline std::set<std::string> splitCsv(std::string_view csv) {
+    std::set<std::string> out;
+    std::size_t start = 0;
+    while (start <= csv.size()) {
+        const std::size_t comma = csv.find(',', start);
+        const std::size_t end = (comma == std::string_view::npos) ? csv.size() : comma;
+        std::string_view tok = csv.substr(start, end - start);
+        while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.remove_prefix(1);
+        while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.remove_suffix(1);
+        if (!tok.empty()) {
+            out.emplace(tok);
+        }
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+inline std::string sanitizePipeField(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '|' || c == '"' || c == '\r' || c == '\n' || c == '\0') {
+            out.push_back('_');
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+inline std::vector<std::string> splitPipe(std::string_view s) {
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (true) {
+        const std::size_t bar = s.find('|', start);
+        if (bar == std::string_view::npos) {
+            parts.emplace_back(s.substr(start));
+            break;
+        }
+        parts.emplace_back(s.substr(start, bar - start));
+        start = bar + 1;
+    }
+    return parts;
+}
+
+inline std::string serializeTrophyEntry(const ui::TrophyRecord& t) {
+    return sanitizePipeField(t.species) + "|" +
+           sanitizePipeField(t.sex.empty() ? "unknown" : t.sex) + "|" +
+           std::to_string(t.weight) + "|" +
+           sanitizePipeField(t.mapName) + "|" +
+           sanitizePipeField(t.missionName);
+}
+
+inline std::optional<ui::TrophyRecord> parseTrophyEntry(std::string_view s) {
+    const auto parts = splitPipe(s);
+    if (parts.size() != 5u) {
+        return std::nullopt;
+    }
+    ui::TrophyRecord t;
+    t.species = parts[0];
+    t.sex = parts[1];
+    if (auto w = ui::parseInt32(parts[2])) {
+        t.weight = *w;
+    }
+    t.mapName = parts[3];
+    t.missionName = parts[4];
+    if (t.species.empty()) {
+        return std::nullopt;
+    }
+    return t;
+}
+
+inline std::string singleTokenOrDefault(std::string_view s, std::string_view fallback) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0') {
+            out.push_back('_');
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out.empty() ? std::string(fallback) : out;
+}
+
+} // namespace detail
+
+// Convert the primary trophy record into the observed 6-line trophies.txt format.
+// PLACEHOLDER: pending PrimalPrey.exe parity for exact header[0..2], rowPrefix,
+// rowValues[0..8], and multi-trophy packing in trophies.txt.
+inline TrophyObserved toObservedTrophy(const ui::TrophyRecord& record, std::int32_t totalTrophies = 1) {
+    TrophyObserved obs;
+    obs.header = {totalTrophies, 0, 0};
+    obs.rowPrefix = 1;
+    obs.firstWord = detail::singleTokenOrDefault(record.species, "Unknown");
+    obs.secondWord = detail::singleTokenOrDefault(record.sex, "unknown");
+    obs.rowValues = {record.weight, 0, 0, 0, 0, 0, 0, 0, 0};
+    obs.subsequentLines = {"0", "", "0", ""};
+    return obs;
+}
+
+// Persist HunterProfileState strictly inside the SandboxProfileStore:
+//   - config.cfg: updates `last_hunter` (VA 0x005F4EA0) while preserving other cvars.
+//   - profiles/<name>/DinoPrefs.txt: full lossless career state via `set` records.
+//   - profiles/<name>/trophies.txt: observed 6-line record when at least one trophy exists.
+inline void saveProfileState(const SandboxProfileStore& store,
+                             const ui::HunterProfileState& state,
+                             bool updateLastHunter = true) {
+    SandboxRoot::validateComponent(state.name);
+    store.createProfile(state.name);
+
+    SaveScript prefs = store.loadDinoPrefs(state.name).value_or(SaveScript{});
+    // PLACEHOLDER: pending PrimalPrey.exe parity for exact DinoPrefs.txt key names
+    // for career credits/inventory/trophy serialization.
+    upsertSetRecord(prefs, "hunter_name", state.name, true);
+    upsertSetInt(prefs, "credits", static_cast<std::int32_t>(state.credits), false);
+    upsertSetInt(prefs, "total_earned", static_cast<std::int32_t>(state.totalEarned), false);
+    upsertSetInt(prefs, "unlocked_base_ep", state.unlockedEpisode.baseEpisode, false);
+    upsertSetInt(prefs, "unlocked_sub_ep", state.unlockedEpisode.subEpisode, false);
+    upsertSetRecord(prefs, "equipped_weapon", state.equippedWeaponId, true);
+    upsertSetRecord(prefs, "owned_weapons", detail::joinCsv(state.ownedWeapons), true);
+    upsertSetRecord(prefs, "owned_equipment", detail::joinCsv(state.ownedEquipment), true);
+    upsertSetRecord(prefs, "equipped_equipment", detail::joinCsv(state.equippedEquipmentIds), true);
+    upsertSetRecord(prefs, "completed_missions", detail::joinCsv(state.completedMissions), true);
+
+    const std::int32_t trophyCount = static_cast<std::int32_t>(state.trophies.size());
+    upsertSetInt(prefs, "trophy_count", trophyCount, false);
+    for (std::size_t i = 0; i < state.trophies.size(); ++i) {
+        upsertSetRecord(prefs,
+                        "trophy_" + std::to_string(i),
+                        detail::serializeTrophyEntry(state.trophies[i]),
+                        true);
+    }
+
+    store.saveDinoPrefs(state.name, prefs);
+
+    if (!state.trophies.empty()) {
+        store.saveTrophies(state.name, toObservedTrophy(state.trophies.front(), trophyCount));
+    }
+
+    if (updateLastHunter) {
+        GameConfig cfg = store.loadConfig();
+        cfg.setLastHunter(state.name);
+        store.saveConfig(cfg);
+    }
+}
+
+// Load HunterProfileState from profiles/<hunterName>/DinoPrefs.txt.
+// Returns std::nullopt if DinoPrefs.txt does not exist.
+inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfileStore& store,
+                                                              std::string_view hunterName) {
+    SandboxRoot::validateComponent(hunterName);
+    const auto prefs = store.loadDinoPrefs(hunterName);
+    if (!prefs.has_value()) {
+        return std::nullopt;
+    }
+
+    ui::HunterProfileState state;
+    state.name = getLastSetValue(*prefs, "hunter_name").value_or(std::string(hunterName));
+    if (auto credits = getLastSetInt(*prefs, "credits")) {
+        state.credits = *credits;
+    }
+    if (auto total = getLastSetInt(*prefs, "total_earned")) {
+        state.totalEarned = *total;
+    }
+    if (auto baseEp = getLastSetInt(*prefs, "unlocked_base_ep")) {
+        state.unlockedEpisode.baseEpisode = (*baseEp >= 1 && *baseEp <= 4) ? *baseEp : 1;
+    }
+    if (auto subEp = getLastSetInt(*prefs, "unlocked_sub_ep")) {
+        state.unlockedEpisode.subEpisode = (*subEp >= 1 && *subEp <= 3) ? *subEp : 1;
+    }
+    state.equippedWeaponId = getLastSetValue(*prefs, "equipped_weapon").value_or("");
+    state.ownedWeapons = detail::splitCsv(getLastSetValue(*prefs, "owned_weapons").value_or(""));
+    state.ownedEquipment = detail::splitCsv(getLastSetValue(*prefs, "owned_equipment").value_or(""));
+    state.equippedEquipmentIds =
+        detail::splitCsv(getLastSetValue(*prefs, "equipped_equipment").value_or(""));
+    state.completedMissions =
+        detail::splitCsv(getLastSetValue(*prefs, "completed_missions").value_or(""));
+
+    const std::int32_t trophyCount = getLastSetInt(*prefs, "trophy_count").value_or(0);
+    if (trophyCount > 0) {
+        state.trophies.reserve(static_cast<std::size_t>(trophyCount));
+        for (std::int32_t i = 0; i < trophyCount; ++i) {
+            if (auto raw = getLastSetValue(*prefs, "trophy_" + std::to_string(i))) {
+                if (auto parsed = detail::parseTrophyEntry(*raw)) {
+                    state.trophies.push_back(std::move(*parsed));
+                }
+            }
+        }
+    }
+
+    return state;
+}
+
+inline std::optional<ui::HunterProfileState> loadLastHunterProfile(const SandboxProfileStore& store) {
+    const GameConfig cfg = store.loadConfig();
+    const std::string last = cfg.lastHunter();
+    if (last.empty()) {
+        return std::nullopt;
+    }
+    return loadProfileState(store, last);
+}
+
+// Write an episode marker file (ep<base><sub>.dat) for the profile's unlocked episode.
+inline void saveEpisodeProgress(const SandboxProfileStore& store,
+                                const ui::HunterProfileState& state,
+                                std::string_view token = "ABCDE") {
+    SandboxRoot::validateComponent(state.name);
+    EpisodeMarker marker;
+    marker.firstDigit = state.unlockedEpisode.baseEpisode;
+    marker.secondDigit = state.unlockedEpisode.subEpisode;
+    marker.token = std::string(token);
+    store.saveEpisodeMarker(state.name, marker);
+}
+
+// Complete the active hunt in CareerFlow and persist the updated profile inside the sandbox.
+inline ui::TransitionResult finishHuntAndSave(const SandboxProfileStore& store,
+                                              ui::CareerFlow& flow,
+                                              ui::PostHuntOutcome outcome) {
+    const ui::TransitionResult res = flow.finishHunt(std::move(outcome));
+    if (res.ok && flow.activeProfile().has_value()) {
+        saveProfileState(store, *flow.activeProfile(), true);
+    }
+    return res;
+}
+
+} // namespace pp::profile

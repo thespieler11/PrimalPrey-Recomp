@@ -5,7 +5,10 @@ Workspace: `H:\PP-lanes\native-menus-saves`
 
 ## Owned Files
 - `Native/profile/sandbox_io.hpp` — strictly sandboxed filesystem root (`SandboxRoot`), component/episode basename validators, atomic text file writer, script writers (`serializeSaveScript`, `upsertSetRecord`, `upsertSetInt`, `getLastSetValue`, `getLastSetInt`), episode marker writer (`serializeEpisodeMarker`), trophy writer (`serializeTrophyObserved`), `GameConfig`, and `SandboxProfileStore`.
+- `Native/profile/profile_adapter.hpp` — adapter wiring `pp::ui::HunterProfileState` / `CareerFlow` <-> `SandboxProfileStore` (`saveProfileState`, `loadProfileState`, `loadLastHunterProfile`, `saveEpisodeProgress`, `finishHuntAndSave`, `toObservedTrophy`).
 - `Native/ui/career_flow.hpp` — screen/career flow state machine (`CareerFlow`), `CareerCatalog` (constructed from `Missions.sss`, `Projectiles.sss`, `Equip.sss`, and optional `Dino.cat`), `HunterProfileState`, store purchase/episode gating, loadout equip/unequip, `HuntBriefingData`, `PostHuntOutcome`, and Trophy Room records.
+- `Native/ui/trophy_room.hpp` — Trophy Room display & sign metadata (`TrophyRoomSign`, `TrophyRoomGallery`) with `ssm:trophy_sign_` asset keys, `Trophy-` actor names, and per-species personal best tracking.
+- `Native/ui/dinopedia.hpp` — Dinopedia species card builder (`StatRange8`, `DinopediaCard`, `DinopediaCatalog`) parsing `Dinosaurs.sss` with `object Name:Parent` inheritance.
 - `Native/tests/menus_saves_tests.cpp` — `menus_saves_synthetic` and `menus_saves_corpus` test suite.
 - `Native/CMakeLists.txt` — minimal append registering `PreyMenusSavesTests`, `menus_saves_synthetic`, and `menus_saves_corpus`.
 
@@ -18,7 +21,10 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - `0x005EE318` / `0x005F5FD4` — `loading_screen` / `screens.scr:loadingscreen` (`ScreenId::Loading`)
 - `0x005F543C` / `0x005F1250` — `screens.scr:missioncompletedialog` / `windialog` (`ScreenId::PostHuntSummary`)
 - `0x005F5564` / `0x005FC524` / `0x005FAFB4` — `session init trophy_gallery 1` / `STrophyRoom::STrophyRoom` / `screens.scr:trophyroominfo` (`ScreenId::TrophyRoom`)
-- `0x005EE348` / `0x005FC6C4` — `dinopedia_screen` / `screens.scr:dinopedia` (`ScreenId::Dinopedia`)
+- `0x005FC67C` / `0x005FC690` / `0x005F2758` — `ssm:trophy_sign_` / `TrophyActors` / `Trophy-` (`TrophyRoomGallery`)
+- `0x005F5B50` / `0x005F5B74` / `0x005F5B88` / `0x005F5BA8` — Trophy model/sign log strings
+- `0x005F65A8` / `0x005FC5C0` / `0x005FC708` — `.?AVSTrophyRoomSign@@` / `.?AVTrophyMaker@Trophy@@` / `STrophyRoomSign.cpp`
+- `0x005EE348` / `0x005FC6C4` / `0x005F7BF0` — `dinopedia_screen` / `screens.scr:dinopedia` / `.?AVSLayoutDinopedia@@` (`ScreenId::Dinopedia` / `DinopediaCatalog`)
 - `0x005EE338` / `0x005F04D4` — `credit_screen` / `screens.scr:credits` (`ScreenId::Credits`)
 - `0x005F4EA0` — `last_hunter` (`config.cfg`)
 - `0x005EEBE8` — `game_autoreload` (`config.cfg`)
@@ -35,10 +41,11 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 
 ## Placeholders Pending `PrimalPrey.exe` Parity
 - Exact 5-letter ASCII token encoding per episode in `ep*.dat`.
-- Exact meaning of `header[0..2]` and `rowValues[0..8]` columns in `trophies.txt`.
+- Exact meaning of `header[0..2]` and `rowValues[0..8]` columns and multi-trophy packing in `trophies.txt`.
+- Exact `DinoPrefs.txt` key names for career credits/inventory/trophy serialization.
 - Exact starting credits value for a newly created hunter profile.
 
 ## Verification
-- Build `5005`: `PreyMenusSavesTests.exe` and all targets built cleanly. (Note: `Run-MenusSaves.ps1` reports empty `$exit` on PowerShell 5.1 exit path even on clean success; `.out` logs inspected directly.)
-- Full CTest run `5004`: 71/73 C++ tests passed (8 Python oracle tests failed due to missing `pefile`/`capstone` in Python 3.12; both `menus_saves` failures were fixed in `5005`).
-- Filtered CTest run `5006` (`-Filter menus_saves`): 2/2 passed (`menus_saves_synthetic` 0.04s, `menus_saves_corpus` 0.01s).
+- Build `5011` / `5013`: `PreyMenusSavesTests.exe` and all targets built cleanly. (Note: `Run-MenusSaves.ps1` reports empty `$exit` on PowerShell 5.1 exit path even on clean success; `.out` logs inspected directly.)
+- Filtered CTest run `5012` (`-Filter menus_saves`): `menus_saves_corpus` passed; `menus_saves_synthetic` failed due to missing `object Projectile` base in new synthetic test fixture (fixed and rebuilt in `5013`).
+- Full CTest run `5014`: **73/73 C++ tests passed** (`menus_saves_synthetic` and `menus_saves_corpus` passed). 8/81 Python oracle tests failed due to missing `pefile`/`capstone` in Python 3.12 (`29, 30, 31, 33, 35, 37, 39, 40`).

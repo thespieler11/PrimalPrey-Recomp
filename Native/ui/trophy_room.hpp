@@ -1,0 +1,133 @@
+#pragma once
+
+#include "ui/career_flow.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::ui {
+
+// Trophy Room display & sign metadata modeled after Primal Prey 1.0.0.1.
+// String/RTTI citations from _local_disasm/strings_gameplay.txt:
+//   0x005F5564  "session init trophy_gallery 1"
+//   0x005FC524  "STrophyRoom::STrophyRoom"
+//   0x005FC67C  "ssm:trophy_sign_"
+//   0x005FC690  "TrophyActors"
+//   0x005F2758  "Trophy-"
+//   0x005F5B50  "FAILED TO ADD TROPHY MODEL (%s)"
+//   0x005F5B74  "Added trophy %s"
+//   0x005F5B88  "FAILED TO ADD TROPHY SIGN (%s)"
+//   0x005F5BA8  "Added trophy sign for %s"
+//   0x005F65A8  ".?AVSTrophyRoomSign@@"
+//   0x005F6570  ".?AVTrophyRoomMapBehavior@MapBehaviors@@"
+//   0x005FC5C0  ".?AVTrophyMaker@Trophy@@"
+//   0x005FC708  ".?AVTrophyFinder@?%C:\Projects\DinoHunter\STrophyRoomSign.cpp639816481@@"
+//   0x005FAFB4  "layout s gameinfo screens.scr:trophyroominfo"
+
+inline std::string toLowerKey(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+struct TrophyRoomSign {
+    std::size_t slotIndex = 0;
+    std::string signAssetKey; // "ssm:trophy_sign_<species_lower>" (VA 0x005FC67C)
+    std::string actorName;    // "Trophy-<species>-<slot>" (VA 0x005F2758)
+    TrophyRecord trophy;
+    std::string weightLabel;
+    std::string sexLabel;
+    std::string missionLabel;
+    bool isPersonalBestForSpecies = false;
+};
+
+class TrophyRoomGallery {
+public:
+    static TrophyRoomGallery build(const std::vector<TrophyRecord>& trophies) {
+        TrophyRoomGallery gallery;
+        gallery.signs_.reserve(trophies.size());
+
+        std::map<std::string, std::int32_t> maxWeight;
+        for (const auto& t : trophies) {
+            const std::string key = toLowerKey(t.species);
+            auto it = maxWeight.find(key);
+            if (it == maxWeight.end() || t.weight > it->second) {
+                maxWeight[key] = t.weight;
+            }
+        }
+
+        std::map<std::string, bool> bestClaimed;
+        for (std::size_t i = 0; i < trophies.size(); ++i) {
+            const auto& t = trophies[i];
+            const std::string key = toLowerKey(t.species);
+
+            TrophyRoomSign sign;
+            sign.slotIndex = i;
+            sign.signAssetKey = "ssm:trophy_sign_" + key;
+            sign.actorName = "Trophy-" + t.species + "-" + std::to_string(i);
+            sign.trophy = t;
+            sign.weightLabel = std::to_string(t.weight) + " lbs";
+            sign.sexLabel = t.sex.empty() ? "unknown" : t.sex;
+            sign.missionLabel = t.missionName.empty() ? t.mapName : t.missionName;
+
+            if (t.weight == maxWeight[key] && !bestClaimed[key]) {
+                sign.isPersonalBestForSpecies = true;
+                bestClaimed[key] = true;
+            }
+
+            gallery.signs_.push_back(std::move(sign));
+        }
+
+        gallery.speciesCount_ = maxWeight.size();
+        return gallery;
+    }
+
+    const std::vector<TrophyRoomSign>& signs() const noexcept { return signs_; }
+    std::size_t totalCount() const noexcept { return signs_.size(); }
+    std::size_t speciesCount() const noexcept { return speciesCount_; }
+
+    const TrophyRoomSign* findBySlot(std::size_t slotIndex) const noexcept {
+        if (slotIndex >= signs_.size()) return nullptr;
+        return &signs_[slotIndex];
+    }
+
+    std::vector<const TrophyRoomSign*> signsForSpecies(std::string_view species) const {
+        const std::string key = toLowerKey(species);
+        std::vector<const TrophyRoomSign*> out;
+        for (const auto& s : signs_) {
+            if (toLowerKey(s.trophy.species) == key) {
+                out.push_back(&s);
+            }
+        }
+        return out;
+    }
+
+    const TrophyRoomSign* heaviestForSpecies(std::string_view species) const noexcept {
+        const std::string key = toLowerKey(species);
+        const TrophyRoomSign* best = nullptr;
+        for (const auto& s : signs_) {
+            if (toLowerKey(s.trophy.species) == key) {
+                if (!best || s.trophy.weight > best->trophy.weight) {
+                    best = &s;
+                }
+            }
+        }
+        return best;
+    }
+
+private:
+    std::vector<TrophyRoomSign> signs_;
+    std::size_t speciesCount_ = 0;
+};
+
+} // namespace pp::ui

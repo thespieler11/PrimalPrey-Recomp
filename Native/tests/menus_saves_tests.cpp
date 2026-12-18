@@ -4,8 +4,11 @@
 #include "core/hunt.hpp"
 #include "core/projectiles.hpp"
 #include "core/saves.hpp"
+#include "profile/profile_adapter.hpp"
 #include "profile/sandbox_io.hpp"
 #include "ui/career_flow.hpp"
+#include "ui/dinopedia.hpp"
+#include "ui/trophy_room.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -263,6 +266,143 @@ void testCareerFlowSynthetic() {
     pp::require(flow.transitionTo(ScreenId::MainMenu).ok, "Credits back to MainMenu");
 }
 
+void testProfileAdapterAndTrophyRoom() {
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("adapter");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n  set mapname \"cretaceous13.zon\"\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Art Research\"\n"
+        "  set trigger1 \"Gastonia 300 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n  set Name \"Tranq Pistol\"\n  set Desc \"Stuns dinos.\"\n  set Price 200\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string equipText =
+        "object Binoculars\n{\n  set Name \"Binoculars\"\n  set Price 100\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+
+    CareerFlow flow;
+    HunterProfileState hunter;
+    hunter.name = "AdapterHunter";
+    hunter.credits = 1000;
+    hunter.unlockedEpisode = {1, 2};
+    pp::require(flow.selectProfile(hunter).ok, "adapter select profile");
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "adapter ContractSelect");
+    pp::require(flow.selectContract(catalog, "Mission11").ok, "adapter select Mission11");
+    pp::require(flow.transitionTo(ScreenId::LoadoutStore).ok, "adapter LoadoutStore");
+    pp::require(flow.purchaseItem(catalog, StoreItem::Kind::Weapon, "TrankProj").ok, "adapter buy TrankProj");
+    pp::require(flow.equipWeapon("TrankProj").ok, "adapter equip TrankProj");
+    pp::require(flow.purchaseItem(catalog, StoreItem::Kind::Equipment, "Binoculars").ok, "adapter buy Binoculars");
+    pp::require(flow.equipEquipment("Binoculars", true).ok, "adapter equip Binoculars");
+    pp::require(flow.enterHuntBriefing().ok, "adapter briefing");
+    pp::require(flow.transitionTo(ScreenId::Loading).ok, "adapter loading");
+    pp::require(flow.transitionTo(ScreenId::InHunt).ok, "adapter in hunt");
+
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "Mission11";
+    outcome.prizeMoney = 350;
+    outcome.elapsedSeconds = 95;
+    outcome.trophy = TrophyRecord{"Gastonia", "male", 4200, "cretaceous13.zon", "Art Research"};
+    pp::require(pp::profile::finishHuntAndSave(store, flow, outcome).ok, "finishHuntAndSave");
+    pp::profile::saveEpisodeProgress(store, *flow.activeProfile(), "ZyXwV");
+
+    // Reload from config.cfg last_hunter and verify lossless persistence.
+    const auto reloaded = pp::profile::loadLastHunterProfile(store);
+    pp::require(reloaded.has_value(), "loadLastHunterProfile returned profile");
+    pp::require(reloaded->name == "AdapterHunter", "reloaded name");
+    pp::require(reloaded->credits == 1050, "reloaded credits (1000-200-100+350)");
+    pp::require(reloaded->totalEarned == 350, "reloaded totalEarned");
+    pp::require(reloaded->unlockedEpisode.baseEpisode == 1 &&
+                    reloaded->unlockedEpisode.subEpisode == 2,
+                "reloaded unlocked episode");
+    pp::require(reloaded->equippedWeaponId == "TrankProj", "reloaded equipped weapon");
+    pp::require(reloaded->ownedWeapons.count("TrankProj") == 1u, "reloaded owned weapon");
+    pp::require(reloaded->equippedEquipmentIds.count("Binoculars") == 1u, "reloaded equipped equipment");
+    pp::require(reloaded->completedMissions.count("Mission11") == 1u, "reloaded completed mission");
+    pp::require(reloaded->trophies.size() == 1u &&
+                    reloaded->trophies[0].species == "Gastonia" &&
+                    reloaded->trophies[0].weight == 4200,
+                "reloaded trophy record");
+
+    const auto trophyDoc = store.loadTrophies("AdapterHunter");
+    pp::require(trophyDoc.has_value() &&
+                    trophyDoc->status == pp::TrophyStatus::observedSixLine &&
+                    trophyDoc->observed->firstWord == "Gastonia",
+                "trophies.txt written by adapter");
+    const auto ep = store.loadEpisodeMarker("AdapterHunter", 1, 2);
+    pp::require(ep.has_value() && ep->token == "ZyXwV", "ep12.dat written by adapter");
+
+    // TrophyRoomGallery checks
+    std::vector<TrophyRecord> list = {
+        {"Gastonia", "female", 3800, "cretaceous13.zon", "Art Research"},
+        {"Gastonia", "male", 4500, "cretaceous13.zon", "Trophy Hunt"},
+        {"TRex", "male", 15000, "cretaceous13.zon", "Apex"},
+    };
+    const auto gallery = TrophyRoomGallery::build(list);
+    pp::require(gallery.totalCount() == 3u, "gallery totalCount");
+    pp::require(gallery.speciesCount() == 2u, "gallery speciesCount");
+    const auto* s1 = gallery.findBySlot(1);
+    pp::require(s1 != nullptr &&
+                    s1->signAssetKey == "ssm:trophy_sign_gastonia" &&
+                    s1->isPersonalBestForSpecies &&
+                    s1->weightLabel == "4500 lbs",
+                "gallery slot 1 personal best sign");
+    const auto* s0 = gallery.findBySlot(0);
+    pp::require(s0 != nullptr && !s0->isPersonalBestForSpecies, "gallery slot 0 not best");
+    pp::require(gallery.signsForSpecies("gastonia").size() == 2u, "gallery case-insensitive filter");
+    pp::require(gallery.heaviestForSpecies("TRex") != nullptr &&
+                    gallery.heaviestForSpecies("TRex")->trophy.weight == 15000,
+                "gallery heaviestForSpecies");
+}
+
+void testDinopediaSynthetic() {
+    using namespace pp::ui;
+
+    const std::string text =
+        "object Dinosaur\n{\n"
+        "  set WalkSpeed 1.5\n"
+        "  set RunSpeed 4.0\n"
+        "  set NumLegs 4\n"
+        "  set Carnivore false\n"
+        "  set Weight \"1000:2000:1500:2500:1000:2000:1500:2500\"\n"
+        "}\n"
+        "object Carnivore:Dinosaur\n{\n"
+        "  set Carnivore true\n"
+        "}\n"
+        "object TestRaptor:Carnivore\n{\n"
+        "  set Desc \"Fast pack hunter.\"\n"
+        "  set RunSpeed 9.5\n"
+        "  set NumLegs 2\n"
+        "  set HerdSize \"2:5\"\n"
+        "}\n"
+        "object TestTrike:Dinosaur\n{\n"
+        "  set Desc \"Horned herbivore.\"\n"
+        "}\n";
+
+    const auto dinoCat = DinopediaCatalog::buildFromSss(text);
+    pp::require(dinoCat.cards().size() == 2u, "synthetic dinopedia excludes abstract bases");
+    const auto* raptor = dinoCat.find("testraptor");
+    pp::require(raptor != nullptr && raptor->isCarnivore &&
+                    raptor->walkSpeed == 1.5 && raptor->runSpeed == 9.5 &&
+                    raptor->numLegs == 2 && raptor->herdSizeMin == 2 && raptor->herdSizeMax == 5 &&
+                    raptor->weightLbs.valid && raptor->weightLbs.minValue() == 1000 &&
+                    raptor->weightLbs.maxValue() == 2500 &&
+                    raptor->description == "Fast pack hunter.",
+                "dinopedia inheritance & stat range parsing");
+    pp::require(dinoCat.filterByDiet(true).size() == 1u, "dinopedia carnivore filter");
+    pp::require(dinoCat.filterByDiet(false).size() == 1u, "dinopedia herbivore filter");
+}
+
 void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::path& catalogPath) {
     using namespace pp::ui;
 
@@ -303,6 +443,19 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(flow.activeProfile()->credits == 1700, "corpus credits deducted for Binoculars");
     pp::require(flow.equipEquipment("Binoculars", true).ok, "corpus equip Binoculars");
     pp::require(flow.enterHuntBriefing().ok, "corpus briefing");
+
+    // Verify DinopediaCatalog against corpus Dinosaurs.sss.
+    const auto dinos = DinopediaCatalog::buildFromSss(readWholeFile(sssRoot / "Dinosaurs.sss"));
+    pp::require(dinos.cards().size() == 9u, "corpus dinopedia has 9 species");
+    const auto* trex = dinos.find("TRex");
+    pp::require(trex != nullptr && trex->isCarnivore && !trex->description.empty(),
+                "corpus TRex dinopedia card");
+    const auto* gastonia = dinos.find("Gastonia");
+    pp::require(gastonia != nullptr && !gastonia->isCarnivore && gastonia->weightLbs.valid,
+                "corpus Gastonia dinopedia card");
+    const auto* quetz = dinos.find("Quetzalcoatlus");
+    pp::require(quetz != nullptr && quetz->flightHeight > 0.0,
+                "corpus Quetzalcoatlus flies");
 }
 
 } // namespace
@@ -332,6 +485,8 @@ int main(int argc, char** argv) {
         testSandboxSafety();
         testSandboxPersistenceRoundTrip();
         testCareerFlowSynthetic();
+        testProfileAdapterAndTrophyRoom();
+        testDinopediaSynthetic();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
