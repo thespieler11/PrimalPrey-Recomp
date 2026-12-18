@@ -4382,6 +4382,92 @@ void testSandboxValidateComponentAndAtomicWrite() {
                 "fromPath: rejects extended-length Volume path");
     expectThrow([] { SandboxRoot::fromPath("\\\\?\\"); },
                 "fromPath: rejects bare extended-length prefix");
+    expectThrow([] { SandboxRoot::fromPath("\\\\."); },
+                "fromPath: rejects bare Win32 device prefix");
+}
+
+void testSandboxSizeLimitsAndSerializationBounds() {
+    using namespace pp::profile;
+
+    ScopedTempDir tmp("size_limits");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto target = root.resolveChild("max_save.txt");
+    const auto tmpSibling = root.resolveChild("max_save.txt.tmp");
+
+    // 1) Exact kMaxSaveInputBytes (1 MiB) write & read round-trip succeeds.
+    const std::string exactMax(pp::kMaxSaveInputBytes, 'X');
+    root.writeTextFileAtomic(target, exactMax);
+    const std::string readBack = root.readTextFile(target);
+    pp::require(readBack.size() == pp::kMaxSaveInputBytes && readBack == exactMax,
+                "size limits: exact 1 MiB write/read round-trips");
+    pp::require(!root.readTextFileIfExists(tmpSibling).has_value(),
+                "size limits: no .tmp sibling after exact 1 MiB write");
+
+    // 2) kMaxSaveInputBytes + 1 write is rejected without modifying existing file or leaving .tmp.
+    const std::string overMax(pp::kMaxSaveInputBytes + 1u, 'Y');
+    expectThrow([&] { root.writeTextFileAtomic(target, overMax); },
+                "size limits: writeTextFileAtomic rejects 1 MiB + 1 bytes");
+    pp::require(root.readTextFile(target) == exactMax,
+                "size limits: existing 1 MiB file preserved after oversized write rejection");
+    pp::require(!root.readTextFileIfExists(tmpSibling).has_value(),
+                "size limits: no .tmp sibling after oversized write rejection");
+
+    // 3) readTextFile / readTextFileIfExists reject a file on disk exceeding 1 MiB.
+    const auto bigFile = root.resolveChild("too_big.txt");
+    {
+        std::ofstream out(bigFile, std::ios::binary | std::ios::trunc);
+        pp::require(static_cast<bool>(out), "size limits: create oversized file on disk");
+        out.write(overMax.data(), static_cast<std::streamsize>(overMax.size()));
+    }
+    expectThrow([&] { (void)root.readTextFile(bigFile); },
+                "size limits: readTextFile rejects 1 MiB + 1 file");
+    expectThrow([&] { (void)root.readTextFileIfExists(bigFile); },
+                "size limits: readTextFileIfExists rejects 1 MiB + 1 file");
+
+    // 4) serializeSaveScript rejects empty keys on set/bind/layout.
+    {
+        pp::SaveScript s;
+        pp::ScriptEntry e;
+        e.kind = pp::ScriptKind::set;
+        e.args.push_back({"", false});
+        e.args.push_back({"1", false});
+        s.entries.push_back(std::move(e));
+        expectThrow([&] { (void)serializeSaveScript(s); },
+                    "serializeSaveScript: rejects empty set key");
+    }
+    {
+        pp::SaveScript s;
+        pp::ScriptEntry e;
+        e.kind = pp::ScriptKind::bind;
+        e.args.push_back({"", false});
+        e.args.push_back({"+fire", true});
+        e.args.push_back({"-fire", true});
+        s.entries.push_back(std::move(e));
+        expectThrow([&] { (void)serializeSaveScript(s); },
+                    "serializeSaveScript: rejects empty bind key");
+    }
+    {
+        pp::SaveScript s;
+        pp::ScriptEntry e;
+        e.kind = pp::ScriptKind::layout;
+        e.args.push_back({"", false});
+        e.args.push_back({"a", false});
+        e.args.push_back({"b", false});
+        s.entries.push_back(std::move(e));
+        expectThrow([&] { (void)serializeSaveScript(s); },
+                    "serializeSaveScript: rejects empty layout key");
+    }
+
+    // 5) serializeSaveScript rejects output exceeding kMaxSaveInputBytes.
+    {
+        pp::SaveScript s;
+        pp::ScriptEntry e;
+        e.kind = pp::ScriptKind::comment;
+        e.comment = "-- " + std::string(pp::kMaxSaveInputBytes, 'c');
+        s.entries.push_back(std::move(e));
+        expectThrow([&] { (void)serializeSaveScript(s); },
+                    "serializeSaveScript: rejects output exceeding 1 MiB");
+    }
 }
 
 } // namespace
@@ -4439,6 +4525,7 @@ int main(int argc, char** argv) {
         testSandboxAndStoreAssetsWhitespaceAndCorruptEp();
         testProfilesStrayEntriesAndEpisodeBasenames();
         testSandboxValidateComponentAndAtomicWrite();
+        testSandboxSizeLimitsAndSerializationBounds();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

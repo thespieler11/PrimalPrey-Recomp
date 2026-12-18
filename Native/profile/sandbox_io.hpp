@@ -150,7 +150,7 @@ public:
                 "sandbox path must not contain '..' traversal");
 
         const std::string rawNorm = detail::normalizeSlashesLower(raw);
-        require(rawNorm.rfind("//./", 0) != 0,
+        require(rawNorm != "//." && rawNorm.rfind("//./", 0) != 0,
                 "sandbox path must not use Win32 device namespace");
         require(rawNorm != "//?/" && rawNorm != "//?" &&
                     rawNorm.rfind("//?/globalroot", 0) != 0 &&
@@ -411,6 +411,7 @@ inline std::string serializeSaveScript(const SaveScript& script) {
                 break;
             case ScriptKind::set:
                 require(entry.args.size() == 2u, "set entry requires 2 args");
+                require(!entry.args[0].text.empty(), "save script set key must not be empty");
                 detail::validateNoLineBreakOrNull(entry.args[0].text,
                                                   "save script set key contains illegal character");
                 out.append("set ");
@@ -427,6 +428,7 @@ inline std::string serializeSaveScript(const SaveScript& script) {
                 break;
             case ScriptKind::bind:
                 require(entry.args.size() == 3u, "bind entry requires 3 args");
+                require(!entry.args[0].text.empty(), "save script bind key must not be empty");
                 detail::validateNoLineBreakOrNull(entry.args[0].text,
                                                   "save script bind key contains illegal character");
                 out.append("bind ");
@@ -451,6 +453,7 @@ inline std::string serializeSaveScript(const SaveScript& script) {
                 break;
             case ScriptKind::layout:
                 require(entry.args.size() == 3u, "layout entry requires 3 args");
+                require(!entry.args[0].text.empty(), "save script layout key must not be empty");
                 detail::validateNoLineBreakOrNull(entry.args[0].text,
                                                   "save script layout key contains illegal character");
                 out.append("layout ");
@@ -494,6 +497,7 @@ inline std::string serializeSaveScript(const SaveScript& script) {
                 out.append("\r\n");
                 break;
         }
+        require(out.size() <= kMaxSaveInputBytes, "serialized save script exceeds 1 MiB limit");
     }
     return out;
 }
