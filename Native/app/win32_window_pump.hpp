@@ -18,11 +18,17 @@ inline constexpr std::uint32_t kDestroy = WM_DESTROY;
 inline constexpr std::uint32_t kSize = WM_SIZE;
 inline constexpr std::uint32_t kClose = WM_CLOSE;
 inline constexpr std::uint32_t kDisplayChange = WM_DISPLAYCHANGE;
+#ifdef WM_DPICHANGED
+inline constexpr std::uint32_t kDpiChanged = WM_DPICHANGED;
+#else
+inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
+#endif
 #else
 inline constexpr std::uint32_t kDestroy = 0x0002u;
 inline constexpr std::uint32_t kSize = 0x0005u;
 inline constexpr std::uint32_t kClose = 0x0010u;
 inline constexpr std::uint32_t kDisplayChange = 0x007Eu;
+inline constexpr std::uint32_t kDpiChanged = 0x02E0u;
 #endif
 } // namespace win32_window_msg
 
@@ -32,8 +38,11 @@ struct WindowPumpResult {
     bool destroyReceived = false;
     bool sizeChanged = false;
     bool displayChanged = false;
+    bool dpiChanged = false;
     std::int32_t width = 0;
     std::int32_t height = 0;
+    std::int32_t dpiX = 0;
+    std::int32_t dpiY = 0;
 };
 
 class Win32WindowPump {
@@ -113,6 +122,13 @@ public:
             res.displayChanged = true;
             res.width = static_cast<std::int32_t>(static_cast<std::uint32_t>(lParam) & 0xFFFFu);
             res.height = static_cast<std::int32_t>((static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
+            return res;
+
+        case win32_window_msg::kDpiChanged:
+            res.handled = true;
+            res.dpiChanged = true;
+            res.dpiX = static_cast<std::int32_t>(static_cast<std::uint32_t>(wParam) & 0xFFFFu);
+            res.dpiY = static_cast<std::int32_t>((static_cast<std::uint32_t>(wParam) >> 16) & 0xFFFFu);
             return res;
 
         case win32_msg::kInput:

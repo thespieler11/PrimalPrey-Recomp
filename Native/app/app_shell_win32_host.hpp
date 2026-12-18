@@ -39,12 +39,16 @@ struct Win32HostFrameReport {
     bool shouldQuit = false;
     bool displayResized = false;
     bool displayChanged = false;
+    bool dpiChanged = false;
     std::int32_t prevClientWidth = 0;
     std::int32_t prevClientHeight = 0;
     std::int32_t clientWidth = 0;
     std::int32_t clientHeight = 0;
     std::int32_t displayChangeWidth = 0;
     std::int32_t displayChangeHeight = 0;
+    std::int32_t prevDpi = 0;
+    std::int32_t dpiX = 0;
+    std::int32_t dpiY = 0;
     ShellSessionStepReport session{};
     FramePaceDecision pace{};
 };
@@ -109,6 +113,24 @@ inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report
         } else {
             dispPart += "displayChanged=1";
         }
+    }
+    if (report.dpiChanged && report.dpiX > 0) {
+        if (!dispPart.empty()) {
+            dispPart.push_back(' ');
+        }
+        const float scale = dpiScaleFactor(report.dpiX);
+        if (report.prevDpi > 0 && report.prevDpi != report.dpiX) {
+            std::snprintf(
+                buf,
+                sizeof(buf),
+                "dpi=%d(from %d,scale=%.2f)",
+                report.dpiX,
+                report.prevDpi,
+                scale);
+        } else {
+            std::snprintf(buf, sizeof(buf), "dpi=%d(scale=%.2f)", report.dpiX, scale);
+        }
+        dispPart += buf;
     }
 
     std::string out = pacePart;
@@ -289,6 +311,9 @@ public:
     const Win32FrameBudgetStats& budgetStats() const noexcept { return budgetStats_; }
     void resetBudgetStats() noexcept { budgetStats_.reset(); }
 
+    std::int32_t windowDpi() const noexcept { return windowDpi_; }
+    float windowDpiScale() const noexcept { return dpiScaleFactor(windowDpi_); }
+
     bool isInitialized() const noexcept { return initialized_; }
     const std::string& startupSummary() const noexcept {
         return hostSession_.startup.startupSummary;
@@ -392,10 +417,15 @@ public:
             closeRequested_ = false;
             pendingResize_ = false;
             pendingDisplayChange_ = false;
+            pendingDpiChange_ = false;
             pendingPrevWidth_ = 0;
             pendingPrevHeight_ = 0;
             pendingDisplayChangeWidth_ = 0;
             pendingDisplayChangeHeight_ = 0;
+            windowDpi_ = kWin32DefaultDpi;
+            pendingPrevDpi_ = 0;
+            pendingDpiX_ = 0;
+            pendingDpiY_ = 0;
             budgetStats_.reset();
             lastShutdownSummary_.clear();
             initialized_ = true;
@@ -465,6 +495,16 @@ public:
             }
         }
 
+        if (res.dpiChanged && res.dpiX > 0) {
+            if (!pendingDpiChange_) {
+                pendingPrevDpi_ = windowDpi_;
+            }
+            windowDpi_ = res.dpiX;
+            pendingDpiX_ = res.dpiX;
+            pendingDpiY_ = (res.dpiY > 0) ? res.dpiY : res.dpiX;
+            pendingDpiChange_ = true;
+        }
+
         return res;
     }
 
@@ -479,18 +519,26 @@ public:
         Win32HostFrameReport report{};
         report.displayResized = pendingResize_;
         report.displayChanged = pendingDisplayChange_;
+        report.dpiChanged = pendingDpiChange_;
         report.prevClientWidth = pendingPrevWidth_;
         report.prevClientHeight = pendingPrevHeight_;
         report.clientWidth = lastClientWidth_;
         report.clientHeight = lastClientHeight_;
         report.displayChangeWidth = pendingDisplayChangeWidth_;
         report.displayChangeHeight = pendingDisplayChangeHeight_;
+        report.prevDpi = pendingPrevDpi_;
+        report.dpiX = pendingDpiX_;
+        report.dpiY = pendingDpiY_;
         pendingResize_ = false;
         pendingDisplayChange_ = false;
+        pendingDpiChange_ = false;
         pendingPrevWidth_ = 0;
         pendingPrevHeight_ = 0;
         pendingDisplayChangeWidth_ = 0;
         pendingDisplayChangeHeight_ = 0;
+        pendingPrevDpi_ = 0;
+        pendingDpiX_ = 0;
+        pendingDpiY_ = 0;
 
         const RawFrameInput rawInput = windowPump_.consumeFrameInput();
         report.session = driver_.advanceFrame(
@@ -578,12 +626,17 @@ private:
     bool closeRequested_ = false;
     bool pendingResize_ = false;
     bool pendingDisplayChange_ = false;
+    bool pendingDpiChange_ = false;
     std::int32_t pendingPrevWidth_ = 0;
     std::int32_t pendingPrevHeight_ = 0;
     std::int32_t lastClientWidth_ = 0;
     std::int32_t lastClientHeight_ = 0;
     std::int32_t pendingDisplayChangeWidth_ = 0;
     std::int32_t pendingDisplayChangeHeight_ = 0;
+    std::int32_t windowDpi_ = kWin32DefaultDpi;
+    std::int32_t pendingPrevDpi_ = 0;
+    std::int32_t pendingDpiX_ = 0;
+    std::int32_t pendingDpiY_ = 0;
     Win32FrameBudgetStats budgetStats_{};
     std::string lastShutdownSummary_{};
 };

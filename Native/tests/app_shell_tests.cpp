@@ -1076,6 +1076,76 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(hostReload.driver().controller().shell().display().height == 900);
         CHECK(hostReload.shutdown(false));
 
+        // Corpus-backed 144 Hz pause/resume + settings overlay dirty-revert soak.
+        {
+            AppShellWin32Host hostSoak;
+            const char* argvSoak[] = {
+                "app_shell_corpus",
+                "--refresh", "144",
+                "--no-vsync",
+                "--sss", sssArg.c_str(),
+            };
+            const ShellHostStartupResult startSoak = hostSoak.startup(6, argvSoak);
+            CHECK(startSoak.ok && !startSoak.exitEarly);
+            CHECK(hostSoak.driver().controller().selectCatalogContractByIndex(0));
+            CHECK(hostSoak.driver().activateMenuItemId("start_hunt"));
+            CHECK(hostSoak.driver().completeLoad());
+            hostSoak.resetBudgetStats();
+
+            const float origFov = hostSoak.driver().controller().shell().display().verticalFovDegrees;
+            const int origHz = hostSoak.driver().controller().shell().display().refreshHz;
+            CHECK(origHz == 144);
+            const double frameDt = 1.0 / 144.0;
+            const double workDt = frameDt * 0.5;
+            auto noop = [](double, const FrameInputSnapshot&) {};
+
+            for (int cycle = 0; cycle < 3; ++cycle) {
+                for (int f = 0; f < 5; ++f) {
+                    const auto liveRep = hostSoak.stepFrame(frameDt, workDt, noop);
+                    CHECK(liveRep.session.controller.stateAfter == AppState::LiveHunt);
+                    CHECK(liveRep.pace.active && !liveRep.pace.overBudget);
+                    CHECK(approxEq(liveRep.pace.targetFrameSeconds, frameDt, 1e-6));
+                }
+
+                // Pause, open settings overlay, make dirty edits, confirm footer shows diff.
+                CHECK(hostSoak.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+                hostSoak.driver().controller().syncAfterExternalTransition();
+                CHECK(hostSoak.driver().openSettings());
+                hostSoak.driver().settingsModel().setVerticalFovDegrees(origFov + 15.0f);
+                hostSoak.driver().settingsModel().setRefreshHz(240);
+                CHECK(hostSoak.driver().settingsModel().isDirty());
+
+                const std::string overlay = hostSoak.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+                CHECK(overlay.find("Apply / Revert") != std::string::npos);
+
+                const auto pausedRep = hostSoak.stepFrame(frameDt, workDt, noop);
+                CHECK(pausedRep.session.controller.stateAfter == AppState::PauseMenu);
+                CHECK(pausedRep.session.controller.frame.stepsExecuted == 0);
+
+                // Cancel (Escape) closes settings overlay and auto-reverts dirty edits.
+                (void)hostSoak.dispatchWindowMessage(win32_msg::kKeyDown, 0x1Bu, 0);
+                const auto cancelRep = hostSoak.stepFrame(frameDt, workDt, noop);
+                CHECK(cancelRep.session.settingsSynced);
+                CHECK(!hostSoak.driver().controller().isSettingsOpen());
+                CHECK(!hostSoak.driver().settingsModel().isDirty());
+                CHECK(approxEq(hostSoak.driver().controller().shell().display().verticalFovDegrees, origFov, 1e-4));
+                CHECK(hostSoak.driver().controller().shell().display().refreshHz == origHz);
+                (void)hostSoak.dispatchWindowMessage(win32_msg::kKeyUp, 0x1Bu, 0);
+
+                // Resume LiveHunt.
+                CHECK(hostSoak.driver().controller().shell().router().resume() == TransitionResult::Ok);
+                hostSoak.driver().controller().syncAfterExternalTransition();
+            }
+
+            const auto& soakStats = hostSoak.budgetStats();
+            CHECK(soakStats.totalFrames == 21);
+            CHECK(soakStats.pacedFrames == 21);
+            CHECK(soakStats.overBudgetFrames == 0);
+            CHECK(soakStats.byState[static_cast<std::size_t>(AppState::LiveHunt)].pacedFrames == 15);
+            CHECK(soakStats.byState[static_cast<std::size_t>(AppState::PauseMenu)].pacedFrames == 6);
+            CHECK(hostSoak.shutdown(false));
+        }
+
         std::filesystem::remove(tmpIni, ec);
     }
 }
@@ -5863,6 +5933,92 @@ void testMultiMonitorDpiBridgeReleaseAndRefreshSoak() {
     }
 }
 
+void testDpiChangedAndDisplayChangePump() {
+    using namespace pp::app;
+
+    auto packU16Pair = [](std::uint16_t lo, std::uint16_t hi) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>((static_cast<std::uint32_t>(hi) << 16) | lo);
+    };
+
+    // 1. Direct Win32WindowPump WM_DPICHANGED + WM_DISPLAYCHANGE dispatch.
+    {
+        Win32WindowPump pump;
+        const auto dpiRes = pump.dispatchMessage(
+            win32_window_msg::kDpiChanged,
+            packU16Pair(144, 144),
+            0);
+        CHECK(dpiRes.handled);
+        CHECK(dpiRes.dpiChanged);
+        CHECK(!dpiRes.displayChanged);
+        CHECK(dpiRes.dpiX == 144);
+        CHECK(dpiRes.dpiY == 144);
+        CHECK(approxEq(dpiScaleFactor(dpiRes.dpiX), 1.5f, 1e-5f));
+        CHECK(scalePxForDpi(100, dpiRes.dpiX) == 150);
+
+        const auto dispRes = pump.dispatchMessage(
+            win32_window_msg::kDisplayChange,
+            32,
+            static_cast<std::intptr_t>(packU16Pair(2560, 1440)));
+        CHECK(dispRes.handled);
+        CHECK(dispRes.displayChanged);
+        CHECK(!dispRes.dpiChanged);
+        CHECK(dispRes.width == 2560);
+        CHECK(dispRes.height == 1440);
+    }
+
+    // 2. AppShellWin32Host coalesces multiple WM_DPICHANGED messages before stepFrame,
+    //    preserves prevDpi across the frame, logs transition, and clears single-frame flags.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell_dpi", "--refresh", "120", "--no-vsync"};
+        CHECK(host.startup(4, argv).ok);
+        CHECK(host.windowDpi() == kWin32DefaultDpi);
+        CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-5f));
+
+        // Simulate dragging across 96 -> 120 -> 144 DPI before the next frame ticks.
+        CHECK(host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packU16Pair(120, 120), 0).dpiChanged);
+        CHECK(host.dispatchWindowMessage(win32_window_msg::kDpiChanged, packU16Pair(144, 144), 0).dpiChanged);
+        CHECK(host.dispatchWindowMessage(
+            win32_window_msg::kDisplayChange,
+            32,
+            static_cast<std::intptr_t>(packU16Pair(3840, 2160))).displayChanged);
+
+        CHECK(host.windowDpi() == 144);
+        CHECK(approxEq(host.windowDpiScale(), 1.5f, 1e-5f));
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto rep = host.stepFrame(1.0 / 120.0, 0.004, noop);
+        CHECK(rep.dpiChanged);
+        CHECK(rep.prevDpi == 96);
+        CHECK(rep.dpiX == 144);
+        CHECK(rep.dpiY == 144);
+        CHECK(rep.displayChanged);
+        CHECK(rep.displayChangeWidth == 3840);
+        CHECK(rep.displayChangeHeight == 2160);
+
+        const std::string line = formatWin32HostFrameReport(rep);
+        CHECK(line.find("displayChanged=1(3840x2160)") != std::string::npos);
+        CHECK(line.find("dpi=144(from 96,scale=1.50)") != std::string::npos);
+
+        // Next frame clears single-frame DPI/displayChanged flags while keeping windowDpi().
+        const auto next = host.stepFrame(1.0 / 120.0, 0.004, noop);
+        CHECK(!next.dpiChanged);
+        CHECK(!next.displayChanged);
+        CHECK(host.windowDpi() == 144);
+        CHECK(formatWin32HostFrameReport(next).find("dpi=") == std::string::npos);
+
+        // Re-running startup resets tracked DPI back to kWin32DefaultDpi.
+        CHECK(host.startup(4, argv).ok);
+        CHECK(host.windowDpi() == kWin32DefaultDpi);
+        CHECK(approxEq(host.windowDpiScale(), 1.0f, 1e-5f));
+    }
+
+#ifdef _WIN32
+    // Verify null HWND fallback returns kWin32DefaultDpi safely.
+    CHECK(queryWindowDpi(nullptr) == kWin32DefaultDpi);
+#endif
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -5910,6 +6066,7 @@ int main(int argc, char** argv) {
             testCliInlineHelpAndHighRefresh360Pacing();
             testWin32CaptureHighDpiWheelSettingsCliAndCueOrdering();
             testMultiMonitorDpiBridgeReleaseAndRefreshSoak();
+            testDpiChangedAndDisplayChangePump();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
