@@ -1386,6 +1386,639 @@ void testPlacedModelsEndToEndDinosaurShortAlpha() {
     }
 }
 
+void testExternRgbFallbackEggsAndExactStemPrecedence() {
+    TempDirGuard tmp("extern_rgb_eggs");
+    const fs::path root = tmp.path() / "jpg";
+
+    // Include singular egg.jpg alongside all 5 <species>_eggs.jpg files.
+    writeStubJpeg(root / "Home/models/world models/eggs/egg.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/gastonia_eggs.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/iguanodon_eggs.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/styracosaurus_eggs.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/trex_eggs.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/Triceratops_eggs.jpg");
+    writeStubJpeg(root / "Home/models/props/exact.jpg");
+    writeStubJpeg(root / "Home/models/props/other.jpg");
+
+    const ExternalImageCorpus corpus = pp::scanExternalImageFolder(root);
+
+    // 1. Without explicit ExternRGBMIP-0, eggs.stx must NEVER guess egg.jpg or any species egg.
+    {
+        const ExternalImageMatchResult noHint = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false);
+        require(noHint.status == ExternalImageMatchStatus::MissingRgb &&
+                    !noHint.bound() && noHint.rgbImageId == 0u && noHint.rgbPath.empty(),
+                "eggs.stx without ExternRGBMIP-0 must stay MissingRgb (never guess egg.jpg)");
+
+        const ExternalImageMatchResult rawPathOnly = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false, "Home/models/world models/eggs/eggs.stx");
+        require(rawPathOnly.status == ExternalImageMatchStatus::MissingRgb && !rawPathOnly.bound(),
+                "rawRefHint alone must never cause eggs.stx to guess egg.jpg or species_eggs.jpg");
+    }
+
+    // 2. Explicit ExternRGBMIP-0 "Triceratops_eggs.jpg" (verified in 0288-eggs.stx) binds uniquely.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false, {}, {}, "Triceratops_eggs.jpg");
+        require(res.status == ExternalImageMatchStatus::BoundRgbOnly,
+                "eggs.stx with explicit ExternRGBMIP-0 Triceratops_eggs.jpg must bind RGB");
+        require(res.bound() && !res.hasAlpha() && res.rgbImageId != 0u && res.alphaImageId == 0u,
+                "opaque eggs.stx ExternRGBMIP-0 fallback must bind RGB only");
+        require(res.rgbRelativePath == "Home/models/world models/eggs/Triceratops_eggs.jpg",
+                "eggs.stx ExternRGBMIP-0 fallback bound wrong path");
+    }
+
+    // 3. Case-insensitive and whitespace-trimmed ExternRGBMIP-0 plus rawRefHint on eggs.stx.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus,
+            "eggs.stx",
+            false,
+            false,
+            "file;models\\world models\\eggs\\eggs.stx",
+            {},
+            "  triceratops_eggs.JPG  ");
+        require(res.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    res.rgbRelativePath == "Home/models/world models/eggs/Triceratops_eggs.jpg",
+                "case-insensitive ExternRGBMIP-0 fallback must bind Triceratops_eggs.jpg");
+    }
+
+    // 4. Synthetic 0288-eggs.stx metadata extraction feeds resolveExternalImagesForStex cleanly.
+    {
+        const std::vector<char> eggsStxBytes = makeSyntheticStex4x4Bytes(
+            "888",
+            {{"TXT-RSZWrite", "True"}, {"TXT-RSZTest", "True"}, {"TXT-RSCull", "None"}},
+            {{"Externalized", "Yes"}, {"ExternRGBMIP-0", "Triceratops_eggs.jpg"}});
+        Reader reader(eggsStxBytes);
+        StexTexture stex(reader);
+        const StexMaterialMetadata meta = pp::inspectStexMaterialMetadata(stex, true);
+        require(meta.is4x4ExternalizedStub && meta.hasExternRgbMip0Tag &&
+                    meta.externRgbMip0TagValue == "Triceratops_eggs.jpg",
+                "0288-eggs.stx synthetic metadata must expose ExternRGBMIP-0 Triceratops_eggs.jpg");
+
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus,
+            "eggs.stx",
+            meta.alphaSemantics != pp::StexAlphaSemantics::Opaque,
+            false,
+            {},
+            meta.externAlphaMip0TagValue,
+            meta.externRgbMip0TagValue);
+        require(res.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    res.rgbRelativePath == "Home/models/world models/eggs/Triceratops_eggs.jpg",
+                "0288-eggs.stx ExternRGBMIP-0 metadata must resolve Triceratops_eggs.jpg");
+    }
+
+    // 5. Missing fallback target or mismatched extension stays MissingRgb (never guesses egg.jpg).
+    {
+        const ExternalImageMatchResult missing = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false, {}, {}, "missing_eggs.jpg");
+        require(missing.status == ExternalImageMatchStatus::MissingRgb && !missing.bound(),
+                "missing ExternRGBMIP-0 target must stay MissingRgb without guessing egg.jpg");
+
+        const ExternalImageMatchResult wrongExt = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false, {}, {}, "Triceratops_eggs.jpeg");
+        require(wrongExt.status == ExternalImageMatchStatus::MissingRgb && !wrongExt.bound(),
+                "ExternRGBMIP-0 .jpeg must not silently bind a .jpg corpus entry");
+    }
+
+    // 6. Exact stem precedence: existing stem ALWAYS wins over ExternRGBMIP-0.
+    {
+        const ExternalImageMatchResult exactRes = pp::resolveExternalImagesForStex(
+            corpus, "exact.stx", false, false, {}, {}, "other.jpg");
+        require(exactRes.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    exactRes.rgbRelativePath == "Home/models/props/exact.jpg",
+                "exact stem match must take precedence over ExternRGBMIP-0");
+
+        const ExternalImageMatchResult triRes = pp::resolveExternalImagesForStex(
+            corpus, "Triceratops_eggs.stx", false, false, {}, {}, "trex_eggs.jpg");
+        require(triRes.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    triRes.rgbRelativePath == "Home/models/world models/eggs/Triceratops_eggs.jpg",
+                "exact species_eggs stem must take precedence over stale ExternRGBMIP-0");
+    }
+
+    // 7. Exact eggs.jpg stem precedence when eggs.jpg IS present alongside Triceratops_eggs.jpg.
+    {
+        const fs::path rootWithEggs = tmp.path() / "jpg_with_eggs";
+        writeStubJpeg(rootWithEggs / "Home/models/world models/eggs/eggs.jpg");
+        writeStubJpeg(rootWithEggs / "Home/models/world models/eggs/egg.jpg");
+        writeStubJpeg(rootWithEggs / "Home/models/world models/eggs/Triceratops_eggs.jpg");
+        const ExternalImageCorpus corpusWithEggs = pp::scanExternalImageFolder(rootWithEggs);
+
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpusWithEggs, "eggs.stx", false, false, {}, {}, "Triceratops_eggs.jpg");
+        require(res.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    res.rgbRelativePath == "Home/models/world models/eggs/eggs.jpg",
+                "exact eggs.jpg match must beat ExternRGBMIP-0 fallback");
+    }
+}
+
+void testExternRgbFallbackPathSafetyAndAmbiguity() {
+    TempDirGuard tmp("extern_rgb_safety");
+    const fs::path root = tmp.path() / "jpg";
+
+    writeStubJpeg(root / "Home/models/world models/eggs/Triceratops_eggs.jpg");
+    writeStubJpeg(root / "Home/models/dir_a/shared.jpg");
+    writeStubJpeg(root / "Home/models/dir_b/shared.jpg");
+    writeStubJpeg(root / "Home/models/dir_ab/shared.jpg");
+    writeStubJpeg(root / "Home/a/sub/leaf.jpg");
+    writeStubJpeg(root / "Home/b/sub/leaf.jpg");
+    writeStubJpeg(root / "Home/same/extdup.jpg");
+    writeStubJpeg(root / "Home/same/extdup.jpeg");
+    writeStubJpeg(root / "Home/models/dir_a/normal_ambig.jpg");
+    writeStubJpeg(root / "Home/models/dir_b/normal_ambig.jpg");
+    writeStubJpeg(root / "Home/models/world models/Skeletal_remains/skeletal_remains.jpg");
+    writeStubJpeg(root / "Home/models/world models/Skeletal_remains/skeletal_remains_mask.jpg");
+    writeStubJpeg(root / "Home/models/trees/models/conifer.jpg");
+    writeStubJpeg(root / "Home/models/trees/models/conifer_alpha.jpg");
+    writeStubJpeg(root / "Home/models/animals/igu_m.jpg");
+    writeStubJpeg(root / "Home/models/animals/igu_m_a.jpg");
+
+    const ExternalImageCorpus corpus = pp::scanExternalImageFolder(root);
+
+    // 1. Unsafe, rooted, traversal, colon, empty-segment, or non-JPEG rgbTagHint fails closed.
+    for (std::string_view badRgbHint : {
+             std::string_view(""),
+             std::string_view("   "),
+             std::string_view("../Triceratops_eggs.jpg"),
+             std::string_view("./Triceratops_eggs.jpg"),
+             std::string_view("eggs/../Triceratops_eggs.jpg"),
+             std::string_view("eggs/./Triceratops_eggs.jpg"),
+             std::string_view("/Home/models/world models/eggs/Triceratops_eggs.jpg"),
+             std::string_view("\\Home\\models\\world models\\eggs\\Triceratops_eggs.jpg"),
+             std::string_view("\\\\server\\share\\Triceratops_eggs.jpg"),
+             std::string_view("C:\\art\\Triceratops_eggs.jpg"),
+             std::string_view("C:Triceratops_eggs.jpg"),
+             std::string_view("Triceratops_eggs.jpg:stream"),
+             std::string_view("Triceratops_eggs.jpg/"),
+             std::string_view("Triceratops_eggs.jpg\\"),
+             std::string_view("eggs//Triceratops_eggs.jpg"),
+             std::string_view("Triceratops_eggs"),
+             std::string_view("Triceratops_eggs.tga"),
+             std::string_view("Triceratops_eggs.png"),
+             std::string_view("Triceratops_eggs.stx"),
+             std::string_view(".jpg"),
+             std::string_view(".jpeg"),
+             std::string_view("file;Triceratops_eggs.jpg"),
+             std::string_view("Triceratops\n_eggs.jpg"),
+         }) {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false, {}, {}, badRgbHint);
+        require(res.status == ExternalImageMatchStatus::MissingRgb &&
+                    !res.bound() && res.rgbImageId == 0u && res.rgbPath.empty(),
+                "unsafe or non-JPEG ExternRGBMIP-0 fallback hint must fail closed as MissingRgb");
+    }
+    {
+        const std::string nulRgbHint("Triceratops\0_eggs.jpg", 21u);
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "eggs.stx", false, false, {}, {}, nulRgbHint);
+        require(res.status == ExternalImageMatchStatus::MissingRgb && !res.bound(),
+                "embedded NUL ExternRGBMIP-0 hint must fail closed as MissingRgb");
+    }
+
+    // 2. Invalid or unsafe stxLabel must STILL fail closed even when rgbTagHint is valid.
+    for (std::string_view badLabel : {
+             std::string_view(""),
+             std::string_view("   "),
+             std::string_view("../eggs.stx"),
+             std::string_view("C:eggs.stx"),
+             std::string_view("eggs/"),
+         }) {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, badLabel, false, false, {}, {}, "Triceratops_eggs.jpg");
+        require(res.status == ExternalImageMatchStatus::MissingRgb && !res.bound(),
+                "ExternRGBMIP-0 must never rescue an invalid or unsafe stxLabel");
+    }
+    {
+        const std::string nulLabel("eg\0gs.stx", 9u);
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, nulLabel, false, false, {}, {}, "Triceratops_eggs.jpg");
+        require(res.status == ExternalImageMatchStatus::MissingRgb && !res.bound(),
+                "ExternRGBMIP-0 must never rescue an embedded-NUL stxLabel");
+    }
+
+    // 3. Ambiguous normal stem lookup must stay AmbiguousRgb and NEVER fall back to ExternRGBMIP-0.
+    {
+        const ExternalImageMatchResult multiDir = pp::resolveExternalImagesForStex(
+            corpus, "normal_ambig.stx", false, false, {}, {}, "Triceratops_eggs.jpg");
+        require(multiDir.status == ExternalImageMatchStatus::AmbiguousRgb && !multiDir.bound(),
+                "ambiguous normal stem lookup must not fall back to ExternRGBMIP-0");
+
+        const ExternalImageMatchResult sameDirExt = pp::resolveExternalImagesForStex(
+            corpus, "extdup.stx", false, false, {}, {}, "Triceratops_eggs.jpg");
+        require(sameDirExt.status == ExternalImageMatchStatus::AmbiguousRgb && !sameDirExt.bound(),
+                "same-dir .jpg/.jpeg normal ambiguity must not fall back to ExternRGBMIP-0");
+    }
+
+    // 4. Ambiguous ExternRGBMIP-0 fallback fails closed unless safe relative path disambiguates.
+    {
+        const ExternalImageMatchResult bareAmbig = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "shared.jpg");
+        require(bareAmbig.status == ExternalImageMatchStatus::AmbiguousRgb &&
+                    !bareAmbig.bound() && bareAmbig.rgbImageId == 0u && bareAmbig.rgbPath.empty(),
+                "ambiguous bare ExternRGBMIP-0 fallback must fail closed as AmbiguousRgb");
+
+        // Partial segment suffix must not match dir_b/shared or dir_ab/shared.
+        const ExternalImageMatchResult partialSeg = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "b/shared.jpg");
+        require(partialSeg.status == ExternalImageMatchStatus::MissingRgb && !partialSeg.bound(),
+                "partial segment suffix in ExternRGBMIP-0 must not match dir_b/dir_ab");
+
+        // Exact safe relative directory suffix disambiguates uniquely.
+        const ExternalImageMatchResult relUnique = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "dir_b\\shared.jpg");
+        require(relUnique.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    relUnique.rgbRelativePath == "Home/models/dir_b/shared.jpg",
+                "safe relative path in ExternRGBMIP-0 must disambiguate uniquely");
+
+        // Non-unique relative suffix remains AmbiguousRgb.
+        const ExternalImageMatchResult relAmbig = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "sub/leaf.jpg");
+        require(relAmbig.status == ExternalImageMatchStatus::AmbiguousRgb && !relAmbig.bound(),
+                "non-unique relative suffix in ExternRGBMIP-0 must remain AmbiguousRgb");
+
+        // Mismatching relative directory prefix fails closed as MissingRgb.
+        const ExternalImageMatchResult wrongDir = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "wrong_dir/Triceratops_eggs.jpg");
+        require(wrongDir.status == ExternalImageMatchStatus::MissingRgb && !wrongDir.bound(),
+                "mismatching relative directory in ExternRGBMIP-0 must fail closed as MissingRgb");
+
+        // Same-directory .jpg + .jpeg stem collision stays AmbiguousRgb on fallback too.
+        const ExternalImageMatchResult extDupBare = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "extdup.jpg");
+        require(extDupBare.status == ExternalImageMatchStatus::AmbiguousRgb && !extDupBare.bound(),
+                "same-dir .jpg/.jpeg collision must stay AmbiguousRgb on ExternRGBMIP-0 fallback");
+
+        const ExternalImageMatchResult extDupRel = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "same/extdup.jpg");
+        require(extDupRel.status == ExternalImageMatchStatus::AmbiguousRgb && !extDupRel.bound(),
+                "same-dir .jpg/.jpeg collision with dir prefix must stay AmbiguousRgb");
+    }
+
+    // 5. Alpha-companion files (_mask, _alpha, paired _a) must NEVER bind as RGB via fallback.
+    for (std::string_view alphaFile : {
+             std::string_view("skeletal_remains_mask.jpg"),
+             std::string_view("conifer_alpha.jpg"),
+             std::string_view("igu_m_a.jpg"),
+         }) {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, alphaFile);
+        require(res.status == ExternalImageMatchStatus::MissingRgb && !res.bound(),
+                "alpha companion entry must never bind as RGB via ExternRGBMIP-0 fallback");
+    }
+}
+
+void testExternRgbFallbackAlphaPreservation() {
+    TempDirGuard tmp("extern_rgb_alpha");
+    const fs::path root = tmp.path() / "jpg";
+
+    writeStubJpeg(root / "Home/models/world models/Skeletal_remains/skeletal_remains.jpg");
+    writeStubJpeg(root / "Home/models/world models/Skeletal_remains/skeletal_remains_mask.jpg");
+    writeStubJpeg(root / "Home/models/trees/models/conifer.jpg");
+    writeStubJpeg(root / "Home/models/trees/models/conifer_alpha.jpg");
+    writeStubJpeg(root / "Home/models/animals/igu_m.jpg");
+    writeStubJpeg(root / "Home/models/animals/igu_m_a.jpg");
+    writeStubJpeg(root / "Home/models/dual/dual.jpg");
+    writeStubJpeg(root / "Home/models/dual/dual_alpha.jpg");
+    writeStubJpeg(root / "Home/models/dual/dual_mask.jpg");
+    writeStubJpeg(root / "Home/models/dir_a/cross.jpg");
+    writeStubJpeg(root / "Home/models/dir_b/cross_mask.jpg");
+    writeStubJpeg(root / "Home/models/dir_c/no_comp.jpg");
+    writeStubJpeg(root / "Home/models/props/only_a.jpg");
+
+    const ExternalImageCorpus corpus = pp::scanExternalImageFolder(root);
+
+    // 1. Opaque STEX fallback never attaches _mask or _alpha.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", false, false, {}, {}, "skeletal_remains.jpg");
+        require(res.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    res.bound() && !res.hasAlpha() && res.alphaImageId == 0u &&
+                    res.rgbRelativePath ==
+                        "Home/models/world models/Skeletal_remains/skeletal_remains.jpg",
+                "opaque STEX ExternRGBMIP-0 fallback must bind RGB only");
+    }
+
+    // 2. Alpha-bearing STEX fallback pairs same-directory _mask and _alpha companions cleanly.
+    {
+        const ExternalImageMatchResult maskRes = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, {}, "skeletal_remains.jpg");
+        require(maskRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    maskRes.rgbRelativePath ==
+                        "Home/models/world models/Skeletal_remains/skeletal_remains.jpg" &&
+                    maskRes.alphaRelativePath ==
+                        "Home/models/world models/Skeletal_remains/skeletal_remains_mask.jpg",
+                "alpha STEX ExternRGBMIP-0 fallback must pair same-dir _mask companion");
+
+        const ExternalImageMatchResult alphaRes = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, {}, "conifer.jpg");
+        require(alphaRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    alphaRes.rgbRelativePath == "Home/models/trees/models/conifer.jpg" &&
+                    alphaRes.alphaRelativePath == "Home/models/trees/models/conifer_alpha.jpg",
+                "alpha STEX ExternRGBMIP-0 fallback must pair same-dir _alpha companion");
+    }
+
+    // 3. STX label ending in _a falling back via ExternRGBMIP-0 must NOT strip _a from RGB target.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "alias_a.stx", true, true, {}, {}, "skeletal_remains.jpg");
+        require(res.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    res.rgbRelativePath ==
+                        "Home/models/world models/Skeletal_remains/skeletal_remains.jpg" &&
+                    res.alphaRelativePath ==
+                        "Home/models/world models/Skeletal_remains/skeletal_remains_mask.jpg",
+                "*_a.stx ExternRGBMIP-0 fallback must preserve fallback stem and _mask pairing");
+    }
+
+    // 4. Short _a companion pairing on ExternRGBMIP-0 fallback preserves required/optional semantics.
+    {
+        const ExternalImageMatchResult reqRes = pp::resolveExternalImagesForStex(
+            corpus, "alias_a.stx", true, true, {}, {}, "igu_m.jpg");
+        require(reqRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    reqRes.rgbRelativePath == "Home/models/animals/igu_m.jpg" &&
+                    reqRes.alphaRelativePath == "Home/models/animals/igu_m_a.jpg",
+                "required-alpha fallback to igu_m.jpg must pair same-dir igu_m_a.jpg");
+
+        const ExternalImageMatchResult optNoHint = pp::resolveExternalImagesForStex(
+            corpus, "alias_a.stx", true, false, {}, {}, "igu_m.jpg");
+        require(optNoHint.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    !optNoHint.hasAlpha() &&
+                    optNoHint.rgbRelativePath == "Home/models/animals/igu_m.jpg",
+                "optional-alpha fallback without alphaTagHint must not speculatively bind _a.jpg");
+
+        const ExternalImageMatchResult optHinted = pp::resolveExternalImagesForStex(
+            corpus, "alias_a.stx", true, false, {}, "igu_m_a.jpg", "igu_m.jpg");
+        require(optHinted.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    optHinted.rgbRelativePath == "Home/models/animals/igu_m.jpg" &&
+                    optHinted.alphaRelativePath == "Home/models/animals/igu_m_a.jpg",
+                "optional-alpha fallback with explicit alphaTagHint must bind igu_m_a.jpg");
+    }
+
+    // 5. Dual _alpha/_mask ambiguity and ExternAlphaMIP-0 disambiguation preserved on fallback.
+    {
+        const ExternalImageMatchResult ambig = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, {}, "dual.jpg");
+        require(ambig.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion &&
+                    !ambig.bound() && ambig.rgbImageId == 0u && ambig.rgbPath.empty() &&
+                    ambig.alphaImageId == 0u && ambig.alphaPath.empty(),
+                "dual _alpha/_mask on ExternRGBMIP-0 fallback must fail closed as AmbiguousAlphaCompanion");
+
+        const ExternalImageMatchResult disambig = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, "dual_mask.jpg", "dual.jpg");
+        require(disambig.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    disambig.rgbRelativePath == "Home/models/dual/dual.jpg" &&
+                    disambig.alphaRelativePath == "Home/models/dual/dual_mask.jpg",
+                "ExternAlphaMIP-0 must disambiguate dual _alpha/_mask on ExternRGBMIP-0 fallback");
+    }
+
+    // 6. Cross-directory alpha safety and missing-companion fail-closed preserved on fallback.
+    {
+        const ExternalImageMatchResult crossReq = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, {}, "cross.jpg");
+        require(crossReq.status == ExternalImageMatchStatus::MissingAlphaCompanion &&
+                    !crossReq.bound() && crossReq.rgbImageId == 0u && crossReq.alphaImageId == 0u,
+                "cross-directory _mask must never bind on ExternRGBMIP-0 fallback");
+
+        const ExternalImageMatchResult crossOpt = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, false, {}, {}, "cross.jpg");
+        require(crossOpt.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    crossOpt.rgbRelativePath == "Home/models/dir_a/cross.jpg",
+                "optional-alpha cross-directory fallback must bind RGB only");
+
+        const ExternalImageMatchResult missingReq = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, {}, "no_comp.jpg");
+        require(missingReq.status == ExternalImageMatchStatus::MissingAlphaCompanion &&
+                    !missingReq.bound() && missingReq.rgbImageId == 0u,
+                "missing required companion on ExternRGBMIP-0 fallback must fail closed");
+
+        const ExternalImageMatchResult missingOpt = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, false, {}, {}, "no_comp.jpg");
+        require(missingOpt.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    missingOpt.rgbRelativePath == "Home/models/dir_c/no_comp.jpg",
+                "missing optional companion on ExternRGBMIP-0 fallback must bind RGB only");
+
+        const ExternalImageMatchResult onlyAReq = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, true, {}, {}, "only_a.jpg");
+        require(onlyAReq.status == ExternalImageMatchStatus::MissingAlphaCompanion &&
+                    !onlyAReq.bound(),
+                "standalone only_a.jpg fallback with required alpha must fail closed");
+
+        const ExternalImageMatchResult onlyAOpt = pp::resolveExternalImagesForStex(
+            corpus, "alias.stx", true, false, {}, {}, "only_a.jpg");
+        require(onlyAOpt.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    onlyAOpt.rgbRelativePath == "Home/models/props/only_a.jpg",
+                "standalone only_a.jpg fallback with optional alpha must bind RGB only");
+    }
+}
+
+void testPlacedModelsEndToEndCorroboratedSiblingStexRgb() {
+    TempDirGuard tmp("placed_models_corroborated_sibling");
+    const fs::path modelsDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "stx";
+    const fs::path jpgRoot = tmp.path() / "jpg";
+
+    // Synthetic SSM models for positive and negative sibling STEX corroboration cases.
+    writeBinaryFile(modelsDir / "eggs.ssm",
+                    makeMinimalSsmBytes("file;eggs.stx"));
+    writeBinaryFile(modelsDir / "diff_eggs.ssm",
+                    makeMinimalSsmBytes("file;diff_eggs.stx"));
+    writeBinaryFile(modelsDir / "absent_eggs.ssm",
+                    makeMinimalSsmBytes("file;absent_eggs.stx"));
+    writeBinaryFile(modelsDir / "wrong_stem_eggs.ssm",
+                    makeMinimalSsmBytes("file;wrong_stem_eggs.stx"));
+    writeBinaryFile(modelsDir / "dup_eggs.ssm",
+                    makeMinimalSsmBytes("file;dup_eggs.stx"));
+
+    const std::vector<std::pair<std::string, std::string>> kOpaqueEggHeaderTags = {
+        {"TXT-RSZWrite", "True"},
+        {"TXT-RSZTest", "True"},
+        {"TXT-RSCull", "None"},
+    };
+
+    // 1. Positive: 0288-eggs.stx declares ExternRGBMIP-0 = "Triceratops_eggs.jpg" and has
+    //    a unique byte-identical sibling STEX (0289-triceratops_eggs.stx) whose stem matches.
+    const std::vector<char> corroboratedEggsBytes = makeSyntheticStex4x4Bytes(
+        "888",
+        kOpaqueEggHeaderTags,
+        {
+            {"Externalized", "Yes"},
+            {"ExternRGBMIP-0", "Triceratops_eggs.jpg"},
+        });
+    writeBinaryFile(stxDir / "0288-eggs.stx", corroboratedEggsBytes);
+    writeBinaryFile(stxDir / "0289-triceratops_eggs.stx", corroboratedEggsBytes);
+
+    // 2. Negative (differing sibling): 0290-diff_eggs.stx declares ExternRGBMIP-0 = "gastonia_eggs.jpg",
+    //    and 0291-gastonia_eggs.stx has matching stem, size, format, and tags, but differs by 1 payload byte.
+    const std::vector<char> diffEggsBytes = makeSyntheticStex4x4Bytes(
+        "888",
+        kOpaqueEggHeaderTags,
+        {
+            {"Externalized", "Yes"},
+            {"ExternRGBMIP-0", "gastonia_eggs.jpg"},
+        });
+    std::vector<char> differingSiblingBytes = diffEggsBytes;
+    require(!differingSiblingBytes.empty(), "synthetic 4x4 STEX bytes must be non-empty");
+    differingSiblingBytes.back() = static_cast<char>(
+        static_cast<std::uint8_t>(differingSiblingBytes.back()) ^ 0x01u);
+    require(differingSiblingBytes.size() == diffEggsBytes.size() &&
+                differingSiblingBytes != diffEggsBytes,
+            "differing sibling STEX must have identical length and differ in payload bytes");
+    {
+        // Confirm the mutated sibling remains a valid parseable 4x4 Externalized STEX stub.
+        Reader siblingReader(differingSiblingBytes);
+        StexTexture siblingStex(siblingReader);
+        const StexMaterialMetadata siblingMeta = pp::inspectStexMaterialMetadata(siblingStex, true);
+        require(siblingMeta.is4x4ExternalizedStub &&
+                    siblingMeta.hasExternRgbMip0Tag &&
+                    siblingMeta.externRgbMip0TagValue == "gastonia_eggs.jpg",
+                "mutated differing sibling must remain a valid 4x4 externalized STEX");
+    }
+    writeBinaryFile(stxDir / "0290-diff_eggs.stx", diffEggsBytes);
+    writeBinaryFile(stxDir / "0291-gastonia_eggs.stx", differingSiblingBytes);
+
+    // 3. Negative (absent sibling): 0292-absent_eggs.stx declares ExternRGBMIP-0 = "trex_eggs.jpg",
+    //    with no trex_eggs.stx sibling present in stxDir.
+    const std::vector<char> absentEggsBytes = makeSyntheticStex4x4Bytes(
+        "888",
+        kOpaqueEggHeaderTags,
+        {
+            {"Externalized", "Yes"},
+            {"ExternRGBMIP-0", "trex_eggs.jpg"},
+        });
+    writeBinaryFile(stxDir / "0292-absent_eggs.stx", absentEggsBytes);
+
+    // 4. Negative (byte-identical sibling with non-matching stem): 0293-wrong_stem_eggs.stx
+    //    declares ExternRGBMIP-0 = "styracosaurus_eggs.jpg", while the only byte-identical
+    //    sibling in stxDir is 0294-unrelated_eggs.stx (no styracosaurus_eggs.stx).
+    const std::vector<char> wrongStemEggsBytes = makeSyntheticStex4x4Bytes(
+        "888",
+        kOpaqueEggHeaderTags,
+        {
+            {"Externalized", "Yes"},
+            {"ExternRGBMIP-0", "styracosaurus_eggs.jpg"},
+        });
+    writeBinaryFile(stxDir / "0293-wrong_stem_eggs.stx", wrongStemEggsBytes);
+    writeBinaryFile(stxDir / "0294-unrelated_eggs.stx", wrongStemEggsBytes);
+
+    // 5. Negative (non-unique byte-identical siblings): 0295-dup_eggs.stx declares
+    //    ExternRGBMIP-0 = "iguanodon_eggs.jpg", and two byte-identical sibling STEX files
+    //    share the iguanodon_eggs stem.
+    const std::vector<char> dupEggsBytes = makeSyntheticStex4x4Bytes(
+        "888",
+        kOpaqueEggHeaderTags,
+        {
+            {"Externalized", "Yes"},
+            {"ExternRGBMIP-0", "iguanodon_eggs.jpg"},
+        });
+    writeBinaryFile(stxDir / "0295-dup_eggs.stx", dupEggsBytes);
+    writeBinaryFile(stxDir / "0296-iguanodon_eggs.stx", dupEggsBytes);
+    writeBinaryFile(stxDir / "0297-iguanodon_eggs.stx", dupEggsBytes);
+
+    // External JPEG corpus containing every referenced species egg plus singular egg.jpg decoy.
+    writeStubJpeg(jpgRoot / "Home/models/world models/eggs/egg.jpg");
+    writeStubJpeg(jpgRoot / "Home/models/world models/eggs/Triceratops_eggs.jpg");
+    writeStubJpeg(jpgRoot / "Home/models/world models/eggs/gastonia_eggs.jpg");
+    writeStubJpeg(jpgRoot / "Home/models/world models/eggs/trex_eggs.jpg");
+    writeStubJpeg(jpgRoot / "Home/models/world models/eggs/styracosaurus_eggs.jpg");
+    writeStubJpeg(jpgRoot / "Home/models/world models/eggs/iguanodon_eggs.jpg");
+
+    const SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelsDir);
+    const StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+    const ExternalImageCorpus extCorpus = pp::scanExternalImageFolder(jpgRoot);
+
+    PlacedModelAssemblyOptions opts{};
+    opts.groupVisibility = ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.externalImages = &extCorpus;
+
+    const std::vector<PlacedModelSpec> placements = {
+        PlacedModelSpec{"eggs.ssm", {}, "prop", 0.f, 0.f, 0.f, 0.f, 1.f},
+        PlacedModelSpec{"diff_eggs.ssm", {}, "prop", 10.f, 0.f, 0.f, 0.f, 1.f},
+        PlacedModelSpec{"absent_eggs.ssm", {}, "prop", 20.f, 0.f, 0.f, 0.f, 1.f},
+        PlacedModelSpec{"wrong_stem_eggs.ssm", {}, "prop", 30.f, 0.f, 0.f, 0.f, 1.f},
+    };
+
+    const PlacedModelScene scene = pp::assemblePlacedModels(placements, modelCorpus, stxCorpus, opts);
+    require(scene.stats.assembledPlacements == 4u,
+            "all 4 corroborated-sibling synthetic placements must assemble");
+    require(scene.textureRequests.size() == 4u,
+            "corroborating sibling STEX files must not emit extra texture requests");
+    require(findRequestByLabel(scene, "triceratops_eggs.stx") == nullptr,
+            "corroborating sibling STEX must not appear as a separate texture request");
+    require(scene.stats.externalizedStubTextureRequests == 4u,
+            "expected 4 externalized stub texture requests");
+    require(scene.stats.externalImageBoundRgbOnlyRequests == 1u,
+            "expected exactly 1 corroborated RGB-only binding (eggs.stx)");
+    require(scene.stats.externalImageBoundRgbAndAlphaRequests == 0u,
+            "expected 0 external RGB+alpha bindings");
+    require(scene.stats.externalImageMissingRgbRequests == 3u,
+            "expected 3 unresolved MissingRgb requests (differing, absent, wrong-stem siblings)");
+    require(scene.stats.externalImageAmbiguousRgbRequests == 0u &&
+                scene.stats.externalImageMissingAlphaRequests == 0u &&
+                scene.stats.externalImageAmbiguousAlphaRequests == 0u &&
+                scene.stats.externalImageNoRootRequests == 0u,
+            "unexpected ambiguous/alpha/no-root status in corroborated sibling scene");
+
+    const ModelTextureRequest* eggsReq = findRequestByLabel(scene, "eggs.stx");
+    require(eggsReq != nullptr, "missing eggs.stx request");
+    require(eggsReq->isExternalizedStub, "eggs.stx must be flagged as externalized stub");
+    require(eggsReq->externalMatchStatus == ExternalImageMatchStatus::BoundRgbOnly,
+            "eggs.stx corroborated by unique byte-identical sibling STEX must bind RGB");
+    require(eggsReq->hasExternalImage && !eggsReq->hasExternalAlpha,
+            "corroborated opaque eggs.stx must bind RGB only");
+    require(eggsReq->externalRgbImageId != 0u && eggsReq->externalAlphaImageId == 0u,
+            "corroborated eggs.stx image IDs mismatch");
+    require(eggsReq->externalRgbRelativePath == "Home/models/world models/eggs/Triceratops_eggs.jpg",
+            "corroborated eggs.stx must bind Triceratops_eggs.jpg");
+
+    for (const char* unresolvedLabel : {"diff_eggs.stx", "absent_eggs.stx", "wrong_stem_eggs.stx"}) {
+        const ModelTextureRequest* req = findRequestByLabel(scene, unresolvedLabel);
+        require(req != nullptr, "missing expected unresolved texture request");
+        require(req->isExternalizedStub, "unresolved test STEX must be flagged externalized stub");
+        require(req->externalMatchStatus == ExternalImageMatchStatus::MissingRgb,
+                "differing, absent, or wrong-stem sibling STEX must remain MissingRgb");
+        require(!req->hasExternalImage && !req->hasExternalAlpha &&
+                    req->externalRgbImageId == 0u && req->externalRgbPath.empty() &&
+                    req->externalRgbRelativePath.empty() &&
+                    req->externalAlphaImageId == 0u && req->externalAlphaPath.empty(),
+                "uncorroborated ExternRGBMIP-0 request must clear all external binding fields");
+    }
+
+    // Non-unique (duplicate) byte-identical siblings must also fail closed and stay unresolved.
+    {
+        const std::vector<PlacedModelSpec> dupPlacements = {
+            PlacedModelSpec{"dup_eggs.ssm", {}, "prop", 40.f, 0.f, 0.f, 0.f, 1.f},
+        };
+        const PlacedModelScene dupScene =
+            pp::assemblePlacedModels(dupPlacements, modelCorpus, stxCorpus, opts);
+        require(dupScene.stats.assembledPlacements == 1u &&
+                    dupScene.stats.externalizedStubTextureRequests == 1u,
+                "duplicate-sibling placement must assemble as 1 externalized stub");
+        require(dupScene.stats.externalImageBoundRgbOnlyRequests == 0u &&
+                    dupScene.stats.externalImageBoundRgbAndAlphaRequests == 0u,
+                "non-unique sibling STEX must never bind an external RGB image");
+        const ModelTextureRequest* dupReq = findRequestByLabel(dupScene, "dup_eggs.stx");
+        require(dupReq != nullptr, "missing dup_eggs.stx request");
+        require(dupReq->externalMatchStatus == ExternalImageMatchStatus::MissingRgb ||
+                    dupReq->externalMatchStatus == ExternalImageMatchStatus::AmbiguousRgb,
+                "non-unique byte-identical sibling STEX must stay unresolved");
+        require(!dupReq->hasExternalImage && !dupReq->hasExternalAlpha &&
+                    dupReq->externalRgbImageId == 0u && dupReq->externalRgbPath.empty() &&
+                    dupReq->externalRgbRelativePath.empty(),
+                "non-unique sibling STEX must leave external RGB fields empty");
+    }
+
+    // Null externalImages root preserves NoImageRoot cleanly even with a byte-identical sibling.
+    {
+        PlacedModelAssemblyOptions noRootOpts = opts;
+        noRootOpts.externalImages = nullptr;
+        const PlacedModelScene noRootScene =
+            pp::assemblePlacedModels(placements, modelCorpus, stxCorpus, noRootOpts);
+        require(noRootScene.stats.externalizedStubTextureRequests == 4u &&
+                    noRootScene.stats.externalImageNoRootRequests == 4u,
+                "null externalImages must report NoImageRoot for all 4 externalized stubs");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1400,7 +2033,11 @@ int main() {
         testDinosaurShortAlphaSuffixResolutionAndSafety();
         testDinosaurShortAlphaAmbiguityFailClosed();
         testPlacedModelsEndToEndDinosaurShortAlpha();
-        std::cout << "external_images_synthetic: 10/10 passed\n";
+        testExternRgbFallbackEggsAndExactStemPrecedence();
+        testExternRgbFallbackPathSafetyAndAmbiguity();
+        testExternRgbFallbackAlphaPreservation();
+        testPlacedModelsEndToEndCorroboratedSiblingStexRgb();
+        std::cout << "external_images_synthetic: 14/14 passed\n";
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << "external_images_synthetic failed: " << ex.what() << "\n";

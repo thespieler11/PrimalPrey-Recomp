@@ -10624,13 +10624,24 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
                 extMatch.status = pp::ExternalImageMatchStatus::NoImageRoot;
                 extMatch.detail = "4x4 Externalized STEX without --images root";
             } else {
+                const std::string_view corroboratedRgbHint =
+                    pp::corroborateExternRgbHintWithSiblingStex(
+                        *externalImages,
+                        corpus,
+                        matchedEntry->assetId,
+                        matchedEntry->filePath,
+                        matchedEntry->indexLabel,
+                        stex->rawBytes,
+                        meta.externRgbMip0TagValue);
                 // Skybox faces are opaque self-lit RGB textures (PSBoundarySkybox ignores alpha).
                 extMatch = pp::resolveExternalImagesForStex(
                     *externalImages,
                     matchedEntry->indexLabel,
                     false,
                     false,
-                    rawRefHint);
+                    rawRefHint,
+                    meta.externAlphaMip0TagValue,
+                    corroboratedRgbHint);
                 if (extMatch.status == pp::ExternalImageMatchStatus::AmbiguousRgb) {
                     for (const std::string& ref : catRefsByFace[faceIdx]) {
                         if (ref == rawRefHint || ref.find_first_of("/\\") == std::string::npos) {
@@ -10642,7 +10653,9 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
                                 matchedEntry->indexLabel,
                                 false,
                                 false,
-                                ref);
+                                ref,
+                                meta.externAlphaMip0TagValue,
+                                corroboratedRgbHint);
                         if (retryMatch.bound()) {
                             extMatch = retryMatch;
                             break;

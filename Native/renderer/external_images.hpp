@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -368,6 +370,82 @@ inline std::string entryNormalizedRelStem(const ExternalImageEntry& entry) {
     return entry.normalizedDir + "/" + entry.normalizedStem;
 }
 
+struct SafeExternRgbHint {
+    std::string lowerFilename;
+    std::string lowerStem;
+    std::optional<std::string> lowerRelStem;
+};
+
+// Parses an explicit STEX ExternRGBMIP-0 hint strictly in memory (never touching the filesystem).
+// Accepts only a safe bare JPEG filename (e.g. "Triceratops_eggs.jpg") or a safe relative path
+// ending in .jpg/.jpeg (e.g. "world models\\eggs\\Triceratops_eggs.jpg"). Rejects empty values,
+// NUL/control bytes, drive/ADS colons, leading/trailing/empty path separators, "."/".." segments,
+// and non-JPEG extensions.
+inline std::optional<SafeExternRgbHint> parseSafeExternRgbHint(std::string_view rawHint) {
+    if (rawHint.empty()) {
+        return std::nullopt;
+    }
+    for (char c : rawHint) {
+        if (c == '\0' || isAsciiControl(c)) {
+            return std::nullopt;
+        }
+    }
+    const std::string_view body = trimAsciiSpaces(rawHint);
+    if (body.empty() || body.find(':') != std::string_view::npos) {
+        return std::nullopt;
+    }
+    if (body.front() == '/' || body.front() == '\\' ||
+        body.back() == '/' || body.back() == '\\') {
+        return std::nullopt;
+    }
+
+    std::vector<std::string> segments;
+    std::size_t pos = 0u;
+    while (pos < body.size()) {
+        const std::size_t start = pos;
+        while (pos < body.size() && body[pos] != '/' && body[pos] != '\\') {
+            ++pos;
+        }
+        const std::string_view seg = body.substr(start, pos - start);
+        if (!isSafePathSegment(seg)) {
+            return std::nullopt;
+        }
+        segments.push_back(toLowerAscii(seg));
+        if (pos < body.size()) {
+            ++pos;
+            if (pos >= body.size()) {
+                return std::nullopt;
+            }
+        }
+    }
+    if (segments.empty()) {
+        return std::nullopt;
+    }
+
+    const std::string lowerFilename = segments.back();
+    const std::optional<std::string> lowerStem = stripJpegExtensionLower(lowerFilename);
+    if (!lowerStem.has_value() || lowerStem->empty()) {
+        return std::nullopt;
+    }
+
+    SafeExternRgbHint parsed{};
+    parsed.lowerFilename = lowerFilename;
+    parsed.lowerStem = *lowerStem;
+    if (segments.size() >= 2u) {
+        std::string joined;
+        for (std::size_t i = 0u; i + 1u < segments.size(); ++i) {
+            if (i > 0u) {
+                joined.push_back('/');
+            }
+            joined += segments[i];
+        }
+        joined.push_back('/');
+        joined += *lowerStem;
+        parsed.lowerRelStem = std::move(joined);
+    }
+    return parsed;
+}
+
 inline bool relStemMatchesSuffixBoundary(std::string_view fullRelStem,
                                          std::string_view suffixRelStem) noexcept {
     if (fullRelStem.size() < suffixRelStem.size()) {
@@ -439,6 +517,52 @@ inline std::optional<std::size_t> disambiguateAlphaCandidateByTag(
         return narrowed[0];
     }
     return std::nullopt;
+}
+
+inline bool isRegularFileByteIdentical(const fs::path& filePath,
+                                       const std::vector<std::uint8_t>& expectedBytes) noexcept {
+    if (filePath.empty() || expectedBytes.empty()) {
+        return false;
+    }
+    try {
+        std::error_code ec;
+        const fs::file_status st = fs::symlink_status(filePath, ec);
+        if (ec || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+            return false;
+        }
+        const std::uintmax_t fileSize = fs::file_size(filePath, ec);
+        if (ec || fileSize != static_cast<std::uintmax_t>(expectedBytes.size())) {
+            return false;
+        }
+
+        std::ifstream in(filePath, std::ios::binary);
+        if (!in) {
+            return false;
+        }
+        constexpr std::size_t kChunkBytes = 4096u;
+        std::array<char, kChunkBytes> chunk{};
+        std::size_t offset = 0u;
+        while (offset < expectedBytes.size()) {
+            const std::size_t want =
+                (std::min)(kChunkBytes, expectedBytes.size() - offset);
+            in.read(chunk.data(), static_cast<std::streamsize>(want));
+            if (!in || in.gcount() < 0 || static_cast<std::size_t>(in.gcount()) != want) {
+                return false;
+            }
+            if (std::memcmp(chunk.data(), expectedBytes.data() + offset, want) != 0) {
+                return false;
+            }
+            offset += want;
+        }
+        char extra = '\0';
+        const bool readExtra = static_cast<bool>(in.read(&extra, 1));
+        if (readExtra && in.gcount() > 0) {
+            return false;
+        }
+        return in.eof() && !in.bad();
+    } catch (...) {
+        return false;
+    }
 }
 
 #if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
@@ -841,6 +965,13 @@ inline ExternalImageCorpus scanExternalImageFolder(const fs::path& imagesRoot) {
 //   - Evidenced dinosaur *_a.stx layout (Home/models/animals/<base>.jpg + <base>_a.jpg): for an
 //     alpha-bearing <base>_a.stx stub, <base>_a.jpg is the grayscale alpha mask and same-directory
 //     <base>.jpg is the RGB diffuse texture.
+//   - Explicit ExternRGBMIP-0 missing-RGB fallback (low-level opt-in): strictly when normal
+//     exact-stem lookup finds no candidates, an explicit safe JPEG filename or relative path in
+//     rgbTagHint (e.g. "Triceratops_eggs.jpg" from 0288-eggs.stx) may bind a unique
+//     non-alpha-companion corpus entry (never overriding an existing exact stem, never bypassing
+//     RGB ambiguity, and never guessing unreferenced stems such as egg.jpg). Higher-level callers
+//     (placed models, sky) must independently corroborate rgbTagHint via
+//     corroborateExternRgbHintWithSiblingStex before opting in.
 // Never guesses species or fuzzy-matches stems, never pairs across directories, and fails closed on
 // any RGB or alpha companion ambiguity (or missing required alpha companion). Optional alphaTagHint
 // (e.g. STEX ExternAlphaMIP-0) is used strictly to disambiguate multiple same-directory candidates
@@ -851,7 +982,8 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
     bool stexHasAlphaMask,
     bool alphaCompanionRequired,
     std::string_view rawRefHint = {},
-    std::string_view alphaTagHint = {}) {
+    std::string_view alphaTagHint = {},
+    std::string_view rgbTagHint = {}) {
     ExternalImageMatchResult out{};
 
     const std::optional<std::string> stxStem =
@@ -862,82 +994,152 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
         return out;
     }
 
+    bool isShortAlphaStex = detail::external_images::isShortAlphaSuffixStem(*stxStem);
+    bool usedExternRgbFallback = false;
+    std::size_t chosenStemIdx = 0u;
+
     const auto stemIt = corpus.stemMap.find(*stxStem);
     if (stemIt == corpus.stemMap.end() || stemIt->second.empty()) {
-        out.status = ExternalImageMatchStatus::MissingRgb;
-        out.detail = "no external JPEG matched STX stem \"" + *stxStem + "\"";
-        return out;
-    }
+        if (rgbTagHint.empty()) {
+            out.status = ExternalImageMatchStatus::MissingRgb;
+            out.detail = "no external JPEG matched STX stem \"" + *stxStem + "\"";
+            return out;
+        }
 
-    const bool isShortAlphaStex = detail::external_images::isShortAlphaSuffixStem(*stxStem);
-    const std::vector<std::size_t>& candidates = stemIt->second;
-    std::size_t chosenStemIdx = 0u;
-    if (candidates.size() == 1u) {
-        chosenStemIdx = candidates[0];
-    } else {
-        const std::optional<std::string> hintRelStem =
-            detail::external_images::extractSafeRelPathStemHint(rawRefHint);
-        std::vector<std::size_t> active;
-        if (hintRelStem.has_value()) {
-            for (std::size_t idx : candidates) {
+        const std::optional<detail::external_images::SafeExternRgbHint> parsedRgbHint =
+            detail::external_images::parseSafeExternRgbHint(rgbTagHint);
+        if (!parsedRgbHint.has_value()) {
+            out.status = ExternalImageMatchStatus::MissingRgb;
+            out.detail = "no external JPEG matched STX stem \"" + *stxStem +
+                         "\"; invalid or unsafe ExternRGBMIP-0 fallback hint";
+            return out;
+        }
+
+        const auto fallbackIt = corpus.stemMap.find(parsedRgbHint->lowerStem);
+        if (fallbackIt == corpus.stemMap.end() || fallbackIt->second.empty()) {
+            out.status = ExternalImageMatchStatus::MissingRgb;
+            out.detail = "no external JPEG matched STX stem \"" + *stxStem +
+                         "\" or ExternRGBMIP-0 fallback \"" + parsedRgbHint->lowerFilename + "\"";
+            return out;
+        }
+
+        std::vector<std::size_t> fallbackCandidates;
+        if (parsedRgbHint->lowerRelStem.has_value()) {
+            for (std::size_t idx : fallbackIt->second) {
                 const std::string entryRelStem =
                     detail::external_images::entryNormalizedRelStem(corpus.entries[idx]);
                 if (detail::external_images::relStemMatchesSuffixBoundary(
-                        entryRelStem, *hintRelStem)) {
-                    active.push_back(idx);
+                        entryRelStem, *parsedRgbHint->lowerRelStem)) {
+                    fallbackCandidates.push_back(idx);
                 }
             }
+            if (fallbackCandidates.empty()) {
+                out.status = ExternalImageMatchStatus::MissingRgb;
+                out.detail = "no external JPEG matched ExternRGBMIP-0 relative path fallback \"" +
+                             *parsedRgbHint->lowerRelStem + "\"";
+                return out;
+            }
         } else {
-            active = candidates;
+            fallbackCandidates = fallbackIt->second;
         }
 
-        if (active.size() == 1u) {
-            chosenStemIdx = active[0];
+        if (fallbackCandidates.size() > 1u) {
+            out.status = ExternalImageMatchStatus::AmbiguousRgb;
+            out.detail = "ambiguous ExternRGBMIP-0 RGB JPEG fallback for stem \"" +
+                         parsedRgbHint->lowerStem + "\" (" +
+                         detail::external_images::summarizeCandidatePaths(
+                             corpus, fallbackCandidates) +
+                         ")";
+            return out;
+        }
+
+        const ExternalImageEntry& fallbackEntry = corpus.entries[fallbackCandidates[0]];
+        if (fallbackEntry.normalizedFilename != parsedRgbHint->lowerFilename) {
+            out.status = ExternalImageMatchStatus::MissingRgb;
+            out.detail = "ExternRGBMIP-0 fallback filename \"" + parsedRgbHint->lowerFilename +
+                         "\" did not match corpus entry \"" + fallbackEntry.relativePath + "\"";
+            return out;
+        }
+        if (fallbackEntry.isAlphaCompanion) {
+            out.status = ExternalImageMatchStatus::MissingRgb;
+            out.detail = "ExternRGBMIP-0 fallback \"" + fallbackEntry.relativePath +
+                         "\" is classified as an alpha companion and cannot bind as RGB";
+            return out;
+        }
+
+        chosenStemIdx = fallbackCandidates[0];
+        isShortAlphaStex = false;
+        usedExternRgbFallback = true;
+    } else {
+        const std::vector<std::size_t>& candidates = stemIt->second;
+        if (candidates.size() == 1u) {
+            chosenStemIdx = candidates[0];
         } else {
-            bool handledShortAlphaDup = false;
-            if (stexHasAlphaMask && isShortAlphaStex && active.size() > 1u) {
-                const std::string& sharedDir = corpus.entries[active[0]].normalizedDir;
-                bool allSameDir = true;
-                for (std::size_t i = 1u; i < active.size(); ++i) {
-                    if (corpus.entries[active[i]].normalizedDir != sharedDir) {
-                        allSameDir = false;
-                        break;
+            const std::optional<std::string> hintRelStem =
+                detail::external_images::extractSafeRelPathStemHint(rawRefHint);
+            std::vector<std::size_t> active;
+            if (hintRelStem.has_value()) {
+                for (std::size_t idx : candidates) {
+                    const std::string entryRelStem =
+                        detail::external_images::entryNormalizedRelStem(corpus.entries[idx]);
+                    if (detail::external_images::relStemMatchesSuffixBoundary(
+                            entryRelStem, *hintRelStem)) {
+                        active.push_back(idx);
                     }
                 }
-                if (allSameDir) {
-                    const std::string baseStem = stxStem->substr(0u, stxStem->size() - 2u);
-                    const bool hasSameDirBase =
-                        corpus.dirAndStemMap.find({sharedDir, baseStem}) !=
-                        corpus.dirAndStemMap.end();
-                    const bool hasOwnExplicitAlpha =
-                        corpus.dirAndStemMap.find({sharedDir, *stxStem + "_alpha"}) !=
-                            corpus.dirAndStemMap.end() ||
-                        corpus.dirAndStemMap.find({sharedDir, *stxStem + "_mask"}) !=
+            } else {
+                active = candidates;
+            }
+
+            if (active.size() == 1u) {
+                chosenStemIdx = active[0];
+            } else {
+                bool handledShortAlphaDup = false;
+                if (stexHasAlphaMask && isShortAlphaStex && active.size() > 1u) {
+                    const std::string& sharedDir = corpus.entries[active[0]].normalizedDir;
+                    bool allSameDir = true;
+                    for (std::size_t i = 1u; i < active.size(); ++i) {
+                        if (corpus.entries[active[i]].normalizedDir != sharedDir) {
+                            allSameDir = false;
+                            break;
+                        }
+                    }
+                    if (allSameDir) {
+                        const std::string baseStem = stxStem->substr(0u, stxStem->size() - 2u);
+                        const bool hasSameDirBase =
+                            corpus.dirAndStemMap.find({sharedDir, baseStem}) !=
                             corpus.dirAndStemMap.end();
-                    if (hasSameDirBase && !hasOwnExplicitAlpha) {
-                        handledShortAlphaDup = true;
-                        const std::optional<std::size_t> narrowedAlpha =
-                            detail::external_images::disambiguateAlphaCandidateByTag(
-                                corpus, active, alphaTagHint);
-                        if (narrowedAlpha.has_value()) {
-                            chosenStemIdx = *narrowedAlpha;
-                        } else {
-                            out.status = ExternalImageMatchStatus::AmbiguousAlphaCompanion;
-                            out.detail = "ambiguous same-directory alpha companion (" +
-                                         detail::external_images::summarizeCandidatePaths(
-                                             corpus, active) +
-                                         ")";
-                            return out;
+                        const bool hasOwnExplicitAlpha =
+                            corpus.dirAndStemMap.find({sharedDir, *stxStem + "_alpha"}) !=
+                                corpus.dirAndStemMap.end() ||
+                            corpus.dirAndStemMap.find({sharedDir, *stxStem + "_mask"}) !=
+                                corpus.dirAndStemMap.end();
+                        if (hasSameDirBase && !hasOwnExplicitAlpha) {
+                            handledShortAlphaDup = true;
+                            const std::optional<std::size_t> narrowedAlpha =
+                                detail::external_images::disambiguateAlphaCandidateByTag(
+                                    corpus, active, alphaTagHint);
+                            if (narrowedAlpha.has_value()) {
+                                chosenStemIdx = *narrowedAlpha;
+                            } else {
+                                out.status = ExternalImageMatchStatus::AmbiguousAlphaCompanion;
+                                out.detail = "ambiguous same-directory alpha companion (" +
+                                             detail::external_images::summarizeCandidatePaths(
+                                                 corpus, active) +
+                                             ")";
+                                return out;
+                            }
                         }
                     }
                 }
-            }
-            if (!handledShortAlphaDup) {
-                out.status = ExternalImageMatchStatus::AmbiguousRgb;
-                out.detail = "ambiguous RGB JPEG match for stem \"" + *stxStem + "\" (" +
-                             detail::external_images::summarizeCandidatePaths(corpus, candidates) +
-                             ")";
-                return out;
+                if (!handledShortAlphaDup) {
+                    out.status = ExternalImageMatchStatus::AmbiguousRgb;
+                    out.detail = "ambiguous RGB JPEG match for stem \"" + *stxStem + "\" (" +
+                                 detail::external_images::summarizeCandidatePaths(
+                                     corpus, candidates) +
+                                 ")";
+                    return out;
+                }
             }
         }
     }
@@ -948,6 +1150,10 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
         out.rgbPath = matchedEntry.filePath;
         out.rgbRelativePath = matchedEntry.relativePath;
         out.status = ExternalImageMatchStatus::BoundRgbOnly;
+        if (usedExternRgbFallback) {
+            out.detail = "bound via explicit ExternRGBMIP-0 fallback \"" +
+                         matchedEntry.relativePath + "\"";
+        }
         return out;
     }
 
@@ -985,6 +1191,10 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
         out.alphaPath = alphaEntry.filePath;
         out.alphaRelativePath = alphaEntry.relativePath;
         out.status = ExternalImageMatchStatus::BoundRgbAndAlpha;
+        if (usedExternRgbFallback) {
+            out.detail = "bound RGB via explicit ExternRGBMIP-0 fallback \"" +
+                         rgbEntry.relativePath + "\" with same-directory alpha companion";
+        }
         return out;
     };
 
@@ -1066,8 +1276,13 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
         out.rgbPath = matchedEntry.filePath;
         out.rgbRelativePath = matchedEntry.relativePath;
         out.status = ExternalImageMatchStatus::BoundRgbOnly;
-        out.detail =
-            "opaque alpha-format STEX without _alpha/_mask companion; bound RGB JPEG with alpha=255";
+        out.detail = usedExternRgbFallback
+            ? ("opaque alpha-format STEX without _alpha/_mask companion; bound RGB JPEG via "
+               "explicit ExternRGBMIP-0 fallback \"" +
+               matchedEntry.relativePath + "\" with alpha=255")
+            : std::string(
+                  "opaque alpha-format STEX without _alpha/_mask companion; bound RGB JPEG with "
+                  "alpha=255");
         return out;
     }
 
@@ -1090,6 +1305,99 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
     }
 
     return bindPair(matchedEntry, corpus.entries[chosenAlphaIdx]);
+}
+
+// Independently corroborates an authoring STEX ExternRGBMIP-0 tag before higher-level
+// placed-model or sky call sites opt into resolveExternalImagesForStex's rgbTagHint fallback.
+// Returns rawRgbTagHint only when:
+//   1. origStxLabel has a safe stem that is absent from externalImages.stemMap.
+//   2. rawRgbTagHint parses strictly in memory (via parseSafeExternRgbHint; never forming
+//      arbitrary filesystem paths) to a safe JPEG target whose stem differs from origStxLabel.
+//   3. The enumerated STX corpus contains exactly one sibling .stx entry matching the declared
+//      target (and relative suffix boundary when both carry directory segments), distinct from
+//      the original entry.
+//   4. That unique sibling STEX file on disk is a regular non-symlink file byte-identical to
+//      origStexBytes.
+// Otherwise returns empty string_view so callers fail closed without redirecting by authoring
+// tag alone.
+template <class StxCorpusT>
+inline std::string_view corroborateExternRgbHintWithSiblingStex(
+    const ExternalImageCorpus& externalImages,
+    const StxCorpusT& stxCorpus,
+    std::uint32_t origAssetId,
+    const fs::path& origFilePath,
+    std::string_view origStxLabel,
+    const std::vector<std::uint8_t>& origStexBytes,
+    std::string_view rawRgbTagHint) {
+    if (rawRgbTagHint.empty() || origStexBytes.empty()) {
+        return {};
+    }
+
+    const std::optional<std::string> origStem =
+        detail::external_images::extractSafeLowerStexStem(origStxLabel);
+    if (!origStem.has_value() || origStem->empty()) {
+        return {};
+    }
+
+    // Exact-stem lookup in externalImages always takes precedence (including AmbiguousRgb);
+    // never corroborate or fall back when the original stem already has corpus candidates.
+    if (const auto stemIt = externalImages.stemMap.find(*origStem);
+        stemIt != externalImages.stemMap.end() && !stemIt->second.empty()) {
+        return {};
+    }
+
+    const std::optional<detail::external_images::SafeExternRgbHint> parsedRgbHint =
+        detail::external_images::parseSafeExternRgbHint(rawRgbTagHint);
+    if (!parsedRgbHint.has_value() || parsedRgbHint->lowerStem.empty()) {
+        return {};
+    }
+    if (parsedRgbHint->lowerStem == *origStem) {
+        return {};
+    }
+
+    const std::string targetStxFilename = parsedRgbHint->lowerStem + ".stx";
+    std::size_t matchedEntryIdx = 0u;
+    std::size_t matchCount = 0u;
+    for (std::size_t i = 0u; i < stxCorpus.entries.size(); ++i) {
+        const auto& entry = stxCorpus.entries[i];
+        const std::optional<std::string> entryFilename =
+            detail::external_images::extractSafeLowerFilename(entry.indexLabel);
+        if (!entryFilename.has_value() || *entryFilename != targetStxFilename) {
+            continue;
+        }
+        if (parsedRgbHint->lowerRelStem.has_value() &&
+            entry.indexLabel.find_first_of("/\\") != std::string::npos) {
+            const std::optional<std::string> entryRelStem =
+                detail::external_images::extractSafeRelPathStemHint(entry.indexLabel);
+            if (!entryRelStem.has_value() ||
+                !detail::external_images::relStemMatchesSuffixBoundary(
+                    *entryRelStem, *parsedRgbHint->lowerRelStem)) {
+                continue;
+            }
+        }
+        matchedEntryIdx = i;
+        ++matchCount;
+        if (matchCount > 1u) {
+            return {};
+        }
+    }
+
+    if (matchCount != 1u) {
+        return {};
+    }
+
+    const auto& sibling = stxCorpus.entries[matchedEntryIdx];
+    if (sibling.assetId == origAssetId ||
+        sibling.filePath.empty() ||
+        sibling.filePath == origFilePath) {
+        return {};
+    }
+
+    if (!detail::external_images::isRegularFileByteIdentical(sibling.filePath, origStexBytes)) {
+        return {};
+    }
+
+    return rawRgbTagHint;
 }
 
 // Dilates RGB from opaque/visible neighbors into transparent pixels (alpha <= alphaThreshold)

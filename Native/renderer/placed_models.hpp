@@ -378,7 +378,9 @@ struct StexMaterialMetadata {
     bool externalizedEnabled = false;
     std::string externalizedTagValue;
     bool is4x4ExternalizedStub = false;
-    // Authoring metadata tags (never externalization flags and never RGB species overrides).
+    // Authoring metadata tags (never externalization flags; ExternRGBMIP-0 is never trusted
+    // alone at placed-model assembly and is passed as a missing-RGB fallback hint only when
+    // independently corroborated by a unique byte-identical sibling STEX matching its target).
     bool hasExternRgbMip0Tag = false;
     std::string externRgbMip0TagValue;
     bool hasExternAlphaMip0Tag = false;
@@ -3628,6 +3630,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
     struct CachedStexMeta {
         bool ok = false;
         StexMaterialMetadata meta{};
+        std::vector<std::uint8_t> stubRawBytes;
         std::string error;
     };
     struct ResolvedTextureBinding {
@@ -3750,6 +3753,9 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 Reader reader(stxCorpus.entries[entryIt->second].filePath);
                 StexTexture stex(reader);
                 cached.meta = inspectStexMaterialMetadata(stex, true);
+                if (cached.meta.is4x4ExternalizedStub) {
+                    cached.stubRawBytes = std::move(stex.rawBytes);
+                }
                 cached.ok = true;
             } catch (const std::exception& ex) {
                 cached.error = ex.what();
@@ -3783,13 +3789,23 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                     ((metaEntry.meta.hasAlphaTestTag && metaEntry.meta.alphaTestEnabled) ||
                      metaEntry.meta.effectiveAlphaBlend ||
                      metaEntry.meta.baseHasTransparentPixels);
+                const std::string_view corroboratedRgbHint =
+                    corroborateExternRgbHintWithSiblingStex(
+                        *options.externalImages,
+                        stxCorpus,
+                        stxAssetId,
+                        stxEntry.filePath,
+                        stxEntry.indexLabel,
+                        metaEntry.stubRawBytes,
+                        metaEntry.meta.externRgbMip0TagValue);
                 extMatch = resolveExternalImagesForStex(
                     *options.externalImages,
                     stxEntry.indexLabel,
                     stexHasAlpha,
                     alphaRequired,
                     rawRefHint,
-                    metaEntry.meta.externAlphaMip0TagValue);
+                    metaEntry.meta.externAlphaMip0TagValue,
+                    corroboratedRgbHint);
             }
         } else {
             extMatch.status = ExternalImageMatchStatus::NotApplicable;
