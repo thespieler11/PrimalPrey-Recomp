@@ -360,6 +360,9 @@ public:
         working_ = sanitizeAppSettings(AppSettings{});
     }
 
+    // Compact single-line summary of unsaved edits for status bars / dialogs.
+    std::string diffSummaryLine(std::size_t maxEntries = 3) const;
+
 private:
     AppSettings committed_{};
     AppSettings working_{};
@@ -492,6 +495,41 @@ inline std::string formatSettingsDiff(const SettingsMenuModel& model) {
         out += entries[i].toValue;
     }
     return out;
+}
+
+// Compact single-line formatter for confirmation dialogs and pause-menu status bars.
+inline std::string formatSettingsDiffCompact(const SettingsMenuModel& model,
+                                             std::size_t maxEntries = 3) {
+    const auto entries = collectSettingsDiff(model);
+    if (entries.empty()) {
+        return {};
+    }
+    if (maxEntries == 0) {
+        return std::to_string(entries.size()) +
+               (entries.size() == 1 ? " change" : " changes");
+    }
+    const std::size_t shown = entries.size() < maxEntries ? entries.size() : maxEntries;
+    std::string out;
+    for (std::size_t i = 0; i < shown; ++i) {
+        if (i != 0) {
+            out += ", ";
+        }
+        out += entries[i].key;
+        out.push_back(':');
+        out += entries[i].fromValue;
+        out += "->";
+        out += entries[i].toValue;
+    }
+    if (entries.size() > shown) {
+        out += " (+";
+        out += std::to_string(entries.size() - shown);
+        out += " more)";
+    }
+    return out;
+}
+
+inline std::string SettingsMenuModel::diffSummaryLine(std::size_t maxEntries) const {
+    return formatSettingsDiffCompact(*this, maxEntries);
 }
 
 } // namespace pp::app

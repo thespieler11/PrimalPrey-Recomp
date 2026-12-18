@@ -3539,6 +3539,158 @@ void testFrameDiagnosticsAndSanitizationBoundaries() {
     }
 }
 
+void testBudgetStatsCompactDiffAndCombinedWin32Messages() {
+    using namespace pp::app;
+
+    // 1. Win32FrameBudgetStats rolling counters & formatter.
+    {
+        Win32FrameBudgetStats stats;
+        CHECK(stats.totalFrames == 0);
+        CHECK(stats.pacedFrames == 0);
+        CHECK(stats.overBudgetFrames == 0);
+        CHECK(approxEq(stats.overBudgetRatio(), 0.0));
+        CHECK(formatWin32FrameBudgetStats(stats) == "budget=off");
+
+        FramePaceDecision inactive{};
+        inactive.active = false;
+        inactive.elapsedSeconds = 0.004;
+        stats.record(inactive);
+        CHECK(stats.totalFrames == 1);
+        CHECK(stats.pacedFrames == 0);
+        CHECK(approxEq(stats.maxElapsedSeconds, 0.004, 1e-6));
+        CHECK(formatWin32FrameBudgetStats(stats) == "budget=off");
+
+        FramePaceDecision ok{};
+        ok.active = true;
+        ok.overBudget = false;
+        ok.targetFrameSeconds = 1.0 / 120.0;
+        ok.elapsedSeconds = 0.005;
+        stats.record(ok);
+
+        FramePaceDecision over{};
+        over.active = true;
+        over.overBudget = true;
+        over.targetFrameSeconds = 1.0 / 120.0;
+        over.elapsedSeconds = 0.012;
+        stats.record(over);
+
+        CHECK(stats.totalFrames == 3);
+        CHECK(stats.pacedFrames == 2);
+        CHECK(stats.overBudgetFrames == 1);
+        CHECK(approxEq(stats.overBudgetRatio(), 0.5, 1e-6));
+        CHECK(approxEq(stats.maxElapsedSeconds, 0.012, 1e-6));
+        CHECK(approxEq(stats.maxOverBudgetSeconds, 0.012 - (1.0 / 120.0), 1e-6));
+
+        const std::string text = formatWin32FrameBudgetStats(stats);
+        CHECK(text.find("budget=1/2(50.0%)") != std::string::npos);
+        CHECK(text.find("max=12.00ms") != std::string::npos);
+        CHECK(text.find("maxOver=") != std::string::npos);
+
+        stats.reset();
+        CHECK(stats.totalFrames == 0);
+        CHECK(stats.pacedFrames == 0);
+        CHECK(formatWin32FrameBudgetStats(stats) == "budget=off");
+    }
+
+    // 2. formatSettingsDiffCompact() and SettingsMenuModel::diffSummaryLine().
+    {
+        AppShell shell;
+        SettingsMenuModel model(shell);
+        CHECK(formatSettingsDiffCompact(model).empty());
+        CHECK(model.diffSummaryLine().empty());
+
+        model.setVerticalFovDegrees(75.0f);
+        CHECK(formatSettingsDiffCompact(model, 0) == "1 change");
+        CHECK(model.diffSummaryLine().find("display.cl_fov:") != std::string::npos);
+        CHECK(model.diffSummaryLine().find("->75") != std::string::npos);
+        CHECK(model.diffSummaryLine().find('\n') == std::string::npos);
+
+        model.setResolution(2560, 1440);
+        model.setRefreshHz(144);
+        model.setVsync(false);
+        CHECK(formatSettingsDiffCompact(model, 0) == "5 changes");
+
+        const std::string truncated = model.diffSummaryLine(2);
+        CHECK(truncated.find(", ") != std::string::npos);
+        CHECK(truncated.find("(+3 more)") != std::string::npos);
+        CHECK(truncated.find('\n') == std::string::npos);
+
+        const std::string full = model.diffSummaryLine(10);
+        CHECK(full.find("more)") == std::string::npos);
+
+        model.revert();
+        CHECK(model.diffSummaryLine().empty());
+
+        model.setRefreshHz(144);
+        CHECK(!model.diffSummaryLine().empty());
+        CHECK(model.apply(shell));
+        CHECK(model.diffSummaryLine().empty());
+    }
+
+    // 3. Combined WM_SIZE + WM_DISPLAYCHANGE + WM_KILLFOCUS in a single frame
+    //    with AppShellWin32Host::stepFrame(...) and formatFrameDiagnostics(...).
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {"app_shell", "--preset", "high_refresh_competitive", "--fps-cap", "144"};
+        CHECK(host.startup(5, argv).ok);
+        CHECK(host.budgetStats().totalFrames == 0);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Step a healthy frame and an over-budget frame at 144 Hz.
+        const auto okRep = host.stepFrame(1.0 / 144.0, 0.004, noop);
+        CHECK(!okRep.pace.overBudget);
+        const auto overRep = host.stepFrame(1.0 / 144.0, 0.011, noop);
+        CHECK(overRep.pace.overBudget);
+        CHECK(host.budgetStats().pacedFrames == 2);
+        CHECK(host.budgetStats().overBudgetFrames == 1);
+
+        // Queue a key press, then combine WM_SIZE + WM_DISPLAYCHANGE + WM_KILLFOCUS before next stepFrame.
+        const auto keyDown = host.dispatchWindowMessage(win32_msg::kKeyDown, static_cast<std::uintptr_t>('W'), 0);
+        CHECK(keyDown.handled);
+
+        const std::intptr_t newSize = static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(1080u) << 16) | static_cast<std::uint32_t>(1920u));
+        const auto sizeRes = host.dispatchWindowMessage(win32_window_msg::kSize, 0, newSize);
+        CHECK(sizeRes.sizeChanged);
+        CHECK(sizeRes.width == 1920 && sizeRes.height == 1080);
+
+        const auto dispRes = host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, newSize);
+        CHECK(dispRes.displayChanged);
+
+        const auto focusRes = host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        CHECK(focusRes.handled);
+        CHECK(!host.windowPump().isFocused());
+
+        const auto combined = host.stepFrame(1.0 / 144.0, 0.005, noop);
+        CHECK(combined.displayResized);
+        CHECK(combined.displayChanged);
+        CHECK(combined.clientWidth == 1920);
+        CHECK(combined.clientHeight == 1080);
+        CHECK(combined.session.controller.frame.inputReleased);
+        CHECK(host.driver().controller().shell().display().width == 1920);
+        CHECK(host.driver().controller().shell().display().height == 1080);
+        CHECK(host.budgetStats().pacedFrames == 3);
+        CHECK(host.budgetStats().overBudgetFrames == 1);
+
+        const std::string diag = host.formatFrameDiagnostics(combined);
+        CHECK(diag.find("resized=1920x1080") != std::string::npos);
+        CHECK(diag.find("displayChanged=1") != std::string::npos);
+        CHECK(diag.find("budget=1/3(") != std::string::npos);
+        CHECK(diag.find("max=11.00ms") != std::string::npos);
+        CHECK(diag.find(" || MainMenu") != std::string::npos);
+
+        // Next frame clears single-frame resize/displayChanged flags.
+        const auto next = host.stepFrame(1.0 / 144.0, 0.004, noop);
+        CHECK(!next.displayResized);
+        CHECK(!next.displayChanged);
+
+        host.resetBudgetStats();
+        CHECK(host.budgetStats().totalFrames == 0);
+        CHECK(host.formatFrameDiagnostics(next).find("budget=off") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3573,6 +3725,7 @@ int main(int argc, char** argv) {
             testMenuRestartHuntAndOverlaySummary();
             testHostSnapshotPauseQuickSettingsAndCueHistory();
             testFrameDiagnosticsAndSanitizationBoundaries();
+            testBudgetStatsCompactDiffAndCombinedWin32Messages();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

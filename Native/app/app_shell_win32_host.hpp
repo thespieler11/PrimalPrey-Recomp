@@ -93,6 +93,61 @@ inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report
     return out;
 }
 
+struct Win32FrameBudgetStats {
+    std::uint64_t totalFrames = 0;
+    std::uint64_t pacedFrames = 0;
+    std::uint64_t overBudgetFrames = 0;
+    double lastElapsedSeconds = 0.0;
+    double maxElapsedSeconds = 0.0;
+    double maxOverBudgetSeconds = 0.0;
+
+    void reset() noexcept { *this = Win32FrameBudgetStats{}; }
+
+    void record(const FramePaceDecision& decision) noexcept {
+        ++totalFrames;
+        lastElapsedSeconds = decision.elapsedSeconds;
+        if (decision.elapsedSeconds > maxElapsedSeconds) {
+            maxElapsedSeconds = decision.elapsedSeconds;
+        }
+        if (!decision.active) {
+            return;
+        }
+        ++pacedFrames;
+        if (decision.overBudget) {
+            ++overBudgetFrames;
+            const double over = decision.elapsedSeconds - decision.targetFrameSeconds;
+            if (over > maxOverBudgetSeconds) {
+                maxOverBudgetSeconds = over;
+            }
+        }
+    }
+
+    double overBudgetRatio() const noexcept {
+        if (pacedFrames == 0) {
+            return 0.0;
+        }
+        return static_cast<double>(overBudgetFrames) / static_cast<double>(pacedFrames);
+    }
+};
+
+// Formats rolling frame-budget spike telemetry for 60/120/144/240 Hz verification logs.
+inline std::string formatWin32FrameBudgetStats(const Win32FrameBudgetStats& stats) {
+    if (stats.pacedFrames == 0) {
+        return "budget=off";
+    }
+    char buf[160];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "budget=%llu/%llu(%.1f%%) max=%.2fms maxOver=%.2fms",
+        static_cast<unsigned long long>(stats.overBudgetFrames),
+        static_cast<unsigned long long>(stats.pacedFrames),
+        stats.overBudgetRatio() * 100.0,
+        stats.maxElapsedSeconds * 1000.0,
+        stats.maxOverBudgetSeconds * 1000.0);
+    return buf;
+}
+
 class AppShellWin32Host {
 public:
     AppShellWin32Host() = default;
@@ -108,6 +163,9 @@ public:
 
     FrameLimiter& frameLimiter() noexcept { return hostSession_.frameLimiter; }
     const FrameLimiter& frameLimiter() const noexcept { return hostSession_.frameLimiter; }
+
+    const Win32FrameBudgetStats& budgetStats() const noexcept { return budgetStats_; }
+    void resetBudgetStats() noexcept { budgetStats_.reset(); }
 
     bool isInitialized() const noexcept { return initialized_; }
     const std::string& startupSummary() const noexcept {
@@ -135,12 +193,14 @@ public:
         return hostSession_.startup.startupSummary + " || " + overlay;
     }
 
-    // Combines formatWin32HostFrameReport(report) and formatFrameStatusSnapshot()
-    // into a concise single-line Win32 frame diagnostics log entry.
+    // Combines formatWin32HostFrameReport(report), rolling frame-budget stats,
+    // and formatFrameStatusSnapshot() into a concise single-line log entry.
     std::string formatFrameDiagnostics(
         const Win32HostFrameReport& report,
         PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
-        return formatWin32HostFrameReport(report) + " | " + formatFrameStatusSnapshot(promptDevice);
+        return formatWin32HostFrameReport(report) + " " +
+               formatWin32FrameBudgetStats(budgetStats_) + " | " +
+               formatFrameStatusSnapshot(promptDevice);
     }
 
     bool shouldQuit() const noexcept {
@@ -163,6 +223,7 @@ public:
             closeRequested_ = false;
             pendingResize_ = false;
             pendingDisplayChange_ = false;
+            budgetStats_.reset();
             initialized_ = true;
         }
         return res;
@@ -251,6 +312,7 @@ public:
             menuConfirmClick);
 
         report.pace = hostSession_.frameLimiter.evaluate(workElapsedSeconds);
+        budgetStats_.record(report.pace);
         report.shouldQuit = shouldQuit();
         return report;
     }
@@ -327,6 +389,7 @@ private:
     bool pendingDisplayChange_ = false;
     std::int32_t lastClientWidth_ = 0;
     std::int32_t lastClientHeight_ = 0;
+    Win32FrameBudgetStats budgetStats_{};
 };
 
 } // namespace pp::app
