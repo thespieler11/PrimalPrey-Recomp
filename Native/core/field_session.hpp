@@ -1,0 +1,931 @@
+#pragma once
+
+#include "core/camera.hpp"
+#include "core/field_objectives.hpp"
+#include "core/field_weapon.hpp"
+#include "core/wildlife.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pp {
+
+// Original compact portable C++17 integrated playable field-hunt simulation.
+//
+// Integrates:
+//   - Native/core/wildlife.hpp         (per-animal perception, behavior FSM, terrain motion, vitals)
+//   - Native/core/field_weapon.hpp     (aim/zoom, fire trigger edges, ammo/reload, swept shot trace)
+//   - Native/core/field_objectives.hpp (mission goals, deduplicated credits, outcomes, HuntSummary)
+//
+// Coordinate & orientation convention (matching ground_walk.hpp, zone_walk.hpp, camera.hpp):
+//   - Left-handed D3D space: +X right, +Y up, +Z forward.
+//   - yaw = 0 faces +Z; +yaw turns right (+Z toward +X around +Y); +pitch tilts up (+Y).
+//
+// Walk runtime integration interface:
+//   1. Before stepping player look/camera each tick, query:
+//        - `session.lookSensitivityScale()` to scale mouse/stick turn sensitivity while zoomed
+//        - `session.zoomedVerticalFovRadians(baseFov)` or `session.zoomedPerspective(basePersp)`
+//          for optical aim-zoom projection
+//   2. Step the walk runtime (`pp::ZoneWalkSession`, `pp::input::WalkController`, or
+//      `pp::stepGroundWalk`) using the host ground sampler (`GroundSample sampler(float x, float z)`).
+//   3. Build `FieldPlayerPose` via `makeFieldPlayerPose(walkState)` or
+//      `makeFieldPlayerPose(frame.footPosition, frame.cameraPose, stance)` and populate
+//      `FieldSessionInput` (weapon inputs + optional ray/extraction/abort controls).
+//   4. Call `FieldSessionStepResult step = session.step(input, dtSeconds, groundSampler [, worldOccluder [, sightChecker]])`.
+//      `groundSampler` is directly compatible with `pp::ZoneWalkSampler`.
+//      `worldOccluder` (optional) matches `WorldOcclusionHit(Point origin, Point unitDir, float maxDist)`.
+//      `sightChecker` (optional) matches `bool(Point fromEye, Point toTarget)`.
+//   5. Consume `session.animals()` (position, yaw, velocity, `worldBounds`, behavior, vitals),
+//      `session.player()`, `step`, and `session.summary()` (`pp::HuntSummary`) for rendering & HUD.
+
+struct FieldPlayerConfig {
+    ActorId actorId = 1u;                    // Excluded from actor shot hits via ShotQuery::ownerId
+    float maxHealth = 100.0f;                // <= 0 disables hunter downing
+    bool invulnerable = false;               // True prevents charge contact damage
+    float chargeContactDamage = 35.0f;       // Damage per wildlife charge contact (>= 0)
+    float chargeDamageCooldownSeconds = 0.75f; // Brief post-hit invulnerability window (>= 0)
+    float standVisibility = 1.0f;
+    float crouchVisibility = 0.55f;
+    float sprintVisibility = 1.25f;
+    float idleNoise = 0.05f;
+    float crouchMoveNoise = 0.20f;
+    float walkMoveNoise = 0.60f;
+    float sprintMoveNoise = 1.00f;
+    float gunshotImpulseNoise = 2.5f;        // Multiplier on hearing range when weapon fires
+    bool gunshotAlertsWildlife = true;
+};
+
+struct FieldSessionConfig {
+    FieldMissionConfig mission{};
+    FieldWeaponConfig weapon{};
+    WildlifeMissionTuning wildlife{};
+    FieldPlayerConfig player{};
+    float maxDtSeconds = 0.1f;               // Per-tick dt cap (0 = uncapped; synced with wildlife)
+    bool includeDefeatedInShotTrace = false; // Forwarded to makeWildlifeShotTarget
+    bool freezeSimulationOnMissionEnd = true; // Stops simulation updates once Succeeded or Failed
+    bool failOnTargetsExhausted = false;     // Opt-in: fails with TargetsExhausted if unwinnable
+};
+
+struct FieldAnimalSpawn {
+    ActorId actorId = kInvalidActorId;       // Auto-assigned deterministic unique ID if invalid
+    FieldTargetIdentity identity{};          // identity.actorId is always synced to resolved actorId
+    Point position{0.0f, 0.0f, 0.0f};
+    float yawRadians = 0.0f;
+    bool hasInitialVelocity = false;
+    Point initialVelocity{0.0f, 0.0f, 0.0f};
+    std::uint64_t rngSeed = 0x9E3779B97F4A7C15ull;
+    WildlifeSpeciesTuning species{};
+};
+
+struct FieldPlayerPose {
+    bool present = true;
+    Point footPosition{0.0f, 0.0f, 0.0f};
+    Point eyePosition{0.0f, kDefaultStandEyeHeight, 0.0f};
+    Point aimDirection{0.0f, 0.0f, 1.0f};
+    bool hasExplicitVelocity = false;
+    Point velocity{0.0f, 0.0f, 0.0f};
+    GroundStance stance = GroundStance::Standing;
+    bool hasVisibilityOverride = false;
+    float visibilityOverride = 1.0f;
+    bool hasNoiseOverride = false;
+    float noiseOverride = 0.0f;
+    bool lineOfSightBlocked = false;
+};
+
+struct FieldSessionInput {
+    FieldPlayerPose player{};
+    FieldWeaponInput weapon{};
+    bool hasRayOverride = false;
+    FieldWeaponRay rayOverride{};
+    bool requestExtract = false;
+    bool failExtractIfIncomplete = false;
+    bool requestAbort = false;
+};
+
+struct FieldPlayerState {
+    ActorId id = 1u;
+    bool present = false;
+    bool hasPose = false;
+    Point footPosition{0.0f, 0.0f, 0.0f};
+    Point eyePosition{0.0f, kDefaultStandEyeHeight, 0.0f};
+    Point aimDirection{0.0f, 0.0f, 1.0f};
+    Point velocity{0.0f, 0.0f, 0.0f};
+    GroundStance stance = GroundStance::Standing;
+    float maxHealth = 100.0f;
+    float health = 100.0f;
+    bool downed = false;
+    float damageCooldownRemainingSeconds = 0.0f;
+    float noiseLevel = 0.0f;
+    float visibility = 1.0f;
+    std::uint64_t chargeHitsTaken = 0u;
+};
+
+struct FieldAnimalState {
+    WildlifeAgent agent{};
+    WildlifeSpeciesTuning species{};
+    FieldTargetIdentity identity{};
+    Bounds worldBounds{};
+    WildlifeStepResult lastStep{};
+    std::uint64_t timesHit = 0u;
+};
+
+struct FieldAnimalStepInfo {
+    ActorId actorId = kInvalidActorId;
+    std::size_t animalIndex = 0u;
+    WildlifeBehaviorState previousBehavior = WildlifeBehaviorState::Idle;
+    WildlifeBehaviorState newBehavior = WildlifeBehaviorState::Idle;
+    bool behaviorChanged = false;
+    bool hitByShot = false;
+    bool provokedByShot = false;
+    bool incapacitatedByShot = false;
+    WildlifeStepResult wildlife{};
+    Bounds worldBounds{};
+};
+
+struct FieldSessionStepResult {
+    std::uint64_t tickIndex = 0u;
+    float clampedDtSeconds = 0.0f;
+    double elapsedSeconds = 0.0;
+    bool simulationFrozen = false;
+    bool missionActive = true;
+    MissionStatus missionStatus = MissionStatus::Active;
+    MissionFailureReason missionFailureReason = MissionFailureReason::None;
+    bool missionStatusChanged = false;
+    bool missionTimeExpired = false;
+    FieldWeaponStepResult weapon{};
+    bool aiming = false;
+    float aimBlend = 0.0f;
+    float effectiveZoom = 1.0f;
+    float lookSensitivityScale = 1.0f;
+    bool shotHitAnimal = false;
+    std::size_t hitAnimalIndex = kInvalidShotTargetIndex;
+    ActorId hitAnimalId = kInvalidActorId;
+    WildlifeShotImpact wildlifeShotImpact{};
+    bool objectiveEventSubmitted = false;
+    TargetEventResult objectiveEvent{};
+    bool anyChargeContact = false;
+    float playerDamageTaken = 0.0f;
+    bool playerDownedThisTick = false;
+    float playerHealth = 100.0f;
+    bool playerDowned = false;
+    std::vector<FieldAnimalStepInfo> animalSteps;
+};
+
+struct FieldNoWorldOcclusion {
+    WorldOcclusionHit operator()(Point /*origin*/,
+                                 Point /*unitDirection*/,
+                                 float /*maxDistance*/) const noexcept {
+        return WorldOcclusionHit{};
+    }
+};
+
+// Walk-runtime adapter: builds FieldPlayerPose from pp::GroundWalkState.
+inline FieldPlayerPose makeFieldPlayerPose(const GroundWalkState& walkState,
+                                           bool hasExplicitVelocity = false,
+                                           Point velocity = Point{0.0f, 0.0f, 0.0f}) {
+    const FlyBasis basis = groundWalkBasis(walkState);
+    FieldPlayerPose pose{};
+    pose.present = true;
+    pose.footPosition = groundWalkFootPosition(walkState);
+    pose.eyePosition = groundWalkEyePosition(walkState);
+    pose.aimDirection = Point{basis.forward.x, basis.forward.y, basis.forward.z};
+    pose.hasExplicitVelocity = hasExplicitVelocity;
+    pose.velocity = velocity;
+    pose.stance = walkState.stance;
+    return pose;
+}
+
+// Walk-runtime adapter: builds FieldPlayerPose from ZoneWalkFrame / WalkController foot + CameraPose.
+inline FieldPlayerPose makeFieldPlayerPose(Point footPosition,
+                                           const CameraPose& cameraPose,
+                                           GroundStance stance = GroundStance::Standing,
+                                           bool hasExplicitVelocity = false,
+                                           Point velocity = Point{0.0f, 0.0f, 0.0f}) noexcept {
+    FieldPlayerPose pose{};
+    pose.present = true;
+    pose.footPosition = footPosition;
+    pose.eyePosition = cameraPose.eye;
+    pose.aimDirection = cameraPose.lookDirection;
+    pose.hasExplicitVelocity = hasExplicitVelocity;
+    pose.velocity = velocity;
+    pose.stance = stance;
+    return pose;
+}
+
+namespace detail {
+namespace field_session {
+
+inline constexpr double kMoveSpeedNoiseEpsilon = 1.0e-4;
+inline constexpr ActorId kFirstAutoActorId = 100u;
+
+inline double sanitizeNonNegativeD(float value) noexcept {
+    const double d = static_cast<double>(value);
+    return (std::isfinite(d) && d > 0.0) ? d : 0.0;
+}
+
+inline float safeNarrowF(double value) noexcept {
+    return detail::shot_trace::safeNarrowF(value);
+}
+
+inline Point sanitizePoint(Point p) noexcept {
+    return detail::wildlife::sanitizePoint(p);
+}
+
+inline float resolveClampedDt(float dtSeconds,
+                              float sessionMaxDt,
+                              float wildlifeMaxDt) noexcept {
+    double dt = sanitizeNonNegativeD(dtSeconds);
+    const double sCap = sanitizeNonNegativeD(sessionMaxDt);
+    const double wCap = sanitizeNonNegativeD(wildlifeMaxDt);
+    if (sCap > 0.0 && dt > sCap) {
+        dt = sCap;
+    }
+    if (wCap > 0.0 && dt > wCap) {
+        dt = wCap;
+    }
+    return safeNarrowF(dt);
+}
+
+inline GroundStance sanitizeStance(GroundStance stance) noexcept {
+    if (stance == GroundStance::Crouching || stance == GroundStance::Sprinting) {
+        return stance;
+    }
+    return GroundStance::Standing;
+}
+
+inline float computePlayerVisibility(const FieldPlayerPose& pose,
+                                     const FieldPlayerConfig& cfg) noexcept {
+    if (pose.hasVisibilityOverride) {
+        return safeNarrowF(sanitizeNonNegativeD(pose.visibilityOverride));
+    }
+    switch (sanitizeStance(pose.stance)) {
+        case GroundStance::Crouching:
+            return safeNarrowF(sanitizeNonNegativeD(cfg.crouchVisibility));
+        case GroundStance::Sprinting:
+            return safeNarrowF(sanitizeNonNegativeD(cfg.sprintVisibility));
+        case GroundStance::Standing:
+            return safeNarrowF(sanitizeNonNegativeD(cfg.standVisibility));
+    }
+    return safeNarrowF(sanitizeNonNegativeD(cfg.standVisibility));
+}
+
+inline float computePlayerNoise(const FieldPlayerPose& pose,
+                                Point resolvedVelocity,
+                                const FieldPlayerConfig& cfg) noexcept {
+    if (pose.hasNoiseOverride) {
+        return safeNarrowF(sanitizeNonNegativeD(pose.noiseOverride));
+    }
+    const double horizSpeed = std::hypot(
+        static_cast<double>(resolvedVelocity.x),
+        static_cast<double>(resolvedVelocity.z));
+    if (!std::isfinite(horizSpeed) || horizSpeed <= kMoveSpeedNoiseEpsilon) {
+        return safeNarrowF(sanitizeNonNegativeD(cfg.idleNoise));
+    }
+    switch (sanitizeStance(pose.stance)) {
+        case GroundStance::Crouching:
+            return safeNarrowF(sanitizeNonNegativeD(cfg.crouchMoveNoise));
+        case GroundStance::Sprinting:
+            return safeNarrowF(sanitizeNonNegativeD(cfg.sprintMoveNoise));
+        case GroundStance::Standing:
+            return safeNarrowF(sanitizeNonNegativeD(cfg.walkMoveNoise));
+    }
+    return safeNarrowF(sanitizeNonNegativeD(cfg.walkMoveNoise));
+}
+
+} // namespace field_session
+} // namespace detail
+
+// Deterministic reusable playable field-hunt simulation session.
+class FieldSession {
+public:
+    explicit FieldSession(FieldSessionConfig config,
+                          std::vector<FieldAnimalSpawn> initialAnimals = {})
+        : config_(std::move(config)),
+          initialAnimals_(std::move(initialAnimals)),
+          weaponConfig_(config_.weapon),
+          tracker_(config_.mission) {
+        reset();
+    }
+
+    // Restores initial mission, player, weapon, and animal state for deterministic replay.
+    void reset() {
+        tickCount_ = 0u;
+        nextAutoActorId_ = detail::field_session::kFirstAutoActorId;
+        rejectedInitialSpawns_ = 0u;
+
+        weaponConfig_ = config_.weapon;
+        weaponState_ = makeFieldWeaponState(weaponConfig_);
+        tracker_.reset();
+
+        player_ = FieldPlayerState{};
+        player_.id = (config_.player.actorId != kInvalidActorId) ? config_.player.actorId : 1u;
+        player_.maxHealth = detail::field_session::safeNarrowF(
+            detail::field_session::sanitizeNonNegativeD(config_.player.maxHealth));
+        player_.health = player_.maxHealth;
+        player_.downed = false;
+        player_.damageCooldownRemainingSeconds = 0.0f;
+
+        animals_.clear();
+        animals_.reserve(initialAnimals_.size());
+        for (const FieldAnimalSpawn& spawn : initialAnimals_) {
+            if (addAnimal(spawn) == kInvalidActorId) {
+                ++rejectedInitialSpawns_;
+            }
+        }
+    }
+
+    bool isValid() const noexcept {
+        return tracker_.isValid() &&
+               isValidFieldWeaponConfig(weaponConfig_) &&
+               rejectedInitialSpawns_ == 0u;
+    }
+
+    std::size_t rejectedInitialSpawns() const noexcept { return rejectedInitialSpawns_; }
+    bool isActive() const noexcept { return tracker_.status() == MissionStatus::Active; }
+    MissionStatus missionStatus() const noexcept { return tracker_.status(); }
+    MissionFailureReason missionFailureReason() const noexcept { return tracker_.failureReason(); }
+    const std::string& missionFailureDetail() const noexcept { return tracker_.failureDetail(); }
+    double elapsedSeconds() const noexcept { return tracker_.elapsedSeconds(); }
+    std::uint64_t tickCount() const noexcept { return tickCount_; }
+
+    const FieldSessionConfig& config() const noexcept { return config_; }
+    const FieldPlayerState& player() const noexcept { return player_; }
+    const FieldWeaponConfig& weaponConfig() const noexcept { return weaponConfig_; }
+    const FieldWeaponState& weaponState() const noexcept { return weaponState_; }
+    const std::vector<FieldAnimalState>& animals() const noexcept { return animals_; }
+    const FieldMissionTracker& missionTracker() const noexcept { return tracker_; }
+
+    HuntSummary summary() const { return tracker_.summary(); }
+
+    // Adds an animal to the session. Returns assigned ActorId, or kInvalidActorId on ID collision.
+    ActorId addAnimal(const FieldAnimalSpawn& spawn) {
+        ActorId assignedId = spawn.actorId;
+        if (assignedId == kInvalidActorId) {
+            assignedId = allocateActorId();
+            if (assignedId == kInvalidActorId) {
+                return kInvalidActorId;
+            }
+        } else if (assignedId == player_.id || hasAnimalId(assignedId)) {
+            return kInvalidActorId;
+        }
+
+        FieldAnimalState state{};
+        state.species = spawn.species;
+        state.agent = makeWildlifeAgent(
+            assignedId,
+            spawn.position,
+            spawn.yawRadians,
+            spawn.rngSeed,
+            spawn.species,
+            config_.wildlife);
+        if (spawn.hasInitialVelocity &&
+            state.agent.vitals.status == ActorVitalStatus::Awake) {
+            state.agent.velocity = detail::field_session::sanitizePoint(spawn.initialVelocity);
+        }
+        state.identity = spawn.identity;
+        state.identity.actorId = assignedId;
+        state.worldBounds = wildlifeWorldBounds(state.agent, state.species);
+        animals_.push_back(std::move(state));
+        return assignedId;
+    }
+
+    // Grounds all animals onto terrain via the walk/zone ground sampler and refreshes world bounds.
+    template <typename GroundSampler>
+    std::vector<GroundRejectReason> placeAnimals(const GroundSampler& groundSampler) {
+        std::vector<GroundRejectReason> reasons;
+        reasons.reserve(animals_.size());
+        for (FieldAnimalState& animal : animals_) {
+            const Point savedVelocity = animal.agent.velocity;
+            const GroundRejectReason reason = placeWildlifeAgent(
+                animal.agent, animal.species, config_.wildlife, groundSampler);
+            if (reason == GroundRejectReason::None &&
+                animal.agent.vitals.status == ActorVitalStatus::Awake) {
+                animal.agent.velocity = savedVelocity;
+            }
+            animal.worldBounds = wildlifeWorldBounds(animal.agent, animal.species);
+            reasons.push_back(reason);
+        }
+        return reasons;
+    }
+
+    const FieldAnimalState* findAnimal(ActorId id) const noexcept {
+        for (const FieldAnimalState& animal : animals_) {
+            if (animal.agent.id == id) {
+                return &animal;
+            }
+        }
+        return nullptr;
+    }
+
+    FieldAnimalState* findMutableAnimal(ActorId id) noexcept {
+        for (FieldAnimalState& animal : animals_) {
+            if (animal.agent.id == id) {
+                return &animal;
+            }
+        }
+        return nullptr;
+    }
+
+    // Builds current moving-target descriptors (world AABB + velocity) for shot traces or debug UI.
+    std::vector<ShotActorTarget> buildShotTargets() const {
+        std::vector<ShotActorTarget> targets;
+        targets.reserve(animals_.size());
+        for (const FieldAnimalState& animal : animals_) {
+            targets.push_back(makeWildlifeShotTarget(
+                animal.agent, animal.species, config_.includeDefeatedInShotTrace));
+        }
+        return targets;
+    }
+
+    // Equips a new weapon configuration. Returns false without modifying state if config is invalid.
+    bool setWeapon(const FieldWeaponConfig& config, bool resetState = true) noexcept {
+        if (!isValidFieldWeaponConfig(config)) {
+            return false;
+        }
+        weaponConfig_ = config;
+        if (resetState) {
+            weaponState_ = makeFieldWeaponState(weaponConfig_);
+        } else {
+            cancelFieldWeaponReload(weaponState_);
+            resetFieldWeaponInputEdges(weaponState_);
+            normalizeFieldWeaponState(weaponState_, weaponConfig_);
+        }
+        return true;
+    }
+
+    bool setWeapon(const FieldWeaponConfig& config, const FieldWeaponState& state) noexcept {
+        if (!isValidFieldWeaponConfig(config)) {
+            return false;
+        }
+        weaponConfig_ = config;
+        weaponState_ = state;
+        resetFieldWeaponInputEdges(weaponState_);
+        normalizeFieldWeaponState(weaponState_, weaponConfig_);
+        return true;
+    }
+
+    // Aim/zoom helpers for walk runtime look scaling and camera projection.
+    float effectiveZoom() const noexcept { return weaponState_.effectiveZoom; }
+
+    float lookSensitivityScale() const noexcept {
+        return computeAimLookSensitivityScale(weaponState_.effectiveZoom);
+    }
+
+    float zoomedVerticalFovRadians(float baseVerticalFovRadians) const noexcept {
+        return computeZoomedVerticalFovRadians(
+            baseVerticalFovRadians, weaponState_.effectiveZoom);
+    }
+
+    PerspectiveParams zoomedPerspective(const PerspectiveParams& basePerspective) const noexcept {
+        PerspectiveParams out = basePerspective;
+        out.verticalFovRadians = zoomedVerticalFovRadians(basePerspective.verticalFovRadians);
+        return out;
+    }
+
+    bool completeExtraction(bool failIfIncomplete = false) {
+        return tracker_.completeExtraction(failIfIncomplete);
+    }
+
+    bool abortMission(std::string detail = "mission aborted") {
+        return tracker_.failMission(MissionFailureReason::Aborted, std::move(detail));
+    }
+
+    // Advances player pose/stimuli, weapon aim/fire/swept shot, wildlife reaction/motion,
+    // charge contact damage, objective tracking, and mission clock by one deterministic tick.
+    template <typename GroundSampler,
+              typename WorldOccluder = FieldNoWorldOcclusion,
+              typename SightChecker = WildlifeAlwaysClearSight>
+    FieldSessionStepResult step(const FieldSessionInput& input,
+                                float dtSeconds,
+                                const GroundSampler& groundSampler,
+                                WorldOccluder&& worldOccluder = WorldOccluder{},
+                                const SightChecker& sightChecker = SightChecker{}) {
+        namespace dfs = detail::field_session;
+
+        FieldSessionStepResult result{};
+        const MissionStatus prevMissionStatus = tracker_.status();
+        const float clampedDt =
+            dfs::resolveClampedDt(dtSeconds, config_.maxDtSeconds, config_.wildlife.maxDtSeconds);
+        result.clampedDtSeconds = clampedDt;
+
+        if (prevMissionStatus != MissionStatus::Active && config_.freezeSimulationOnMissionEnd) {
+            result.tickIndex = tickCount_;
+            result.elapsedSeconds = tracker_.elapsedSeconds();
+            result.simulationFrozen = true;
+            result.missionActive = false;
+            result.missionStatus = prevMissionStatus;
+            result.missionFailureReason = tracker_.failureReason();
+            result.aiming = weaponState_.aiming;
+            result.aimBlend = weaponState_.aimBlend;
+            result.effectiveZoom = weaponState_.effectiveZoom;
+            result.lookSensitivityScale = lookSensitivityScale();
+            result.playerHealth = player_.health;
+            result.playerDowned = player_.downed;
+            return result;
+        }
+
+        const std::uint64_t currentTick = tickCount_;
+        ++tickCount_;
+        result.tickIndex = tickCount_;
+
+        // 1. Explicit mission abort short-circuits before modifying world state.
+        if (input.requestAbort && tracker_.status() == MissionStatus::Active) {
+            tracker_.failMission(MissionFailureReason::Aborted, "mission aborted by player");
+            if (config_.freezeSimulationOnMissionEnd) {
+                populateStepSummary(result, prevMissionStatus);
+                return result;
+            }
+        }
+
+        // 2. Update per-tick player state, derived velocity, noise, and visibility.
+        if (player_.damageCooldownRemainingSeconds > 0.0f && clampedDt > 0.0f) {
+            const double nextCd =
+                static_cast<double>(player_.damageCooldownRemainingSeconds) -
+                static_cast<double>(clampedDt);
+            player_.damageCooldownRemainingSeconds =
+                nextCd > 0.0 ? dfs::safeNarrowF(nextCd) : 0.0f;
+        }
+
+        const Point prevFootPos = player_.footPosition;
+        const bool hadPrevPose = player_.hasPose;
+        const Point nextFootPos = dfs::sanitizePoint(input.player.footPosition);
+        const Point nextEyePos = dfs::sanitizePoint(input.player.eyePosition);
+
+        Point resolvedVelocity{0.0f, 0.0f, 0.0f};
+        if (input.player.hasExplicitVelocity) {
+            resolvedVelocity = dfs::sanitizePoint(input.player.velocity);
+        } else if (hadPrevPose && clampedDt > 0.0f) {
+            const double invDt = 1.0 / static_cast<double>(clampedDt);
+            resolvedVelocity = Point{
+                dfs::safeNarrowF((static_cast<double>(nextFootPos.x) - static_cast<double>(prevFootPos.x)) * invDt),
+                dfs::safeNarrowF((static_cast<double>(nextFootPos.y) - static_cast<double>(prevFootPos.y)) * invDt),
+                dfs::safeNarrowF((static_cast<double>(nextFootPos.z) - static_cast<double>(prevFootPos.z)) * invDt),
+            };
+        }
+
+        player_.present = input.player.present;
+        player_.footPosition = nextFootPos;
+        player_.eyePosition = nextEyePos;
+        player_.velocity = resolvedVelocity;
+        player_.stance = dfs::sanitizeStance(input.player.stance);
+        player_.hasPose = true;
+
+        double aimUx = 0.0;
+        double aimUy = 0.0;
+        double aimUz = 0.0;
+        if (detail::shot_trace::tryNormalizeDirection(
+                input.player.aimDirection, aimUx, aimUy, aimUz)) {
+            player_.aimDirection = Point{
+                dfs::safeNarrowF(aimUx),
+                dfs::safeNarrowF(aimUy),
+                dfs::safeNarrowF(aimUz),
+            };
+        } else {
+            player_.aimDirection = Point{0.0f, 0.0f, 0.0f};
+        }
+
+        player_.visibility = dfs::computePlayerVisibility(input.player, config_.player);
+        player_.noiseLevel = dfs::computePlayerNoise(input.player, resolvedVelocity, config_.player);
+
+        // 3. Snapshot pre-shot wildlife state and step weapon against moving actor bounds.
+        std::vector<WildlifeBehaviorState> preTickBehaviors;
+        std::vector<ShotActorTarget> targets;
+        std::vector<ActorVitalState> scratchVitals;
+        preTickBehaviors.reserve(animals_.size());
+        targets.reserve(animals_.size());
+        scratchVitals.reserve(animals_.size());
+        for (const FieldAnimalState& animal : animals_) {
+            preTickBehaviors.push_back(animal.agent.behavior);
+            targets.push_back(makeWildlifeShotTarget(
+                animal.agent, animal.species, config_.includeDefeatedInShotTrace));
+            scratchVitals.push_back(animal.agent.vitals);
+        }
+
+        FieldWeaponRay ray{};
+        if (input.hasRayOverride) {
+            ray = input.rayOverride;
+            if (ray.ownerId == kInvalidActorId) {
+                ray.ownerId = player_.id;
+            }
+        } else {
+            ray.origin = input.player.eyePosition;
+            ray.direction = input.player.aimDirection;
+            ray.ownerId = player_.id;
+        }
+
+        FieldWeaponInput weaponInput = input.weapon;
+        if (!player_.present || player_.downed) {
+            weaponInput.fireHeld = false;
+            weaponInput.aimHeld = false;
+            weaponInput.reloadHeld = false;
+            weaponInput.zoomDelta = 0.0f;
+            weaponInput.focused = false;
+        }
+
+        result.weapon = stepFieldWeaponWithWorld(
+            weaponState_,
+            weaponConfig_,
+            weaponInput,
+            clampedDt,
+            ray,
+            targets,
+            scratchVitals,
+            static_cast<WorldOccluder&&>(worldOccluder));
+
+        // 4. Apply wildlife shot reaction and deduplicated objective transition if an animal was hit.
+        if (result.weapon.fired &&
+            result.weapon.shotResolved &&
+            result.weapon.shot.trace.hitKind == ShotHitKind::Actor &&
+            result.weapon.shot.trace.hitActorIndex < animals_.size()) {
+            const std::size_t hitIdx = result.weapon.shot.trace.hitActorIndex;
+            FieldAnimalState& hitAnimal = animals_[hitIdx];
+
+            result.shotHitAnimal = true;
+            result.hitAnimalIndex = hitIdx;
+            result.hitAnimalId = hitAnimal.agent.id;
+            result.wildlifeShotImpact = applyWildlifeShot(
+                hitAnimal.agent,
+                weaponConfig_.payload,
+                hitAnimal.species,
+                config_.wildlife,
+                ray.origin,
+                true);
+            ++hitAnimal.timesHit;
+            hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
+
+            // Submit mission events only on actual incapacitation transitions; FieldMissionTracker
+            // additionally deduplicates by ActorId (including wake-and-resedate & escalation).
+            if (result.wildlifeShotImpact.vital.transitionedToDefeated) {
+                FieldTargetEvent ev{};
+                ev.target = hitAnimal.identity;
+                ev.outcome = TargetOutcome::Defeated;
+                result.objectiveEvent = tracker_.recordTargetEvent(ev);
+                result.objectiveEventSubmitted = true;
+            } else if (result.wildlifeShotImpact.vital.transitionedToAsleep) {
+                FieldTargetEvent ev{};
+                ev.target = hitAnimal.identity;
+                ev.outcome = TargetOutcome::Sedated;
+                result.objectiveEvent = tracker_.recordTargetEvent(ev);
+                result.objectiveEventSubmitted = true;
+            }
+        }
+
+        // If the shot just ended the mission and freeze-on-end is active, finalize without
+        // advancing wildlife or letting post-completion charge contacts/timers mutate state.
+        if (tracker_.status() != MissionStatus::Active && config_.freezeSimulationOnMissionEnd) {
+            result.animalSteps.reserve(animals_.size());
+            for (std::size_t i = 0u; i < animals_.size(); ++i) {
+                FieldAnimalStepInfo info{};
+                info.actorId = animals_[i].agent.id;
+                info.animalIndex = i;
+                info.previousBehavior = preTickBehaviors[i];
+                info.newBehavior = animals_[i].agent.behavior;
+                info.behaviorChanged = (info.newBehavior != info.previousBehavior);
+                info.hitByShot = (result.shotHitAnimal && result.hitAnimalIndex == i);
+                if (info.hitByShot) {
+                    info.provokedByShot = result.wildlifeShotImpact.provoked;
+                    info.incapacitatedByShot = result.wildlifeShotImpact.incapacitated;
+                }
+                info.worldBounds = animals_[i].worldBounds;
+                result.animalSteps.push_back(info);
+            }
+            populateStepSummary(result, prevMissionStatus);
+            return result;
+        }
+
+        // 5. Step wildlife perception, gunshot impulse reaction, terrain movement, and charge contact.
+        WildlifePlayerStimulus stimulus{};
+        stimulus.present = player_.present && !player_.downed;
+        stimulus.position = player_.eyePosition;
+        stimulus.velocity = player_.velocity;
+        stimulus.noiseLevel = player_.noiseLevel;
+        stimulus.visibility = player_.visibility;
+        stimulus.lineOfSightBlocked = input.player.lineOfSightBlocked;
+        stimulus.emittedLoudImpulse = result.weapon.fired && config_.player.gunshotAlertsWildlife;
+        stimulus.impulsePosition = dfs::sanitizePoint(ray.origin);
+        stimulus.impulseNoise = result.weapon.fired
+                                    ? dfs::safeNarrowF(dfs::sanitizeNonNegativeD(
+                                          config_.player.gunshotImpulseNoise))
+                                    : 0.0f;
+
+        result.animalSteps.reserve(animals_.size());
+        for (std::size_t i = 0u; i < animals_.size(); ++i) {
+            FieldAnimalState& animal = animals_[i];
+            const WildlifeStepResult wStep = stepWildlifeAgent(
+                animal.agent,
+                stimulus,
+                clampedDt,
+                animal.species,
+                config_.wildlife,
+                groundSampler,
+                sightChecker);
+            animal.lastStep = wStep;
+            animal.worldBounds = wildlifeWorldBounds(animal.agent, animal.species);
+
+            FieldAnimalStepInfo info{};
+            info.actorId = animal.agent.id;
+            info.animalIndex = i;
+            info.previousBehavior = preTickBehaviors[i];
+            info.newBehavior = animal.agent.behavior;
+            info.behaviorChanged = (info.newBehavior != info.previousBehavior);
+            info.hitByShot = (result.shotHitAnimal && result.hitAnimalIndex == i);
+            if (info.hitByShot) {
+                info.provokedByShot = result.wildlifeShotImpact.provoked;
+                info.incapacitatedByShot = result.wildlifeShotImpact.incapacitated;
+            }
+            info.wildlife = wStep;
+            info.worldBounds = animal.worldBounds;
+            result.animalSteps.push_back(info);
+
+            if (wStep.chargeContact && player_.present && !player_.downed) {
+                result.anyChargeContact = true;
+                applyPlayerChargeContactDamage(result);
+            }
+        }
+
+        // 6. Advance mission timer, check optional target exhaustion, and process extraction.
+        if (tracker_.status() == MissionStatus::Active && clampedDt > 0.0f) {
+            const bool timerChanged = tracker_.advanceTime(static_cast<double>(clampedDt));
+            result.missionTimeExpired =
+                timerChanged && (tracker_.failureReason() == MissionFailureReason::TimeExpired);
+        }
+
+        if (tracker_.status() == MissionStatus::Active &&
+            config_.failOnTargetsExhausted &&
+            (currentTick == 0u || result.shotHitAnimal)) {
+            if (areRequiredTargetsExhausted()) {
+                tracker_.failMission(
+                    MissionFailureReason::TargetsExhausted,
+                    "insufficient remaining wildlife to complete required objectives");
+            }
+        }
+
+        if (tracker_.status() == MissionStatus::Active && input.requestExtract) {
+            tracker_.completeExtraction(input.failExtractIfIncomplete);
+        }
+
+        populateStepSummary(result, prevMissionStatus);
+        return result;
+    }
+
+private:
+    bool hasAnimalId(ActorId id) const noexcept {
+        for (const FieldAnimalState& animal : animals_) {
+            if (animal.agent.id == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    ActorId allocateActorId() noexcept {
+        for (std::uint32_t attempts = 0u; attempts < 1000000u; ++attempts) {
+            const ActorId candidate = nextAutoActorId_++;
+            if (candidate == kInvalidActorId) {
+                nextAutoActorId_ = detail::field_session::kFirstAutoActorId;
+                continue;
+            }
+            if (candidate != player_.id && !hasAnimalId(candidate)) {
+                return candidate;
+            }
+        }
+        return kInvalidActorId;
+    }
+
+    void applyPlayerChargeContactDamage(FieldSessionStepResult& result) {
+        namespace dfs = detail::field_session;
+        if (config_.player.invulnerable || player_.maxHealth <= 0.0f) {
+            return;
+        }
+        if (player_.damageCooldownRemainingSeconds > 0.0f) {
+            return;
+        }
+        const double dmg = dfs::sanitizeNonNegativeD(config_.player.chargeContactDamage);
+        if (dmg <= 0.0) {
+            return;
+        }
+
+        const double prevHp = static_cast<double>(player_.health);
+        const double nextHp = prevHp > dmg ? (prevHp - dmg) : 0.0;
+        const double applied = prevHp - nextHp;
+
+        player_.health = dfs::safeNarrowF(nextHp);
+        player_.damageCooldownRemainingSeconds =
+            dfs::safeNarrowF(dfs::sanitizeNonNegativeD(config_.player.chargeDamageCooldownSeconds));
+        ++player_.chargeHitsTaken;
+        result.playerDamageTaken =
+            dfs::safeNarrowF(static_cast<double>(result.playerDamageTaken) + applied);
+
+        if (nextHp <= 0.0) {
+            player_.health = 0.0f;
+            player_.downed = true;
+            result.playerDownedThisTick = true;
+            tracker_.failMission(
+                MissionFailureReason::HunterDowned,
+                "hunter downed by charging wildlife");
+        }
+    }
+
+    bool areRequiredTargetsExhausted() const {
+        const HuntSummary snap = tracker_.summary();
+        const FieldMissionConfig& mCfg = tracker_.config();
+        const std::size_t objCount = mCfg.objectives.size();
+
+        for (std::size_t i = 0u; i < objCount && i < snap.objectives.size(); ++i) {
+            const FieldObjectiveSpec& spec = mCfg.objectives[i];
+            const ObjectiveProgressSnapshot& prog = snap.objectives[i];
+            if (spec.role != ObjectiveRole::Required || prog.status != ObjectiveStatus::InProgress) {
+                continue;
+            }
+            if (prog.currentCount >= prog.targetCount) {
+                continue;
+            }
+            const std::uint32_t needed = prog.targetCount - prog.currentCount;
+            std::uint32_t potential = 0u;
+
+            for (const FieldAnimalState& animal : animals_) {
+                if (!matchesTargetFilter(spec.filter, animal.identity, mCfg.normalizeSpeciesAliases)) {
+                    continue;
+                }
+                if (animal.agent.vitals.status == ActorVitalStatus::Defeated) {
+                    continue;
+                }
+                if (spec.outcomeReq == ObjectiveOutcomeReq::DefeatedOnly &&
+                    animal.agent.vitals.immuneToDamage) {
+                    continue;
+                }
+                if (spec.outcomeReq == ObjectiveOutcomeReq::SedatedOnly &&
+                    animal.agent.vitals.immuneToSleep) {
+                    continue;
+                }
+
+                if (!tracker_.hasRecordedActor(animal.agent.id)) {
+                    ++potential;
+                    continue;
+                }
+
+                // Already recorded: can only contribute again via Sedated -> Defeated escalation.
+                if (mCfg.deduplicationMode != DeduplicationMode::AllowSedatedToDefeatedTransition ||
+                    spec.outcomeReq == ObjectiveOutcomeReq::SedatedOnly ||
+                    animal.agent.vitals.immuneToDamage) {
+                    continue;
+                }
+
+                for (const RecordedTargetTake& take : snap.recordedTakes) {
+                    if (take.actorId == animal.agent.id &&
+                        take.outcome == TargetOutcome::Sedated) {
+                        bool alreadyCreditedObj = false;
+                        for (std::size_t cIdx : take.creditedObjectiveIndices) {
+                            if (cIdx == i) {
+                                alreadyCreditedObj = true;
+                                break;
+                            }
+                        }
+                        if (!alreadyCreditedObj) {
+                            ++potential;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (potential < needed) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void populateStepSummary(FieldSessionStepResult& result,
+                             MissionStatus prevMissionStatus) const noexcept {
+        result.elapsedSeconds = tracker_.elapsedSeconds();
+        result.missionStatus = tracker_.status();
+        result.missionActive = (result.missionStatus == MissionStatus::Active);
+        result.missionFailureReason = tracker_.failureReason();
+        result.missionStatusChanged = (result.missionStatus != prevMissionStatus);
+        result.aiming = weaponState_.aiming;
+        result.aimBlend = weaponState_.aimBlend;
+        result.effectiveZoom = weaponState_.effectiveZoom;
+        result.lookSensitivityScale = lookSensitivityScale();
+        result.playerHealth = player_.health;
+        result.playerDowned = player_.downed;
+    }
+
+    FieldSessionConfig config_{};
+    std::vector<FieldAnimalSpawn> initialAnimals_;
+    FieldWeaponConfig weaponConfig_{};
+    FieldWeaponState weaponState_{};
+    FieldMissionTracker tracker_;
+    FieldPlayerState player_{};
+    std::vector<FieldAnimalState> animals_;
+    std::uint64_t tickCount_ = 0u;
+    ActorId nextAutoActorId_ = detail::field_session::kFirstAutoActorId;
+    std::size_t rejectedInitialSpawns_ = 0u;
+};
+
+} // namespace pp
