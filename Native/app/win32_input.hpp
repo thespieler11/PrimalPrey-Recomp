@@ -36,7 +36,9 @@ inline constexpr std::uint32_t kRButtonUp = WM_RBUTTONUP;
 inline constexpr std::uint32_t kMButtonDown = WM_MBUTTONDOWN;
 inline constexpr std::uint32_t kMButtonUp = WM_MBUTTONUP;
 inline constexpr std::uint32_t kMouseWheel = WM_MOUSEWHEEL;
+inline constexpr std::uint32_t kCaptureChanged = WM_CAPTURECHANGED;
 inline constexpr std::uint32_t kInput = WM_INPUT;
+inline constexpr std::int32_t kWheelDelta = WHEEL_DELTA;
 #else
 inline constexpr std::uint32_t kSetFocus = 0x0007u;
 inline constexpr std::uint32_t kKillFocus = 0x0008u;
@@ -52,7 +54,9 @@ inline constexpr std::uint32_t kRButtonUp = 0x0205u;
 inline constexpr std::uint32_t kMButtonDown = 0x0207u;
 inline constexpr std::uint32_t kMButtonUp = 0x0208u;
 inline constexpr std::uint32_t kMouseWheel = 0x020Au;
+inline constexpr std::uint32_t kCaptureChanged = 0x0215u;
 inline constexpr std::uint32_t kInput = 0x00FFu;
+inline constexpr std::int32_t kWheelDelta = 120;
 #endif
 } // namespace win32_msg
 
@@ -153,13 +157,27 @@ public:
             state_.setMouse(AppMouseBtn::Middle, false);
             return true;
 
+        case win32_msg::kCaptureChanged:
+            clearPointerState();
+            return true;
+
         case win32_msg::kMouseWheel: {
             const std::int16_t delta = static_cast<std::int16_t>(
                 (static_cast<std::uint32_t>(wParam) >> 16) & 0xFFFFu);
-            if (delta > 0) {
-                state_.setMouse(AppMouseBtn::WheelUp, true);
-            } else if (delta < 0) {
-                state_.setMouse(AppMouseBtn::WheelDown, true);
+            if (delta != 0) {
+                // Reset residual accumulator when scroll direction reverses.
+                if ((delta > 0 && wheelDeltaAccum_ < 0) ||
+                    (delta < 0 && wheelDeltaAccum_ > 0)) {
+                    wheelDeltaAccum_ = 0;
+                }
+                wheelDeltaAccum_ += static_cast<std::int32_t>(delta);
+                if (wheelDeltaAccum_ >= win32_msg::kWheelDelta) {
+                    state_.setMouse(AppMouseBtn::WheelUp, true);
+                    wheelDeltaAccum_ %= win32_msg::kWheelDelta;
+                } else if (wheelDeltaAccum_ <= -win32_msg::kWheelDelta) {
+                    state_.setMouse(AppMouseBtn::WheelDown, true);
+                    wheelDeltaAccum_ %= win32_msg::kWheelDelta;
+                }
             }
             return true;
         }
@@ -230,13 +248,25 @@ public:
         hasLastCursor_ = false;
     }
 
-    // Clears held keys, buttons, and accumulated deltas (focus lost / reset).
-    void clearTransientState() noexcept {
-        state_.keyMask = 0;
+    // Clears mouse buttons, accumulated mouse/wheel deltas, and cursor anchor
+    // without dropping focus or held keyboard keys (e.g. WM_CAPTURECHANGED).
+    void clearPointerState() noexcept {
         state_.mouseMask = 0;
         state_.mouseDeltaX = 0.0f;
         state_.mouseDeltaY = 0.0f;
+        wheelDeltaAccum_ = 0;
         hasLastCursor_ = false;
+    }
+
+    // Clears held keys, buttons, and accumulated deltas (focus lost / reset).
+    void clearTransientState() noexcept {
+        state_.keyMask = 0;
+        clearPointerState();
+    }
+
+    // Returns current fractional high-DPI wheel accumulator residual (in WHEEL_DELTA units).
+    std::int32_t wheelDeltaRemainder() const noexcept {
+        return wheelDeltaAccum_;
     }
 
     // Returns the current frame's RawFrameInput snapshot and clears one-shot
@@ -252,6 +282,7 @@ public:
 
 private:
     RawFrameInput state_{};
+    std::int32_t wheelDeltaAccum_ = 0;
     std::int16_t lastCursorX_ = 0;
     std::int16_t lastCursorY_ = 0;
     bool hasLastCursor_ = false;

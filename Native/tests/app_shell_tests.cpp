@@ -5464,6 +5464,190 @@ void testCliInlineHelpAndHighRefresh360Pacing() {
     }
 }
 
+void testWin32CaptureHighDpiWheelSettingsCliAndCueOrdering() {
+    using namespace pp::app;
+
+    auto packWheel = [](std::int16_t delta) -> std::uintptr_t {
+        return static_cast<std::uintptr_t>(
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(delta)) << 16);
+    };
+
+    // 1. Win32InputAccumulator & Win32WindowPump: WM_CAPTURECHANGED & WM_KILLFOCUS reset
+    // raw-mouse deltas / mouse buttons / wheel accumulator, and high-DPI wheel rounding.
+    {
+        Win32WindowPump pump;
+        CHECK(pump.isFocused());
+
+        // Hold W + Left mouse button + accumulate raw mouse delta.
+        pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+        pump.dispatchMessage(win32_msg::kLButtonDown, 0, 0);
+        pump.accumulator().addWin32RawMouseCounts(24, -12);
+
+        // Two sub-notch wheel ticks (40 + 40 = 80 < 120) should NOT fire yet.
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(40), 0).handled);
+        CHECK(pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(40), 0).handled);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 80);
+        const RawFrameInput sub = pump.consumeFrameInput();
+        CHECK(!sub.hasMouse(AppMouseBtn::WheelUp));
+        CHECK(!sub.hasMouse(AppMouseBtn::WheelDown));
+
+        // Add another 60 (80 + 60 = 140 >= 120): fires WheelUp and preserves +20 remainder.
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 20);
+        const RawFrameInput tick = pump.consumeFrameInput();
+        CHECK(tick.hasMouse(AppMouseBtn::WheelUp));
+        CHECK(!tick.hasMouse(AppMouseBtn::WheelDown));
+
+        // Direction flip (-50) resets positive remainder instead of leaving stale +20.
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-50), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == -50);
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-70), 0);
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+        const RawFrameInput downTick = pump.consumeFrameInput();
+        CHECK(downTick.hasMouse(AppMouseBtn::WheelDown));
+
+        // WM_CAPTURECHANGED clears mouse buttons, raw deltas, and wheel remainder
+        // while keeping focus and held keyboard keys intact.
+        pump.accumulator().addWin32RawMouseCounts(15, 9);
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(60), 0);
+        CHECK(pump.dispatchMessage(win32_msg::kCaptureChanged, 0, 0).handled);
+        CHECK(pump.isFocused());
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+        const RawFrameInput afterCap = pump.consumeFrameInput();
+        CHECK(afterCap.hasKey(AppKey::W));
+        CHECK(!afterCap.hasMouse(AppMouseBtn::Left));
+        CHECK(approxEq(afterCap.mouseDeltaX, 0.0, 1e-4));
+        CHECK(approxEq(afterCap.mouseDeltaY, 0.0, 1e-4));
+
+        // WM_KILLFOCUS clears held keys, mouse buttons, raw deltas, and wheel remainder.
+        pump.dispatchMessage(win32_msg::kRButtonDown, 0, 0);
+        pump.accumulator().addWin32RawMouseCounts(-30, 18);
+        pump.dispatchMessage(win32_msg::kMouseWheel, packWheel(-60), 0);
+        CHECK(pump.dispatchMessage(win32_msg::kKillFocus, 0, 0).handled);
+        CHECK(!pump.isFocused());
+        CHECK(pump.accumulator().wheelDeltaRemainder() == 0);
+        const RawFrameInput afterKill = pump.consumeFrameInput();
+        CHECK(!afterKill.focused);
+        CHECK(!afterKill.hasKey(AppKey::W));
+        CHECK(!afterKill.hasMouse(AppMouseBtn::Right));
+        CHECK(approxEq(afterKill.mouseDeltaX, 0.0, 1e-4));
+        CHECK(approxEq(afterKill.mouseDeltaY, 0.0, 1e-4));
+    }
+
+    // 2. AppShellWin32Host CLI smoke test: --settings=<path> inline syntax & shutdown(true) persistence.
+    {
+        const std::filesystem::path tmpPath =
+            std::filesystem::temp_directory_path() / "pp_app_shell_inline_settings_smoke.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmpPath, ec);
+        const std::string settingsArg = std::string("--settings=") + tmpPath.string();
+
+        // First launch: inline --settings=<path>, override display/FOV, persist via shutdown(true).
+        {
+            const char* argv[] = {
+                "app_shell",
+                settingsArg.c_str(),
+                "--width=1920",
+                "--height=1080",
+                "--refresh=144",
+                "--fov=88",
+                "--headless",
+            };
+            AppShellWin32Host host;
+            const auto startup = host.startup(7, argv);
+            CHECK(startup.ok);
+            CHECK(!startup.exitEarly);
+            CHECK(startup.settingsPath == tmpPath.string());
+            CHECK(!startup.loadedSettings);
+            CHECK(host.driver().controller().shell().display().width == 1920);
+            CHECK(host.driver().controller().shell().display().height == 1080);
+            CHECK(host.driver().controller().shell().display().refreshHz == 144);
+            CHECK(approxEq(host.driver().controller().shell().display().verticalFovDegrees, 88.0, 1e-4));
+
+            // Mutate sensitivity before shutdown(true) to confirm round-trip persistence.
+            host.driver().settingsModel().syncFromShell(host.driver().controller().shell());
+            host.driver().settingsModel().setInvertMouseY(true);
+            CHECK(host.driver().applySettings(&host.frameLimiter(), startup.effectiveFpsCap));
+            CHECK(host.shutdown(true));
+            CHECK(host.lastShutdownSummary().find("settings=saved") != std::string::npos);
+            CHECK(std::filesystem::exists(tmpPath));
+        }
+
+        // Second launch: loads persisted INI via --settings=<path> with no display overrides.
+        {
+            const char* argv[] = {
+                "app_shell",
+                settingsArg.c_str(),
+                "--headless",
+            };
+            AppShellWin32Host host2;
+            const auto startup2 = host2.startup(3, argv);
+            CHECK(startup2.ok);
+            CHECK(startup2.loadedSettings);
+            CHECK(host2.driver().controller().shell().display().width == 1920);
+            CHECK(host2.driver().controller().shell().display().height == 1080);
+            CHECK(host2.driver().controller().shell().display().refreshHz == 144);
+            CHECK(approxEq(host2.driver().controller().shell().display().verticalFovDegrees, 88.0, 1e-4));
+            CHECK(host2.driver().controller().shell().controls().settings().invertMouseY);
+            CHECK(host2.shutdown(false));
+        }
+
+        std::filesystem::remove(tmpPath, ec);
+    }
+
+    // 3. ShellAudioCueTracker cue ordering on failLoad() and restartHunt() with bounded ring wrap.
+    {
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        ContractCatalogEntry c{};
+        c.selection.contractId = "cue_order_hunt";
+        c.selection.title = "Cue Order Hunt";
+        c.selection.zoneFile = "test.zon";
+
+        AppShellWin32Host host;
+        host.driver().controller().setCatalog({c});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+
+        ShellAudioCueTracker tracker;
+        tracker.setMaxHistory(4);
+        tracker.reset(host.driver());
+
+        // Start Hunt -> Loading.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        const auto sStart = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto startCues = tracker.collectAndRecord(host.driver(), sStart);
+        CHECK(!startCues.empty());
+        CHECK(startCues.front().id == ShellAudioCueId::StateEnterLoading);
+
+        // failLoad() -> ContractBriefing + LoadFailed ordering.
+        CHECK(host.driver().failLoad("bad zone crc"));
+        const auto sFail = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto failCues = tracker.collectAndRecord(host.driver(), sFail);
+        CHECK(failCues.size() >= 2);
+        CHECK(failCues[0].id == ShellAudioCueId::StateEnterBriefing);
+        CHECK(failCues[1].id == ShellAudioCueId::LoadFailed);
+        CHECK(failCues[1].detail == "bad zone crc");
+
+        // Enter LiveHunt, then restartHunt() -> StateEnterLoading + HuntRestarted ordering.
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        const auto sReload = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        tracker.collectAndRecord(host.driver(), sReload);
+        CHECK(host.driver().completeLoad());
+        const auto sLive = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        tracker.collectAndRecord(host.driver(), sLive);
+
+        CHECK(host.driver().restartHunt("retry"));
+        const auto sRestart = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+        const auto restartCues = tracker.collectAndRecord(host.driver(), sRestart);
+        CHECK(restartCues.size() >= 2);
+        CHECK(restartCues[0].id == ShellAudioCueId::StateEnterLoading);
+        CHECK(restartCues[1].id == ShellAudioCueId::HuntRestarted);
+
+        // Bounded history ring never exceeds maxHistory and retains the most recent cue.
+        CHECK(tracker.history().size() == 4);
+        CHECK(tracker.history().back().id == restartCues.back().id);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -5509,6 +5693,7 @@ int main(int argc, char** argv) {
             testResizeTransitionsCliOverridesAndBridgeEdgeConsumption();
             testZoneWalkZoomEdgeCliPresetsAndUltrawideDisplay();
             testCliInlineHelpAndHighRefresh360Pacing();
+            testWin32CaptureHighDpiWheelSettingsCliAndCueOrdering();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
