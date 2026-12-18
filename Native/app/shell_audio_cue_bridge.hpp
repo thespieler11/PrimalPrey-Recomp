@@ -32,6 +32,7 @@ enum class ShellAudioCueId : std::uint8_t {
     LoadStageAdvanced = 15,
     LoadCompleted = 16,
     LoadFailed = 17,
+    HuntRestarted = 18,
 };
 
 inline const char* shellAudioCueName(ShellAudioCueId id) noexcept {
@@ -54,6 +55,7 @@ inline const char* shellAudioCueName(ShellAudioCueId id) noexcept {
         case ShellAudioCueId::LoadStageAdvanced: return "LoadStageAdvanced";
         case ShellAudioCueId::LoadCompleted: return "LoadCompleted";
         case ShellAudioCueId::LoadFailed: return "LoadFailed";
+        case ShellAudioCueId::HuntRestarted: return "HuntRestarted";
     }
     return "None";
 }
@@ -161,6 +163,14 @@ struct ShellAudioCueTracker {
                 curLoadStage,
                 appStateName(curState),
             });
+            if (curState == AppState::Loading) {
+                const auto& history = driver.controller().shell().router().history();
+                if (!history.empty() && history.back().event == RouterEventKind::RestartHunt) {
+                    events.push_back(makeHuntRestartedCue(
+                        curState,
+                        driver.controller().shell().router().selectedContract().contractId));
+                }
+            }
         }
 
         // Loading stage/completion/failure transitions.
@@ -210,6 +220,16 @@ struct ShellAudioCueTracker {
             ShellAudioCueId::SettingsReverted,
             state,
             LoadStage::Idle,
+            std::move(detail),
+        };
+    }
+
+    static ShellAudioCueEvent makeHuntRestartedCue(AppState state = AppState::Loading,
+                                                   std::string detail = {}) {
+        return ShellAudioCueEvent{
+            ShellAudioCueId::HuntRestarted,
+            state,
+            LoadStage::ZoneGeometry,
             std::move(detail),
         };
     }

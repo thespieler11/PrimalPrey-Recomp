@@ -6,6 +6,7 @@
 #include "app/shell_cli_args.hpp"
 #include "app/shell_controller.hpp"
 
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -15,11 +16,12 @@ namespace pp::app {
 // Portable startup/shutdown sequence helper for the M5 playable app shell host:
 //   1. Parse CLI arguments (parseShellCliArgs)
 //   2. Load & sanitize INI settings if provided
-//   3. Apply CLI display/FOV/fps-cap overrides
+//   3. Apply CLI preset (if any) and display/FOV/fps-cap overrides
 //   4. Load Missions.sss contract catalog if provided
 //   5. Select initial contract if requested
 //   6. Configure FrameLimiter from effective DisplayConfig + fps cap
-//   7. Shutdown helper optionally persists updated AppSettings back to INI
+//   7. Populate compact single-line startupSummary diagnostics
+//   8. Shutdown helper optionally persists updated AppSettings back to INI
 
 struct ShellHostStartupResult {
     bool ok = true;
@@ -30,7 +32,29 @@ struct ShellHostStartupResult {
     std::string message;
     std::string settingsPath;
     int effectiveFpsCap = 0;
+    ShellSettingsPreset effectivePreset = ShellSettingsPreset::Default;
+    std::string effectivePresetName = shellSettingsPresetName(ShellSettingsPreset::Default);
+    std::string startupSummary;
 };
+
+inline std::string formatShellStartupSummary(const ShellHostStartupResult& result,
+                                             const DisplayConfig& display) {
+    char buf[256];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "preset=%s res=%dx%d@%dHz vsync=%s fov=%.1f fpsCap=%d settings=%s catalog=%s",
+        result.effectivePresetName.empty() ? "default" : result.effectivePresetName.c_str(),
+        display.width,
+        display.height,
+        display.refreshHz,
+        display.vsync ? "on" : "off",
+        static_cast<double>(display.verticalFovDegrees),
+        result.effectiveFpsCap,
+        result.loadedSettings ? "loaded" : "default",
+        result.loadedCatalog ? "loaded" : "none");
+    return std::string(buf);
+}
 
 struct ShellHostSession {
     ShellCliArgs cli{};
@@ -76,6 +100,8 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
     }
 
     if (session.cli.preset) {
+        result.effectivePreset = *session.cli.preset;
+        result.effectivePresetName = shellSettingsPresetName(*session.cli.preset);
         session.settings = buildShellSettingsPreset(*session.cli.preset, session.settings);
     }
 
@@ -92,6 +118,7 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
             result.ok = false;
             result.exitEarly = true;
             result.message = "Failed to load Missions.sss from " + session.cli.sssPath;
+            result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
             session.startup = result;
             return result;
         }
@@ -104,6 +131,7 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
             result.ok = false;
             result.exitEarly = true;
             result.message = "Requested --contract without a loaded --sss catalog";
+            result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
             session.startup = result;
             return result;
         }
@@ -111,12 +139,14 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
             result.ok = false;
             result.exitEarly = true;
             result.message = "Initial contract not found: " + session.cli.initialContractId;
+            result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
             session.startup = result;
             return result;
         }
         result.selectedInitialContract = true;
     }
 
+    result.startupSummary = formatShellStartupSummary(result, session.controller.shell().display());
     session.startup = result;
     return result;
 }

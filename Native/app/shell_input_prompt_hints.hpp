@@ -220,4 +220,9 @@ inline std::string formatPromptBarText(const std::vector<ActionPromptHint>& hint
     return out;
 }
 
+inline std::string formatWeaponSlotPromptBar(const std::vector<ActionPromptHint>& hints,
+                                             std::string_view separator = "  ") {
+    return formatPromptBarText(hints, separator);
+}
+
 } // namespace pp::app

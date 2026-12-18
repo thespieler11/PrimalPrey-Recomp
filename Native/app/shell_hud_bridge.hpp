@@ -40,6 +40,7 @@ struct ShellHudViewState {
     PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse;
     std::vector<ActionPromptHint> promptHints;
     std::vector<ActionPromptHint> weaponSlotHints;
+    std::string weaponSlotBarText;
     std::string promptBarText;
 };
 
@@ -78,6 +79,7 @@ inline ShellHudViewState buildShellHudViewState(
     out.promptHints = buildStatePromptHints(shell.controls().bindings(), out.state, promptDevice);
     if (out.state == AppState::LiveHunt) {
         out.weaponSlotHints = buildWeaponSlotPromptHints(shell.controls().bindings(), promptDevice);
+        out.weaponSlotBarText = formatWeaponSlotPromptBar(out.weaponSlotHints);
     }
     out.promptBarText = formatPromptBarText(out.promptHints);
     return out;

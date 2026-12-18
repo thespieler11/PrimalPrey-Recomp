@@ -89,6 +89,24 @@ public:
         return true;
     }
 
+    // Restarts the active contract by transitioning to Loading cleanly: closes
+    // any settings overlay, discards dirty working-copy edits, resets loader
+    // progress, and starts LoadingCoordinator when autoBeginLoadOnEnter() is true.
+    bool restartHunt(std::string_view message = "Restarting hunt") {
+        GameStateRouter& router = controller_.shell().router();
+        if (router.restartHunt() != TransitionResult::Ok) {
+            return false;
+        }
+        loader_.reset();
+        controller_.closeSettings();
+        controller_.syncAfterExternalTransition();
+        settingsModel_.syncFromShell(controller_.shell());
+        if (autoBeginLoadOnEnter_) {
+            loader_.begin(controller_, message);
+        }
+        return true;
+    }
+
     // Explicitly opens the settings overlay on MainMenu and syncs the working copy.
     bool openSettings() {
         if (controller_.shell().router().state() != AppState::MainMenu) {

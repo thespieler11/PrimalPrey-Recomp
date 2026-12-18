@@ -2902,6 +2902,114 @@ void testCliPresetHudWeaponSlotsAndResetToMainMenu() {
     CHECK(driver.controller().shell().router().isExiting());
 }
 
+void testStartupPresetDiagnosticsSlotBarAndRestartHunt() {
+    using namespace pp::app;
+
+    // 1. ShellHostSession and AppShellWin32Host startup diagnostics include preset & display summary.
+    {
+        AppShellWin32Host host;
+        const char* argv[] = {
+            "app_shell",
+            "--preset", "controller_couch",
+            "--fov", "72",
+            "--fps-cap", "120",
+            "--width", "1920",
+            "--height", "1080"
+        };
+        const ShellHostStartupResult res = host.startup(11, argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(res.effectivePreset == ShellSettingsPreset::ControllerCouch);
+        CHECK(res.effectivePresetName == "controller_couch");
+        CHECK(host.startupSummary() == res.startupSummary);
+        CHECK(res.startupSummary.find("preset=controller_couch") != std::string::npos);
+        CHECK(res.startupSummary.find("res=1920x1080@60Hz") != std::string::npos);
+        CHECK(res.startupSummary.find("fov=72.0") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=120") != std::string::npos);
+    }
+
+    // Default startup diagnostics report preset=default.
+    {
+        ShellHostSession host{};
+        const char* argv[] = {"app_shell"};
+        const ShellHostStartupResult res = initializeShellHost(host, 1, argv);
+        CHECK(res.ok);
+        CHECK(res.effectivePreset == ShellSettingsPreset::Default);
+        CHECK(res.effectivePresetName == "default");
+        CHECK(res.startupSummary.find("preset=default") != std::string::npos);
+    }
+
+    // 2. ShellHudViewState::weaponSlotBarText formats rebound slots 1..6 only in LiveHunt.
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "restart_test";
+    entry.selection.title = "Restart Test";
+    entry.selection.zoneFile = "restart.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(buildShellHudViewState(driver).weaponSlotBarText.empty());
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(buildShellHudViewState(driver).weaponSlotBarText.empty());
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(buildShellHudViewState(driver).weaponSlotBarText.empty());
+    CHECK(driver.completeLoad());
+
+    driver.controller().shell().controls().bindings().bindKey(AppAction::Slot1, AppKey::Q);
+    const auto liveView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveView.weaponSlotBarText.find("[Q] 1") != std::string::npos);
+    CHECK(liveView.weaponSlotBarText.find("[6] 6") != std::string::npos);
+    CHECK(liveView.weaponSlotBarText == formatWeaponSlotPromptBar(liveView.weaponSlotHints));
+
+    // 3. ShellSessionDriver::restartHunt() from LiveHunt -> Loading, preserving contract & emitting HuntRestarted cue.
+    ShellAudioCueTracker tracker;
+    tracker.reset(driver);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    CHECK(driver.restartHunt("Reloading zone"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.controller().shell().router().selectedContract().contractId == "restart_test");
+    CHECK(driver.loader().isActive());
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+
+    const auto step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    const auto cues = tracker.collect(driver, step);
+    bool sawRestartCue = false;
+    bool sawEnterLoadingCue = false;
+    for (const auto& cue : cues) {
+        if (cue.id == ShellAudioCueId::HuntRestarted) sawRestartCue = true;
+        if (cue.id == ShellAudioCueId::StateEnterLoading) sawEnterLoadingCue = true;
+    }
+    CHECK(sawRestartCue);
+    CHECK(sawEnterLoadingCue);
+    CHECK(std::strcmp(shellAudioCueName(ShellAudioCueId::HuntRestarted), "HuntRestarted") == 0);
+
+    // Restart from PauseMenu.
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.restartHunt());
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.controller().shell().router().selectedContract().contractId == "restart_test");
+    CHECK(driver.loader().isActive());
+
+    // Restart from TrophySummary.
+    CHECK(driver.completeLoad());
+    pp::HuntSummary summary{};
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.restartHunt());
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+
+    // Restart fails cleanly when already Loading or Exiting.
+    CHECK(!driver.restartHunt());
+    CHECK(driver.controller().shell().router().requestExit() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(!driver.restartHunt());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2932,6 +3040,7 @@ int main(int argc, char** argv) {
             testInputPromptHintsAndLoadFailureRecovery();
             testSettingsPresetsAndHudPromptHints();
             testCliPresetHudWeaponSlotsAndResetToMainMenu();
+            testStartupPresetDiagnosticsSlotBarAndRestartHunt();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

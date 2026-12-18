@@ -58,6 +58,9 @@ public:
     const FrameLimiter& frameLimiter() const noexcept { return hostSession_.frameLimiter; }
 
     bool isInitialized() const noexcept { return initialized_; }
+    const std::string& startupSummary() const noexcept {
+        return hostSession_.startup.startupSummary;
+    }
     bool shouldQuit() const noexcept {
         return closeRequested_ || driver_.controller().shell().router().isExiting();
     }
