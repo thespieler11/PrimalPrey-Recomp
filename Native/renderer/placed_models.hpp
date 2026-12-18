@@ -5381,9 +5381,10 @@ struct PlacedModelFrameCullStats {
 //   - Each frame, culls both static Opaque/AlphaTest chunks and unmerged (AlphaBlend /
 //     additive / non-affine) batches against the exact D3D view-projection frustum planes.
 //   - Compacts only visible static chunks per (pass, texture, DrawState, fog) bucket in exact
-//     original order into pre-allocated reusable DrawBatches, skipping CPU vertex/index
-//     copying completely for any bucket whose visible chunk list is unchanged since the prior
-//     frame and skipping draw calls completely for empty buckets.
+//     original order into pre-allocated reusable DrawBatches, retaining each bucket's last
+//     compacted geometry across fully culled frames so returning to the exact same ordered
+//     visible chunk set skips CPU vertex/index copying while hidden buckets stay inactive
+//     and unsubmitted.
 //   - Back-to-front sorts only visible AlphaBlend batch indices via a reused POD scratch array
 //     without moving PlacedModelBatch vectors or sorting Opaque/AlphaTest batches.
 class PlacedModelVisibilityCache {
@@ -5566,7 +5567,7 @@ public:
 
         for (StaticBucket& bucket : cache.buckets_) {
             bucket.pendingVisibleChunks.reserve(bucket.totalChunkCount);
-            bucket.activeVisibleChunks.reserve(bucket.totalChunkCount);
+            bucket.cachedVisibleChunks.reserve(bucket.totalChunkCount);
         }
 
         cache.visibleChunkFlags_.assign(cache.chunks_.size(), 0u);
@@ -5647,27 +5648,33 @@ public:
             // 2. Per-bucket dirty check & zero-allocation compaction into reusable DrawBatches.
             for (StaticBucket& bucket : buckets_) {
                 if (bucket.pendingVisibleChunks.empty()) {
-                    bucket.activeVisibleChunks.clear();
+                    // Retain last compacted geometry and chunk signature across culled frames
+                    // while keeping this hidden bucket inactive and unsubmitted.
                     bucket.activeBatchCount = 0u;
                     continue;
                 }
 
                 ++stats.activeStaticBuckets;
                 const bool unchanged =
-                    (bucket.activeBatchCount > 0u) &&
-                    (bucket.pendingVisibleChunks == bucket.activeVisibleChunks);
+                    (bucket.cachedBatchCount > 0u) &&
+                    (bucket.cachedBatchCount <= bucket.activeBatches.size()) &&
+                    (bucket.pendingVisibleChunks == bucket.cachedVisibleChunks);
                 if (unchanged) {
+                    bucket.activeBatchCount = bucket.cachedBatchCount;
                     ++stats.reusedStaticBuckets;
                 } else {
                     ++stats.rebuiltStaticBuckets;
-                    bucket.activeVisibleChunks.swap(bucket.pendingVisibleChunks);
                     bucket.activeBatchCount = 0u;
+                    bucket.cachedBatchCount = 0u;
+                    bucket.cachedVisibleChunks.clear();
 
+                    std::size_t builtBatchCount = 0u;
                     auto beginActiveSlot = [&](const StaticChunk& firstChunk) -> PlacedModelBatch& {
-                        const std::size_t slot = bucket.activeBatchCount++;
+                        const std::size_t slot = builtBatchCount;
                         if (slot >= bucket.activeBatches.size()) {
                             bucket.activeBatches.push_back(bucket.templateBatch);
                         }
+                        ++builtBatchCount;
                         PlacedModelBatch& dst = bucket.activeBatches[slot];
                         dst.placementIndex = firstChunk.placementIndex;
                         dst.modelAssetId = firstChunk.modelAssetId;
@@ -5678,15 +5685,15 @@ public:
                         return dst;
                     };
 
-                    for (std::uint32_t ci : bucket.activeVisibleChunks) {
+                    for (std::uint32_t ci : bucket.pendingVisibleChunks) {
                         const StaticChunk& chunk = chunks_[ci];
-                        if (bucket.activeBatchCount == 0u ||
-                            bucket.activeBatches[bucket.activeBatchCount - 1u].batch.vertices.size() +
+                        if (builtBatchCount == 0u ||
+                            bucket.activeBatches[builtBatchCount - 1u].batch.vertices.size() +
                                     chunk.vertexCount >
                                 maxVerticesPerBatch_) {
                             (void)beginActiveSlot(chunk);
                         }
-                        DrawBatch& dst = bucket.activeBatches[bucket.activeBatchCount - 1u].batch;
+                        DrawBatch& dst = bucket.activeBatches[builtBatchCount - 1u].batch;
                         const std::size_t baseVertexSz = dst.vertices.size();
                         const std::uint32_t baseVertex = static_cast<std::uint32_t>(baseVertexSz);
 
@@ -5710,6 +5717,10 @@ public:
                             stats.copiedStaticIndicesThisFrame += chunk.indexCount;
                         }
                     }
+
+                    bucket.cachedVisibleChunks.swap(bucket.pendingVisibleChunks);
+                    bucket.cachedBatchCount = builtBatchCount;
+                    bucket.activeBatchCount = builtBatchCount;
                 }
 
                 for (std::size_t s = 0u; s < bucket.activeBatchCount; ++s) {
@@ -5908,8 +5919,9 @@ private:
         std::size_t totalChunkCount = 0u;
         PlacedModelBatch templateBatch{};
         std::vector<std::uint32_t> pendingVisibleChunks;
-        std::vector<std::uint32_t> activeVisibleChunks;
+        std::vector<std::uint32_t> cachedVisibleChunks;
         std::vector<PlacedModelBatch> activeBatches;
+        std::size_t cachedBatchCount = 0u;
         std::size_t activeBatchCount = 0u;
     };
 

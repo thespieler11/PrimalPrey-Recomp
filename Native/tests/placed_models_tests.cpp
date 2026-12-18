@@ -2021,6 +2021,263 @@ void testVisibilityCacheFogReuseNonFiniteVerticesAndOrder() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Test 11: Visibility Cache Hidden-Bucket Compaction Reuse & Subset Rebuild
+// ---------------------------------------------------------------------------
+
+void testVisibilityCacheHiddenBucketReuseAndSubsetRebuild() {
+    struct CamView {
+        pp::CameraPose pose{};
+        pp::CameraMatrices mats{};
+    };
+    auto makeCam = [](pp::Point eye, pp::Point lookDir, float farPlane) -> CamView {
+        CamView out{};
+        out.pose.eye = eye;
+        out.pose.lookDirection = lookDir;
+        out.pose.up = pp::Point{0.f, 1.f, 0.f};
+        out.pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+        pp::PerspectiveParams persp{};
+        persp.verticalFovRadians = static_cast<float>(60.0 * kPi / 180.0);
+        persp.aspectRatio = 16.0f / 9.0f;
+        persp.nearPlane = 1.0f;
+        persp.farPlane = farPlane;
+        persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+        out.mats = pp::buildCameraMatrices(out.pose, persp);
+        return out;
+    };
+
+    constexpr std::size_t kMaxVerts = 10u;
+
+    const CamView visibleCam = makeCam(pp::Point{0.f, 0.f, 0.f}, pp::Point{0.f, 0.f, 1.f}, 200.f);
+    const CamView awayCam1 = makeCam(pp::Point{0.f, 0.f, -50.f}, pp::Point{0.f, 0.f, -1.f}, 200.f);
+    const CamView awayCam2 = makeCam(pp::Point{15.f, 0.f, -60.f}, pp::Point{0.f, 0.f, -1.f}, 200.f);
+    const CamView returnCam = makeCam(pp::Point{0.5f, 0.25f, -2.f}, pp::Point{0.f, 0.f, 1.f}, 200.f);
+    const CamView subsetCam = makeCam(pp::Point{0.f, 0.f, 0.f}, pp::Point{0.f, 0.f, 1.f}, 50.f);
+    const CamView mixedCam = makeCam(pp::Point{0.f, 0.f, 0.f}, pp::Point{0.f, 0.f, 1.f}, 80.f);
+
+    const pp::FogParams initFog{true, 10.f, 190.f, {0.6f, 0.7f, 0.8f}};
+    const pp::FogParams hiddenFog{true, 5.f, 95.f, {0.1f, 0.2f, 0.3f}};
+    const pp::FogParams returnFog{true, 12.f, 175.f, {0.3f, 0.4f, 0.5f}};
+    const pp::FogParams subsetFog{true, 8.f, 45.f, {0.2f, 0.5f, 0.6f}};
+
+    // Bucket 0 (Opaque, tex 10, fogged): 4 quads (16 verts -> 2 split draw batches under kMaxVerts=10).
+    // Bucket 1 (AlphaTest, tex 20, unfogged): 2 quads (8 verts -> 1 draw batch).
+    pp::PlacedModelScene scene{};
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        0u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{-4.f, 0.f, 40.f}, 0.5f, true, false,
+        visibleCam.mats.viewProjection, initFog));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        1u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{4.f, 0.f, 40.f}, 0.5f, true, false,
+        visibleCam.mats.viewProjection, initFog));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        2u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{-4.f, 0.f, 120.f}, 0.5f, true, false,
+        visibleCam.mats.viewProjection, initFog));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        3u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{4.f, 0.f, 120.f}, 0.5f, true, false,
+        visibleCam.mats.viewProjection, initFog));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        4u, 2u, 20u, pp::ModelRenderPass::AlphaTest, pp::Point{-2.f, 2.f, 42.f}, 0.5f, false, false,
+        visibleCam.mats.viewProjection, initFog));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        5u, 2u, 20u, pp::ModelRenderPass::AlphaTest, pp::Point{2.f, 2.f, 60.f}, 0.5f, false, false,
+        visibleCam.mats.viewProjection, initFog));
+
+    pp::PlacedModelVisibilityCache cache =
+        pp::PlacedModelVisibilityCache::build(scene, kMaxVerts);
+    check(cache.staticBucketCount() == 2u && cache.unmergedBatchCount() == 0u,
+          "11: scene builds into 2 static buckets and 0 unmerged batches");
+
+    auto snapshotVisibleBatches = [&]() {
+        std::vector<pp::PlacedModelBatch> out;
+        cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+            pp::validateDrawBatch(pmb.batch, true);
+            out.push_back(pmb);
+        });
+        return out;
+    };
+
+    auto checkExactBatchGeometry = [&](const std::vector<pp::PlacedModelBatch>& actual,
+                                       const std::vector<pp::PlacedModelBatch>& expected,
+                                       const pp::Matrix& expectedVp,
+                                       const pp::FogParams& expectedFog,
+                                       const char* label) {
+        check(actual.size() == expected.size(), label);
+        for (std::size_t i = 0u; i < expected.size(); ++i) {
+            const pp::PlacedModelBatch& a = actual[i];
+            const pp::PlacedModelBatch& e = expected[i];
+            check(a.pass == e.pass &&
+                      a.batch.texture.id == e.batch.texture.id &&
+                      a.placementIndex == e.placementIndex &&
+                      a.modelAssetId == e.modelAssetId &&
+                      a.materialFogEnabled == e.materialFogEnabled &&
+                      a.batch.vertices.size() == e.batch.vertices.size() &&
+                      a.batch.indices == e.batch.indices,
+                  label);
+            for (std::size_t v = 0u; v < e.batch.vertices.size(); ++v) {
+                const pp::SceneVertex& av = a.batch.vertices[v];
+                const pp::SceneVertex& ev = e.batch.vertices[v];
+                check(floatBits(av.position.x) == floatBits(ev.position.x) &&
+                          floatBits(av.position.y) == floatBits(ev.position.y) &&
+                          floatBits(av.position.z) == floatBits(ev.position.z) &&
+                          floatBits(av.u) == floatBits(ev.u) &&
+                          floatBits(av.v) == floatBits(ev.v) &&
+                          av.color == ev.color &&
+                          av.alpha == ev.alpha,
+                      label);
+            }
+            for (std::size_t r = 0u; r < 4u; ++r) {
+                for (std::size_t c = 0u; c < 4u; ++c) {
+                    check(floatBits(a.batch.viewProjection[r][c]) ==
+                              floatBits(expectedVp[r][c]),
+                          label);
+                }
+            }
+            if (a.materialFogEnabled) {
+                check(a.batch.fog.enabled == expectedFog.enabled &&
+                          nearFloat(a.batch.fog.start, expectedFog.start, 1e-5f) &&
+                          nearFloat(a.batch.fog.end, expectedFog.end, 1e-5f),
+                      label);
+            } else {
+                check(!a.batch.fog.enabled, label);
+            }
+        }
+    };
+
+    auto checkFullyCulled = [&](const char* label) {
+        const pp::PlacedModelFrameCullStats st = cache.lastFrameStats();
+        check(st.visibleStaticChunks == 0u &&
+                  st.culledStaticChunks == 6u &&
+                  st.activeStaticBuckets == 0u &&
+                  st.activeStaticDrawBatches == 0u &&
+                  st.reusedStaticBuckets == 0u &&
+                  st.rebuiltStaticBuckets == 0u &&
+                  st.copiedStaticVerticesThisFrame == 0u &&
+                  st.copiedStaticIndicesThisFrame == 0u &&
+                  st.visibleStaticVertices == 0u &&
+                  st.visibleStaticTriangles == 0u,
+              label);
+        for (pp::ModelPassFilter filter : std::array<pp::ModelPassFilter, 5>{
+                 pp::ModelPassFilter::All,
+                 pp::ModelPassFilter::OpaqueOnly,
+                 pp::ModelPassFilter::AlphaTestOnly,
+                 pp::ModelPassFilter::OpaqueAndAlphaTest,
+                 pp::ModelPassFilter::AlphaBlendOnly}) {
+            std::size_t count = 0u;
+            cache.forEachVisibleBatch(filter, [&](const pp::PlacedModelBatch&) { ++count; });
+            check(count == 0u, label);
+        }
+        std::size_t whileCount = 0u;
+        cache.forEachVisibleBatchWhile(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch&) {
+            ++whileCount;
+            return true;
+        });
+        check(whileCount == 0u, label);
+    };
+
+    // Frame 1: Initial visible set compacts both static buckets into 3 draw batches.
+    const pp::PlacedModelScene fullRef = pp::mergeStaticPlacedModelBatches(scene, kMaxVerts);
+    check(fullRef.batches.size() == 3u, "11: full reference splits into 3 static draw batches");
+
+    cache.updateFrame(visibleCam.mats.viewProjection, visibleCam.pose.eye, &initFog);
+    const pp::PlacedModelFrameCullStats sVisible = cache.lastFrameStats();
+    check(sVisible.visibleStaticChunks == 6u &&
+              sVisible.culledStaticChunks == 0u &&
+              sVisible.activeStaticBuckets == 2u &&
+              sVisible.activeStaticDrawBatches == 3u &&
+              sVisible.rebuiltStaticBuckets == 2u &&
+              sVisible.reusedStaticBuckets == 0u &&
+              sVisible.copiedStaticVerticesThisFrame == 24u &&
+              sVisible.copiedStaticIndicesThisFrame == 36u &&
+              sVisible.visibleStaticVertices == 24u &&
+              sVisible.visibleStaticTriangles == 12u,
+          "11: initial visible frame compacts both buckets into 3 draw batches");
+    const std::vector<pp::PlacedModelBatch> baseline = snapshotVisibleBatches();
+    checkExactBatchGeometry(baseline, fullRef.batches, visibleCam.mats.viewProjection, initFog,
+                            "11: initial visible geometry matches mergeStaticPlacedModelBatches");
+
+    // Frames 2 & 3: Fully culled for two consecutive frames; assert zero stale submissions.
+    cache.updateFrame(awayCam1.mats.viewProjection, awayCam1.pose.eye, &hiddenFog);
+    checkFullyCulled("11: hidden frame 1 emits no stale submissions");
+
+    cache.updateFrame(awayCam2.mats.viewProjection, awayCam2.pose.eye, &hiddenFog);
+    checkFullyCulled("11: hidden frame 2 emits no stale submissions");
+
+    // Frame 4: Same visible set returns after 2 hidden frames -> reuse all compacted static buckets.
+    cache.updateFrame(returnCam.mats.viewProjection, returnCam.pose.eye, &returnFog);
+    const pp::PlacedModelFrameCullStats sReturn = cache.lastFrameStats();
+    check(sReturn.visibleStaticChunks == 6u &&
+              sReturn.culledStaticChunks == 0u &&
+              sReturn.activeStaticBuckets == 2u &&
+              sReturn.activeStaticDrawBatches == 3u &&
+              sReturn.reusedStaticBuckets == 2u &&
+              sReturn.rebuiltStaticBuckets == 0u &&
+              sReturn.copiedStaticVerticesThisFrame == 0u &&
+              sReturn.copiedStaticIndicesThisFrame == 0u &&
+              sReturn.visibleStaticVertices == 24u &&
+              sReturn.visibleStaticTriangles == 12u,
+          "11: returning to same visible set after 2 hidden frames reuses all static buckets without rebuild");
+    const std::vector<pp::PlacedModelBatch> returned = snapshotVisibleBatches();
+    checkExactBatchGeometry(returned, baseline, returnCam.mats.viewProjection, returnFog,
+                            "11: returned geometry matches pre-hidden snapshot bit-for-bit with fresh VP/fog");
+
+    // Frame 5 -> Frame 6: Hidden again, then changed subset for both buckets must rebuild
+    // (including shrinking Bucket 0 from 2 split draw batches down to 1).
+    cache.updateFrame(awayCam1.mats.viewProjection, awayCam1.pose.eye, &hiddenFog);
+    checkFullyCulled("11: hidden frame before subset change emits no stale submissions");
+
+    pp::PlacedModelScene subsetRefScene{};
+    subsetRefScene.batches = {scene.batches[0], scene.batches[1], scene.batches[4]};
+    const pp::PlacedModelScene subsetRef =
+        pp::mergeStaticPlacedModelBatches(subsetRefScene, kMaxVerts);
+    check(subsetRef.batches.size() == 2u, "11: subset reference compacts into 2 draw batches");
+
+    cache.updateFrame(subsetCam.mats.viewProjection, subsetCam.pose.eye, &subsetFog);
+    const pp::PlacedModelFrameCullStats sSubset = cache.lastFrameStats();
+    check(sSubset.visibleStaticChunks == 3u &&
+              sSubset.culledStaticChunks == 3u &&
+              sSubset.activeStaticBuckets == 2u &&
+              sSubset.activeStaticDrawBatches == 2u &&
+              sSubset.rebuiltStaticBuckets == 2u &&
+              sSubset.reusedStaticBuckets == 0u &&
+              sSubset.copiedStaticVerticesThisFrame == 12u &&
+              sSubset.copiedStaticIndicesThisFrame == 18u &&
+              sSubset.visibleStaticVertices == 12u &&
+              sSubset.visibleStaticTriangles == 6u,
+          "11: changed subset after hidden rebuilds both buckets and drops stale split slot");
+    const std::vector<pp::PlacedModelBatch> subsetEmitted = snapshotVisibleBatches();
+    checkExactBatchGeometry(subsetEmitted, subsetRef.batches, subsetCam.mats.viewProjection,
+                            subsetFog, "11: rebuilt subset geometry matches reference bit-for-bit");
+
+    // Frame 7 -> Frame 8: Hidden again, then Bucket 0 returns with unchanged subset {0,1} (reuses)
+    // while Bucket 1 returns with changed subset {4,5} (must rebuild).
+    cache.updateFrame(awayCam2.mats.viewProjection, awayCam2.pose.eye, &hiddenFog);
+    checkFullyCulled("11: hidden frame before mixed return emits no stale submissions");
+
+    pp::PlacedModelScene mixedRefScene{};
+    mixedRefScene.batches = {scene.batches[0], scene.batches[1], scene.batches[4], scene.batches[5]};
+    const pp::PlacedModelScene mixedRef =
+        pp::mergeStaticPlacedModelBatches(mixedRefScene, kMaxVerts);
+    check(mixedRef.batches.size() == 2u, "11: mixed reference compacts into 2 draw batches");
+
+    cache.updateFrame(mixedCam.mats.viewProjection, mixedCam.pose.eye, &returnFog);
+    const pp::PlacedModelFrameCullStats sMixed = cache.lastFrameStats();
+    check(sMixed.visibleStaticChunks == 4u &&
+              sMixed.culledStaticChunks == 2u &&
+              sMixed.activeStaticBuckets == 2u &&
+              sMixed.activeStaticDrawBatches == 2u &&
+              sMixed.reusedStaticBuckets == 1u &&
+              sMixed.rebuiltStaticBuckets == 1u &&
+              sMixed.copiedStaticVerticesThisFrame == 8u &&
+              sMixed.copiedStaticIndicesThisFrame == 12u &&
+              sMixed.visibleStaticVertices == 16u &&
+              sMixed.visibleStaticTriangles == 8u,
+          "11: after hidden, unchanged bucket reuses while changed bucket rebuilds");
+    const std::vector<pp::PlacedModelBatch> mixedEmitted = snapshotVisibleBatches();
+    checkExactBatchGeometry(mixedEmitted, mixedRef.batches, mixedCam.mats.viewProjection,
+                            returnFog, "11: mixed reuse/rebuild geometry matches reference bit-for-bit");
+}
+
 } // namespace
 
 int main() {
@@ -2035,6 +2292,7 @@ int main() {
         testVisibilityCacheCullingZeroCopyReuseAndFrameZeroEquivalence();
         testVisibilityCacheOverflowSplittingAndValidation();
         testVisibilityCacheFogReuseNonFiniteVerticesAndOrder();
+        testVisibilityCacheHiddenBucketReuseAndSubsetRebuild();
         std::cout << "placed_models_tests: ALL PASSED\n";
         return 0;
     } catch (const std::exception& ex) {
