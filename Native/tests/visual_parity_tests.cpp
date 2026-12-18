@@ -626,6 +626,80 @@ void testWaterAndAnimationsSynthetic() {
           "VisualRig materialSortKey returns matching bucket");
     check(std::string_view(pp::visuals::materialSortBucketName(pp::visuals::MaterialSortBucket::Overlay)) == "Overlay",
           "materialSortBucketName returns Overlay");
+
+    // Verify Hurt default duration reconciled with quetzalcoatlus.SSM (1.60s / 16k).
+    const auto hurtSpec = pp::visuals::defaultDinoClipSpec(pp::visuals::DinoAnimState::Hurt);
+    check(approx(hurtSpec.durationSec, 1.60f) && hurtSpec.keyCount == 16 && !hurtSpec.looping,
+          "default DinoAnimState::Hurt matches quetzalcoatlus.SSM 1.60s/16k");
+
+    // Verify non-breaking DinoAuxClipKind classification and extraction.
+    check(pp::visuals::detail::classifyDinoAuxClipName("dead") == pp::visuals::DinoAuxClipKind::DeadPose &&
+              pp::visuals::detail::classifyDinoAuxClipName("Graze") == pp::visuals::DinoAuxClipKind::Graze &&
+              pp::visuals::detail::classifyDinoAuxClipName("Fly") == pp::visuals::DinoAuxClipKind::Fly &&
+              pp::visuals::detail::classifyDinoAuxClipName("Glide") == pp::visuals::DinoAuxClipKind::Glide &&
+              pp::visuals::detail::classifyDinoAuxClipName("Fall") == pp::visuals::DinoAuxClipKind::Fall &&
+              !pp::visuals::detail::classifyDinoAuxClipName("hump").has_value() &&
+              !pp::visuals::detail::classifyDinoAuxClipName("walk").has_value(),
+          "classifyDinoAuxClipName maps secondary species clips cleanly");
+    check(pp::visuals::dinoAuxClipKey(pp::visuals::DinoAuxClipKind::DeadPose) == "dead_pose" &&
+              pp::visuals::dinoAuxClipKey(pp::visuals::DinoAuxClipKind::Graze) == "graze" &&
+              pp::visuals::dinoAuxClipKey(pp::visuals::DinoAuxClipKind::Fly) == "fly" &&
+              pp::visuals::dinoAuxClipKey(pp::visuals::DinoAuxClipKind::Glide) == "glide" &&
+              pp::visuals::dinoAuxClipKey(pp::visuals::DinoAuxClipKind::Fall) == "fall",
+          "dinoAuxClipKey returns stable labels");
+
+    const std::vector<pp::Clip> auxClips{
+        {"die",   {0, 1}, {1.4f, 1.4f}, {0, 0}},
+        {"dead",  {0},    {0.1f},       {0, 0}},
+        {"graze", {0, 1}, {2.0f, 1.5f}, {0, 0}},
+        {"fly",   {0, 1}, {0.5f, 0.5f}, {0, 0}},
+        {"glide", {0, 1}, {1.0f, 1.0f}, {0, 0}},
+        {"fall",  {0, 1}, {0.75f, 0.75f}, {0, 0}},
+        {"hump",  {0, 1}, {1.2f, 1.25f}, {0, 0}},
+    };
+    const auto primaryAuxTable = pp::visuals::buildDinoClipTableFromClips(auxClips);
+    check(primaryAuxTable.matchedCount == 1 && primaryAuxTable.hasSsmClip(pp::visuals::DinoAnimState::Death) &&
+              approx(primaryAuxTable.get(pp::visuals::DinoAnimState::Death).durationSec, 2.8f),
+          "die claims Death before dead pose");
+    const auto extractedAux = pp::visuals::extractDinoAuxClips(auxClips, &primaryAuxTable);
+    check(extractedAux.size() == 5 &&
+              extractedAux[0].kind == pp::visuals::DinoAuxClipKind::DeadPose &&
+              extractedAux[1].kind == pp::visuals::DinoAuxClipKind::Graze &&
+              extractedAux[2].kind == pp::visuals::DinoAuxClipKind::Fly &&
+              extractedAux[3].kind == pp::visuals::DinoAuxClipKind::Glide &&
+              extractedAux[4].kind == pp::visuals::DinoAuxClipKind::Fall,
+          "extractDinoAuxClips captures dead/graze/fly/glide/fall without disturbing primary table");
+
+    // Verify AnimPlaybackBridge explicit event-logging wrappers.
+    pp::visuals::AnimPlaybackBridge cmdBridge{};
+    check(cmdBridge.transitionDino(pp::visuals::DinoAnimState::Walk), "transitionDino Walk succeeds");
+    check(!cmdBridge.transitionDino(pp::visuals::DinoAnimState::Walk), "duplicate transitionDino Walk rejected");
+    check(cmdBridge.fireWeapon(), "fireWeapon succeeds from Idle");
+    check(cmdBridge.reloadWeapon(), "reloadWeapon queues during Fire");
+    check(cmdBridge.events.size() == 2 &&
+              cmdBridge.events[0].source == pp::visuals::AnimEventSource::Dino &&
+              cmdBridge.events[0].kind == pp::visuals::AnimEventKind::StateChanged &&
+              cmdBridge.events[0].key == "Animwalk" &&
+              cmdBridge.events[1].source == pp::visuals::AnimEventSource::Weapon &&
+              cmdBridge.events[1].kind == pp::visuals::AnimEventKind::StateChanged &&
+              cmdBridge.events[1].key == "Anim_Fire",
+          "bridge wrappers emit immediate StateChanged events and defer queued reload");
+    cmdBridge.step(0.65f); // completes Fire -> enters Open2Load
+    check(cmdBridge.weapon.current == pp::visuals::WeaponAnimState::Open2Load,
+          "queued reload enters Open2Load after Fire completes");
+    check(cmdBridge.transitionDino(pp::visuals::DinoAnimState::Death), "transitionDino Death succeeds");
+    check(!cmdBridge.transitionDino(pp::visuals::DinoAnimState::Idle), "transitionDino out of Death rejected");
+    check(cmdBridge.lowerWeapon(), "lowerWeapon succeeds");
+    check(cmdBridge.raiseWeapon(), "raiseWeapon succeeds");
+    bool cmdMonotonic = true;
+    for (std::size_t i = 1; i < cmdBridge.events.size(); ++i) {
+        if (cmdBridge.events[i].timeSec < cmdBridge.events[i - 1].timeSec) {
+            cmdMonotonic = false;
+            break;
+        }
+    }
+    check(cmdMonotonic && cmdBridge.events.size() >= 7,
+          "bridge wrapper event log remains monotonic and complete");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
@@ -826,6 +900,7 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
     std::size_t totalClips = 0;
     std::size_t totalMatchedDinoStates = 0;
     std::size_t totalMatchedWeaponStates = 0;
+    std::size_t totalAuxDinoClips = 0;
     std::cout << "Corpus SSM clip timings:\n";
     for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
         if (!entry.is_regular_file()) {
@@ -877,17 +952,32 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
                                       << "(" << table.specs[i].keyCount << "k)";
                         }
                     }
-                    // Audit any clips not mapped to a DinoAnimState.
+                    // Audit auxiliary & unmapped clips not claimed by a primary DinoAnimState.
+                    const auto auxEntries = pp::visuals::extractDinoAuxClipsFromModel(m, &table);
+                    totalAuxDinoClips += auxEntries.size();
+                    for (const auto& aux : auxEntries) {
+                        std::cout << " [aux:" << pp::visuals::dinoAuxClipKey(aux.kind)
+                                  << ":" << aux.timing.name << "=" << aux.timing.totalDurationSec
+                                  << "s/" << aux.timing.keyCount << "k]";
+                    }
                     const auto timings = pp::visuals::extractSsmClipTimings(m);
                     for (const auto& t : timings) {
-                        bool isMapped = false;
+                        bool isAccounted = false;
                         for (std::size_t i = 0; i < 9; ++i) {
                             if (table.fromSsm[i] && table.sourceClipNames[i] == t.name) {
-                                isMapped = true;
+                                isAccounted = true;
                                 break;
                             }
                         }
-                        if (!isMapped) {
+                        if (!isAccounted) {
+                            for (const auto& aux : auxEntries) {
+                                if (aux.timing.name == t.name) {
+                                    isAccounted = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!isAccounted) {
                             std::cout << " [unmapped:" << t.name << "=" << t.totalDurationSec
                                       << "s/" << t.keyCount << "k]";
                         }
@@ -902,10 +992,12 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
     }
     check(parsedModels > 0, "parsed at least one corpus .ssm model");
     check(totalClips > 0, "extracted at least one .ssm clip from corpus");
-    check(totalMatchedDinoStates > 0, "matched at least one DinoAnimState from corpus .ssm");
+    check(totalMatchedDinoStates == 61, "preserved 61 matched DinoAnimState clips from corpus .ssm");
+    check(totalAuxDinoClips >= 10, "classified secondary dino clips (dead/graze/fly/glide/fall)");
     check(totalMatchedWeaponStates >= 20, "matched stock v_*.ssm weapon states from corpus");
     std::cout << "  total_ssm=" << parsedModels << " total_clips=" << totalClips
               << " total_matched_dino_states=" << totalMatchedDinoStates
+              << " total_aux_dino_clips=" << totalAuxDinoClips
               << " total_matched_weapon_states=" << totalMatchedWeaponStates << "\n";
 }
 

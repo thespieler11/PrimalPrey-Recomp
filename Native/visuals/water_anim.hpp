@@ -287,15 +287,16 @@ inline constexpr std::size_t dinoAnimStateIndex(DinoAnimState state) noexcept {
 }
 
 constexpr DinoAnimClipSpec defaultDinoClipSpec(DinoAnimState state) noexcept {
-    // Durations grounded in corpus .ssm medians (gastonia, triceratops, troodon, t_rex, utahraptor).
-    // Blend-in durations remain placeholders pending original binary parity.
+    // Durations grounded in corpus .ssm medians (gastonia, triceratops, troodon, t_rex, utahraptor);
+    // Hurt is grounded in quetzalcoatlus.SSM (1.60s / 16k), the only corpus dino with an Animhurt clip.
+    // Blend-in durations and Sleep duration remain placeholders pending original binary parity.
     switch (state) {
         case DinoAnimState::Idle:    return {3.00f, 0.20f, true};
         case DinoAnimState::Walk:    return {1.76f, 0.15f, true};
         case DinoAnimState::Run:     return {0.88f, 0.12f, true};
         case DinoAnimState::Roar:    return {4.00f, 0.15f, false};
         case DinoAnimState::Attack:  return {1.65f, 0.10f, false};
-        case DinoAnimState::Hurt:    return {0.50f, 0.08f, false}; // PLACEHOLDER: pending original binary parity
+        case DinoAnimState::Hurt:    return {1.60f, 0.08f, false, 16};
         case DinoAnimState::Stunned: return {3.00f, 0.15f, true};
         case DinoAnimState::Sleep:   return {3.00f, 0.35f, true};  // PLACEHOLDER: pending original binary parity
         case DinoAnimState::Death:   return {2.80f, 0.10f, false};
@@ -391,6 +392,95 @@ inline DinoAnimClipTable buildDinoClipTableFromClips(const std::vector<Clip>& cl
 
 inline DinoAnimClipTable buildDinoClipTableFromModel(const Model& model) {
     return buildDinoClipTableFromClips(model.clips);
+}
+
+// Secondary / species-specific dinosaur clip kinds observed across the 9 corpus
+// dinosaur .ssm models without altering the 9-state DinoAnimState enum:
+//   - DeadPose: resting corpse pose ("dead" ~0.1s/1k when "die" already claims Death)
+//   - Graze:    herbivore feeding/grazing loop ("graze" ~3.3s-4.5s)
+//   - Fly:      pterosaur flapping loop ("fly" ~1.0s)
+//   - Glide:    pterosaur soaring loop ("glide" ~2.0s)
+//   - Fall:     pterosaur falling clip ("fall" ~1.5s)
+enum class DinoAuxClipKind : std::uint8_t {
+    DeadPose = 0,
+    Graze = 1,
+    Fly = 2,
+    Glide = 3,
+    Fall = 4,
+};
+
+constexpr std::string_view dinoAuxClipKey(DinoAuxClipKind kind) noexcept {
+    switch (kind) {
+        case DinoAuxClipKind::DeadPose: return "dead_pose";
+        case DinoAuxClipKind::Graze:    return "graze";
+        case DinoAuxClipKind::Fly:      return "fly";
+        case DinoAuxClipKind::Glide:    return "glide";
+        case DinoAuxClipKind::Fall:     return "fall";
+    }
+    return "dead_pose";
+}
+
+namespace detail {
+
+inline std::optional<DinoAuxClipKind> classifyDinoAuxClipName(std::string_view rawName) {
+    const std::string low = toLowerAscii(rawName);
+    if (low == "dead" || low.find("deadpose") != std::string::npos || low.find("dead_pose") != std::string::npos) {
+        return DinoAuxClipKind::DeadPose;
+    }
+    if (low.find("graze") != std::string::npos) {
+        return DinoAuxClipKind::Graze;
+    }
+    if (low.find("glide") != std::string::npos) {
+        return DinoAuxClipKind::Glide;
+    }
+    if (low.find("fly") != std::string::npos) {
+        return DinoAuxClipKind::Fly;
+    }
+    if (low.find("fall") != std::string::npos) {
+        return DinoAuxClipKind::Fall;
+    }
+    return std::nullopt;
+}
+
+} // namespace detail
+
+struct DinoAuxClipEntry {
+    DinoAuxClipKind kind = DinoAuxClipKind::DeadPose;
+    SsmClipTiming timing{};
+};
+
+// Extracts secondary/species-specific dinosaur clips that were NOT already claimed
+// by buildDinoClipTableFromClips().
+inline std::vector<DinoAuxClipEntry> extractDinoAuxClips(const std::vector<Clip>& clips,
+                                                         const DinoAnimClipTable* primaryTable = nullptr) {
+    DinoAnimClipTable localTable{};
+    const DinoAnimClipTable& table = primaryTable ? *primaryTable : (localTable = buildDinoClipTableFromClips(clips));
+    const auto timings = extractClipTimings(clips);
+    std::vector<DinoAuxClipEntry> out;
+    for (const auto& t : timings) {
+        if (t.totalDurationSec <= 0.0f) {
+            continue;
+        }
+        bool claimedByPrimary = false;
+        for (std::size_t i = 0; i < 9; ++i) {
+            if (table.fromSsm[i] && table.sourceClipNames[i] == t.name) {
+                claimedByPrimary = true;
+                break;
+            }
+        }
+        if (claimedByPrimary) {
+            continue;
+        }
+        if (const auto aux = detail::classifyDinoAuxClipName(t.name); aux.has_value()) {
+            out.push_back(DinoAuxClipEntry{*aux, t});
+        }
+    }
+    return out;
+}
+
+inline std::vector<DinoAuxClipEntry> extractDinoAuxClipsFromModel(const Model& model,
+                                                                  const DinoAnimClipTable* primaryTable = nullptr) {
+    return extractDinoAuxClips(model.clips, primaryTable);
 }
 
 struct DinoAnimMachine {
@@ -854,6 +944,94 @@ struct AnimPlaybackBridge {
         weapon.reset(weaponInit);
         events.clear();
         elapsedSec = 0.0f;
+    }
+
+    // Event-logging wrappers for caller-initiated state transitions so events
+    // capture both explicit commands and automatic one-shot completions.
+    bool transitionDino(DinoAnimState next) {
+        const DinoAnimState before = dino.current;
+        if (!dino.transitionTo(next)) {
+            return false;
+        }
+        events.push_back(AnimEvent{
+            AnimEventSource::Dino,
+            AnimEventKind::StateChanged,
+            dinoAnimKey(dino.current),
+            static_cast<std::uint8_t>(before),
+            static_cast<std::uint8_t>(dino.current),
+            elapsedSec,
+        });
+        return true;
+    }
+
+    bool fireWeapon() {
+        const WeaponAnimState before = weapon.current;
+        if (!weapon.triggerFire()) {
+            return false;
+        }
+        if (weapon.current != before) {
+            events.push_back(AnimEvent{
+                AnimEventSource::Weapon,
+                AnimEventKind::StateChanged,
+                weaponAnimKey(weapon.current),
+                static_cast<std::uint8_t>(before),
+                static_cast<std::uint8_t>(weapon.current),
+                elapsedSec,
+            });
+        }
+        return true;
+    }
+
+    bool reloadWeapon() {
+        const WeaponAnimState before = weapon.current;
+        if (!weapon.triggerReload()) {
+            return false;
+        }
+        // Only emit immediately when entering Open2Load; if queued during Fire,
+        // step() emits StateChanged when Fire finishes.
+        if (weapon.current != before) {
+            events.push_back(AnimEvent{
+                AnimEventSource::Weapon,
+                AnimEventKind::StateChanged,
+                weaponAnimKey(weapon.current),
+                static_cast<std::uint8_t>(before),
+                static_cast<std::uint8_t>(weapon.current),
+                elapsedSec,
+            });
+        }
+        return true;
+    }
+
+    bool raiseWeapon() {
+        const WeaponAnimState before = weapon.current;
+        if (!weapon.triggerRaise()) {
+            return false;
+        }
+        events.push_back(AnimEvent{
+            AnimEventSource::Weapon,
+            AnimEventKind::StateChanged,
+            weaponAnimKey(weapon.current),
+            static_cast<std::uint8_t>(before),
+            static_cast<std::uint8_t>(weapon.current),
+            elapsedSec,
+        });
+        return true;
+    }
+
+    bool lowerWeapon() {
+        const WeaponAnimState before = weapon.current;
+        if (!weapon.triggerLower()) {
+            return false;
+        }
+        events.push_back(AnimEvent{
+            AnimEventSource::Weapon,
+            AnimEventKind::StateChanged,
+            weaponAnimKey(weapon.current),
+            static_cast<std::uint8_t>(before),
+            static_cast<std::uint8_t>(weapon.current),
+            elapsedSec,
+        });
+        return true;
     }
 
     AnimPlaybackSnapshot snapshot() const noexcept {
