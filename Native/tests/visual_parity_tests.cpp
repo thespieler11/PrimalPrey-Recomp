@@ -3602,6 +3602,24 @@ void testCorpusDinosaursProfilesAndModels(const std::filesystem::path& sssRoot,
                   table.hasSsmClip(DinoAnimState::Walk) &&
                   table.hasSsmClip(DinoAnimState::Death),
               "corpus t_rex.ssm binds Sleep/Walk/Death via Dinosaurs.sss profile");
+
+        // Verify AnimPlaybackBridge emits DeathDrop when stepping corpus TRex Death clip.
+        AnimPlaybackBridge bridge{};
+        bridge.attachDinoProfile(trex, &table);
+        bridge.transitionDino(DinoAnimState::Death);
+        const float deathDur = table.get(DinoAnimState::Death).durationSec;
+        const int steps = static_cast<int>(std::ceil(deathDur / 0.1f)) + 2;
+        bool sawDeathDrop = false;
+        for (int i = 0; i < steps; ++i) {
+            bridge.step(0.1f);
+        }
+        for (const auto& ev : bridge.dinoTriggeredEvents) {
+            if (ev.kind == DinoTriggeredEvent::Kind::DeathDrop) {
+                sawDeathDrop = true;
+            }
+        }
+        check(sawDeathDrop || trex->deathDropSoundDelaySec > deathDur,
+              "corpus TRex AnimPlaybackBridge emits DeathDrop when within clip duration");
     }
 
     const auto quetzPath = findModelCaseInsensitive("quetzalcoatlus");
@@ -3614,6 +3632,94 @@ void testCorpusDinosaursProfilesAndModels(const std::filesystem::path& sssRoot,
                   table.hasSsmClip(DinoAnimState::Hurt),
               "corpus quetzalcoatlus.ssm binds fly/glide/hit via Dinosaurs.sss profile");
     }
+}
+
+void testAnimPlaybackBridgeProfileEventsSynthetic() {
+    using namespace pp::visuals;
+
+    DinoAnimProfile profile{};
+    profile.speciesName = "TRex";
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Idle)] = "stand";
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Walk)] = "walk";
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Attack)] = "attack";
+    profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Death)] = "death";
+    profile.deathDropSoundDelaySec = 1.25f;
+    profile.stepFrames.push_back(DinoStepFrameEvent{"StepFrame00", "walk", 5, 1.0f, 0.0f});
+    profile.stepFrames.push_back(DinoStepFrameEvent{"StepFrame01", "walk", 10, 1.0f, 0.0f});
+    profile.stepFrames.push_back(DinoStepFrameEvent{"StepFrame02", "attack", 10, 1.0f, 0.0f});
+
+    DinoAnimClipTable table{};
+    auto setSpec = [&](DinoAnimState st, float dur, std::size_t keys, bool loop) {
+        auto& sp = table.specs[dinoAnimStateIndex(st)];
+        sp.durationSec = dur;
+        sp.keyCount = keys;
+        sp.looping = loop;
+        table.fromSsm[dinoAnimStateIndex(st)] = true;
+    };
+    setSpec(DinoAnimState::Walk, 2.0f, 10, true);     // frame 5 @ 1.0s, frame 10 @ 2.0s
+    setSpec(DinoAnimState::Attack, 1.0f, 10, false);  // frame 10 @ 1.0s (end of one-shot)
+    setSpec(DinoAnimState::Death, 2.0f, 20, false);   // death drop @ 1.25s
+
+    // Backwards compatibility: without profile, no triggered events are emitted.
+    AnimPlaybackBridge noProfile{};
+    noProfile.dino.setClipTable(&table);
+    noProfile.transitionDino(DinoAnimState::Walk);
+    noProfile.step(1.2f);
+    check(noProfile.dinoTriggeredEvents.empty() && noProfile.snapshot().dinoTriggeredCountThisStep == 0,
+          "AnimPlaybackBridge emits no step-frame events when dinoProfile is null");
+
+    // With profile attached: Walk emits step-frame 5 and wrap-around step-frame 10.
+    AnimPlaybackBridge bridge{};
+    bridge.attachDinoProfile(&profile, &table);
+    bridge.transitionDino(DinoAnimState::Walk);
+    bridge.step(1.1f); // crosses frame 5 (1.0s)
+    check(bridge.snapshot().dinoTriggeredCountThisStep == 1 &&
+              bridge.dinoTriggeredEvents.size() == 1 &&
+              bridge.dinoTriggeredEvents[0].kind == DinoTriggeredEvent::Kind::StepFrame &&
+              bridge.dinoTriggeredEvents[0].frameIndex == 5,
+          "AnimPlaybackBridge emits walk StepFrame 5");
+
+    bridge.step(1.0f); // 1.1 -> 2.1 wraps to 0.1, crossing frame 10 (2.0s)
+    check(bridge.dino.wrappedLoopThisStep &&
+              bridge.snapshot().dinoTriggeredCountThisStep == 1 &&
+              bridge.dinoTriggeredEvents.size() == 2 &&
+              bridge.dinoTriggeredEvents[1].frameIndex == 10,
+          "AnimPlaybackBridge emits walk StepFrame 10 on loop wrap-around");
+
+    // Non-terminal one-shot Attack: emits StepFrame 10 at exact end before returning to Idle.
+    bridge.transitionDino(DinoAnimState::Attack);
+    bridge.step(1.1f);
+    check(bridge.dino.current == DinoAnimState::Idle &&
+              bridge.dinoTriggeredEvents.size() == 3 &&
+              bridge.dinoTriggeredEvents[2].state == DinoAnimState::Attack &&
+              bridge.dinoTriggeredEvents[2].frameIndex == 10,
+          "AnimPlaybackBridge emits end-of-one-shot StepFrame on Attack completion");
+
+    // Terminal Death: emits DeathDrop at 1.25s.
+    bridge.transitionDino(DinoAnimState::Death);
+    bridge.step(1.0f);
+    check(bridge.snapshot().dinoTriggeredCountThisStep == 0,
+          "AnimPlaybackBridge does not emit DeathDrop before DeathDropSoundDelay");
+    bridge.step(0.5f);
+    check(bridge.snapshot().dinoTriggeredCountThisStep == 1 &&
+              bridge.dinoTriggeredEvents.size() == 4 &&
+              bridge.dinoTriggeredEvents[3].kind == DinoTriggeredEvent::Kind::DeathDrop &&
+              approx(bridge.dinoTriggeredEvents[3].eventTimeSec, 1.25f),
+          "AnimPlaybackBridge emits DeathDrop event when crossing DeathDropSoundDelay");
+
+    bool sawAnimEventStepFrame = false;
+    bool sawAnimEventDeathDrop = false;
+    for (const auto& ev : bridge.events) {
+        if (ev.kind == AnimEventKind::StepFrame) sawAnimEventStepFrame = true;
+        if (ev.kind == AnimEventKind::DeathDrop) sawAnimEventDeathDrop = true;
+    }
+    check(sawAnimEventStepFrame && sawAnimEventDeathDrop,
+          "AnimPlaybackBridge mirrors StepFrame and DeathDrop into main AnimEvent log");
+
+    bridge.reset();
+    check(bridge.dinoTriggeredEvents.empty() && bridge.events.empty() &&
+              bridge.snapshot().dinoTriggeredCountThisStep == 0,
+          "AnimPlaybackBridge reset() clears dinoTriggeredEvents and AnimEvent log");
 }
 
 } // namespace
@@ -3674,6 +3780,7 @@ int main(int argc, char** argv) {
         testFullSceneStormSequenceSynthetic();
         testCelestialAndParticleBoxSynthetic();
         testDinosaursProfileAndEventsSynthetic();
+        testAnimPlaybackBridgeProfileEventsSynthetic();
     }
 
     if (g_failures != 0) {

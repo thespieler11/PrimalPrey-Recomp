@@ -913,6 +913,7 @@ struct DinoAnimMachine {
     float blendDurationSec = 0.0f;
     bool finishedOneShot = false;
     bool completedEventThisStep = false;
+    bool wrappedLoopThisStep = false;
     const DinoAnimClipTable* clipTable = nullptr;
 
     void setClipTable(const DinoAnimClipTable* table) noexcept {
@@ -964,6 +965,7 @@ struct DinoAnimMachine {
         blendDurationSec = currentSpec(next).blendInSec;
         finishedOneShot = false;
         completedEventThisStep = false;
+        wrappedLoopThisStep = false;
         return true;
     }
 
@@ -975,10 +977,12 @@ struct DinoAnimMachine {
         blendDurationSec = 0.0f;
         finishedOneShot = false;
         completedEventThisStep = false;
+        wrappedLoopThisStep = false;
     }
 
     void step(float dtSec, float speedScale = 1.0f) noexcept {
         completedEventThisStep = false;
+        wrappedLoopThisStep = false;
         const float dt = std::max(0.0f, dtSec) * std::max(0.0f, speedScale);
         if (blendDurationSec > 0.0f && blendElapsedSec < blendDurationSec) {
             blendElapsedSec = std::min(blendDurationSec, blendElapsedSec + dt);
@@ -986,9 +990,13 @@ struct DinoAnimMachine {
 
         const auto& spec = currentSpec(current);
         if (spec.looping) {
-            clipTimeSec = (spec.durationSec > 0.0f)
-                ? std::fmod(clipTimeSec + dt, spec.durationSec)
-                : 0.0f;
+            if (spec.durationSec > 0.0f) {
+                const float nextTime = clipTimeSec + dt;
+                wrappedLoopThisStep = (nextTime >= spec.durationSec);
+                clipTimeSec = std::fmod(nextTime, spec.durationSec);
+            } else {
+                clipTimeSec = 0.0f;
+            }
             return;
         }
 
@@ -1322,6 +1330,8 @@ enum class AnimEventSource : std::uint8_t {
 enum class AnimEventKind : std::uint8_t {
     StateChanged = 0,
     OneShotCompleted = 1,
+    StepFrame = 2,
+    DeathDrop = 3,
 };
 
 struct AnimEvent {
@@ -1339,6 +1349,7 @@ struct AnimPlaybackSnapshot {
     float dinoNormalizedTime = 0.0f;
     float dinoBlendWeight = 1.0f;
     bool dinoTerminalDeath = false;
+    std::uint32_t dinoTriggeredCountThisStep = 0;
 
     WeaponAnimState weaponState = WeaponAnimState::Idle;
     std::string_view weaponKey = weaponAnimKey(WeaponAnimState::Idle);
@@ -1353,11 +1364,28 @@ struct AnimPlaybackSnapshot {
 struct AnimPlaybackBridge {
     DinoAnimMachine dino{};
     WeaponAnimMachine weapon{};
+    const DinoAnimProfile* dinoProfile = nullptr;
     std::vector<AnimEvent> events{};
+    std::vector<DinoTriggeredEvent> dinoTriggeredEvents{};
+    std::uint32_t dinoTriggeredCountThisStep = 0;
     float elapsedSec = 0.0f;
+
+    void setDinoProfile(const DinoAnimProfile* profile) noexcept {
+        dinoProfile = profile;
+    }
+
+    void attachDinoProfile(const DinoAnimProfile* profile,
+                           const DinoAnimClipTable* table = nullptr) noexcept {
+        dinoProfile = profile;
+        if (table != nullptr) {
+            dino.setClipTable(table);
+        }
+    }
 
     void clearEvents() noexcept {
         events.clear();
+        dinoTriggeredEvents.clear();
+        dinoTriggeredCountThisStep = 0;
     }
 
     void reset(DinoAnimState dinoInit = DinoAnimState::Idle,
@@ -1365,6 +1393,8 @@ struct AnimPlaybackBridge {
         dino.reset(dinoInit);
         weapon.reset(weaponInit);
         events.clear();
+        dinoTriggeredEvents.clear();
+        dinoTriggeredCountThisStep = 0;
         elapsedSec = 0.0f;
     }
 
@@ -1463,6 +1493,7 @@ struct AnimPlaybackBridge {
         s.dinoNormalizedTime = dino.normalizedTime();
         s.dinoBlendWeight = dino.blendWeight();
         s.dinoTerminalDeath = (dino.current == DinoAnimState::Death && dino.finishedOneShot);
+        s.dinoTriggeredCountThisStep = dinoTriggeredCountThisStep;
 
         s.weaponState = weapon.current;
         s.weaponKey = weaponAnimKey(weapon.current);
@@ -1475,9 +1506,38 @@ struct AnimPlaybackBridge {
     void step(float dtSec, float dinoSpeedScale = 1.0f) {
         const float dt = std::max(0.0f, dtSec);
         elapsedSec += dt;
+        dinoTriggeredCountThisStep = 0;
 
         const DinoAnimState dinoBefore = dino.current;
+        const float dinoPrevTime = dino.clipTimeSec;
+        const DinoAnimClipSpec dinoSpecBefore = dino.currentSpec(dinoBefore);
         dino.step(dt, dinoSpeedScale);
+        if (dinoProfile != nullptr) {
+            const bool stayedInState = (dino.current == dinoBefore);
+            const float evalEndSec = stayedInState ? dino.clipTimeSec : dinoSpecBefore.durationSec;
+            const bool wrapped = stayedInState && dino.wrappedLoopThisStep;
+            const bool shouldEval = stayedInState || dino.completedEventThisStep;
+            if (shouldEval) {
+                const auto triggered = evaluateDinoAnimEvents(
+                    *dinoProfile, dinoBefore, dinoSpecBefore, dinoPrevTime, evalEndSec, wrapped);
+                for (const auto& ev : triggered) {
+                    dinoTriggeredEvents.push_back(ev);
+                    events.push_back(AnimEvent{
+                        AnimEventSource::Dino,
+                        ev.kind == DinoTriggeredEvent::Kind::DeathDrop
+                            ? AnimEventKind::DeathDrop
+                            : AnimEventKind::StepFrame,
+                        ev.kind == DinoTriggeredEvent::Kind::DeathDrop
+                            ? std::string_view("DeathDropSoundDelay")
+                            : std::string_view("StepFrame"),
+                        static_cast<std::uint8_t>(ev.state),
+                        static_cast<std::uint8_t>(ev.state),
+                        elapsedSec,
+                    });
+                    ++dinoTriggeredCountThisStep;
+                }
+            }
+        }
         if (dino.completedEventThisStep) {
             events.push_back(AnimEvent{
                 AnimEventSource::Dino,
