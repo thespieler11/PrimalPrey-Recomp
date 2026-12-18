@@ -1,0 +1,848 @@
+#pragma once
+
+#include "core/bounds.hpp"
+#include "core/geometry.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace pp {
+
+// Original compact portable C++17 game mechanic for simulated first-person shots:
+//   - Swept segment nearest-hit intersection against moving actor AABBs
+//   - World occlusion distance cap (blocking hits at or beyond the world surface)
+//   - Owner actor exclusion and deterministic tie-breaking by ActorId
+//   - Abstract game health and nonlethal sleep vital-state machine
+//
+// Coordinate convention matches Native/core/geometry.hpp and Native/core/camera.hpp:
+//   3D points in caller world units; queries accept pp::Point origin/direction
+//   (directly compatible with pp::CameraPose::eye / lookDirection) and pp::Bounds AABBs.
+
+using ActorId = std::uint32_t;
+
+inline constexpr ActorId kInvalidActorId = 0xFFFFFFFFu;
+inline constexpr std::size_t kInvalidShotTargetIndex = static_cast<std::size_t>(-1);
+
+enum class ShotTraceStatus : std::uint8_t {
+    Ok = 0,
+    InvalidRay = 1,
+    InvalidParameters = 2,
+};
+
+enum class ShotHitKind : std::uint8_t {
+    None = 0,
+    World = 1,
+    Actor = 2,
+};
+
+enum class ActorVitalStatus : std::uint8_t {
+    Awake = 0,
+    Asleep = 1,
+    Defeated = 2,
+};
+
+enum class ShotEffectMode : std::uint8_t {
+    Damage = 0,   // Reduces health; transitions to Defeated when health reaches 0
+    Sleep = 1,    // Nonlethal buildup on sleepMeter; transitions to Asleep at sleepThreshold
+    Combined = 2, // Applies both health damage and sleep buildup (Defeated takes precedence)
+};
+
+struct ShotQuery {
+    Point origin{0.0f, 0.0f, 0.0f};
+    Point direction{0.0f, 0.0f, 1.0f};
+    float maxDistance = 100.0f;            // Full segment length over sweepDurationSeconds (>= 0)
+    float sweepDurationSeconds = 0.0f;     // Step duration for moving AABBs (0 = static hitscan)
+    ActorId ownerId = kInvalidActorId;     // Excluded from actor hits when != kInvalidActorId
+    bool hasWorldOcclusion = false;        // True if world geometry blocks the ray
+    float worldOcclusionDistance = 0.0f;   // Distance along ray to world surface (>= 0)
+    Point worldOcclusionNormal{0.0f, 0.0f, 0.0f}; // Optional outward normal of world surface
+};
+
+struct WorldOcclusionHit {
+    bool hit = false;
+    float distance = 0.0f;
+    Point normal{0.0f, 0.0f, 0.0f};
+};
+
+struct ShotActorTarget {
+    ActorId id = kInvalidActorId;
+    Bounds bounds{};                       // World-space AABB at start of step (u = 0)
+    Point velocity{0.0f, 0.0f, 0.0f};      // World units per second over sweepDurationSeconds
+    bool active = true;                    // Inactive targets are skipped
+};
+
+struct ShotTraceResult {
+    ShotTraceStatus status = ShotTraceStatus::Ok;
+    ShotHitKind hitKind = ShotHitKind::None;
+    ActorId hitActorId = kInvalidActorId;
+    std::size_t hitActorIndex = kInvalidShotTargetIndex;
+    float distance = 0.0f;                 // Distance traveled along unit ray direction
+    float fraction = 0.0f;                 // Normalized sweep parameter u in [0, 1]
+    float hitTimeSeconds = 0.0f;           // u * sweepDurationSeconds
+    Point hitPoint{0.0f, 0.0f, 0.0f};
+    Point hitNormal{0.0f, 0.0f, 0.0f};
+    bool startedInside = false;
+    bool occludedByWorld = false;
+    std::size_t testedActors = 0u;
+    std::size_t skippedOwnerActors = 0u;
+    std::size_t skippedInvalidActors = 0u;
+};
+
+struct ShotPayload {
+    ShotEffectMode mode = ShotEffectMode::Damage;
+    float healthDamage = 0.0f;             // Abstract game health reduction (>= 0)
+    float sleepDose = 0.0f;                // Abstract nonlethal sleep buildup (>= 0)
+    bool wakeOnDamage = false;             // If true, non-fatal health damage wakes an Asleep actor
+};
+
+struct ActorVitalState {
+    float maxHealth = 100.0f;
+    float health = 100.0f;
+    float sleepThreshold = 100.0f;         // Sleep meter required to enter Asleep (>= 0)
+    float sleepMeter = 0.0f;               // Current buildup in [0, sleepThreshold]
+    float sleepDecayPerSecond = 0.0f;      // Passive buildup decay while Awake (>= 0)
+    float sleepDurationSeconds = 10.0f;    // Auto-wake timer (> 0) or 0 for indefinite sleep
+    float sleepRemainingSeconds = 0.0f;    // Remaining auto-wake time while Asleep
+    bool immuneToDamage = false;
+    bool immuneToSleep = false;
+    ActorVitalStatus status = ActorVitalStatus::Awake;
+};
+
+struct ShotApplyResult {
+    bool affected = false;
+    ActorVitalStatus previousStatus = ActorVitalStatus::Awake;
+    ActorVitalStatus newStatus = ActorVitalStatus::Awake;
+    float damageApplied = 0.0f;
+    float sleepApplied = 0.0f;
+    bool transitionedToAsleep = false;
+    bool transitionedToDefeated = false;
+    bool wokeFromDamage = false;
+};
+
+struct ShotResolution {
+    ShotTraceResult trace{};
+    ShotApplyResult impact{};
+};
+
+namespace detail {
+namespace shot_trace {
+
+inline constexpr double kMinDirectionLengthSq = 1.0e-24;
+
+inline float normalizeZeroF(float value) noexcept {
+    return value == 0.0f ? 0.0f : value;
+}
+
+inline float safeNarrowF(double value) noexcept {
+    if (!std::isfinite(value)) {
+        return 0.0f;
+    }
+    constexpr double kMaxF = static_cast<double>((std::numeric_limits<float>::max)());
+    if (value > kMaxF) {
+        return (std::numeric_limits<float>::max)();
+    }
+    if (value < -kMaxF) {
+        return -(std::numeric_limits<float>::max)();
+    }
+    return normalizeZeroF(static_cast<float>(value));
+}
+
+inline bool isFinitePoint(Point p) noexcept {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+inline bool isValidBounds(const Bounds& b) noexcept {
+    return isFinitePoint(b.min) && isFinitePoint(b.max) &&
+           b.min.x <= b.max.x && b.min.y <= b.max.y && b.min.z <= b.max.z;
+}
+
+inline double sanitizeNonNegativeD(float value) noexcept {
+    const double d = static_cast<double>(value);
+    return (std::isfinite(d) && d > 0.0) ? d : 0.0;
+}
+
+inline double clampD(double value, double lo, double hi) noexcept {
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+inline bool tryNormalizeDirection(Point dir, double& ux, double& uy, double& uz) noexcept {
+    if (!isFinitePoint(dir)) {
+        return false;
+    }
+    const double dx = static_cast<double>(dir.x);
+    const double dy = static_cast<double>(dir.y);
+    const double dz = static_cast<double>(dir.z);
+    const double lenSq = dx * dx + dy * dy + dz * dz;
+    if (!std::isfinite(lenSq) || lenSq <= kMinDirectionLengthSq) {
+        return false;
+    }
+    const double len = std::sqrt(lenSq);
+    if (!std::isfinite(len) || len <= 0.0) {
+        return false;
+    }
+    ux = dx / len;
+    uy = dy / len;
+    uz = dz / len;
+    return std::isfinite(ux) && std::isfinite(uy) && std::isfinite(uz);
+}
+
+inline bool isValidEffectMode(ShotEffectMode mode) noexcept {
+    return mode == ShotEffectMode::Damage ||
+           mode == ShotEffectMode::Sleep ||
+           mode == ShotEffectMode::Combined;
+}
+
+struct SlabHit {
+    bool hit = false;
+    bool startedInside = false;
+    double uEnter = 0.0;
+    int enterAxis = -1;
+    double enterSign = 0.0;
+};
+
+// Exact swept point-vs-moving-AABB slab test in relative coordinates:
+//   P(u) in B(u)  <=>  P0 + u * (D_shot - D_actor) in [bMin, bMax], for u in [0, uMax].
+inline SlabHit intersectSweptAabb(const double p0[3],
+                                  const double dRel[3],
+                                  const double bMin[3],
+                                  const double bMax[3],
+                                  double uMax) noexcept {
+    SlabHit out{};
+    double tEnter = 0.0;
+    double tExit = uMax;
+    int enterAxis = -1;
+    double enterSign = 0.0;
+
+    for (int axis = 0; axis < 3; ++axis) {
+        const double d = dRel[axis];
+        if (d == 0.0) {
+            if (p0[axis] < bMin[axis] || p0[axis] > bMax[axis]) {
+                return out;
+            }
+            continue;
+        }
+
+        double t0 = (bMin[axis] - p0[axis]) / d;
+        double t1 = (bMax[axis] - p0[axis]) / d;
+        if (std::isnan(t0) || std::isnan(t1)) {
+            return out;
+        }
+
+        double axisSign = -1.0;
+        if (d < 0.0) {
+            const double tmp = t0;
+            t0 = t1;
+            t1 = tmp;
+            axisSign = 1.0;
+        }
+
+        if (t0 > tEnter) {
+            tEnter = t0;
+            enterAxis = axis;
+            enterSign = axisSign;
+        }
+        if (t1 < tExit) {
+            tExit = t1;
+        }
+        if (tEnter > tExit) {
+            return out;
+        }
+    }
+
+    out.hit = true;
+    out.startedInside = (enterAxis < 0);
+    out.uEnter = tEnter;
+    out.enterAxis = enterAxis;
+    out.enterSign = enterSign;
+    return out;
+}
+
+} // namespace shot_trace
+} // namespace detail
+
+// Builds a world-space AABB from center and non-negative half-extents.
+inline Bounds makeCenterHalfExtentsBounds(Point center, Point halfExtents) noexcept {
+    const double cx = std::isfinite(center.x) ? static_cast<double>(center.x) : 0.0;
+    const double cy = std::isfinite(center.y) ? static_cast<double>(center.y) : 0.0;
+    const double cz = std::isfinite(center.z) ? static_cast<double>(center.z) : 0.0;
+    const double hx = detail::shot_trace::sanitizeNonNegativeD(halfExtents.x);
+    const double hy = detail::shot_trace::sanitizeNonNegativeD(halfExtents.y);
+    const double hz = detail::shot_trace::sanitizeNonNegativeD(halfExtents.z);
+    Bounds b{};
+    b.min = Point{
+        detail::shot_trace::safeNarrowF(cx - hx),
+        detail::shot_trace::safeNarrowF(cy - hy),
+        detail::shot_trace::safeNarrowF(cz - hz),
+    };
+    b.max = Point{
+        detail::shot_trace::safeNarrowF(cx + hx),
+        detail::shot_trace::safeNarrowF(cy + hy),
+        detail::shot_trace::safeNarrowF(cz + hz),
+    };
+    return b;
+}
+
+// Translates and uniformly scales a model-space Bounds (e.g. from core/bounds.hpp) into world space.
+inline Bounds makeWorldBounds(Point position, const Bounds& localBounds, float scale = 1.0f) noexcept {
+    const double px = std::isfinite(position.x) ? static_cast<double>(position.x) : 0.0;
+    const double py = std::isfinite(position.y) ? static_cast<double>(position.y) : 0.0;
+    const double pz = std::isfinite(position.z) ? static_cast<double>(position.z) : 0.0;
+    const double s = std::isfinite(scale) ? static_cast<double>(scale) : 1.0;
+
+    auto axisRange = [](double pos, float loF, float hiF, double sc, float& outMin, float& outMax) noexcept {
+        const double a = pos + (std::isfinite(loF) ? static_cast<double>(loF) : 0.0) * sc;
+        const double b = pos + (std::isfinite(hiF) ? static_cast<double>(hiF) : 0.0) * sc;
+        const double lo = (a < b) ? a : b;
+        const double hi = (a < b) ? b : a;
+        outMin = detail::shot_trace::safeNarrowF(lo);
+        outMax = detail::shot_trace::safeNarrowF(hi);
+    };
+
+    Bounds out{};
+    axisRange(px, localBounds.min.x, localBounds.max.x, s, out.min.x, out.max.x);
+    axisRange(py, localBounds.min.y, localBounds.max.y, s, out.min.y, out.max.y);
+    axisRange(pz, localBounds.min.z, localBounds.max.z, s, out.min.z, out.max.z);
+    return out;
+}
+
+// Evaluates a moving actor's world-space AABB at elapsed time `elapsedSeconds`.
+inline Bounds actorBoundsAtTime(const ShotActorTarget& target, float elapsedSeconds) noexcept {
+    const double t = std::isfinite(elapsedSeconds) ? static_cast<double>(elapsedSeconds) : 0.0;
+    const double dx = std::isfinite(target.velocity.x) ? static_cast<double>(target.velocity.x) * t : 0.0;
+    const double dy = std::isfinite(target.velocity.y) ? static_cast<double>(target.velocity.y) * t : 0.0;
+    const double dz = std::isfinite(target.velocity.z) ? static_cast<double>(target.velocity.z) * t : 0.0;
+    Bounds out{};
+    out.min = Point{
+        detail::shot_trace::safeNarrowF(static_cast<double>(target.bounds.min.x) + dx),
+        detail::shot_trace::safeNarrowF(static_cast<double>(target.bounds.min.y) + dy),
+        detail::shot_trace::safeNarrowF(static_cast<double>(target.bounds.min.z) + dz),
+    };
+    out.max = Point{
+        detail::shot_trace::safeNarrowF(static_cast<double>(target.bounds.max.x) + dx),
+        detail::shot_trace::safeNarrowF(static_cast<double>(target.bounds.max.y) + dy),
+        detail::shot_trace::safeNarrowF(static_cast<double>(target.bounds.max.z) + dz),
+    };
+    return out;
+}
+
+// Builds a ShotQuery from an explicit ray (compatible with pp::CameraPose::eye / lookDirection).
+inline ShotQuery makeShotQueryFromRay(Point origin,
+                                      Point direction,
+                                      float maxDistance,
+                                      float sweepDurationSeconds = 0.0f,
+                                      ActorId ownerId = kInvalidActorId) noexcept {
+    ShotQuery q{};
+    q.origin = origin;
+    q.direction = direction;
+    q.maxDistance = maxDistance;
+    q.sweepDurationSeconds = sweepDurationSeconds;
+    q.ownerId = ownerId;
+    return q;
+}
+
+// Builds a ShotQuery from segment endpoints [start, end] over sweepDurationSeconds.
+inline ShotQuery makeShotQueryFromSegment(Point start,
+                                          Point end,
+                                          float sweepDurationSeconds = 0.0f,
+                                          ActorId ownerId = kInvalidActorId) noexcept {
+    ShotQuery q{};
+    q.origin = start;
+    q.sweepDurationSeconds = sweepDurationSeconds;
+    q.ownerId = ownerId;
+    if (!detail::shot_trace::isFinitePoint(start) || !detail::shot_trace::isFinitePoint(end)) {
+        q.direction = Point{0.0f, 0.0f, 0.0f};
+        q.maxDistance = -1.0f;
+        return q;
+    }
+    const double dx = static_cast<double>(end.x) - static_cast<double>(start.x);
+    const double dy = static_cast<double>(end.y) - static_cast<double>(start.y);
+    const double dz = static_cast<double>(end.z) - static_cast<double>(start.z);
+    const double lenSq = dx * dx + dy * dy + dz * dz;
+    if (!std::isfinite(lenSq)) {
+        q.direction = Point{0.0f, 0.0f, 0.0f};
+        q.maxDistance = -1.0f;
+        return q;
+    }
+    const double len = std::sqrt(lenSq);
+    if (len <= 0.0) {
+        q.direction = Point{0.0f, 0.0f, 1.0f};
+        q.maxDistance = 0.0f;
+        return q;
+    }
+    q.direction = Point{
+        detail::shot_trace::safeNarrowF(dx / len),
+        detail::shot_trace::safeNarrowF(dy / len),
+        detail::shot_trace::safeNarrowF(dz / len),
+    };
+    q.maxDistance = detail::shot_trace::safeNarrowF(len);
+    return q;
+}
+
+// Traces a simulated first-person shot segment against moving actor AABBs with:
+//   - Owner exclusion (`query.ownerId != kInvalidActorId && target.id == query.ownerId`)
+//   - World occlusion cap (actors must be hit strictly before `worldOcclusionDistance`)
+//   - Deterministic nearest-hit selection (minimum sweep fraction u, then ActorId, then index)
+inline ShotTraceResult traceShot(const ShotQuery& query,
+                                 const ShotActorTarget* targets,
+                                 std::size_t targetCount) noexcept {
+    ShotTraceResult result{};
+
+    double ux = 0.0;
+    double uy = 0.0;
+    double uz = 0.0;
+    if (!detail::shot_trace::isFinitePoint(query.origin) ||
+        !detail::shot_trace::tryNormalizeDirection(query.direction, ux, uy, uz)) {
+        result.status = ShotTraceStatus::InvalidRay;
+        return result;
+    }
+
+    const double maxDist = static_cast<double>(query.maxDistance);
+    const double dt = static_cast<double>(query.sweepDurationSeconds);
+    if (!std::isfinite(maxDist) || maxDist < 0.0 ||
+        !std::isfinite(dt) || dt < 0.0) {
+        result.status = ShotTraceStatus::InvalidParameters;
+        return result;
+    }
+
+    if (query.hasWorldOcclusion) {
+        const double occ = static_cast<double>(query.worldOcclusionDistance);
+        if (!std::isfinite(occ) || occ < 0.0) {
+            result.status = ShotTraceStatus::InvalidParameters;
+            return result;
+        }
+    }
+
+    if (targets == nullptr && targetCount > 0u) {
+        result.status = ShotTraceStatus::InvalidParameters;
+        return result;
+    }
+
+    const double worldOccDist = static_cast<double>(query.worldOcclusionDistance);
+    const bool worldBlocksWithinRange = query.hasWorldOcclusion && (worldOccDist <= maxDist);
+
+    // Preserve shot speed (maxDist / dt) when capping the sweep interval at world occlusion.
+    double uMax = 1.0;
+    if (worldBlocksWithinRange) {
+        uMax = (maxDist > 0.0) ? (worldOccDist / maxDist) : 0.0;
+    }
+
+    const double p0[3] = {
+        static_cast<double>(query.origin.x),
+        static_cast<double>(query.origin.y),
+        static_cast<double>(query.origin.z),
+    };
+    const double dShot[3] = {
+        ux * maxDist,
+        uy * maxDist,
+        uz * maxDist,
+    };
+
+    bool foundActor = false;
+    double bestU = uMax;
+    ActorId bestActorId = kInvalidActorId;
+    std::size_t bestIndex = kInvalidShotTargetIndex;
+    detail::shot_trace::SlabHit bestSlab{};
+
+    for (std::size_t i = 0u; i < targetCount; ++i) {
+        const ShotActorTarget& target = targets[i];
+        if (!target.active) {
+            continue;
+        }
+        if (query.ownerId != kInvalidActorId && target.id == query.ownerId) {
+            ++result.skippedOwnerActors;
+            continue;
+        }
+        if (!detail::shot_trace::isValidBounds(target.bounds) ||
+            !detail::shot_trace::isFinitePoint(target.velocity)) {
+            ++result.skippedInvalidActors;
+            continue;
+        }
+
+        const double dRel[3] = {
+            dShot[0] - static_cast<double>(target.velocity.x) * dt,
+            dShot[1] - static_cast<double>(target.velocity.y) * dt,
+            dShot[2] - static_cast<double>(target.velocity.z) * dt,
+        };
+        if (!std::isfinite(dRel[0]) || !std::isfinite(dRel[1]) || !std::isfinite(dRel[2])) {
+            ++result.skippedInvalidActors;
+            continue;
+        }
+
+        ++result.testedActors;
+
+        const double bMin[3] = {
+            static_cast<double>(target.bounds.min.x),
+            static_cast<double>(target.bounds.min.y),
+            static_cast<double>(target.bounds.min.z),
+        };
+        const double bMax[3] = {
+            static_cast<double>(target.bounds.max.x),
+            static_cast<double>(target.bounds.max.y),
+            static_cast<double>(target.bounds.max.z),
+        };
+
+        const double searchMaxU = foundActor ? bestU : uMax;
+        const detail::shot_trace::SlabHit slab =
+            detail::shot_trace::intersectSweptAabb(p0, dRel, bMin, bMax, searchMaxU);
+        if (!slab.hit) {
+            continue;
+        }
+
+        // World surface strictly occludes actor hits at or beyond worldOccDist.
+        const double hitDist = slab.uEnter * maxDist;
+        if (worldBlocksWithinRange && !(hitDist < worldOccDist)) {
+            continue;
+        }
+
+        const bool isBetter = !foundActor ||
+                              (slab.uEnter < bestU) ||
+                              (slab.uEnter == bestU && target.id < bestActorId) ||
+                              (slab.uEnter == bestU && target.id == bestActorId && i < bestIndex);
+        if (isBetter) {
+            foundActor = true;
+            bestU = slab.uEnter;
+            bestActorId = target.id;
+            bestIndex = i;
+            bestSlab = slab;
+        }
+    }
+
+    if (foundActor) {
+        const double hitDist = bestU * maxDist;
+        result.hitKind = ShotHitKind::Actor;
+        result.hitActorId = bestActorId;
+        result.hitActorIndex = bestIndex;
+        result.distance = detail::shot_trace::safeNarrowF(hitDist);
+        result.fraction = detail::shot_trace::safeNarrowF(bestU);
+        result.hitTimeSeconds = detail::shot_trace::safeNarrowF(bestU * dt);
+        result.hitPoint = Point{
+            detail::shot_trace::safeNarrowF(p0[0] + ux * hitDist),
+            detail::shot_trace::safeNarrowF(p0[1] + uy * hitDist),
+            detail::shot_trace::safeNarrowF(p0[2] + uz * hitDist),
+        };
+        result.startedInside = bestSlab.startedInside;
+        if (bestSlab.startedInside) {
+            result.hitNormal = Point{
+                detail::shot_trace::safeNarrowF(-ux),
+                detail::shot_trace::safeNarrowF(-uy),
+                detail::shot_trace::safeNarrowF(-uz),
+            };
+        } else {
+            double n[3] = {0.0, 0.0, 0.0};
+            n[bestSlab.enterAxis] = bestSlab.enterSign;
+            result.hitNormal = Point{
+                detail::shot_trace::safeNarrowF(n[0]),
+                detail::shot_trace::safeNarrowF(n[1]),
+                detail::shot_trace::safeNarrowF(n[2]),
+            };
+        }
+        return result;
+    }
+
+    if (worldBlocksWithinRange) {
+        result.hitKind = ShotHitKind::World;
+        result.occludedByWorld = true;
+        result.distance = detail::shot_trace::safeNarrowF(worldOccDist);
+        result.fraction = detail::shot_trace::safeNarrowF(uMax);
+        result.hitTimeSeconds = detail::shot_trace::safeNarrowF(uMax * dt);
+        result.hitPoint = Point{
+            detail::shot_trace::safeNarrowF(p0[0] + ux * worldOccDist),
+            detail::shot_trace::safeNarrowF(p0[1] + uy * worldOccDist),
+            detail::shot_trace::safeNarrowF(p0[2] + uz * worldOccDist),
+        };
+        double nx = 0.0;
+        double ny = 0.0;
+        double nz = 0.0;
+        if (detail::shot_trace::tryNormalizeDirection(query.worldOcclusionNormal, nx, ny, nz)) {
+            result.hitNormal = Point{
+                detail::shot_trace::safeNarrowF(nx),
+                detail::shot_trace::safeNarrowF(ny),
+                detail::shot_trace::safeNarrowF(nz),
+            };
+        } else {
+            result.hitNormal = Point{
+                detail::shot_trace::safeNarrowF(-ux),
+                detail::shot_trace::safeNarrowF(-uy),
+                detail::shot_trace::safeNarrowF(-uz),
+            };
+        }
+        return result;
+    }
+
+    result.hitKind = ShotHitKind::None;
+    result.distance = detail::shot_trace::safeNarrowF(maxDist);
+    result.fraction = 1.0f;
+    result.hitTimeSeconds = detail::shot_trace::safeNarrowF(dt);
+    result.hitPoint = Point{
+        detail::shot_trace::safeNarrowF(p0[0] + dShot[0]),
+        detail::shot_trace::safeNarrowF(p0[1] + dShot[1]),
+        detail::shot_trace::safeNarrowF(p0[2] + dShot[2]),
+    };
+    return result;
+}
+
+inline ShotTraceResult traceShot(const ShotQuery& query,
+                                 const std::vector<ShotActorTarget>& targets) noexcept {
+    return traceShot(query, targets.empty() ? nullptr : targets.data(), targets.size());
+}
+
+// Convenience trace accepting a world-occlusion callable:
+//   WorldOcclusionHit occluder(Point origin, Point unitDirection, float maxDistance)
+template <typename WorldOccluder>
+inline ShotTraceResult traceShotWithWorld(const ShotQuery& baseQuery,
+                                          const ShotActorTarget* targets,
+                                          std::size_t targetCount,
+                                          WorldOccluder&& worldOccluder) {
+    ShotQuery query = baseQuery;
+    double ux = 0.0;
+    double uy = 0.0;
+    double uz = 0.0;
+    const double maxDist = static_cast<double>(query.maxDistance);
+    const double dt = static_cast<double>(query.sweepDurationSeconds);
+    const bool existingWorldValid =
+        !query.hasWorldOcclusion ||
+        (std::isfinite(static_cast<double>(query.worldOcclusionDistance)) &&
+         static_cast<double>(query.worldOcclusionDistance) >= 0.0);
+    if (detail::shot_trace::isFinitePoint(query.origin) &&
+        detail::shot_trace::tryNormalizeDirection(query.direction, ux, uy, uz) &&
+        std::isfinite(maxDist) && maxDist >= 0.0 &&
+        std::isfinite(dt) && dt >= 0.0 &&
+        existingWorldValid) {
+        const Point unitDir{
+            detail::shot_trace::safeNarrowF(ux),
+            detail::shot_trace::safeNarrowF(uy),
+            detail::shot_trace::safeNarrowF(uz),
+        };
+        const WorldOcclusionHit worldHit = worldOccluder(query.origin, unitDir, query.maxDistance);
+        if (worldHit.hit) {
+            const double d = static_cast<double>(worldHit.distance);
+            if (!std::isfinite(d) || d < 0.0) {
+                ShotTraceResult invalid{};
+                invalid.status = ShotTraceStatus::InvalidParameters;
+                return invalid;
+            }
+            if (!query.hasWorldOcclusion || d < static_cast<double>(query.worldOcclusionDistance)) {
+                query.hasWorldOcclusion = true;
+                query.worldOcclusionDistance = worldHit.distance;
+                query.worldOcclusionNormal = worldHit.normal;
+            }
+        }
+    }
+    return traceShot(query, targets, targetCount);
+}
+
+template <typename WorldOccluder>
+inline ShotTraceResult traceShotWithWorld(const ShotQuery& baseQuery,
+                                          const std::vector<ShotActorTarget>& targets,
+                                          WorldOccluder&& worldOccluder) {
+    return traceShotWithWorld(baseQuery,
+                              targets.empty() ? nullptr : targets.data(),
+                              targets.size(),
+                              static_cast<WorldOccluder&&>(worldOccluder));
+}
+
+// Sanitizes and enforces invariants on an ActorVitalState.
+inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
+    const double maxHp = detail::shot_trace::sanitizeNonNegativeD(state.maxHealth);
+    const double sleepThresh = detail::shot_trace::sanitizeNonNegativeD(state.sleepThreshold);
+    const double sleepDecay = detail::shot_trace::sanitizeNonNegativeD(state.sleepDecayPerSecond);
+    const double sleepDur = detail::shot_trace::sanitizeNonNegativeD(state.sleepDurationSeconds);
+
+    state.maxHealth = detail::shot_trace::safeNarrowF(maxHp);
+    state.sleepThreshold = detail::shot_trace::safeNarrowF(sleepThresh);
+    state.sleepDecayPerSecond = detail::shot_trace::safeNarrowF(sleepDecay);
+    state.sleepDurationSeconds = detail::shot_trace::safeNarrowF(sleepDur);
+
+    const double rawHp = detail::shot_trace::sanitizeNonNegativeD(state.health);
+    const double hp = detail::shot_trace::clampD(rawHp, 0.0, maxHp);
+
+    if (state.status == ActorVitalStatus::Defeated || hp <= 0.0) {
+        state.status = ActorVitalStatus::Defeated;
+        state.health = 0.0f;
+        state.sleepMeter = 0.0f;
+        state.sleepRemainingSeconds = 0.0f;
+        return;
+    }
+
+    state.health = detail::shot_trace::safeNarrowF(hp);
+
+    if (state.status == ActorVitalStatus::Asleep) {
+        state.sleepMeter = state.sleepThreshold;
+        state.sleepRemainingSeconds =
+            detail::shot_trace::safeNarrowF(detail::shot_trace::sanitizeNonNegativeD(state.sleepRemainingSeconds));
+        return;
+    }
+
+    state.status = ActorVitalStatus::Awake;
+    const double rawSleep = detail::shot_trace::sanitizeNonNegativeD(state.sleepMeter);
+    state.sleepMeter = detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(rawSleep, 0.0, sleepThresh));
+    state.sleepRemainingSeconds = 0.0f;
+}
+
+// Applies a game shot payload (health damage and/or nonlethal sleep dose) to an actor's vital state.
+inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayload& payload) noexcept {
+    normalizeActorVitalState(state);
+
+    ShotApplyResult out{};
+    out.previousStatus = state.status;
+    out.newStatus = state.status;
+
+    if (state.status == ActorVitalStatus::Defeated ||
+        !detail::shot_trace::isValidEffectMode(payload.mode)) {
+        return out;
+    }
+
+    const bool applyDamage =
+        (payload.mode == ShotEffectMode::Damage || payload.mode == ShotEffectMode::Combined) &&
+        !state.immuneToDamage;
+    const bool applySleep =
+        (payload.mode == ShotEffectMode::Sleep || payload.mode == ShotEffectMode::Combined) &&
+        !state.immuneToSleep;
+
+    const double damageIn = applyDamage ? detail::shot_trace::sanitizeNonNegativeD(payload.healthDamage) : 0.0;
+    const double sleepIn = applySleep ? detail::shot_trace::sanitizeNonNegativeD(payload.sleepDose) : 0.0;
+
+    if (damageIn > 0.0) {
+        const double prevHp = static_cast<double>(state.health);
+        const double nextHp = prevHp - damageIn;
+        const double clampedHp = nextHp > 0.0 ? nextHp : 0.0;
+        const double actualDamage = prevHp - clampedHp;
+
+        state.health = detail::shot_trace::safeNarrowF(clampedHp);
+        out.damageApplied = detail::shot_trace::safeNarrowF(actualDamage);
+        out.affected = out.affected || (actualDamage > 0.0);
+
+        if (clampedHp <= 0.0) {
+            state.status = ActorVitalStatus::Defeated;
+            state.health = 0.0f;
+            state.sleepMeter = 0.0f;
+            state.sleepRemainingSeconds = 0.0f;
+            out.newStatus = ActorVitalStatus::Defeated;
+            out.transitionedToDefeated = true;
+            return out;
+        }
+
+        if (out.previousStatus == ActorVitalStatus::Asleep && payload.wakeOnDamage) {
+            state.status = ActorVitalStatus::Awake;
+            state.sleepMeter = 0.0f;
+            state.sleepRemainingSeconds = 0.0f;
+            out.wokeFromDamage = true;
+        }
+    }
+
+    if (sleepIn > 0.0) {
+        const double threshold = static_cast<double>(state.sleepThreshold);
+        const double duration = static_cast<double>(state.sleepDurationSeconds);
+
+        if (state.status == ActorVitalStatus::Asleep) {
+            const double prevRemaining = static_cast<double>(state.sleepRemainingSeconds);
+            const double refreshed = (duration > prevRemaining) ? duration : prevRemaining;
+            state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(refreshed);
+            state.sleepMeter = state.sleepThreshold;
+            out.sleepApplied = detail::shot_trace::safeNarrowF(sleepIn);
+            out.affected = true;
+        } else {
+            const double prevSleep = static_cast<double>(state.sleepMeter);
+            const double nextSleep = prevSleep + sleepIn;
+            const double clampedSleep = (nextSleep < threshold) ? nextSleep : threshold;
+            state.sleepMeter = detail::shot_trace::safeNarrowF(clampedSleep);
+            out.sleepApplied = detail::shot_trace::safeNarrowF(sleepIn);
+            out.affected = true;
+
+            if (nextSleep >= threshold) {
+                state.status = ActorVitalStatus::Asleep;
+                state.sleepMeter = state.sleepThreshold;
+                state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(duration);
+                out.transitionedToAsleep = (out.previousStatus != ActorVitalStatus::Asleep);
+                out.wokeFromDamage = false;
+            }
+        }
+    }
+
+    out.newStatus = state.status;
+    return out;
+}
+
+// Advances nonlethal sleep buildup decay (while Awake) or sleep countdown (while Asleep).
+// Returns true if the actor transitioned from Asleep back to Awake during this step.
+inline bool stepActorVitalState(ActorVitalState& state, float dtSeconds) noexcept {
+    normalizeActorVitalState(state);
+
+    const double dt = detail::shot_trace::sanitizeNonNegativeD(dtSeconds);
+    if (dt <= 0.0 || state.status == ActorVitalStatus::Defeated) {
+        return false;
+    }
+
+    if (state.status == ActorVitalStatus::Awake) {
+        const double decay = static_cast<double>(state.sleepDecayPerSecond);
+        if (decay > 0.0 && state.sleepMeter > 0.0f) {
+            const double next = static_cast<double>(state.sleepMeter) - decay * dt;
+            state.sleepMeter = detail::shot_trace::safeNarrowF(next > 0.0 ? next : 0.0);
+        }
+        return false;
+    }
+
+    // Asleep: sleepDurationSeconds == 0 represents indefinite sleep (no auto-wake).
+    if (state.sleepDurationSeconds <= 0.0f) {
+        return false;
+    }
+
+    const double remaining = static_cast<double>(state.sleepRemainingSeconds) - dt;
+    if (remaining <= 0.0) {
+        state.status = ActorVitalStatus::Awake;
+        state.sleepRemainingSeconds = 0.0f;
+        state.sleepMeter = 0.0f;
+        return true;
+    }
+
+    state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(remaining);
+    return false;
+}
+
+// Traces a shot and applies the payload to the hit actor's vital state when an actor is hit.
+// `vitalStates` must be indexed identically to `targets` (length >= targetCount).
+inline ShotResolution resolveShot(const ShotQuery& query,
+                                  const ShotPayload& payload,
+                                  const ShotActorTarget* targets,
+                                  ActorVitalState* vitalStates,
+                                  std::size_t count) noexcept {
+    ShotResolution res{};
+    if (vitalStates == nullptr && count > 0u) {
+        res.trace.status = ShotTraceStatus::InvalidParameters;
+        return res;
+    }
+    res.trace = traceShot(query, targets, count);
+    if (res.trace.status == ShotTraceStatus::Ok &&
+        res.trace.hitKind == ShotHitKind::Actor &&
+        res.trace.hitActorIndex < count) {
+        res.impact = applyShotPayload(vitalStates[res.trace.hitActorIndex], payload);
+    }
+    return res;
+}
+
+inline ShotResolution resolveShot(const ShotQuery& query,
+                                  const ShotPayload& payload,
+                                  const std::vector<ShotActorTarget>& targets,
+                                  std::vector<ActorVitalState>& vitalStates) noexcept {
+    if (targets.size() != vitalStates.size()) {
+        ShotResolution res{};
+        res.trace.status = ShotTraceStatus::InvalidParameters;
+        return res;
+    }
+    return resolveShot(query,
+                       payload,
+                       targets.empty() ? nullptr : targets.data(),
+                       vitalStates.empty() ? nullptr : vitalStates.data(),
+                       targets.size());
+}
+
+} // namespace pp
