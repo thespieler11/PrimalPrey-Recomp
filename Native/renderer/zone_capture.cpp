@@ -109,6 +109,7 @@ constexpr double kIllustrativeOrigFarRatio = 0.68;
 constexpr double kFogViewFovYDeg = 55.0;
 constexpr double kInteriorPitchDownDeg = 4.0;
 constexpr double kEdgePitchDownDeg = 10.0;
+constexpr double kMaxCliPitchDeg = 89.0;
 constexpr double kEdgeObliqueYawDeg = 78.0;
 constexpr double kMinUsableHorizonY = 0.15;
 constexpr double kMaxUsableHorizonY = 0.85;
@@ -224,6 +225,7 @@ struct CliOptions {
     std::optional<std::int32_t> fogSeconds;
     std::optional<CustomFogRangeSpec> fogRange;
     std::optional<std::uint32_t> fogInsetPercent;
+    std::optional<double> pitchDeg;
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
     bool flyMode = false;
@@ -646,7 +648,8 @@ void printUsage(const char* prog) {
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
               << " [--fog-range high|low|half|double|<raw_distance>]"
-              << " [--fog-inset 1|25|50|75]\n";
+              << " [--fog-inset 1|25|50|75]"
+              << " [--pitch-deg <-89..89>]\n";
 }
 
 bool parseUint32Arg(const char* text, std::uint32_t& out) noexcept {
@@ -817,6 +820,56 @@ bool parseNonNegativeDoubleArg(const char* text, double& out) noexcept {
     }
 }
 
+bool parsePitchDegArg(const char* text, double& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    const std::string_view sv(text);
+    std::size_t idx = 0u;
+    if (sv[0] == '+' || sv[0] == '-') {
+        idx = 1u;
+    }
+    if (idx >= sv.size()) {
+        return false;
+    }
+    bool sawDigit = false;
+    bool sawDot = false;
+    for (std::size_t i = idx; i < sv.size(); ++i) {
+        const char ch = sv[i];
+        if (isAsciiDigit(ch)) {
+            sawDigit = true;
+        } else if (ch == '.' && !sawDot) {
+            sawDot = true;
+        } else {
+            return false;
+        }
+    }
+    if (!sawDigit) {
+        return false;
+    }
+    try {
+        const std::string_view parseView = (sv[0] == '+') ? sv.substr(1u) : sv;
+        std::istringstream iss(std::string(parseView.data(), parseView.size()));
+        iss.imbue(std::locale::classic());
+        double parsed = 0.0;
+        iss >> parsed;
+        if (!iss || !iss.eof() || !std::isfinite(parsed) ||
+            parsed < -kMaxCliPitchDeg || parsed > kMaxCliPitchDeg) {
+            return false;
+        }
+        const double pitchRad = parsed * kPi / 180.0;
+        const float pitchRadF = static_cast<float>(pitchRad);
+        if (!std::isfinite(pitchRad) || !std::isfinite(pitchRadF) ||
+            !(std::abs(static_cast<double>(pitchRadF)) < 0.5 * kPi)) {
+            return false;
+        }
+        out = (parsed == 0.0) ? 0.0 : parsed;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
 bool parseFogRangeArg(const char* text, CustomFogRangeSpec& out) noexcept {
     if (!text || text[0] == '\0') {
         return false;
@@ -977,6 +1030,15 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             } else {
                 return false;
             }
+        } else if (arg == "--pitch-deg") {
+            if (i + 1 >= argc || opts.pitchDeg.has_value()) {
+                return false;
+            }
+            double parsedPitchDeg = 0.0;
+            if (!parsePitchDegArg(argv[++i], parsedPitchDeg)) {
+                return false;
+            }
+            opts.pitchDeg = parsedPitchDeg;
         } else if (arg == "--fly") {
             if (opts.flyMode) {
                 return false;
@@ -1012,6 +1074,10 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
     }
     if (opts.fogInsetPercent.has_value() &&
         opts.fogView != FogViewMode::Matched) {
+        return false;
+    }
+    if (opts.pitchDeg.has_value() &&
+        (opts.flyMode || opts.fogView != FogViewMode::Interior)) {
         return false;
     }
     const bool anyHuntArg =
@@ -3987,6 +4053,7 @@ struct FogViewState {
     const char* customRangeSource = "stock_stex_tod_and_hunt_ui_high_far";
     bool customRangeClamped = false;
     std::optional<std::uint32_t> fogInsetPercent;
+    std::optional<double> pitchDegOverride;
 };
 
 std::optional<double> computeRayPolygonHitDistanceFromEdge(
@@ -6998,6 +7065,7 @@ FogViewState buildFogViewSetup(
     const ResolvedStockZoneFog* openCameraSelectionStockFog,
     const CustomFogRangeSpec& customFogRange,
     std::optional<std::uint32_t> fogInsetPercent,
+    std::optional<double> pitchDegOverride,
     OverviewCamera& outCamera) {
     if (fogInsetPercent.has_value()) {
         pp::require(mode == FogViewMode::Matched &&
@@ -7006,6 +7074,13 @@ FogViewState buildFogViewSetup(
                          *fogInsetPercent == 50u ||
                          *fogInsetPercent == 75u),
                     "--fog-inset 1|25|50|75 is only supported with --fog-view matched");
+    }
+    if (pitchDegOverride.has_value()) {
+        pp::require(mode == FogViewMode::Interior &&
+                        std::isfinite(*pitchDegOverride) &&
+                        *pitchDegOverride >= -kMaxCliPitchDeg &&
+                        *pitchDegOverride <= kMaxCliPitchDeg,
+                    "--pitch-deg is only supported with --fog-view interior within [-89, 89] degrees");
     }
     pp::BoundaryZonePolygon boundaryPolygon(meshBoundary.polygon);
     const InteriorAnchor anchor =
@@ -7052,6 +7127,10 @@ FogViewState buildFogViewSetup(
     double pitchDownDeg = (isWallContactMode || useOpenSelection)
         ? kEdgePitchDownDeg
         : kInteriorPitchDownDeg;
+    if (pitchDegOverride.has_value()) {
+        const double overriddenDown = -(*pitchDegOverride);
+        pitchDownDeg = (overriddenDown == 0.0) ? 0.0 : overriddenDown;
+    }
     const double aspect = static_cast<double>(width) / static_cast<double>(height);
 
     pp::BoundaryPoint2D camXZ = anchor.deepestPoint;
@@ -7442,8 +7521,9 @@ FogViewState buildFogViewSetup(
     const double pitchRad = pitchDownDeg * kPi / 180.0;
     const double cosPitch = std::cos(pitchRad);
     const double sinPitch = std::sin(pitchRad);
+    const double lookY = (sinPitch == 0.0) ? 0.0 : -sinPitch;
     const Vec3d lookDir = normalize3(
-        Vec3d{viewDirX * cosPitch, -sinPitch, viewDirZ * cosPitch},
+        Vec3d{viewDirX * cosPitch, lookY, viewDirZ * cosPitch},
         Vec3d{0.0, -0.07, 1.0});
 
     double azimuthDeg = std::atan2(viewDirX, viewDirZ) * 180.0 / kPi;
@@ -7451,12 +7531,20 @@ FogViewState buildFogViewSetup(
         azimuthDeg += 360.0;
     }
 
-    const double pitchUpRadiansD = -pitchRad;
+    const double pitchUpRadiansD = (pitchRad == 0.0) ? 0.0 : -pitchRad;
     const double horizonYD = 0.5 + 0.5 * std::tan(pitchUpRadiansD) / std::tan(0.5 * fovY);
-    pp::require(std::isfinite(horizonYD) &&
-                horizonYD >= kMinUsableHorizonY &&
-                horizonYD <= kMaxUsableHorizonY,
-                "fog-view projected horizon is outside usable viewport band");
+    if (pitchDegOverride.has_value()) {
+        pp::require(std::isfinite(pitchUpRadiansD) &&
+                    std::isfinite(static_cast<float>(pitchUpRadiansD)) &&
+                    std::isfinite(horizonYD) &&
+                    std::isfinite(static_cast<float>(horizonYD)),
+                    "fog-view overridden pitch produced non-finite horizon");
+    } else {
+        pp::require(std::isfinite(horizonYD) &&
+                    horizonYD >= kMinUsableHorizonY &&
+                    horizonYD <= kMaxUsableHorizonY,
+                    "fog-view projected horizon is outside usable viewport band");
+    }
 
     OverviewCamera cam{};
     cam.pose.eye = pp::Point{
@@ -7738,6 +7826,7 @@ FogViewState buildFogViewSetup(
         derivedCustom.sourceLabel,
         derivedCustom.clamped,
         fogInsetPercent,
+        pitchDegOverride,
     };
 }
 
@@ -11962,6 +12051,7 @@ int main(int argc, char** argv) {
                 noonCameraSelectionFog.has_value() ? &(*noonCameraSelectionFog) : nullptr,
                 opts.fogRange.value_or(CustomFogRangeSpec{}),
                 opts.fogInsetPercent,
+                opts.pitchDeg,
                 camera);
         } else {
             camera = buildOverviewCamera(bounds, opts.width, opts.height);
@@ -13916,6 +14006,9 @@ int main(int argc, char** argv) {
                       << " wall_opacity_at_cam=" << fogViewState->cameraWallOpacity;
             if (fogViewState->fogInsetPercent.has_value()) {
                 std::cout << " fog_inset_pct=" << *fogViewState->fogInsetPercent;
+            }
+            if (fogViewState->pitchDegOverride.has_value()) {
+                std::cout << " pitch_deg=" << *fogViewState->pitchDegOverride;
             }
             if (fogViewState->farClipGuardRequested) {
                 std::cout << " far_clip_seam_guard_requested=1"
