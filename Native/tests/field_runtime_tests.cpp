@@ -3655,6 +3655,7 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(stats.hurtFlashDrawCalls == 0u);
         FR_REQUIRE(stats.outOfBoundsMessageEvents == 0u);
         FR_REQUIRE(stats.outOfBoundsBannerDrawCalls == 0u);
+        FR_REQUIRE(stats.hudStatusDrawCalls == 0u);
         FR_REQUIRE(stats.lastCollisionKind == pp::PlayerCollisionKind::None);
         FR_REQUIRE(!stats.outOfBoundsMessageActive);
         FR_REQUIRE(stats.outOfBoundsMessageDurationMs == 0u);
@@ -4115,6 +4116,52 @@ OBJECT TestDino:Dinosaur
         xaudioSpatial.onListenerUpdated(rotated);
         FR_REQUIRE(std::fabs(xaudioSpatial.listenerState().right.z + 1.0f) < 1e-4f);
         FR_REQUIRE(xaudioSpatial.stats().spatialUpdates == 0u);
+    }
+
+    // 41. HUD status line formatting (cl_ammostring / cl_showwind / game_wind_* shell).
+    {
+        pp::FieldWeaponConfig wc{};
+        pp::FieldWeaponState ws{};
+        ws.ammoInMagazine = 4u;
+        ws.reserveAmmo = 18u;
+        ws.reloading = false;
+        ws.effectiveZoom = 1.0f;
+
+        const pp::FieldHudStatusLines calmDamage = pp::formatFieldHudStatusLines(
+            pp::FieldWeaponPayloadMode::Damage, wc, ws, pp::Point{0.0f, 0.0f, 0.0f}, 1.0f);
+        FR_REQUIRE(calmDamage.weaponAmmoLine == "DAMAGE 4/18");
+        FR_REQUIRE(calmDamage.windLine == "WIND CALM");
+
+        wc.infiniteReserve = true;
+        ws.reloading = true;
+        ws.effectiveZoom = 2.5f;
+        const pp::FieldHudStatusLines sleepReload = pp::formatFieldHudStatusLines(
+            pp::FieldWeaponPayloadMode::Sleep, wc, ws, pp::Point{1.0f, 0.0f, 1.0f}, 2.0f);
+        FR_REQUIRE(sleepReload.weaponAmmoLine == "SLEEP RLD 4/INF 2.5X");
+        FR_REQUIRE(sleepReload.windLine == "WIND NE 045 2.8 MPS");
+
+        FR_REQUIRE(std::string(pp::fieldCompassCardinal8(0.0)) == "N");
+        FR_REQUIRE(std::string(pp::fieldCompassCardinal8(359.0)) == "N");
+        FR_REQUIRE(std::string(pp::fieldCompassCardinal8(90.0)) == "E");
+        FR_REQUIRE(std::string(pp::fieldCompassCardinal8(180.0)) == "S");
+        FR_REQUIRE(std::string(pp::fieldCompassCardinal8(270.0)) == "W");
+        FR_REQUIRE(std::string(pp::fieldCompassCardinal8(315.0)) == "NW");
+
+        const pp::FieldHudStatusLines westWind = pp::formatFieldHudStatusLines(
+            pp::FieldWeaponPayloadMode::Damage,
+            pp::FieldWeaponConfig{},
+            pp::FieldWeaponState{},
+            pp::Point{-1.0f, 0.0f, 0.0f},
+            1.5f);
+        FR_REQUIRE(westWind.windLine == "WIND W 270 1.5 MPS");
+
+        const pp::FieldHudStatusLines zeroStrength = pp::formatFieldHudStatusLines(
+            pp::FieldWeaponPayloadMode::Damage,
+            pp::FieldWeaponConfig{},
+            pp::FieldWeaponState{},
+            pp::Point{0.0f, 0.0f, 1.0f},
+            0.0f);
+        FR_REQUIRE(zeroStrength.windLine == "WIND CALM");
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

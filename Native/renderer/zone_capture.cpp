@@ -12582,6 +12582,7 @@ int main(int argc, char** argv) {
                     pp::FieldBridgeConfig bridgeCfg{};
                     bridgeCfg.runtime.autoSelectWeaponPayloadFromMission = true;
                     bridgeCfg.runtime.yawSign = modelOpts.transform.yawSign;
+                    bridgeCfg.enableHudStatus = opts.walkMode;
                     if (placedModels->huntProjectiles.has_value()) {
                         pp::applyProjectileScriptToBridgeConfig(
                             bridgeCfg, *placedModels->huntProjectiles);

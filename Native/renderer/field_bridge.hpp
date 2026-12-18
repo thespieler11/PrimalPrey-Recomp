@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
@@ -102,6 +103,8 @@ struct FieldBridgeConfig {
     std::optional<ProjectileSpec> sleepProjectile;
     float projectileDamageRoll01 = 0.5f;
     bool enableReticle = true;
+    bool enableHudStatus = false; // Enabled in interactive --walk mode; off in offscreen reticle readbacks.
+    float hudTextPixelSize = 2.0f;
     bool tightenReticleOnAim = true;
     float aimReticleGapScale = 0.55f;
     float hitFeedbackDurationSeconds = 0.22f;
@@ -126,6 +129,7 @@ struct FieldBridgeStats {
     std::uint64_t hurtFlashDrawCalls = 0u;
     std::uint64_t outOfBoundsMessageEvents = 0u;
     std::uint64_t outOfBoundsBannerDrawCalls = 0u;
+    std::uint64_t hudStatusDrawCalls = 0u;
     std::uint64_t audioCuesDispatched = 0u;
     std::uint64_t audioLoopsStarted = 0u;
     std::uint64_t audioLoopsStopped = 0u;
@@ -418,6 +422,77 @@ inline std::vector<FieldLoadedActor> buildFieldLoadedActorsFromPlayback(
     return out;
 }
 
+struct FieldHudStatusLines {
+    std::string weaponAmmoLine;
+    std::string windLine;
+};
+
+// PLACEHOLDER: pending PrimalPrey.exe parity — shell HUD status text formatting and screen corners.
+// Original exe HUD cvar/layout strings (from _local_disasm/strings_gameplay.txt):
+//   cl_ammostring (0x005EED28), cl_showwind (0x005EEE04),
+//   game_wind_dir (0x005EE910), game_wind_mph (0x005EE920), game_wind_mps (0x005EE930),
+//   layout s hudweapon screens.scr:hudweapon (0x005F10E4).
+inline const char* fieldCompassCardinal8(double bearingDeg) noexcept {
+    static constexpr const char* kDirs[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    double deg = std::fmod(bearingDeg, 360.0);
+    if (deg < 0.0) deg += 360.0;
+    const int idx = static_cast<int>(std::floor((deg + 22.5) / 45.0)) & 7;
+    return kDirs[idx];
+}
+
+inline FieldHudStatusLines formatFieldHudStatusLines(
+    FieldWeaponPayloadMode payloadMode,
+    const FieldWeaponConfig& weaponConfig,
+    const FieldWeaponState& weaponState,
+    const Point& windDirection,
+    float windStrength) {
+    FieldHudStatusLines out{};
+
+    const char* modeText = (payloadMode == FieldWeaponPayloadMode::Sleep) ? "SLEEP" : "DAMAGE";
+    char ammoBuf[96]{};
+    if (weaponConfig.infiniteReserve) {
+        if (weaponState.reloading) {
+            std::snprintf(ammoBuf, sizeof(ammoBuf), "%s RLD %u/INF",
+                          modeText, weaponState.ammoInMagazine);
+        } else {
+            std::snprintf(ammoBuf, sizeof(ammoBuf), "%s %u/INF",
+                          modeText, weaponState.ammoInMagazine);
+        }
+    } else if (weaponState.reloading) {
+        std::snprintf(ammoBuf, sizeof(ammoBuf), "%s RLD %u/%u",
+                      modeText, weaponState.ammoInMagazine, weaponState.reserveAmmo);
+    } else {
+        std::snprintf(ammoBuf, sizeof(ammoBuf), "%s %u/%u",
+                      modeText, weaponState.ammoInMagazine, weaponState.reserveAmmo);
+    }
+    out.weaponAmmoLine = ammoBuf;
+    if (std::isfinite(weaponState.effectiveZoom) && weaponState.effectiveZoom > 1.01f) {
+        char zoomBuf[24]{};
+        std::snprintf(zoomBuf, sizeof(zoomBuf), " %.1fX", weaponState.effectiveZoom);
+        out.weaponAmmoLine += zoomBuf;
+    }
+
+    const double wx = std::isfinite(windDirection.x) ? static_cast<double>(windDirection.x) : 0.0;
+    const double wz = std::isfinite(windDirection.z) ? static_cast<double>(windDirection.z) : 0.0;
+    const double mag = std::hypot(wx, wz);
+    const double strength =
+        (std::isfinite(windStrength) && windStrength > 0.0f) ? static_cast<double>(windStrength) : 0.0;
+    const double speedMps = mag * strength;
+    if (speedMps <= 1e-4) {
+        out.windLine = "WIND CALM";
+    } else {
+        constexpr double kRadToDeg = 57.295779513082320876;
+        double bearingDeg = std::atan2(wx, wz) * kRadToDeg;
+        if (bearingDeg < 0.0) bearingDeg += 360.0;
+        const int degInt = static_cast<int>(std::floor(bearingDeg + 0.5)) % 360;
+        char windBuf[64]{};
+        std::snprintf(windBuf, sizeof(windBuf), "WIND %s %03d %.1f MPS",
+                      fieldCompassCardinal8(bearingDeg), degInt, speedMps);
+        out.windLine = windBuf;
+    }
+    return out;
+}
+
 class FieldBridge {
 public:
     FieldBridge() = default;
@@ -536,6 +611,17 @@ public:
 
         out.syncVisualActors(playback);
         return out;
+    }
+
+    FieldHudStatusLines currentHudStatusLines() const {
+        const FieldSession& session = runtime_.session();
+        const WildlifeMissionTuning& wt = session.config().wildlife;
+        return formatFieldHudStatusLines(
+            payloadMode_,
+            session.weaponConfig(),
+            session.weaponState(),
+            wt.windDirection,
+            wt.windStrength);
     }
 
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
@@ -721,11 +807,98 @@ public:
     }
 
     template <class SubmitterT>
+    HRESULT drawHudStatus(SubmitterT& submitter,
+                          const d3d11::OffscreenPassTarget& target) noexcept {
+        if (!config_.enableHudStatus || !config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (target.viewport.width <= 0.f || target.viewport.height <= 0.f) {
+            return S_OK;
+        }
+        try {
+            const FieldHudStatusLines lines = currentHudStatusLines();
+            const float px = (std::isfinite(config_.hudTextPixelSize) && config_.hudTextPixelSize > 0.f)
+                ? config_.hudTextPixelSize
+                : 2.0f;
+            const float margin = 16.0f;
+            const float lineH = 7.0f * px;
+
+            d3d11::FieldHudTextParams windParams{};
+            windParams.text = lines.windLine.c_str();
+            windParams.xPx = margin;
+            windParams.yPx = margin;
+            windParams.pixelSize = px;
+            windParams.color = d3d11::FieldReticleColor{226u, 240u, 250u, 236u};
+
+            HRESULT hr = drawHudText(submitter, target, windParams);
+            if (FAILED(hr)) return hr;
+
+            d3d11::FieldHudTextParams ammoParams{};
+            ammoParams.text = lines.weaponAmmoLine.c_str();
+            ammoParams.xPx = margin;
+            ammoParams.yPx = std::max(margin, target.viewport.height - lineH - margin);
+            ammoParams.pixelSize = px;
+            ammoParams.color = (payloadMode_ == FieldWeaponPayloadMode::Sleep)
+                ? d3d11::FieldReticleColor{170u, 224u, 255u, 244u}
+                : d3d11::FieldReticleColor{246u, 250u, 220u, 244u};
+
+            hr = drawHudText(submitter, target, ammoParams);
+            if (SUCCEEDED(hr)) {
+                ++stats_.hudStatusDrawCalls;
+            }
+            return hr;
+        } catch (...) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    template <class SubmitterT>
+    HRESULT drawHudStatus(SubmitterT& submitter,
+                          ID3D11RenderTargetView* colorTarget) noexcept {
+        if (!config_.enableHudStatus || !config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!colorTarget) {
+            return E_INVALIDARG;
+        }
+        pp::Viewport vp{};
+        ID3D11Resource* res = nullptr;
+        colorTarget->GetResource(&res);
+        if (res) {
+            ID3D11Texture2D* tex = nullptr;
+            if (SUCCEEDED(res->QueryInterface(__uuidof(ID3D11Texture2D),
+                                              reinterpret_cast<void**>(&tex))) && tex) {
+                D3D11_TEXTURE2D_DESC desc{};
+                tex->GetDesc(&desc);
+                vp.width = static_cast<float>(desc.Width);
+                vp.height = static_cast<float>(desc.Height);
+                tex->Release();
+            }
+            res->Release();
+        }
+        if (vp.width <= 0.f || vp.height <= 0.f) {
+            return S_OK;
+        }
+        d3d11::OffscreenPassTarget target{};
+        target.colorTarget = colorTarget;
+        target.viewport = vp;
+        return drawHudStatus(submitter, target);
+    }
+
+    template <class SubmitterT>
     HRESULT drawFieldOverlays(SubmitterT& submitter,
                               const d3d11::OffscreenPassTarget& target) noexcept {
         HRESULT hr = drawHurtFlash(submitter, target);
         if (FAILED(hr)) return hr;
         hr = drawOutOfBoundsBanner(submitter, target);
+        if (FAILED(hr)) return hr;
+        hr = drawHudStatus(submitter, target);
         if (FAILED(hr)) return hr;
         return drawReticle(submitter, target);
     }
@@ -736,6 +909,8 @@ public:
         HRESULT hr = drawHurtFlash(submitter, colorTarget);
         if (FAILED(hr)) return hr;
         hr = drawOutOfBoundsBanner(submitter, colorTarget);
+        if (FAILED(hr)) return hr;
+        hr = drawHudStatus(submitter, colorTarget);
         if (FAILED(hr)) return hr;
         return drawReticle(submitter, colorTarget);
     }
@@ -1344,6 +1519,7 @@ public:
            << " hurt_flash_draws=" << stats_.hurtFlashDrawCalls
            << " oob_events=" << stats_.outOfBoundsMessageEvents
            << " oob_banner_draws=" << stats_.outOfBoundsBannerDrawCalls
+           << " hud_status_draws=" << stats_.hudStatusDrawCalls
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops
