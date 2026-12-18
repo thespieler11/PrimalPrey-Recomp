@@ -1,9 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Viewer Window Safety (`2386`–`2389`): `x64` Build/Test (`2386`–`2387`, 64/64 `-E installed_assets`, `11.09s`) & `Win32` Build/Test (`2388`–`2389`, 62/62 `-E installed_assets`, `0.74s`) (SYNTHETIC ONLY; NO LIVE FOCUS OR CAPTURE VERIFIED; usage `93%`)
+- **Scope (`Native/renderer/fly_window.hpp`, `Native/tests/free_fly_tests.cpp`):** Viewer window safety—capture cancellation and focus restore, and callback lifetime before `Present`.
+- **Verified by Dispatcher (Guarded `Release`, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2386` then `-Arch x64 -Action test -Num 2387` passed `64/64` excluding `installed_assets` (`11.09s`); `Win32` (same command substituting `-Arch Win32 -Action build -Num 2388` then `-Action test -Num 2389`) passed `62/62` excluding `installed_assets` (`0.74s`).
+- **Limits / Not Verified / Next Step:** Synthetic coverage only; no live focus or capture verified; usage `93%`. **Next:** validate interactively when attended.
+
 ## 2026-12-18 General Viewer Math (`2382`–`2383`): Build (`2382`), CTest (`2383`, 64/64 `-E installed_assets`, `11.15s`) (NO VISUAL/GAME PARITY, CAPTURES, OR LIVE CLAIM; usage `93%`)
 - **Scope (`Native/core/{playback,free_fly}.hpp`, `Native/tests/{frame_metadata,free_fly}_tests.cpp`; parallel `gemini-4-neon-high` `025225` and `025228` accepted):** General viewer math hardening—loop phase for huge delta, clamp positive infinity, stable float yaw at `pi`, and movement using stored angles.
 - **Verified by Dispatcher (Guarded `x64 Release`, `H:\PP-scratch\native\verify-1215`):** `Run.ps1 -Arch x64 -Action build -Num 2382` then `Run.ps1 -Arch x64 -Action test -Num 2383` passed `64/64` excluding `installed_assets` (`11.15s`).
 - **Limits / Assumptions / Next Step:** Synthetic numerical contracts only; no visual, game parity, offline capture, or live claim; usage `93%`. **Next:** verify viewer interactions separately.
+- **Win32 Release Addendum (2026-12-18, `fe42c88`, `2384`–`2385`):** Dispatcher verified `fe42c88` on `Win32 Release` under guard (`NOT_GAMING`, idle `>355` min, `ACQUIRED`/`RELEASED` per run) via `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch Win32 -Action build -Num 2384` then `Run.ps1 -Arch Win32 -Action test -Num 2385`: passed `62/62` in `7.65s` excluding `installed_assets` (comparing test names with `x64` `2383`, `Win32` omitted `scene_shader_compile` and `boundary_render_synthetic`). No live or visual verification, no captures; usage `93%`. **Next:** verify interactive behavior separately.
 
 ## 2026-12-18 Standalone Clip Playback (`59927b6`) & Pending Free-Fly Frustum Culling (`fog2150`–`fog2151` / `herd2150`–`herd2151` / `2376`–`2381`): Build/Test (`2376`–`2377` 62/64 `#8`/`#17` offscreen fixture -> `2378`–`2379` & post-review `2380`–`2381` 64/64 `-E installed_assets`, `27/27` WARP), `Still2150`/`Still2151` & `Herd2150`/`Herd2151` Gated Verification (DIAGNOSTIC ONLY; NO LIVE OR PERFORMANCE CLAIM; usage `93%`)
 - **Parity Scope & Supporting `1.0.0.1` VAs:**

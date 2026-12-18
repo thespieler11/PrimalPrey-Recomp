@@ -59,6 +59,15 @@ public:
         return *this;
     }
 
+    static FlyComRef acquire(T* raw) noexcept {
+        FlyComRef ref;
+        if (raw) {
+            raw->AddRef();
+            ref.ptr_ = raw;
+        }
+        return ref;
+    }
+
     void reset() noexcept {
         if (ptr_) {
             ptr_->Release();
@@ -136,6 +145,111 @@ inline LRESULT mouseActivateResult(bool canAcceptForegroundInput, WORD hitTest) 
         return MA_ACTIVATEANDEAT;
     }
     return MA_ACTIVATE;
+}
+
+struct FlyWindowFocusSnapshot {
+    bool hasHwnd = false;
+    bool isForeground = false;
+    bool isActive = false;
+    bool hasKeyboardFocus = false;
+    bool isVisible = false;
+    bool isEnabled = false;
+    bool isIconic = false;
+};
+
+inline bool isActivationTargetEligible(const FlyWindowFocusSnapshot& snap) noexcept {
+    return snap.hasHwnd &&
+           snap.isForeground &&
+           snap.isActive &&
+           snap.isVisible &&
+           snap.isEnabled &&
+           !snap.isIconic;
+}
+
+inline bool hasForegroundFocusEligibility(const FlyWindowFocusSnapshot& snap) noexcept {
+    return isActivationTargetEligible(snap) && snap.hasKeyboardFocus;
+}
+
+inline bool canRecoverFocusOnRestore(const FlyWindowFocusSnapshot& snap,
+                                     bool wasMinimized,
+                                     bool trackedFocus,
+                                     bool inMenuLoop,
+                                     bool inSizeMove) noexcept {
+    return wasMinimized &&
+           !trackedFocus &&
+           !inMenuLoop &&
+           !inSizeMove &&
+           hasForegroundFocusEligibility(snap);
+}
+
+inline bool canPresentFrame(bool quitRequested,
+                            bool hasHwnd,
+                            const void* liveSwapChain,
+                            const void* frameSwapChain,
+                            const void* liveBackBufferRtv,
+                            const void* frameBackBufferRtv) noexcept {
+    return !quitRequested &&
+           hasHwnd &&
+           liveSwapChain != nullptr &&
+           liveSwapChain == frameSwapChain &&
+           liveBackBufferRtv != nullptr &&
+           liveBackBufferRtv == frameBackBufferRtv;
+}
+
+inline bool canAcceptForegroundInputPolicy(const FlyWindowFocusSnapshot& snap,
+                                           bool trackedFocus,
+                                           bool inMenuLoop,
+                                           bool inSizeMove) noexcept {
+    return trackedFocus &&
+           !inMenuLoop &&
+           !inSizeMove &&
+           hasForegroundFocusEligibility(snap);
+}
+
+inline bool canBeginCursorEngage(bool canAcceptForegroundInput,
+                                 bool hasCursorHold,
+                                 bool anyThreadCaptureActive) noexcept {
+    return canAcceptForegroundInput && !hasCursorHold && !anyThreadCaptureActive;
+}
+
+inline bool canCompleteCursorEngage(bool canAcceptForegroundInput,
+                                    bool ownsCapture) noexcept {
+    return canAcceptForegroundInput && ownsCapture;
+}
+
+enum class FlyCaptureChangeAction : std::uint8_t {
+    Ignore = 0,
+    ClearInputAndDisengage = 1,
+};
+
+inline FlyCaptureChangeAction evaluateCaptureChanged(bool newCaptureIsSelf,
+                                                     bool releasingOwnCapture) noexcept {
+    if (newCaptureIsSelf || releasingOwnCapture) {
+        return FlyCaptureChangeAction::Ignore;
+    }
+    return FlyCaptureChangeAction::ClearInputAndDisengage;
+}
+
+enum class FlyFrameSafetyAction : std::uint8_t {
+    None = 0,
+    LoseFocusAndReset = 1,
+    LostCaptureAndDisengage = 2,
+};
+
+inline FlyFrameSafetyAction evaluateFrameWindowSafety(const FlyWindowFocusSnapshot& snap,
+                                                      bool trackedFocus,
+                                                      bool inMenuLoop,
+                                                      bool inSizeMove,
+                                                      bool hasCursorHold,
+                                                      bool ownsCapture) noexcept {
+    if (!hasForegroundFocusEligibility(snap)) {
+        return FlyFrameSafetyAction::LoseFocusAndReset;
+    }
+    if (hasCursorHold &&
+        (!ownsCapture || !canAcceptForegroundInputPolicy(snap, trackedFocus, inMenuLoop, inSizeMove))) {
+        return FlyFrameSafetyAction::LostCaptureAndDisengage;
+    }
+    return FlyFrameSafetyAction::None;
 }
 
 struct FlyInputState {
@@ -496,18 +610,33 @@ public:
             }
 
             if (IsIconic(hwnd_)) {
+                wasMinimized_ = true;
                 loseFocusAndResetInput();
                 lastTick = Clock::now();
                 MsgWaitForMultipleObjects(0u, nullptr, FALSE, 50u, QS_ALLINPUT);
                 continue;
             }
 
-            // Defensive foreground/capture check so lost focus or capture never leaves keys stuck
-            // or the cursor trapped.
-            if (GetForegroundWindow() != hwnd_) {
+            const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd_);
+            if (wasMinimized_) {
+                tryRecoverFocusOnRestore(focusSnap);
+                if (!focusSnap.isIconic) {
+                    wasMinimized_ = false;
+                }
+            }
+
+            // Defensive foreground/focus/capture check so lost focus, disabled/hidden state,
+            // or lost capture never leaves keys stuck or the cursor trapped.
+            const FlyFrameSafetyAction frameSafety = evaluateFrameWindowSafety(
+                focusSnap,
+                input_.hasFocus,
+                inMenuLoop_,
+                inSizeMove_,
+                hasCursorHold(),
+                GetCapture() == hwnd_);
+            if (frameSafety == FlyFrameSafetyAction::LoseFocusAndReset) {
                 loseFocusAndResetInput();
-            } else if (cursorCaptured_ && GetCapture() != hwnd_) {
-                cursorCaptured_ = false;
+            } else if (frameSafety == FlyFrameSafetyAction::LostCaptureAndDisengage) {
                 clearInputAndDisengage();
             }
 
@@ -523,7 +652,17 @@ public:
             const FlyInput frameInput = input_.consumeFrameInput();
             stepFly(pose, frameInput, static_cast<float>(dt));
 
-            ID3D11RenderTargetView* rtv = backBufferRtv_.get();
+            // Hold local COM references through callback and Present so synchronous close/destroy
+            // during callback cannot release borrowed swapchain/RTV pointers out from under us.
+            FlyComRef<IDXGISwapChain> frameSwapChain =
+                FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
+            FlyComRef<ID3D11RenderTargetView> frameRtv =
+                FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
+            if (!frameSwapChain || !frameRtv) {
+                break;
+            }
+
+            ID3D11RenderTargetView* rtv = frameRtv.get();
             context_->OMSetRenderTargets(1u, &rtv, nullptr);
             D3D11_VIEWPORT viewport{};
             viewport.TopLeftX = 0.f;
@@ -534,9 +673,37 @@ public:
             viewport.MaxDepth = 1.f;
             context_->RSSetViewports(1u, &viewport);
 
+            auto releaseFrameRefs = [&]() noexcept {
+                if (context_) {
+                    context_->OMSetRenderTargets(0u, nullptr, nullptr);
+                }
+                frameRtv.reset();
+                if (context_) {
+                    context_->Flush();
+                }
+                frameSwapChain.reset();
+            };
+            auto isFrameStillValid = [&]() noexcept {
+                return canPresentFrame(quitRequested_,
+                                       hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                                       swapChain_.get(),
+                                       frameSwapChain.get(),
+                                       backBufferRtv_.get(),
+                                       frameRtv.get());
+            };
+
             callback(static_cast<const FlyPose&>(pose), rtv);
 
-            const HRESULT presentHr = swapChain_->Present(1u, 0u);
+            if (!isFrameStillValid()) {
+                releaseFrameRefs();
+                break;
+            }
+
+            const HRESULT presentHr = frameSwapChain->Present(1u, 0u);
+            if (!isFrameStillValid()) {
+                releaseFrameRefs();
+                break;
+            }
             if (presentHr == DXGI_STATUS_OCCLUDED) {
                 MsgWaitForMultipleObjects(0u, nullptr, FALSE, 16u, QS_ALLINPUT);
                 lastTick = Clock::now();
@@ -568,6 +735,7 @@ public:
             classRegistered_ = false;
         }
         rawInputBuffer_.clear();
+        wasMinimized_ = false;
         quitRequested_ = false;
     }
 
@@ -753,17 +921,38 @@ private:
         return input_.engaged || cursorClipped_ || cursorCaptured_ || (cursorHideCount_ > 0);
     }
 
+    static FlyWindowFocusSnapshot captureFocusSnapshot(HWND target) noexcept {
+        FlyWindowFocusSnapshot snap{};
+        if (!target) {
+            return snap;
+        }
+        snap.hasHwnd = true;
+        snap.isForeground = (GetForegroundWindow() == target);
+        snap.isActive = (GetActiveWindow() == target);
+        snap.hasKeyboardFocus = (GetFocus() == target);
+        snap.isVisible = (IsWindowVisible(target) != FALSE);
+        snap.isEnabled = (IsWindowEnabled(target) != FALSE);
+        snap.isIconic = (IsIconic(target) != FALSE);
+        return snap;
+    }
+
+    void releaseOwnedCapture() noexcept {
+        if (hwnd_ && GetCapture() == hwnd_) {
+            const bool prevReleasing = releasingCapture_;
+            releasingCapture_ = true;
+            ReleaseCapture();
+            releasingCapture_ = prevReleasing;
+        }
+    }
+
     bool canAcceptForegroundInput() const noexcept {
-        return hwnd_ &&
-               input_.hasFocus &&
-               !inMenuLoop_ &&
-               !inSizeMove_ &&
-               !IsIconic(hwnd_) &&
-               GetForegroundWindow() == hwnd_;
+        return canAcceptForegroundInputPolicy(
+            captureFocusSnapshot(hwnd_), input_.hasFocus, inMenuLoop_, inSizeMove_);
     }
 
     void engageCursor() noexcept {
-        if (!canAcceptForegroundInput() || input_.engaged) {
+        if (!canBeginCursorEngage(
+                canAcceptForegroundInput(), hasCursorHold(), GetCapture() != nullptr)) {
             return;
         }
         RECT clientRect{};
@@ -777,17 +966,20 @@ private:
             return;
         }
         RECT clipRect{tl.x, tl.y, br.x, br.y};
-        if (!ClipCursor(&clipRect)) {
-            return;
-        }
-        cursorClipped_ = true;
+
         SetCapture(hwnd_);
-        if (GetCapture() != hwnd_) {
-            ClipCursor(nullptr);
-            cursorClipped_ = false;
+        if (!canCompleteCursorEngage(canAcceptForegroundInput(), GetCapture() == hwnd_)) {
+            releaseOwnedCapture();
             return;
         }
         cursorCaptured_ = true;
+
+        if (!ClipCursor(&clipRect)) {
+            cursorCaptured_ = false;
+            releaseOwnedCapture();
+            return;
+        }
+        cursorClipped_ = true;
         hideCursorBalanced();
         SetCursor(nullptr);
         input_.clearMouseDelta();
@@ -805,13 +997,12 @@ private:
         }
         restoreCursorBalanced();
         if (cursorCaptured_) {
-            // Clear flag before ReleaseCapture() because ReleaseCapture sends WM_CAPTURECHANGED synchronously.
+            // Clear flag and guard self-release because ReleaseCapture sends WM_CAPTURECHANGED synchronously.
             cursorCaptured_ = false;
-            if (hwnd_ && GetCapture() == hwnd_) {
-                ReleaseCapture();
-            }
+            releaseOwnedCapture();
         }
-        if (wasEngaged && hwnd_ && GetForegroundWindow() == hwnd_) {
+        if (wasEngaged && hwnd_ && GetForegroundWindow() == hwnd_ &&
+            !IsIconic(hwnd_) && IsWindowVisible(hwnd_)) {
             SetCursor(loadArrowCursor());
         }
     }
@@ -828,15 +1019,27 @@ private:
         clearInputAndDisengage();
     }
 
+    bool tryRecoverFocusOnRestore(const FlyWindowFocusSnapshot& focusSnap) noexcept {
+        if (!canRecoverFocusOnRestore(
+                focusSnap, wasMinimized_, input_.hasFocus, inMenuLoop_, inSizeMove_)) {
+            return false;
+        }
+        wasMinimized_ = false;
+        clearInputAndDisengage();
+        input_.hasFocus = true;
+        return true;
+    }
+
     void handleRawInput(WPARAM wParam, LPARAM lParam) noexcept {
         if (GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT || lParam == 0) {
             return;
         }
-        if (!hwnd_ || IsIconic(hwnd_) || GetForegroundWindow() != hwnd_) {
+        const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd_);
+        if (!hasForegroundFocusEligibility(focusSnap)) {
             loseFocusAndResetInput();
             return;
         }
-        if (!canAcceptForegroundInput()) {
+        if (!canAcceptForegroundInputPolicy(focusSnap, input_.hasFocus, inMenuLoop_, inSizeMove_)) {
             return;
         }
 
@@ -919,13 +1122,20 @@ private:
                 return 0;
             }
             case WM_SETFOCUS: {
+                const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd);
+                if (focusSnap.isIconic) {
+                    wasMinimized_ = true;
+                }
                 const bool hadFocus = input_.hasFocus;
-                input_.hasFocus = (GetForegroundWindow() == hwnd && !IsIconic(hwnd));
+                input_.hasFocus = hasForegroundFocusEligibility(focusSnap);
                 if (!input_.hasFocus) {
                     loseFocusAndResetInput();
-                } else if (!hadFocus) {
-                    input_.clearKeys();
-                    input_.clearMouseDelta();
+                } else {
+                    wasMinimized_ = false;
+                    if (!hadFocus) {
+                        input_.clearKeys();
+                        input_.clearMouseDelta();
+                    }
                 }
                 return 0;
             }
@@ -936,18 +1146,32 @@ private:
             case WM_ACTIVATE: {
                 const WORD state = LOWORD(wParam);
                 const BOOL minimized = (HIWORD(wParam) != 0u) ? TRUE : FALSE;
+                const FlyWindowFocusSnapshot preSnap = captureFocusSnapshot(hwnd);
+                if (minimized || preSnap.isIconic) {
+                    wasMinimized_ = true;
+                }
                 if (state == WA_INACTIVE || minimized ||
-                    GetForegroundWindow() != hwnd || IsIconic(hwnd)) {
+                    !isActivationTargetEligible(preSnap)) {
                     loseFocusAndResetInput();
                     return 0;
                 }
                 // Let DefWindowProcW call SetFocus(hwnd) on user activation so system chords
                 // (e.g. Alt+F4) and WM_SETFOCUS/WM_KILLFOCUS transitions work properly.
+                const bool hadFocus = input_.hasFocus;
                 const LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
-                input_.hasFocus =
-                    (GetForegroundWindow() == hwnd && GetFocus() == hwnd && !IsIconic(hwnd));
+                const FlyWindowFocusSnapshot postSnap = captureFocusSnapshot(hwnd);
+                if (postSnap.isIconic) {
+                    wasMinimized_ = true;
+                }
+                input_.hasFocus = hasForegroundFocusEligibility(postSnap);
                 if (!input_.hasFocus) {
                     loseFocusAndResetInput();
+                } else {
+                    wasMinimized_ = false;
+                    if (!hadFocus) {
+                        input_.clearKeys();
+                        input_.clearMouseDelta();
+                    }
                 }
                 return result;
             }
@@ -957,17 +1181,35 @@ private:
                 }
                 return 0;
             }
+            case WM_ENABLE: {
+                if (wParam == FALSE) {
+                    loseFocusAndResetInput();
+                }
+                break;
+            }
+            case WM_SHOWWINDOW: {
+                if (wParam == FALSE) {
+                    loseFocusAndResetInput();
+                }
+                break;
+            }
             case WM_CAPTURECHANGED: {
-                if (reinterpret_cast<HWND>(lParam) != hwnd) {
-                    const bool lostExternalCapture = cursorCaptured_;
+                const bool newCaptureIsSelf = (reinterpret_cast<HWND>(lParam) == hwnd);
+                if (!newCaptureIsSelf) {
                     cursorCaptured_ = false;
-                    if (lostExternalCapture || hasCursorHold()) {
-                        clearInputAndDisengage();
-                    }
+                }
+                if (evaluateCaptureChanged(newCaptureIsSelf, releasingCapture_) ==
+                    FlyCaptureChangeAction::ClearInputAndDisengage) {
+                    clearInputAndDisengage();
                 }
                 return 0;
             }
             case WM_CANCELMODE: {
+                clearInputAndDisengage();
+                break;
+            }
+            case WM_NCLBUTTONDOWN:
+            case WM_NCRBUTTONDOWN: {
                 clearInputAndDisengage();
                 break;
             }
@@ -978,8 +1220,11 @@ private:
             }
             case WM_EXITMENULOOP: {
                 inMenuLoop_ = false;
-                input_.clearKeys();
-                input_.clearMouseDelta();
+                if (!hasForegroundFocusEligibility(captureFocusSnapshot(hwnd))) {
+                    loseFocusAndResetInput();
+                } else {
+                    clearInputAndDisengage();
+                }
                 break;
             }
             case WM_ENTERSIZEMOVE: {
@@ -989,8 +1234,11 @@ private:
             }
             case WM_EXITSIZEMOVE: {
                 inSizeMove_ = false;
-                input_.clearKeys();
-                input_.clearMouseDelta();
+                if (!hasForegroundFocusEligibility(captureFocusSnapshot(hwnd))) {
+                    loseFocusAndResetInput();
+                } else {
+                    clearInputAndDisengage();
+                }
                 break;
             }
             case WM_MOVE: {
@@ -1007,14 +1255,24 @@ private:
             }
             case WM_SIZE: {
                 if (wParam == SIZE_MINIMIZED) {
+                    wasMinimized_ = true;
                     loseFocusAndResetInput();
-                } else if (hasCursorHold()) {
-                    disengageCursor();
+                } else {
+                    const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd);
+                    const bool isRestoreSize =
+                        (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED);
+                    if (!(isRestoreSize && tryRecoverFocusOnRestore(focusSnap)) &&
+                        hasCursorHold()) {
+                        disengageCursor();
+                    }
                 }
                 return 0;
             }
             case WM_SETCURSOR: {
-                if (LOWORD(lParam) == HTCLIENT && input_.engaged) {
+                if (LOWORD(lParam) == HTCLIENT &&
+                    input_.engaged &&
+                    canAcceptForegroundInput() &&
+                    GetCapture() == hwnd) {
                     SetCursor(nullptr);
                     return TRUE;
                 }
@@ -1109,8 +1367,10 @@ private:
     FlyInputState input_{};
     bool inMenuLoop_ = false;
     bool inSizeMove_ = false;
+    bool wasMinimized_ = false;
     bool cursorClipped_ = false;
     bool cursorCaptured_ = false;
+    bool releasingCapture_ = false;
     int cursorHideCount_ = 0;
     bool quitRequested_ = false;
     std::vector<std::uint8_t> rawInputBuffer_;

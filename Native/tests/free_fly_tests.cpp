@@ -1588,6 +1588,294 @@ void testFlyWindowInputAndFocusPolicies() {
         PP_REQUIRE(cleared.mouseX == 0.0f && cleared.mouseY == 0.0f && !cleared.fast);
     }
 }
+
+void testFlyWindowCaptureAndFocusSafetyPolicies() {
+    using pp::detail::FlyCaptureChangeAction;
+    using pp::detail::FlyFrameSafetyAction;
+    using pp::detail::FlyWindowFocusSnapshot;
+
+    FlyWindowFocusSnapshot active{};
+    active.hasHwnd = true;
+    active.isForeground = true;
+    active.isActive = true;
+    active.hasKeyboardFocus = true;
+    active.isVisible = true;
+    active.isEnabled = true;
+    active.isIconic = false;
+    PP_REQUIRE(pp::detail::isActivationTargetEligible(active));
+    PP_REQUIRE(pp::detail::hasForegroundFocusEligibility(active));
+    PP_REQUIRE(pp::detail::canAcceptForegroundInputPolicy(active, true, false, false));
+
+    // Activation before DefWindowProcW(WM_ACTIVATE) calls SetFocus is eligible without
+    // keyboard focus yet, but foreground input/frame checks strictly require keyboard focus.
+    {
+        FlyWindowFocusSnapshot activating = active;
+        activating.hasKeyboardFocus = false;
+        PP_REQUIRE(pp::detail::isActivationTargetEligible(activating));
+        PP_REQUIRE(!pp::detail::hasForegroundFocusEligibility(activating));
+        PP_REQUIRE(!pp::detail::canAcceptForegroundInputPolicy(activating, true, false, false));
+        PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(activating, true, false, false, false, false) ==
+                   FlyFrameSafetyAction::LoseFocusAndReset);
+        PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(activating, true, false, false, true, true) ==
+                   FlyFrameSafetyAction::LoseFocusAndReset);
+    }
+
+    // Any missing window precondition (hwnd, foreground, visible, enabled, or non-iconic)
+    // rejects activation/input and triggers LoseFocusAndReset in the frame safety check.
+    {
+        auto checkDisqualified = [](FlyWindowFocusSnapshot bad) {
+            PP_REQUIRE(!pp::detail::isActivationTargetEligible(bad));
+            PP_REQUIRE(!pp::detail::hasForegroundFocusEligibility(bad));
+            PP_REQUIRE(!pp::detail::canAcceptForegroundInputPolicy(bad, true, false, false));
+            PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(bad, true, false, false, false, false) ==
+                       FlyFrameSafetyAction::LoseFocusAndReset);
+        };
+
+        FlyWindowFocusSnapshot noHwnd = active;
+        noHwnd.hasHwnd = false;
+        checkDisqualified(noHwnd);
+
+        FlyWindowFocusSnapshot notForeground = active;
+        notForeground.isForeground = false;
+        checkDisqualified(notForeground);
+
+        FlyWindowFocusSnapshot notActive = active;
+        notActive.isActive = false;
+        checkDisqualified(notActive);
+
+        FlyWindowFocusSnapshot hidden = active;
+        hidden.isVisible = false;
+        checkDisqualified(hidden);
+
+        FlyWindowFocusSnapshot disabled = active;
+        disabled.isEnabled = false;
+        checkDisqualified(disabled);
+
+        FlyWindowFocusSnapshot iconic = active;
+        iconic.isIconic = true;
+        checkDisqualified(iconic);
+    }
+
+    // Tracked focus, menu loops, and size/move loops gate input acceptance and release
+    // any lingering cursor hold on frame safety checks.
+    PP_REQUIRE(!pp::detail::canAcceptForegroundInputPolicy(active, false, false, false));
+    PP_REQUIRE(!pp::detail::canAcceptForegroundInputPolicy(active, true, true, false));
+    PP_REQUIRE(!pp::detail::canAcceptForegroundInputPolicy(active, true, false, true));
+    PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(active, false, false, false, true, true) ==
+               FlyFrameSafetyAction::LostCaptureAndDisengage);
+    PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(active, true, true, false, true, true) ==
+               FlyFrameSafetyAction::LostCaptureAndDisengage);
+    PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(active, true, false, true, true, true) ==
+               FlyFrameSafetyAction::LostCaptureAndDisengage);
+
+    // Capture ownership: refuse to steal pre-existing thread capture or double-engage, and
+    // require both foreground eligibility and owned capture after SetCapture (re-entrancy guard).
+    PP_REQUIRE(pp::detail::canBeginCursorEngage(true, false, false));
+    PP_REQUIRE(!pp::detail::canBeginCursorEngage(false, false, false));
+    PP_REQUIRE(!pp::detail::canBeginCursorEngage(true, true, false));
+    PP_REQUIRE(!pp::detail::canBeginCursorEngage(true, false, true));
+
+    PP_REQUIRE(pp::detail::canCompleteCursorEngage(true, true));
+    PP_REQUIRE(!pp::detail::canCompleteCursorEngage(false, true));
+    PP_REQUIRE(!pp::detail::canCompleteCursorEngage(true, false));
+    PP_REQUIRE(!pp::detail::canCompleteCursorEngage(false, false));
+
+    // WM_CAPTURECHANGED policy: self-initiated ReleaseCapture preserves keys/Esc anti-repeat,
+    // while any external or non-client capture loss clears input and disengages.
+    PP_REQUIRE(pp::detail::evaluateCaptureChanged(false, false) ==
+               FlyCaptureChangeAction::ClearInputAndDisengage);
+    PP_REQUIRE(pp::detail::evaluateCaptureChanged(false, true) ==
+               FlyCaptureChangeAction::Ignore);
+    PP_REQUIRE(pp::detail::evaluateCaptureChanged(true, false) ==
+               FlyCaptureChangeAction::Ignore);
+    PP_REQUIRE(pp::detail::evaluateCaptureChanged(true, true) ==
+               FlyCaptureChangeAction::Ignore);
+
+    // Frame safety check catches any cursor hold without capture ownership, and stays idle
+    // when healthy.
+    PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(active, true, false, false, true, false) ==
+               FlyFrameSafetyAction::LostCaptureAndDisengage);
+    PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(active, true, false, false, true, true) ==
+               FlyFrameSafetyAction::None);
+    PP_REQUIRE(pp::detail::evaluateFrameWindowSafety(active, true, false, false, false, false) ==
+               FlyFrameSafetyAction::None);
+
+    // Restore-after-minimized focus recovery (WM_SETFOCUS before WM_SIZE leaves hasFocus false):
+    // recover only when really foreground, active, focused, visible, enabled, non-iconic,
+    // and not in a menu or size/move loop; clear stale input and never auto-capture.
+    {
+        PP_REQUIRE(pp::detail::canRecoverFocusOnRestore(active, true, false, false, false));
+        PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(active, false, false, false, false));
+        PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(active, true, true, false, false));
+        PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(active, true, false, true, false));
+        PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(active, true, false, false, true));
+
+        auto checkNoRestore = [](FlyWindowFocusSnapshot snap) {
+            PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(snap, true, false, false, false));
+        };
+        FlyWindowFocusSnapshot s = active;
+        s.hasHwnd = false;
+        checkNoRestore(s);
+        s = active;
+        s.isForeground = false;
+        checkNoRestore(s);
+        s = active;
+        s.isActive = false;
+        checkNoRestore(s);
+        s = active;
+        s.hasKeyboardFocus = false;
+        checkNoRestore(s);
+        s = active;
+        s.isVisible = false;
+        checkNoRestore(s);
+        s = active;
+        s.isEnabled = false;
+        checkNoRestore(s);
+        s = active;
+        s.isIconic = true;
+        checkNoRestore(s);
+
+        // Simulate minimize -> WM_SETFOCUS while iconic -> WM_SIZE(SIZE_RESTORED) recovery.
+        pp::detail::FlyInputState state{};
+        bool wasMinimized = true;
+        FlyWindowFocusSnapshot iconicFocused = active;
+        iconicFocused.isIconic = true;
+        PP_REQUIRE(!pp::detail::hasForegroundFocusEligibility(iconicFocused));
+        state.hasFocus = false;
+
+        // Seed stale input/engaged flags to confirm restore recovery clears them without auto capture.
+        state.keyW = true;
+        state.keyLeftCtrl = true;
+        state.keyEsc = true;
+        state.pendingMouseX = 33.0;
+        state.pendingMouseY = -17.0;
+        state.engaged = true;
+
+        FlyWindowFocusSnapshot bgRestored = active;
+        bgRestored.isForeground = false;
+        PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(bgRestored, wasMinimized, state.hasFocus, false, false));
+
+        PP_REQUIRE(pp::detail::canRecoverFocusOnRestore(active, wasMinimized, state.hasFocus, false, false));
+        wasMinimized = false;
+        state.clearAll();
+        state.hasFocus = true;
+        PP_REQUIRE(!pp::detail::canRecoverFocusOnRestore(active, wasMinimized, false, false, false));
+
+        PP_REQUIRE(state.hasFocus);
+        PP_REQUIRE(!state.engaged);
+        PP_REQUIRE(!state.hasSystemModifier());
+        PP_REQUIRE(!state.keyW && !state.keyEsc);
+        const pp::FlyInput cleanFrame = state.consumeFrameInput();
+        PP_REQUIRE(cleanFrame.forward == 0.0f && cleanFrame.right == 0.0f && cleanFrame.up == 0.0f);
+        PP_REQUIRE(cleanFrame.mouseX == 0.0f && cleanFrame.mouseY == 0.0f && !cleanFrame.fast);
+
+        // Keyboard input resumes immediately, while mouse look stays disengaged until clicked.
+        state.onRawKeyboard('W', 0x11u, RI_KEY_MAKE);
+        RAWMOUSE m{};
+        m.lLastX = 25;
+        m.lLastY = -10;
+        state.onRawMouse(m);
+        const pp::FlyInput postRestore = state.consumeFrameInput();
+        PP_REQUIRE_NEAR(postRestore.forward, 1.0, 1e-6);
+        PP_REQUIRE(postRestore.mouseX == 0.0f && postRestore.mouseY == 0.0f);
+    }
+}
+
+void testFlyWindowFrameComLifetimeAndPresentPolicy() {
+    using pp::detail::FlyComRef;
+
+    struct FakeComObject {
+        int id = 0;
+        int refs = 1;
+        int addRefs = 0;
+        int releases = 0;
+        std::array<int, 4>* destroyLog = nullptr;
+        std::size_t* destroyCount = nullptr;
+
+        ULONG AddRef() noexcept {
+            ++addRefs;
+            return static_cast<ULONG>(++refs);
+        }
+
+        ULONG Release() noexcept {
+            ++releases;
+            --refs;
+            if (refs == 0 && destroyLog && destroyCount && *destroyCount < destroyLog->size()) {
+                (*destroyLog)[(*destroyCount)++] = id;
+            }
+            return static_cast<ULONG>(refs);
+        }
+    };
+
+    // acquire(nullptr) yields an empty ref cleanly.
+    {
+        FlyComRef<FakeComObject> empty = FlyComRef<FakeComObject>::acquire(nullptr);
+        PP_REQUIRE(!empty);
+        PP_REQUIRE(empty.get() == nullptr);
+    }
+
+    // Local COM refs keep swapchain and RTV alive if WM_CLOSE/WM_DESTROY releases host refs
+    // synchronously during the render callback, and canPresentFrame blocks Present afterward.
+    {
+        std::array<int, 4> destroyLog{};
+        std::size_t destroyCount = 0u;
+        FakeComObject swapObj{1, 1, 0, 0, &destroyLog, &destroyCount};
+        FakeComObject rtvObj{2, 1, 0, 0, &destroyLog, &destroyCount};
+        FakeComObject otherSwapObj{3, 1, 0, 0, nullptr, nullptr};
+        FakeComObject otherRtvObj{4, 1, 0, 0, nullptr, nullptr};
+
+        FlyComRef<FakeComObject> hostSwapChain;
+        *hostSwapChain.put() = &swapObj;
+        FlyComRef<FakeComObject> hostRtv;
+        *hostRtv.put() = &rtvObj;
+
+        {
+            FlyComRef<FakeComObject> frameSwapChain =
+                FlyComRef<FakeComObject>::acquire(hostSwapChain.get());
+            FlyComRef<FakeComObject> frameRtv =
+                FlyComRef<FakeComObject>::acquire(hostRtv.get());
+
+            PP_REQUIRE(swapObj.refs == 2 && swapObj.addRefs == 1);
+            PP_REQUIRE(rtvObj.refs == 2 && rtvObj.addRefs == 1);
+            PP_REQUIRE(pp::detail::canPresentFrame(
+                false, true, hostSwapChain.get(), frameSwapChain.get(), hostRtv.get(), frameRtv.get()));
+
+            // Pre-Present guards reject quit, destroyed HWND, nulled resources, or replaced refs.
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                true, true, hostSwapChain.get(), frameSwapChain.get(), hostRtv.get(), frameRtv.get()));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, false, hostSwapChain.get(), frameSwapChain.get(), hostRtv.get(), frameRtv.get()));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, nullptr, frameSwapChain.get(), hostRtv.get(), frameRtv.get()));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, hostSwapChain.get(), frameSwapChain.get(), nullptr, frameRtv.get()));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, nullptr, nullptr, hostRtv.get(), frameRtv.get()));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, hostSwapChain.get(), frameSwapChain.get(), nullptr, nullptr));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, &otherSwapObj, frameSwapChain.get(), hostRtv.get(), frameRtv.get()));
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, hostSwapChain.get(), frameSwapChain.get(), &otherRtvObj, frameRtv.get()));
+
+            // Simulate synchronous WM_CLOSE / releaseSwapChainResources() inside render callback.
+            hostRtv.reset();
+            hostSwapChain.reset();
+
+            // Borrowed RTV and swapchain stay alive for the remainder of the callback.
+            PP_REQUIRE(rtvObj.refs == 1 && swapObj.refs == 1);
+            PP_REQUIRE(destroyCount == 0u);
+            PP_REQUIRE(!pp::detail::canPresentFrame(
+                false, true, hostSwapChain.get(), frameSwapChain.get(), hostRtv.get(), frameRtv.get()));
+        }
+
+        // Reverse declaration order releases RTV (id 2) before swapchain (id 1).
+        PP_REQUIRE(rtvObj.refs == 0 && swapObj.refs == 0);
+        PP_REQUIRE(rtvObj.releases == 2 && swapObj.releases == 2);
+        PP_REQUIRE(destroyCount == 2u);
+        PP_REQUIRE(destroyLog[0] == 2 && destroyLog[1] == 1);
+    }
+}
 #endif
 
 } // namespace
@@ -1608,6 +1896,8 @@ int main() {
         testEdgeCasesAndLongSessionStability();
 #if defined(_WIN32)
         testFlyWindowInputAndFocusPolicies();
+        testFlyWindowCaptureAndFocusSafetyPolicies();
+        testFlyWindowFrameComLifetimeAndPresentPolicy();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;
