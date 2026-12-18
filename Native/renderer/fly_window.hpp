@@ -409,6 +409,7 @@ public:
         wc.hCursor = loadArrowCursor();
         wc.lpszClassName = className_;
         if (RegisterClassExW(&wc) == 0u) {
+            teardown();
             return false;
         }
         classRegistered_ = true;
@@ -495,21 +496,18 @@ public:
             }
 
             if (IsIconic(hwnd_)) {
-                input_.hasFocus = false;
-                inMenuLoop_ = false;
-                inSizeMove_ = false;
-                clearInputAndDisengage();
+                loseFocusAndResetInput();
                 lastTick = Clock::now();
                 MsgWaitForMultipleObjects(0u, nullptr, FALSE, 50u, QS_ALLINPUT);
                 continue;
             }
 
-            // Defensive foreground check so lost focus never leaves keys stuck or cursor trapped.
-            if (GetForegroundWindow() != hwnd_ &&
-                (input_.hasFocus || hasCursorHold())) {
-                input_.hasFocus = false;
-                inMenuLoop_ = false;
-                inSizeMove_ = false;
+            // Defensive foreground/capture check so lost focus or capture never leaves keys stuck
+            // or the cursor trapped.
+            if (GetForegroundWindow() != hwnd_) {
+                loseFocusAndResetInput();
+            } else if (cursorCaptured_ && GetCapture() != hwnd_) {
+                cursorCaptured_ = false;
                 clearInputAndDisengage();
             }
 
@@ -550,15 +548,12 @@ public:
             }
         }
 
-        disengageCursor();
+        loseFocusAndResetInput();
         return exitCode;
     }
 
     void teardown() noexcept {
-        input_.hasFocus = false;
-        inMenuLoop_ = false;
-        inSizeMove_ = false;
-        clearInputAndDisengage();
+        loseFocusAndResetInput();
         unregisterRawInput();
         releaseSwapChainResources();
         context_ = nullptr;
@@ -578,11 +573,12 @@ public:
 
 private:
     void releaseSwapChainResources() noexcept {
-        if (context_) {
+        const bool hadResources = static_cast<bool>(backBufferRtv_) || static_cast<bool>(swapChain_);
+        if (hadResources && context_) {
             context_->OMSetRenderTargets(0u, nullptr, nullptr);
         }
         backBufferRtv_.reset();
-        if (context_) {
+        if (hadResources && context_) {
             context_->Flush();
         }
         swapChain_.reset();
@@ -825,8 +821,19 @@ private:
         disengageCursor();
     }
 
+    void loseFocusAndResetInput() noexcept {
+        input_.hasFocus = false;
+        inMenuLoop_ = false;
+        inSizeMove_ = false;
+        clearInputAndDisengage();
+    }
+
     void handleRawInput(WPARAM wParam, LPARAM lParam) noexcept {
         if (GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT || lParam == 0) {
+            return;
+        }
+        if (!hwnd_ || IsIconic(hwnd_) || GetForegroundWindow() != hwnd_) {
+            loseFocusAndResetInput();
             return;
         }
         if (!canAcceptForegroundInput()) {
@@ -875,7 +882,9 @@ private:
             if (escAction == FlyEscAction::DisengageCursor) {
                 disengageCursor();
             } else if (escAction == FlyEscAction::CloseWindow) {
-                PostMessageW(hwnd_, WM_CLOSE, 0u, 0);
+                if (!PostMessageW(hwnd_, WM_CLOSE, 0u, 0)) {
+                    quitRequested_ = true;
+                }
             }
         }
     }
@@ -910,40 +919,41 @@ private:
                 return 0;
             }
             case WM_SETFOCUS: {
+                const bool hadFocus = input_.hasFocus;
                 input_.hasFocus = (GetForegroundWindow() == hwnd && !IsIconic(hwnd));
                 if (!input_.hasFocus) {
-                    clearInputAndDisengage();
+                    loseFocusAndResetInput();
+                } else if (!hadFocus) {
+                    input_.clearKeys();
+                    input_.clearMouseDelta();
                 }
                 return 0;
             }
             case WM_KILLFOCUS: {
-                input_.hasFocus = false;
-                inMenuLoop_ = false;
-                inSizeMove_ = false;
-                clearInputAndDisengage();
+                loseFocusAndResetInput();
                 return 0;
             }
             case WM_ACTIVATE: {
                 const WORD state = LOWORD(wParam);
                 const BOOL minimized = (HIWORD(wParam) != 0u) ? TRUE : FALSE;
-                if (state == WA_INACTIVE || minimized) {
-                    input_.hasFocus = false;
-                    inMenuLoop_ = false;
-                    inSizeMove_ = false;
-                    clearInputAndDisengage();
+                if (state == WA_INACTIVE || minimized ||
+                    GetForegroundWindow() != hwnd || IsIconic(hwnd)) {
+                    loseFocusAndResetInput();
                     return 0;
                 }
                 // Let DefWindowProcW call SetFocus(hwnd) on user activation so system chords
                 // (e.g. Alt+F4) and WM_SETFOCUS/WM_KILLFOCUS transitions work properly.
-                input_.hasFocus = (GetForegroundWindow() == hwnd && !IsIconic(hwnd));
-                break;
+                const LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
+                input_.hasFocus =
+                    (GetForegroundWindow() == hwnd && GetFocus() == hwnd && !IsIconic(hwnd));
+                if (!input_.hasFocus) {
+                    loseFocusAndResetInput();
+                }
+                return result;
             }
             case WM_ACTIVATEAPP: {
                 if (wParam == FALSE) {
-                    input_.hasFocus = false;
-                    inMenuLoop_ = false;
-                    inSizeMove_ = false;
-                    clearInputAndDisengage();
+                    loseFocusAndResetInput();
                 }
                 return 0;
             }
@@ -997,10 +1007,7 @@ private:
             }
             case WM_SIZE: {
                 if (wParam == SIZE_MINIMIZED) {
-                    input_.hasFocus = false;
-                    inMenuLoop_ = false;
-                    inSizeMove_ = false;
-                    clearInputAndDisengage();
+                    loseFocusAndResetInput();
                 } else if (hasCursorHold()) {
                     disengageCursor();
                 }
@@ -1042,20 +1049,14 @@ private:
                 return 0;
             }
             case WM_CLOSE: {
-                input_.hasFocus = false;
-                inMenuLoop_ = false;
-                inSizeMove_ = false;
-                clearInputAndDisengage();
+                loseFocusAndResetInput();
                 unregisterRawInput();
                 releaseSwapChainResources();
                 DestroyWindow(hwnd);
                 return 0;
             }
             case WM_DESTROY: {
-                input_.hasFocus = false;
-                inMenuLoop_ = false;
-                inSizeMove_ = false;
-                clearInputAndDisengage();
+                loseFocusAndResetInput();
                 unregisterRawInput();
                 releaseSwapChainResources();
                 quitRequested_ = true;

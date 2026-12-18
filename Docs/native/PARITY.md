@@ -1,5 +1,14 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-17 Free-Fly Window Focus Handling (`fog2140` / `2352`–`2353`): Build (`2352`), CTest (`2353`, 63/63 `-E installed_assets`, `25/25` WARP), `Still2140` (`21401`–`21404`) vs `fog2139` Gated Verification (DIAGNOSTIC ONLY; NO GAME/VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; FOCUS UNVERIFIED; usage `93%`)
+- **Verified by Codex (Guarded `x64 Release`):**
+  - Scope: `Native/renderer/fly_window.hpp` focus handling.
+  - Guarded build (`Run.ps1 -Arch x64 -Action build -Num 2352`) and CTest (`Run.ps1 -Arch x64 -Action test -Num 2353`, `-E installed_assets`) passed `63/63` (`25/25` WARP).
+  - Offscreen capture gate (`Still2140.ps1`, runs `21401`–`21404`: matched terrain `13`/`24` then edge terrain `13`/`24`): all four runs exited `0` with identical SHA256 to `fog2139`; both edge captures recorded `88.32%` depth vs `30.87` baseline.
+- **Diagnostic Capture Review (Antigravity, non-parity check):**
+  - Inspected `H:\PP-scratch\native\captures\fog2140-terrain13-matched.png` and `H:\PP-scratch\native\captures\fog2140-terrain24-matched.png`: both render intact offscreen forest/pond scenes matching their respective terrain fog/sky palettes (`13` pale cyan; `24` warm amber-yellow with cracked-earth bank), confirming clean diagnostic output only.
+- **Boundary / Not Verified:** Diagnostics only; no game or visual parity claim. No interactive launch was run; `Native/renderer/fly_window.hpp` focus behavior is unverified interactively. Usage: `93%`.
+
 ## 2026-12-17 Free-Fly Camera Math & Angle Regression Fixes (`fog2139` / `2350`–`2351`): Build (`2350`), CTest (`2351`, 63/63 incl. `#62 free_fly_synthetic`, `25/25` WARP), `Still2139` (`21391`–`21394`) vs `fog2138` Gated Verification (DIAGNOSTIC ONLY; NO GAME/VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; usage `93%`)
 - **Verified by Codex (Guarded `verify-1215`, `x64 Release`):**
   - **Scope:** Free-fly camera math overflow and angle regression fixes in `Native/core/free_fly.hpp` and `Native/tests/free_fly_tests.cpp`.

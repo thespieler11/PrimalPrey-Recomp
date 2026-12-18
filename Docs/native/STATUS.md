@@ -1,5 +1,14 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-17 Free-Fly Window Focus Handling (`fog2140` / `2352`–`2353`): Build (`2352`), CTest (`2353`, 63/63 `-E installed_assets`, `25/25` WARP), `Still2140` (`21401`–`21404`) Byte-Identical to `fog2139` (DIAGNOSTIC ONLY; NO GAME/VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; FOCUS UNVERIFIED; usage `93%`)
+- **Verified by Codex (Guarded `x64 Release`):**
+  - Change under verification: `Native/renderer/fly_window.hpp` focus handling.
+  - Build (`Run.ps1 -Arch x64 -Action build -Num 2352`) and CTest (`Run.ps1 -Arch x64 -Action test -Num 2353`, `-E installed_assets`) passed: `63/63` (`25/25` WARP).
+  - `Still2140.ps1` (`21401`–`21404`: matched terrain `13`/`24`, then edge terrain `13`/`24`) all exited `0` with identical SHA256 to `fog2139`; both edge runs reported `88.32%` depth vs `30.87` baseline.
+- **Diagnostic Capture Review (Antigravity, visual check only — no parity claim):**
+  - Reviewed `H:\PP-scratch\native\captures\fog2140-terrain13-matched.png` (pale-cyan sky/fog, conifers, ferns, pond, small fauna) and `H:\PP-scratch\native\captures\fog2140-terrain24-matched.png` (amber-yellow sky/fog, conifers, ferns, pond, cracked-earth bank): clean diagnostic frames with no obvious rendering corruption.
+- **Not Verified / Caveats:** Diagnostics only; no game/visual parity claim; no interactive launch performed, so runtime focus handling in `Native/renderer/fly_window.hpp` remains unverified interactively. Usage: `93%`.
+
 ## 2026-12-17 Free-Fly Camera Math & Angle Regression Fixes (`fog2139` / `2350`–`2351`): Build (`2350`), CTest (`2351`, 63/63 incl. `#62 free_fly_synthetic`, `25/25` WARP), `Still2139` (`21391`–`21394`) Byte-Identical to `fog2138` (DIAGNOSTIC ONLY; NO GAME/VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; usage `93%`)
 - **Verified by Codex (Guarded `verify-1215`, `x64 Release`):**
   - **Code covered:** Free-fly camera math overflow and angle regression fixes in `Native/core/free_fly.hpp` and `Native/tests/free_fly_tests.cpp`.
