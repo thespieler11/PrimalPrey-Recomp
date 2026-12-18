@@ -1369,19 +1369,14 @@ void testHudAudioBridge() {
         check(trankFireEv.size() == 1 && trankFireEv[0].cueId == kWeaponCueTrankFire,
               "HudAudioDispatcher emits weapon:trank:fire for Tranq Rifle");
 
-        wSnap.vitals.health = 0.0f;
-        auto deathRes = wDisp.dispatch(mixer, fullBank, fullCues, wSnap);
-        check(deathRes.size() == 1 && deathRes[0].ok() && deathRes[0].stem == "player-death",
-              "HudAudioDispatcher dispatches player:death when health transitions to 0");
-
-        HudAudioTriggers hazardTriggers{};
-        hazardTriggers.quicksand = true;
-        hazardTriggers.mineBeep = true;
-        hazardTriggers.mineExplosion = true;
-        hazardTriggers.vortexClaim = true;
-        hazardTriggers.tsuOn = true;
-        hazardTriggers.tsuOff = true;
-        auto hazardEv = wDisp.diff(wSnap, hazardTriggers);
+        HudAudioTriggers aliveTriggers{};
+        aliveTriggers.quicksand = true;
+        aliveTriggers.mineBeep = true;
+        aliveTriggers.mineExplosion = true;
+        aliveTriggers.vortexClaim = true;
+        aliveTriggers.tsuOn = true;
+        aliveTriggers.tsuOff = true;
+        auto hazardEv = wDisp.diff(wSnap, aliveTriggers);
         check(hazardEv.size() == 6 &&
                   hazardEv[0].cueId == kPlayerCueQuicksand &&
                   hazardEv[1].cueId == kWeaponCueMineBeep &&
@@ -1391,7 +1386,46 @@ void testHudAudioBridge() {
                   hazardEv[4].category == AudioCueCategory::UiClick &&
                   hazardEv[5].cueId == kUiCueTsuOff &&
                   hazardEv[5].category == AudioCueCategory::UiClick,
-              "HudAudioDispatcher emits quicksand, mine, vortex_claim, and TSU toggle triggers");
+              "HudAudioDispatcher emits quicksand, mine, vortex_claim, and TSU toggle triggers while alive");
+
+        wSnap.vitals.health = 0.0f;
+        auto deathRes = wDisp.dispatch(mixer, fullBank, fullCues, wSnap);
+        check(deathRes.size() == 1 && deathRes[0].ok() && deathRes[0].stem == "player-death",
+              "HudAudioDispatcher dispatches player:death when health transitions to 0");
+
+        // While dead, alive-only diffs/triggers (weapon, callbox, dryFire, footstep, TSU)
+        // are suppressed while world/hazard cues still emit.
+        wSnap.weapon.ammoInMag = std::max(0, wSnap.weapon.ammoInMag - 1);
+        wSnap.weapon.reloading = true;
+        wSnap.callboxActive = true;
+        HudAudioTriggers deadTriggers{};
+        deadTriggers.dryFireAttempt = true;
+        deadTriggers.footstep = true;
+        deadTriggers.tsuOn = true;
+        deadTriggers.tsuOff = true;
+        deadTriggers.quicksand = true;
+        deadTriggers.mineBeep = true;
+        deadTriggers.mineExplosion = true;
+        deadTriggers.vortexClaim = true;
+        deadTriggers.boneCrunch = true;
+        auto deadEv = wDisp.diff(wSnap, deadTriggers);
+        check(deadEv.size() == 5 &&
+                  deadEv[0].cueId == kPlayerCueBoneCrunch &&
+                  deadEv[1].cueId == kPlayerCueQuicksand &&
+                  deadEv[2].cueId == kWeaponCueMineBeep &&
+                  deadEv[3].cueId == kWeaponCueMineExplosion &&
+                  deadEv[4].cueId == kWorldCueVortexClaim,
+              "HudAudioDispatcher suppresses alive-only audio while dead and retains world/hazard cues");
+
+        // Respawning restores normal weapon/UI cue emission.
+        wSnap.vitals.health = 100.0f;
+        wSnap.weapon.reloading = false;
+        wSnap.callboxActive = false;
+        HudAudioTriggers respawnTriggers{};
+        respawnTriggers.tsuOn = true;
+        auto respawnEv = wDisp.diff(wSnap, respawnTriggers);
+        check(respawnEv.size() == 1 && respawnEv[0].cueId == kUiCueTsuOn,
+              "HudAudioDispatcher resumes alive-only cues after respawn");
     }
 
     // World / Ambient / Vortex / UI / Player-Hazard explicit cue bindings.

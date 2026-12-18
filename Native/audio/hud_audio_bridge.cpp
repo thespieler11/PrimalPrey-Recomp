@@ -224,52 +224,55 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                                                     const HudAudioTriggers& triggers) {
     std::vector<HudAudioEvent> events;
     const Vec3 pos{current.viewerX, 0.0f, current.viewerZ};
+    const bool isDead = (current.vitals.health <= 0.0f);
 
     if (hasPrevious_) {
-        const bool sameSlot = (current.weapon.slotIndex == previous_.weapon.slotIndex);
-        if (sameSlot && !previous_.weapon.reloading &&
-            current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
-            const std::string_view fireCue = weaponFireCueForName(current.weapon.name);
-            events.push_back(HudAudioEvent{
-                AudioCueCategory::WeaponFire,
-                fireCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponFire) : std::string(fireCue),
-                makeNonPositionalParams(pos, 1.0f),
-            });
-        }
-        if (current.weapon.reloading && !previous_.weapon.reloading) {
-            const std::string_view reloadCue = weaponReloadCueForName(current.weapon.name);
-            events.push_back(HudAudioEvent{
-                AudioCueCategory::WeaponReload,
-                reloadCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponReload) : std::string(reloadCue),
-                makeNonPositionalParams(pos, 0.9f),
-            });
-        }
-        if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading) {
-            const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
-            if (!cockCue.empty()) {
+        if (!isDead) {
+            const bool sameSlot = (current.weapon.slotIndex == previous_.weapon.slotIndex);
+            if (sameSlot && !previous_.weapon.reloading &&
+                current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
+                const std::string_view fireCue = weaponFireCueForName(current.weapon.name);
                 events.push_back(HudAudioEvent{
-                    AudioCueCategory::Unknown,
-                    std::string(cockCue),
-                    makeNonPositionalParams(pos, 0.85f),
+                    AudioCueCategory::WeaponFire,
+                    fireCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponFire) : std::string(fireCue),
+                    makeNonPositionalParams(pos, 1.0f),
                 });
             }
-        }
-        if (!sameSlot) {
-            const std::string_view powerupCue = weaponPowerupCueForName(current.weapon.name);
-            if (!powerupCue.empty()) {
+            if (current.weapon.reloading && !previous_.weapon.reloading) {
+                const std::string_view reloadCue = weaponReloadCueForName(current.weapon.name);
                 events.push_back(HudAudioEvent{
-                    AudioCueCategory::Unknown,
-                    std::string(powerupCue),
-                    makeNonPositionalParams(pos, 0.8f),
+                    AudioCueCategory::WeaponReload,
+                    reloadCue.empty() ? audioCueCategoryName(AudioCueCategory::WeaponReload) : std::string(reloadCue),
+                    makeNonPositionalParams(pos, 0.9f),
                 });
             }
-        }
-        if (current.callboxActive && !previous_.callboxActive) {
-            events.push_back(HudAudioEvent{
-                AudioCueCategory::UiClick,
-                audioCueCategoryName(AudioCueCategory::UiClick),
-                makeNonPositionalParams(pos, 0.7f),
-            });
+            if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading) {
+                const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
+                if (!cockCue.empty()) {
+                    events.push_back(HudAudioEvent{
+                        AudioCueCategory::Unknown,
+                        std::string(cockCue),
+                        makeNonPositionalParams(pos, 0.85f),
+                    });
+                }
+            }
+            if (!sameSlot) {
+                const std::string_view powerupCue = weaponPowerupCueForName(current.weapon.name);
+                if (!powerupCue.empty()) {
+                    events.push_back(HudAudioEvent{
+                        AudioCueCategory::Unknown,
+                        std::string(powerupCue),
+                        makeNonPositionalParams(pos, 0.8f),
+                    });
+                }
+            }
+            if (current.callboxActive && !previous_.callboxActive) {
+                events.push_back(HudAudioEvent{
+                    AudioCueCategory::UiClick,
+                    audioCueCategoryName(AudioCueCategory::UiClick),
+                    makeNonPositionalParams(pos, 0.7f),
+                });
+            }
         }
         if (current.vitals.health < previous_.vitals.health) {
             const bool lethal = (current.vitals.health <= 0.0f && previous_.vitals.health > 0.0f);
@@ -281,25 +284,27 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
         }
     }
 
-    if (triggers.dryFireAttempt) {
-        events.push_back(HudAudioEvent{
-            AudioCueCategory::WeaponNoAmmo,
-            audioCueCategoryName(AudioCueCategory::WeaponNoAmmo),
-            makeNonPositionalParams(pos, 0.85f),
-        });
-    }
-    if (triggers.footstep) {
-        const FootstepSurface surface = triggers.footstepInWater
-            ? FootstepSurface::Water
-            : triggers.footstepSurface;
-        const AudioCueCategory cat = (surface == FootstepSurface::Water)
-            ? AudioCueCategory::FootstepWater
-            : AudioCueCategory::FootstepDirt;
-        events.push_back(HudAudioEvent{
-            cat,
-            footstepSurfaceCueId(surface),
-            makeNonPositionalParams(pos, 0.65f),
-        });
+    if (!isDead) {
+        if (triggers.dryFireAttempt) {
+            events.push_back(HudAudioEvent{
+                AudioCueCategory::WeaponNoAmmo,
+                audioCueCategoryName(AudioCueCategory::WeaponNoAmmo),
+                makeNonPositionalParams(pos, 0.85f),
+            });
+        }
+        if (triggers.footstep) {
+            const FootstepSurface surface = triggers.footstepInWater
+                ? FootstepSurface::Water
+                : triggers.footstepSurface;
+            const AudioCueCategory cat = (surface == FootstepSurface::Water)
+                ? AudioCueCategory::FootstepWater
+                : AudioCueCategory::FootstepDirt;
+            events.push_back(HudAudioEvent{
+                cat,
+                footstepSurfaceCueId(surface),
+                makeNonPositionalParams(pos, 0.65f),
+            });
+        }
     }
     if (triggers.boneCrunch) {
         events.push_back(HudAudioEvent{
@@ -336,19 +341,21 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             makeNonPositionalParams(pos, 0.9f),
         });
     }
-    if (triggers.tsuOn) {
-        events.push_back(HudAudioEvent{
-            AudioCueCategory::UiClick,
-            std::string(kUiCueTsuOn),
-            makeNonPositionalParams(pos, 0.7f),
-        });
-    }
-    if (triggers.tsuOff) {
-        events.push_back(HudAudioEvent{
-            AudioCueCategory::UiClick,
-            std::string(kUiCueTsuOff),
-            makeNonPositionalParams(pos, 0.7f),
-        });
+    if (!isDead) {
+        if (triggers.tsuOn) {
+            events.push_back(HudAudioEvent{
+                AudioCueCategory::UiClick,
+                std::string(kUiCueTsuOn),
+                makeNonPositionalParams(pos, 0.7f),
+            });
+        }
+        if (triggers.tsuOff) {
+            events.push_back(HudAudioEvent{
+                AudioCueCategory::UiClick,
+                std::string(kUiCueTsuOff),
+                makeNonPositionalParams(pos, 0.7f),
+            });
+        }
     }
 
     previous_ = current;

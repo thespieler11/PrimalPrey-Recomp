@@ -814,3 +814,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2286` (`Run-AudioHud.ps1 -Action build -Num 2286`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.24s` (`Exit=0`).
 - Filtered CTest `2287` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2288` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
+
+## Implemented (Turn 41)
+
+### Audio (`Native/audio/hud_audio_bridge.cpp`)
+- Updated `HudAudioDispatcher::diff()` to gate alive-only player/weapon/UI diffs and triggers when `current.vitals.health <= 0.0f`:
+  - Preserves the lethal `kPlayerCueDeath` transition (`previous_.vitals.health > 0.0f && current.vitals.health <= 0.0f`) and damage pain cues.
+  - Suppresses weapon fire/reload/cock/powerup diffs, `callboxActive` UI clicks, `dryFireAttempt`, `footstep`, `tsuOn`, and `tsuOff` while dead.
+  - Retains world/hazard cues (`boneCrunch`, `quicksand`, `mineBeep`, `mineExplosion`, `vortexClaim`) and resumes alive-only emission after respawn (`health > 0.0f`).
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Moved alive `tsuOn`/`tsuOff` trigger checks before player death in `testHudAudioBridge()`.
+- Added explicit dead-state verification that weapon fire/reload, `callboxActive`, `dryFireAttempt`, `footstep`, and `tsuOn`/`tsuOff` are suppressed while `boneCrunch`, `quicksand`, `mineBeep`, `mineExplosion`, and `vortexClaim` still emit, and that respawning (`health = 100.0f`) resumes normal cue emission.
+
+## Verification (Turn 41)
+- Build `2289` (`Run-AudioHud.ps1 -Action build -Num 2289`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.62s` (`Exit=0`).
+- Filtered CTest `2290` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.20s).
+- Full CTest `2291` (no filter, 82 tests): `82/82` passed (`100%`, `20.19 sec`, `Exit=0`).
