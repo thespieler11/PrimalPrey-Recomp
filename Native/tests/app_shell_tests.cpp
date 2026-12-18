@@ -713,6 +713,57 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
         CHECK(tracker.collect(driver, step).empty());
     }
+
+    // Corpus ShellHostSession::startupSummary test: INI load + preset + CLI override + Missions.sss catalog.
+    {
+        const std::filesystem::path tempIni =
+            std::filesystem::temp_directory_path() / "pp_app_shell_corpus_startup.ini";
+        AppSettings seed{};
+        seed.display.width = 1280;
+        seed.display.height = 720;
+        seed.display.refreshHz = 60;
+        seed.display.verticalFovDegrees = 62.0f;
+        seed.sensitivity.mouseYawDegPerCount = 0.09f;
+        CHECK(saveAppSettingsFile(tempIni.string(), seed));
+
+        const std::string iniArg = tempIni.string();
+        const std::string sssArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const char* argv[] = {
+            "app_shell_corpus",
+            "--settings", iniArg.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--width", "1920",
+            "--height", "1080",
+            "--fov", "70",
+            "--fps-cap", "240",
+            "--sss", sssArg.c_str(),
+        };
+        const int argc = static_cast<int>(sizeof(argv) / sizeof(argv[0]));
+
+        ShellHostSession hostSession{};
+        const ShellHostStartupResult res = initializeShellHost(hostSession, argc, argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        CHECK(res.loadedSettings);
+        CHECK(res.loadedCatalog);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(hostSession.startup.startupSummary == res.startupSummary);
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find("res=1920x1080@") != std::string::npos);
+        CHECK(res.startupSummary.find("fov=70.0") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=240") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+        CHECK(res.startupSummary.find("catalog=loaded") != std::string::npos);
+        CHECK(hostSession.controller.shell().display().width == 1920);
+        CHECK(hostSession.controller.shell().display().height == 1080);
+        CHECK(std::fabs(hostSession.controller.shell().display().verticalFovDegrees - 70.0f) < 1e-3f);
+        CHECK(!hostSession.controller.catalog().empty());
+        CHECK(shutdownShellHost(hostSession, false));
+        CHECK(hostSession.controller.shell().router().isExiting());
+
+        std::error_code ec;
+        std::filesystem::remove(tempIni, ec);
+    }
 }
 
 } // namespace
@@ -3010,6 +3061,153 @@ void testStartupPresetDiagnosticsSlotBarAndRestartHunt() {
     CHECK(!driver.restartHunt());
 }
 
+void testMenuRestartHuntAndOverlaySummary() {
+    using namespace pp::app;
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "nav_restart_test";
+    entry.selection.title = "Raptor Ridge";
+    entry.selection.zoneFile = "ridge.z";
+    entry.selection.missionKey = "RaptorRidge";
+
+    ShellSessionDriver driver;
+    driver.controller().setCatalog({entry});
+    ShellAudioCueTracker tracker;
+    tracker.reset(driver);
+
+    // 1. MainMenu overlay summary.
+    {
+        const auto view = buildShellHudViewState(driver);
+        const std::string summary = formatShellHudOverlaySummary(view);
+        CHECK(summary.find("MainMenu") != std::string::npos);
+        CHECK(!view.promptBarText.empty());
+        CHECK(summary.find(view.promptBarText) != std::string::npos);
+    }
+
+    // 2. ContractBriefing overlay summary includes headline.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    {
+        const auto view = buildShellHudViewState(driver);
+        const std::string summary = formatShellHudOverlaySummary(view);
+        CHECK(summary.find("ContractBriefing") != std::string::npos);
+        CHECK(summary.find("Raptor Ridge") != std::string::npos);
+    }
+
+    // 3. Loading overlay summary includes percentage and message.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.setLoadStageProgress(LoadStage::ZoneGeometry, 0.5f, "Loading terrain"));
+    {
+        const auto view = buildShellHudViewState(driver);
+        const std::string summary = formatShellHudOverlaySummary(view);
+        CHECK(summary.find("Loading") != std::string::npos);
+        CHECK(summary.find("Loading terrain") != std::string::npos);
+    }
+
+    // 4. LiveHunt overlay summary includes elapsed time, prompt bar, and weapon slot bar.
+    CHECK(driver.completeLoad());
+    driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    {
+        const auto view = buildShellHudViewState(driver);
+        const std::string summary = formatShellHudOverlaySummary(view);
+        CHECK(summary.find("LiveHunt") != std::string::npos);
+        CHECK(summary.find("0:00") != std::string::npos);
+        CHECK(!view.weaponSlotBarText.empty());
+        CHECK(summary.find(view.weaponSlotBarText) != std::string::npos);
+        if (!view.promptBarText.empty()) {
+            CHECK(summary.find(view.promptBarText) != std::string::npos);
+        }
+    }
+
+    // 5. PauseMenu keyboard navigation to "Restart Hunt" -> Loading with auto-started loader & HuntRestarted cue.
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    tracker.reset(driver);
+    {
+        const auto view = buildShellHudViewState(driver);
+        const std::string summary = formatShellHudOverlaySummary(view);
+        CHECK(summary.find("PauseMenu") != std::string::npos);
+        CHECK(summary.find("Raptor Ridge") != std::string::npos);
+    }
+    // Release any prior edge, then press Down to select "restart" (index 1).
+    driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    RawFrameInput downInput{};
+    downInput.setKey(AppKey::Down);
+    const auto moveStep = driver.advanceFrame(1.0 / 60.0, downInput, noop);
+    CHECK(moveStep.controller.stateAfter == AppState::PauseMenu);
+    CHECK(driver.controller().menu().selectedItem() != nullptr);
+    CHECK(driver.controller().menu().selectedItem()->id == "restart");
+
+    // Release Down, then press Enter to confirm "restart".
+    driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    RawFrameInput confirmInput{};
+    confirmInput.setKey(AppKey::Enter);
+    const auto restartStep = driver.advanceFrame(1.0 / 60.0, confirmInput, noop);
+    CHECK(restartStep.controller.activatedItemId == "restart");
+    CHECK(restartStep.controller.stateAfter == AppState::Loading);
+    CHECK(restartStep.loadAutoStarted);
+    CHECK(restartStep.settingsSynced);
+    CHECK(driver.controller().elapsedHuntSeconds() == 0.0);
+    CHECK(driver.loader().isActive());
+    const auto restartCues = tracker.collect(driver, restartStep);
+    bool sawRestartCue = false;
+    for (const auto& cue : restartCues) {
+        if (cue.id == ShellAudioCueId::HuntRestarted) {
+            sawRestartCue = true;
+        }
+    }
+    CHECK(sawRestartCue);
+
+    // 6. Direct activateMenuItemId("restart_hunt") from PauseMenu cleans up dirty settings & restarts loader.
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    driver.settingsModel().setVerticalFovDegrees(85.0f);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.activateMenuItemId("restart_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(!driver.settingsModel().isDirty());
+    CHECK(driver.loader().isActive());
+
+    // 7. TrophySummary overlay summary & gamepad navigation to "Replay Contract" -> Loading.
+    CHECK(driver.completeLoad());
+    pp::HuntSummary trophy{};
+    trophy.missionId = "nav_restart_test";
+    trophy.missionName = "Raptor Ridge";
+    trophy.mapName = "ridge.z";
+    trophy.status = pp::MissionStatus::Succeeded;
+    CHECK(driver.controller().shell().router().completeHunt(trophy) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    {
+        const auto view = buildShellHudViewState(driver);
+        const std::string summary = formatShellHudOverlaySummary(view);
+        CHECK(summary.find("TrophySummary") != std::string::npos);
+        CHECK(summary.find("Raptor Ridge") != std::string::npos);
+        CHECK(summary.find("Succeeded") != std::string::npos);
+    }
+    CHECK(driver.controller().menu().selectedItem() != nullptr);
+    CHECK(driver.controller().menu().selectedItem()->id == "replay");
+
+    // Gamepad confirm activates "replay" and restarts into Loading.
+    driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    RawFrameInput padConfirm{};
+    padConfirm.padConnected = true;
+    padConfirm.setPad(AppPadBtn::South);
+    const auto replayStep = driver.advanceFrame(1.0 / 60.0, padConfirm, noop);
+    CHECK(replayStep.controller.activatedItemId == "replay");
+    CHECK(replayStep.controller.stateAfter == AppState::Loading);
+    CHECK(replayStep.loadAutoStarted);
+    CHECK(driver.loader().isActive());
+
+    // 8. Direct activateMenuItemId("restart_hunt") from TrophySummary also restarts cleanly.
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().completeHunt(trophy) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.activateMenuItemId("restart_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3041,6 +3239,7 @@ int main(int argc, char** argv) {
             testSettingsPresetsAndHudPromptHints();
             testCliPresetHudWeaponSlotsAndResetToMainMenu();
             testStartupPresetDiagnosticsSlotBarAndRestartHunt();
+            testMenuRestartHuntAndOverlaySummary();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -182,7 +182,7 @@ public:
                 syncMenuForState(shell_.router().state());
                 return ok;
             }
-            if (itemId == "restart") {
+            if (itemId == "restart" || itemId == "restart_hunt") {
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
                 syncMenuForState(shell_.router().state());
@@ -203,7 +203,7 @@ public:
         }
 
         if (st == AppState::TrophySummary) {
-            if (itemId == "replay") {
+            if (itemId == "replay" || itemId == "restart_hunt") {
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
                 syncMenuForState(shell_.router().state());

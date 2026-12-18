@@ -49,10 +49,18 @@ public:
         settingsModel_.syncFromShell(controller_.shell());
     }
 
-    // Forwards menu item activation to ShellController and auto-starts
-    // LoadingCoordinator when transitioning into AppState::Loading.
+    // Forwards menu item activation to ShellController, routing restart_hunt /
+    // restart / replay in PauseMenu or TrophySummary through restartHunt() for
+    // full overlay/settings/loader cleanup, and auto-starting LoadingCoordinator
+    // when transitioning into AppState::Loading.
     bool activateMenuItemId(std::string_view itemId) {
         const AppState stateBefore = controller_.shell().router().state();
+        if ((stateBefore == AppState::PauseMenu &&
+             (itemId == "restart" || itemId == "restart_hunt")) ||
+            (stateBefore == AppState::TrophySummary &&
+             (itemId == "replay" || itemId == "restart_hunt"))) {
+            return restartHunt();
+        }
         const bool ok = controller_.activateMenuItemId(itemId);
         const AppState stateAfter = controller_.shell().router().state();
         if (ok &&
@@ -190,10 +198,23 @@ public:
         }
 
         const AppState stateAfter = controller_.shell().router().state();
-        if (autoBeginLoadOnEnter_ &&
-            stateAfter == AppState::Loading &&
-            stateBefore != AppState::Loading) {
-            out.loadAutoStarted = loader_.begin(controller_);
+        if (stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
+            const bool isRestartActivation =
+                (out.controller.activatedItemId == "restart" ||
+                 out.controller.activatedItemId == "restart_hunt" ||
+                 out.controller.activatedItemId == "replay");
+            if (isRestartActivation) {
+                loader_.reset();
+                controller_.closeSettings();
+                settingsModel_.syncFromShell(controller_.shell());
+                out.settingsSynced = true;
+            }
+            if (autoBeginLoadOnEnter_) {
+                out.loadAutoStarted = loader_.begin(
+                    controller_,
+                    isRestartActivation ? std::string_view("Restarting hunt")
+                                        : std::string_view("Loading zone geometry"));
+            }
         }
 
         out.loadStatus = loader_.status();

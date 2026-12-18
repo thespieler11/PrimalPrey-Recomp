@@ -103,4 +103,61 @@ inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
     return std::string(buf);
 }
 
+inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
+    std::string out = appStateName(view.state);
+
+    if (view.hasActiveBriefing) {
+        const std::string headline = !view.briefing.title.empty()
+            ? view.briefing.title
+            : view.briefing.contractId;
+        if (!headline.empty()) {
+            out += " | ";
+            out += headline;
+        }
+    } else if (view.hasActivePause) {
+        const std::string headline = !view.pause.contractTitle.empty()
+            ? view.pause.contractTitle
+            : view.pause.elapsedText;
+        if (!headline.empty()) {
+            out += " | ";
+            out += headline;
+        }
+    } else if (view.hasActiveTrophy) {
+        if (!view.trophy.missionName.empty()) {
+            out += " | ";
+            out += view.trophy.missionName;
+        }
+        if (!view.trophy.statusText.empty()) {
+            out += " (";
+            out += view.trophy.statusText;
+            out += ")";
+        }
+    } else if (view.state == AppState::Loading) {
+        char buf[64];
+        std::snprintf(
+            buf,
+            sizeof(buf),
+            " | %.0f%%",
+            static_cast<double>(view.loadStatus.progress) * 100.0);
+        out += buf;
+        if (!view.loadStatus.statusMessage.empty()) {
+            out += " ";
+            out += view.loadStatus.statusMessage;
+        }
+    } else if (view.state == AppState::LiveHunt) {
+        out += " | ";
+        out += formatElapsedTime(view.elapsedHuntSeconds);
+    }
+
+    if (!view.promptBarText.empty()) {
+        out += " | ";
+        out += view.promptBarText;
+    }
+    if (!view.weaponSlotBarText.empty()) {
+        out += " | ";
+        out += view.weaponSlotBarText;
+    }
+    return out;
+}
+
 } // namespace pp::app
