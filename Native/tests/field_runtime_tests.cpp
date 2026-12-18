@@ -3318,6 +3318,66 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::stepDinosaurTerrainPitch(12.0f, true, true, 10.0f, 5.0f) == 12.0f);
     }
 
+    // 33. Wired SDinosaur vtable[37]/[38] speed helpers and vtable[45] terrain pitch slew in stepWildlifeAgent.
+    {
+        pp::WildlifeSpeciesTuning sp{};
+        sp.wanderSpeed = 3.5f;
+        sp.fleeSpeed = 8.0f;
+        sp.chargeSpeed = 10.5f;
+        sp.halfExtents = pp::Point{0.6f, 0.9f, 1.0f};
+        sp.maxSlopeRadians = 1.0f;
+
+        FR_REQUIRE(std::fabs(pp::resolveDinosaurMaxSpeed(sp, 1.5f) - 15.75f) < 1e-4f);
+        FR_REQUIRE(pp::resolveDinosaurMaxSpeed(sp, 0.0f) == 0.0f);
+        FR_REQUIRE(std::fabs(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateWalk, 2.0f, 0.0f, false) - 7.0f) < 1e-4f);
+        FR_REQUIRE(std::fabs(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateRun, 1.0f, 0.0f, false) - 10.5f) < 1e-4f);
+        FR_REQUIRE(std::fabs(pp::resolveDinosaurExeSpeed(sp, pp::kDinosaurStateFlee, 1.0f, 0.0f, false) - 10.5f) < 1e-4f);
+        FR_REQUIRE(std::fabs(pp::resolveDinosaurExeSpeed(sp, 0u, 1.0f, 0.5f, false) - 3.5f) < 1e-4f);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeed(sp, 0u, 1.0f, 0.05f, false) == 0.0f);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeed(sp, static_cast<std::uint32_t>(pp::kDinosaurMoveStateBlocked11), 1.0f, 1.0f, false) == 0.0f);
+        FR_REQUIRE(pp::resolveDinosaurExeSpeed(sp, 0u, 1.0f, 1.0f, true) == 0.0f);
+
+        auto slopedGround = [](float, float z) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = z * 0.25f; // ~14.04 deg upward slope along +Z
+            return s;
+        };
+        pp::WildlifeMissionTuning mission{};
+        mission.maxDtSeconds = 0.1f;
+        pp::WildlifePlayerStimulus noPlayer{};
+
+        pp::WildlifeAgent ag{};
+        ag.position = pp::Point{0.0f, 0.0f, 0.0f};
+        ag.yaw = 0.0f; // facing +Z
+        ag.grounded = true;
+        ag.behavior = pp::WildlifeBehaviorState::Wander;
+        ag.waypoint = pp::Point{0.0f, 10.0f, 40.0f};
+        ag.stateDurationSeconds = 5.0f;
+
+        const auto w1 = pp::stepWildlifeAgent(ag, noPlayer, 0.05f, sp, mission, slopedGround);
+        // target = (0 - 14.04) * 2 = -28.08 -> slew from 0 by -5.0 deg
+        FR_REQUIRE(std::fabs(ag.pitchDeg - (-5.0f)) < 1e-4f);
+        FR_REQUIRE(std::fabs(w1.terrainPitchDeg - (-5.0f)) < 1e-4f);
+
+        // Incapacitated agent preserves current pitch.
+        ag.behavior = pp::WildlifeBehaviorState::Asleep;
+        ag.vitals.status = pp::ActorVitalStatus::Asleep;
+        ag.vitals.sleepRemainingSeconds = 10.0f;
+        const auto wSleep = pp::stepWildlifeAgent(ag, noPlayer, 0.05f, sp, mission, slopedGround);
+        FR_REQUIRE(std::fabs(ag.pitchDeg - (-5.0f)) < 1e-4f);
+        FR_REQUIRE(std::fabs(wSleep.terrainPitchDeg - (-5.0f)) < 1e-4f);
+
+        // Idle active agent snaps pitch back to 0.0f.
+        ag.behavior = pp::WildlifeBehaviorState::Idle;
+        ag.vitals.status = pp::ActorVitalStatus::Awake;
+        ag.vitals.sleepRemainingSeconds = 0.0f;
+        ag.stateDurationSeconds = 10.0f;
+        const auto wIdle = pp::stepWildlifeAgent(ag, noPlayer, 0.05f, sp, mission, slopedGround);
+        FR_REQUIRE(ag.pitchDeg == 0.0f);
+        FR_REQUIRE(wIdle.terrainPitchDeg == 0.0f);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

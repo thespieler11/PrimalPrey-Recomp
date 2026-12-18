@@ -1,5 +1,16 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SDinosaur`[37]/[38] speed helpers and `SDinosaur`[45] terrain pitch slew into `wildlife.hpp`)
+- **Wired:**
+  - `Native/core/wildlife.hpp`:
+    - `resolveDinosaurMaxSpeed` now delegates to `computeDinosaurRunSpeed` (`SDinosaur::vtable[38]`, `0x0044DB44`).
+    - `resolveDinosaurExeSpeed` now delegates to `computeDinosaurMoveSpeedBase` (`SDinosaur::vtable[37]`, `0x0044D838`).
+    - Added `WildlifeAgent::{pitchDeg, pitchBaseOffsetDeg}` and `WildlifeStepResult::terrainPitchDeg`, and wired `stepDinosaurTerrainPitch` (`SDinosaur::vtable[45]`, `0x0044F73A`) into `stepWildlifeAgent` using symmetric forward/back terrain slope probing along actor heading (`±max(0.5f, halfExtents.z)`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 33 verifying delegated speed resolution and live terrain pitch slew (Wander slews by `±5.0f` deg, Asleep preserves pitch, Idle resets to `0.0f`).
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDinosaur::vtable[37]` (`0x0044D838`), `SDinosaur::vtable[38]` (`0x0044DB44`), `SDinosaur::vtable[45]` (`0x0044F73A`, `vt=0x005C1EA4`).
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SDWShrink`[17]/[18] loop audio cue and `SDinosaur`[37]/[38]/[45] speed/pitch helpers)
 - **Wired:**
   - `Native/core/field_weapon.hpp`: added `kShrinkRayLoopSoundName = "ws-shrinkray-hum-loop"` and updated `weaponLoopSoundName(kWeaponGunKindShrinkRay)` so `SDWShrink` now emits start/stop looping audio cues through `FieldSession::step` (matching `SDWRail`).

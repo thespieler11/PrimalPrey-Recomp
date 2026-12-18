@@ -437,6 +437,8 @@ struct WildlifeAgent {
     std::uint64_t rngState = 0x9E3779B97F4A7C15ull;
     ActorVitalState vitals{};
     DinosaurCallTimerState callTimer{};
+    float pitchDeg = 0.0f;
+    float pitchBaseOffsetDeg = 0.0f;
     bool animBlocked = false;
     bool currentAnimPlaying = false;
     bool currentAnimLooping = true;
@@ -467,6 +469,7 @@ struct WildlifeStepResult {
     float sightSignal = 0.0f;
     float noiseSignal = 0.0f;
     float scentSignal = 0.0f;
+    float terrainPitchDeg = 0.0f;
 };
 
 struct WildlifeShotImpact {
@@ -943,7 +946,7 @@ inline float resolveDinosaurMaxSpeed(const WildlifeSpeciesTuning& species,
     if (!std::isfinite(runSpeed) || runSpeed <= 0.0f) {
         return 0.0f;
     }
-    return static_cast<float>(static_cast<double>(runSpeed) * static_cast<double>(scaleFactor));
+    return computeDinosaurRunSpeed(true, runSpeed, scaleFactor, 1.0f);
 }
 
 // Matches SDinosaur::vtable[42] (0x0044F08A) vocal/call timer update.
@@ -1001,17 +1004,14 @@ inline float resolveDinosaurExeSpeed(const WildlifeSpeciesTuning& species,
     if (!std::isfinite(scaleFactor) || scaleFactor <= 0.0f) {
         return 0.0f;
     }
-    float base = 0.0f;
-    if (exeState == kDinosaurStateWalk) {
-        base = species.wanderSpeed;
-    } else if (exeState == kDinosaurStateRun || exeState == kDinosaurStateFlee) {
-        base = species.chargeSpeed > 0.0f ? species.chargeSpeed : species.fleeSpeed;
-    }
-    if (!incapacitated && base == 0.0f &&
-        std::isfinite(moveWeight) && moveWeight > kDinosaurMinActiveMoveScale &&
-        exeState != 0xbu && exeState != 0xcu) {
-        base = species.wanderSpeed;
-    }
+    const float walkSpeed = (std::isfinite(species.wanderSpeed) && species.wanderSpeed > 0.0f)
+                                ? species.wanderSpeed
+                                : 0.0f;
+    const float rawRun = species.chargeSpeed > 0.0f ? species.chargeSpeed : species.fleeSpeed;
+    const float runSpeed = (std::isfinite(rawRun) && rawRun > 0.0f) ? rawRun : 0.0f;
+    const float safeWeight = std::isfinite(moveWeight) ? moveWeight : 0.0f;
+    const float base = computeDinosaurMoveSpeedBase(
+        true, static_cast<std::int32_t>(exeState), walkSpeed, runSpeed, safeWeight, incapacitated);
     if (!std::isfinite(base) || base <= 0.0f) {
         return 0.0f;
     }
@@ -1200,6 +1200,7 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     namespace dw = detail::wildlife;
     WildlifeStepResult result{};
     result.previousBehavior = agent.behavior;
+    result.terrainPitchDeg = agent.pitchDeg;
 
     const double maxDt = dw::sanitizeNonNegativeD(mission.maxDtSeconds);
     const double rawDt = dw::sanitizeNonNegativeD(dtSeconds);
@@ -1605,6 +1606,41 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         result.emittedCall = callRes.emittedCall;
         result.callScale = callRes.callScale;
         result.callDeactivated = callRes.deactivated;
+    }
+
+    // 5.6. Terrain pitch slew (SDinosaur::vtable[45], 0x0044F73A).
+    // Uses a symmetric forward/back terrain probe along actor heading to derive slope in degrees.
+    {
+        const bool incapacitated =
+            (agent.behavior == WildlifeBehaviorState::Asleep ||
+             agent.behavior == WildlifeBehaviorState::Defeated);
+        const bool activePitchState =
+            agent.grounded &&
+            (agent.behavior == WildlifeBehaviorState::Wander ||
+             agent.behavior == WildlifeBehaviorState::Flee ||
+             agent.behavior == WildlifeBehaviorState::Charge);
+        float slopeDeg = 0.0f;
+        if (activePitchState && !incapacitated) {
+            const float halfLen = (std::isfinite(species.halfExtents.z) && species.halfExtents.z > 0.5f)
+                                      ? species.halfExtents.z
+                                      : 0.5f;
+            const double fx = std::sin(static_cast<double>(agent.yaw)) * static_cast<double>(halfLen);
+            const double fz = std::cos(static_cast<double>(agent.yaw)) * static_cast<double>(halfLen);
+            const GroundSample fwd = sampler(
+                dw::safeNarrowF(static_cast<double>(agent.position.x) + fx),
+                dw::safeNarrowF(static_cast<double>(agent.position.z) + fz));
+            const GroundSample back = sampler(
+                dw::safeNarrowF(static_cast<double>(agent.position.x) - fx),
+                dw::safeNarrowF(static_cast<double>(agent.position.z) - fz));
+            if (fwd.valid && back.valid && std::isfinite(fwd.groundY) && std::isfinite(back.groundY)) {
+                constexpr double kRadToDeg = 57.29577951308232;
+                const double rise = static_cast<double>(fwd.groundY) - static_cast<double>(back.groundY);
+                slopeDeg = static_cast<float>(std::atan2(rise, 2.0 * static_cast<double>(halfLen)) * kRadToDeg);
+            }
+        }
+        agent.pitchDeg = stepDinosaurTerrainPitch(
+            agent.pitchDeg, activePitchState, incapacitated, agent.pitchBaseOffsetDeg, slopeDeg);
+        result.terrainPitchDeg = agent.pitchDeg;
     }
 
     result.newBehavior = agent.behavior;
