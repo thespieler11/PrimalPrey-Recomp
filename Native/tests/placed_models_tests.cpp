@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -1120,6 +1121,906 @@ void testTieBreakYawAndGroundingComposition() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Test 7: D3D Frustum Plane Extraction & Conservative Zero-False-Cull Bounds
+// ---------------------------------------------------------------------------
+
+pp::Matrix makeTranslationMatrix(float tx, float ty, float tz) noexcept {
+    pp::Matrix m = pp::identityMatrix();
+    m[3][0] = tx;
+    m[3][1] = ty;
+    m[3][2] = tz;
+    return m;
+}
+
+pp::PlacedModelBatch makeSyntheticPlacedQuadBatch(
+    std::size_t placementIndex,
+    std::uint32_t modelAssetId,
+    std::uint32_t textureId,
+    pp::ModelRenderPass pass,
+    pp::Point worldPos,
+    float halfExtent,
+    bool fogEnabled,
+    bool usesAdditiveBlend,
+    const pp::Matrix& viewProj,
+    const pp::FogParams& fog) {
+    pp::PlacedModelBatch pmb{};
+    pmb.placementIndex = placementIndex;
+    pmb.modelAssetId = modelAssetId;
+    pmb.pass = pass;
+    pmb.worldOrigin = worldPos;
+    pmb.materialFogEnabled = fogEnabled;
+    pmb.materialLit = true;
+    pmb.usesAdditiveBlend = usesAdditiveBlend;
+
+    pp::DrawBatch& b = pmb.batch;
+    b.source = pp::BatchSourceKind::Model;
+    b.materialGroup = 0u;
+    b.layerOrdinal = 0u;
+    b.texture = pp::TextureRef{textureId, true, "tex_" + std::to_string(textureId)};
+    b.world = makeTranslationMatrix(worldPos.x, worldPos.y, worldPos.z);
+    b.viewProjection = viewProj;
+    b.fog = fog;
+    if (!fogEnabled) {
+        b.fog.enabled = false;
+    }
+    b.state.addressU = pp::AddressMode::Wrap;
+    b.state.addressV = pp::AddressMode::Wrap;
+    b.state.filter = pp::FilterMode::Linear;
+    if (pass == pp::ModelRenderPass::Opaque) {
+        b.state.alpha = pp::AlphaMode::Opaque;
+        b.state.depth = pp::DepthMode::ReadWrite;
+    } else if (pass == pp::ModelRenderPass::AlphaTest) {
+        b.state.alpha = pp::AlphaMode::AlphaTest;
+        b.state.depth = pp::DepthMode::ReadWrite;
+    } else {
+        b.state.alpha = pp::AlphaMode::AlphaBlend;
+        b.state.depth = pp::DepthMode::ReadOnly;
+    }
+    b.state.alphaReference = 0.5f;
+    b.state.cull = pp::CullMode::None;
+    b.state.frontCounterClockwise = false;
+    b.state.colorOrder = pp::ColorChannelOrder::Rgb;
+    b.state.vertexColor = pp::VertexColorMode::ModulateRgb;
+
+    const float h = halfExtent;
+    const std::uint8_t tint = static_cast<std::uint8_t>((placementIndex * 37u + 53u) & 0xFFu);
+    b.vertices = {
+        pp::SceneVertex{pp::Point{-h, -h, 0.f}, 0.f, 0.f, {tint, 200u, 150u}, 255u},
+        pp::SceneVertex{pp::Point{ h, -h, 0.f}, 1.f, 0.f, {tint, 200u, 150u}, 255u},
+        pp::SceneVertex{pp::Point{ h,  h, 0.f}, 1.f, 1.f, {tint, 200u, 150u}, 255u},
+        pp::SceneVertex{pp::Point{-h,  h, 0.f}, 0.f, 1.f, {tint, 200u, 150u}, 255u},
+    };
+    b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    return pmb;
+}
+
+void testFrustumPlaneExtractionAndConservativeBoundsClassification() {
+    pp::CameraPose pose{};
+    pose.eye = pp::Point{0.f, 0.f, 0.f};
+    pose.lookDirection = pp::Point{0.f, 0.f, 1.f};
+    pose.up = pp::Point{0.f, 1.f, 0.f};
+    pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians = static_cast<float>(kPi * 0.5); // 90 deg -> tan(45) = 1
+    persp.aspectRatio = 1.0f;
+    persp.nearPlane = 1.0f;
+    persp.farPlane = 100.0f;
+    persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    const pp::CameraMatrices mats = pp::buildCameraMatrices(pose, persp);
+    const pp::FrustumPlanes frustum = pp::extractD3DFrustumPlanes(mats.viewProjection);
+    for (std::size_t i = 0u; i < frustum.planes.size(); ++i) {
+        check(frustum.planes[i].valid, "all 6 D3D frustum planes must be valid");
+    }
+
+    auto makeBox = [](float minX, float minY, float minZ, float maxX, float maxY, float maxZ) {
+        return pp::Bounds{pp::Point{minX, minY, minZ}, pp::Point{maxX, maxY, maxZ}};
+    };
+
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-2.f, -2.f, 20.f, 2.f, 2.f, 25.f)) ==
+              pp::FrustumRelation::Inside,
+          "interior AABB classified Inside");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-2.f, -2.f, -20.f, 2.f, 2.f, -5.f)) ==
+              pp::FrustumRelation::Outside,
+          "behind-camera AABB classified Outside");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-2.f, -2.f, 120.f, 2.f, 2.f, 140.f)) ==
+              pp::FrustumRelation::Outside,
+          "beyond-far AABB classified Outside");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-50.f, -1.f, 10.f, -20.f, 1.f, 12.f)) ==
+              pp::FrustumRelation::Outside,
+          "left-of-frustum AABB classified Outside");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(20.f, -1.f, 10.f, 50.f, 1.f, 12.f)) ==
+              pp::FrustumRelation::Outside,
+          "right-of-frustum AABB classified Outside");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-1.f, -50.f, 10.f, 1.f, -20.f, 12.f)) ==
+              pp::FrustumRelation::Outside,
+          "below-frustum AABB classified Outside");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-1.f, 20.f, 10.f, 1.f, 50.f, 12.f)) ==
+              pp::FrustumRelation::Outside,
+          "above-frustum AABB classified Outside");
+
+    // Boundary-straddling and frustum-enclosing AABBs must never be falsely culled.
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-1.f, -1.f, -5.f, 1.f, 1.f, 5.f)) ==
+              pp::FrustumRelation::Intersecting,
+          "near-straddling AABB must not be culled");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-1.f, -1.f, 95.f, 1.f, 1.f, 105.f)) ==
+              pp::FrustumRelation::Intersecting,
+          "far-straddling AABB must not be culled");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-12.f, -1.f, 10.f, -8.f, 1.f, 10.f)) ==
+              pp::FrustumRelation::Intersecting,
+          "left-straddling AABB must not be culled");
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(-500.f, -500.f, -500.f, 500.f, 500.f, 500.f)) ==
+              pp::FrustumRelation::Intersecting,
+          "frustum-enclosing AABB must not be culled");
+
+    // Fail-safe behavior on inverted or non-finite bounds.
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(5.f, 0.f, 10.f, 2.f, 1.f, 12.f)) ==
+              pp::FrustumRelation::Intersecting,
+          "inverted AABB fails safe as Intersecting");
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    check(pp::classifyBoundsAgainstFrustum(frustum, makeBox(nanVal, 0.f, 10.f, 2.f, 1.f, 12.f)) ==
+              pp::FrustumRelation::Intersecting,
+          "NaN AABB fails safe as Intersecting");
+
+    // Oblique yaw/pitch sweep: any AABB with any corner inside clip volume must never classify Outside.
+    pp::CameraPose obliquePose{};
+    obliquePose.eye = pp::Point{120.f, 45.f, 310.f};
+    const double yawRad = 37.0 * kPi / 180.0;
+    const double pitchRad = -18.0 * kPi / 180.0;
+    obliquePose.lookDirection = pp::Point{
+        static_cast<float>(std::cos(pitchRad) * std::sin(yawRad)),
+        static_cast<float>(std::sin(pitchRad)),
+        static_cast<float>(std::cos(pitchRad) * std::cos(yawRad)),
+    };
+    obliquePose.up = pp::Point{0.f, 1.f, 0.f};
+    obliquePose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams obliquePersp{};
+    obliquePersp.verticalFovRadians = static_cast<float>(55.0 * kPi / 180.0);
+    obliquePersp.aspectRatio = 16.0f / 9.0f;
+    obliquePersp.nearPlane = 2.0f;
+    obliquePersp.farPlane = 250.0f;
+    obliquePersp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    const pp::CameraMatrices obliqueMats = pp::buildCameraMatrices(obliquePose, obliquePersp);
+    const pp::FrustumPlanes obliqueFrustum = pp::extractD3DFrustumPlanes(obliqueMats.viewProjection);
+
+    std::size_t insideClipBoxes = 0u;
+    std::size_t culledBoxes = 0u;
+    for (int ix = -4; ix <= 4; ++ix) {
+        for (int iy = -2; iy <= 2; ++iy) {
+            for (int iz = -4; iz <= 4; ++iz) {
+                const float cx = 120.f + static_cast<float>(ix * 75);
+                const float cy = 45.f + static_cast<float>(iy * 45);
+                const float cz = 310.f + static_cast<float>(iz * 75);
+                const pp::Bounds box = makeBox(cx - 8.f, cy - 8.f, cz - 8.f,
+                                               cx + 8.f, cy + 8.f, cz + 8.f);
+                bool anyCornerInClip = false;
+                for (int mask = 0; mask < 8; ++mask) {
+                    const pp::Point corner{
+                        (mask & 1) ? box.max.x : box.min.x,
+                        (mask & 2) ? box.max.y : box.min.y,
+                        (mask & 4) ? box.max.z : box.min.z,
+                    };
+                    if (pp::isInsideClipVolume(pp::transformToClip(corner, obliqueMats.viewProjection))) {
+                        anyCornerInClip = true;
+                        break;
+                    }
+                }
+                const pp::FrustumRelation rel =
+                    pp::classifyBoundsAgainstFrustum(obliqueFrustum, box);
+                if (anyCornerInClip) {
+                    ++insideClipBoxes;
+                    check(rel != pp::FrustumRelation::Outside,
+                          "zero-false-cull invariant violated on oblique frustum");
+                }
+                if (rel == pp::FrustumRelation::Outside) {
+                    ++culledBoxes;
+                }
+            }
+        }
+    }
+    check(insideClipBoxes > 0u && culledBoxes > 0u,
+          "oblique sweep exercises both visible and culled boxes");
+
+    pp::Matrix nanVp = mats.viewProjection;
+    nanVp[0][0] = nanVal;
+    expectThrowsRuntime([&]() { (void)pp::extractD3DFrustumPlanes(nanVp); },
+                        "extractD3DFrustumPlanes rejects non-finite matrix");
+}
+
+// ---------------------------------------------------------------------------
+// Test 8: PlacedModelVisibilityCache Culling, Zero-Copy Reuse & Parity
+// ---------------------------------------------------------------------------
+
+void testVisibilityCacheCullingZeroCopyReuseAndFrameZeroEquivalence() {
+    // Wide framing camera that contains the entire synthetic scene for exact frame-zero parity.
+    pp::CameraPose widePose{};
+    widePose.eye = pp::Point{500.f, 400.f, -900.f};
+    widePose.lookDirection = pp::Point{0.f, -0.25f, 1.f};
+    widePose.up = pp::Point{0.f, 1.f, 0.f};
+    widePose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams widePersp{};
+    widePersp.verticalFovRadians = static_cast<float>(90.0 * kPi / 180.0);
+    widePersp.aspectRatio = 16.0f / 9.0f;
+    widePersp.nearPlane = 1.0f;
+    widePersp.farPlane = 3000.0f;
+    widePersp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+    const pp::CameraMatrices wideMats = pp::buildCameraMatrices(widePose, widePersp);
+
+    pp::FogParams initFog{};
+    initFog.enabled = true;
+    initFog.start = 20.f;
+    initFog.end = 800.f;
+    initFog.color = {0.7f, 0.8f, 0.9f};
+
+    pp::PlacedModelScene scene{};
+    std::size_t nextPlacement = 0u;
+
+    // 8x8 world grid of Opaque bark (tex 10) + AlphaTest foliage (tex 20) in [10..990] x [10..990].
+    for (int gz = 0; gz < 8; ++gz) {
+        for (int gx = 0; gx < 8; ++gx) {
+            const pp::Point pos{10.f + static_cast<float>(gx * 140), 5.f, 10.f + static_cast<float>(gz * 140)};
+            scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+                nextPlacement, 1u, 10u, pp::ModelRenderPass::Opaque, pos, 4.f, true, false,
+                wideMats.viewProjection, initFog));
+            scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+                nextPlacement, 1u, 20u, pp::ModelRenderPass::AlphaTest, pos, 6.f, true, false,
+                wideMats.viewProjection, initFog));
+            ++nextPlacement;
+        }
+    }
+
+    // Large cell-straddling prop centered near (500, 5, 500) with wide extent so it straddles
+    // spatial grid boundaries and remains conservatively visible whenever its AABB hits frustum.
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        nextPlacement++, 2u, 10u, pp::ModelRenderPass::Opaque, pp::Point{500.f, 5.f, 520.f}, 45.f,
+        true, false, wideMats.viewProjection, initFog));
+
+    // Unfogged (TXT-RSFog="No") Opaque batches (tex 30): 2 in front of interior cam, 2 behind.
+    for (float z : std::array<float, 4>{540.f, 590.f, 350.f, 200.f}) {
+        scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            nextPlacement++, 3u, 30u, pp::ModelRenderPass::Opaque, pp::Point{500.f, 5.f, z}, 3.f,
+            false, false, wideMats.viewProjection, initFog));
+    }
+
+    // Unmerged additive Opaque batches (tex 50): 1 in front, 1 behind interior cam.
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        nextPlacement++, 4u, 50u, pp::ModelRenderPass::Opaque, pp::Point{500.f, 5.f, 560.f}, 3.f,
+        true, true, wideMats.viewProjection, initFog));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        nextPlacement++, 4u, 50u, pp::ModelRenderPass::Opaque, pp::Point{500.f, 5.f, 300.f}, 3.f,
+        true, true, wideMats.viewProjection, initFog));
+
+    // AlphaBlend batches (tex 40): 3 in front of (500,5,500) looking +Z (at +30, +80, +50),
+    // 2 behind (-40, -120), 1 beyond far (+500 -> z=1000).
+    const std::array<std::pair<std::size_t, float>, 6> alphaSpecs{{
+        {nextPlacement + 0u, 530.f},
+        {nextPlacement + 1u, 580.f},
+        {nextPlacement + 2u, 550.f},
+        {nextPlacement + 3u, 460.f},
+        {nextPlacement + 4u, 380.f},
+        {nextPlacement + 5u, 1000.f},
+    }};
+    for (const auto& sp : alphaSpecs) {
+        scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            sp.first, 5u, 40u, pp::ModelRenderPass::AlphaBlend, pp::Point{500.f, 5.f, sp.second}, 3.f,
+            true, false, wideMats.viewProjection, initFog));
+    }
+
+    // Check A: Frame-zero / all-visible equivalence against mergeStaticPlacedModelBatches.
+    pp::PlacedModelScene refScene = scene;
+    pp::sortPlacedModelBatchesForDraw(refScene, widePose.eye);
+    const pp::PlacedModelScene mergedRef = pp::mergeStaticPlacedModelBatches(refScene);
+
+    pp::PlacedModelVisibilityCache cache = pp::PlacedModelVisibilityCache::build(refScene);
+    check(cache.hasOpaqueOrAlphaTest(), "cache reports Opaque/AlphaTest present");
+    check(cache.hasAlphaBlend(), "cache reports AlphaBlend present");
+    check(cache.potentialDrawBatchCount() == mergedRef.batches.size(),
+          "potentialDrawBatchCount matches mergedRef batch count");
+
+    cache.updateFrame(wideMats.viewProjection, widePose.eye, &initFog);
+    std::vector<const pp::PlacedModelBatch*> wideVisible;
+    cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+        wideVisible.push_back(&pmb);
+    });
+    check(wideVisible.size() == mergedRef.batches.size(),
+          "all-visible cache emits exact same batch count as mergeStaticPlacedModelBatches");
+    for (std::size_t i = 0u; i < mergedRef.batches.size(); ++i) {
+        const pp::PlacedModelBatch& expected = mergedRef.batches[i];
+        const pp::PlacedModelBatch& actual = *wideVisible[i];
+        check(actual.pass == expected.pass, "batch pass parity");
+        check(actual.batch.texture.id == expected.batch.texture.id, "batch texture parity");
+        check(actual.usesAdditiveBlend == expected.usesAdditiveBlend, "batch additive flag parity");
+        check(actual.batch.fog.enabled == expected.batch.fog.enabled, "batch fog.enabled parity");
+        check(actual.batch.vertices.size() == expected.batch.vertices.size(), "vertex count parity");
+        check(actual.batch.indices == expected.batch.indices, "exact index parity");
+        for (std::size_t v = 0u; v < expected.batch.vertices.size(); ++v) {
+            const pp::SceneVertex& ev = expected.batch.vertices[v];
+            const pp::SceneVertex& av = actual.batch.vertices[v];
+            check(floatBits(av.position.x) == floatBits(ev.position.x) &&
+                      floatBits(av.position.y) == floatBits(ev.position.y) &&
+                      floatBits(av.position.z) == floatBits(ev.position.z) &&
+                      floatBits(av.u) == floatBits(ev.u) &&
+                      floatBits(av.v) == floatBits(ev.v) &&
+                      av.color == ev.color &&
+                      av.alpha == ev.alpha,
+                  "bit-for-bit vertex parity with mergeStaticPlacedModelBatches");
+        }
+        if (expected.pass == pp::ModelRenderPass::AlphaBlend) {
+            check(actual.placementIndex == expected.placementIndex,
+                  "AlphaBlend back-to-front ordering parity");
+        }
+    }
+
+    // Check B: Interior free-fly frustum + far-clip culling.
+    pp::CameraPose flyPose{};
+    flyPose.eye = pp::Point{500.f, 5.f, 500.f};
+    flyPose.lookDirection = pp::Point{0.f, 0.f, 1.f};
+    flyPose.up = pp::Point{0.f, 1.f, 0.f};
+    flyPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams flyPersp{};
+    flyPersp.verticalFovRadians = static_cast<float>(55.0 * kPi / 180.0);
+    flyPersp.aspectRatio = 16.0f / 9.0f;
+    flyPersp.nearPlane = 1.0f;
+    flyPersp.farPlane = 220.0f;
+    flyPersp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+    const pp::CameraMatrices flyMats = pp::buildCameraMatrices(flyPose, flyPersp);
+
+    pp::FogParams flyFog{};
+    flyFog.enabled = true;
+    flyFog.start = 15.f;
+    flyFog.end = 210.f;
+    flyFog.color = {0.4f, 0.5f, 0.6f};
+
+    cache.updateFrame(flyMats.viewProjection, flyPose.eye, &flyFog);
+    const pp::PlacedModelFrameCullStats s1 = cache.lastFrameStats();
+    check(s1.spatialCellsTotal > 1u && s1.spatialCellsOutside > 0u,
+          "spatial grid culls off-frustum cells");
+    check(s1.culledStaticChunks > s1.visibleStaticChunks && s1.visibleStaticChunks > 0u,
+          "majority of off-frustum static chunks culled while visible chunks remain");
+    check(s1.visibleStaticVertices < s1.totalStaticVertices / 2u &&
+              s1.visibleStaticTriangles < s1.totalStaticTriangles / 2u,
+          "visible static vertex/triangle upload cut by >50%");
+    check(s1.visibleUnmergedOpaqueOrAlphaTestBatches == 1u,
+          "behind-camera unmerged additive batch culled");
+    check(s1.visibleAlphaBlendBatches == 3u && s1.culledUnmergedBatches == 4u,
+          "behind-camera and beyond-far AlphaBlend batches culled");
+
+    // Verify AlphaBlend back-to-front ordering: z=580 (idx+1), z=550 (idx+2), z=530 (idx+0).
+    std::vector<std::size_t> alphaOrder;
+    cache.forEachVisibleBatch(pp::ModelPassFilter::AlphaBlendOnly, [&](const pp::PlacedModelBatch& pmb) {
+        alphaOrder.push_back(pmb.placementIndex);
+        check(pmb.batch.fog.enabled && nearFloat(pmb.batch.fog.end, 210.f, 1e-5f),
+              "visible AlphaBlend fog updated");
+    });
+    check(alphaOrder.size() == 3u &&
+              alphaOrder[0] == nextPlacement + 1u &&
+              alphaOrder[1] == nextPlacement + 2u &&
+              alphaOrder[2] == nextPlacement + 0u,
+          "visible AlphaBlend batches sorted strictly back-to-front");
+
+    // Verify fogged vs unfogged (TXT-RSFog="No") static buckets preserved independently.
+    bool sawFoggedOpaque = false;
+    bool sawUnfoggedOpaque = false;
+    cache.forEachVisibleBatch(pp::ModelPassFilter::OpaqueAndAlphaTest, [&](const pp::PlacedModelBatch& pmb) {
+        pp::validateDrawBatch(pmb.batch, true);
+        if (pmb.batch.texture.id == 10u) {
+            sawFoggedOpaque = true;
+            check(pmb.batch.fog.enabled && nearFloat(pmb.batch.fog.end, 210.f, 1e-5f),
+                  "fogged static bucket tracks per-frame fog");
+        }
+        if (pmb.batch.texture.id == 30u) {
+            sawUnfoggedOpaque = true;
+            check(!pmb.batch.fog.enabled, "TXT-RSFog=No static bucket remains unfogged");
+        }
+    });
+    check(sawFoggedOpaque && sawUnfoggedOpaque, "both fogged and unfogged visible buckets emitted");
+
+    // Check C: Zero redundant CPU geometry copying when visible set is unchanged across frames.
+    pp::FogParams flyFog2 = flyFog;
+    flyFog2.end = 195.f;
+    cache.updateFrame(flyMats.viewProjection, flyPose.eye, &flyFog2);
+    const pp::PlacedModelFrameCullStats s2 = cache.lastFrameStats();
+    check(s2.activeStaticBuckets == s1.activeStaticBuckets && s2.activeStaticBuckets > 0u,
+          "steady-state frame preserves active buckets");
+    check(s2.reusedStaticBuckets == s2.activeStaticBuckets && s2.rebuiltStaticBuckets == 0u,
+          "unchanged visible set reuses all active buckets");
+    check(s2.copiedStaticVerticesThisFrame == 0u && s2.copiedStaticIndicesThisFrame == 0u,
+          "zero per-frame CPU vertex/index copying when visible set is unchanged");
+    cache.forEachVisibleBatch(pp::ModelPassFilter::OpaqueAndAlphaTest, [&](const pp::PlacedModelBatch& pmb) {
+        if (pmb.batch.texture.id == 10u) {
+            check(nearFloat(pmb.batch.fog.end, 195.f, 1e-5f),
+                  "reused bucket still receives updated per-frame fog");
+        }
+        if (pmb.batch.texture.id == 30u) {
+            check(!pmb.batch.fog.enabled, "reused unfogged bucket stays unfogged");
+        }
+    });
+
+    // Check D: Turning 180 deg switches visible AlphaBlend set and order; looking away culls all.
+    pp::CameraPose backPose = flyPose;
+    backPose.lookDirection = pp::Point{0.f, 0.f, -1.f};
+    const pp::CameraMatrices backMats = pp::buildCameraMatrices(backPose, flyPersp);
+    cache.updateFrame(backMats.viewProjection, backPose.eye, &flyFog2);
+    std::vector<std::size_t> backAlphaOrder;
+    cache.forEachVisibleBatch(pp::ModelPassFilter::AlphaBlendOnly, [&](const pp::PlacedModelBatch& pmb) {
+        backAlphaOrder.push_back(pmb.placementIndex);
+    });
+    check(backAlphaOrder.size() == 2u &&
+              backAlphaOrder[0] == nextPlacement + 4u && // z=380 (dist 120)
+              backAlphaOrder[1] == nextPlacement + 3u,   // z=460 (dist 40)
+          "180-deg turn culls +Z AlphaBlend and sorts -Z AlphaBlend back-to-front");
+
+    pp::CameraPose awayPose{};
+    awayPose.eye = pp::Point{-500.f, 5.f, -500.f};
+    awayPose.lookDirection = pp::Point{0.f, 0.f, -1.f};
+    awayPose.up = pp::Point{0.f, 1.f, 0.f};
+    awayPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+    const pp::CameraMatrices awayMats = pp::buildCameraMatrices(awayPose, flyPersp);
+    cache.updateFrame(awayMats.viewProjection, awayPose.eye, &flyFog2);
+    const pp::PlacedModelFrameCullStats sAway = cache.lastFrameStats();
+    check(sAway.visibleStaticChunks == 0u &&
+              sAway.activeStaticBuckets == 0u &&
+              sAway.activeStaticDrawBatches == 0u &&
+              sAway.visibleUnmergedOpaqueOrAlphaTestBatches == 0u &&
+              sAway.visibleAlphaBlendBatches == 0u,
+          "looking away from entire zone culls all static and unmerged batches");
+    std::size_t awayCount = 0u;
+    cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch&) {
+        ++awayCount;
+    });
+    check(awayCount == 0u, "forEachVisibleBatch yields zero batches when everything is culled");
+
+    // Returning to flyPose cleanly restores visible geometry into reused buffers.
+    cache.updateFrame(flyMats.viewProjection, flyPose.eye, &flyFog);
+    check(cache.lastFrameStats().visibleStaticChunks == s1.visibleStaticChunks &&
+              cache.lastFrameStats().visibleAlphaBlendBatches == 3u,
+          "returning to prior pose restores exact visible chunk and AlphaBlend counts");
+}
+
+// ---------------------------------------------------------------------------
+// Test 9: Visibility Cache Overflow Splitting, Empty Scene & Validation
+// ---------------------------------------------------------------------------
+
+void testVisibilityCacheOverflowSplittingAndValidation() {
+    pp::CameraPose pose{};
+    pose.eye = pp::Point{0.f, 0.f, 0.f};
+    pose.lookDirection = pp::Point{0.f, 0.f, 1.f};
+    pose.up = pp::Point{0.f, 1.f, 0.f};
+    pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians = static_cast<float>(60.0 * kPi / 180.0);
+    persp.aspectRatio = 16.0f / 9.0f;
+    persp.nearPlane = 1.0f;
+    persp.farPlane = 200.0f;
+    persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+    const pp::CameraMatrices mats = pp::buildCameraMatrices(pose, persp);
+
+    pp::FogParams fog{};
+    fog.enabled = true;
+    fog.start = 10.f;
+    fog.end = 150.f;
+    fog.color = {0.5f, 0.5f, 0.5f};
+
+    // 4 visible quads (4 verts each = 16 total) with maxVerticesPerBatch = 10 -> 2 split draw batches.
+    pp::PlacedModelScene splitScene{};
+    for (std::size_t i = 0u; i < 4u; ++i) {
+        splitScene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            i, 1u, 7u, pp::ModelRenderPass::Opaque,
+            pp::Point{static_cast<float>(i) * 2.f - 3.f, 0.f, 30.f},
+            0.5f, true, false, mats.viewProjection, fog));
+    }
+
+    pp::PlacedModelVisibilityCache splitCache =
+        pp::PlacedModelVisibilityCache::build(splitScene, 10u);
+    splitCache.updateFrame(mats.viewProjection, pose.eye, &fog);
+    const pp::PlacedModelFrameCullStats st1 = splitCache.lastFrameStats();
+    check(st1.activeStaticBuckets == 1u && st1.activeStaticDrawBatches == 2u,
+          "overflowing bucket splits into 2 active draw batches");
+    std::vector<std::size_t> splitVertCounts;
+    splitCache.forEachVisibleBatch(pp::ModelPassFilter::OpaqueOnly, [&](const pp::PlacedModelBatch& pmb) {
+        pp::validateDrawBatch(pmb.batch, true);
+        splitVertCounts.push_back(pmb.batch.vertices.size());
+    });
+    check(splitVertCounts.size() == 2u && splitVertCounts[0] == 8u && splitVertCounts[1] == 8u,
+          "split batches pack 8+8 vertices within maxVerticesPerBatch=10");
+
+    // Second frame with same visible set must reuse both split batches with zero copying.
+    splitCache.updateFrame(mats.viewProjection, pose.eye, &fog);
+    const pp::PlacedModelFrameCullStats st2 = splitCache.lastFrameStats();
+    check(st2.activeStaticDrawBatches == 2u &&
+              st2.reusedStaticBuckets == 1u &&
+              st2.copiedStaticVerticesThisFrame == 0u &&
+              st2.copiedStaticIndicesThisFrame == 0u,
+          "split bucket reuses both draw batches with zero CPU copying");
+
+    // Empty scene builds and updates cleanly.
+    const pp::PlacedModelScene emptyScene{};
+    pp::PlacedModelVisibilityCache emptyCache = pp::PlacedModelVisibilityCache::build(emptyScene);
+    check(emptyCache.empty() && !emptyCache.hasOpaqueOrAlphaTest() && !emptyCache.hasAlphaBlend(),
+          "empty scene produces empty cache");
+    emptyCache.updateFrame(mats.viewProjection, pose.eye, &fog);
+    check(emptyCache.lastFrameStats().activeStaticDrawBatches == 0u,
+          "empty scene updateFrame produces zero draw batches");
+
+    // Invalid argument rejection.
+    expectThrowsRuntime([&]() { (void)pp::PlacedModelVisibilityCache::build(splitScene, 2u); },
+                        "build rejects maxVerticesPerBatch < 3");
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    pp::Matrix badVp = mats.viewProjection;
+    badVp[3][3] = nanVal;
+    expectThrowsRuntime([&]() { splitCache.updateFrame(badVp, pose.eye, &fog); },
+                        "updateFrame rejects non-finite viewProjection");
+    expectThrowsRuntime([&]() { splitCache.updateFrame(mats.viewProjection, pp::Point{nanVal, 0.f, 0.f}, &fog); },
+                        "updateFrame rejects non-finite cameraEye");
+    pp::FogParams badFog = fog;
+    badFog.end = badFog.start;
+    expectThrowsRuntime([&]() { splitCache.updateFrame(mats.viewProjection, pose.eye, &badFog); },
+                        "updateFrame rejects invalid FogParams");
+    expectThrowsRuntime(
+        [&]() {
+            splitCache.forEachVisibleBatch(
+                static_cast<pp::ModelPassFilter>(99u),
+                [](const pp::PlacedModelBatch&) {});
+        },
+        "forEachVisibleBatch rejects invalid ModelPassFilter");
+}
+
+// ---------------------------------------------------------------------------
+// Test 10: Visibility Cache Regressions — Fog State Reuse, Non-Finite
+//          Transformed Vertices, and Deterministic Pass/Alpha Ordering
+// ---------------------------------------------------------------------------
+
+void testVisibilityCacheFogReuseNonFiniteVerticesAndOrder() {
+    pp::CameraPose pose{};
+    pose.eye = pp::Point{0.f, 0.f, 0.f};
+    pose.lookDirection = pp::Point{0.f, 0.f, 1.f};
+    pose.up = pp::Point{0.f, 1.f, 0.f};
+    pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+    pp::PerspectiveParams persp{};
+    persp.verticalFovRadians = static_cast<float>(60.0 * kPi / 180.0);
+    persp.aspectRatio = 16.0f / 9.0f;
+    persp.nearPlane = 1.0f;
+    persp.farPlane = 300.0f;
+    persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+    const pp::CameraMatrices mats = pp::buildCameraMatrices(pose, persp);
+
+    const pp::FogParams initFog{true, 20.f, 800.f, {0.7f, 0.8f, 0.9f}};
+    const pp::FogParams overrideFog{true, 10.f, 120.f, {0.2f, 0.3f, 0.4f}};
+    const pp::FogParams noFog{false, 0.f, 1.f, {0.f, 0.f, 0.f}};
+
+    // 10A: frameFog == nullptr restores build-time initial fog on reused static buckets,
+    //      newly split static slots, and unmerged Opaque/AlphaTest/AlphaBlend batches.
+    {
+        pp::PlacedModelScene scene{};
+        // 4 fogged Opaque quads at z=40 (with maxVerticesPerBatch=10 -> 1 or 2 split slots).
+        for (std::size_t i = 0u; i < 4u; ++i) {
+            scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+                i, 1u, 10u, pp::ModelRenderPass::Opaque,
+                pp::Point{static_cast<float>(i) * 4.f - 6.f, 0.f, 40.f},
+                0.5f, true, false, mats.viewProjection, initFog));
+        }
+        // Unfogged static Opaque (TXT-RSFog="No").
+        scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            10u, 2u, 11u, pp::ModelRenderPass::Opaque,
+            pp::Point{0.f, 0.f, 45.f}, 0.5f, false, false, mats.viewProjection, initFog));
+        // Unmerged fogged Opaque (additive).
+        scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            11u, 3u, 12u, pp::ModelRenderPass::Opaque,
+            pp::Point{0.f, 0.f, 50.f}, 0.5f, true, true, mats.viewProjection, initFog));
+        // Unmerged fogged AlphaTest (non-affine world row).
+        pp::PlacedModelBatch unmergedAt = makeSyntheticPlacedQuadBatch(
+            12u, 4u, 13u, pp::ModelRenderPass::AlphaTest,
+            pp::Point{0.f, 0.f, 55.f}, 0.5f, true, false, mats.viewProjection, initFog);
+        unmergedAt.batch.world[3][3] = 2.0f;
+        scene.batches.push_back(std::move(unmergedAt));
+        // Unmerged fogged & unfogged AlphaBlend.
+        scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            13u, 5u, 14u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{0.f, 0.f, 60.f}, 0.5f, true, false, mats.viewProjection, initFog));
+        scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+            14u, 6u, 15u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{0.f, 0.f, 65.f}, 0.5f, false, false, mats.viewProjection, initFog));
+
+        pp::PlacedModelVisibilityCache cache =
+            pp::PlacedModelVisibilityCache::build(scene, 10u);
+
+        auto verifyFogEnd = [&](bool expectFoggedEnabled, float expectedEnd, const char* label) {
+            std::size_t seen = 0u;
+            cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+                ++seen;
+                if (pmb.batch.texture.id == 11u || pmb.batch.texture.id == 15u) {
+                    check(!pmb.batch.fog.enabled, label);
+                } else {
+                    check(pmb.batch.fog.enabled == expectFoggedEnabled, label);
+                    if (expectFoggedEnabled) {
+                        check(nearFloat(pmb.batch.fog.end, expectedEnd, 1e-5f), label);
+                    }
+                }
+            });
+            check(seen == 7u, label); // 2 split static tex10 + 1 static tex11 + 4 unmerged
+        };
+
+        // Frame 1: apply overrideFog.
+        cache.updateFrame(mats.viewProjection, pose.eye, &overrideFog);
+        verifyFogEnd(true, 120.f, "10A Frame 1 applies overrideFog");
+
+        // Frame 2: same visible set with frameFog == nullptr must reuse static geometry
+        //          with zero copying AND restore build-time initFog (no stale overrideFog).
+        cache.updateFrame(mats.viewProjection, pose.eye, nullptr);
+        const pp::PlacedModelFrameCullStats stReuse = cache.lastFrameStats();
+        check(stReuse.reusedStaticBuckets == 2u && stReuse.rebuiltStaticBuckets == 0u &&
+                  stReuse.copiedStaticVerticesThisFrame == 0u &&
+                  stReuse.copiedStaticIndicesThisFrame == 0u,
+              "10A Frame 2 reuses static buckets with zero CPU copy");
+        verifyFogEnd(true, 800.f, "10A Frame 2 nullptr restores build-time initFog");
+
+        // Frame 3: disable fog via &noFog, then Frame 4: nullptr restores initFog again.
+        cache.updateFrame(mats.viewProjection, pose.eye, &noFog);
+        verifyFogEnd(false, 0.f, "10A Frame 3 &noFog disables fog on fog-eligible batches");
+        cache.updateFrame(mats.viewProjection, pose.eye, nullptr);
+        verifyFogEnd(true, 800.f, "10A Frame 4 nullptr restores initFog after &noFog");
+
+        // Frame 5 -> Frame 6: narrow frustum leaves only 1 split slot active under overrideFog,
+        // then wide frustum re-expands to 2 split slots under nullptr -> BOTH slots restore initFog.
+        pp::CameraPose narrowPose = pose;
+        narrowPose.eye = pp::Point{-6.f, 0.f, 38.f};
+        const pp::CameraMatrices narrowMats = pp::buildCameraMatrices(narrowPose, persp);
+        cache.updateFrame(narrowMats.viewProjection, narrowPose.eye, &overrideFog);
+        cache.updateFrame(mats.viewProjection, pose.eye, nullptr);
+        verifyFogEnd(true, 800.f, "10A Frame 6 split-slot expansion restores initFog on all slots");
+    }
+
+    // 10B: Scene built with fog initially disabled (initFog.enabled == false) still preserves
+    //      materialFogEnabled separation in StaticBatchMergeKey and responds to frameFog.
+    {
+        pp::PlacedModelScene scene{};
+        // Same texture & DrawState, both built with noFog, differing only in materialFogEnabled.
+        pp::PlacedModelBatch fogEligibleStatic = makeSyntheticPlacedQuadBatch(
+            0u, 1u, 77u, pp::ModelRenderPass::Opaque,
+            pp::Point{-2.f, 0.f, 40.f}, 0.5f, true, false, mats.viewProjection, noFog);
+        pp::PlacedModelBatch unfoggedStatic = makeSyntheticPlacedQuadBatch(
+            1u, 1u, 77u, pp::ModelRenderPass::Opaque,
+            pp::Point{2.f, 0.f, 40.f}, 0.5f, false, false, mats.viewProjection, noFog);
+        pp::PlacedModelBatch fogEligibleAlpha = makeSyntheticPlacedQuadBatch(
+            2u, 2u, 78u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{-2.f, 0.f, 50.f}, 0.5f, true, false, mats.viewProjection, noFog);
+        pp::PlacedModelBatch unfoggedAlpha = makeSyntheticPlacedQuadBatch(
+            3u, 3u, 79u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{2.f, 0.f, 50.f}, 0.5f, false, false, mats.viewProjection, noFog);
+
+        scene.batches = {fogEligibleStatic, unfoggedStatic, fogEligibleAlpha, unfoggedAlpha};
+
+        pp::PlacedModelVisibilityCache cache = pp::PlacedModelVisibilityCache::build(scene);
+        check(cache.staticBucketCount() == 2u,
+              "10B StaticBatchMergeKey keeps materialFogEnabled true/false in separate buckets");
+
+        cache.updateFrame(mats.viewProjection, pose.eye, &overrideFog);
+        std::size_t foggedSeen = 0u;
+        std::size_t unfoggedSeen = 0u;
+        cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+            if (pmb.materialFogEnabled) {
+                ++foggedSeen;
+                check(pmb.batch.fog.enabled && nearFloat(pmb.batch.fog.end, 120.f, 1e-5f),
+                      "10B materialFogEnabled=true receives frameFog even when built with noFog");
+            } else {
+                ++unfoggedSeen;
+                check(!pmb.batch.fog.enabled,
+                      "10B materialFogEnabled=false remains unfogged under frameFog");
+            }
+        });
+        check(foggedSeen == 2u && unfoggedSeen == 2u, "10B both fogged and unfogged batches seen");
+
+        cache.updateFrame(mats.viewProjection, pose.eye, nullptr);
+        cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+            check(!pmb.batch.fog.enabled,
+                  "10B nullptr restores initial disabled fog after active frameFog");
+        });
+    }
+
+    // 10C: Non-finite transformed vertices (valid finite local vertices + valid finite affine
+    //      world matrix whose product overflows float32) fall back cleanly to unmerged without
+    //      poisoning static buckets, spatial cells, or validateDrawBatch.
+    {
+        pp::PlacedModelScene scene{};
+        std::size_t nextIdx = 0u;
+        // 20 valid finite static Opaque chunks spread across Z so spatial grid (>16 chunks) is active.
+        for (int i = 0; i < 20; ++i) {
+            const float z = (i < 10) ? (30.f + static_cast<float>(i) * 5.f)
+                                     : (-120.f - static_cast<float>(i) * 10.f);
+            const float x = static_cast<float>((i % 5) - 2) * 8.f;
+            scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+                nextIdx++, 1u, 10u, pp::ModelRenderPass::Opaque,
+                pp::Point{x, 0.f, z}, 1.f, true, false, mats.viewProjection, initFog));
+        }
+
+        // Overflowing Opaque batch sharing tex 10 (same key as valid static chunks!).
+        pp::PlacedModelBatch overflowOpaque = makeSyntheticPlacedQuadBatch(
+            nextIdx++, 2u, 10u, pp::ModelRenderPass::Opaque,
+            pp::Point{0.f, 0.f, 40.f}, 1.f, true, false, mats.viewProjection, initFog);
+        overflowOpaque.batch.vertices[0].position = pp::Point{1e30f, 0.f, 0.f};
+        overflowOpaque.batch.world = pp::identityMatrix();
+        overflowOpaque.batch.world[0][0] = 1e20f; // 1e30 * 1e20 -> +inf (still finite & affine!)
+        pp::validateDrawBatch(overflowOpaque.batch, true);
+        scene.batches.push_back(overflowOpaque);
+
+        // Overflowing AlphaTest batch as sole batch for tex 20 (must not leave an empty static bucket).
+        pp::PlacedModelBatch overflowAlphaTest = makeSyntheticPlacedQuadBatch(
+            nextIdx++, 3u, 20u, pp::ModelRenderPass::AlphaTest,
+            pp::Point{0.f, 0.f, 45.f}, 1.f, true, false, mats.viewProjection, initFog);
+        overflowAlphaTest.batch.vertices[1].position = pp::Point{1e30f, -1e30f, 0.f};
+        overflowAlphaTest.batch.world = pp::identityMatrix();
+        overflowAlphaTest.batch.world[0][0] = 1e20f;
+        overflowAlphaTest.batch.world[1][0] = 1e20f; // (+inf) + (-inf) -> NaN!
+        pp::validateDrawBatch(overflowAlphaTest.batch, true);
+        scene.batches.push_back(overflowAlphaTest);
+
+        // mergeStaticPlacedModelBatches must also fall back cleanly and validate every batch.
+        const pp::PlacedModelScene merged = pp::mergeStaticPlacedModelBatches(scene);
+        check(merged.batches.size() == 3u,
+              "10C mergeStaticPlacedModelBatches emits 1 merged tex10 + 2 unmerged overflow fallbacks");
+
+        pp::PlacedModelVisibilityCache cache = pp::PlacedModelVisibilityCache::build(scene);
+        check(cache.staticBucketCount() == 1u && cache.unmergedBatchCount() == 2u,
+              "10C overflowing batches fall back to unmerged without leaving empty static buckets");
+
+        cache.updateFrame(mats.viewProjection, pose.eye, &overrideFog);
+        const pp::PlacedModelFrameCullStats st = cache.lastFrameStats();
+        check(st.spatialCellsTotal > 1u && st.visibleStaticChunks == 10u && st.culledStaticChunks == 10u,
+              "10C spatial grid remains clean and culls off-frustum finite static chunks");
+        check(st.visibleUnmergedOpaqueOrAlphaTestBatches == 2u && st.culledUnmergedBatches == 0u,
+              "10C overflowing fallback batches stay conservatively uncullable");
+
+        using PassTex = std::pair<pp::ModelRenderPass, std::uint32_t>;
+        std::vector<PassTex> emitted;
+        cache.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+            pp::validateDrawBatch(pmb.batch, true);
+            emitted.emplace_back(pmb.pass, pmb.batch.texture.id);
+        });
+        check(emitted.size() == 3u &&
+                  emitted[0] == PassTex{pp::ModelRenderPass::Opaque, 10u} &&
+                  emitted[1] == PassTex{pp::ModelRenderPass::Opaque, 10u} &&
+                  emitted[2] == PassTex{pp::ModelRenderPass::AlphaTest, 20u},
+              "10C valid merged Opaque -> unmerged overflow Opaque -> unmerged overflow AlphaTest");
+
+        // Looking completely away culls all 20 finite static chunks while keeping uncullable fallbacks valid.
+        pp::CameraPose awayPose = pose;
+        awayPose.eye = pp::Point{0.f, 0.f, -500.f};
+        awayPose.lookDirection = pp::Point{0.f, 0.f, -1.f};
+        const pp::CameraMatrices awayMats = pp::buildCameraMatrices(awayPose, persp);
+        cache.updateFrame(awayMats.viewProjection, awayPose.eye, &overrideFog);
+        check(cache.lastFrameStats().visibleStaticChunks == 0u &&
+                  cache.lastFrameStats().visibleUnmergedOpaqueOrAlphaTestBatches == 2u,
+              "10C away view culls all finite chunks while retaining uncullable overflow fallbacks");
+    }
+
+    // 10D: Strict deterministic pass order across unsorted input scenes, filter partitioning
+    //      consistency, early-stop termination, and non-finite AlphaBlend worldOrigin stability.
+    {
+        const float nanVal = std::numeric_limits<float>::quiet_NaN();
+        pp::PlacedModelScene unsorted{};
+
+        // Intentionally scramble order: AlphaBlend (near, NaN, tie1, far, tie2),
+        // unmerged AlphaTest, static AlphaTest (25 then 21), unmerged Opaque, static Opaque (15 then 11).
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            200u, 1u, 40u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{0.f, 0.f, 30.f}, 0.5f, true, false, mats.viewProjection, initFog));
+        pp::PlacedModelBatch nanAlpha = makeSyntheticPlacedQuadBatch(
+            201u, 1u, 41u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{0.f, 0.f, 40.f}, 0.5f, true, false, mats.viewProjection, initFog);
+        nanAlpha.worldOrigin.x = nanVal;
+        unsorted.batches.push_back(nanAlpha);
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            202u, 1u, 42u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{-1.f, 0.f, 60.f}, 0.5f, true, false, mats.viewProjection, initFog));
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            203u, 1u, 43u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{0.f, 0.f, 90.f}, 0.5f, true, false, mats.viewProjection, initFog));
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            204u, 1u, 44u, pp::ModelRenderPass::AlphaBlend,
+            pp::Point{1.f, 0.f, 60.f}, 0.5f, true, false, mats.viewProjection, initFog));
+
+        pp::PlacedModelBatch unmergedAt = makeSyntheticPlacedQuadBatch(
+            150u, 2u, 22u, pp::ModelRenderPass::AlphaTest,
+            pp::Point{0.f, 0.f, 35.f}, 0.5f, true, false, mats.viewProjection, initFog);
+        unmergedAt.batch.world[3][3] = 2.0f;
+        unsorted.batches.push_back(unmergedAt);
+
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            151u, 2u, 25u, pp::ModelRenderPass::AlphaTest,
+            pp::Point{0.f, 0.f, 35.f}, 0.5f, true, false, mats.viewProjection, initFog));
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            152u, 2u, 21u, pp::ModelRenderPass::AlphaTest,
+            pp::Point{0.f, 0.f, 35.f}, 0.5f, true, false, mats.viewProjection, initFog));
+
+        pp::PlacedModelBatch unmergedOp = makeSyntheticPlacedQuadBatch(
+            100u, 3u, 12u, pp::ModelRenderPass::Opaque,
+            pp::Point{0.f, 0.f, 35.f}, 0.5f, true, false, mats.viewProjection, initFog);
+        unmergedOp.batch.world[3][3] = 2.0f;
+        unsorted.batches.push_back(unmergedOp);
+
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            101u, 3u, 15u, pp::ModelRenderPass::Opaque,
+            pp::Point{0.f, 0.f, 35.f}, 0.5f, true, false, mats.viewProjection, initFog));
+        unsorted.batches.push_back(makeSyntheticPlacedQuadBatch(
+            102u, 3u, 11u, pp::ModelRenderPass::Opaque,
+            pp::Point{0.f, 0.f, 35.f}, 0.5f, true, false, mats.viewProjection, initFog));
+
+        pp::PlacedModelVisibilityCache cache = pp::PlacedModelVisibilityCache::build(unsorted);
+        cache.updateFrame(mats.viewProjection, pose.eye, &initFog);
+
+        using Tag = std::pair<pp::ModelRenderPass, std::uint32_t>;
+        auto collect = [&](pp::ModelPassFilter filter) {
+            std::vector<Tag> out;
+            cache.forEachVisibleBatch(filter, [&](const pp::PlacedModelBatch& pmb) {
+                out.emplace_back(pmb.pass, pmb.batch.texture.id);
+            });
+            return out;
+        };
+
+        const std::vector<Tag> allOrder = collect(pp::ModelPassFilter::All);
+        const std::vector<Tag> expectedAll = {
+            {pp::ModelRenderPass::Opaque, 11u},
+            {pp::ModelRenderPass::Opaque, 15u},
+            {pp::ModelRenderPass::Opaque, 12u},
+            {pp::ModelRenderPass::AlphaTest, 21u},
+            {pp::ModelRenderPass::AlphaTest, 25u},
+            {pp::ModelRenderPass::AlphaTest, 22u},
+            {pp::ModelRenderPass::AlphaBlend, 43u}, // z=90 (farthest)
+            {pp::ModelRenderPass::AlphaBlend, 42u}, // z=60 tie-1 (input order preserved)
+            {pp::ModelRenderPass::AlphaBlend, 44u}, // z=60 tie-2
+            {pp::ModelRenderPass::AlphaBlend, 40u}, // z=30 (nearest finite)
+            {pp::ModelRenderPass::AlphaBlend, 41u}, // NaN worldOrigin deterministically at tail
+        };
+        check(allOrder == expectedAll,
+              "10D All filter enforces Opaque -> AlphaTest -> back-to-front AlphaBlend order");
+
+        std::vector<Tag> splitPassOrder = collect(pp::ModelPassFilter::OpaqueOnly);
+        const std::vector<Tag> alphaTestOrder = collect(pp::ModelPassFilter::AlphaTestOnly);
+        const std::vector<Tag> alphaBlendOrder = collect(pp::ModelPassFilter::AlphaBlendOnly);
+        splitPassOrder.insert(splitPassOrder.end(), alphaTestOrder.begin(), alphaTestOrder.end());
+        check(splitPassOrder == collect(pp::ModelPassFilter::OpaqueAndAlphaTest),
+              "10D OpaqueOnly + AlphaTestOnly matches OpaqueAndAlphaTest exactly");
+        splitPassOrder.insert(splitPassOrder.end(), alphaBlendOrder.begin(), alphaBlendOrder.end());
+        check(splitPassOrder == allOrder,
+              "10D OpaqueOnly + AlphaTestOnly + AlphaBlendOnly matches All exactly");
+
+        // Verify forEachVisibleBatchWhile early-stop works at every phase boundary.
+        for (std::size_t limit = 1u; limit <= expectedAll.size(); ++limit) {
+            std::vector<Tag> prefix;
+            cache.forEachVisibleBatchWhile(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+                prefix.emplace_back(pmb.pass, pmb.batch.texture.id);
+                return prefix.size() < limit;
+            });
+            check(prefix.size() == limit, "10D forEachVisibleBatchWhile honors early stop");
+            for (std::size_t k = 0u; k < limit; ++k) {
+                check(prefix[k] == expectedAll[k], "10D early-stop prefix matches full order");
+            }
+        }
+
+        // Verify mergeStaticPlacedModelBatches emits the exact same pass order for Opaque/AlphaTest.
+        const pp::PlacedModelScene mergedUnsorted = pp::mergeStaticPlacedModelBatches(unsorted);
+        check(mergedUnsorted.batches.size() == expectedAll.size(),
+              "10D mergeStaticPlacedModelBatches emits same total batch count");
+        for (std::size_t i = 0u; i < 6u; ++i) {
+            check(mergedUnsorted.batches[i].pass == expectedAll[i].first &&
+                      mergedUnsorted.batches[i].batch.texture.id == expectedAll[i].second,
+                  "10D mergeStaticPlacedModelBatches Opaque/AlphaTest order matches visibility cache");
+        }
+        for (std::size_t i = 6u; i < mergedUnsorted.batches.size(); ++i) {
+            check(mergedUnsorted.batches[i].pass == pp::ModelRenderPass::AlphaBlend,
+                  "10D mergeStaticPlacedModelBatches keeps all AlphaBlend batches at tail");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1130,6 +2031,10 @@ int main() {
         testNormalAnchorFlags0Gate();
         testDegenerateTri0NormalAndVerticalSpines();
         testTieBreakYawAndGroundingComposition();
+        testFrustumPlaneExtractionAndConservativeBoundsClassification();
+        testVisibilityCacheCullingZeroCopyReuseAndFrameZeroEquivalence();
+        testVisibilityCacheOverflowSplittingAndValidation();
+        testVisibilityCacheFogReuseNonFiniteVerticesAndOrder();
         std::cout << "placed_models_tests: ALL PASSED\n";
         return 0;
     } catch (const std::exception& ex) {

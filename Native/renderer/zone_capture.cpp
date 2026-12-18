@@ -10484,6 +10484,7 @@ struct PlacedModelsPipelineState {
     ResolvedZonePlacements resolved{};
     pp::PlacedModelScene scene{};
     pp::PlacedModelScene mergedDrawScene{};
+    pp::PlacedModelVisibilityCache flyVisibilityCache{};
     pp::d3d11::PlacedModelGpuCache gpuCache;
     pp::d3d11::PlacedModelUploadStats uploadStats{};
     pp::d3d11::PlacedModelSubmitStats opaqueSubmitStats{};
@@ -11888,11 +11889,19 @@ int main(int argc, char** argv) {
                 modelLight.ambientRgb,
                 modelLight.diffuseWeight);
             pp::sortPlacedModelBatchesForDraw(placedModels->scene, camera.pose.eye);
-            placedModels->mergedDrawScene =
-                pp::mergeStaticPlacedModelBatches(placedModels->scene);
+            if (opts.flyMode) {
+                placedModels->flyVisibilityCache =
+                    pp::PlacedModelVisibilityCache::build(placedModels->scene);
+            } else {
+                placedModels->mergedDrawScene =
+                    pp::mergeStaticPlacedModelBatches(placedModels->scene);
+            }
 
             placedModels->uploadStats =
                 placedModels->gpuCache.uploadSceneTextures(device.get(), placedModels->scene);
+            if (opts.flyMode) {
+                std::vector<pp::PlacedModelBatch>{}.swap(placedModels->scene.batches);
+            }
             if (!opts.flyMode) {
                 placedModels->missedSkins = collectMissedSkinDiagnostics(
                     placedModels->resolved,
@@ -11977,11 +11986,15 @@ int main(int argc, char** argv) {
 
         const bool hasOpaqueOrCutoutModels =
             placedModels.has_value() &&
-            (placedModels->mergedDrawScene.stats.batchesOpaque +
-             placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u;
+            (opts.flyMode
+                 ? placedModels->flyVisibilityCache.hasOpaqueOrAlphaTest()
+                 : (placedModels->mergedDrawScene.stats.batchesOpaque +
+                    placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u);
         const bool hasAlphaBlendModels =
             placedModels.has_value() &&
-            placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u;
+            (opts.flyMode
+                 ? placedModels->flyVisibilityCache.hasAlphaBlend()
+                 : placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u);
 
         // Opt-in real-time interactive --fly map viewer path: shares the already-loaded
         // hardware D3D11 device/context, renderer shaders, terrain/water/model batches,
@@ -12048,7 +12061,9 @@ int main(int argc, char** argv) {
                       << " terrain_batches=" << scene.batches.size()
                       << " water_batches=" << waterBatches.size()
                       << " model_batches="
-                      << (placedModels.has_value() ? placedModels->mergedDrawScene.batches.size() : 0u)
+                      << (placedModels.has_value()
+                              ? placedModels->flyVisibilityCache.potentialDrawBatchCount()
+                              : 0u)
                       << " hunt_spawns="
                       << ((placedModels.has_value() && placedModels->hasHuntSpawns)
                               ? placedModels->huntSpawnResult.spawns.size()
@@ -12159,12 +12174,10 @@ int main(int argc, char** argv) {
                         batch.fog = frameViewFog.fog;
                     }
                     if (placedModels.has_value()) {
-                        for (auto& pmb : placedModels->mergedDrawScene.batches) {
-                            pmb.batch.viewProjection = frameMats.viewProjection;
-                            if (pmb.batch.fog.enabled) {
-                                pmb.batch.fog = frameViewFog.fog;
-                            }
-                        }
+                        placedModels->flyVisibilityCache.updateFrame(
+                            frameMats.viewProjection,
+                            frameCamPose.eye,
+                            &frameViewFog.fog);
                     }
 
                     const float clearColor[4] = {
@@ -12265,16 +12278,16 @@ int main(int argc, char** argv) {
                     }
 
                     if (hasOpaqueOrCutoutModels) {
-                        frameHr = pp::d3d11::submitPlacedModelPass(
+                        frameHr = pp::d3d11::submitCulledPlacedModelPass(
                             renderer,
                             frameTarget,
-                            placedModels->mergedDrawScene,
+                            placedModels->flyVisibilityCache,
                             placedModels->gpuCache,
                             pp::ModelPassFilter::OpaqueAndAlphaTest,
                             nullptr,
                             true);
                         if (FAILED(frameHr)) {
-                            logFlyErrorOnce("submitPlacedModelPass(OpaqueAndAlphaTest)", frameHr);
+                            logFlyErrorOnce("submitCulledPlacedModelPass(OpaqueAndAlphaTest)", frameHr);
                             return;
                         }
                     }
@@ -12304,18 +12317,16 @@ int main(int argc, char** argv) {
                     }
 
                     if (hasAlphaBlendModels) {
-                        pp::sortPlacedModelBatchesForDraw(
-                            placedModels->mergedDrawScene, frameCamPose.eye);
-                        frameHr = pp::d3d11::submitPlacedModelPass(
+                        frameHr = pp::d3d11::submitCulledPlacedModelPass(
                             renderer,
                             frameTarget,
-                            placedModels->mergedDrawScene,
+                            placedModels->flyVisibilityCache,
                             placedModels->gpuCache,
                             pp::ModelPassFilter::AlphaBlendOnly,
                             nullptr,
                             true);
                         if (FAILED(frameHr)) {
-                            logFlyErrorOnce("submitPlacedModelPass(AlphaBlendOnly)", frameHr);
+                            logFlyErrorOnce("submitCulledPlacedModelPass(AlphaBlendOnly)", frameHr);
                             return;
                         }
                     }

@@ -6479,6 +6479,586 @@ void testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp(WarpHarness& harness) {
     }
 }
 
+void testPlacedModelVisibilityCacheAndCulledPassWarp(WarpHarness& harness) {
+    constexpr std::array<float, 4> kBgClear{40.f / 255.f, 50.f / 255.f, 60.f / 255.f, 1.f};
+    constexpr Rgb8 kBgRgb{40u, 50u, 60u};
+    constexpr Rgb8 kOpaqueRgb{190u, 90u, 50u};
+    constexpr Rgb8 kUnfogRgb{220u, 200u, 40u};
+    constexpr Rgb8 kCutoutRgb{40u, 180u, 70u};
+    constexpr Rgb8 kAlphaRedRgb{220u, 40u, 40u};
+    constexpr Rgb8 kAlphaBlueRgb{40u, 80u, 230u};
+    constexpr Rgb8 kHoloRgb{80u, 110u, 180u};
+    constexpr std::uint8_t kAlphaByte = 192u;
+    const std::uint32_t cy = kHeight / 2u;
+
+    auto blendOverRgb = [](const Rgb8& src, std::uint8_t srcAlpha, const Rgb8& dst) noexcept -> Rgb8 {
+        const float a = static_cast<float>(srcAlpha) / 255.f;
+        Rgb8 out{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const float blended =
+                static_cast<float>(src[c]) * a + static_cast<float>(dst[c]) * (1.f - a);
+            out[c] = static_cast<std::uint8_t>(std::lround(std::clamp(blended, 0.f, 255.f)));
+        }
+        return out;
+    };
+
+    auto expectFramesMatch = [](const FrameReadback& actual,
+                                const FrameReadback& expected,
+                                int maxChannelDiff,
+                                float maxDepthDiff,
+                                const std::string& label) {
+        BR_REQUIRE(actual.color.size() == expected.color.size());
+        BR_REQUIRE(actual.hasDepth == expected.hasDepth);
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const Rgba8& a = actual.pixel(x, y);
+                const Rgba8& e = expected.pixel(x, y);
+                const int dr = std::abs(static_cast<int>(a[0]) - static_cast<int>(e[0]));
+                const int dg = std::abs(static_cast<int>(a[1]) - static_cast<int>(e[1]));
+                const int db = std::abs(static_cast<int>(a[2]) - static_cast<int>(e[2]));
+                const int da = std::abs(static_cast<int>(a[3]) - static_cast<int>(e[3]));
+                if (dr > maxChannelDiff || dg > maxChannelDiff ||
+                    db > maxChannelDiff || da > maxChannelDiff) {
+                    std::ostringstream oss;
+                    oss << label << " pixel mismatch at (" << x << "," << y << "): actual=("
+                        << static_cast<int>(a[0]) << "," << static_cast<int>(a[1]) << ","
+                        << static_cast<int>(a[2]) << "," << static_cast<int>(a[3]) << ") expected=("
+                        << static_cast<int>(e[0]) << "," << static_cast<int>(e[1]) << ","
+                        << static_cast<int>(e[2]) << "," << static_cast<int>(e[3])
+                        << ") maxDiff=" << maxChannelDiff;
+                    failTest(oss.str(), __LINE__);
+                }
+                if (actual.hasDepth) {
+                    const float dd = std::abs(actual.depthAt(x, y) - expected.depthAt(x, y));
+                    if (dd > maxDepthDiff) {
+                        std::ostringstream oss;
+                        oss << label << " depth mismatch at (" << x << "," << y << "): actual="
+                            << actual.depthAt(x, y) << " expected=" << expected.depthAt(x, y)
+                            << " diff=" << dd << " maxDiff=" << maxDepthDiff;
+                        failTest(oss.str(), __LINE__);
+                    }
+                }
+            }
+        }
+    };
+
+    auto countColorDiffPixels = [](const FrameReadback& a, const FrameReadback& b) -> std::size_t {
+        BR_REQUIRE(a.color.size() == b.color.size());
+        std::size_t diffCount = 0u;
+        for (std::size_t i = 0u; i < a.color.size(); ++i) {
+            if (a.color[i] != b.color[i]) {
+                ++diffCount;
+            }
+        }
+        return diffCount;
+    };
+
+    ScopedTempDir tmp("visibility_cache");
+    const std::filesystem::path modelsDir = tmp.path() / "models";
+    const std::filesystem::path stxDir = tmp.path() / "stx";
+
+    writeSyntheticFile(modelsDir / "opaque_bark.ssm",
+                       makeSyntheticQuadSsmBytes("file;opaque_bark.stx", 6.f));
+    writeSyntheticFile(modelsDir / "opaque_unfog.ssm",
+                       makeSyntheticQuadSsmBytes("file;opaque_unfog.stx", 6.f));
+    writeSyntheticFile(modelsDir / "cutout_leaf.ssm",
+                       makeSyntheticQuadSsmBytes("file;cutout_leaf.stx", 6.f));
+    writeSyntheticFile(modelsDir / "alpha_red.ssm",
+                       makeSyntheticQuadSsmBytes("file;alpha_red.stx", 10.f));
+    writeSyntheticFile(modelsDir / "alpha_blue.ssm",
+                       makeSyntheticQuadSsmBytes("file;alpha_blue.stx", 10.f));
+    writeSyntheticFile(modelsDir / "holo_add.ssm",
+                       makeSyntheticQuadSsmBytes("file;holo_add.stx", 6.f));
+
+    writeSyntheticFile(
+        stxDir / "0001-opaque_bark.stx",
+        makeSyntheticSplitStex4x4Bytes(
+            "888",
+            {
+                {"TXT-RSZTest", "Yes"},
+                {"TXT-RSZWrite", "Yes"},
+                {"TXT-RSCull", "None"},
+                {"TXT-RSFog", "Yes"},
+            },
+            kOpaqueRgb, 255u,
+            kOpaqueRgb, 255u));
+
+    writeSyntheticFile(
+        stxDir / "0002-opaque_unfog.stx",
+        makeSyntheticSplitStex4x4Bytes(
+            "888",
+            {
+                {"TXT-RSZTest", "Yes"},
+                {"TXT-RSZWrite", "Yes"},
+                {"TXT-RSCull", "None"},
+                {"TXT-RSFog", "No"},
+            },
+            kUnfogRgb, 255u,
+            kUnfogRgb, 255u));
+
+    writeSyntheticFile(
+        stxDir / "0003-cutout_leaf.stx",
+        makeSyntheticSplitStex4x4Bytes(
+            "8888",
+            {
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSSrcBlend", "One"},
+                {"TXT-RSDstBlend", "Zero"},
+                {"TXT-RSAlphaTest", "Yes"},
+                {"TXT-RSAlphaFunc", "Greater"},
+                {"TXT-RSAlphaRef", "128"},
+                {"TXT-RSZTest", "Yes"},
+                {"TXT-RSZWrite", "Yes"},
+                {"TXT-RSCull", "None"},
+                {"TXT-RSFog", "Yes"},
+            },
+            kCutoutRgb, 40u,
+            kCutoutRgb, 220u));
+
+    writeSyntheticFile(
+        stxDir / "0004-alpha_red.stx",
+        makeSyntheticSplitStex4x4Bytes(
+            "8888",
+            {
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSAlphaTest", "Yes"},
+                {"TXT-RSAlphaFunc", "Greater"},
+                {"TXT-RSAlphaRef", "128"},
+                {"TXT-RSZTest", "Yes"},
+                {"TXT-RSZWrite", "No"},
+                {"TXT-RSCull", "None"},
+                {"TXT-RSFog", "Yes"},
+            },
+            kAlphaRedRgb, 40u,
+            kAlphaRedRgb, kAlphaByte));
+
+    writeSyntheticFile(
+        stxDir / "0005-alpha_blue.stx",
+        makeSyntheticSplitStex4x4Bytes(
+            "8888",
+            {
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSAlphaTest", "Yes"},
+                {"TXT-RSAlphaFunc", "Greater"},
+                {"TXT-RSAlphaRef", "128"},
+                {"TXT-RSZTest", "Yes"},
+                {"TXT-RSZWrite", "No"},
+                {"TXT-RSCull", "None"},
+                {"TXT-RSFog", "Yes"},
+            },
+            kAlphaBlueRgb, 40u,
+            kAlphaBlueRgb, kAlphaByte));
+
+    writeSyntheticFile(
+        stxDir / "0006-holo_add.stx",
+        makeSyntheticSplitStex4x4Bytes(
+            "888",
+            {
+                {"TXT-RSAlphaBlend", "Yes"},
+                {"TXT-RSSrcBlend", "One"},
+                {"TXT-RSDstBlend", "One"},
+                {"TXT-RSAlphaTest", "No"},
+                {"TXT-RSZTest", "Yes"},
+                {"TXT-RSZWrite", "No"},
+                {"TXT-RSCull", "None"},
+                {"TXT-RSFog", "No"},
+            },
+            kHoloRgb, 255u,
+            kHoloRgb, 255u));
+
+    const pp::SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelsDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    const pp::Point eyeA{0.f, 0.f, 0.f};
+    const pp::CameraMatrices camA = makeTestCamera(eyeA, pp::Point{0.f, 0.f, 1.f}, 1.f, 150.f);
+    const pp::FogParams fogA{true, 20.f, 120.f, kPolicyFogColor};
+    const pp::FogParams fogB{true, 10.f, 90.f, kAltPolicyFogColor};
+    const pp::FogParams noFog{false, 0.f, 1.f, {0.f, 0.f, 0.f}};
+
+    // 28 static chunks (> 16 to exercise the 8x8 XZ spatial grid) + 7 AlphaBlend batches (2 additive).
+    std::vector<pp::PlacedModelSpec> specs;
+    for (float gz : std::array<float, 4>{-180.f, -20.f, 60.f, 180.f}) {
+        for (float gx : std::array<float, 4>{-180.f, -30.f, 30.f, 180.f}) {
+            specs.push_back(pp::PlacedModelSpec{
+                "opaque_bark.ssm", {}, "prop", gx, 22.f, gz, 0.f, 0.5f});
+        }
+    }
+    for (float gz : std::array<float, 2>{-20.f, 60.f}) {
+        for (float gx : std::array<float, 4>{-180.f, -30.f, 30.f, 180.f}) {
+            specs.push_back(pp::PlacedModelSpec{
+                "cutout_leaf.ssm", {}, "prop", gx, -22.f, gz, 0.f, 0.5f});
+        }
+    }
+    // Static heroes along y = 0 (unobstructed by y = +/-22 grid).
+    specs.push_back(pp::PlacedModelSpec{"opaque_bark.ssm", {}, "prop", -14.f, 0.f, 50.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"cutout_leaf.ssm", {}, "prop", -14.f, 0.f, 42.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"opaque_unfog.ssm", {}, "prop", 28.f, 0.f, 75.f, 0.f, 1.f});
+    // Distant static hero beyond Camera A farPlane (150), visible when camera flies to z = 200.
+    specs.push_back(pp::PlacedModelSpec{"opaque_bark.ssm", {}, "prop", -24.f, 0.f, 260.f, 0.f, 1.f});
+    // AlphaBlend heroes: overlapping pair at z = 44 / z = 56, additive holo at z = 48, plus off-frustum alpha.
+    specs.push_back(pp::PlacedModelSpec{"alpha_red.ssm", {}, "dinosaur", 0.f, 0.f, 44.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"alpha_blue.ssm", {}, "dinosaur", 0.f, 0.f, 56.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"holo_add.ssm", {}, "dinosaur", 26.f, 0.f, 48.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"alpha_red.ssm", {}, "dinosaur", 28.f, 0.f, -35.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"alpha_blue.ssm", {}, "dinosaur", 0.f, 0.f, -65.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"alpha_red.ssm", {}, "dinosaur", 0.f, 0.f, 250.f, 0.f, 1.f});
+    specs.push_back(pp::PlacedModelSpec{"holo_add.ssm", {}, "dinosaur", 180.f, 0.f, 48.f, 0.f, 1.f});
+
+    pp::PlacedModelAssemblyOptions opts{};
+    opts.viewProjection = camA.viewProjection;
+    opts.fog = fogA;
+    opts.respectStexFogTag = true;
+    opts.transform.axisConvention = pp::ModelAxisConvention::YUpIdentity;
+    opts.transform.applyNormalAnchorTransform = false;
+    opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.defaultState.filter = pp::FilterMode::Point;
+    opts.defaultState.vertexColor = pp::VertexColorMode::Ignore;
+
+    pp::PlacedModelScene baseScene = pp::assemblePlacedModels(specs, modelCorpus, stxCorpus, opts);
+    BR_REQUIRE(baseScene.stats.batchesOpaque == 19u);
+    BR_REQUIRE(baseScene.stats.batchesAlphaTest == 9u);
+    BR_REQUIRE(baseScene.stats.batchesAlphaBlend == 7u);
+    BR_REQUIRE(baseScene.stats.batchesAdditiveBlend == 2u);
+    pp::sortPlacedModelBatchesForDraw(baseScene, eyeA);
+
+    pp::d3d11::PlacedModelGpuCache gpuCache;
+    const pp::d3d11::PlacedModelUploadStats uploadStats =
+        gpuCache.uploadSceneTextures(harness.device(), baseScene);
+    BR_REQUIRE(uploadStats.failed == 0u && uploadStats.requested == 6u);
+
+    // Build PlacedModelVisibilityCache ONCE and reuse across every camera move below.
+    pp::PlacedModelVisibilityCache cache = pp::PlacedModelVisibilityCache::build(baseScene);
+    BR_REQUIRE(!cache.empty() && cache.hasOpaqueOrAlphaTest() && cache.hasAlphaBlend());
+    BR_REQUIRE(cache.staticBucketCount() == 3u && cache.unmergedBatchCount() == 7u);
+
+    auto makeStandardSceneForCamera = [&](const pp::CameraMatrices& cam,
+                                          pp::Point eye,
+                                          const pp::FogParams& frameFog) -> pp::PlacedModelScene {
+        pp::PlacedModelScene s = baseScene;
+        for (pp::PlacedModelBatch& pmb : s.batches) {
+            pmb.batch.viewProjection = cam.viewProjection;
+            if (pmb.materialFogEnabled) {
+                pmb.batch.fog = frameFog;
+            }
+        }
+        pp::sortPlacedModelBatchesForDraw(s, eye);
+        return s;
+    };
+
+    auto renderStandardPasses = [&](auto& submitter,
+                                    const pp::d3d11::OffscreenPassTarget& target,
+                                    const pp::PlacedModelScene& scene,
+                                    pp::d3d11::PlacedModelSubmitStats& outOpaqueStats,
+                                    pp::d3d11::PlacedModelSubmitStats& outAlphaStats) -> FrameReadback {
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                          submitter, target, scene, gpuCache,
+                          pp::ModelPassFilter::OpaqueAndAlphaTest, &outOpaqueStats, false),
+                      "submitPlacedModelPass(OpaqueAndAlphaTest)");
+        BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                          submitter, target, scene, gpuCache,
+                          pp::ModelPassFilter::AlphaBlendOnly, &outAlphaStats, false),
+                      "submitPlacedModelPass(AlphaBlendOnly)");
+        return harness.readback();
+    };
+
+    auto renderCulledPasses = [&](auto& submitter,
+                                  const pp::d3d11::OffscreenPassTarget& target,
+                                  const pp::PlacedModelVisibilityCache& visCache,
+                                  pp::d3d11::PlacedModelSubmitStats& outOpaqueStats,
+                                  pp::d3d11::PlacedModelSubmitStats& outAlphaStats) -> FrameReadback {
+        harness.clear(kBgClear);
+        BR_REQUIRE_HR(pp::d3d11::submitCulledPlacedModelPass(
+                          submitter, target, visCache, gpuCache,
+                          pp::ModelPassFilter::OpaqueAndAlphaTest, &outOpaqueStats, false),
+                      "submitCulledPlacedModelPass(OpaqueAndAlphaTest)");
+        BR_REQUIRE_HR(pp::d3d11::submitCulledPlacedModelPass(
+                          submitter, target, visCache, gpuCache,
+                          pp::ModelPassFilter::AlphaBlendOnly, &outAlphaStats, false),
+                      "submitCulledPlacedModelPass(AlphaBlendOnly)");
+        return harness.readback();
+    };
+
+    const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+
+    // 1. Initial pose (Camera A): verify spatial culling, draw reduction, pixel/depth parity vs
+    //    both merged and unmerged standard passes, fogged vs TXT-RSFog="No", cutout, additive,
+    //    and back-to-front AlphaBlend compositing (red over blue).
+    FrameReadback culledFrameA{};
+    {
+        const pp::PlacedModelScene stdUnmergedA = makeStandardSceneForCamera(camA, eyeA, fogA);
+        const pp::PlacedModelScene stdMergedA = pp::mergeStaticPlacedModelBatches(stdUnmergedA);
+
+        pp::d3d11::PlacedModelSubmitStats refMergedOpA{}, refMergedAlA{};
+        const FrameReadback refMergedFrameA = renderStandardPasses(
+            harness.renderer(), baseTarget, stdMergedA, refMergedOpA, refMergedAlA);
+
+        pp::d3d11::PlacedModelSubmitStats refUnmergedOpA{}, refUnmergedAlA{};
+        const FrameReadback refUnmergedFrameA = renderStandardPasses(
+            harness.renderer(), baseTarget, stdUnmergedA, refUnmergedOpA, refUnmergedAlA);
+
+        cache.updateFrame(camA.viewProjection, eyeA, &fogA);
+        const pp::PlacedModelFrameCullStats stA = cache.lastFrameStats();
+        BR_REQUIRE(stA.spatialCellsTotal > 1u && stA.spatialCellsOutside > 0u);
+        BR_REQUIRE(stA.visibleStaticChunks == 7u && stA.culledStaticChunks == 21u);
+        BR_REQUIRE(stA.activeStaticBuckets == 3u && stA.rebuiltStaticBuckets == 3u);
+        BR_REQUIRE(stA.visibleAlphaBlendBatches == 3u && stA.culledUnmergedBatches == 4u);
+
+        pp::d3d11::PlacedModelSubmitStats culledOpA{}, culledAlA{};
+        culledFrameA = renderCulledPasses(harness.renderer(), baseTarget, cache, culledOpA, culledAlA);
+        BR_REQUIRE(culledOpA.trianglesSubmitted < refMergedOpA.trianglesSubmitted);
+        BR_REQUIRE(culledAlA.batchesSubmitted == 3u && culledAlA.batchesSubmittedAdditive == 1u);
+        BR_REQUIRE(culledAlA.batchesSubmitted < refMergedAlA.batchesSubmitted);
+
+        expectFramesMatch(culledFrameA, refMergedFrameA, 0, 0.f,
+                          "Camera A culled vs merged standard pass");
+        expectFramesMatch(culledFrameA, refUnmergedFrameA, 1, 1e-5f,
+                          "Camera A culled vs unmerged standard pass");
+
+        // Non-vacuous pixel checks on Camera A.
+        BR_EXPECT_RGB(culledFrameA.pixel(80u, cy),
+                      expectedFoggedRgb(kOpaqueRgb, kPolicyFogColor, 0.30f), 3,
+                      "Camera A fogged opaque visible through clipped cutout left half");
+        BR_EXPECT_RGB(culledFrameA.pixel(96u, cy),
+                      expectedFoggedRgb(kCutoutRgb, kPolicyFogColor, 0.22f), 3,
+                      "Camera A fogged cutout right half occludes opaque behind");
+        if (culledFrameA.hasDepth) {
+            BR_REQUIRE(culledFrameA.depthAt(96u, cy) < culledFrameA.depthAt(80u, cy));
+        }
+        BR_EXPECT_RGB(culledFrameA.pixel(172u, cy), kUnfogRgb, 1,
+                      "Camera A TXT-RSFog=No static bucket stays unfogged");
+        BR_EXPECT_RGB(culledFrameA.pixel(196u, cy), (Rgb8{120u, 160u, 240u}), 2,
+                      "Camera A visible additive holo blends One/One");
+        const Rgb8 expectedRedOverBlueA = blendOverRgb(
+            expectedFoggedRgb(kAlphaRedRgb, kPolicyFogColor, 0.24f),
+            kAlphaByte,
+            blendOverRgb(expectedFoggedRgb(kAlphaBlueRgb, kPolicyFogColor, 0.36f),
+                         kAlphaByte, kBgRgb));
+        BR_EXPECT_RGB(culledFrameA.pixel(140u, cy), expectedRedOverBlueA, 4,
+                      "Camera A overlapping AlphaBlend composites red over blue");
+        BR_EXPECT_RGB(culledFrameA.pixel(116u, cy), kBgRgb, 1,
+                      "Camera A clipped alpha left half leaves background untouched");
+    }
+
+    // 2. Small camera move with unchanged visible set + new fog (fogB):
+    //    verifies zero-copy static bucket reuse STILL updates viewProjection and fog on WARP.
+    {
+        const pp::Point eyeB{1.5f, 0.5f, 1.0f};
+        const pp::CameraMatrices camB = makeTestCamera(eyeB, pp::Point{0.01f, 0.f, 1.f}, 1.f, 150.f);
+
+        const pp::PlacedModelScene stdMergedB =
+            pp::mergeStaticPlacedModelBatches(makeStandardSceneForCamera(camB, eyeB, fogB));
+        pp::d3d11::PlacedModelSubmitStats refOpB{}, refAlB{};
+        const FrameReadback refFrameB = renderStandardPasses(
+            harness.renderer(), baseTarget, stdMergedB, refOpB, refAlB);
+
+        cache.updateFrame(camB.viewProjection, eyeB, &fogB);
+        const pp::PlacedModelFrameCullStats stB = cache.lastFrameStats();
+        BR_REQUIRE(stB.activeStaticBuckets == 3u);
+        BR_REQUIRE(stB.reusedStaticBuckets == 3u && stB.rebuiltStaticBuckets == 0u);
+        BR_REQUIRE(stB.copiedStaticVerticesThisFrame == 0u && stB.copiedStaticIndicesThisFrame == 0u);
+        BR_REQUIRE(stB.visibleAlphaBlendBatches == 3u);
+
+        pp::d3d11::PlacedModelSubmitStats culledOpB{}, culledAlB{};
+        const FrameReadback culledFrameB =
+            renderCulledPasses(harness.renderer(), baseTarget, cache, culledOpB, culledAlB);
+        expectFramesMatch(culledFrameB, refFrameB, 0, 0.f,
+                          "Camera B zero-copy reused culled vs standard pass");
+        BR_REQUIRE(countColorDiffPixels(culledFrameB, culledFrameA) > 1000u);
+        BR_EXPECT_RGB(culledFrameB.pixel(172u, cy), kUnfogRgb, 1,
+                      "Camera B reused TXT-RSFog=No bucket stays unfogged under fogB");
+    }
+
+    // 3. 180-degree opposite camera (Camera C) + fog toggled off:
+    //    static & alpha visibility sets change and overlapping AlphaBlend flips to blue over red.
+    const pp::Point eyeC{0.f, 0.f, 100.f};
+    const pp::CameraMatrices camC = makeTestCamera(eyeC, pp::Point{0.f, 0.f, -1.f}, 1.f, 150.f);
+    {
+        const pp::PlacedModelScene stdUnmergedC = makeStandardSceneForCamera(camC, eyeC, noFog);
+        const pp::PlacedModelScene stdMergedC = pp::mergeStaticPlacedModelBatches(stdUnmergedC);
+
+        pp::d3d11::PlacedModelSubmitStats refOpC{}, refAlC{};
+        const FrameReadback refFrameC = renderStandardPasses(
+            harness.renderer(), baseTarget, stdMergedC, refOpC, refAlC);
+
+        cache.updateFrame(camC.viewProjection, eyeC, &noFog);
+        const pp::PlacedModelFrameCullStats stC = cache.lastFrameStats();
+        BR_REQUIRE(stC.visibleStaticChunks == 11u && stC.rebuiltStaticBuckets >= 2u);
+        BR_REQUIRE(stC.visibleAlphaBlendBatches == 4u && stC.culledUnmergedBatches == 3u);
+
+        pp::d3d11::PlacedModelSubmitStats culledOpC{}, culledAlC{};
+        const FrameReadback culledFrameC =
+            renderCulledPasses(harness.renderer(), baseTarget, cache, culledOpC, culledAlC);
+        BR_REQUIRE(culledAlC.batchesSubmitted == 4u && culledAlC.batchesSubmittedAdditive == 1u);
+
+        expectFramesMatch(culledFrameC, refFrameC, 0, 0.f,
+                          "Camera C 180-deg flip culled vs standard pass");
+
+        // From -Z, px=116 hits world x > 0 (semi-transparent halves) with blue(z=56) nearer than red(z=44).
+        const Rgb8 expectedBlueOverRedC =
+            blendOverRgb(kAlphaBlueRgb, kAlphaByte, blendOverRgb(kAlphaRedRgb, kAlphaByte, kBgRgb));
+        BR_EXPECT_RGB(culledFrameC.pixel(116u, cy), expectedBlueOverRedC, 3,
+                      "Camera C 180-deg turn flips visible AlphaBlend order to blue over red");
+        BR_EXPECT_RGB(culledFrameC.pixel(140u, cy), kBgRgb, 1,
+                      "Camera C clipped alpha half leaves background untouched");
+    }
+
+    // 4. Fly forward to previously far-culled region (Camera D), then look completely away
+    //    (Camera E, 0 visible batches), then return to Camera A to verify clean recovery.
+    {
+        const pp::Point eyeD{0.f, 0.f, 200.f};
+        const pp::CameraMatrices camD = makeTestCamera(eyeD, pp::Point{0.f, 0.f, 1.f}, 1.f, 150.f);
+        const pp::PlacedModelScene stdMergedD =
+            pp::mergeStaticPlacedModelBatches(makeStandardSceneForCamera(camD, eyeD, fogA));
+        pp::d3d11::PlacedModelSubmitStats refOpD{}, refAlD{};
+        const FrameReadback refFrameD = renderStandardPasses(
+            harness.renderer(), baseTarget, stdMergedD, refOpD, refAlD);
+
+        cache.updateFrame(camD.viewProjection, eyeD, &fogA);
+        const pp::PlacedModelFrameCullStats stD = cache.lastFrameStats();
+        BR_REQUIRE(stD.visibleStaticChunks == 1u && stD.activeStaticBuckets == 1u);
+        BR_REQUIRE(stD.visibleAlphaBlendBatches == 1u && stD.culledUnmergedBatches == 6u);
+
+        pp::d3d11::PlacedModelSubmitStats culledOpD{}, culledAlD{};
+        const FrameReadback culledFrameD =
+            renderCulledPasses(harness.renderer(), baseTarget, cache, culledOpD, culledAlD);
+        BR_REQUIRE(culledOpD.batchesSubmitted == 1u && culledAlD.batchesSubmitted == 1u);
+        expectFramesMatch(culledFrameD, refFrameD, 0, 0.f,
+                          "Camera D far-culled reveal culled vs standard pass");
+        BR_EXPECT_RGB(culledFrameD.pixel(76u, cy),
+                      expectedFoggedRgb(kOpaqueRgb, kPolicyFogColor, 0.40f), 3,
+                      "Camera D previously far-culled opaque chunk renders with restored fogA");
+        BR_EXPECT_RGB(culledFrameD.pixel(140u, cy),
+                      blendOverRgb(expectedFoggedRgb(kAlphaRedRgb, kPolicyFogColor, 0.30f),
+                                   kAlphaByte, kBgRgb),
+                      4,
+                      "Camera D previously far-culled alpha batch renders cleanly");
+
+        // Camera E: looking away from the entire scene -> zero draws, clear target untouched.
+        const pp::Point eyeE{-600.f, 0.f, -600.f};
+        const pp::CameraMatrices camE = makeTestCamera(eyeE, pp::Point{0.f, 0.f, -1.f}, 1.f, 150.f);
+        cache.updateFrame(camE.viewProjection, eyeE, &fogA);
+        const pp::PlacedModelFrameCullStats stE = cache.lastFrameStats();
+        BR_REQUIRE(stE.visibleStaticChunks == 0u && stE.activeStaticBuckets == 0u &&
+                   stE.activeStaticDrawBatches == 0u &&
+                   stE.visibleUnmergedOpaqueOrAlphaTestBatches == 0u &&
+                   stE.visibleAlphaBlendBatches == 0u);
+        pp::d3d11::PlacedModelSubmitStats culledOpE{}, culledAlE{};
+        const FrameReadback culledFrameE =
+            renderCulledPasses(harness.renderer(), baseTarget, cache, culledOpE, culledAlE);
+        BR_REQUIRE(culledOpE.batchesSubmitted == 0u && culledOpE.trianglesSubmitted == 0u);
+        BR_REQUIRE(culledAlE.batchesSubmitted == 0u && culledAlE.trianglesSubmitted == 0u);
+        BR_EXPECT_RGB(culledFrameE.pixel(128u, cy), kBgRgb, 1,
+                      "Camera E all-culled frame leaves clear color untouched");
+        if (culledFrameE.hasDepth) {
+            BR_REQUIRE(culledFrameE.depthAt(128u, cy) == 1.f);
+        }
+
+        // Return to Camera A after total cull -> bit-for-bit identical recovery.
+        cache.updateFrame(camA.viewProjection, eyeA, &fogA);
+        pp::d3d11::PlacedModelSubmitStats culledOpA2{}, culledAlA2{};
+        const FrameReadback recoveredFrameA =
+            renderCulledPasses(harness.renderer(), baseTarget, cache, culledOpA2, culledAlA2);
+        expectFramesMatch(recoveredFrameA, culledFrameA, 0, 0.f,
+                          "Return to Camera A after total cull matches initial frame bit-for-bit");
+    }
+
+    // 5. ProductionD3D11Submitter + mandatory clamped BoundaryFogPolicy + split static buckets
+    //    (maxVerticesPerBatch = 12) + submitCulledPlacedModelPass error contracts.
+    {
+        std::vector<pp::BoundaryPoint2D> polyVerts = {
+            {-500.f, -500.f}, {500.f, -500.f}, {500.f, 500.f}, {-500.f, 500.f},
+        };
+        pp::BoundaryViewFogConfig cfg{};
+        cfg.original = pp::BoundaryFogRange{15.f, 90.f, 120.f};
+        cfg.custom = pp::BoundaryFogRange{20.f, 120.f, 150.f};
+        cfg.color = kPolicyFogColor;
+        cfg.blendWidth = 100.f;
+        cfg.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
+        const pp::BoundaryFogPolicy prodPolicy(pp::BoundaryZonePolygon(std::move(polyVerts)), cfg, 60.f);
+
+        pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+        BR_REQUIRE_HR(prodSubmitter.initialize(harness.device(), harness.context()),
+                      "ProductionD3D11Submitter::initialize(visibility cache)");
+
+        // maxVerticesPerBatch = 12u (3 quads per draw batch) forces multi-batch static bucket splits.
+        pp::PlacedModelVisibilityCache splitCache =
+            pp::PlacedModelVisibilityCache::build(baseScene, 12u);
+
+        auto verifyProductionPose = [&](const pp::CameraMatrices& cam,
+                                        pp::Point eye,
+                                        bool expectSplitBatches,
+                                        const char* label) -> FrameReadback {
+            pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+            prodTarget.boundaryFog = &prodPolicy;
+            prodTarget.cameraXZ = pp::BoundaryPoint2D{eye.x, eye.z};
+            prodTarget.boundaryFogRangePolicy =
+                pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+            const pp::BoundaryViewFogResult viewFog = prodPolicy.evaluateViewFog(prodTarget.cameraXZ);
+            const pp::PlacedModelScene stdMerged = pp::mergeStaticPlacedModelBatches(
+                makeStandardSceneForCamera(cam, eye, viewFog.fog), 12u);
+
+            pp::d3d11::PlacedModelSubmitStats refOp{}, refAl{};
+            const FrameReadback refFrame =
+                renderStandardPasses(prodSubmitter, prodTarget, stdMerged, refOp, refAl);
+
+            splitCache.updateFrame(cam.viewProjection, eye, &viewFog.fog);
+            if (expectSplitBatches) {
+                const pp::PlacedModelFrameCullStats st = splitCache.lastFrameStats();
+                BR_REQUIRE(st.activeStaticDrawBatches > st.activeStaticBuckets);
+            }
+
+            pp::d3d11::PlacedModelSubmitStats culledOp{}, culledAl{};
+            const FrameReadback culledFrame =
+                renderCulledPasses(prodSubmitter, prodTarget, splitCache, culledOp, culledAl);
+            expectFramesMatch(culledFrame, refFrame, 0, 0.f, label);
+            return culledFrame;
+        };
+
+        const FrameReadback prodFrameA = verifyProductionPose(
+            camA, eyeA, false, "ProductionD3D11Submitter Camera A split culled vs standard");
+        // Under mandatory boundary fog, TXT-RSFog="No" opaque_unfog at z=75 receives 55% fog
+        // and additive holo_add at z=48 attenuates by (1 - 0.28) = 0.72.
+        BR_EXPECT_RGB(prodFrameA.pixel(172u, cy),
+                      expectedFoggedRgb(kUnfogRgb, kPolicyFogColor, 0.55f), 4,
+                      "Production culled pass enforces mandatory boundary fog on TXT-RSFog=No bucket");
+        BR_EXPECT_RGB(prodFrameA.pixel(196u, cy),
+                      (Rgb8{
+                          static_cast<std::uint8_t>(std::lround(40.f + 0.72f * 80.f)),
+                          static_cast<std::uint8_t>(std::lround(50.f + 0.72f * 110.f)),
+                          static_cast<std::uint8_t>(std::lround(60.f + 0.72f * 180.f)),
+                      }),
+                      4,
+                      "Production culled pass attenuates additive holo under mandatory boundary fog");
+
+        (void)verifyProductionPose(
+            camC, eyeC, true, "ProductionD3D11Submitter Camera C 180-deg split culled vs standard");
+
+        // Error contracts on submitCulledPlacedModelPass: invalid filter and missing SRV.
+        pp::d3d11::PlacedModelSubmitStats badFilterStats{};
+        badFilterStats.batchesSubmitted = 99u;
+        BR_REQUIRE(pp::d3d11::submitCulledPlacedModelPass(
+                       harness.renderer(), baseTarget, splitCache, gpuCache,
+                       static_cast<pp::ModelPassFilter>(99u), &badFilterStats, true) == E_INVALIDARG);
+        BR_REQUIRE(badFilterStats.batchesSubmitted == 0u && badFilterStats.trianglesSubmitted == 0u);
+
+        const pp::d3d11::PlacedModelGpuCache emptyGpuCache{};
+        pp::d3d11::PlacedModelSubmitStats missingStrictStats{};
+        BR_REQUIRE(pp::d3d11::submitCulledPlacedModelPass(
+                       harness.renderer(), baseTarget, splitCache, emptyGpuCache,
+                       pp::ModelPassFilter::All, &missingStrictStats, false) == E_INVALIDARG);
+
+        pp::d3d11::PlacedModelSubmitStats missingSkipStats{};
+        BR_REQUIRE_HR(pp::d3d11::submitCulledPlacedModelPass(
+                          harness.renderer(), baseTarget, splitCache, emptyGpuCache,
+                          pp::ModelPassFilter::All, &missingSkipStats, true),
+                      "submitCulledPlacedModelPass(allowSkipMissingSrv=true)");
+        BR_REQUIRE(missingSkipStats.batchesSubmitted == 0u &&
+                   missingSkipStats.batchesSkippedMissingSrv > 0u);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -6512,9 +7092,10 @@ int main() {
         testAdditiveFogAttenuationWarp(harness);
         testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(harness);
         testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp(harness);
+        testPlacedModelVisibilityCacheAndCulledPassWarp(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (26/26 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        std::cout << "BoundaryRenderTests passed (27/27 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

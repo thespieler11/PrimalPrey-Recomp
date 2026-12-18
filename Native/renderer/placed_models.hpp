@@ -71,6 +71,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -2037,6 +2038,7 @@ struct StaticBatchMergeKey {
     std::uint32_t textureId = 0u;
     DrawState state{};
     std::uint32_t alphaRefBits = 0u;
+    bool materialFogEnabled = true;
     bool fogEnabled = false;
     std::uint32_t fogStartBits = 0u;
     std::uint32_t fogEndBits = 0u;
@@ -2049,6 +2051,7 @@ struct StaticBatchMergeKey {
         k.textureId = pmb.batch.texture.id;
         k.state = pmb.batch.state;
         k.alphaRefBits = floatBits(pmb.batch.state.alphaReference);
+        k.materialFogEnabled = pmb.materialFogEnabled;
         k.fogEnabled = pmb.batch.fog.enabled;
         k.fogStartBits = floatBits(pmb.batch.fog.start);
         k.fogEndBits = floatBits(pmb.batch.fog.end);
@@ -2076,6 +2079,7 @@ struct StaticBatchMergeKey {
         if (state.frontCounterClockwise != rhs.state.frontCounterClockwise) return state.frontCounterClockwise < rhs.state.frontCounterClockwise;
         if (state.colorOrder != rhs.state.colorOrder) return static_cast<std::uint8_t>(state.colorOrder) < static_cast<std::uint8_t>(rhs.state.colorOrder);
         if (state.vertexColor != rhs.state.vertexColor) return static_cast<std::uint8_t>(state.vertexColor) < static_cast<std::uint8_t>(rhs.state.vertexColor);
+        if (materialFogEnabled != rhs.materialFogEnabled) return materialFogEnabled < rhs.materialFogEnabled;
         if (fogEnabled != rhs.fogEnabled) return fogEnabled < rhs.fogEnabled;
         if (fogStartBits != rhs.fogStartBits) return fogStartBits < rhs.fogStartBits;
         if (fogEndBits != rhs.fogEndBits) return fogEndBits < rhs.fogEndBits;
@@ -5039,7 +5043,10 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
         std::size_t outBatchIndex = 0u;
     };
     std::map<detail::placed_models::StaticBatchMergeKey, Bucket> activeBuckets;
-    std::vector<PlacedModelBatch> unmergedTail;
+    std::vector<PlacedModelBatch> unmergedOpaque;
+    std::vector<PlacedModelBatch> unmergedAlphaTest;
+    std::vector<PlacedModelBatch> unmergedAlphaBlend;
+    std::vector<SceneVertex> transformedScratch;
 
     auto startMergedBatch = [&](const PlacedModelBatch& src) -> std::size_t {
         PlacedModelBatch dst{};
@@ -5067,24 +5074,30 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
         return idx;
     };
 
-    auto appendIntoMerged = [](PlacedModelBatch& dst, const PlacedModelBatch& src) {
+    auto appendIntoMerged = [](PlacedModelBatch& dst,
+                               const std::vector<SceneVertex>& worldVerts,
+                               const std::vector<std::uint32_t>& srcIdx) {
         const std::uint32_t baseVertex = static_cast<std::uint32_t>(dst.batch.vertices.size());
-        const auto& srcVerts = src.batch.vertices;
-        const auto& srcIdx = src.batch.indices;
-        dst.batch.vertices.reserve(dst.batch.vertices.size() + srcVerts.size());
+        dst.batch.vertices.reserve(dst.batch.vertices.size() + worldVerts.size());
         dst.batch.indices.reserve(dst.batch.indices.size() + srcIdx.size());
-        for (const SceneVertex& sv : srcVerts) {
-            SceneVertex wv = sv;
-            wv.position = transformPoint(sv.position, src.batch.world);
-            dst.batch.vertices.push_back(wv);
-        }
+        dst.batch.vertices.insert(dst.batch.vertices.end(), worldVerts.begin(), worldVerts.end());
         for (std::uint32_t idx : srcIdx) {
             dst.batch.indices.push_back(baseVertex + idx);
         }
     };
 
+    auto pushUnmerged = [&](const PlacedModelBatch& pmb) {
+        if (pmb.pass == ModelRenderPass::AlphaBlend) {
+            unmergedAlphaBlend.push_back(pmb);
+        } else if (pmb.pass == ModelRenderPass::AlphaTest) {
+            unmergedAlphaTest.push_back(pmb);
+        } else {
+            unmergedOpaque.push_back(pmb);
+        }
+    };
+
     for (const PlacedModelBatch& pmb : scene.batches) {
-        const bool canMerge =
+        bool canMerge =
             (pmb.pass == ModelRenderPass::Opaque || pmb.pass == ModelRenderPass::AlphaTest) &&
             !pmb.usesAdditiveBlend &&
             pmb.batch.texture.bound &&
@@ -5092,8 +5105,23 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
             !pmb.batch.indices.empty() &&
             detail::placed_models::isAffineRowMajor4x4(pmb.batch.world) &&
             pmb.batch.vertices.size() <= maxVerticesPerBatch;
+        if (canMerge) {
+            transformedScratch.clear();
+            transformedScratch.reserve(pmb.batch.vertices.size());
+            for (const SceneVertex& sv : pmb.batch.vertices) {
+                SceneVertex wv = sv;
+                wv.position = transformPoint(sv.position, pmb.batch.world);
+                if (!std::isfinite(wv.position.x) ||
+                    !std::isfinite(wv.position.y) ||
+                    !std::isfinite(wv.position.z)) {
+                    canMerge = false;
+                    break;
+                }
+                transformedScratch.push_back(wv);
+            }
+        }
         if (!canMerge) {
-            unmergedTail.push_back(pmb);
+            pushUnmerged(pmb);
             continue;
         }
 
@@ -5102,22 +5130,22 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
         auto it = activeBuckets.find(key);
         if (it == activeBuckets.end()) {
             const std::size_t idx = startMergedBatch(pmb);
-            appendIntoMerged(out.batches[idx], pmb);
+            appendIntoMerged(out.batches[idx], transformedScratch, pmb.batch.indices);
             activeBuckets.emplace(key, Bucket{idx});
         } else {
             PlacedModelBatch& existing = out.batches[it->second.outBatchIndex];
-            if (existing.batch.vertices.size() + pmb.batch.vertices.size() > maxVerticesPerBatch) {
+            if (existing.batch.vertices.size() + transformedScratch.size() > maxVerticesPerBatch) {
                 const std::size_t idx = startMergedBatch(pmb);
-                appendIntoMerged(out.batches[idx], pmb);
+                appendIntoMerged(out.batches[idx], transformedScratch, pmb.batch.indices);
                 it->second.outBatchIndex = idx;
             } else {
-                appendIntoMerged(existing, pmb);
+                appendIntoMerged(existing, transformedScratch, pmb.batch.indices);
             }
         }
     }
 
-    // Keep Opaque before AlphaTest, then preserve unmerged batches (including AlphaBlend
-    // in their back-to-front order) at the tail.
+    // Keep strict pass order: Opaque (merged -> unmerged), then AlphaTest (merged -> unmerged),
+    // then AlphaBlend in its existing back-to-front order.
     std::stable_sort(
         out.batches.begin(),
         out.batches.end(),
@@ -5128,9 +5156,26 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
             return a.batch.texture.id < b.batch.texture.id;
         });
 
-    for (auto& ub : unmergedTail) {
-        out.batches.push_back(std::move(ub));
+    std::vector<PlacedModelBatch> orderedBatches;
+    orderedBatches.reserve(out.batches.size() + unmergedOpaque.size() +
+                           unmergedAlphaTest.size() + unmergedAlphaBlend.size());
+    std::size_t mergedIdx = 0u;
+    while (mergedIdx < out.batches.size() && out.batches[mergedIdx].pass == ModelRenderPass::Opaque) {
+        orderedBatches.push_back(std::move(out.batches[mergedIdx++]));
     }
+    for (auto& ub : unmergedOpaque) {
+        orderedBatches.push_back(std::move(ub));
+    }
+    while (mergedIdx < out.batches.size()) {
+        orderedBatches.push_back(std::move(out.batches[mergedIdx++]));
+    }
+    for (auto& ub : unmergedAlphaTest) {
+        orderedBatches.push_back(std::move(ub));
+    }
+    for (auto& ub : unmergedAlphaBlend) {
+        orderedBatches.push_back(std::move(ub));
+    }
+    out.batches = std::move(orderedBatches);
 
     for (const PlacedModelBatch& pmb : out.batches) {
         validateDrawBatch(pmb.batch, pmb.batch.texture.bound);
@@ -5149,6 +5194,917 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
 
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// 5b. Frustum Culling & Real-Time Placed-Model Visibility Cache (M2 Free-Fly)
+// ---------------------------------------------------------------------------
+
+enum class FrustumRelation : std::uint8_t {
+    Outside = 0,
+    Intersecting = 1,
+    Inside = 2,
+};
+
+struct FrustumPlane {
+    double a = 0.0;
+    double b = 0.0;
+    double c = 0.0;
+    double d = 0.0;
+    bool valid = false;
+};
+
+// Six normalized inward-facing clip planes (Left, Right, Bottom, Top, Near, Far)
+// extracted from a row-major D3DLeftHandedZeroToOne view-projection matrix.
+struct FrustumPlanes {
+    std::array<FrustumPlane, 6> planes{};
+};
+
+// Extracts normalized D3D11 [0, 1] clip-space frustum planes for row-vector
+// transforms [x, y, z, 1] * viewProjection. Any degenerate plane (near-zero normal)
+// is marked invalid so classification conservatively never culls against it.
+inline FrustumPlanes extractD3DFrustumPlanes(const Matrix& viewProjection) {
+    validateMatrix(viewProjection, "non-finite viewProjection for frustum extraction");
+
+    auto makePlane = [](double a, double b, double c, double d) noexcept -> FrustumPlane {
+        FrustumPlane out{};
+        const double lenSq = a * a + b * b + c * c;
+        if (!std::isfinite(lenSq) || !(lenSq > 0.0)) {
+            return out;
+        }
+        const double len = std::sqrt(lenSq);
+        if (!std::isfinite(len) || len <= 1e-12) {
+            return out;
+        }
+        const double invLen = 1.0 / len;
+        const double na = a * invLen;
+        const double nb = b * invLen;
+        const double nc = c * invLen;
+        const double nd = d * invLen;
+        if (!std::isfinite(na) || !std::isfinite(nb) ||
+            !std::isfinite(nc) || !std::isfinite(nd)) {
+            return out;
+        }
+        out.a = na;
+        out.b = nb;
+        out.c = nc;
+        out.d = nd;
+        out.valid = true;
+        return out;
+    };
+
+    const auto vp = [&](std::size_t r, std::size_t c) noexcept -> double {
+        return static_cast<double>(viewProjection[r][c]);
+    };
+
+    FrustumPlanes out{};
+    // Left:   x + w >= 0
+    out.planes[0] = makePlane(
+        vp(0u, 3u) + vp(0u, 0u),
+        vp(1u, 3u) + vp(1u, 0u),
+        vp(2u, 3u) + vp(2u, 0u),
+        vp(3u, 3u) + vp(3u, 0u));
+    // Right:  w - x >= 0
+    out.planes[1] = makePlane(
+        vp(0u, 3u) - vp(0u, 0u),
+        vp(1u, 3u) - vp(1u, 0u),
+        vp(2u, 3u) - vp(2u, 0u),
+        vp(3u, 3u) - vp(3u, 0u));
+    // Bottom: y + w >= 0
+    out.planes[2] = makePlane(
+        vp(0u, 3u) + vp(0u, 1u),
+        vp(1u, 3u) + vp(1u, 1u),
+        vp(2u, 3u) + vp(2u, 1u),
+        vp(3u, 3u) + vp(3u, 1u));
+    // Top:    w - y >= 0
+    out.planes[3] = makePlane(
+        vp(0u, 3u) - vp(0u, 1u),
+        vp(1u, 3u) - vp(1u, 1u),
+        vp(2u, 3u) - vp(2u, 1u),
+        vp(3u, 3u) - vp(3u, 1u));
+    // Near:   z >= 0 (D3D zero-to-one depth)
+    out.planes[4] = makePlane(
+        vp(0u, 2u),
+        vp(1u, 2u),
+        vp(2u, 2u),
+        vp(3u, 2u));
+    // Far:    w - z >= 0
+    out.planes[5] = makePlane(
+        vp(0u, 3u) - vp(0u, 2u),
+        vp(1u, 3u) - vp(1u, 2u),
+        vp(2u, 3u) - vp(2u, 2u),
+        vp(3u, 3u) - vp(3u, 2u));
+    return out;
+}
+
+// Conservative world-space AABB classification against normalized D3D frustum planes.
+// Returns Outside only when the AABB's positive vertex lies strictly beyond -conservativeEpsilon
+// on at least one valid plane, guaranteeing zero false culls for triangles contained in bounds.
+inline FrustumRelation classifyBoundsAgainstFrustum(const FrustumPlanes& frustum,
+                                                    const Bounds& bounds,
+                                                    double conservativeEpsilon = 1e-4) noexcept {
+    if (!std::isfinite(bounds.min.x) || !std::isfinite(bounds.min.y) || !std::isfinite(bounds.min.z) ||
+        !std::isfinite(bounds.max.x) || !std::isfinite(bounds.max.y) || !std::isfinite(bounds.max.z) ||
+        bounds.min.x > bounds.max.x || bounds.min.y > bounds.max.y || bounds.min.z > bounds.max.z) {
+        return FrustumRelation::Intersecting;
+    }
+
+    const double eps =
+        (std::isfinite(conservativeEpsilon) && conservativeEpsilon >= 0.0)
+            ? conservativeEpsilon
+            : 1e-4;
+    const double minX = static_cast<double>(bounds.min.x);
+    const double minY = static_cast<double>(bounds.min.y);
+    const double minZ = static_cast<double>(bounds.min.z);
+    const double maxX = static_cast<double>(bounds.max.x);
+    const double maxY = static_cast<double>(bounds.max.y);
+    const double maxZ = static_cast<double>(bounds.max.z);
+
+    bool allInside = true;
+    for (const FrustumPlane& plane : frustum.planes) {
+        if (!plane.valid) {
+            allInside = false;
+            continue;
+        }
+        const double px = (plane.a >= 0.0) ? maxX : minX;
+        const double py = (plane.b >= 0.0) ? maxY : minY;
+        const double pz = (plane.c >= 0.0) ? maxZ : minZ;
+        const double pDist = plane.a * px + plane.b * py + plane.c * pz + plane.d;
+        if (!std::isfinite(pDist)) {
+            allInside = false;
+            continue;
+        }
+        if (pDist < -eps) {
+            return FrustumRelation::Outside;
+        }
+        if (allInside) {
+            const double nx = (plane.a >= 0.0) ? minX : maxX;
+            const double ny = (plane.b >= 0.0) ? minY : maxY;
+            const double nz = (plane.c >= 0.0) ? minZ : maxZ;
+            const double nDist = plane.a * nx + plane.b * ny + plane.c * nz + plane.d;
+            if (!std::isfinite(nDist) || nDist < eps) {
+                allInside = false;
+            }
+        }
+    }
+    return allInside ? FrustumRelation::Inside : FrustumRelation::Intersecting;
+}
+
+struct PlacedModelFrameCullStats {
+    std::size_t totalStaticChunks = 0u;
+    std::size_t visibleStaticChunks = 0u;
+    std::size_t culledStaticChunks = 0u;
+    std::size_t spatialCellsTotal = 0u;
+    std::size_t spatialCellsOutside = 0u;
+    std::size_t spatialCellsInside = 0u;
+    std::size_t spatialCellsIntersecting = 0u;
+    std::size_t totalStaticBuckets = 0u;
+    std::size_t activeStaticBuckets = 0u;
+    std::size_t activeStaticDrawBatches = 0u;
+    std::size_t reusedStaticBuckets = 0u;
+    std::size_t rebuiltStaticBuckets = 0u;
+    std::size_t totalStaticVertices = 0u;
+    std::size_t visibleStaticVertices = 0u;
+    std::size_t totalStaticTriangles = 0u;
+    std::size_t visibleStaticTriangles = 0u;
+    std::size_t copiedStaticVerticesThisFrame = 0u;
+    std::size_t copiedStaticIndicesThisFrame = 0u;
+    std::size_t totalUnmergedBatches = 0u;
+    std::size_t visibleUnmergedOpaqueOrAlphaTestBatches = 0u;
+    std::size_t visibleAlphaBlendBatches = 0u;
+    std::size_t culledUnmergedBatches = 0u;
+};
+
+// Real-time visibility-culled placed-model draw cache for interactive free-fly rendering:
+//   - Pre-transforms static Opaque/AlphaTest chunks into contiguous world-space vertex/index
+//     arenas once at startup with tight world-space AABBs and a coarse 2D XZ spatial grid
+//     whose cell bounds strictly enclose every assigned chunk's full 3D world AABB.
+//   - Each frame, culls both static Opaque/AlphaTest chunks and unmerged (AlphaBlend /
+//     additive / non-affine) batches against the exact D3D view-projection frustum planes.
+//   - Compacts only visible static chunks per (pass, texture, DrawState, fog) bucket in exact
+//     original order into pre-allocated reusable DrawBatches, skipping CPU vertex/index
+//     copying completely for any bucket whose visible chunk list is unchanged since the prior
+//     frame and skipping draw calls completely for empty buckets.
+//   - Back-to-front sorts only visible AlphaBlend batch indices via a reused POD scratch array
+//     without moving PlacedModelBatch vectors or sorting Opaque/AlphaTest batches.
+class PlacedModelVisibilityCache {
+public:
+    static PlacedModelVisibilityCache build(const PlacedModelScene& scene,
+                                            std::size_t maxVerticesPerBatch = 500000u) {
+        require(maxVerticesPerBatch >= 3u &&
+                    maxVerticesPerBatch <=
+                        static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)()),
+                "invalid maxVerticesPerBatch for placed model visibility cache");
+
+        PlacedModelVisibilityCache cache{};
+        cache.maxVerticesPerBatch_ = maxVerticesPerBatch;
+
+        std::size_t totalStaticVerts = 0u;
+        std::size_t totalStaticIndices = 0u;
+        std::size_t staticChunkCount = 0u;
+        std::size_t unmergedCount = 0u;
+
+        auto canMergeBatch = [&](const PlacedModelBatch& pmb) noexcept -> bool {
+            return (pmb.pass == ModelRenderPass::Opaque || pmb.pass == ModelRenderPass::AlphaTest) &&
+                   !pmb.usesAdditiveBlend &&
+                   pmb.batch.texture.bound &&
+                   !pmb.batch.vertices.empty() &&
+                   !pmb.batch.indices.empty() &&
+                   detail::placed_models::isAffineRowMajor4x4(pmb.batch.world) &&
+                   pmb.batch.vertices.size() <= maxVerticesPerBatch;
+        };
+
+        for (const PlacedModelBatch& pmb : scene.batches) {
+            validateDrawBatch(pmb.batch, pmb.batch.texture.bound);
+            if (canMergeBatch(pmb)) {
+                ++staticChunkCount;
+                totalStaticVerts += pmb.batch.vertices.size();
+                totalStaticIndices += pmb.batch.indices.size();
+            } else {
+                ++unmergedCount;
+            }
+        }
+
+        cache.worldVertices_.reserve(totalStaticVerts);
+        cache.localIndices_.reserve(totalStaticIndices);
+        cache.chunks_.reserve(staticChunkCount);
+        cache.unmergedBatches_.reserve(unmergedCount);
+
+        std::map<detail::placed_models::StaticBatchMergeKey, std::size_t> keyToBucket;
+        std::vector<SceneVertex> transformedScratch;
+
+        auto pushUnmergedEntry = [&](const PlacedModelBatch& pmb, bool forceUncullable) {
+            UnmergedEntry entry{};
+            entry.batch = pmb;
+            entry.initialFog = pmb.batch.fog;
+            entry.acceptsFrameFog = pmb.materialFogEnabled || pmb.batch.fog.enabled;
+            entry.cullable = forceUncullable ? false : computeWorldBounds(pmb.batch, entry.worldBounds);
+            const std::uint32_t uIdx = static_cast<std::uint32_t>(cache.unmergedBatches_.size());
+            cache.unmergedBatches_.push_back(std::move(entry));
+            if (pmb.pass == ModelRenderPass::AlphaBlend) {
+                cache.unmergedAlphaBlendIndices_.push_back(uIdx);
+            } else if (pmb.pass == ModelRenderPass::AlphaTest) {
+                cache.unmergedAlphaTestIndices_.push_back(uIdx);
+            } else {
+                cache.unmergedOpaqueIndices_.push_back(uIdx);
+            }
+        };
+
+        for (const PlacedModelBatch& pmb : scene.batches) {
+            if (!canMergeBatch(pmb)) {
+                pushUnmergedEntry(pmb, false);
+                continue;
+            }
+
+            transformedScratch.clear();
+            transformedScratch.reserve(pmb.batch.vertices.size());
+            Bounds worldBounds{};
+            bool hasBounds = false;
+            bool allTransformedFinite = true;
+            for (const SceneVertex& sv : pmb.batch.vertices) {
+                SceneVertex wv = sv;
+                wv.position = transformPoint(sv.position, pmb.batch.world);
+                if (!std::isfinite(wv.position.x) ||
+                    !std::isfinite(wv.position.y) ||
+                    !std::isfinite(wv.position.z)) {
+                    allTransformedFinite = false;
+                    break;
+                }
+                expandBounds(worldBounds, hasBounds, wv.position);
+                transformedScratch.push_back(wv);
+            }
+            if (!allTransformedFinite || !hasBounds) {
+                pushUnmergedEntry(pmb, true);
+                continue;
+            }
+
+            const detail::placed_models::StaticBatchMergeKey key =
+                detail::placed_models::StaticBatchMergeKey::fromBatch(pmb);
+            auto it = keyToBucket.find(key);
+            std::size_t bucketIndex = 0u;
+            if (it == keyToBucket.end()) {
+                bucketIndex = cache.buckets_.size();
+                keyToBucket.emplace(key, bucketIndex);
+                StaticBucket bucket{};
+                bucket.pass = pmb.pass;
+                bucket.textureId = pmb.batch.texture.id;
+                bucket.acceptsFrameFog = pmb.materialFogEnabled || pmb.batch.fog.enabled;
+                bucket.templateBatch.placementIndex = pmb.placementIndex;
+                bucket.templateBatch.modelAssetId = pmb.modelAssetId;
+                bucket.templateBatch.pass = pmb.pass;
+                bucket.templateBatch.worldOrigin = pmb.worldOrigin;
+                bucket.templateBatch.materialFogEnabled = pmb.materialFogEnabled;
+                bucket.templateBatch.materialLit = pmb.materialLit;
+                bucket.templateBatch.usesColorKey = pmb.usesColorKey;
+                bucket.templateBatch.usesNonStandardBlendFactors = pmb.usesNonStandardBlendFactors;
+                bucket.templateBatch.usesAdditiveBlend = pmb.usesAdditiveBlend;
+                bucket.templateBatch.batch.source = pmb.batch.source;
+                bucket.templateBatch.batch.materialGroup = pmb.batch.materialGroup;
+                bucket.templateBatch.batch.layerOrdinal = pmb.batch.layerOrdinal;
+                bucket.templateBatch.batch.sourceMaterialId = pmb.batch.sourceMaterialId;
+                bucket.templateBatch.batch.texture = pmb.batch.texture;
+                bucket.templateBatch.batch.world = identityMatrix();
+                bucket.templateBatch.batch.viewProjection = pmb.batch.viewProjection;
+                bucket.templateBatch.batch.fog = pmb.batch.fog;
+                bucket.templateBatch.batch.state = pmb.batch.state;
+                cache.buckets_.push_back(std::move(bucket));
+            } else {
+                bucketIndex = it->second;
+            }
+
+            const std::size_t vOffset = cache.worldVertices_.size();
+            const std::size_t iOffset = cache.localIndices_.size();
+            cache.worldVertices_.insert(
+                cache.worldVertices_.end(), transformedScratch.begin(), transformedScratch.end());
+            cache.localIndices_.insert(
+                cache.localIndices_.end(), pmb.batch.indices.begin(), pmb.batch.indices.end());
+
+            StaticChunk chunk{};
+            chunk.worldBounds = worldBounds;
+            chunk.placementIndex = pmb.placementIndex;
+            chunk.modelAssetId = pmb.modelAssetId;
+            chunk.worldOrigin = pmb.worldOrigin;
+            chunk.bucketIndex = static_cast<std::uint32_t>(bucketIndex);
+            chunk.vertexOffset = vOffset;
+            chunk.vertexCount = transformedScratch.size();
+            chunk.indexOffset = iOffset;
+            chunk.indexCount = pmb.batch.indices.size();
+            cache.chunks_.push_back(chunk);
+            ++cache.buckets_[bucketIndex].totalChunkCount;
+        }
+
+        // Match mergeStaticPlacedModelBatches() deterministic draw order: Opaque before
+        // AlphaTest, then ascending texture.id, preserving first-seen relative order on ties.
+        if (cache.buckets_.size() > 1u) {
+            std::vector<std::size_t> order(cache.buckets_.size());
+            for (std::size_t i = 0u; i < order.size(); ++i) {
+                order[i] = i;
+            }
+            std::stable_sort(
+                order.begin(),
+                order.end(),
+                [&](std::size_t lhs, std::size_t rhs) noexcept {
+                    const StaticBucket& a = cache.buckets_[lhs];
+                    const StaticBucket& b = cache.buckets_[rhs];
+                    if (a.pass != b.pass) {
+                        return static_cast<std::uint8_t>(a.pass) < static_cast<std::uint8_t>(b.pass);
+                    }
+                    return a.textureId < b.textureId;
+                });
+
+            std::vector<std::uint32_t> oldToNew(cache.buckets_.size(), 0u);
+            std::vector<StaticBucket> sortedBuckets;
+            sortedBuckets.reserve(cache.buckets_.size());
+            for (std::size_t newIdx = 0u; newIdx < order.size(); ++newIdx) {
+                oldToNew[order[newIdx]] = static_cast<std::uint32_t>(newIdx);
+                sortedBuckets.push_back(std::move(cache.buckets_[order[newIdx]]));
+            }
+            cache.buckets_ = std::move(sortedBuckets);
+            for (StaticChunk& chunk : cache.chunks_) {
+                chunk.bucketIndex = oldToNew[chunk.bucketIndex];
+            }
+        }
+
+        for (StaticBucket& bucket : cache.buckets_) {
+            bucket.pendingVisibleChunks.reserve(bucket.totalChunkCount);
+            bucket.activeVisibleChunks.reserve(bucket.totalChunkCount);
+        }
+
+        cache.visibleChunkFlags_.assign(cache.chunks_.size(), 0u);
+        cache.visibleUnmergedOpaqueIndices_.reserve(cache.unmergedOpaqueIndices_.size());
+        cache.visibleUnmergedAlphaTestIndices_.reserve(cache.unmergedAlphaTestIndices_.size());
+        cache.visibleAlphaBlendSortScratch_.reserve(cache.unmergedAlphaBlendIndices_.size());
+        cache.visibleAlphaBlendIndices_.reserve(cache.unmergedAlphaBlendIndices_.size());
+        cache.totalStaticTriangles_ = cache.localIndices_.size() / 3u;
+        cache.buildSpatialCells();
+        return cache;
+    }
+
+    void updateFrame(const Matrix& viewProjection,
+                     Point cameraEye,
+                     const FogParams* frameFog = nullptr) {
+        validateMatrix(viewProjection, "non-finite viewProjection for placed model visibility update");
+        require(std::isfinite(cameraEye.x) && std::isfinite(cameraEye.y) && std::isfinite(cameraEye.z),
+                "non-finite cameraEye for placed model visibility update");
+        if (frameFog != nullptr) {
+            validateFog(*frameFog);
+        }
+
+        const FrustumPlanes frustum = extractD3DFrustumPlanes(viewProjection);
+
+        PlacedModelFrameCullStats stats{};
+        stats.totalStaticChunks = chunks_.size();
+        stats.spatialCellsTotal = spatialCells_.size();
+        stats.totalStaticBuckets = buckets_.size();
+        stats.totalStaticVertices = worldVertices_.size();
+        stats.totalStaticTriangles = totalStaticTriangles_;
+        stats.totalUnmergedBatches = unmergedBatches_.size();
+
+        // 1. Hierarchical coarse-cell + per-chunk frustum culling for static Opaque/AlphaTest.
+        if (!chunks_.empty()) {
+            std::fill(visibleChunkFlags_.begin(), visibleChunkFlags_.end(), static_cast<std::uint8_t>(0u));
+            for (StaticBucket& bucket : buckets_) {
+                bucket.pendingVisibleChunks.clear();
+            }
+
+            for (const SpatialCell& cell : spatialCells_) {
+                const FrustumRelation rel = classifyBoundsAgainstFrustum(frustum, cell.worldBounds);
+                if (rel == FrustumRelation::Outside) {
+                    ++stats.spatialCellsOutside;
+                    continue;
+                }
+                const std::size_t endIdx = cell.firstChunkIndex + cell.chunkCount;
+                if (rel == FrustumRelation::Inside) {
+                    ++stats.spatialCellsInside;
+                    for (std::size_t k = cell.firstChunkIndex; k < endIdx; ++k) {
+                        visibleChunkFlags_[cellChunkIndices_[k]] = 1u;
+                    }
+                } else {
+                    ++stats.spatialCellsIntersecting;
+                    for (std::size_t k = cell.firstChunkIndex; k < endIdx; ++k) {
+                        const std::uint32_t ci = cellChunkIndices_[k];
+                        if (classifyBoundsAgainstFrustum(frustum, chunks_[ci].worldBounds) !=
+                            FrustumRelation::Outside) {
+                            visibleChunkFlags_[ci] = 1u;
+                        }
+                    }
+                }
+            }
+
+            // Collect visible chunks in exact original scene.batches order for every bucket.
+            for (std::size_t ci = 0u; ci < chunks_.size(); ++ci) {
+                if (visibleChunkFlags_[ci] == 0u) {
+                    continue;
+                }
+                const StaticChunk& chunk = chunks_[ci];
+                buckets_[chunk.bucketIndex].pendingVisibleChunks.push_back(
+                    static_cast<std::uint32_t>(ci));
+                ++stats.visibleStaticChunks;
+                stats.visibleStaticVertices += chunk.vertexCount;
+                stats.visibleStaticTriangles += chunk.indexCount / 3u;
+            }
+            stats.culledStaticChunks = chunks_.size() - stats.visibleStaticChunks;
+
+            // 2. Per-bucket dirty check & zero-allocation compaction into reusable DrawBatches.
+            for (StaticBucket& bucket : buckets_) {
+                if (bucket.pendingVisibleChunks.empty()) {
+                    bucket.activeVisibleChunks.clear();
+                    bucket.activeBatchCount = 0u;
+                    continue;
+                }
+
+                ++stats.activeStaticBuckets;
+                const bool unchanged =
+                    (bucket.activeBatchCount > 0u) &&
+                    (bucket.pendingVisibleChunks == bucket.activeVisibleChunks);
+                if (unchanged) {
+                    ++stats.reusedStaticBuckets;
+                } else {
+                    ++stats.rebuiltStaticBuckets;
+                    bucket.activeVisibleChunks.swap(bucket.pendingVisibleChunks);
+                    bucket.activeBatchCount = 0u;
+
+                    auto beginActiveSlot = [&](const StaticChunk& firstChunk) -> PlacedModelBatch& {
+                        const std::size_t slot = bucket.activeBatchCount++;
+                        if (slot >= bucket.activeBatches.size()) {
+                            bucket.activeBatches.push_back(bucket.templateBatch);
+                        }
+                        PlacedModelBatch& dst = bucket.activeBatches[slot];
+                        dst.placementIndex = firstChunk.placementIndex;
+                        dst.modelAssetId = firstChunk.modelAssetId;
+                        dst.worldOrigin = firstChunk.worldOrigin;
+                        dst.batch.fog = bucket.templateBatch.batch.fog;
+                        dst.batch.vertices.clear();
+                        dst.batch.indices.clear();
+                        return dst;
+                    };
+
+                    for (std::uint32_t ci : bucket.activeVisibleChunks) {
+                        const StaticChunk& chunk = chunks_[ci];
+                        if (bucket.activeBatchCount == 0u ||
+                            bucket.activeBatches[bucket.activeBatchCount - 1u].batch.vertices.size() +
+                                    chunk.vertexCount >
+                                maxVerticesPerBatch_) {
+                            (void)beginActiveSlot(chunk);
+                        }
+                        DrawBatch& dst = bucket.activeBatches[bucket.activeBatchCount - 1u].batch;
+                        const std::size_t baseVertexSz = dst.vertices.size();
+                        const std::uint32_t baseVertex = static_cast<std::uint32_t>(baseVertexSz);
+
+                        if (chunk.vertexCount > 0u) {
+                            dst.vertices.resize(baseVertexSz + chunk.vertexCount);
+                            static_assert(std::is_trivially_copyable_v<SceneVertex>,
+                                          "SceneVertex must be trivially copyable");
+                            std::memcpy(dst.vertices.data() + baseVertexSz,
+                                        worldVertices_.data() + chunk.vertexOffset,
+                                        chunk.vertexCount * sizeof(SceneVertex));
+                            stats.copiedStaticVerticesThisFrame += chunk.vertexCount;
+                        }
+                        if (chunk.indexCount > 0u) {
+                            const std::size_t oldIdxSz = dst.indices.size();
+                            dst.indices.resize(oldIdxSz + chunk.indexCount);
+                            const std::uint32_t* srcIdx = localIndices_.data() + chunk.indexOffset;
+                            std::uint32_t* dstIdx = dst.indices.data() + oldIdxSz;
+                            for (std::size_t k = 0u; k < chunk.indexCount; ++k) {
+                                dstIdx[k] = baseVertex + srcIdx[k];
+                            }
+                            stats.copiedStaticIndicesThisFrame += chunk.indexCount;
+                        }
+                    }
+                }
+
+                for (std::size_t s = 0u; s < bucket.activeBatchCount; ++s) {
+                    DrawBatch& db = bucket.activeBatches[s].batch;
+                    db.viewProjection = viewProjection;
+                    db.fog = (frameFog != nullptr && bucket.acceptsFrameFog)
+                                 ? *frameFog
+                                 : bucket.templateBatch.batch.fog;
+                }
+                stats.activeStaticDrawBatches += bucket.activeBatchCount;
+            }
+        }
+
+        // 3. Frustum-cull unmerged Opaque and AlphaTest batches (if any).
+        auto cullUnmergedList = [&](const std::vector<std::uint32_t>& srcIndices,
+                                    std::vector<std::uint32_t>& dstVisible) {
+            dstVisible.clear();
+            for (std::uint32_t uIdx : srcIndices) {
+                UnmergedEntry& entry = unmergedBatches_[uIdx];
+                if (entry.cullable &&
+                    classifyBoundsAgainstFrustum(frustum, entry.worldBounds) ==
+                        FrustumRelation::Outside) {
+                    ++stats.culledUnmergedBatches;
+                    continue;
+                }
+                entry.batch.batch.viewProjection = viewProjection;
+                entry.batch.batch.fog =
+                    (frameFog != nullptr && entry.acceptsFrameFog) ? *frameFog : entry.initialFog;
+                dstVisible.push_back(uIdx);
+            }
+        };
+        cullUnmergedList(unmergedOpaqueIndices_, visibleUnmergedOpaqueIndices_);
+        cullUnmergedList(unmergedAlphaTestIndices_, visibleUnmergedAlphaTestIndices_);
+        stats.visibleUnmergedOpaqueOrAlphaTestBatches =
+            visibleUnmergedOpaqueIndices_.size() + visibleUnmergedAlphaTestIndices_.size();
+
+        // 4. Frustum-cull and back-to-front index-sort visible AlphaBlend batches without
+        //    moving PlacedModelBatch objects or touching Opaque/AlphaTest batches.
+        visibleAlphaBlendSortScratch_.clear();
+        visibleAlphaBlendIndices_.clear();
+        auto alphaOrderBefore = [](const AlphaSortEntry& a, const AlphaSortEntry& b) noexcept -> bool {
+            const bool aFin = std::isfinite(a.distSq);
+            const bool bFin = std::isfinite(b.distSq);
+            if (aFin != bFin) {
+                return aFin;
+            }
+            return aFin && (a.distSq > b.distSq);
+        };
+        bool alphaAlreadySorted = true;
+        for (std::uint32_t uIdx : unmergedAlphaBlendIndices_) {
+            UnmergedEntry& entry = unmergedBatches_[uIdx];
+            if (entry.cullable &&
+                classifyBoundsAgainstFrustum(frustum, entry.worldBounds) == FrustumRelation::Outside) {
+                ++stats.culledUnmergedBatches;
+                continue;
+            }
+            entry.batch.batch.viewProjection = viewProjection;
+            entry.batch.batch.fog =
+                (frameFog != nullptr && entry.acceptsFrameFog) ? *frameFog : entry.initialFog;
+            const double dx =
+                static_cast<double>(entry.batch.worldOrigin.x) - static_cast<double>(cameraEye.x);
+            const double dy =
+                static_cast<double>(entry.batch.worldOrigin.y) - static_cast<double>(cameraEye.y);
+            const double dz =
+                static_cast<double>(entry.batch.worldOrigin.z) - static_cast<double>(cameraEye.z);
+            const double distSq = dx * dx + dy * dy + dz * dz;
+            const AlphaSortEntry nextEntry{distSq, uIdx};
+            if (!visibleAlphaBlendSortScratch_.empty() &&
+                alphaOrderBefore(nextEntry, visibleAlphaBlendSortScratch_.back())) {
+                alphaAlreadySorted = false;
+            }
+            visibleAlphaBlendSortScratch_.push_back(nextEntry);
+        }
+        if (!alphaAlreadySorted && visibleAlphaBlendSortScratch_.size() > 1u) {
+            std::stable_sort(
+                visibleAlphaBlendSortScratch_.begin(),
+                visibleAlphaBlendSortScratch_.end(),
+                alphaOrderBefore);
+        }
+        for (const AlphaSortEntry& entry : visibleAlphaBlendSortScratch_) {
+            visibleAlphaBlendIndices_.push_back(entry.unmergedIndex);
+        }
+        stats.visibleAlphaBlendBatches = visibleAlphaBlendIndices_.size();
+
+        lastFrameStats_ = stats;
+    }
+
+    bool empty() const noexcept {
+        return chunks_.empty() && unmergedBatches_.empty();
+    }
+
+    bool hasOpaqueOrAlphaTest() const noexcept {
+        return !buckets_.empty() ||
+               !unmergedOpaqueIndices_.empty() ||
+               !unmergedAlphaTestIndices_.empty();
+    }
+
+    bool hasAlphaBlend() const noexcept {
+        return !unmergedAlphaBlendIndices_.empty();
+    }
+
+    std::size_t staticBucketCount() const noexcept {
+        return buckets_.size();
+    }
+
+    std::size_t unmergedBatchCount() const noexcept {
+        return unmergedBatches_.size();
+    }
+
+    std::size_t potentialDrawBatchCount() const noexcept {
+        return buckets_.size() + unmergedBatches_.size();
+    }
+
+    const PlacedModelFrameCullStats& lastFrameStats() const noexcept {
+        return lastFrameStats_;
+    }
+
+    // Visits every currently visible PlacedModelBatch matching filter in deterministic draw
+    // order (Opaque static buckets -> visible unmerged Opaque -> AlphaTest static buckets ->
+    // visible unmerged AlphaTest -> back-to-front visible AlphaBlend). Stops early if fn returns false.
+    template <class Fn>
+    void forEachVisibleBatchWhile(ModelPassFilter filter, Fn&& fn) const {
+        if (!detail::placed_models::isValidPassFilter(filter)) {
+            return;
+        }
+        if (detail::placed_models::matchesPassFilter(ModelRenderPass::Opaque, filter)) {
+            for (const StaticBucket& bucket : buckets_) {
+                if (bucket.pass != ModelRenderPass::Opaque) {
+                    continue;
+                }
+                for (std::size_t s = 0u; s < bucket.activeBatchCount; ++s) {
+                    if (!fn(bucket.activeBatches[s])) {
+                        return;
+                    }
+                }
+            }
+            for (std::uint32_t uIdx : visibleUnmergedOpaqueIndices_) {
+                if (!fn(unmergedBatches_[uIdx].batch)) {
+                    return;
+                }
+            }
+        }
+        if (detail::placed_models::matchesPassFilter(ModelRenderPass::AlphaTest, filter)) {
+            for (const StaticBucket& bucket : buckets_) {
+                if (bucket.pass != ModelRenderPass::AlphaTest) {
+                    continue;
+                }
+                for (std::size_t s = 0u; s < bucket.activeBatchCount; ++s) {
+                    if (!fn(bucket.activeBatches[s])) {
+                        return;
+                    }
+                }
+            }
+            for (std::uint32_t uIdx : visibleUnmergedAlphaTestIndices_) {
+                if (!fn(unmergedBatches_[uIdx].batch)) {
+                    return;
+                }
+            }
+        }
+        if (detail::placed_models::matchesPassFilter(ModelRenderPass::AlphaBlend, filter)) {
+            for (std::uint32_t uIdx : visibleAlphaBlendIndices_) {
+                if (!fn(unmergedBatches_[uIdx].batch)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    template <class Fn>
+    void forEachVisibleBatch(ModelPassFilter filter, Fn&& fn) const {
+        require(detail::placed_models::isValidPassFilter(filter),
+                "invalid ModelPassFilter for visible placed model iteration");
+        forEachVisibleBatchWhile(filter, [&](const PlacedModelBatch& pmb) -> bool {
+            fn(pmb);
+            return true;
+        });
+    }
+
+private:
+    struct StaticChunk {
+        Bounds worldBounds{};
+        std::size_t placementIndex = 0u;
+        std::uint32_t modelAssetId = 0u;
+        Point worldOrigin{};
+        std::uint32_t bucketIndex = 0u;
+        std::size_t vertexOffset = 0u;
+        std::size_t vertexCount = 0u;
+        std::size_t indexOffset = 0u;
+        std::size_t indexCount = 0u;
+    };
+
+    struct StaticBucket {
+        ModelRenderPass pass = ModelRenderPass::Opaque;
+        std::uint32_t textureId = 0u;
+        bool acceptsFrameFog = false;
+        std::size_t totalChunkCount = 0u;
+        PlacedModelBatch templateBatch{};
+        std::vector<std::uint32_t> pendingVisibleChunks;
+        std::vector<std::uint32_t> activeVisibleChunks;
+        std::vector<PlacedModelBatch> activeBatches;
+        std::size_t activeBatchCount = 0u;
+    };
+
+    struct SpatialCell {
+        Bounds worldBounds{};
+        std::size_t firstChunkIndex = 0u;
+        std::size_t chunkCount = 0u;
+    };
+
+    struct UnmergedEntry {
+        PlacedModelBatch batch{};
+        FogParams initialFog{};
+        Bounds worldBounds{};
+        bool cullable = false;
+        bool acceptsFrameFog = false;
+    };
+
+    struct AlphaSortEntry {
+        double distSq = 0.0;
+        std::uint32_t unmergedIndex = 0u;
+    };
+
+    static void expandBounds(Bounds& bounds, bool& hasBounds, Point p) noexcept {
+        if (!hasBounds) {
+            bounds.min = p;
+            bounds.max = p;
+            hasBounds = true;
+            return;
+        }
+        bounds.min.x = detail::placed_models::minVal(bounds.min.x, p.x);
+        bounds.min.y = detail::placed_models::minVal(bounds.min.y, p.y);
+        bounds.min.z = detail::placed_models::minVal(bounds.min.z, p.z);
+        bounds.max.x = detail::placed_models::maxVal(bounds.max.x, p.x);
+        bounds.max.y = detail::placed_models::maxVal(bounds.max.y, p.y);
+        bounds.max.z = detail::placed_models::maxVal(bounds.max.z, p.z);
+    }
+
+    static void unionBounds(Bounds& dst, bool& hasDst, const Bounds& src) noexcept {
+        if (!hasDst) {
+            dst = src;
+            hasDst = true;
+            return;
+        }
+        dst.min.x = detail::placed_models::minVal(dst.min.x, src.min.x);
+        dst.min.y = detail::placed_models::minVal(dst.min.y, src.min.y);
+        dst.min.z = detail::placed_models::minVal(dst.min.z, src.min.z);
+        dst.max.x = detail::placed_models::maxVal(dst.max.x, src.max.x);
+        dst.max.y = detail::placed_models::maxVal(dst.max.y, src.max.y);
+        dst.max.z = detail::placed_models::maxVal(dst.max.z, src.max.z);
+    }
+
+    static bool computeWorldBounds(const DrawBatch& batch, Bounds& outBounds) noexcept {
+        if (batch.vertices.empty() || !detail::placed_models::isAffineRowMajor4x4(batch.world)) {
+            return false;
+        }
+        Bounds b{};
+        bool hasB = false;
+        for (const SceneVertex& sv : batch.vertices) {
+            const Point wp = transformPoint(sv.position, batch.world);
+            if (!std::isfinite(wp.x) || !std::isfinite(wp.y) || !std::isfinite(wp.z)) {
+                return false;
+            }
+            expandBounds(b, hasB, wp);
+        }
+        if (!hasB) {
+            return false;
+        }
+        outBounds = b;
+        return true;
+    }
+
+    void buildSpatialCells() {
+        spatialCells_.clear();
+        cellChunkIndices_.clear();
+        if (chunks_.empty()) {
+            return;
+        }
+
+        constexpr std::size_t kGridDim = 8u;
+        constexpr std::size_t kTotalGridCells = kGridDim * kGridDim;
+
+        double minCenterX =
+            0.5 * (static_cast<double>(chunks_[0].worldBounds.min.x) +
+                   static_cast<double>(chunks_[0].worldBounds.max.x));
+        double maxCenterX = minCenterX;
+        double minCenterZ =
+            0.5 * (static_cast<double>(chunks_[0].worldBounds.min.z) +
+                   static_cast<double>(chunks_[0].worldBounds.max.z));
+        double maxCenterZ = minCenterZ;
+
+        for (std::size_t i = 1u; i < chunks_.size(); ++i) {
+            const double cx =
+                0.5 * (static_cast<double>(chunks_[i].worldBounds.min.x) +
+                       static_cast<double>(chunks_[i].worldBounds.max.x));
+            const double cz =
+                0.5 * (static_cast<double>(chunks_[i].worldBounds.min.z) +
+                       static_cast<double>(chunks_[i].worldBounds.max.z));
+            minCenterX = detail::placed_models::minVal(minCenterX, cx);
+            maxCenterX = detail::placed_models::maxVal(maxCenterX, cx);
+            minCenterZ = detail::placed_models::minVal(minCenterZ, cz);
+            maxCenterZ = detail::placed_models::maxVal(maxCenterZ, cz);
+        }
+
+        const double spanX = maxCenterX - minCenterX;
+        const double spanZ = maxCenterZ - minCenterZ;
+        if (chunks_.size() <= 16u ||
+            (!std::isfinite(spanX) || !std::isfinite(spanZ) ||
+             (spanX <= 1e-3 && spanZ <= 1e-3))) {
+            SpatialCell single{};
+            bool hasB = false;
+            cellChunkIndices_.reserve(chunks_.size());
+            for (std::size_t i = 0u; i < chunks_.size(); ++i) {
+                unionBounds(single.worldBounds, hasB, chunks_[i].worldBounds);
+                cellChunkIndices_.push_back(static_cast<std::uint32_t>(i));
+            }
+            single.firstChunkIndex = 0u;
+            single.chunkCount = chunks_.size();
+            spatialCells_.push_back(single);
+            return;
+        }
+
+        std::array<std::vector<std::uint32_t>, kTotalGridCells> gridLists;
+        std::array<Bounds, kTotalGridCells> gridBounds{};
+        std::array<bool, kTotalGridCells> gridHasBounds{};
+
+        const double invSpanX = (spanX > 1e-3) ? (static_cast<double>(kGridDim) / spanX) : 0.0;
+        const double invSpanZ = (spanZ > 1e-3) ? (static_cast<double>(kGridDim) / spanZ) : 0.0;
+
+        for (std::size_t i = 0u; i < chunks_.size(); ++i) {
+            const double cx =
+                0.5 * (static_cast<double>(chunks_[i].worldBounds.min.x) +
+                       static_cast<double>(chunks_[i].worldBounds.max.x));
+            const double cz =
+                0.5 * (static_cast<double>(chunks_[i].worldBounds.min.z) +
+                       static_cast<double>(chunks_[i].worldBounds.max.z));
+            std::size_t gx = 0u;
+            std::size_t gz = 0u;
+            if (invSpanX > 0.0) {
+                const double scaledX = (cx - minCenterX) * invSpanX;
+                if (std::isfinite(scaledX) && scaledX > 0.0) {
+                    gx = (scaledX >= static_cast<double>(kGridDim))
+                             ? (kGridDim - 1u)
+                             : static_cast<std::size_t>(scaledX);
+                }
+            }
+            if (invSpanZ > 0.0) {
+                const double scaledZ = (cz - minCenterZ) * invSpanZ;
+                if (std::isfinite(scaledZ) && scaledZ > 0.0) {
+                    gz = (scaledZ >= static_cast<double>(kGridDim))
+                             ? (kGridDim - 1u)
+                             : static_cast<std::size_t>(scaledZ);
+                }
+            }
+            const std::size_t cellSlot = gz * kGridDim + gx;
+            gridLists[cellSlot].push_back(static_cast<std::uint32_t>(i));
+            unionBounds(gridBounds[cellSlot], gridHasBounds[cellSlot], chunks_[i].worldBounds);
+        }
+
+        cellChunkIndices_.reserve(chunks_.size());
+        spatialCells_.reserve(kTotalGridCells);
+        for (std::size_t slot = 0u; slot < kTotalGridCells; ++slot) {
+            if (gridLists[slot].empty()) {
+                continue;
+            }
+            SpatialCell cell{};
+            cell.worldBounds = gridBounds[slot];
+            cell.firstChunkIndex = cellChunkIndices_.size();
+            cell.chunkCount = gridLists[slot].size();
+            cellChunkIndices_.insert(
+                cellChunkIndices_.end(), gridLists[slot].begin(), gridLists[slot].end());
+            spatialCells_.push_back(cell);
+        }
+    }
+
+    std::size_t maxVerticesPerBatch_ = 500000u;
+    std::vector<SceneVertex> worldVertices_;
+    std::vector<std::uint32_t> localIndices_;
+    std::size_t totalStaticTriangles_ = 0u;
+    std::vector<StaticChunk> chunks_;
+    std::vector<StaticBucket> buckets_;
+    std::vector<SpatialCell> spatialCells_;
+    std::vector<std::uint32_t> cellChunkIndices_;
+    std::vector<std::uint8_t> visibleChunkFlags_;
+
+    std::vector<UnmergedEntry> unmergedBatches_;
+    std::vector<std::uint32_t> unmergedOpaqueIndices_;
+    std::vector<std::uint32_t> unmergedAlphaTestIndices_;
+    std::vector<std::uint32_t> unmergedAlphaBlendIndices_;
+    std::vector<std::uint32_t> visibleUnmergedOpaqueIndices_;
+    std::vector<std::uint32_t> visibleUnmergedAlphaTestIndices_;
+    std::vector<AlphaSortEntry> visibleAlphaBlendSortScratch_;
+    std::vector<std::uint32_t> visibleAlphaBlendIndices_;
+
+    PlacedModelFrameCullStats lastFrameStats_{};
+};
 
 // ---------------------------------------------------------------------------
 // 6. 64-Bit Windows D3D11 Upload Cache & Renderer Submission Helpers
@@ -5379,6 +6335,61 @@ inline HRESULT submitPlacedModelPass(SubmitterT& submitter,
         }
     }
     return S_OK;
+}
+
+// Submits only the frustum-visible placed model batches matching filter from an updated
+// PlacedModelVisibilityCache through either D3D11Renderer or ProductionD3D11Submitter.
+template <class SubmitterT>
+inline HRESULT submitCulledPlacedModelPass(SubmitterT& submitter,
+                                           const OffscreenPassTarget& target,
+                                           const PlacedModelVisibilityCache& cache,
+                                           const PlacedModelGpuCache& gpuCache,
+                                           ModelPassFilter filter = ModelPassFilter::All,
+                                           PlacedModelSubmitStats* outStats = nullptr,
+                                           bool allowSkipMissingSrv = true) noexcept {
+    if (outStats) {
+        *outStats = PlacedModelSubmitStats{};
+    }
+    if (!detail::placed_models::isValidPassFilter(filter)) {
+        return E_INVALIDARG;
+    }
+
+    HRESULT resultHr = S_OK;
+    cache.forEachVisibleBatchWhile(filter, [&](const PlacedModelBatch& pmb) noexcept -> bool {
+        if (!pmb.batch.texture.bound) {
+            if (allowSkipMissingSrv) {
+                if (outStats) ++outStats->batchesSkippedUnbound;
+                return true;
+            }
+            resultHr = E_INVALIDARG;
+            return false;
+        }
+        ID3D11ShaderResourceView* srv = gpuCache.findSrv(pmb.batch.texture.id);
+        if (!srv) {
+            if (allowSkipMissingSrv) {
+                if (outStats) ++outStats->batchesSkippedMissingSrv;
+                return true;
+            }
+            resultHr = E_INVALIDARG;
+            return false;
+        }
+        const BlendMode blendMode =
+            pmb.usesAdditiveBlend ? BlendMode::Additive : BlendMode::Standard;
+        const HRESULT hr = submitter.submitBatch(target, pmb.batch, srv, blendMode);
+        if (FAILED(hr)) {
+            resultHr = hr;
+            return false;
+        }
+        if (outStats) {
+            ++outStats->batchesSubmitted;
+            if (pmb.usesAdditiveBlend) {
+                ++outStats->batchesSubmittedAdditive;
+            }
+            outStats->trianglesSubmitted += pmb.batch.indices.size() / 3u;
+        }
+        return true;
+    });
+    return resultHr;
 }
 
 } // namespace d3d11
