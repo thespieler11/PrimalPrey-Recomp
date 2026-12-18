@@ -1,4 +1,5 @@
 #include "audio/audio_mixer.hpp"
+#include "audio/wasapi_backend.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_layout.hpp"
@@ -173,6 +174,22 @@ void testSoftwareMixer() {
     NullAudioBackend nullBackend(22050);
     check(nullBackend.play(clip22, p) == kInvalidVoice, "NullAudioBackend returns invalid voice");
     check(nullBackend.activeVoiceCount() == 0, "NullAudioBackend has 0 active voices");
+
+    // Grounded SSound/SDinoSound constants & WASAPI backend factory/stub.
+    check(kSoundCreate3DBufferRange400 == 400.0f &&
+              kSoundMaxDistance10000 == 10000.0f &&
+              kSoundDistanceEpsilon001 == 0.001f,
+          "SSound/SDinoSound disassembly constants match floats_and_tables.txt");
+    auto softBackend = createAudioBackend(AudioBackendKind::Software, 44100);
+    check(softBackend != nullptr && softBackend->outputSampleRate() == 44100,
+          "createAudioBackend(Software) succeeds");
+    WasapiAudioBackend wasapi(44100);
+    if (!WasapiAudioBackend::isCompiledIn()) {
+        check(!wasapi.initialize() && !wasapi.isInitialized(),
+              "stubbed WasapiAudioBackend returns false when disabled");
+        check(wasapi.play(clip22, p) == kInvalidVoice,
+              "uninitialized WasapiAudioBackend refuses play");
+    }
 }
 
 void testCrosshairBlendModes() {
@@ -257,15 +274,50 @@ void testHudReticleCompassAndLayout() {
     bool sawHealth = false;
     bool sawScent = false;
     bool sawCompass = false;
+    bool sawRadarBg = false;
+    bool sawRadarPlayer = false;
     for (const auto& sp : layout.sprites) {
         if (sp.id == "hud_health_bar_fill") {
             sawHealth = near(sp.fillFraction, 0.75f);
         }
         if (sp.id == "hud_cover_scent") sawScent = true;
         if (sp.id == "hud_compass_strip") sawCompass = true;
+        if (sp.id == "radar_disc_bg" && sp.textureStem == "tsu") sawRadarBg = true;
+        if (sp.id == "radar_blip_player" && sp.textureStem == "tsu_blip_player") {
+            sawRadarPlayer = true;
+        }
     }
-    check(sawHealth && sawScent && sawCompass,
-          "layout emits compass, 75% health bar, and cover scent icon");
+    check(sawHealth && sawScent && sawCompass && sawRadarBg && sawRadarPlayer,
+          "layout emits compass, radar disc, 75% health bar, and cover scent icon");
+
+    // SDECrosshair 10-segment bar model & showweapon rule.
+    check(kSdeCrosshairModelScale == 16.0f, "SDECrosshair model scale == 16.0f");
+    check(crosshairShowsWeapon(false, false) &&
+              !crosshairShowsWeapon(true, false) &&
+              !crosshairShowsWeapon(false, true),
+          "SDECrosshair showweapon rule hides weapon in binoc/scope modes");
+    auto bars0 = computeCrosshairBarSegments(0.0f);
+    auto bars5 = computeCrosshairBarSegments(0.5f, true);
+    auto bars10 = computeCrosshairBarSegments(1.0f);
+    check(!bars0[0].lit && bars0[0].name == "bar_right_10" &&
+              bars0[1].name == "bar_right_20",
+          "crosshair bar names match SDECrosshair bar_right_10/20");
+    check(bars5[4].lit && !bars5[5].lit && bars5[4].alternatePalette,
+          "crosshair bar lights 5/10 segments at 0.5 with alternate palette");
+    check(bars10[9].lit, "crosshair bar lights all 10 segments at 1.0");
+
+    // HudSpriteCatalog stem normalization & digit font derivation.
+    check(HudSpriteCatalog::normalizeStxStem("0235-hud_icon_0.stx") == "hud_icon_0",
+          "normalizeStxStem strips numeric prefix");
+    HudSpriteCatalog synthCat;
+    for (int d = 0; d <= 9; ++d) {
+        synthCat.addEntry({hudDigitSpriteStem(d), "", 32, 32, 0, true});
+    }
+    BitmapFontMetrics derived{};
+    check(synthCat.deriveDigitFontMetrics(derived, 0.5f) &&
+              near(derived.glyphWidth, 16.0f) &&
+              near(derived.glyphHeight, 16.0f),
+          "deriveDigitFontMetrics scales STX digit dimensions");
 
     // Digit sprite layout.
     auto digits = layoutNumericDigits(409, 0.0f, 0.0f, 12.0f, 16.0f);
@@ -334,19 +386,15 @@ void runCorpusTests(int argc, char** argv) {
     }
 
     if (!texRoot.empty()) {
-        std::set<std::string> stems;
-        for (const auto& entry : std::filesystem::directory_iterator(texRoot)) {
-            if (!entry.is_regular_file()) continue;
-            std::string name = pp::normalizeAsciiLower(entry.path().stem().string());
-            // Corpus STX filenames are prefixed "NNNN-<stem>.stx".
-            const auto dash = name.find('-');
-            if (dash != std::string::npos) {
-                name = name.substr(dash + 1);
-            }
-            stems.insert(name);
+        pp::hud::HudSpriteCatalog catalog;
+        std::vector<std::string> stxErrors;
+        const bool catOk = catalog.loadDirectory(texRoot, &stxErrors);
+        if (!catOk) {
+            for (const auto& e : stxErrors) std::cerr << "STX ERR: " << e << "\n";
         }
         const std::vector<const char*> required = {
-            "hud_compass", "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item", "tsu_blip_player",
+            "hud_compass", "tsu", "tsu_map", "tsu_compass", "tsu_beam",
+            "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item", "tsu_blip_player",
             "crosshair_indicator", "crosshair_indicator_ring",
             "crosshair_reticle_cross", "crosshair_reticle_green", "crosshair_reticle_red",
             "hud_bar_empty", "hud_bar_full", "hud_bar_solid_empty", "hud_bar_solid_full",
@@ -357,14 +405,27 @@ void runCorpusTests(int argc, char** argv) {
         };
         std::size_t missing = 0;
         for (const char* req : required) {
-            if (stems.find(req) == stems.end()) {
-                std::cerr << "MISSING STX STEM: " << req << "\n";
+            const auto* meta = catalog.find(req);
+            if (!meta || meta->width == 0 || meta->height == 0) {
+                std::cerr << "MISSING/INVALID STX STEM: " << req << "\n";
                 ++missing;
             }
         }
-        std::cout << "HUD_STX_CORPUS required=" << required.size()
-                  << " missing=" << missing << "\n";
-        check(missing == 0, "all required HUD/reticle/compass/digit STX stems present");
+        pp::hud::BitmapFontMetrics digitFont{};
+        const bool fontOk = catalog.deriveDigitFontMetrics(digitFont, 1.0f);
+        const auto* tsuMeta = catalog.find("tsu");
+        const auto* compassMeta = catalog.find("hud_compass");
+        const auto* crossMeta = catalog.find("crosshair_reticle_cross");
+        std::cout << "HUD_STX_CORPUS catalog=" << catalog.size()
+                  << " required=" << required.size()
+                  << " missing=" << missing
+                  << " digit=" << digitFont.glyphWidth << "x" << digitFont.glyphHeight;
+        if (tsuMeta) std::cout << " tsu=" << tsuMeta->width << "x" << tsuMeta->height;
+        if (compassMeta) std::cout << " compass=" << compassMeta->width << "x" << compassMeta->height;
+        if (crossMeta) std::cout << " reticle=" << crossMeta->width << "x" << crossMeta->height;
+        std::cout << "\n";
+        check(missing == 0 && fontOk,
+              "all required HUD/reticle/radar/digit STX metadata loaded with valid dimensions");
     }
 }
 

@@ -30,7 +30,43 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2007` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `20.37 sec`). The 8 failures (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) are Python oracle scripts failing due to missing `capstone`/`pefile` packages in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
 - Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
 
+## Implemented (Turn 2)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/wasapi_backend.hpp`, `Native/audio/wasapi_backend.cpp`)
+- **Disassembly-grounded `SSound` / `SDinoSound` constants** (from `_local_disasm/floats_and_tables.txt`):
+  - `kSoundCreate3DBufferRange400 = 400.0f` (`0x005C1634`, xref `0x004C5A0C` `SSound::Create3DBuffer`).
+  - `kSoundMaxDistance10000 = 10000.0f` (`0x005C1F78` / `0x005C45B8`, xrefs `0x004C4AD2`, `0x004C4B02` `SSound::Create3DBuffer`, `0x004C0127` `SDinoSound`, `0x004C1A1C` `SSound::RegisterSound`, `0x004C28D5` `SSound::Stop`).
+  - `kSoundDistanceEpsilon001 = 0.001f` (`0x005C1FC0`, xref `0x004C0271` `SDinoSound::vtable[0]`).
+  - Exact 3D rolloff curve instruction pairing remains marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.
+- **Optional WASAPI Backend (`pp::audio::WasapiAudioBackend`) & Factory (`createAudioBackend`)**:
+  - Behind compile-time flag `PP_AUDIO_ENABLE_WASAPI` (default `0` for headless CTest).
+  - Stub mode returns `false` from `initialize()` with a clear status message; `_WIN32` + `PP_AUDIO_ENABLE_WASAPI=1` probes the default COM/WASAPI render endpoint and delegates mixing to `SoftwareAudioMixer`.
+
+### 2. HUD (`Native/hud/hud_layout.hpp`, `Native/hud/hud_layout.cpp`)
+- **`SDECrosshair` (`005C1B30`) Disassembly Model**:
+  - `kSdeCrosshairModelScale = 16.0f` (`0x41800000` at `0x0043FBF2` in `SDECrosshair::vtable[1]` `0x0043FB67`).
+  - `crosshairShowsWeapon(binocularActive, scopeActive)` matching `SDECrosshair::vtable[2]` (`0x00441116`, `showweapon` string `0x005F1D90`, flags `+0xb4` / `+0xb0`).
+  - `computeCrosshairBarSegments(normalizedValue, alternatePalette)` modeling the 10-segment bar (`bar_right_10` `0x005F1BDC`, `bar_right_20` `0x005F1BEC`, ...) with exact thresholds `0.1..0.9` from `SDECrosshair::vtable[4]` (`0x0044010A`, VAs `0x005C1710`, `0x005C10B0`, `0x005C16F8`, `0x005C1B88`, `0x005C18F0`, `0x005C1B80`, `0x005C1A28`, `0x005C1B78`, `0x005C1738`) and `+0xb8` palette shift.
+- **Radar / TSU Disc Widget (`computeRadarDiscLayout`)**:
+  - Emits layered `tsu`, `tsu_map`, `tsu_compass`, `tsu_beam` (additive), `tsu_blip_player`, and projected `tsu_blip_*` markers inside the disc radius. Wired into `computeHudLayout` via `HudConfig::showRadarDisc` (default `true`).
+- **STX Metadata & Digit Font Metrics (`HudSpriteCatalog`)**:
+  - Uses `pp::StexTexture` directly to scan `verify-1215/stx`, strip numeric `NNNN-` prefixes, record `width`/`height`/`regionCount`/`hasAlphaMask`, and derive `BitmapFontMetrics` from `hud_icon_0..9`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic coverage for `SSound`/`SDinoSound` constants, `createAudioBackend`, `WasapiAudioBackend` stub, `SDECrosshair` 10-segment bar & `showweapon` rule, radar disc layers, and `HudSpriteCatalog` stem normalization + font derivation.
+- Expanded `audio_hud_corpus` to load all 303 STX textures via `pp::StexTexture`, validating 35/35 required HUD/reticle/radar/digit stems and printing authentic dimensions (`digit=64x64`, `tsu=256x256`, `compass=256x256`, `reticle=256x256`).
+
+## Verification (Latest)
+- Build `2010` (`Run-AudioHud.ps1 -Action build -Num 2010`): `PreyAudioHudTests.exe` (Release x64) built with 0 errors and 0 warnings.
+- Filtered CTest `2011` (`-Filter audio_hud`): `2/2` passed in `0.14 sec` (`audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.11s).
+- Direct corpus output:
+  - `AUDIO_CORPUS files=118 failed=0 adpcm=106 pcm=12 decoded=13685288 trimmed=48012`
+  - `CROSSHAIR_SSS_CORPUS ok`
+  - `HUD_STX_CORPUS catalog=303 required=35 missing=0 digit=64x64 tsu=256x256 compass=256x256 reticle=256x256`
+- Full CTest `2012` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `20.39 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
+- Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
+
 ## Open / Next Steps
-1. Disassemble `SDXSound` (`005C7B24`) and `SSoundEmitter` (`005C7C68`) to replace placeholder 3D attenuation/rolloff constants with exact `PrimalPrey.exe` parity.
-2. Add optional Windows WASAPI / XAudio2 implementation of `IAudioBackend` behind a compile-time flag.
-3. Expand `hud_layout` with `SDECrosshair` (`005C1B30`) draw-path pixel dimensions, radar disc widget commands, and bitmap font glyph metrics extracted from `stx/` textures.
+1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) and `SDinoSound::vtable[0]` to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
+2. Add an event-driven WASAPI shared-mode render pump thread behind `PP_AUDIO_ENABLE_WASAPI` so `WasapiAudioBackend::play` outputs live audio when enabled.
+3. Expand `HudLayout` with `hudweapon` / `hudcallbox` / `hudtime` screen anchor regions referenced by `screens.scr` strings (`0x005F10E4`, `0x005F18E4`, `0x005F563C`).

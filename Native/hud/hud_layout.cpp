@@ -1,10 +1,13 @@
 #include "hud/hud_layout.hpp"
 
+#include "assets.hpp"
 #include "core/sound_refs.hpp"
+#include "core/stex.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 
 namespace pp::hud {
 
@@ -209,6 +212,28 @@ ReticleLayout computeReticleLayout(float viewportW,
     return layout;
 }
 
+std::array<CrosshairBarSegment, kCrosshairBarSegmentCount>
+computeCrosshairBarSegments(float normalizedValue, bool alternatePalette) {
+    // Thresholds matching SDECrosshair::vtable[4] (0x0044010A):
+    // 0.1..0.9 from floats_and_tables.txt, plus 1.0 for the 100% cap segment.
+    static constexpr std::array<float, kCrosshairBarSegmentCount> kThresholds = {
+        0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f,
+    };
+    const float v = clampf(normalizedValue, 0.0f, 1.0f);
+    std::array<CrosshairBarSegment, kCrosshairBarSegmentCount> out{};
+    for (std::size_t i = 0; i < kCrosshairBarSegmentCount; ++i) {
+        const int pct = static_cast<int>((i + 1) * 10);
+        CrosshairBarSegment seg;
+        seg.percentLabel = pct;
+        seg.name = "bar_right_" + std::to_string(pct);
+        seg.threshold = kThresholds[i];
+        seg.lit = v >= kThresholds[i] - 1e-5f;
+        seg.alternatePalette = alternatePalette;
+        out[i] = std::move(seg);
+    }
+    return out;
+}
+
 float normalizeAngleDeg(float deg) noexcept {
     float a = std::fmod(deg, 360.0f);
     if (a < 0.0f) a += 360.0f;
@@ -259,6 +284,75 @@ ProjectedBlip projectRadarBlip(float viewerX,
     const float halfFov = (compassFovDeg > 1.0f ? compassFovDeg : 120.0f) * 0.5f;
     out.visibleOnCompassStrip = std::fabs(out.relativeBearingDeg) <= halfFov;
     out.compassStripU = clampf(0.5f + out.relativeBearingDeg / (2.0f * halfFov), 0.0f, 1.0f);
+    return out;
+}
+
+std::vector<HudSpriteCommand> computeRadarDiscLayout(
+    const RadarDiscConfig& disc,
+    float viewerYawDeg,
+    const std::vector<ProjectedBlip>& projectedBlips) {
+    std::vector<HudSpriteCommand> out;
+    const float d = (disc.diameter > 1.0f) ? disc.diameter : 1.0f;
+    const float r = d * 0.5f;
+    const float left = disc.centerX - r;
+    const float top = disc.centerY - r;
+    const float usableR = r * 0.82f; // Keep blips inside the outer compass bezel.
+
+    HudSpriteCommand bg;
+    bg.id = "radar_disc_bg";
+    bg.textureStem = "tsu";
+    bg.rect = {left, top, d, d};
+    bg.layer = 1;
+    out.push_back(std::move(bg));
+
+    if (disc.showMapLayer) {
+        HudSpriteCommand mapLayer;
+        mapLayer.id = "radar_disc_map";
+        mapLayer.textureStem = "tsu_map";
+        mapLayer.rect = {left, top, d, d};
+        mapLayer.layer = 2;
+        out.push_back(std::move(mapLayer));
+    }
+
+    HudSpriteCommand compass;
+    compass.id = "radar_disc_compass";
+    compass.textureStem = "tsu_compass";
+    compass.rect = {left, top, d, d};
+    compass.uvOffsetU = normalizeAngleDeg(viewerYawDeg) / 360.0f;
+    compass.layer = 2;
+    out.push_back(std::move(compass));
+
+    if (disc.showBeamLayer) {
+        HudSpriteCommand beam;
+        beam.id = "radar_disc_beam";
+        beam.textureStem = "tsu_beam";
+        beam.rect = {left, top, d, d};
+        beam.uvOffsetU = normalizeAngleDeg(disc.beamAngleDeg) / 360.0f;
+        beam.blend = CrosshairBlendMode::Additive;
+        beam.layer = 2;
+        out.push_back(std::move(beam));
+    }
+
+    const float blipSize = (disc.blipSize > 1.0f) ? disc.blipSize : 10.0f;
+    HudSpriteCommand player;
+    player.id = "radar_blip_player";
+    player.textureStem = blipSpriteStem(CompassBlipKind::Player);
+    player.rect = {disc.centerX - blipSize * 0.5f, disc.centerY - blipSize * 0.5f,
+                   blipSize, blipSize};
+    player.layer = 4;
+    out.push_back(std::move(player));
+
+    for (const auto& p : projectedBlips) {
+        HudSpriteCommand b;
+        b.id = "radar_blip_" + p.id;
+        b.textureStem = blipSpriteStem(p.kind);
+        const float px = disc.centerX + p.radarX * usableR;
+        const float py = disc.centerY + p.radarY * usableR;
+        b.rect = {px - blipSize * 0.5f, py - blipSize * 0.5f, blipSize, blipSize};
+        b.layer = 3;
+        out.push_back(std::move(b));
+    }
+
     return out;
 }
 
@@ -356,6 +450,17 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
             layout.sprites.push_back(std::move(b));
         }
         layout.projectedBlips.push_back(std::move(p));
+    }
+
+    if (config.showRadarDisc) {
+        RadarDiscConfig disc;
+        disc.diameter = std::min(148.0f, std::min(w, h) * 0.22f);
+        disc.centerX = margin + disc.diameter * 0.5f;
+        disc.centerY = margin + disc.diameter * 0.5f + 22.0f;
+        auto discSprites = computeRadarDiscLayout(disc, snapshot.viewerYawDeg, layout.projectedBlips);
+        for (auto& s : discSprites) {
+            layout.sprites.push_back(std::move(s));
+        }
     }
 
     // Bottom-left vitals: health & stamina bars.
@@ -496,6 +601,105 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     }
 
     return layout;
+}
+
+std::string HudSpriteCatalog::normalizeStxStem(std::string_view filenameOrStem) {
+    std::string s = std::filesystem::path(filenameOrStem).stem().string();
+    s = normalizeAsciiLower(s);
+    const std::size_t dash = s.find('-');
+    if (dash != std::string::npos && dash > 0) {
+        bool allDigits = true;
+        for (std::size_t i = 0; i < dash; ++i) {
+            if (s[i] < '0' || s[i] > '9') {
+                allDigits = false;
+                break;
+            }
+        }
+        if (allDigits) {
+            s = s.substr(dash + 1);
+        }
+    }
+    return s;
+}
+
+bool HudSpriteCatalog::loadDirectory(const std::filesystem::path& stxDir,
+                                     std::vector<std::string>* errors) {
+    byStem_.clear();
+    std::error_code ec;
+    if (!std::filesystem::is_directory(stxDir, ec)) {
+        if (errors) errors->push_back("not a directory: " + stxDir.string());
+        return false;
+    }
+
+    std::vector<std::filesystem::path> paths;
+    for (const auto& entry : std::filesystem::directory_iterator(stxDir, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec) || entry.is_symlink(ec)) continue;
+        if (normalizeAsciiLower(entry.path().extension().string()) == ".stx") {
+            paths.push_back(entry.path());
+        }
+    }
+    std::sort(paths.begin(), paths.end());
+
+    bool ok = true;
+    for (const auto& path : paths) {
+        try {
+            Reader reader(path);
+            StexTexture tex(reader);
+            HudSpriteMeta meta;
+            meta.filename = path.filename().string();
+            meta.stem = normalizeStxStem(meta.filename);
+            meta.width = tex.width;
+            meta.height = tex.height;
+            meta.regionCount = tex.regions.size();
+            meta.hasAlphaMask = tex.hasAlphaMask();
+            byStem_[meta.stem] = std::move(meta);
+        } catch (const std::exception& ex) {
+            ok = false;
+            if (errors) {
+                errors->push_back(path.filename().string() + ": " + ex.what());
+            }
+        }
+    }
+    return ok;
+}
+
+void HudSpriteCatalog::addEntry(HudSpriteMeta meta) {
+    if (meta.stem.empty() && !meta.filename.empty()) {
+        meta.stem = normalizeStxStem(meta.filename);
+    } else {
+        meta.stem = normalizeStxStem(meta.stem);
+    }
+    if (!meta.stem.empty()) {
+        byStem_[meta.stem] = std::move(meta);
+    }
+}
+
+const HudSpriteMeta* HudSpriteCatalog::find(std::string_view stem) const {
+    auto it = byStem_.find(normalizeStxStem(stem));
+    if (it == byStem_.end()) return nullptr;
+    return &it->second;
+}
+
+bool HudSpriteCatalog::deriveDigitFontMetrics(BitmapFontMetrics& out,
+                                              float displayScale) const noexcept {
+    const float scale = (displayScale > 0.0f) ? displayScale : 1.0f;
+    std::uint32_t maxW = 0;
+    std::uint32_t maxH = 0;
+    std::size_t found = 0;
+    for (int d = 0; d <= 9; ++d) {
+        const HudSpriteMeta* m = find(hudDigitSpriteStem(d));
+        if (!m || m->width == 0 || m->height == 0) continue;
+        maxW = std::max(maxW, m->width);
+        maxH = std::max(maxH, m->height);
+        ++found;
+    }
+    if (found == 0) return false;
+    out.glyphWidth = static_cast<float>(maxW) * scale;
+    out.glyphHeight = static_cast<float>(maxH) * scale;
+    out.advanceX = static_cast<float>(maxW) * scale;
+    out.lineSpacing = static_cast<float>(maxH) * scale + 2.0f;
+    return true;
 }
 
 } // namespace pp::hud

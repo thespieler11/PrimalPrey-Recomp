@@ -621,6 +621,7 @@ if(BUILD_TESTING)
     add_executable(PreyAudioHudTests
         tests/audio_hud_tests.cpp
         audio/audio_mixer.cpp
+        audio/wasapi_backend.cpp
         hud/hud_layout.cpp)
     target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
     if(WIN32)

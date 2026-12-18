@@ -21,6 +21,17 @@ namespace pp::audio {
 inline constexpr std::int32_t kMinMillibels = -10000;
 inline constexpr std::int32_t kMaxMillibels = 0;
 
+// Constants cited from PrimalPrey.exe (SHA-256 4FE6AEB8...B6278) floats_and_tables.txt:
+// - 0x005C1634 (f32 400.0f)   xref 0x004C5A0C SSound::Create3DBuffer (@push=0x004C4A82)
+// - 0x005C1F78 (f32 10000.0f) xref 0x004C4AD2, 0x004C4B02 SSound::Create3DBuffer
+// - 0x005C45B8 (f32 10000.0f) xref 0x004C0127 SDinoSound, 0x004C1A1C SSound::RegisterSound,
+//                             0x004C28D5 SSound::Stop
+// - 0x005C1FC0 (f32 0.001f)   xref 0x004C0271 SDinoSound::vtable[0] (vt=0x005C45C0)
+// Exact instruction-level pairing inside SSound::Create3DBuffer remains pending full disassembly.
+inline constexpr float kSoundCreate3DBufferRange400 = 400.0f;
+inline constexpr float kSoundMaxDistance10000 = 10000.0f;
+inline constexpr float kSoundDistanceEpsilon001 = 0.001f;
+
 // Convert DirectSound millibels [-10000, 0] to linear amplitude [0.0, 1.0].
 float millibelsToLinear(std::int32_t millibels) noexcept;
 

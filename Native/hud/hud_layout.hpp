@@ -5,6 +5,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -126,6 +128,34 @@ ReticleLayout computeReticleLayout(float viewportW,
                                    ReticleColor color,
                                    float spreadPixels = 0.0f);
 
+// SDECrosshair::vtable[1] (0x0043FB67) sets model scale 0x41800000 (16.0f) at 0x0043FBF2.
+inline constexpr float kSdeCrosshairModelScale = 16.0f;
+
+// SDECrosshair::vtable[2] (0x00441116) "showweapon" rule:
+// returns false when binocular flag (+0xb4) == 1 or scope flag (+0xb0) == 1.
+constexpr bool crosshairShowsWeapon(bool binocularActive, bool scopeActive) noexcept {
+    return !binocularActive && !scopeActive;
+}
+
+// 10-segment bar model matching SDECrosshair::vtable[4] (0x0044010A, vt=0x005C1B30):
+//   bar_right_10 (0x005F1BDC), bar_right_20 (0x005F1BEC), ...
+//   thresholds 0.1..0.9 from floats_and_tables.txt VAs:
+//   0x005C1710 (0.1), 0x005C10B0 (0.2), 0x005C16F8 (0.3), 0x005C1B88 (0.4),
+//   0x005C18F0 (0.5), 0x005C1B80 (0.6), 0x005C1A28 (0.7), 0x005C1B78 (0.8),
+//   0x005C1738 (0.9).
+inline constexpr std::size_t kCrosshairBarSegmentCount = 10;
+
+struct CrosshairBarSegment {
+    int percentLabel = 10; // 10, 20, ..., 100
+    std::string name;      // e.g. "bar_right_10"
+    float threshold = 0.0f;
+    bool lit = false;
+    bool alternatePalette = false; // +0xb8 == 1 shifts material index by +3
+};
+
+std::array<CrosshairBarSegment, kCrosshairBarSegmentCount>
+computeCrosshairBarSegments(float normalizedValue, bool alternatePalette = false);
+
 // Compass / radar / tracker bearing & blip projection.
 // World convention: +Z = North (0 deg), +X = East (90 deg), clockwise.
 float normalizeAngleDeg(float deg) noexcept;
@@ -158,6 +188,23 @@ ProjectedBlip projectRadarBlip(float viewerX,
                                float radarRange,
                                float compassFovDeg,
                                const RadarBlipInput& input) noexcept;
+
+// Radar / Tracker Sensor Unit (TSU) disc layout using authentic STX stems:
+// tsu, tsu_map, tsu_compass, tsu_beam, tsu_blip_player, tsu_blip_*.
+struct RadarDiscConfig {
+    float centerX = 100.0f;
+    float centerY = 100.0f;
+    float diameter = 148.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    float blipSize = 10.0f;
+    bool showMapLayer = true;
+    bool showBeamLayer = true;
+    float beamAngleDeg = 0.0f;
+};
+
+std::vector<HudSpriteCommand> computeRadarDiscLayout(
+    const RadarDiscConfig& disc,
+    float viewerYawDeg,
+    const std::vector<ProjectedBlip>& projectedBlips);
 
 // Weapon, ammo, and equipment HUD state.
 struct HudWeaponState {
@@ -209,6 +256,7 @@ struct HudConfig {
     bool clHud = true;         // VA 0x005EECFC
     bool clAmmoString = true;  // VA 0x005EED28
     bool clShowWind = true;    // VA 0x005EEE04
+    bool showRadarDisc = true;
     float radarRange = 120.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
     float compassFovDeg = 120.0f;
     BitmapFontMetrics font{};
@@ -245,5 +293,37 @@ std::vector<HudSpriteCommand> layoutNumericDigits(int value,
                                                   float digitH,
                                                   float spacing = 1.0f,
                                                   std::string_view idPrefix = "digit");
+
+// Metadata loaded directly from STX textures (pp::StexTexture) for authentic
+// HUD sprite sizing and digit/glyph metrics.
+struct HudSpriteMeta {
+    std::string stem;
+    std::string filename;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::size_t regionCount = 0;
+    bool hasAlphaMask = false;
+};
+
+class HudSpriteCatalog {
+public:
+    // Strip optional corpus numeric prefix ("0235-hud_icon_0.stx" -> "hud_icon_0").
+    static std::string normalizeStxStem(std::string_view filenameOrStem);
+
+    // Scan a flat directory of .stx files and record metadata via pp::StexTexture.
+    bool loadDirectory(const std::filesystem::path& stxDir,
+                       std::vector<std::string>* errors = nullptr);
+
+    void addEntry(HudSpriteMeta meta);
+    const HudSpriteMeta* find(std::string_view stem) const;
+    std::size_t size() const noexcept { return byStem_.size(); }
+
+    // Derive BitmapFontMetrics from loaded hud_icon_0..hud_icon_9 textures.
+    // Returns false and leaves `out` unchanged if none of the digit textures exist.
+    bool deriveDigitFontMetrics(BitmapFontMetrics& out, float displayScale = 1.0f) const noexcept;
+
+private:
+    std::map<std::string, HudSpriteMeta> byStem_;
+};
 
 } // namespace pp::hud
