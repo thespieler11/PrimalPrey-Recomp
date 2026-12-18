@@ -10,6 +10,7 @@
 #include "ui/dinopedia.hpp"
 #include "ui/menu_controller.hpp"
 #include "ui/screen_models.hpp"
+#include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
 #include <chrono>
@@ -570,6 +571,11 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(catalog.equipment.size() == 9u, "corpus has 9 equipment items");
     if (dinoCat) {
         pp::require(catalog.catalogRecordCount > 0u, "Dino.cat record count non-zero");
+        const auto assetReport = validateStoreAssets(catalog, *dinoCat);
+        pp::require(assetReport.catalogRecordCount == dinoCat->records.size(),
+                    "store asset report catalog count matches");
+        pp::require(assetReport.checks.size() == catalog.weapons.size() + catalog.equipment.size(),
+                    "store asset report checks all store items");
     }
 
     const auto* m11 = catalog.findContract("Mission11");
@@ -733,6 +739,112 @@ void testMenuControllerAndSettings() {
     pp::require(ctrl.buildCurrentView().screenId == ScreenId::PostHuntSummary, "current view is PostHuntSummary");
 }
 
+void testStoreAssetsAndTrophyRoomController() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) Store asset key normalization and index matching.
+    std::unordered_set<std::string> index;
+    index.insert(pp::ui::detail::store_assets::normalizeAssetKey("ssm:Models\\Weapons\\Trank.ssm"));
+    index.insert(pp::ui::detail::store_assets::basenameLower(
+        pp::ui::detail::store_assets::normalizeAssetKey("Models\\Weapons\\Trank.ssm")));
+    index.insert(pp::ui::detail::store_assets::normalizeAssetKey("trank_icon"));
+
+    StoreItem okItem;
+    okItem.kind = StoreItem::Kind::Weapon;
+    okItem.id = "TrankProj";
+    okItem.ssmSource = "models/weapons/trank.ssm";
+    okItem.ssmName = "SSM:TRANK_ICON";
+    const auto okCheck = validateStoreItemAssets(okItem, index);
+    pp::require(okCheck.hasReference && okCheck.sourceFound && okCheck.nameFound && okCheck.ok(),
+                "store asset check matches normalized ssmSource and ssmName");
+
+    StoreItem missingItem;
+    missingItem.kind = StoreItem::Kind::Equipment;
+    missingItem.id = "MissingGear";
+    missingItem.ssmSource = "models/equip/missing.ssm";
+    const auto missingCheck = validateStoreItemAssets(missingItem, index);
+    pp::require(missingCheck.hasReference && !missingCheck.sourceFound && !missingCheck.ok(),
+                "store asset check flags missing ssmSource");
+
+    StoreItem noRefItem;
+    noRefItem.kind = StoreItem::Kind::Equipment;
+    noRefItem.id = "NoRefGear";
+    const auto noRefCheck = validateStoreItemAssets(noRefItem, index);
+    pp::require(!noRefCheck.hasReference && noRefCheck.ok(),
+                "store asset check passes items with no asset reference");
+
+    // 2) TrophyRoomGallery info cards & export text.
+    const std::vector<TrophyRecord> trophies = {
+        {"Gastonia", "male", 1800, "cretaceous11.zon", "Starter"},
+        {"TRex", "female", 9500, "cretaceous22.zon", "Apex Hunt"},
+        {"Gastonia", "female", 2400, "cretaceous12.zon", "Heavier"},
+    };
+    const auto gallery = TrophyRoomGallery::build(trophies);
+    const auto card0 = gallery.buildInfoCard(0);
+    pp::require(card0.has_value() && !card0->isPersonalBest &&
+                    card0->signAssetKey == "ssm:trophy_sign_gastonia",
+                "trophy info card for non-best slot 0");
+    const auto card2 = gallery.buildInfoCardByActor("Trophy-Gastonia-2");
+    pp::require(card2.has_value() && card2->isPersonalBest &&
+                    card2->title == "Gastonia (Personal Best)",
+                "trophy info card by actor name marks personal best");
+    const std::string exported = gallery.exportInfoText(TrophySortOrder::WeightDescending, "Gastonia");
+    pp::require(exported.find("2400 lbs") < exported.find("1800 lbs"),
+                "exported trophy info text respects sort order and species filter");
+
+    // 3) MenuController Trophy Room sorting & filtering actions.
+    ScopedTempDir tmp("trophy_controller");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText = "object Mission\n{\n}\n";
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+
+    MenuController ctrl(store, catalog);
+    HunterProfileState hunter;
+    hunter.name = "TrophyHunter";
+    hunter.trophies = trophies;
+    pp::require(ctrl.flow().selectProfile(hunter).ok, "select TrophyHunter");
+    pp::require(ctrl.dispatchAction("trophy_room").ok && ctrl.currentScreen() == ScreenId::TrophyRoom,
+                "dispatch trophy_room -> TrophyRoom");
+
+    auto vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 3u && vm.rows[0].title == "Gastonia", "default slot sort");
+
+    pp::require(ctrl.dispatchAction("sort_weight").ok, "dispatch sort_weight");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows[0].title == "TRex" && vm.rows[0].value == "9500 lbs",
+                "sort_weight puts heaviest first");
+
+    pp::require(ctrl.dispatchAction("sort_species").ok, "dispatch sort_species");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows[0].title == "Gastonia" && vm.rows[2].title == "TRex",
+                "sort_species orders alphabetically");
+
+    pp::require(ctrl.dispatchAction("cycle_sort").ok &&
+                    ctrl.trophySortOrder() == TrophySortOrder::SlotIndex,
+                "cycle_sort wraps to SlotIndex");
+
+    pp::require(ctrl.dispatchAction("filter_species", "Gastonia").ok, "dispatch filter_species");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 2u && vm.findAction("clear_filter")->enabled,
+                "filter_species narrows rows and enables clear_filter");
+
+    pp::require(ctrl.dispatchAction("clear_filter").ok, "dispatch clear_filter");
+    vm = ctrl.buildCurrentView();
+    pp::require(vm.rows.size() == 3u && !vm.findAction("clear_filter")->enabled,
+                "clear_filter restores all rows");
+
+    const auto inspected = ctrl.inspectTrophyActor("Trophy-TRex-1");
+    pp::require(inspected.has_value() && inspected->isPersonalBest &&
+                    inspected->missionLabel == "Apex Hunt",
+                "inspectTrophyActor returns TrophyRoomInfoCard");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -764,6 +876,7 @@ int main(int argc, char** argv) {
         testDinopediaSynthetic();
         testProgressionTrophySortingAndScreenModels();
         testMenuControllerAndSettings();
+        testStoreAssetsAndTrophyRoomController();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

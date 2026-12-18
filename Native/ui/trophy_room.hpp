@@ -57,6 +57,47 @@ enum class TrophySortOrder : std::uint8_t {
     SpeciesAscending,
 };
 
+inline std::string_view sortOrderName(TrophySortOrder order) noexcept {
+    switch (order) {
+        case TrophySortOrder::SlotIndex: return "Slot";
+        case TrophySortOrder::WeightDescending: return "Weight";
+        case TrophySortOrder::SpeciesAscending: return "Species";
+    }
+    return "Slot";
+}
+
+inline TrophySortOrder nextSortOrder(TrophySortOrder order) noexcept {
+    switch (order) {
+        case TrophySortOrder::SlotIndex: return TrophySortOrder::WeightDescending;
+        case TrophySortOrder::WeightDescending: return TrophySortOrder::SpeciesAscending;
+        case TrophySortOrder::SpeciesAscending: return TrophySortOrder::SlotIndex;
+    }
+    return TrophySortOrder::SlotIndex;
+}
+
+// Renderer-agnostic display card for "layout s gameinfo screens.scr:trophyroominfo" (VA 0x005FAFB4).
+struct TrophyRoomInfoCard {
+    std::size_t slotIndex = 0;
+    std::string actorName;
+    std::string signAssetKey;
+    std::string title;
+    std::string species;
+    std::string sexLabel;
+    std::string weightLabel;
+    std::string missionLabel;
+    std::string mapName;
+    bool isPersonalBest = false;
+    std::vector<std::string> detailLines;
+
+    std::string formatText() const {
+        std::string out = title + "\n";
+        for (const auto& line : detailLines) {
+            out += line + "\n";
+        }
+        return out;
+    }
+};
+
 class TrophyRoomGallery {
 public:
     static TrophyRoomGallery build(const std::vector<TrophyRecord>& trophies) {
@@ -105,6 +146,42 @@ public:
     const TrophyRoomSign* findBySlot(std::size_t slotIndex) const noexcept {
         if (slotIndex >= signs_.size()) return nullptr;
         return &signs_[slotIndex];
+    }
+
+    const TrophyRoomSign* findByActor(std::string_view actorName) const noexcept {
+        const std::string key = toLowerKey(actorName);
+        for (const auto& s : signs_) {
+            if (toLowerKey(s.actorName) == key) {
+                return &s;
+            }
+        }
+        return nullptr;
+    }
+
+    std::optional<TrophyRoomInfoCard> buildInfoCard(std::size_t slotIndex) const {
+        const TrophyRoomSign* sign = findBySlot(slotIndex);
+        if (!sign) return std::nullopt;
+        return makeInfoCard(*sign);
+    }
+
+    std::optional<TrophyRoomInfoCard> buildInfoCardByActor(std::string_view actorName) const {
+        const TrophyRoomSign* sign = findByActor(actorName);
+        if (!sign) return std::nullopt;
+        return makeInfoCard(*sign);
+    }
+
+    std::string exportInfoText(TrophySortOrder order = TrophySortOrder::SlotIndex,
+                               std::string_view speciesFilter = {}) const {
+        std::string out;
+        const std::string filterKey = toLowerKey(speciesFilter);
+        for (const TrophyRoomSign* sign : sortedSigns(order)) {
+            if (!filterKey.empty() && toLowerKey(sign->trophy.species) != filterKey) {
+                continue;
+            }
+            if (!out.empty()) out.push_back('\n');
+            out += makeInfoCard(*sign).formatText();
+        }
+        return out;
     }
 
     std::vector<const TrophyRoomSign*> signsForSpecies(std::string_view species) const {
@@ -182,6 +259,32 @@ public:
     }
 
 private:
+    static TrophyRoomInfoCard makeInfoCard(const TrophyRoomSign& sign) {
+        TrophyRoomInfoCard card;
+        card.slotIndex = sign.slotIndex;
+        card.actorName = sign.actorName;
+        card.signAssetKey = sign.signAssetKey;
+        card.species = sign.trophy.species;
+        card.sexLabel = sign.sexLabel;
+        card.weightLabel = sign.weightLabel;
+        card.missionLabel = sign.missionLabel;
+        card.mapName = sign.trophy.mapName;
+        card.isPersonalBest = sign.isPersonalBestForSpecies;
+        card.title = sign.trophy.species +
+                     (sign.isPersonalBestForSpecies ? " (Personal Best)" : "");
+        card.detailLines.push_back("Actor: " + sign.actorName);
+        card.detailLines.push_back("Sign: " + sign.signAssetKey);
+        card.detailLines.push_back("Weight: " + sign.weightLabel);
+        card.detailLines.push_back("Sex: " + sign.sexLabel);
+        if (!sign.missionLabel.empty()) {
+            card.detailLines.push_back("Mission: " + sign.missionLabel);
+        }
+        if (!sign.trophy.mapName.empty()) {
+            card.detailLines.push_back("Zone: " + sign.trophy.mapName);
+        }
+        return card;
+    }
+
     std::vector<TrophyRoomSign> signs_;
     std::size_t speciesCount_ = 0;
 };

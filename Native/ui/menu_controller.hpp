@@ -48,6 +48,20 @@ public:
     bool enforceEpisodeGate() const noexcept { return enforceEpisodeGate_; }
     void setEnforceEpisodeGate(bool enforce) noexcept { enforceEpisodeGate_ = enforce; }
 
+    TrophySortOrder trophySortOrder() const noexcept { return trophySortOrder_; }
+    void setTrophySortOrder(TrophySortOrder order) noexcept { trophySortOrder_ = order; }
+    const std::string& trophySpeciesFilter() const noexcept { return trophySpeciesFilter_; }
+    void setTrophySpeciesFilter(std::string_view species) { trophySpeciesFilter_ = std::string(species); }
+    void clearTrophySpeciesFilter() noexcept { trophySpeciesFilter_.clear(); }
+
+    std::optional<TrophyRoomInfoCard> inspectTrophyActor(std::string_view actorName) const {
+        if (!flow_.activeProfile().has_value()) {
+            return std::nullopt;
+        }
+        const auto gallery = TrophyRoomGallery::build(flow_.activeProfile()->trophies);
+        return gallery.buildInfoCardByActor(actorName);
+    }
+
     // Load last_hunter from config.cfg inside the sandbox, if present.
     bool loadLastHunter() {
         auto profile = profile::loadLastHunterProfile(store_);
@@ -262,6 +276,40 @@ public:
         if (actionId == "launch" && cur == ScreenId::HuntBriefing) {
             return flow_.transitionTo(ScreenId::Loading);
         }
+        if (cur == ScreenId::TrophyRoom) {
+            if (actionId == "sort_slot") {
+                trophySortOrder_ = TrophySortOrder::SlotIndex;
+                lastStatus_ = "Sorted trophies by Slot";
+                return TransitionResult::success();
+            }
+            if (actionId == "sort_weight") {
+                trophySortOrder_ = TrophySortOrder::WeightDescending;
+                lastStatus_ = "Sorted trophies by Weight";
+                return TransitionResult::success();
+            }
+            if (actionId == "sort_species") {
+                trophySortOrder_ = TrophySortOrder::SpeciesAscending;
+                lastStatus_ = "Sorted trophies by Species";
+                return TransitionResult::success();
+            }
+            if (actionId == "cycle_sort") {
+                trophySortOrder_ = nextSortOrder(trophySortOrder_);
+                lastStatus_ = "Sorted trophies by " + std::string(sortOrderName(trophySortOrder_));
+                return TransitionResult::success();
+            }
+            if (actionId == "filter_species") {
+                trophySpeciesFilter_ = std::string(payload);
+                lastStatus_ = trophySpeciesFilter_.empty()
+                                  ? "Cleared trophy species filter"
+                                  : "Filtered trophies to " + trophySpeciesFilter_;
+                return TransitionResult::success();
+            }
+            if (actionId == "clear_filter") {
+                trophySpeciesFilter_.clear();
+                lastStatus_ = "Cleared trophy species filter";
+                return TransitionResult::success();
+            }
+        }
 
         // Standard navigation actions looked up from the current view-model.
         const ScreenViewModel vm = buildCurrentView();
@@ -281,7 +329,8 @@ public:
         return TransitionResult::success();
     }
 
-    ScreenViewModel buildCurrentView(TrophySortOrder trophySort = TrophySortOrder::SlotIndex) const {
+    ScreenViewModel buildCurrentView(std::optional<TrophySortOrder> trophySort = std::nullopt,
+                                     std::optional<std::string_view> trophyFilter = std::nullopt) const {
         const ScreenId cur = flow_.currentScreen();
         switch (cur) {
             case ScreenId::MainMenu:
@@ -305,7 +354,10 @@ public:
                 if (flow_.activeProfile().has_value()) {
                     gallery = TrophyRoomGallery::build(flow_.activeProfile()->trophies);
                 }
-                return buildTrophyRoomView(gallery, trophySort);
+                const TrophySortOrder effectiveSort = trophySort.value_or(trophySortOrder_);
+                const std::string_view effectiveFilter =
+                    trophyFilter.value_or(std::string_view(trophySpeciesFilter_));
+                return buildTrophyRoomView(gallery, effectiveSort, effectiveFilter);
             }
             case ScreenId::Dinopedia:
                 if (dinopedia_) {
@@ -332,6 +384,8 @@ private:
     bool enforceEpisodeGate_ = true;
     CareerFlow flow_;
     std::optional<std::string> pendingDeleteHunter_;
+    TrophySortOrder trophySortOrder_ = TrophySortOrder::SlotIndex;
+    std::string trophySpeciesFilter_;
     std::string lastStatus_;
 };
 

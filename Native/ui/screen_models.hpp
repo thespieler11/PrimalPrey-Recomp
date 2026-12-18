@@ -354,15 +354,24 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
 }
 
 inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
-                                           TrophySortOrder sort = TrophySortOrder::SlotIndex) {
+                                           TrophySortOrder sort = TrophySortOrder::SlotIndex,
+                                           std::string_view speciesFilter = {}) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::TrophyRoom;
     vm.screenKey = std::string(screenName(ScreenId::TrophyRoom));
     vm.title = "Trophy Room";
     vm.summaryLines.push_back("Trophies: " + std::to_string(gallery.totalCount()));
     vm.summaryLines.push_back("Species: " + std::to_string(gallery.speciesCount()));
+    vm.summaryLines.push_back("Sort: " + std::string(sortOrderName(sort)));
+    if (!speciesFilter.empty()) {
+        vm.summaryLines.push_back("Filter: " + std::string(speciesFilter));
+    }
 
+    const std::string filterKey = toLowerKey(speciesFilter);
     for (const auto* s : gallery.sortedSigns(sort)) {
+        if (!filterKey.empty() && toLowerKey(s->trophy.species) != filterKey) {
+            continue;
+        }
         ScreenRow row;
         row.id = s->actorName;
         row.title = s->trophy.species;
@@ -372,6 +381,12 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
         vm.rows.push_back(std::move(row));
     }
 
+    vm.actions.push_back({"cycle_sort", "Sort: " + std::string(sortOrderName(sort)), true, std::nullopt, {}});
+    vm.actions.push_back({"sort_slot", "Sort by Slot", true, std::nullopt, {}});
+    vm.actions.push_back({"sort_weight", "Sort by Weight", true, std::nullopt, {}});
+    vm.actions.push_back({"sort_species", "Sort by Species", true, std::nullopt, {}});
+    vm.actions.push_back({"clear_filter", "Clear Filter", !speciesFilter.empty(), std::nullopt,
+                          speciesFilter.empty() ? "No species filter active." : ""});
     vm.actions.push_back({"dinopedia", "Dinopedia", true, ScreenId::Dinopedia, {}});
     vm.actions.push_back({"contracts", "Contracts", true, ScreenId::ContractSelect, {}});
     vm.actions.push_back({"main_menu", "Main Menu", true, ScreenId::MainMenu, {}});
