@@ -8,6 +8,7 @@
 #include "animated_triangle.hpp"
 #include "assets.hpp"
 #include "core/catalog.hpp"
+#include "core/equipment.hpp"
 #include "core/hunt.hpp"
 #include "core/sss.hpp"
 #include "core/zone.hpp"
@@ -2045,6 +2046,126 @@ object Gastonia:Dinosaur {
         FR_REQUIRE(notified == 1u);
         FR_REQUIRE(herd[1].behavior == pp::WildlifeBehaviorState::Flee);
         FR_REQUIRE(herd[2].behavior != pp::WildlifeBehaviorState::Flee);
+    }
+
+    // 18. Equip.sss typed loader, CoverScent stimulus helper, and Dinosaurs.sss DeathDropSoundDelay / TreeColDistance / weapon emotion modifiers.
+    {
+        const std::string equipText = R"(
+object CallBox {
+    set Name "Call Box"
+    set Price 2500
+    set Range 100
+    set Stun 100
+    set Ammo 100
+    set BaseEpisode 1
+    set SubEpisode 1
+    set SSMSource "ModelFiles"
+    set SSMClass "Equipment"
+    set SSMName "Callbox"
+    set SSMScale 1.15
+}
+object Binoculars {
+    set Name "Binoculars"
+    set Price 300
+    set Range 100
+    set Stun 100
+    set Ammo 100
+    set BaseEpisode 1
+    set SubEpisode 1
+    set SSMName "Binoculars"
+    set SSMScale 3.0
+}
+object WeaponScope {
+    set Name "Weapon Scope"
+    set Price 4000
+    set BaseEpisode 2
+    set SubEpisode 1
+    set SSMName "Scope"
+    set SSMScale 2.5
+}
+object CoverScent {
+    set Name "Cover Scent"
+    set Price 2500
+    set BaseEpisode 5
+    set SubEpisode 1
+    set SSMName "CoverScent"
+    set SSMScale 1.8
+}
+object MappingDevice {
+    set Name "Mapping Device"
+    set Price 0
+    set BaseEpisode 4
+    set SubEpisode 1
+    set SSMName "TSU"
+    set SSMScale 1.0
+}
+)";
+        const pp::EquipmentScript eq = pp::parseEquipmentScript(equipText);
+        FR_REQUIRE(eq.items.size() == 5u);
+        const pp::EquipmentSpec* cover = eq.findByKind(pp::EquipmentKind::CoverScent);
+        const pp::EquipmentSpec* scope = eq.findByKind(pp::EquipmentKind::WeaponScope);
+        const pp::EquipmentSpec* binocs = eq.findById("Binoculars");
+        const pp::EquipmentSpec* mapDev = eq.findByKind(pp::EquipmentKind::MappingDevice);
+        const pp::EquipmentSpec* callBox = eq.findByKind(pp::EquipmentKind::CallBox);
+        FR_REQUIRE(cover != nullptr && cover->reducesPlayerScent && !cover->isOptics && cover->ui.baseEpisode == 5);
+        FR_REQUIRE(scope != nullptr && scope->isOptics && scope->attachesToWeapon && scope->ui.price == 4000);
+        FR_REQUIRE(binocs != nullptr && binocs->isOptics && !binocs->attachesToWeapon && binocs->ui.uiRangeBar == 100);
+        FR_REQUIRE(mapDev != nullptr && mapDev->showsOverheadMap && mapDev->ui.price == 0);
+        FR_REQUIRE(callBox != nullptr && callBox->emitsDinoCall);
+        FR_REQUIRE_NEAR(callBox->ui.ssmScale, 1.15, 1e-6);
+
+        pp::WildlifePlayerStimulus stim{};
+        stim.scentLevel = 1.0f;
+        pp::applyCoverScentToStimulus(stim, false);
+        FR_REQUIRE_NEAR(stim.scentLevel, 1.0, 1e-6);
+        pp::applyCoverScentToStimulus(stim, cover->reducesPlayerScent);
+        FR_REQUIRE_NEAR(stim.scentLevel, pp::kCoverScentMultiplierPlaceholder, 1e-6);
+
+        const std::string dinoText = R"(
+object Dinosaur {
+    set DeathDropSoundDelay 0.5
+    set TreeColDistance 6.0
+    set FearAnyGun   "00000:00000:00000:00000:00000:00000:00000:00000"
+    set FearShotgun  "00000:00000:00000:00000:00000:00000:00000:00000"
+    set AngerRailGun "00000:00000:00000:00000:00000:00000:00000:00000"
+}
+object Gastonia:Dinosaur {
+    set DeathDropSoundDelay 0.25
+    set FearAnyGun   "01500:02000:01500:02000:01500:02000:01500:02000"
+    set FearSonicGun "01500:02000:01500:02000:01500:02000:01500:02000"
+}
+object Styracosaurus:Dinosaur {
+    set FearShotgun      "00000:00000:00000:00000:00300:00600:00300:00600"
+    set AngerElectronRod "01300:01500:01300:01500:01300:01500:01300:01500"
+}
+object TRex:Dinosaur {
+    set DeathDropSoundDelay 2.95
+    set TreeColDistance 14.0
+    set AngerRailGun "01500:02000:01500:02000:01500:02000:01500:02000"
+}
+)";
+        const pp::DinosaurScript ds = pp::parseDinosaurScript(dinoText);
+        const pp::DinosaurSpec* gas = ds.findByName("Gastonia");
+        const pp::DinosaurSpec* sty = ds.findByName("Styracosaurus");
+        const pp::DinosaurSpec* trex = ds.findByName("TRex");
+        FR_REQUIRE(gas != nullptr && sty != nullptr && trex != nullptr);
+        FR_REQUIRE(gas->hasDeathDropSoundDelay && gas->hasTreeColDistance);
+        FR_REQUIRE_NEAR(gas->deathDropSoundDelay, 0.25, 1e-5);
+        FR_REQUIRE_NEAR(gas->treeColDistance, 6.0, 1e-5); // inherited from Dinosaur base
+        FR_REQUIRE(gas->fearAnyGun.valid && gas->fearSonicGun.valid);
+        FR_REQUIRE_NEAR(gas->fearAnyGun.interpolate(12, pp::DinosaurSex::Female, 0.0f), 1500.0, 1e-4);
+        FR_REQUIRE_NEAR(sty->fearShotgun.interpolate(12, pp::DinosaurSex::Female, 0.0f), 0.0, 1e-4);
+        FR_REQUIRE_NEAR(sty->fearShotgun.interpolate(20, pp::DinosaurSex::Female, 1.0f), 600.0, 1e-4);
+        FR_REQUIRE_NEAR(sty->angerElectronRod.interpolate(12, pp::DinosaurSex::Male, 0.0f), 1300.0, 1e-4);
+        FR_REQUIRE_NEAR(trex->deathDropSoundDelay, 2.95, 1e-5);
+        FR_REQUIRE_NEAR(trex->treeColDistance, 14.0, 1e-5);
+        FR_REQUIRE_NEAR(trex->angerRailGun.interpolate(12, pp::DinosaurSex::Male, 1.0f), 2000.0, 1e-4);
+
+        pp::HuntDinosaurSpawn spTrex{};
+        spTrex.species = pp::DinosaurSpecies::TRex;
+        const pp::WildlifeSpeciesTuning wtTrex = pp::makeDefaultSpeciesTuning(spTrex, trex, nullptr, 12);
+        FR_REQUIRE_NEAR(wtTrex.deathDropSoundDelay, 2.95, 1e-5);
+        FR_REQUIRE_NEAR(wtTrex.treeColDistance, 14.0, 1e-5);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

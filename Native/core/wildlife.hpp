@@ -63,6 +63,8 @@ struct WildlifeSpeciesTuning {
     float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
     float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
     float attackDamage = 0.0f;             // Dinosaurs.sss AttackDamage; 0 = use player config fallback
+    float deathDropSoundDelay = 0.0f;      // Dinosaurs.sss DeathDropSoundDelay (seconds)
+    float treeColDistance = 6.0f;          // Dinosaurs.sss TreeColDistance (meters; Dinosaur base line 27 = 6.0)
     bool immuneToDamage = false;
     bool immuneToSleep = false;
 
@@ -160,6 +162,20 @@ struct WildlifePlayerStimulus {
     Point impulsePosition{0.0f, 0.0f, 0.0f};
     float impulseNoise = 0.0f;
 };
+
+// Reduces player scentLevel when CoverScent equipment (Equip.sss) is active.
+// PLACEHOLDER: pending PrimalPrey.exe parity — exact reduction multiplier is not yet extracted from original-1.0.0.1.bin.
+inline constexpr float kCoverScentMultiplierPlaceholder = 0.5f;
+
+inline void applyCoverScentToStimulus(WildlifePlayerStimulus& stimulus,
+                                      bool coverScentActive,
+                                      float multiplier = kCoverScentMultiplierPlaceholder) noexcept {
+    if (!coverScentActive) return;
+    const float clamped = (std::isfinite(multiplier) && multiplier >= 0.0f)
+                              ? (multiplier <= 1.0f ? multiplier : 1.0f)
+                              : kCoverScentMultiplierPlaceholder;
+    stimulus.scentLevel *= clamped;
+}
 
 struct WildlifeAgent {
     ActorId id = kInvalidActorId;

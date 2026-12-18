@@ -937,6 +937,28 @@ struct DinosaurSpec {
     DinosaurStatRange attackDamage{};        // Full 8-slot AttackDamage stat string from Dinosaurs.sss
     DinosaurStatRange fearPain{};            // Full 8-slot FearPain stat string from Dinosaurs.sss
     DinosaurStatRange angerPain{};           // Full 8-slot AngerPain stat string from Dinosaurs.sss
+    DinosaurStatRange fearAnyGun{};          // Dinosaurs.sss FearAnyGun
+    DinosaurStatRange fearTranqPistol{};     // Dinosaurs.sss FearTranqPistol
+    DinosaurStatRange fearShotgun{};         // Dinosaurs.sss FearShotgun
+    DinosaurStatRange fearSonicGun{};        // Dinosaurs.sss FearSonicGun
+    DinosaurStatRange fearElectronRod{};     // Dinosaurs.sss FearElectronRod
+    DinosaurStatRange fearTranqRifle{};      // Dinosaurs.sss FearTranqRifle
+    DinosaurStatRange fearShrinkRay{};       // Dinosaurs.sss FearShrinkRay
+    DinosaurStatRange fearFoamGun{};         // Dinosaurs.sss FearFoamGun
+    DinosaurStatRange fearRifle{};           // Dinosaurs.sss FearRifle
+    DinosaurStatRange fearStasisGun{};       // Dinosaurs.sss FearStasisGun
+    DinosaurStatRange fearRailGun{};         // Dinosaurs.sss FearRailGun
+    DinosaurStatRange angerAnyGun{};         // Dinosaurs.sss AngerAnyGun
+    DinosaurStatRange angerTranqPistol{};    // Dinosaurs.sss AngerTranqPistol
+    DinosaurStatRange angerShotgun{};        // Dinosaurs.sss AngerShotgun
+    DinosaurStatRange angerSonicGun{};       // Dinosaurs.sss AngerSonicGun
+    DinosaurStatRange angerElectronRod{};    // Dinosaurs.sss AngerElectronRod
+    DinosaurStatRange angerTranqRifle{};     // Dinosaurs.sss AngerTranqRifle
+    DinosaurStatRange angerShrinkRay{};      // Dinosaurs.sss AngerShrinkRay
+    DinosaurStatRange angerFoamGun{};        // Dinosaurs.sss AngerFoamGun
+    DinosaurStatRange angerRifle{};          // Dinosaurs.sss AngerRifle
+    DinosaurStatRange angerStasisGun{};      // Dinosaurs.sss AngerStasisGun
+    DinosaurStatRange angerRailGun{};        // Dinosaurs.sss AngerRailGun
     std::vector<std::string> angerReactions; // Dinosaurs.sss AngerReaction ("Action:Action")
     std::vector<std::string> waryReactions;  // Dinosaurs.sss WaryReaction ("Action:Action")
     std::vector<std::string> hungerReactions;// Dinosaurs.sss HungerReaction ("Action:Action")
@@ -959,6 +981,10 @@ struct DinosaurSpec {
     bool hasAttackTurnRate = false;
     float damageRange = 0.0f;                // DamageRange (meters) from Dinosaurs.sss
     bool hasDamageRange = false;
+    float deathDropSoundDelay = 0.0f;        // DeathDropSoundDelay (seconds) from Dinosaurs.sss
+    bool hasDeathDropSoundDelay = false;
+    float treeColDistance = 0.0f;            // TreeColDistance (meters) from Dinosaurs.sss
+    bool hasTreeColDistance = false;
     std::array<std::string, 3> skinGroups{};   // SkinGroup00..02 (note: base Dinosaur typo SkinGroup03 is ignored)
     std::array<std::string, 3> femaleSkins{};  // FemaleSkin00..02
     std::array<std::string, 3> corpseSkins{};  // CorpseSkin00..02
@@ -1168,6 +1194,45 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
         }
         if (const auto it = obj.fieldsLower.find("angerpain"); it != obj.fieldsLower.end()) {
             spec.angerPain = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        auto parseRangeField = [&](const char* key, DinosaurStatRange& dst) {
+            if (const auto it = obj.fieldsLower.find(key); it != obj.fieldsLower.end()) {
+                dst = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+            }
+        };
+        parseRangeField("fearanygun", spec.fearAnyGun);
+        parseRangeField("feartranqpistol", spec.fearTranqPistol);
+        parseRangeField("fearshotgun", spec.fearShotgun);
+        parseRangeField("fearsonicgun", spec.fearSonicGun);
+        parseRangeField("fearelectronrod", spec.fearElectronRod);
+        parseRangeField("feartranqrifle", spec.fearTranqRifle);
+        parseRangeField("fearshrinkray", spec.fearShrinkRay);
+        parseRangeField("fearfoamgun", spec.fearFoamGun);
+        parseRangeField("fearrifle", spec.fearRifle);
+        parseRangeField("fearstasisgun", spec.fearStasisGun);
+        parseRangeField("fearrailgun", spec.fearRailGun);
+        parseRangeField("angeranygun", spec.angerAnyGun);
+        parseRangeField("angertranqpistol", spec.angerTranqPistol);
+        parseRangeField("angershotgun", spec.angerShotgun);
+        parseRangeField("angersonicgun", spec.angerSonicGun);
+        parseRangeField("angerelectronrod", spec.angerElectronRod);
+        parseRangeField("angertranqrifle", spec.angerTranqRifle);
+        parseRangeField("angershrinkray", spec.angerShrinkRay);
+        parseRangeField("angerfoamgun", spec.angerFoamGun);
+        parseRangeField("angerrifle", spec.angerRifle);
+        parseRangeField("angerstasisgun", spec.angerStasisGun);
+        parseRangeField("angerrailgun", spec.angerRailGun);
+        if (const auto it = obj.fieldsLower.find("deathdropsounddelay"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.deathDropSoundDelay = static_cast<float>(*v);
+                spec.hasDeathDropSoundDelay = true;
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("treecoldistance"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.treeColDistance = static_cast<float>(*v);
+                spec.hasTreeColDistance = true;
+            }
         }
         if (const auto it = obj.fieldsLower.find("minhearingrange"); it != obj.fieldsLower.end()) {
             spec.minHearingRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));

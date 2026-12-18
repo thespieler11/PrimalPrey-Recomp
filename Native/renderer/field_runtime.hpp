@@ -899,6 +899,13 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         if (spec->hasDamageRange && std::isfinite(spec->damageRange) && spec->damageRange > 0.0f) {
             t.chargeContactRadius = spec->damageRange;
         }
+        if (spec->hasDeathDropSoundDelay && std::isfinite(spec->deathDropSoundDelay) &&
+            spec->deathDropSoundDelay >= 0.0f) {
+            t.deathDropSoundDelay = spec->deathDropSoundDelay;
+        }
+        if (spec->hasTreeColDistance && std::isfinite(spec->treeColDistance) && spec->treeColDistance >= 0.0f) {
+            t.treeColDistance = spec->treeColDistance;
+        }
         // Derived from Dinosaurs.sss 8-slot perception ranges (day/night, female/male min:max).
         if (spec->maxSightRange.valid) {
             const float interpSight = spec->maxSightRange.interpolate(clampedHour, spawn.sex, rf);
