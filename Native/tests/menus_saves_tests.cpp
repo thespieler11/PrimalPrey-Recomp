@@ -5021,6 +5021,63 @@ void testControllerPersistenceAndCatalogBoundaries() {
                     "cfg_preval: activeProfile preserved when config.cfg exceeds 1 MiB");
     }
 
+    // 2f) MenuController::lastStatusMessage() stays in sync with failures (no stale success text)
+    // and saveSettings() records a failed trace entry when config.cfg is a directory.
+    {
+        ScopedTempDir statusTmp("menu_status_sync");
+        const auto statusRoot = pp::profile::SandboxRoot::fromPath(statusTmp.dir);
+        pp::profile::SandboxProfileStore statusStore(statusRoot);
+        const CareerCatalog emptyCat =
+            CareerCatalog::build(pp::MissionScript{}, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+
+        ScreenFlowTrace trace;
+        MenuController ctrl(statusStore, emptyCat, nullptr, true);
+        ctrl.setFlowTrace(&trace);
+
+        pp::require(ctrl.createHunter("StatusHunter", true).ok &&
+                        ctrl.lastStatusMessage() == "Created hunter StatusHunter",
+                    "status_sync: initial createHunter sets success status");
+
+        const auto badCreate = ctrl.createHunter("   ", true);
+        pp::require(!badCreate.ok && ctrl.lastStatusMessage() == badCreate.error,
+                    "status_sync: createHunter failure updates lastStatusMessage");
+
+        const auto badSelect = ctrl.selectHunter("NoSuchHunter");
+        pp::require(!badSelect.ok && ctrl.lastStatusMessage() == badSelect.error,
+                    "status_sync: selectHunter failure updates lastStatusMessage");
+
+        const auto badConfirm = ctrl.confirmDeleteHunter();
+        pp::require(!badConfirm.ok && ctrl.lastStatusMessage() == badConfirm.error,
+                    "status_sync: confirmDeleteHunter failure updates lastStatusMessage");
+
+        const auto badContract = ctrl.selectContract("NoSuchMission");
+        pp::require(!badContract.ok && ctrl.lastStatusMessage() == badContract.error,
+                    "status_sync: selectContract failure updates lastStatusMessage");
+
+        const auto badPurchase = ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "NoSuchWeapon", false);
+        pp::require(!badPurchase.ok && ctrl.lastStatusMessage() == badPurchase.error,
+                    "status_sync: purchaseItemAndSave failure updates lastStatusMessage");
+
+        const auto badAction = ctrl.dispatchAction("nonexistent_action");
+        pp::require(!badAction.ok && ctrl.lastStatusMessage() == badAction.error,
+                    "status_sync: dispatchAction failure updates lastStatusMessage");
+
+        // Replace config.cfg with a directory and verify saveSettings records failure.
+        const auto cfgPath = statusRoot.resolveChild(pp::profile::kConfigFileName);
+        pp::require(statusRoot.removeFileIfExists(cfgPath), "status_sync: remove config.cfg");
+        std::filesystem::create_directory(cfgPath);
+        const std::size_t failsBeforeSaveSettings = trace.failureCount();
+        SettingsSnapshot snap;
+        snap.lastHunter = "StatusHunter";
+        ctrl.saveSettings(snap);
+        pp::require(trace.failureCount() == failsBeforeSaveSettings + 1u &&
+                        !ctrl.lastStatusMessage().empty() &&
+                        trace.entries().back().actionId == "save_settings" &&
+                        !trace.entries().back().ok &&
+                        ctrl.lastStatusMessage() == trace.entries().back().message,
+                    "status_sync: saveSettings failure updates lastStatusMessage and trace");
+    }
+
     // 3) Trophy/screen model audit checks: ASCII-only toLowerKey and PostHuntSummary row.id fallback.
     {
         pp::require(pp::ui::toLowerKey("T-ReX\xC0") == std::string("t-rex\xC0"),
