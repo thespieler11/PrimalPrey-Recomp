@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`2605`–`2608`) Verification & Parallel Synthetic Fixture/Review Jobs: `x64 Release` `77/77` Excluding `installed_assets` (REAL RENDERING & PARITY NOT VERIFIED; usage `94` to `94`)
+- **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2605` and `2607` (exit `0`), `Run.ps1 -Arch x64 -Action test -Num 2606` and `2608` (each `77/77` excluding `installed_assets`). No captures.
+- **Parallel `gemini-helium-medium` jobs:** `122200` (`field_runtime_tests.cpp` CPU synthetic triangle visible batch vertices `0`/`0.5`/`1s` repeated samples and rewind), `122203` (cache review, no defect), and `122332` (isolated fixture).
+- **Not verified / assumptions / next:** Real rendering and parity not verified. Assumption: synthetic fixture checks CPU only. Usage `94` to `94`. **Next:** validate pixel output with original synthetic geometry.
+
 ## 2026-12-18 (`2603`–`2604`) Verification & Parallel Field Bridge/Review Jobs: `x64 Release` `77/77` Excluding `installed_assets` (`19.28s`, incl. `field_runtime_synthetic`) (HARDWARE & ORIGINAL PARITY NOT VERIFIED; usage `94` to `94`)
 - **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2603` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2604` (`77/77` excluding `installed_assets`, `19.28s`, incl. `field_runtime_synthetic` requested vs simulated time live-style deterministic and frozen tests). No captures.
 - **Parallel `gemini-helium-medium` jobs:** `121744` (`field_bridge.hpp` counters, `field_runtime_tests.cpp`), `121747` (independent review), and `121849` (preserved timer behavior).
