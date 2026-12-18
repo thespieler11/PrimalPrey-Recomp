@@ -1,0 +1,192 @@
+#pragma once
+
+#include "app/display_timing.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace pp::app {
+
+// Portable display-mode & window-geometry helpers paired with Win32
+// enumeration and borderless-window placement helpers guarded by _WIN32.
+
+struct DisplayModeDesc {
+    int width = 0;
+    int height = 0;
+    int refreshHz = 60;
+    int bitsPerPixel = 32;
+
+    bool operator==(const DisplayModeDesc& other) const noexcept {
+        return width == other.width &&
+               height == other.height &&
+               refreshHz == other.refreshHz &&
+               bitsPerPixel == other.bitsPerPixel;
+    }
+};
+
+struct RectPx {
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+
+    int width() const noexcept { return right - left; }
+    int height() const noexcept { return bottom - top; }
+    bool valid() const noexcept { return width() > 0 && height() > 0; }
+};
+
+inline RectPx computeWindowRect(const DisplayConfig& config,
+                                const RectPx& monitorWorkArea,
+                                const RectPx& monitorBounds) noexcept {
+    if (config.mode == DisplayMode::BorderlessFullscreen ||
+        config.mode == DisplayMode::ExclusiveFullscreen) {
+        return monitorBounds;
+    }
+
+    const DisplayConfig clean = sanitizeDisplayConfig(config);
+    const int availW = monitorWorkArea.width() > 0 ? monitorWorkArea.width() : clean.width;
+    const int availH = monitorWorkArea.height() > 0 ? monitorWorkArea.height() : clean.height;
+    const int w = clean.width < availW ? clean.width : availW;
+    const int h = clean.height < availH ? clean.height : availH;
+    const int left = monitorWorkArea.left + (availW - w) / 2;
+    const int top = monitorWorkArea.top + (availH - h) / 2;
+    return RectPx{left, top, left + w, top + h};
+}
+
+inline std::vector<DisplayModeDesc> dedupeDisplayModes(std::vector<DisplayModeDesc> modes) {
+    modes.erase(
+        std::remove_if(modes.begin(), modes.end(), [](const DisplayModeDesc& m) {
+            return m.width <= 0 || m.height <= 0 || m.refreshHz <= 0 || m.bitsPerPixel < 16;
+        }),
+        modes.end());
+
+    std::sort(modes.begin(), modes.end(), [](const DisplayModeDesc& a, const DisplayModeDesc& b) {
+        if (a.width != b.width) return a.width < b.width;
+        if (a.height != b.height) return a.height < b.height;
+        if (a.refreshHz != b.refreshHz) return a.refreshHz < b.refreshHz;
+        return a.bitsPerPixel > b.bitsPerPixel;
+    });
+
+    std::vector<DisplayModeDesc> out;
+    out.reserve(modes.size());
+    for (const auto& m : modes) {
+        if (out.empty() ||
+            out.back().width != m.width ||
+            out.back().height != m.height ||
+            out.back().refreshHz != m.refreshHz) {
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
+inline bool chooseClosestDisplayMode(const std::vector<DisplayModeDesc>& modes,
+                                     int targetWidth,
+                                     int targetHeight,
+                                     int targetRefreshHz,
+                                     DisplayModeDesc& outBest) noexcept {
+    bool found = false;
+    std::int64_t bestScore = 0;
+
+    for (const auto& m : modes) {
+        if (m.width <= 0 || m.height <= 0 || m.refreshHz <= 0) {
+            continue;
+        }
+        const std::int64_t dw = static_cast<std::int64_t>(m.width) - targetWidth;
+        const std::int64_t dh = static_cast<std::int64_t>(m.height) - targetHeight;
+        const std::int64_t dr = static_cast<std::int64_t>(m.refreshHz) - targetRefreshHz;
+        // Strongly prioritize resolution match over refresh rate delta.
+        const std::int64_t score = (dw * dw + dh * dh) * 100 + (dr * dr);
+        if (!found || score < bestScore || (score == bestScore && m.refreshHz > outBest.refreshHz)) {
+            found = true;
+            bestScore = score;
+            outBest = m;
+        }
+    }
+    return found;
+}
+
+#ifdef _WIN32
+
+inline std::vector<DisplayModeDesc> enumerateDisplayModes(const wchar_t* deviceName = nullptr) {
+    std::vector<DisplayModeDesc> raw;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    for (DWORD i = 0; EnumDisplaySettingsW(deviceName, i, &dm) != FALSE; ++i) {
+        if (dm.dmPelsWidth == 0 || dm.dmPelsHeight == 0) {
+            continue;
+        }
+        DisplayModeDesc desc{};
+        desc.width = static_cast<int>(dm.dmPelsWidth);
+        desc.height = static_cast<int>(dm.dmPelsHeight);
+        desc.refreshHz = dm.dmDisplayFrequency > 0 ? static_cast<int>(dm.dmDisplayFrequency) : 60;
+        desc.bitsPerPixel = dm.dmBitsPerPel > 0 ? static_cast<int>(dm.dmBitsPerPel) : 32;
+        raw.push_back(desc);
+    }
+    return dedupeDisplayModes(std::move(raw));
+}
+
+inline bool queryMonitorRects(HWND hwnd, RectPx& outBounds, RectPx& outWorkArea) noexcept {
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+    if (!mon) {
+        return false;
+    }
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) {
+        return false;
+    }
+    outBounds = RectPx{mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom};
+    outWorkArea = RectPx{mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom};
+    return outBounds.valid() && outWorkArea.valid();
+}
+
+inline DWORD windowStyleForDisplayMode(DisplayMode mode) noexcept {
+    if (mode == DisplayMode::BorderlessFullscreen ||
+        mode == DisplayMode::ExclusiveFullscreen) {
+        return WS_POPUP | WS_VISIBLE;
+    }
+    return WS_OVERLAPPEDWINDOW | WS_VISIBLE;
+}
+
+inline bool applyWindowDisplayMode(HWND hwnd,
+                                   const DisplayConfig& config,
+                                   bool showWindow = false) noexcept {
+    if (!hwnd) {
+        return false;
+    }
+    RectPx bounds{};
+    RectPx work{};
+    if (!queryMonitorRects(hwnd, bounds, work)) {
+        return false;
+    }
+
+    const DisplayConfig clean = sanitizeDisplayConfig(config);
+    DWORD style = windowStyleForDisplayMode(clean.mode);
+    if (!showWindow) {
+        style &= ~static_cast<DWORD>(WS_VISIBLE);
+    }
+
+    const RectPx rect = computeWindowRect(clean, work, bounds);
+    SetLastError(0);
+    SetWindowLongPtrW(hwnd, GWL_STYLE, static_cast<LONG_PTR>(style));
+    const UINT flags = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED |
+                       (showWindow ? SWP_SHOWWINDOW : SWP_NOACTIVATE);
+    return SetWindowPos(hwnd, nullptr, rect.left, rect.top, rect.width(), rect.height(), flags) != FALSE;
+}
+
+#endif // _WIN32
+
+} // namespace pp::app

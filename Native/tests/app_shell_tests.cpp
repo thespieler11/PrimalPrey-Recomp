@@ -1,4 +1,6 @@
 #include "app/app_shell.hpp"
+#include "app/app_settings.hpp"
+#include "app/win32_display.hpp"
 #include "core/sss.hpp"
 
 #include <cmath>
@@ -21,7 +23,7 @@ void check(bool cond, const char* expr, int line) {
     }
 }
 
-bool near(double a, double b, double eps = 1e-4) {
+bool approxEq(double a, double b, double eps = 1e-4) {
     return std::fabs(a - b) <= eps;
 }
 
@@ -65,7 +67,7 @@ void testRouterLifecycleAndInvariants() {
     CHECK(router.startLoad() == TransitionResult::Ok);
     CHECK(router.state() == AppState::Loading);
     router.setLoadProgress(1.5f);
-    CHECK(near(router.loadProgress(), 1.0));
+    CHECK(approxEq(router.loadProgress(), 1.0));
     CHECK(router.failLoad("simulated IO error") == TransitionResult::Ok);
     CHECK(router.state() == AppState::ContractBriefing);
     CHECK(router.lastError() == "simulated IO error");
@@ -135,13 +137,13 @@ void testBindingsAndSensitivityControls() {
     raw.setKey(AppKey::W);
     raw.setKey(AppKey::D);
     auto snap = controls.update(raw, 1.0 / 60.0);
-    CHECK(near(std::hypot(snap.moveRight, snap.moveForward), 1.0, 1e-5));
+    CHECK(approxEq(std::hypot(snap.moveRight, snap.moveForward), 1.0, 1e-5));
     CHECK(snap.moveRight > 0.7f && snap.moveForward > 0.7f);
 
     raw.setKey(AppKey::A);
     snap = controls.update(raw, 1.0 / 60.0);
-    CHECK(near(snap.moveRight, 0.0));
-    CHECK(near(snap.moveForward, 1.0));
+    CHECK(approxEq(snap.moveRight, 0.0));
+    CHECK(approxEq(snap.moveForward, 1.0));
 
     // Invert-Y and scope-zoom sensitivity scaling.
     SensitivitySettings sens{};
@@ -157,14 +159,14 @@ void testBindingsAndSensitivityControls() {
     look.mouseDeltaX = 100.0f;
     look.mouseDeltaY = 50.0f;
     const auto unzoomed = controls.update(look, 1.0 / 60.0, true, 1.0f);
-    CHECK(near(unzoomed.lookYawDeltaRad, 10.0 * kDegToRad, 1e-5));
-    CHECK(near(unzoomed.lookPitchDeltaRad, -5.0 * kDegToRad, 1e-5));
+    CHECK(approxEq(unzoomed.lookYawDeltaRad, 10.0 * kDegToRad, 1e-5));
+    CHECK(approxEq(unzoomed.lookPitchDeltaRad, -5.0 * kDegToRad, 1e-5));
 
     look.setMouse(AppMouseBtn::Right, true);
     const auto zoomed = controls.update(look, 1.0 / 60.0, true, 0.5f);
     // 0.5 (scopeZoomSensMultiplier) * 0.5 (externalZoomScale) = 0.25x
-    CHECK(near(zoomed.lookYawDeltaRad, 2.5 * kDegToRad, 1e-5));
-    CHECK(near(zoomed.lookPitchDeltaRad, -1.25 * kDegToRad, 1e-5));
+    CHECK(approxEq(zoomed.lookYawDeltaRad, 2.5 * kDegToRad, 1e-5));
+    CHECK(approxEq(zoomed.lookPitchDeltaRad, -1.25 * kDegToRad, 1e-5));
 
     // Toggle sprint then toggle crouch -> crouch overrides sprint.
     RawFrameInput stance{};
@@ -206,7 +208,7 @@ void testBindingsAndSensitivityControls() {
     unfocused.setKey(AppKey::W, true);
     snap = controls.update(unfocused, 1.0 / 60.0);
     CHECK(snap.released);
-    CHECK(near(snap.moveForward, 0.0));
+    CHECK(approxEq(snap.moveForward, 0.0));
     CHECK(!controls.crouchLatched());
     CHECK(!controls.sprintLatched());
     // Persistent radar/weapon slot preferences survive focus loss.
@@ -227,7 +229,7 @@ void testDisplayAndHighRefreshClock() {
 
     CHECK(cfg.isBorderless());
     CHECK(cfg.isHighRefresh());
-    CHECK(near(cfg.aspectRatio(), 16.0 / 9.0, 1e-4));
+    CHECK(approxEq(cfg.aspectRatio(), 16.0 / 9.0, 1e-4));
     CHECK(cfg.horizontalFovDegrees() > 91.0f && cfg.horizontalFovDegrees() < 92.0f);
 
     const float z2 = zoomedVerticalFovDegrees(60.0f, 2.0f);
@@ -245,7 +247,7 @@ void testDisplayAndHighRefreshClock() {
     CHECK(bad.width == 320);
     CHECK(bad.height == 200);
     CHECK(bad.refreshHz == 24);
-    CHECK(near(bad.verticalFovDegrees, 120.0));
+    CHECK(approxEq(bad.verticalFovDegrees, 120.0));
     CHECK(bad.nearClip >= 0.01f);
     CHECK(bad.farClip > bad.nearClip);
 
@@ -268,13 +270,13 @@ void testDisplayAndHighRefreshClock() {
     SimulationClock hitchClock;
     const auto hitch = hitchClock.advance(2.5);
     CHECK(hitch.droppedTime);
-    CHECK(near(hitch.clampedDtSeconds, 0.1));
+    CHECK(approxEq(hitch.clampedDtSeconds, 0.1));
     CHECK(hitch.stepsToRun == 6);
 
     hitchClock.setPaused(true);
     const auto pausedRes = hitchClock.advance(0.5);
     CHECK(pausedRes.stepsToRun == 0);
-    CHECK(near(hitchClock.accumulatorSeconds(), 0.0));
+    CHECK(approxEq(hitchClock.accumulatorSeconds(), 0.0));
     hitchClock.setPaused(false);
     const auto resumeRes = hitchClock.advance(0.0);
     CHECK(resumeRes.stepsToRun == 0);
@@ -283,7 +285,7 @@ void testDisplayAndHighRefreshClock() {
     const float a0 = static_cast<float>(kPi - 0.1);
     const float a1 = static_cast<float>(-kPi + 0.1);
     const float mid = interpolateAngleRad(a0, a1, 0.5);
-    CHECK(near(std::fabs(mid), kPi, 1e-4));
+    CHECK(approxEq(std::fabs(mid), kPi, 1e-4));
 }
 
 void testAppShellIntegration() {
@@ -399,6 +401,147 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
 } // namespace
 
+void testAppSettingsRoundTripAndSanitization() {
+    using namespace pp::app;
+
+    AppShell shell;
+    DisplayConfig cfg{};
+    cfg.width = 1920;
+    cfg.height = 1080;
+    cfg.refreshHz = 144;
+    cfg.mode = DisplayMode::Windowed;
+    cfg.vsync = false;
+    cfg.verticalFovDegrees = 75.0f;
+    cfg.nearClip = 0.25f;
+    cfg.farClip = 2000.0f;
+    cfg.aspectOverride = 1.777778f;
+    shell.setDisplay(cfg);
+
+    SensitivitySettings sens{};
+    sens.mouseYawDegPerCount = 0.12f;
+    sens.mousePitchDegPerCount = 0.10f;
+    sens.invertMouseY = true;
+    sens.invertStickY = true;
+    sens.stickYawDegPerSec = 240.0f;
+    sens.stickPitchDegPerSec = 150.0f;
+    sens.moveDeadzone = 0.15f;
+    sens.lookDeadzone = 0.12f;
+    sens.scopeZoomSensMultiplier = 0.35f;
+    sens.toggleCrouch = true;
+    sens.toggleSprint = true;
+    sens.autoReload = false;
+    shell.controls().setSettings(sens);
+
+    shell.controls().bindings().bindKey(AppAction::Reload, AppKey::F, false);
+    shell.controls().bindings().bindMouse(AppAction::PrimaryFire, AppMouseBtn::Left);
+    shell.controls().bindings().bindPad(AppAction::Crouch, AppPadBtn::R3);
+
+    const AppSettings captured = captureSettings(shell);
+    const std::string text = serializeAppSettings(captured);
+    CHECK(text.find("cl_fov=75.000000") != std::string::npos);
+    CHECK(text.find("game_autoreload=false") != std::string::npos);
+    CHECK(text.find("Reload=F,None,None,West") != std::string::npos);
+
+    AppSettings loaded{};
+    const auto parseRes = parseAppSettings(text, loaded);
+    CHECK(parseRes.ok);
+    CHECK(parseRes.malformedLines == 0);
+    CHECK(parseRes.ignoredKeys == 0);
+    CHECK(parseRes.appliedKeys > 20);
+
+    AppShell restored;
+    applySettings(restored, loaded);
+    CHECK(restored.display().width == 1920);
+    CHECK(restored.display().height == 1080);
+    CHECK(restored.display().refreshHz == 144);
+    CHECK(restored.display().mode == DisplayMode::Windowed);
+    CHECK(!restored.display().vsync);
+    CHECK(approxEq(restored.display().verticalFovDegrees, 75.0));
+    CHECK(approxEq(restored.controls().settings().mouseYawDegPerCount, 0.12));
+    CHECK(restored.controls().settings().invertMouseY);
+    CHECK(restored.controls().settings().toggleCrouch);
+    CHECK(!restored.controls().settings().autoReload);
+    CHECK(restored.controls().bindings().get(AppAction::Reload).primaryKey == AppKey::F);
+    CHECK(restored.controls().bindings().get(AppAction::Crouch).pad == AppPadBtn::R3);
+
+    // Corrupted / out-of-range values should sanitize cleanly and count malformed/ignored lines.
+    const std::string badText =
+        "# comment\n"
+        "not_a_kv_line\n"
+        "[display]\n"
+        "width=10\n"
+        "height=99999\n"
+        "refreshHz=999\n"
+        "cl_fov=200\n"
+        "unknown_key=123\n"
+        "[sensitivity]\n"
+        "mouseYawDegPerCount=99.0\n"
+        "moveDeadzone=0.99\n"
+        "[bindings]\n"
+        "Pause=BogusKey,None,None,None\n";
+    AppSettings sanitized{};
+    const auto badRes = parseAppSettings(badText, sanitized);
+    CHECK(badRes.ok);
+    CHECK(badRes.malformedLines == 1);
+    CHECK(badRes.ignoredKeys == 2);
+    CHECK(sanitized.display.width == 320);
+    CHECK(sanitized.display.height == 16384);
+    CHECK(sanitized.display.refreshHz == 500);
+    CHECK(approxEq(sanitized.display.verticalFovDegrees, 120.0));
+    CHECK(approxEq(sanitized.sensitivity.mouseYawDegPerCount, 2.0));
+    CHECK(approxEq(sanitized.sensitivity.moveDeadzone, 0.75));
+    CHECK(sanitized.bindings[static_cast<std::size_t>(AppAction::Pause)].primaryKey == AppKey::Escape);
+}
+
+void testWin32DisplayHelpers() {
+    using namespace pp::app;
+
+    const RectPx bounds{0, 0, 1920, 1080};
+    const RectPx work{0, 0, 1920, 1040};
+
+    DisplayConfig borderless{};
+    borderless.mode = DisplayMode::BorderlessFullscreen;
+    borderless.width = 1280;
+    borderless.height = 720;
+    const RectPx bRect = computeWindowRect(borderless, work, bounds);
+    CHECK(bRect.left == 0 && bRect.top == 0 && bRect.width() == 1920 && bRect.height() == 1080);
+
+    DisplayConfig windowed{};
+    windowed.mode = DisplayMode::Windowed;
+    windowed.width = 1280;
+    windowed.height = 720;
+    const RectPx wRect = computeWindowRect(windowed, work, bounds);
+    CHECK(wRect.width() == 1280 && wRect.height() == 720);
+    CHECK(wRect.left == 320 && wRect.top == 160);
+
+    DisplayConfig oversized{};
+    oversized.mode = DisplayMode::Windowed;
+    oversized.width = 3840;
+    oversized.height = 2160;
+    const RectPx oRect = computeWindowRect(oversized, work, bounds);
+    CHECK(oRect.width() == 1920 && oRect.height() == 1040);
+
+    const std::vector<DisplayModeDesc> rawModes{
+        {1920, 1080, 60, 16},
+        {1920, 1080, 60, 32},
+        {1920, 1080, 144, 32},
+        {1280, 720, 120, 32},
+        {0, 720, 60, 32},
+        {1920, 1080, 60, 8},
+    };
+    const auto modes = dedupeDisplayModes(rawModes);
+    CHECK(modes.size() == 3);
+    CHECK(modes[0].width == 1280 && modes[0].refreshHz == 120);
+    CHECK(modes[1].width == 1920 && modes[1].refreshHz == 60 && modes[1].bitsPerPixel == 32);
+    CHECK(modes[2].width == 1920 && modes[2].refreshHz == 144);
+
+    DisplayModeDesc best{};
+    CHECK(chooseClosestDisplayMode(modes, 1920, 1080, 120, best));
+    CHECK(best.width == 1920 && best.height == 1080 && best.refreshHz == 144);
+
+    CHECK(!chooseClosestDisplayMode({}, 1920, 1080, 60, best));
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
         testCorpusMissionFlow(argv[2]);
@@ -407,6 +550,8 @@ int main(int argc, char** argv) {
         testBindingsAndSensitivityControls();
         testDisplayAndHighRefreshClock();
         testAppShellIntegration();
+        testAppSettingsRoundTripAndSanitization();
+        testWin32DisplayHelpers();
     }
 
     if (gFailures != 0) {
