@@ -4813,6 +4813,187 @@ void testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(WarpHarness& harne
         submitter.reset();
         BR_REQUIRE(submitter.drawBoundarySkybox(prodTarget, frontParams) == E_UNEXPECTED);
     }
+
+    // 7. UV orientation coverage across all 5 faces using synthetic asymmetric 8x8 quadrant
+    //    textures (four distinct 4x4 texel quadrants per face: TL, TR, BL, BR) so any U/V flip,
+    //    90/180/270-degree rotation, or transpose fails immediately.
+    {
+        auto createQuadrantRgba8Texture = [](ID3D11Device* device,
+                                             const std::array<Rgb8, 4u>& quadrants,
+                                             const char* label) -> SyntheticSolidTexture {
+            constexpr std::uint32_t kQuadTexSize = 8u;
+            constexpr std::uint32_t kQuadHalf = kQuadTexSize / 2u;
+            SyntheticSolidTexture out{};
+            std::array<std::uint8_t, kQuadTexSize * kQuadTexSize * 4u> pixels{};
+            for (std::uint32_t y = 0u; y < kQuadTexSize; ++y) {
+                for (std::uint32_t x = 0u; x < kQuadTexSize; ++x) {
+                    const std::size_t qIdx = (y < kQuadHalf ? 0u : 2u) + (x < kQuadHalf ? 0u : 1u);
+                    const std::size_t off = (static_cast<std::size_t>(y) * kQuadTexSize + x) * 4u;
+                    pixels[off + 0u] = quadrants[qIdx][0];
+                    pixels[off + 1u] = quadrants[qIdx][1];
+                    pixels[off + 2u] = quadrants[qIdx][2];
+                    pixels[off + 3u] = 255u;
+                }
+            }
+
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = kQuadTexSize;
+            desc.Height = kQuadTexSize;
+            desc.MipLevels = 1u;
+            desc.ArraySize = 1u;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1u;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SUBRESOURCE_DATA init{};
+            init.pSysMem = pixels.data();
+            init.SysMemPitch = kQuadTexSize * 4u;
+            BR_REQUIRE_HR(device->CreateTexture2D(&desc, &init, out.texture.put()), label);
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = desc.Format;
+            srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Texture2D.MipLevels = 1u;
+            BR_REQUIRE_HR(device->CreateShaderResourceView(out.texture.get(), &srvDesc, out.srv.put()), label);
+            return out;
+        };
+
+        // High-separation palette (>= 95 max-channel diff among all 6 colors, solidFogRgb,
+        // solidZenithRgb, and kClearRgb), permuted across faces in stock load order.
+        constexpr std::array<Rgb8, 6u> kQuadPalette{{
+            {235u, 35u, 35u},   // 0: red
+            {35u, 225u, 45u},   // 1: green
+            {45u, 65u, 235u},   // 2: blue
+            {245u, 225u, 30u},  // 3: yellow
+            {240u, 240u, 240u}, // 4: white
+            {35u, 35u, 35u},    // 5: charcoal
+        }};
+        constexpr std::array<std::array<Rgb8, 4u>, pp::kSkyFaceCount> kFaceQuadrants{{
+            {{kQuadPalette[0], kQuadPalette[1], kQuadPalette[2], kQuadPalette[3]}}, // [0] Front (+Z)
+            {{kQuadPalette[1], kQuadPalette[2], kQuadPalette[3], kQuadPalette[4]}}, // [1] Left  (-X)
+            {{kQuadPalette[2], kQuadPalette[3], kQuadPalette[4], kQuadPalette[5]}}, // [2] Back  (-Z)
+            {{kQuadPalette[3], kQuadPalette[4], kQuadPalette[5], kQuadPalette[0]}}, // [3] Right (+X)
+            {{kQuadPalette[4], kQuadPalette[5], kQuadPalette[0], kQuadPalette[1]}}, // [4] Top   (+Y)
+        }};
+
+        std::array<SyntheticSolidTexture, pp::kSkyFaceCount> quadFaceTextures{};
+        std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> quadFaceSrvs{};
+        for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
+            quadFaceTextures[i] = createQuadrantRgba8Texture(
+                harness.device(), kFaceQuadrants[i], "CreateTexture2D/SRV(skybox quadrant face)");
+            quadFaceSrvs[i] = quadFaceTextures[i].srv.get();
+        }
+
+        auto verifyQuadrantSample = [&](const FrameReadback& frame,
+                                        const pp::SkyCameraBasis& basis,
+                                        pp::SkyUvBounds uvBounds,
+                                        std::uint32_t px,
+                                        std::uint32_t py,
+                                        pp::SkyFace expectedFace,
+                                        std::size_t expectedQuad,
+                                        const std::string& label) {
+            const std::size_t faceIdx = pp::skyFaceIndex(expectedFace);
+            const std::optional<pp::SkyVec3> ray = pp::computeSkyViewRay(
+                basis,
+                halfPiF,
+                aspect,
+                (static_cast<float>(px) + 0.5f) / static_cast<float>(kWidth),
+                (static_cast<float>(py) + 0.5f) / static_cast<float>(kHeight));
+            BR_REQUIRE(ray.has_value());
+            const pp::SkyDirectionSample mapped =
+                pp::mapDirectionToSkyFace(*ray, pp::SkyBottomPolicy::RejectOpenBottom, uvBounds);
+            BR_REQUIRE(mapped.valid && !mapped.hitOpenBottom);
+            BR_REQUIRE(mapped.face == expectedFace);
+            const std::size_t mappedQuad = (mapped.v < 0.5f ? 0u : 2u) + (mapped.u < 0.5f ? 0u : 1u);
+            BR_REQUIRE(mappedQuad == expectedQuad);
+
+            const Rgba8 actual = frame.pixel(px, py);
+            BR_EXPECT_RGB(actual, kFaceQuadrants[faceIdx][expectedQuad], 2, label);
+            BR_REQUIRE(actual[3] == 255u);
+            for (std::size_t otherQ = 0u; otherQ < 4u; ++otherQ) {
+                if (otherQ != expectedQuad) {
+                    BR_REQUIRE(maxRgbChannelDiff(actual, kFaceQuadrants[faceIdx][otherQ]) >= 80);
+                }
+            }
+            BR_REQUIRE(maxRgbChannelDiff(actual, solidFogRgb) >= 80);
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(px, py) == 0.5f);
+            }
+        };
+
+        // 7a. Direct heading checks on all 5 faces: side faces sample TL and TR above horizon
+        //     (catching all 7 non-identity D4 flips/rotations/transposes because BL/BR differ)
+        //     and keep below-horizon pixels suppressed to fog; Top samples all 4 quadrants.
+        for (const HeadingCase& hc : headings) {
+            const pp::SkyCameraBasis basis = makeBasis(hc.lookDir, hc.upHint);
+            harness.clearWithDepth(kClearColor, 0.5f);
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &policy;
+            target.cameraXZ = deepCam;
+            BR_REQUIRE_HR(
+                harness.drawBoundarySkybox(target, makeSkyboxParams(basis, quadFaceSrvs)),
+                (std::string("skybox quadrant orientation ") + hc.name).c_str());
+
+            const FrameReadback frame = harness.readback();
+            verifyQuadrantSample(frame, basis, pp::kSkyUvUnit, 64u, 64u, hc.face, 0u,
+                                 std::string("skybox quadrant ") + hc.name + " TL");
+            verifyQuadrantSample(frame, basis, pp::kSkyUvUnit, 192u, 64u, hc.face, 1u,
+                                 std::string("skybox quadrant ") + hc.name + " TR");
+            if (hc.isHorizontal) {
+                for (std::uint32_t px : std::array<std::uint32_t, 2>{{64u, 192u}}) {
+                    const Rgba8 below = frame.pixel(px, 192u);
+                    BR_EXPECT_RGB(below, solidFogRgb, 2,
+                                  std::string("skybox quadrant ") + hc.name +
+                                      " below-horizon fog px=" + std::to_string(px));
+                    BR_REQUIRE(below[3] == 255u);
+                }
+            } else {
+                verifyQuadrantSample(frame, basis, pp::kSkyUvUnit, 64u, 192u, hc.face, 2u,
+                                     std::string("skybox quadrant ") + hc.name + " BL");
+                verifyQuadrantSample(frame, basis, pp::kSkyUvUnit, 192u, 192u, hc.face, 3u,
+                                     std::string("skybox quadrant ") + hc.name + " BR");
+            }
+        }
+
+        // 7b. Cross-seam orientation with stock UV inset: Front TR meets Right TL across the
+        //     (+X, +Z) vertical seam, and Top BL/BR meets Front TL/TR across the (+Y, +Z) top seam.
+        {
+            const pp::SkyCameraBasis diagBasis = makeBasis({1.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+            harness.clearWithDepth(kClearColor, 0.5f);
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &policy;
+            target.cameraXZ = deepCam;
+            BR_REQUIRE_HR(
+                harness.drawBoundarySkybox(
+                    target, makeSkyboxParams(diagBasis, quadFaceSrvs, 0.08f, pp::kStockSkyUvInset)),
+                "skybox quadrant seam Front-Right");
+            const FrameReadback frame = harness.readback();
+            verifyQuadrantSample(frame, diagBasis, pp::kStockSkyUvInset, 48u, 64u,
+                                 pp::SkyFace::Front, 1u, "skybox seam (+X,+Z) left shows Front TR");
+            verifyQuadrantSample(frame, diagBasis, pp::kStockSkyUvInset, 208u, 64u,
+                                 pp::SkyFace::Right, 0u, "skybox seam (+X,+Z) right shows Right TL");
+        }
+        {
+            const pp::SkyCameraBasis pitchUpBasis = makeBasis({0.f, 1.f, 1.f}, {0.f, 1.f, 0.f});
+            harness.clearWithDepth(kClearColor, 0.5f);
+            pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+            target.boundaryFog = &policy;
+            target.cameraXZ = deepCam;
+            BR_REQUIRE_HR(
+                harness.drawBoundarySkybox(
+                    target, makeSkyboxParams(pitchUpBasis, quadFaceSrvs, 0.08f, pp::kStockSkyUvInset)),
+                "skybox quadrant seam Top-Front");
+            const FrameReadback frame = harness.readback();
+            verifyQuadrantSample(frame, pitchUpBasis, pp::kStockSkyUvInset, 64u, 48u,
+                                 pp::SkyFace::Top, 2u, "skybox seam (+Y,+Z) upper-left shows Top BL");
+            verifyQuadrantSample(frame, pitchUpBasis, pp::kStockSkyUvInset, 192u, 48u,
+                                 pp::SkyFace::Top, 3u, "skybox seam (+Y,+Z) upper-right shows Top BR");
+            verifyQuadrantSample(frame, pitchUpBasis, pp::kStockSkyUvInset, 64u, 208u,
+                                 pp::SkyFace::Front, 0u, "skybox seam (+Y,+Z) lower-left shows Front TL");
+            verifyQuadrantSample(frame, pitchUpBasis, pp::kStockSkyUvInset, 192u, 208u,
+                                 pp::SkyFace::Front, 1u, "skybox seam (+Y,+Z) lower-right shows Front TR");
+        }
+    }
 }
 
 struct SyntheticBinaryBuilder {

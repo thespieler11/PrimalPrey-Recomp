@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Synthetic Five-Face Quadrant & Top-Front Seam Checks (`2400`–`2402`): `x64` Build (`2400`), CTest (`2401`, `64/64` `-E installed_assets`, WARP `28/28`), RTX 5090 `boundary_render_synthetic` (`2402`, `28/28`, locks released) (TEST ONLY; NO PRODUCTION EDITS OR LIVE PARITY; usage `93%`)
+- **Code & Scope (`Native/tests/boundary_render_tests.cpp`):** Generic D3D11 viewer synthetic test coverage only—five-face quadrant and top-front seam checks; no production edits, game data, recreation, or launches.
+- **Verified by Dispatcher (Guarded `x64 Release`, all released):** `Run.ps1 -Arch x64 -Action build -Num 2400`, `test` `2401` (`64/64` excluding `installed_assets`, WARP `28/28`), and `PP_TEST_HARDWARE=1` `test` `2402` `-Only boundary_render_synthetic` (RTX 5090, `28/28`).
+- **Limits / Not Verified / Next Step:** Test-only synthetic D3D11 viewer checks; no production edits, no live parity, no game data/recreation, and no launches; usage `93%`. **Next:** attended viewer check.
+
 ## 2026-12-18 Viewer Window Focus/Close Guards & Failed-Present Cleanup (`2395`–`2398`): `x64` Build/Test (`2395`–`2396` & `2397`–`2398`, 64/64 `-E installed_assets`, locks released) (SYNTHETIC ONLY; LIVE WINDOWS FOCUS & CLOSE UNVERIFIED; usage `93%`)
 - **Code & Scope (`Native/renderer/fly_window.hpp`, `Native/tests/free_fly_tests.cpp`):** Generic viewer engineering—foreground restore and close guards, cleanup on failed `Present`, and new restore predicate tests.
 - **Verified by Dispatcher (`x64 Release`, locks released):** `Run.ps1 -Arch x64 -Action build -Num 2395` and `test` `2396` (`64/64` excluding `installed_assets`), then `build` `2397` and `test` `2398` with new restore predicate tests (`64/64` excluding `installed_assets`).
