@@ -95,15 +95,46 @@ inline constexpr std::uint32_t playerCollisionMaskFromGroundReject(GroundRejectR
     }
 }
 
+// SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision classification priority:
+//   0x10 (static actor), 0x02 (tree pixel), 0x01 (tree),
+//   0x100 (terrain; byte [col+0x8d] != 0 pushes "screens.scr:outofbounds" for 5000 ms),
+//   0x400 (water), 0x20 (another actor).
+enum class PlayerCollisionKind : std::uint8_t {
+    None = 0u,
+    StaticActor = 1u,
+    TreePixel = 2u,
+    Tree = 3u,
+    Terrain = 4u,
+    Water = 5u,
+    OtherActor = 6u,
+};
+
+inline constexpr PlayerCollisionKind classifyPlayerCollision(std::uint32_t flags) noexcept {
+    if ((flags & kPlayerCollideStaticActor) != 0u) return PlayerCollisionKind::StaticActor;
+    if ((flags & kPlayerCollideTreePixel) != 0u) return PlayerCollisionKind::TreePixel;
+    if ((flags & kPlayerCollideTree) != 0u) return PlayerCollisionKind::Tree;
+    if ((flags & kPlayerCollideTerrain) != 0u) return PlayerCollisionKind::Terrain;
+    if ((flags & kPlayerCollideWater) != 0u) return PlayerCollisionKind::Water;
+    if ((flags & kPlayerCollideActor) != 0u) return PlayerCollisionKind::OtherActor;
+    return PlayerCollisionKind::None;
+}
+
 // Matches SPlayer::vtable[26] (0x004B6B83..0x004B6BE1): triggers "screens.scr:outofbounds"
-// for 5000 ms when bit 0x100 (terrain) is set, byte [collisionInfo+0x8d] != 0, and the
-// message is not already active.
+// for 5000 ms when terrain (0x100) wins priority classification, byte [collisionInfo+0x8d] != 0,
+// and the message is not already active.
+inline constexpr bool shouldShowOutOfBoundsMessage(std::uint32_t collisionFlags,
+                                                   bool outOfBoundsByte,
+                                                   bool messageSuppressed) noexcept {
+    return classifyPlayerCollision(collisionFlags) == PlayerCollisionKind::Terrain &&
+           outOfBoundsByte &&
+           !messageSuppressed;
+}
+
 inline constexpr bool shouldTriggerOutOfBoundsMessage(std::uint32_t collisionFlags,
                                                       bool terrainOutOfBoundsFlag,
                                                       bool messageAlreadyShowing) noexcept {
-    return (collisionFlags & kPlayerCollideTerrain) != 0u &&
-           terrainOutOfBoundsFlag &&
-           !messageAlreadyShowing;
+    return shouldShowOutOfBoundsMessage(
+        collisionFlags, terrainOutOfBoundsFlag, messageAlreadyShowing);
 }
 
 struct GroundSample {

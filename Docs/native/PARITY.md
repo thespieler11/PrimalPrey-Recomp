@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SPlayer`[26] collision classifier & OOB priority gate into `zone_walk.hpp`; deduplicate `SDinosaur`[42] timer)
+- **Wired / cleaned up:**
+  - `Native/core/ground_walk.hpp`: moved `PlayerCollisionKind`, `classifyPlayerCollision`, and `shouldShowOutOfBoundsMessage` (`SPlayer::vtable[26]`, `0x004B6AED`, `vt=0x005C43A0`) next to `kPlayerCollide*` / `kPlayerOutOfBoundsMessage*`, and delegated `shouldTriggerOutOfBoundsMessage` to `shouldShowOutOfBoundsMessage` so higher-priority flags (`0x10`, `0x02`, `0x01`) suppress terrain (`0x100`) out-of-bounds dialogs.
+  - `Native/core/field_session.hpp`: removed the duplicate definitions (inherited via `#include "core/ground_walk.hpp"`).
+  - `Native/core/zone_walk.hpp`: added `ZoneWalkFrame::collisionKind`, populated it via `classifyPlayerCollision(frame.collisionFlags)` in `ZoneWalkSession::makeFrame`, and switched `ZoneWalkSession::applyOutOfBoundsMessage` to `shouldShowOutOfBoundsMessage`.
+  - `Native/core/wildlife.hpp`: removed the duplicate `stepDinosaurPulseTimer` (`DinosaurPulseTimerState` / `DinosaurPulseStepResult` / `kDinosaurPulse*`); `SDinosaur::vtable[42]` (`0x0044F08A`) is implemented canonically via `DinosaurCallTimerState` / `stepDinosaurCallTimer` (already wired into `stepWildlifeAgent`).
+  - `Native/tests/field_runtime_tests.cpp`: updated block 35 to test canonical `stepDinosaurCallTimer`, and extended block 36 to verify `shouldShowOutOfBoundsMessage` / `shouldTriggerOutOfBoundsMessage` priority suppression.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[26]` (`0x004B6AED..0x004B6C39`): priority chain `0x10`, `0x02`, `0x01`, `0x100` (with `[col+0x8d] != 0` pushing `"screens.scr:outofbounds"` for `5000 ms` at `0x004B6BD0..0x004B6BE1`), `0x400`, `0x20`.
+  - `SDinosaur::vtable[42]` (`0x0044F08A`): canonical call/jitter timer (`stepDinosaurCallTimer`).
+- **Still pending (placeholders):** wiring `FieldSessionStepResult::hurtFlash` into the renderer/HUD post-process flash overlay, live audio playback voice handle for `SPlayer::vtable[36]` `isPlaying()` check, per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Add `SPlayer`[26] collision classifier & OOB dialog gate, and `SDWStasis`[1] owner flag helper)
 - **Added:**
   - `Native/core/field_session.hpp`: `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`) `PlayerCollisionKind`, `classifyPlayerCollision` (matching exact exe priority order), and `shouldShowOutOfBoundsMessage`, reusing `kPlayerCollide*`, `kPlayerOutOfBoundsMessageKey`, and `kPlayerOutOfBoundsMessageDurationMs` from `Native/core/ground_walk.hpp`.

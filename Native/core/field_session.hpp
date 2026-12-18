@@ -81,38 +81,9 @@ inline constexpr std::uint32_t kPlayerDeathSoundSlotSecondary = 9u;
 inline constexpr std::uint32_t kPlayerDeathSoundSlotPrimary = 10u;
 inline constexpr std::uint32_t kPlayerHurtSoundSlotMin = 11u;
 inline constexpr std::uint32_t kPlayerHurtSoundSlotCount = 3u;
-// SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision classification priority
-// (reuses kPlayerCollide* / kPlayerOutOfBoundsMessage* from core/ground_walk.hpp):
-//   0x10 (static actor), 0x02 (tree pixel), 0x01 (tree),
-//   0x100 (terrain; byte [col+0x8d] != 0 pushes "screens.scr:outofbounds" for 5000 ms),
-//   0x400 (water), 0x20 (another actor).
-enum class PlayerCollisionKind : std::uint8_t {
-    None = 0u,
-    StaticActor = 1u,
-    TreePixel = 2u,
-    Tree = 3u,
-    Terrain = 4u,
-    Water = 5u,
-    OtherActor = 6u,
-};
-
-inline constexpr PlayerCollisionKind classifyPlayerCollision(std::uint32_t flags) noexcept {
-    if ((flags & kPlayerCollideStaticActor) != 0u) return PlayerCollisionKind::StaticActor;
-    if ((flags & kPlayerCollideTreePixel) != 0u) return PlayerCollisionKind::TreePixel;
-    if ((flags & kPlayerCollideTree) != 0u) return PlayerCollisionKind::Tree;
-    if ((flags & kPlayerCollideTerrain) != 0u) return PlayerCollisionKind::Terrain;
-    if ((flags & kPlayerCollideWater) != 0u) return PlayerCollisionKind::Water;
-    if ((flags & kPlayerCollideActor) != 0u) return PlayerCollisionKind::OtherActor;
-    return PlayerCollisionKind::None;
-}
-
-inline constexpr bool shouldShowOutOfBoundsMessage(std::uint32_t collisionFlags,
-                                                   bool outOfBoundsByte,
-                                                   bool messageSuppressed) noexcept {
-    return classifyPlayerCollision(collisionFlags) == PlayerCollisionKind::Terrain &&
-           outOfBoundsByte &&
-           !messageSuppressed;
-}
+// SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision classification helpers
+// (PlayerCollisionKind, classifyPlayerCollision, shouldShowOutOfBoundsMessage) live in
+// core/ground_walk.hpp alongside kPlayerCollide* and kPlayerOutOfBoundsMessage*.
 // SPlayer::vtable[37] (0x004B6754..0x004B677E) screen flash args pushed right-to-left:
 //   (1.125f, 1.0f, 0.0f, 0.0f, 0.8f) -> (scale/duration, R, G, B, A).
 inline constexpr float kPlayerHurtFlashArg0 = 1.125f;

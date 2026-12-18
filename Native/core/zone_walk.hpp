@@ -152,9 +152,10 @@ struct ZoneWalkFrame {
     std::uint32_t terrainFace = kInvalidZoneFace;
     bool blockedByBoundary = false;
     GroundRejectReason rejectReason = GroundRejectReason::None;
-    // SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision bitmask and
+    // SPlayer::vtable[26] (0x004B6AED, vt=0x005C43A0) collision bitmask, priority kind, and
     // "screens.scr:outofbounds" (5000 ms) warning emitted on terrain boundary contact.
     std::uint32_t collisionFlags = 0u;
+    PlayerCollisionKind collisionKind = PlayerCollisionKind::None;
     bool outOfBoundsMessage = false;
     std::uint32_t outOfBoundsMessageDurationMs = 0u;
     const char* outOfBoundsMessageKey = nullptr;
@@ -1455,7 +1456,7 @@ private:
                 std::max(0.0f, outOfBoundsMessageRemainingSeconds_ - dtSeconds);
         }
         const bool alreadyShowing = outOfBoundsMessageRemainingSeconds_ > 0.0f;
-        if (shouldTriggerOutOfBoundsMessage(frame.collisionFlags, frame.blockedByBoundary, alreadyShowing)) {
+        if (shouldShowOutOfBoundsMessage(frame.collisionFlags, frame.blockedByBoundary, alreadyShowing)) {
             frame.outOfBoundsMessage = true;
             frame.outOfBoundsMessageDurationMs = kPlayerOutOfBoundsMessageDurationMs;
             frame.outOfBoundsMessageKey = kPlayerOutOfBoundsMessageKey;
@@ -1494,6 +1495,7 @@ private:
                                  ? GroundRejectReason::OutOfBounds
                                  : walkOut.step.rejectReason;
         frame.collisionFlags = playerCollisionMaskFromGroundReject(frame.rejectReason);
+        frame.collisionKind = classifyPlayerCollision(frame.collisionFlags);
         return frame;
     }
 

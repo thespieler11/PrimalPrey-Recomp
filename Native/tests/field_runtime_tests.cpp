@@ -3567,35 +3567,36 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(deathSlots[0] == pp::kPlayerDeathSoundSlotPrimary);
         FR_REQUIRE(deathSlots[1] == pp::kPlayerDeathSoundSlotSecondary);
 
-        pp::DinosaurPulseTimerState pulse{};
-        pulse.active = false;
-        pulse.intervalRemainingMs = 50;
-        pulse.durationRemainingMs = 100;
-        pulse.intensityScale = 2.0f;
-        pulse.minIntervalMs = 200;
-        pulse.maxIntervalMs = 600;
-        const auto inactiveOut = pp::stepDinosaurPulseTimer(pulse, 0.1f, 3.0f, 0.5f, 0.0);
-        FR_REQUIRE(!inactiveOut.triggered);
-        FR_REQUIRE(pulse.intervalRemainingMs == 50);
+        pp::DinosaurCallTimerState call{};
+        call.active = false;
+        call.nextCallMs = 50;
+        call.remainingMs = 100;
+        call.baseCallScale = 2.0f;
+        call.minIntervalMs = 200;
+        call.maxIntervalMs = 600;
+        const auto inactiveOut = pp::stepDinosaurCallTimer(call, 0.1f, 3.0f, 0.0, 0.5);
+        FR_REQUIRE(!inactiveOut.emittedCall);
+        FR_REQUIRE(call.nextCallMs == 50);
 
-        pulse.active = true;
-        const auto waitOut = pp::stepDinosaurPulseTimer(pulse, 0.02f, 3.0f, 0.5f, 0.0);
-        FR_REQUIRE(!waitOut.triggered);
-        FR_REQUIRE(pulse.intervalRemainingMs == 30);
-        FR_REQUIRE(pulse.durationRemainingMs == 80);
+        call.active = true;
+        const auto waitOut = pp::stepDinosaurCallTimer(call, 0.02f, 3.0f, 0.0, 0.5);
+        FR_REQUIRE(!waitOut.emittedCall);
+        FR_REQUIRE(call.nextCallMs == 30);
+        FR_REQUIRE(call.remainingMs == 80);
 
-        // Triggers on interval <= 0 with jitterUnit01 = 1.0 -> 3.0 * 2.0 * 1.2 = 7.2,
-        // and resets interval to 200 + int(0.5 * 400) = 400 ms.
-        const auto trigOut = pp::stepDinosaurPulseTimer(pulse, 0.05f, 3.0f, 0.5f, 1.0);
-        FR_REQUIRE(trigOut.triggered);
-        FR_REQUIRE(std::fabs(trigOut.pulseValue - 7.2f) < 1e-5f);
-        FR_REQUIRE(pulse.intervalRemainingMs == 400);
-        FR_REQUIRE(pulse.active);
+        // Triggers on nextCallMs <= 0 with rand01Pitch = 1.0 -> 3.0 * 2.0 * 1.2 = 7.2,
+        // and resets nextCallMs to 200 + int(0.5 * 400) = 400 ms.
+        const auto trigOut = pp::stepDinosaurCallTimer(call, 0.05f, 3.0f, 1.0, 0.5);
+        FR_REQUIRE(trigOut.emittedCall);
+        FR_REQUIRE(std::fabs(trigOut.callScale - 7.2f) < 1e-5f);
+        FR_REQUIRE(call.nextCallMs == 400);
+        FR_REQUIRE(call.active);
 
         // Duration expires (30 - 50 <= 0) -> deactivates.
-        const auto endOut = pp::stepDinosaurPulseTimer(pulse, 0.05f, 3.0f, 0.5f, 0.0);
-        FR_REQUIRE(!endOut.triggered);
-        FR_REQUIRE(!pulse.active);
+        const auto endOut = pp::stepDinosaurCallTimer(call, 0.05f, 3.0f, 0.0, 0.5);
+        FR_REQUIRE(!endOut.emittedCall);
+        FR_REQUIRE(endOut.deactivated);
+        FR_REQUIRE(!call.active);
     }
 
     // 36. SPlayer::vtable[26] (0x004B6AED) collision classification priority &
@@ -3625,6 +3626,11 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTerrain, false, false));
         FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTerrain, true, true));
         FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(pp::kPlayerCollideTree, true, false));
+        FR_REQUIRE(!pp::shouldShowOutOfBoundsMessage(
+            pp::kPlayerCollideStaticActor | pp::kPlayerCollideTerrain, true, false));
+        FR_REQUIRE(!pp::shouldTriggerOutOfBoundsMessage(
+            pp::kPlayerCollideStaticActor | pp::kPlayerCollideTerrain, true, false));
+        FR_REQUIRE(pp::shouldTriggerOutOfBoundsMessage(pp::kPlayerCollideTerrain, true, false));
         FR_REQUIRE(std::string_view(pp::kPlayerOutOfBoundsMessageKey) == "screens.scr:outofbounds");
         FR_REQUIRE(pp::kPlayerOutOfBoundsMessageDurationMs == 5000u);
 
