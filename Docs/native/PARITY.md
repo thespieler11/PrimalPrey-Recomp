@@ -1,5 +1,24 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Projectiles.sss` typed loader & UI-vs-simulation stat separation)
+- **Added:** `Native/core/projectiles.hpp` (`pp::parseProjectileScript`, `pp::ProjectileScript`, `pp::ProjectileSpec`, `pp::ProjectileUiMetadata`, `pp::ProjectileCollisionScheme`, `pp::ProjectileDamageType`), `Native/tests/projectiles_tests.cpp` (`projectiles_synthetic`, `projectiles_corpus`).
+- **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Projectiles.sss`, inherited via `detail::hunt::resolveSssInheritance`):**
+  - Collision schemes: `ProjectileCollision` (line `7`), `ProjBullet` (line `34`), `ProjArrow` (line `48`).
+  - `Projectile` base (lines `65`–`108`): `Velocity 1000`, `Deceleration 1000`, `EnergyOfVelocity 0.5`, `Drift 0.05`, `DropAcceleration 20`, `StateChangePercent 0.5`, `DmgNonKZ 0.05..0.50`, `DmgKZ 0.50..300.00`, `DmgHead 1.50..2.00`, `DmgType 1` (`Wound`), `LifeSpan 15.0`, `GroundSpan 30.0`, `ActorSpan 0.0001`.
+  - `ElectroProj` (`Electron Gun`, lines `114`–`160`): `Velocity 500`, `Deceleration 5`, `Drift 0.1`, `DropAcceleration 40`, `DmgHead 100..200`, `DmgType 2` (`Tranquilize`), UI bars `Range 50 / Stun 70 / Ammo 100`.
+  - `FoamProj` (`Stun Gun`, lines `166`–`209`): `Velocity 500`, `Deceleration 5`, `DropAcceleration 40`, `DmgHead 2..3`, `DmgType 4` (`Foam`), UI bars `Range 100 / Stun 100 / Ammo 100`.
+  - `RailProj` (`2mm Rail Gun`, lines `215`–`262`): `IsRailgun 1`, `Velocity 2000`, `Deceleration 5`, `DropAcceleration 40`, `DmgHead 1000..2000`, `DmgType 1` (`Wound`), UI bars `Range 100 / Stun 100 / Ammo 80`.
+  - `RifleProj` (`Sniper Rifle`, lines `268`–`308`): `Velocity 900`, `Deceleration 5`, `DropAcceleration 40`, `DmgHead 400..500`, `DmgType 1` (`Wound`), UI bars `Range 95 / Stun 90 / Ammo 70`.
+  - `ShotgunProj` (`Shotgun`, lines `314`–`357`): `Velocity 1500`, `Deceleration 5`, `DropAcceleration 40`, `SpreadAngle 3.0`, `SpreadShots 5`, `DmgHead 60..80`, `DmgType 1` (`Wound`), UI bars `Range 40 / Stun 60 / Ammo 80`.
+  - `ShrinkProj` (`Shrink Ray`, lines `363`–`408`): `Velocity 300`, `Deceleration 5`, `DropAcceleration 40`, `DmgHead 5..15`, `DmgType 5` (`Shrink`), UI bars `Range 58 / Stun 45 / Ammo 98`.
+  - `SonicProj` (`Sonic Blaster`, lines `414`–`470`): `Velocity 50`, `Deceleration 0`, `Drift 0.0`, `DropAcceleration 0`, `SpreadAngle 2.0`, `SpreadShots 5`, `LifeSpan 1.0`, `Floating 1`, `SpriteAct 1`, `GrowPS 1`, `DmgHead 50..70`, `DmgType 2` (`Tranquilize`), UI bars `Range 86 / Stun 90 / Ammo 100`.
+  - `SonicVisible` (lines `472`–`510`): `IsSonic 1`, `CanCollide 0`, `Velocity 50`, `Deceleration 0`, `DropAcceleration 0`, `DmgHead 250..350`, `DmgType 2` (`Tranquilize`), no shop UI metadata.
+  - `StasisProj` (`Stasis Gun`, lines `516`–`567`): `Velocity 300`, `Deceleration 5`, `DropAcceleration 40`, `Floating 1`, `SpriteAct 1`, `GrowPS 0.5`, `DmgHead 2..3`, `DmgType 3` (`Stun`), UI bars `Range 40 / Stun 70 / Ammo 20`.
+  - `TrankProj` (`Tranq Pistol`, lines `573`–`614`): `Velocity 250`, `Deceleration 5`, `DropAcceleration 40`, `ActorSpan 600`, `DmgHead 175..275`, `DmgType 2` (`Tranquilize`), UI bars `Range 25 / Stun 30 / Ammo 50`.
+  - `TrankRifleProj` (`Tranq Rifle`, lines `620`–`661`): `Velocity 900`, `Deceleration 5`, `DropAcceleration 40`, `ActorSpan 600`, `DmgHead 250..350`, `DmgType 2` (`Tranquilize`), UI bars `Range 95 / Stun 45 / Ammo 55`.
+- **UI vs simulation units:** `Range`, `Stun`, and `Ammo` are stored in `ProjectileUiMetadata` (`uiRangeBar`, `uiStunBar`, `uiAmmoBar`) because they are shop display bars (cf. `Equip.sss`, where every equipment item sets `Range 100 / Stun 100 / Ammo 100`), not meters, seconds, or magazine sizes.
+- **Still pending:** wiring `ProjectileSpec` ballistics/damage into `Native/core/field_weapon.hpp` / `Native/core/shot_trace.hpp` / `Native/renderer/field_bridge.hpp`, deriving weapon fire rates/magazine capacities/reload times/zoom and player physics from `PrimalPrey.exe`, and wiring `StunDelayTime`/`AttackDamage` into `FieldSession` / `WildlifeAgent`.
+
 ## 2026-12-18 (`Dinosaurs.sss` movement, turn rates, `DamageRange`, perception & combat stat parity)
 - **Replaced placeholders:** `Native/renderer/field_runtime.hpp` `makeDefaultSpeciesTuning` previously used hardcoded `FieldSpeciesTuningPolicy` defaults for `wanderSpeed`, `fleeSpeed`, `chargeSpeed`, and `WildlifeSpeciesTuning` defaults for `wanderTurnRate`, `fleeTurnRate`, `chargeTurnRate`, `chargeContactRadius`, `sightRange`, and `hearingRange`.
 - **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`, inherited via `resolveSssInheritance`):**
