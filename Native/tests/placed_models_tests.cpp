@@ -10,11 +10,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -2278,7 +2280,474 @@ void testVisibilityCacheHiddenBucketReuseAndSubsetRebuild() {
                             returnFog, "11: mixed reuse/rebuild geometry matches reference bit-for-bit");
 }
 
+// ---------------------------------------------------------------------------
+// Test-Executable-Only Scoped Thread-Local One-Shot Allocation Failure Hook
+// ---------------------------------------------------------------------------
+
+struct ScopedAllocFailureState {
+    bool active = false;
+    std::size_t remainingBeforeFail = 0u;
+    bool triggered = false;
+};
+
+thread_local ScopedAllocFailureState g_scopedAllocFailure{};
+
+void* allocateWithScopedFailure(std::size_t size) {
+    if (g_scopedAllocFailure.active) {
+        if (g_scopedAllocFailure.remainingBeforeFail == 0u) {
+            g_scopedAllocFailure.active = false;
+            g_scopedAllocFailure.triggered = true;
+            throw std::bad_alloc();
+        }
+        --g_scopedAllocFailure.remainingBeforeFail;
+    }
+
+    const std::size_t allocSize = (size == 0u) ? 1u : size;
+    for (;;) {
+        if (void* ptr = std::malloc(allocSize)) {
+            return ptr;
+        }
+        const std::new_handler handler = std::get_new_handler();
+        if (!handler) {
+            throw std::bad_alloc();
+        }
+        handler();
+    }
+}
+
+class ScopedOneShotAllocFailure {
+public:
+    explicit ScopedOneShotAllocFailure(std::size_t skipAllocationsBeforeFail = 0u) noexcept
+        : prev_(g_scopedAllocFailure) {
+        g_scopedAllocFailure.active = true;
+        g_scopedAllocFailure.remainingBeforeFail = skipAllocationsBeforeFail;
+        g_scopedAllocFailure.triggered = false;
+    }
+
+    ~ScopedOneShotAllocFailure() noexcept {
+        g_scopedAllocFailure = prev_;
+    }
+
+    ScopedOneShotAllocFailure(const ScopedOneShotAllocFailure&) = delete;
+    ScopedOneShotAllocFailure& operator=(const ScopedOneShotAllocFailure&) = delete;
+
+    bool triggered() const noexcept { return g_scopedAllocFailure.triggered; }
+
+private:
+    ScopedAllocFailureState prev_{};
+};
+
+// ---------------------------------------------------------------------------
+// Test 12: Visibility Cache Interrupted updateFrame Rebuild Rollback & Retry
+// ---------------------------------------------------------------------------
+
+void testVisibilityCacheInterruptedRebuildRollbackAndRetry() {
+    check(!g_scopedAllocFailure.active, "12: alloc failure hook starts disabled");
+
+    struct CamView {
+        pp::CameraPose pose{};
+        pp::CameraMatrices mats{};
+    };
+    auto makeCam = [](float farPlane) -> CamView {
+        CamView out{};
+        out.pose.eye = pp::Point{0.f, 0.f, 0.f};
+        out.pose.lookDirection = pp::Point{0.f, 0.f, 1.f};
+        out.pose.up = pp::Point{0.f, 1.f, 0.f};
+        out.pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+        pp::PerspectiveParams persp{};
+        persp.verticalFovRadians = static_cast<float>(60.0 * kPi / 180.0);
+        persp.aspectRatio = 16.0f / 9.0f;
+        persp.nearPlane = 1.0f;
+        persp.farPlane = farPlane;
+        persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+        out.mats = pp::buildCameraMatrices(out.pose, persp);
+        return out;
+    };
+
+    constexpr std::size_t kMaxVerts = 10u;
+
+    const CamView nearCam = makeCam(70.f);
+    const CamView midCam = makeCam(100.f);
+    const CamView wideCam = makeCam(200.f);
+
+    const pp::FogParams fog1{true, 10.f, 65.f, {0.2f, 0.3f, 0.4f}};
+    const pp::FogParams fog2{true, 12.f, 180.f, {0.4f, 0.5f, 0.6f}};
+    const pp::FogParams fog3{true, 8.f, 150.f, {0.3f, 0.6f, 0.5f}};
+
+    // Bucket 0 (Opaque, tex 10, fogged): 2 near (z=40) + 2 far (z=120) -> 1 batch in near/mid, 2 in wide.
+    // Bucket 1 (AlphaTest, tex 20, unfogged): 1 near (z=42) + 3 mid (z=82..90) -> 1 batch in near, 2 in mid/wide.
+    // Unmerged: 1 additive Opaque (tex 30), 1 non-affine AlphaTest (tex 31), 2 AlphaBlend (tex 40, unsorted input).
+    pp::PlacedModelScene scene{};
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        0u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{-4.f, 0.f, 40.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        1u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{4.f, 0.f, 40.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        2u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{-4.f, 0.f, 120.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        3u, 1u, 10u, pp::ModelRenderPass::Opaque, pp::Point{4.f, 0.f, 120.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1));
+
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        4u, 2u, 20u, pp::ModelRenderPass::AlphaTest, pp::Point{-2.f, 2.f, 42.f}, 0.5f, false, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        5u, 2u, 20u, pp::ModelRenderPass::AlphaTest, pp::Point{2.f, 2.f, 82.f}, 0.5f, false, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        6u, 2u, 20u, pp::ModelRenderPass::AlphaTest, pp::Point{-2.f, 2.f, 86.f}, 0.5f, false, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        7u, 2u, 20u, pp::ModelRenderPass::AlphaTest, pp::Point{2.f, 2.f, 90.f}, 0.5f, false, false,
+        wideCam.mats.viewProjection, fog1));
+
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        8u, 3u, 30u, pp::ModelRenderPass::Opaque, pp::Point{0.f, -2.f, 45.f}, 0.5f, true, true,
+        wideCam.mats.viewProjection, fog1));
+    pp::PlacedModelBatch unmergedAt = makeSyntheticPlacedQuadBatch(
+        9u, 4u, 31u, pp::ModelRenderPass::AlphaTest, pp::Point{0.f, -2.f, 46.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1);
+    unmergedAt.batch.world[3][3] = 2.0f;
+    scene.batches.push_back(std::move(unmergedAt));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        10u, 5u, 40u, pp::ModelRenderPass::AlphaBlend, pp::Point{-1.f, 0.f, 44.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1));
+    scene.batches.push_back(makeSyntheticPlacedQuadBatch(
+        11u, 5u, 40u, pp::ModelRenderPass::AlphaBlend, pp::Point{1.f, 0.f, 48.f}, 0.5f, true, false,
+        wideCam.mats.viewProjection, fog1));
+
+    auto makeRef = [&](const std::vector<std::size_t>& indices, pp::Point eye) {
+        pp::PlacedModelScene sub{};
+        sub.batches.reserve(indices.size());
+        for (std::size_t idx : indices) {
+            sub.batches.push_back(scene.batches[idx]);
+        }
+        pp::sortPlacedModelBatchesForDraw(sub, eye);
+        return pp::mergeStaticPlacedModelBatches(sub, kMaxVerts);
+    };
+
+    const pp::PlacedModelScene nearRef = makeRef({0u, 1u, 4u, 8u, 9u, 10u, 11u}, nearCam.pose.eye);
+    const pp::PlacedModelScene midRef =
+        makeRef({0u, 1u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u}, midCam.pose.eye);
+    const pp::PlacedModelScene wideRef =
+        makeRef({0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u}, wideCam.pose.eye);
+    check(nearRef.batches.size() == 6u && midRef.batches.size() == 7u && wideRef.batches.size() == 8u,
+          "12: reference scenes produce expected split/unmerged batch counts");
+
+    auto snapshotVisible = [](const pp::PlacedModelVisibilityCache& c) {
+        std::vector<pp::PlacedModelBatch> out;
+        c.forEachVisibleBatch(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch& pmb) {
+            pp::validateDrawBatch(pmb.batch, true);
+            out.push_back(pmb);
+        });
+        return out;
+    };
+
+    auto checkExactBatches = [](const std::vector<pp::PlacedModelBatch>& actual,
+                                const std::vector<pp::PlacedModelBatch>& expected,
+                                const pp::Matrix& expectedVp,
+                                const pp::FogParams& expectedFog,
+                                const char* label) {
+        check(actual.size() == expected.size(), label);
+        for (std::size_t i = 0u; i < expected.size(); ++i) {
+            const pp::PlacedModelBatch& a = actual[i];
+            const pp::PlacedModelBatch& e = expected[i];
+            check(a.pass == e.pass &&
+                      a.batch.texture.id == e.batch.texture.id &&
+                      a.placementIndex == e.placementIndex &&
+                      a.modelAssetId == e.modelAssetId &&
+                      a.materialFogEnabled == e.materialFogEnabled &&
+                      a.usesAdditiveBlend == e.usesAdditiveBlend &&
+                      a.batch.vertices.size() == e.batch.vertices.size() &&
+                      a.batch.indices == e.batch.indices,
+                  label);
+            for (std::size_t v = 0u; v < e.batch.vertices.size(); ++v) {
+                const pp::SceneVertex& av = a.batch.vertices[v];
+                const pp::SceneVertex& ev = e.batch.vertices[v];
+                check(floatBits(av.position.x) == floatBits(ev.position.x) &&
+                          floatBits(av.position.y) == floatBits(ev.position.y) &&
+                          floatBits(av.position.z) == floatBits(ev.position.z) &&
+                          floatBits(av.u) == floatBits(ev.u) &&
+                          floatBits(av.v) == floatBits(ev.v) &&
+                          av.color == ev.color &&
+                          av.alpha == ev.alpha,
+                      label);
+            }
+            for (std::size_t r = 0u; r < 4u; ++r) {
+                for (std::size_t c = 0u; c < 4u; ++c) {
+                    check(floatBits(a.batch.world[r][c]) == floatBits(e.batch.world[r][c]) &&
+                              floatBits(a.batch.viewProjection[r][c]) ==
+                                  floatBits(expectedVp[r][c]),
+                          label);
+                }
+            }
+            if (a.materialFogEnabled) {
+                check(a.batch.fog.enabled == expectedFog.enabled &&
+                          nearFloat(a.batch.fog.start, expectedFog.start, 1e-5f) &&
+                          nearFloat(a.batch.fog.end, expectedFog.end, 1e-5f) &&
+                          nearFloat(a.batch.fog.color[0], expectedFog.color[0], 1e-5f) &&
+                          nearFloat(a.batch.fog.color[1], expectedFog.color[1], 1e-5f) &&
+                          nearFloat(a.batch.fog.color[2], expectedFog.color[2], 1e-5f),
+                      label);
+            } else {
+                check(!a.batch.fog.enabled, label);
+            }
+        }
+    };
+
+    auto checkNoDrawableFrame = [](const pp::PlacedModelVisibilityCache& c, const char* label) {
+        const pp::PlacedModelFrameCullStats st = c.lastFrameStats();
+        check(st.totalStaticChunks == 0u &&
+                  st.visibleStaticChunks == 0u &&
+                  st.culledStaticChunks == 0u &&
+                  st.spatialCellsTotal == 0u &&
+                  st.spatialCellsOutside == 0u &&
+                  st.spatialCellsInside == 0u &&
+                  st.spatialCellsIntersecting == 0u &&
+                  st.totalStaticBuckets == 0u &&
+                  st.activeStaticBuckets == 0u &&
+                  st.activeStaticDrawBatches == 0u &&
+                  st.reusedStaticBuckets == 0u &&
+                  st.rebuiltStaticBuckets == 0u &&
+                  st.totalStaticVertices == 0u &&
+                  st.visibleStaticVertices == 0u &&
+                  st.totalStaticTriangles == 0u &&
+                  st.visibleStaticTriangles == 0u &&
+                  st.copiedStaticVerticesThisFrame == 0u &&
+                  st.copiedStaticIndicesThisFrame == 0u &&
+                  st.totalUnmergedBatches == 0u &&
+                  st.visibleUnmergedOpaqueOrAlphaTestBatches == 0u &&
+                  st.visibleAlphaBlendBatches == 0u &&
+                  st.culledUnmergedBatches == 0u,
+              label);
+        for (pp::ModelPassFilter filter : std::array<pp::ModelPassFilter, 5>{
+                 pp::ModelPassFilter::All,
+                 pp::ModelPassFilter::OpaqueOnly,
+                 pp::ModelPassFilter::AlphaTestOnly,
+                 pp::ModelPassFilter::OpaqueAndAlphaTest,
+                 pp::ModelPassFilter::AlphaBlendOnly}) {
+            std::size_t count = 0u;
+            c.forEachVisibleBatch(filter, [&](const pp::PlacedModelBatch&) { ++count; });
+            check(count == 0u, label);
+        }
+        std::size_t whileCount = 0u;
+        c.forEachVisibleBatchWhile(pp::ModelPassFilter::All, [&](const pp::PlacedModelBatch&) {
+            ++whileCount;
+            return true;
+        });
+        check(whileCount == 0u, label);
+    };
+
+    auto buildPopulatedNearCache = [&]() {
+        pp::PlacedModelVisibilityCache c = pp::PlacedModelVisibilityCache::build(scene, kMaxVerts);
+        check(c.staticBucketCount() == 2u && c.unmergedBatchCount() == 4u,
+              "12: cache builds 2 static buckets and 4 unmerged batches");
+        c.updateFrame(nearCam.mats.viewProjection, nearCam.pose.eye, &fog1);
+        const pp::PlacedModelFrameCullStats st = c.lastFrameStats();
+        check(st.activeStaticBuckets == 2u &&
+                  st.activeStaticDrawBatches == 2u &&
+                  st.visibleUnmergedOpaqueOrAlphaTestBatches == 2u &&
+                  st.visibleAlphaBlendBatches == 2u,
+              "12: initial nearCam frame populates static and unmerged batches");
+        checkExactBatches(snapshotVisible(c), nearRef.batches, nearCam.mats.viewProjection, fog1,
+                          "12: initial nearCam geometry matches reference");
+        return c;
+    };
+
+    // 12A: Sweep every allocation point inside a multi-bucket split-slot updateFrame rebuild.
+    constexpr std::size_t kMaxAllocProbes = 256u;
+    std::size_t wideFailurePoints = 0u;
+    bool completedSweep = false;
+    for (std::size_t skipCount = 0u; skipCount < kMaxAllocProbes; ++skipCount) {
+        pp::PlacedModelVisibilityCache cache = buildPopulatedNearCache();
+
+        bool caughtBadAlloc = false;
+        bool triggered = false;
+        {
+            ScopedOneShotAllocFailure failGuard(skipCount);
+            try {
+                cache.updateFrame(wideCam.mats.viewProjection, wideCam.pose.eye, &fog2);
+            } catch (const std::bad_alloc&) {
+                caughtBadAlloc = true;
+            }
+            triggered = failGuard.triggered();
+        }
+        check(!g_scopedAllocFailure.active, "12A: alloc failure hook disabled outside call");
+
+        if (!caughtBadAlloc) {
+            checkExactBatches(snapshotVisible(cache), wideRef.batches, wideCam.mats.viewProjection,
+                              fog2, "12A: non-throwing updateFrame commits exact wideCam geometry");
+            if (!triggered) {
+                completedSweep = true;
+                break;
+            }
+            continue;
+        }
+
+        check(triggered, "12A: std::bad_alloc came from scoped one-shot hook");
+        ++wideFailurePoints;
+        checkNoDrawableFrame(cache, "12A: interrupted rebuild leaves no stale drawable frame or stats");
+
+        // Retry same wideCam frame with allocation enabled.
+        cache.updateFrame(wideCam.mats.viewProjection, wideCam.pose.eye, &fog2);
+        const pp::PlacedModelFrameCullStats stRetry = cache.lastFrameStats();
+        check(stRetry.visibleStaticChunks == 8u &&
+                  stRetry.culledStaticChunks == 0u &&
+                  stRetry.activeStaticBuckets == 2u &&
+                  stRetry.activeStaticDrawBatches == 4u &&
+                  stRetry.rebuiltStaticBuckets >= 1u &&
+                  (stRetry.reusedStaticBuckets + stRetry.rebuiltStaticBuckets) == 2u &&
+                  stRetry.visibleStaticVertices == 32u &&
+                  stRetry.visibleStaticTriangles == 16u &&
+                  stRetry.visibleUnmergedOpaqueOrAlphaTestBatches == 2u &&
+                  stRetry.visibleAlphaBlendBatches == 2u &&
+                  stRetry.culledUnmergedBatches == 0u,
+              "12A: retry after interrupted rebuild reports exact wideCam stats");
+        checkExactBatches(snapshotVisible(cache), wideRef.batches, wideCam.mats.viewProjection,
+                          fog2, "12A: retry after interrupted rebuild matches wideCam bit-for-bit");
+
+        // Steady-state frame after retry must reuse all compacted static buckets with zero copy.
+        cache.updateFrame(wideCam.mats.viewProjection, wideCam.pose.eye, &fog3);
+        const pp::PlacedModelFrameCullStats stSteady = cache.lastFrameStats();
+        check(stSteady.activeStaticBuckets == 2u &&
+                  stSteady.activeStaticDrawBatches == 4u &&
+                  stSteady.reusedStaticBuckets == 2u &&
+                  stSteady.rebuiltStaticBuckets == 0u &&
+                  stSteady.copiedStaticVerticesThisFrame == 0u &&
+                  stSteady.copiedStaticIndicesThisFrame == 0u,
+              "12A: post-retry steady-state frame reuses all buckets with zero CPU copy");
+        checkExactBatches(snapshotVisible(cache), wideRef.batches, wideCam.mats.viewProjection,
+                          fog3, "12A: post-retry steady-state frame updates fog cleanly");
+    }
+    check(completedSweep && wideFailurePoints >= 3u,
+          "12A: sweep exercised multiple distinct rebuild allocation failure points");
+
+    // 12B: Mixed reuse + rebuild interruption (Bucket 0 reused before Bucket 1 throws).
+    {
+        pp::PlacedModelVisibilityCache cache = buildPopulatedNearCache();
+
+        bool caughtBadAlloc = false;
+        bool triggered = false;
+        {
+            ScopedOneShotAllocFailure failGuard(0u);
+            try {
+                cache.updateFrame(midCam.mats.viewProjection, midCam.pose.eye, &fog2);
+            } catch (const std::bad_alloc&) {
+                caughtBadAlloc = true;
+            }
+            triggered = failGuard.triggered();
+        }
+        check(!g_scopedAllocFailure.active, "12B: alloc failure hook disabled outside call");
+        check(caughtBadAlloc && triggered, "12B: Bucket 1 rebuild threw std::bad_alloc");
+        checkNoDrawableFrame(cache, "12B: already-reused Bucket 0 is not leaked as a partial frame");
+
+        cache.updateFrame(midCam.mats.viewProjection, midCam.pose.eye, &fog2);
+        const pp::PlacedModelFrameCullStats stRetry = cache.lastFrameStats();
+        check(stRetry.visibleStaticChunks == 6u &&
+                  stRetry.culledStaticChunks == 2u &&
+                  stRetry.activeStaticBuckets == 2u &&
+                  stRetry.activeStaticDrawBatches == 3u &&
+                  stRetry.reusedStaticBuckets == 1u &&
+                  stRetry.rebuiltStaticBuckets == 1u &&
+                  stRetry.copiedStaticVerticesThisFrame == 16u &&
+                  stRetry.copiedStaticIndicesThisFrame == 24u &&
+                  stRetry.visibleUnmergedOpaqueOrAlphaTestBatches == 2u &&
+                  stRetry.visibleAlphaBlendBatches == 2u,
+              "12B: retry preserves intact Bucket 0 reuse while rebuilding interrupted Bucket 1");
+        checkExactBatches(snapshotVisible(cache), midRef.batches, midCam.mats.viewProjection, fog2,
+                          "12B: retry geometry matches midCam reference bit-for-bit");
+    }
+
+    // 12C: Interrupted rebuild followed by retry of the pre-interruption nearCam view.
+    {
+        pp::PlacedModelVisibilityCache cache = buildPopulatedNearCache();
+
+        bool caughtBadAlloc = false;
+        bool triggered = false;
+        {
+            ScopedOneShotAllocFailure failGuard(0u);
+            try {
+                cache.updateFrame(wideCam.mats.viewProjection, wideCam.pose.eye, &fog2);
+            } catch (const std::bad_alloc&) {
+                caughtBadAlloc = true;
+            }
+            triggered = failGuard.triggered();
+        }
+        check(!g_scopedAllocFailure.active, "12C: alloc failure hook disabled outside call");
+        check(caughtBadAlloc && triggered, "12C: wideCam Bucket 0 rebuild threw std::bad_alloc");
+        checkNoDrawableFrame(cache, "12C: interrupted wideCam leaves no stale nearCam frame");
+
+        cache.updateFrame(nearCam.mats.viewProjection, nearCam.pose.eye, &fog3);
+        const pp::PlacedModelFrameCullStats stReturn = cache.lastFrameStats();
+        check(stReturn.visibleStaticChunks == 3u &&
+                  stReturn.culledStaticChunks == 5u &&
+                  stReturn.activeStaticBuckets == 2u &&
+                  stReturn.activeStaticDrawBatches == 2u &&
+                  stReturn.reusedStaticBuckets == 1u &&
+                  stReturn.rebuiltStaticBuckets == 1u &&
+                  stReturn.copiedStaticVerticesThisFrame == 8u &&
+                  stReturn.copiedStaticIndicesThisFrame == 12u &&
+                  stReturn.visibleUnmergedOpaqueOrAlphaTestBatches == 2u &&
+                  stReturn.visibleAlphaBlendBatches == 2u,
+              "12C: returning to nearCam rebuilds invalidated Bucket 0 and reuses untouched Bucket 1");
+        checkExactBatches(snapshotVisible(cache), nearRef.batches, nearCam.mats.viewProjection,
+                          fog3, "12C: returning to nearCam matches reference bit-for-bit");
+    }
+}
+
 } // namespace
+
+void* operator new(std::size_t size) {
+    return allocateWithScopedFailure(size);
+}
+
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    try {
+        return allocateWithScopedFailure(size);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void* operator new[](std::size_t size) {
+    return allocateWithScopedFailure(size);
+}
+
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+    try {
+        return allocateWithScopedFailure(size);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void operator delete(void* ptr) noexcept {
+    std::free(ptr);
+}
+
+void operator delete(void* ptr, std::size_t) noexcept {
+    std::free(ptr);
+}
+
+void operator delete(void* ptr, const std::nothrow_t&) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr, std::size_t) noexcept {
+    std::free(ptr);
+}
+
+void operator delete[](void* ptr, const std::nothrow_t&) noexcept {
+    std::free(ptr);
+}
 
 int main() {
     try {
@@ -2293,6 +2762,7 @@ int main() {
         testVisibilityCacheOverflowSplittingAndValidation();
         testVisibilityCacheFogReuseNonFiniteVerticesAndOrder();
         testVisibilityCacheHiddenBucketReuseAndSubsetRebuild();
+        testVisibilityCacheInterruptedRebuildRollbackAndRetry();
         std::cout << "placed_models_tests: ALL PASSED\n";
         return 0;
     } catch (const std::exception& ex) {

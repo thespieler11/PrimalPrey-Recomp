@@ -9043,6 +9043,162 @@ void testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch(WarpHarness& harne
     BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == srvMutDev2);
     BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
     BR_REQUIRE(srvDeviceOf(gpuCache.findSrv(kMutableTexId)).get() == secondHarness.device());
+
+    // 5. Same-path StexFile lifecycle without reset(): initial upload, missing-source failed
+    //    reload (must evict stale SRV and honor submitPlacedModelPass strict/skip contracts),
+    //    then restoration at the exact same path (must recover with updated pixels and reuse
+    //    on repeat) while keeping the unchanged sibling SRV intact throughout.
+    {
+        constexpr Rgb8 kStexRgb1{235u, 175u, 30u};
+        constexpr Rgb8 kStexRgb2{30u, 200u, 210u};
+
+        const ComRef<ID3D11ShaderResourceView> retainedMutDev2 =
+            ComRef<ID3D11ShaderResourceView>::fromBorrowed(srvMutDev2);
+
+        ScopedTempDir tmp("gpu_cache_stex");
+        const std::filesystem::path stxPath = tmp.path() / "mutable_same_path.stx";
+        writeSyntheticFile(
+            stxPath,
+            makeSyntheticSplitStex4x4Bytes("888", {}, kStexRgb1, 255u, kStexRgb1, 255u));
+
+        pp::ModelTextureRequest fileReq{};
+        fileReq.textureId = kMutableTexId;
+        fileReq.kind = pp::ModelTextureKind::StexFile;
+        fileReq.stxPath = stxPath;
+        fileReq.label = "gpu_cache_mutable_stex";
+        scene.textureRequests[0] = fileReq;
+
+        // 5a. Initial same-key file upload replaces the solid-color SRV and keeps sibling SRV.
+        const pp::d3d11::PlacedModelUploadStats upStex1 =
+            gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+        BR_REQUIRE(upStex1.requested == 2u && upStex1.failed == 0u &&
+                   upStex1.uploadedDeclaredMips == 2u && upStex1.uploadedBaseOnly == 0u);
+        BR_REQUIRE(gpuCache.size() == 2u);
+
+        const pp::d3d11::UploadedModelTexture* const entryStex1 = gpuCache.find(kMutableTexId);
+        BR_REQUIRE(entryStex1 != nullptr && entryStex1->ok &&
+                   entryStex1->width == 4u && entryStex1->height == 4u &&
+                   entryStex1->mipCount == 1u);
+        ID3D11ShaderResourceView* const srvStex1 = gpuCache.findSrv(kMutableTexId);
+        BR_REQUIRE(srvStex1 != nullptr && srvStex1 == entryStex1->srv.get());
+        BR_REQUIRE(srvStex1 != srvMutDev2 && srvStex1 != srvConstDev2);
+        BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
+        BR_REQUIRE(srvDeviceOf(srvStex1).get() == secondHarness.device());
+        const ComRef<ID3D11ShaderResourceView> retainedStex1 =
+            ComRef<ID3D11ShaderResourceView>::fromBorrowed(srvStex1);
+
+        const FrameReadback frameStex1 =
+            renderSceneOn(secondHarness, gpuCache, "submitPlacedModelPass(gpuCache stex initial)");
+        BR_EXPECT_RGB(frameStex1.pixel(64u, 128u), kStexRgb1, 1,
+                      "Initial file-backed upload renders STEX color 1");
+        BR_EXPECT_RGB(frameStex1.pixel(192u, 128u), kUnchangedRgb, 1,
+                      "Unchanged sibling remains intact after file-backed upload");
+        BR_EXPECT_RGB(frameStex1.pixel(128u, 128u), kClearRgb, 1,
+                      "Center gutter stays clear after file-backed upload");
+
+        // 5b. Remove source file at stxPath and reload same key without reset(): must fail
+        //     cleanly, evict the stale SRV (findSrv == nullptr), preserve the unchanged sibling,
+        //     reject strict submitPlacedModelPass(allowSkipMissingSrv=false) with E_INVALIDARG,
+        //     and skip only the missing-SRV batch under allowSkipMissingSrv=true.
+        std::error_code removeEc;
+        BR_REQUIRE(std::filesystem::remove(stxPath, removeEc) && !removeEc);
+        BR_REQUIRE(!std::filesystem::exists(stxPath, removeEc) && !removeEc);
+
+        const pp::d3d11::PlacedModelUploadStats upMissing =
+            gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+        BR_REQUIRE(upMissing.requested == 2u && upMissing.failed == 1u &&
+                   upMissing.uploadedDeclaredMips == 1u && upMissing.uploadedBaseOnly == 0u);
+        BR_REQUIRE(gpuCache.size() == 2u);
+        const pp::d3d11::UploadedModelTexture* const entryMissing = gpuCache.find(kMutableTexId);
+        BR_REQUIRE(entryMissing != nullptr && !entryMissing->ok &&
+                   !entryMissing->srv && !entryMissing->errorDetail.empty());
+        BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == nullptr);
+        BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
+
+        const pp::d3d11::PlacedModelUploadStats upMissingRepeat =
+            gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+        BR_REQUIRE(upMissingRepeat.requested == 2u && upMissingRepeat.failed == 1u &&
+                   upMissingRepeat.uploadedDeclaredMips == 1u &&
+                   upMissingRepeat.uploadedBaseOnly == 0u);
+        BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == nullptr);
+        BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
+
+        const pp::d3d11::OffscreenPassTarget target2 = secondHarness.makeBaseTarget();
+        secondHarness.clear();
+        pp::d3d11::PlacedModelSubmitStats strictStats{};
+        BR_REQUIRE(pp::d3d11::submitPlacedModelPass(
+                       secondHarness.renderer(), target2, scene, gpuCache,
+                       pp::ModelPassFilter::OpaqueOnly, &strictStats, false) == E_INVALIDARG);
+        BR_REQUIRE(strictStats.batchesSubmitted == 0u &&
+                   strictStats.batchesSkippedMissingSrv == 0u &&
+                   strictStats.batchesSkippedUnbound == 0u &&
+                   strictStats.trianglesSubmitted == 0u);
+        const FrameReadback frameStrictMissing = secondHarness.readback();
+        BR_EXPECT_RGB(frameStrictMissing.pixel(64u, 128u), kClearRgb, 1,
+                      "Strict submit after missing-source reload must not draw stale SRV");
+        BR_EXPECT_RGB(frameStrictMissing.pixel(192u, 128u), kClearRgb, 1,
+                      "Strict submit fails before drawing remaining batches");
+
+        secondHarness.clear();
+        pp::d3d11::PlacedModelSubmitStats skipStats{};
+        BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                          secondHarness.renderer(), target2, scene, gpuCache,
+                          pp::ModelPassFilter::OpaqueOnly, &skipStats, true),
+                      "submitPlacedModelPass(gpuCache missing source skip fallback)");
+        BR_REQUIRE(skipStats.batchesSubmitted == 1u &&
+                   skipStats.batchesSkippedMissingSrv == 1u &&
+                   skipStats.batchesSkippedUnbound == 0u &&
+                   skipStats.trianglesSubmitted == 2u);
+        const FrameReadback frameSkipMissing = secondHarness.readback();
+        BR_EXPECT_RGB(frameSkipMissing.pixel(64u, 128u), kClearRgb, 1,
+                      "Skip fallback leaves missing-source quad clear with no stale SRV");
+        BR_EXPECT_RGB(frameSkipMissing.pixel(192u, 128u), kUnchangedRgb, 1,
+                      "Skip fallback still renders unchanged sibling quad");
+        BR_EXPECT_RGB(frameSkipMissing.pixel(128u, 128u), kClearRgb, 1,
+                      "Skip fallback leaves center gutter clear");
+
+        // 5c. Restore a valid STEX at the exact same stxPath and re-upload without reset():
+        //     must recover with a fresh SRV, render restored pixels, keep sibling SRV reused,
+        //     and reuse the recovered SRV on repeat upload.
+        writeSyntheticFile(
+            stxPath,
+            makeSyntheticSplitStex4x4Bytes("888", {}, kStexRgb2, 255u, kStexRgb2, 255u));
+
+        const pp::d3d11::PlacedModelUploadStats upRecovered =
+            gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+        BR_REQUIRE(upRecovered.requested == 2u && upRecovered.failed == 0u &&
+                   upRecovered.uploadedDeclaredMips == 2u && upRecovered.uploadedBaseOnly == 0u);
+        BR_REQUIRE(gpuCache.size() == 2u);
+
+        const pp::d3d11::UploadedModelTexture* const entryRecovered = gpuCache.find(kMutableTexId);
+        BR_REQUIRE(entryRecovered != nullptr && entryRecovered->ok &&
+                   entryRecovered->errorDetail.empty() &&
+                   entryRecovered->width == 4u && entryRecovered->height == 4u &&
+                   entryRecovered->mipCount == 1u);
+        ID3D11ShaderResourceView* const srvRecovered = gpuCache.findSrv(kMutableTexId);
+        BR_REQUIRE(srvRecovered != nullptr && srvRecovered == entryRecovered->srv.get());
+        BR_REQUIRE(srvRecovered != srvStex1 && srvRecovered != srvMutDev2 &&
+                   srvRecovered != srvConstDev2);
+        BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
+        BR_REQUIRE(srvDeviceOf(srvRecovered).get() == secondHarness.device());
+
+        const FrameReadback frameRecovered =
+            renderSceneOn(secondHarness, gpuCache, "submitPlacedModelPass(gpuCache stex recovered)");
+        BR_EXPECT_RGB(frameRecovered.pixel(64u, 128u), kStexRgb2, 1,
+                      "Same-path restoration recovers and renders updated STEX color 2");
+        BR_EXPECT_RGB(frameRecovered.pixel(192u, 128u), kUnchangedRgb, 1,
+                      "Unchanged sibling stays intact after same-path recovery");
+        BR_EXPECT_RGB(frameRecovered.pixel(128u, 128u), kClearRgb, 1,
+                      "Center gutter stays clear after same-path recovery");
+
+        const pp::d3d11::PlacedModelUploadStats upRecoveredRepeat =
+            gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+        BR_REQUIRE(upRecoveredRepeat.requested == 2u && upRecoveredRepeat.failed == 0u &&
+                   upRecoveredRepeat.uploadedDeclaredMips == 2u &&
+                   upRecoveredRepeat.uploadedBaseOnly == 0u);
+        BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == srvRecovered);
+        BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
+    }
 }
 
 } // namespace
