@@ -6,7 +6,10 @@
 #include "app/frame_limiter.hpp"
 #include "app/headless_shell_runner.hpp"
 #include "app/menu_nav.hpp"
+#include "app/pause_snapshot.hpp"
 #include "app/shell_cli_args.hpp"
+#include "app/shell_controller.hpp"
+#include "app/shell_host_entry.hpp"
 #include "app/trophy_card.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
@@ -1564,6 +1567,229 @@ void testMenuNavTrophyCardAndCliArgs() {
     CHECK(!formatShellCliUsage("host").empty());
 }
 
+void testPauseSnapshotControllerAndHostEntry() {
+    using namespace pp::app;
+
+    // 1. PauseSnapshot & quick settings deltas.
+    AppShell shell;
+    ContractSelection c{};
+    c.contractId = "hunt_alpha";
+    c.title = "Alpha Hunt";
+    c.zoneFile = "cretaceous13.zon";
+    CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+    CHECK(shell.router().requestPause() == TransitionResult::Ok);
+
+    const float origYaw = shell.controls().settings().mouseYawDegPerCount;
+    const float origFov = shell.display().verticalFovDegrees;
+    const bool origInvert = shell.controls().settings().invertMouseY;
+    const bool origVsync = shell.display().vsync;
+
+    const PauseSnapshot snapBefore = buildPauseSnapshot(shell, 125.7);
+    CHECK(snapBefore.state == AppState::PauseMenu);
+    CHECK(snapBefore.contractId == "hunt_alpha");
+    CHECK(snapBefore.contractTitle == "Alpha Hunt");
+    CHECK(snapBefore.elapsedText == "2:05");
+    CHECK(!formatPauseSnapshotText(snapBefore).empty());
+
+    PauseQuickSettingsDelta delta{};
+    delta.mouseSensScaleDelta = 0.25f;
+    delta.scopeSensDelta = 0.10f;
+    delta.fovDegreesDelta = 5.0f;
+    delta.toggleInvertMouseY = true;
+    delta.toggleVsync = true;
+    CHECK(applyPauseQuickSettingsDelta(shell, delta));
+    CHECK(approxEq(shell.controls().settings().mouseYawDegPerCount, origYaw * 1.25f, 1e-4));
+    CHECK(approxEq(shell.display().verticalFovDegrees, origFov + 5.0f, 1e-3));
+    CHECK(shell.controls().settings().invertMouseY == !origInvert);
+    CHECK(shell.display().vsync == !origVsync);
+
+    // No-op delta returns false.
+    CHECK(!applyPauseQuickSettingsDelta(shell, PauseQuickSettingsDelta{}));
+
+    // 2. ShellController end-to-end flow:
+    //    MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary -> MainMenu.
+    ShellController ctrl;
+    CHECK(!ctrl.menu().items().empty());
+    CHECK(!ctrl.menu().items()[0].enabled); // disabled until catalog is set
+
+    ContractCatalogEntry e1{};
+    e1.selection.contractId = "c1";
+    e1.selection.title = "Raptor Sweep";
+    e1.selection.zoneFile = "cretaceous13.zon";
+    e1.hasParsedTrigger1 = true;
+    e1.parsedTrigger1.species = "Utahraptor";
+    e1.parsedTrigger1.pay = 500;
+    e1.parsedTrigger1.quantity = 2;
+
+    ContractCatalogEntry e2{};
+    e2.selection.contractId = "c2";
+    e2.selection.title = "Rex Trophy";
+    e2.selection.zoneFile = "cretaceous13.zon";
+    e2.isTrophyHunt = true;
+    e2.hasParsedTrigger1 = true;
+    e2.parsedTrigger1.species = "TRex";
+    e2.parsedTrigger1.pay = 2500;
+    e2.parsedTrigger1.quantity = 1;
+
+    ctrl.setCatalog({e1, e2});
+    CHECK(ctrl.menu().items()[0].enabled);
+    CHECK(ctrl.browsedContract() && ctrl.browsedContract()->selection.contractId == "c1");
+    CHECK(ctrl.browseContractNext());
+    CHECK(ctrl.browsedContract() && ctrl.browsedContract()->selection.contractId == "c2");
+    CHECK(ctrl.browseContractNext());
+    CHECK(ctrl.browsedContract() && ctrl.browsedContract()->selection.contractId == "c1");
+    CHECK(ctrl.browseContractPrev());
+    CHECK(ctrl.browsedContract() && ctrl.browsedContract()->selection.contractId == "c2");
+
+    // Toggle settings overlay on MainMenu and dismiss via Escape/Cancel.
+    CHECK(ctrl.activateMenuItemId("settings"));
+    CHECK(ctrl.isSettingsOpen());
+    RawFrameInput cancelIn{};
+    cancelIn.setKey(AppKey::Escape, true);
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+    const auto cancelRep = ctrl.advanceFrame(1.0 / 60.0, cancelIn, noopStep);
+    CHECK(!cancelRep.settingsOpen);
+    CHECK(cancelRep.cancelled);
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+
+    // Activate "select_contract" via Enter key on MainMenu.
+    RawFrameInput idle{};
+    ctrl.advanceFrame(1.0 / 60.0, idle, noopStep);
+    RawFrameInput enterIn{};
+    enterIn.setKey(AppKey::Enter, true);
+    const auto toBrief = ctrl.advanceFrame(1.0 / 60.0, enterIn, noopStep);
+    CHECK(toBrief.stateAfter == AppState::ContractBriefing);
+    CHECK(toBrief.activatedItemId == "select_contract");
+    CHECK(ctrl.briefingCard().contractId == "c2");
+    CHECK(ctrl.briefingCard().isTrophyHunt);
+
+    // Start hunt -> Loading -> external completeLoad() -> LiveHunt.
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().state() == AppState::Loading);
+    CHECK(ctrl.shell().router().completeLoad() == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+
+    // Advance 6 fixed ticks in LiveHunt to accumulate elapsedHuntSeconds.
+    for (int i = 0; i < 6; ++i) {
+        ctrl.advanceFrame(1.0 / 60.0, idle, noopStep);
+    }
+    CHECK(ctrl.elapsedHuntSeconds() > 0.05);
+
+    // Pause via Escape, verify pauseSnapshot populated, quick-adjust FOV, resume via Escape.
+    const auto toPause = ctrl.advanceFrame(1.0 / 60.0, cancelIn, noopStep);
+    CHECK(toPause.stateAfter == AppState::PauseMenu);
+    CHECK(ctrl.pauseSnapshot().contractId == "c2");
+    CHECK(ctrl.applyQuickSettings(PauseQuickSettingsDelta{0.0f, 0.0f, 4.0f, false, false, false, false, false}));
+    CHECK(approxEq(ctrl.pauseSnapshot().verticalFovDegrees, 64.0f, 1e-3));
+
+    // Release Escape then press Escape again to resume.
+    ctrl.advanceFrame(1.0 / 60.0, idle, noopStep);
+    const auto backToHunt = ctrl.advanceFrame(1.0 / 60.0, cancelIn, noopStep);
+    CHECK(backToHunt.stateAfter == AppState::LiveHunt);
+
+    // Complete hunt -> TrophySummary with populated TrophyCard.
+    pp::HuntSummary hs{};
+    hs.missionId = "c2";
+    hs.missionName = "Rex Trophy";
+    hs.status = pp::MissionStatus::Succeeded;
+    hs.earnedReward = 2500;
+    CHECK(ctrl.shell().router().completeHunt(hs) == TransitionResult::Ok);
+    ctrl.syncAfterExternalTransition();
+    CHECK(ctrl.shell().router().state() == AppState::TrophySummary);
+    CHECK(ctrl.trophyCard().succeeded());
+    CHECK(ctrl.trophyCard().earnedReward == 2500);
+
+    // Return to MainMenu.
+    CHECK(ctrl.activateMenuItemId("main_menu"));
+    CHECK(ctrl.shell().router().state() == AppState::MainMenu);
+
+    // 3. ShellHostSession startup & shutdown with temp INI + synthetic Missions.sss.
+    const std::filesystem::path tmpDir =
+        std::filesystem::temp_directory_path() / "pp_app_shell_host_entry_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tmpDir, ec);
+    std::filesystem::create_directories(tmpDir, ec);
+
+    const std::filesystem::path iniPath = tmpDir / "settings.ini";
+    const std::filesystem::path sssPath = tmpDir / "Missions.sss";
+
+    AppSettings initialSettings{};
+    initialSettings.display.width = 1600;
+    initialSettings.display.height = 900;
+    initialSettings.sensitivity.invertMouseY = true;
+    CHECK(saveAppSettingsFile(iniPath, initialSettings));
+
+    {
+        std::ofstream out(sssPath);
+        out << "object host_m1:Mission\n"
+            << "{\n"
+            << "    set name \"Host Test Mission\"\n"
+            << "    set mapname \"cretaceous13.zon\"\n"
+            << "    set timeofday \"08:30\"\n"
+            << "    set trigger1 \"TRex 1500 male no 1 1 300 0 0 0 1 0\"\n"
+            << "}\n";
+    }
+
+    const std::string iniStr = iniPath.string();
+    const std::string sssStr = sssPath.string();
+    const char* argvHost[] = {
+        "host",
+        "--settings", iniStr.c_str(),
+        "--sss", sssStr.c_str(),
+        "--contract", "host_m1",
+        "--width", "1920",
+        "--height", "1080",
+        "--refresh", "144",
+        "--no-vsync",
+        "--fps-cap", "144",
+        "--fov", "72",
+    };
+
+    ShellHostSession host{};
+    const auto startup = initializeShellHost(host, static_cast<int>(sizeof(argvHost) / sizeof(argvHost[0])), argvHost);
+    CHECK(startup.ok && !startup.exitEarly);
+    CHECK(startup.loadedSettings);
+    CHECK(startup.loadedCatalog);
+    CHECK(startup.selectedInitialContract);
+    CHECK(host.controller.shell().display().width == 1920);
+    CHECK(host.controller.shell().display().height == 1080);
+    CHECK(host.controller.shell().display().refreshHz == 144);
+    CHECK(!host.controller.shell().display().vsync);
+    CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 72.0f, 1e-3));
+    CHECK(host.controller.shell().controls().settings().invertMouseY); // preserved from INI
+    CHECK(host.controller.shell().router().state() == AppState::ContractBriefing);
+    CHECK(host.controller.briefingCard().contractId == "host_m1");
+    CHECK(host.frameLimiter.isActive());
+    CHECK(host.frameLimiter.config().targetFps == 144);
+
+    // Shutdown persists updated settings and transitions router to Exiting.
+    CHECK(shutdownShellHost(host, true));
+    CHECK(host.controller.shell().router().isExiting());
+
+    AppSettings reloaded{};
+    CHECK(loadAppSettingsFile(iniPath, reloaded).ok);
+    CHECK(reloaded.display.width == 1920);
+    CHECK(reloaded.display.height == 1080);
+    CHECK(approxEq(reloaded.display.verticalFovDegrees, 72.0f, 1e-3));
+    CHECK(reloaded.sensitivity.invertMouseY);
+
+    // --help exits early cleanly.
+    const char* argvHelp[] = {"host", "--help"};
+    ShellHostSession helpHost{};
+    const auto helpRes = initializeShellHost(helpHost, 2, argvHelp);
+    CHECK(helpRes.ok && helpRes.exitEarly && !helpRes.message.empty());
+
+    // --contract without --sss fails cleanly.
+    const char* argvNoSss[] = {"host", "--contract", "host_m1"};
+    ShellHostSession badHost{};
+    const auto badRes = initializeShellHost(badHost, 3, argvNoSss);
+    CHECK(!badRes.ok && badRes.exitEarly);
+
+    std::filesystem::remove_all(tmpDir, ec);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -1585,6 +1811,7 @@ int main(int argc, char** argv) {
             testWin32WindowPumpAndSpeciesMask();
             testBriefingCardFrameLimiterAndHeadlessRunner();
             testMenuNavTrophyCardAndCliArgs();
+            testPauseSnapshotControllerAndHostEntry();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

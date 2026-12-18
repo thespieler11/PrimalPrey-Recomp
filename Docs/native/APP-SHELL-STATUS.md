@@ -15,6 +15,9 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/briefing_card.hpp` — UI-agnostic briefing model (`BriefingCard`, `buildBriefingCard`, `formatBriefingCardText`, `formatBriefingTimeLimit`, `joinSpeciesList`) formatting a `ContractCatalogEntry` for `AppState::ContractBriefing`.
 - `Native/app/trophy_card.hpp` — UI-agnostic post-hunt trophy summary model (`TrophyCard`, `TrophyObjectiveLine`, `TrophySpeciesLine`, `buildTrophyCard`, `formatTrophyCardText`, `formatElapsedTime`, status/reason/role label helpers) formatting a `pp::HuntSummary` snapshot for `AppState::TrophySummary`.
 - `Native/app/menu_nav.hpp` — UI-agnostic keyboard/gamepad/mouse focus-navigation helper (`MenuNavigator`, `MenuNavEdgeTracker`, `MenuNavItem`, `MenuNavInput`, `MenuNavResult`, `defaultMenuItemsForState`) with wrap-around selection skipping disabled items, rising-edge confirm/cancel handling, focus-loss reset, and mouse-hover focus override.
+- `Native/app/pause_snapshot.hpp` — UI-agnostic pause-menu summary helper (`PauseSnapshot`, `PauseQuickSettingsDelta`, `buildPauseSnapshot`, `formatPauseSnapshotText`, `applyPauseQuickSettingsDelta`) exposing active contract metadata, elapsed hunt time, display/FOV summary, and bounded quick-delta adjustments for sensitivity, FOV, and toggles.
+- `Native/app/shell_controller.hpp` — End-to-end M5 controller (`ShellController`, `ShellControllerStepReport`) wiring `AppShell`, `MenuNavigator`, `MenuNavEdgeTracker`, contract catalog browsing, `BriefingCard`, `PauseSnapshot`, and `TrophyCard` directly to `GameStateRouter` transitions.
+- `Native/app/shell_host_entry.hpp` — Portable startup/shutdown sequence helper (`ShellHostSession`, `ShellHostStartupResult`, `initializeShellHost`, `shutdownShellHost`) coordinating CLI parsing, INI load/save, CLI overrides, `Missions.sss` catalog loading, initial contract selection, and `FrameLimiter` configuration.
 - `Native/app/shell_cli_args.hpp` — Portable command-line parser (`ShellCliArgs`, `parseShellCliArgs`, `applyCliOverrides`, `formatShellCliUsage`) supporting `--flag value` and `--flag=value` syntax for resolution, refresh rate, display mode, vsync, fps cap, FOV, settings INI path, contract ID, SSS path, and headless flag.
 - `Native/app/frame_limiter.hpp` — Portable high-refresh frame pacing helper (`FrameLimiter`, `FrameLimiterConfig`, `FramePaceDecision`) computing hybrid sleep/spin budgets decoupled from OS sleep calls and honoring `vsync` / uncapped / `DisplayConfig::refreshHz`.
 - `Native/app/headless_shell_runner.hpp` — Scripted headless driver (`HeadlessScenarioConfig`, `HeadlessScenarioResult`, `runHeadlessShellScenario`) executing `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary` against a `ContractCatalogEntry` and `AppSettings` round-trip.
@@ -38,12 +41,12 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5140` (`Run-AppShell.ps1 -Action build -Num 5140`): `Exit=0`, `5.57s`
-- Full CTest `5141` (`Run-AppShell.ps1 -Action test -Num 5141`): `Exit=0`, `81/81` tests passed (`100%`, `20.1s` elapsed / `20.04s` CTest), including:
+- Build `5145` (`Run-AppShell.ps1 -Action build -Num 5145`): `Exit=0`, `5.73s`
+- Full CTest `5146` (`Run-AppShell.ps1 -Action test -Num 5146`): `Exit=0`, `81/81` tests passed (`100%`, `20.02s` elapsed / `19.95s` CTest), including:
   - `app_shell_synthetic`: Passed
   - `app_shell_corpus`: Passed
 
 ## Next 3 Steps
-1. Wire `MenuNavigator`, `BriefingCard`, `TrophyCard`, and `ShellCliArgs` into a minimal `Native/app/shell_controller.hpp` end-to-end controller coordinating menu item activation directly with `GameStateRouter` transitions and contract list browsing.
-2. Add `Native/app/pause_snapshot.hpp` UI-agnostic pause-menu summary helper exposing active contract title, elapsed hunt time, display/FOV summary, and quick audio/sensitivity settings deltas for `AppState::PauseMenu`.
-3. Add a `Native/app/shell_host_entry.hpp` portable startup/shutdown sequence helper (parse CLI -> load/sanitize INI settings -> load `Missions.sss` catalog -> select initial contract if requested -> run frame loop with `FrameLimiter`).
+1. Add a `Native/app/settings_menu_model.hpp` UI-agnostic settings screen model exposing display mode/resolution/refresh/vsync/FOV, mouse/scope sensitivity, invert-Y, crouch/sprint/autoreload toggles, and rebindable action rows with apply/revert/reset-defaults semantics.
+2. Add a `Native/app/loading_coordinator.hpp` deterministic staged loader helper tracking zone/catalog/session load progress (`[0, 1]`), surfacing load failures back to `ContractBriefing`, and advancing `Loading -> LiveHunt` via `ShellController::syncAfterExternalTransition()`.
+3. Add a `Native/app/shell_corpus_smoke.hpp` or extend `app_shell_corpus` tests to run `initializeShellHost` + `ShellController` full contract briefing -> hunt -> pause -> trophy -> exit cycle directly against the corpus `Missions.sss`.

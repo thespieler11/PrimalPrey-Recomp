@@ -1,0 +1,133 @@
+#pragma once
+
+#include "app/app_settings.hpp"
+#include "app/contract_catalog.hpp"
+#include "app/frame_limiter.hpp"
+#include "app/shell_cli_args.hpp"
+#include "app/shell_controller.hpp"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace pp::app {
+
+// Portable startup/shutdown sequence helper for the M5 playable app shell host:
+//   1. Parse CLI arguments (parseShellCliArgs)
+//   2. Load & sanitize INI settings if provided
+//   3. Apply CLI display/FOV/fps-cap overrides
+//   4. Load Missions.sss contract catalog if provided
+//   5. Select initial contract if requested
+//   6. Configure FrameLimiter from effective DisplayConfig + fps cap
+//   7. Shutdown helper optionally persists updated AppSettings back to INI
+
+struct ShellHostStartupResult {
+    bool ok = true;
+    bool exitEarly = false;
+    bool loadedSettings = false;
+    bool loadedCatalog = false;
+    bool selectedInitialContract = false;
+    std::string message;
+    std::string settingsPath;
+    int effectiveFpsCap = 0;
+};
+
+struct ShellHostSession {
+    ShellCliArgs cli{};
+    AppSettings settings{};
+    ShellController controller{};
+    FrameLimiter frameLimiter{};
+    ShellHostStartupResult startup{};
+};
+
+inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
+                                                  int argc,
+                                                  const char* const* argv) {
+    ShellHostStartupResult result{};
+    session.cli = parseShellCliArgs(argc, argv);
+
+    if (!session.cli.ok) {
+        result.ok = false;
+        result.exitEarly = true;
+        result.message = session.cli.error;
+        session.startup = result;
+        return result;
+    }
+
+    if (session.cli.showHelp) {
+        result.ok = true;
+        result.exitEarly = true;
+        result.message = formatShellCliUsage(argc > 0 && argv && argv[0] ? argv[0] : "app_shell");
+        session.startup = result;
+        return result;
+    }
+
+    session.controller.reset();
+    session.settings = AppSettings{};
+
+    if (!session.cli.settingsPath.empty()) {
+        result.settingsPath = session.cli.settingsPath;
+        AppSettings loaded{};
+        const AppSettingsParseResult parseRes = loadAppSettingsFile(session.cli.settingsPath, loaded);
+        if (parseRes.ok) {
+            session.settings = sanitizeAppSettings(loaded);
+            result.loadedSettings = true;
+        }
+    }
+
+    int fpsCap = 0;
+    applyCliOverrides(session.cli, session.settings.display, fpsCap);
+    result.effectiveFpsCap = fpsCap;
+    applySettings(session.controller.shell(), session.settings);
+
+    session.frameLimiter.configureFromDisplay(session.controller.shell().display(), fpsCap);
+
+    if (!session.cli.sssPath.empty()) {
+        std::vector<ContractCatalogEntry> catalog;
+        if (!loadContractCatalogFile(session.cli.sssPath, catalog)) {
+            result.ok = false;
+            result.exitEarly = true;
+            result.message = "Failed to load Missions.sss from " + session.cli.sssPath;
+            session.startup = result;
+            return result;
+        }
+        session.controller.setCatalog(std::move(catalog));
+        result.loadedCatalog = true;
+    }
+
+    if (!session.cli.initialContractId.empty()) {
+        if (!result.loadedCatalog) {
+            result.ok = false;
+            result.exitEarly = true;
+            result.message = "Requested --contract without a loaded --sss catalog";
+            session.startup = result;
+            return result;
+        }
+        if (!session.controller.selectCatalogContractById(session.cli.initialContractId)) {
+            result.ok = false;
+            result.exitEarly = true;
+            result.message = "Initial contract not found: " + session.cli.initialContractId;
+            session.startup = result;
+            return result;
+        }
+        result.selectedInitialContract = true;
+    }
+
+    session.startup = result;
+    return result;
+}
+
+inline bool shutdownShellHost(ShellHostSession& session, bool persistSettings = true) {
+    session.settings = captureSettings(session.controller.shell());
+    bool saved = true;
+    if (persistSettings && !session.startup.settingsPath.empty()) {
+        saved = saveAppSettingsFile(session.startup.settingsPath, session.settings);
+    }
+    if (!session.controller.shell().router().isExiting()) {
+        session.controller.shell().router().requestExit();
+    }
+    session.controller.syncAfterExternalTransition();
+    return saved;
+}
+
+} // namespace pp::app

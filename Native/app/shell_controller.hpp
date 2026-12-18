@@ -1,0 +1,358 @@
+#pragma once
+
+#include "app/app_shell.hpp"
+#include "app/briefing_card.hpp"
+#include "app/contract_catalog.hpp"
+#include "app/menu_nav.hpp"
+#include "app/pause_snapshot.hpp"
+#include "app/trophy_card.hpp"
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pp::app {
+
+// End-to-end M5 shell controller wiring:
+//   - AppShell (router + controls + display + fixed-timestep clock)
+//   - ContractCatalogEntry list browsing
+//   - MenuNavigator + MenuNavEdgeTracker synced to AppState
+//   - UI-agnostic view cards (BriefingCard, PauseSnapshot, TrophyCard)
+//
+// Menu item activations drive GameStateRouter transitions directly.
+
+struct ShellControllerStepReport {
+    AppState stateBefore = AppState::MainMenu;
+    AppState stateAfter = AppState::MainMenu;
+    bool stateChanged = false;
+    std::string activatedItemId;
+    bool cancelled = false;
+    bool settingsOpen = false;
+    AppFrameReport frame{};
+};
+
+class ShellController {
+public:
+    ShellController() {
+        syncMenuForState(shell_.router().state());
+    }
+
+    AppShell& shell() noexcept { return shell_; }
+    const AppShell& shell() const noexcept { return shell_; }
+
+    MenuNavigator& menu() noexcept { return menu_; }
+    const MenuNavigator& menu() const noexcept { return menu_; }
+
+    const std::vector<ContractCatalogEntry>& catalog() const noexcept { return catalog_; }
+    int browsedContractIndex() const noexcept { return browsedContractIndex_; }
+    bool isSettingsOpen() const noexcept { return settingsOpen_; }
+    double elapsedHuntSeconds() const noexcept { return elapsedHuntSeconds_; }
+
+    const BriefingCard& briefingCard() const noexcept { return briefingCard_; }
+    const TrophyCard& trophyCard() const noexcept { return trophyCard_; }
+    const PauseSnapshot& pauseSnapshot() const noexcept { return pauseSnapshot_; }
+
+    void setCatalog(std::vector<ContractCatalogEntry> catalog) {
+        catalog_ = std::move(catalog);
+        browsedContractIndex_ = catalog_.empty() ? -1 : 0;
+        if (shell_.router().state() == AppState::MainMenu) {
+            syncMenuForState(AppState::MainMenu);
+        }
+    }
+
+    const ContractCatalogEntry* browsedContract() const noexcept {
+        if (browsedContractIndex_ < 0 ||
+            static_cast<std::size_t>(browsedContractIndex_) >= catalog_.size()) {
+            return nullptr;
+        }
+        return &catalog_[static_cast<std::size_t>(browsedContractIndex_)];
+    }
+
+    bool browseContractNext() noexcept {
+        if (catalog_.empty()) {
+            return false;
+        }
+        browsedContractIndex_ = (browsedContractIndex_ + 1) % static_cast<int>(catalog_.size());
+        return true;
+    }
+
+    bool browseContractPrev() noexcept {
+        if (catalog_.empty()) {
+            return false;
+        }
+        const int count = static_cast<int>(catalog_.size());
+        browsedContractIndex_ = (browsedContractIndex_ - 1 + count) % count;
+        return true;
+    }
+
+    bool selectCatalogContractById(std::string_view contractId) {
+        for (std::size_t i = 0; i < catalog_.size(); ++i) {
+            if (catalog_[i].selection.contractId == contractId) {
+                return selectCatalogContractByIndex(static_cast<int>(i));
+            }
+        }
+        return false;
+    }
+
+    bool selectCatalogContractByIndex(int index) {
+        if (index < 0 || static_cast<std::size_t>(index) >= catalog_.size()) {
+            return false;
+        }
+        const auto& entry = catalog_[static_cast<std::size_t>(index)];
+        const TransitionResult tr = shell_.router().selectContract(entry.selection);
+        if (tr == TransitionResult::Ok || tr == TransitionResult::IgnoredSameState) {
+            browsedContractIndex_ = index;
+            briefingCard_ = buildBriefingCard(entry);
+            settingsOpen_ = false;
+            syncMenuForState(shell_.router().state());
+            return true;
+        }
+        return false;
+    }
+
+    bool applyQuickSettings(const PauseQuickSettingsDelta& delta) noexcept {
+        const bool changed = applyPauseQuickSettingsDelta(shell_, delta);
+        if (shell_.router().state() == AppState::PauseMenu) {
+            pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
+        }
+        return changed;
+    }
+
+    void closeSettings() noexcept {
+        settingsOpen_ = false;
+    }
+
+    void reset() {
+        shell_.reset();
+        edgeTracker_.reset();
+        settingsOpen_ = false;
+        elapsedHuntSeconds_ = 0.0;
+        briefingCard_ = BriefingCard{};
+        trophyCard_ = TrophyCard{};
+        pauseSnapshot_ = PauseSnapshot{};
+        browsedContractIndex_ = catalog_.empty() ? -1 : 0;
+        syncMenuForState(shell_.router().state());
+    }
+
+    // Dispatches a menu item ID against the current AppState.
+    // Returns true if the item triggered a state transition or recognized action.
+    bool activateMenuItemId(std::string_view itemId) {
+        const AppState st = shell_.router().state();
+
+        if (st == AppState::MainMenu) {
+            if (itemId == "select_contract") {
+                if (const auto* entry = browsedContract()) {
+                    return selectCatalogContractByIndex(browsedContractIndex_);
+                }
+                return false;
+            }
+            if (itemId == "settings") {
+                settingsOpen_ = !settingsOpen_;
+                return true;
+            }
+            if (itemId == "exit") {
+                settingsOpen_ = false;
+                const bool ok = (shell_.router().requestExit() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            return false;
+        }
+
+        if (st == AppState::ContractBriefing) {
+            if (itemId == "start_hunt") {
+                elapsedHuntSeconds_ = 0.0;
+                const bool ok = (shell_.router().startLoad() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            if (itemId == "back") {
+                const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            return false;
+        }
+
+        if (st == AppState::PauseMenu) {
+            if (itemId == "resume") {
+                const bool ok = (shell_.router().resume() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            if (itemId == "restart") {
+                elapsedHuntSeconds_ = 0.0;
+                const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            if (itemId == "main_menu") {
+                elapsedHuntSeconds_ = 0.0;
+                const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            if (itemId == "exit") {
+                const bool ok = (shell_.router().requestExit() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            return false;
+        }
+
+        if (st == AppState::TrophySummary) {
+            if (itemId == "replay") {
+                elapsedHuntSeconds_ = 0.0;
+                const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            if (itemId == "briefing") {
+                if (shell_.router().selectedContract().valid()) {
+                    const bool ok = (shell_.router().selectContract(shell_.router().selectedContract()) == TransitionResult::Ok);
+                    syncMenuForState(shell_.router().state());
+                    return ok;
+                }
+                return false;
+            }
+            if (itemId == "main_menu") {
+                elapsedHuntSeconds_ = 0.0;
+                const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
+                syncMenuForState(shell_.router().state());
+                return ok;
+            }
+            return false;
+        }
+
+        return false;
+    }
+
+    template <typename FixedStepFn>
+    ShellControllerStepReport advanceFrame(double rawFrameDtSeconds,
+                                           const RawFrameInput& rawInput,
+                                           FixedStepFn&& onFixedStep,
+                                           float zoomFactor = 1.0f,
+                                           float externalZoomSensScale = 1.0f,
+                                           int hoveredMenuIndex = -1,
+                                           bool menuConfirmClick = false) {
+        ShellControllerStepReport report{};
+        const AppState stateBefore = shell_.router().state();
+        report.stateBefore = stateBefore;
+
+        if (!rawInput.focused) {
+            edgeTracker_.reset();
+        }
+
+        // Advance simulation/controls/pause toggle first.
+        report.frame = shell_.advanceFrame(
+            rawFrameDtSeconds,
+            rawInput,
+            [&](double fixedDt, const FrameInputSnapshot& input) {
+                elapsedHuntSeconds_ += fixedDt;
+                onFixedStep(fixedDt, input);
+            },
+            zoomFactor,
+            externalZoomSensScale);
+
+        AppState stateNow = shell_.router().state();
+        if (stateNow != stateBefore) {
+            syncMenuForState(stateNow);
+            if (stateNow == AppState::PauseMenu) {
+                pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
+            } else if (stateNow == AppState::TrophySummary && shell_.router().hasSummary()) {
+                trophyCard_ = buildTrophyCard(shell_.router().lastSummary());
+            }
+            // Prevent the same Pause key edge that entered PauseMenu from immediately cancelling out.
+            edgeTracker_.reset();
+        } else if (stateNow == AppState::MainMenu ||
+                   stateNow == AppState::ContractBriefing ||
+                   stateNow == AppState::PauseMenu ||
+                   stateNow == AppState::TrophySummary) {
+            MenuNavInput navIn = edgeTracker_.sample(rawInput, shell_.controls().bindings());
+            navIn.hoveredIndex = hoveredMenuIndex;
+            navIn.confirmClick = menuConfirmClick;
+            const MenuNavResult navRes = menu_.step(navIn);
+
+            if (navRes.cancelled) {
+                report.cancelled = true;
+                handleCancelForState(stateNow);
+            } else if (navRes.activated()) {
+                if (const MenuNavItem* item = menu_.selectedItem()) {
+                    report.activatedItemId = item->id;
+                    activateMenuItemId(item->id);
+                }
+            }
+        }
+
+        if (shell_.router().state() == AppState::PauseMenu) {
+            pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
+        }
+        if (shell_.router().state() == AppState::TrophySummary && shell_.router().hasSummary()) {
+            trophyCard_ = buildTrophyCard(shell_.router().lastSummary());
+        }
+
+        report.stateAfter = shell_.router().state();
+        report.stateChanged = (report.stateAfter != report.stateBefore);
+        report.settingsOpen = settingsOpen_;
+        return report;
+    }
+
+    // Convenience helper to sync cards/menu after external router transitions
+    // (e.g. async loader calling completeLoad() or FieldSession calling completeHunt()).
+    void syncAfterExternalTransition() {
+        const AppState st = shell_.router().state();
+        syncMenuForState(st);
+        if (st == AppState::PauseMenu) {
+            pauseSnapshot_ = buildPauseSnapshot(shell_, elapsedHuntSeconds_);
+        } else if (st == AppState::TrophySummary && shell_.router().hasSummary()) {
+            trophyCard_ = buildTrophyCard(shell_.router().lastSummary());
+        }
+    }
+
+private:
+    void syncMenuForState(AppState state) {
+        auto items = defaultMenuItemsForState(state);
+        if (state == AppState::MainMenu && !items.empty() && catalog_.empty()) {
+            // Disable contract entry button until a catalog is loaded.
+            items[0].enabled = false;
+        }
+        menu_.setItems(std::move(items));
+    }
+
+    void handleCancelForState(AppState state) {
+        if (state == AppState::MainMenu) {
+            if (settingsOpen_) {
+                settingsOpen_ = false;
+            }
+            return;
+        }
+        if (state == AppState::ContractBriefing) {
+            activateMenuItemId("back");
+            return;
+        }
+        if (state == AppState::PauseMenu) {
+            activateMenuItemId("resume");
+            return;
+        }
+        if (state == AppState::TrophySummary) {
+            activateMenuItemId("main_menu");
+            return;
+        }
+    }
+
+    AppShell shell_{};
+    MenuNavigator menu_{};
+    MenuNavEdgeTracker edgeTracker_{};
+    std::vector<ContractCatalogEntry> catalog_{};
+    int browsedContractIndex_ = -1;
+    bool settingsOpen_ = false;
+    double elapsedHuntSeconds_ = 0.0;
+
+    BriefingCard briefingCard_{};
+    TrophyCard trophyCard_{};
+    PauseSnapshot pauseSnapshot_{};
+};
+
+} // namespace pp::app
