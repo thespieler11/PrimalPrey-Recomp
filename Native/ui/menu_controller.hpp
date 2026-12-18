@@ -401,6 +401,12 @@ public:
         }
     }
 
+    // Builds the Settings view model backed by sandbox config.cfg (falling back
+    // to default SettingsSnapshot values if config.cfg is missing, corrupt, or unreadable).
+    ScreenViewModel buildSettingsViewModel() const {
+        return buildSettingsView(loadSettings());
+    }
+
     void saveSettings(const SettingsSnapshot& settings) {
         try {
             profile::GameConfig cfg = store_.loadConfig();
@@ -556,8 +562,14 @@ public:
                 return buildLoadoutStoreView(flow_, catalog_, storeAssets_);
             case ScreenId::HuntBriefing:
                 return buildHuntBriefingView(flow_);
+            case ScreenId::Loading:
+                return buildLoadingView(flow_);
+            case ScreenId::InHunt:
+                return buildInHuntView(flow_);
             case ScreenId::PostHuntSummary:
                 return buildPostHuntSummaryView(flow_);
+            case ScreenId::Credits:
+                return buildCreditsView();
             case ScreenId::TrophyRoom: {
                 TrophyRoomGallery gallery;
                 if (flow_.activeProfile().has_value()) {

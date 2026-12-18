@@ -330,6 +330,85 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
     return vm;
 }
 
+// Loading screen view model mirroring screens.scr:loadingscreen (0x005F5FD4) /
+// SLoadingScreen (0x005FA5A8).
+inline ScreenViewModel buildLoadingView(const CareerFlow& flow) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::Loading;
+    vm.screenKey = std::string(screenName(ScreenId::Loading));
+    vm.title = "Loading Hunt";
+
+    const bool hasProfile = flow.activeProfile().has_value();
+    const auto& b = flow.currentBriefing();
+    const bool hasBriefing = b.has_value();
+    if (hasBriefing) {
+        if (hasNonWhitespace(b->hunterName)) {
+            vm.summaryLines.push_back("Hunter: " + b->hunterName);
+        }
+        const std::string missionLabel =
+            hasNonWhitespace(b->contractDisplayName) ? b->contractDisplayName
+                                                     : b->contractObjectName;
+        if (hasNonWhitespace(missionLabel)) {
+            vm.summaryLines.push_back("Mission: " + missionLabel);
+        }
+        if (hasNonWhitespace(b->mapName)) {
+            vm.summaryLines.push_back("Zone: " + b->mapName);
+        }
+        if (hasNonWhitespace(b->timeOfDay)) {
+            vm.summaryLines.push_back("Time: " + b->timeOfDay);
+        }
+    } else {
+        vm.summaryLines.push_back("No hunt briefing prepared.");
+    }
+
+    vm.actions.push_back({"enter_hunt", "Enter Hunt", hasBriefing, ScreenId::InHunt,
+                          hasBriefing ? "" : "No hunt briefing prepared."});
+    vm.actions.push_back({"cancel", "Cancel", hasProfile, ScreenId::ContractSelect,
+                          hasProfile ? "" : "Select a hunter profile first."});
+    return vm;
+}
+
+// Active hunt handoff view model for ScreenId::InHunt.
+inline ScreenViewModel buildInHuntView(const CareerFlow& flow) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::InHunt;
+    vm.screenKey = std::string(screenName(ScreenId::InHunt));
+    vm.title = "Hunt In Progress";
+
+    const auto& b = flow.currentBriefing();
+    if (b.has_value()) {
+        if (hasNonWhitespace(b->hunterName)) {
+            vm.summaryLines.push_back("Hunter: " + b->hunterName);
+        }
+        const std::string missionLabel =
+            hasNonWhitespace(b->contractDisplayName) ? b->contractDisplayName
+                                                     : b->contractObjectName;
+        if (hasNonWhitespace(missionLabel)) {
+            vm.summaryLines.push_back("Mission: " + missionLabel);
+        }
+        if (hasNonWhitespace(b->mapName)) {
+            vm.summaryLines.push_back("Zone: " + b->mapName);
+        }
+    } else {
+        vm.summaryLines.push_back("Active hunt session.");
+    }
+
+    vm.actions.push_back({"main_menu", "Abort to Main Menu", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
+// Credits screen view model mirroring screens.scr:credits (0x005F04D4) /
+// credit_screen (0x005EE338).
+inline ScreenViewModel buildCreditsView() {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::Credits;
+    vm.screenKey = std::string(screenName(ScreenId::Credits));
+    vm.title = "Credits";
+    vm.summaryLines.push_back("Primal Prey");
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
 inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::PostHuntSummary;

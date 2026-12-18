@@ -5268,6 +5268,145 @@ void testSessionBridgeAndHostFallbackEdgeCases() {
     }
 }
 
+void testLoadingCreditsInHuntAndSettingsViewModels() {
+    using namespace pp::ui;
+
+    // 1) Pure view-model check for Loading without briefing/profile.
+    {
+        CareerFlow emptyFlow;
+        const auto loadVm = buildLoadingView(emptyFlow);
+        pp::require(loadVm.screenId == ScreenId::Loading &&
+                        loadVm.screenKey == "loading_screen" &&
+                        loadVm.title == "Loading Hunt" &&
+                        !loadVm.summaryLines.empty() &&
+                        loadVm.summaryLines[0] == "No hunt briefing prepared.",
+                    "loading_vm: empty flow summary");
+        const auto* enterAct = loadVm.findAction("enter_hunt");
+        const auto* cancelAct = loadVm.findAction("cancel");
+        pp::require(enterAct && !enterAct->enabled && !enterAct->disabledReason.empty() &&
+                        cancelAct && !cancelAct->enabled && !cancelAct->disabledReason.empty(),
+                    "loading_vm: actions disabled without briefing/profile");
+
+        const auto huntVm = buildInHuntView(emptyFlow);
+        pp::require(huntVm.screenId == ScreenId::InHunt &&
+                        huntVm.screenKey == "in_hunt" &&
+                        huntVm.findAction("main_menu") != nullptr &&
+                        huntVm.findAction("main_menu")->enabled,
+                    "inhunt_vm: empty flow allows abort to MainMenu");
+    }
+
+    // 2) MenuController wiring for Credits, Loading (cancel + enter_hunt), InHunt,
+    //    and buildSettingsViewModel() (saved values + corrupt config.cfg fallback).
+    {
+        ScopedTempDir tmp("m6_screen_views_credits_loading");
+        const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+        pp::profile::SandboxProfileStore store(root);
+
+        CareerCatalog catalog;
+        ContractEntry c;
+        c.objectName = "Mission11";
+        c.displayName = "   "; // whitespace-only -> falls back to Mission11
+        c.mapName = "cretaceous13.zon";
+        c.timeOfDay = "   "; // whitespace-only -> omitted
+        c.rewardCredits = 400;
+        catalog.contracts.push_back(c);
+
+        ScreenFlowTrace trace;
+        MenuController ctrl(store, catalog, nullptr, true);
+        ctrl.setFlowTrace(&trace);
+
+        // Credits flow
+        pp::require(ctrl.dispatchAction("credits").ok &&
+                        ctrl.currentScreen() == ScreenId::Credits,
+                    "credits_vm: enter Credits");
+        const auto creditsVm = ctrl.buildCurrentView();
+        pp::require(creditsVm.screenId == ScreenId::Credits &&
+                        creditsVm.screenKey == "credit_screen" &&
+                        creditsVm.title == "Credits" &&
+                        creditsVm.findAction("back") != nullptr &&
+                        creditsVm.findAction("back")->enabled,
+                    "credits_vm: back action enabled");
+        pp::require(ctrl.dispatchAction("back").ok &&
+                        ctrl.currentScreen() == ScreenId::MainMenu,
+                    "credits_vm: back returns to MainMenu");
+
+        // Loading cancel flow
+        pp::require(ctrl.createHunter("ViewHunter", true).ok &&
+                        ctrl.dispatchAction("contracts").ok &&
+                        ctrl.selectContract("Mission11").ok &&
+                        ctrl.dispatchAction("briefing").ok &&
+                        ctrl.dispatchAction("launch").ok &&
+                        ctrl.currentScreen() == ScreenId::Loading,
+                    "loading_vm: navigate to Loading");
+        const auto loadingVm = ctrl.buildCurrentView();
+        const bool hasMissionFallback =
+            std::find(loadingVm.summaryLines.begin(), loadingVm.summaryLines.end(),
+                      "Mission: Mission11") != loadingVm.summaryLines.end();
+        const bool hasZone =
+            std::find(loadingVm.summaryLines.begin(), loadingVm.summaryLines.end(),
+                      "Zone: cretaceous13.zon") != loadingVm.summaryLines.end();
+        bool hasTimeLine = false;
+        for (const auto& line : loadingVm.summaryLines) {
+            if (line.rfind("Time: ", 0) == 0) hasTimeLine = true;
+        }
+        pp::require(loadingVm.screenId == ScreenId::Loading &&
+                        hasMissionFallback && hasZone && !hasTimeLine &&
+                        loadingVm.findAction("enter_hunt") != nullptr &&
+                        loadingVm.findAction("enter_hunt")->enabled &&
+                        loadingVm.findAction("cancel") != nullptr &&
+                        loadingVm.findAction("cancel")->enabled,
+                    "loading_vm: briefing summary fallbacks and enabled actions");
+        pp::require(ctrl.dispatchAction("cancel").ok &&
+                        ctrl.currentScreen() == ScreenId::ContractSelect,
+                    "loading_vm: cancel returns to ContractSelect");
+
+        // Loading -> InHunt -> Abort to MainMenu
+        pp::require(ctrl.dispatchAction("briefing").ok &&
+                        ctrl.dispatchAction("launch").ok &&
+                        ctrl.dispatchAction("enter_hunt").ok &&
+                        ctrl.currentScreen() == ScreenId::InHunt,
+                    "inhunt_vm: enter_hunt transitions to InHunt");
+        const auto inHuntVm = ctrl.buildCurrentView();
+        const bool inHuntHasMission =
+            std::find(inHuntVm.summaryLines.begin(), inHuntVm.summaryLines.end(),
+                      "Mission: Mission11") != inHuntVm.summaryLines.end();
+        pp::require(inHuntVm.screenId == ScreenId::InHunt &&
+                        inHuntHasMission &&
+                        inHuntVm.findAction("main_menu") != nullptr &&
+                        inHuntVm.findAction("main_menu")->enabled,
+                    "inhunt_vm: active briefing summary and abort action");
+        pp::require(ctrl.dispatchAction("main_menu").ok &&
+                        ctrl.currentScreen() == ScreenId::MainMenu,
+                    "inhunt_vm: abort returns to MainMenu");
+
+        // Settings view-model helper reflects saved settings and falls back on unreadable config.cfg.
+        SettingsSnapshot s;
+        s.lastHunter = "ViewHunter";
+        s.fov = 75;
+        s.hudEnabled = false;
+        ctrl.saveSettings(s);
+        const auto settingsVm = ctrl.buildSettingsViewModel();
+        pp::require(settingsVm.screenKey == "settings" &&
+                        settingsVm.title == "Settings" &&
+                        settingsVm.findRow("cl_fov") != nullptr &&
+                        settingsVm.findRow("cl_fov")->value == "75" &&
+                        settingsVm.findRow("cl_hud") != nullptr &&
+                        settingsVm.findRow("cl_hud")->value == "Off",
+                    "settings_vm: reflects saved config.cfg values");
+
+        const auto cfgPath = root.resolveChild(pp::profile::kConfigFileName);
+        pp::require(root.removeFileIfExists(cfgPath), "settings_vm: remove config.cfg");
+        std::filesystem::create_directory(cfgPath);
+        const auto fallbackSettingsVm = ctrl.buildSettingsViewModel();
+        pp::require(fallbackSettingsVm.screenKey == "settings" &&
+                        fallbackSettingsVm.findRow("cl_fov") != nullptr &&
+                        fallbackSettingsVm.findRow("cl_fov")->value == "90" &&
+                        fallbackSettingsVm.findRow("cl_hud") != nullptr &&
+                        fallbackSettingsVm.findRow("cl_hud")->value == "On",
+                    "settings_vm: falls back to default SettingsSnapshot when config.cfg unreadable");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5327,6 +5466,7 @@ int main(int argc, char** argv) {
         testTrophyBoundsAdapterAndControllerErrorPaths();
         testControllerPersistenceAndCatalogBoundaries();
         testSessionBridgeAndHostFallbackEdgeCases();
+        testLoadingCreditsInHuntAndSettingsViewModels();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
