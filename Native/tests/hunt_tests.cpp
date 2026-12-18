@@ -68,6 +68,9 @@ static_assert(std::is_same_v<decltype(pp::spawnHuntDinosaurs(
                                  std::uint32_t{})),
                              pp::HuntSpawnResult>,
               "spawnHuntDinosaurs return type");
+static_assert(std::is_same_v<decltype(pp::HuntGroundSurfacePolicy::StockSlotZeroHighest),
+                             pp::HuntGroundSurfacePolicy>,
+              "HuntGroundSurfacePolicy::StockSlotZeroHighest enum value required");
 static_assert(std::is_same_v<decltype(pp::PlacedModelSpec::groupSkinOverrides),
                              std::vector<pp::PlacedModelGroupSkinOverride>>,
               "PlacedModelSpec::groupSkinOverrides type mismatch");
@@ -2209,6 +2212,255 @@ void testSyntheticFrame0TransformBoundsNormalsAndVisibility() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Synthetic Test 8: Stock 0044DF01 Slot-0 Ground Policy (StockSlotZeroHighest)
+// ---------------------------------------------------------------------------
+
+void testSyntheticStockSlotZeroHighestGroundPolicy() {
+    // 1. Legacy HuntSpawnOptions default must remain TerrainCode07Highest unchanged.
+    const pp::HuntSpawnOptions defaultOpts{};
+    pp::require(defaultOpts.groundSurfacePolicy == pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+                "legacy default HuntSpawnOptions::groundSurfacePolicy must remain TerrainCode07Highest");
+
+    // 2. Deep-pond Mission21-like stack: 0x07 (79.5) < 0x26 (83.7) < 0x43 water (85.355) < 0x01 (90.0),
+    //    plus an out-of-ceiling 0x26 (1001.0) above kHuntDefaultGroundQueryCeilingY.
+    {
+        const std::vector<SyntheticSurfaceLayer> deepPondLayers{
+            {0x07u, 79.5f},
+            {0x26u, 83.7f},
+            {0x43u, 85.355f},
+            {0x01u, 90.0f},
+            {0x26u, 1001.0f},
+        };
+        const auto zoneBytes =
+            buildSyntheticZone(10u, 10u, 100.0f, buildSyntheticHuntRegions(), deepPondLayers);
+        pp::Reader reader(zoneBytes);
+        const pp::ZoneMap map(reader);
+
+        const auto gDefault = pp::queryHuntGroundHeight(map, 300.0f, 300.0f);
+        const auto gTerrain07 = pp::queryHuntGroundHeight(
+            map, 300.0f, 300.0f,
+            pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        const auto gSlot0 = pp::queryHuntGroundHeight(
+            map, 300.0f, 300.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        const auto gSlot0Unbounded = pp::queryHuntGroundHeight(
+            map, 300.0f, 300.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest);
+        const auto gWater = pp::queryHuntGroundHeight(
+            map, 300.0f, 300.0f,
+            pp::HuntGroundSurfacePolicy::WaterOrTerrainStock1001,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        const auto gAny = pp::queryHuntGroundHeight(
+            map, 300.0f, 300.0f,
+            pp::HuntGroundSurfacePolicy::HighestAnySurface,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        const auto gOutside = pp::queryHuntGroundHeight(
+            map, -5.0f, 300.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+
+        pp::require(gDefault.hasGround && nearFloat(gDefault.groundY, 79.5f) &&
+                        gDefault.surfaceCode == 0x07u,
+                    "default 3-arg queryHuntGroundHeight must remain TerrainCode07Highest");
+        pp::require(gTerrain07.hasGround && nearFloat(gTerrain07.groundY, 79.5f) &&
+                        gTerrain07.surfaceCode == 0x07u,
+                    "TerrainCode07Highest must keep exact 0x07 at y=79.5 over higher 0x26");
+        pp::require(gSlot0.hasGround && nearFloat(gSlot0.groundY, 83.7f) &&
+                        gSlot0.surfaceCode == 0x26u,
+                    "StockSlotZeroHighest must pick highest AllBits 0x04 below ray origin (0x26 at y=83.7), rejecting water 0x43, 0x01, and >ceiling 0x26");
+        pp::require(gSlot0Unbounded.hasGround && nearFloat(gSlot0Unbounded.groundY, 1001.0f) &&
+                        gSlot0Unbounded.surfaceCode == 0x26u,
+                    "unbounded StockSlotZeroHighest must accept highest AllBits 0x04 crossing (y=1001.0)");
+        pp::require(gWater.hasGround && nearFloat(gWater.groundY, 85.355f) &&
+                        gWater.surfaceCode == 0x43u,
+                    "WaterOrTerrainStock1001 must pick water 0x43 at y=85.355");
+        pp::require(gAny.hasGround && nearFloat(gAny.groundY, 90.0f) &&
+                        gAny.surfaceCode == 0x01u,
+                    "HighestAnySurface below ceiling must pick 0x01 at y=90.0");
+        pp::require(!gOutside.hasGround,
+                    "StockSlotZeroHighest out-of-bounds query must report hasGround=false");
+
+        // End-to-end spawnHuntDinosaurs comparison: identical RNG & bit-exact XZ; terrestrial
+        // spawns move from 0x07 (79.5) to 0x26 (83.7), flyers retain +105 offset above groundY.
+        const pp::MissionScript missions = pp::parseMissionScript(buildSyntheticMissionsSss());
+        const pp::DinosaurScript dinos = pp::parseDinosaurScript(buildSyntheticDinosaursSss());
+
+        pp::HuntSpawnOptions slot0Opts{};
+        slot0Opts.groundSurfacePolicy = pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
+
+        const auto m21Legacy =
+            pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, defaultOpts);
+        const auto m21Slot0 =
+            pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, slot0Opts);
+        const auto m21Slot0Repeat =
+            pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, slot0Opts);
+        pp::require(sameHuntResultExact(m21Slot0, m21Slot0Repeat),
+                    "synthetic Mission21 StockSlotZeroHighest determinism failed");
+        pp::require(!m21Legacy.spawns.empty() &&
+                        m21Legacy.spawns.size() == m21Slot0.spawns.size() &&
+                        m21Legacy.herds.size() == m21Slot0.herds.size() &&
+                        m21Legacy.rngDraws == m21Slot0.rngDraws &&
+                        m21Legacy.finalRngState == m21Slot0.finalRngState,
+                    "StockSlotZeroHighest must not alter herd counts or RNG consumption");
+        for (std::size_t i = 0u; i < m21Legacy.spawns.size(); ++i) {
+            const auto& leg = m21Legacy.spawns[i];
+            const auto& s0 = m21Slot0.spawns[i];
+            pp::require(s0.actorName == leg.actorName &&
+                            s0.species == leg.species &&
+                            s0.sex == leg.sex &&
+                            floatBits(s0.x) == floatBits(leg.x) &&
+                            floatBits(s0.z) == floatBits(leg.z) &&
+                            floatBits(s0.scale) == floatBits(leg.scale) &&
+                            floatBits(s0.yawRadians) == floatBits(leg.yawRadians),
+                        "synthetic Mission21 StockSlotZeroHighest must keep XZ and non-Y metadata bit-identical");
+            pp::require(leg.hasResolvedGround && leg.groundSurfaceCode == 0x07u &&
+                            nearFloat(leg.groundY, 79.5f) && nearFloat(leg.y, 79.5f),
+                        "synthetic Mission21 legacy default must remain on 0x07 y=79.5");
+            pp::require(s0.hasResolvedGround && s0.groundSurfaceCode == 0x26u &&
+                            nearFloat(s0.groundY, 83.7f) && nearFloat(s0.y, 83.7f),
+                        "synthetic Mission21 StockSlotZeroHighest must place spawns on 0x26 y=83.7");
+        }
+
+        const auto m31Legacy =
+            pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x3131u, defaultOpts);
+        const auto m31Slot0 =
+            pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x3131u, slot0Opts);
+        pp::require(!m31Legacy.spawns.empty() && m31Legacy.spawns.size() == m31Slot0.spawns.size() &&
+                        m31Slot0.spawns[0].species == pp::DinosaurSpecies::Quetzalcoatlus &&
+                        floatBits(m31Slot0.spawns[0].x) == floatBits(m31Legacy.spawns[0].x) &&
+                        floatBits(m31Slot0.spawns[0].z) == floatBits(m31Legacy.spawns[0].z) &&
+                        m31Slot0.spawns[0].groundSurfaceCode == 0x26u &&
+                        nearFloat(m31Legacy.spawns[0].y, 79.5f + 105.0f) &&
+                        nearFloat(m31Slot0.spawns[0].groundY, 83.7f) &&
+                        nearFloat(m31Slot0.spawns[0].y, 83.7f + 105.0f),
+                    "synthetic Mission31 flyer must preserve XZ and Stock0044E2FAPlusFlightHeight offset above StockSlotZeroHighest groundY");
+    }
+
+    // 3. Shallow shoreline / bank stack: 0x26 (83.7) < 0x07 (85.1) < 0x43 water (85.355).
+    //    Proves StockSlotZeroHighest selects highest AllBits 0x04 (0x07 at 85.1), not 0x26 or water.
+    {
+        const std::vector<SyntheticSurfaceLayer> shorelineLayers{
+            {0x26u, 83.7f},
+            {0x07u, 85.1f},
+            {0x43u, 85.355f},
+        };
+        const auto zoneBytes = buildSyntheticZone(4u, 4u, 100.0f, {}, shorelineLayers);
+        pp::Reader reader(zoneBytes);
+        const pp::ZoneMap map(reader);
+
+        const auto gSlot0 = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        const auto gTerrain07 = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        pp::require(gSlot0.hasGround && nearFloat(gSlot0.groundY, 85.1f) &&
+                        gSlot0.surfaceCode == 0x07u &&
+                        floatBits(gSlot0.groundY) == floatBits(gTerrain07.groundY),
+                    "StockSlotZeroHighest must pick higher 0x07 over lower 0x26 while rejecting water 0x43");
+    }
+
+    // 4. General AllBits 0x04 predicate check (004E8450 mode=1, mask=0x04):
+    //    0x6F has bit 0x04 set and beats 0x04 and 0x07, while higher 0x43, 0x08, and 0x01 are rejected.
+    {
+        const std::vector<SyntheticSurfaceLayer> allBitsLayers{
+            {0x07u, 79.5f},
+            {0x04u, 81.0f},
+            {0x6Fu, 84.2f},
+            {0x43u, 85.355f},
+            {0x08u, 92.0f},
+            {0x01u, 95.0f},
+        };
+        const auto zoneBytes = buildSyntheticZone(4u, 4u, 100.0f, {}, allBitsLayers);
+        pp::Reader reader(zoneBytes);
+        const pp::ZoneMap map(reader);
+
+        const auto gSlot0 = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        const auto gTerrain07 = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        pp::require(gSlot0.hasGround && nearFloat(gSlot0.groundY, 84.2f) &&
+                        gSlot0.surfaceCode == 0x6Fu,
+                    "StockSlotZeroHighest must match general (code & 0x04) == 0x04 (0x6F) and reject 0x43/0x08/0x01");
+        pp::require(gTerrain07.hasGround && nearFloat(gTerrain07.groundY, 79.5f) &&
+                        gTerrain07.surfaceCode == 0x07u,
+                    "TerrainCode07Highest must still prioritize exact 0x07 over 0x6F");
+    }
+
+    // 5. Strict ray-origin ceiling (< maxSurfaceY) boundary test (004E84A0):
+    //    crossings at y == maxSurfaceY and y > maxSurfaceY must be excluded.
+    {
+        const std::vector<SyntheticSurfaceLayer> ceilingLayers{
+            {0x07u, 20.0f},
+            {0x26u, 50.0f},
+            {0x07u, 100.0f},
+            {0x26u, 100.0f},
+            {0x26u, 120.0f},
+        };
+        const auto zoneBytes = buildSyntheticZone(4u, 4u, 100.0f, {}, ceilingLayers);
+        pp::Reader reader(zoneBytes);
+        const pp::ZoneMap map(reader);
+
+        const auto gAt100 = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            100.0);
+        const auto gTerrainAt100 = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+            100.0);
+        const auto gAt100Plus = pp::queryHuntGroundHeight(
+            map, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            100.01);
+        pp::require(gAt100.hasGround && nearFloat(gAt100.groundY, 50.0f) &&
+                        gAt100.surfaceCode == 0x26u,
+                    "StockSlotZeroHighest must enforce strict < maxSurfaceY (excluding y == 100.0 and y == 120.0)");
+        pp::require(gTerrainAt100.hasGround && nearFloat(gTerrainAt100.groundY, 20.0f) &&
+                        gTerrainAt100.surfaceCode == 0x07u,
+                    "TerrainCode07Highest must enforce strict < maxSurfaceY (excluding 0x07 at y == 100.0)");
+        pp::require(gAt100Plus.hasGround && nearFloat(gAt100Plus.groundY, 100.0f) &&
+                        (gAt100Plus.surfaceCode & 0x04u) == 0x04u,
+                    "StockSlotZeroHighest with maxSurfaceY=100.01 must admit y=100.0 while excluding y=120.0");
+    }
+
+    // 6. Fallback when no AllBits 0x04 surface exists below ray origin: water-only and non-0x04-only.
+    {
+        const auto waterOnlyBytes =
+            buildSyntheticZone(4u, 4u, 100.0f, {}, std::vector<SyntheticSurfaceLayer>{{0x43u, 25.0f}});
+        pp::Reader waterReader(waterOnlyBytes);
+        const pp::ZoneMap waterMap(waterReader);
+        const auto gWaterOnly = pp::queryHuntGroundHeight(
+            waterMap, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        pp::require(gWaterOnly.hasGround && nearFloat(gWaterOnly.groundY, 25.0f) &&
+                        gWaterOnly.surfaceCode == 0x43u,
+                    "StockSlotZeroHighest water-only fallback must resolve 0x43 at y=25");
+
+        const auto otherOnlyBytes =
+            buildSyntheticZone(4u, 4u, 100.0f, {}, std::vector<SyntheticSurfaceLayer>{{0x01u, 30.0f}});
+        pp::Reader otherReader(otherOnlyBytes);
+        const pp::ZoneMap otherMap(otherReader);
+        const auto gOtherOnly = pp::queryHuntGroundHeight(
+            otherMap, 150.0f, 150.0f,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        pp::require(gOtherOnly.hasGround && nearFloat(gOtherOnly.groundY, 30.0f) &&
+                        gOtherOnly.surfaceCode == 0x01u,
+                    "StockSlotZeroHighest non-0x04 fallback must resolve 0x01 at y=30");
+    }
+}
+
 void runSyntheticTests() {
     testHuntRngAndStatRanges();
     testSyntheticSssParsingAndInheritance();
@@ -2217,7 +2469,8 @@ void runSyntheticTests() {
     testSyntheticPerGroupSkinAndVisibilityOverrides();
     testSyntheticFrillsMismatchAndMissedBindingAccounting();
     testSyntheticFrame0TransformBoundsNormalsAndVisibility();
-    std::cout << "hunt_synthetic ok tests=7\n";
+    testSyntheticStockSlotZeroHighestGroundPolicy();
+    std::cout << "hunt_synthetic ok tests=8\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -2816,6 +3069,190 @@ void verifyMission21GroundQueryAgainstSection23(
                 "Mission21 indexed ground query missed a higher eligible Section 23 floor");
 }
 
+void verifyMission21StockSlotZeroHighestAgainstSection23(
+    const pp::MissionScript& missions,
+    const pp::DinosaurScript& dinos,
+    const pp::ZoneMap& map24,
+    const pp::HuntSpawnOptions& baseOpts) {
+    // Independent full 14-spawn comparison for StockSlotZeroHighest (0044DF01 -> 00403C99(pos, 0) ->
+    // 004E84A0 -> 004E8450 -> 00403EEF: highest AllBits 0x04 strictly below ray origin) vs
+    // exhaustive Section 23 eligible floor (independent of Section 18 cell indexing) and vs
+    // unchanged legacy TerrainCode07Highest baseline on Mission21 (--seed 305419896).
+    constexpr std::uint32_t kSeedM21Still = 305419896u;
+    constexpr double kEligibleFloorTol = 1e-4;
+
+    pp::require(baseOpts.groundSurfacePolicy == pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+                "Mission21 legacy default groundSurfacePolicy must remain TerrainCode07Highest");
+
+    const auto legacyStill =
+        pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21Still, baseOpts);
+
+    pp::HuntSpawnOptions slot0Opts = baseOpts;
+    slot0Opts.groundSurfacePolicy = pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
+    const auto slot0Still =
+        pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21Still, slot0Opts);
+    const auto slot0StillRepeat =
+        pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21Still, slot0Opts);
+
+    pp::require(sameHuntResultExact(slot0Still, slot0StillRepeat),
+                "Mission21 StockSlotZeroHighest determinism failed");
+    pp::require(legacyStill.spawns.size() == 14u && slot0Still.spawns.size() == 14u,
+                "Mission21 still seed must produce exactly 14 spawns under both ground policies");
+    pp::require(slot0Still.herds.size() == legacyStill.herds.size() &&
+                    slot0Still.spawnedSpecies == legacyStill.spawnedSpecies &&
+                    slot0Still.rngDraws == legacyStill.rngDraws &&
+                    slot0Still.finalRngState == legacyStill.finalRngState,
+                "Mission21 StockSlotZeroHighest must preserve herds, species list, and RNG state");
+    verifyCorpusSpawnResultInvariants(slot0Still, dinos, baseOpts.catalog != nullptr);
+
+    const auto exhaustive = querySection23SurfacesExhaustive(
+        map24, slot0Still.spawns, pp::kHuntDefaultGroundQueryCeilingY);
+    pp::require(exhaustive.size() == 14u,
+                "exhaustive Section 23 summary count mismatch for Mission21 StockSlotZeroHighest");
+
+    auto formatHexCode = [](unsigned code) -> std::string {
+        std::ostringstream hexOss;
+        hexOss << "0x" << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
+               << (code & 0xFFu);
+        return hexOss.str();
+    };
+
+    std::size_t iguanodonCount = 0u;
+    std::size_t iguanodonAt83p7Count = 0u;
+    std::size_t otherCount = 0u;
+    std::size_t otherLegacyDriftCount = 0u;
+    std::size_t missedHigherFloorCount = 0u;
+    std::size_t mismatchCount = 0u;
+    double maxPositiveGap = 0.0;
+    double maxAbsDiff = 0.0;
+
+    std::ostringstream log;
+    log << std::fixed << std::setprecision(4);
+
+    for (std::size_t i = 0u; i < slot0Still.spawns.size(); ++i) {
+        const auto& leg = legacyStill.spawns[i];
+        const auto& s = slot0Still.spawns[i];
+        const auto& ex = exhaustive[i];
+
+        // 1. Exact unchanged XZ and spawn identity vs legacy TerrainCode07Highest baseline.
+        pp::require(s.actorName == leg.actorName &&
+                        s.herdIndex == leg.herdIndex &&
+                        s.memberIndexInHerd == leg.memberIndexInHerd &&
+                        s.isLeader == leg.isLeader &&
+                        s.species == leg.species &&
+                        s.sex == leg.sex &&
+                        floatBits(s.x) == floatBits(leg.x) &&
+                        floatBits(s.z) == floatBits(leg.z) &&
+                        floatBits(s.scale) == floatBits(leg.scale) &&
+                        floatBits(s.yawRadians) == floatBits(leg.yawRadians),
+                    "Mission21 StockSlotZeroHighest must keep XZ coordinates and spawn identity unchanged");
+
+        // 2. Direct indexed queryHuntGroundHeight parity with spawnHuntDinosaurs record.
+        const pp::HuntGroundQueryResult indexed = pp::queryHuntGroundHeight(
+            map24,
+            s.x,
+            s.z,
+            pp::HuntGroundSurfacePolicy::StockSlotZeroHighest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+        pp::require(indexed.hasGround &&
+                        indexed.hasGround == s.hasResolvedGround &&
+                        indexed.surfaceCode == s.groundSurfaceCode &&
+                        floatBits(indexed.groundY) == floatBits(s.groundY) &&
+                        floatBits(s.y) == floatBits(s.groundY),
+                    "Mission21 StockSlotZeroHighest indexed ground query must match spawn record");
+
+        // 3. Independent exhaustive Section 23 eligible floor (highest AllBits 0x04 < rayStartY).
+        pp::require(ex.foundTerrainBit && ex.crossingCount > 0u,
+                    "Mission21 exhaustive Section 23 scan must find an eligible AllBits 0x04 floor");
+        const double exFloorY = (ex.bestTerrainBitY == 0.0) ? 0.0 : ex.bestTerrainBitY;
+        const unsigned exFloorCode = ex.bestTerrainBitCode;
+        const double gap = exFloorY - static_cast<double>(indexed.groundY);
+        const double absDiff = std::abs(gap);
+        const double displayGap = (absDiff < 5e-5) ? 0.0 : gap;
+        if (gap > maxPositiveGap) {
+            maxPositiveGap = gap;
+        }
+        if (absDiff > maxAbsDiff) {
+            maxAbsDiff = absDiff;
+        }
+
+        const bool missedEligibleBit = ((indexed.surfaceCode & 0x04u) != 0x04u);
+        const bool codeMismatch = ((indexed.surfaceCode & 0xFFu) != (exFloorCode & 0xFFu));
+        const bool missedHigherFloor = missedEligibleBit || (gap > kEligibleFloorTol);
+        const bool anyMismatch = missedHigherFloor || codeMismatch || (absDiff > kEligibleFloorTol);
+        if (missedHigherFloor) {
+            ++missedHigherFloorCount;
+        }
+        if (anyMismatch) {
+            ++mismatchCount;
+        }
+
+        // 4. Verify four Iguanodon spawns rise onto 0x26 floor at y=83.7, while 0x07-highest spawns stay unchanged.
+        if (s.species == pp::DinosaurSpecies::Iguanodon) {
+            ++iguanodonCount;
+            const bool iguanodonOk =
+                (s.groundSurfaceCode & 0xFFu) == 0x26u &&
+                nearFloat(s.groundY, 83.7f, 1e-3f) &&
+                nearFloat(s.y, 83.7f, 1e-3f) &&
+                (leg.groundSurfaceCode & 0xFFu) == 0x07u &&
+                s.groundY > leg.groundY + 3.0f &&
+                ex.foundCode26 &&
+                nearFloat(static_cast<float>(ex.bestCode26Y), 83.7f, 1e-3f) &&
+                ex.foundWater43 &&
+                s.y < static_cast<float>(ex.bestWater43Y);
+            if (iguanodonOk) {
+                ++iguanodonAt83p7Count;
+            }
+        } else {
+            ++otherCount;
+            if ((exFloorCode & 0xFFu) == 0x07u) {
+                const bool matchesLegacy =
+                    (s.groundSurfaceCode & 0xFFu) == 0x07u &&
+                    floatBits(s.groundY) == floatBits(leg.groundY) &&
+                    floatBits(s.y) == floatBits(leg.y);
+                if (!matchesLegacy) {
+                    ++otherLegacyDriftCount;
+                }
+            }
+        }
+
+        log << "hunt_m21_slot0[" << i << "]"
+            << " actor=" << s.actorName
+            << " herd=" << s.herdIndex
+            << " xz=(" << std::setprecision(2) << s.x << "," << s.z << ")"
+            << std::setprecision(4)
+            << " legacy=" << leg.groundY << "(" << formatHexCode(leg.groundSurfaceCode) << ")"
+            << " slot0_idx=" << indexed.groundY << "(" << formatHexCode(indexed.surfaceCode) << ")"
+            << " slot0_s23=" << exFloorY << "(" << formatHexCode(exFloorCode) << ")"
+            << " gap=" << displayGap;
+        if (anyMismatch) {
+            log << " MISMATCH=1";
+        }
+        log << '\n';
+    }
+
+    log << "hunt_m21_slot0_summary mission=" << slot0Still.missionName
+        << " map=" << slot0Still.mapName
+        << " seed=" << slot0Still.seed
+        << " points=" << slot0Still.spawns.size()
+        << " iguanodons_83p7=" << iguanodonAt83p7Count << '/' << iguanodonCount
+        << " max_gap=" << ((std::abs(maxPositiveGap) < 5e-5) ? 0.0 : maxPositiveGap)
+        << " max_abs_diff=" << ((maxAbsDiff < 5e-5) ? 0.0 : maxAbsDiff)
+        << " missed_higher_floor=" << missedHigherFloorCount
+        << " mismatches=" << mismatchCount << '\n';
+
+    std::cout << log.str();
+
+    pp::require(iguanodonCount == 4u && otherCount == 10u,
+                "Mission21 still seed must validate 4 Iguanodon spawns and 10 other spawns (14 total)");
+    pp::require(iguanodonAt83p7Count == 4u,
+                "Mission21 four Iguanodon spawns under StockSlotZeroHighest must rest on 0x26 floor at y=83.7");
+    pp::require(otherLegacyDriftCount == 0u,
+                "Mission21 spawns where 0x07 is highest AllBits 0x04 must match legacy groundY");
+    pp::require(missedHigherFloorCount == 0u && mismatchCount == 0u,
+                "Mission21 StockSlotZeroHighest indexed ground query must match exhaustive AllBits 0x04 Section 23 floor across all 14 spawns");
+}
+
 void verifyCorpusPerGroupSkinsAndAssembly(
     const pp::DinosaurScript& dinos,
     const pp::Catalog& catalog,
@@ -3244,6 +3681,7 @@ void runFullCorpus(const fs::path& sssRoot,
 
     // 4. Mission21 indexed vs exhaustive Section 23 ground validation (independent of Section 18).
     verifyMission21GroundQueryAgainstSection23(missions, dinos, map24, baseOpts);
+    verifyMission21StockSlotZeroHighestAgainstSection23(missions, dinos, map24, baseOpts);
 }
 
 } // namespace

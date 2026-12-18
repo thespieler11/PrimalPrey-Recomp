@@ -176,18 +176,28 @@ enum class HuntHerdOrderPolicy : std::uint8_t {
     SortBySizeDescendingInterleave = 1u,
 };
 
-// Surface-code filter inside SurfaceQuery_Init(pos, 0)->GetY() (00403C99 -> 004E84A0 ->
-// 00403EEF, called at 0044DF01): 00403CCA writes predMaskArr[0] = 0x04 at [0x5ED5FC] and
-// 00403EEF returns slot 0 if (flags & 1) else slot 1 (with 004E84A0 falling back to highest
-// any when flags == 0). Static .data bytes [0x5ED5F8..0x5ED5FB] (predModeArr[0..3] for
-// 004E8450) and [0x5ED5FD..0x5ED5FF] (predMaskArr[1..3]) remain undumped.
-//   - TerrainCode07Highest: highest faceCode == 0x07, else highest (code & 0x04), else highest any.
-//   - WaterOrTerrainStock1001: water (0x43) preferred, else (code & 0x04), else highest any (004E84A0).
-//   - HighestAnySurface: highest finite surface crossing of any face code.
+// Verified surface-code filter inside SurfaceQuery_Init(pos, 0)->GetY() (00403C99 ->
+// 004E84A0 -> 00403EEF, called at 0044DF01): static .data [0x5ED5F8..0x5ED5FB]
+// predModeArr[0..3] = {1, 0, 0, 1} and [0x5ED5FC..0x5ED5FF] predMaskArr[0..3] =
+// {0x04, 0x43, 0x01, 0x08} (with 00403CC9 writing 0x04 when arg2 == 0). 004E8450 mode 1
+// tests AllBits ((code & mask) == mask) and mode 0 tests exact equality (code == mask);
+// 004E84A0 retains the highest crossing strictly below rayStartY per slot (falling back to
+// global highest any when flags == 0), and 00403EEF returns slot 0 if (flags & 1) else slot 1.
+//   - TerrainCode07Highest: legacy default; highest faceCode == 0x07 (< maxSurfaceY),
+//     else highest (code & 0x04) == 0x04 (< maxSurfaceY), else highest any.
+//   - WaterOrTerrainStock1001: water (0x43) preferred (< maxSurfaceY),
+//     else (code & 0x04) == 0x04 (< maxSurfaceY), else highest any.
+//   - HighestAnySurface: highest finite surface crossing of any face code (< maxSurfaceY,
+//     else highest any).
+//   - StockSlotZeroHighest: verified stock 1.0.0.1 0044DF01 slot-0-before-slot-1 rule;
+//     highest AllBits 0x04 ((code & 0x04) == 0x04) strictly below maxSurfaceY (includes
+//     both 0x07 and 0x26), else highest water (code == 0x43) strictly below maxSurfaceY,
+//     else highest any.
 enum class HuntGroundSurfacePolicy : std::uint8_t {
     TerrainCode07Highest = 0u,
     WaterOrTerrainStock1001 = 1u,
     HighestAnySurface = 2u,
+    StockSlotZeroHighest = 3u,
 };
 
 // Controls 0044DE11 XY world-bounds clamping:
@@ -1407,6 +1417,14 @@ inline HuntGroundQueryResult queryHuntGroundHeight(
         if (foundAnyBelow) {
             chosenY = bestAnyBelowY;
             chosenCode = bestAnyBelowCode;
+        }
+    } else if (policy == HuntGroundSurfacePolicy::StockSlotZeroHighest) {
+        if (foundTerrainBit) {
+            chosenY = bestTerrainBitY;
+            chosenCode = bestTerrainBitCode;
+        } else if (foundWater) {
+            chosenY = bestWaterY;
+            chosenCode = bestWaterCode;
         }
     }
 

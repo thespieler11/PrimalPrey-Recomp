@@ -10260,12 +10260,28 @@ const char* placedModelStatusLabel(pp::PlacedModelStatus status) noexcept {
     return "unknown";
 }
 
+const char* huntGroundSurfacePolicyLabel(pp::HuntGroundSurfacePolicy policy) noexcept {
+    switch (policy) {
+        case pp::HuntGroundSurfacePolicy::TerrainCode07Highest:
+            return "terrain_code_07_highest";
+        case pp::HuntGroundSurfacePolicy::WaterOrTerrainStock1001:
+            return "water_or_terrain_stock_1001";
+        case pp::HuntGroundSurfacePolicy::HighestAnySurface:
+            return "highest_any_surface";
+        case pp::HuntGroundSurfacePolicy::StockSlotZeroHighest:
+            return "stock_slot_zero_highest";
+    }
+    return "unknown";
+}
+
 struct PlacedModelsPipelineState {
     pp::SsmModelCorpus modelCorpus{};
     CatalogModelResolutionTable catalogModelTable{};
     pp::VerifiedSection5PlacementsResult section5Decode{};
     std::size_t section5PlacementCount = 0u;
     bool hasHuntSpawns = false;
+    pp::HuntGroundSurfacePolicy huntGroundSurfacePolicy =
+        pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
     std::string huntMissionsFilename;
     std::string huntDinosaursFilename;
     std::size_t huntMissionsSssDiagnostics = 0u;
@@ -11087,10 +11103,17 @@ int main(int argc, char** argv) {
                 pp::HuntSpawnOptions huntOpts{};
                 huntOpts.catalog = &catalog;
                 huntOpts.needIndex = opts.huntNeedIndex;
+                // Verified Primal Prey 1.0.0.1 SDinosaur placement (0044DF01 -> 00403C99(pos, 0)
+                // -> 004E84A0 -> 00403EEF): viewer-only dinosaur support uses slot-0 highest
+                // AllBits 0x04 ((code & 0x04) == 0x04) strictly below ray origin (incl. 0x07
+                // and 0x26), else slot-1 water 0x43, else highest any, preserving XZ and
+                // leaving HuntSpawnOptions' legacy default and terrain audit unchanged.
+                huntOpts.groundSurfacePolicy = pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
                 pp::require(std::isfinite(huntOpts.flightHeightThreshold) &&
                                 std::isfinite(huntOpts.flyerCeilingSlack),
                             "hunt spawn options require finite flightHeightThreshold and flyerCeilingSlack");
 
+                placedModels->huntGroundSurfacePolicy = huntOpts.groundSurfacePolicy;
                 placedModels->huntSpawnResult = pp::spawnHuntDinosaurs(
                     scripts.missions,
                     scripts.dinosaurs,
@@ -14225,6 +14248,8 @@ int main(int argc, char** argv) {
                           << " ssm_base_scale_applied=0"
                           << " ssm_base_scale_combination_verified=0"
                           << " initial_yaw_verified=0"
+                          << " ground_surface_policy="
+                          << huntGroundSurfacePolicyLabel(pm.huntGroundSurfacePolicy)
                           << " diagnostics=" << huntRes.diagnostics.size()
                           << "\n";
 
