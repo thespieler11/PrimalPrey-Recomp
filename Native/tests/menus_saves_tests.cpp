@@ -107,6 +107,25 @@ void testSandboxSafety() {
     expectThrow([] { SandboxRoot::validateComponent("a\\b"); }, "backslash component must fail");
     expectThrow([] { SandboxRoot::validateComponent("a:b"); }, "colon component must fail");
     expectThrow([] { SandboxRoot::validateComponent("trail."); }, "trailing dot must fail");
+    expectThrow([] { SandboxRoot::validateComponent("bad<name"); }, "angle bracket component must fail");
+    expectThrow([] { SandboxRoot::validateComponent("bad>name"); }, "gt bracket component must fail");
+    expectThrow([] { SandboxRoot::validateComponent("bad\"name"); }, "quote component must fail");
+    expectThrow([] { SandboxRoot::validateComponent("bad|name"); }, "pipe component must fail");
+    expectThrow([] { SandboxRoot::validateComponent("bad?name"); }, "question mark component must fail");
+    expectThrow([] { SandboxRoot::validateComponent("bad*name"); }, "asterisk component must fail");
+    expectThrow([] { SandboxRoot::validateComponent("CON"); }, "CON reserved name must fail");
+    expectThrow([] { SandboxRoot::validateComponent("nul"); }, "nul reserved name must fail");
+    expectThrow([] { SandboxRoot::validateComponent("COM1.txt"); }, "COM1.txt reserved name must fail");
+    expectThrow([] { SandboxRoot::validateComponent("lpt9.dat"); }, "lpt9.dat reserved name must fail");
+    SandboxRoot::validateComponent("CONX");
+    SandboxRoot::validateComponent("Hunter_01");
+
+    expectThrow([] { SandboxRoot::fromPath("C:\\Users\\x\\AppData\\"); },
+                "trailing backslash AppData path must fail");
+    expectThrow([] { SandboxRoot::fromPath("C:/Users\\x/AppData/Roaming\\"); },
+                "mixed-slash trailing AppData/Roaming path must fail");
+    expectThrow([] { SandboxRoot::fromPath("h:\\gamevault/Primal Prey\\"); },
+                "mixed-slash trailing GameVault path must fail");
 
     ScopedTempDir tmp("safety");
     const auto root = SandboxRoot::fromPath(tmp.dir);
@@ -784,6 +803,29 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                     corpusLaunch->equippedEquipmentIds.size() == 1u &&
                     corpusLaunch->equippedEquipmentIds[0] == "Binoculars",
                 "corpus trace: launch descriptor valid with settings and Binoculars");
+
+    // Verify CareerSessionBridge::buildDescriptor directly against corpus Mission11
+    // both with default settings (nullptr) and explicit SettingsSnapshot overrides.
+    const auto corpusBriefingOpt = corpusCtrl.flow().currentBriefing();
+    pp::require(corpusBriefingOpt.has_value(), "corpus bridge: active briefing present");
+    const auto corpusDefaultDesc =
+        CareerSessionBridge::buildDescriptor(*corpusBriefingOpt, m11, nullptr);
+    pp::require(corpusDefaultDesc.isValid() &&
+                    corpusDefaultDesc.contractObjectName == m11->objectName &&
+                    corpusDefaultDesc.zoneName == m11->mapName &&
+                    corpusDefaultDesc.fov == 90 &&
+                    corpusDefaultDesc.autoReloadEnabled &&
+                    corpusDefaultDesc.hudEnabled,
+                "corpus bridge: nullptr settings apply defaults on Mission11");
+    const auto corpusOverrideDesc =
+        CareerSessionBridge::buildDescriptor(*corpusBriefingOpt, m11, &corpusSettings);
+    pp::require(corpusOverrideDesc.isValid() &&
+                    corpusOverrideDesc.contractObjectName == m11->objectName &&
+                    corpusOverrideDesc.fov == 78 &&
+                    !corpusOverrideDesc.autoReloadEnabled &&
+                    !corpusOverrideDesc.hudEnabled &&
+                    corpusOverrideDesc.equippedEquipmentIds == corpusLaunch->equippedEquipmentIds,
+                "corpus bridge: explicit SettingsSnapshot overrides match MenuController::buildLaunchDescriptor");
     pp::require(corpusCtrl.dispatchAction("launch").ok &&
                     corpusCtrl.currentScreen() == ScreenId::Loading,
                 "corpus trace: HuntBriefing -> Loading");
@@ -2342,6 +2384,58 @@ void testFlowTraceAndSessionBridgeEdgeCases() {
     pp::require(!invalidDesc.isValid(), "descriptor invalid without hunterName");
 }
 
+void testSerializeSaveScriptAndKeyValidation() {
+    using namespace pp::profile;
+
+    // quoteScriptValue rejects quotes, CR, LF, and NUL.
+    expectThrow([] { quoteScriptValue("a\"b"); }, "quoteScriptValue rejects embedded quote");
+    expectThrow([] { quoteScriptValue("a\nb"); }, "quoteScriptValue rejects LF");
+    expectThrow([] { quoteScriptValue("a\rb"); }, "quoteScriptValue rejects CR");
+    expectThrow([] { quoteScriptValue(std::string_view("a\0b", 3u)); },
+                "quoteScriptValue rejects NUL");
+    pp::require(quoteScriptValue("ok value") == "\"ok value\"", "quoteScriptValue wraps valid text");
+
+    // upsertSetRecord rejects empty, whitespace, CR/LF, and control chars in key.
+    pp::SaveScript script;
+    expectThrow([&] { upsertSetRecord(script, "", "1"); }, "upsertSetRecord rejects empty key");
+    expectThrow([&] { upsertSetRecord(script, "bad key", "1"); }, "upsertSetRecord rejects space in key");
+    expectThrow([&] { upsertSetRecord(script, "bad\tkey", "1"); }, "upsertSetRecord rejects tab in key");
+    expectThrow([&] { upsertSetRecord(script, "bad\nkey", "1"); }, "upsertSetRecord rejects LF in key");
+    upsertSetRecord(script, "valid_key", "42", false);
+    pp::require(serializeSaveScript(script) == "set valid_key 42\r\n",
+                "serializeSaveScript writes valid unquoted set entry");
+
+    // serializeSaveScript rejects line injection in comments, unquoted args, and keys.
+    pp::SaveScript badComment;
+    pp::ScriptEntry c;
+    c.kind = pp::ScriptKind::comment;
+    c.comment = "-- ok\nset hacked 1";
+    badComment.entries.push_back(c);
+    expectThrow([&] { serializeSaveScript(badComment); },
+                "serializeSaveScript rejects newline in comment");
+
+    pp::SaveScript badUnquoted;
+    pp::ScriptEntry u;
+    u.kind = pp::ScriptKind::set;
+    u.command = "set";
+    u.args.push_back({"k", false});
+    u.args.push_back({"1\r\nset evil 2", false});
+    badUnquoted.entries.push_back(u);
+    expectThrow([&] { serializeSaveScript(badUnquoted); },
+                "serializeSaveScript rejects CRLF in unquoted set value");
+
+    pp::SaveScript badBind;
+    pp::ScriptEntry b;
+    b.kind = pp::ScriptKind::bind;
+    b.command = "bind";
+    b.args.push_back({"w", false});
+    b.args.push_back({"forward\nquit", false});
+    b.args.push_back({"", true});
+    badBind.entries.push_back(b);
+    expectThrow([&] { serializeSaveScript(badBind); },
+                "serializeSaveScript rejects LF in unquoted bind arg");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2385,6 +2479,7 @@ int main(int argc, char** argv) {
         testCareerFlowAndStoreAssetsEdgeCases();
         testDinopediaAndScreenModelEdgeCases();
         testFlowTraceAndSessionBridgeEdgeCases();
+        testSerializeSaveScriptAndKeyValidation();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -81,6 +81,34 @@ inline bool isDriveOrFilesystemRoot(const std::filesystem::path& p) {
     return norm == norm.root_path();
 }
 
+inline std::string stripTrailingSlashes(std::string s) {
+    while (s.size() > 1 && s.back() == '/') {
+        s.pop_back();
+    }
+    return s;
+}
+
+inline bool isWindowsReservedName(std::string_view name) {
+    const std::size_t dotPos = name.find('.');
+    const std::string stem = toLowerAscii(dotPos == std::string_view::npos ? name : name.substr(0, dotPos));
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul") {
+        return true;
+    }
+    if (stem.size() == 4u && stem[3] >= '1' && stem[3] <= '9') {
+        const std::string_view prefix(stem.data(), 3u);
+        if (prefix == "com" || prefix == "lpt") {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline void validateNoLineBreakOrNull(std::string_view text, const char* context) {
+    for (char c : text) {
+        require(c != '\0' && c != '\r' && c != '\n', context);
+    }
+}
+
 } // namespace detail
 
 // Exact filenames observed in Primal Prey 1.0.0.1 and core/saves.hpp.
@@ -118,7 +146,8 @@ public:
         require(!detail::isDriveOrFilesystemRoot(canonical),
                 "sandbox path must not be a filesystem root");
 
-        const std::string norm = detail::normalizeSlashesLower(canonical.string());
+        const std::string norm =
+            detail::stripTrailingSlashes(detail::normalizeSlashesLower(canonical.string()));
         require(norm.find("gamevault") == std::string::npos,
                 "sandbox path must not resolve inside GameVault");
 
@@ -168,9 +197,13 @@ public:
         for (unsigned char c : name) {
             require(c >= 0x20u && c != 0x7Fu, "sandbox component contains control byte");
             require(c != '/' && c != '\\' && c != ':', "sandbox component contains path separator");
+            require(c != '<' && c != '>' && c != '"' && c != '|' && c != '?' && c != '*',
+                    "sandbox component contains forbidden filename character");
         }
         require(name.back() != ' ' && name.back() != '.',
                 "sandbox component must not end with space or dot");
+        require(!detail::isWindowsReservedName(name),
+                "sandbox component must not be a Windows reserved device name");
     }
 
     // Validate an episode marker basename: ep11.dat..ep43.dat.
@@ -327,46 +360,92 @@ inline std::string serializeSaveScript(const SaveScript& script) {
                 out.append("\r\n");
                 break;
             case ScriptKind::comment:
+                detail::validateNoLineBreakOrNull(entry.comment,
+                                                  "save script comment contains illegal character");
                 out.append(entry.comment);
                 out.append("\r\n");
                 break;
             case ScriptKind::set:
                 require(entry.args.size() == 2u, "set entry requires 2 args");
+                detail::validateNoLineBreakOrNull(entry.args[0].text,
+                                                  "save script set key contains illegal character");
                 out.append("set ");
                 out.append(entry.args[0].text);
                 out.push_back(' ');
                 if (entry.args[1].quoted) {
                     out.append(quoteScriptValue(entry.args[1].text));
                 } else {
+                    detail::validateNoLineBreakOrNull(entry.args[1].text,
+                                                      "save script value contains illegal character");
                     out.append(entry.args[1].text);
                 }
                 out.append("\r\n");
                 break;
             case ScriptKind::bind:
                 require(entry.args.size() == 3u, "bind entry requires 3 args");
+                detail::validateNoLineBreakOrNull(entry.args[0].text,
+                                                  "save script bind key contains illegal character");
                 out.append("bind ");
                 out.append(entry.args[0].text);
                 out.push_back(' ');
-                out.append(entry.args[1].quoted ? quoteScriptValue(entry.args[1].text) : entry.args[1].text);
+                if (entry.args[1].quoted) {
+                    out.append(quoteScriptValue(entry.args[1].text));
+                } else {
+                    detail::validateNoLineBreakOrNull(entry.args[1].text,
+                                                      "save script bind arg contains illegal character");
+                    out.append(entry.args[1].text);
+                }
                 out.push_back(' ');
-                out.append(entry.args[2].quoted ? quoteScriptValue(entry.args[2].text) : entry.args[2].text);
+                if (entry.args[2].quoted) {
+                    out.append(quoteScriptValue(entry.args[2].text));
+                } else {
+                    detail::validateNoLineBreakOrNull(entry.args[2].text,
+                                                      "save script bind arg contains illegal character");
+                    out.append(entry.args[2].text);
+                }
                 out.append("\r\n");
                 break;
             case ScriptKind::layout:
                 require(entry.args.size() == 3u, "layout entry requires 3 args");
+                detail::validateNoLineBreakOrNull(entry.args[0].text,
+                                                  "save script layout key contains illegal character");
                 out.append("layout ");
                 out.append(entry.args[0].text);
                 out.push_back(' ');
-                out.append(entry.args[1].quoted ? quoteScriptValue(entry.args[1].text) : entry.args[1].text);
+                if (entry.args[1].quoted) {
+                    out.append(quoteScriptValue(entry.args[1].text));
+                } else {
+                    detail::validateNoLineBreakOrNull(entry.args[1].text,
+                                                      "save script layout arg contains illegal character");
+                    out.append(entry.args[1].text);
+                }
                 out.push_back(' ');
-                out.append(entry.args[2].quoted ? quoteScriptValue(entry.args[2].text) : entry.args[2].text);
+                if (entry.args[2].quoted) {
+                    out.append(quoteScriptValue(entry.args[2].text));
+                } else {
+                    detail::validateNoLineBreakOrNull(entry.args[2].text,
+                                                      "save script layout arg contains illegal character");
+                    out.append(entry.args[2].text);
+                }
                 out.append("\r\n");
                 break;
             case ScriptKind::unknown:
-                out.append(entry.commandQuoted ? quoteScriptValue(entry.command) : entry.command);
+                if (entry.commandQuoted) {
+                    out.append(quoteScriptValue(entry.command));
+                } else {
+                    detail::validateNoLineBreakOrNull(entry.command,
+                                                      "save script command contains illegal character");
+                    out.append(entry.command);
+                }
                 for (const auto& arg : entry.args) {
                     out.push_back(' ');
-                    out.append(arg.quoted ? quoteScriptValue(arg.text) : arg.text);
+                    if (arg.quoted) {
+                        out.append(quoteScriptValue(arg.text));
+                    } else {
+                        detail::validateNoLineBreakOrNull(arg.text,
+                                                          "save script arg contains illegal character");
+                        out.append(arg.text);
+                    }
                 }
                 out.append("\r\n");
                 break;
@@ -377,6 +456,9 @@ inline std::string serializeSaveScript(const SaveScript& script) {
 
 inline void upsertSetRecord(SaveScript& script, std::string_view key, std::string_view value, bool quoted = true) {
     require(!key.empty(), "set key must not be empty");
+    for (unsigned char c : key) {
+        require(c > 0x20u && c != 0x7Fu, "set key must not contain whitespace or control characters");
+    }
     // Update the last matching `set` entry to match last-wins semantics in getLastSetValue/getLastSetInt.
     for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
         if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == key) {
