@@ -623,6 +623,7 @@ inline std::string serializeTrophyObserved(const TrophyObserved& obs) {
 struct GameConfig {
     // Known cvars verified in _local_disasm/strings_gameplay.txt:
     //   last_hunter      VA 0x005F4EA0
+    //   last_mission     VA 0x005F8950 / 0x005F8BC4 / 0x005F91CC
     //   game_autoreload  VA 0x005EEBE8
     //   cl_hud           VA 0x005EECFC
     //   cl_ammostring    VA 0x005EED28
@@ -637,6 +638,12 @@ struct GameConfig {
     }
     void setLastHunter(std::string_view hunter) {
         upsertSetRecord(script, "last_hunter", detail::hasNonWhitespace(hunter) ? hunter : std::string_view{}, true);
+    }
+    std::string lastMission() const {
+        return getLastSetValue(script, "last_mission").value_or("");
+    }
+    void setLastMission(std::string_view mission) {
+        upsertSetRecord(script, "last_mission", detail::hasNonWhitespace(mission) ? mission : std::string_view{}, true);
     }
     std::optional<std::int32_t> hudEnabled() const {
         return getLastSetInt(script, "cl_hud");

@@ -80,6 +80,42 @@ inline std::string formatEpisodeBadge(int baseEp, int subEp) {
     return "Ep " + std::to_string(baseEp) + "." + std::to_string(subEp);
 }
 
+// Authentic UI credit badge string from _local_disasm/strings_gameplay.txt:
+//   0x005F7568 / 0x005F7748 / 0x005F80E8 / 0x005F8664 / 0x005F89A0 / 0x005F8D1C  "CREDIT: $%d"
+inline std::string formatCreditsBadge(std::int64_t credits) {
+    return "CREDIT: $" + std::to_string(credits);
+}
+
+// Authentic mission preview texture keys from _local_disasm/strings_gameplay.txt:
+//   0x005F85E4 / 0x005F923C  "mission_previews:random"
+//   0x005F8630 / 0x005F926C  "mission_previews:e%d_m%d"
+inline std::string missionPreviewAssetKey(const ContractEntry& contract) {
+    if (contract.isRandom) {
+        return "mission_previews:random";
+    }
+    if (contract.requiredBaseEpisode >= 1 && contract.requiredBaseEpisode <= 4 &&
+        contract.requiredSubEpisode >= 1 && contract.requiredSubEpisode <= 3) {
+        return "mission_previews:e" + std::to_string(contract.requiredBaseEpisode) +
+               "_m" + std::to_string(contract.requiredSubEpisode);
+    }
+    return {};
+}
+
+// Authentic loading screen trophy background key from _local_disasm/strings_gameplay.txt:
+//   0x005F8614  "loading_screen:trophy_bg"
+inline std::string loadingBackgroundAssetKey(bool isTrophyHunt) {
+    return isTrophyHunt ? std::string("loading_screen:trophy_bg") : std::string{};
+}
+
+// Authentic Dinopedia preview key from _local_disasm/strings_gameplay.txt:
+//   0x005F7A4C  "dino_pedia_previews:%s"
+inline std::string dinopediaPreviewAssetKey(std::string_view speciesId) {
+    if (!hasNonWhitespace(speciesId)) {
+        return {};
+    }
+    return "dino_pedia_previews:" + toLowerKey(speciesId);
+}
+
 inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::MainMenu;
@@ -538,6 +574,7 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
 
 // Renderer-agnostic snapshot of verified config.cfg cvars (_local_disasm/strings_gameplay.txt):
 //   0x005F4EA0  last_hunter
+//   0x005F8950  last_mission
 //   0x005EEBE8  game_autoreload
 //   0x005EECFC  cl_hud
 //   0x005EED28  cl_ammostring
@@ -547,6 +584,7 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
 //   0x005EEE5C  cl_fov
 struct SettingsSnapshot {
     std::string lastHunter;
+    std::string lastMission;
     bool hudEnabled = true;
     bool ammoStringEnabled = true;
     std::int32_t hudDepth = 0;
@@ -563,6 +601,9 @@ inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
     vm.title = "Settings";
     if (hasNonWhitespace(s.lastHunter)) {
         vm.summaryLines.push_back("Last hunter: " + s.lastHunter);
+    }
+    if (hasNonWhitespace(s.lastMission)) {
+        vm.summaryLines.push_back("Last mission: " + s.lastMission);
     }
 
     vm.rows.push_back({"cl_hud", "HUD", "Display on-screen HUD", {}, s.hudEnabled ? "On" : "Off", true, s.hudEnabled, false, {}});

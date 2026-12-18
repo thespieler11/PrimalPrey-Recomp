@@ -5407,6 +5407,90 @@ void testLoadingCreditsInHuntAndSettingsViewModels() {
     }
 }
 
+void testLastMissionAndPreviewAssetKeys() {
+    using namespace pp::ui;
+
+    // 1) GameConfig::last_mission round-trip and whitespace-only normalization.
+    {
+        ScopedTempDir tmp("last_mission_cfg");
+        const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+        pp::profile::SandboxProfileStore store(root);
+
+        pp::profile::GameConfig cfg;
+        cfg.setLastHunter("RexHunter");
+        cfg.setLastMission("Mission23");
+        store.saveConfig(cfg);
+
+        const auto loaded = store.loadConfig();
+        pp::require(loaded.lastHunter() == "RexHunter" &&
+                        loaded.lastMission() == "Mission23",
+                    "last_mission: GameConfig round-trip");
+
+        const SettingsSnapshot snap = pp::profile::toSettingsSnapshot(loaded);
+        pp::require(snap.lastHunter == "RexHunter" &&
+                        snap.lastMission == "Mission23",
+                    "last_mission: toSettingsSnapshot reads last_mission");
+
+        const auto vm = buildSettingsView(snap);
+        bool sawLastMission = false;
+        for (const auto& line : vm.summaryLines) {
+            if (line == "Last mission: Mission23") sawLastMission = true;
+        }
+        pp::require(sawLastMission, "last_mission: buildSettingsView includes Last mission line");
+
+        // Whitespace-only lastMission does not overwrite existing value in applySettingsSnapshot,
+        // and GameConfig::setLastMission normalizes whitespace-only to empty string.
+        SettingsSnapshot wsSnap;
+        wsSnap.lastMission = "   \t ";
+        pp::profile::GameConfig preserved = loaded;
+        pp::profile::applySettingsSnapshot(preserved, wsSnap);
+        pp::require(preserved.lastMission() == "Mission23",
+                    "last_mission: applySettingsSnapshot ignores whitespace-only value");
+
+        preserved.setLastMission("   \t ");
+        pp::require(preserved.lastMission().empty(),
+                    "last_mission: GameConfig::setLastMission normalizes whitespace-only to empty");
+
+        const auto emptyVm = buildSettingsView(wsSnap);
+        for (const auto& line : emptyVm.summaryLines) {
+            pp::require(line.rfind("Last mission:", 0) != 0,
+                        "last_mission: buildSettingsView omits whitespace-only lastMission");
+        }
+    }
+
+    // 2) Authentic preview asset keys & credit badge helpers.
+    {
+        pp::require(formatCreditsBadge(1250) == "CREDIT: $1250",
+                    "preview_keys: formatCreditsBadge matches binary format");
+        pp::require(loadingBackgroundAssetKey(true) == "loading_screen:trophy_bg" &&
+                        loadingBackgroundAssetKey(false).empty(),
+                    "preview_keys: loadingBackgroundAssetKey");
+        pp::require(dinopediaPreviewAssetKey("TRex") == "dino_pedia_previews:trex" &&
+                        dinopediaPreviewAssetKey("   ").empty() &&
+                        dinopediaPreviewAssetKey("").empty(),
+                    "preview_keys: dinopediaPreviewAssetKey");
+
+        ContractEntry randomContract;
+        randomContract.isRandom = true;
+        randomContract.requiredBaseEpisode = 2;
+        randomContract.requiredSubEpisode = 1;
+        pp::require(missionPreviewAssetKey(randomContract) == "mission_previews:random",
+                    "preview_keys: random contract");
+
+        ContractEntry epContract;
+        epContract.requiredBaseEpisode = 3;
+        epContract.requiredSubEpisode = 2;
+        pp::require(missionPreviewAssetKey(epContract) == "mission_previews:e3_m2",
+                    "preview_keys: episode contract");
+
+        ContractEntry invalidContract;
+        invalidContract.requiredBaseEpisode = 9;
+        invalidContract.requiredSubEpisode = 1;
+        pp::require(missionPreviewAssetKey(invalidContract).empty(),
+                    "preview_keys: out-of-range episode returns empty");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -5467,6 +5551,7 @@ int main(int argc, char** argv) {
         testControllerPersistenceAndCatalogBoundaries();
         testSessionBridgeAndHostFallbackEdgeCases();
         testLoadingCreditsInHuntAndSettingsViewModels();
+        testLastMissionAndPreviewAssetKeys();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

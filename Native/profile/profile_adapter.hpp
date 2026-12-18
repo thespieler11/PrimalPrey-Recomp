@@ -407,6 +407,10 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     if (ui::hasNonWhitespace(last)) {
         s.lastHunter = last;
     }
+    const std::string lastMission = cfg.lastMission();
+    if (ui::hasNonWhitespace(lastMission)) {
+        s.lastMission = lastMission;
+    }
     if (auto v = cfg.hudEnabled()) s.hudEnabled = (*v != 0);
     if (auto v = cfg.ammoStringEnabled()) s.ammoStringEnabled = (*v != 0);
     if (auto v = cfg.hudDepth()) s.hudDepth = *v;
@@ -420,6 +424,9 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
 inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s) {
     if (ui::hasNonWhitespace(s.lastHunter)) {
         cfg.setLastHunter(s.lastHunter);
+    }
+    if (ui::hasNonWhitespace(s.lastMission)) {
+        cfg.setLastMission(s.lastMission);
     }
     cfg.setHudEnabled(s.hudEnabled);
     cfg.setAmmoStringEnabled(s.ammoStringEnabled);
