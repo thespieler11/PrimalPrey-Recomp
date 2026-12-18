@@ -19,6 +19,15 @@
 
 namespace pp::ui {
 
+inline bool hasNonWhitespace(std::string_view s) noexcept {
+    for (const char c : s) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n' && c != '\v' && c != '\f') {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline std::optional<std::int32_t> parseInt32(std::string_view s) noexcept {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
@@ -383,7 +392,7 @@ public:
     }
 
     TransitionResult selectProfile(HunterProfileState profile) {
-        if (profile.name.empty()) {
+        if (!hasNonWhitespace(profile.name)) {
             return TransitionResult::fail("hunter name must not be empty");
         }
         profile.unlockedEpisode.clamp();
@@ -557,11 +566,11 @@ public:
                         ? kMaxI64
                         : activeProfile_->totalEarned + prize;
             }
-            if (!outcome.missionObjectName.empty()) {
+            if (hasNonWhitespace(outcome.missionObjectName)) {
                 activeProfile_->completedMissions.insert(outcome.missionObjectName);
             }
         }
-        if (outcome.trophy.has_value() && !outcome.trophy->species.empty()) {
+        if (outcome.trophy.has_value() && hasNonWhitespace(outcome.trophy->species)) {
             activeProfile_->trophies.push_back(*outcome.trophy);
         }
         lastOutcome_ = std::move(outcome);

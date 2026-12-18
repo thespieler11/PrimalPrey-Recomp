@@ -24,6 +24,9 @@ inline std::string joinCsv(const std::set<std::string>& items) {
     std::string out;
     bool first = true;
     for (const auto& item : items) {
+        if (!ui::hasNonWhitespace(item)) {
+            continue;
+        }
         if (!first) {
             out.push_back(',');
         }
@@ -100,7 +103,7 @@ inline std::optional<ui::TrophyRecord> parseTrophyEntry(std::string_view s) {
     }
     t.mapName = parts[3];
     t.missionName = parts[4];
-    if (t.species.empty()) {
+    if (!ui::hasNonWhitespace(t.species)) {
         return std::nullopt;
     }
     return t;
@@ -117,6 +120,9 @@ inline std::int32_t clampToInt32(std::int64_t v) noexcept {
 }
 
 inline std::string singleTokenOrDefault(std::string_view s, std::string_view fallback) {
+    if (!ui::hasNonWhitespace(s)) {
+        return std::string(fallback);
+    }
     std::string out;
     out.reserve(s.size());
     for (char c : s) {
@@ -126,7 +132,7 @@ inline std::string singleTokenOrDefault(std::string_view s, std::string_view fal
             out.push_back(c);
         }
     }
-    return out.empty() ? std::string(fallback) : out;
+    return out;
 }
 
 } // namespace detail
@@ -218,7 +224,7 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
 
     ui::HunterProfileState state;
     if (auto savedName = getLastSetValue(*prefs, "hunter_name");
-        savedName.has_value() && !savedName->empty()) {
+        savedName.has_value() && ui::hasNonWhitespace(*savedName)) {
         state.name = std::move(*savedName);
     } else {
         state.name = std::string(hunterName);
@@ -309,7 +315,7 @@ inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
 }
 
 inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s) {
-    if (!s.lastHunter.empty()) {
+    if (ui::hasNonWhitespace(s.lastHunter)) {
         cfg.setLastHunter(s.lastHunter);
     }
     cfg.setHudEnabled(s.hudEnabled);

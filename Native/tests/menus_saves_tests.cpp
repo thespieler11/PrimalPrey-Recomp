@@ -1631,6 +1631,89 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         alphaAfterDelete->trophies[0].species == gastonia->speciesName,
                     "corpus iso: HunterAlpha intact after deleting HunterBravo");
     }
+
+    // Corpus-backed MenuController settings persistence & buildLaunchDescriptor() reload test:
+    // confirm config.cfg cvars round-trip into launch descriptors across fresh MenuController instances.
+    {
+        ScopedTempDir cfgTmp("corpus_settings_launch_descriptor");
+        const auto cfgRoot = pp::profile::SandboxRoot::fromPath(cfgTmp.dir);
+        pp::profile::SandboxProfileStore cfgStore(cfgRoot);
+        const std::string missionId = m11->objectName;
+
+        {
+            MenuController writerCtrl(cfgStore, catalog, &dinos, true);
+            SettingsSnapshot custom;
+            custom.hudEnabled = false;
+            custom.ammoStringEnabled = false;
+            custom.hudDepth = 5;
+            custom.showWindEnabled = false;
+            custom.scopeIndex = 4;
+            custom.fov = 72;
+            custom.autoReloadEnabled = false;
+            writerCtrl.saveSettings(custom);
+
+            pp::require(writerCtrl.createHunter("DescHunter", true).ok,
+                        "corpus launch cfg: create DescHunter");
+            pp::require(writerCtrl.dispatchAction("contracts").ok &&
+                            writerCtrl.selectContract(missionId).ok &&
+                            writerCtrl.dispatchAction("loadout").ok,
+                        "corpus launch cfg: select mission & enter LoadoutStore");
+            if (const auto* bino = catalog.findEquipment("Binoculars")) {
+                (void)bino;
+                pp::require(writerCtrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars", true).ok,
+                            "corpus launch cfg: buy & equip Binoculars");
+            }
+            pp::require(writerCtrl.dispatchAction("briefing").ok &&
+                            writerCtrl.currentScreen() == ScreenId::HuntBriefing,
+                        "corpus launch cfg: enter HuntBriefing");
+
+            const auto writerDesc = writerCtrl.buildLaunchDescriptor();
+            pp::require(writerDesc.has_value() && writerDesc->isValid() &&
+                            writerDesc->hunterName == "DescHunter" &&
+                            writerDesc->contractObjectName == missionId &&
+                            writerDesc->zoneName == m11->mapName &&
+                            writerDesc->fov == 72 &&
+                            !writerDesc->autoReloadEnabled &&
+                            !writerDesc->hudEnabled,
+                        "corpus launch cfg: writer descriptor captures custom config.cfg cvars");
+        }
+
+        // Fresh MenuController reloads last_hunter + config.cfg and rebuilds matching launch descriptor.
+        {
+            MenuController readerCtrl(cfgStore, catalog, &dinos, true);
+            pp::require(readerCtrl.loadLastHunter(),
+                        "corpus launch cfg: fresh controller loads DescHunter");
+            const SettingsSnapshot reloadedCfg = readerCtrl.loadSettings();
+            pp::require(reloadedCfg.lastHunter == "DescHunter" &&
+                            !reloadedCfg.hudEnabled &&
+                            !reloadedCfg.ammoStringEnabled &&
+                            reloadedCfg.hudDepth == 5 &&
+                            !reloadedCfg.showWindEnabled &&
+                            reloadedCfg.scopeIndex == 4 &&
+                            reloadedCfg.fov == 72 &&
+                            !reloadedCfg.autoReloadEnabled,
+                        "corpus launch cfg: all config.cfg cvars reloaded accurately");
+            pp::require(readerCtrl.dispatchAction("contracts").ok &&
+                            readerCtrl.selectContract(missionId).ok &&
+                            readerCtrl.dispatchAction("briefing").ok,
+                        "corpus launch cfg: fresh controller reaches HuntBriefing");
+            const auto readerDesc = readerCtrl.buildLaunchDescriptor();
+            pp::require(readerDesc.has_value() && readerDesc->isValid() &&
+                            readerDesc->hunterName == "DescHunter" &&
+                            readerDesc->contractObjectName == missionId &&
+                            readerDesc->zoneName == m11->mapName &&
+                            readerDesc->fov == 72 &&
+                            !readerDesc->autoReloadEnabled &&
+                            !readerDesc->hudEnabled,
+                        "corpus launch cfg: reloaded descriptor preserves config.cfg cvars");
+            if (catalog.findEquipment("Binoculars") != nullptr) {
+                pp::require(std::find(readerDesc->equippedEquipmentIds.begin(),
+                                      readerDesc->equippedEquipmentIds.end(),
+                                      "Binoculars") != readerDesc->equippedEquipmentIds.end(),
+                            "corpus launch cfg: reloaded descriptor retains equipped Binoculars");
+            }
+        }
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -3461,6 +3544,84 @@ void testTrophyAndScreenModelEmptyFieldEdgeCases() {
                 "empty summary: empty trophy sex defaults to unknown");
 }
 
+void testCareerAndAdapterWhitespaceEdgeCases() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) selectProfile rejects whitespace-only hunter names.
+    CareerFlow flow;
+    HunterProfileState blankName;
+    blankName.name = "   \t ";
+    pp::require(!flow.selectProfile(blankName).ok,
+                "whitespace: selectProfile rejects whitespace-only name");
+
+    // 2) finishHunt skips whitespace-only missionObjectName and trophy species.
+    HunterProfileState valid;
+    valid.name = "WsHunter";
+    pp::require(flow.selectProfile(valid).ok, "whitespace: select valid profile");
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Starter\"\n"
+        "  set map \"cretaceous11.zon\"\n"
+        "}\n";
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok &&
+                    flow.selectContract(catalog, "Mission11").ok &&
+                    flow.enterHuntBriefing().ok &&
+                    flow.transitionTo(ScreenId::Loading).ok &&
+                    flow.transitionTo(ScreenId::InHunt).ok,
+                "whitespace: enter InHunt");
+    PostHuntOutcome wsOutcome;
+    wsOutcome.succeeded = true;
+    wsOutcome.missionObjectName = " \t ";
+    wsOutcome.prizeMoney = 50;
+    wsOutcome.trophy = TrophyRecord{"   ", "male", 1000, "cretaceous11.zon", "Starter"};
+    pp::require(flow.finishHunt(wsOutcome).ok, "whitespace: finishHunt succeeds");
+    pp::require(flow.activeProfile()->completedMissions.empty(),
+                "whitespace: whitespace-only missionObjectName not added to completedMissions");
+    pp::require(flow.activeProfile()->trophies.empty(),
+                "whitespace: whitespace-only trophy species skipped");
+
+    // 3) joinCsv skips empty and whitespace-only items.
+    const std::set<std::string> dirtySet = {"", "   ", "Alpha", "\t", "Beta"};
+    pp::require(pp::profile::detail::joinCsv(dirtySet) == "Alpha,Beta",
+                "whitespace: joinCsv skips empty and whitespace-only entries");
+
+    // 4) parseTrophyEntry rejects whitespace-only species.
+    pp::require(!pp::profile::detail::parseTrophyEntry("   |male|1200|m|n").has_value(),
+                "whitespace: parseTrophyEntry rejects whitespace-only species");
+
+    // 5) singleTokenOrDefault / toObservedTrophy fall back on whitespace-only values.
+    const pp::TrophyObserved obs = toObservedTrophy(TrophyRecord{"  \t ", "   ", 900, "", ""}, 1);
+    pp::require(obs.firstWord == "Unknown" && obs.secondWord == "unknown",
+                "whitespace: toObservedTrophy falls back to Unknown/unknown");
+
+    // 6) loadProfileState falls back to directory hunterName when hunter_name is whitespace-only.
+    ScopedTempDir tmp("ws_profile_adapter");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    store.createProfile("RealHunter");
+    pp::SaveScript prefs;
+    upsertSetRecord(prefs, "hunter_name", "   ", true);
+    store.saveDinoPrefs("RealHunter", prefs);
+    const auto loaded = loadProfileState(store, "RealHunter");
+    pp::require(loaded.has_value() && loaded->name == "RealHunter",
+                "whitespace: loadProfileState falls back when hunter_name is whitespace-only");
+
+    // 7) applySettingsSnapshot ignores whitespace-only lastHunter.
+    GameConfig cfg;
+    cfg.setLastHunter("KeepMe");
+    SettingsSnapshot wsSettings;
+    wsSettings.lastHunter = "  \t";
+    applySettingsSnapshot(cfg, wsSettings);
+    pp::require(cfg.lastHunter() == "KeepMe",
+                "whitespace: applySettingsSnapshot ignores whitespace-only lastHunter");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3509,6 +3670,7 @@ int main(int argc, char** argv) {
         testMenuControllerAllScreensWithoutProfile();
         testStoreAssetAndTrophyExtremeEdgeCases();
         testTrophyAndScreenModelEmptyFieldEdgeCases();
+        testCareerAndAdapterWhitespaceEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
