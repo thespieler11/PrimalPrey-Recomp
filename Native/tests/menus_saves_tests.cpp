@@ -1783,6 +1783,64 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         cfgStore.loadConfig().lastHunter() == "CfgOkHunter",
                     "corpus bad cfg: subsequent profile creation overwrites bad last_hunter cleanly");
     }
+
+    // Corpus-backed SandboxProfileStore missing/corrupted/truncated trophies.txt test:
+    // valid DinoPrefs.txt must still load cleanly into MenuController and TrophyRoom.
+    {
+        ScopedTempDir trTmp("corpus_corrupt_trophies_recovery");
+        const auto trRoot = pp::profile::SandboxRoot::fromPath(trTmp.dir);
+        pp::profile::SandboxProfileStore trStore(trRoot);
+
+        HunterProfileState seeded;
+        seeded.name = "TrophyRecoverHunter";
+        seeded.credits = 600;
+        seeded.trophies.push_back({gastonia->speciesName, "male", 1850, "cretaceous11.zon", "Starter"});
+        pp::profile::saveProfileState(trStore, seeded, true);
+
+        const auto trophiesPath =
+            trRoot.resolveNested({"profiles", "TrophyRecoverHunter", pp::profile::kTrophiesFileName});
+
+        // 1) Missing trophies.txt
+        pp::require(trRoot.removeFileIfExists(trophiesPath), "corpus trophies: remove trophies.txt");
+        pp::require(!trStore.loadTrophies("TrophyRecoverHunter").has_value(),
+                    "corpus trophies: missing trophies.txt returns nullopt");
+        {
+            MenuController trCtrl(trStore, catalog, &dinos, true);
+            pp::require(trCtrl.loadLastHunter() && trCtrl.flow().activeProfile().has_value(),
+                        "corpus trophies: MenuController loads profile when trophies.txt is missing");
+            pp::require(trCtrl.dispatchAction("trophy_room").ok &&
+                            trCtrl.buildCurrentView().rows.size() == 1u,
+                        "corpus trophies: TrophyRoom renders DinoPrefs trophy when trophies.txt is missing");
+        }
+
+        // 2) Truncated trophies.txt (2 lines instead of 6)
+        trRoot.writeTextFileAtomic(trophiesPath, "1 0 0\r\n1 Gastonia male\r\n");
+        const auto truncated = trStore.loadTrophies("TrophyRecoverHunter");
+        pp::require(truncated.has_value() &&
+                        truncated->status == pp::TrophyStatus::unsupported &&
+                        !truncated->observed.has_value() &&
+                        truncated->rawLines.size() == 2u,
+                    "corpus trophies: truncated trophies.txt returns unsupported with rawLines");
+        {
+            MenuController trCtrl(trStore, catalog, &dinos, true);
+            pp::require(trCtrl.loadLastHunter() &&
+                            trCtrl.flow().activeProfile()->trophies.size() == 1u &&
+                            trCtrl.flow().activeProfile()->trophies[0].species == gastonia->speciesName,
+                        "corpus trophies: valid DinoPrefs unaffected by truncated trophies.txt");
+        }
+
+        // 3) Malformed 6-line trophies.txt (non-integer header)
+        trRoot.writeTextFileAtomic(trophiesPath,
+                                   "bad 0 0\r\n"
+                                   "1 Gastonia male 1850 0 0 0 0 0 0 0 0\r\n"
+                                   "0\r\n\r\n0\r\n\r\n");
+        const auto malformed = trStore.loadTrophies("TrophyRecoverHunter");
+        pp::require(malformed.has_value() &&
+                        malformed->status == pp::TrophyStatus::unsupported &&
+                        !malformed->observed.has_value() &&
+                        malformed->rawLines.size() == 6u,
+                    "corpus trophies: malformed 6-line trophies.txt returns unsupported");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -3779,6 +3837,169 @@ void testTrophyAndDinopediaWhitespaceEdgeCases() {
                 "dinopedia ws: find rejects whitespace-only query and matches case-insensitively");
 }
 
+void testScreenModelsWhitespaceAndCorruptTrophies() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) buildProfileSelectView treats whitespace-only activeName/lastHunter as unset.
+    const auto profVm = buildProfileSelectView({"Alice", "Bob"}, "   ", "\t ");
+    bool hasLastSummary = false;
+    for (const auto& line : profVm.summaryLines) {
+        if (line.find("Last hunter:") != std::string::npos) {
+            hasLastSummary = true;
+        }
+    }
+    pp::require(!hasLastSummary &&
+                    !profVm.findAction("delete")->enabled &&
+                    !profVm.findAction("continue")->enabled,
+                "screen ws: buildProfileSelectView ignores whitespace-only activeName/lastHunter");
+
+    // 2) buildContractSelectView & buildLoadoutStoreView fall back on whitespace-only display names.
+    CareerCatalog cat;
+    ContractEntry c;
+    c.objectName = "M11";
+    c.displayName = "   ";
+    c.mapName = "cretaceous11.zon";
+    c.rewardCredits = 200;
+    c.requiredBaseEpisode = 1;
+    c.requiredSubEpisode = 1;
+    cat.contracts.push_back(c);
+
+    StoreItem w;
+    w.kind = StoreItem::Kind::Weapon;
+    w.id = "TrankProj";
+    w.displayName = "  \t ";
+    w.price = 100;
+    w.baseEpisode = 1;
+    w.subEpisode = 1;
+    cat.weapons.push_back(w);
+
+    CareerFlow flow;
+    HunterProfileState hp;
+    hp.name = "VmWsHunter";
+    hp.credits = 500;
+    hp.equippedWeaponId = "   ";
+    pp::require(flow.selectProfile(hp).ok &&
+                    flow.transitionTo(ScreenId::ContractSelect).ok &&
+                    flow.selectContract(cat, "M11").ok,
+                "screen ws: setup flow");
+
+    const auto contractVm = buildContractSelectView(flow, cat, true);
+    pp::require(contractVm.rows.size() == 1u && contractVm.rows[0].title == "M11",
+                "screen ws: buildContractSelectView falls back on whitespace-only displayName");
+
+    const auto loadoutVm = buildLoadoutStoreView(flow, cat);
+    pp::require(loadoutVm.rows.size() == 1u && loadoutVm.rows[0].title == "TrankProj",
+                "screen ws: buildLoadoutStoreView falls back on whitespace-only displayName");
+    bool hasWeaponNone = false;
+    for (const auto& line : loadoutVm.summaryLines) {
+        if (line == "Equipped weapon: None") {
+            hasWeaponNone = true;
+        }
+    }
+    pp::require(hasWeaponNone,
+                "screen ws: buildLoadoutStoreView shows None for whitespace-only equippedWeaponId");
+
+    // 3) buildHuntBriefingView omits whitespace-only fields and uses fallbacks.
+    pp::require(flow.enterHuntBriefing().ok, "screen ws: enter briefing");
+    CareerCatalog wsCat = cat;
+    wsCat.contracts[0].mapName = "   ";
+    wsCat.contracts[0].timeOfDay = "\t";
+    wsCat.contracts[0].description = "   ";
+    CareerFlow wsFlow;
+    pp::require(wsFlow.selectProfile(hp).ok &&
+                    wsFlow.transitionTo(ScreenId::ContractSelect).ok &&
+                    wsFlow.selectContract(wsCat, "M11").ok &&
+                    wsFlow.enterHuntBriefing().ok,
+                "screen ws: enter ws briefing");
+    const auto briefVm = buildHuntBriefingView(wsFlow);
+    pp::require(briefVm.title == "Hunt Briefing",
+                "screen ws: buildHuntBriefingView falls back on whitespace-only contractDisplayName");
+    for (const auto& line : briefVm.summaryLines) {
+        pp::require(line.rfind("Zone:", 0) != 0 &&
+                        line.rfind("Time:", 0) != 0 &&
+                        line != "   ",
+                    "screen ws: buildHuntBriefingView omits whitespace-only Zone/Time/description");
+    }
+    pp::require(briefVm.findRow("weapon") != nullptr &&
+                    briefVm.findRow("weapon")->title == "None",
+                "screen ws: buildHuntBriefingView shows None for whitespace-only equippedWeaponId");
+
+    // 4) buildPostHuntSummaryView omits whitespace-only mission and defaults whitespace trophy fields.
+    pp::require(wsFlow.transitionTo(ScreenId::Loading).ok &&
+                    wsFlow.transitionTo(ScreenId::InHunt).ok,
+                "screen ws: enter InHunt");
+    PostHuntOutcome out;
+    out.succeeded = true;
+    out.missionObjectName = "   ";
+    out.prizeMoney = 200;
+    out.trophy = TrophyRecord{"   ", "\t", 1200, "   ", "   "};
+    pp::require(wsFlow.finishHunt(out).ok, "screen ws: finishHunt");
+    const auto summaryVm = buildPostHuntSummaryView(wsFlow);
+    for (const auto& line : summaryVm.summaryLines) {
+        pp::require(line.rfind("Mission:", 0) != 0,
+                    "screen ws: buildPostHuntSummaryView omits whitespace-only Mission line");
+    }
+
+    // 5) buildTrophyRoomView treats whitespace-only speciesFilter as unfiltered.
+    const TrophyRoomGallery gallery = TrophyRoomGallery::build({
+        {"   ", "   ", 900, "   ", "   "},
+        {"Gastonia", "male", 1800, "cretaceous11.zon", "M11"},
+    });
+    const auto trophyVm = buildTrophyRoomView(gallery, TrophySortOrder::SlotIndex, "   \t ");
+    pp::require(trophyVm.rows.size() == 2u &&
+                    trophyVm.rows[0].title == "Unknown" &&
+                    trophyVm.rows[0].subtitle == "unknown" &&
+                    !trophyVm.findAction("clear_filter")->enabled,
+                "screen ws: buildTrophyRoomView ignores whitespace-only filter and falls back cleanly");
+    for (const auto& line : trophyVm.summaryLines) {
+        pp::require(line.rfind("Filter:", 0) != 0 && line.rfind("Showing:", 0) != 0,
+                    "screen ws: buildTrophyRoomView omits Filter/Showing lines when filter is whitespace-only");
+    }
+
+    // 6) buildSettingsView omits whitespace-only lastHunter.
+    SettingsSnapshot snap;
+    snap.lastHunter = "   ";
+    const auto settingsVm = buildSettingsView(snap);
+    pp::require(settingsVm.summaryLines.empty(),
+                "screen ws: buildSettingsView omits whitespace-only lastHunter");
+
+    // 7) SandboxProfileStore missing/truncated/corrupted trophies.txt while DinoPrefs.txt is valid.
+    ScopedTempDir tmp("corrupt_trophies_synth");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    HunterProfileState saved;
+    saved.name = "SafeHunter";
+    saved.credits = 420;
+    saved.trophies.push_back({"Gastonia", "male", 1500, "cretaceous11.zon", "M11"});
+    saveProfileState(store, saved, true);
+
+    const auto trophiesPath = root.resolveNested({"profiles", "SafeHunter", kTrophiesFileName});
+    pp::require(root.removeFileIfExists(trophiesPath), "synth trophies: delete trophies.txt");
+    pp::require(!store.loadTrophies("SafeHunter").has_value(),
+                "synth trophies: missing returns nullopt");
+    const auto reloadedMissing = loadProfileState(store, "SafeHunter");
+    pp::require(reloadedMissing.has_value() && reloadedMissing->credits == 420 &&
+                    reloadedMissing->trophies.size() == 1u,
+                "synth trophies: valid DinoPrefs still loads when trophies.txt is missing");
+
+    root.writeTextFileAtomic(trophiesPath, "1 0 0\r\n");
+    const auto truncDoc = store.loadTrophies("SafeHunter");
+    pp::require(truncDoc.has_value() && truncDoc->status == pp::TrophyStatus::unsupported &&
+                    !truncDoc->observed.has_value() && truncDoc->rawLines.size() == 1u,
+                "synth trophies: truncated returns unsupported");
+
+    root.writeTextFileAtomic(trophiesPath,
+                             "1 0 0\r\n"
+                             "1 Gastonia male notanint 0 0 0 0 0 0 0 0\r\n"
+                             "0\r\n\r\n0\r\n\r\n");
+    const auto badDoc = store.loadTrophies("SafeHunter");
+    pp::require(badDoc.has_value() && badDoc->status == pp::TrophyStatus::unsupported &&
+                    !badDoc->observed.has_value(),
+                "synth trophies: non-integer row value returns unsupported");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3830,6 +4051,7 @@ int main(int argc, char** argv) {
         testCareerAndAdapterWhitespaceEdgeCases();
         testMenuControllerWhitespaceEdgeCases();
         testTrophyAndDinopediaWhitespaceEdgeCases();
+        testScreenModelsWhitespaceAndCorruptTrophies();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
