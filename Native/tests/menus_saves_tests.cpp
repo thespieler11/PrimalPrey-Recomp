@@ -853,6 +853,59 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(traceReloaded.has_value() && traceReloaded->trophies.size() == 3u &&
                     traceReloaded->equippedEquipmentIds.count("Binoculars") == 1u,
                 "corpus trace hunter persisted to sandbox");
+
+    // Verify MenuController::buildCurrentView() across Dinopedia diet filter actions
+    // and resetFilters() using real Dinosaurs.sss corpus data.
+    MenuController dinoCtrl(corpusStore, catalog, &dinos, true);
+    pp::require(dinoCtrl.dispatchAction("dinopedia").ok &&
+                    dinoCtrl.currentScreen() == ScreenId::Dinopedia,
+                "corpus dinopedia: MainMenu -> Dinopedia");
+    auto dinoVm = dinoCtrl.buildCurrentView();
+    pp::require(dinoVm.screenId == ScreenId::Dinopedia &&
+                    dinoVm.rows.size() == 9u &&
+                    dinoVm.findAction("filter_carnivore") != nullptr &&
+                    dinoVm.findAction("filter_herbivore") != nullptr &&
+                    dinoVm.findAction("clear_diet_filter") != nullptr &&
+                    !dinoVm.findAction("clear_diet_filter")->enabled,
+                "corpus dinopedia: initial unfiltered view lists all 9 species");
+
+    pp::require(dinoCtrl.dispatchAction("filter_carnivore").ok,
+                "corpus dinopedia: dispatch filter_carnivore");
+    const auto carnVm = dinoCtrl.buildCurrentView();
+    pp::require(carnVm.rows.size() > 0u && carnVm.rows.size() < 9u &&
+                    carnVm.findAction("clear_diet_filter")->enabled,
+                "corpus dinopedia: filter_carnivore narrows rows and enables clear_diet_filter");
+
+    pp::require(dinoCtrl.dispatchAction("filter_herbivore").ok,
+                "corpus dinopedia: dispatch filter_herbivore");
+    const auto herbVm = dinoCtrl.buildCurrentView();
+    pp::require(herbVm.rows.size() > 0u && herbVm.rows.size() < 9u &&
+                    herbVm.rows.size() + carnVm.rows.size() == 9u &&
+                    herbVm.findAction("clear_diet_filter")->enabled,
+                "corpus dinopedia: filter_herbivore complements carnivores across all 9 species");
+
+    pp::require(dinoCtrl.dispatchAction("clear_diet_filter").ok,
+                "corpus dinopedia: dispatch clear_diet_filter");
+    dinoVm = dinoCtrl.buildCurrentView();
+    pp::require(dinoVm.rows.size() == 9u &&
+                    !dinoVm.findAction("clear_diet_filter")->enabled,
+                "corpus dinopedia: clear_diet_filter restores all 9 species");
+
+    // Verify resetFilters() clears both Dinopedia diet filter and Trophy Room species filter.
+    pp::require(dinoCtrl.dispatchAction("filter_carnivore").ok,
+                "corpus dinopedia: re-apply filter_carnivore before resetFilters");
+    dinoCtrl.setTrophySpeciesFilter(gastonia->speciesName);
+    pp::require(dinoCtrl.dinopediaDietFilter().has_value() &&
+                    !dinoCtrl.trophySpeciesFilter().empty(),
+                "corpus dinopedia: both filters active before resetFilters");
+    dinoCtrl.resetFilters();
+    pp::require(!dinoCtrl.dinopediaDietFilter().has_value() &&
+                    dinoCtrl.trophySpeciesFilter().empty(),
+                "corpus dinopedia: resetFilters clears both filters");
+    dinoVm = dinoCtrl.buildCurrentView();
+    pp::require(dinoVm.rows.size() == 9u &&
+                    !dinoVm.findAction("clear_diet_filter")->enabled,
+                "corpus dinopedia: view restored to 9 species after resetFilters");
 }
 
 void testMenuControllerAndSettings() {
@@ -1748,6 +1801,84 @@ void testHunterDirectTracingAndSettingsRoundTrip() {
                 "cl_fov updates to 45");
 }
 
+void testTrophyExportAndMultiWordSpeciesPersistence() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) TrophyRoomGallery::exportInfoText when empty.
+    const TrophyRoomGallery emptyGallery = TrophyRoomGallery::build({});
+    pp::require(emptyGallery.totalCount() == 0u && emptyGallery.speciesCount() == 0u,
+                "empty gallery has zero counts");
+    pp::require(emptyGallery.exportInfoText(TrophySortOrder::SlotIndex).empty(),
+                "empty gallery exportInfoText (SlotIndex) is empty");
+    pp::require(emptyGallery.exportInfoText(TrophySortOrder::WeightDescending).empty(),
+                "empty gallery exportInfoText (WeightDescending) is empty");
+    pp::require(emptyGallery.exportInfoText(TrophySortOrder::SpeciesAscending, "Gastonia").empty(),
+                "empty gallery exportInfoText with filter is empty");
+
+    // 2) exportInfoText filtered to a species with no trophies.
+    const TrophyRoomGallery nonEmpty = TrophyRoomGallery::build({
+        {"Gastonia", "female", 1850, "cretaceous11.zon", "Starter"},
+        {"TRex", "male", 9200, "cretaceous22.zon", "Apex"},
+    });
+    pp::require(nonEmpty.exportInfoText(TrophySortOrder::WeightDescending, "NoSuchSpecies").empty(),
+                "exportInfoText returns empty when filter matches no trophies");
+    pp::require(nonEmpty.exportInfoText(TrophySortOrder::SpeciesAscending, "   ").empty(),
+                "exportInfoText returns empty when filter is whitespace-only");
+
+    // 3) toObservedTrophy sanitization with multi-word species/sex and empty fallbacks.
+    const TrophyRecord multiWord{"Tyrannosaurus Rex", "alpha male", 11400,
+                                 "cretaceous22.zon", "Apex Predator Hunt"};
+    const pp::TrophyObserved obsMulti = toObservedTrophy(multiWord, 2);
+    pp::require(obsMulti.header[0] == 2 && obsMulti.rowPrefix == 1,
+                "toObservedTrophy preserves totalTrophies header and rowPrefix");
+    pp::require(obsMulti.firstWord == "Tyrannosaurus_Rex" &&
+                    obsMulti.secondWord == "alpha_male" &&
+                    obsMulti.rowValues[0] == 11400,
+                "toObservedTrophy replaces spaces with underscores in firstWord/secondWord");
+
+    const TrophyRecord blank{"", "", 500, "cretaceous11.zon", "Fallback"};
+    const pp::TrophyObserved obsBlank = toObservedTrophy(blank, 1);
+    pp::require(obsBlank.firstWord == "Unknown" && obsBlank.secondWord == "unknown",
+                "toObservedTrophy falls back to Unknown/unknown for empty species/sex");
+
+    // 4) saveProfileState / loadProfileState round-trip with multi-word species names.
+    ScopedTempDir tmp("multiword_species_save");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    HunterProfileState hunter;
+    hunter.name = "MultiWordHunter";
+    hunter.credits = 1250;
+    hunter.trophies.push_back(multiWord);
+    hunter.trophies.push_back(TrophyRecord{"Styracosaurus Albertensis", "beta female", 4300,
+                                           "cretaceous12.zon", "Horned Charge"});
+    saveProfileState(store, hunter);
+
+    const auto reloaded = loadProfileState(store, "MultiWordHunter");
+    pp::require(reloaded.has_value() && reloaded->trophies.size() == 2u,
+                "multi-word trophies reloaded from DinoPrefs.txt");
+    pp::require(reloaded->trophies[0].species == "Tyrannosaurus Rex" &&
+                    reloaded->trophies[0].sex == "alpha male" &&
+                    reloaded->trophies[0].weight == 11400 &&
+                    reloaded->trophies[0].missionName == "Apex Predator Hunt",
+                "first multi-word trophy preserved losslessly");
+    pp::require(reloaded->trophies[1].species == "Styracosaurus Albertensis" &&
+                    reloaded->trophies[1].sex == "beta female" &&
+                    reloaded->trophies[1].weight == 4300,
+                "second multi-word trophy preserved losslessly");
+
+    const auto savedTrophyFile = store.loadTrophies("MultiWordHunter");
+    pp::require(savedTrophyFile.has_value() &&
+                    savedTrophyFile->status == pp::TrophyStatus::observedSixLine &&
+                    savedTrophyFile->observed.has_value() &&
+                    savedTrophyFile->observed->firstWord == "Tyrannosaurus_Rex" &&
+                    savedTrophyFile->observed->secondWord == "alpha_male" &&
+                    savedTrophyFile->observed->header[0] == 2 &&
+                    savedTrophyFile->observed->rowValues[0] == 11400,
+                "trophies.txt stores sanitized single-token multi-word species and total count");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1786,6 +1917,7 @@ int main(int argc, char** argv) {
         testTrophyTieAndInfoCardFormatting();
         testStoreTraceAndScreenEdgeCases();
         testHunterDirectTracingAndSettingsRoundTrip();
+        testTrophyExportAndMultiWordSpeciesPersistence();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
