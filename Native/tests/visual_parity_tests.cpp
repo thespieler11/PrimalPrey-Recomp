@@ -4161,16 +4161,26 @@ void testMuzzleFlashAndRailTrailSynthetic() {
     check(resolveMuzzleFlashTextureStem("FoamGun").empty(),
           "FoamGun has no stock muzzle flash texture");
 
-    // Verify 11-frame railgun trail mapping and clamping.
+    // Verify 11-frame railgun trail mapping and clamping (SRailTrail::vtable[24], 0x00464520).
     check(kStockRailTrailFrameCount == 11u, "rail trail has 11 frames");
+    check(kStockRailTrailFrameMs == 100u, "rail trail frame step is 100 ms (0x64)");
+    check(std::fabs(kStockRailTrailLifeSec - 1.10f) < 1e-5f,
+          "rail trail stock lifetime is 1.10s (11 * 100 ms)");
     check(railTrailFrameTextureStem(0u) == "rail_trail0000", "frame 0 is rail_trail0000");
     check(railTrailFrameTextureStem(5u) == "rail_trail0005", "frame 5 is rail_trail0005");
     check(railTrailFrameTextureStem(10u) == "rail_trail0010", "frame 10 is rail_trail0010");
     check(railTrailFrameTextureStem(99u) == "rail_trail0010", "out-of-range rail frame clamps to 10");
-    check(evaluateRailTrailFrame(0.0f, 0.75f) == 0u, "rail trail starts at frame 0");
-    check(evaluateRailTrailFrame(0.375f, 0.75f) == 5u, "rail trail mid-life is frame 5");
-    check(evaluateRailTrailFrame(0.75f, 0.75f) == 10u, "rail trail end-life is frame 10");
-    check(evaluateRailTrailFrame(2.0f, 0.75f) == 10u, "rail trail past end clamps to frame 10");
+    check(evaluateRailTrailFrameMs(0u) == 0u, "rail trail ms 0 -> frame 0");
+    check(evaluateRailTrailFrameMs(99u) == 0u, "rail trail ms 99 -> frame 0");
+    check(evaluateRailTrailFrameMs(100u) == 1u, "rail trail ms 100 -> frame 1");
+    check(evaluateRailTrailFrameMs(550u) == 5u, "rail trail ms 550 -> frame 5");
+    check(evaluateRailTrailFrameMs(1099u) == 10u, "rail trail ms 1099 -> frame 10");
+    check(!evaluateRailTrailFrameMs(1100u).has_value(), "rail trail ms 1100 -> expired");
+    check(evaluateRailTrailFrame(0.0f) == 0u, "rail trail starts at frame 0");
+    check(evaluateRailTrailFrame(0.10f) == 1u, "rail trail 0.10s is frame 1");
+    check(evaluateRailTrailFrame(0.55f) == 5u, "rail trail mid-life is frame 5");
+    check(evaluateRailTrailFrame(1.05f) == 10u, "rail trail 1.05s is frame 10");
+    check(evaluateRailTrailFrame(2.0f) == 10u, "rail trail past end clamps to frame 10");
 
     // Spawn flash + rail trail into TransientFxQueue and verify draw routing (no_fog).
     VisualMaterialCache cache{};
@@ -4207,8 +4217,10 @@ void testMuzzleFlashAndRailTrailSynthetic() {
     check(expired == 1u && queue.size() == 1u, "0.10s expires 0.08s muzzle flash, keeps rail trail");
     const auto& trail = queue.active()[0];
     check(trail.kind == TransientFxKind::RailTrail, "surviving item is RailTrail");
-    check(trail.progress01() > 0.1f && trail.progress01() < 0.2f,
-          "surviving rail trail progress01 reflects elapsed life");
+    check(std::fabs(trail.initialLifeSec - kStockRailTrailLifeSec) < 1e-5f,
+          "default rail trail uses stock 1.10s lifetime");
+    check(trail.progress01() > 0.08f && trail.progress01() < 0.11f,
+          "surviving rail trail progress01 reflects elapsed life (0.10 / 1.10)");
     check(evaluateRailTrailFrame(trail.elapsedSec(), trail.initialLifeSec) == 1u,
           "surviving rail trail advances from frame 0 to frame 1");
 }

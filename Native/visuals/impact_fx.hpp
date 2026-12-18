@@ -708,12 +708,21 @@ inline constexpr std::array<std::string_view, 8> kStockMuzzleFlashTextureStems =
     "flash_tranquilizer",
 };
 
-// Grounded in corpus STX/SSM assets:
+// Grounded in original binary SRailTrail::vtable[24] (0x00464520):
+//   - elapsed_ms = timeGetTime() - spawn_ms
+//   - frame = elapsed_ms / 0x64 (100 ms per frame at 0x0046456D)
+//   - if (frame >= 0x0b) remove actor (11 frames total at 0x00464585 -> 1.10s)
+//   - swaps texture on "rail_trail" (0x005F3FE8) to rail_trail0000..0010
+// Verified corpus STX/SSM assets:
 //   0260-rail_trail.stx, 0261-rail_trail0000.stx .. 0271-rail_trail0010.stx
 //   rail_trail.SSM
 inline constexpr std::string_view kStockRailTrailBaseTextureStem = "rail_trail";
 inline constexpr std::string_view kStockRailTrailModelStem = "rail_trail";
 inline constexpr std::size_t kStockRailTrailFrameCount = 11u;
+inline constexpr std::uint32_t kStockRailTrailFrameMs = 100u; // 0x64 at 0x0046456D
+inline constexpr float kStockRailTrailFrameDurationSec = 0.10f; // 100 ms / 1000.0
+inline constexpr float kStockRailTrailLifeSec =
+    static_cast<float>(kStockRailTrailFrameCount) * kStockRailTrailFrameDurationSec; // 1.10s
 
 inline constexpr std::array<std::string_view, kStockRailTrailFrameCount>
     kStockRailTrailFrameTextureStems = {
@@ -732,8 +741,6 @@ inline constexpr std::array<std::string_view, kStockRailTrailFrameCount>
 
 // PLACEHOLDER: pending original binary parity
 inline constexpr float kPlaceholderMuzzleFlashLifeSec = 0.08f;
-// PLACEHOLDER: pending original binary parity
-inline constexpr float kPlaceholderRailTrailLifeSec = 0.75f;
 
 // Resolves a weapon, viewmodel, or Projectiles.sss projectile name to its stock
 // muzzle flash STX stem. Returns empty string_view for weapons without a stock
@@ -838,14 +845,27 @@ inline constexpr std::string_view railTrailFrameTextureStem(std::size_t frameInd
     return kStockRailTrailFrameTextureStems[frameIndex];
 }
 
-// Maps elapsed railgun trail time into a discrete animation frame [0..10].
-inline std::size_t evaluateRailTrailFrame(float elapsedSec, float durationSec) noexcept {
+// Exact original binary SRailTrail::vtable[24] (0x00464520) frame stepping:
+// integer division by 100 ms (0x64 at 0x0046456D), removing actor when >= 11 (0x0b at 0x00464585).
+inline constexpr std::optional<std::size_t> evaluateRailTrailFrameMs(
+    std::uint32_t elapsedMs) noexcept {
+    const std::uint32_t frame = elapsedMs / kStockRailTrailFrameMs;
+    if (frame >= kStockRailTrailFrameCount) {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>(frame);
+}
+
+// Maps elapsed railgun trail time into a discrete animation frame [0..10],
+// matching the uniform 11-bucket stepping of SRailTrail::vtable[24] (0x00464520).
+inline std::size_t evaluateRailTrailFrame(float elapsedSec,
+                                          float durationSec = kStockRailTrailLifeSec) noexcept {
     if (durationSec <= 0.0f || elapsedSec <= 0.0f) {
         return 0u;
     }
     const float t = std::clamp(elapsedSec / durationSec, 0.0f, 1.0f);
     const std::size_t idx = static_cast<std::size_t>(
-        std::floor(t * static_cast<float>(kStockRailTrailFrameCount - 1u) + 1e-4f));
+        std::floor(t * static_cast<float>(kStockRailTrailFrameCount) + 1e-4f));
     return std::min(idx, kStockRailTrailFrameCount - 1u);
 }
 
@@ -1059,7 +1079,7 @@ public:
         fx.position = position;
         fx.yawRad = yawRad;
         fx.scale = std::max(0.01f, scale);
-        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderRailTrailLifeSec;
+        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kStockRailTrailLifeSec;
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
         fx.cameraDistance = cameraDistance;
