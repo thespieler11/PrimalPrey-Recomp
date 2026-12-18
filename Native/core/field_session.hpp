@@ -147,6 +147,20 @@ inline std::uint32_t playerDeathStateFromKillType(std::int32_t killAnimType) noe
     return kPlayerStateDeathDefault;
 }
 
+// Returns SPlayer::vtable[40] (0x004B622B..0x004B62D3) PlayerSounds slot(s) for a death state:
+//   - deathState == 8 (kPlayerStateDeathAnim1): emits slot 10 (primary), then slot 9 (secondary).
+//   - deathState == 7 or 9: emits slot 9 (secondary) only.
+inline std::size_t selectPlayerDeathSoundSlots(std::uint32_t deathState,
+                                               std::uint32_t outSlots[2]) noexcept {
+    if (deathState == kPlayerStateDeathAnim1) {
+        outSlots[0] = kPlayerDeathSoundSlotPrimary;
+        outSlots[1] = kPlayerDeathSoundSlotSecondary;
+        return 2u;
+    }
+    outSlots[0] = kPlayerDeathSoundSlotSecondary;
+    return 1u;
+}
+
 // Matches SPlayer::vtable[35] (0x004B687E): true iff [this+0x250] is 7, 8, or 9.
 inline bool playerStateIsDead(std::uint32_t state) noexcept {
     return state == kPlayerStateDeathDefault ||
@@ -1041,7 +1055,8 @@ public:
 
             if (wStep.chargeContact && player_.present && !player_.downed) {
                 result.anyChargeContact = true;
-                applyPlayerChargeContactDamage(result, animal.species.attackDamage);
+                applyPlayerChargeContactDamage(
+                    result, animal.species.attackDamage, 0u, animal.species.killAnimType);
             }
         }
 
@@ -1096,7 +1111,8 @@ private:
 
     void applyPlayerChargeContactDamage(FieldSessionStepResult& result,
                                         float speciesAttackDamage = 0.0f,
-                                        std::uint32_t damageType = 0u) {
+                                        std::uint32_t damageType = 0u,
+                                        std::int32_t killAnimType = 0) {
         namespace dfs = detail::field_session;
         if (config_.player.invulnerable || player_.maxHealth <= 0.0f) {
             return;
@@ -1139,14 +1155,19 @@ private:
         if (nextHp <= 0.0) {
             player_.health = 0.0f;
             player_.downed = true;
-            player_.hurtState = playerDeathStateFromKillType(0);
+            const std::uint32_t deathState = playerDeathStateFromKillType(killAnimType);
+            player_.hurtState = deathState;
             result.playerDownedThisTick = true;
-            FieldAudioCueEvent deathCue{};
-            deathCue.actorId = player_.id;
-            deathCue.position = player_.eyePosition;
-            deathCue.soundGroup = kPlayerSoundGroup;
-            deathCue.soundSlot = kPlayerDeathSoundSlotSecondary;
-            result.audioCues.push_back(deathCue);
+            std::uint32_t deathSlots[2]{};
+            const std::size_t deathSlotCount = selectPlayerDeathSoundSlots(deathState, deathSlots);
+            for (std::size_t i = 0u; i < deathSlotCount; ++i) {
+                FieldAudioCueEvent deathCue{};
+                deathCue.actorId = player_.id;
+                deathCue.position = player_.eyePosition;
+                deathCue.soundGroup = kPlayerSoundGroup;
+                deathCue.soundSlot = deathSlots[i];
+                result.audioCues.push_back(deathCue);
+            }
             tracker_.failMission(
                 MissionFailureReason::HunterDowned,
                 "hunter downed by charging wildlife");

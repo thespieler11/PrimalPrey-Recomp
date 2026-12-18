@@ -1,5 +1,16 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SPlayer`[40] `killAnimType` death sound slots and add `SDinosaur`[42] pulse/jitter timer)
+- **Wired:**
+  - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::killAnimType`, documented `SDinosaur::vtable[40]/[41]` (`0x0044ECCD`/`0x0044ECE8`), and added `SDinosaur::vtable[42]` (`0x0044F08A`, `vt=0x005C1EA4`) periodic pulse/jitter timer (`kDinosaurPulseMsPerSecond = 1000.0f`, `kDinosaurPulseJitterMin = 0.8`, `kDinosaurPulseJitterMax = 1.2`, `DinosaurPulseTimerState`, `DinosaurPulseStepResult`, `stepDinosaurPulseTimer`).
+  - `Native/core/field_session.hpp`: added `selectPlayerDeathSoundSlots(deathState, outSlots)` matching `SPlayer::vtable[40]` (`0x004B622B..0x004B62D3`), passed `animal.species.killAnimType` into `applyPlayerChargeContactDamage`, and emitted `{10, 9}` for death state `8` (`killAnimType == 1`) or `{9}` for death states `7`/`9`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 35 verifying `selectPlayerDeathSoundSlots`, `FieldSession` lethal charge hit with `killAnimType == 1` (`hurtState == 8`, `"PlayerSounds"` slots `10` and `9`), and `stepDinosaurPulseTimer`.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[40]` (`0x004B6173`, `vt=0x005C43A0`): `0x004B61E4..0x004B6205` maps `killer->0x450900()` (`1 -> 8`, `2 -> 9`, else `7`); `0x004B622B..0x004B629F` emits slots `0xa` (`10`) and `0x9` (`9`) for state `8`; `0x004B62A1..0x004B62D3` emits slot `0x9` (`9`) otherwise.
+  - `SDinosaur::vtable[40]` (`0x0044ECCD`): returns `[this+0x384]` (`HitPoints` loaded in `vtable[36]` at `0x00449C36..0x00449C51`). `vtable[41]` (`0x0044ECE8`): returns `[this+0x380]`.
+  - `SDinosaur::vtable[42]` (`0x0044F08A`): converts `dtSeconds` via `* 1000.0f` (`0x5c14a8`), decrements `[this+0x32c]`/`[this+0x330]` while `[this+0x328] != 0`, triggers with `randRange(0.8, 1.2)` (`0x3fe99999_a0000000`, `0x3ff33333_40000000`), resets interval to `[this+0x338] + int(vitality * ([this+0x33c] - [this+0x338]))`, and clears `[this+0x328]` when `[this+0x330] <= 0`.
+- **Still pending (placeholders):** live audio playback voice handle for `SPlayer::vtable[36]` `isPlaying()` check, per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Fix initial `FieldPlayerState::hurtState` to `kPlayerStateUnhurt` (`0u`) and document `SPlayer`[36] voice gate)
 - **Wired:**
   - `Native/core/field_session.hpp`: added `kPlayerStateUnhurt = 0u` and initialized `FieldPlayerState::hurtState`, `FieldSessionStepResult::playerHurtState`, and `FieldSession::reset()` to `kPlayerStateUnhurt` so the first non-lethal charge hit on a fresh player emits `hurtFlash` and `"PlayerSounds"` slot `11` instead of being suppressed by `playerStateIsHurt(4u)`.

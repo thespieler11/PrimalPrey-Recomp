@@ -3487,6 +3487,117 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(sawDeathCue);
     }
 
+    // 35. SPlayer::vtable[40] (0x004B622B..0x004B62D3) death sound slot dispatch for
+    // killAnimType == 1 (state 8 -> slots {10, 9}) and SDinosaur::vtable[42] (0x0044F08A)
+    // periodic pulse/jitter timer.
+    {
+        std::uint32_t slots[2]{};
+        FR_REQUIRE(pp::selectPlayerDeathSoundSlots(pp::kPlayerStateDeathDefault, slots) == 1u);
+        FR_REQUIRE(slots[0] == pp::kPlayerDeathSoundSlotSecondary);
+        FR_REQUIRE(pp::selectPlayerDeathSoundSlots(pp::kPlayerStateDeathAnim2, slots) == 1u);
+        FR_REQUIRE(slots[0] == pp::kPlayerDeathSoundSlotSecondary);
+        FR_REQUIRE(pp::selectPlayerDeathSoundSlots(pp::kPlayerStateDeathAnim1, slots) == 2u);
+        FR_REQUIRE(slots[0] == pp::kPlayerDeathSoundSlotPrimary);
+        FR_REQUIRE(slots[1] == pp::kPlayerDeathSoundSlotSecondary);
+
+        auto flatGround = [](float, float) {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+
+        pp::FieldSessionConfig cfg{};
+        cfg.player.maxHealth = 50.0f;
+        cfg.player.chargeContactDamage = 60.0f;
+        cfg.player.useSpeciesAttackDamage = false;
+        cfg.player.chargeDamageCooldownSeconds = 0.0f;
+        cfg.mission.missionId = "death_slots";
+        cfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        cfg.mission.objectives = {obj};
+
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 9001u;
+        spawn.position = pp::Point{0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species.maxHealth = 200.0f;
+        spawn.species.canCharge = true;
+        spawn.species.canFlee = false;
+        spawn.species.aggression = 1.0f;
+        spawn.species.chargeSpeed = 10.0f;
+        spawn.species.chargeContactRadius = 3.0f;
+        spawn.species.chargeCooldownSeconds = 0.0f;
+        spawn.species.chargeTriggerRange = 20.0f;
+        spawn.species.sightRange = 30.0f;
+        spawn.species.killAnimType = 1;
+        spawn.species.halfExtents = pp::Point{1.0f, 1.0f, 1.0f};
+
+        pp::FieldSession session(cfg, {spawn});
+        session.placeAnimals(flatGround);
+        if (auto* a = session.findMutableAnimal(9001u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  cfg.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+        }
+
+        pp::FieldSessionInput input{};
+        input.player.present = true;
+        input.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        input.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+        input.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+
+        pp::FieldSessionStepResult step{};
+        for (int i = 0; i < 40 && !step.playerDownedThisTick; ++i) {
+            step = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(step.playerDownedThisTick);
+        FR_REQUIRE(step.playerHurtState == pp::kPlayerStateDeathAnim1);
+        std::vector<std::uint32_t> deathSlots;
+        for (const auto& cue : step.audioCues) {
+            if (cue.actorId == session.player().id &&
+                cue.soundGroup != nullptr &&
+                std::string_view(cue.soundGroup) == "PlayerSounds") {
+                deathSlots.push_back(cue.soundSlot);
+            }
+        }
+        FR_REQUIRE(deathSlots.size() == 2u);
+        FR_REQUIRE(deathSlots[0] == pp::kPlayerDeathSoundSlotPrimary);
+        FR_REQUIRE(deathSlots[1] == pp::kPlayerDeathSoundSlotSecondary);
+
+        pp::DinosaurPulseTimerState pulse{};
+        pulse.active = false;
+        pulse.intervalRemainingMs = 50;
+        pulse.durationRemainingMs = 100;
+        pulse.intensityScale = 2.0f;
+        pulse.minIntervalMs = 200;
+        pulse.maxIntervalMs = 600;
+        const auto inactiveOut = pp::stepDinosaurPulseTimer(pulse, 0.1f, 3.0f, 0.5f, 0.0);
+        FR_REQUIRE(!inactiveOut.triggered);
+        FR_REQUIRE(pulse.intervalRemainingMs == 50);
+
+        pulse.active = true;
+        const auto waitOut = pp::stepDinosaurPulseTimer(pulse, 0.02f, 3.0f, 0.5f, 0.0);
+        FR_REQUIRE(!waitOut.triggered);
+        FR_REQUIRE(pulse.intervalRemainingMs == 30);
+        FR_REQUIRE(pulse.durationRemainingMs == 80);
+
+        // Triggers on interval <= 0 with jitterUnit01 = 1.0 -> 3.0 * 2.0 * 1.2 = 7.2,
+        // and resets interval to 200 + int(0.5 * 400) = 400 ms.
+        const auto trigOut = pp::stepDinosaurPulseTimer(pulse, 0.05f, 3.0f, 0.5f, 1.0);
+        FR_REQUIRE(trigOut.triggered);
+        FR_REQUIRE(std::fabs(trigOut.pulseValue - 7.2f) < 1e-5f);
+        FR_REQUIRE(pulse.intervalRemainingMs == 400);
+        FR_REQUIRE(pulse.active);
+
+        // Duration expires (30 - 50 <= 0) -> deactivates.
+        const auto endOut = pp::stepDinosaurPulseTimer(pulse, 0.05f, 3.0f, 0.5f, 0.0);
+        FR_REQUIRE(!endOut.triggered);
+        FR_REQUIRE(!pulse.active);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

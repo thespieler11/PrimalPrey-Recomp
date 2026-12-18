@@ -205,6 +205,67 @@ inline constexpr float stepDinosaurTerrainPitch(float currentPitch,
     return currentPitch;
 }
 
+// PrimalPrey.exe SDinosaur::vtable[40]/[41] (0x0044ECCD/0x0044ECE8, vt=0x005C1EA4):
+//   - vtable[40] returns [this+0x384] (HitPoints loaded in vtable[36] at 0x00449C36..0x00449C51).
+//   - vtable[41] returns [this+0x380].
+// PrimalPrey.exe SDinosaur::vtable[42] (0x0044F08A, vt=0x005C1EA4) periodic pulse/jitter timer:
+//   - dtMs = int(dtSeconds * 1000.0f) (0x5c14a8).
+//   - While active ([this+0x328] != 0): decrements [this+0x32c] (interval) and [this+0x330] (duration).
+//   - On interval <= 0: computes baseValue * [this+0x334] * randRange(0.8, 1.2)
+//     (0x3fe99999_a0000000 = 0.8, 0x3ff33333_40000000 = 1.2), and resets interval to
+//     [this+0x338] + int(vitality * float([this+0x33c] - [this+0x338])).
+//   - On duration <= 0: clears active ([this+0x328] = 0).
+inline constexpr float kDinosaurPulseMsPerSecond = 1000.0f;
+inline constexpr double kDinosaurPulseJitterMin = 0.8;
+inline constexpr double kDinosaurPulseJitterMax = 1.2;
+
+struct DinosaurPulseTimerState {
+    bool active = false;
+    std::int32_t intervalRemainingMs = 0;
+    std::int32_t durationRemainingMs = 0;
+    float intensityScale = 1.0f;
+    std::int32_t minIntervalMs = 0;
+    std::int32_t maxIntervalMs = 0;
+};
+
+struct DinosaurPulseStepResult {
+    bool triggered = false;
+    float pulseValue = 0.0f;
+};
+
+inline DinosaurPulseStepResult stepDinosaurPulseTimer(DinosaurPulseTimerState& state,
+                                                      float dtSeconds,
+                                                      float baseValue,
+                                                      float vitality,
+                                                      double jitterUnit01 = 0.5) noexcept {
+    DinosaurPulseStepResult out{};
+    if (!state.active) {
+        return out;
+    }
+    const std::int32_t dtMs = (std::isfinite(dtSeconds) && dtSeconds > 0.0f)
+                                  ? static_cast<std::int32_t>(dtSeconds * kDinosaurPulseMsPerSecond)
+                                  : 0;
+    state.intervalRemainingMs -= dtMs;
+    state.durationRemainingMs -= dtMs;
+    if (state.intervalRemainingMs <= 0) {
+        double u = std::isfinite(jitterUnit01) ? jitterUnit01 : 0.5;
+        if (u < 0.0) u = 0.0;
+        if (u > 1.0) u = 1.0;
+        const double jitter =
+            kDinosaurPulseJitterMin + u * (kDinosaurPulseJitterMax - kDinosaurPulseJitterMin);
+        out.triggered = true;
+        out.pulseValue = static_cast<float>(
+            static_cast<double>(baseValue) * static_cast<double>(state.intensityScale) * jitter);
+        const float span = static_cast<float>(state.maxIntervalMs - state.minIntervalMs);
+        const float v = std::isfinite(vitality) ? vitality : 0.0f;
+        state.intervalRemainingMs = state.minIntervalMs + static_cast<std::int32_t>(v * span);
+    }
+    if (state.durationRemainingMs <= 0) {
+        state.active = false;
+    }
+    return out;
+}
+
 struct WildlifeWeaponEmotionMods {
     float fear = 0.0f;
     float anger = 0.0f;
@@ -224,6 +285,7 @@ struct WildlifeSpeciesTuning {
     float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
     float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
     float attackDamage = 0.0f;             // Dinosaurs.sss AttackDamage; 0 = use player config fallback
+    std::int32_t killAnimType = 0;         // SPlayer::vtable[40] (0x004B6173) killer type via 0x450900 (0, 1, or 2)
     float deathDropSoundDelay = 0.0f;      // Dinosaurs.sss DeathDropSoundDelay (seconds)
     float treeColDistance = 6.0f;          // Dinosaurs.sss TreeColDistance (meters; Dinosaur base line 27 = 6.0)
     bool immuneToDamage = false;
