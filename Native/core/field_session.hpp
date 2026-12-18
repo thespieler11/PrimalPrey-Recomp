@@ -660,6 +660,17 @@ public:
                 ++hitAnimal.timesHit;
                 hitAnimal.worldBounds = wildlifeWorldBounds(hitAnimal.agent, hitAnimal.species);
 
+                if (impact.provoked) {
+                    propagateWildlifeHerdReaction(
+                        hitIdx,
+                        animals_.size(),
+                        ray.origin,
+                        true,
+                        config_.wildlife,
+                        [&](std::size_t idx) -> WildlifeAgent& { return animals_[idx].agent; },
+                        [&](std::size_t idx) -> const WildlifeSpeciesTuning& { return animals_[idx].species; });
+                }
+
                 if (!result.shotHitAnimal) {
                     result.shotHitAnimal = true;
                     result.hitAnimalIndex = hitIdx;

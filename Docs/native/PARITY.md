@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Dinosaurs.sss` `FearPain`/`AngerPain`/`HerdRadius` & herd-wide `Stampede`/`Scatter`/`Surround`)
+- **Wired:**
+  - `Native/core/hunt.hpp`: added `DinosaurSpec::fearPain` and `DinosaurSpec::angerPain` (8-slot day/night, female/male min:max), parsed from `Dinosaurs.sss`.
+  - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::herdRadius`, `fearPain`, `angerPain`, and `canSurround`, plus `WildlifeAgent::surroundAngleOffsetRadians`. Updated `detail::wildlife::tryEscalateThreat` to honor `fearPain` vs `angerPain` when provoked by pain (`fromPain = true`), added `propagateWildlifeHerdReaction` for herd-wide `Stampede`/`Scatter`/`Surround` coordination within `herdRadius` (assigning flank angle offsets for `Surround`), and added flank steering in `Charge` for `canSurround` pack members.
+  - `Native/renderer/field_runtime.hpp`: wired `DinosaurSpec::herdRadiusRange`/`herdRadius`, `fearPain`, `angerPain`, and `Surround` in `makeDefaultSpeciesTuning`.
+  - `Native/core/field_session.hpp`: calls `propagateWildlifeHerdReaction` after `applyWildlifeShot` provokes an animal during `FieldSession::step`.
+- **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
+  - `Dinosaur` base: `HerdRadius` (line `98`, `30:40`), `FearPain` (line `122`), `AngerPain` (line `152`).
+  - Species overrides: `Gastonia` (`FearPain` line `400`), `Styracosaurus` (`AngerPain` line `462`, `FearPain` line `467`), `Triceratops` (`AngerPain` line `535`, `AngerReaction "Stampede:Scatter:Strike"` line `552`), `Iguanodon` (`FearPain` line `597`), `Lambeosaurus` (`FearPain` line `657`), `Quetzalcoatlus` (`HerdRadius` line `718`, `AngerPain` line `723`), `Utahraptor` (`FearPain` line `783`, `HungerReaction "Strike:SoloStrike:Stampede"` line `800`), `Troodon` (`AngerPain` line `856`, `HungerReaction "Surround:SoloStrike"` line `878`), `TRex` (`HerdRadius` line `930`, `AngerPain` line `951`).
+- **Tests:** `Native/tests/field_runtime_tests.cpp` (`field_runtime_synthetic` block 17: `Troodon`/`Gastonia` `HerdRadius`/`FearPain`/`AngerPain`/`canSurround`/`canScatter`, pain bias `FearPain > AngerPain` -> `Flee`, `FieldSession::step` `Surround` herd propagation & flank offset, and `Scatter` propagation).
+- **Still pending (placeholders):** `PrimalPrey.exe` player `maxHealth`/physics/camera, stun duration/threshold & shrink curve (`1.0 -> 0.25` linear floor), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate` (`original-1.0.0.1.bin` read access denied in sandbox).
+
 ## 2026-12-18 (`Dinosaurs.sss` emotion reaction wiring & `shrinkScale` hitbox/matrix scaling)
 - **Wired:**
   - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::hasReactionProfile`, `canDefend`, `canStampede`, `canScatter`, and `prefersChargeOnAnger`; updated `wildlifeWorldBounds` (and therefore `makeWildlifeShotTarget`) to scale `halfExtents` by `ActorVitalState::shrinkScale` while keeping `bounds.min.y == agent.position.y` (feet anchored on the ground).

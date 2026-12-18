@@ -935,6 +935,8 @@ struct DinosaurSpec {
     DinosaurStatRange shrinkPct{};           // Full 8-slot ShrinkPct stat string (%) from Dinosaurs.sss
     DinosaurStatRange stunDelayTimeMs{};     // Full 8-slot StunDelayTime stat string (ms) from Dinosaurs.sss
     DinosaurStatRange attackDamage{};        // Full 8-slot AttackDamage stat string from Dinosaurs.sss
+    DinosaurStatRange fearPain{};            // Full 8-slot FearPain stat string from Dinosaurs.sss
+    DinosaurStatRange angerPain{};           // Full 8-slot AngerPain stat string from Dinosaurs.sss
     std::vector<std::string> angerReactions; // Dinosaurs.sss AngerReaction ("Action:Action")
     std::vector<std::string> waryReactions;  // Dinosaurs.sss WaryReaction ("Action:Action")
     std::vector<std::string> hungerReactions;// Dinosaurs.sss HungerReaction ("Action:Action")
@@ -1160,6 +1162,12 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
         }
         if (const auto it = obj.fieldsLower.find("attackdamage"); it != obj.fieldsLower.end()) {
             spec.attackDamage = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("fearpain"); it != obj.fieldsLower.end()) {
+            spec.fearPain = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("angerpain"); it != obj.fieldsLower.end()) {
+            spec.angerPain = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
         }
         if (const auto it = obj.fieldsLower.find("minhearingrange"); it != obj.fieldsLower.end()) {
             spec.minHearingRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));

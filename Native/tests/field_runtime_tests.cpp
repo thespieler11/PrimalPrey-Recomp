@@ -1912,6 +1912,141 @@ object TRex:Dinosaur {
         FR_REQUIRE_NEAR(shrunkW[3][2], 20.0, 1e-5);
     }
 
+    // 17. Dinosaurs.sss FearPain / AngerPain / HerdRadius & herd-wide Stampede / Scatter / Surround coordination.
+    {
+        const std::string dinoText = R"(
+object Dinosaur {
+    set HerdRadius "00030:00040:00030:00040:00030:00040:00030:00040"
+    set FearPain   "00000:00000:00000:00000:00000:00000:00000:00000"
+    set AngerPain  "00000:00000:00000:00000:00000:00000:00000:00000"
+}
+object Troodon:Dinosaur {
+    set Carnivore true
+    set AngerPain      "01000:02000:01000:02000:01000:02000:01000:02000"
+    set AngerReaction  "Strike"
+    set HungerReaction "Surround:SoloStrike"
+}
+object Triceratops:Dinosaur {
+    set AngerPain      "01000:02000:01000:02000:01000:02000:01000:02000"
+    set AngerReaction  "Stampede:Scatter:Strike"
+    set WaryReaction   "Defend"
+}
+object Gastonia:Dinosaur {
+    set FearPain       "01500:02000:01500:02000:01500:02000:01500:02000"
+    set AngerReaction  "Scatter"
+}
+)";
+        const pp::DinosaurScript parsed = pp::parseDinosaurScript(dinoText);
+        const pp::DinosaurSpec* trooSpec = parsed.findByName("Troodon");
+        const pp::DinosaurSpec* trikeSpec = parsed.findByName("Triceratops");
+        const pp::DinosaurSpec* gasSpec = parsed.findByName("Gastonia");
+        FR_REQUIRE(trooSpec != nullptr && trikeSpec != nullptr && gasSpec != nullptr);
+        FR_REQUIRE(trooSpec->herdRadiusRange.valid && trooSpec->angerPain.valid && trooSpec->fearPain.valid);
+
+        pp::HuntDinosaurSpawn spTroo{};
+        spTroo.species = pp::DinosaurSpecies::Troodon;
+        spTroo.sex = pp::DinosaurSex::Female;
+        spTroo.randFactor = 0.0f;
+        const pp::WildlifeSpeciesTuning wtTroo = pp::makeDefaultSpeciesTuning(spTroo, trooSpec, nullptr, 12);
+        FR_REQUIRE_NEAR(wtTroo.herdRadius, 30.0, 1e-4);
+        FR_REQUIRE_NEAR(wtTroo.angerPain, 1000.0, 1e-4);
+        FR_REQUIRE_NEAR(wtTroo.fearPain, 0.0, 1e-4);
+        FR_REQUIRE(wtTroo.canSurround && wtTroo.canCharge);
+
+        pp::HuntDinosaurSpawn spGas{};
+        spGas.species = pp::DinosaurSpecies::Gastonia;
+        spGas.sex = pp::DinosaurSex::Female;
+        spGas.randFactor = 0.0f;
+        const pp::WildlifeSpeciesTuning wtGas = pp::makeDefaultSpeciesTuning(spGas, gasSpec, nullptr, 12);
+        FR_REQUIRE_NEAR(wtGas.fearPain, 1500.0, 1e-4);
+        FR_REQUIRE_NEAR(wtGas.angerPain, 0.0, 1e-4);
+        FR_REQUIRE(wtGas.canScatter);
+
+        // Pain bias: FearPain > AngerPain makes even a charge-capable agent flee when shot.
+        pp::WildlifeSpeciesTuning wtCautious = wtTroo;
+        wtCautious.fearPain = 1500.0f;
+        wtCautious.angerPain = 0.0f;
+        wtCautious.canFlee = true;
+        wtCautious.canCharge = true;
+        wtCautious.aggression = 1.0f;
+        pp::WildlifeMissionTuning mt{};
+        pp::WildlifeAgent cautious = pp::makeWildlifeAgent(1u, pp::Point{0.0f, 0.0f, 10.0f}, 0.0f, 1u, wtCautious, mt);
+        const auto cautHit = pp::applyWildlifeShot(
+            cautious, pp::makeDamageShotPayload(10.0f), wtCautious, mt, pp::Point{0.0f, 1.0f, 0.0f}, true);
+        FR_REQUIRE(cautHit.provoked && cautious.behavior == pp::WildlifeBehaviorState::Flee);
+
+        // Herd Surround propagation & FieldSession integration.
+        pp::FieldSessionConfig sCfg{};
+        sCfg.weapon.payload = pp::makeDamageShotPayload(10.0f, false);
+        sCfg.weapon.maxRange = 80.0f;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "pack_test";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.filter.speciesTag = "Troodon";
+        obj.targetCount = 3u;
+        sCfg.mission.objectives.push_back(obj);
+
+        auto makeSpawn = [&](pp::ActorId id, pp::Point pos) {
+            pp::FieldAnimalSpawn fs{};
+            fs.actorId = id;
+            fs.position = pos;
+            fs.identity.speciesTag = "Troodon";
+            fs.species = wtTroo;
+            fs.species.chargeTriggerRange = 40.0f;
+            fs.species.halfExtents = pp::Point{1.0f, 1.5f, 1.0f};
+            return fs;
+        };
+        // Actor 301 is directly ahead; 302 is within herdRadius (30m); 303 is outside (50m).
+        pp::FieldSession sess(sCfg, {
+            makeSpawn(301u, pp::Point{0.0f, 0.0f, 20.0f}),
+            makeSpawn(302u, pp::Point{10.0f, 0.0f, 20.0f}),
+            makeSpawn(303u, pp::Point{50.0f, 0.0f, 20.0f}),
+        });
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::FieldSessionInput sIn{};
+        sIn.player.present = true;
+        sIn.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        sIn.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+        sIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        sIn.weapon.focused = true;
+        sIn.weapon.fireHeld = true;
+        const auto sRes = sess.step(sIn, 0.05f, flatGround);
+        FR_REQUIRE(sRes.shotHitAnimal && sRes.hitAnimalId == 301u);
+        const auto* a1 = sess.findAnimal(301u);
+        const auto* a2 = sess.findAnimal(302u);
+        const auto* a3 = sess.findAnimal(303u);
+        FR_REQUIRE(a1 != nullptr && a2 != nullptr && a3 != nullptr);
+        FR_REQUIRE(a1->agent.behavior == pp::WildlifeBehaviorState::Charge);
+        FR_REQUIRE(a2->agent.behavior == pp::WildlifeBehaviorState::Charge);
+        FR_REQUIRE(a3->agent.behavior != pp::WildlifeBehaviorState::Charge);
+        // Two-member Surround assigns 0 and pi flank offsets.
+        FR_REQUIRE_NEAR(std::abs(a2->agent.surroundAngleOffsetRadians), 3.14159265, 1e-4);
+
+        // Herd Scatter propagation: shooting one Gastonia scatters nearby herd mate into Flee.
+        pp::WildlifeSpeciesTuning wtScat = wtGas;
+        wtScat.canFlee = true;
+        wtScat.canCharge = false;
+        std::vector<pp::WildlifeAgent> herd{
+            pp::makeWildlifeAgent(10u, pp::Point{0.0f, 0.0f, 10.0f}, 0.0f, 1u, wtScat, mt),
+            pp::makeWildlifeAgent(11u, pp::Point{12.0f, 0.0f, 10.0f}, 0.0f, 2u, wtScat, mt),
+            pp::makeWildlifeAgent(12u, pp::Point{45.0f, 0.0f, 10.0f}, 0.0f, 3u, wtScat, mt),
+        };
+        const std::size_t notified = pp::propagateWildlifeHerdReaction(
+            0u, herd.size(), pp::Point{0.0f, 1.0f, 0.0f}, true, mt,
+            [&](std::size_t idx) -> pp::WildlifeAgent& { return herd[idx]; },
+            [&](std::size_t) -> const pp::WildlifeSpeciesTuning& { return wtScat; });
+        FR_REQUIRE(notified == 1u);
+        FR_REQUIRE(herd[1].behavior == pp::WildlifeBehaviorState::Flee);
+        FR_REQUIRE(herd[2].behavior != pp::WildlifeBehaviorState::Flee);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

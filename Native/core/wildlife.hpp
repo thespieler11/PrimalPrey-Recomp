@@ -106,7 +106,11 @@ struct WildlifeSpeciesTuning {
     bool canDefend = false;            // Dinosaurs.sss WaryReaction/AngerReaction "Defend"
     bool canStampede = false;          // Dinosaurs.sss AngerReaction/HungerReaction "Stampede"
     bool canScatter = false;           // Dinosaurs.sss AngerReaction "Scatter"
+    bool canSurround = false;          // Dinosaurs.sss AngerReaction/HungerReaction "Surround"
     bool prefersChargeOnAnger = false; // Dinosaurs.sss AngerReaction contains Strike/DiveStrike/SoloStrike/Surround
+    float herdRadius = 0.0f;           // Dinosaurs.sss HerdRadius (0 disables herd propagation until populated)
+    float fearPain = 0.0f;             // Dinosaurs.sss FearPain (pain-driven flee impulse)
+    float angerPain = 0.0f;            // Dinosaurs.sss AngerPain (pain-driven anger/charge impulse)
     float aggression = 0.0f;
     float chargeAggressionThreshold = 0.5f;
     float chargeTriggerRange = 18.0f;
@@ -175,6 +179,7 @@ struct WildlifeAgent {
     float stateDurationSeconds = 0.0f;
     float chargeCooldownSeconds = 0.0f;
     float fleeCooldownSeconds = 0.0f;
+    float surroundAngleOffsetRadians = 0.0f;
     std::uint64_t rngState = 0x9E3779B97F4A7C15ull;
     ActorVitalState vitals{};
 };
@@ -570,13 +575,28 @@ inline void enterIdle(WildlifeAgent& agent, const WildlifeSpeciesTuning& species
 }
 
 inline bool tryEscalateThreat(WildlifeAgent& agent, const WildlifeSpeciesTuning& species,
-                              const WildlifeMissionTuning& mission, bool allowAlertFallback) noexcept {
+                              const WildlifeMissionTuning& mission, bool allowAlertFallback,
+                              bool fromPain = false) noexcept {
     const ReactionPolicy policy = resolveReactionPolicy(species, mission);
     const double hpFrac = agentHealthFraction(agent);
     const double threatDist =
         agent.hasLastStimulus ? horizDistD(agent.position, agent.lastStimulusPosition) : 0.0;
-    const bool prefersCharge = policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
-                               (!agent.hasLastStimulus || threatDist <= policy.effChargeRange);
+    bool prefersCharge = policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
+                         (!agent.hasLastStimulus || threatDist <= policy.effChargeRange);
+    // Derived from Dinosaurs.sss FearPain / AngerPain: when provoked by pain, bias between
+    // charging (AngerPain > FearPain) and fleeing (FearPain > AngerPain).
+    if (fromPain) {
+        const double fearP = sanitizeNonNegativeD(species.fearPain);
+        const double angerP = sanitizeNonNegativeD(species.angerPain);
+        if (fearP > 0.0 || angerP > 0.0) {
+            if (fearP > angerP && policy.canFlee) {
+                prefersCharge = false;
+            } else if (angerP > fearP && policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
+                       (!agent.hasLastStimulus || threatDist <= policy.effChargeRange)) {
+                prefersCharge = true;
+            }
+        }
+    }
 
     if (prefersCharge) {
         if (agent.chargeCooldownSeconds <= 0.0f) {
@@ -750,7 +770,7 @@ inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayl
                 agent.hasLastStimulus = true;
             }
             agent.fleeCooldownSeconds = 0.0f;
-            if (!dw::tryEscalateThreat(agent, species, mission, true)) {
+            if (!dw::tryEscalateThreat(agent, species, mission, true, true)) {
                 dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
             }
         } else if (wasIncap) {
@@ -1099,8 +1119,25 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
             const Point targetPos = (perceivedAny && stimulus.present && dw::isFinitePoint(stimulus.position))
                                         ? stimulus.position
                                         : agent.lastStimulusPosition;
+            const double preDistPlayer = dw::horizDistD(agent.position, targetPos);
+            Point steerTarget = targetPos;
+            if (species.canSurround && agent.surroundAngleOffsetRadians != 0.0f &&
+                preDistPlayer > dw::sanitizeNonNegativeD(species.chargeContactRadius) * 1.5) {
+                // Flank around the threat using the herd-assigned angular offset before converging to strike.
+                const double toAgentYaw = std::atan2(
+                    static_cast<double>(agent.position.x) - static_cast<double>(targetPos.x),
+                    static_cast<double>(agent.position.z) - static_cast<double>(targetPos.z));
+                const double flankYaw = toAgentYaw + static_cast<double>(agent.surroundAngleOffsetRadians);
+                const double contactR = dw::sanitizeNonNegativeD(species.chargeContactRadius);
+                const double flankRadius = dw::clampD(preDistPlayer * 0.5, contactR > 1.0 ? contactR : 1.0, 6.0);
+                steerTarget = Point{
+                    dw::safeNarrowF(static_cast<double>(targetPos.x) + std::sin(flankYaw) * flankRadius),
+                    targetPos.y,
+                    dw::safeNarrowF(static_cast<double>(targetPos.z) + std::cos(flankYaw) * flankRadius),
+                };
+            }
             const dw::MoveAttemptResult mv = steerAndMove(
-                targetPos, dw::sanitizeNonNegativeD(species.chargeSpeed) * speedScale,
+                steerTarget, dw::sanitizeNonNegativeD(species.chargeSpeed) * speedScale,
                 species.chargeTurnRate, false, false);
             result.moved = mv.moved;
             result.blocked = mv.blocked;
@@ -1149,6 +1186,88 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     return result;
 }
 
+// Herd-wide Stampede / Scatter / Surround reaction coordination (Dinosaurs.sss HerdRadius &
+// AngerReaction/HungerReaction tokens). Returns the number of herd mates notified.
+template <typename AgentAccessor, typename SpeciesAccessor>
+inline std::size_t propagateWildlifeHerdReaction(
+    std::size_t sourceIndex,
+    std::size_t count,
+    Point stimulusPosition,
+    bool hasStimulusPosition,
+    const WildlifeMissionTuning& mission,
+    AgentAccessor&& agentAt,
+    SpeciesAccessor&& speciesAt) noexcept {
+    namespace dw = detail::wildlife;
+    if (sourceIndex >= count) return 0u;
+    WildlifeAgent& source = agentAt(sourceIndex);
+    const WildlifeSpeciesTuning& srcSpecies = speciesAt(sourceIndex);
+    const double radius = dw::sanitizeNonNegativeD(srcSpecies.herdRadius);
+    if (radius <= 0.0) return 0u;
+    if (!srcSpecies.canStampede && !srcSpecies.canScatter && !srcSpecies.canSurround) return 0u;
+
+    std::vector<std::size_t> members;
+    members.push_back(sourceIndex);
+    std::size_t notified = 0u;
+
+    for (std::size_t i = 0u; i < count; ++i) {
+        if (i == sourceIndex) continue;
+        WildlifeAgent& mate = agentAt(i);
+        if (isWildlifeIncapacitated(mate) || mate.speciesId != srcSpecies.speciesId) continue;
+        if (dw::horizDistD(source.position, mate.position) > radius) continue;
+
+        members.push_back(i);
+        mate.awareness = 1.0f;
+        if (hasStimulusPosition && dw::isFinitePoint(stimulusPosition)) {
+            mate.lastStimulusPosition = dw::sanitizePoint(stimulusPosition);
+            mate.hasLastStimulus = true;
+        }
+        const WildlifeSpeciesTuning& mateSpecies = speciesAt(i);
+        const dw::ReactionPolicy policy = dw::resolveReactionPolicy(mateSpecies, mission);
+        if (srcSpecies.canStampede) {
+            if (srcSpecies.prefersChargeOnAnger && policy.canCharge &&
+                dw::agentHealthFraction(mate) > policy.lowHealthFleeFraction) {
+                dw::enterState(mate, WildlifeBehaviorState::Charge,
+                               dw::sanitizeNonNegativeD(mateSpecies.chargeMaxDurationSeconds));
+            } else if (policy.canFlee) {
+                mate.fleeCooldownSeconds = 0.0f;
+                dw::enterState(mate, WildlifeBehaviorState::Flee,
+                               dw::sanitizeNonNegativeD(mateSpecies.fleeMaxDurationSeconds));
+            } else {
+                dw::enterState(mate, WildlifeBehaviorState::Alert, 0.0);
+            }
+            ++notified;
+        } else if (srcSpecies.canScatter) {
+            if (policy.canFlee) {
+                mate.fleeCooldownSeconds = 0.0f;
+                dw::enterState(mate, WildlifeBehaviorState::Flee,
+                               dw::sanitizeNonNegativeD(mateSpecies.fleeMaxDurationSeconds));
+            } else {
+                dw::enterState(mate, WildlifeBehaviorState::Alert, 0.0);
+            }
+            ++notified;
+        } else if (srcSpecies.canSurround) {
+            if (policy.canCharge && dw::agentHealthFraction(mate) > policy.lowHealthFleeFraction) {
+                dw::enterState(mate, WildlifeBehaviorState::Charge,
+                               dw::sanitizeNonNegativeD(mateSpecies.chargeMaxDurationSeconds));
+            } else if (policy.canFlee) {
+                dw::enterState(mate, WildlifeBehaviorState::Flee,
+                               dw::sanitizeNonNegativeD(mateSpecies.fleeMaxDurationSeconds));
+            } else {
+                dw::enterState(mate, WildlifeBehaviorState::Alert, 0.0);
+            }
+            ++notified;
+        }
+    }
+
+    if (srcSpecies.canSurround && members.size() > 1u) {
+        const double step = dw::kTwoPi / static_cast<double>(members.size());
+        for (std::size_t k = 0u; k < members.size(); ++k) {
+            agentAt(members[k]).surroundAngleOffsetRadians = dw::narrowYawF(dw::wrapYawD(step * static_cast<double>(k)));
+        }
+    }
+    return notified;
+}
+
 template <typename Sampler, typename SightChecker = WildlifeAlwaysClearSight>
 inline std::vector<WildlifeStepResult> stepWildlifeAgents(
     std::vector<WildlifeAgent>& agents, const WildlifeSpeciesTuning& species,
@@ -1162,6 +1281,7 @@ inline std::vector<WildlifeStepResult> stepWildlifeAgents(
     return results;
 }
 
+// Herd-wide Stampede / Scatter / Surround reaction coordination (Dinosaurs.sss HerdRadius &
 template <typename Sampler, typename SightChecker = WildlifeAlwaysClearSight>
 inline std::vector<WildlifeStepResult> stepWildlifeAgents(
     std::vector<WildlifeAgent>& agents, const std::vector<WildlifeSpeciesTuning>& speciesPerAgent,

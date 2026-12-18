@@ -864,6 +864,8 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         t.canStampede = dfr::hasReactionToken(spec->angerReactions, "Stampede") ||
                         dfr::hasReactionToken(spec->hungerReactions, "Stampede");
         t.canScatter = dfr::hasReactionToken(spec->angerReactions, "Scatter");
+        t.canSurround = dfr::hasReactionToken(spec->angerReactions, "Surround") ||
+                        dfr::hasReactionToken(spec->hungerReactions, "Surround");
         t.prefersChargeOnAnger = hasChargeReaction;
         t.canCharge = hasChargeReaction || hasDefendReaction;
         t.canFlee = hasFleeReaction || true; // Keep low-health flee enabled across species
@@ -909,6 +911,21 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
         if (spec->maxScentRange.valid) {
             const float interpScent = spec->maxScentRange.interpolate(clampedHour, spawn.sex, rf);
             if (std::isfinite(interpScent) && interpScent > 0.0f) t.scentRange = interpScent;
+        }
+        // Derived from Dinosaurs.sss HerdRadius and pain emotion modifiers (FearPain / AngerPain).
+        if (spec->herdRadiusRange.valid) {
+            const float interpHerd = spec->herdRadiusRange.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpHerd) && interpHerd > 0.0f) t.herdRadius = interpHerd;
+        } else if (std::isfinite(spec->herdRadius) && spec->herdRadius > 0.0f) {
+            t.herdRadius = spec->herdRadius;
+        }
+        if (spec->fearPain.valid) {
+            const float interpFear = spec->fearPain.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpFear) && interpFear >= 0.0f) t.fearPain = interpFear;
+        }
+        if (spec->angerPain.valid) {
+            const float interpAnger = spec->angerPain.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpAnger) && interpAnger >= 0.0f) t.angerPain = interpAnger;
         }
     }
     t.maxSlopeRadians = policy.maxSlopeRadians;
