@@ -411,6 +411,14 @@ HudScreenAnchors computeHudScreenAnchors(float viewportW,
     const float timeH = 24.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
     anchors.hudTime = {w * 0.5f - timeW * 0.5f, h - m - timeH, timeW, timeH};
 
+    // screens.scr:hiresbinoc (0x005F16B8) vs screens.scr:lowresbinoc (0x005F16E4)
+    anchors.binocHighRes = (w >= 800.0f); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float binocW = anchors.binocHighRes
+                             ? std::min(280.0f, w * 0.32f)
+                             : std::min(220.0f, w * 0.38f); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float binocH = anchors.binocHighRes ? 56.0f : 44.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    anchors.binocInfo = {w * 0.5f - binocW * 0.5f, m + 40.0f, binocW, binocH};
+
     return anchors;
 }
 
@@ -431,6 +439,39 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
 
     for (const auto& sprite : layout.reticle.sprites) {
         layout.sprites.push_back(sprite);
+    }
+
+    // Optional SDECrosshair 10-segment bar (0x0044010A, bar_right_10..100).
+    if (snapshot.crosshairBarValue >= 0.0f) {
+        const auto segments = computeCrosshairBarSegments(
+            snapshot.crosshairBarValue,
+            snapshot.crosshairBarAlternatePalette);
+        layout.crosshairBar.assign(segments.begin(), segments.end());
+
+        const float cx = w * 0.5f;
+        const float cy = h * 0.5f;
+        const float segW = 4.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity
+        const float segH = 12.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+        const float segStep = segW + 2.0f;
+        const float startX = cx + 28.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
+        for (std::size_t i = 0; i < segments.size(); ++i) {
+            const auto& seg = segments[i];
+            HudSpriteCommand cmd;
+            cmd.id = "hud_crosshair_" + seg.name;
+            cmd.textureStem = seg.lit
+                                  ? hudBarSpriteStem(HudBarState::Full, true)
+                                  : hudBarSpriteStem(HudBarState::Empty, true);
+            cmd.rect = {startX + static_cast<float>(i) * segStep,
+                        cy - segH * 0.5f,
+                        segW,
+                        segH};
+            cmd.tint = seg.lit
+                           ? (seg.alternatePalette ? HudColorRgba{255, 196, 64, 255}
+                                                   : HudColorRgba{120, 255, 120, 255})
+                           : HudColorRgba{80, 80, 80, 140};
+            cmd.layer = 6;
+            layout.sprites.push_back(std::move(cmd));
+        }
     }
 
     if (!config.clHud) {
@@ -566,48 +607,54 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         layout.texts.push_back(std::move(windText));
     }
 
-    // Bottom-right weapon & ammo indicator.
+    // Bottom-right weapon & ammo indicator, gated by SDECrosshair::vtable[2]
+    // (0x00441116) "showweapon" rule: hidden when binocular or scope is active.
+    const bool showWeapon = crosshairShowsWeapon(
+        snapshot.reticleMode == ReticleMode::Binoculars,
+        snapshot.reticleMode == ReticleMode::Scope);
     const float ammoIconSize = 24.0f;
     const float ammoRight = w - margin;
     const float ammoY = h - margin - ammoIconSize;
-    HudSpriteCommand ammoIcon;
-    ammoIcon.id = "hud_ammo_icon";
-    ammoIcon.textureStem = ammoIconSpriteStem(snapshot.weapon.ammoIcon);
-    ammoIcon.rect = {ammoRight - ammoIconSize, ammoY, ammoIconSize, ammoIconSize};
-    ammoIcon.layer = 3;
-    layout.sprites.push_back(std::move(ammoIcon));
+    if (showWeapon) {
+        HudSpriteCommand ammoIcon;
+        ammoIcon.id = "hud_ammo_icon";
+        ammoIcon.textureStem = ammoIconSpriteStem(snapshot.weapon.ammoIcon);
+        ammoIcon.rect = {ammoRight - ammoIconSize, ammoY, ammoIconSize, ammoIconSize};
+        ammoIcon.layer = 3;
+        layout.sprites.push_back(std::move(ammoIcon));
 
-    auto digits = layoutNumericDigits(
-        snapshot.weapon.ammoInMag,
-        ammoRight - ammoIconSize - 40.0f,
-        ammoY + 2.0f,
-        14.0f,
-        20.0f,
-        1.0f,
-        "hud_ammo_digit");
-    for (auto& d : digits) {
-        layout.sprites.push_back(std::move(d));
-    }
-
-    if (config.clAmmoString) {
-        char buf[96];
-        if (snapshot.weapon.reloading) {
-            std::snprintf(buf, sizeof(buf), "%s RELOAD %d%%",
-                          snapshot.weapon.name.c_str(),
-                          static_cast<int>(clampf(snapshot.weapon.reloadProgress, 0.0f, 1.0f) * 100.0f));
-        } else {
-            std::snprintf(buf, sizeof(buf), "%s %d/%d",
-                          snapshot.weapon.name.c_str(),
-                          snapshot.weapon.ammoInMag,
-                          snapshot.weapon.ammoReserve);
+        auto digits = layoutNumericDigits(
+            snapshot.weapon.ammoInMag,
+            ammoRight - ammoIconSize - 40.0f,
+            ammoY + 2.0f,
+            14.0f,
+            20.0f,
+            1.0f,
+            "hud_ammo_digit");
+        for (auto& d : digits) {
+            layout.sprites.push_back(std::move(d));
         }
-        HudTextCommand ammoText;
-        ammoText.id = "hud_ammo_text";
-        ammoText.text = buf;
-        const float textW = config.font.measureTextWidth(ammoText.text);
-        ammoText.x = ammoRight - textW;
-        ammoText.y = ammoY - config.font.lineSpacing - 4.0f;
-        layout.texts.push_back(std::move(ammoText));
+
+        if (config.clAmmoString) {
+            char buf[96];
+            if (snapshot.weapon.reloading) {
+                std::snprintf(buf, sizeof(buf), "%s RELOAD %d%%",
+                              snapshot.weapon.name.c_str(),
+                              static_cast<int>(clampf(snapshot.weapon.reloadProgress, 0.0f, 1.0f) * 100.0f));
+            } else {
+                std::snprintf(buf, sizeof(buf), "%s %d/%d",
+                              snapshot.weapon.name.c_str(),
+                              snapshot.weapon.ammoInMag,
+                              snapshot.weapon.ammoReserve);
+            }
+            HudTextCommand ammoText;
+            ammoText.id = "hud_ammo_text";
+            ammoText.text = buf;
+            const float textW = config.font.measureTextWidth(ammoText.text);
+            ammoText.x = ammoRight - textW;
+            ammoText.y = ammoY - config.font.lineSpacing - 4.0f;
+            layout.texts.push_back(std::move(ammoText));
+        }
     }
 
     // Equipment slot badges stacked above bottom-right corner.
@@ -662,6 +709,64 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
         timeText.x = layout.anchors.hudTime.centerX() - tw * 0.5f;
         timeText.y = layout.anchors.hudTime.centerY() - config.font.glyphHeight * 0.5f;
         layout.texts.push_back(std::move(timeText));
+    }
+
+    // Binoculars/scope target telemetry anchored to screens.scr:hiresbinoc / lowresbinoc
+    // (0x005F16B8 / 0x005F16E4).
+    if (snapshot.binocTarget.active) {
+        HudSpriteCommand bg;
+        bg.id = "hud_binoc_bg";
+        bg.textureStem = hudBarSpriteStem(HudBarState::Empty, true);
+        bg.rect = layout.anchors.binocInfo;
+        bg.tint = {16, 28, 16, 170};
+        bg.layer = 4;
+        layout.sprites.push_back(std::move(bg));
+
+        const std::string& label = snapshot.binocTarget.targetName.empty()
+                                       ? std::string("TARGET")
+                                       : snapshot.binocTarget.targetName;
+        HudTextCommand nameText;
+        nameText.id = "hud_binoc_target";
+        nameText.text = label;
+        const float nameW = config.font.measureTextWidth(nameText.text);
+        nameText.x = layout.anchors.binocInfo.centerX() - nameW * 0.5f;
+        nameText.y = layout.anchors.binocInfo.y + 8.0f;
+        nameText.color = {140, 255, 140, 255};
+        nameText.layer = 11;
+        layout.texts.push_back(std::move(nameText));
+
+        char rbuf[96];
+        std::snprintf(rbuf, sizeof(rbuf), "%.0fm  %.0f DEG  %.1fx",
+                      static_cast<double>(std::max(0.0f, snapshot.binocTarget.distanceMeters)),
+                      static_cast<double>(normalizeAngleDeg(snapshot.binocTarget.bearingDeg)),
+                      static_cast<double>(std::max(1.0f, snapshot.binocTarget.zoomFactor)));
+        HudTextCommand rangeText;
+        rangeText.id = "hud_binoc_range";
+        rangeText.text = rbuf;
+        const float rangeW = config.font.measureTextWidth(rangeText.text);
+        rangeText.x = layout.anchors.binocInfo.centerX() - rangeW * 0.5f;
+        rangeText.y = layout.anchors.binocInfo.y + 8.0f + config.font.lineSpacing;
+        rangeText.color = {200, 255, 200, 255};
+        rangeText.layer = 11;
+        layout.texts.push_back(std::move(rangeText));
+    }
+
+    // Area Limitations readout matching PrimalPrey.exe VA 0x005F331C.
+    if (snapshot.areaLimitations.valid) {
+        char abuf[96];
+        std::snprintf(abuf, sizeof(abuf),
+                      "Area Limitations: Vision:%.0f%% Scent:%.0f%% Sound:%.0f%%",
+                      static_cast<double>(clampf(snapshot.areaLimitations.visionPct, 0.0f, 100.0f)),
+                      static_cast<double>(clampf(snapshot.areaLimitations.scentPct, 0.0f, 100.0f)),
+                      static_cast<double>(clampf(snapshot.areaLimitations.soundPct, 0.0f, 100.0f)));
+        HudTextCommand areaText;
+        areaText.id = "hud_area_limits";
+        areaText.text = abuf;
+        const float aw = config.font.measureTextWidth(areaText.text);
+        areaText.x = (w - aw) * 0.5f;
+        areaText.y = layout.anchors.hudTime.y - config.font.lineSpacing - 6.0f;
+        areaText.color = {240, 220, 140, 255};
+        layout.texts.push_back(std::move(areaText));
     }
 
     return layout;

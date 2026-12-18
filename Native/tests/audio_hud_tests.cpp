@@ -331,16 +331,23 @@ void testHudReticleCompassAndLayout() {
             a.hudCallbox.x >= 0.0f && a.hudCallbox.right() <= vw &&
             a.hudCallbox.y >= 0.0f && a.hudCallbox.bottom() <= vh &&
             a.hudTime.x >= 0.0f && a.hudTime.right() <= vw &&
-            a.hudTime.y >= 0.0f && a.hudTime.bottom() <= vh;
+            a.hudTime.y >= 0.0f && a.hudTime.bottom() <= vh &&
+            a.binocInfo.x >= 0.0f && a.binocInfo.right() <= vw &&
+            a.binocInfo.y >= 0.0f && a.binocInfo.bottom() <= vh;
         const bool nonOverlap =
             a.hudCallbox.bottom() < a.hudWeapon.y &&
-            a.hudTime.right() < a.hudWeapon.x;
+            a.hudTime.right() < a.hudWeapon.x &&
+            a.binocInfo.right() < a.hudCallbox.x;
         return inBounds && nonOverlap;
     };
     check(checkAnchors(640.0f, 480.0f) &&
               checkAnchors(1024.0f, 768.0f) &&
               checkAnchors(1280.0f, 720.0f),
           "HUD screen anchors stay in-bounds and non-overlapping across resolutions");
+    check(!computeHudScreenAnchors(640.0f, 480.0f).binocHighRes &&
+              computeHudScreenAnchors(800.0f, 600.0f).binocHighRes &&
+              computeHudScreenAnchors(1024.0f, 768.0f).binocHighRes,
+          "binocInfo selects lowresbinoc below 800w and hiresbinoc at/above 800w");
 
     bool sawHealth = false;
     bool sawScent = false;
@@ -385,6 +392,67 @@ void testHudReticleCompassAndLayout() {
     check(bars5[4].lit && !bars5[5].lit && bars5[4].alternatePalette,
           "crosshair bar lights 5/10 segments at 0.5 with alternate palette");
     check(bars10[9].lit, "crosshair bar lights all 10 segments at 1.0");
+
+    // Binoculars/Scope telemetry, showweapon gating, Area Limitations & crosshair bar emission.
+    {
+        HudSnapshot binocSnap = snap;
+        binocSnap.reticleMode = ReticleMode::Binoculars;
+        binocSnap.crosshairBarValue = 0.6f;
+        binocSnap.crosshairBarAlternatePalette = true;
+        binocSnap.binocTarget = {true, "ALLOSAURUS", 84.0f, 45.0f, 6.0f};
+        binocSnap.areaLimitations = {true, 80.0f, 50.0f, 90.0f};
+
+        const HudLayout binocLayout = computeHudLayout(cfg, binocSnap);
+        check(binocLayout.crosshairBar.size() == kCrosshairBarSegmentCount &&
+                  binocLayout.crosshairBar[5].lit &&
+                  !binocLayout.crosshairBar[6].lit &&
+                  binocLayout.crosshairBar[5].alternatePalette,
+              "computeHudLayout populates 10-segment crosshair bar");
+
+        bool sawAmmoIcon = false;
+        bool sawAmmoDigit = false;
+        bool sawBinocBg = false;
+        int crosshairBarSprites = 0;
+        for (const auto& sp : binocLayout.sprites) {
+            if (sp.id == "hud_ammo_icon") sawAmmoIcon = true;
+            if (sp.id.rfind("hud_ammo_digit_", 0) == 0) sawAmmoDigit = true;
+            if (sp.id == "hud_binoc_bg") sawBinocBg = true;
+            if (sp.id.rfind("hud_crosshair_bar_right_", 0) == 0) ++crosshairBarSprites;
+        }
+        bool sawAmmoText = false;
+        bool sawBinocTarget = false;
+        bool sawBinocRange = false;
+        bool sawAreaLimits = false;
+        for (const auto& tx : binocLayout.texts) {
+            if (tx.id == "hud_ammo_text") sawAmmoText = true;
+            if (tx.id == "hud_binoc_target" && tx.text == "ALLOSAURUS") sawBinocTarget = true;
+            if (tx.id == "hud_binoc_range" && tx.text == "84m  45 DEG  6.0x") sawBinocRange = true;
+            if (tx.id == "hud_area_limits" &&
+                tx.text == "Area Limitations: Vision:80% Scent:50% Sound:90%") {
+                sawAreaLimits = true;
+            }
+        }
+        check(!sawAmmoIcon && !sawAmmoDigit && !sawAmmoText,
+              "showweapon rule hides ammo icon/digits/text in Binoculars mode");
+        check(sawBinocBg && sawBinocTarget && sawBinocRange,
+              "binocTarget emits anchored bg, target name, and range/bearing/zoom");
+        check(sawAreaLimits,
+              "areaLimitations matches VA 0x005F331C format string");
+        check(crosshairBarSprites == 10,
+              "computeHudLayout emits 10 crosshair bar sprite commands");
+    }
+
+    // Scope mode also hides weapon/ammo HUD.
+    {
+        HudSnapshot scopeSnap = snap;
+        scopeSnap.reticleMode = ReticleMode::Scope;
+        const HudLayout scopeLayout = computeHudLayout(cfg, scopeSnap);
+        bool sawAmmo = false;
+        for (const auto& sp : scopeLayout.sprites) {
+            if (sp.id == "hud_ammo_icon") sawAmmo = true;
+        }
+        check(!sawAmmo, "showweapon rule hides ammo HUD in Scope mode");
+    }
 
     // HudSpriteCatalog stem normalization & digit font derivation.
     check(HudSpriteCatalog::normalizeStxStem("0235-hud_icon_0.stx") == "hud_icon_0",

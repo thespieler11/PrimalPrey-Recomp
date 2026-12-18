@@ -118,6 +118,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Registered `audio_hud_wasapi_smoke` in CTest (runs without opening an audio device by default, catching COM/GUID link errors such as `IsEqualGUID` / `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT` on every build/test pass; supports `--probe` for manual interactive device checks).
 - Added `audio/hud_audio_bridge.cpp` to `PreyAudioHudTests` and added `testHudAudioBridge()` to `audio_hud_synthetic`.
 
+## Implemented (Turn 8 — Binoc Telemetry, `showweapon` Gate, Area Limitations & Crosshair Bar)
+
+### 1. HUD (`Native/hud/hud_layout.hpp`, `Native/hud/hud_layout.cpp`)
+- **`HudScreenAnchors::binocInfo` & `binocHighRes`**: Added anchor matching `PrimalPrey.exe` `strings_gameplay.txt` (`layout s binocinfo screens.scr:hiresbinoc` `0x005F16B8`, `layout s binocinfo screens.scr:lowresbinoc` `0x005F16E4`, `layout h binocinfo` `0x005F16A4`/`0x005F1710`). Provisional threshold `viewportW >= 800.0f` and pixel dimensions marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.
+- **`SDECrosshair` `showweapon` Gating**: Wired `crosshairShowsWeapon(binocularActive, scopeActive)` (`0x00441116`, `showweapon` `0x005F1D90`) into `computeHudLayout()` to hide `hud_ammo_icon`, `hud_ammo_digit_*`, and `hud_ammo_text` in `ReticleMode::Binoculars` and `ReticleMode::Scope`.
+- **10-Segment Crosshair Bar Emission**: Added `HudSnapshot::crosshairBarValue` (optional `[0..1]`, `< 0` hidden), `crosshairBarAlternatePalette`, and `HudLayout::crosshairBar`. When enabled, `computeHudLayout()` populates all 10 `bar_right_10..100` segments and emits `hud_crosshair_bar_right_*` sprite commands.
+- **Binocular Target Telemetry (`BinocTargetReadout`)**: When active, emits `hud_binoc_bg` anchored to `layout.anchors.binocInfo`, `hud_binoc_target`, and `hud_binoc_range` (`%.0fm  %.0f DEG  %.1fx`).
+- **Area Limitations Readout (`AreaLimitations`)**: Formats and emits `hud_area_limits` using the authentic `PrimalPrey.exe` string `"Area Limitations: Vision:%.0f%% Scent:%.0f%% Sound:%.0f%%"` (VA `0x005F331C`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `audio_hud_synthetic` to verify `binocInfo` bounds/non-overlap across `640x480`, `1024x768`, and `1280x720`, `binocHighRes` threshold selection, `showweapon` hiding ammo/weapon HUD in both `Binoculars` and `Scope` modes, 10-segment `hud_crosshair_bar_right_*` emission, `binocTarget` readout, and `areaLimitations` exact format string.
+
+### 3. Verification
+- Build `2070` (`Run-AudioHud.ps1 -Action build`): `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) built with 0 errors and 0 warnings.
+- Filtered CTest `2071` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.12 sec`).
+- Full CTest `2072` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.97 sec`). The 8 failures are Python oracle scripts failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
 ## Implemented (Turn 7 — `script_audio`)
 
 ### 1. SSS Script Audio Manifest & Cue Binder (`Native/audio/script_audio.hpp`, `Native/audio/script_audio.cpp`)

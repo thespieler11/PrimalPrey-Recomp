@@ -267,10 +267,32 @@ struct HudConfig {
 // - hudweapon  ("layout h/s hudweapon screens.scr:hudweapon",  0x005F1030, 0x005F10E4)
 // - hudcallbox ("layout s/h hudcallbox screens.scr:hudcallbox", 0x005F18E4, 0x005F1A00)
 // - hudtime    ("layout h/s hud screens.scr:hudtime",           0x005F5418, 0x005F563C, 0x005F6098)
+// - binocinfo  ("layout s binocinfo screens.scr:hiresbinoc",    0x005F16B8)
+//              ("layout s binocinfo screens.scr:lowresbinoc",   0x005F16E4)
 struct HudScreenAnchors {
     HudRect hudWeapon{};
     HudRect hudCallbox{};
     HudRect hudTime{};
+    HudRect binocInfo{};
+    bool binocHighRes = false;
+};
+
+// Area limitations readout matching PrimalPrey.exe VA 0x005F331C:
+// "Area Limitations: Vision:%.0f%% Scent:%.0f%% Sound:%.0f%%"
+struct AreaLimitations {
+    bool valid = false;
+    float visionPct = 100.0f;
+    float scentPct = 100.0f;
+    float soundPct = 100.0f;
+};
+
+// Binoculars/scope target telemetry readout anchored to screens.scr:hiresbinoc / lowresbinoc.
+struct BinocTargetReadout {
+    bool active = false;
+    std::string targetName;
+    float distanceMeters = 0.0f;
+    float bearingDeg = 0.0f;
+    float zoomFactor = 1.0f;
 };
 
 HudScreenAnchors computeHudScreenAnchors(float viewportW,
@@ -284,6 +306,8 @@ struct HudSnapshot {
     ReticleMode reticleMode = ReticleMode::Default;
     ReticleColor reticleColor = ReticleColor::Neutral;
     float reticleSpreadPixels = 0.0f;
+    float crosshairBarValue = -1.0f; // < 0 hides SDECrosshair 10-segment bar
+    bool crosshairBarAlternatePalette = false;
     HudWeaponState weapon{};
     std::vector<HudEquipmentSlot> equipment;
     HudVitalsState vitals{};
@@ -292,11 +316,14 @@ struct HudSnapshot {
     std::string callboxText;
     bool showHudTime = false;
     float missionTimeSeconds = 0.0f;
+    AreaLimitations areaLimitations{};
+    BinocTargetReadout binocTarget{};
 };
 
 struct HudLayout {
     ReticleLayout reticle{};
     HudScreenAnchors anchors{};
+    std::vector<CrosshairBarSegment> crosshairBar;
     std::vector<ProjectedBlip> projectedBlips;
     std::vector<HudSpriteCommand> sprites;
     std::vector<HudTextCommand> texts;
