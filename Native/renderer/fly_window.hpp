@@ -23,6 +23,7 @@
 #endif
 
 #include "../core/free_fly.hpp"
+#include "walk_device.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -35,6 +36,29 @@
 #include <vector>
 
 namespace pp {
+
+enum class FlyWindowMode : std::uint8_t {
+    FreeFly = 0,
+    Walk = 1,
+};
+
+struct WalkWindowOptions {
+    pp::input::WalkInputConfig input{};
+    WalkDeviceOptions device{};
+    const wchar_t* title = L"Primal Prey / Walk";
+};
+
+struct WalkWindowFrame {
+    pp::input::WalkInput input{};
+    pp::input::WalkRawInput raw{};
+    pp::input::Pad pad{};
+    float dtSeconds = 0.0f;
+    bool focused = false;
+    bool cursorEngaged = false;
+    bool controllerConnected = false;
+    std::uint32_t controllerSlot = kWalkXInputNoSlot;
+};
+
 namespace detail {
 
 template <class T>
@@ -714,6 +738,104 @@ public:
                     ID3D11DeviceContext* context,
                     unsigned width,
                     unsigned height) noexcept {
+        return initializeWithMode(
+            device, context, width, height, FlyWindowMode::FreeFly, WalkWindowOptions{});
+    }
+
+    bool initializeWalk(ID3D11Device* device,
+                        ID3D11DeviceContext* context,
+                        unsigned width,
+                        unsigned height,
+                        const WalkWindowOptions& options = {}) noexcept {
+        return initializeWithMode(
+            device, context, width, height, FlyWindowMode::Walk, options);
+    }
+
+    FlyWindowMode mode() const noexcept { return mode_; }
+    const WalkDevice& walkDevice() const noexcept { return walkDevice_; }
+
+    template <class RenderCallback>
+    int runLoop(FlyPose initial, RenderCallback& callback) {
+        FlyPose pose = initial;
+        auto prepareFrame = [&](float dtSeconds, std::uint64_t /*nowMs*/) noexcept {
+            const FlyInput frameInput = input_.consumeFrameInput();
+            stepFly(pose, frameInput, dtSeconds);
+        };
+        auto renderFrame = [&](ID3D11RenderTargetView* rtv) {
+            callback(static_cast<const FlyPose&>(pose), rtv);
+        };
+        return runLoopInternal(prepareFrame, renderFrame);
+    }
+
+    template <class RenderCallback>
+    int runWalkLoop(RenderCallback& callback) {
+        if (mode_ != FlyWindowMode::Walk) {
+            return 1;
+        }
+        WalkWindowFrame frame{};
+        auto prepareFrame = [&](float dtSeconds, std::uint64_t nowMs) noexcept {
+            const bool foregroundEligible = canAcceptForegroundInput();
+            const WalkDeviceSample sample =
+                walkDevice_.pollFrame(foregroundEligible, dtSeconds, nowMs);
+            frame = WalkWindowFrame{};
+            frame.input = sample.input;
+            frame.raw = sample.raw;
+            frame.pad = sample.pad;
+            frame.dtSeconds = dtSeconds;
+            frame.focused = sample.focused;
+            frame.cursorEngaged = sample.cursorEngaged;
+            frame.controllerConnected = sample.controllerConnected;
+            frame.controllerSlot = sample.controllerSlot;
+        };
+        auto renderFrame = [&](ID3D11RenderTargetView* rtv) {
+            if constexpr (std::is_invocable_r_v<void, RenderCallback&,
+                                                const WalkWindowFrame&,
+                                                ID3D11RenderTargetView*>) {
+                callback(static_cast<const WalkWindowFrame&>(frame), rtv);
+            } else {
+                callback(static_cast<const pp::input::WalkInput&>(frame.input),
+                         frame.dtSeconds,
+                         rtv);
+            }
+        };
+        return runLoopInternal(prepareFrame, renderFrame);
+    }
+
+    void teardown() noexcept {
+        quitRequested_ = true;
+        occlusion_.reset();
+        loseFocusAndResetInput();
+        walkDevice_.reset();
+        mode_ = FlyWindowMode::FreeFly;
+        unregisterRawInput();
+        releaseSwapChainResources();
+
+        if (hwnd_) {
+            HWND target = hwnd_;
+            hwnd_ = nullptr;
+            destroyAndDetachWindow(target);
+        }
+        if (classRegistered_) {
+            UnregisterClassW(className_, hInstance_);
+            classRegistered_ = false;
+        }
+        context_.reset();
+        width_ = 0u;
+        height_ = 0u;
+        rawInputBuffer_.clear();
+        wasMinimized_ = false;
+        quitRequested_ = false;
+    }
+
+private:
+    friend struct FlyWindowHostTestAccess;
+
+    bool initializeWithMode(ID3D11Device* device,
+                            ID3D11DeviceContext* context,
+                            unsigned width,
+                            unsigned height,
+                            FlyWindowMode mode,
+                            const WalkWindowOptions& walkOptions) noexcept {
         teardown();
 
         if (!device || !context) {
@@ -736,6 +858,11 @@ public:
         if (width > static_cast<unsigned>((std::numeric_limits<LONG>::max)() / 2) ||
             height > static_cast<unsigned>((std::numeric_limits<LONG>::max)() / 2)) {
             return false;
+        }
+
+        mode_ = mode;
+        if (mode_ == FlyWindowMode::Walk) {
+            walkDevice_.configure(walkOptions.input, walkOptions.device);
         }
 
         context_ = FlyComRef<ID3D11DeviceContext>::acquire(context);
@@ -773,12 +900,19 @@ public:
             return false;
         }
 
+        const wchar_t* windowTitle = L"Primal Prey / Free-Fly";
+        if (mode_ == FlyWindowMode::Walk) {
+            windowTitle = (walkOptions.title != nullptr && walkOptions.title[0] != L'\0')
+                              ? walkOptions.title
+                              : L"Primal Prey / Walk";
+        }
+
         // No WS_VISIBLE / WS_EX_TOPMOST: window is shown via SetWindowPos(SWP_NOACTIVATE | SWP_SHOWWINDOW)
         // so it never activates or steals focus.
         const HWND createdHwnd = CreateWindowExW(
             kWindowExStyle,
             className_,
-            L"Primal Prey / Free-Fly",
+            windowTitle,
             kWindowStyle,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -838,22 +972,25 @@ public:
         return true;
     }
 
-    template <class RenderCallback>
-    int runLoop(FlyPose initial, RenderCallback& callback) {
+    template <class PrepareFrameFn, class RenderFrameFn>
+    int runLoopInternal(PrepareFrameFn& prepareFrame, RenderFrameFn& renderFrame) {
         using Clock = std::chrono::steady_clock;
 
-        FlyPose pose = initial;
         const auto loopStart = Clock::now();
         auto lastTick = loopStart;
         int exitCode = 0;
 
-        auto steadyNowMs = [&]() noexcept -> std::uint64_t {
-            const auto elapsed = Clock::now() - loopStart;
+        auto steadyElapsedMs = [&](Clock::time_point tp) noexcept -> std::uint64_t {
+            const auto elapsed = tp - loopStart;
             if (elapsed <= Clock::duration::zero()) {
                 return 0u;
             }
             return static_cast<std::uint64_t>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+        };
+
+        auto steadyNowMs = [&]() noexcept -> std::uint64_t {
+            return steadyElapsedMs(Clock::now());
         };
 
         auto waitForMessageOrTimeout = [&](DWORD timeoutMs) noexcept {
@@ -1015,8 +1152,7 @@ public:
                 dt = kMaxDtSeconds;
             }
 
-            const FlyInput frameInput = input_.consumeFrameInput();
-            stepFly(pose, frameInput, static_cast<float>(dt));
+            prepareFrame(static_cast<float>(dt), steadyElapsedMs(now));
 
             // Hold local COM references through callback and Present so synchronous close/destroy
             // during callback cannot release borrowed context/swapchain/RTV pointers out from
@@ -1067,7 +1203,7 @@ public:
             viewport.MaxDepth = 1.f;
             frameContext->RSSetViewports(1u, &viewport);
 
-            callback(static_cast<const FlyPose&>(pose), rtv);
+            renderFrame(rtv);
 
             if (!isFrameStillValid()) {
                 break;
@@ -1104,33 +1240,6 @@ public:
         loseFocusAndResetInput();
         return exitCode;
     }
-
-    void teardown() noexcept {
-        quitRequested_ = true;
-        occlusion_.reset();
-        loseFocusAndResetInput();
-        unregisterRawInput();
-        releaseSwapChainResources();
-
-        if (hwnd_) {
-            HWND target = hwnd_;
-            hwnd_ = nullptr;
-            destroyAndDetachWindow(target);
-        }
-        if (classRegistered_) {
-            UnregisterClassW(className_, hInstance_);
-            classRegistered_ = false;
-        }
-        context_.reset();
-        width_ = 0u;
-        height_ = 0u;
-        rawInputBuffer_.clear();
-        wasMinimized_ = false;
-        quitRequested_ = false;
-    }
-
-private:
-    friend struct FlyWindowHostTestAccess;
 
     bool isWindowAlive() const noexcept {
         return !quitRequested_ && hwnd_ != nullptr;
@@ -1505,12 +1614,18 @@ private:
         SetCursor(nullptr);
         input_.clearMouseDelta();
         input_.engaged = true;
+        if (mode_ == FlyWindowMode::Walk) {
+            walkDevice_.setCursorEngaged(true);
+        }
     }
 
     void disengageCursor() noexcept {
         const bool wasEngaged = hasCursorHold();
         input_.engaged = false;
         input_.clearMouseDelta();
+        if (mode_ == FlyWindowMode::Walk) {
+            walkDevice_.setCursorEngaged(false);
+        }
 
         if (cursorClipped_) {
             ClipCursor(nullptr);
@@ -1530,6 +1645,9 @@ private:
 
     void clearInputAndDisengage() noexcept {
         input_.clearAll();
+        if (mode_ == FlyWindowMode::Walk) {
+            walkDevice_.clearInputAndDisengage();
+        }
         disengageCursor();
     }
 
@@ -1537,6 +1655,9 @@ private:
         input_.hasFocus = false;
         inMenuLoop_ = false;
         inSizeMove_ = false;
+        if (mode_ == FlyWindowMode::Walk) {
+            walkDevice_.onFocusLost();
+        }
         clearInputAndDisengage();
     }
 
@@ -1573,6 +1694,9 @@ private:
             wasMinimized_ = false;
             clearInputAndDisengage();
             input_.hasFocus = true;
+            if (mode_ == FlyWindowMode::Walk) {
+                walkDevice_.setFocus(true);
+            }
             return true;
         }
         if (!canRecoverFocusOnRestore(
@@ -1582,6 +1706,9 @@ private:
         wasMinimized_ = false;
         clearInputAndDisengage();
         input_.hasFocus = true;
+        if (mode_ == FlyWindowMode::Walk) {
+            walkDevice_.setFocus(true);
+        }
         return true;
     }
 
@@ -1629,19 +1756,35 @@ private:
             if (copied < offsetof(RAWINPUT, data.mouse) + sizeof(RAWMOUSE)) {
                 return;
             }
-            input_.onRawMouse(raw->data.mouse);
+            if (mode_ == FlyWindowMode::Walk) {
+                walkDevice_.onRawMouse(raw->data.mouse);
+            } else {
+                input_.onRawMouse(raw->data.mouse);
+            }
         } else if (raw->header.dwType == RIM_TYPEKEYBOARD) {
             if (copied < offsetof(RAWINPUT, data.keyboard) + sizeof(RAWKEYBOARD)) {
                 return;
             }
             const RAWKEYBOARD& kb = raw->data.keyboard;
-            const bool externalSystemModifier =
-                ((GetKeyState(VK_CONTROL) & 0x8000) != 0) ||
+            const bool externalAltOrWin =
                 ((GetKeyState(VK_MENU) & 0x8000) != 0) ||
                 ((GetKeyState(VK_LWIN) & 0x8000) != 0) ||
                 ((GetKeyState(VK_RWIN) & 0x8000) != 0);
-            const FlyEscAction escAction =
-                input_.onRawKeyboard(kb.VKey, kb.MakeCode, kb.Flags, externalSystemModifier);
+            const bool externalCtrl = ((GetKeyState(VK_CONTROL) & 0x8000) != 0);
+            FlyEscAction escAction = FlyEscAction::None;
+            if (mode_ == FlyWindowMode::Walk) {
+                const WalkDeviceEscAction walkEsc = walkDevice_.onRawKeyboard(
+                    kb.VKey, kb.MakeCode, kb.Flags, externalAltOrWin, externalCtrl);
+                if (walkEsc == WalkDeviceEscAction::DisengageCursor) {
+                    escAction = FlyEscAction::DisengageCursor;
+                } else if (walkEsc == WalkDeviceEscAction::CloseWindow) {
+                    escAction = FlyEscAction::CloseWindow;
+                }
+            } else {
+                const bool externalSystemModifier = externalAltOrWin || externalCtrl;
+                escAction =
+                    input_.onRawKeyboard(kb.VKey, kb.MakeCode, kb.Flags, externalSystemModifier);
+            }
             if (escAction == FlyEscAction::DisengageCursor) {
                 disengageCursor();
             } else if (escAction == FlyEscAction::CloseWindow) {
@@ -1700,6 +1843,9 @@ private:
                         input_.clearKeys();
                         input_.clearMouseDelta();
                     }
+                    if (mode_ == FlyWindowMode::Walk) {
+                        walkDevice_.setFocus(true);
+                    }
                 }
                 return 0;
             }
@@ -1743,6 +1889,9 @@ private:
                     if (!hadFocus) {
                         input_.clearKeys();
                         input_.clearMouseDelta();
+                    }
+                    if (mode_ == FlyWindowMode::Walk) {
+                        walkDevice_.setFocus(true);
                     }
                 }
                 return result;
@@ -1969,6 +2118,8 @@ private:
     bool quitRequested_ = false;
     std::size_t activeFrameRefDepth_ = 0u;
     std::vector<std::uint8_t> rawInputBuffer_;
+    FlyWindowMode mode_ = FlyWindowMode::FreeFly;
+    WalkDevice walkDevice_{};
 };
 
 } // namespace detail
@@ -2007,6 +2158,52 @@ inline int runFlyWindow(ID3D11Device* device,
     }
 
     return host.runLoop(initial, callback);
+}
+
+// Runs the existing fixed-size, windowed-only D3D11 host in optional walk mode,
+// connecting foreground-only Win32 Raw Input (WASD, sprint, crouch, relative mouse look)
+// and dynamically loaded zero-link XInput polling to Native/input/walk_input.hpp.
+//
+// Controls (foreground only, no global hooks):
+//   - First click on an inactive client area activates/focuses the window without trapping the cursor
+//   - Left click in focused client area: engage mouse look (clip + capture + hide cursor)
+//   - Keyboard (default WalkInputConfig): WASD move, Shift sprint, Ctrl crouch (crouch overrides sprint)
+//   - XInput (optional, dynamically loaded): left stick move, right stick look, B/East crouch, L3 sprint
+//   - Esc: disengage cursor if engaged; close window if already disengaged (ignored with Ctrl/Alt/Win)
+//   - Focus loss / minimize / capture loss / close: clears keys, mouse delta, XInput, toggle latches,
+//     and releases cursor safely
+//
+// Callback signature:
+//   - void(const pp::WalkWindowFrame&, ID3D11RenderTargetView*), or
+//   - void(const pp::input::WalkInput&, float dtSeconds, ID3D11RenderTargetView*)
+// Returns 0 on clean close, or non-zero on invalid arguments or Win32/D3D11/DXGI failure.
+template <class RenderCallback>
+inline int runWalkWindow(ID3D11Device* device,
+                         ID3D11DeviceContext* context,
+                         unsigned width,
+                         unsigned height,
+                         RenderCallback&& callback,
+                         const WalkWindowOptions& options = {}) {
+    constexpr bool kTakesFrame = std::is_invocable_r_v<
+        void, RenderCallback&, const WalkWindowFrame&, ID3D11RenderTargetView*>;
+    constexpr bool kTakesInputDt = std::is_invocable_r_v<
+        void, RenderCallback&, const pp::input::WalkInput&, float, ID3D11RenderTargetView*>;
+    static_assert(
+        kTakesFrame || kTakesInputDt,
+        "pp::runWalkWindow callback must be invocable as "
+        "void(const pp::WalkWindowFrame&, ID3D11RenderTargetView*) or "
+        "void(const pp::input::WalkInput&, float, ID3D11RenderTargetView*)");
+
+    if (!detail::isFlyCallbackReady(callback)) {
+        return 1;
+    }
+
+    detail::FlyWindowHost host;
+    if (!host.initializeWalk(device, context, width, height, options)) {
+        return 1;
+    }
+
+    return host.runWalkLoop(callback);
 }
 
 } // namespace pp

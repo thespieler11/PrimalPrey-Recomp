@@ -36,6 +36,8 @@
 #include "core/vegetation.hpp"
 #include "core/zone.hpp"
 #include "core/zone_placements.hpp"
+#include "core/zone_walk.hpp"
+#include "input/walk_controller.hpp"
 #include "renderer/d3d11.hpp"
 #include "renderer/external_images.hpp"
 #include "renderer/mesh_boundary.hpp"
@@ -47,6 +49,8 @@
 #include "renderer/terrain_tint.hpp"
 #include "renderer/texture_upload.hpp"
 #include "fly_window.hpp"
+#include "renderer/walk_device.hpp"
+#include "renderer/walk_runtime.hpp"
 #ifdef DrawState
 #undef DrawState
 #endif
@@ -229,6 +233,8 @@ struct CliOptions {
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
     bool flyMode = false;
+    bool walkMode = false;
+    std::optional<double> walkSeconds;
     std::optional<double> animationTime;
 };
 
@@ -640,7 +646,7 @@ const char* boundaryRegionLabel(pp::BoundaryRegion region) noexcept {
 void printUsage(const char* prog) {
     std::cerr << "Usage: " << (prog ? prog : "PreyZoneCapture")
               << " <zone_file> <stx_folder> <dino_cat> [<output_png>]"
-              << " [--fly]"
+              << " [--fly | --walk | --walk-seconds <seconds>]"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--models <dir>] [--images <root>]"
               << " [--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]]"
@@ -818,6 +824,18 @@ bool parseNonNegativeDoubleArg(const char* text, double& out) noexcept {
     } catch (...) {
         return false;
     }
+}
+
+bool parseWalkSecondsArg(const char* text, double& out) noexcept {
+    double parsed = 0.0;
+    if (!parseNonNegativeDoubleArg(text, parsed)) {
+        return false;
+    }
+    if (!std::isfinite(parsed) || parsed < 0.0 || parsed > pp::kWalkMaxDeterministicSeconds) {
+        return false;
+    }
+    out = (parsed == 0.0) ? 0.0 : parsed;
+    return true;
 }
 
 bool parsePitchDegArg(const char* text, double& out) noexcept {
@@ -1044,6 +1062,20 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.flyMode = true;
+        } else if (arg == "--walk") {
+            if (opts.walkMode) {
+                return false;
+            }
+            opts.walkMode = true;
+        } else if (arg == "--walk-seconds") {
+            if (i + 1 >= argc || opts.walkSeconds.has_value()) {
+                return false;
+            }
+            double parsedWalkSeconds = 0.0;
+            if (!parseWalkSecondsArg(argv[++i], parsedWalkSeconds)) {
+                return false;
+            }
+            opts.walkSeconds = parsedWalkSeconds;
         } else if (arg == "--animation-time") {
             if (i + 1 >= argc || opts.animationTime.has_value()) {
                 return false;
@@ -1061,24 +1093,40 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             positional.emplace_back(arg);
         }
     }
+    const int cameraModeCount =
+        (opts.flyMode ? 1 : 0) +
+        (opts.walkMode ? 1 : 0) +
+        (opts.walkSeconds.has_value() ? 1 : 0);
+    if (cameraModeCount > 1) {
+        return false;
+    }
+    const bool allowDynamicFogOptions =
+        opts.flyMode || opts.walkMode || opts.walkSeconds.has_value();
     if (opts.fogSeconds.has_value() &&
-        !opts.flyMode &&
+        !allowDynamicFogOptions &&
         opts.fogView != FogViewMode::Open &&
         opts.fogView != FogViewMode::Matched) {
         return false;
     }
     if (opts.fogRange.has_value() &&
-        !opts.flyMode &&
+        !allowDynamicFogOptions &&
         opts.fogView == FogViewMode::None) {
         return false;
     }
     if (opts.fogInsetPercent.has_value() &&
-        opts.fogView != FogViewMode::Matched) {
+        (opts.walkMode || opts.walkSeconds.has_value() || opts.fogView != FogViewMode::Matched)) {
         return false;
     }
-    if (opts.pitchDeg.has_value() &&
-        (opts.flyMode || opts.fogView != FogViewMode::Interior)) {
-        return false;
+    if (opts.pitchDeg.has_value()) {
+        const bool pitchAllowedInWalkOffscreen =
+            opts.walkSeconds.has_value() &&
+            (opts.fogView == FogViewMode::None || opts.fogView == FogViewMode::Interior);
+        const bool pitchAllowedInInteriorStill =
+            !opts.flyMode && !opts.walkMode && !opts.walkSeconds.has_value() &&
+            opts.fogView == FogViewMode::Interior;
+        if (!pitchAllowedInWalkOffscreen && !pitchAllowedInInteriorStill) {
+            return false;
+        }
     }
     const bool anyHuntArg =
         opts.scriptsDir.has_value() ||
@@ -1095,7 +1143,7 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
             return false;
         }
     }
-    if (opts.flyMode) {
+    if (opts.flyMode || opts.walkMode) {
         if (positional.size() != 3u && positional.size() != 4u) {
             return false;
         }
@@ -7830,6 +7878,82 @@ FogViewState buildFogViewSetup(
     };
 }
 
+void applyWalkFrameToCameraAndFog(const pp::ZoneWalkFrame& walkFrame,
+                                  std::uint32_t width,
+                                  std::uint32_t height,
+                                  const std::optional<double>& pitchDegOverride,
+                                  FogViewState& fogViewState,
+                                  OverviewCamera& camera) {
+    const pp::WalkFrameView view = pp::buildWalkFrameView(
+        walkFrame,
+        fogViewState.policy,
+        width,
+        height,
+        kFogViewFovYDeg,
+        fogViewState.inradius);
+
+    fogViewState.cameraXZ = view.cameraXZ;
+    fogViewState.viewFog = view.viewFog;
+    fogViewState.cameraWallOpacity = fogViewState.policy.evaluateWallOpacity(view.cameraXZ).opacity;
+    if (fogViewState.outerCutoffSeparated) {
+        const pp::BoundaryFogRange activeRange{
+            view.viewFog.fog.start,
+            view.viewFog.fog.end,
+            view.viewFog.farClip,
+        };
+        pp::BoundaryViewFogConfig outerCfg{};
+        outerCfg.original = activeRange;
+        outerCfg.custom = activeRange;
+        outerCfg.color = view.viewFog.fog.color;
+        outerCfg.blendWidth = fogViewState.policy.viewConfig().blendWidth;
+        outerCfg.farClipConstraint = pp::BoundaryFarClipConstraint::AtLeastFogEnd;
+        fogViewState.outerGroundPolicy = pp::BoundaryFogPolicy(
+            fogViewState.outerGroundPolicy.polygon(),
+            outerCfg,
+            fogViewState.outerGroundPolicy.wallFadeWidth());
+    } else {
+        fogViewState.outerGroundPolicy = fogViewState.policy;
+    }
+    fogViewState.outerCameraDist = fogViewState.outerGroundPolicy.measureDistance(view.cameraXZ);
+    fogViewState.outerWallOpacityAtCam =
+        fogViewState.outerGroundPolicy.evaluateWallOpacity(view.cameraXZ).opacity;
+    fogViewState.pitchRadians = view.pitchRadians;
+    fogViewState.horizonY = view.horizonY;
+    fogViewState.groundY = static_cast<double>(walkFrame.footPosition.y);
+    fogViewState.eyeOffset = view.eyeOffset;
+    fogViewState.pitchDegOverride = pitchDegOverride;
+    fogViewState.wallEdge.reset();
+    fogViewState.openWall.reset();
+    fogViewState.matchedProof.reset();
+
+    camera.pose = view.cameraPose;
+    camera.perspective = view.perspective;
+    camera.matrices = view.matrices;
+    camera.basisRight = Vec3d{
+        view.matrices.basis.right.x, view.matrices.basis.right.y, view.matrices.basis.right.z};
+    camera.basisUp = Vec3d{
+        view.matrices.basis.up.x, view.matrices.basis.up.y, view.matrices.basis.up.z};
+    camera.basisForward = Vec3d{
+        view.matrices.basis.forward.x, view.matrices.basis.forward.y, view.matrices.basis.forward.z};
+    camera.distance = std::max(1.0, fogViewState.inradius);
+    camera.target = Vec3d{
+        static_cast<double>(camera.pose.eye.x) + camera.basisForward.x * camera.distance,
+        static_cast<double>(camera.pose.eye.y) + camera.basisForward.y * camera.distance,
+        static_cast<double>(camera.pose.eye.z) + camera.basisForward.z * camera.distance,
+    };
+    camera.elevationDeg = static_cast<double>(view.pitchRadians) * 180.0 / kPi;
+    double azimDeg = static_cast<double>(walkFrame.flyPose.yaw) * 180.0 / kPi;
+    if (azimDeg < 0.0) {
+        azimDeg += 360.0;
+    }
+    camera.azimuthDeg = azimDeg;
+    camera.fovYDeg = kFogViewFovYDeg;
+    camera.projMinNdcX = -1.0;
+    camera.projMaxNdcX = 1.0;
+    camera.projMinNdcY = -1.0;
+    camera.projMaxNdcY = 1.0;
+}
+
 Color3f evaluateElevationPalette(float h) noexcept {
     static constexpr Color3f cLow{0.46f, 0.78f, 0.42f};
     static constexpr Color3f cMidLow{0.76f, 0.82f, 0.44f};
@@ -11867,10 +11991,12 @@ int main(int argc, char** argv) {
         }
 
         // 3. Validate and upload uniquely resolved STEX textures.
+        const bool isWalkAny = opts.walkMode || opts.walkSeconds.has_value();
+        const bool isInteractiveViewer = opts.flyMode || opts.walkMode;
         const FogViewMode effectiveFogView =
             (opts.fogView != FogViewMode::None)
                 ? opts.fogView
-                : (opts.flyMode ? FogViewMode::Interior : FogViewMode::None);
+                : ((opts.flyMode || isWalkAny) ? FogViewMode::Interior : FogViewMode::None);
         const bool useFogView = (effectiveFogView != FogViewMode::None);
         std::unordered_map<std::uint32_t, UploadedStxGpu> uploadedByAssetId;
         std::size_t uploadedUniqueDeclaredMips = 0u;
@@ -12055,6 +12181,27 @@ int main(int argc, char** argv) {
                 camera);
         } else {
             camera = buildOverviewCamera(bounds, opts.width, opts.height);
+        }
+
+        std::optional<pp::WalkRuntime> walkRuntime;
+        if (isWalkAny) {
+            pp::require(fogViewState.has_value(),
+                        "walk mode requires mandatory boundary fog state");
+            pp::WalkRuntimeConfig walkConfig{};
+            if (opts.pitchDeg.has_value()) {
+                walkConfig.initialPitchRadians = *opts.pitchDeg * kPi / 180.0;
+            }
+            walkRuntime.emplace(pp::WalkRuntime::create(zoneMap, walkConfig));
+            const pp::ZoneWalkFrame activeWalkFrame = opts.walkSeconds.has_value()
+                ? walkRuntime->runDeterministicForward(*opts.walkSeconds)
+                : walkRuntime->currentFrame();
+            applyWalkFrameToCameraAndFog(
+                activeWalkFrame,
+                opts.width,
+                opts.height,
+                opts.pitchDeg,
+                *fogViewState,
+                camera);
         }
 
         ZoneSkyboxGpuState zoneSkybox{};
@@ -12251,11 +12398,12 @@ int main(int argc, char** argv) {
                 useFogView,
                 fogTerrainLighting.has_value() ? &(*fogTerrainLighting) : nullptr);
 
-            // M3 live actor playback: identical core/playback.hpp path shared between --fly
-            // (live stand clips + Quetzalcoatlus fly) and offscreen --animation-time captures.
-            // Parses each unique animated SSM once into memory at startup (zero per-frame disk I/O).
+            // M3 live actor playback: identical core/playback.hpp path shared between --fly,
+            // --walk (live stand clips + Quetzalcoatlus fly), and offscreen --animation-time /
+            // --walk-seconds captures. Parses each unique animated SSM once into memory at startup.
             const bool enableActorPlayback =
-                placedModels->hasHuntSpawns && (opts.flyMode || opts.animationTime.has_value());
+                placedModels->hasHuntSpawns &&
+                (isInteractiveViewer || opts.walkSeconds.has_value() || opts.animationTime.has_value());
             if (enableActorPlayback) {
                 const std::vector<pp::AnimatedActorSpec> actorSpecs =
                     buildHuntAnimatedActorSpecs(placedModels->resolved, placedModels->huntSpawnResult);
@@ -12270,7 +12418,11 @@ int main(int argc, char** argv) {
                     actorSpecs,
                     actorLighting);
                 placedModels->actorPlaybackEnabled = true;
-                placedModels->initialAnimationTime = opts.animationTime.value_or(0.0);
+                placedModels->initialAnimationTime = opts.animationTime.has_value()
+                    ? *opts.animationTime
+                    : ((opts.walkSeconds.has_value() && walkRuntime.has_value())
+                           ? walkRuntime->stats().elapsedSeconds
+                           : 0.0);
                 placedModels->actorPlayback.evaluateAtTime(placedModels->initialAnimationTime);
             }
 
@@ -12281,7 +12433,7 @@ int main(int argc, char** argv) {
                 modelLight.ambientRgb,
                 modelLight.diffuseWeight);
             pp::sortPlacedModelBatchesForDraw(placedModels->scene, camera.pose.eye);
-            if (opts.flyMode) {
+            if (isInteractiveViewer) {
                 placedModels->flyVisibilityCache =
                     pp::PlacedModelVisibilityCache::build(placedModels->scene);
             } else {
@@ -12291,10 +12443,10 @@ int main(int argc, char** argv) {
 
             placedModels->uploadStats =
                 placedModels->gpuCache.uploadSceneTextures(device.get(), placedModels->scene);
-            if (opts.flyMode) {
+            if (isInteractiveViewer) {
                 std::vector<pp::PlacedModelBatch>{}.swap(placedModels->scene.batches);
             }
-            if (!opts.flyMode) {
+            if (!isInteractiveViewer) {
                 if (placedModels->actorPlaybackEnabled) {
                     placedModels->actorPlayback.updateFrame(
                         camera.matrices.viewProjection,
@@ -12387,7 +12539,7 @@ int main(int argc, char** argv) {
 
         const bool hasStaticOpaqueOrCutoutModels =
             placedModels.has_value() &&
-            (opts.flyMode
+            (isInteractiveViewer
                  ? placedModels->flyVisibilityCache.hasOpaqueOrAlphaTest()
                  : (placedModels->mergedDrawScene.stats.batchesOpaque +
                     placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u);
@@ -12400,7 +12552,7 @@ int main(int argc, char** argv) {
 
         const bool hasStaticAlphaBlendModels =
             placedModels.has_value() &&
-            (opts.flyMode
+            (isInteractiveViewer
                  ? placedModels->flyVisibilityCache.hasAlphaBlend()
                  : placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u);
         const bool hasActorAlphaBlendModels =
@@ -12410,13 +12562,24 @@ int main(int argc, char** argv) {
         const bool hasAlphaBlendModels =
             hasStaticAlphaBlendModels || hasActorAlphaBlendModels;
 
-        // Opt-in real-time interactive --fly map viewer path: shares the already-loaded
+        // Opt-in real-time interactive --fly / --walk map viewer path: shares the already-loaded
         // hardware D3D11 device/context, renderer shaders, terrain/water/model batches,
         // GPU textures, and mandatory boundary fog policy with zero per-frame readbacks
         // or asset reloading.
-        if (opts.flyMode) {
+        if (isInteractiveViewer) {
+            const bool isWalkViewer = opts.walkMode;
+            const char* viewerFlagLabel = isWalkViewer ? "--walk" : "--fly";
+            const char* viewerLogPrefix = isWalkViewer ? "walk_viewer" : "fly_viewer";
+            const char* actorInitialTag = isWalkViewer ? "walk" : "fly";
+            const char* actorLiveTag = isWalkViewer ? "walk_live" : "fly_live";
+
             pp::require(fogViewState.has_value(),
-                        "fly viewer requires mandatory boundary fog state");
+                        isWalkViewer ? "walk viewer requires mandatory boundary fog state"
+                                     : "fly viewer requires mandatory boundary fog state");
+            if (isWalkViewer) {
+                pp::require(walkRuntime.has_value() && walkRuntime->isGrounded(),
+                            "walk viewer requires grounded walk runtime");
+            }
 
             std::vector<ID3D11ShaderResourceView*> terrainBatchSrvs(scene.batches.size(), nullptr);
             for (std::size_t b = 0u; b < scene.batches.size(); ++b) {
@@ -12434,7 +12597,9 @@ int main(int argc, char** argv) {
             const bool needWaterDepthSnapshot = !waterBatches.empty();
             FlyDepthTargets flyDepth{};
             hr = flyDepth.ensure(device.get(), opts.width, opts.height, needWaterDepthSnapshot);
-            pp::require(SUCCEEDED(hr), "failed to create fly viewer depth resources");
+            pp::require(SUCCEEDED(hr),
+                        isWalkViewer ? "failed to create walk viewer depth resources"
+                                     : "failed to create fly viewer depth resources");
 
             std::optional<pp::BoundaryFogPolicy> flyOuterPolicy;
             pp::BoundaryFogRange cachedOuterRange{};
@@ -12450,13 +12615,17 @@ int main(int argc, char** argv) {
             }
 
             pp::FlyPose initialPose{};
-            initialPose.x = camera.pose.eye.x;
-            initialPose.y = camera.pose.eye.y;
-            initialPose.z = camera.pose.eye.z;
-            initialPose.yaw = static_cast<float>(
-                std::atan2(camera.basisForward.x, camera.basisForward.z));
-            initialPose.pitch = static_cast<float>(
-                std::asin(std::clamp(camera.basisForward.y, -1.0, 1.0)));
+            if (isWalkViewer) {
+                initialPose = walkRuntime->currentFrame().flyPose;
+            } else {
+                initialPose.x = camera.pose.eye.x;
+                initialPose.y = camera.pose.eye.y;
+                initialPose.z = camera.pose.eye.z;
+                initialPose.yaw = static_cast<float>(
+                    std::atan2(camera.basisForward.x, camera.basisForward.z));
+                initialPose.pitch = static_cast<float>(
+                    std::asin(std::clamp(camera.basisForward.y, -1.0, 1.0)));
+            }
 
             const double flyFovYRad = kFogViewFovYDeg * kPi / 180.0;
             const double flyEyeClearanceBase = std::max(0.05, fogViewState->eyeOffset);
@@ -12464,7 +12633,7 @@ int main(int argc, char** argv) {
             constexpr double kMaxFlyPitchRad = 0.5 * kPi - 0.001;
 
             std::cout << std::fixed << std::setprecision(4)
-                      << "fly_viewer zone_file=" << opts.zonePath.filename().string()
+                      << viewerLogPrefix << " zone_file=" << opts.zonePath.filename().string()
                       << " viewport=" << opts.width << "x" << opts.height
                       << " feature_level=" << featureLevelLabel(featureLevel)
                       << " fog_mode=" << fogViewModeLabel(effectiveFogView)
@@ -12510,13 +12679,19 @@ int main(int argc, char** argv) {
                           << flyModelStats.explicitGroupSkinOverridesUnresolvedTexture;
             }
             std::cout << "\n";
+            if (isWalkViewer) {
+                pp::logWalkStart(std::cout, *walkRuntime);
+            }
             printZoneSkyboxFaceLogs(std::cout, zoneSkybox);
             if (placedModels.has_value() && placedModels->actorPlaybackEnabled) {
                 pp::logActorPlaybackSamples(
-                    std::cout, placedModels->actorPlayback, "fly", placedModels->initialAnimationTime);
+                    std::cout,
+                    placedModels->actorPlayback,
+                    actorInitialTag,
+                    placedModels->initialAnimationTime);
             } else if (opts.animationTime.has_value()) {
                 pp::logActorPlaybackSamples(
-                    std::cout, pp::ActorPlaybackScene{}, "fly", *opts.animationTime);
+                    std::cout, pp::ActorPlaybackScene{}, actorInitialTag, *opts.animationTime);
             }
 
             using FlyAnimClock = std::chrono::steady_clock;
@@ -12533,7 +12708,8 @@ int main(int argc, char** argv) {
                     return;
                 }
                 loggedFlyFrameError = true;
-                std::cerr << "PreyZoneCapture --fly " << stage << " failed (HRESULT 0x"
+                std::cerr << "PreyZoneCapture " << viewerFlagLabel << " " << stage
+                          << " failed (HRESULT 0x"
                           << std::hex << static_cast<std::uint32_t>(errHr) << std::dec << ")";
                 if (!renderer.lastError().empty()) {
                     std::cerr << " " << renderer.lastError();
@@ -12541,8 +12717,9 @@ int main(int argc, char** argv) {
                 std::cerr << "\n";
             };
 
-            auto renderFlyFrame = [&](const pp::FlyPose& pose,
-                                      ID3D11RenderTargetView* backbufferRtv) -> void {
+            auto renderLiveFrame = [&](const pp::FlyPose& pose,
+                                       ID3D11RenderTargetView* backbufferRtv,
+                                       double eyeClearanceBase) -> void {
                 try {
                     if (!backbufferRtv ||
                         !std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.z) ||
@@ -12585,7 +12762,7 @@ int main(int argc, char** argv) {
                     const double nearPlane = std::max(
                         farPlane * 1e-4,
                         std::min(farPlane * 0.01,
-                                 std::min(0.20 * flyEyeClearanceBase, 0.005 * flyInradiusBase)));
+                                 std::min(0.20 * eyeClearanceBase, 0.005 * flyInradiusBase)));
                     const double aspect = std::clamp(
                         static_cast<double>(rtWidth) / static_cast<double>(rtHeight),
                         1e-4,
@@ -12652,7 +12829,7 @@ int main(int argc, char** argv) {
                                 placedModels->actorPlayback.elapsedSeconds() >= flyNextSampleLogTime) {
                                 const double loggedT = placedModels->actorPlayback.elapsedSeconds();
                                 pp::logActorPlaybackSamples(
-                                    std::cout, placedModels->actorPlayback, "fly_live", loggedT);
+                                    std::cout, placedModels->actorPlayback, actorLiveTag, loggedT);
                                 flyNextSampleLogTime = std::floor(loggedT) + 1.0;
                             }
                         }
@@ -12843,9 +13020,54 @@ int main(int argc, char** argv) {
                 } catch (const std::exception& ex) {
                     if (!loggedFlyFrameError) {
                         loggedFlyFrameError = true;
-                        std::cerr << "PreyZoneCapture --fly frame exception: " << ex.what() << "\n";
+                        std::cerr << "PreyZoneCapture " << viewerFlagLabel
+                                  << " frame exception: " << ex.what() << "\n";
                     }
                 }
+            };
+
+            if (isWalkViewer) {
+                pp::WalkWindowOptions walkWindowOpts{};
+                walkWindowOpts.input = walkRuntime->config().session.controller.input;
+                walkWindowOpts.device = walkRuntime->config().device;
+                walkWindowOpts.title = L"Primal Prey / Walk";
+
+                auto renderWalkFrame = [&](const pp::WalkWindowFrame& frame,
+                                           ID3D11RenderTargetView* backbufferRtv) -> void {
+                    try {
+                        if (!frame.focused) {
+                            walkRuntime->resetInput();
+                        }
+                        const pp::ZoneWalkFrame stepped =
+                            walkRuntime->stepLive(frame.input, frame.dtSeconds);
+                        const double walkEyeClearance = std::max(
+                            0.05,
+                            static_cast<double>(stepped.cameraPose.eye.y) -
+                                static_cast<double>(stepped.footPosition.y));
+                        renderLiveFrame(stepped.flyPose, backbufferRtv, walkEyeClearance);
+                    } catch (const std::exception& ex) {
+                        if (!loggedFlyFrameError) {
+                            loggedFlyFrameError = true;
+                            std::cerr << "PreyZoneCapture --walk frame exception: "
+                                      << ex.what() << "\n";
+                        }
+                    }
+                };
+
+                const int walkExit = pp::runWalkWindow(
+                    device.get(),
+                    context.get(),
+                    static_cast<unsigned>(opts.width),
+                    static_cast<unsigned>(opts.height),
+                    renderWalkFrame,
+                    walkWindowOpts);
+                pp::logWalkStats(std::cout, *walkRuntime, "live");
+                return walkExit;
+            }
+
+            auto renderFlyFrame = [&](const pp::FlyPose& pose,
+                                      ID3D11RenderTargetView* backbufferRtv) -> void {
+                renderLiveFrame(pose, backbufferRtv, flyEyeClearanceBase);
             };
 
             return pp::runFlyWindow(
@@ -13376,7 +13598,8 @@ int main(int argc, char** argv) {
         OpenWallReadbackStats openReadback{};
         const bool collectFogMetrics = fogViewState.has_value();
         const bool collectOpenReadback =
-            isOpenFogView(opts.fogView) && depthMappedOk && fogViewState.has_value();
+            !walkRuntime.has_value() && isOpenFogView(opts.fogView) && depthMappedOk &&
+            fogViewState.has_value();
         metrics.hasFogVisibilityMetrics = collectFogMetrics;
         metrics.hasDepthFogMetrics = collectFogMetrics && depthMappedOk;
         std::vector<float> openCoveredDepths;
@@ -13948,11 +14171,11 @@ int main(int argc, char** argv) {
                                                    : "blended_stock_orig_and_user_custom_distance")))));
             const char* compositionScope = !sf.resolved
                 ? "offline_static_png_approximation_not_authentic_walls"
-                : (opts.fogView == FogViewMode::Matched
+                : (effectiveFogView == FogViewMode::Matched
                        ? (fogViewState->fogInsetPercent.has_value()
                               ? "offline_static_png_matched_inset_blended_boundary_fog_with_stock_stex_color"
                               : "offline_static_png_matched_midmap_custom_interior_with_stock_stex_color")
-                       : (isInteriorFogView(opts.fogView)
+                       : (isInteriorFogView(effectiveFogView)
                               ? (isStockUiCustom
                                      ? "offline_static_png_stock_ui_derived_interior_with_stock_stex_color"
                                      : "offline_static_png_user_custom_distance_interior_with_stock_stex_color")
@@ -13961,7 +14184,7 @@ int main(int argc, char** argv) {
                                      : "offline_static_png_stock_stex_fog_and_outer_ground_cutoff")));
             std::cout << std::setprecision(4);
             std::cout << "fog_view"
-                      << " mode=" << fogViewModeLabel(opts.fogView)
+                      << " mode=" << fogViewModeLabel(effectiveFogView)
                       << " composition_scope=" << compositionScope
                       << " boundary_source="
                       << (usedStillBoundaryFallback ? "still_approximation" : "mesh_vertical_loop")
@@ -14502,9 +14725,11 @@ int main(int argc, char** argv) {
                 }
             }
             std::cout << "fog_camera_assumptions"
-                      << " mode=" << fogViewModeLabel(opts.fogView)
+                      << " mode=" << fogViewModeLabel(effectiveFogView)
                       << " eye_offset=" << fogViewState->eyeOffset
-                      << " eye_offset_source=heuristic eye_offset_verified=0"
+                      << " eye_offset_source="
+                      << (walkRuntime.has_value() ? "walk_ground_config" : "heuristic")
+                      << " eye_offset_verified=0"
                       << " collision_standoff="
                       << (fogViewState->wallEdge.has_value() ? "wall_zero_standoff" : "interior")
                       << " collision_standoff_verified=0\n";
@@ -15593,6 +15818,11 @@ int main(int argc, char** argv) {
                 pp::ActorPlaybackScene{},
                 "offscreen",
                 *opts.animationTime);
+        }
+
+        if (walkRuntime.has_value()) {
+            pp::logWalkStart(std::cout, *walkRuntime);
+            pp::logWalkStats(std::cout, *walkRuntime, "offscreen_deterministic");
         }
 
         std::cout << "output_png=" << opts.outputPngPath.string() << "\n";
