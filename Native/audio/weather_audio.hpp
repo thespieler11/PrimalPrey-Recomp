@@ -73,14 +73,24 @@ public:
 
     // Start (or restart if element changed) the looping ambient bed for `elementName`.
     // Returns false if the element has no LoopSound or the clip is missing from `bank`.
+    // `gainScale` applies external bus/duck/AreaLimitations scaling [0, 1] without
+    // changing the underlying weather-intensity millibels.
     bool setActiveElement(IAudioBackend& backend,
                           const AudioBank& bank,
                           std::string_view elementName,
-                          float elementCount);
+                          float elementCount,
+                          float gainScale = 1.0f);
 
     // Update the active loop's volume from the current element count.
     // If `mixer` is non-null, updates the live voice's baseGain in place.
+    // When `gainScale < 0`, the previously applied gain scale is preserved.
     float updateElementCount(float elementCount,
+                             SoftwareAudioMixer* mixer = nullptr,
+                             float gainScale = -1.0f) noexcept;
+
+    // Update only the external bus/duck/AreaLimitations gain scale [0, 1] on the
+    // active weather loop voice. Returns the resulting effective loop gain.
+    float applyLoopGainScale(float gainScale,
                              SoftwareAudioMixer* mixer = nullptr) noexcept;
 
     // Stop the active looping weather bed voice, if any.
@@ -96,6 +106,8 @@ public:
 
     VoiceHandle loopVoice() const noexcept { return loopVoice_; }
     float currentLoopGain() const noexcept { return currentLoopGain_; }
+    float currentGainScale() const noexcept { return currentGainScale_; }
+    float effectiveLoopGain() const noexcept { return currentLoopGain_ * currentGainScale_; }
     std::int32_t currentLoopMillibels() const noexcept { return currentLoopMillibels_; }
     const std::string& activeElementName() const noexcept { return activeElementName_; }
 
@@ -105,6 +117,7 @@ private:
     std::string activeElementName_;
     std::int32_t currentLoopMillibels_ = kMinMillibels;
     float currentLoopGain_ = 0.0f;
+    float currentGainScale_ = 1.0f;
     std::size_t thunderCursor_ = 0;
 };
 

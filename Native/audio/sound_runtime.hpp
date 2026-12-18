@@ -208,6 +208,7 @@ public:
     CueCoverageReport auditCueCoverage() const { return auditBankCueCoverage(bank_, cues_); }
 
 private:
+    float ambientGainScale() const noexcept;
     SpatialSoundParams scaleParams(SpatialSoundParams params,
                                    AudioBus bus = AudioBus::Sfx) const noexcept;
     void updateEmitters(double dtSec,

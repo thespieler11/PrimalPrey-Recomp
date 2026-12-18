@@ -537,3 +537,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2220` (`Run-AudioHud.ps1 -Action build -Num 2220`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `9.53s` with 0 errors and 0 warnings.
 - Filtered CTest `2221` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.22s).
 - Full CTest `2222` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
+
+## Implemented (Turn 26)
+
+### 1. Weather Ambient Bus/Duck/AreaLimitations Scaling & `ambisounds` Gating (`Native/audio/weather_audio.hpp`, `Native/audio/weather_audio.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added external `gainScale` support to `WeatherAudioController::setActiveElement()`, `updateElementCount()`, and new `applyLoopGainScale()`, exposing `currentGainScale()` and `effectiveLoopGain()` while keeping raw weather-intensity `currentLoopGain()` / `currentLoopMillibels()` unchanged.
+- Added `SoundRuntime::ambientGainScale()` combining `AreaLimitations::soundPct` (VA `0x005F331C`) with `AudioBusController::effectiveGain(AudioBus::Ambient)` (including ducking).
+- Wired live weather loop scaling into `SoundRuntime::setWeather()`, `updateWeatherIntensity()`, and `SoundRuntime::update(..., mixer)`.
+- Tightened `ambisounds` (VA `0x005F36BC`) gating: `setAmbientSoundsEnabled(false)` now stops the active weather bed loop in addition to map emitters, and `setWeather()` / `triggerThunder()` return early when `ambientSoundsEnabled_` is false.
+- Extended `SoundRuntime::formatSoundStatus()` (`SOUND SHOW`, VA `0x005F07AC`) with `wx=<element|none>`, `wx_gain=<effectiveLoopGain>`, and `cb_loop=<0|1>`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic verification of `WeatherAudioController::applyLoopGainScale()` preserving raw gain while attenuating `effectiveLoopGain()` and mixed amplitude.
+- Extended `SOUND SHOW` synthetic assertion to verify `wx=none` and `cb_loop=0`.
+- Extended corpus `SoundRuntime` tests to verify `wx=WeatherElementRain`, `wx_gain=`, `cb_loop=0`, live `Ambient` bus × `AreaLimitations::soundPct` weather scaling (`0.5 * 0.5 = 0.25`), and `ambisounds 0` stopping the rain loop and suppressing `setWeather()` / `triggerThunder()`.
+
+## Verification (Turn 26)
+- Build `2230` (`Run-AudioHud.ps1 -Action build -Num 2230`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `6.37s` with 0 errors and 0 warnings (`Exit=0`).
+- Filtered CTest `2231` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.27 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.25s).
+- Full CTest `2232` (no filter, 82 tests): `82/82` passed (`100%`, `20.37 sec`, `Exit=0`).

@@ -150,6 +150,13 @@ void SoundRuntime::populateDefaultCues() {
     boundResidualCues_ = bindCorpusResidualSoundCues(cues_, bank_);
 }
 
+float SoundRuntime::ambientGainScale() const noexcept {
+    const float areaScale = areaLimits_.valid
+        ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+        : 1.0f;
+    return areaScale * buses_.effectiveGain(AudioBus::Ambient);
+}
+
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
                                               AudioBus bus) const noexcept {
     if (!sound3DEnabled_) {
@@ -207,6 +214,11 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
 
     // Update positioned map emitters (range culling & periodic one-shots).
     updateEmitters(dtSec, mixer, results);
+
+    // Keep live weather loop scaled by Ambient bus, ducking, and AreaLimitations.
+    if (weather_.loopVoice() != kInvalidVoice) {
+        weather_.applyLoopGainScale(ambientGainScale(), mixer);
+    }
 
     stats_.activeVoices = backend_.activeVoiceCount();
     stats_.pendingScheduled = scheduler_.pendingCount();
@@ -387,7 +399,10 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " 3d=" << (sound3DEnabled_ ? 1 : 0)
        << " 3dres=" << sound3DResolution_
        << " 3dsw=" << (sound3DSoftware_ ? 1 : 0)
-       << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0);
+       << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0)
+       << " wx=" << (weather_.activeElementName().empty() ? "none" : weather_.activeElementName())
+       << " wx_gain=" << weather_.effectiveLoopGain()
+       << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0);
     return ss.str();
 }
 
@@ -415,6 +430,7 @@ void SoundRuntime::setSoundEnabled(bool enabled) noexcept {
 void SoundRuntime::setAmbientSoundsEnabled(bool enabled) noexcept {
     ambientSoundsEnabled_ = enabled;
     if (!enabled) {
+        weather_.stopLoop(backend_);
         stopAllEmitters();
         stats_.activeVoices = backend_.activeVoiceCount();
     }
@@ -563,17 +579,18 @@ std::string SoundRuntime::formatSoundEmitters() const {
 }
 
 bool SoundRuntime::setWeather(std::string_view elementName, float elementCount) {
-    if (!soundEnabled_) {
+    if (!soundEnabled_ || !ambientSoundsEnabled_) {
         return false;
     }
-    const bool ok = weather_.setActiveElement(backend_, bank_, elementName, elementCount);
+    const bool ok = weather_.setActiveElement(
+        backend_, bank_, elementName, elementCount, ambientGainScale());
     stats_.activeVoices = backend_.activeVoiceCount();
     return ok;
 }
 
 float SoundRuntime::updateWeatherIntensity(float elementCount,
                                            SoftwareAudioMixer* mixer) noexcept {
-    return weather_.updateElementCount(elementCount, mixer);
+    return weather_.updateElementCount(elementCount, mixer, ambientGainScale());
 }
 
 void SoundRuntime::stopWeather() noexcept {
@@ -583,7 +600,7 @@ void SoundRuntime::stopWeather() noexcept {
 
 CuePlayResult SoundRuntime::triggerThunder(float precipLevel,
                                            const SpatialSoundParams& params) {
-    if (!soundEnabled_) {
+    if (!soundEnabled_ || !ambientSoundsEnabled_) {
         return {};
     }
     CuePlayResult res = weather_.triggerThunder(

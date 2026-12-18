@@ -737,8 +737,28 @@ void runCorpusTests(int argc, char** argv) {
                       "corpus rain emitter starts when in range");
                 const std::string showTxt = runtime.formatSoundStatus();
                 const std::string emTxt = runtime.formatSoundEmitters();
-                check(showTxt.find("SOUND SHOW") == 0 && emTxt.find("id=camp_rain") != std::string::npos,
+                check(showTxt.find("SOUND SHOW") == 0 &&
+                          showTxt.find("wx=WeatherElementRain") != std::string::npos &&
+                          showTxt.find("wx_gain=") != std::string::npos &&
+                          showTxt.find("cb_loop=0") != std::string::npos &&
+                          emTxt.find("id=camp_rain") != std::string::npos,
                       "corpus formatSoundStatus/formatSoundEmitters include expected fields");
+
+                // Live ducking + AreaLimitations soundPct propagate to active weather loop.
+                s1.areaLimitations.valid = true;
+                s1.areaLimitations.soundPct = 50.0f;
+                runtime.buses().setBusGain(AudioBus::Ambient, 0.5f);
+                runtime.update(s1, 0.016, {}, 0.0f, &rtMixer);
+                check(near(runtime.weather().currentGainScale(), 0.25f, 1e-3f),
+                      "corpus SoundRuntime scales active weather loop by Ambient bus * area soundPct");
+
+                // ambisounds 0 stops the active weather loop and suppresses thunder/setWeather.
+                std::string ambiMsg;
+                check(runtime.executeConsoleCommand("ambisounds 0", &ambiMsg) &&
+                          runtime.weather().loopVoice() == kInvalidVoice &&
+                          !runtime.setWeather("WeatherElementRain", 120.0f) &&
+                          !runtime.triggerThunder(0.8f).ok(),
+                      "corpus ambisounds 0 stops weather loop and suppresses weather playback");
 
                 const auto& st = runtime.stats();
                 std::cout << "SOUND_RUNTIME_CORPUS wavs=" << runtime.bank().stats().fileCount
@@ -1347,6 +1367,21 @@ object WeatherElementSnow:WeatherElement
     const float loudAbs = std::fabs(loudBuf[0]);
     check(quietAbs > 0.0f && loudAbs > quietAbs * 5.0f,
           "WeatherAudioController live volume fade increases mixed amplitude");
+
+    // External gain scale (bus/duck/AreaLimitations) scales effectiveLoopGain & mixer output
+    // without altering the underlying weather-intensity millibels/gain.
+    const float rawGain = ctrl.currentLoopGain();
+    const float scaledGain = ctrl.applyLoopGainScale(0.25f, &mixer);
+    check(near(ctrl.currentLoopGain(), rawGain, 1e-4f) &&
+              near(ctrl.currentGainScale(), 0.25f, 1e-4f) &&
+              near(scaledGain, rawGain * 0.25f, 1e-4f) &&
+              near(ctrl.effectiveLoopGain(), rawGain * 0.25f, 1e-4f),
+          "WeatherAudioController::applyLoopGainScale scales effective gain while preserving raw gain");
+    std::vector<float> scaledBuf;
+    mixer.mixFloat(64, scaledBuf);
+    const float scaledAbs = std::fabs(scaledBuf[0]);
+    check(scaledAbs > 0.0f && scaledAbs < loudAbs * 0.5f,
+          "WeatherAudioController::applyLoopGainScale attenuates mixed amplitude");
 
     ctrl.stopLoop(mixer);
     check(ctrl.loopVoice() == kInvalidVoice && mixer.activeVoiceCount() == 0,
@@ -2470,8 +2505,10 @@ void testSoundRuntimeConsoleAndToggles() {
               msg.find("3d=1") != std::string::npos &&
               msg.find("3dres=0") != std::string::npos &&
               msg.find("3dsw=0") != std::string::npos &&
-              msg.find("ambi=1") != std::string::npos,
-          "SOUND SHOW reports snd, 3d, 3dres, 3dsw, and ambi flags");
+              msg.find("ambi=1") != std::string::npos &&
+              msg.find("wx=none") != std::string::npos &&
+              msg.find("cb_loop=0") != std::string::npos,
+          "SOUND SHOW reports snd, 3d, 3dres, 3dsw, ambi, wx, and cb_loop flags");
     check(runtime.executeConsoleCommand("SHOWEMITTER", &msg) &&
               msg.find("camp_wind") != std::string::npos,
           "SHOWEMITTER lists registered emitter");
