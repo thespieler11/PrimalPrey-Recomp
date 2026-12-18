@@ -57,13 +57,13 @@ public:
         std::ostringstream os;
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             const auto& e = entries_[i];
-            os << i << ": " << screenName(e.fromScreen) << " --[" << e.actionId;
+            os << i << ": " << screenName(e.fromScreen) << " --[" << escapeLineField(e.actionId);
             if (!e.payload.empty()) {
-                os << "(" << e.payload << ")";
+                os << "(" << escapeLineField(e.payload) << ")";
             }
             os << "]--> " << screenName(e.toScreen) << " [" << (e.ok ? "OK" : "FAIL") << "]";
             if (!e.message.empty()) {
-                os << " " << e.message;
+                os << " " << escapeLineField(e.message);
             }
             os << '\n';
         }
@@ -71,6 +71,21 @@ public:
     }
 
 private:
+    static std::string escapeLineField(std::string_view value) {
+        std::string out;
+        out.reserve(value.size());
+        for (const char ch : value) {
+            if (ch == '\r') {
+                out += "\\r";
+            } else if (ch == '\n') {
+                out += "\\n";
+            } else {
+                out.push_back(ch);
+            }
+        }
+        return out;
+    }
+
     std::vector<ScreenFlowTraceEntry> entries_;
 };
 

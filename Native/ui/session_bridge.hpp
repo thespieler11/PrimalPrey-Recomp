@@ -56,6 +56,14 @@ public:
             desc.winWeight = contract->winWeight;
             desc.isTrophyHunt = contract->isTrophyHunt;
             desc.isRandom = contract->isRandom;
+            if (desc.contractObjectName.empty()) {
+                desc.contractObjectName = contract->objectName;
+            }
+            if (desc.contractDisplayName.empty()) {
+                desc.contractDisplayName = contract->displayName.empty()
+                                               ? contract->objectName
+                                               : contract->displayName;
+            }
             if (desc.zoneName.empty()) {
                 desc.zoneName = contract->mapName;
             }

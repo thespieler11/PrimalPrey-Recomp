@@ -2250,6 +2250,98 @@ void testDinopediaAndScreenModelEdgeCases() {
                 "Dinopedia row formats carnivore badge and valid weight range");
 }
 
+void testFlowTraceAndSessionBridgeEdgeCases() {
+    using namespace pp::ui;
+
+    // 1) ScreenFlowTrace empty, special-character, and newline escaping edge cases.
+    ScreenFlowTrace trace;
+    pp::require(trace.empty() && trace.size() == 0u && trace.failureCount() == 0u &&
+                    trace.formatTranscript().empty(),
+                "empty ScreenFlowTrace has zero counts and empty transcript");
+
+    trace.record(ScreenId::MainMenu, ScreenId::MainMenu, "", "", true, "");
+    trace.record(ScreenId::ProfileSelect, ScreenId::ProfileSelect,
+                 "create\nnow", "Bob\r\nSmith", false, "bad\nline\rhere");
+    trace.record(ScreenId::ContractSelect, ScreenId::HuntBriefing,
+                 "briefing", "Mission 11 (Dawn)", true, "ok (ready)");
+
+    pp::require(trace.size() == 3u && trace.failureCount() == 1u,
+                "ScreenFlowTrace tracks size and failureCount");
+    const std::string transcript = trace.formatTranscript();
+    pp::require(transcript.find("0: mainmenu --[]--> mainmenu [OK]\n") != std::string::npos,
+                "empty actionId/payload/message formats cleanly");
+    pp::require(transcript.find("1: create_hunter --[create\\nnow(Bob\\r\\nSmith)]--> create_hunter [FAIL] bad\\nline\\rhere\n") != std::string::npos,
+                "newlines and carriage returns escaped in transcript");
+    pp::require(transcript.find("2: mission_select --[briefing(Mission 11 (Dawn))]--> missionstartdialog [OK] ok (ready)\n") != std::string::npos,
+                "parentheses and spaces preserved in transcript");
+
+    std::size_t lineCount = 0;
+    for (const char ch : transcript) {
+        if (ch == '\n') ++lineCount;
+    }
+    pp::require(lineCount == 3u, "transcript stays strictly one line per entry");
+
+    trace.clear();
+    pp::require(trace.empty() && trace.failureCount() == 0u && trace.formatTranscript().empty(),
+                "clear resets ScreenFlowTrace");
+
+    // 2) CareerSessionBridge::buildDescriptor edge cases.
+    CareerFlow emptyFlow;
+    pp::require(!CareerSessionBridge::buildDescriptor(emptyFlow).has_value(),
+                "buildDescriptor returns nullopt without active briefing");
+
+    HuntBriefingData minimalBriefing;
+    minimalBriefing.hunterName = "UnarmedHunter";
+    // Intentionally leave contractObjectName, contractDisplayName, mapName,
+    // timeOfDay, equippedWeaponId, and equippedEquipmentIds empty.
+    ContractEntry fallbackContract;
+    fallbackContract.objectName = "MissionFallback";
+    fallbackContract.displayName = "";
+    fallbackContract.mapName = "cretaceous11.zon";
+    fallbackContract.timeOfDay = "06:30";
+    fallbackContract.winWeight = 2400;
+    fallbackContract.isTrophyHunt = true;
+    fallbackContract.isRandom = true;
+
+    const HuntLaunchDescriptor fallbackDesc =
+        CareerSessionBridge::buildDescriptor(minimalBriefing, &fallbackContract, nullptr);
+    pp::require(fallbackDesc.isValid(), "descriptor valid after ContractEntry fallbacks");
+    pp::require(fallbackDesc.contractObjectName == "MissionFallback" &&
+                    fallbackDesc.contractDisplayName == "MissionFallback",
+                "contractObjectName and contractDisplayName fall back to contract->objectName");
+    pp::require(fallbackDesc.zoneName == "cretaceous11.zon" &&
+                    fallbackDesc.timeOfDay == "06:30",
+                "zoneName and timeOfDay fall back from ContractEntry");
+    pp::require(fallbackDesc.weaponId.empty() && fallbackDesc.equippedEquipmentIds.empty(),
+                "missing weapon and equipment remain empty");
+    pp::require(fallbackDesc.winWeight == 2400 && fallbackDesc.isTrophyHunt &&
+                    fallbackDesc.isRandom,
+                "contract metadata propagated");
+    pp::require(fallbackDesc.fov == 90 && fallbackDesc.autoReloadEnabled &&
+                    fallbackDesc.hudEnabled,
+                "default settings applied when settings pointer is null");
+
+    // Named displayName fallback and explicit settings overrides.
+    fallbackContract.displayName = "Dawn Hunt";
+    SettingsSnapshot customSettings;
+    customSettings.fov = 75;
+    customSettings.autoReloadEnabled = false;
+    customSettings.hudEnabled = false;
+    const HuntLaunchDescriptor overrideDesc =
+        CareerSessionBridge::buildDescriptor(minimalBriefing, &fallbackContract, &customSettings);
+    pp::require(overrideDesc.contractDisplayName == "Dawn Hunt",
+                "contractDisplayName falls back to non-empty contract->displayName");
+    pp::require(overrideDesc.fov == 75 && !overrideDesc.autoReloadEnabled &&
+                    !overrideDesc.hudEnabled,
+                "settings overrides applied to HuntLaunchDescriptor");
+
+    // Missing hunterName makes descriptor invalid even with contract fallbacks.
+    minimalBriefing.hunterName.clear();
+    const HuntLaunchDescriptor invalidDesc =
+        CareerSessionBridge::buildDescriptor(minimalBriefing, &fallbackContract, nullptr);
+    pp::require(!invalidDesc.isValid(), "descriptor invalid without hunterName");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2292,6 +2384,7 @@ int main(int argc, char** argv) {
         testProfileAdapterAndSandboxEdgeCases();
         testCareerFlowAndStoreAssetsEdgeCases();
         testDinopediaAndScreenModelEdgeCases();
+        testFlowTraceAndSessionBridgeEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
