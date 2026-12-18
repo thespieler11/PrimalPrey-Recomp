@@ -1395,6 +1395,136 @@ void testTrophyTieAndInfoCardFormatting() {
                 "exportInfoText preserves deterministic tie ordering");
 }
 
+void testStoreTraceAndScreenEdgeCases() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("store_trace_vm_edges");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    // Contract with no display name, no description, no timeOfDay.
+    const std::string missionsText =
+        "object Mission\n{\n  set mapname \"cretaceous11.zon\"\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set trigger1 \"Gastonia 0 dontCare 1 1 11 0 0 0 0 1 0\"\n"
+        "}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n"
+        "  set Name \"Tranq Pistol\"\n"
+        "  set Price 200\n"
+        "  set BaseEpisode 1\n"
+        "  set SubEpisode 1\n"
+        "}\n";
+    const std::string equipText =
+        "object CoverScent\n{\n"
+        "  set Name \"Cover Scent\"\n"
+        "  set Price 100\n"
+        "  set BaseEpisode 1\n"
+        "  set SubEpisode 1\n"
+        "}\n";
+
+    CareerCatalog catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+    pp::require(catalog.contracts.size() == 1u, "edge catalog has 1 contract");
+    // Explicitly clear displayName to test fallback behavior even if parser sets it.
+    catalog.contracts[0].displayName.clear();
+
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog);
+    ctrl.setFlowTrace(&trace);
+
+    // 1) ScreenViewModel empty-state / fallback checks.
+    const auto emptyBriefing = buildHuntBriefingView(ctrl.flow());
+    pp::require(emptyBriefing.title == "Hunt Briefing" &&
+                    !emptyBriefing.summaryLines.empty() &&
+                    emptyBriefing.summaryLines[0] == "No briefing prepared.",
+                "empty briefing view falls back cleanly");
+
+    const auto emptySummary = buildPostHuntSummaryView(ctrl.flow());
+    pp::require(emptySummary.title == "Hunt Summary" &&
+                    !emptySummary.summaryLines.empty() &&
+                    emptySummary.summaryLines[0] == "No hunt outcome recorded.",
+                "empty post-hunt summary falls back cleanly");
+
+    pp::require(ctrl.createHunter("EdgeHunter", true).ok, "create EdgeHunter");
+    pp::require(ctrl.dispatchAction("contracts").ok, "to ContractSelect");
+    const auto contractVm = buildContractSelectView(ctrl.flow(), catalog, true);
+    pp::require(contractVm.rows.size() == 1u && contractVm.rows[0].title == "Mission11",
+                "contract row title falls back to objectName when displayName is empty");
+
+    // 2) Store transaction tracing (success and failure paths).
+    pp::require(ctrl.selectContract("Mission11").ok, "select Mission11");
+    pp::require(ctrl.dispatchAction("loadout").ok, "to LoadoutStore");
+
+    pp::require(!ctrl.equipWeaponAndSave("TrankProj").ok, "equip unowned weapon fails");
+    pp::require(!ctrl.equipEquipmentAndSave("CoverScent", true).ok, "equip unowned equipment fails");
+    pp::require(!ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "NoSuchWeapon").ok,
+                "purchase missing weapon fails");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TrankProj", false).ok,
+                "purchase TrankProj succeeds");
+    pp::require(ctrl.equipWeaponAndSave("TrankProj").ok, "equip owned TrankProj succeeds");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "CoverScent", true).ok,
+                "purchase & equip CoverScent succeeds");
+    pp::require(ctrl.equipEquipmentAndSave("CoverScent", false).ok,
+                "unequip CoverScent succeeds");
+
+    auto hasTrace = [&](std::string_view actionId, std::string_view payload, bool ok) {
+        for (const auto& e : trace.entries()) {
+            if (e.actionId == actionId && e.payload == payload && e.ok == ok) {
+                return true;
+            }
+        }
+        return false;
+    };
+    pp::require(hasTrace("equip_weapon", "TrankProj", false), "trace records failed equip_weapon");
+    pp::require(hasTrace("equip_equipment", "CoverScent", false),
+                "trace records failed equip_equipment");
+    pp::require(hasTrace("purchase_item", "NoSuchWeapon", false),
+                "trace records failed purchase_item");
+    pp::require(hasTrace("purchase_item", "TrankProj", true),
+                "trace records successful purchase_item");
+    pp::require(hasTrace("equip_weapon", "TrankProj", true),
+                "trace records successful equip_weapon");
+    pp::require(hasTrace("purchase_item", "CoverScent", true),
+                "trace records successful equipment purchase_item");
+    pp::require(hasTrace("unequip_equipment", "CoverScent", true),
+                "trace records successful unequip_equipment");
+
+    // 3) Briefing view with empty displayName/description/timeOfDay & failed zero-prize summary.
+    pp::require(ctrl.dispatchAction("briefing").ok, "to HuntBriefing");
+    const auto briefingVm = ctrl.buildCurrentView();
+    pp::require(briefingVm.title == "Hunt Briefing",
+                "briefing title falls back when contractDisplayName is empty");
+    pp::require(briefingVm.rows.size() == 1u && briefingVm.rows[0].title == "TrankProj",
+                "briefing carries equipped weapon without unequipped gear");
+
+    pp::require(ctrl.dispatchAction("launch").ok, "to Loading");
+    pp::require(ctrl.flow().transitionTo(ScreenId::InHunt).ok, "to InHunt");
+
+    PostHuntOutcome failed;
+    failed.succeeded = false;
+    failed.missionObjectName.clear();
+    failed.prizeMoney = 0;
+    failed.elapsedSeconds = 42;
+    pp::require(ctrl.completeHuntAndSave(failed, false).ok, "complete failed hunt");
+
+    const auto summaryVm = ctrl.buildCurrentView();
+    pp::require(summaryVm.title == "Mission Failed", "failed hunt summary title");
+    pp::require(summaryVm.rows.empty(), "failed hunt without trophy has no trophy rows");
+    bool hasMissionLine = false;
+    bool hasZeroPrize = false;
+    for (const auto& line : summaryVm.summaryLines) {
+        if (line.rfind("Mission:", 0) == 0u) hasMissionLine = true;
+        if (line == "Prize money: 0") hasZeroPrize = true;
+    }
+    pp::require(!hasMissionLine, "empty missionObjectName omits blank Mission line");
+    pp::require(hasZeroPrize, "zero-prize hunt prints Prize money: 0");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1431,6 +1561,7 @@ int main(int argc, char** argv) {
         testDinopediaFilterAndSessionBridge();
         testFlowTraceAndResetFilters();
         testTrophyTieAndInfoCardFormatting();
+        testStoreTraceAndScreenEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

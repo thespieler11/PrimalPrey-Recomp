@@ -163,7 +163,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
     for (const auto& c : catalog.contracts) {
         ScreenRow row;
         row.id = c.objectName;
-        row.title = c.displayName;
+        row.title = c.displayName.empty() ? c.objectName : c.displayName;
         row.subtitle = c.mapName;
         row.value = std::to_string(c.rewardCredits) + " Credits";
         row.selected = (selected.has_value() && selected->objectName == c.objectName);
@@ -294,7 +294,9 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
         return vm;
     }
 
-    vm.title = b->contractDisplayName;
+    if (!b->contractDisplayName.empty()) {
+        vm.title = b->contractDisplayName;
+    }
     vm.summaryLines.push_back("Hunter: " + b->hunterName);
     vm.summaryLines.push_back("Zone: " + b->mapName);
     if (!b->timeOfDay.empty()) {
@@ -338,7 +340,9 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
     }
 
     vm.title = outcome->succeeded ? "Mission Complete" : "Mission Failed";
-    vm.summaryLines.push_back("Mission: " + outcome->missionObjectName);
+    if (!outcome->missionObjectName.empty()) {
+        vm.summaryLines.push_back("Mission: " + outcome->missionObjectName);
+    }
     vm.summaryLines.push_back("Prize money: " + std::to_string(outcome->prizeMoney));
     vm.summaryLines.push_back("Elapsed: " + std::to_string(outcome->elapsedSeconds) + "s");
     if (flow.activeProfile().has_value()) {

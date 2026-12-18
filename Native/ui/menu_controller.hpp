@@ -206,8 +206,10 @@ public:
     TransitionResult purchaseItemAndSave(StoreItem::Kind kind,
                                          std::string_view itemId,
                                          bool autoEquip = true) {
+        const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.purchaseItem(catalog_, kind, itemId);
         if (!res.ok) {
+            recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, false, res.error);
             return res;
         }
         if (autoEquip) {
@@ -221,25 +223,33 @@ public:
             profile::saveProfileState(store_, *flow_.activeProfile(), true);
         }
         lastStatus_ = "Purchased " + std::string(itemId);
+        recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult equipWeaponAndSave(std::string_view weaponId) {
+        const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.equipWeapon(weaponId);
         if (res.ok && flow_.activeProfile().has_value()) {
             profile::saveProfileState(store_, *flow_.activeProfile(), true);
             lastStatus_ = "Equipped weapon " + std::string(weaponId);
         }
+        recordTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, res.ok,
+                    res.ok ? lastStatus_ : res.error);
         return res;
     }
 
     TransitionResult equipEquipmentAndSave(std::string_view equipmentId, bool equipped) {
+        const ScreenId cur = flow_.currentScreen();
+        const std::string_view actionId = equipped ? "equip_equipment" : "unequip_equipment";
         const TransitionResult res = flow_.equipEquipment(equipmentId, equipped);
         if (res.ok && flow_.activeProfile().has_value()) {
             profile::saveProfileState(store_, *flow_.activeProfile(), true);
             lastStatus_ = std::string(equipped ? "Equipped " : "Unequipped ") +
                           std::string(equipmentId);
         }
+        recordTrace(cur, flow_.currentScreen(), actionId, equipmentId, res.ok,
+                    res.ok ? lastStatus_ : res.error);
         return res;
     }
 
