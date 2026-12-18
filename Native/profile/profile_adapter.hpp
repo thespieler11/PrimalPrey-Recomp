@@ -2,6 +2,7 @@
 
 #include "profile/sandbox_io.hpp"
 #include "ui/career_flow.hpp"
+#include "ui/screen_models.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -255,6 +256,32 @@ inline ui::TransitionResult finishHuntAndSave(const SandboxProfileStore& store,
         saveProfileState(store, *flow.activeProfile(), true);
     }
     return res;
+}
+
+inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
+    ui::SettingsSnapshot s;
+    s.lastHunter = cfg.lastHunter();
+    if (auto v = cfg.hudEnabled()) s.hudEnabled = (*v != 0);
+    if (auto v = cfg.ammoStringEnabled()) s.ammoStringEnabled = (*v != 0);
+    if (auto v = cfg.hudDepth()) s.hudDepth = *v;
+    if (auto v = cfg.showWindEnabled()) s.showWindEnabled = (*v != 0);
+    if (auto v = cfg.scopeIndex()) s.scopeIndex = *v;
+    if (auto v = cfg.fov()) s.fov = *v;
+    if (auto v = cfg.autoReloadEnabled()) s.autoReloadEnabled = (*v != 0);
+    return s;
+}
+
+inline void applySettingsSnapshot(GameConfig& cfg, const ui::SettingsSnapshot& s) {
+    if (!s.lastHunter.empty()) {
+        cfg.setLastHunter(s.lastHunter);
+    }
+    cfg.setHudEnabled(s.hudEnabled);
+    cfg.setAmmoStringEnabled(s.ammoStringEnabled);
+    cfg.setHudDepth(s.hudDepth);
+    cfg.setShowWindEnabled(s.showWindEnabled);
+    cfg.setScopeIndex(s.scopeIndex);
+    cfg.setFov(s.fov);
+    cfg.setAutoReloadEnabled(s.autoReloadEnabled);
 }
 
 } // namespace pp::profile

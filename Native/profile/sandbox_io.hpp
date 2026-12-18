@@ -500,11 +500,41 @@ struct GameConfig {
     void setHudEnabled(bool enabled) {
         upsertSetInt(script, "cl_hud", enabled ? 1 : 0, false);
     }
+    std::optional<std::int32_t> ammoStringEnabled() const {
+        return getLastSetInt(script, "cl_ammostring");
+    }
+    void setAmmoStringEnabled(bool enabled) {
+        upsertSetInt(script, "cl_ammostring", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> hudDepth() const {
+        return getLastSetInt(script, "cl_huddepth");
+    }
+    void setHudDepth(std::int32_t depth) {
+        upsertSetInt(script, "cl_huddepth", depth, false);
+    }
+    std::optional<std::int32_t> showWindEnabled() const {
+        return getLastSetInt(script, "cl_showwind");
+    }
+    void setShowWindEnabled(bool enabled) {
+        upsertSetInt(script, "cl_showwind", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> scopeIndex() const {
+        return getLastSetInt(script, "cl_scopeindex");
+    }
+    void setScopeIndex(std::int32_t index) {
+        upsertSetInt(script, "cl_scopeindex", index, false);
+    }
     std::optional<std::int32_t> fov() const {
         return getLastSetInt(script, "cl_fov");
     }
     void setFov(std::int32_t degrees) {
         upsertSetInt(script, "cl_fov", degrees, false);
+    }
+    std::optional<std::int32_t> autoReloadEnabled() const {
+        return getLastSetInt(script, "game_autoreload");
+    }
+    void setAutoReloadEnabled(bool enabled) {
+        upsertSetInt(script, "game_autoreload", enabled ? 1 : 0, false);
     }
 };
 

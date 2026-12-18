@@ -408,4 +408,46 @@ inline ScreenViewModel buildDinopediaView(const DinopediaCatalog& catalog,
     return vm;
 }
 
+// Renderer-agnostic snapshot of verified config.cfg cvars (_local_disasm/strings_gameplay.txt):
+//   0x005F4EA0  last_hunter
+//   0x005EEBE8  game_autoreload
+//   0x005EECFC  cl_hud
+//   0x005EED28  cl_ammostring
+//   0x005EED4C  cl_huddepth
+//   0x005EEE04  cl_showwind
+//   0x005EEE38  cl_scopeindex
+//   0x005EEE5C  cl_fov
+struct SettingsSnapshot {
+    std::string lastHunter;
+    bool hudEnabled = true;
+    bool ammoStringEnabled = true;
+    std::int32_t hudDepth = 0;
+    bool showWindEnabled = true;
+    std::int32_t scopeIndex = 0;
+    std::int32_t fov = 90;
+    bool autoReloadEnabled = true;
+};
+
+inline ScreenViewModel buildSettingsView(const SettingsSnapshot& s) {
+    ScreenViewModel vm;
+    vm.screenId = ScreenId::MainMenu;
+    vm.screenKey = "settings";
+    vm.title = "Settings";
+    if (!s.lastHunter.empty()) {
+        vm.summaryLines.push_back("Last hunter: " + s.lastHunter);
+    }
+
+    vm.rows.push_back({"cl_hud", "HUD", "Display on-screen HUD", {}, s.hudEnabled ? "On" : "Off", true, s.hudEnabled, false, {}});
+    vm.rows.push_back({"cl_ammostring", "Ammo String", "Display ammo text readout", {}, s.ammoStringEnabled ? "On" : "Off", true, s.ammoStringEnabled, false, {}});
+    vm.rows.push_back({"cl_huddepth", "HUD Depth", "HUD depth layer", {}, std::to_string(s.hudDepth), true, false, false, {}});
+    vm.rows.push_back({"cl_showwind", "Show Wind", "Display wind indicator", {}, s.showWindEnabled ? "On" : "Off", true, s.showWindEnabled, false, {}});
+    vm.rows.push_back({"cl_scopeindex", "Scope Index", "Selected scope reticle", {}, std::to_string(s.scopeIndex), true, false, false, {}});
+    vm.rows.push_back({"cl_fov", "Field of View", "Camera FOV degrees", {}, std::to_string(s.fov), true, false, false, {}});
+    vm.rows.push_back({"game_autoreload", "Auto Reload", "Reload weapon automatically", {}, s.autoReloadEnabled ? "On" : "Off", true, s.autoReloadEnabled, false, {}});
+
+    vm.actions.push_back({"save_settings", "Save Settings", true, std::nullopt, {}});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {}});
+    return vm;
+}
+
 } // namespace pp::ui

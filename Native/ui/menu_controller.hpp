@@ -1,0 +1,338 @@
+#pragma once
+
+#include "profile/profile_adapter.hpp"
+#include "profile/sandbox_io.hpp"
+#include "ui/career_flow.hpp"
+#include "ui/dinopedia.hpp"
+#include "ui/screen_models.hpp"
+#include "ui/trophy_room.hpp"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pp::ui {
+
+// Stateful controller wiring renderer-agnostic ScreenViewModel actions to
+// CareerFlow and the strictly sandboxed SandboxProfileStore.
+//
+// Binary / string citations (_local_disasm/strings_gameplay.txt):
+//   0x005F11EC  "deletehunterconfirm"
+//   0x005F1200  "layout h create_hunter screens.scr:confirmdeletehunter"
+//   0x005F4EA0  "last_hunter"
+class MenuController {
+public:
+    MenuController(const profile::SandboxProfileStore& store,
+                   const CareerCatalog& catalog,
+                   const DinopediaCatalog* dinopedia = nullptr,
+                   bool enforceEpisodeGate = true)
+        : store_(store),
+          catalog_(catalog),
+          dinopedia_(dinopedia),
+          enforceEpisodeGate_(enforceEpisodeGate) {}
+
+    CareerFlow& flow() noexcept { return flow_; }
+    const CareerFlow& flow() const noexcept { return flow_; }
+    ScreenId currentScreen() const noexcept { return flow_.currentScreen(); }
+
+    const std::optional<std::string>& pendingDeleteHunter() const noexcept {
+        return pendingDeleteHunter_;
+    }
+    bool isConfirmingDeleteHunter() const noexcept {
+        return pendingDeleteHunter_.has_value();
+    }
+
+    const std::string& lastStatusMessage() const noexcept { return lastStatus_; }
+    bool enforceEpisodeGate() const noexcept { return enforceEpisodeGate_; }
+    void setEnforceEpisodeGate(bool enforce) noexcept { enforceEpisodeGate_ = enforce; }
+
+    // Load last_hunter from config.cfg inside the sandbox, if present.
+    bool loadLastHunter() {
+        auto profile = profile::loadLastHunterProfile(store_);
+        if (!profile.has_value()) {
+            return false;
+        }
+        const TransitionResult res = flow_.selectProfile(std::move(*profile));
+        return res.ok;
+    }
+
+    TransitionResult createHunter(std::string_view hunterName, bool selectAndSave = true) {
+        if (hunterName.empty()) {
+            return TransitionResult::fail("hunter name must not be empty");
+        }
+        try {
+            profile::SandboxRoot::validateComponent(hunterName);
+        } catch (const std::exception& ex) {
+            return TransitionResult::fail(ex.what());
+        }
+
+        HunterProfileState state;
+        state.name = std::string(hunterName);
+        store_.createProfile(hunterName);
+        if (selectAndSave) {
+            profile::saveProfileState(store_, state, true);
+            const TransitionResult res = flow_.selectProfile(std::move(state));
+            if (res.ok) {
+                lastStatus_ = "Created hunter " + std::string(hunterName);
+            }
+            return res;
+        }
+        profile::saveProfileState(store_, state, false);
+        lastStatus_ = "Created hunter " + std::string(hunterName);
+        return TransitionResult::success();
+    }
+
+    TransitionResult selectHunter(std::string_view hunterName) {
+        if (hunterName.empty()) {
+            return TransitionResult::fail("hunter name must not be empty");
+        }
+        try {
+            profile::SandboxRoot::validateComponent(hunterName);
+        } catch (const std::exception& ex) {
+            return TransitionResult::fail(ex.what());
+        }
+        auto loaded = profile::loadProfileState(store_, hunterName);
+        if (!loaded.has_value()) {
+            return TransitionResult::fail("profile not found: " + std::string(hunterName));
+        }
+        profile::GameConfig cfg = store_.loadConfig();
+        cfg.setLastHunter(hunterName);
+        store_.saveConfig(cfg);
+        pendingDeleteHunter_.reset();
+        const TransitionResult res = flow_.selectProfile(std::move(*loaded));
+        if (res.ok) {
+            lastStatus_ = "Selected hunter " + std::string(hunterName);
+        }
+        return res;
+    }
+
+    // Two-step delete confirmation mirroring screens.scr:confirmdeletehunter (0x005F1200).
+    TransitionResult requestDeleteHunter(std::string_view hunterName) {
+        if (hunterName.empty()) {
+            if (!flow_.activeProfile().has_value()) {
+                return TransitionResult::fail("no hunter selected to delete");
+            }
+            hunterName = flow_.activeProfile()->name;
+        }
+        try {
+            profile::SandboxRoot::validateComponent(hunterName);
+        } catch (const std::exception& ex) {
+            return TransitionResult::fail(ex.what());
+        }
+        pendingDeleteHunter_ = std::string(hunterName);
+        lastStatus_ = "Confirm delete hunter: " + *pendingDeleteHunter_;
+        return TransitionResult::success();
+    }
+
+    void cancelDeleteHunter() noexcept {
+        pendingDeleteHunter_.reset();
+        lastStatus_ = "Cancelled delete hunter";
+    }
+
+    TransitionResult confirmDeleteHunter() {
+        if (!pendingDeleteHunter_.has_value()) {
+            return TransitionResult::fail("no delete confirmation pending");
+        }
+        const std::string target = *pendingDeleteHunter_;
+        pendingDeleteHunter_.reset();
+
+        const bool removed = store_.deleteProfile(target);
+        if (!removed) {
+            return TransitionResult::fail("profile not found to delete: " + target);
+        }
+
+        if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == target) {
+            flow_.clearProfile();
+        }
+        profile::GameConfig cfg = store_.loadConfig();
+        if (cfg.lastHunter() == target) {
+            cfg.setLastHunter("");
+            store_.saveConfig(cfg);
+        }
+        lastStatus_ = "Deleted hunter " + target;
+        return TransitionResult::success();
+    }
+
+    TransitionResult selectContract(std::string_view contractObjectName) {
+        const TransitionResult res = flow_.selectContract(catalog_, contractObjectName, enforceEpisodeGate_);
+        if (res.ok) {
+            lastStatus_ = "Selected contract " + std::string(contractObjectName);
+        }
+        return res;
+    }
+
+    TransitionResult purchaseItemAndSave(StoreItem::Kind kind,
+                                         std::string_view itemId,
+                                         bool autoEquip = true) {
+        const TransitionResult res = flow_.purchaseItem(catalog_, kind, itemId);
+        if (!res.ok) {
+            return res;
+        }
+        if (autoEquip) {
+            if (kind == StoreItem::Kind::Weapon) {
+                flow_.equipWeapon(itemId);
+            } else {
+                flow_.equipEquipment(itemId, true);
+            }
+        }
+        if (flow_.activeProfile().has_value()) {
+            profile::saveProfileState(store_, *flow_.activeProfile(), true);
+        }
+        lastStatus_ = "Purchased " + std::string(itemId);
+        return TransitionResult::success();
+    }
+
+    TransitionResult equipWeaponAndSave(std::string_view weaponId) {
+        const TransitionResult res = flow_.equipWeapon(weaponId);
+        if (res.ok && flow_.activeProfile().has_value()) {
+            profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            lastStatus_ = "Equipped weapon " + std::string(weaponId);
+        }
+        return res;
+    }
+
+    TransitionResult equipEquipmentAndSave(std::string_view equipmentId, bool equipped) {
+        const TransitionResult res = flow_.equipEquipment(equipmentId, equipped);
+        if (res.ok && flow_.activeProfile().has_value()) {
+            profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            lastStatus_ = std::string(equipped ? "Equipped " : "Unequipped ") +
+                          std::string(equipmentId);
+        }
+        return res;
+    }
+
+    TransitionResult completeHuntAndSave(PostHuntOutcome outcome,
+                                         bool unlockNextOnSuccess = false) {
+        const bool succeeded = outcome.succeeded;
+        const TransitionResult res =
+            profile::finishHuntAndSave(store_, flow_, std::move(outcome));
+        if (!res.ok) {
+            return res;
+        }
+        if (succeeded && unlockNextOnSuccess && flow_.activeProfile().has_value()) {
+            if (flow_.unlockNextEpisode()) {
+                profile::saveProfileState(store_, *flow_.activeProfile(), true);
+                profile::saveEpisodeProgress(store_, *flow_.activeProfile());
+            }
+        }
+        lastStatus_ = succeeded ? "Mission complete" : "Mission failed";
+        return TransitionResult::success();
+    }
+
+    SettingsSnapshot loadSettings() const {
+        return profile::toSettingsSnapshot(store_.loadConfig());
+    }
+
+    void saveSettings(const SettingsSnapshot& settings) {
+        profile::GameConfig cfg = store_.loadConfig();
+        profile::applySettingsSnapshot(cfg, settings);
+        store_.saveConfig(cfg);
+        lastStatus_ = "Saved settings";
+    }
+
+    // Dispatch a ScreenAction id emitted by the current ScreenViewModel.
+    TransitionResult dispatchAction(std::string_view actionId,
+                                    std::string_view payload = {}) {
+        const ScreenId cur = flow_.currentScreen();
+
+        if (actionId == "create" && cur == ScreenId::ProfileSelect) {
+            return createHunter(payload, true);
+        }
+        if (actionId == "select_profile" && cur == ScreenId::ProfileSelect) {
+            return selectHunter(payload);
+        }
+        if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
+            return requestDeleteHunter(payload);
+        }
+        if (actionId == "confirm_delete") {
+            return confirmDeleteHunter();
+        }
+        if (actionId == "cancel_delete") {
+            cancelDeleteHunter();
+            return TransitionResult::success();
+        }
+        if (actionId == "select_contract" && cur == ScreenId::ContractSelect) {
+            return selectContract(payload);
+        }
+        if (actionId == "briefing" && (cur == ScreenId::ContractSelect || cur == ScreenId::LoadoutStore)) {
+            return flow_.enterHuntBriefing();
+        }
+        if (actionId == "launch" && cur == ScreenId::HuntBriefing) {
+            return flow_.transitionTo(ScreenId::Loading);
+        }
+
+        // Standard navigation actions looked up from the current view-model.
+        const ScreenViewModel vm = buildCurrentView();
+        const ScreenAction* action = vm.findAction(actionId);
+        if (!action) {
+            return TransitionResult::fail("unknown action '" + std::string(actionId) +
+                                          "' on screen " + std::string(screenName(cur)));
+        }
+        if (!action->enabled) {
+            return TransitionResult::fail(action->disabledReason.empty()
+                                              ? "action disabled: " + std::string(actionId)
+                                              : action->disabledReason);
+        }
+        if (action->targetScreen.has_value()) {
+            return flow_.transitionTo(*action->targetScreen);
+        }
+        return TransitionResult::success();
+    }
+
+    ScreenViewModel buildCurrentView(TrophySortOrder trophySort = TrophySortOrder::SlotIndex) const {
+        const ScreenId cur = flow_.currentScreen();
+        switch (cur) {
+            case ScreenId::MainMenu:
+                return buildMainMenuView(flow_);
+            case ScreenId::ProfileSelect: {
+                const std::string active =
+                    flow_.activeProfile().has_value() ? flow_.activeProfile()->name : std::string{};
+                const std::string last = store_.loadConfig().lastHunter();
+                return buildProfileSelectView(store_.listProfiles(), active, last);
+            }
+            case ScreenId::ContractSelect:
+                return buildContractSelectView(flow_, catalog_, enforceEpisodeGate_);
+            case ScreenId::LoadoutStore:
+                return buildLoadoutStoreView(flow_, catalog_);
+            case ScreenId::HuntBriefing:
+                return buildHuntBriefingView(flow_);
+            case ScreenId::PostHuntSummary:
+                return buildPostHuntSummaryView(flow_);
+            case ScreenId::TrophyRoom: {
+                TrophyRoomGallery gallery;
+                if (flow_.activeProfile().has_value()) {
+                    gallery = TrophyRoomGallery::build(flow_.activeProfile()->trophies);
+                }
+                return buildTrophyRoomView(gallery, trophySort);
+            }
+            case ScreenId::Dinopedia:
+                if (dinopedia_) {
+                    return buildDinopediaView(*dinopedia_);
+                }
+                {
+                    DinopediaCatalog empty;
+                    return buildDinopediaView(empty);
+                }
+            default: {
+                ScreenViewModel vm;
+                vm.screenId = cur;
+                vm.screenKey = std::string(screenName(cur));
+                vm.title = std::string(screenName(cur));
+                return vm;
+            }
+        }
+    }
+
+private:
+    const profile::SandboxProfileStore& store_;
+    const CareerCatalog& catalog_;
+    const DinopediaCatalog* dinopedia_ = nullptr;
+    bool enforceEpisodeGate_ = true;
+    CareerFlow flow_;
+    std::optional<std::string> pendingDeleteHunter_;
+    std::string lastStatus_;
+};
+
+} // namespace pp::ui

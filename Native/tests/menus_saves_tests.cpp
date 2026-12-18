@@ -8,6 +8,7 @@
 #include "profile/sandbox_io.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
+#include "ui/menu_controller.hpp"
 #include "ui/screen_models.hpp"
 #include "ui/trophy_room.hpp"
 
@@ -615,6 +616,123 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(corpusDinoVm.rows.size() == 9u, "corpus dinopedia view has 9 rows");
 }
 
+void testMenuControllerAndSettings() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("controller_settings");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Starter\"\n"
+        "  set trigger1 \"Gastonia 200 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n"
+        "object Mission12:Mission\n{\n"
+        "  set name \"Second Hunt\"\n"
+        "  set trigger1 \"TRex 500 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n  set Name \"Tranq Pistol\"\n  set Price 200\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string equipText =
+        "object Binoculars\n{\n  set Name \"Binoculars\"\n  set Price 300\n  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string dinosText =
+        "object Dinosaur\n{\n  set Carnivore false\n  set Weight \"100:200:150:250:100:200:150:250\"\n}\n"
+        "object Gastonia:Dinosaur\n{\n  set Desc \"Armored grazer.\"\n}\n";
+
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+    const auto dinos = DinopediaCatalog::buildFromSss(dinosText);
+
+    MenuController ctrl(store, catalog, &dinos, true);
+
+    // Settings round-trip covering all verified cvars.
+    SettingsSnapshot s;
+    s.lastHunter = "";
+    s.hudEnabled = false;
+    s.ammoStringEnabled = false;
+    s.hudDepth = 3;
+    s.showWindEnabled = false;
+    s.scopeIndex = 2;
+    s.fov = 75;
+    s.autoReloadEnabled = false;
+    ctrl.saveSettings(s);
+
+    const SettingsSnapshot loaded = ctrl.loadSettings();
+    pp::require(!loaded.hudEnabled && !loaded.ammoStringEnabled && loaded.hudDepth == 3 &&
+                    !loaded.showWindEnabled && loaded.scopeIndex == 2 && loaded.fov == 75 &&
+                    !loaded.autoReloadEnabled,
+                "settings cvars round-trip through config.cfg");
+    const auto settingsVm = buildSettingsView(loaded);
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 7u &&
+                    settingsVm.findRow("cl_fov")->value == "75" &&
+                    settingsVm.findRow("game_autoreload")->value == "Off",
+                "settings view-model reflects loaded cvars");
+
+    // Disabled MainMenu action before profile exists.
+    pp::require(!ctrl.dispatchAction("contracts").ok, "contracts action blocked without profile");
+    pp::require(ctrl.dispatchAction("profiles").ok && ctrl.currentScreen() == ScreenId::ProfileSelect,
+                "dispatch profiles -> ProfileSelect");
+
+    // Create two hunters and verify two-step delete confirmation.
+    pp::require(ctrl.dispatchAction("create", "TempHunter").ok, "create TempHunter");
+    pp::require(ctrl.dispatchAction("create", "MainHunter").ok, "create MainHunter");
+    pp::require(ctrl.dispatchAction("delete", "TempHunter").ok && ctrl.isConfirmingDeleteHunter(),
+                "delete request sets confirmation flag");
+    pp::require(ctrl.dispatchAction("cancel_delete").ok && !ctrl.isConfirmingDeleteHunter(),
+                "cancel_delete clears confirmation flag");
+    pp::require(store.listProfiles().size() == 2u, "cancel_delete keeps TempHunter");
+
+    pp::require(ctrl.dispatchAction("delete", "TempHunter").ok, "re-request delete TempHunter");
+    pp::require(ctrl.dispatchAction("confirm_delete").ok && !ctrl.isConfirmingDeleteHunter(),
+                "confirm_delete removes TempHunter");
+    pp::require(store.listProfiles().size() == 1u && store.listProfiles()[0] == "MainHunter",
+                "only MainHunter remains");
+
+    // Full career flow driven via MenuController + persistence.
+    pp::require(ctrl.dispatchAction("continue").ok && ctrl.currentScreen() == ScreenId::ContractSelect,
+                "continue -> ContractSelect");
+    pp::require(!ctrl.dispatchAction("select_contract", "Mission12").ok,
+                "controller enforces episode gate on Mission12");
+    pp::require(ctrl.dispatchAction("select_contract", "Mission11").ok,
+                "controller selects Mission11");
+    pp::require(ctrl.dispatchAction("loadout").ok && ctrl.currentScreen() == ScreenId::LoadoutStore,
+                "loadout -> LoadoutStore");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TrankProj", true).ok,
+                "purchase & equip TrankProj");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars", true).ok,
+                "purchase & equip Binoculars");
+    pp::require(ctrl.dispatchAction("briefing").ok && ctrl.currentScreen() == ScreenId::HuntBriefing,
+                "briefing -> HuntBriefing");
+    pp::require(ctrl.dispatchAction("launch").ok && ctrl.currentScreen() == ScreenId::Loading,
+                "launch -> Loading");
+    pp::require(ctrl.flow().transitionTo(ScreenId::InHunt).ok, "Loading -> InHunt");
+
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "Mission11";
+    outcome.prizeMoney = 200;
+    outcome.elapsedSeconds = 65;
+    outcome.trophy = TrophyRecord{"Gastonia", "female", 1800, "cretaceous11.zon", "Starter"};
+    pp::require(ctrl.completeHuntAndSave(outcome, true).ok, "completeHuntAndSave");
+    pp::require(ctrl.currentScreen() == ScreenId::PostHuntSummary, "now on PostHuntSummary");
+
+    // Reload from sandbox and verify progression + purchases + trophy persisted.
+    const auto reloaded = loadProfileState(store, "MainHunter");
+    pp::require(reloaded.has_value(), "reloaded MainHunter exists");
+    pp::require(reloaded->unlockedEpisode == EpisodeRank{1, 2}, "episode unlocked to 1.2");
+    pp::require(reloaded->equippedWeaponId == "TrankProj", "equipped weapon persisted");
+    pp::require(reloaded->equippedEquipmentIds.count("Binoculars") == 1u, "equipped gear persisted");
+    pp::require(reloaded->trophies.size() == 1u && reloaded->credits == 700, "trophy & credits persisted");
+    pp::require(store.loadEpisodeMarker("MainHunter", 1, 2).has_value(), "ep12.dat written");
+    pp::require(ctrl.buildCurrentView().screenId == ScreenId::PostHuntSummary, "current view is PostHuntSummary");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -645,6 +763,7 @@ int main(int argc, char** argv) {
         testProfileAdapterAndTrophyRoom();
         testDinopediaSynthetic();
         testProgressionTrophySortingAndScreenModels();
+        testMenuControllerAndSettings();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

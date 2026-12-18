@@ -4,12 +4,13 @@ Lane: `lane/native-menus-saves`
 Workspace: `H:\PP-lanes\native-menus-saves`
 
 ## Owned Files
-- `Native/profile/sandbox_io.hpp` — strictly sandboxed filesystem root (`SandboxRoot`), component/episode basename validators, atomic text file writer, script writers (`serializeSaveScript`, `upsertSetRecord`, `upsertSetInt`, `getLastSetValue`, `getLastSetInt`), episode marker writer (`serializeEpisodeMarker`), trophy writer (`serializeTrophyObserved`), `GameConfig`, and `SandboxProfileStore`.
-- `Native/profile/profile_adapter.hpp` — adapter wiring `pp::ui::HunterProfileState` / `CareerFlow` <-> `SandboxProfileStore` (`saveProfileState`, `loadProfileState`, `loadLastHunterProfile`, `saveEpisodeProgress`, `finishHuntAndSave`, `toObservedTrophy`).
+- `Native/profile/sandbox_io.hpp` — strictly sandboxed filesystem root (`SandboxRoot`), component/episode basename validators, atomic text file writer, script writers (`serializeSaveScript`, `upsertSetRecord`, `upsertSetInt`, `getLastSetValue`, `getLastSetInt`), episode marker writer (`serializeEpisodeMarker`), trophy writer (`serializeTrophyObserved`), `GameConfig` (all verified cvars: `last_hunter`, `cl_hud`, `cl_ammostring`, `cl_huddepth`, `cl_showwind`, `cl_scopeindex`, `cl_fov`, `game_autoreload`), and `SandboxProfileStore`.
+- `Native/profile/profile_adapter.hpp` — adapter wiring `pp::ui::HunterProfileState` / `CareerFlow` <-> `SandboxProfileStore` (`saveProfileState`, `loadProfileState`, `loadLastHunterProfile`, `saveEpisodeProgress`, `finishHuntAndSave`, `toObservedTrophy`, `toSettingsSnapshot`, `applySettingsSnapshot`).
 - `Native/ui/career_flow.hpp` — screen/career flow state machine (`CareerFlow`), `CareerCatalog` (constructed from `Missions.sss`, `Projectiles.sss`, `Equip.sss`, and optional `Dino.cat`), `HunterProfileState`, `EpisodeRank` progression (`advance`, `unlockEpisode`, `unlockNextEpisode`, `availableContracts`, gated `selectContract`), store purchase/episode gating, loadout equip/unequip, `HuntBriefingData`, `PostHuntOutcome`, and Trophy Room records.
 - `Native/ui/trophy_room.hpp` — Trophy Room display & sign metadata (`TrophyRoomSign`, `TrophyRoomGallery`, `TrophySortOrder`) with `ssm:trophy_sign_` asset keys, `Trophy-` actor names, per-species personal best tracking, `sortedSigns`, `personalBests`, and `filter`.
 - `Native/ui/dinopedia.hpp` — Dinopedia species card builder (`StatRange8`, `DinopediaCard`, `DinopediaCatalog`) parsing `Dinosaurs.sss` with `object Name:Parent` inheritance.
-- `Native/ui/screen_models.hpp` — renderer-agnostic screen view-model layer (`ScreenAction`, `ScreenRow`, `ScreenViewModel`) for `MainMenu`, `ProfileSelect`, `ContractSelect`, `LoadoutStore`, `HuntBriefing`, `PostHuntSummary`, `TrophyRoom`, and `Dinopedia`.
+- `Native/ui/screen_models.hpp` — renderer-agnostic screen view-model layer (`ScreenAction`, `ScreenRow`, `ScreenViewModel`, `SettingsSnapshot`) for `MainMenu`, `ProfileSelect`, `ContractSelect`, `LoadoutStore`, `HuntBriefing`, `PostHuntSummary`, `TrophyRoom`, `Dinopedia`, and `Settings`.
+- `Native/ui/menu_controller.hpp` — stateful action dispatcher (`MenuController`) wiring `ScreenAction` ids into `CareerFlow` + `SandboxProfileStore`, including two-step hunter delete confirmation (`deletehunterconfirm` / `screens.scr:confirmdeletehunter`), episode-gated contract selection, purchase/equip persistence, hunt completion saving, and settings load/save.
 - `Native/tests/menus_saves_tests.cpp` — `menus_saves_synthetic` and `menus_saves_corpus` test suite.
 - `Native/CMakeLists.txt` — minimal append registering `PreyMenusSavesTests`, `menus_saves_synthetic`, and `menus_saves_corpus`.
 
@@ -27,6 +28,7 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - `0x005F65A8` / `0x005FC5C0` / `0x005FC708` — `.?AVSTrophyRoomSign@@` / `.?AVTrophyMaker@Trophy@@` / `STrophyRoomSign.cpp`
 - `0x005EE348` / `0x005FC6C4` / `0x005F7BF0` — `dinopedia_screen` / `screens.scr:dinopedia` / `.?AVSLayoutDinopedia@@` (`ScreenId::Dinopedia` / `DinopediaCatalog`)
 - `0x005EE338` / `0x005F04D4` — `credit_screen` / `screens.scr:credits` (`ScreenId::Credits`)
+- `0x005F11EC` / `0x005F1200` — `deletehunterconfirm` / `layout h create_hunter screens.scr:confirmdeletehunter` (`MenuController` two-step delete confirmation)
 - `0x005F4EA0` — `last_hunter` (`config.cfg`)
 - `0x005EEBE8` — `game_autoreload` (`config.cfg`)
 - `0x005EECFC` / `0x005EED28` / `0x005EED4C` / `0x005EEE04` / `0x005EEE38` / `0x005EEE5C` — `cl_hud`, `cl_ammostring`, `cl_huddepth`, `cl_showwind`, `cl_scopeindex`, `cl_fov`
@@ -47,6 +49,6 @@ Source: `original-1.0.0.1.bin` (`SHA-256 4FE6AEB880F424BA67B0A06DFE65E13BC359B21
 - Exact starting credits value for a newly created hunter profile.
 
 ## Verification
-- Build `5021` / `5023`: `PreyMenusSavesTests.exe` and all targets built cleanly. (Note: `Run-MenusSaves.ps1` reports empty `$exit` on PowerShell 5.1 exit path even on clean success; `.out` logs inspected directly.)
-- Filtered CTest run `5022` (`-Filter menus_saves`): `menus_saves_corpus` passed; `menus_saves_synthetic` failed on missing `transitionTo(ScreenId::ContractSelect)` in new test (fixed and rebuilt in `5023`).
-- Full CTest run `5024`: **73/73 C++ tests passed** (`menus_saves_synthetic` and `menus_saves_corpus` passed). 8/81 Python oracle tests failed due to missing `pefile`/`capstone` in Python 3.12 (`29, 30, 31, 33, 35, 37, 39, 40`).
+- Build `5031` / `5032` / `5034`: `PreyMenusSavesTests.exe` and all targets built cleanly after fixing missing `ScopedTempDir` / parent `object Mission` in the new test.
+- Filtered CTest run `5033` (`-Filter menus_saves`): `menus_saves_corpus` passed; `menus_saves_synthetic` failed on missing `object Mission` parent in new test (fixed in `5034`).
+- Full CTest run `5035`: **73/73 C++ tests passed** (`menus_saves_synthetic` and `menus_saves_corpus` passed). 8/81 Python oracle tests failed due to missing `pefile`/`capstone` in Python 3.12 (`29, 30, 31, 33, 35, 37, 39, 40`).
