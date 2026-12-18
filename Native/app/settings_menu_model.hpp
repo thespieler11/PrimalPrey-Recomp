@@ -365,4 +365,133 @@ private:
     AppSettings working_{};
 };
 
+struct SettingsDiffEntry {
+    std::string key;
+    std::string fromValue;
+    std::string toValue;
+};
+
+namespace settings_diff_detail {
+
+inline std::string fmtBool(bool v) {
+    return v ? "true" : "false";
+}
+
+inline std::string fmtFloat(float v) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(4) << v;
+    std::string s = oss.str();
+    while (s.size() > 1 && s.back() == '0' && s[s.size() - 2] != '.') {
+        s.pop_back();
+    }
+    return s;
+}
+
+inline std::string fmtBinding(const ActionBinding& b) {
+    std::string out = appKeyName(b.primaryKey);
+    out.push_back(',');
+    out += appKeyName(b.secondaryKey);
+    out.push_back(',');
+    out += appMouseBtnName(b.mouse);
+    out.push_back(',');
+    out += appPadBtnName(b.pad);
+    return out;
+}
+
+} // namespace settings_diff_detail
+
+// Collects only changed display, sensitivity, and binding entries between
+// committed() and working() so confirmation dialogs can preview unsaved edits.
+inline std::vector<SettingsDiffEntry> collectSettingsDiff(const SettingsMenuModel& model) {
+    std::vector<SettingsDiffEntry> out;
+    const AppSettings& c = model.committed();
+    const AppSettings& w = model.working();
+
+    auto push = [&](std::string key, std::string fromVal, std::string toVal) {
+        out.push_back(SettingsDiffEntry{std::move(key), std::move(fromVal), std::move(toVal)});
+    };
+
+    // Display
+    if (c.display.mode != w.display.mode) {
+        push("display.mode", displayModeName(c.display.mode), displayModeName(w.display.mode));
+    }
+    if (c.display.width != w.display.width) {
+        push("display.width", std::to_string(c.display.width), std::to_string(w.display.width));
+    }
+    if (c.display.height != w.display.height) {
+        push("display.height", std::to_string(c.display.height), std::to_string(w.display.height));
+    }
+    if (c.display.refreshHz != w.display.refreshHz) {
+        push("display.refresh_hz", std::to_string(c.display.refreshHz), std::to_string(w.display.refreshHz));
+    }
+    if (c.display.vsync != w.display.vsync) {
+        push("display.vsync", settings_diff_detail::fmtBool(c.display.vsync), settings_diff_detail::fmtBool(w.display.vsync));
+    }
+    if (!settingsApproxEq(c.display.verticalFovDegrees, w.display.verticalFovDegrees)) {
+        push("display.cl_fov", settings_diff_detail::fmtFloat(c.display.verticalFovDegrees), settings_diff_detail::fmtFloat(w.display.verticalFovDegrees));
+    }
+
+    // Sensitivity & toggles
+    if (!settingsApproxEq(c.sensitivity.mouseYawDegPerCount, w.sensitivity.mouseYawDegPerCount)) {
+        push("input.mouse_yaw", settings_diff_detail::fmtFloat(c.sensitivity.mouseYawDegPerCount), settings_diff_detail::fmtFloat(w.sensitivity.mouseYawDegPerCount));
+    }
+    if (!settingsApproxEq(c.sensitivity.mousePitchDegPerCount, w.sensitivity.mousePitchDegPerCount)) {
+        push("input.mouse_pitch", settings_diff_detail::fmtFloat(c.sensitivity.mousePitchDegPerCount), settings_diff_detail::fmtFloat(w.sensitivity.mousePitchDegPerCount));
+    }
+    if (!settingsApproxEq(c.sensitivity.scopeZoomSensMultiplier, w.sensitivity.scopeZoomSensMultiplier)) {
+        push("input.scope_sens_mult", settings_diff_detail::fmtFloat(c.sensitivity.scopeZoomSensMultiplier), settings_diff_detail::fmtFloat(w.sensitivity.scopeZoomSensMultiplier));
+    }
+    if (c.sensitivity.invertMouseY != w.sensitivity.invertMouseY) {
+        push("input.invert_mouse_y", settings_diff_detail::fmtBool(c.sensitivity.invertMouseY), settings_diff_detail::fmtBool(w.sensitivity.invertMouseY));
+    }
+    if (c.sensitivity.invertStickY != w.sensitivity.invertStickY) {
+        push("input.invert_stick_y", settings_diff_detail::fmtBool(c.sensitivity.invertStickY), settings_diff_detail::fmtBool(w.sensitivity.invertStickY));
+    }
+    if (!settingsApproxEq(c.sensitivity.moveDeadzone, w.sensitivity.moveDeadzone)) {
+        push("input.move_deadzone", settings_diff_detail::fmtFloat(c.sensitivity.moveDeadzone), settings_diff_detail::fmtFloat(w.sensitivity.moveDeadzone));
+    }
+    if (!settingsApproxEq(c.sensitivity.lookDeadzone, w.sensitivity.lookDeadzone)) {
+        push("input.look_deadzone", settings_diff_detail::fmtFloat(c.sensitivity.lookDeadzone), settings_diff_detail::fmtFloat(w.sensitivity.lookDeadzone));
+    }
+    if (c.sensitivity.toggleCrouch != w.sensitivity.toggleCrouch) {
+        push("input.toggle_crouch", settings_diff_detail::fmtBool(c.sensitivity.toggleCrouch), settings_diff_detail::fmtBool(w.sensitivity.toggleCrouch));
+    }
+    if (c.sensitivity.toggleSprint != w.sensitivity.toggleSprint) {
+        push("input.toggle_sprint", settings_diff_detail::fmtBool(c.sensitivity.toggleSprint), settings_diff_detail::fmtBool(w.sensitivity.toggleSprint));
+    }
+    if (c.sensitivity.autoReload != w.sensitivity.autoReload) {
+        push("input.game_autoreload", settings_diff_detail::fmtBool(c.sensitivity.autoReload), settings_diff_detail::fmtBool(w.sensitivity.autoReload));
+    }
+
+    // Bindings
+    for (std::size_t i = 0; i < kAppActionCount; ++i) {
+        if (!actionBindingEquals(c.bindings[i], w.bindings[i])) {
+            push(std::string("bind.") + appActionName(static_cast<AppAction>(i)),
+                 settings_diff_detail::fmtBinding(c.bindings[i]),
+                 settings_diff_detail::fmtBinding(w.bindings[i]));
+        }
+    }
+
+    return out;
+}
+
+inline std::string formatSettingsDiff(const SettingsMenuModel& model) {
+    const auto entries = collectSettingsDiff(model);
+    if (entries.empty()) {
+        return {};
+    }
+    std::string out;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i != 0) {
+            out.push_back('\n');
+        }
+        out += entries[i].key;
+        out += ": ";
+        out += entries[i].fromValue;
+        out += " -> ";
+        out += entries[i].toValue;
+    }
+    return out;
+}
+
 } // namespace pp::app

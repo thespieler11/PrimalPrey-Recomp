@@ -10,6 +10,7 @@
 #include "app/menu_nav.hpp"
 #include "app/pause_snapshot.hpp"
 #include "app/settings_menu_model.hpp"
+#include "app/shell_audio_cue_bridge.hpp"
 #include "app/shell_cli_args.hpp"
 #include "app/shell_controller.hpp"
 #include "app/shell_host_entry.hpp"
@@ -563,6 +564,60 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
 
         CHECK(shutdownShellHost(host, false));
         CHECK(host.controller.shell().router().isExiting());
+    }
+
+    // Smoke-test ShellHudViewState + MenuNavigator across every contract in Missions.sss
+    // through MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> TrophySummary.
+    for (std::size_t i = 0; i < catalog.size(); ++i) {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog(catalog);
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        ShellHudViewState view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::MainMenu);
+        CHECK(std::strcmp(view.layoutTag, "screen:mainmenu") == 0);
+        CHECK(!view.menuItems.empty());
+
+        CHECK(driver.controller().selectCatalogContractByIndex(static_cast<int>(i)));
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::ContractBriefing);
+        CHECK(std::strcmp(view.layoutTag, "gameinfo:missiondialog") == 0);
+        CHECK(view.hasActiveBriefing);
+        CHECK(view.briefing.contractId == catalog[i].selection.contractId);
+        CHECK(!view.briefing.title.empty());
+
+        CHECK(driver.controller().activateMenuItemId("start_hunt"));
+        CHECK(driver.beginLoad());
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::Loading);
+        CHECK(std::strcmp(view.layoutTag, "screen:loading_screen") == 0);
+        CHECK(view.loadStatus.active);
+
+        CHECK(driver.completeLoad());
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::LiveHunt);
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::PauseMenu);
+        CHECK(view.hasActivePause);
+
+        pp::HuntSummary summary{};
+        summary.missionId = catalog[i].selection.contractId;
+        summary.missionName = catalog[i].selection.title;
+        summary.mapName = catalog[i].selection.zoneFile;
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        view = buildShellHudViewState(driver);
+        CHECK(view.state == AppState::TrophySummary);
+        CHECK(std::strcmp(view.layoutTag, "gameinfo:trophydialog") == 0);
+        CHECK(view.hasActiveTrophy);
+        CHECK(!view.trophy.missionId.empty());
+        CHECK(!formatShellHudStatusLine(view).empty());
+        (void)noop;
     }
 }
 
@@ -2326,6 +2381,103 @@ void testHighRefreshBudgetTelemetryAndHostRecovery() {
     }
 }
 
+void testAudioCueBridgeAndSettingsDiff() {
+    using namespace pp::app;
+
+    // Settings diff: clean model produces empty diff.
+    SettingsMenuModel model;
+    CHECK(collectSettingsDiff(model).empty());
+    CHECK(formatSettingsDiff(model).empty());
+
+    // Modify display, sensitivity, and binding entries -> diff lists only changed keys.
+    model.setResolution(1920, 1080);
+    model.setVsync(false);
+    model.setVerticalFovDegrees(78.0f);
+    model.setInvertMouseY(true);
+    model.setAutoReload(false);
+    model.rebindKey(AppAction::Reload, AppKey::F, false);
+    const auto diff = collectSettingsDiff(model);
+    CHECK(diff.size() >= 6);
+    const std::string diffText = formatSettingsDiff(model);
+    CHECK(diffText.find("display.cl_fov:") != std::string::npos);
+    CHECK(diffText.find("display.vsync:") != std::string::npos);
+    CHECK(diffText.find("input.invert_mouse_y:") != std::string::npos);
+    CHECK(diffText.find("input.game_autoreload:") != std::string::npos);
+    CHECK(diffText.find("bind.Reload:") != std::string::npos);
+    CHECK(diffText.find("display.refresh_hz:") == std::string::npos);
+
+    // Revert clears diff.
+    model.revert();
+    CHECK(collectSettingsDiff(model).empty());
+    CHECK(formatSettingsDiff(model).empty());
+
+    // ShellAudioCueTracker: menu move, settings open/close, state transitions, load stages.
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "cue_test";
+    entry.selection.title = "Cue Test";
+    entry.selection.zoneFile = "cue.zon";
+    driver.controller().setCatalog({entry});
+
+    ShellAudioCueTracker tracker;
+    tracker.reset(driver);
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    auto hasCue = [](const std::vector<ShellAudioCueEvent>& events, ShellAudioCueId id) {
+        for (const auto& ev : events) {
+            if (ev.id == id) return true;
+        }
+        return false;
+    };
+
+    // Menu move (Down arrow on MainMenu).
+    RawFrameInput down{};
+    down.setKey(AppKey::Down, true);
+    auto step = driver.advanceFrame(1.0 / 60.0, down, noop);
+    auto cues = tracker.collect(driver, step);
+    CHECK(hasCue(cues, ShellAudioCueId::MenuMove));
+
+    // Open settings overlay.
+    CHECK(driver.openSettings());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collect(driver, step);
+    CHECK(hasCue(cues, ShellAudioCueId::SettingsOpened));
+
+    // Close settings overlay via Escape.
+    RawFrameInput esc{};
+    esc.setKey(AppKey::Escape, true);
+    step = driver.advanceFrame(1.0 / 60.0, esc, noop);
+    cues = tracker.collect(driver, step);
+    CHECK(hasCue(cues, ShellAudioCueId::SettingsClosed));
+
+    // Transition MainMenu -> ContractBriefing -> Loading -> LiveHunt.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collect(driver, step);
+    CHECK(hasCue(cues, ShellAudioCueId::StateEnterBriefing));
+
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.beginLoad());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collect(driver, step);
+    CHECK(hasCue(cues, ShellAudioCueId::StateEnterLoading));
+    CHECK(hasCue(cues, ShellAudioCueId::LoadStageAdvanced));
+
+    CHECK(driver.completeLoad());
+    step = driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    cues = tracker.collect(driver, step);
+    CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+    CHECK(hasCue(cues, ShellAudioCueId::LoadCompleted));
+
+    // Direct helper cues and cue names.
+    const auto applied = ShellAudioCueTracker::makeSettingsAppliedCue(AppState::MainMenu, "ok");
+    CHECK(applied.id == ShellAudioCueId::SettingsApplied);
+    CHECK(std::strcmp(shellAudioCueName(applied.id), "SettingsApplied") == 0);
+    const auto reverted = ShellAudioCueTracker::makeSettingsRevertedCue(AppState::MainMenu, "cancel");
+    CHECK(reverted.id == ShellAudioCueId::SettingsReverted);
+    CHECK(std::strcmp(shellAudioCueName(reverted.id), "SettingsReverted") == 0);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2352,6 +2504,7 @@ int main(int argc, char** argv) {
             testShellSessionDriverAndWin32HostSmoke();
             testRebindConflictReportAndHudBridge();
             testHighRefreshBudgetTelemetryAndHostRecovery();
+            testAudioCueBridgeAndSettingsDiff();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

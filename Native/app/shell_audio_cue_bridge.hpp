@@ -1,0 +1,218 @@
+#pragma once
+
+#include "app/shell_session_driver.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pp::app {
+
+// Thin, audio-agnostic cue event bridge for audio layers (e.g. Native/audio/*).
+// Maps M5 shell state transitions, menu navigation/confirm/cancel edges,
+// settings apply/revert, and loading stage/failure events into structured cues
+// without coupling to any audio backend or Win32 headers.
+
+enum class ShellAudioCueId : std::uint8_t {
+    None = 0,
+    MenuMove = 1,
+    MenuConfirm = 2,
+    MenuCancel = 3,
+    StateEnterMainMenu = 4,
+    StateEnterBriefing = 5,
+    StateEnterLoading = 6,
+    StateEnterLiveHunt = 7,
+    StateEnterPauseMenu = 8,
+    StateEnterTrophySummary = 9,
+    StateEnterExiting = 10,
+    SettingsOpened = 11,
+    SettingsClosed = 12,
+    SettingsApplied = 13,
+    SettingsReverted = 14,
+    LoadStageAdvanced = 15,
+    LoadCompleted = 16,
+    LoadFailed = 17,
+};
+
+inline const char* shellAudioCueName(ShellAudioCueId id) noexcept {
+    switch (id) {
+        case ShellAudioCueId::None: return "None";
+        case ShellAudioCueId::MenuMove: return "MenuMove";
+        case ShellAudioCueId::MenuConfirm: return "MenuConfirm";
+        case ShellAudioCueId::MenuCancel: return "MenuCancel";
+        case ShellAudioCueId::StateEnterMainMenu: return "StateEnterMainMenu";
+        case ShellAudioCueId::StateEnterBriefing: return "StateEnterBriefing";
+        case ShellAudioCueId::StateEnterLoading: return "StateEnterLoading";
+        case ShellAudioCueId::StateEnterLiveHunt: return "StateEnterLiveHunt";
+        case ShellAudioCueId::StateEnterPauseMenu: return "StateEnterPauseMenu";
+        case ShellAudioCueId::StateEnterTrophySummary: return "StateEnterTrophySummary";
+        case ShellAudioCueId::StateEnterExiting: return "StateEnterExiting";
+        case ShellAudioCueId::SettingsOpened: return "SettingsOpened";
+        case ShellAudioCueId::SettingsClosed: return "SettingsClosed";
+        case ShellAudioCueId::SettingsApplied: return "SettingsApplied";
+        case ShellAudioCueId::SettingsReverted: return "SettingsReverted";
+        case ShellAudioCueId::LoadStageAdvanced: return "LoadStageAdvanced";
+        case ShellAudioCueId::LoadCompleted: return "LoadCompleted";
+        case ShellAudioCueId::LoadFailed: return "LoadFailed";
+    }
+    return "None";
+}
+
+inline ShellAudioCueId audioCueForEnteringState(AppState state) noexcept {
+    switch (state) {
+        case AppState::MainMenu: return ShellAudioCueId::StateEnterMainMenu;
+        case AppState::ContractBriefing: return ShellAudioCueId::StateEnterBriefing;
+        case AppState::Loading: return ShellAudioCueId::StateEnterLoading;
+        case AppState::LiveHunt: return ShellAudioCueId::StateEnterLiveHunt;
+        case AppState::PauseMenu: return ShellAudioCueId::StateEnterPauseMenu;
+        case AppState::TrophySummary: return ShellAudioCueId::StateEnterTrophySummary;
+        case AppState::Exiting: return ShellAudioCueId::StateEnterExiting;
+    }
+    return ShellAudioCueId::None;
+}
+
+struct ShellAudioCueEvent {
+    ShellAudioCueId id = ShellAudioCueId::None;
+    AppState state = AppState::MainMenu;
+    LoadStage loadStage = LoadStage::Idle;
+    std::string detail;
+};
+
+struct ShellAudioCueTracker {
+    AppState lastState = AppState::MainMenu;
+    bool lastSettingsOpen = false;
+    int lastSelectedMenuIndex = -1;
+    LoadStage lastLoadStage = LoadStage::Idle;
+    bool initialized = false;
+
+    void reset(const ShellSessionDriver& driver) noexcept {
+        lastState = driver.controller().shell().router().state();
+        lastSettingsOpen = driver.controller().isSettingsOpen();
+        lastSelectedMenuIndex = driver.controller().menu().selectedIndex();
+        lastLoadStage = driver.loader().stage();
+        initialized = true;
+    }
+
+    // Collects audio cues from a completed ShellSessionStepReport and current driver state.
+    std::vector<ShellAudioCueEvent> collect(const ShellSessionDriver& driver,
+                                            const ShellSessionStepReport& step) {
+        std::vector<ShellAudioCueEvent> events;
+        if (!initialized) {
+            reset(driver);
+            return events;
+        }
+
+        const AppState curState = driver.controller().shell().router().state();
+        const bool curSettingsOpen = driver.controller().isSettingsOpen();
+        const int curSelectedIndex = driver.controller().menu().selectedIndex();
+        const LoadStage curLoadStage = driver.loader().stage();
+
+        // Menu navigation edges.
+        if (curState == lastState &&
+            curSettingsOpen == lastSettingsOpen &&
+            curSelectedIndex != lastSelectedMenuIndex &&
+            curSelectedIndex >= 0) {
+            events.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::MenuMove,
+                curState,
+                curLoadStage,
+                {},
+            });
+        }
+        if (!step.controller.activatedItemId.empty()) {
+            events.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::MenuConfirm,
+                curState,
+                curLoadStage,
+                step.controller.activatedItemId,
+            });
+        }
+        if (step.controller.cancelled) {
+            events.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::MenuCancel,
+                curState,
+                curLoadStage,
+                {},
+            });
+        }
+
+        // Settings overlay open/close edges.
+        if (!lastSettingsOpen && curSettingsOpen) {
+            events.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::SettingsOpened,
+                curState,
+                curLoadStage,
+                {},
+            });
+        } else if (lastSettingsOpen && !curSettingsOpen) {
+            events.push_back(ShellAudioCueEvent{
+                ShellAudioCueId::SettingsClosed,
+                curState,
+                curLoadStage,
+                {},
+            });
+        }
+
+        // State transition cue.
+        if (curState != lastState) {
+            events.push_back(ShellAudioCueEvent{
+                audioCueForEnteringState(curState),
+                curState,
+                curLoadStage,
+                appStateName(curState),
+            });
+        }
+
+        // Loading stage/completion/failure transitions.
+        if (curLoadStage != lastLoadStage) {
+            if (curLoadStage == LoadStage::Completed) {
+                events.push_back(ShellAudioCueEvent{
+                    ShellAudioCueId::LoadCompleted,
+                    curState,
+                    curLoadStage,
+                    "Load complete",
+                });
+            } else if (curLoadStage == LoadStage::Failed) {
+                events.push_back(ShellAudioCueEvent{
+                    ShellAudioCueId::LoadFailed,
+                    curState,
+                    curLoadStage,
+                    step.loadStatus.error,
+                });
+            } else if (curLoadStage != LoadStage::Idle) {
+                events.push_back(ShellAudioCueEvent{
+                    ShellAudioCueId::LoadStageAdvanced,
+                    curState,
+                    curLoadStage,
+                    loadStageName(curLoadStage),
+                });
+            }
+        }
+
+        lastState = curState;
+        lastSettingsOpen = curSettingsOpen;
+        lastSelectedMenuIndex = curSelectedIndex;
+        lastLoadStage = curLoadStage;
+        return events;
+    }
+
+    static ShellAudioCueEvent makeSettingsAppliedCue(AppState state, std::string detail = {}) {
+        return ShellAudioCueEvent{
+            ShellAudioCueId::SettingsApplied,
+            state,
+            LoadStage::Idle,
+            std::move(detail),
+        };
+    }
+
+    static ShellAudioCueEvent makeSettingsRevertedCue(AppState state, std::string detail = {}) {
+        return ShellAudioCueEvent{
+            ShellAudioCueId::SettingsReverted,
+            state,
+            LoadStage::Idle,
+            std::move(detail),
+        };
+    }
+};
+
+} // namespace pp::app
