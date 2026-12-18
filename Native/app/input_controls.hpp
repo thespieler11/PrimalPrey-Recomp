@@ -18,6 +18,15 @@ namespace pp::app {
 //   - 0x005EF57C: "crouch"
 //   - 0x005EF620: "reload"
 //   - 0x005F2EEC: "Sprint"
+//   - 0x005F7348: "Fire Weapon"
+//   - 0x005F7354: "Reload Weapon" (0x005F7450: "reload")
+//   - 0x005F7364: "Next Weapon"
+//   - 0x005F7398: "Walk Forward"
+//   - 0x005F73A8: "Walk Backwards"
+//   - 0x005F73B8: "Walk Left"
+//   - 0x005F73C4: "Walk Right"
+//   - 0x005F73D0: "Crouch" (0x005F7494: "crouch")
+//   - 0x005F742C: "Mission Re-Cap" (0x005F7514: "showmission")
 
 enum class AppAction : std::uint8_t {
     MoveForward = 0,

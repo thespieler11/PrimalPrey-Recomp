@@ -253,10 +253,21 @@ public:
             edgeTracker_.reset();
         }
 
+        // When the settings overlay is open on PauseMenu, keep Pause/Escape from
+        // toggling straight back to LiveHunt so MenuNav can close the overlay instead.
+        RawFrameInput shellInput = rawInput;
+        if (stateBefore == AppState::PauseMenu && settingsOpen_) {
+            const ActionBinding& pauseBind = shell_.controls().bindings().get(AppAction::Pause);
+            shellInput.setKey(pauseBind.primaryKey, false);
+            shellInput.setKey(pauseBind.secondaryKey, false);
+            shellInput.setMouse(pauseBind.mouse, false);
+            shellInput.setPad(pauseBind.pad, false);
+        }
+
         // Advance simulation/controls/pause toggle first.
         report.frame = shell_.advanceFrame(
             rawFrameDtSeconds,
-            rawInput,
+            shellInput,
             [&](double fixedDt, const FrameInputSnapshot& input) {
                 elapsedHuntSeconds_ += fixedDt;
                 onFixedStep(fixedDt, input);
@@ -341,6 +352,10 @@ private:
             return;
         }
         if (state == AppState::PauseMenu) {
+            if (settingsOpen_) {
+                settingsOpen_ = false;
+                return;
+            }
             activateMenuItemId("resume");
             return;
         }

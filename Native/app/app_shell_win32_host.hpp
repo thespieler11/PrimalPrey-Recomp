@@ -288,6 +288,16 @@ public:
         return hostSession_.startup.startupSummary + " || " + overlay;
     }
 
+    // Formats rolling frame-budget stats together with per-state breakdown
+    // for easy post-hunt logging or shutdown dumps.
+    std::string formatBudgetSummary() const {
+        if (budgetStats_.pacedFrames == 0) {
+            return "budget=off";
+        }
+        return formatWin32FrameBudgetStats(budgetStats_) + " [" +
+               formatWin32StateBudgetBreakdown(budgetStats_) + "]";
+    }
+
     // Combines formatWin32HostFrameReport(report), rolling frame-budget stats,
     // and formatFrameStatusSnapshot() into a concise single-line log entry.
     std::string formatFrameDiagnostics(

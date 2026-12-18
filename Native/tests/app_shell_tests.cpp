@@ -3843,6 +3843,83 @@ void testRollingBudgetBreakdownAndHudPendingDiff() {
     }
 }
 
+void testHostBudgetSummaryAndPauseEscapeRevert() {
+    using namespace pp::app;
+
+    // 1. AppShellWin32Host::formatBudgetSummary() reports "budget=off" before paced frames
+    //    and combines rolling budget stats with per-state breakdown afterwards.
+    {
+        AppShellWin32Host host;
+        CHECK(host.formatBudgetSummary() == "budget=off");
+
+        const char* argv[] = {"app_shell_test", "--refresh", "120", "--no-vsync"};
+        const auto start = host.startup(4, argv);
+        CHECK(start.ok && !start.exitEarly);
+
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "budget_sum_01";
+        entry.selection.title = "Budget Summary Hunt";
+        entry.selection.zoneFile = "sum.zon";
+        host.driver().controller().setCatalog({entry});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const auto repOk = host.stepFrame(1.0 / 120.0, 0.004, noop);
+        CHECK(!repOk.pace.overBudget);
+        const auto repOver = host.stepFrame(1.0 / 120.0, 0.012, noop);
+        CHECK(repOver.pace.overBudget);
+
+        const std::string summary = host.formatBudgetSummary();
+        CHECK(summary.find("budget=1/2(") != std::string::npos);
+        CHECK(summary.find("p95=") != std::string::npos);
+        CHECK(summary.find("[LiveHunt=1/2(max=12.00ms)]") != std::string::npos);
+
+        host.resetBudgetStats();
+        CHECK(host.formatBudgetSummary() == "budget=off");
+    }
+
+    // 2. Dirty settings edits opened from PauseMenu auto-revert cleanly on Escape/cancel.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "pause_revert_01";
+        entry.selection.title = "Pause Revert Hunt";
+        entry.selection.zoneFile = "revert.zon";
+        driver.controller().setCatalog({entry});
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        const float origFov = driver.controller().shell().display().verticalFovDegrees;
+        const float origSens = driver.controller().shell().controls().settings().mouseYawDegPerCount;
+
+        CHECK(driver.openSettings());
+        CHECK(driver.controller().isSettingsOpen());
+        driver.settingsModel().setVerticalFovDegrees(origFov + 20.0f);
+        driver.settingsModel().setMouseSensitivity(origSens * 2.0f, origSens * 2.0f);
+        CHECK(driver.settingsModel().isDirty());
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        RawFrameInput escDown{};
+        escDown.setKey(AppKey::Escape, true);
+        const auto step = driver.advanceFrame(1.0 / 60.0, escDown, noop);
+
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(step.settingsSynced);
+        CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, origFov, 1e-4));
+        CHECK(approxEq(driver.controller().shell().controls().settings().mouseYawDegPerCount, origSens, 1e-5));
+        CHECK(approxEq(driver.settingsModel().working().display.verticalFovDegrees, origFov, 1e-4));
+        CHECK(approxEq(driver.settingsModel().working().sensitivity.mouseYawDegPerCount, origSens, 1e-5));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3879,6 +3956,7 @@ int main(int argc, char** argv) {
             testFrameDiagnosticsAndSanitizationBoundaries();
             testBudgetStatsCompactDiffAndCombinedWin32Messages();
             testRollingBudgetBreakdownAndHudPendingDiff();
+            testHostBudgetSummaryAndPauseEscapeRevert();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

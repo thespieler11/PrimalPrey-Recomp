@@ -9,9 +9,10 @@ namespace pp::app {
 // Display mode, aspect ratio, FOV, borderless-window config, and fixed-timestep
 // high-refresh (60/120/144/240 Hz safe) simulation clock.
 //
-// Original binary string references (_local_disasm/strings_gameplay.txt):
+// Original binary references (_local_disasm/strings_gameplay.txt, floats_and_tables.txt):
 //   - 0x005EEE5C: "cl_fov"
 //   - 0x005EE790: "[SAppLayoutItemRender::Render] Changing ViewPort... Rect: %d %d %d %d : FOV: %.1f OldWFOV: %.1f Near: %.1f Far: %.1f"
+//   - 0x005FCE08 / 0x005FCE0C: f32 0.5773502 = tan(30 deg) (60 deg FOV half-angle tangent)
 
 enum class DisplayMode : std::uint8_t {
     Windowed = 0,
