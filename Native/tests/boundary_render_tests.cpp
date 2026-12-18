@@ -21,6 +21,7 @@
 #include "core/camera.hpp"
 #include "core/scene.hpp"
 #include "renderer/d3d11.hpp"
+#include "renderer/field_reticle.hpp"
 #include "renderer/fly_window.hpp"
 #define PP_EXTERNAL_IMAGES_CPU_ONLY 1
 #include "renderer/placed_models.hpp"
@@ -11436,6 +11437,46 @@ void testAnimatedTriangleWarpMotionAndRewind(WarpHarness& harness) {
     }
 }
 
+void testFieldScreenFlashBatchAndTimer() {
+    pp::d3d11::FieldScreenFlashTimer timer;
+    BR_REQUIRE(!timer.active());
+    BR_REQUIRE(timer.params().alpha == 0.f);
+
+    // SPlayer::vtable[37] (0x004B669C) constants: arg0=1.125f, rgba=(1,0,0,0.8f)
+    timer.trigger(1.125f, 1.0f, 0.0f, 0.0f, 0.8f);
+    BR_REQUIRE(timer.active());
+    const pp::d3d11::FieldScreenFlashParams initial = timer.params();
+    BR_REQUIRE(std::fabs(initial.r - 1.0f) < 1e-5f);
+    BR_REQUIRE(std::fabs(initial.g - 0.0f) < 1e-5f);
+    BR_REQUIRE(std::fabs(initial.b - 0.0f) < 1e-5f);
+    BR_REQUIRE(std::fabs(initial.alpha - 0.8f) < 1e-5f);
+
+    pp::Viewport vp{0.f, 0.f, 640.f, 360.f};
+    pp::DrawBatch batch{};
+    BR_REQUIRE(pp::d3d11::buildFieldScreenFlashBatch(vp, initial, batch));
+    BR_REQUIRE(batch.vertices.size() == 4u && batch.indices.size() == 6u);
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::Disabled);
+    BR_REQUIRE(batch.state.alpha == pp::AlphaMode::AlphaBlend);
+    BR_REQUIRE(!batch.fog.enabled);
+    BR_REQUIRE(batch.vertices[0].color[0] == 255u && batch.vertices[0].color[1] == 0u &&
+               batch.vertices[0].color[2] == 0u && batch.vertices[0].alpha == 204u);
+
+    timer.advance(0.5625f);
+    BR_REQUIRE(timer.active());
+    BR_REQUIRE(std::fabs(timer.params().alpha - 0.4f) < 1e-4f);
+
+    timer.advance(0.5625f);
+    BR_REQUIRE(!timer.active());
+    BR_REQUIRE(timer.params().alpha == 0.f);
+
+    pp::DrawBatch emptyBatch{};
+    BR_REQUIRE(pp::d3d11::buildFieldScreenFlashBatch(vp, timer.params(), emptyBatch));
+    BR_REQUIRE(emptyBatch.indices.empty());
+
+    timer.trigger(0.f, 1.f, 0.f, 0.f, 0.8f);
+    BR_REQUIRE(!timer.active());
+}
+
 } // namespace
 
 int main() {
@@ -11511,6 +11552,7 @@ int main() {
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
+        {"testFieldScreenFlashBatchAndTimer", &testFieldScreenFlashBatchAndTimer},
     };
     constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
     constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);

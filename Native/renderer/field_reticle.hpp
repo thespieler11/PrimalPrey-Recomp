@@ -527,6 +527,160 @@ inline bool buildFieldReticleBatch(const pp::Viewport& viewport,
     }
 }
 
+// Full-screen alpha-blended color flash parameters (e.g. SPlayer::vtable[37] hurt flash:
+// 0x004B669C pushes arg0=1.125f, r=1.0f, g=0.0f, b=0.0f, alpha=0.8f at 0x004B6754..0x004B6762).
+struct FieldScreenFlashParams {
+    bool enabled = true;
+    float r = 1.f;
+    float g = 0.f;
+    float b = 0.f;
+    float alpha = 0.f; // [0, 1]; 0 skips drawing.
+};
+
+inline bool isValidFieldScreenFlashParams(const FieldScreenFlashParams& p) noexcept {
+    auto inUnit = [](float v) noexcept {
+        return std::isfinite(v) && v >= 0.f && v <= 1.f;
+    };
+    return inUnit(p.r) && inUnit(p.g) && inUnit(p.b) && inUnit(p.alpha);
+}
+
+// Lightweight decay tracker for full-screen color flashes.
+// Note: 0x0047094F / 0x00408DB0 callee decay curve is pending disassembly; linear fade over
+// durationSeconds (arg0) is used as a clean placeholder.
+class FieldScreenFlashTimer {
+public:
+    void trigger(float durationSeconds,
+                 float r,
+                 float g,
+                 float b,
+                 float alpha) noexcept {
+        if (!std::isfinite(durationSeconds) || !(durationSeconds > 0.f) ||
+            !std::isfinite(alpha) || !(alpha > 0.f) ||
+            !std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b)) {
+            reset();
+            return;
+        }
+        auto clamp01 = [](float v) noexcept {
+            return (v < 0.f) ? 0.f : ((v > 1.f) ? 1.f : v);
+        };
+        active_ = true;
+        elapsedSeconds_ = 0.f;
+        durationSeconds_ = durationSeconds;
+        r_ = clamp01(r);
+        g_ = clamp01(g);
+        b_ = clamp01(b);
+        peakAlpha_ = clamp01(alpha);
+    }
+
+    void advance(float dtSeconds) noexcept {
+        if (!active_ || !std::isfinite(dtSeconds) || !(dtSeconds > 0.f)) {
+            return;
+        }
+        elapsedSeconds_ += dtSeconds;
+        if (!std::isfinite(elapsedSeconds_) || elapsedSeconds_ >= durationSeconds_) {
+            reset();
+        }
+    }
+
+    void reset() noexcept {
+        active_ = false;
+        elapsedSeconds_ = 0.f;
+        durationSeconds_ = 0.f;
+        r_ = 1.f;
+        g_ = 0.f;
+        b_ = 0.f;
+        peakAlpha_ = 0.f;
+    }
+
+    bool active() const noexcept { return active_; }
+
+    FieldScreenFlashParams params() const noexcept {
+        FieldScreenFlashParams out{};
+        out.r = r_;
+        out.g = g_;
+        out.b = b_;
+        if (!active_ || !(durationSeconds_ > 0.f)) {
+            out.alpha = 0.f;
+            return out;
+        }
+        const float remaining = 1.f - (elapsedSeconds_ / durationSeconds_);
+        const float clamped = (remaining < 0.f) ? 0.f : ((remaining > 1.f) ? 1.f : remaining);
+        out.alpha = peakAlpha_ * clamped;
+        return out;
+    }
+
+private:
+    bool active_ = false;
+    float elapsedSeconds_ = 0.f;
+    float durationSeconds_ = 0.f;
+    float r_ = 1.f;
+    float g_ = 0.f;
+    float b_ = 0.f;
+    float peakAlpha_ = 0.f;
+};
+
+// Builds a single fullscreen NDC quad batch with DepthMode::Disabled and fog off.
+inline bool buildFieldScreenFlashBatch(const pp::Viewport& viewport,
+                                       const FieldScreenFlashParams& params,
+                                       pp::DrawBatch& outBatch) noexcept {
+    outBatch.vertices.clear();
+    outBatch.indices.clear();
+    outBatch.sourceFaceIndices.clear();
+
+    if (!field_reticle_detail::isValidReticleViewport(viewport) ||
+        !isValidFieldScreenFlashParams(params)) {
+        return false;
+    }
+
+    try {
+        outBatch.source = pp::BatchSourceKind::Custom;
+        outBatch.layerOrdinal = 0u;
+        outBatch.materialGroup = 0u;
+        outBatch.world = field_reticle_detail::makeIdentityMatrix();
+        outBatch.viewProjection = field_reticle_detail::makeIdentityMatrix();
+        outBatch.fog = pp::FogParams{};
+
+        pp::DrawState state{};
+        state.addressU = pp::AddressMode::Clamp;
+        state.addressV = pp::AddressMode::Clamp;
+        state.filter = pp::FilterMode::Point;
+        state.alpha = pp::AlphaMode::AlphaBlend;
+        state.alphaReference = 0.5f;
+        state.depth = pp::DepthMode::Disabled;
+        state.cull = pp::CullMode::None;
+        state.frontCounterClockwise = false;
+        state.colorOrder = pp::ColorChannelOrder::Rgb;
+        state.vertexColor = pp::VertexColorMode::ModulateRgba;
+        outBatch.state = state;
+        outBatch.texture = pp::TextureRef{0xFFFFFFFFu, true, "field_screen_flash_white"};
+
+        if (!params.enabled || !(params.alpha > 0.f)) {
+            return true;
+        }
+
+        const auto toByte = [](float v) noexcept -> std::uint8_t {
+            const float c = (v < 0.f) ? 0.f : ((v > 1.f) ? 1.f : v);
+            const int rounded = static_cast<int>(std::lround(static_cast<double>(c) * 255.0));
+            return static_cast<std::uint8_t>((rounded < 0) ? 0 : ((rounded > 255) ? 255 : rounded));
+        };
+        const FieldReticleColor color{toByte(params.r), toByte(params.g), toByte(params.b), 255u};
+        const std::uint8_t alpha = toByte(params.alpha);
+        if (alpha == 0u) {
+            return true;
+        }
+
+        const double vpW = static_cast<double>(viewport.width);
+        const double vpH = static_cast<double>(viewport.height);
+        field_reticle_detail::appendRectPx(outBatch, vpW, vpH, 0.0, 0.0, vpW, vpH, color, alpha);
+        return true;
+    } catch (...) {
+        outBatch.vertices.clear();
+        outBatch.indices.clear();
+        outBatch.sourceFaceIndices.clear();
+        return false;
+    }
+}
+
 // Reusable D3D11 overlay helper owning a cached 1x1 white SRV and scratch DrawBatch.
 class FieldReticleOverlay {
 public:
@@ -620,6 +774,30 @@ public:
         return drawFullTargetImpl(submitter, colorTarget, params);
     }
 
+    HRESULT drawScreenFlash(D3D11Renderer& renderer,
+                            const OffscreenPassTarget& target,
+                            const FieldScreenFlashParams& params) noexcept {
+        return drawScreenFlashImpl(renderer, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawScreenFlash(ProductionD3D11Submitter& submitter,
+                            const OffscreenPassTarget& target,
+                            const FieldScreenFlashParams& params) noexcept {
+        return drawScreenFlashImpl(submitter, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawScreenFlash(D3D11Renderer& renderer,
+                            ID3D11RenderTargetView* colorTarget,
+                            const FieldScreenFlashParams& params) noexcept {
+        return drawScreenFlashFullTargetImpl(renderer, colorTarget, params);
+    }
+
+    HRESULT drawScreenFlash(ProductionD3D11Submitter& submitter,
+                            ID3D11RenderTargetView* colorTarget,
+                            const FieldScreenFlashParams& params) noexcept {
+        return drawScreenFlashFullTargetImpl(submitter, colorTarget, params);
+    }
+
 private:
     template <class RendererT>
     HRESULT drawFullTargetImpl(RendererT& renderer,
@@ -633,6 +811,58 @@ private:
             return E_INVALIDARG;
         }
         return drawImpl(renderer, colorTarget, vp, params);
+    }
+
+    template <class RendererT>
+    HRESULT drawScreenFlashFullTargetImpl(RendererT& renderer,
+                                          ID3D11RenderTargetView* colorTarget,
+                                          const FieldScreenFlashParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        pp::Viewport vp{};
+        if (!resolveRenderTargetViewport(colorTarget, vp)) {
+            return E_INVALIDARG;
+        }
+        return drawScreenFlashImpl(renderer, colorTarget, vp, params);
+    }
+
+    template <class RendererT>
+    HRESULT drawScreenFlashImpl(RendererT& renderer,
+                                ID3D11RenderTargetView* colorTarget,
+                                const pp::Viewport& viewport,
+                                const FieldScreenFlashParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!colorTarget || !field_reticle_detail::isValidReticleViewport(viewport) ||
+            !isValidFieldScreenFlashParams(params)) {
+            return E_INVALIDARG;
+        }
+        if (!field_reticle_detail::childBelongsToDevice(colorTarget, device_.get())) {
+            return E_INVALIDARG;
+        }
+        if (!params.enabled || !(params.alpha > 0.f)) {
+            return S_OK;
+        }
+        if (!buildFieldScreenFlashBatch(viewport, params, batchScratch_)) {
+            return E_OUTOFMEMORY;
+        }
+        if (batchScratch_.indices.empty()) {
+            return S_OK;
+        }
+
+        OffscreenPassTarget overlayTarget{};
+        overlayTarget.colorTarget = colorTarget;
+        overlayTarget.depthTarget = nullptr;
+        overlayTarget.viewport = viewport;
+        overlayTarget.boundaryFog = nullptr;
+        overlayTarget.cameraXZ = pp::BoundaryPoint2D{};
+        overlayTarget.farClipGuard = BoundaryFarClipGuard{};
+        overlayTarget.boundaryFogRangePolicy = BoundaryFogRangePolicy::RespectPolicyConstraint;
+
+        return renderer.submitBatch(
+            overlayTarget, batchScratch_, whiteSrv_.get(), BlendMode::Standard);
     }
 
     template <class RendererT>

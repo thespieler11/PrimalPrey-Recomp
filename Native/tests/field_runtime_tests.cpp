@@ -3638,6 +3638,26 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::shouldEnableStasisOwnerFlag(true));
     }
 
+    // 37. FieldBridge collision kind labels and hurtFlash/OOB stats defaults.
+    {
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::None)) == "none");
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::StaticActor)) == "static_actor");
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::TreePixel)) == "tree_pixel");
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::Tree)) == "tree");
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::Terrain)) == "terrain");
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::Water)) == "water");
+        FR_REQUIRE(std::string_view(pp::playerCollisionKindLabel(pp::PlayerCollisionKind::OtherActor)) == "other_actor");
+
+        pp::FieldBridgeStats stats{};
+        FR_REQUIRE(stats.hurtFlashTriggers == 0u);
+        FR_REQUIRE(stats.hurtFlashDrawCalls == 0u);
+        FR_REQUIRE(stats.outOfBoundsMessageEvents == 0u);
+        FR_REQUIRE(stats.lastCollisionKind == pp::PlayerCollisionKind::None);
+        FR_REQUIRE(!stats.outOfBoundsMessageActive);
+        FR_REQUIRE(stats.outOfBoundsMessageDurationMs == 0u);
+        FR_REQUIRE(stats.outOfBoundsMessageKey == nullptr);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

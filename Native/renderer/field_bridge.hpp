@@ -120,11 +120,31 @@ struct FieldBridgeStats {
     float maxAimZoom = 1.0f;
     std::uint64_t reticleDrawCalls = 0u;
     std::uint64_t offscreenReticleChangedPixels = 0u;
+    std::uint64_t hurtFlashTriggers = 0u;
+    std::uint64_t hurtFlashDrawCalls = 0u;
+    std::uint64_t outOfBoundsMessageEvents = 0u;
+    PlayerCollisionKind lastCollisionKind = PlayerCollisionKind::None;
+    bool outOfBoundsMessageActive = false;
+    std::uint32_t outOfBoundsMessageDurationMs = 0u;
+    const char* outOfBoundsMessageKey = nullptr;
     std::size_t actorsMovedCount = 0u;
     double maxActorDisplacementXZ = 0.0;
     double wallElapsedSeconds = 0.0;
     double simulatedElapsedSeconds = 0.0;
 };
+
+inline const char* playerCollisionKindLabel(PlayerCollisionKind kind) noexcept {
+    switch (kind) {
+        case PlayerCollisionKind::None: return "none";
+        case PlayerCollisionKind::StaticActor: return "static_actor";
+        case PlayerCollisionKind::TreePixel: return "tree_pixel";
+        case PlayerCollisionKind::Tree: return "tree";
+        case PlayerCollisionKind::Terrain: return "terrain";
+        case PlayerCollisionKind::Water: return "water";
+        case PlayerCollisionKind::OtherActor: return "other_actor";
+    }
+    return "unknown";
+}
 
 namespace detail {
 namespace field_bridge {
@@ -557,6 +577,32 @@ public:
         const HRESULT hr = reticle_->draw(submitter, target, params);
         if (SUCCEEDED(hr) && params.enabled) {
             ++stats_.reticleDrawCalls;
+        }
+        return hr;
+    }
+
+    d3d11::FieldScreenFlashParams currentHurtFlashParams() const noexcept {
+        d3d11::FieldScreenFlashParams params = hurtFlashTimer_.params();
+        params.enabled = config_.enableReticle && params.enabled;
+        return params;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawHurtFlash(SubmitterT& submitter,
+                          const d3d11::OffscreenPassTarget& target) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldScreenFlashParams params = currentHurtFlashParams();
+        if (!params.enabled || !(params.alpha > 0.f)) {
+            return S_OK;
+        }
+        const HRESULT hr = reticle_->drawScreenFlash(submitter, target, params);
+        if (SUCCEEDED(hr)) {
+            ++stats_.hurtFlashDrawCalls;
         }
         return hr;
     }
@@ -1122,6 +1168,10 @@ public:
            << " reward=" << sum.earnedReward << "/" << sum.maxPossibleReward
            << " reticle_draws=" << stats_.reticleDrawCalls
            << " reticle_offscreen_changed_px=" << stats_.offscreenReticleChangedPixels
+           << " hurt_flash_triggers=" << stats_.hurtFlashTriggers
+           << " hurt_flash_draws=" << stats_.hurtFlashDrawCalls
+           << " oob_events=" << stats_.outOfBoundsMessageEvents
+           << " last_collision=" << playerCollisionKindLabel(stats_.lastCollisionKind)
            << " wall_elapsed_seconds=" << stats_.wallElapsedSeconds
            << " sim_elapsed_seconds=" << stats_.simulatedElapsedSeconds
            << "\n";
@@ -1181,12 +1231,31 @@ private:
         if (std::isfinite(tick.sim.effectiveZoom) && tick.sim.effectiveZoom > stats_.maxAimZoom) {
             stats_.maxAimZoom = tick.sim.effectiveZoom;
         }
+        stats_.lastCollisionKind = tick.walk.collisionKind;
+        stats_.outOfBoundsMessageActive = tick.walk.outOfBoundsMessage;
+        stats_.outOfBoundsMessageDurationMs = tick.walk.outOfBoundsMessageDurationMs;
+        stats_.outOfBoundsMessageKey = tick.walk.outOfBoundsMessageKey;
+        if (tick.walk.outOfBoundsMessage) {
+            ++stats_.outOfBoundsMessageEvents;
+        }
+        if (tick.sim.hurtFlash.active) {
+            ++stats_.hurtFlashTriggers;
+        }
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
         hitTimer_.advance(wallDtSeconds);
         if (tick.sim.shotHitAnimal) {
             hitTimer_.trigger(
                 tick.sim.wildlifeShotImpact.incapacitated,
                 config_.hitFeedbackDurationSeconds);
+        }
+        hurtFlashTimer_.advance(wallDtSeconds);
+        if (tick.sim.hurtFlash.active) {
+            hurtFlashTimer_.trigger(
+                tick.sim.hurtFlash.durationOrScale,
+                tick.sim.hurtFlash.r,
+                tick.sim.hurtFlash.g,
+                tick.sim.hurtFlash.b,
+                tick.sim.hurtFlash.alpha);
         }
 #endif
     }
@@ -1248,6 +1317,20 @@ private:
                << " reward=" << tick.mission.earnedReward
                << "/" << tick.mission.maxPossibleReward << "\n";
         }
+        if (tick.sim.hurtFlash.active) {
+            os << "field_event type=hurt_flash"
+               << " duration_or_scale=" << tick.sim.hurtFlash.durationOrScale
+               << " r=" << tick.sim.hurtFlash.r
+               << " g=" << tick.sim.hurtFlash.g
+               << " b=" << tick.sim.hurtFlash.b
+               << " alpha=" << tick.sim.hurtFlash.alpha << "\n";
+        }
+        if (tick.walk.outOfBoundsMessage) {
+            os << "field_event type=out_of_bounds_message"
+               << " key=" << (tick.walk.outOfBoundsMessageKey ? tick.walk.outOfBoundsMessageKey : "")
+               << " duration_ms=" << tick.walk.outOfBoundsMessageDurationMs
+               << " collision=" << playerCollisionKindLabel(tick.walk.collisionKind) << "\n";
+        }
     }
 
     FieldBridgeConfig config_{};
@@ -1267,6 +1350,7 @@ private:
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
     std::unique_ptr<d3d11::FieldReticleOverlay> reticle_;
     d3d11::FieldReticleHitTimer hitTimer_{};
+    d3d11::FieldScreenFlashTimer hurtFlashTimer_{};
 #endif
 };
 

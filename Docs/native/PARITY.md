@@ -1,5 +1,16 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SPlayer`[37] hurt screen flash overlay and `SPlayer`[26] OOB banner/collision state into `field_reticle.hpp` & `field_bridge.hpp`)
+- **Wired:**
+  - `Native/renderer/field_reticle.hpp`: added `FieldScreenFlashParams`, `isValidFieldScreenFlashParams`, `FieldScreenFlashTimer` (linear decay placeholder; `0x0047094F`/`0x00408DB0` callee curve pending disassembly), `buildFieldScreenFlashBatch` (fullscreen NDC quad, `DepthMode::Disabled`, `AlphaMode::AlphaBlend`, fog disabled), and `FieldReticleOverlay::drawScreenFlash` reusing the cached 1x1 white SRV and `batchScratch_`.
+  - `Native/renderer/field_bridge.hpp`: added `playerCollisionKindLabel`, `FieldBridgeStats` fields (`hurtFlashTriggers`, `hurtFlashDrawCalls`, `outOfBoundsMessageEvents`, `lastCollisionKind`, `outOfBoundsMessageActive`, `outOfBoundsMessageDurationMs`, `outOfBoundsMessageKey`), `currentHurtFlashParams()`, `drawHurtFlash(...)`, live event log lines (`type=hurt_flash`, `type=out_of_bounds_message`), and summary counters.
+  - `Native/tests/field_runtime_tests.cpp`: added block 37 verifying `playerCollisionKindLabel` and `FieldBridgeStats` defaults.
+  - `Native/tests/boundary_render_tests.cpp`: added `testFieldScreenFlashBatchAndTimer` to `kCpuTests` verifying `SPlayer::vtable[37]` constants (`1.125f, 1.0f, 0.0f, 0.0f, 0.8f`), fullscreen quad batch state/color (`255, 0, 0, 204`), linear decay, and zero-duration guard.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[37]` (`0x004B669C`, `0x004B6754..0x004B6762`): screen flash push args `0.8f, 0.0f, 0.0f, 1.0f, 1.125f` calling `0x0047094F` / `0x00408DB0` (callee decay curve not in `_local_disasm/disasm_gameplay.txt`).
+  - `SPlayer::vtable[26]` (`0x004B6AED..0x004B6C39`): priority chain and `"screens.scr:outofbounds"` (`5000 ms`).
+- **Still pending (placeholders):** `0x0047094F`/`0x00408DB0` hurt flash decay curve, live audio playback voice handle for `SPlayer::vtable[36]` `isPlaying()` check, per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SPlayer`[26] collision classifier & OOB priority gate into `zone_walk.hpp`; deduplicate `SDinosaur`[42] timer)
 - **Wired / cleaned up:**
   - `Native/core/ground_walk.hpp`: moved `PlayerCollisionKind`, `classifyPlayerCollision`, and `shouldShowOutOfBoundsMessage` (`SPlayer::vtable[26]`, `0x004B6AED`, `vt=0x005C43A0`) next to `kPlayerCollide*` / `kPlayerOutOfBoundsMessage*`, and delegated `shouldTriggerOutOfBoundsMessage` to `shouldShowOutOfBoundsMessage` so higher-priority flags (`0x10`, `0x02`, `0x01`) suppress terrain (`0x100`) out-of-bounds dialogs.
