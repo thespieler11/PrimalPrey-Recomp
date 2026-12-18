@@ -1203,6 +1203,7 @@ void testDrawBatcherSynthetic() {
 
     // Verify VisualRig overloads: buildDefaultSceneBatch(rig) and stepAndSubmitVisualRig
     const VisualDrawSubmission rigBatch = buildDefaultSceneBatch(rig, "day", extraStems);
+    const VisualDrawSubmission rigBatchCopy = buildDefaultSceneBatch(rig, "day", extraStems);
     check(rigBatch.stats.totalItems == 11 && rigBatch.uniforms.lighting.minuteOfDay == 720,
           "buildDefaultSceneBatch(VisualRig) uses rig lastFrame and materials");
     const float prevRipplePhase = frame.water.ripplePhaseRad;
@@ -1212,6 +1213,60 @@ void testDrawBatcherSynthetic() {
               steppedSub.uniforms.lighting.minuteOfDay == 780 &&
               steppedSub.frame.water.ripplePhaseRad > prevRipplePhase,
           "stepAndSubmitVisualRig advances rig and returns finalized submission");
+
+    // Deterministic VisualSubmissionDigest checks
+    const VisualSubmissionDigest d1 = computeSubmissionDigest(rigBatch);
+    const VisualSubmissionDigest d2 = computeSubmissionDigest(rigBatchCopy);
+    const VisualSubmissionDigest d3 = computeSubmissionDigest(steppedSub);
+    check(d1 == d2 && d1.itemCount == 11 && d1.combinedHash != 0u,
+          "computeSubmissionDigest is deterministic across identical submissions");
+    check(!(d1 == d3) && d1.frameHash != d3.frameHash && d1.queueHash != d3.queueHash,
+          "computeSubmissionDigest changes when frame or draw queue changes");
+
+    // Floating flora shoreline clearance & billboard LOD visibility helpers
+    check(isFloatingWaterPlantStem("models\\plants\\Lilly_pad.SSM") &&
+              isFloatingWaterPlantStem("Lilly_Blossom.SSM") &&
+              !isFloatingWaterPlantStem("conifer.SSM"),
+          "isFloatingWaterPlantStem matches stock lily pad/blossom stems");
+
+    WaterSurfaceState floraWater{};
+    floraWater.elevationRaw = 10.0f;
+    const FloatingFloraPlacement wet = evaluateFloatingWaterPlacement(
+        floraWater, 9.75f, 10.2f, pp::kVegetationSurfaceMaskWater);
+    check(wet.usesWaterSurface && wet.submerged &&
+              approx(wet.waterDepthRaw, 0.25f) &&
+              approx(wet.renderYRaw, 10.2f + pp::kVegetationFloatingWaterClearanceRaw) &&
+              wet.shorelineFoam > 0.0f &&
+              approx(wet.probeRadiusRaw, pp::kVegetationFloatingWaterProbeRadiusRaw),
+          "evaluateFloatingWaterPlacement applies ClipToWater clearance and shoreline foam");
+
+    const FloatingFloraPlacement highWaterIgnored = evaluateFloatingWaterPlacement(
+        floraWater, 9.75f, 12.0f, pp::kVegetationSurfaceMaskWater);
+    check(approx(highWaterIgnored.renderYRaw, 10.0f + pp::kVegetationFloatingWaterClearanceRaw),
+          "evaluateFloatingWaterPlacement ignores adjacent water body above max probe step");
+
+    const FloatingFloraPlacement dry = evaluateFloatingWaterPlacement(
+        floraWater, 10.5f, 10.0f, pp::kVegetationSurfaceMaskWater);
+    check(!dry.submerged && approx(dry.waterDepthRaw, 0.0f) &&
+              approx(dry.renderYRaw, 10.5f) && approx(dry.shorelineFoam, 0.0f),
+          "evaluateFloatingWaterPlacement leaves dry shoreline above water elevation");
+
+    const FloatingFloraPlacement nonWater = evaluateFloatingWaterPlacement(
+        floraWater, 9.0f, 10.0f, pp::kVegetationSurfaceCodeTerrain);
+    check(!nonWater.usesWaterSurface && approx(nonWater.renderYRaw, 9.0f),
+          "evaluateFloatingWaterPlacement ignores non-water surface codes");
+
+    check(isWithinVegetationLodDistance(0.0f) &&
+              isWithinVegetationLodDistance(pp::kVegetationLodDistanceRaw) &&
+              !isWithinVegetationLodDistance(pp::kVegetationLodDistanceRaw + 0.1f) &&
+              !isWithinVegetationLodDistance(-1.0f),
+          "isWithinVegetationLodDistance enforces stock 56.25 raw LOD cutoff");
+    check(approx(evaluateVegetationBillboardAlpha(10.0f), 1.0f) &&
+              evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw * 0.925f) > 0.0f &&
+              evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw * 0.925f) < 1.0f &&
+              approx(evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw), 0.0f) &&
+              approx(evaluateVegetationBillboardAlpha(pp::kVegetationLodDistanceRaw + 5.0f), 0.0f),
+          "evaluateVegetationBillboardAlpha fades smoothly inside trailing 15% of LOD range");
 }
 
 } // namespace

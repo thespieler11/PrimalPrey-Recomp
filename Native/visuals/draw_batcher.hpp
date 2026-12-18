@@ -491,4 +491,147 @@ inline VisualDrawSubmission stepAndSubmitVisualRig(
     return buildDefaultSceneBatch(frame, rig.materials, skyboxBaseName, extraMaterialStems);
 }
 
+// ---------------------------------------------------------------------------
+// Deterministic Regression / Parity Digest
+// ---------------------------------------------------------------------------
+
+namespace detail {
+
+inline void fnv1aMixBytes(std::uint64_t& hash, const void* data, std::size_t len) noexcept {
+    constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    for (std::size_t i = 0; i < len; ++i) {
+        hash ^= static_cast<std::uint64_t>(bytes[i]);
+        hash *= kFnvPrime;
+    }
+}
+
+inline void fnv1aMixU64(std::uint64_t& hash, std::uint64_t v) noexcept {
+    fnv1aMixBytes(hash, &v, sizeof(v));
+}
+
+inline void fnv1aMixI32(std::uint64_t& hash, std::int32_t v) noexcept {
+    fnv1aMixBytes(hash, &v, sizeof(v));
+}
+
+inline void fnv1aMixU8(std::uint64_t& hash, std::uint8_t v) noexcept {
+    fnv1aMixBytes(hash, &v, sizeof(v));
+}
+
+// Quantize floats to 1e-4 so minor FP formatting/rounding noise doesn't mask real drift,
+// while preserving strict sensitivity to visual state changes.
+inline void fnv1aMixFloatQ(std::uint64_t& hash, float v) noexcept {
+    const std::int64_t q = std::isfinite(v)
+        ? static_cast<std::int64_t>(std::llround(static_cast<double>(v) * 10000.0))
+        : 0x7FFFFFFFFFFFFFFFLL;
+    fnv1aMixU64(hash, static_cast<std::uint64_t>(q));
+}
+
+} // namespace detail
+
+struct VisualSubmissionDigest {
+    std::uint64_t frameHash = 0u;
+    std::uint64_t queueHash = 0u;
+    std::uint64_t combinedHash = 0u;
+    std::size_t itemCount = 0u;
+    std::size_t passChanges = 0u;
+    std::size_t materialChanges = 0u;
+
+    bool operator==(const VisualSubmissionDigest& other) const noexcept {
+        return frameHash == other.frameHash &&
+               queueHash == other.queueHash &&
+               combinedHash == other.combinedHash &&
+               itemCount == other.itemCount &&
+               passChanges == other.passChanges &&
+               materialChanges == other.materialChanges;
+    }
+};
+
+// Computes a deterministic 64-bit FNV-1a digest across a finalized submission's
+// uniforms, animation snapshot, sorted draw queue, pass ranges, and state-diff stats.
+inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission& submission) noexcept {
+    constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
+
+    std::uint64_t fh = kFnvOffset;
+    const auto& u = submission.uniforms;
+    detail::fnv1aMixU8(fh, u.fog.enabled ? 1u : 0u);
+    detail::fnv1aMixU8(fh, u.fog.hasStockFog ? 1u : 0u);
+    detail::fnv1aMixU64(fh, u.fog.packedRgb);
+    detail::fnv1aMixFloatQ(fh, u.fog.start);
+    detail::fnv1aMixFloatQ(fh, u.fog.end);
+    for (float c : u.fog.colorRgb) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    for (float c : u.fog.waterFogRgb) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    detail::fnv1aMixI32(fh, u.lighting.minuteOfDay);
+    detail::fnv1aMixI32(fh, u.lighting.todGate);
+    for (float c : u.lighting.sunDirection) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    for (float c : u.lighting.sunColor) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    for (float c : u.lighting.ambientColor) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    for (float c : u.lighting.clearColor) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    detail::fnv1aMixFloatQ(fh, u.clouds.altitude);
+    detail::fnv1aMixFloatQ(fh, u.clouds.uvOffsetU);
+    detail::fnv1aMixFloatQ(fh, u.clouds.uvOffsetV);
+    detail::fnv1aMixFloatQ(fh, u.water.elevationRaw);
+    detail::fnv1aMixFloatQ(fh, u.water.uvOffsetU);
+    detail::fnv1aMixFloatQ(fh, u.water.uvOffsetV);
+    detail::fnv1aMixFloatQ(fh, u.water.ripplePhaseRad);
+    detail::fnv1aMixI32(fh, u.weather.activeParticles);
+    detail::fnv1aMixI32(fh, u.weather.loopVolumeDb100);
+    detail::fnv1aMixFloatQ(fh, u.weather.lightningFlash);
+    detail::fnv1aMixU8(fh, u.weather.wetSurface ? 1u : 0u);
+    detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.dinoState));
+    detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoNormalizedTime);
+    detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.weaponState));
+    detail::fnv1aMixFloatQ(fh, submission.frame.anim.weaponNormalizedTime);
+
+    std::uint64_t qh = kFnvOffset;
+    for (const auto& r : submission.passRanges) {
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(r.pass));
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(r.offset));
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(r.count));
+    }
+    for (const auto& item : submission.sortedItems) {
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.pass));
+        detail::fnv1aMixU64(qh, item.sortKey.value);
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(item.meshId));
+        detail::fnv1aMixU64(qh, static_cast<std::uint64_t>(item.materialId));
+        detail::fnv1aMixFloatQ(qh, item.cameraDistance);
+        detail::fnv1aMixU8(qh, item.fogEnabled ? 1u : 0u);
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.alpha));
+        detail::fnv1aMixFloatQ(qh, item.drawState.alphaReference);
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.depth));
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.cull));
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressU));
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.addressV));
+        detail::fnv1aMixU8(qh, static_cast<std::uint8_t>(item.drawState.filter));
+    }
+
+    std::uint64_t ch = kFnvOffset;
+    detail::fnv1aMixU64(ch, fh);
+    detail::fnv1aMixU64(ch, qh);
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.totalItems));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.passChanges));
+    detail::fnv1aMixU64(ch, static_cast<std::uint64_t>(submission.stats.materialChanges));
+
+    VisualSubmissionDigest digest{};
+    digest.frameHash = fh;
+    digest.queueHash = qh;
+    digest.combinedHash = ch;
+    digest.itemCount = submission.stats.totalItems;
+    digest.passChanges = submission.stats.passChanges;
+    digest.materialChanges = submission.stats.materialChanges;
+    return digest;
+}
+
 } // namespace pp::visuals

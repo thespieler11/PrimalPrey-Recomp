@@ -133,6 +133,71 @@ inline float computeFloatingWaterY(float waterElevationRaw, float candidateWater
     return base + kVegetationFloatingWaterClearanceRaw;
 }
 
+// Floating water-plant / shoreline clearance evaluation grounded in Stock 1.0.0.1
+// ClipToWater (0x005ED7B4/0x005FE8F0) and core/vegetation.hpp constants.
+struct FloatingFloraPlacement {
+    float renderYRaw = 0.0f;
+    float waterDepthRaw = 0.0f;
+    float shorelineFoam = 0.0f;
+    float probeRadiusRaw = kVegetationFloatingWaterProbeRadiusRaw;
+    bool submerged = false;
+    bool usesWaterSurface = false;
+};
+
+// Returns true for known Stock 1.0.0.1 floating water plant stems (explicit "ClipToWater" SSM tag:
+// Lilly_pad.SSM, Lilly_Blossom.SSM).
+inline bool isFloatingWaterPlantStem(std::string_view stemOrPath) noexcept {
+    const std::string low = detail::toLowerAscii(stemOrPath);
+    return low.find("lilly_pad") != std::string::npos ||
+           low.find("lilly_blossom") != std::string::npos ||
+           low.find("lily_pad") != std::string::npos ||
+           low.find("lily_blossom") != std::string::npos;
+}
+
+// Evaluates placement elevation, depth, and shoreline foam for a floating plant over a water cell
+// (surface mask kVegetationSurfaceMaskWater = 0x43u).
+inline FloatingFloraPlacement evaluateFloatingWaterPlacement(
+    const WaterSurfaceState& water,
+    float groundYRaw,
+    float candidateWaterRaw,
+    std::uint8_t surfaceCode = kVegetationSurfaceMaskWater) noexcept {
+    FloatingFloraPlacement out{};
+    out.probeRadiusRaw = kVegetationFloatingWaterProbeRadiusRaw;
+    out.usesWaterSurface = (surfaceCode == kVegetationSurfaceMaskWater);
+    if (!out.usesWaterSurface) {
+        out.renderYRaw = groundYRaw;
+        return out;
+    }
+    const float depth = water.elevationRaw - groundYRaw;
+    out.waterDepthRaw = std::max(0.0f, depth);
+    out.submerged = (depth > 0.0f);
+    out.renderYRaw = out.submerged
+        ? computeFloatingWaterY(water.elevationRaw, candidateWaterRaw)
+        : groundYRaw;
+    out.shorelineFoam = water.shorelineFoamFactor(groundYRaw);
+    return out;
+}
+
+// Billboard/vegetation LOD visibility check using verified Stock 1.0.0.1 distance
+// kVegetationLodDistanceRaw (56.25f raw / 900.0f scaled world units at 0x005FCE14).
+inline bool isWithinVegetationLodDistance(float distanceRaw) noexcept {
+    return distanceRaw >= 0.0f && distanceRaw <= kVegetationLodDistanceRaw;
+}
+
+// Computes a smooth billboard fade factor [0..1] across the trailing 15% of
+// kVegetationLodDistanceRaw (returns 0 beyond the cutoff).
+inline float evaluateVegetationBillboardAlpha(float distanceRaw) noexcept {
+    if (distanceRaw < 0.0f || distanceRaw > kVegetationLodDistanceRaw) {
+        return 0.0f;
+    }
+    constexpr float kFadeStart = kVegetationLodDistanceRaw * 0.85f;
+    if (distanceRaw <= kFadeStart) {
+        return 1.0f;
+    }
+    const float span = kVegetationLodDistanceRaw - kFadeStart;
+    return std::clamp(1.0f - (distanceRaw - kFadeStart) / span, 0.0f, 1.0f);
+}
+
 // Advances sky/TOD/cloud/weather rig and water surface in one synchronized step.
 inline const SkyTodFrame& stepEnvironment(SkyTodRig& rig,
                                           WaterSurfaceState& water,
