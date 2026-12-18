@@ -90,7 +90,10 @@ inline std::string stripTrailingSlashes(std::string s) {
 
 inline bool isWindowsReservedName(std::string_view name) {
     const std::size_t dotPos = name.find('.');
-    const std::string stem = toLowerAscii(dotPos == std::string_view::npos ? name : name.substr(0, dotPos));
+    std::string stem = toLowerAscii(dotPos == std::string_view::npos ? name : name.substr(0, dotPos));
+    while (!stem.empty() && stem.back() == ' ') {
+        stem.pop_back();
+    }
     if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul") {
         return true;
     }
@@ -290,6 +293,11 @@ public:
     void writeTextFileAtomic(const std::filesystem::path& target, std::string_view content) const {
         require(content.size() <= kMaxSaveInputBytes, "save output exceeds 1 MiB limit");
         ensureContained(target);
+        {
+            std::error_code dirEc;
+            const bool isDir = std::filesystem::is_directory(target, dirEc);
+            require(dirEc || !isDir, "sandbox write target must not be a directory");
+        }
         const std::filesystem::path parent = target.parent_path();
         ensureDirectoryExists(parent);
 
@@ -302,7 +310,12 @@ public:
             require(static_cast<bool>(out), "failed to open sandbox temp file for writing");
             out.write(content.data(), static_cast<std::streamsize>(content.size()));
             out.flush();
-            require(static_cast<bool>(out), "failed to write sandbox temp file");
+            if (!out) {
+                out.close();
+                std::error_code rmEc;
+                std::filesystem::remove(tmp, rmEc);
+                require(false, "failed to write sandbox temp file");
+            }
         }
 
         std::error_code ec;
@@ -324,6 +337,10 @@ public:
     bool removeFileIfExists(const std::filesystem::path& target) const {
         ensureContained(target);
         std::error_code ec;
+        if (std::filesystem::is_directory(target, ec) && !ec) {
+            return false;
+        }
+        ec.clear();
         return std::filesystem::remove(target, ec) && !ec;
     }
 

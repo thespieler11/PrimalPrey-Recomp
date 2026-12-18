@@ -4236,6 +4236,90 @@ void testProfilesStrayEntriesAndEpisodeBasenames() {
                 "ep marker: space in token rejected");
 }
 
+void testSandboxValidateComponentAndAtomicWrite() {
+    using namespace pp::profile;
+
+    // 1) 64 vs 65 byte component names.
+    const std::string len64(64u, 'a');
+    const std::string len65(65u, 'a');
+    SandboxRoot::validateComponent(len64);
+    expectThrow([&] { SandboxRoot::validateComponent(len65); },
+                "validateComponent: 65-byte name rejected");
+
+    // 2) Trailing space / trailing dot.
+    expectThrow([] { SandboxRoot::validateComponent("hunter "); },
+                "validateComponent: trailing space rejected");
+    expectThrow([] { SandboxRoot::validateComponent("hunter."); },
+                "validateComponent: trailing dot rejected");
+
+    // 3) Windows reserved device names with extensions and spaces before extension.
+    expectThrow([] { SandboxRoot::validateComponent("CON.txt"); },
+                "validateComponent: CON.txt rejected");
+    expectThrow([] { SandboxRoot::validateComponent("prn.dat"); },
+                "validateComponent: prn.dat rejected");
+    expectThrow([] { SandboxRoot::validateComponent("AUX.cfg"); },
+                "validateComponent: AUX.cfg rejected");
+    expectThrow([] { SandboxRoot::validateComponent("nul.log"); },
+                "validateComponent: nul.log rejected");
+    expectThrow([] { SandboxRoot::validateComponent("COM9.txt"); },
+                "validateComponent: COM9.txt rejected");
+    expectThrow([] { SandboxRoot::validateComponent("LPT1.bin"); },
+                "validateComponent: LPT1.bin rejected");
+    expectThrow([] { SandboxRoot::validateComponent("CON .txt"); },
+                "validateComponent: CON .txt rejected");
+    expectThrow([] { SandboxRoot::validateComponent("nul  .dat"); },
+                "validateComponent: nul  .dat rejected");
+    SandboxRoot::validateComponent("CON1.txt");
+    SandboxRoot::validateComponent("AUX_save");
+    SandboxRoot::validateComponent("COM10.txt");
+
+    // 4) writeTextFileAtomic replacing an existing file with CRLF content.
+    ScopedTempDir tmp("atomic_write_synth");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    const auto filePath = root.resolveNested({"sub", "notes.txt"});
+    root.writeTextFileAtomic(filePath, "first line\n");
+    pp::require(root.readTextFile(filePath) == "first line\n",
+                "atomic write: initial file content written");
+
+    const std::string crlfContent = "alpha\r\nbeta\r\ngamma\r\n";
+    root.writeTextFileAtomic(filePath, crlfContent);
+    pp::require(root.readTextFile(filePath) == crlfContent,
+                "atomic write: replaced existing file with exact CRLF bytes");
+
+    const auto leftoverTmp = root.resolveNested({"sub", "notes.txt.tmp"});
+    pp::require(!root.readTextFileIfExists(leftoverTmp).has_value(),
+                "atomic write: no leftover .tmp sibling");
+
+    // 5) writeTextFileAtomic refuses existing directory and sandbox root.
+    const auto emptyDir = root.resolveChild("empty_dir");
+    root.ensureDirectoryExists(emptyDir);
+    expectThrow([&] { root.writeTextFileAtomic(emptyDir, "should fail\r\n"); },
+                "atomic write: refuses existing empty directory");
+    std::error_code ec;
+    pp::require(std::filesystem::is_directory(emptyDir, ec) && !ec,
+                "atomic write: empty directory preserved after refusal");
+    expectThrow([&] { root.writeTextFileAtomic(root.path(), "should fail\r\n"); },
+                "atomic write: refuses sandbox root directory");
+
+    // 6) writeTextFileAtomic fails cleanly when parent path is a regular file.
+    const auto parentAsFile = root.resolveChild("not_a_dir");
+    root.writeTextFileAtomic(parentAsFile, "blocker\r\n");
+    expectThrow([&] { root.writeTextFileAtomic(parentAsFile / "child.txt", "nope\r\n"); },
+                "atomic write: refuses target under regular file parent");
+
+    // 7) removeFileIfExists refuses directories and removes regular files.
+    pp::require(!root.removeFileIfExists(root.resolveChild("does_not_exist.txt")),
+                "removeFileIfExists: missing file returns false");
+    pp::require(!root.removeFileIfExists(emptyDir),
+                "removeFileIfExists: empty directory returns false");
+    pp::require(std::filesystem::is_directory(emptyDir, ec) && !ec,
+                "removeFileIfExists: empty directory still exists");
+    pp::require(root.removeFileIfExists(filePath),
+                "removeFileIfExists: existing regular file returns true");
+    pp::require(!root.readTextFileIfExists(filePath).has_value(),
+                "removeFileIfExists: regular file removed");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4290,6 +4374,7 @@ int main(int argc, char** argv) {
         testScreenModelsWhitespaceAndCorruptTrophies();
         testSandboxAndStoreAssetsWhitespaceAndCorruptEp();
         testProfilesStrayEntriesAndEpisodeBasenames();
+        testSandboxValidateComponentAndAtomicWrite();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
