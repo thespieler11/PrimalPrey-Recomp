@@ -1521,6 +1521,116 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         transcript.find("14: trophy_gallery --[clear_filter]--> trophy_gallery [OK]") != std::string::npos,
                     "corpus career trophy: transcript matches exact career+trophy sequence");
     }
+
+    // Corpus-backed multi-hunter save/load isolation test: verify two hunters'
+    // trophies, credits, equipment, completed missions, and episode unlocks remain
+    // strictly separated across SandboxProfileStore reloads and loadLastHunterProfile.
+    {
+        ScopedTempDir isoTmp("corpus_multi_hunter_isolation");
+        const auto isoRoot = pp::profile::SandboxRoot::fromPath(isoTmp.dir);
+        pp::profile::SandboxProfileStore isoStore(isoRoot);
+        MenuController isoCtrl(isoStore, catalog, &dinos, true);
+
+        const std::string missionId = m11->objectName;
+        const std::int32_t missionReward = m11->rewardCredits;
+
+        // HunterAlpha: buys/equips Binoculars, wins Mission11 with Gastonia trophy, unlocks ep 1.2.
+        pp::require(isoCtrl.createHunter("HunterAlpha", true).ok,
+                    "corpus iso: create HunterAlpha");
+        const std::int64_t alphaStartCredits = isoCtrl.flow().activeProfile()->credits;
+        pp::require(isoCtrl.dispatchAction("contracts").ok &&
+                        isoCtrl.selectContract(missionId).ok &&
+                        isoCtrl.dispatchAction("loadout").ok,
+                    "corpus iso: HunterAlpha enters LoadoutStore");
+        std::int64_t binoPrice = 0;
+        if (const auto* bino = catalog.findEquipment("Binoculars")) {
+            binoPrice = bino->price;
+            pp::require(isoCtrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars", true).ok,
+                        "corpus iso: HunterAlpha purchases Binoculars");
+        }
+        pp::require(isoCtrl.dispatchAction("briefing").ok &&
+                        isoCtrl.dispatchAction("launch").ok &&
+                        isoCtrl.flow().transitionTo(ScreenId::InHunt).ok,
+                    "corpus iso: HunterAlpha launches hunt");
+        PostHuntOutcome alphaWin;
+        alphaWin.succeeded = true;
+        alphaWin.missionObjectName = missionId;
+        alphaWin.prizeMoney = missionReward;
+        alphaWin.elapsedSeconds = 60;
+        alphaWin.trophy = TrophyRecord{gastonia->speciesName, "female", 1950, m11->mapName, m11->displayName};
+        pp::require(isoCtrl.completeHuntAndSave(alphaWin, true).ok,
+                    "corpus iso: HunterAlpha completes hunt and saves");
+        pp::require(isoCtrl.dispatchAction("main_menu").ok,
+                    "corpus iso: HunterAlpha returns to MainMenu");
+
+        // HunterBravo: fresh profile, no Binoculars, wins Mission11 with TRex trophy, stays at ep 1.1.
+        pp::require(isoCtrl.createHunter("HunterBravo", true).ok,
+                    "corpus iso: create HunterBravo");
+        const std::int64_t bravoStartCredits = isoCtrl.flow().activeProfile()->credits;
+        pp::require(isoCtrl.flow().activeProfile()->trophies.empty() &&
+                        isoCtrl.flow().activeProfile()->equippedEquipmentIds.empty() &&
+                        isoCtrl.flow().activeProfile()->unlockedEpisode == EpisodeRank{1, 1},
+                    "corpus iso: HunterBravo starts clean without HunterAlpha state");
+        pp::require(isoCtrl.dispatchAction("contracts").ok &&
+                        isoCtrl.selectContract(missionId).ok &&
+                        isoCtrl.dispatchAction("briefing").ok &&
+                        isoCtrl.dispatchAction("launch").ok &&
+                        isoCtrl.flow().transitionTo(ScreenId::InHunt).ok,
+                    "corpus iso: HunterBravo launches hunt");
+        PostHuntOutcome bravoWin;
+        bravoWin.succeeded = true;
+        bravoWin.missionObjectName = missionId;
+        bravoWin.prizeMoney = missionReward + 250;
+        bravoWin.elapsedSeconds = 105;
+        bravoWin.trophy = TrophyRecord{trex->speciesName, "male", 8800, secondMap, secondMission};
+        pp::require(isoCtrl.completeHuntAndSave(bravoWin, false).ok,
+                    "corpus iso: HunterBravo completes hunt without advancing episode");
+
+        // Reload via loadLastHunterProfile -> must be HunterBravo.
+        const auto lastLoaded = pp::profile::loadLastHunterProfile(isoStore);
+        pp::require(lastLoaded.has_value() && lastLoaded->name == "HunterBravo" &&
+                        lastLoaded->credits == bravoStartCredits + missionReward + 250 &&
+                        lastLoaded->unlockedEpisode == EpisodeRank{1, 1} &&
+                        lastLoaded->equippedEquipmentIds.empty() &&
+                        lastLoaded->trophies.size() == 1u &&
+                        lastLoaded->trophies[0].species == trex->speciesName &&
+                        lastLoaded->trophies[0].weight == 8800,
+                    "corpus iso: loadLastHunterProfile returns isolated HunterBravo");
+
+        // Reload HunterAlpha explicitly -> must retain ep 1.2, Binoculars, Gastonia trophy, and its credits.
+        const auto alphaLoaded = pp::profile::loadProfileState(isoStore, "HunterAlpha");
+        pp::require(alphaLoaded.has_value() && alphaLoaded->name == "HunterAlpha" &&
+                        alphaLoaded->credits == alphaStartCredits - binoPrice + missionReward &&
+                        alphaLoaded->unlockedEpisode == EpisodeRank{1, 2} &&
+                        alphaLoaded->completedMissions.count(missionId) == 1u &&
+                        alphaLoaded->trophies.size() == 1u &&
+                        alphaLoaded->trophies[0].species == gastonia->speciesName &&
+                        alphaLoaded->trophies[0].weight == 1950,
+                    "corpus iso: HunterAlpha reload retains isolated state");
+        if (binoPrice > 0) {
+            pp::require(alphaLoaded->equippedEquipmentIds.count("Binoculars") == 1u,
+                        "corpus iso: HunterAlpha retains equipped Binoculars");
+        }
+        pp::require(isoStore.loadEpisodeMarker("HunterAlpha", 1, 2).has_value() &&
+                        !isoStore.loadEpisodeMarker("HunterBravo", 1, 2).has_value(),
+                    "corpus iso: ep12.dat exists only for HunterAlpha");
+
+        // Deleting HunterBravo removes only HunterBravo and preserves HunterAlpha intact.
+        pp::require(isoCtrl.dispatchAction("main_menu").ok &&
+                        isoCtrl.dispatchAction("profiles").ok &&
+                        isoCtrl.selectHunter("HunterBravo").ok &&
+                        isoCtrl.requestDeleteHunter("HunterBravo").ok &&
+                        isoCtrl.confirmDeleteHunter().ok,
+                    "corpus iso: delete HunterBravo via two-step confirm");
+        const auto remainingProfiles = isoStore.listProfiles();
+        pp::require(remainingProfiles.size() == 1u && remainingProfiles[0] == "HunterAlpha",
+                    "corpus iso: only HunterAlpha remains after deleting HunterBravo");
+        const auto alphaAfterDelete = pp::profile::loadProfileState(isoStore, "HunterAlpha");
+        pp::require(alphaAfterDelete.has_value() &&
+                        alphaAfterDelete->trophies.size() == 1u &&
+                        alphaAfterDelete->trophies[0].species == gastonia->speciesName,
+                    "corpus iso: HunterAlpha intact after deleting HunterBravo");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -3280,6 +3390,77 @@ void testStoreAssetAndTrophyExtremeEdgeCases() {
                 "trophy room: filter with INT32_MIN includes extreme minimum weight");
 }
 
+void testTrophyAndScreenModelEmptyFieldEdgeCases() {
+    using namespace pp::ui;
+
+    // 1) TrophyRoomGallery card/export formatting with empty species, sex, mission, and zone.
+    const std::vector<TrophyRecord> sparse = {
+        {"", "", 500, "", ""},
+    };
+    const TrophyRoomGallery gallery = TrophyRoomGallery::build(sparse);
+    const auto card = gallery.buildInfoCard(0);
+    pp::require(card.has_value(), "empty trophy: card built");
+    pp::require(card->title == "Unknown (Personal Best)",
+                "empty trophy: card title uses Unknown without leading space");
+    pp::require(card->sexLabel == "unknown",
+                "empty trophy: empty sex defaults to unknown");
+    const std::string text = gallery.exportInfoText();
+    pp::require(text.find("Unknown (Personal Best)") != std::string::npos &&
+                    text.find("Mission:") == std::string::npos &&
+                    text.find("Zone:") == std::string::npos,
+                "empty trophy: exportInfoText omits empty Mission/Zone lines");
+
+    // 2) buildTrophyRoomView uses Unknown title and omits dangling " - " when missionLabel is empty.
+    const ScreenViewModel trophyVm = buildTrophyRoomView(gallery);
+    pp::require(trophyVm.rows.size() == 1u &&
+                    trophyVm.rows[0].title == "Unknown" &&
+                    trophyVm.rows[0].subtitle == "unknown",
+                "empty trophy view: no dangling separator and Unknown title");
+
+    // 3) buildPostHuntSummaryView defaults empty trophy sex and species.
+    CareerFlow flow;
+    HunterProfileState p;
+    p.name = "SparseHunter";
+    pp::require(flow.selectProfile(p).ok &&
+                    flow.transitionTo(ScreenId::ContractSelect).ok,
+                "empty summary: setup profile");
+    CareerCatalog cat;
+    ContractEntry c;
+    c.objectName = "M1";
+    c.displayName = "Sparse Hunt";
+    c.mapName = "";
+    c.rewardCredits = 100;
+    c.requiredBaseEpisode = 1;
+    c.requiredSubEpisode = 1;
+    cat.contracts.push_back(c);
+    pp::require(flow.selectContract(cat, "M1").ok &&
+                    flow.enterHuntBriefing().ok,
+                "empty summary: enter briefing with empty mapName");
+
+    const ScreenViewModel briefVm = buildHuntBriefingView(flow);
+    bool hasDanglingZone = false;
+    for (const auto& line : briefVm.summaryLines) {
+        if (line == "Zone: ") {
+            hasDanglingZone = true;
+        }
+    }
+    pp::require(!hasDanglingZone, "empty briefing: omits dangling Zone: line");
+
+    pp::require(flow.transitionTo(ScreenId::Loading).ok &&
+                    flow.transitionTo(ScreenId::InHunt).ok,
+                "empty summary: enter InHunt");
+    PostHuntOutcome outcome;
+    outcome.succeeded = true;
+    outcome.missionObjectName = "M1";
+    outcome.prizeMoney = 100;
+    outcome.trophy = TrophyRecord{"Gastonia", "", 1500, "", ""};
+    pp::require(flow.finishHunt(outcome).ok, "empty summary: finishHunt");
+    const ScreenViewModel summaryVm = buildPostHuntSummaryView(flow);
+    pp::require(summaryVm.rows.size() == 1u &&
+                    summaryVm.rows[0].subtitle == "unknown",
+                "empty summary: empty trophy sex defaults to unknown");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3327,6 +3508,7 @@ int main(int argc, char** argv) {
         testProfileAdapterRoundTripAndSaturation();
         testMenuControllerAllScreensWithoutProfile();
         testStoreAssetAndTrophyExtremeEdgeCases();
+        testTrophyAndScreenModelEmptyFieldEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

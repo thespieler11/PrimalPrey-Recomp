@@ -268,7 +268,9 @@ private:
         card.missionLabel = sign.missionLabel;
         card.mapName = sign.trophy.mapName;
         card.isPersonalBest = sign.isPersonalBestForSpecies;
-        card.title = sign.trophy.species +
+        const std::string displaySpecies =
+            sign.trophy.species.empty() ? std::string("Unknown") : sign.trophy.species;
+        card.title = displaySpecies +
                      (sign.isPersonalBestForSpecies ? " (Personal Best)" : "");
         card.detailLines.push_back("Actor: " + sign.actorName);
         card.detailLines.push_back("Sign: " + sign.signAssetKey);

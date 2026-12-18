@@ -298,7 +298,9 @@ inline ScreenViewModel buildHuntBriefingView(const CareerFlow& flow) {
         vm.title = b->contractDisplayName;
     }
     vm.summaryLines.push_back("Hunter: " + b->hunterName);
-    vm.summaryLines.push_back("Zone: " + b->mapName);
+    if (!b->mapName.empty()) {
+        vm.summaryLines.push_back("Zone: " + b->mapName);
+    }
     if (!b->timeOfDay.empty()) {
         vm.summaryLines.push_back("Time: " + b->timeOfDay);
     }
@@ -352,8 +354,8 @@ inline ScreenViewModel buildPostHuntSummaryView(const CareerFlow& flow) {
     if (outcome->trophy.has_value()) {
         const auto& t = *outcome->trophy;
         vm.rows.push_back({t.species,
-                           t.species,
-                           t.sex,
+                           t.species.empty() ? "Unknown" : t.species,
+                           t.sex.empty() ? "unknown" : t.sex,
                            "Trophy",
                            std::to_string(t.weight) + " lbs",
                            false,
@@ -389,8 +391,9 @@ inline ScreenViewModel buildTrophyRoomView(const TrophyRoomGallery& gallery,
         }
         ScreenRow row;
         row.id = s->actorName;
-        row.title = s->trophy.species;
-        row.subtitle = s->sexLabel + " - " + s->missionLabel;
+        row.title = s->trophy.species.empty() ? "Unknown" : s->trophy.species;
+        row.subtitle = s->missionLabel.empty() ? s->sexLabel
+                                               : (s->sexLabel + " - " + s->missionLabel);
         row.badge = s->isPersonalBestForSpecies ? "Best" : "Trophy";
         row.value = s->weightLabel;
         vm.rows.push_back(std::move(row));
