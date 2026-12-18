@@ -774,8 +774,33 @@ public:
             ray,
             targets,
             scratchVitals,
-            static_cast<WorldOccluder&&>(worldOccluder));
+            worldOccluder);
         result.crosshairRangeUpdateDue = shouldUpdateCrosshairRange(crosshairState_, clampedDt);
+        if (result.crosshairRangeUpdateDue) {
+            // SDECrosshair::vtable[14] (0x004413AD, vt=0x005C1B30):
+            // 250 ms rangefinder raycast out to 1024.0f; -1.0f when nothing is hit.
+            if (player_.present && !player_.downed) {
+                ShotQuery rangeQuery{};
+                rangeQuery.origin = ray.origin;
+                rangeQuery.direction = ray.direction;
+                rangeQuery.maxDistance = kCrosshairRangeRayDistance;
+                rangeQuery.sweepDurationSeconds = 0.0f;
+                rangeQuery.ownerId = ray.ownerId;
+                rangeQuery.hasWorldOcclusion = ray.hasWorldOcclusion;
+                rangeQuery.worldOcclusionDistance = ray.worldOcclusionDistance;
+                rangeQuery.worldOcclusionNormal = ray.worldOcclusionNormal;
+                const ShotTraceResult rangeTrace =
+                    traceShotWithWorld(rangeQuery, targets, worldOccluder);
+                if (rangeTrace.status == ShotTraceStatus::Ok &&
+                    rangeTrace.hitKind != ShotHitKind::None) {
+                    crosshairState_.rangeMeters = rangeTrace.distance;
+                } else {
+                    crosshairState_.rangeMeters = kCrosshairDefaultRange;
+                }
+            } else {
+                crosshairState_.rangeMeters = kCrosshairDefaultRange;
+            }
+        }
 
         // 4. Apply wildlife shot reaction and deduplicated objective transition for every hit pellet.
         if (result.weapon.fired && result.weapon.shotResolved) {

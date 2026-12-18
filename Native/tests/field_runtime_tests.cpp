@@ -10,6 +10,7 @@
 #include "core/catalog.hpp"
 #include "core/equipment.hpp"
 #include "core/hunt.hpp"
+#include "core/playback.hpp"
 #include "core/sss.hpp"
 #include "core/zone.hpp"
 
@@ -3084,6 +3085,95 @@ OBJECT TestDino:Dinosaur
             sess.step(pp::FieldSessionInput{}, 0.016f, chFlatGround);
         FR_REQUIRE(stepShown.showWeaponViewmodel);
         FR_REQUIRE(!stepShown.crosshairRangeUpdateDue);
+    }
+
+    // 30. SDWTranqR vtable[1] scope constants, playback AnimEventTracker (SDinosaur[43]),
+    //     and FieldSession crosshair rangefinder raycast (SDECrosshair[14]).
+    {
+        FR_REQUIRE(std::strcmp(pp::kTranqRifleScopeModelSection, "ModelFiles") == 0);
+        FR_REQUIRE(std::strcmp(pp::kTranqRifleScopeModelGroup, "Equipment") == 0);
+        FR_REQUIRE(std::strcmp(pp::kTranqRifleScopeModelName, "Scope") == 0);
+
+        // AnimEventTracker matching SDinosaur::vtable[43] (0x0044F1B2).
+        pp::AnimEventTracker tracker{};
+        FR_REQUIRE(tracker.lastProcessedFrame == pp::kAnimEventFrameReset);
+        FR_REQUIRE(pp::stepAnimEventFrame(tracker, 0, 2)); // anim index changed -> reset
+        FR_REQUIRE(tracker.lastAnimIndex == 0);
+        FR_REQUIRE(tracker.lastProcessedFrame == pp::kAnimEventFrameReset);
+        FR_REQUIRE(!pp::stepAnimEventFrame(tracker, 0, 2)); // advances normally
+        FR_REQUIRE(tracker.lastProcessedFrame == 2);
+        FR_REQUIRE(!pp::stepAnimEventFrame(tracker, 0, 5));
+        FR_REQUIRE(tracker.lastProcessedFrame == 5);
+        FR_REQUIRE(pp::stepAnimEventFrame(tracker, 0, 1)); // backward wrap/rewind -> reset
+        FR_REQUIRE(tracker.lastProcessedFrame == pp::kAnimEventFrameReset);
+        FR_REQUIRE(pp::stepAnimEventFrame(tracker, 1, 1)); // clip change -> reset
+        FR_REQUIRE(tracker.lastAnimIndex == 1);
+        FR_REQUIRE(tracker.lastProcessedFrame == pp::kAnimEventFrameReset);
+
+        // FieldSession rangefinder raycast against actor & world occluder on 250 ms cadence.
+        pp::FieldSessionConfig rfCfg{};
+        pp::FieldObjectiveSpec rfObj{};
+        rfObj.id = "rf_obj";
+        rfObj.role = pp::ObjectiveRole::Required;
+        rfObj.targetCount = 1u;
+        rfCfg.mission.objectives.push_back(rfObj);
+        pp::FieldSession rfSess(rfCfg);
+        FR_REQUIRE(rfSess.isActive());
+        pp::FieldAnimalSpawn targetSpawn{};
+        targetSpawn.position = pp::Point{0.0f, 0.0f, 20.0f};
+        targetSpawn.species.halfExtents = pp::Point{2.0f, 2.0f, 2.0f};
+        FR_REQUIRE(rfSess.addAnimal(targetSpawn));
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+        auto noWorld = [](pp::Point, pp::Point, float) noexcept -> pp::WorldOcclusionHit {
+            return pp::WorldOcclusionHit{};
+        };
+
+        pp::FieldSessionInput rfIn{};
+        rfIn.player.eyePosition = pp::Point{0.0f, 1.0f, 0.0f};
+        rfIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        const pp::FieldSessionStepResult hitStep =
+            rfSess.step(rfIn, 0.016f, flatGround, noWorld);
+        FR_REQUIRE(hitStep.crosshairRangeUpdateDue);
+        FR_REQUIRE(hitStep.crosshairRangeMeters > 17.5f && hitStep.crosshairRangeMeters < 18.5f);
+
+        // Within 250 ms cooldown: ray direction changes to miss, range stays cached.
+        rfIn.player.aimDirection = pp::Point{0.0f, 1.0f, 0.0f};
+        const pp::FieldSessionStepResult cachedStep =
+            rfSess.step(rfIn, 0.050f, flatGround, noWorld);
+        FR_REQUIRE(!cachedStep.crosshairRangeUpdateDue);
+        FR_REQUIRE(cachedStep.crosshairRangeMeters == hitStep.crosshairRangeMeters);
+
+        // After cooldown expires (stepped within FieldSession maxDt): miss resets range to -1.0f.
+        pp::FieldSessionStepResult missStep{};
+        for (int i = 0; i < 4; ++i) {
+            missStep = rfSess.step(rfIn, 0.060f, flatGround, noWorld);
+            if (missStep.crosshairRangeUpdateDue) break;
+        }
+        FR_REQUIRE(missStep.crosshairRangeUpdateDue);
+        FR_REQUIRE(missStep.crosshairRangeMeters == pp::kCrosshairDefaultRange);
+
+        // World occluder hit beyond weapon maxRange but within kCrosshairRangeRayDistance (1024.0f).
+        auto farWall = [](pp::Point, pp::Point, float maxDist) noexcept -> pp::WorldOcclusionHit {
+            pp::WorldOcclusionHit h{};
+            if (maxDist >= 300.0f) {
+                h.hit = true;
+                h.distance = 300.0f;
+                h.normal = pp::Point{0.0f, 0.0f, -1.0f};
+            }
+            return h;
+        };
+        pp::FieldSessionStepResult wallStep{};
+        for (int i = 0; i < 6; ++i) {
+            wallStep = rfSess.step(rfIn, 0.060f, flatGround, farWall);
+            if (wallStep.crosshairRangeUpdateDue) break;
+        }
+        FR_REQUIRE(wallStep.crosshairRangeUpdateDue);
+        FR_REQUIRE(std::fabs(wallStep.crosshairRangeMeters - 300.0f) < 1e-3f);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

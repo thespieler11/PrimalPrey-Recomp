@@ -49,6 +49,8 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       beam visibility [([this+0x194])+0x14] = 1 iff [this+0x80] == 2 && ([this+0x188] & 1) != 0.
 //   - SDWTranqR::vtable[1] (0x0046689D, vt=0x005C24A0):
 //       0x004668EA writes 0xC0800000 (-4.0f) to [([this+0xe0])+0x3c].
+//       when [this+0x198] != 0, allocates 0xa4-byte scope object and loads
+//       "ModelFiles" / "Equipment" / "Scope" (0x00466953..0x0046695D).
 //   - SDWStasis::vtable[1] (0x004663D6, vt=0x005C23F8):
 //       0x004663FD writes 1 to [([this+0x18c])+0x88] after base init succeeds.
 //   - SDECrosshair::vtable[1] (0x0043FB67, vt=0x005C1B30):
@@ -81,6 +83,9 @@ inline constexpr std::int16_t kWeaponStateActive = 2;
 inline constexpr std::int16_t kWeaponStateZoomBlocked3 = 3;
 inline constexpr std::int16_t kWeaponStateZoomBlocked4 = 4;
 inline constexpr float kTranqRifleDataOffset3C = -4.0f;
+inline constexpr const char* kTranqRifleScopeModelSection = "ModelFiles";
+inline constexpr const char* kTranqRifleScopeModelGroup = "Equipment";
+inline constexpr const char* kTranqRifleScopeModelName = "Scope";
 inline constexpr std::uint32_t kStasisDataOffset88Flag = 1u;
 inline constexpr const char* kCrosshairModelSection = "ModelFiles";
 inline constexpr const char* kCrosshairModelGroup = "Weapons";

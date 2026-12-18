@@ -41,6 +41,31 @@ struct PlaybackSample {
     bool hasNextFrame = false;
 };
 
+// PrimalPrey.exe SDinosaur::vtable[43] (0x0044F1B2, vt=0x005C1EA4):
+//   Tracks last processed animation index ([this+0x34c]) and frame ([this+0x348]).
+//   Resets lastProcessedFrame to -1 when anim index changes or currentFrame < lastProcessedFrame.
+inline constexpr std::int32_t kAnimEventFrameReset = -1;
+
+struct AnimEventTracker {
+    std::int32_t lastAnimIndex = -1;
+    std::int32_t lastProcessedFrame = kAnimEventFrameReset;
+};
+
+// Updates `tracker` for `(currentAnimIndex, currentFrame)`.
+// Returns true if the event frame counter was reset (new clip or backward wrap/rewind).
+inline constexpr bool stepAnimEventFrame(AnimEventTracker& tracker,
+                                         std::int32_t currentAnimIndex,
+                                         std::int32_t currentFrame) noexcept {
+    if (currentAnimIndex != tracker.lastAnimIndex ||
+        currentFrame < tracker.lastProcessedFrame) {
+        tracker.lastAnimIndex = currentAnimIndex;
+        tracker.lastProcessedFrame = kAnimEventFrameReset;
+        return true;
+    }
+    tracker.lastProcessedFrame = currentFrame;
+    return false;
+}
+
 namespace detail {
 inline float clampPlaybackMix(double ratio) noexcept {
     if (!std::isfinite(ratio) || ratio <= 0.0) return 0.0f;
