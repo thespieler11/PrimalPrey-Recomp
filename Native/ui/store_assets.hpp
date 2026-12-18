@@ -99,8 +99,8 @@ struct StoreAssetCheck {
 
     bool ok() const noexcept {
         if (!hasReference) return true;
-        const bool srcOk = detail::store_assets::trimAscii(ssmSource).empty() || sourceFound;
-        const bool nameOk = detail::store_assets::trimAscii(ssmName).empty() || nameFound;
+        const bool srcOk = detail::store_assets::normalizeAssetKey(ssmSource).empty() || sourceFound;
+        const bool nameOk = detail::store_assets::normalizeAssetKey(ssmName).empty() || nameFound;
         return srcOk && nameOk;
     }
 };
@@ -149,8 +149,8 @@ inline StoreAssetCheck validateStoreItemAssets(const StoreItem& item,
     check.itemId = item.id;
     check.ssmSource = item.ssmSource;
     check.ssmName = item.ssmName;
-    check.hasReference = !detail::store_assets::trimAscii(item.ssmSource).empty() ||
-                         !detail::store_assets::trimAscii(item.ssmName).empty();
+    check.hasReference = !detail::store_assets::normalizeAssetKey(item.ssmSource).empty() ||
+                         !detail::store_assets::normalizeAssetKey(item.ssmName).empty();
     check.sourceFound = detail::store_assets::matchesIndex(index, item.ssmSource);
     check.nameFound = detail::store_assets::matchesIndex(index, item.ssmName);
     return check;

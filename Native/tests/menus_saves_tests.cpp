@@ -1841,6 +1841,56 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         malformed->rawLines.size() == 6u,
                     "corpus trophies: malformed 6-line trophies.txt returns unsupported");
     }
+
+    // Corpus-backed SandboxProfileStore missing/corrupted/invalid-token ep*.dat test:
+    // valid DinoPrefs.txt must still load cleanly into MenuController.
+    {
+        ScopedTempDir epTmp("corpus_corrupt_ep_recovery");
+        const auto epRoot = pp::profile::SandboxRoot::fromPath(epTmp.dir);
+        pp::profile::SandboxProfileStore epStore(epRoot);
+
+        HunterProfileState seeded;
+        seeded.name = "EpRecoverHunter";
+        seeded.credits = 750;
+        seeded.unlockedEpisode = EpisodeRank{1, 2};
+        pp::profile::saveProfileState(epStore, seeded, true);
+
+        const auto ep12Path = epRoot.resolveNested({"profiles", "EpRecoverHunter", "ep12.dat"});
+
+        // 1) Missing ep12.dat
+        pp::require(!epStore.loadEpisodeMarker("EpRecoverHunter", 1, 2).has_value(),
+                    "corpus ep: missing ep12.dat returns nullopt");
+        {
+            MenuController epCtrl(epStore, catalog, &dinos, true);
+            pp::require(epCtrl.loadLastHunter() &&
+                            epCtrl.flow().activeProfile().has_value() &&
+                            epCtrl.flow().activeProfile()->credits == 750 &&
+                            epCtrl.flow().activeProfile()->unlockedEpisode == EpisodeRank{1, 2},
+                        "corpus ep: valid DinoPrefs loads when ep12.dat is missing");
+        }
+
+        // 2) Invalid token (non-letters / wrong length)
+        epRoot.writeTextFileAtomic(ep12Path, "12345\r\n");
+        expectThrow([&] { (void)epStore.loadEpisodeMarker("EpRecoverHunter", 1, 2); },
+                    "corpus ep: non-letter ep12.dat token throws");
+        epRoot.writeTextFileAtomic(ep12Path, "ABC\r\n");
+        expectThrow([&] { (void)epStore.loadEpisodeMarker("EpRecoverHunter", 1, 2); },
+                    "corpus ep: short ep12.dat token throws");
+
+        // 3) Extra line in ep12.dat
+        epRoot.writeTextFileAtomic(ep12Path, "AbCdE\r\nEXTRA\r\n");
+        expectThrow([&] { (void)epStore.loadEpisodeMarker("EpRecoverHunter", 1, 2); },
+                    "corpus ep: multi-line ep12.dat throws");
+
+        // Valid DinoPrefs.txt remains completely intact and loadable via MenuController.
+        {
+            MenuController epCtrl(epStore, catalog, &dinos, true);
+            pp::require(epCtrl.loadLastHunter() &&
+                            epCtrl.flow().activeProfile()->credits == 750 &&
+                            epCtrl.flow().activeProfile()->unlockedEpisode == EpisodeRank{1, 2},
+                        "corpus ep: valid DinoPrefs unaffected by corrupt ep12.dat");
+        }
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -4000,6 +4050,85 @@ void testScreenModelsWhitespaceAndCorruptTrophies() {
                 "synth trophies: non-integer row value returns unsupported");
 }
 
+void testSandboxAndStoreAssetsWhitespaceAndCorruptEp() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) SandboxRoot rejects whitespace-only paths.
+    expectThrow([] { SandboxRoot::fromPath("   \t "); },
+                "sandbox ws: whitespace-only sandbox path must fail");
+
+    // 2) GameConfig::setLastHunter normalizes whitespace-only values to empty.
+    GameConfig cfg;
+    cfg.setLastHunter("HunterOne");
+    pp::require(cfg.lastHunter() == "HunterOne", "config ws: valid last_hunter preserved");
+    cfg.setLastHunter("   \t ");
+    pp::require(cfg.lastHunter().empty(), "config ws: whitespace-only last_hunter normalized to empty");
+
+    // 3) serializeTrophyObserved rejects whitespace-only / multi-token words and line breaks.
+    pp::TrophyObserved obs;
+    obs.header = {1, 0, 0};
+    obs.rowPrefix = 1;
+    obs.firstWord = "   ";
+    obs.secondWord = "Male";
+    expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                "trophy ws: whitespace-only firstWord must fail");
+    obs.firstWord = "T Rex";
+    expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                "trophy ws: space in firstWord must fail");
+    obs.firstWord = "TRex";
+    obs.secondWord = "Male\nBad";
+    expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                "trophy ws: newline in secondWord must fail");
+    obs.secondWord = "Male";
+    obs.subsequentLines = {"0", "bad\nline", "0", ""};
+    expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                "trophy ws: newline in subsequentLines must fail");
+    obs.subsequentLines = {"0", "", "0", ""};
+    pp::require(!serializeTrophyObserved(obs).empty(),
+                "trophy ws: valid observed trophy serializes cleanly");
+
+    // 4) store_assets treats bare "ssm:" / "ssm:   " as empty (no reference).
+    {
+        StoreItem item;
+        item.id = "BarePrefix";
+        item.ssmSource = "ssm:";
+        item.ssmName = "SSM:   ";
+        const std::unordered_set<std::string> emptyIndex;
+        const auto check = validateStoreItemAssets(item, emptyIndex);
+        pp::require(!check.hasReference && check.ok(),
+                    "store_assets ws: bare ssm: prefix treated as empty reference");
+    }
+
+    // 5) SandboxProfileStore missing / invalid-token / multi-line ep*.dat with valid DinoPrefs.txt.
+    ScopedTempDir tmp("corrupt_ep_synth");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    HunterProfileState saved;
+    saved.name = "EpSafe";
+    saved.credits = 510;
+    saved.unlockedEpisode = EpisodeRank{1, 2};
+    saveProfileState(store, saved, true);
+
+    const auto ep12Path = root.resolveNested({"profiles", "EpSafe", "ep12.dat"});
+    pp::require(!store.loadEpisodeMarker("EpSafe", 1, 2).has_value(),
+                "synth ep: missing ep12.dat returns nullopt");
+
+    root.writeTextFileAtomic(ep12Path, "A1B2C\r\n");
+    expectThrow([&] { (void)store.loadEpisodeMarker("EpSafe", 1, 2); },
+                "synth ep: alphanumeric ep12.dat token throws");
+
+    root.writeTextFileAtomic(ep12Path, "AbCdE\r\nExtra\r\n");
+    expectThrow([&] { (void)store.loadEpisodeMarker("EpSafe", 1, 2); },
+                "synth ep: multi-line ep12.dat throws");
+
+    const auto reloaded = loadProfileState(store, "EpSafe");
+    pp::require(reloaded.has_value() && reloaded->credits == 510 &&
+                    reloaded->unlockedEpisode == EpisodeRank{1, 2},
+                "synth ep: valid DinoPrefs still loads when ep12.dat is corrupt");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4052,6 +4181,7 @@ int main(int argc, char** argv) {
         testMenuControllerWhitespaceEdgeCases();
         testTrophyAndDinopediaWhitespaceEdgeCases();
         testScreenModelsWhitespaceAndCorruptTrophies();
+        testSandboxAndStoreAssetsWhitespaceAndCorruptEp();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -103,9 +103,25 @@ inline bool isWindowsReservedName(std::string_view name) {
     return false;
 }
 
+inline bool hasNonWhitespace(std::string_view s) noexcept {
+    for (unsigned char c : s) {
+        if (!std::isspace(c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline void validateNoLineBreakOrNull(std::string_view text, const char* context) {
     for (char c : text) {
         require(c != '\0' && c != '\r' && c != '\n', context);
+    }
+}
+
+inline void validateTrophyWord(std::string_view word, const char* context) {
+    require(!word.empty(), context);
+    for (unsigned char c : word) {
+        require(c > 0x20u && c != 0x7Fu, context);
     }
 }
 
@@ -126,7 +142,7 @@ public:
 
     static SandboxRoot fromPath(const std::filesystem::path& candidate) {
         const std::string raw = candidate.string();
-        require(!raw.empty(), "sandbox path must not be empty");
+        require(!raw.empty() && detail::hasNonWhitespace(raw), "sandbox path must not be empty");
         require(!detail::hasParentTraversalSegment(candidate),
                 "sandbox path must not contain '..' traversal");
 
@@ -534,8 +550,10 @@ inline std::string episodeBasename(int firstDigit, int secondDigit) {
 inline std::string serializeTrophyObserved(const TrophyObserved& obs) {
     // PLACEHOLDER: pending PrimalPrey.exe parity for exact semantics of header[0..2]
     // and rowValues[0..8] in trophies.txt.
-    require(!obs.firstWord.empty() && !obs.secondWord.empty(),
-            "trophy row requires non-empty firstWord and secondWord");
+    detail::validateTrophyWord(obs.firstWord,
+                               "trophy row requires non-empty single-token firstWord");
+    detail::validateTrophyWord(obs.secondWord,
+                               "trophy row requires non-empty single-token secondWord");
     std::ostringstream out;
     out << obs.header[0] << ' ' << obs.header[1] << ' ' << obs.header[2] << "\r\n";
     out << obs.rowPrefix << ' ' << obs.firstWord << ' ' << obs.secondWord;
@@ -545,6 +563,7 @@ inline std::string serializeTrophyObserved(const TrophyObserved& obs) {
     out << "\r\n";
     if (obs.subsequentLines.size() == 4u) {
         for (const auto& line : obs.subsequentLines) {
+            detail::validateNoLineBreakOrNull(line, "trophy subsequent line contains illegal character");
             out << line << "\r\n";
         }
     } else {
@@ -575,7 +594,7 @@ struct GameConfig {
         return getLastSetValue(script, "last_hunter").value_or("");
     }
     void setLastHunter(std::string_view hunter) {
-        upsertSetRecord(script, "last_hunter", hunter, true);
+        upsertSetRecord(script, "last_hunter", detail::hasNonWhitespace(hunter) ? hunter : std::string_view{}, true);
     }
     std::optional<std::int32_t> hudEnabled() const {
         return getLastSetInt(script, "cl_hud");
