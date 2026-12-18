@@ -3017,6 +3017,27 @@ void testHudRuntime() {
               hud.screens().isVisible(ScreenLayoutSlot::BinocInfoHiRes),
           "HudRuntime routes setbinoc and syncs hi-res binoc screen slot");
 
+    // Scope loading & cl_scopeindex routing (loadscope VAs 0x005F3E34..0x005F46AC).
+    hud.optics().unloadScope();
+    check(!hud.executeConsoleCommand("usescope 1", &msg) &&
+              !hud.optics().isScopeActive(),
+          "HudRuntime rejects usescope 1 before loadscope");
+    check(hud.executeConsoleCommand("loadscope", &msg) &&
+              hud.optics().hasScopeLoaded(),
+          "HudRuntime routes loadscope to OpticsState");
+    check(hud.executeConsoleCommand("set cl_scopeindex 2", &msg) &&
+              hud.optics().scopeIndex() == 2 && msg == "cl_scopeindex=2",
+          "HudRuntime routes set cl_scopeindex");
+    check(hud.executeConsoleCommand("usescope 1", &msg) &&
+              hud.optics().isScopeActive() &&
+              msg == "optics=Scope",
+          "HudRuntime enables scope after loadscope");
+    check(hud.formatStatus().find("optics=Scope") != std::string::npos,
+          "HudRuntime::formatStatus reports optics=Scope");
+    // Restore binoculars for the zoomed-FOV/modal assertions below.
+    check(hud.executeConsoleCommand("setbinoc 1", &msg),
+          "HudRuntime restores binoculars for downstream checks");
+
     // CallBox equip/use + SoundRuntime audio event bridge.
     check(hud.executeConsoleCommand("callbox on", &msg) && hud.callBox().isEquipped(),
           "HudRuntime routes callbox on");
@@ -3125,6 +3146,15 @@ void testAudioHudSession() {
     check(session.executeConsoleCommand("setbinoc 1", &msg) &&
               session.hud().optics().mode() == OpticsMode::Binoculars,
           "AudioHudSession routes setbinoc to HudRuntime");
+    session.hud().optics().unloadScope();
+    check(!session.executeConsoleCommand("usescope 1", &msg),
+          "AudioHudSession rejects usescope 1 before loadscope");
+    check(session.executeConsoleCommand("loadscope", &msg) &&
+              session.hud().optics().hasScopeLoaded(),
+          "AudioHudSession routes loadscope to HudRuntime");
+    check(session.executeConsoleCommand("usescope 1", &msg) &&
+              session.hud().optics().mode() == OpticsMode::Scope,
+          "AudioHudSession routes usescope 1 after loadscope");
     check(session.executeConsoleCommand("callbox on", &msg) &&
               session.hud().callBox().isEquipped(),
           "AudioHudSession routes callbox on to HudRuntime");
@@ -3132,7 +3162,7 @@ void testAudioHudSession() {
           "AudioHudSession routes callbox use to HudRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 6,
+    check(session.stats().consoleCommands == 8,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.

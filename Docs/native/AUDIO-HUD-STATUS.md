@@ -848,3 +848,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2292` (`Run-AudioHud.ps1 -Action build -Num 2292`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.55s` (`Exit=0`).
 - Filtered CTest `2293` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.20s).
 - Full CTest `2294` (no filter, 82 tests): `82/82` passed (`100%`, `21.37 sec`, `Exit=0`).
+
+## Implemented (Turn 43)
+
+### HUD (`Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Routed `"loadscope"` (VAs `0x005F3E34`, `0x005F4134`, `0x005F46AC`) through `HudRuntime::executeConsoleCommand()` to `OpticsState::executeConsoleCommand()`, fixing silent failure when loading a weapon scope via `HudRuntime` or `AudioHudSession`.
+- Routed `"set cl_scopeindex <index>"` (VA `0x005EEE38`) through `HudRuntime::executeConsoleCommand()` to `OpticsState::executeConsoleCommand()`, syncing screen state and returning `"cl_scopeindex=<n>"`.
+- Updated the `HudRuntime::executeConsoleCommand()` header comment to include `loadscope`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudRuntime()` to verify `usescope 1` is rejected before `loadscope`, `loadscope` enables `usescope 1`, `set cl_scopeindex 2` updates `scopeIndex()` and returns `"cl_scopeindex=2"`, and `formatStatus()` reports `optics=Scope`.
+- Extended `testAudioHudSession()` to verify `usescope 1` rejection before `loadscope`, `loadscope` routing, and `usescope 1` activation after `loadscope` (updating expected `consoleCommands` count from 6 to 8).
+
+## Verification (Turn 43)
+- Build `2297` (`Run-AudioHud.ps1 -Action build -Num 2297`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.07s` (`Exit=0`). (Run `2295` built; `2296` caught `optics=scope` vs `optics=Scope` casing in the new test assertion, fixed immediately.)
+- Filtered CTest `2298` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.19s).
+- Full CTest `2299` (no filter, 82 tests): `82/82` passed (`100%`, `21.17 sec`, `Exit=0`).

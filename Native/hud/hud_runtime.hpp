@@ -80,7 +80,7 @@ public:
     //   "[set] cl_showwind <0|1|on|off>"
     //   "[set] cl_huddepth <float>"
     //   "[set] tsu_key <0|1|on|off>"
-    //   "setbinoc" / "setscope" / "setscopefov" / "usebinoculars" / "usescope" / "cl_scopeindex" -> OpticsState
+    //   "setbinoc" / "setscope" / "setscopefov" / "usebinoculars" / "loadscope" / "usescope" / "cl_scopeindex" -> OpticsState
     //   "callbox <next|prev|use|stop|on|off>" -> CallBoxState
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 

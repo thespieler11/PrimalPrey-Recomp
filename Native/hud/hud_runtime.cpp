@@ -228,7 +228,8 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     // Optics console commands
     if (first == "setbinoc" || first == "setscope" || first == "setscopefov" ||
-        first == "usebinoculars" || first == "usescope" || first == "cl_scopeindex") {
+        first == "usebinoculars" || first == "loadscope" || first == "usescope" ||
+        first == "cl_scopeindex") {
         const bool ok = optics_.executeConsoleCommand(trimmed);
         if (ok) {
             optics_.syncScreenState(screens_, config_.viewportWidth);
@@ -293,6 +294,19 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         ++stats_.consoleCommands;
         if (outMessage) *outMessage = b ? "tsu_key=1" : "tsu_key=0";
         return true;
+    }
+    if (key == "cl_scopeindex" && keyIdx == 1) {
+        const std::size_t offset =
+            static_cast<std::size_t>(tokens[keyIdx].data() - trimmed.data());
+        const bool ok = optics_.executeConsoleCommand(trimmed.substr(offset));
+        if (ok) {
+            optics_.syncScreenState(screens_, config_.viewportWidth);
+            ++stats_.consoleCommands;
+            if (outMessage) {
+                *outMessage = "cl_scopeindex=" + std::to_string(optics_.scopeIndex());
+            }
+        }
+        return ok;
     }
 
     return false;
