@@ -847,6 +847,23 @@ void testScalarHelpersAndCanonicalization() {
         const float out = pp::wrapFlyYaw(badYaw);
         PP_REQUIRE(out == 0.0f && !std::signbit(out));
     }
+    // Regression: wrapFlyYaw must stay within [-kPi, +kPi] after binary32 narrowing and be
+    // bitwise idempotent across the +/-pi seam (e.g., +/-3*pi previously narrowed past +/-pi
+    // and flipped sign by 2*pi on a second wrap).
+    for (float seamYaw : {
+             static_cast<float>(kPi),
+             static_cast<float>(-kPi),
+             static_cast<float>(3.0 * kPi),
+             static_cast<float>(-3.0 * kPi),
+             static_cast<float>(5.0 * kPi),
+             static_cast<float>(-5.0 * kPi),
+         }) {
+        const float once = pp::wrapFlyYaw(seamYaw);
+        const float twice = pp::wrapFlyYaw(once);
+        PP_REQUIRE(std::isfinite(once));
+        PP_REQUIRE(std::abs(static_cast<double>(once)) <= kPi);
+        PP_REQUIRE(twice == once && std::signbit(twice) == std::signbit(once));
+    }
 
     // Direct pp::clampFlyDt checks.
     PP_REQUIRE_NEAR(pp::clampFlyDt(0.05f), 0.05, 1e-6);
@@ -1104,6 +1121,35 @@ void testEdgeCasesAndLongSessionStability() {
         const double actualDelta = pp::detail::wrapYawD(
             static_cast<double>(pTurn.yaw) - static_cast<double>(pIdle.yaw));
         PP_REQUIRE_NEAR(actualDelta, expectedDelta, 1e-5);
+    }
+
+    // Regression: stepFly must keep pose.yaw within [-kPi, +kPi] after binary32 narrowing so
+    // a subsequent idle step does not flip pose.yaw by 2*pi across the +/-pi seam.
+    for (float sign : {1.0f, -1.0f}) {
+        pp::FlyPose p{0.0f, 0.0f, 0.0f, sign * 0x1.91d7d6p+1f, 0.0f};
+        pp::FlyInput stepIn{};
+        stepIn.mouseX = sign * 1.0f;
+        pp::stepFly(p, stepIn, 0.016f);
+        requireFinitePose(p);
+        PP_REQUIRE(std::abs(static_cast<double>(p.yaw)) <= kPi);
+
+        const float yawAfterTurn = p.yaw;
+        pp::stepFly(p, pp::FlyInput{}, 0.016f);
+        PP_REQUIRE(p.yaw == yawAfterTurn && std::signbit(p.yaw) == std::signbit(yawAfterTurn));
+    }
+    {
+        pp::FlyPose p{0.0f, 0.0f, 0.0f, 0x1.91d7d6p+1f, 0.0f};
+        pp::FlyInput moveTurn{};
+        moveTurn.mouseX = 1.0f;
+        moveTurn.forward = 1.0f;
+        pp::stepFly(p, moveTurn, 0.05f);
+        requireFinitePose(p);
+        PP_REQUIRE(std::abs(static_cast<double>(p.yaw)) <= kPi);
+        const pp::FlyBasis b = pp::flyBasis(p);
+        const Vec3d actualDir = norm3(Vec3d{p.x, p.y, p.z});
+        PP_REQUIRE_NEAR(actualDir.x, b.forward.x, 1e-6);
+        PP_REQUIRE_NEAR(actualDir.y, b.forward.y, 1e-6);
+        PP_REQUIRE_NEAR(actualDir.z, b.forward.z, 1e-6);
     }
 
     // Regression: pre-existing out-of-range pose.pitch clamps before applying mouseY so reverse

@@ -546,6 +546,41 @@ void testClipPlaybackSynthetic() {
                 "advanceClipTime clamps negative current/delta");
         require(pp::advanceClipTime(0.2, 0.1, m, 99u) == 0.0,
                 "advanceClipTime returns 0 on static/out-of-range clip");
+
+        // Large Loop deltas must wrap before accumulation so base phase is preserved.
+        const double largeDeltaLoop = pp::advanceClipTime(0.25, 1e16, m, 2u, pp::ClipWrapMode::Loop);
+        require(largeDeltaLoop == 0.25,
+                "advanceClipTime Loop preserves base phase across large integer-cycle delta");
+        const double maxDeltaLoop = pp::advanceClipTime(
+            0.25, std::numeric_limits<double>::max(), m, 2u, pp::ClipWrapMode::Loop);
+        require(maxDeltaLoop == 0.25,
+                "advanceClipTime Loop preserves base phase across DBL_MAX delta");
+
+        // Wrap-boundary precision: stepping just past total must not lose sub-ULP overshoot to 0.
+        const double nearEnd = std::nextafter(1.0, 0.0);
+        const double tinyOvershoot = pp::advanceClipTime(nearEnd, 2e-16, m, 2u, pp::ClipWrapMode::Loop);
+        const double expectedOvershoot = 2e-16 - (1.0 - nearEnd);
+        require(tinyOvershoot > 0.0 && nearDouble(tinyOvershoot, expectedOvershoot, 1e-20),
+                "advanceClipTime Loop preserves sub-ULP overshoot across wrap boundary");
+
+        // Sum rounding up to exact total must still wrap cleanly to +0.0.
+        const double tinyBase = 0.25 * std::numeric_limits<double>::epsilon();
+        const double roundedWrap = pp::advanceClipTime(tinyBase, nearEnd, m, 2u, pp::ClipWrapMode::Loop);
+        require(roundedWrap == 0.0 && !std::signbit(roundedWrap),
+                "advanceClipTime Loop wraps sum rounding to total into +0.0");
+
+        // Clamp +inf consistency with sampleClip and monotonicity against large finite values.
+        const double posInf = std::numeric_limits<double>::infinity();
+        const double nanVal = std::numeric_limits<double>::quiet_NaN();
+        require(pp::advanceClipTime(posInf, 0.0, m, 2u, pp::ClipWrapMode::Clamp) == 1.0,
+                "advanceClipTime Clamp +inf current clamps to total");
+        require(pp::advanceClipTime(0.2, posInf, m, 2u, pp::ClipWrapMode::Clamp) == 1.0,
+                "advanceClipTime Clamp +inf delta clamps to total");
+        require(nearDouble(pp::advanceClipTime(-posInf, 0.2, m, 2u, pp::ClipWrapMode::Clamp), 0.2) &&
+                    nearDouble(pp::advanceClipTime(0.2, -posInf, m, 2u, pp::ClipWrapMode::Clamp), 0.2) &&
+                    nearDouble(pp::advanceClipTime(nanVal, 0.2, m, 2u, pp::ClipWrapMode::Clamp), 0.2) &&
+                    nearDouble(pp::advanceClipTime(0.2, nanVal, m, 2u, pp::ClipWrapMode::Clamp), 0.2),
+                "advanceClipTime Clamp sanitizes -inf and NaN without corrupting finite operand");
     }
 
     // 8. Canvas::draw end-to-end: frameA groupBytes visibility during interpolation (00501832..0050183C),

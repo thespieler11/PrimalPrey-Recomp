@@ -85,11 +85,22 @@ inline double advanceClipTime(double currentSeconds,
     if (clipIndex >= model.clips.size()) return 0.0;
     const double total = clipPositiveDuration(model.clips[clipIndex]);
     if (!(total > 0.0) || !std::isfinite(total)) return 0.0;
+    if (wrap == ClipWrapMode::Clamp &&
+        ((std::isinf(currentSeconds) && currentSeconds > 0.0) ||
+         (std::isinf(deltaSeconds) && deltaSeconds > 0.0))) {
+        return total;
+    }
     double base = (std::isfinite(currentSeconds) && currentSeconds > 0.0) ? currentSeconds : 0.0;
     const double delta = (std::isfinite(deltaSeconds) && deltaSeconds > 0.0) ? deltaSeconds : 0.0;
     if (wrap == ClipWrapMode::Loop) {
         base = detail::wrapClipSeconds(base, total);
-        return detail::wrapClipSeconds(base + delta, total);
+        const double wrappedDelta = detail::wrapClipSeconds(delta, total);
+        const double remaining = total - base;
+        double next = (wrappedDelta >= remaining)
+            ? (wrappedDelta - remaining)
+            : (base + wrappedDelta);
+        if (!(next >= 0.0 && next < total)) next = 0.0;
+        return detail::canonicalNonNegativeZero(next);
     }
     const double next = base + delta;
     if (!std::isfinite(next) || next >= total) return total;

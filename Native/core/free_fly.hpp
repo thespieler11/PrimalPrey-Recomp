@@ -68,6 +68,11 @@ constexpr double kFlyTwoPi = 2.0 * kFlyPi;
 constexpr double kFlyHalfPi = 0.5 * kFlyPi;
 // Strictly below pi/2 so cos(pitch) remains well above Native/core/camera.cpp kMinBasisSine (1e-6).
 constexpr double kFlyHardMaxPitchRadians = kFlyHalfPi - 1.0e-3;
+// Largest binary32 float <= kFlyPi so narrowed wrapped yaw stays inside [-kFlyPi, +kFlyPi],
+// keeping wrapFlyYaw idempotent and avoiding +/-pi seam flips on subsequent idle steps.
+constexpr float kFlyMaxWrappedYawF = 0x1.921fb4p+1f;
+static_assert(static_cast<double>(kFlyMaxWrappedYawF) <= kFlyPi,
+              "kFlyMaxWrappedYawF must not exceed kFlyPi");
 
 inline double sanitizeFinite(double value) noexcept {
     return std::isfinite(value) ? value : 0.0;
@@ -108,6 +113,17 @@ inline double wrapYawD(double yawRadians) noexcept {
         return 0.0;
     }
     return normalizeZero(wrapped);
+}
+
+inline float narrowWrappedYawF(double wrappedYaw) noexcept {
+    const float narrowed = normalizeZeroF(static_cast<float>(wrappedYaw));
+    if (narrowed > kFlyMaxWrappedYawF) {
+        return kFlyMaxWrappedYawF;
+    }
+    if (narrowed < -kFlyMaxWrappedYawF) {
+        return -kFlyMaxWrappedYawF;
+    }
+    return narrowed;
 }
 
 inline double clampDtD(double dtSeconds, double maxDtSeconds) noexcept {
@@ -178,8 +194,7 @@ inline float clampFlyPitch(float pitchRadians,
 }
 
 inline float wrapFlyYaw(float yawRadians) {
-    return detail::normalizeZeroF(
-        static_cast<float>(detail::wrapYawD(static_cast<double>(yawRadians))));
+    return detail::narrowWrappedYawF(detail::wrapYawD(static_cast<double>(yawRadians)));
 }
 
 inline float clampFlyDt(float dtSeconds, float maxDtSeconds = kDefaultFlyMaxDtSeconds) {
@@ -241,7 +256,7 @@ inline void stepFlyWithConfig(FlyPose& pose,
     const double yaw = detail::wrapYawD(startYaw + yawDelta);
     const double pitch = detail::clampPitchD(startPitch - mouseY * mouseSens, maxPitch);
 
-    pose.yaw = detail::normalizeZeroF(static_cast<float>(yaw));
+    pose.yaw = detail::narrowWrappedYawF(yaw);
     pose.pitch = detail::normalizeZeroF(static_cast<float>(pitch));
 
     const double dt = detail::clampDtD(static_cast<double>(dtSeconds), maxDt);
@@ -258,7 +273,8 @@ inline void stepFlyWithConfig(FlyPose& pose,
     const double inRight = detail::sanitizeFinite(static_cast<double>(input.right));
     const double inUp = detail::sanitizeFinite(static_cast<double>(input.up));
 
-    const detail::FlyBasisD basis = detail::computeFlyBasisD(yaw, pitch);
+    const detail::FlyBasisD basis = detail::computeFlyBasisD(
+        static_cast<double>(pose.yaw), static_cast<double>(pose.pitch));
 
     // W/S travel along 3D look forward, D/A along horizontal right, E/Q along world +Y.
     double moveX = basis.fx * inForward + basis.rx * inRight;
