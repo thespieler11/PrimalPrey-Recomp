@@ -2140,6 +2140,168 @@ void testFlyWindowOcclusionAndPresentClassification() {
         PP_REQUIRE(stayAtMax.kind == FlyOccludedStepKind::ProbeTest && stayAtMax.waitMs == 0u);
     }
 }
+
+void testFlyWindowPumpFlyMessages() {
+    constexpr std::size_t kMaxMessagesPerPump = 256u;
+
+    // Empty source: invokes callable once, dispatches nothing, returns std::size_t(0).
+    {
+        std::size_t calls = 0u;
+        auto emptyNext = [&]() -> bool {
+            ++calls;
+            return false;
+        };
+        static_assert(std::is_same_v<decltype(pp::detail::pumpFlyMessages(emptyNext)), std::size_t>,
+                      "pp::detail::pumpFlyMessages must return std::size_t");
+        PP_REQUIRE(pp::detail::pumpFlyMessages(emptyNext) == 0u);
+        PP_REQUIRE(calls == 1u);
+    }
+
+    // Continuous flood: strictly bounded to 256 per invocation with no 257th consumption.
+    {
+        std::size_t calls = 0u;
+        std::size_t consumed = 0u;
+        auto floodNext = [&]() -> bool {
+            ++calls;
+            ++consumed;
+            return true;
+        };
+
+        PP_REQUIRE(pp::detail::pumpFlyMessages(floodNext) == kMaxMessagesPerPump);
+        PP_REQUIRE(calls == kMaxMessagesPerPump);
+        PP_REQUIRE(consumed == kMaxMessagesPerPump);
+
+        PP_REQUIRE(pp::detail::pumpFlyMessages(floodNext) == kMaxMessagesPerPump);
+        PP_REQUIRE(calls == kMaxMessagesPerPump * 2u);
+        PP_REQUIRE(consumed == kMaxMessagesPerPump * 2u);
+    }
+
+    // Exact 256-item batch: hits cap without probing a 257th time; next turn observes empty.
+    {
+        std::size_t remaining = kMaxMessagesPerPump;
+        std::size_t turnCalls = 0u;
+        auto exactNext = [&]() -> bool {
+            ++turnCalls;
+            if (remaining == 0u) {
+                return false;
+            }
+            --remaining;
+            return true;
+        };
+
+        PP_REQUIRE(pp::detail::pumpFlyMessages(exactNext) == kMaxMessagesPerPump);
+        PP_REQUIRE(turnCalls == kMaxMessagesPerPump);
+        PP_REQUIRE(remaining == 0u);
+
+        turnCalls = 0u;
+        PP_REQUIRE(pp::detail::pumpFlyMessages(exactNext) == 0u);
+        PP_REQUIRE(turnCalls == 1u);
+    }
+
+    // Multi-turn FIFO drain (256 + 256 + 88 = 600): preserves order and leaves excess
+    // messages untouched until subsequent turns, then reports 0 once empty.
+    {
+        constexpr std::size_t kTotal = kMaxMessagesPerPump * 2u + 88u;
+        std::array<std::size_t, kTotal> queue{};
+        std::array<std::size_t, kTotal> dispatched{};
+        for (std::size_t i = 0u; i < kTotal; ++i) {
+            queue[i] = 1000u + i;
+        }
+        std::size_t head = 0u;
+        std::size_t dispatchedCount = 0u;
+        std::size_t turnCalls = 0u;
+
+        auto fifoNext = [&]() -> bool {
+            ++turnCalls;
+            if (head >= queue.size()) {
+                return false;
+            }
+            dispatched[dispatchedCount++] = queue[head++];
+            return true;
+        };
+
+        turnCalls = 0u;
+        PP_REQUIRE(pp::detail::pumpFlyMessages(fifoNext) == kMaxMessagesPerPump);
+        PP_REQUIRE(turnCalls == kMaxMessagesPerPump);
+        PP_REQUIRE(head == kMaxMessagesPerPump && dispatchedCount == kMaxMessagesPerPump);
+
+        turnCalls = 0u;
+        PP_REQUIRE(pp::detail::pumpFlyMessages(fifoNext) == kMaxMessagesPerPump);
+        PP_REQUIRE(turnCalls == kMaxMessagesPerPump);
+        PP_REQUIRE(head == kMaxMessagesPerPump * 2u &&
+                   dispatchedCount == kMaxMessagesPerPump * 2u);
+
+        turnCalls = 0u;
+        PP_REQUIRE(pp::detail::pumpFlyMessages(fifoNext) == 88u);
+        PP_REQUIRE(turnCalls == 89u);
+        PP_REQUIRE(head == kTotal && dispatchedCount == kTotal);
+
+        turnCalls = 0u;
+        PP_REQUIRE(pp::detail::pumpFlyMessages(fifoNext) == 0u);
+        PP_REQUIRE(turnCalls == 1u);
+
+        for (std::size_t i = 0u; i < kTotal; ++i) {
+            PP_REQUIRE(dispatched[i] == 1000u + i);
+        }
+    }
+
+    // Stop mid-stream (both stop sentinel returning false before dispatch, e.g. WM_QUIT,
+    // and stop flag tripped by a dispatched message): halts promptly without consuming tail.
+    {
+        constexpr int kStopSentinel = -1;
+        const std::array<int, 6> queue = {10, 20, 30, kStopSentinel, 40, 50};
+        std::array<int, 6> dispatched{};
+        std::size_t head = 0u;
+        std::size_t dispatchedCount = 0u;
+        std::size_t calls = 0u;
+
+        auto sentinelNext = [&]() -> bool {
+            ++calls;
+            if (head >= queue.size()) {
+                return false;
+            }
+            const int msg = queue[head++];
+            if (msg == kStopSentinel) {
+                return false;
+            }
+            dispatched[dispatchedCount++] = msg;
+            return true;
+        };
+
+        PP_REQUIRE(pp::detail::pumpFlyMessages(sentinelNext) == 3u);
+        PP_REQUIRE(calls == 4u);
+        PP_REQUIRE(head == 4u);
+        PP_REQUIRE(dispatchedCount == 3u);
+        PP_REQUIRE(dispatched[0] == 10 && dispatched[1] == 20 && dispatched[2] == 30);
+    }
+    {
+        const std::array<int, 5> queue = {1, 2, 3, 4, 5};
+        std::array<int, 5> dispatched{};
+        std::size_t head = 0u;
+        std::size_t dispatchedCount = 0u;
+        std::size_t calls = 0u;
+        bool stopRequested = false;
+
+        auto flagNext = [&]() -> bool {
+            ++calls;
+            if (stopRequested || head >= queue.size()) {
+                return false;
+            }
+            const int msg = queue[head++];
+            dispatched[dispatchedCount++] = msg;
+            if (msg == 2) {
+                stopRequested = true;
+            }
+            return true;
+        };
+
+        PP_REQUIRE(pp::detail::pumpFlyMessages(flagNext) == 2u);
+        PP_REQUIRE(calls == 3u);
+        PP_REQUIRE(head == 2u);
+        PP_REQUIRE(dispatchedCount == 2u);
+        PP_REQUIRE(dispatched[0] == 1 && dispatched[1] == 2);
+    }
+}
 #endif
 
 } // namespace
@@ -2163,6 +2325,7 @@ int main() {
         testFlyWindowCaptureAndFocusSafetyPolicies();
         testFlyWindowFrameComLifetimeAndPresentPolicy();
         testFlyWindowOcclusionAndPresentClassification();
+        testFlyWindowPumpFlyMessages();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;

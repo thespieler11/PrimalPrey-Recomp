@@ -329,6 +329,17 @@ private:
     }
 };
 
+inline constexpr std::size_t kMaxFlyMessagesPerPump = 256u;
+
+template <class Next>
+inline std::size_t pumpFlyMessages(Next&& next) {
+    std::size_t dispatched = 0u;
+    while (dispatched < kMaxFlyMessagesPerPump && static_cast<bool>(next())) {
+        ++dispatched;
+    }
+    return dispatched;
+}
+
 inline bool canAcceptForegroundInputPolicy(const FlyWindowFocusSnapshot& snap,
                                            bool trackedFocus,
                                            bool inMenuLoop,
@@ -737,32 +748,46 @@ public:
                 std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
         };
 
-        auto waitForMessageOrTimeout = [](DWORD timeoutMs) noexcept {
-            if (timeoutMs == 0u) {
+        auto isHostAlive = [&]() noexcept {
+            return !quitRequested_ && hwnd_ != nullptr && swapChain_ && backBufferRtv_;
+        };
+
+        auto waitForMessageOrTimeout = [&](DWORD timeoutMs) noexcept {
+            if (timeoutMs == 0u || !isHostAlive()) {
                 return;
             }
             const DWORD waitResult = MsgWaitForMultipleObjectsEx(
                 0u, nullptr, timeoutMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (waitResult == WAIT_FAILED) {
+            if (waitResult == WAIT_FAILED && isHostAlive()) {
                 Sleep(timeoutMs < 16u ? timeoutMs : 16u);
             }
         };
 
         occlusion_.reset();
 
-        while (!quitRequested_) {
-            MSG msg{};
-            while (!quitRequested_ && hwnd_ && swapChain_ && backBufferRtv_ &&
-                   PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE)) {
+        while (isHostAlive()) {
+            // Cap each pump so continuous input cannot starve presentation or occlusion probes.
+            pumpFlyMessages([&]() noexcept -> bool {
+                if (!isHostAlive()) {
+                    return false;
+                }
+                MSG msg{};
+                if (PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE) == FALSE) {
+                    return false;
+                }
                 if (msg.message == WM_QUIT) {
                     quitRequested_ = true;
                     exitCode = static_cast<int>(msg.wParam);
-                    break;
+                    return false;
+                }
+                if (!isHostAlive()) {
+                    return false;
                 }
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
-            }
-            if (quitRequested_ || !hwnd_ || !swapChain_ || !backBufferRtv_) {
+                return true;
+            });
+            if (!isHostAlive()) {
                 break;
             }
 
@@ -778,7 +803,7 @@ public:
             FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd_);
             if (wasMinimized_) {
                 const bool recovered = tryRecoverFocusOnRestore(focusSnap);
-                if (quitRequested_ || !hwnd_ || !swapChain_ || !backBufferRtv_) {
+                if (!isHostAlive()) {
                     break;
                 }
                 focusSnap = captureFocusSnapshot(hwnd_);
