@@ -20,12 +20,37 @@ namespace pp::app {
 // Contract catalog built from Missions.sss for deterministic MainMenu -> ContractBriefing
 // selection in the M5 playable app shell.
 
+// Structured decode of Missions.sss `trigger1` field.
+// Schema documented in Missions.sss line 7:
+// "Type Pay Gender Alive Quantity OtherDinos Time 0 0 Special MissionID WeightRequirents"
+// Special 1 = egg mission, Special 4 = pay by the pound special.
+struct MissionTrigger1 {
+    std::string species;
+    std::int32_t pay = 0;
+    std::string gender;
+    bool aliveRequired = false;
+    std::int32_t quantity = 0;
+    std::int32_t otherDinosMask = 0;
+    std::int32_t timeSeconds = 0;
+    std::int32_t reserved0 = 0;
+    std::int32_t reserved1 = 0;
+    std::int32_t special = 0;
+    std::int32_t missionId = 0;
+    std::int32_t weightReqPounds = 0;
+
+    bool valid() const noexcept { return !species.empty(); }
+    bool isEggMission() const noexcept { return special == 1; }
+    bool isPayByPound() const noexcept { return special == 4; }
+};
+
 struct ContractCatalogEntry {
     ContractSelection selection{};
     std::string description;
     std::string dinoDescription;
     std::string timeOfDay = "12:00";
     std::string trigger1;
+    MissionTrigger1 parsedTrigger1{};
+    bool hasParsedTrigger1 = false;
     std::int32_t winWeightPounds = 0;
     std::int32_t winTimeSeconds = 0;
     bool isTrophyHunt = false;
@@ -104,7 +129,42 @@ inline std::string objectBaseId(std::string_view rawName) {
     return std::string(colon == std::string_view::npos ? rawName : rawName.substr(0, colon));
 }
 
+inline std::int32_t parseInt32Token(const std::string& token, std::int32_t fallback = 0) noexcept {
+    char* end = nullptr;
+    const long parsed = std::strtol(token.c_str(), &end, 10);
+    if (end != token.c_str()) {
+        return static_cast<std::int32_t>(parsed);
+    }
+    return fallback;
+}
+
 } // namespace detail
+
+inline bool parseMissionTrigger1(std::string_view text, MissionTrigger1& out) {
+    out = MissionTrigger1{};
+    std::istringstream iss{std::string(text)};
+    std::vector<std::string> tokens;
+    std::string tok;
+    while (iss >> tok) {
+        tokens.push_back(std::move(tok));
+    }
+    if (tokens.size() < 12) {
+        return false;
+    }
+    out.species = tokens[0];
+    out.pay = detail::parseInt32Token(tokens[1], 0);
+    out.gender = tokens[2];
+    out.aliveRequired = (detail::parseInt32Token(tokens[3], 0) != 0);
+    out.quantity = detail::parseInt32Token(tokens[4], 0);
+    out.otherDinosMask = detail::parseInt32Token(tokens[5], 0);
+    out.timeSeconds = detail::parseInt32Token(tokens[6], 0);
+    out.reserved0 = detail::parseInt32Token(tokens[7], 0);
+    out.reserved1 = detail::parseInt32Token(tokens[8], 0);
+    out.special = detail::parseInt32Token(tokens[9], 0);
+    out.missionId = detail::parseInt32Token(tokens[10], 0);
+    out.weightReqPounds = detail::parseInt32Token(tokens[11], 0);
+    return out.valid();
+}
 
 inline std::vector<ContractCatalogEntry> buildContractCatalog(
     const pp::sss::Document& doc,
@@ -152,6 +212,7 @@ inline std::vector<ContractCatalogEntry> buildContractCatalog(
                 }
             } else if (key == "trigger1") {
                 entry.trigger1 = detail::valueToString(field.value);
+                entry.hasParsedTrigger1 = parseMissionTrigger1(entry.trigger1, entry.parsedTrigger1);
             } else if (key == "winweight") {
                 entry.winWeightPounds = detail::valueToInt32(field.value, 0);
             } else if (key == "wintime") {

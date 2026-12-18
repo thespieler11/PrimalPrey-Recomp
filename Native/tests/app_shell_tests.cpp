@@ -4,6 +4,7 @@
 #include "app/field_session_bridge.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
+#include "app/win32_raw_input_reg.hpp"
 #include "core/sss.hpp"
 
 #include <cmath>
@@ -366,6 +367,19 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(m11->winWeightPounds == 4000);
         CHECK(m11->winTimeSeconds == 200);
         CHECK(!m11->trigger1.empty());
+        CHECK(m11->hasParsedTrigger1);
+        CHECK(m11->parsedTrigger1.species == "Gastonia");
+        CHECK(m11->parsedTrigger1.pay == 300);
+        CHECK(m11->parsedTrigger1.gender == "dontCare");
+        CHECK(m11->parsedTrigger1.aliveRequired);
+        CHECK(m11->parsedTrigger1.quantity == 1);
+        CHECK(m11->parsedTrigger1.otherDinosMask == 13);
+        CHECK(m11->parsedTrigger1.timeSeconds == 0);
+        CHECK(m11->parsedTrigger1.special == 0);
+        CHECK(m11->parsedTrigger1.missionId == 1);
+        CHECK(m11->parsedTrigger1.weightReqPounds == 0);
+        CHECK(!m11->parsedTrigger1.isEggMission());
+        CHECK(!m11->parsedTrigger1.isPayByPound());
     }
     CHECK(findContractById(catalog, "Mission") == nullptr);
     CHECK(findContractById(catalog, "RandomMission") == nullptr);
@@ -803,6 +817,143 @@ void testWin32InputTranslation() {
     const RawFrameInput f4 = acc.consumeFrameInput();
     CHECK(approxEq(f4.mouseDeltaX, 10.0, 1e-4));
     CHECK(approxEq(f4.mouseDeltaY, 5.0, 1e-4));
+
+    // Raw mouse registration flag computation (portable).
+    CHECK(computeRawMouseFlags(false) == win32_raw_input::kFlagRemove);
+    RawMouseRegistrationOptions opts{};
+    CHECK(computeRawMouseFlags(true, opts) == 0u);
+    opts.disableLegacyMouseMessages = true;
+    opts.inputSink = true;
+    const std::uint32_t expectedFlags =
+        win32_raw_input::kFlagNoLegacy | win32_raw_input::kFlagInputSink;
+    CHECK(computeRawMouseFlags(true, opts) == expectedFlags);
+    CHECK(win32_raw_input::kUsagePageGeneric == 0x01u);
+    CHECK(win32_raw_input::kUsageGenericMouse == 0x02u);
+
+    // Structured trigger1 parsing helper (synthetic valid + malformed).
+    MissionTrigger1 trig{};
+    CHECK(parseMissionTrigger1("TRex 2500 male 0 2 69 600 0 0 4 9 12000", trig));
+    CHECK(trig.species == "TRex");
+    CHECK(trig.pay == 2500);
+    CHECK(trig.gender == "male");
+    CHECK(!trig.aliveRequired);
+    CHECK(trig.quantity == 2);
+    CHECK(trig.otherDinosMask == 69);
+    CHECK(trig.timeSeconds == 600);
+    CHECK(trig.special == 4);
+    CHECK(trig.missionId == 9);
+    CHECK(trig.weightReqPounds == 12000);
+    CHECK(trig.isPayByPound());
+    CHECK(!trig.isEggMission());
+    CHECK(!parseMissionTrigger1("incomplete 100 male", trig));
+}
+
+void testPauseFocusLossDeterminism() {
+    using namespace pp::app;
+
+    auto flatGround = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
+    auto makeHunt = [](AppShell& shell, pp::FieldSession& session) {
+        ContractSelection c{};
+        c.contractId = "pause_det";
+        c.title = "Pause Determinism";
+        c.zoneFile = "synthetic.zon";
+        CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        (void)session;
+    };
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "pause_det";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "obj_p";
+    obj.targetCount = 1u;
+    obj.reward = 250;
+    sCfg.mission.objectives.push_back(obj);
+
+    AppShell baseShell;
+    pp::FieldSession baseSession(sCfg);
+    pp::GroundWalkState baseWalk{};
+    makeHunt(baseShell, baseSession);
+
+    AppShell pausedShell;
+    pp::FieldSession pausedSession(sCfg);
+    pp::GroundWalkState pausedWalk{};
+    makeHunt(pausedShell, pausedSession);
+
+    pp::GroundWalkConfig walkCfg{};
+    const double dt = 1.0 / 60.0;
+    RawFrameInput moveIn{};
+    moveIn.setKey(AppKey::W, true);
+
+    // Phase 1: identical 15 frames on both runs.
+    for (int i = 0; i < 15; ++i) {
+        advanceAppShellWithFieldSession(baseShell, baseWalk, baseSession, dt, moveIn, flatGround, walkCfg);
+        advanceAppShellWithFieldSession(pausedShell, pausedWalk, pausedSession, dt, moveIn, flatGround, walkCfg);
+    }
+
+    // Phase 2: interrupt only pausedShell with Pause -> idle -> Resume -> FocusLoss -> FocusRegain.
+    const float zMid = pausedWalk.z;
+    const std::uint64_t stepsMid = pausedShell.diagnostics().totalStepsExecuted;
+
+    RawFrameInput pauseToggle{};
+    pauseToggle.setKey(AppKey::Escape, true);
+    const auto rPause = advanceAppShellWithFieldSession(
+        pausedShell, pausedWalk, pausedSession, dt, pauseToggle, flatGround, walkCfg);
+    CHECK(rPause.frame.state == AppState::PauseMenu);
+    CHECK(!rPause.walkedThisFrame);
+
+    for (int i = 0; i < 10; ++i) {
+        RawFrameInput heldWhilePaused{};
+        heldWhilePaused.setKey(AppKey::W, true);
+        heldWhilePaused.mouseDeltaX = 50.0f;
+        advanceAppShellWithFieldSession(
+            pausedShell, pausedWalk, pausedSession, dt, heldWhilePaused, flatGround, walkCfg);
+    }
+    CHECK(approxEq(pausedWalk.z, zMid, 1e-6));
+    CHECK(pausedShell.diagnostics().totalStepsExecuted == stepsMid);
+
+    // Resume from pause. The resume frame itself enters LiveHunt with released input
+    // (0 movement) and may advance one idle tick.
+    const auto rResume = advanceAppShellWithFieldSession(
+        pausedShell, pausedWalk, pausedSession, dt, pauseToggle, flatGround, walkCfg);
+    CHECK(rResume.frame.state == AppState::LiveHunt);
+    CHECK(approxEq(pausedWalk.z, zMid, 1e-6));
+    const std::uint64_t stepsAfterResume = pausedShell.diagnostics().totalStepsExecuted;
+    CHECK(stepsAfterResume == stepsMid + static_cast<std::uint64_t>(rResume.frame.stepsExecuted));
+
+    // Focus loss while holding W + mouse delta, then regain focus.
+    RawFrameInput unfocused{};
+    unfocused.focused = false;
+    unfocused.setKey(AppKey::W, true);
+    unfocused.mouseDeltaX = 80.0f;
+    for (int i = 0; i < 5; ++i) {
+        advanceAppShellWithFieldSession(
+            pausedShell, pausedWalk, pausedSession, dt, unfocused, flatGround, walkCfg);
+    }
+    CHECK(approxEq(pausedWalk.z, zMid, 1e-6));
+    CHECK(pausedShell.diagnostics().totalStepsExecuted == stepsAfterResume);
+
+    // Phase 3: identical 15 frames post-resume; both runs must match exactly.
+    for (int i = 0; i < 15; ++i) {
+        advanceAppShellWithFieldSession(baseShell, baseWalk, baseSession, dt, moveIn, flatGround, walkCfg);
+        advanceAppShellWithFieldSession(pausedShell, pausedWalk, pausedSession, dt, moveIn, flatGround, walkCfg);
+    }
+
+    CHECK(approxEq(pausedWalk.x, baseWalk.x, 1e-6));
+    CHECK(approxEq(pausedWalk.z, baseWalk.z, 1e-6));
+    CHECK(approxEq(pausedWalk.yaw, baseWalk.yaw, 1e-6));
+    CHECK(approxEq(pausedSession.player().footPosition.z, baseSession.player().footPosition.z, 1e-6));
+    CHECK(pausedShell.diagnostics().totalStepsExecuted - stepsAfterResume ==
+          baseShell.diagnostics().totalStepsExecuted - stepsMid);
 }
 
 void testHighRefreshDeterminism() {
@@ -1012,6 +1163,7 @@ int main(int argc, char** argv) {
             testWin32InputTranslation();
             testZoneWalkFieldSessionBridge();
             testHighRefreshDeterminism();
+            testPauseFocusLossDeterminism();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
