@@ -61,12 +61,14 @@ namespace pp {
 //       8 (killAnimType == 1, sound slots 10 & 9), 9 (killAnimType == 2, sound slot 9)
 //   - SPlayer::vtable[35] (0x004B687E, vt=0x005C43A0): isDead() -> state in {7, 8, 9}
 //   - SPlayer::vtable[36] (0x004B68D0, vt=0x005C43A0): isHurt() -> state in {4, 5, 6}
+//       and hurt sound handle non-null && sound->isPlaying() (0x518750) != 0
 inline constexpr float kPlayerDamageDivisor = 2000.0f;
 inline constexpr float kPlayerType3DamageDivisor = 2.0f;
 inline constexpr float kPlayerType3EffectTimerSeconds = 30.0f;
 inline constexpr float kPlayerHealthHighThreshold = 0.5f;
 inline constexpr float kPlayerHealthLowThreshold = 0.25f;
 inline constexpr float kPlayerDefaultMaxHealthRaw = kPlayerDamageDivisor;
+inline constexpr std::uint32_t kPlayerStateUnhurt = 0u;
 inline constexpr std::uint32_t kPlayerStateAction1 = 1u;
 inline constexpr std::uint32_t kPlayerStateAction2 = 2u;
 inline constexpr std::uint32_t kPlayerStateHurtLight = 4u;
@@ -261,7 +263,7 @@ struct FieldPlayerState {
     float maxHealth = 100.0f;
     float health = 100.0f;
     bool downed = false;
-    std::uint32_t hurtState = 4u;            // SPlayer::vtable[37]: 4 (>50%), 5 (>25%), 6 (<=25%)
+    std::uint32_t hurtState = kPlayerStateUnhurt; // SPlayer::vtable[37]: 0 (unhurt), 4 (>50%), 5 (>25%), 6 (<=25%)
     bool coverScentActive = false;
     float damageCooldownRemainingSeconds = 0.0f;
     float type3EffectTimerRemainingSeconds = 0.0f; // SPlayer::vtable[27] (0x004B6093): 30.0f on damageType == 3
@@ -324,7 +326,7 @@ struct FieldSessionStepResult {
     bool playerDownedThisTick = false;
     float playerHealth = 100.0f;
     bool playerDowned = false;
-    std::uint32_t playerHurtState = 4u;
+    std::uint32_t playerHurtState = kPlayerStateUnhurt;
     FieldPlayerHurtFlashEvent hurtFlash{};
     std::vector<FieldAnimalStepInfo> animalSteps;
     std::vector<FieldAudioCueEvent> audioCues;
@@ -484,7 +486,7 @@ public:
         player_.maxHealth = detail::field_session::safeNarrowF(
             detail::field_session::sanitizeNonNegativeD(config_.player.maxHealth));
         player_.health = player_.maxHealth;
-        player_.hurtState = playerHurtStateFromHealth(player_.health, player_.maxHealth);
+        player_.hurtState = kPlayerStateUnhurt;
         player_.downed = false;
         player_.damageCooldownRemainingSeconds = 0.0f;
         player_.type3EffectTimerRemainingSeconds = 0.0f;

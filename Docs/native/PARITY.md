@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Fix initial `FieldPlayerState::hurtState` to `kPlayerStateUnhurt` (`0u`) and document `SPlayer`[36] voice gate)
+- **Wired:**
+  - `Native/core/field_session.hpp`: added `kPlayerStateUnhurt = 0u` and initialized `FieldPlayerState::hurtState`, `FieldSessionStepResult::playerHurtState`, and `FieldSession::reset()` to `kPlayerStateUnhurt` so the first non-lethal charge hit on a fresh player emits `hurtFlash` and `"PlayerSounds"` slot `11` instead of being suppressed by `playerStateIsHurt(4u)`.
+  - `Native/tests/field_runtime_tests.cpp`: updated block 34 to assert initial `hurtState == 0u`, first-hit `hurtFlash` (`1.125f, 1.0f, 0.0f, 0.0f, 0.8f`), and hurt sound slot `11` (`"PlayerSounds"`).
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[36]` (`0x004B68D0`, `vt=0x005C43A0`): returns `true` iff `[this+0x250] ∈ {4, 5, 6}` **and** the hurt sound pointer is non-null **and** `sound->isPlaying()` (`0x518750`) != 0 (live audio playback voice handle pending).
+  - `SPlayer::vtable[35]` (`0x004B687E`, `vt=0x005C43A0`): returns `true` iff `[this+0x250] ∈ {7, 8, 9}`.
+  - `SPlayer::vtable[38]`/`[39]` (`0x004B67EE`/`0x004B6836`): if `!isDead()` (calls `vtable[35]` at `0x8c`), transitions state via `0x4b6a29(1)`/`0x4b6a29(2)`.
+- **Still pending (placeholders):** live audio playback voice handle for `SPlayer::vtable[36]` `isPlaying()` check, per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SPlayer`[37]/[40] hurt screen flash & hurt/death audio cue slots)
 - **Wired:**
   - `Native/core/field_session.hpp`:

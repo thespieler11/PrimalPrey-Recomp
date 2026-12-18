@@ -3438,8 +3438,12 @@ OBJECT TestDino:Dinosaur
         input.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
         input.weapon.fireHeld = false;
 
-        // First hit (100 -> 40): hurtState transitions 4 -> 5; initial hurtState is 4 (isHurt==true),
-        // so vtable[36] gates flash emission.
+        // Fresh player starts unhurt (hurtState == 0), so the first charge hit emits hurtFlash
+        // and PlayerSounds slot 11 (SPlayer::vtable[37], 0x004B6738..0x004B67DA).
+        FR_REQUIRE(session.player().hurtState == pp::kPlayerStateUnhurt);
+        FR_REQUIRE(!pp::playerStateIsHurt(session.player().hurtState));
+
+        // First hit (100 -> 40): hurtState transitions 0 -> 5; emits hurtFlash + hurt slot 11.
         pp::FieldSessionStepResult step1{};
         for (int i = 0; i < 40 && !step1.anyChargeContact; ++i) {
             step1 = session.step(input, 0.05f, flatGround);
@@ -3447,7 +3451,22 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(step1.anyChargeContact);
         FR_REQUIRE(std::fabs(step1.playerHealth - 40.0f) < 1e-4f);
         FR_REQUIRE(step1.playerHurtState == pp::kPlayerStateHurtMedium);
-        FR_REQUIRE(!step1.hurtFlash.active);
+        FR_REQUIRE(step1.hurtFlash.active);
+        FR_REQUIRE(std::fabs(step1.hurtFlash.durationOrScale - pp::kPlayerHurtFlashArg0) < 1e-6f);
+        FR_REQUIRE(std::fabs(step1.hurtFlash.r - pp::kPlayerHurtFlashR) < 1e-6f);
+        FR_REQUIRE(std::fabs(step1.hurtFlash.g - pp::kPlayerHurtFlashG) < 1e-6f);
+        FR_REQUIRE(std::fabs(step1.hurtFlash.b - pp::kPlayerHurtFlashB) < 1e-6f);
+        FR_REQUIRE(std::fabs(step1.hurtFlash.alpha - pp::kPlayerHurtFlashAlpha) < 1e-6f);
+        bool sawHurtCue = false;
+        for (const auto& cue : step1.audioCues) {
+            if (cue.actorId == session.player().id &&
+                cue.soundSlot == pp::kPlayerHurtSoundSlotMin &&
+                cue.soundGroup != nullptr &&
+                std::string_view(cue.soundGroup) == "PlayerSounds") {
+                sawHurtCue = true;
+            }
+        }
+        FR_REQUIRE(sawHurtCue);
 
         // Second hit (40 -> 0) is lethal: emits death sound slot 9 (kPlayerDeathSoundSlotSecondary).
         pp::FieldSessionStepResult step2{};
