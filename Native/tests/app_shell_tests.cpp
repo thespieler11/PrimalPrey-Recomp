@@ -13,6 +13,7 @@
 #include "app/shell_cli_args.hpp"
 #include "app/shell_controller.hpp"
 #include "app/shell_host_entry.hpp"
+#include "app/shell_hud_bridge.hpp"
 #include "app/shell_session_driver.hpp"
 #include "app/trophy_card.hpp"
 #include "app/win32_display.hpp"
@@ -2135,6 +2136,196 @@ void testShellSessionDriverAndWin32HostSmoke() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testRebindConflictReportAndHudBridge() {
+    using namespace pp::app;
+
+    // 1. SettingsMenuModel rebind conflict reports (key, mouse, pad).
+    SettingsMenuModel model;
+    const auto wBinding = model.working().bindings[static_cast<std::size_t>(AppAction::MoveForward)].primaryKey;
+    CHECK(wBinding == AppKey::W);
+
+    // Rebinding Reload onto W reports MoveForward/PrimaryKey conflict and clears W from MoveForward.
+    const RebindResult keyRes = model.rebindKeyWithReport(AppAction::Reload, AppKey::W, false);
+    CHECK(keyRes.ok);
+    CHECK(keyRes.hadConflict());
+    CHECK(keyRes.conflicts.size() == 1);
+    CHECK(keyRes.conflicts[0].action == AppAction::MoveForward);
+    CHECK(keyRes.conflicts[0].slot == SettingsRebindSlot::PrimaryKey);
+    CHECK(keyRes.conflicts[0].label == appActionName(AppAction::MoveForward));
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::MoveForward)].primaryKey == AppKey::None);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::Reload)].primaryKey == AppKey::W);
+    CHECK(model.isDirty());
+
+    // Binding None never reports a conflict.
+    const RebindResult clearRes = model.rebindKeyWithReport(AppAction::Reload, AppKey::None, false);
+    CHECK(clearRes.ok);
+    CHECK(!clearRes.hadConflict());
+
+    // Mouse conflict report.
+    const AppMouseBtn fireBtn = model.working().bindings[static_cast<std::size_t>(AppAction::PrimaryFire)].mouse;
+    CHECK(fireBtn != AppMouseBtn::None);
+    const RebindResult mouseRes = model.rebindMouseWithReport(AppAction::Reload, fireBtn);
+    CHECK(mouseRes.ok);
+    CHECK(mouseRes.hadConflict());
+    CHECK(mouseRes.conflicts[0].action == AppAction::PrimaryFire);
+    CHECK(mouseRes.conflicts[0].slot == SettingsRebindSlot::Mouse);
+    CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::PrimaryFire)].mouse == AppMouseBtn::None);
+
+    // Pad conflict report.
+    const AppPadBtn firePad = model.working().bindings[static_cast<std::size_t>(AppAction::PrimaryFire)].pad;
+    if (firePad != AppPadBtn::None) {
+        const RebindResult padRes = model.rebindPadWithReport(AppAction::Reload, firePad);
+        CHECK(padRes.ok);
+        CHECK(padRes.hadConflict());
+        CHECK(padRes.conflicts[0].action == AppAction::PrimaryFire);
+        CHECK(padRes.conflicts[0].slot == SettingsRebindSlot::Pad);
+        CHECK(model.working().bindings[static_cast<std::size_t>(AppAction::PrimaryFire)].pad == AppPadBtn::None);
+    }
+
+    model.revert();
+    CHECK(!model.isDirty());
+
+    // 2. ShellHudViewState export across lifecycle states.
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_bridge_01";
+    entry.selection.title = "Bridge Contract";
+    entry.selection.zoneFile = "ZoneA.zon";
+    entry.dinoDescription = "Raptor";
+    driver.controller().setCatalog({entry});
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // MainMenu with settings open + dirty edit.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setVerticalFovDegrees(75.0f);
+    ShellHudViewState view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::MainMenu);
+    CHECK(view.settingsOpen);
+    CHECK(view.settingsDirty);
+    CHECK(!view.hasActiveBriefing && !view.hasActivePause && !view.hasActiveTrophy);
+    CHECK(std::string(view.layoutTag) == "screen:mainmenu");
+    CHECK(formatShellHudStatusLine(view).find("settings=open/dirty") != std::string::npos);
+
+    // ContractBriefing.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::ContractBriefing);
+    CHECK(view.hasActiveBriefing);
+    CHECK(view.briefing.contractId == "hud_bridge_01");
+
+    // Loading progress.
+    CHECK(driver.controller().activateMenuItemId("start_hunt"));
+    CHECK(driver.beginLoad("loading zone"));
+    CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 0.5f, "catalog"));
+    view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::Loading);
+    CHECK(view.loadStatus.active);
+    CHECK(view.loadStatus.progress > 0.25f && view.loadStatus.progress < 0.75f);
+
+    // LiveHunt + PauseMenu.
+    CHECK(driver.completeLoad());
+    driver.advanceFrame(0.05, RawFrameInput{}, noopStep);
+    view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::LiveHunt);
+    CHECK(view.elapsedHuntSeconds > 0.0);
+
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::PauseMenu);
+    CHECK(view.hasActivePause);
+    CHECK(view.pause.contractId == "hud_bridge_01");
+
+    // TrophySummary.
+    pp::HuntSummary summary{};
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.missionName = "Bridge Contract";
+    summary.elapsedSeconds = 42.0f;
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::TrophySummary);
+    CHECK(view.hasActiveTrophy);
+    CHECK(view.trophy.missionName == "Bridge Contract");
+}
+
+void testHighRefreshBudgetTelemetryAndHostRecovery() {
+    using namespace pp::app;
+
+    const int rates[] = {60, 120, 144, 240};
+    for (int hz : rates) {
+        AppShellWin32Host host;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "hr_budget";
+        entry.selection.zoneFile = "ZoneA.zon";
+        host.driver().controller().setCatalog({entry});
+
+        DisplayConfig disp = host.driver().controller().shell().display();
+        disp.refreshHz = hz;
+        disp.vsync = false;
+        host.driver().controller().shell().setDisplay(disp);
+        host.frameLimiter().configureFromDisplay(disp, 0);
+
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().controller().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        host.driver().controller().shell().resetDiagnostics();
+        host.driver().controller().shell().clock().reset();
+
+        const double dt = 1.0 / static_cast<double>(hz);
+        const int totalFrames = hz * 2; // 2.0 seconds of sustained simulation
+        int totalSteps = 0;
+        auto countStep = [&](double, const FrameInputSnapshot&) { ++totalSteps; };
+
+        for (int i = 0; i < totalFrames; ++i) {
+            const auto rep = host.stepFrame(dt, dt * 0.25, countStep);
+            CHECK(rep.pace.active);
+            CHECK(!rep.pace.overBudget);
+            CHECK(approxEq(rep.pace.targetFrameSeconds, dt, 1e-6));
+            CHECK(rep.session.controller.frame.interpolationAlpha >= 0.0);
+            CHECK(rep.session.controller.frame.interpolationAlpha < 1.0);
+        }
+
+        // Fixed timestep is 60 Hz => ~120 steps in 2.0 seconds.
+        const auto& diag = host.driver().controller().shell().diagnostics();
+        CHECK(diag.framesProcessed == static_cast<std::uint64_t>(totalFrames));
+        CHECK(diag.totalStepsExecuted == static_cast<std::uint64_t>(totalSteps));
+        CHECK(totalSteps >= 119 && totalSteps <= 121);
+        CHECK(diag.droppedTimeFrames == 0);
+
+        // Inject a transient 5.0 s frame spike: must clamp dt and drop excess time.
+        const auto spikeRep = host.stepFrame(5.0, dt * 0.5, countStep);
+        CHECK(spikeRep.session.controller.frame.droppedTime);
+        CHECK(spikeRep.session.controller.frame.stepsExecuted <= host.driver().controller().shell().clock().config().maxStepsPerFrame);
+        CHECK(host.driver().controller().shell().diagnostics().droppedTimeFrames == 1);
+
+        // Focus-loss via WM_KILLFOCUS releases input and records focusLossEvents.
+        host.dispatchWindowMessage(win32_msg::kKeyDown, 'W', 0);
+        host.stepFrame(dt, dt * 0.25, countStep);
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        const auto blurRep = host.stepFrame(dt, dt * 0.25, countStep);
+        CHECK(blurRep.session.controller.frame.inputReleased);
+        CHECK(host.driver().controller().shell().diagnostics().focusLossEvents >= 1);
+
+        // Pause -> advance (0 steps) -> resume -> advance (steps resume cleanly).
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.stepFrame(dt, dt * 0.25, countStep);
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        int pauseSteps = 0;
+        const auto pauseRep = host.stepFrame(0.25, dt * 0.25, [&](double, const FrameInputSnapshot&) { ++pauseSteps; });
+        CHECK(pauseSteps == 0);
+        CHECK(pauseRep.session.controller.frame.stepsExecuted == 0);
+
+        CHECK(host.driver().controller().shell().router().resume() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        int resumeSteps = 0;
+        host.stepFrame(0.05, dt * 0.25, [&](double, const FrameInputSnapshot&) { ++resumeSteps; });
+        CHECK(resumeSteps >= 2);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2159,6 +2350,8 @@ int main(int argc, char** argv) {
             testPauseSnapshotControllerAndHostEntry();
             testSettingsMenuModelAndLoadingCoordinator();
             testShellSessionDriverAndWin32HostSmoke();
+            testRebindConflictReportAndHudBridge();
+            testHighRefreshBudgetTelemetryAndHostRecovery();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

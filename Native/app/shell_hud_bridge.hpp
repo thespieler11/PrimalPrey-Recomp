@@ -1,0 +1,89 @@
+#pragma once
+
+#include "app/shell_session_driver.hpp"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace pp::app {
+
+// Thin, UI-agnostic view-state export for HUD/UI layers (e.g. Native/hud/*,
+// Native/ui/*) so presentation code can read top-level M5 shell state without
+// coupling to ShellController, SettingsMenuModel, or LoadingCoordinator internals.
+
+struct ShellHudViewState {
+    AppState state = AppState::MainMenu;
+    const char* layoutTag = "";
+    bool isExiting = false;
+    bool settingsOpen = false;
+    bool settingsDirty = false;
+    std::string lastError;
+    double elapsedHuntSeconds = 0.0;
+
+    DisplayConfig display{};
+    AppShellDiagnostics diagnostics{};
+    std::string diagnosticsSummary;
+    LoadCoordinatorStatus loadStatus{};
+
+    std::vector<MenuNavItem> menuItems;
+    int selectedMenuIndex = -1;
+
+    bool hasActiveBriefing = false;
+    bool hasActivePause = false;
+    bool hasActiveTrophy = false;
+    BriefingCard briefing{};
+    PauseSnapshot pause{};
+    TrophyCard trophy{};
+};
+
+inline ShellHudViewState buildShellHudViewState(const ShellSessionDriver& driver) {
+    const ShellController& controller = driver.controller();
+    const AppShell& shell = controller.shell();
+    const GameStateRouter& router = shell.router();
+
+    ShellHudViewState out{};
+    out.state = router.state();
+    out.layoutTag = appStateLayoutTag(out.state);
+    out.isExiting = router.isExiting();
+    out.settingsOpen = controller.isSettingsOpen();
+    out.settingsDirty = driver.settingsModel().isDirty();
+    out.lastError = router.lastError();
+    out.elapsedHuntSeconds = controller.elapsedHuntSeconds();
+
+    out.display = shell.display();
+    out.diagnostics = shell.diagnostics();
+    out.diagnosticsSummary = formatDiagnosticsSummary(out.diagnostics);
+    out.loadStatus = driver.loader().status();
+
+    out.menuItems = controller.menu().items();
+    out.selectedMenuIndex = controller.menu().selectedIndex();
+
+    out.briefing = controller.briefingCard();
+    out.pause = controller.pauseSnapshot();
+    out.trophy = controller.trophyCard();
+    out.hasActiveBriefing = (out.state == AppState::ContractBriefing);
+    out.hasActivePause = (out.state == AppState::PauseMenu);
+    out.hasActiveTrophy = (out.state == AppState::TrophySummary);
+    return out;
+}
+
+inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
+    char buf[256];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "state=%s tag=%s settings=%s/%s load=%.0f%% hunt=%.1fs res=%dx%d@%dHz",
+        appStateName(view.state),
+        view.layoutTag != nullptr ? view.layoutTag : "",
+        view.settingsOpen ? "open" : "closed",
+        view.settingsDirty ? "dirty" : "clean",
+        static_cast<double>(view.loadStatus.progress) * 100.0,
+        view.elapsedHuntSeconds,
+        view.display.width,
+        view.display.height,
+        view.display.refreshHz);
+    return std::string(buf);
+}
+
+} // namespace pp::app

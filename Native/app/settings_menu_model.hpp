@@ -33,6 +33,19 @@ enum class SettingsRebindSlot : std::uint8_t {
     Pad = 3,
 };
 
+struct RebindConflict {
+    AppAction action = AppAction::MoveForward;
+    SettingsRebindSlot slot = SettingsRebindSlot::PrimaryKey;
+    std::string label;
+};
+
+struct RebindResult {
+    bool ok = false;
+    std::vector<RebindConflict> conflicts;
+
+    bool hadConflict() const noexcept { return !conflicts.empty(); }
+};
+
 inline bool settingsApproxEq(float a, float b, float eps = 1e-5f) noexcept {
     return std::fabs(a - b) <= eps;
 }
@@ -204,6 +217,91 @@ public:
             rows.push_back(std::move(row));
         }
         return rows;
+    }
+
+    RebindResult rebindKeyWithReport(AppAction action, AppKey key, bool secondary = false) {
+        RebindResult result{};
+        const auto idx = static_cast<std::size_t>(action);
+        if (idx >= kAppActionCount) {
+            return result;
+        }
+        if (key != AppKey::None) {
+            for (const auto& entry : working_.bindings) {
+                if (entry.action == action) {
+                    continue;
+                }
+                if (entry.primaryKey == key) {
+                    result.conflicts.push_back(RebindConflict{
+                        entry.action,
+                        SettingsRebindSlot::PrimaryKey,
+                        appActionName(entry.action),
+                    });
+                }
+                if (entry.secondaryKey == key) {
+                    result.conflicts.push_back(RebindConflict{
+                        entry.action,
+                        SettingsRebindSlot::SecondaryKey,
+                        appActionName(entry.action),
+                    });
+                }
+            }
+        }
+        ActionBindingTable temp;
+        temp.setAll(working_.bindings);
+        temp.bindKey(action, key, secondary);
+        working_.bindings = temp.all();
+        result.ok = true;
+        return result;
+    }
+
+    RebindResult rebindMouseWithReport(AppAction action, AppMouseBtn button) {
+        RebindResult result{};
+        const auto idx = static_cast<std::size_t>(action);
+        if (idx >= kAppActionCount) {
+            return result;
+        }
+        if (button != AppMouseBtn::None) {
+            for (const auto& entry : working_.bindings) {
+                if (entry.action != action && entry.mouse == button) {
+                    result.conflicts.push_back(RebindConflict{
+                        entry.action,
+                        SettingsRebindSlot::Mouse,
+                        appActionName(entry.action),
+                    });
+                }
+            }
+        }
+        ActionBindingTable temp;
+        temp.setAll(working_.bindings);
+        temp.bindMouse(action, button);
+        working_.bindings = temp.all();
+        result.ok = true;
+        return result;
+    }
+
+    RebindResult rebindPadWithReport(AppAction action, AppPadBtn button) {
+        RebindResult result{};
+        const auto idx = static_cast<std::size_t>(action);
+        if (idx >= kAppActionCount) {
+            return result;
+        }
+        if (button != AppPadBtn::None) {
+            for (const auto& entry : working_.bindings) {
+                if (entry.action != action && entry.pad == button) {
+                    result.conflicts.push_back(RebindConflict{
+                        entry.action,
+                        SettingsRebindSlot::Pad,
+                        appActionName(entry.action),
+                    });
+                }
+            }
+        }
+        ActionBindingTable temp;
+        temp.setAll(working_.bindings);
+        temp.bindPad(action, button);
+        working_.bindings = temp.all();
+        result.ok = true;
+        return result;
     }
 
     bool rebindKey(AppAction action, AppKey key, bool secondary = false) noexcept {
