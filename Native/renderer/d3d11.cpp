@@ -688,6 +688,26 @@ struct PipelineUnbindGuard {
     }
 };
 
+void clearComputeShaderUavs(ID3D11DeviceContext* context,
+                            D3D_FEATURE_LEVEL featureLevel) noexcept {
+    if (!context) {
+        return;
+    }
+    constexpr UINT kFl11_0CsUavSlotCount = static_cast<UINT>(D3D11_PS_CS_UAV_REGISTER_COUNT);
+#ifdef D3D11_1_UAV_SLOT_COUNT
+    constexpr UINT kFl11_1CsUavSlotCount = static_cast<UINT>(D3D11_1_UAV_SLOT_COUNT);
+#else
+    constexpr UINT kFl11_1CsUavSlotCount = 64u;
+#endif
+    static_assert(kFl11_1CsUavSlotCount >= kFl11_0CsUavSlotCount,
+                  "FL11.1 CS UAV slot count must cover FL11.0");
+    static ID3D11UnorderedAccessView* const kNullUavs[kFl11_1CsUavSlotCount] = {};
+    const UINT slotCount = (featureLevel >= D3D_FEATURE_LEVEL_11_1)
+                               ? kFl11_1CsUavSlotCount
+                               : kFl11_0CsUavSlotCount;
+    context->CSSetUnorderedAccessViews(0u, slotCount, kNullUavs, nullptr);
+}
+
 bool buildSkyboxViewProjection(const pp::SkyCameraBasis& basis,
                                float verticalFovRadians,
                                float aspectRatio,
@@ -1757,6 +1777,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     PipelineUnbindGuard unbindGuard{context_.get()};
 
     context_->SetPredication(nullptr, FALSE);
+    clearComputeShaderUavs(context_.get(), featureLevel_);
 
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);
@@ -2065,6 +2086,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     PipelineUnbindGuard unbindGuard{context_.get()};
 
     context_->SetPredication(nullptr, FALSE);
+    clearComputeShaderUavs(context_.get(), featureLevel_);
 
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);
@@ -2263,6 +2285,7 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     PipelineUnbindGuard unbindGuard{context_.get()};
 
     context_->SetPredication(nullptr, FALSE);
+    clearComputeShaderUavs(context_.get(), featureLevel_);
 
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);
@@ -2619,6 +2642,7 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
     PipelineUnbindGuard unbindGuard{context_.get()};
 
     context_->SetPredication(nullptr, FALSE);
+    clearComputeShaderUavs(context_.get(), featureLevel_);
 
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);

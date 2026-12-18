@@ -10449,6 +10449,136 @@ void testInheritedD3D11PredicationIgnoredOnProductionDraws(WarpHarness& harness)
     }
 }
 
+void testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw(WarpHarness& harness) {
+    ID3D11Device* const device = harness.device();
+    ID3D11DeviceContext* const context = harness.context();
+    BR_REQUIRE(device != nullptr && context != nullptr);
+
+    auto clearCsUavs = [&]() noexcept {
+        std::array<ID3D11UnorderedAccessView*, D3D11_PS_CS_UAV_REGISTER_COUNT> nullUavs{};
+        context->CSSetUnorderedAccessViews(
+            0u, static_cast<UINT>(nullUavs.size()), nullUavs.data(), nullptr);
+    };
+    struct CsUavResetGuard {
+        ID3D11DeviceContext* ctx = nullptr;
+        ~CsUavResetGuard() noexcept {
+            if (ctx) {
+                std::array<ID3D11UnorderedAccessView*, D3D11_PS_CS_UAV_REGISTER_COUNT> nullUavs{};
+                ctx->CSSetUnorderedAccessViews(
+                    0u, static_cast<UINT>(nullUavs.size()), nullUavs.data(), nullptr);
+            }
+        }
+    } csUavGuard{context};
+
+    // Synthetic 1x1 RGBA8 texture usable as both CS UAV and PS SRV t0 (distinct from black and clear).
+    constexpr Rgb8 kSampleTexRgb{48u, 224u, 96u};
+    constexpr std::array<std::uint8_t, 4> kSampleTexPixel{
+        kSampleTexRgb[0], kSampleTexRgb[1], kSampleTexRgb[2], 255u};
+    D3D11_TEXTURE2D_DESC texDesc{};
+    texDesc.Width = 1u;
+    texDesc.Height = 1u;
+    texDesc.MipLevels = 1u;
+    texDesc.ArraySize = 1u;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Count = 1u;
+    texDesc.SampleDesc.Quality = 0u;
+    texDesc.Usage = D3D11_USAGE_DEFAULT;
+    texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    D3D11_SUBRESOURCE_DATA initData{};
+    initData.pSysMem = kSampleTexPixel.data();
+    initData.SysMemPitch = 4u;
+
+    ComRef<ID3D11Texture2D> sharedTex;
+    BR_REQUIRE_HR(device->CreateTexture2D(&texDesc, &initData, sharedTex.put()),
+                  "CreateTexture2D(shared CS UAV + PS SRV)");
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = texDesc.Format;
+    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Texture2D.MostDetailedMip = 0u;
+    srvDesc.Texture2D.MipLevels = 1u;
+    ComRef<ID3D11ShaderResourceView> sharedSrv;
+    BR_REQUIRE_HR(device->CreateShaderResourceView(sharedTex.get(), &srvDesc, sharedSrv.put()),
+                  "CreateShaderResourceView(shared CS UAV + PS SRV)");
+
+    D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+    uavDesc.Format = texDesc.Format;
+    uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+    uavDesc.Texture2D.MipSlice = 0u;
+    ComRef<ID3D11UnorderedAccessView> sharedUav;
+    BR_REQUIRE_HR(device->CreateUnorderedAccessView(sharedTex.get(), &uavDesc, sharedUav.put()),
+                  "CreateUnorderedAccessView(shared CS UAV + PS SRV)");
+
+    // Self-check: verify an overlapping CS UAV causes D3D11 to force PS SRV t0 to NULL if
+    // inherited CS UAV bindings are not cleared before PSSetShaderResources.
+    {
+        clearCsUavs();
+        ID3D11UnorderedAccessView* rawUav = sharedUav.get();
+        context->CSSetUnorderedAccessViews(0u, 1u, &rawUav, nullptr);
+        ID3D11ShaderResourceView* rawSrv = sharedSrv.get();
+        context->PSSetShaderResources(0u, 1u, &rawSrv);
+        ComRef<ID3D11ShaderResourceView> boundSrv;
+        context->PSGetShaderResources(0u, 1u, boundSrv.put());
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        context->PSSetShaderResources(0u, 1u, &nullSrv);
+        clearCsUavs();
+        BR_REQUIRE(!boundSrv);
+    }
+
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 500.f);
+    const pp::DrawBatch quad = makeCameraFacingQuad(
+        eye, cam, 50.f, 25.f, 25.f, Rgb8{255u, 255u, 255u}, pp::FogParams{});
+
+    // Clean baseline with no inherited CS UAVs bound.
+    clearCsUavs();
+    harness.clear(kClearColor);
+    BR_REQUIRE_HR(harness.submitWithSrv(baseTarget, quad, sharedSrv.get()),
+                  "submitWithSrv(clean baseline without CS UAV)");
+    const FrameReadback baseline = harness.readback();
+    BR_EXPECT_RGB(baseline.pixel(cx, cy), kSampleTexRgb, 1,
+                  "Clean baseline samples synthetic texture via PS SRV t0");
+    BR_EXPECT_RGB(baseline.pixel(4u, 4u), kClearRgb, 1,
+                  "Clean baseline preserves outer clear margin");
+    if (baseline.hasDepth) {
+        BR_REQUIRE(baseline.depthAt(cx, cy) < 1.f);
+    }
+
+    // Accepted draw with inherited overlapping CS UAV bound (test u0 and highest FL11.0 slot).
+    constexpr std::array<UINT, 2> kTestUavSlots{
+        0u,
+        static_cast<UINT>(D3D11_PS_CS_UAV_REGISTER_COUNT - 1u),
+    };
+    for (const UINT uavSlot : kTestUavSlots) {
+        clearCsUavs();
+        harness.clear(kClearColor);
+
+        ID3D11UnorderedAccessView* rawUav = sharedUav.get();
+        context->CSSetUnorderedAccessViews(uavSlot, 1u, &rawUav, nullptr);
+        ComRef<ID3D11UnorderedAccessView> boundUav;
+        context->CSGetUnorderedAccessViews(uavSlot, 1u, boundUav.put());
+        BR_REQUIRE(boundUav.get() == sharedUav.get());
+
+        BR_REQUIRE_HR(harness.submitWithSrv(baseTarget, quad, sharedSrv.get()),
+                      "submitWithSrv(with inherited overlapping CS UAV)");
+        clearCsUavs();
+
+        const FrameReadback actual = harness.readback();
+        const std::string slotTag = "CS UAV slot " + std::to_string(uavSlot);
+        BR_EXPECT_RGB(actual.pixel(cx, cy), kSampleTexRgb, 1,
+                      slotTag + " accepted draw samples texture via PS SRV t0");
+        BR_EXPECT_RGB(actual.pixel(4u, 4u), kClearRgb, 1,
+                      slotTag + " accepted draw preserves outer clear margin");
+        BR_REQUIRE(actual.color == baseline.color);
+        if (baseline.hasDepth && actual.hasDepth) {
+            BR_REQUIRE(actual.depth == baseline.depth);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -10516,6 +10646,8 @@ int main() {
          &testOffscreenTargetResizeAndReadbackResourceSafety},
         {"testInheritedD3D11PredicationIgnoredOnProductionDraws",
          &testInheritedD3D11PredicationIgnoredOnProductionDraws},
+        {"testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw",
+         &testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
