@@ -340,6 +340,7 @@ struct WeatherUniforms {
     std::int32_t loopVolumeDb100 = -10000;
     float lightningFlash = 0.0f;
     bool wetSurface = false;
+    bool lightningActive = false;
 };
 
 struct VisualFrameUniforms {
@@ -401,6 +402,7 @@ inline VisualFrameUniforms extractFrameUniforms(const VisualFrameState& frame) n
     out.weather.loopVolumeDb100 = frame.sky.weatherLoopVolumeDb100;
     out.weather.lightningFlash = frame.sky.lightningFlash;
     out.weather.wetSurface = frame.sky.wetSurface;
+    out.weather.lightningActive = (frame.sky.lightningFlash > 0.0f);
 
     return out;
 }
@@ -623,6 +625,90 @@ inline void forEachDrawTransition(const VisualDrawSubmission& submission, Fn&& c
 
 // Convenience wrapper building a default scene batch directly from VisualRig's
 // last stepped frame and owned material cache.
+// Submits active weather particle batches and lightning bolt geometry into
+// VisualDrawPass::WorldAlphaBlend. Rain/snow particles use the "alpha" material
+// stem; lightning bolts use "no_fog" so flashes stay crisp through storm fog.
+// Returns the number of draw items submitted (0, 1, or 2).
+inline std::size_t buildWeatherDrawBatch(RenderDrawBatcher& batcher,
+                                         const VisualMaterialCache& cache,
+                                         const WeatherRenderDesc& weather,
+                                         std::uint32_t& nextMeshId,
+                                         float particleCameraDistance = 4.0f,
+                                         float lightningCameraDistance = 250.0f) {
+    std::size_t submitted = 0;
+    if (weather.active && weather.activeParticles > 0) {
+        batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
+                       nextMeshId++, 300u, particleCameraDistance);
+        ++submitted;
+    }
+    if (weather.lightningActive) {
+        batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
+                       nextMeshId++, 301u, lightningCameraDistance);
+        ++submitted;
+    }
+    return submitted;
+}
+
+// Builds a complete deterministic scene submission containing the 5 skybox faces,
+// cloud plane, water plane, extra world/overlay material stems, evaluated flora
+// instances, and optional active weather particles / lightning bolt draw items.
+inline VisualDrawSubmission buildFullSceneBatch(
+    const VisualFrameState& frame,
+    const VisualMaterialCache& cache,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    const WeatherRenderDesc* weatherRender = nullptr,
+    float windSpeedMps = 0.0f) {
+    RenderDrawBatcher batcher;
+    batcher.reserve(kStockSkyboxFaceSuffixes.size() + 4 + extraMaterialStems.size() + floraInstances.size());
+
+    const SkyboxFaceNames faces = buildSkyboxFaceNames(skyboxBaseName);
+    std::uint32_t meshId = 1;
+    for (std::size_t i = 0; i < faces.faces.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                       static_cast<std::uint16_t>(i), 1000.0f);
+    }
+    batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                   static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
+    batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId++, 100u, 200.0f);
+
+    std::uint16_t extraMatId = 200u;
+    for (std::string_view stem : extraMaterialStems) {
+        batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
+    }
+
+    std::vector<EvaluatedFloraInstance> evaluated;
+    evaluated.reserve(floraInstances.size());
+    for (const auto& flora : floraInstances) {
+        FloraInstanceDesc desc = flora;
+        if (desc.meshId == 0) {
+            desc.meshId = meshId++;
+        }
+        evaluated.push_back(
+            evaluateAndSubmitFloraInstance(batcher, frame, cache, desc, windSpeedMps));
+    }
+
+    if (weatherRender) {
+        buildWeatherDrawBatch(batcher, cache, *weatherRender, meshId);
+    }
+
+    VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
+    sub.floraInstances = std::move(evaluated);
+    return sub;
+}
+
+inline VisualDrawSubmission buildFullSceneBatch(
+    const VisualRig& rig,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    const WeatherRenderDesc* weatherRender = nullptr,
+    float windSpeedMps = 0.0f) {
+    return buildFullSceneBatch(rig.lastFrame, rig.materials, skyboxBaseName,
+                               extraMaterialStems, floraInstances, weatherRender, windSpeedMps);
+}
+
 inline VisualDrawSubmission buildDefaultSceneBatch(
     const VisualRig& rig,
     std::string_view skyboxBaseName = "sky",

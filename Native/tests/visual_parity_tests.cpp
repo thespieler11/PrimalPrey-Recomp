@@ -2648,6 +2648,178 @@ void testCorpusWeatherRegimeSwitch(const std::filesystem::path& sssRoot,
               << " events=" << logA.size() << "\n";
 }
 
+void testWeatherRenderDescAndBatchSynthetic() {
+    using namespace pp::visuals;
+
+    WeatherProfile profile{};
+    profile.lightningModels.push_back("Model_Misc:Other:Lightning1");
+    profile.thunderCues.push_back({0.0f, 1.0f, "Weather:thunder01"});
+    profile.thunderCues.push_back({0.5f, 1.0f, "Weather:thunder02"});
+
+    WeatherElementSpec rain{};
+    rain.name = "WeatherElementRain";
+    rain.minElements = 80;
+    rain.maxElements = 240;
+    rain.minAddRate = 100;
+    rain.dragFactor = 0.05f;
+    rain.fallRate = 9.0f;
+    rain.dropRange = 0.4f;
+    rain.boxSize = 4.0f;
+    rain.hasThunder = true;
+    rain.isWet = true;
+    rain.isSprite = false;
+    rain.texture = "MiscTextures-Rain01--24-0";
+    rain.minLength = 0.10f;
+    rain.maxLength = 0.40f;
+    rain.lineHeadRgb = {120, 120, 150};
+    rain.lineHeadTint = 255;
+    rain.lineTailRgb = {120, 120, 120};
+    rain.lineTailTint = 90;
+    rain.intensityRange = 32;
+
+    WeatherElementSpec snow{};
+    snow.name = "WeatherElementSnow";
+    snow.minElements = 120;
+    snow.maxElements = 350;
+    snow.boxSize = 8.0f;
+    snow.fallRate = 0.7f;
+    snow.dragFactor = 0.2f;
+    snow.hasThunder = false;
+    snow.isWet = false;
+    snow.isSprite = true;
+    snow.texture = "MiscTextures-SnowFlake01--24-0";
+    snow.textureScale = 0.08f;
+
+    WeatherSimulationState ws{};
+    ws.wind.setFromMps(90.0f, 10.0f); // +X wind
+    ws.precipitation = 0.8f;
+    stepWeatherState(ws, &rain, 1.0f);
+
+    const WeatherRenderDesc idleThunder = buildWeatherRenderDesc(ws, &rain, &profile);
+    check(idleThunder.active && !idleThunder.isSprite, "rain WeatherRenderDesc active in line mode");
+    check(idleThunder.activeParticles == ws.activeParticles, "rain activeParticles propagated");
+    check(idleThunder.lightningModelName == "Model_Misc:Other:Lightning1",
+          "lightningModelName propagated from profile");
+    check(!idleThunder.lightningActive && idleThunder.lightningFlash == 0.0f,
+          "lightning inactive before flash trigger");
+    check(approx(idleThunder.streakSlopeXZ[0], (10.0f * 0.95f) / 9.0f, 1e-4f),
+          "rain streakSlopeXZ.x matches wind*(1-drag)/fallRate");
+    check(approx(idleThunder.streakSlopeXZ[1], 0.0f, 1e-4f),
+          "rain streakSlopeXZ.z is zero for pure +X wind");
+
+    const ThunderCue* c0 = selectEligibleThunderCue(profile, ws, &rain, 0);
+    const ThunderCue* c1 = selectEligibleThunderCue(profile, ws, &rain, 1);
+    check(c0 != nullptr && c0->soundKey == "Weather:thunder01",
+          "selectEligibleThunderCue picks thunder01 at index 0");
+    check(c1 != nullptr && c1->soundKey == "Weather:thunder02",
+          "selectEligibleThunderCue picks thunder02 at index 1 at high precip");
+    check(selectEligibleThunderCue(profile, ws, &snow, 0) == nullptr,
+          "selectEligibleThunderCue returns null when HasThunder is false");
+
+    triggerLightningFlash(ws, 0.85f, 8.0f);
+    check(selectEligibleThunderCue(profile, ws, &rain, 0) == nullptr,
+          "selectEligibleThunderCue respects active thunderCooldownSec");
+    const WeatherRenderDesc flashDesc = buildWeatherRenderDesc(ws, &rain, &profile);
+    check(flashDesc.lightningActive && approx(flashDesc.lightningFlash, 0.85f, 1e-4f),
+          "lightningActive true after triggerLightningFlash");
+
+    // Verify draw batch submission for weather particles and lightning bolt.
+    VisualMaterialCache cache{};
+    VisualMaterialTags alphaTags{};
+    alphaTags.alphaBlend = true;
+    alphaTags.fogEnabled = true;
+    cache.setFromTags("alpha", alphaTags);
+    VisualMaterialTags noFogTags{};
+    noFogTags.alphaBlend = false;
+    noFogTags.fogEnabled = false;
+    cache.setFromTags("no_fog", noFogTags);
+
+    RenderDrawBatcher wBatch{};
+    std::uint32_t nextId = 10;
+    const std::size_t nIdle = buildWeatherDrawBatch(wBatch, cache, idleThunder, nextId);
+    check(nIdle == 1 && wBatch.items.size() == 1,
+          "buildWeatherDrawBatch emits 1 particle batch when lightning is inactive");
+    check(wBatch.items[0].pass == VisualDrawPass::WorldAlphaBlend && wBatch.items[0].materialId == 300u,
+          "rain particle batch uses WorldAlphaBlend matId 300");
+
+    RenderDrawBatcher fBatch{};
+    nextId = 10;
+    const std::size_t nFlash = buildWeatherDrawBatch(fBatch, cache, flashDesc, nextId);
+    check(nFlash == 2 && fBatch.items.size() == 2,
+          "buildWeatherDrawBatch emits particles + lightning bolt when flash is active");
+    check(!fBatch.items[1].fogEnabled && fBatch.items[1].materialId == 301u,
+          "lightning bolt item disables fog via no_fog material stem");
+
+    // Verify buildFullSceneBatch digest sensitivity to lightning state.
+    VisualFrameState frame{};
+    frame.sky.activeParticles = ws.activeParticles;
+    frame.sky.lightningFlash = ws.lightningFlash;
+    const VisualFrameUniforms u = extractFrameUniforms(frame);
+    check(u.weather.lightningActive, "extractFrameUniforms sets weather.lightningActive");
+
+    const auto fullNoFlash = buildFullSceneBatch(frame, cache, "day", {}, {}, &idleThunder, 10.0f);
+    const auto fullFlash = buildFullSceneBatch(frame, cache, "day", {}, {}, &flashDesc, 10.0f);
+    check(fullFlash.stats.totalItems == fullNoFlash.stats.totalItems + 1,
+          "buildFullSceneBatch adds 1 item when lightning is active");
+    check(!(computeSubmissionDigest(fullNoFlash) == computeSubmissionDigest(fullFlash)),
+          "buildFullSceneBatch digest changes when lightning bolt is emitted");
+
+    // Snow sprite descriptor sanity.
+    WeatherSimulationState snowWs{};
+    snowWs.precipitation = 0.5f;
+    snowWs.wind.setFromMps(0.0f, 3.0f);
+    stepWeatherState(snowWs, &snow, 1.0f);
+    const WeatherRenderDesc snowDesc = buildWeatherRenderDesc(snowWs, &snow, &profile);
+    check(snowDesc.active && snowDesc.isSprite && approx(snowDesc.textureScale, 0.08f, 1e-4f),
+          "snow WeatherRenderDesc active in sprite mode with textureScale 0.08");
+}
+
+void testCorpusWeatherRenderDescAndBatch(const std::filesystem::path& sssRoot) {
+    using namespace pp::visuals;
+
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    if (weatherText.empty()) {
+        check(false, "corpus weather render desc requires weather.sss");
+        return;
+    }
+    const WeatherProfile profile = parseWeatherSss(weatherText);
+    const WeatherElementSpec* rain = profile.findElement("WeatherElementRain");
+    const WeatherElementSpec* snow = profile.findElement("WeatherElementSnow");
+    check(rain != nullptr && snow != nullptr,
+          "corpus weather render desc finds Rain and Snow in weather.sss");
+    if (!rain || !snow) {
+        return;
+    }
+
+    VisualMaterialCache cache{};
+    loadStockMaterialCacheFromDirectory(sssRoot, cache);
+
+    WeatherSimulationState ws{};
+    ws.precipitation = 0.9f;
+    ws.wind.setFromMph(120.0f, 15.0f);
+    stepWeatherState(ws, rain, 1.0f);
+    triggerLightningFlash(ws, 1.0f, 0.0f);
+
+    const WeatherRenderDesc desc = buildWeatherRenderDesc(ws, rain, &profile);
+    check(desc.active && !desc.isSprite && desc.lightningActive,
+          "corpus rain render desc is active line mode with lightning");
+    check(desc.textureName == "MiscTextures-Rain01--24-0",
+          "corpus rain render desc preserves texture name");
+    check(desc.lightningModelName == "Model_Misc:Other:Lightning1",
+          "corpus rain render desc preserves lightning model name");
+    check(desc.lineHeadRgb[0] == 120 && desc.lineHeadRgb[2] == 150 && desc.lineTailTint == 90,
+          "corpus rain render desc preserves LineHead/LineTailTint from weather.sss");
+    check(selectEligibleThunderCue(profile, ws, rain, 0) != nullptr,
+          "corpus weather.sss yields eligible thunder cue when cooldown is zero");
+
+    VisualFrameState frame{};
+    frame.sky.activeParticles = ws.activeParticles;
+    frame.sky.lightningFlash = ws.lightningFlash;
+    const auto sub = buildFullSceneBatch(frame, cache, "day", {"bark", "todite"}, {}, &desc, ws.wind.speedMps);
+    check(sub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)] == 2,
+          "corpus buildFullSceneBatch emits rain particles + lightning bolt in WorldAlphaBlend");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2677,6 +2849,7 @@ int main(int argc, char** argv) {
     if (corpusMode) {
         if (!sssRoot.empty()) {
             testCorpusScripts(sssRoot);
+            testCorpusWeatherRenderDescAndBatch(sssRoot);
         }
         if (!modelRoot.empty()) {
             testCorpusModels(modelRoot);
@@ -2696,6 +2869,7 @@ int main(int argc, char** argv) {
         testDrawBatcherSynthetic();
         testVisualSoakSequenceSynthetic();
         testWeatherRegimeSwitchAndAnimEventsSynthetic();
+        testWeatherRenderDescAndBatchSynthetic();
     }
 
     if (g_failures != 0) {

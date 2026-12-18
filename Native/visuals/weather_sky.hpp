@@ -494,6 +494,108 @@ inline void stepWeatherState(WeatherSimulationState& state,
     state.particleDriftXZ[1] += windXZ[1] * dragScale * dt;
 }
 
+// Renderer-ready weather particle & lightning descriptor derived directly from
+// weather.sss element properties and WeatherSimulationState.
+struct WeatherRenderDesc {
+    bool active = false;
+    bool isSprite = true;
+    std::string textureName;
+    std::int32_t activeParticles = 0;
+    float boxSizeMeters = 32.0f;
+    float fallRateMps = 0.0f;
+    float dropRange = 0.0f;
+    float textureScale = 1.0f;
+    float minLengthMeters = 0.0f;
+    float maxLengthMeters = 1.0f;
+    std::array<std::uint8_t, 3> lineHeadRgb{0, 0, 0};
+    std::uint8_t lineHeadTint = 255;
+    std::array<std::uint8_t, 3> lineTailRgb{0, 0, 0};
+    std::uint8_t lineTailTint = 255;
+    std::int32_t intensityRange = 0;
+    std::array<float, 2> driftXZ{0.0f, 0.0f};
+    std::array<float, 2> windVelocityXZ{0.0f, 0.0f};
+    // Horizontal-to-vertical streak slant (windXZ * (1 - dragFactor) / fallRateMps).
+    std::array<float, 2> streakSlopeXZ{0.0f, 0.0f};
+    bool wetSurface = false;
+    float lightningFlash = 0.0f;
+    bool lightningActive = false;
+    std::string lightningModelName;
+};
+
+inline WeatherRenderDesc buildWeatherRenderDesc(const WeatherSimulationState& state,
+                                                const WeatherElementSpec* activeSpec,
+                                                const WeatherProfile* profile = nullptr) {
+    WeatherRenderDesc out{};
+    out.activeParticles = std::max(0, state.activeParticles);
+    out.driftXZ = state.particleDriftXZ;
+    out.windVelocityXZ = state.wind.velocityXZ();
+    out.wetSurface = state.wetSurface;
+    out.lightningFlash = std::clamp(state.lightningFlash, 0.0f, 1.0f);
+    out.lightningActive = out.lightningFlash > 0.0f;
+    if (profile && !profile->lightningModels.empty()) {
+        out.lightningModelName = profile->lightningModels.front();
+    }
+
+    if (activeSpec) {
+        out.isSprite = activeSpec->isSprite;
+        out.textureName = activeSpec->texture;
+        out.boxSizeMeters = activeSpec->boxSize;
+        out.fallRateMps = activeSpec->fallRate;
+        out.dropRange = activeSpec->dropRange;
+        out.textureScale = activeSpec->textureScale;
+        out.minLengthMeters = activeSpec->minLength;
+        out.maxLengthMeters = activeSpec->maxLength;
+        out.lineHeadRgb = activeSpec->lineHeadRgb;
+        out.lineHeadTint = activeSpec->lineHeadTint;
+        out.lineTailRgb = activeSpec->lineTailRgb;
+        out.lineTailTint = activeSpec->lineTailTint;
+        out.intensityRange = activeSpec->intensityRange;
+        const float dragScale = std::max(0.0f, 1.0f - activeSpec->dragFactor);
+        if (activeSpec->fallRate > 0.0f) {
+            out.streakSlopeXZ[0] = (out.windVelocityXZ[0] * dragScale) / activeSpec->fallRate;
+            out.streakSlopeXZ[1] = (out.windVelocityXZ[1] * dragScale) / activeSpec->fallRate;
+        }
+        out.active = (out.activeParticles > 0);
+    }
+    return out;
+}
+
+// Selects the first eligible thunder cue when cooldown has expired and precipitation
+// is active on an element that permits thunder (HasThunder = 1 in weather.sss).
+// Deterministic selection uses a caller-provided round-robin / index seed.
+inline const ThunderCue* selectEligibleThunderCue(const WeatherProfile& profile,
+                                                  const WeatherSimulationState& state,
+                                                  const WeatherElementSpec* activeSpec,
+                                                  std::size_t cueIndex = 0) noexcept {
+    if (!activeSpec || !activeSpec->hasThunder) {
+        return nullptr;
+    }
+    if (state.activeParticles <= 0 || state.thunderCooldownSec > 0.0f) {
+        return nullptr;
+    }
+    const float p = std::clamp(state.precipitation, 0.0f, 1.0f);
+    std::size_t eligibleCount = 0;
+    for (const auto& cue : profile.thunderCues) {
+        if (p >= cue.minPrecip && p <= cue.maxPrecip) {
+            ++eligibleCount;
+        }
+    }
+    if (eligibleCount == 0) {
+        return nullptr;
+    }
+    const std::size_t target = cueIndex % eligibleCount;
+    std::size_t seen = 0;
+    for (const auto& cue : profile.thunderCues) {
+        if (p >= cue.minPrecip && p <= cue.maxPrecip) {
+            if (seen == target) {
+                return &cue;
+            }
+            ++seen;
+        }
+    }
+    return nullptr;
+}
+
 // ---------------------------------------------------------------------------
 // 3. Skybox (5-face), Cloud Plane & Time-of-Day Lighting State
 // ---------------------------------------------------------------------------
