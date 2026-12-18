@@ -2,6 +2,7 @@
 #include "core/stock_fog.hpp"
 #include "core/zone.hpp"
 #include "visuals/draw_batcher.hpp"
+#include "visuals/impact_fx.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -3833,6 +3834,139 @@ void testCorpusZoneWeatherFlags(const std::filesystem::path& sssRoot,
     check(scanned > 0, "scanned at least one corpus zone for weather flags");
 }
 
+void testProjectilesImpactFxSynthetic() {
+    constexpr std::string_view kScript = R"(
+object ProjectileCollision
+{
+    set Particle00 "dirt:[MiscTextures-Particle_Dirt--24-0]"
+    set Particle01 "water:[MiscTextures-Particle_Water--24-0]"
+    set Particle02 "animal:[MiscTextures-Particle_Blood--24-0]"
+    set Overlay00 "dirt:[MiscTextures-Bullet_Hole_Ground--24-0]"
+    set Overlay01 "water:[]"
+    set Overlay02 "animal:[MiscTextures-Bullet_Hole_Blood--24-0]"
+    set Model01 "water:[water plume model here]"
+}
+object ProjBullet:ProjectileCollision
+{
+    set Sound00 "dirt:[Projectile:ps-bhit-dirt01]"
+}
+object Projectile
+{
+    set LifeSpan 15.0
+    set GroundSpan 30.0
+    set ActorSpan 0.0001
+    set GrowPS 0.0
+    set GroundHitClassID "Markings-bullet hole ground--24-0"
+    set ActorHitClassID "Markings-bullet_entry_wound--24-0"
+    set StaticHitClassID "Markings-bullet hole general--24-0"
+    set GroundHoleScale 0.5
+    set ActorHoleScale 1.0
+    set StaticHoleScale 1.0
+    set ParticleTexture "null"
+    set ParticleSpeed 4.0
+    set ParticleLifeSpan 5.0
+    set ParticleGravity 20.0
+    set ParticleScale 1.0
+}
+object RailProj:Projectile
+{
+    set IsRailgun 1
+    set GroundHoleScale 0.1
+    set ParticleTexture "MiscTextures-Rail--24-0"
+    set ParticleSpeed 0.5
+    set ParticleLifeSpan 2.0
+    set ParticleGravity 0.0
+    set ParticleScale 20.0
+}
+object FoamProj:Projectile
+{
+    set Model "foamgun_projectile"
+    set GroundSpan 0.001
+    set ActorHoleScale 8.0
+    set ActorHitClassID "Overlays-foam_decal--24-0"
+}
+)";
+    const auto table = pp::visuals::parseProjectilesVisualSss(kScript);
+    const auto* baseCol = table.findCollision("ProjectileCollision");
+    const auto* bulletCol = table.findCollision("ProjBullet");
+    check(baseCol != nullptr, "ProjectileCollision parsed");
+    check(bulletCol != nullptr, "ProjBullet parsed");
+    if (bulletCol) {
+        check(bulletCol->firstParticle(pp::visuals::ImpactSurfaceKind::Water) ==
+                  "MiscTextures-Particle_Water--24-0",
+              "ProjBullet inherits water particle");
+        check(bulletCol->firstOverlay(pp::visuals::ImpactSurfaceKind::Water).empty(),
+              "ProjBullet water overlay empty");
+        check(bulletCol->firstModel(pp::visuals::ImpactSurfaceKind::Water) ==
+                  "water plume model here",
+              "ProjBullet inherits water model");
+    }
+
+    const auto* rail = table.findProjectile("RailProj");
+    check(rail != nullptr, "RailProj parsed");
+    if (rail) {
+        check(rail->isRailgun, "RailProj isRailgun");
+        check(rail->hasParticleTexture(), "RailProj hasParticleTexture");
+        check(std::fabs(rail->particleScale - 20.0f) < 1e-4f, "RailProj particleScale");
+        check(std::fabs(rail->groundHoleScale - 0.1f) < 1e-4f, "RailProj groundHoleScale override");
+        check(rail->actorHitClassId == "Markings-bullet_entry_wound--24-0",
+              "RailProj inherits actorHitClassId");
+    }
+
+    const auto waterHit = pp::visuals::resolveImpactFx(
+        table, "RailProj", pp::visuals::ImpactSurfaceKind::Water);
+    check(waterHit.hasWaterSplash, "water impact sets hasWaterSplash");
+    check(waterHit.decalClassId.empty(), "water impact clears decalClassId");
+    check(waterHit.particleTexture == "MiscTextures-Particle_Water--24-0",
+          "water impact selects water particle");
+    check(std::fabs(waterHit.trailParticleScale - 20.0f) < 1e-4f,
+          "water impact carries rail trailParticleScale");
+
+    const auto animalFoam = pp::visuals::resolveImpactFx(
+        table, "FoamProj", pp::visuals::ImpactSurfaceKind::Animal);
+    check(animalFoam.decalClassId == "Overlays-foam_decal--24-0",
+          "foam animal impact uses override decal");
+    check(std::fabs(animalFoam.decalScale - 8.0f) < 1e-4f,
+          "foam animal impact uses actorHoleScale");
+    check(animalFoam.trailParticleScale == 0.0f,
+          "foam projectile has null particle texture -> 0 trail scale");
+
+    const auto staticDirt = pp::visuals::resolveImpactFx(
+        table, "RailProj", pp::visuals::ImpactSurfaceKind::Wood, true);
+    check(staticDirt.decalClassId == "Markings-bullet hole general--24-0",
+          "static geometry impact uses staticHitClassId");
+    check(std::fabs(staticDirt.decalLifeSpanSec - 30.0f) < 1e-4f,
+          "static geometry impact inherits groundSpanSec");
+}
+
+void testCorpusProjectilesImpactFx(const std::filesystem::path& sssRoot) {
+    const std::string text = readTextFile(sssRoot / "Projectiles.sss");
+    check(!text.empty(), "corpus Projectiles.sss loaded");
+    if (text.empty()) {
+        return;
+    }
+    const auto table = pp::visuals::parseProjectilesVisualSss(text);
+    check(table.collisionSchemes.size() >= 3, "corpus Projectiles.sss collision schemes >= 3");
+    check(table.projectiles.size() >= 10, "corpus Projectiles.sss projectiles >= 10");
+
+    const auto* rail = table.findProjectile("RailProj");
+    const auto* sonic = table.findProjectile("SonicProj");
+    const auto* trank = table.findProjectile("TrankProj");
+    check(rail != nullptr && rail->isRailgun && rail->hasParticleTexture(),
+          "corpus RailProj visual spec");
+    check(sonic != nullptr && sonic->floating && sonic->spriteAct && sonic->growPerSec > 0.0f,
+          "corpus SonicProj visual spec");
+    check(trank != nullptr && trank->model == "TrankDart" &&
+              std::fabs(trank->actorSpanSec - 600.0f) < 1e-3f,
+          "corpus TrankProj visual spec");
+
+    const auto waterSplash = pp::visuals::resolveImpactFx(
+        table, "RifleProj", pp::visuals::ImpactSurfaceKind::Water);
+    check(waterSplash.hasWaterSplash &&
+              waterSplash.particleTexture == "MiscTextures-Particle_Water--24-0",
+          "corpus RifleProj water splash resolved");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3865,6 +3999,7 @@ int main(int argc, char** argv) {
             testCorpusWeatherRenderDescAndBatch(sssRoot);
             testCorpusFullSceneStormSequence(sssRoot);
             testCorpusMissionsAndParticleBox(sssRoot);
+            testCorpusProjectilesImpactFx(sssRoot);
         }
         if (!modelRoot.empty()) {
             testCorpusModels(modelRoot);
@@ -3894,6 +4029,7 @@ int main(int argc, char** argv) {
         testDinosaursProfileAndEventsSynthetic();
         testAnimPlaybackBridgeProfileEventsSynthetic();
         testZoneWeatherFlagsAndSelectionSynthetic();
+        testProjectilesImpactFxSynthetic();
     }
 
     if (g_failures != 0) {
