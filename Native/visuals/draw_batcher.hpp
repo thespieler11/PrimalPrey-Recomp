@@ -211,8 +211,132 @@ struct RenderDrawBatcher {
     }
 };
 
+// ---------------------------------------------------------------------------
+// Explicit Per-Frame Renderer Uniform Bindings (zero-coupling consumption)
+// ---------------------------------------------------------------------------
+
+struct FogUniforms {
+    bool enabled = false;
+    bool hasStockFog = false;
+    std::array<float, 3> colorRgb{
+        static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f,
+    };
+    std::uint32_t packedRgb = 0u;
+    float start = 0.0f;
+    float end = 0.0f;
+    float baseStartScaled = 0.0f;
+    float effectiveStartScaled = 0.0f;
+    float endScaled = 0.0f;
+    std::array<float, 3> waterFogRgb{19.0f / 255.0f, 17.0f / 255.0f, 35.0f / 255.0f};
+};
+
+struct LightingUniforms {
+    std::int32_t minuteOfDay = 720;
+    std::int32_t todGate = kStockConfigDefaultTodGate;
+    std::array<float, 3> sunDirection{0.0f, 1.0f, 0.0f};
+    std::array<float, 3> sunColor{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> ambientColor{0.35f, 0.35f, 0.40f};
+    std::array<float, 3> clearColor{
+        static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f,
+    };
+    float sunElevationRad = kPiF * 0.5f;
+    float sunAzimuthRad = 0.0f;
+};
+
+struct CloudUniforms {
+    float altitude = 0.0f;
+    float uvOffsetU = 0.0f;
+    float uvOffsetV = 0.0f;
+};
+
+struct WaterUniforms {
+    float elevationRaw = 0.0f;
+    float uvOffsetU = 0.0f;
+    float uvOffsetV = 0.0f;
+    float ripplePhaseRad = 0.0f;
+    float rippleAmplitude = 0.04f;      // PLACEHOLDER: pending original binary parity
+    float shorelineFoamWidthRaw = 0.5f; // PLACEHOLDER: pending original binary parity
+    float reflectivity = 0.45f;         // PLACEHOLDER: pending original binary parity
+    std::array<float, 3> waterFogRgb{19.0f / 255.0f, 17.0f / 255.0f, 35.0f / 255.0f};
+};
+
+struct WeatherUniforms {
+    std::int32_t activeParticles = 0;
+    std::int32_t loopVolumeDb100 = -10000;
+    float lightningFlash = 0.0f;
+    bool wetSurface = false;
+};
+
+struct VisualFrameUniforms {
+    FogUniforms fog{};
+    LightingUniforms lighting{};
+    CloudUniforms clouds{};
+    WaterUniforms water{};
+    WeatherUniforms weather{};
+};
+
+inline VisualFrameUniforms extractFrameUniforms(const VisualFrameState& frame) noexcept {
+    VisualFrameUniforms out{};
+
+    out.fog.hasStockFog = frame.sky.hasStockFog;
+    out.fog.enabled = frame.sky.hasStockFog && frame.sky.stockFog.fogConfigured;
+    out.fog.colorRgb = frame.sky.lighting.clearColor;
+    if (frame.sky.stockFog.fogConfigured) {
+        out.fog.packedRgb = frame.sky.stockFog.packedRgb;
+        out.fog.start = frame.sky.stockFog.fog.start;
+        out.fog.end = frame.sky.stockFog.fog.end;
+        out.fog.baseStartScaled = frame.sky.stockFog.baseStartScaled;
+        out.fog.effectiveStartScaled = frame.sky.stockFog.effectiveStartScaled;
+        out.fog.endScaled = frame.sky.stockFog.endScaled;
+    }
+    if (frame.sky.waterFogRgb.has_value()) {
+        const auto& w = *frame.sky.waterFogRgb;
+        out.fog.waterFogRgb = {
+            static_cast<float>(w[0]) / 255.0f,
+            static_cast<float>(w[1]) / 255.0f,
+            static_cast<float>(w[2]) / 255.0f,
+        };
+    } else {
+        out.fog.waterFogRgb = frame.water.waterFogRgb;
+    }
+
+    out.lighting.minuteOfDay = frame.sky.lighting.minuteOfDay;
+    out.lighting.todGate = frame.sky.lighting.todGate;
+    out.lighting.sunDirection = frame.sky.lighting.sunDirection;
+    out.lighting.sunColor = frame.sky.lighting.sunColor;
+    out.lighting.ambientColor = frame.sky.lighting.ambientColor;
+    out.lighting.clearColor = frame.sky.lighting.clearColor;
+    out.lighting.sunElevationRad = frame.sky.lighting.sunElevationRad;
+    out.lighting.sunAzimuthRad = frame.sky.lighting.sunAzimuthRad;
+
+    out.clouds.altitude = frame.sky.cloudAltitude;
+    out.clouds.uvOffsetU = frame.sky.cloudUvOffsetU;
+    out.clouds.uvOffsetV = frame.sky.cloudUvOffsetV;
+
+    out.water.elevationRaw = frame.water.elevationRaw;
+    out.water.uvOffsetU = frame.water.uvOffsetU;
+    out.water.uvOffsetV = frame.water.uvOffsetV;
+    out.water.ripplePhaseRad = frame.water.ripplePhaseRad;
+    out.water.rippleAmplitude = frame.water.rippleAmplitude;
+    out.water.shorelineFoamWidthRaw = frame.water.shorelineFoamWidthRaw;
+    out.water.reflectivity = frame.water.reflectivity;
+    out.water.waterFogRgb = frame.water.waterFogRgb;
+
+    out.weather.activeParticles = frame.sky.activeParticles;
+    out.weather.loopVolumeDb100 = frame.sky.weatherLoopVolumeDb100;
+    out.weather.lightningFlash = frame.sky.lightningFlash;
+    out.weather.wetSurface = frame.sky.wetSurface;
+
+    return out;
+}
+
 struct VisualDrawSubmission {
     VisualFrameState frame{};
+    VisualFrameUniforms uniforms{};
     std::vector<DrawQueueItem> sortedItems;
     std::array<DrawQueueRange, kVisualDrawPassCount> passRanges{};
     DrawBatchStats stats{};
@@ -223,10 +347,41 @@ inline VisualDrawSubmission finalizeVisualSubmission(const VisualFrameState& fra
     batcher.sort();
     VisualDrawSubmission out{};
     out.frame = frame;
+    out.uniforms = extractFrameUniforms(frame);
     out.sortedItems = batcher.items;
     out.passRanges = batcher.passRanges();
     out.stats = batcher.computeStats();
     return out;
+}
+
+// Builds a deterministic default scene submission containing the 5 skybox faces
+// (_front, _left, _back, _right, _top), cloud plane, water plane, and any
+// caller-supplied world/overlay material stems routed via submitAuto.
+inline VisualDrawSubmission buildDefaultSceneBatch(
+    const VisualFrameState& frame,
+    const VisualMaterialCache& cache,
+    std::string_view skyboxBaseName = "sky",
+    const std::vector<std::string_view>& extraMaterialStems = {}) {
+    RenderDrawBatcher batcher;
+    batcher.reserve(kStockSkyboxFaceSuffixes.size() + 2 + extraMaterialStems.size());
+
+    const SkyboxFaceNames faces = buildSkyboxFaceNames(skyboxBaseName);
+    std::uint32_t meshId = 1;
+    for (std::size_t i = 0; i < faces.faces.size(); ++i) {
+        batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                       static_cast<std::uint16_t>(i), 1000.0f);
+    }
+    // Cloud plane in Sky pass.
+    batcher.submit(VisualDrawPass::Sky, cache, "no_fog", meshId++,
+                   static_cast<std::uint16_t>(faces.faces.size()), 900.0f);
+    // Water surface in Water pass.
+    batcher.submit(VisualDrawPass::Water, cache, "alpha", meshId++, 100u, 200.0f);
+
+    std::uint16_t extraMatId = 200u;
+    for (std::string_view stem : extraMaterialStems) {
+        batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
+    }
+    return finalizeVisualSubmission(frame, batcher);
 }
 
 } // namespace pp::visuals

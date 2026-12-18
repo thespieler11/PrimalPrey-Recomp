@@ -793,6 +793,17 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
     check(sub.sortedItems[waterOffset].meshId == 102 &&
               sub.sortedItems[waterOffset + 1].meshId == 101,
           "corpus draw batcher sorts Water pass back-to-front");
+
+    const std::vector<std::string_view> allStemsVec(
+        pp::visuals::kStockAllMaterialTagStems.begin(),
+        pp::visuals::kStockAllMaterialTagStems.end());
+    const auto defSub = pp::visuals::buildDefaultSceneBatch(emptyFrame, allMatCache, "day", allStemsVec);
+    check(defSub.stats.totalItems == 7 + allStemsVec.size(),
+          "corpus buildDefaultSceneBatch includes 5 sky + cloud + water + all 9 material stems");
+    check(defSub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Sky)].count == 6,
+          "corpus buildDefaultSceneBatch Sky pass count == 6");
+    check(defSub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Water)].count == 1,
+          "corpus buildDefaultSceneBatch Water pass count == 1");
 }
 
 void testCorpusModels(const std::filesystem::path& modelRoot) {
@@ -1080,6 +1091,65 @@ void testDrawBatcherSynthetic() {
     check(sub.passRanges[visualDrawPassIndex(VisualDrawPass::Overlay)].offset == 8 &&
               sub.passRanges[visualDrawPassIndex(VisualDrawPass::Overlay)].count == 1,
           "Overlay passRange offset=8 count=1");
+
+    // Verify explicit renderer uniform bindings on VisualDrawSubmission
+    check(sub.uniforms.lighting.minuteOfDay == 720, "uniforms lighting minuteOfDay == 720");
+    check(sub.uniforms.lighting.todGate == pp::kStockConfigDefaultTodGate, "uniforms lighting todGate default");
+    check(!sub.uniforms.fog.enabled && !sub.uniforms.fog.hasStockFog,
+          "uniforms fog disabled without stock skybox fog");
+    check(sub.uniforms.clouds.altitude == frame.sky.cloudAltitude &&
+              sub.uniforms.clouds.uvOffsetU == frame.sky.cloudUvOffsetU &&
+              sub.uniforms.clouds.uvOffsetV == frame.sky.cloudUvOffsetV,
+          "uniforms clouds mirror SkyTodFrame");
+    check(sub.uniforms.water.elevationRaw == frame.water.elevationRaw &&
+              sub.uniforms.water.ripplePhaseRad == frame.water.ripplePhaseRad,
+          "uniforms water mirror WaterFrameSnapshot");
+    check(sub.uniforms.weather.activeParticles == frame.sky.activeParticles &&
+              sub.uniforms.weather.lightningFlash == frame.sky.lightningFlash &&
+              sub.uniforms.weather.wetSurface == frame.sky.wetSurface,
+          "uniforms weather mirror SkyTodFrame");
+
+    // Verify stock fog propagation into FogUniforms when configured
+    VisualFrameState fogFrame = frame;
+    fogFrame.sky.hasStockFog = true;
+    fogFrame.sky.stockFog.fogConfigured = true;
+    fogFrame.sky.stockFog.packedRgb = 0x00BCF6FFu;
+    fogFrame.sky.stockFog.baseStartScaled = 250.0f;
+    fogFrame.sky.stockFog.effectiveStartScaled = 250.0f;
+    fogFrame.sky.stockFog.endScaled = 2000.0f;
+    fogFrame.sky.stockFog.fog.start = 15.625f;
+    fogFrame.sky.stockFog.fog.end = 125.0f;
+    fogFrame.sky.waterFogRgb = pp::StockRgb8{240, 213, 188};
+    const VisualFrameUniforms fogUniforms = extractFrameUniforms(fogFrame);
+    check(fogUniforms.fog.enabled && fogUniforms.fog.hasStockFog &&
+              fogUniforms.fog.packedRgb == 0x00BCF6FFu &&
+              fogUniforms.fog.start == 15.625f && fogUniforms.fog.end == 125.0f &&
+              fogUniforms.fog.baseStartScaled == 250.0f &&
+              fogUniforms.fog.endScaled == 2000.0f,
+          "extractFrameUniforms propagates stock fog ranges and packed RGB");
+    check(approx(fogUniforms.fog.waterFogRgb[0], 240.0f / 255.0f, 1e-4f) &&
+              approx(fogUniforms.fog.waterFogRgb[1], 213.0f / 255.0f, 1e-4f) &&
+              approx(fogUniforms.fog.waterFogRgb[2], 188.0f / 255.0f, 1e-4f),
+          "extractFrameUniforms propagates dusk waterFogRgb");
+
+    // Verify buildDefaultSceneBatch helper
+    const std::vector<std::string_view> extraStems = {"bark", "branches", "alpha", "crosshair_add"};
+    const VisualDrawSubmission defaultSub = buildDefaultSceneBatch(fogFrame, cache, "day", extraStems);
+    check(defaultSub.stats.totalItems == 11, "buildDefaultSceneBatch totalItems == 11 (5 sky + cloud + water + 4 extra)");
+    check(defaultSub.passRanges[visualDrawPassIndex(VisualDrawPass::Sky)].count == 6,
+          "buildDefaultSceneBatch Sky pass has 5 skybox faces + cloud plane");
+    check(defaultSub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldOpaque)].count == 1,
+          "buildDefaultSceneBatch WorldOpaque pass has bark");
+    check(defaultSub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldAlphaTest)].count == 1,
+          "buildDefaultSceneBatch WorldAlphaTest pass has branches");
+    check(defaultSub.passRanges[visualDrawPassIndex(VisualDrawPass::Water)].count == 1,
+          "buildDefaultSceneBatch Water pass has water plane");
+    check(defaultSub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)].count == 1,
+          "buildDefaultSceneBatch WorldAlphaBlend pass has alpha");
+    check(defaultSub.passRanges[visualDrawPassIndex(VisualDrawPass::Overlay)].count == 1,
+          "buildDefaultSceneBatch Overlay pass has crosshair_add");
+    check(defaultSub.uniforms.fog.enabled && defaultSub.uniforms.fog.packedRgb == 0x00BCF6FFu,
+          "buildDefaultSceneBatch populates uniforms");
 }
 
 } // namespace
