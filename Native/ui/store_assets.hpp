@@ -108,6 +108,20 @@ struct StoreAssetReport {
         return missing;
     }
 
+    std::size_t okCount() const noexcept {
+        return checks.size() - missingCount();
+    }
+
+    std::string summaryLine() const {
+        const std::size_t missing = missingCount();
+        std::string line = "Store assets: " + std::to_string(okCount()) + "/" +
+                           std::to_string(checks.size()) + " OK";
+        if (missing > 0) {
+            line += " (" + std::to_string(missing) + " missing)";
+        }
+        return line;
+    }
+
     const StoreAssetCheck* find(std::string_view itemId) const noexcept {
         for (const auto& c : checks) {
             if (::pp::detail::hunt::iequalsAscii(c.itemId, itemId)) return &c;

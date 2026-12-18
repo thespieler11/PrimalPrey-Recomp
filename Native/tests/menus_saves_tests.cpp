@@ -576,6 +576,8 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                     "store asset report catalog count matches");
         pp::require(assetReport.checks.size() == catalog.weapons.size() + catalog.equipment.size(),
                     "store asset report checks all store items");
+        pp::require(assetReport.summaryLine().find("Store assets:") == 0u,
+                    "store asset report summaryLine formatted");
     }
 
     const auto* m11 = catalog.findContract("Mission11");
@@ -618,6 +620,18 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     const auto corpusStoreVm = buildLoadoutStoreView(flow, catalog);
     pp::require(corpusStoreVm.rows.size() == catalog.weapons.size() + catalog.equipment.size(),
                 "corpus loadout store view matches catalog");
+    if (dinoCat) {
+        const auto assetReport = validateStoreAssets(catalog, *dinoCat);
+        const auto diagStoreVm = buildLoadoutStoreView(flow, catalog, &assetReport);
+        bool foundAssetSummary = false;
+        for (const auto& line : diagStoreVm.summaryLines) {
+            if (line.find("Store assets:") == 0u) {
+                foundAssetSummary = true;
+                break;
+            }
+        }
+        pp::require(foundAssetSummary, "corpus loadout store view includes Store assets summary line");
+    }
     const auto corpusDinoVm = buildDinopediaView(dinos);
     pp::require(corpusDinoVm.rows.size() == 9u, "corpus dinopedia view has 9 rows");
 }
@@ -845,6 +859,169 @@ void testStoreAssetsAndTrophyRoomController() {
                 "inspectTrophyActor returns TrophyRoomInfoCard");
 }
 
+void testMenuControllerEdgeCasesAndStoreDiagnostics() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("controller_edges");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Starter\"\n"
+        "  set trigger1 \"Gastonia 200 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n";
+    const std::string projectilesText =
+        "object Projectile\n{\n  set DmgType 1\n}\n"
+        "object TrankProj:Projectile\n{\n  set Name \"Tranq Pistol\"\n  set Price 200\n"
+        "  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+    const std::string equipText =
+        "object Binoculars\n{\n  set Name \"Binoculars\"\n  set Price 150\n"
+        "  set BaseEpisode 1\n  set SubEpisode 1\n}\n";
+
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(projectilesText),
+        pp::parseEquipmentScript(equipText));
+
+    MenuController ctrl(store, catalog);
+
+    // 1) loadLastHunter with no config.cfg / last_hunter returns false.
+    pp::require(!ctrl.loadLastHunter(), "loadLastHunter returns false when empty");
+
+    // 2) Delete edge cases with no active profile or pending confirmation.
+    pp::require(!ctrl.requestDeleteHunter("").ok, "requestDeleteHunter empty with no active profile fails");
+    pp::require(!ctrl.confirmDeleteHunter().ok, "confirmDeleteHunter without pending delete fails");
+
+    // 3) selectHunter validation & missing profile rejection.
+    pp::require(!ctrl.selectHunter("").ok, "selectHunter rejects empty name");
+    pp::require(!ctrl.selectHunter("../escape").ok, "selectHunter rejects traversal component");
+    pp::require(!ctrl.selectHunter("DoesNotExist").ok, "selectHunter rejects missing profile");
+
+    // 4) Create, select, persist last_hunter, and verify loadLastHunter round-trip.
+    pp::require(ctrl.createHunter("HunterOne", false).ok, "createHunter HunterOne without select");
+    pp::require(ctrl.createHunter("HunterTwo", true).ok, "createHunter HunterTwo with select");
+    pp::require(ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "HunterTwo",
+                "HunterTwo is active");
+
+    // Cancel pending delete when switching hunters via selectHunter.
+    pp::require(ctrl.requestDeleteHunter("HunterTwo").ok && ctrl.isConfirmingDeleteHunter(),
+                "pending delete set for HunterTwo");
+    pp::require(ctrl.selectHunter("HunterOne").ok && !ctrl.isConfirmingDeleteHunter(),
+                "selectHunter switches to HunterOne and clears pending delete");
+    pp::require(store.loadConfig().lastHunter() == "HunterOne",
+                "selectHunter persists last_hunter");
+
+    // Fresh controller loads HunterOne via loadLastHunter.
+    MenuController ctrlReloaded(store, catalog);
+    pp::require(ctrlReloaded.loadLastHunter() &&
+                    ctrlReloaded.flow().activeProfile().has_value() &&
+                    ctrlReloaded.flow().activeProfile()->name == "HunterOne",
+                "loadLastHunter restores HunterOne");
+
+    // Deleting active profile clears activeProfile and last_hunter.
+    pp::require(ctrlReloaded.requestDeleteHunter("").ok, "requestDeleteHunter active profile");
+    pp::require(ctrlReloaded.confirmDeleteHunter().ok, "confirmDeleteHunter active profile");
+    pp::require(!ctrlReloaded.flow().activeProfile().has_value(),
+                "deleting active profile clears activeProfile");
+    pp::require(store.loadConfig().lastHunter().empty(),
+                "deleting last_hunter clears config.cfg last_hunter");
+
+    // Pointing last_hunter at a missing profile causes loadLastHunter to return false.
+    GameConfig staleCfg = store.loadConfig();
+    staleCfg.setLastHunter("HunterOne");
+    store.saveConfig(staleCfg);
+    pp::require(!ctrlReloaded.loadLastHunter(), "loadLastHunter returns false for deleted profile");
+
+    // 5) equipWeaponAndSave / equipEquipmentAndSave reject unowned gear and persist owned gear.
+    pp::require(ctrl.selectHunter("HunterTwo").ok, "re-select HunterTwo");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "to ContractSelect");
+    pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "to LoadoutStore");
+
+    pp::require(!ctrl.equipWeaponAndSave("TrankProj").ok,
+                "equipWeaponAndSave rejects unowned weapon");
+    pp::require(!ctrl.equipEquipmentAndSave("Binoculars", true).ok,
+                "equipEquipmentAndSave rejects unowned equipment");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Weapon, "TrankProj", false).ok,
+                "purchase TrankProj without auto-equip");
+    pp::require(ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Binoculars", false).ok,
+                "purchase Binoculars without auto-equip");
+    pp::require(ctrl.equipWeaponAndSave("TrankProj").ok, "equip owned TrankProj");
+    pp::require(ctrl.equipEquipmentAndSave("Binoculars", true).ok, "equip owned Binoculars");
+
+    auto saved = loadProfileState(store, "HunterTwo");
+    pp::require(saved.has_value() && saved->equippedWeaponId == "TrankProj" &&
+                    saved->equippedEquipmentIds.count("Binoculars") == 1u,
+                "equipWeaponAndSave / equipEquipmentAndSave persisted");
+
+    pp::require(ctrl.equipEquipmentAndSave("Binoculars", false).ok, "unequip owned Binoculars");
+    saved = loadProfileState(store, "HunterTwo");
+    pp::require(saved.has_value() && saved->equippedEquipmentIds.empty(),
+                "unequip persisted to DinoPrefs.txt");
+
+    // 6) StoreAssetReport integration into buildLoadoutStoreView and MenuController.
+    StoreAssetReport report;
+    StoreAssetCheck weaponCheck;
+    weaponCheck.kind = StoreItem::Kind::Weapon;
+    weaponCheck.itemId = "TrankProj";
+    weaponCheck.hasReference = true;
+    weaponCheck.ssmSource = "models/trank.ssm";
+    weaponCheck.sourceFound = true;
+    report.checks.push_back(weaponCheck);
+
+    StoreAssetCheck equipCheck;
+    equipCheck.kind = StoreItem::Kind::Equipment;
+    equipCheck.itemId = "Binoculars";
+    equipCheck.hasReference = true;
+    equipCheck.ssmSource = "models/missing_bino.ssm";
+    equipCheck.sourceFound = false;
+    report.checks.push_back(equipCheck);
+
+    pp::require(report.okCount() == 1u && report.missingCount() == 1u,
+                "StoreAssetReport counts ok and missing");
+    pp::require(report.summaryLine() == "Store assets: 1/2 OK (1 missing)",
+                "StoreAssetReport summaryLine exact format");
+
+    ctrl.setStoreAssetReport(&report);
+    pp::require(ctrl.storeAssetReport() == &report, "storeAssetReport getter matches");
+    const auto storeVm = ctrl.buildCurrentView();
+    pp::require(storeVm.screenId == ScreenId::LoadoutStore, "on LoadoutStore view");
+    bool hasSummary = false;
+    for (const auto& line : storeVm.summaryLines) {
+        if (line == "Store assets: 1/2 OK (1 missing)") hasSummary = true;
+    }
+    pp::require(hasSummary, "LoadoutStore view surfaces StoreAssetReport summary");
+    const auto* trankRow = storeVm.findRow("TrankProj");
+    const auto* binoRow = storeVm.findRow("Binoculars");
+    pp::require(trankRow != nullptr && trankRow->subtitle == "Weapon",
+                "valid asset row has clean subtitle");
+    pp::require(binoRow != nullptr && binoRow->subtitle == "Equipment [Missing asset]" &&
+                    binoRow->badge == "Owned",
+                "missing asset row appends diagnostic without altering Owned badge");
+
+    // 7) clearTrophySpeciesFilter direct API clears active filter and restores rows.
+    ctrl.flow().transitionTo(ScreenId::ContractSelect);
+    ctrl.flow().transitionTo(ScreenId::TrophyRoom);
+    HunterProfileState withTrophies = *ctrl.flow().activeProfile();
+    withTrophies.trophies = {
+        {"Gastonia", "male", 1900, "cretaceous11.zon", "M1"},
+        {"TRex", "female", 9100, "cretaceous22.zon", "M2"},
+    };
+    ctrl.flow().selectProfile(withTrophies);
+    ctrl.flow().transitionTo(ScreenId::TrophyRoom);
+    ctrl.setTrophySpeciesFilter("Gastonia");
+    pp::require(ctrl.trophySpeciesFilter() == "Gastonia", "filter set");
+    pp::require(ctrl.buildCurrentView().rows.size() == 1u, "filter narrows to 1 trophy");
+    ctrl.clearTrophySpeciesFilter();
+    pp::require(ctrl.trophySpeciesFilter().empty(), "clearTrophySpeciesFilter clears string");
+    const auto restoredVm = ctrl.buildCurrentView();
+    pp::require(restoredVm.rows.size() == 2u && !restoredVm.findAction("clear_filter")->enabled,
+                "clearTrophySpeciesFilter restores all rows and disables clear_filter");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -877,6 +1054,7 @@ int main(int argc, char** argv) {
         testProgressionTrophySortingAndScreenModels();
         testMenuControllerAndSettings();
         testStoreAssetsAndTrophyRoomController();
+        testMenuControllerEdgeCasesAndStoreDiagnostics();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

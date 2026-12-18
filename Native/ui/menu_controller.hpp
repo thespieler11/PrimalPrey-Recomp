@@ -5,6 +5,7 @@
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
 #include "ui/screen_models.hpp"
+#include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
 #include <optional>
@@ -53,6 +54,9 @@ public:
     const std::string& trophySpeciesFilter() const noexcept { return trophySpeciesFilter_; }
     void setTrophySpeciesFilter(std::string_view species) { trophySpeciesFilter_ = std::string(species); }
     void clearTrophySpeciesFilter() noexcept { trophySpeciesFilter_.clear(); }
+
+    const StoreAssetReport* storeAssetReport() const noexcept { return storeAssets_; }
+    void setStoreAssetReport(const StoreAssetReport* report) noexcept { storeAssets_ = report; }
 
     std::optional<TrophyRoomInfoCard> inspectTrophyActor(std::string_view actorName) const {
         if (!flow_.activeProfile().has_value()) {
@@ -344,7 +348,7 @@ public:
             case ScreenId::ContractSelect:
                 return buildContractSelectView(flow_, catalog_, enforceEpisodeGate_);
             case ScreenId::LoadoutStore:
-                return buildLoadoutStoreView(flow_, catalog_);
+                return buildLoadoutStoreView(flow_, catalog_, storeAssets_);
             case ScreenId::HuntBriefing:
                 return buildHuntBriefingView(flow_);
             case ScreenId::PostHuntSummary:
@@ -381,6 +385,7 @@ private:
     const profile::SandboxProfileStore& store_;
     const CareerCatalog& catalog_;
     const DinopediaCatalog* dinopedia_ = nullptr;
+    const StoreAssetReport* storeAssets_ = nullptr;
     bool enforceEpisodeGate_ = true;
     CareerFlow flow_;
     std::optional<std::string> pendingDeleteHunter_;

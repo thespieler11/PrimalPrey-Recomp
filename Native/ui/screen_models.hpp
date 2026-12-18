@@ -2,6 +2,7 @@
 
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
+#include "ui/store_assets.hpp"
 #include "ui/trophy_room.hpp"
 
 #include <cstdint>
@@ -204,7 +205,8 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
 }
 
 inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
-                                             const CareerCatalog& catalog) {
+                                             const CareerCatalog& catalog,
+                                             const StoreAssetReport* assetReport = nullptr) {
     ScreenViewModel vm;
     vm.screenId = ScreenId::LoadoutStore;
     vm.screenKey = std::string(screenName(ScreenId::LoadoutStore));
@@ -219,12 +221,21 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         vm.summaryLines.push_back("Equipped gear: " +
                                   std::to_string(profile->equippedEquipmentIds.size()));
     }
+    if (assetReport != nullptr) {
+        vm.summaryLines.push_back(assetReport->summaryLine());
+    }
 
     auto appendItem = [&](const StoreItem& item, bool owned, bool equipped) {
         ScreenRow row;
         row.id = item.id;
         row.title = item.displayName.empty() ? item.id : item.displayName;
         row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
+        if (assetReport != nullptr) {
+            const StoreAssetCheck* check = assetReport->find(item.id);
+            if (check != nullptr && !check->ok()) {
+                row.subtitle += " [Missing asset]";
+            }
+        }
         row.selected = equipped;
 
         if (equipped) {
