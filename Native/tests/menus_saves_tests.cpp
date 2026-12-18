@@ -1284,6 +1284,80 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         "corpus store: gated weapon purchase persisted with zero remaining credits");
         }
     }
+
+    // Verify corpus-backed MenuController delete-hunter confirmation & loadLastHunter() round-trip,
+    // including preserving non-last_hunter config.cfg cvars when the active hunter is deleted.
+    {
+        ScopedTempDir delTmp("corpus_delete_last_hunter");
+        const auto delRoot = pp::profile::SandboxRoot::fromPath(delTmp.dir);
+        pp::profile::SandboxProfileStore delStore(delRoot);
+        MenuController delCtrl(delStore, catalog, &dinos, true);
+
+        SettingsSnapshot customSettings;
+        customSettings.hudEnabled = false;
+        customSettings.ammoStringEnabled = false;
+        customSettings.hudDepth = 7;
+        customSettings.showWindEnabled = false;
+        customSettings.scopeIndex = 3;
+        customSettings.fov = 82;
+        customSettings.autoReloadEnabled = false;
+        delCtrl.saveSettings(customSettings);
+
+        pp::require(delCtrl.dispatchAction("profiles").ok &&
+                        delCtrl.currentScreen() == ScreenId::ProfileSelect,
+                    "corpus delete: navigate to ProfileSelect");
+        pp::require(delCtrl.dispatchAction("create", "KeepHunter").ok,
+                    "corpus delete: create KeepHunter");
+        pp::require(delCtrl.dispatchAction("create", "DeleteMe").ok,
+                    "corpus delete: create DeleteMe");
+        pp::require(delStore.loadConfig().lastHunter() == "DeleteMe",
+                    "corpus delete: last_hunter set to DeleteMe");
+
+        // Cancel delete must preserve both DeleteMe and last_hunter.
+        pp::require(delCtrl.dispatchAction("delete", "DeleteMe").ok &&
+                        delCtrl.isConfirmingDeleteHunter(),
+                    "corpus delete: request delete confirmation");
+        pp::require(delCtrl.dispatchAction("cancel_delete").ok &&
+                        !delCtrl.isConfirmingDeleteHunter(),
+                    "corpus delete: cancel delete confirmation");
+        pp::require(delStore.listProfiles().size() == 2u &&
+                        delStore.loadConfig().lastHunter() == "DeleteMe",
+                    "corpus delete: cancel keeps DeleteMe and last_hunter");
+
+        // Confirm delete clears activeProfile and last_hunter while preserving other cvars.
+        pp::require(delCtrl.dispatchAction("delete", "DeleteMe").ok &&
+                        delCtrl.dispatchAction("confirm_delete").ok &&
+                        !delCtrl.isConfirmingDeleteHunter(),
+                    "corpus delete: confirm delete DeleteMe");
+        pp::require(!delCtrl.flow().activeProfile().has_value(),
+                    "corpus delete: activeProfile cleared on active deletion");
+        pp::require(delStore.listProfiles().size() == 1u &&
+                        delStore.listProfiles()[0] == "KeepHunter",
+                    "corpus delete: only KeepHunter remains");
+
+        const SettingsSnapshot afterDelete = delCtrl.loadSettings();
+        pp::require(afterDelete.lastHunter.empty() &&
+                        !afterDelete.hudEnabled &&
+                        !afterDelete.ammoStringEnabled &&
+                        afterDelete.hudDepth == 7 &&
+                        !afterDelete.showWindEnabled &&
+                        afterDelete.scopeIndex == 3 &&
+                        afterDelete.fov == 82 &&
+                        !afterDelete.autoReloadEnabled,
+                    "corpus delete: clearing last_hunter preserves all other config.cfg cvars");
+
+        // Fresh controller sees no last_hunter, then loads KeepHunter after selection.
+        MenuController reloadCtrl(delStore, catalog, &dinos, true);
+        pp::require(!reloadCtrl.loadLastHunter(),
+                    "corpus delete: loadLastHunter returns false after deletion");
+        pp::require(reloadCtrl.selectHunter("KeepHunter").ok,
+                    "corpus delete: select KeepHunter");
+        MenuController secondReloadCtrl(delStore, catalog, &dinos, true);
+        pp::require(secondReloadCtrl.loadLastHunter() &&
+                        secondReloadCtrl.flow().activeProfile().has_value() &&
+                        secondReloadCtrl.flow().activeProfile()->name == "KeepHunter",
+                    "corpus delete: loadLastHunter restores KeepHunter");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -2573,6 +2647,26 @@ void testDinopediaAndScreenModelEdgeCases() {
     pp::require(subRow != nullptr && subRow->badge == "Carnivore" &&
                     subRow->value == "90-250 lbs",
                 "Dinopedia row formats carnivore badge and valid weight range");
+
+    // 4) Out-of-range numlegs, out-of-range ColonPair herdsize, and empty object name safety.
+    const std::string overflowSss =
+        "object :Carnivore\n{\n  set desc \"Empty name\"\n}\n"
+        "object OverflowDino:Herbivore\n{\n"
+        "  set numlegs 999999999999\n"
+        "  set herdsize 1:999999999999\n"
+        "}\n"
+        "object FloatOverflowDino:Herbivore\n{\n"
+        "  set numlegs 1e20\n"
+        "}\n";
+    const auto overflowCat = DinopediaCatalog::buildFromSss(overflowSss);
+    pp::require(overflowCat.cards().size() == 2u, "empty-name object excluded from Dinopedia");
+    const auto* ovCard = overflowCat.find("OverflowDino");
+    pp::require(ovCard != nullptr && ovCard->numLegs == 4 &&
+                    ovCard->herdSizeMin == 0 && ovCard->herdSizeMax == 0,
+                "out-of-range int64 numlegs and ColonPair herdsize fall back safely");
+    const auto* fltCard = overflowCat.find("FloatOverflowDino");
+    pp::require(fltCard != nullptr && fltCard->numLegs == 4,
+                "out-of-range double numlegs falls back safely");
 }
 
 void testFlowTraceAndSessionBridgeEdgeCases() {

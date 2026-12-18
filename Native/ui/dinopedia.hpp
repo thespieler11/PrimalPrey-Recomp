@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -144,7 +145,10 @@ public:
             for (const auto& f : obj.fields) {
                 r.fields[lower(f.key)] = f.value;
             }
-            byNameLower[lower(r.name)] = rawObjs.size();
+            const std::string nameLow = lower(r.name);
+            if (!nameLow.empty()) {
+                byNameLower[nameLow] = rawObjs.size();
+            }
             rawObjs.push_back(std::move(r));
         }
 
@@ -197,8 +201,21 @@ public:
         auto getInt = [](const std::map<std::string, sss::Value>& m, const char* key, std::int32_t def) -> std::int32_t {
             auto it = m.find(key);
             if (it == m.end()) return def;
-            if (const auto* i = std::get_if<std::int64_t>(&it->second)) return static_cast<std::int32_t>(*i);
-            if (const auto* d = std::get_if<double>(&it->second)) return static_cast<std::int32_t>(*d);
+            if (const auto* i = std::get_if<std::int64_t>(&it->second)) {
+                if (*i < std::numeric_limits<std::int32_t>::min() ||
+                    *i > std::numeric_limits<std::int32_t>::max()) {
+                    return def;
+                }
+                return static_cast<std::int32_t>(*i);
+            }
+            if (const auto* d = std::get_if<double>(&it->second)) {
+                if (!std::isfinite(*d) ||
+                    *d < static_cast<double>(std::numeric_limits<std::int32_t>::min()) ||
+                    *d > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+                    return def;
+                }
+                return static_cast<std::int32_t>(*d);
+            }
             return def;
         };
         auto getBool = [](const std::map<std::string, sss::Value>& m, const char* key) -> bool {
@@ -211,6 +228,12 @@ public:
             auto it = m.find(key);
             if (it == m.end()) return;
             if (const auto* p = std::get_if<sss::ColonPair>(&it->second)) {
+                if (p->first < std::numeric_limits<std::int32_t>::min() ||
+                    p->first > std::numeric_limits<std::int32_t>::max() ||
+                    p->second < std::numeric_limits<std::int32_t>::min() ||
+                    p->second > std::numeric_limits<std::int32_t>::max()) {
+                    return;
+                }
                 a = static_cast<std::int32_t>(p->first);
                 b = static_cast<std::int32_t>(p->second);
             } else if (const auto* s = std::get_if<std::string>(&it->second)) {
