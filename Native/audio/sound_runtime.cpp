@@ -488,6 +488,7 @@ void SoundRuntime::setSoundEnabled(bool enabled) noexcept {
     }
     soundEnabled_ = enabled;
     if (!enabled) {
+        hudDispatcher_.reset();
         scheduler_.clear();
         weather_.stopLoop(backend_);
         stopCallBoxLoop();

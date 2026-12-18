@@ -1417,15 +1417,29 @@ void testHudAudioBridge() {
                   deadEv[4].cueId == kWorldCueVortexClaim,
               "HudAudioDispatcher suppresses alive-only audio while dead and retains world/hazard cues");
 
-        // Respawning restores normal weapon/UI cue emission.
+        // Further negative health while already dead does not emit pain or death.
+        wSnap.vitals.health = -10.0f;
+        auto overkillEv = wDisp.diff(wSnap);
+        check(overkillEv.empty(),
+              "HudAudioDispatcher suppresses pain/death cues when already dead");
+
+        // Respawning re-baselines weapon/callbox diffs while still emitting live triggers.
         wSnap.vitals.health = 100.0f;
         wSnap.weapon.reloading = false;
+        wSnap.weapon.ammoInMag = 0;
         wSnap.callboxActive = false;
         HudAudioTriggers respawnTriggers{};
         respawnTriggers.tsuOn = true;
         auto respawnEv = wDisp.diff(wSnap, respawnTriggers);
         check(respawnEv.size() == 1 && respawnEv[0].cueId == kUiCueTsuOn,
-              "HudAudioDispatcher resumes alive-only cues after respawn");
+              "HudAudioDispatcher resumes alive-only cues and re-baselines on respawn");
+
+        // First post-respawn alive->alive frame resumes normal diffing.
+        wSnap.weapon.reloading = true;
+        auto postRespawnEv = wDisp.diff(wSnap);
+        check(postRespawnEv.size() == 1 &&
+                  postRespawnEv[0].category == AudioCueCategory::WeaponReload,
+              "HudAudioDispatcher resumes weapon reload diffing after respawn");
     }
 
     // World / Ambient / Vortex / UI / Player-Hazard explicit cue bindings.
@@ -2934,6 +2948,35 @@ void testSoundRuntimeConsoleAndToggles() {
     check(runtime.executeConsoleCommand("sound 1", &msg) && msg == kMsgSoundOn &&
               runtime.soundEnabled(),
           "sound 1 re-enables sound runtime");
+
+    // Unmuting resets HudAudioDispatcher baseline so changes made while muted
+    // do not emit phantom fire/pain/reload edge cues.
+    {
+        SoftwareAudioMixer muteMixer(44100);
+        SoundRuntime muteRt(muteMixer);
+        muteRt.bank().addClip(makeConstClip("ws-rifle-fire01", 22050, 32, 500));
+        muteRt.bank().addClip(makeConstClip("player-pain01", 22050, 32, 500));
+        muteRt.populateDefaultCues();
+
+        pp::hud::HudSnapshot ms{};
+        ms.vitals.health = 100.0f;
+        ms.weapon.slotIndex = 0;
+        ms.weapon.name = "Rifle";
+        ms.weapon.ammoInMag = 10;
+        (void)muteRt.update(ms, 0.016);
+
+        check(muteRt.executeConsoleCommand("sound 0", &msg) && !muteRt.soundEnabled(),
+              "sound 0 disables muteRt");
+        ms.vitals.health = 60.0f;
+        ms.weapon.ammoInMag = 9;
+        check(muteRt.update(ms, 0.016).empty(),
+              "muted update emits no events");
+
+        check(muteRt.executeConsoleCommand("sound 1", &msg) && muteRt.soundEnabled(),
+              "sound 1 re-enables muteRt");
+        check(muteRt.update(ms, 0.016).empty(),
+              "first unmuted update re-baselines without phantom fire/pain cues");
+    }
 
     runtime.reset();
     check(runtime.soundEnabled() && runtime.sound3DEnabled() &&

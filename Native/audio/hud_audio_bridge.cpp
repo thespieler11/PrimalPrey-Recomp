@@ -227,7 +227,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
     const bool isDead = (current.vitals.health <= 0.0f);
 
     if (hasPrevious_) {
-        if (!isDead) {
+        const bool wasAlive = (previous_.vitals.health > 0.0f);
+        if (!isDead && wasAlive) {
             const bool sameSlot = (current.weapon.slotIndex == previous_.weapon.slotIndex);
             if (sameSlot && !previous_.weapon.reloading &&
                 current.weapon.ammoInMag < previous_.weapon.ammoInMag) {
@@ -274,8 +275,8 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 });
             }
         }
-        if (current.vitals.health < previous_.vitals.health) {
-            const bool lethal = (current.vitals.health <= 0.0f && previous_.vitals.health > 0.0f);
+        if (wasAlive && current.vitals.health < previous_.vitals.health) {
+            const bool lethal = (current.vitals.health <= 0.0f);
             events.push_back(HudAudioEvent{
                 AudioCueCategory::Unknown,
                 std::string(lethal ? kPlayerCueDeath : kPlayerCuePain),

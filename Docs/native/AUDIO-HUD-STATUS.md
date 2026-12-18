@@ -831,3 +831,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2289` (`Run-AudioHud.ps1 -Action build -Num 2289`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.62s` (`Exit=0`).
 - Filtered CTest `2290` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.20s).
 - Full CTest `2291` (no filter, 82 tests): `82/82` passed (`100%`, `20.19 sec`, `Exit=0`).
+
+## Implemented (Turn 42)
+
+### Audio (`Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.cpp`)
+- Updated `HudAudioDispatcher::diff()` to guard snapshot edge diffs on `wasAlive = (previous_.vitals.health > 0.0f)`:
+  - Suppresses phantom `kPlayerCuePain`/`kPlayerCueDeath` on further negative health deltas while already dead (e.g. `0.0f -> -10.0f`).
+  - Re-baselines weapon/callbox edge diffs on respawn transitions (`previous_.vitals.health <= 0.0f && current.vitals.health > 0.0f`) while still firing explicit live triggers (`tsuOn`, etc.) on the respawn frame and resuming normal alive->alive diffing on subsequent frames.
+- Updated `SoundRuntime::setSoundEnabled(false)` to reset `hudDispatcher_` so unmuting later re-baselines cleanly instead of emitting phantom fire/pain/reload edge cues against stale pre-mute state.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudAudioBridge()` to verify already-dead overkill suppression, respawn re-baselining (with live `tsuOn` trigger retained), and post-respawn reload diff resumption.
+- Extended `testSoundRuntimeConsoleAndToggles()` to verify that muting (`sound 0`), updating with ammo/health drops, and unmuting (`sound 1`) emits no phantom edge cues on the first unmuted update.
+
+## Verification (Turn 42)
+- Build `2292` (`Run-AudioHud.ps1 -Action build -Num 2292`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.55s` (`Exit=0`).
+- Filtered CTest `2293` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.20s).
+- Full CTest `2294` (no filter, 82 tests): `82/82` passed (`100%`, `21.37 sec`, `Exit=0`).
