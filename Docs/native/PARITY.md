@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Add WARP D3D11 render test for HUD status text and `SPlayer`[26] OOB banner + Win32 Release pass)
+- **Added:**
+  - `Native/tests/boundary_render_tests.cpp`: added `testFieldHudTextAndBannerWarp` to `kGpuTests` verifying `FieldReticleOverlay::drawHudText` renders top-left wind and bottom-left weapon/ammo/zoom bitmap text into their expected bands (leaving mid-viewport clear) and `FieldReticleOverlay::drawOutOfBoundsBanner` renders centered banner fill with bright shadowed `"OUT OF BOUNDS"` text pixels (leaving top-left corner clear).
+- **Verified (`H:\PP-scratch\native\verify-1215\Run.ps1`):**
+  - `2832` (`x64 Release build`, `Exit=0`, `7.04s`, `NOT_GAMING`, `idle=1203.64`, `ACQUIRED` -> `RELEASED`).
+  - `2833` (`x64 Release test`, `Exit=0`, `21.2s`, archive manifest verified, `NOT_GAMING`, `idle=1203.87`, `ACQUIRED` -> `RELEASED`), **79/79 (100%)** excluding `installed_assets` (`boundary_render_synthetic` `43/43`: `39/39` WARP D3D11 + `4/4` CPU).
+  - `2834` (`Win32 Release build`, `Exit=0`, `24.91s`, `NOT_GAMING`, `idle=1204.34`, `ACQUIRED` -> `RELEASED`).
+  - `2835` (`Win32 Release test`, `Exit=0`, `2.92s`, archive manifest verified, `NOT_GAMING`, `idle=1204.87`, `ACQUIRED` -> `RELEASED`), **77/77 (100%)** excluding `installed_assets`.
+- **Still pending (placeholders):** exact `screens.scr:hudweapon` layout/font atlas & `cl_ammostring` format string, localized `screens.scr` strings (no `.scr` files staged under `verify-1215`), hardware XAudio2 live audio endpoint verification, `SSoundEmitter` / DirectSound3D `SetMinDistance` / `SetMaxDistance` / rolloff constants, `0x0047094F`/`0x00408DB0` hurt flash decay curve, per-material `0x404320` `"DamageScale"` table lookup, `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion`, player movement speeds/eye heights/slope/water limits (`SClientPhysics` `0x0042AF93..0x0042B42B`), `SPlayer` ctor `0x004B04A1` sound-slot mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Add `FieldBridge::drawHudStatus` weapon/ammo/zoom & compass wind overlay wired into live `--walk` mode)
 - **Added / wired:**
   - `Native/renderer/field_bridge.hpp`: added `FieldBridgeConfig::enableHudStatus` (default `false` so offscreen reticle readbacks remain unchanged) and `hudTextPixelSize`, `FieldBridgeStats::hudStatusDrawCalls` (`hud_status_draws=` in `logSummary`), pure CPU-testable `fieldCompassCardinal8`, `FieldHudStatusLines`, `formatFieldHudStatusLines`, `FieldBridge::currentHudStatusLines`, and D3D11 `FieldBridge::drawHudStatus` (`OffscreenPassTarget` and `ID3D11RenderTargetView*` overloads) invoked inside `drawFieldOverlays` between `drawOutOfBoundsBanner` and `drawReticle`.

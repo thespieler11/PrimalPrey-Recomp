@@ -11598,6 +11598,91 @@ void testFieldHudTextBatchAndGlyphs() {
     BR_REQUIRE(!pp::d3d11::buildFieldHudTextBatch(vp, params, emptyBatch));
 }
 
+void testFieldHudTextAndBannerWarp(WarpHarness& harness) {
+    pp::d3d11::FieldReticleOverlay overlay{};
+    BR_REQUIRE(SUCCEEDED(overlay.initialize(harness.device())));
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+    auto isClearPixel = [](const Rgba8& px) noexcept -> bool {
+        return std::abs(static_cast<int>(px[0]) - static_cast<int>(kClearRgb[0])) <= 1 &&
+               std::abs(static_cast<int>(px[1]) - static_cast<int>(kClearRgb[1])) <= 1 &&
+               std::abs(static_cast<int>(px[2]) - static_cast<int>(kClearRgb[2])) <= 1;
+    };
+
+    // 1. Render HUD status lines (top-left wind, bottom-left weapon/ammo/zoom) on a clear target.
+    harness.clear();
+    pp::d3d11::FieldHudTextParams windParams{};
+    windParams.text = "WIND NE 045  5.2 MPS";
+    windParams.xPx = 16.f;
+    windParams.yPx = 16.f;
+    windParams.pixelSize = 2.f;
+    windParams.color = pp::d3d11::FieldReticleColor{226u, 240u, 250u, 236u};
+    BR_REQUIRE(SUCCEEDED(overlay.drawHudText(harness.renderer(), target, windParams)));
+
+    pp::d3d11::FieldHudTextParams ammoParams{};
+    ammoParams.text = "RIFLE [DMG]  5/20  Z2";
+    ammoParams.xPx = 16.f;
+    ammoParams.yPx = static_cast<float>(kHeight) - 14.f - 16.f;
+    ammoParams.pixelSize = 2.f;
+    ammoParams.color = pp::d3d11::FieldReticleColor{246u, 250u, 220u, 244u};
+    BR_REQUIRE(SUCCEEDED(overlay.drawHudText(harness.renderer(), target, ammoParams)));
+
+    const FrameReadback hudFrame = harness.readback();
+    std::size_t topBandNonClear = 0u;
+    std::size_t midBandNonClear = 0u;
+    std::size_t bottomBandNonClear = 0u;
+    for (std::uint32_t y = 0u; y < kHeight; ++y) {
+        for (std::uint32_t x = 0u; x < kWidth; ++x) {
+            if (isClearPixel(hudFrame.pixel(x, y))) {
+                continue;
+            }
+            if (y < 48u) {
+                ++topBandNonClear;
+            } else if (y >= 96u && y < 160u) {
+                ++midBandNonClear;
+            } else if (y >= kHeight - 48u) {
+                ++bottomBandNonClear;
+            }
+        }
+    }
+    BR_REQUIRE(topBandNonClear >= 50u);
+    BR_REQUIRE(bottomBandNonClear >= 50u);
+    BR_REQUIRE(midBandNonClear == 0u);
+
+    // 2. Render SPlayer[26] OOB banner with centered shadowed bitmap text.
+    harness.clear();
+    pp::d3d11::FieldOutOfBoundsBannerParams banner{};
+    banner.opacity = 1.0f;
+    banner.displayText = "OUT OF BOUNDS";
+    BR_REQUIRE(SUCCEEDED(overlay.drawOutOfBoundsBanner(harness.renderer(), target, banner)));
+
+    const FrameReadback bannerFrame = harness.readback();
+    std::size_t bannerNonClear = 0u;
+    std::size_t brightTextPixels = 0u;
+    std::size_t topCornerNonClear = 0u;
+    for (std::uint32_t y = 0u; y < kHeight; ++y) {
+        for (std::uint32_t x = 0u; x < kWidth; ++x) {
+            const Rgba8 px = bannerFrame.pixel(x, y);
+            if (isClearPixel(px)) {
+                continue;
+            }
+            if (y < 24u && x < 24u) {
+                ++topCornerNonClear;
+            }
+            if (y >= 16u && y < kHeight - 16u) {
+                ++bannerNonClear;
+                // Text glyph foreground is brighter than the banner fill.
+                if (px[0] >= 220u && px[1] >= 210u && px[2] >= 200u) {
+                    ++brightTextPixels;
+                }
+            }
+        }
+    }
+    BR_REQUIRE(bannerNonClear >= 200u);
+    BR_REQUIRE(brightTextPixels >= 40u);
+    BR_REQUIRE(topCornerNonClear == 0u);
+}
+
 } // namespace
 
 int main() {
@@ -11670,6 +11755,7 @@ int main() {
         {"testFlyFrameCleanupRealD3D11Lifetime", &testFlyFrameCleanupRealD3D11Lifetime},
         {"testFlyFrameCleanupCompositionSwapChain", &testFlyFrameCleanupCompositionSwapChain},
         {"testAnimatedTriangleWarpMotionAndRewind", &testAnimatedTriangleWarpMotionAndRewind},
+        {"testFieldHudTextAndBannerWarp", &testFieldHudTextAndBannerWarp},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
