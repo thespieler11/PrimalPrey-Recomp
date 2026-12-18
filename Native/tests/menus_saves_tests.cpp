@@ -6087,6 +6087,121 @@ void testSaveLastMissionDispatchAction() {
                 "slm: failed save_last_mission traced");
 }
 
+void testSelectLastMissionAndStoreUiHelpers() {
+    using namespace pp::ui;
+
+    // Authentic loadout prompt strings & UI stat bar formatter.
+    pp::require(kRequireWeaponToContinuePrompt == "You must select a weapon to continue.",
+                "store ui: require weapon prompt matches binary");
+    pp::require(kChooseTwoWeaponsPrompt == "Choose any two weapons to take on the hunt.",
+                "store ui: two weapons prompt matches binary");
+    pp::require(kChooseThreeEquipmentPrompt ==
+                    "Choose any three equipment items to take on the hunt.",
+                "store ui: three equipment prompt matches binary");
+
+    StoreItem emptyItem;
+    pp::require(formatStoreItemStats(emptyItem).empty(),
+                "store ui: zero bars format to empty string");
+
+    StoreItem partialItem;
+    partialItem.uiStunBar = 4;
+    partialItem.uiAmmoBar = 10;
+    pp::require(formatStoreItemStats(partialItem) == "Stun: 4 / Ammo: 10",
+                "store ui: stun and ammo bars formatted");
+
+    StoreItem fullItem;
+    fullItem.uiRangeBar = 7;
+    fullItem.uiStunBar = 5;
+    fullItem.uiAmmoBar = 8;
+    pp::require(formatStoreItemStats(fullItem) == "Range: 7 / Stun: 5 / Ammo: 8",
+                "store ui: range stun and ammo bars formatted");
+
+    CareerCatalog catalog;
+    ContractEntry c1;
+    c1.objectName = "Mission11";
+    c1.displayName = "First Hunt";
+    c1.requiredBaseEpisode = 1;
+    c1.requiredSubEpisode = 1;
+    c1.mapName = "Zone1";
+    c1.rewardCredits = 100;
+    catalog.contracts.push_back(c1);
+
+    ContractEntry c2;
+    c2.objectName = "Mission21";
+    c2.displayName = "Locked Hunt";
+    c2.requiredBaseEpisode = 2;
+    c2.requiredSubEpisode = 1;
+    c2.mapName = "Zone2";
+    c2.rewardCredits = 250;
+    catalog.contracts.push_back(c2);
+
+    ScopedTempDir tmp("select_last_mission");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    // Must not fire outside ContractSelect.
+    const auto mainRes = ctrl.dispatchAction("select_last_mission");
+    pp::require(!mainRes.ok && mainRes.error.find("unknown action") != std::string::npos,
+                "selm: rejected on MainMenu");
+
+    pp::require(ctrl.createHunter("SelectLastHunter").ok, "selm: createHunter");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "selm: to ContractSelect");
+
+    // Empty / unset last_mission fails cleanly with single trace entry.
+    const std::size_t beforeEmpty = trace.entries().size();
+    const auto emptyRes = ctrl.selectLastMission();
+    pp::require(!emptyRes.ok && emptyRes.error == "no last mission saved",
+                "selm: empty last_mission fails cleanly");
+    pp::require(ctrl.lastStatusMessage() == emptyRes.error, "selm: status synced on empty");
+    pp::require(trace.entries().size() == beforeEmpty + 1u &&
+                    trace.entries().back().actionId == "select_last_mission" &&
+                    !trace.entries().back().ok,
+                "selm: empty failure traced once");
+
+    // Whitespace-only last_mission normalized to empty and rejected.
+    pp::require(ctrl.saveLastMission("   \t ").ok, "selm: clear with whitespace");
+    const auto wsRes = ctrl.selectLastMission();
+    pp::require(!wsRes.ok && wsRes.error == "no last mission saved",
+                "selm: whitespace last_mission fails cleanly");
+
+    // Episode-gated saved mission fails when enforceEpisodeGate is true.
+    pp::require(ctrl.saveLastMission("Mission21").ok, "selm: save locked mission");
+    const auto lockedRes = ctrl.dispatchAction("select_last_mission");
+    pp::require(!lockedRes.ok, "selm: locked mission rejected by episode gate");
+    pp::require(!ctrl.flow().selectedContract().has_value(), "selm: locked mission not selected");
+
+    // Unlocked saved mission succeeds via dispatchAction with single trace entry.
+    pp::require(ctrl.saveLastMission("Mission11").ok, "selm: save unlocked mission");
+    const std::size_t beforeOk = trace.entries().size();
+    const auto okRes = ctrl.dispatchAction("select_last_mission");
+    pp::require(okRes.ok, "selm: unlocked dispatch succeeded");
+    pp::require(ctrl.flow().selectedContract().has_value() &&
+                    ctrl.flow().selectedContract()->objectName == "Mission11",
+                "selm: selectedContract updated");
+    pp::require(ctrl.lastStatusMessage() == "Selected last mission Mission11",
+                "selm: status updated on select");
+    pp::require(trace.entries().size() == beforeOk + 1u &&
+                    trace.entries().back().actionId == "select_last_mission" &&
+                    trace.entries().back().payload == "Mission11" &&
+                    trace.entries().back().ok,
+                "selm: single select_last_mission trace recorded");
+
+    // Corrupt config.cfg propagates failure cleanly.
+    const auto cfgPath = root.resolveChild(pp::profile::kConfigFileName);
+    root.writeTextFileAtomic(cfgPath, "set last_mission\n");
+    const std::size_t beforeCorrupt = trace.entries().size();
+    const auto corruptRes = ctrl.selectLastMission();
+    pp::require(!corruptRes.ok, "selm: corrupt config.cfg fails");
+    pp::require(ctrl.lastStatusMessage() == corruptRes.error, "selm: status synced on corrupt");
+    pp::require(trace.entries().size() == beforeCorrupt + 1u &&
+                    trace.entries().back().actionId == "select_last_mission" &&
+                    !trace.entries().back().ok,
+                "selm: corrupt failure traced once");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6151,6 +6266,7 @@ int main(int argc, char** argv) {
         testMultiWeaponLoadoutSlots();
         testLoadoutStoreDispatchActions();
         testSaveLastMissionDispatchAction();
+        testSelectLastMissionAndStoreUiHelpers();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

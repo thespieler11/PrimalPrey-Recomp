@@ -453,6 +453,31 @@ public:
         }
     }
 
+    // Loads last_mission from sandbox config.cfg (0x005F4E90 / 0x005F8950) and
+    // selects it via CareerFlow::selectContract(), respecting enforceEpisodeGate_.
+    TransitionResult selectLastMission() {
+        const ScreenId cur = flow_.currentScreen();
+        std::string lastMission;
+        try {
+            lastMission = store_.loadConfig().lastMission();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "select_last_mission", {}, ex.what());
+        }
+        if (!hasNonWhitespace(lastMission)) {
+            return failAndTrace(cur, cur, "select_last_mission", {}, "no last mission saved");
+        }
+        const TransitionResult res =
+            flow_.selectContract(catalog_, lastMission, enforceEpisodeGate_);
+        if (!res.ok) {
+            return failAndTrace(cur, flow_.currentScreen(), "select_last_mission", lastMission,
+                                res.error);
+        }
+        lastStatus_ = "Selected last mission " + lastMission;
+        recordTrace(cur, flow_.currentScreen(), "select_last_mission", lastMission, true,
+                    lastStatus_);
+        return res;
+    }
+
     // Builds the Settings view model backed by sandbox config.cfg (falling back
     // to default SettingsSnapshot values if config.cfg is missing, corrupt, or unreadable).
     ScreenViewModel buildSettingsViewModel() const {
@@ -509,6 +534,9 @@ public:
             }
             if (actionId == "save_last_mission") {
                 return saveLastMission(payload);
+            }
+            if (actionId == "select_last_mission") {
+                return selectLastMission();
             }
         }
         if (cur == ScreenId::LoadoutStore) {

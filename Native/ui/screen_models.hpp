@@ -133,6 +133,44 @@ inline std::string_view missionStarAssetKey(bool big, bool highlighted) noexcept
 
 // kMaxLoadoutWeapons (2) and kMaxLoadoutEquipment (3) are defined in career_flow.hpp
 // from _local_disasm/strings_gameplay.txt (0x005F8180 / 0x005F81B8).
+// Authentic loadout prompt strings from _local_disasm/strings_gameplay.txt:
+//   0x005F8108  "You must select a weapon to continue."
+//   0x005F8180  "Choose any two weapons to take on the hunt."
+//   0x005F81B8  "Choose any three equipment items to take on the hunt."
+inline constexpr std::string_view kRequireWeaponToContinuePrompt =
+    "You must select a weapon to continue.";
+inline constexpr std::string_view kChooseTwoWeaponsPrompt =
+    "Choose any two weapons to take on the hunt.";
+inline constexpr std::string_view kChooseThreeEquipmentPrompt =
+    "Choose any three equipment items to take on the hunt.";
+
+// Formats weapon/equipment UI stat bars using authentic labels from
+// _local_disasm/strings_gameplay.txt (0x005F7FF4 "Ammo", 0x005F8004 "Stun").
+// Returns empty string when all UI bar values are zero.
+inline std::string formatStoreItemStats(const StoreItem& item) {
+    if (item.uiRangeBar == 0 && item.uiStunBar == 0 && item.uiAmmoBar == 0) {
+        return {};
+    }
+    std::string out;
+    auto appendBar = [&](std::string_view label, std::int64_t val) {
+        if (!out.empty()) {
+            out += " / ";
+        }
+        out += label;
+        out += ": ";
+        out += std::to_string(val);
+    };
+    if (item.uiRangeBar != 0) {
+        appendBar("Range", item.uiRangeBar);
+    }
+    if (item.uiStunBar != 0) {
+        appendBar("Stun", item.uiStunBar);
+    }
+    if (item.uiAmmoBar != 0) {
+        appendBar("Ammo", item.uiAmmoBar);
+    }
+    return out;
+}
 
 inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
     ScreenViewModel vm;
