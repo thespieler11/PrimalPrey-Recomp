@@ -1779,6 +1779,56 @@ void testFlyWindowCaptureAndFocusSafetyPolicies() {
         PP_REQUIRE_NEAR(postRestore.forward, 1.0, 1e-6);
         PP_REQUIRE(postRestore.mouseX == 0.0f && postRestore.mouseY == 0.0f);
     }
+
+    // Restore-after-minimized keyboard focus request (WM_ACTIVATE while minimized skipped
+    // SetFocus): allow SetFocus only when restored into an eligible foreground/active window
+    // with no tracked or thread keyboard focus and outside menu or size/move loops.
+    {
+        FlyWindowFocusSnapshot restoredUnfocused = active;
+        restoredUnfocused.hasKeyboardFocus = false;
+
+        // Valid restore.
+        PP_REQUIRE(pp::detail::canRequestKeyboardFocusOnRestore(
+            restoredUnfocused, true, false, false, false, false));
+
+        // Non-restore, already focused (tracked or thread), menu loop, and size/move rejections.
+        PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+            restoredUnfocused, false, false, false, false, false));
+        PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+            restoredUnfocused, true, true, false, false, false));
+        PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+            restoredUnfocused, true, false, true, false, false));
+        PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+            restoredUnfocused, true, false, false, true, false));
+        PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+            restoredUnfocused, true, false, false, false, true));
+        PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+            active, true, false, false, false, true));
+
+        // Background and missing activation precondition rejections.
+        auto checkNoFocusRequest = [](FlyWindowFocusSnapshot snap) {
+            PP_REQUIRE(!pp::detail::canRequestKeyboardFocusOnRestore(
+                snap, true, false, false, false, false));
+        };
+        FlyWindowFocusSnapshot s = restoredUnfocused;
+        s.hasHwnd = false;
+        checkNoFocusRequest(s);
+        s = restoredUnfocused;
+        s.isForeground = false;
+        checkNoFocusRequest(s);
+        s = restoredUnfocused;
+        s.isActive = false;
+        checkNoFocusRequest(s);
+        s = restoredUnfocused;
+        s.isVisible = false;
+        checkNoFocusRequest(s);
+        s = restoredUnfocused;
+        s.isEnabled = false;
+        checkNoFocusRequest(s);
+        s = restoredUnfocused;
+        s.isIconic = true;
+        checkNoFocusRequest(s);
+    }
 }
 
 void testFlyWindowFrameComLifetimeAndPresentPolicy() {

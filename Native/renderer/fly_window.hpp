@@ -182,6 +182,20 @@ inline bool canRecoverFocusOnRestore(const FlyWindowFocusSnapshot& snap,
            hasForegroundFocusEligibility(snap);
 }
 
+inline bool canRequestKeyboardFocusOnRestore(const FlyWindowFocusSnapshot& snap,
+                                             bool wasMinimized,
+                                             bool trackedFocus,
+                                             bool inMenuLoop,
+                                             bool inSizeMove,
+                                             bool anyThreadKeyboardFocus) noexcept {
+    return wasMinimized &&
+           !trackedFocus &&
+           !inMenuLoop &&
+           !inSizeMove &&
+           !anyThreadKeyboardFocus &&
+           isActivationTargetEligible(snap);
+}
+
 inline bool canPresentFrame(bool quitRequested,
                             bool hasHwnd,
                             const void* liveSwapChain,
@@ -596,7 +610,8 @@ public:
 
         while (!quitRequested_) {
             MSG msg{};
-            while (PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE)) {
+            while (!quitRequested_ && hwnd_ && swapChain_ && backBufferRtv_ &&
+                   PeekMessageW(&msg, nullptr, 0u, 0u, PM_REMOVE)) {
                 if (msg.message == WM_QUIT) {
                     quitRequested_ = true;
                     exitCode = static_cast<int>(msg.wParam);
@@ -617,10 +632,14 @@ public:
                 continue;
             }
 
-            const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd_);
+            FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd_);
             if (wasMinimized_) {
-                tryRecoverFocusOnRestore(focusSnap);
-                if (!focusSnap.isIconic) {
+                const bool recovered = tryRecoverFocusOnRestore(focusSnap);
+                if (quitRequested_ || !hwnd_ || !swapChain_ || !backBufferRtv_) {
+                    break;
+                }
+                focusSnap = captureFocusSnapshot(hwnd_);
+                if (!recovered && !focusSnap.isIconic) {
                     wasMinimized_ = false;
                 }
             }
@@ -699,6 +718,14 @@ public:
                 break;
             }
 
+            if (IsIconic(hwnd_)) {
+                wasMinimized_ = true;
+                loseFocusAndResetInput();
+                releaseFrameRefs();
+                lastTick = Clock::now();
+                continue;
+            }
+
             const HRESULT presentHr = frameSwapChain->Present(1u, 0u);
             if (!isFrameStillValid()) {
                 releaseFrameRefs();
@@ -710,6 +737,7 @@ public:
                 continue;
             }
             if (FAILED(presentHr)) {
+                releaseFrameRefs();
                 exitCode = 1;
                 break;
             }
@@ -1020,6 +1048,32 @@ private:
     }
 
     bool tryRecoverFocusOnRestore(const FlyWindowFocusSnapshot& focusSnap) noexcept {
+        if (canRequestKeyboardFocusOnRestore(
+                focusSnap,
+                wasMinimized_,
+                input_.hasFocus,
+                inMenuLoop_,
+                inSizeMove_,
+                GetFocus() != nullptr)) {
+            // If WM_ACTIVATE ran while minimized, DefWindowProcW skipped SetFocus(hwnd_).
+            // Once un-minimized as the already-active foreground window with no thread focus,
+            // complete keyboard focus assignment without auto-engaging cursor capture.
+            clearInputAndDisengage();
+            SetFocus(hwnd_);
+            const FlyWindowFocusSnapshot postSnap = captureFocusSnapshot(hwnd_);
+            if (input_.hasFocus && hasForegroundFocusEligibility(postSnap)) {
+                wasMinimized_ = false;
+                return true;
+            }
+            if (!canRecoverFocusOnRestore(
+                    postSnap, wasMinimized_, input_.hasFocus, inMenuLoop_, inSizeMove_)) {
+                return false;
+            }
+            wasMinimized_ = false;
+            clearInputAndDisengage();
+            input_.hasFocus = true;
+            return true;
+        }
         if (!canRecoverFocusOnRestore(
                 focusSnap, wasMinimized_, input_.hasFocus, inMenuLoop_, inSizeMove_)) {
             return false;
@@ -1258,8 +1312,11 @@ private:
                     wasMinimized_ = true;
                     loseFocusAndResetInput();
                 } else {
+                    const bool hasClientArea =
+                        (LOWORD(lParam) != 0u && HIWORD(lParam) != 0u);
                     const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd);
                     const bool isRestoreSize =
+                        hasClientArea &&
                         (wParam == SIZE_RESTORED || wParam == SIZE_MAXIMIZED);
                     if (!(isRestoreSize && tryRecoverFocusOnRestore(focusSnap)) &&
                         hasCursorHold()) {
@@ -1307,6 +1364,7 @@ private:
                 return 0;
             }
             case WM_CLOSE: {
+                quitRequested_ = true;
                 loseFocusAndResetInput();
                 unregisterRawInput();
                 releaseSwapChainResources();
@@ -1314,10 +1372,10 @@ private:
                 return 0;
             }
             case WM_DESTROY: {
+                quitRequested_ = true;
                 loseFocusAndResetInput();
                 unregisterRawInput();
                 releaseSwapChainResources();
-                quitRequested_ = true;
                 return 0;
             }
             default:

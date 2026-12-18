@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Viewer Window Focus/Close Guards & Failed-Present Cleanup (`2395`–`2398`): `x64` Build/Test (`2395`–`2396` & `2397`–`2398`, 64/64 `-E installed_assets`, locks released) (SYNTHETIC ONLY; LIVE WINDOWS FOCUS & CLOSE UNVERIFIED; usage `93%`)
+- **Code & Scope (`Native/renderer/fly_window.hpp`, `Native/tests/free_fly_tests.cpp`):** Generic viewer engineering—foreground restore and close guards, cleanup on failed `Present`, and new restore predicate tests.
+- **Verified by Dispatcher (`x64 Release`, locks released):** `Run.ps1 -Arch x64 -Action build -Num 2395` and `test` `2396` (`64/64` excluding `installed_assets`), then `build` `2397` and `test` `2398` with new restore predicate tests (`64/64` excluding `installed_assets`).
+- **Limits / Not Verified / Next Step:** Synthetic coverage only; live Windows focus and close remain unverified (generic viewer engineering only; no game assets, game recreation, or launches); usage `93%`. **Next:** verify live Windows focus and close behavior when attended.
+
 ## 2026-12-18 Hardware D3D11 & WARP Boundary Render Verification (`2392`–`2394`): `x64` Build (`2392`), RTX 5090 `boundary_render_synthetic` (`2393`, `28/28` D3D11 + `1/1` CPU), Default CTest (`2394`, `64/64` `-E installed_assets`, WARP `28/28`) (SYNTHETIC MOTION ONLY; LIVE INPUT & PARITY UNVERIFIED; usage `93%`)
 - **Code & Scope (`Native/tests/boundary_render_tests.cpp`):** Hardware D3D11 and default WARP verification of `boundary_render_synthetic` covering synthetic motion only (no live input or game parity).
 - **Verified by Dispatcher (Guarded `x64 Release`):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2392`, then `Run.ps1 -Arch x64 -Action test -Num 2393 -Only boundary_render_synthetic` with `PP_TEST_HARDWARE=1` (RTX 5090, `FL11_1`, `software=false`, `depthStaging=true`, `28/28` D3D11 + `1/1` CPU), then default `Run.ps1 -Arch x64 -Action test -Num 2394` (`64/64` excluding `installed_assets`, WARP `28/28`).
