@@ -62,6 +62,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <locale>
 #include <map>
@@ -5592,6 +5593,18 @@ public:
 
         const FrustumPlanes frustum = extractD3DFrustumPlanes(viewProjection);
 
+        struct UpdateRollbackGuard {
+            PlacedModelVisibilityCache* self = nullptr;
+            bool committed = false;
+
+            ~UpdateRollbackGuard() noexcept {
+                if (!committed && self != nullptr) {
+                    self->clearDrawableFrameState();
+                }
+            }
+        };
+        UpdateRollbackGuard rollbackGuard{this, false};
+
         PlacedModelFrameCullStats stats{};
         stats.totalStaticChunks = chunks_.size();
         stats.spatialCellsTotal = spatialCells_.size();
@@ -5806,6 +5819,7 @@ public:
         stats.visibleAlphaBlendBatches = visibleAlphaBlendIndices_.size();
 
         lastFrameStats_ = stats;
+        rollbackGuard.committed = true;
     }
 
     bool empty() const noexcept {
@@ -5993,6 +6007,25 @@ private:
         return true;
     }
 
+    void clearDrawableFrameState() noexcept {
+        for (StaticBucket& bucket : buckets_) {
+            bucket.activeBatchCount = 0u;
+            bucket.pendingVisibleChunks.clear();
+            if (bucket.cachedBatchCount == 0u) {
+                bucket.cachedVisibleChunks.clear();
+                for (PlacedModelBatch& slot : bucket.activeBatches) {
+                    slot.batch.vertices.clear();
+                    slot.batch.indices.clear();
+                }
+            }
+        }
+        visibleUnmergedOpaqueIndices_.clear();
+        visibleUnmergedAlphaTestIndices_.clear();
+        visibleAlphaBlendSortScratch_.clear();
+        visibleAlphaBlendIndices_.clear();
+        lastFrameStats_ = PlacedModelFrameCullStats{};
+    }
+
     void buildSpatialCells() {
         spatialCells_.clear();
         cellChunkIndices_.clear();
@@ -6163,6 +6196,7 @@ class PlacedModelGpuCache {
 public:
     void reset() noexcept {
         textures_.clear();
+        device_.reset();
     }
 
     std::size_t size() const noexcept {
@@ -6171,7 +6205,7 @@ public:
 
     const UploadedModelTexture* find(std::uint32_t textureId) const noexcept {
         const auto it = textures_.find(textureId);
-        return (it == textures_.end()) ? nullptr : &it->second;
+        return (it == textures_.end()) ? nullptr : &it->second.uploaded;
     }
 
     ID3D11ShaderResourceView* findSrv(std::uint32_t textureId) const noexcept {
@@ -6180,7 +6214,9 @@ public:
     }
 
     // Uploads all unique ModelTextureRequests in scene using caller-owned D3D11 device.
-    // Reuses previously uploaded texture IDs if called repeatedly without reset().
+    // Reuses previously uploaded texture IDs on the same device when request parameters and
+    // source file contents are unchanged; invalidates and re-uploads across devices or when
+    // same-key texture contents change (including in-place edits).
     PlacedModelUploadStats uploadSceneTextures(ID3D11Device* device,
                                                const PlacedModelScene& scene) {
         PlacedModelUploadStats stats{};
@@ -6190,50 +6226,78 @@ public:
             return stats;
         }
 
-        bool anyExternalRequested = false;
-        for (const ModelTextureRequest& req : scene.textureRequests) {
-            if (req.hasExternalImage && !req.externalRgbPath.empty()) {
-                anyExternalRequested = true;
-                break;
-            }
+        if (device_ && !isSameDevice(device_.get(), device)) {
+            reset();
         }
+        if (!device_ && !scene.textureRequests.empty()) {
+            device_ = ComRef<ID3D11Device>::fromBorrowed(device);
+        }
+
 #if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
         std::optional<WicImageDecoderSession> wicSession;
-        if (anyExternalRequested) {
-            wicSession.emplace();
-        }
-        void* sharedWicFactoryPtr =
-            (wicSession.has_value() && wicSession->ok())
-                ? static_cast<void*>(wicSession->factory())
-                : nullptr;
-#else
-        (void)anyExternalRequested;
         void* sharedWicFactoryPtr = nullptr;
+        auto getSharedWicFactory = [&]() -> void* {
+            if (!wicSession.has_value()) {
+                wicSession.emplace();
+                sharedWicFactoryPtr =
+                    wicSession->ok() ? static_cast<void*>(wicSession->factory()) : nullptr;
+            }
+            return sharedWicFactoryPtr;
+        };
+#else
+        auto getSharedWicFactory = []() noexcept -> void* {
+            return nullptr;
+        };
 #endif
+
+        auto accumulateStats = [&](const UploadedModelTexture& entry,
+                                   const ModelTextureRequest& req) noexcept {
+            if (entry.ok) {
+                if (entry.usedBaseOnlyFallback) {
+                    ++stats.uploadedBaseOnly;
+                } else {
+                    ++stats.uploadedDeclaredMips;
+                }
+                if (entry.usedExternalImage) {
+                    if (entry.usedExternalAlpha) {
+                        ++stats.uploadedExternalRgbAndAlpha;
+                    } else {
+                        ++stats.uploadedExternalRgbOnly;
+                    }
+                }
+                if (entry.externalDecodeFallbackToStex) {
+                    ++stats.externalDecodeFallbacks;
+                }
+                if (req.colorKey.enabled) {
+                    ++stats.colorKeyedTextures;
+                    stats.totalKeyedOutPixels += entry.colorKeyStats.pixelsKeyedOut;
+                }
+            } else {
+                ++stats.failed;
+            }
+        };
 
         for (const ModelTextureRequest& req : scene.textureRequests) {
             ++stats.requested;
+            TextureUploadSignature signature = makeSignature(req);
+
             if (const auto it = textures_.find(req.textureId); it != textures_.end()) {
-                const UploadedModelTexture& existing = it->second;
-                if (existing.ok) {
-                    if (existing.usedBaseOnlyFallback) ++stats.uploadedBaseOnly;
-                    else ++stats.uploadedDeclaredMips;
-                    if (existing.usedExternalImage) {
-                        if (existing.usedExternalAlpha) ++stats.uploadedExternalRgbAndAlpha;
-                        else ++stats.uploadedExternalRgbOnly;
-                    }
-                    if (existing.externalDecodeFallbackToStex) {
-                        ++stats.externalDecodeFallbacks;
-                    }
-                    if (req.colorKey.enabled) {
-                        ++stats.colorKeyedTextures;
-                        stats.totalKeyedOutPixels += existing.colorKeyStats.pixelsKeyedOut;
-                    }
-                } else {
-                    ++stats.failed;
+                const UploadedModelTexture& existing = it->second.uploaded;
+                const bool deviceMatches =
+                    !existing.ok || srvBelongsToDevice(existing.srv.get(), device);
+                if (deviceMatches && it->second.signature == signature) {
+                    accumulateStats(existing, req);
+                    continue;
                 }
-                continue;
+                // Evict stale same-key entry before rebuild so any failure or exception
+                // cannot leave a stale SRV behind under req.textureId.
+                textures_.erase(it);
             }
+
+            void* wicFactoryPtr =
+                (req.hasExternalImage && !req.externalRgbPath.empty())
+                    ? getSharedWicFactory()
+                    : nullptr;
 
             UploadedModelTexture uploaded{};
             TextureUploadPlan plan{};
@@ -6245,7 +6309,7 @@ public:
                 &uploaded.colorKeyStats,
                 &uploaded.errorDetail,
                 &builtInfo,
-                sharedWicFactoryPtr);
+                wicFactoryPtr);
             uploaded.usedExternalImage = builtInfo.usedExternalImage;
             uploaded.usedExternalAlpha = builtInfo.usedExternalAlpha;
             uploaded.externalDecodeFallbackToStex = builtInfo.externalDecodeFallbackToStex;
@@ -6262,37 +6326,229 @@ public:
                 }
             }
 
-            if (uploaded.ok) {
-                if (uploaded.usedBaseOnlyFallback) {
-                    ++stats.uploadedBaseOnly;
-                } else {
-                    ++stats.uploadedDeclaredMips;
-                }
-                if (uploaded.usedExternalImage) {
-                    if (uploaded.usedExternalAlpha) {
-                        ++stats.uploadedExternalRgbAndAlpha;
-                    } else {
-                        ++stats.uploadedExternalRgbOnly;
-                    }
-                }
-                if (uploaded.externalDecodeFallbackToStex) {
-                    ++stats.externalDecodeFallbacks;
-                }
-                if (req.colorKey.enabled) {
-                    ++stats.colorKeyedTextures;
-                    stats.totalKeyedOutPixels += uploaded.colorKeyStats.pixelsKeyedOut;
-                }
-            } else {
-                ++stats.failed;
-            }
-
-            textures_.emplace(req.textureId, std::move(uploaded));
+            accumulateStats(uploaded, req);
+            textures_.insert_or_assign(
+                req.textureId,
+                CachedEntry{std::move(uploaded), std::move(signature)});
         }
         return stats;
     }
 
 private:
-    std::unordered_map<std::uint32_t, UploadedModelTexture> textures_;
+    struct FileContentFingerprint {
+        bool hasPath = false;
+        bool readable = false;
+        std::uint64_t byteSize = 0u;
+        std::uint64_t hashLo = 0u;
+        std::uint64_t hashHi = 0u;
+
+        bool operator==(const FileContentFingerprint& rhs) const noexcept {
+            return hasPath == rhs.hasPath &&
+                   readable == rhs.readable &&
+                   byteSize == rhs.byteSize &&
+                   hashLo == rhs.hashLo &&
+                   hashHi == rhs.hashHi;
+        }
+    };
+
+    struct TextureUploadSignature {
+        ModelTextureKind kind = ModelTextureKind::StexFile;
+        std::array<std::uint8_t, 4> solidRgba{255u, 255u, 255u, 255u};
+        fs::path stxPath;
+        FileContentFingerprint stxFile{};
+        ColorKeySpec colorKey{};
+        bool expand5551BinaryAlpha = true;
+        bool applyFogViewLift = false;
+        std::uint32_t fogLiftGainBits = 0u;
+        bool useExternalImage = false;
+        fs::path externalRgbPath;
+        FileContentFingerprint externalRgbFile{};
+        bool useExternalAlpha = false;
+        fs::path externalAlphaPath;
+        FileContentFingerprint externalAlphaFile{};
+        bool preserveCutoutMipCoverage = false;
+        std::uint32_t cutoutAlphaRefBits = 0u;
+
+        bool operator==(const TextureUploadSignature& rhs) const {
+            return kind == rhs.kind &&
+                   solidRgba == rhs.solidRgba &&
+                   stxPath == rhs.stxPath &&
+                   stxFile == rhs.stxFile &&
+                   colorKey == rhs.colorKey &&
+                   expand5551BinaryAlpha == rhs.expand5551BinaryAlpha &&
+                   applyFogViewLift == rhs.applyFogViewLift &&
+                   fogLiftGainBits == rhs.fogLiftGainBits &&
+                   useExternalImage == rhs.useExternalImage &&
+                   externalRgbPath == rhs.externalRgbPath &&
+                   externalRgbFile == rhs.externalRgbFile &&
+                   useExternalAlpha == rhs.useExternalAlpha &&
+                   externalAlphaPath == rhs.externalAlphaPath &&
+                   externalAlphaFile == rhs.externalAlphaFile &&
+                   preserveCutoutMipCoverage == rhs.preserveCutoutMipCoverage &&
+                   cutoutAlphaRefBits == rhs.cutoutAlphaRefBits;
+        }
+    };
+
+    struct CachedEntry {
+        UploadedModelTexture uploaded{};
+        TextureUploadSignature signature{};
+    };
+
+    static bool isSameDevice(ID3D11Device* a, ID3D11Device* b) noexcept {
+        if (a == b) {
+            return true;
+        }
+        if (!a || !b) {
+            return false;
+        }
+        static constexpr GUID kIidIUnknown = {
+            0x00000000u,
+            0x0000u,
+            0x0000u,
+            {0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u},
+        };
+        ComRef<IUnknown> unkA;
+        ComRef<IUnknown> unkB;
+        if (SUCCEEDED(a->QueryInterface(kIidIUnknown, reinterpret_cast<void**>(unkA.put()))) &&
+            SUCCEEDED(b->QueryInterface(kIidIUnknown, reinterpret_cast<void**>(unkB.put())))) {
+            return unkA.get() == unkB.get();
+        }
+        return false;
+    }
+
+    static bool srvBelongsToDevice(ID3D11ShaderResourceView* srv,
+                                   ID3D11Device* expectedDevice) noexcept {
+        if (!srv || !expectedDevice) {
+            return false;
+        }
+        ComRef<ID3D11Device> owner;
+        srv->GetDevice(owner.put());
+        return isSameDevice(owner.get(), expectedDevice);
+    }
+
+    static std::uint32_t canonicalFloatBits(float v) noexcept {
+        if (std::isnan(v)) {
+            return 0x7FC00000u;
+        }
+        if (v == 0.f) {
+            return 0u;
+        }
+        return detail::placed_models::floatBits(v);
+    }
+
+    static FileContentFingerprint fingerprintFile(const fs::path& path) noexcept {
+        FileContentFingerprint fp{};
+        if (path.empty()) {
+            return fp;
+        }
+        fp.hasPath = true;
+        try {
+            std::error_code ec;
+            const fs::file_status st = fs::status(path, ec);
+            if (ec || !fs::is_regular_file(st)) {
+                return fp;
+            }
+            const std::uintmax_t reportedSize = fs::file_size(path, ec);
+            if (ec || reportedSize > kMaxExternalImageFileBytes) {
+                return fp;
+            }
+            std::ifstream in(path, std::ios::binary);
+            if (!in) {
+                return fp;
+            }
+            std::uint64_t h1 = 14695981039346656037ULL;
+            std::uint64_t h2 = 0x9E3779B97F4A7C15ULL;
+            std::uint64_t totalBytes = 0u;
+            std::array<char, 8192> buf{};
+            while (true) {
+                in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                const std::streamsize got = in.gcount();
+                if (got > 0) {
+                    const std::uint64_t chunkBytes = static_cast<std::uint64_t>(got);
+                    if (chunkBytes > kMaxExternalImageFileBytes - totalBytes) {
+                        return fp;
+                    }
+                    totalBytes += chunkBytes;
+                    for (std::streamsize i = 0; i < got; ++i) {
+                        const std::uint64_t ub =
+                            static_cast<std::uint8_t>(buf[static_cast<std::size_t>(i)]);
+                        h1 ^= ub;
+                        h1 *= 1099511628211ULL;
+                        h2 ^= ub + 0x9E3779B97F4A7C15ULL + (h2 << 6u) + (h2 >> 2u);
+                        h2 *= 0xBF58476D1CE4E5B9ULL;
+                        h2 ^= (h2 >> 31u);
+                    }
+                }
+                if (in.bad()) {
+                    return fp;
+                }
+                if (in.eof()) {
+                    break;
+                }
+                if (!in) {
+                    return fp;
+                }
+            }
+            h1 ^= totalBytes;
+            h1 *= 1099511628211ULL;
+            h2 ^= totalBytes;
+            h2 *= 0x94D049BB133111EBULL;
+            h2 ^= (h2 >> 31u);
+            fp.readable = true;
+            fp.byteSize = totalBytes;
+            fp.hashLo = h1;
+            fp.hashHi = h2;
+            return fp;
+        } catch (...) {
+            fp.readable = false;
+            fp.byteSize = 0u;
+            fp.hashLo = 0u;
+            fp.hashHi = 0u;
+            return fp;
+        }
+    }
+
+    static TextureUploadSignature makeSignature(const ModelTextureRequest& req) {
+        TextureUploadSignature sig{};
+        sig.kind = req.kind;
+        if (req.kind == ModelTextureKind::SolidColorRgba8) {
+            sig.solidRgba = req.solidRgba;
+            return sig;
+        }
+        if (req.kind == ModelTextureKind::DiagnosticWhite) {
+            return sig;
+        }
+
+        sig.stxPath = req.stxPath;
+        sig.stxFile = fingerprintFile(req.stxPath);
+        if (req.colorKey.enabled) {
+            sig.colorKey = req.colorKey;
+        }
+        sig.expand5551BinaryAlpha = req.expand5551BinaryAlpha;
+        sig.applyFogViewLift = req.applyFogViewLift;
+        if (req.applyFogViewLift) {
+            sig.fogLiftGainBits = canonicalFloatBits(req.fogViewLiftGain);
+        }
+        if (req.hasExternalImage && !req.externalRgbPath.empty()) {
+            sig.useExternalImage = true;
+            sig.externalRgbPath = req.externalRgbPath;
+            sig.externalRgbFile = fingerprintFile(req.externalRgbPath);
+            if (req.hasExternalAlpha && !req.externalAlphaPath.empty()) {
+                sig.useExternalAlpha = true;
+                sig.externalAlphaPath = req.externalAlphaPath;
+                sig.externalAlphaFile = fingerprintFile(req.externalAlphaPath);
+            }
+            sig.preserveCutoutMipCoverage =
+                (sig.useExternalAlpha || req.colorKey.enabled) && req.preserveCutoutMipCoverage;
+            if (sig.preserveCutoutMipCoverage) {
+                sig.cutoutAlphaRefBits = canonicalFloatBits(req.cutoutAlphaReference);
+            }
+        }
+        return sig;
+    }
+
+    ComRef<ID3D11Device> device_;
+    std::unordered_map<std::uint32_t, CachedEntry> textures_;
 };
 
 // Submits all placed model batches matching filter through either D3D11Renderer or

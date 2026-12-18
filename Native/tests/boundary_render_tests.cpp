@@ -8834,6 +8834,217 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
     }
 }
 
+void testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch(WarpHarness& harness) {
+    constexpr std::uint32_t kMutableTexId = 1u;
+    constexpr std::uint32_t kUnchangedTexId = 2u;
+    constexpr Rgb8 kMutableRgb1{220u, 50u, 40u};
+    constexpr Rgb8 kMutableRgb2{40u, 210u, 80u};
+    constexpr Rgb8 kUnchangedRgb{45u, 110u, 230u};
+
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 200.f);
+
+    auto makePlacedQuad = [&](std::size_t placementIndex,
+                              std::uint32_t textureId,
+                              float centerX) -> pp::PlacedModelBatch {
+        constexpr float kDepth = 40.f;
+        constexpr float kHalf = 8.f;
+        pp::PlacedModelBatch pmb{};
+        pmb.placementIndex = placementIndex;
+        pmb.modelAssetId = static_cast<std::uint32_t>(placementIndex + 1u);
+        pmb.pass = pp::ModelRenderPass::Opaque;
+        pmb.worldOrigin = pp::Point{centerX, 0.f, kDepth};
+        pmb.materialFogEnabled = false;
+        pmb.materialLit = false;
+        pmb.usesAdditiveBlend = false;
+
+        pp::DrawBatch& b = pmb.batch;
+        b.source = pp::BatchSourceKind::Model;
+        b.texture = pp::TextureRef{textureId, true, "gpu_cache_tex_" + std::to_string(textureId)};
+        b.world = pp::identityMatrix();
+        b.viewProjection = cam.viewProjection;
+        b.fog = pp::FogParams{};
+        b.state.addressU = pp::AddressMode::Clamp;
+        b.state.addressV = pp::AddressMode::Clamp;
+        b.state.filter = pp::FilterMode::Point;
+        b.state.alpha = pp::AlphaMode::Opaque;
+        b.state.alphaReference = 0.5f;
+        b.state.depth = pp::DepthMode::ReadWrite;
+        b.state.cull = pp::CullMode::None;
+        b.state.frontCounterClockwise = false;
+        b.state.colorOrder = pp::ColorChannelOrder::Rgb;
+        b.state.vertexColor = pp::VertexColorMode::Ignore;
+
+        const Rgb8 kWhite{255u, 255u, 255u};
+        b.vertices = {
+            pp::SceneVertex{pp::Point{centerX - kHalf, -kHalf, kDepth}, 0.f, 1.f, kWhite, 255u},
+            pp::SceneVertex{pp::Point{centerX + kHalf, -kHalf, kDepth}, 1.f, 1.f, kWhite, 255u},
+            pp::SceneVertex{pp::Point{centerX + kHalf, +kHalf, kDepth}, 1.f, 0.f, kWhite, 255u},
+            pp::SceneVertex{pp::Point{centerX - kHalf, +kHalf, kDepth}, 0.f, 0.f, kWhite, 255u},
+        };
+        b.indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        return pmb;
+    };
+
+    pp::PlacedModelScene scene{};
+    {
+        pp::ModelTextureRequest req0{};
+        req0.textureId = kMutableTexId;
+        req0.kind = pp::ModelTextureKind::SolidColorRgba8;
+        req0.label = "gpu_cache_mutable_solid";
+        req0.solidRgba = {kMutableRgb1[0], kMutableRgb1[1], kMutableRgb1[2], 255u};
+        scene.textureRequests.push_back(std::move(req0));
+
+        pp::ModelTextureRequest req1{};
+        req1.textureId = kUnchangedTexId;
+        req1.kind = pp::ModelTextureKind::SolidColorRgba8;
+        req1.label = "gpu_cache_unchanged_solid";
+        req1.solidRgba = {kUnchangedRgb[0], kUnchangedRgb[1], kUnchangedRgb[2], 255u};
+        scene.textureRequests.push_back(std::move(req1));
+    }
+    scene.batches.push_back(makePlacedQuad(0u, kMutableTexId, -20.f));
+    scene.batches.push_back(makePlacedQuad(1u, kUnchangedTexId, +20.f));
+
+    auto srvDeviceOf = [](ID3D11ShaderResourceView* srv) noexcept -> ComRef<ID3D11Device> {
+        ComRef<ID3D11Device> dev;
+        if (srv) {
+            srv->GetDevice(dev.put());
+        }
+        return dev;
+    };
+
+    auto renderSceneOn = [&](D3D11TestHarness& targetHarness,
+                             const pp::d3d11::PlacedModelGpuCache& cache,
+                             const char* label) -> FrameReadback {
+        const pp::d3d11::OffscreenPassTarget target = targetHarness.makeBaseTarget();
+        targetHarness.clear();
+        pp::d3d11::PlacedModelSubmitStats submitStats{};
+        BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                          targetHarness.renderer(), target, scene, cache,
+                          pp::ModelPassFilter::OpaqueOnly, &submitStats, false),
+                      label);
+        BR_REQUIRE(submitStats.batchesSubmitted == 2u);
+        BR_REQUIRE(submitStats.batchesSkippedMissingSrv == 0u);
+        BR_REQUIRE(submitStats.batchesSkippedUnbound == 0u);
+        BR_REQUIRE(submitStats.trianglesSubmitted == 4u);
+        return targetHarness.readback();
+    };
+
+    D3D11TestHarness secondHarness;
+    pp::d3d11::PlacedModelGpuCache gpuCache;
+
+    // 1. Initial upload on device 1.
+    const pp::d3d11::PlacedModelUploadStats up1 =
+        gpuCache.uploadSceneTextures(harness.device(), scene);
+    BR_REQUIRE(up1.requested == 2u && up1.failed == 0u &&
+               up1.uploadedDeclaredMips == 2u && up1.uploadedBaseOnly == 0u);
+    BR_REQUIRE(gpuCache.size() == 2u);
+
+    ID3D11ShaderResourceView* const srvMut1 = gpuCache.findSrv(kMutableTexId);
+    ID3D11ShaderResourceView* const srvConst1 = gpuCache.findSrv(kUnchangedTexId);
+    BR_REQUIRE(srvMut1 != nullptr && srvConst1 != nullptr && srvMut1 != srvConst1);
+    const ComRef<ID3D11ShaderResourceView> retainedMut1 =
+        ComRef<ID3D11ShaderResourceView>::fromBorrowed(srvMut1);
+    const ComRef<ID3D11ShaderResourceView> retainedConst1 =
+        ComRef<ID3D11ShaderResourceView>::fromBorrowed(srvConst1);
+    BR_REQUIRE(srvDeviceOf(srvMut1).get() == harness.device());
+    BR_REQUIRE(srvDeviceOf(srvConst1).get() == harness.device());
+
+    const FrameReadback frame1 =
+        renderSceneOn(harness, gpuCache, "submitPlacedModelPass(gpuCache initial)");
+    BR_EXPECT_RGB(frame1.pixel(64u, 128u), kMutableRgb1, 1,
+                  "Initial upload renders mutable texture color 1");
+    BR_EXPECT_RGB(frame1.pixel(192u, 128u), kUnchangedRgb, 1,
+                  "Initial upload renders unchanged texture color");
+    BR_EXPECT_RGB(frame1.pixel(128u, 128u), kClearRgb, 1,
+                  "Initial upload leaves center gutter clear");
+
+    // 2. Unchanged repeat on device 1 without reset() must reuse the exact cached SRVs.
+    const pp::d3d11::PlacedModelUploadStats upRepeat1 =
+        gpuCache.uploadSceneTextures(harness.device(), scene);
+    BR_REQUIRE(upRepeat1.requested == 2u && upRepeat1.failed == 0u &&
+               upRepeat1.uploadedDeclaredMips == 2u && upRepeat1.uploadedBaseOnly == 0u);
+    BR_REQUIRE(gpuCache.size() == 2u);
+    BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == srvMut1);
+    BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConst1);
+
+    const FrameReadback frameRepeat1 =
+        renderSceneOn(harness, gpuCache, "submitPlacedModelPass(gpuCache unchanged repeat)");
+    BR_EXPECT_RGB(frameRepeat1.pixel(64u, 128u), kMutableRgb1, 1,
+                  "Unchanged repeat preserves mutable texture color 1");
+    BR_EXPECT_RGB(frameRepeat1.pixel(192u, 128u), kUnchangedRgb, 1,
+                  "Unchanged repeat preserves unchanged texture color");
+
+    // 3. Same-key changed pixels in place on device 1 without reset() must replace only
+    //    the mutated key's SRV, reuse the unchanged sibling SRV, and render updated pixels.
+    scene.textureRequests[0].solidRgba = {kMutableRgb2[0], kMutableRgb2[1], kMutableRgb2[2], 255u};
+    const pp::d3d11::PlacedModelUploadStats upUpdated =
+        gpuCache.uploadSceneTextures(harness.device(), scene);
+    BR_REQUIRE(upUpdated.requested == 2u && upUpdated.failed == 0u &&
+               upUpdated.uploadedDeclaredMips == 2u && upUpdated.uploadedBaseOnly == 0u);
+    BR_REQUIRE(gpuCache.size() == 2u);
+
+    ID3D11ShaderResourceView* const srvMut2 = gpuCache.findSrv(kMutableTexId);
+    ID3D11ShaderResourceView* const srvConst2 = gpuCache.findSrv(kUnchangedTexId);
+    BR_REQUIRE(srvMut2 != nullptr && srvMut2 != srvMut1);
+    BR_REQUIRE(srvConst2 == srvConst1);
+    const ComRef<ID3D11ShaderResourceView> retainedMut2 =
+        ComRef<ID3D11ShaderResourceView>::fromBorrowed(srvMut2);
+    BR_REQUIRE(srvDeviceOf(srvMut2).get() == harness.device());
+
+    const FrameReadback frameUpdated =
+        renderSceneOn(harness, gpuCache, "submitPlacedModelPass(gpuCache same-key changed pixels)");
+    BR_EXPECT_RGB(frameUpdated.pixel(64u, 128u), kMutableRgb2, 1,
+                  "Same-key in-place pixel change updates rendered color");
+    BR_EXPECT_RGB(frameUpdated.pixel(192u, 128u), kUnchangedRgb, 1,
+                  "Unchanged sibling texture stays intact after in-place update");
+    BR_EXPECT_RGB(frameUpdated.pixel(128u, 128u), kClearRgb, 1,
+                  "Center gutter stays clear after in-place update");
+
+    const pp::d3d11::PlacedModelUploadStats upRepeatUpdated =
+        gpuCache.uploadSceneTextures(harness.device(), scene);
+    BR_REQUIRE(upRepeatUpdated.requested == 2u && upRepeatUpdated.failed == 0u &&
+               upRepeatUpdated.uploadedDeclaredMips == 2u && upRepeatUpdated.uploadedBaseOnly == 0u);
+    BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == srvMut2);
+    BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConst1);
+
+    // 4. Switching the same cache to a second D3D11 device without reset() must rebuild
+    //    SRVs on the second device, render cleanly there, and reuse them on repeat upload.
+    secondHarness.initialize(harness.deviceDiagnostics().requestedMode);
+    BR_REQUIRE(secondHarness.device() != nullptr && secondHarness.device() != harness.device());
+
+    const pp::d3d11::PlacedModelUploadStats upDev2 =
+        gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+    BR_REQUIRE(upDev2.requested == 2u && upDev2.failed == 0u &&
+               upDev2.uploadedDeclaredMips == 2u && upDev2.uploadedBaseOnly == 0u);
+    BR_REQUIRE(gpuCache.size() == 2u);
+
+    ID3D11ShaderResourceView* const srvMutDev2 = gpuCache.findSrv(kMutableTexId);
+    ID3D11ShaderResourceView* const srvConstDev2 = gpuCache.findSrv(kUnchangedTexId);
+    BR_REQUIRE(srvMutDev2 != nullptr && srvConstDev2 != nullptr && srvMutDev2 != srvConstDev2);
+    BR_REQUIRE(srvMutDev2 != srvMut1 && srvMutDev2 != srvMut2);
+    BR_REQUIRE(srvConstDev2 != srvConst1);
+    BR_REQUIRE(srvDeviceOf(srvMutDev2).get() == secondHarness.device());
+    BR_REQUIRE(srvDeviceOf(srvConstDev2).get() == secondHarness.device());
+
+    const FrameReadback frameDev2 =
+        renderSceneOn(secondHarness, gpuCache, "submitPlacedModelPass(gpuCache second device)");
+    BR_EXPECT_RGB(frameDev2.pixel(64u, 128u), kMutableRgb2, 1,
+                  "Second device renders updated mutable texture color");
+    BR_EXPECT_RGB(frameDev2.pixel(192u, 128u), kUnchangedRgb, 1,
+                  "Second device renders unchanged texture color");
+    BR_EXPECT_RGB(frameDev2.pixel(128u, 128u), kClearRgb, 1,
+                  "Second device leaves center gutter clear");
+
+    const pp::d3d11::PlacedModelUploadStats upDev2Repeat =
+        gpuCache.uploadSceneTextures(secondHarness.device(), scene);
+    BR_REQUIRE(upDev2Repeat.requested == 2u && upDev2Repeat.failed == 0u &&
+               upDev2Repeat.uploadedDeclaredMips == 2u && upDev2Repeat.uploadedBaseOnly == 0u);
+    BR_REQUIRE(gpuCache.findSrv(kMutableTexId) == srvMutDev2);
+    BR_REQUIRE(gpuCache.findSrv(kUnchangedTexId) == srvConstDev2);
+    BR_REQUIRE(srvDeviceOf(gpuCache.findSrv(kMutableTexId)).get() == secondHarness.device());
+}
+
 } // namespace
 
 int main() {
@@ -8893,6 +9104,8 @@ int main() {
         {"testDynamicVertexPoseUpdatesReuseMeshStorageWarp",
          &testDynamicVertexPoseUpdatesReuseMeshStorageWarp},
         {"testDynamicBufferGrowthAndShrinkReuse", &testDynamicBufferGrowthAndShrinkReuse},
+        {"testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch",
+         &testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
