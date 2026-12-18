@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -773,8 +775,14 @@ struct VisualMaterialTags {
     bool zWrite = true;
     bool zTest = true;
     std::string cull = "None";
+    std::string zFunc = "LessEqual";
     bool fogEnabled = true; // Stock 1.0.0.1 default TXT-RSFog is "Yes" (0x00601300)
     bool lightEnabled = true;
+    std::int32_t tsIndex = 0;
+    float repeatU = 1.0f;
+    float repeatV = 1.0f;
+    std::string tsAddress = "Wrap";
+    std::int32_t tsMipLevels = 0;
     std::string colorOp = "Modulate";
     std::string colorArg1 = "Texture";
     std::string colorArg2 = "Diffuse";
@@ -785,6 +793,22 @@ struct VisualMaterialTags {
     std::string externAlphaMip0;
     std::string downFilter;
     std::string upFilter;
+
+    bool isAdditiveBlend() const noexcept {
+        return alphaBlend &&
+               detail::toLowerAscii(srcBlend) == "one" &&
+               detail::toLowerAscii(dstBlend) == "one";
+    }
+
+    bool isMultiplyBlend() const noexcept {
+        if (!alphaBlend) {
+            return false;
+        }
+        const std::string src = detail::toLowerAscii(srcBlend);
+        const std::string dst = detail::toLowerAscii(dstBlend);
+        return (src == "zero" && dst == "srccolor") ||
+               (src == "dstcolor" && dst == "srccolor");
+    }
 
     DrawState toDrawState() const noexcept {
         DrawState ds{};
@@ -853,12 +877,24 @@ inline VisualMaterialTags parseMaterialTagsSss(std::string_view text) {
                 tags.zWrite = detail::parseYesNoToken(val, tags.zWrite);
             } else if (key == "txt-rsztest") {
                 tags.zTest = detail::parseYesNoToken(val, tags.zTest);
+            } else if (key == "txt-rszfunc") {
+                tags.zFunc = val;
             } else if (key == "txt-rscull") {
                 tags.cull = val;
             } else if (key == "txt-rsfog") {
                 tags.fogEnabled = detail::parseYesNoToken(val, tags.fogEnabled);
             } else if (key == "txt-light") {
                 tags.lightEnabled = detail::parseYesNoToken(val, tags.lightEnabled);
+            } else if (key == "txt-tsindex") {
+                tags.tsIndex = detail::valueToInt32(field.value, tags.tsIndex);
+            } else if (key == "txt-repeatu") {
+                tags.repeatU = static_cast<float>(detail::valueToDouble(field.value, tags.repeatU));
+            } else if (key == "txt-repeatv") {
+                tags.repeatV = static_cast<float>(detail::valueToDouble(field.value, tags.repeatV));
+            } else if (key == "txt-tsaddress") {
+                tags.tsAddress = val;
+            } else if (key == "txt-tsmiplevels") {
+                tags.tsMipLevels = detail::valueToInt32(field.value, tags.tsMipLevels);
             } else if (key == "txt-tscolorop") {
                 tags.colorOp = val;
             } else if (key == "txt-tscolorarg1") {
@@ -892,6 +928,25 @@ inline constexpr std::array<std::string_view, 5> kStockMaterialTagStems{
     "bark",
     "branches",
     "no_fog",
+};
+
+inline constexpr std::array<std::string_view, 4> kStockOverlayMaterialTagStems{
+    "crosshair",
+    "crosshair_add",
+    "crosshair_multiply",
+    "tsu",
+};
+
+inline constexpr std::array<std::string_view, 9> kStockAllMaterialTagStems{
+    "todite",
+    "alpha",
+    "bark",
+    "branches",
+    "no_fog",
+    "crosshair",
+    "crosshair_add",
+    "crosshair_multiply",
+    "tsu",
 };
 
 struct VisualMaterialEntry {
@@ -973,5 +1028,58 @@ struct VisualMaterialCache {
         return true; // Stock 1.0.0.1 default TXT-RSFog is "Yes" (0x00601300)
     }
 };
+
+// Loads stock material tag scripts (5 world stems, plus optional 4 HUD/overlay stems)
+// from a directory into cache. Matches filenames case-insensitively and returns count loaded.
+inline std::size_t loadStockMaterialCacheFromDirectory(const std::filesystem::path& scriptsDir,
+                                                       VisualMaterialCache& cache,
+                                                       bool includeOverlayStems = true) {
+    if (!std::filesystem::is_directory(scriptsDir)) {
+        return 0;
+    }
+
+    auto wantedStem = [includeOverlayStems](std::string_view stem) noexcept {
+        for (const std::string_view s : kStockMaterialTagStems) {
+            if (stem == s) {
+                return true;
+            }
+        }
+        if (includeOverlayStems) {
+            for (const std::string_view s : kStockOverlayMaterialTagStems) {
+                if (stem == s) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    std::size_t loaded = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(scriptsDir)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string ext = detail::toLowerAscii(entry.path().extension().string());
+        if (ext != ".sss") {
+            continue;
+        }
+        const std::string stem = detail::toLowerAscii(entry.path().stem().string());
+        if (!wantedStem(stem)) {
+            continue;
+        }
+        std::ifstream in(entry.path(), std::ios::binary);
+        if (!in) {
+            continue;
+        }
+        std::ostringstream oss;
+        oss << in.rdbuf();
+        const std::string text = oss.str();
+        if (!text.empty()) {
+            cache.loadFromSss(stem, text);
+            ++loaded;
+        }
+    }
+    return loaded;
+}
 
 } // namespace pp::visuals

@@ -222,6 +222,54 @@ Object Tags
     cache.loadFromSss("no_fog", kBranches);
     check(cache.size() == 3 && cache.isFogEnabled("no_fog"),
           "material cache updates existing stem in place");
+
+    // Overlay / HUD material tags (crosshair, crosshair_add, crosshair_multiply, tsu)
+    constexpr std::string_view kCrosshair = R"(
+Object Tags
+{
+    set TXT-TSIndex "0"
+    set TXT-RepeatU "1.0"
+    set TXT-RepeatV "1.0"
+    set TXT-TSAddress "Clamp"
+    set TXT-RSAlphaBlend "Yes"
+    set TXT-RSAlphaTest "Yes"
+    set TXT-RSSrcBlend "DstColor"
+    set TXT-RSDstBlend "SrcColor"
+    set TXT-RSZTest "Yes"
+    set TXT-RSZWrite "No"
+    set TXT-RSZFunc "LessEqual"
+    set TXT-TSMIPLevels "1"
+    set TXT-Light "No"
+}
+)";
+    const auto ch = pp::visuals::parseMaterialTagsSss(kCrosshair);
+    check(ch.tsIndex == 0 && approx(ch.repeatU, 1.0f) && approx(ch.repeatV, 1.0f),
+          "crosshair TSIndex/RepeatU/RepeatV parsed");
+    check(ch.tsAddress == "Clamp" && ch.zFunc == "LessEqual" && ch.tsMipLevels == 1 && !ch.lightEnabled,
+          "crosshair address/zFunc/mipLevels/light parsed");
+    check(ch.isMultiplyBlend() && !ch.isAdditiveBlend(), "crosshair DstColor/SrcColor is multiply blend");
+
+    constexpr std::string_view kCrosshairAdd = R"(
+Object Tags
+{
+    set TXT-RSSrcBlend "One"
+    set TXT-RSDstBlend "One"
+    set TXT-RSAlphaBlend "Yes"
+}
+)";
+    const auto chAdd = pp::visuals::parseMaterialTagsSss(kCrosshairAdd);
+    check(chAdd.isAdditiveBlend() && !chAdd.isMultiplyBlend(), "crosshair_add One/One is additive blend");
+
+    constexpr std::string_view kCrosshairMul = R"(
+Object Tags
+{
+    set TXT-RSSrcBlend "Zero"
+    set TXT-RSDstBlend "SrcColor"
+    set TXT-RSAlphaBlend "Yes"
+}
+)";
+    const auto chMul = pp::visuals::parseMaterialTagsSss(kCrosshairMul);
+    check(chMul.isMultiplyBlend() && !chMul.isAdditiveBlend(), "crosshair_multiply Zero/SrcColor is multiply blend");
 }
 
 void testWaterAndAnimationsSynthetic() {
@@ -561,6 +609,37 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
     }
     check(matCache.size() == pp::visuals::kStockMaterialTagStems.size(),
           "material cache loaded all 5 stock material scripts");
+
+    pp::visuals::VisualMaterialCache allMatCache{};
+    const std::size_t loadedAll = pp::visuals::loadStockMaterialCacheFromDirectory(sssRoot, allMatCache, true);
+    check(loadedAll == pp::visuals::kStockAllMaterialTagStems.size() &&
+              allMatCache.size() == pp::visuals::kStockAllMaterialTagStems.size(),
+          "loadStockMaterialCacheFromDirectory loaded all 9 stock world+overlay material scripts");
+    pp::visuals::VisualMaterialCache worldOnlyCache{};
+    const std::size_t loadedWorld = pp::visuals::loadStockMaterialCacheFromDirectory(sssRoot, worldOnlyCache, false);
+    check(loadedWorld == pp::visuals::kStockMaterialTagStems.size() &&
+              worldOnlyCache.size() == pp::visuals::kStockMaterialTagStems.size(),
+          "loadStockMaterialCacheFromDirectory honors includeOverlayStems=false");
+
+    const auto* chEntry = allMatCache.find("crosshair");
+    check(chEntry != nullptr && chEntry->tags.tsAddress == "Clamp" &&
+              chEntry->tags.zFunc == "LessEqual" && chEntry->tags.tsMipLevels == 1 &&
+              !chEntry->tags.lightEnabled && chEntry->tags.isMultiplyBlend(),
+          "corpus crosshair.sss overlay tags cached");
+    const auto* chAddEntry = allMatCache.find("crosshair_add");
+    check(chAddEntry != nullptr && chAddEntry->tags.isAdditiveBlend() &&
+              chAddEntry->drawState.depth == pp::DepthMode::Disabled,
+          "corpus crosshair_add.sss additive overlay cached");
+    const auto* chMulEntry = allMatCache.find("crosshair_multiply");
+    check(chMulEntry != nullptr && chMulEntry->tags.isMultiplyBlend() &&
+              chMulEntry->drawState.depth == pp::DepthMode::Disabled,
+          "corpus crosshair_multiply.sss multiply overlay cached");
+    const auto* tsuEntry = allMatCache.find("tsu");
+    check(tsuEntry != nullptr && tsuEntry->tags.alphaTest && tsuEntry->tags.alphaBlend &&
+              tsuEntry->tags.alphaFunc == "NotEqual" && tsuEntry->tags.downFilter == "Catrom" &&
+              tsuEntry->tags.upFilter == "Catrom" &&
+              tsuEntry->drawState.cull == pp::CullMode::Front,
+          "corpus tsu.sss overlay tags and DrawState cached");
     check(matCache.isFogEnabled("todite") && matCache.isFogEnabled("bark") &&
               matCache.isFogEnabled("branches"),
           "todite/bark/branches keep fog enabled in cache");
