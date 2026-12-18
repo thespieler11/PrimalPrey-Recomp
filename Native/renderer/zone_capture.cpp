@@ -11148,7 +11148,28 @@ int main(int argc, char** argv) {
                     spec.y = dino.y;
                     spec.z = dino.z;
                     spec.yawRadians = dino.yawRadians;
-                    spec.scale = dino.scale;
+                    // Static 1.0.0.1 binary evidence (not live-game/visual parity):
+                    // [0x5ED758] initializes to 8.0f in .data (kHuntSsmBaseScaleStaticInit)
+                    // but is overwritten once at zone load (0047AF77..0047AF86) from
+                    // [SD3D6Parser+0xA4] = [0x5C2A18] = 16.0f (004812EA..004812FE ->
+                    // 00513920) before actor loading (0047AF93 -> 0047820A).
+                    // SActor::SetModel (0040B4E6 -> 00517930) sets SSMInst+0xB8 = 16.0f and
+                    // Render_Tree3DObject (00501BA0..00501BB6) scales by
+                    // (16.0f / anchorLen) * (Size / 100.0f); dividing out world scale 16.0f
+                    // yields raw-.zon ratio kHuntRawScaleFactor = 16.0f / 16.0f = 1.0f.
+                    // With modelUnitScale=1.f and applyNormalAnchorTransform=true, passing
+                    // dino.scale * kHuntRawScaleFactor preserves identical visual scale while
+                    // reflecting the stock 16/16 factor.
+                    static_assert(
+                        pp::kHuntSsmBaseScale == static_cast<float>(pp::kHuntWorldUnitScale),
+                        "stock 1.0.0.1 runtime [0x5ED758] matches world scale 16.0f");
+                    static_assert(
+                        pp::kHuntRawScaleFactor == 1.0f,
+                        "stock 1.0.0.1 dinosaur raw-.zon scale factor is 16/16 = 1.0f");
+                    pp::require(
+                        dino.ssmBaseScale == pp::kHuntSsmBaseScale,
+                        "unexpected hunt spawn ssmBaseScale metadata");
+                    spec.scale = dino.scale * pp::kHuntRawScaleFactor;
                     spec.groupSkinOverrides.reserve(dino.skinOverrides.size());
                     for (const pp::HuntSkinOverride& ov : dino.skinOverrides) {
                         spec.groupSkinOverrides.push_back(
@@ -14243,10 +14264,24 @@ int main(int argc, char** argv) {
                           << " skin_overrides_hidden_or_empty=" << huntSkinOverridesHiddenOrEmpty
                           << " rng_draws=" << huntRes.rngDraws
                           << " final_rng_state=" << huntRes.finalRngState
+                          // Static 1.0.0.1 binary proof only (no live-game/visual parity claim):
+                          // [0x5ED758] static .data init is 8.0f (kHuntSsmBaseScaleStaticInit),
+                          // overwritten once at zone load (0047AF77..0047AF86) from
+                          // [SD3D6Parser+0xA4] = [0x5C2A18] = 16.0f before actor loading, so
+                          // runtime SSMInst+0xB8 / world_scale == 16/16 == 1.0 (kHuntRawScaleFactor)
+                          // and raw-.zon scale is (Size / 100.0f) / anchorLen (applied via
+                          // applyNormalAnchorTransform=true; anchorLen == 1.000f on all 9 live
+                          // dinosaur .ssm models). Live/visual scale parity remains unverified
+                          // (scale_visual_verified=0).
                           << " scale_formula=size_div_100_raw"
                           << " ssm_base_scale=" << pp::kHuntSsmBaseScale
-                          << " ssm_base_scale_applied=0"
-                          << " ssm_base_scale_combination_verified=0"
+                          << " ssm_base_scale_static_init=" << pp::kHuntSsmBaseScaleStaticInit
+                          << " ssm_world_scale=" << static_cast<float>(pp::kHuntWorldUnitScale)
+                          << " raw_scale_factor=" << pp::kHuntRawScaleFactor
+                          << " ssm_base_scale_applied=1"
+                          << " ssm_base_scale_combination_verified=1"
+                          << " scale_binary_verified=1"
+                          << " scale_visual_verified=0"
                           << " initial_yaw_verified=0"
                           << " ground_surface_policy="
                           << huntGroundSurfacePolicyLabel(pm.huntGroundSurfacePolicy)

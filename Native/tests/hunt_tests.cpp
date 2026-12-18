@@ -47,7 +47,10 @@ static_assert(pp::kHuntFollowerSpread == 10.0f &&
                   pp::kHuntFlightHeightThreshold == 0.1f &&
                   pp::kHuntFlyerFloorOffset == 1.0f &&
                   pp::kHuntFlyerCeilingSlack == 5.0f &&
-                  pp::kHuntSsmBaseScale == 8.0f &&
+                  pp::kHuntSsmBaseScaleStaticInit == 8.0f &&
+                  pp::kHuntSsmBaseScale == 16.0f &&
+                  pp::kHuntSsmBaseScale == static_cast<float>(pp::kHuntWorldUnitScale) &&
+                  pp::kHuntRawScaleFactor == 1.0f &&
                   pp::kHuntDefaultInitialYawRadians == 0.0f,
               "hunt.hpp verified constants mismatch");
 
@@ -2652,8 +2655,12 @@ void verifyCorpusSpawnResultInvariants(
         const pp::DinosaurSpec* spec = dinos.findSpecies(s.species);
         pp::require(spec != nullptr, "spawned species missing from Dinosaurs.sss");
         pp::require(std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z) &&
-                        std::isfinite(s.scale) && s.scale > 0.0f,
-                    "spawn transform must be finite and positive scale");
+                        std::isfinite(s.scale) && s.scale > 0.0f &&
+                        nearFloat(s.scale, s.interpolatedSize / 100.0f, 1e-6f) &&
+                        s.ssmBaseScale == pp::kHuntSsmBaseScale &&
+                        nearFloat(s.ssmBaseScale / static_cast<float>(pp::kHuntWorldUnitScale),
+                                  1.0f, 1e-6f),
+                    "spawn transform must have finite positive Size/100 scale and 16.0f runtime ssmBaseScale");
         pp::require(s.x >= pp::kHuntClampMinX && s.x <= pp::kHuntClampMaxX &&
                         s.z >= pp::kHuntClampMinZ && s.z <= pp::kHuntClampMaxZ,
                     "corpus spawn must respect Stock0044DE11Clamp bounds");
@@ -3321,6 +3328,23 @@ void verifyCorpusPerGroupSkinsAndAssembly(
         const auto catModel = pp::resolveDinosaurAnimalModel(catalog, exp.species);
         pp::require(spec != nullptr && catModel.has_value(),
                     "corpus species definition or Dino.cat ModelFiles/Animals missing");
+
+        // Verify frame-0 Normal anchor length == 1.0f on all 9 live dinosaur .ssm models
+        // so render-space ([0x5ED758]/anchorLen)*(Size/100) / [parser+0xA4] == Size/100 exact 1.0x.
+        {
+            const std::size_t slash = catModel->find_last_of("\\/");
+            const std::string basenameLower = toLowerAscii(
+                slash == std::string::npos ? std::string_view(*catModel)
+                                           : std::string_view(*catModel).substr(slash + 1u));
+            const auto modelIt = modelCorpus.filenameMap.find(basenameLower);
+            pp::require(modelIt != modelCorpus.filenameMap.end() && modelIt->second.size() == 1u,
+                        "corpus live dinosaur .ssm must resolve uniquely by filename");
+            pp::Reader dinoReader(modelCorpus.entries[modelIt->second[0]].filePath);
+            const pp::Model dinoModel(dinoReader);
+            const auto anchor = pp::extractFrame0NormalAnchor(dinoModel);
+            pp::require(anchor.has_value() && nearFloat(anchor->length, 1.0f, 1e-3f),
+                        "corpus live dinosaur .ssm Normal anchor length must be 1.0f");
+        }
 
         pp::PlacedModelSpec male{};
         male.model = *catModel;

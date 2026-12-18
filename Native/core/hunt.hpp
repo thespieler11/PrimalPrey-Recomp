@@ -66,14 +66,29 @@ constexpr float kHuntFlightHeightThreshold = 0.1f;
 constexpr float kHuntFlyerFloorOffset = 1.0f;
 constexpr float kHuntFlyerCeilingSlack = 5.0f;
 
-// Verified SActor::SetModel / SSMInst+0xB8 base scale static value (0040B4E6..0040B4F5,
-// writable .data [0x5ED758] = 8.0f). Renderer::RenderObject (00501660, 00501929/00501BA0)
-// computes render-space scale SSMInst+0xB4 = (SSMInst+0xB8 / anchorLen) * RenderObj+0x48
-// where RenderObj+0x48 = SActor+0xE4 (Size/100.0f, 0040B899) and anchorLen == 1.000f on
-// all 9 live dinosaur .ssm models. SActor::UpdateRenderObj (0040B5F7) also multiplies
-// RenderObj.pos by [0x5ED758]; runtime writes to [0x5ED758] vs [parser+0xA4]=16.0f remain
-// unverified, so ssmBaseScale is kept separate from HuntDinosaurSpawn::scale.
-constexpr float kHuntSsmBaseScale = 8.0f;
+// Verified SActor::SetModel / SSMInst+0xB8 base scale runtime value (0040B4E6..0040B4F5
+// reads writable .data [0x5ED758] and passes it to SSMInst_SetBaseScale 00517930):
+//   - Static .data image at [0x5ED758] (file offset 0x1ED758) initializes to 8.0f (0x41000000).
+//   - Binary-wide scan of original-1.0.0.1.bin finds exactly 8 xrefs to 0x005ED758 (1 write,
+//     7 reads; zero aliased writes in [0x5ED740..0x5ED768]):
+//     * Sole write (0047AF77..0047AF86 in zone load 0047AC71, called at 0047BACE): after
+//       "Opening Map" / "Initializing Session" and immediately before "Loading actors"
+//       (0047AF93 -> SGameWorld::vtbl[0x1C] 005C2A00/00479D71 -> SpawnHuntDinosaurs 0047820A),
+//       copies [SD3D6Parser+0xA4] into [0x5ED758]. [SD3D6Parser+0xA4] is set to
+//       [0x5C2A18] = 16.0f by 004812EA..004812FE -> SD3D6Parser::vtbl[0xB0] (00513920).
+//     * All 7 reads (0040B4E6 SSMInst_SetBaseScale, 0040B5F7 SActor::UpdateRenderObj pos,
+//       0040DEB4/0040DEEF/0040E014/0040E031/0040E04E actor world-space vectors) therefore
+//       observe [0x5ED758] == [SD3D6Parser+0xA4] == 16.0f at spawn/render time.
+//   - Renderer::RenderObject (00501660, 00501BA0..00501BB6) computes render-space scale
+//     SSMInst+0xB4 = (SSMInst+0xB8 / anchorLen) * RenderObj+0x48 = (16.0f / anchorLen) *
+//     (Size / 100.0f). Dividing out world scale [0x5ED758] == [parser+0xA4] == 16.0f gives
+//     raw-.zon scale ratio kHuntRawScaleFactor == 1.0f, so HuntDinosaurSpawn::scale =
+//     Size / 100.0f (before Normal-anchor division; anchorLen == 1.000f on all 9 live dinos)
+//     is already exact 1.0x stock scale.
+constexpr float kHuntSsmBaseScaleStaticInit = 8.0f;
+constexpr float kHuntSsmBaseScale = static_cast<float>(kHuntWorldUnitScale);
+constexpr float kHuntRawScaleFactor =
+    kHuntSsmBaseScale / static_cast<float>(kHuntWorldUnitScale);
 
 // Verified SActor_ctor (00409A16) -> SActor::Reset (00409C4A): initializes SActor+0x4C
 // (rotation) and SActor+0x94 (rotation offset) to (0.0f, 0.0f, 0.0f). Exhaustive scan
@@ -1493,8 +1508,8 @@ struct HuntDinosaurSpawn {
     std::vector<HuntSkinOverride> skinOverrides; // Empty for Male; SkinGroup0i -> FemaleSkin0i for Female (00449933)
     std::string standAnim;                // Animstand from Dinosaurs.sss
 
-    float scale = 1.0f;                   // SActor+0xE4 = interpolatedSize / 100.0f (00449F63..00449F86 -> 0040B899)
-    float ssmBaseScale = kHuntSsmBaseScale; // SSMInst+0xB8 = [0x5ED758] (static 8.0f; 00501929/00501BA0 multiplies by scale/anchorLen)
+    float scale = 1.0f;                   // SActor+0xE4 = interpolatedSize / 100.0f (00449F63..00449F86 -> 0040E986 -> 0040B899); exact 1.0x raw-.zon scale since [0x5ED758] == [parser+0xA4] == 16.0f
+    float ssmBaseScale = kHuntSsmBaseScale; // SSMInst+0xB8 = [0x5ED758] = 16.0f at spawn/render (overwritten from static 8.0f by 0047AF77..0047AF86 from [parser+0xA4] = [0x5C2A18] = 16.0f)
 
     float x = 0.0f;
     float y = 0.0f;
