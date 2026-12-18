@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Unattached DXGI Composition Swapchain Resize After `FlyFrameCleanup` (`2517`–`2518`): `x64` Build (`2517`) / CTest (`2518`, `64/64` `-E installed_assets`, WARP `37/37` + CPU `1/1`, zero skips, locks released) (GENERIC D3D11 VIEWER RELIABILITY ONLY; HARDWARE & `Present` UNVERIFIED; NO CAPTURES; usage `94%`)
+- **Scope (`Native/tests/boundary_render_tests.cpp`):** Generic D3D11 viewer reliability only—real unattached DXGI composition swapchain resize after `FlyFrameCleanup` on normal and exception paths (WARP `37/37` + CPU `1/1`, zero skips). No game assets, launches, or captures.
+- **Verified by Dispatcher (`x64 Release`, `installed_assets` excluded, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2517` then `-Action test -Num 2518` passed `64/64` (WARP `37/37` + CPU `1/1`, zero skips).
+- **Limits / Not Verified / Next Step:** Generic D3D11 viewer reliability only; hardware and `Present` unverified; no captures; usage `94%`. **Next:** attended viewer validation.
+
 ## 2026-12-18 Deferred Reentrant `WM_CLOSE` During Teardown COM Release (`2513`–`2516`): `Win32` Build (`2513`) / CTest (`2514`, `62/62` `-E installed_assets`) & `x64` Build (`2515`) / CTest (`2516`, `64/64` `-E installed_assets`, locks released) (GENERIC D3D11 VIEWER RELIABILITY ONLY; MESSAGE-ONLY `HWND` / FAKE COM ONLY; NO LIVE SWAPCHAIN OR CAPTURES; usage `94%`)
 - **Scope (`Native/renderer/fly_window.hpp`, `Native/tests/free_fly_tests.cpp`):** Generic D3D11 viewer reliability only—`fly_window.hpp` defers reentrant `WM_CLOSE` during COM release, covered by `testFlyWindowTeardownCloseDuringComRelease` in `free_fly_tests.cpp` using a message-only `HWND` and fake COM. No game assets, launches, live swapchain, or captures.
 - **Verified by Dispatcher (`Release`, `installed_assets` excluded, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch Win32 -Action build -Num 2513` then `-Action test -Num 2514` (`62/62`); `-Arch x64 -Action build -Num 2515` then `-Action test -Num 2516` (`64/64`).

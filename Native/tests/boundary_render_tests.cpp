@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <dxgi1_2.h>
 #ifdef DrawState
 #undef DrawState
 #endif
@@ -10973,6 +10974,292 @@ void testFlyFrameCleanupRealD3D11Lifetime(WarpHarness& harness) {
     }
 }
 
+std::size_t gUnavailableGpuTests = 0u;
+
+void reportUnavailableGpuTest(const char* testName,
+                              const char* detail,
+                              HRESULT hr,
+                              const D3D11DeviceDiagnostics& diag) {
+    ++gUnavailableGpuTests;
+    std::ostringstream oss;
+    oss << "BoundaryRenderTests unavailable [" << testName << "]: " << detail
+        << " (HRESULT 0x"
+        << std::hex << std::uppercase << std::setw(8) << std::setfill('0')
+        << static_cast<std::uint32_t>(hr) << std::dec << ") ["
+        << formatDeviceDiagnostics(diag, false) << "]\n";
+    std::cout << oss.str() << std::flush;
+}
+
+void testFlyFrameCleanupCompositionSwapChain(WarpHarness& harness) {
+    using pp::detail::FlyComRef;
+    using pp::detail::FlyFrameCleanup;
+
+    constexpr const char* kTestName = "testFlyFrameCleanupCompositionSwapChain";
+    ID3D11Device* const device = harness.device();
+    ID3D11DeviceContext* const context = harness.context();
+    BR_REQUIRE(device != nullptr && context != nullptr);
+
+    ComRef<IDXGIDevice> dxgiDevice;
+    BR_REQUIRE_HR(
+        device->QueryInterface(
+            __uuidof(IDXGIDevice), reinterpret_cast<void**>(dxgiDevice.put())),
+        "QueryInterface(IDXGIDevice)");
+    BR_REQUIRE(dxgiDevice.get() != nullptr);
+
+    ComRef<IDXGIAdapter> adapter;
+    BR_REQUIRE_HR(dxgiDevice->GetAdapter(adapter.put()), "IDXGIDevice::GetAdapter");
+    BR_REQUIRE(adapter.get() != nullptr);
+
+    ComRef<IDXGIFactory> factory;
+    BR_REQUIRE_HR(
+        adapter->GetParent(
+            __uuidof(IDXGIFactory), reinterpret_cast<void**>(factory.put())),
+        "IDXGIAdapter::GetParent(IDXGIFactory)");
+    BR_REQUIRE(factory.get() != nullptr);
+
+    ComRef<IDXGIFactory2> factory2;
+    const HRESULT factory2Hr = factory->QueryInterface(
+        __uuidof(IDXGIFactory2), reinterpret_cast<void**>(factory2.put()));
+    if (factory2Hr == E_NOINTERFACE) {
+        reportUnavailableGpuTest(
+            kTestName,
+            "IDXGIFactory2 unavailable via QueryInterface",
+            factory2Hr,
+            harness.deviceDiagnostics());
+        return;
+    }
+    BR_REQUIRE_HR(factory2Hr, "QueryInterface(IDXGIFactory2)");
+    BR_REQUIRE(factory2.get() != nullptr);
+
+    constexpr UINT kInitialWidth = 32u;
+    constexpr UINT kInitialHeight = 32u;
+    constexpr UINT kBufferCount = 2u;
+    constexpr DXGI_FORMAT kSwapFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+    DXGI_SWAP_CHAIN_DESC1 swapDesc{};
+    swapDesc.Width = kInitialWidth;
+    swapDesc.Height = kInitialHeight;
+    swapDesc.Format = kSwapFormat;
+    swapDesc.Stereo = FALSE;
+    swapDesc.SampleDesc.Count = 1u;
+    swapDesc.SampleDesc.Quality = 0u;
+    swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    swapDesc.BufferCount = kBufferCount;
+    swapDesc.Scaling = DXGI_SCALING_STRETCH;
+    swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    swapDesc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    swapDesc.Flags = 0u;
+
+    // Real offscreen DXGI composition swapchain: no HWND, no visual attachment, no Present.
+    ComRef<IDXGISwapChain1> swapChain1;
+    HRESULT createHr = factory2->CreateSwapChainForComposition(
+        device, &swapDesc, nullptr, swapChain1.put());
+    if (createHr == DXGI_ERROR_INVALID_CALL ||
+        createHr == E_INVALIDARG ||
+        createHr == DXGI_ERROR_UNSUPPORTED ||
+        createHr == E_NOTIMPL) {
+        swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        createHr = factory2->CreateSwapChainForComposition(
+            device, &swapDesc, nullptr, swapChain1.put());
+    }
+    if (createHr == DXGI_ERROR_UNSUPPORTED || createHr == E_NOTIMPL) {
+        reportUnavailableGpuTest(
+            kTestName,
+            "CreateSwapChainForComposition unavailable",
+            createHr,
+            harness.deviceDiagnostics());
+        return;
+    }
+    BR_REQUIRE_HR(createHr, "IDXGIFactory2::CreateSwapChainForComposition");
+    BR_REQUIRE(swapChain1.get() != nullptr);
+
+    // Declare after swapChain1 so any failing assertion unbinds and flushes before swapChain1 dies.
+    struct ScopedContextCleanup {
+        ID3D11DeviceContext* ctx = nullptr;
+        ~ScopedContextCleanup() noexcept {
+            if (ctx) {
+                ctx->OMSetRenderTargets(0u, nullptr, nullptr);
+                ctx->Flush();
+            }
+        }
+    } unwindGuard{context};
+
+    auto queryComRefCount = [](IUnknown* obj) noexcept -> ULONG {
+        if (!obj) {
+            return 0u;
+        }
+        obj->AddRef();
+        return obj->Release();
+    };
+
+    auto requireOmBound = [&](ID3D11RenderTargetView* expectedRtv) {
+        std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rawRtvs{};
+        ID3D11DepthStencilView* rawDsv = nullptr;
+        context->OMGetRenderTargets(
+            static_cast<UINT>(rawRtvs.size()), rawRtvs.data(), &rawDsv);
+        std::array<ComRef<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs;
+        for (std::size_t i = 0u; i < rawRtvs.size(); ++i) {
+            *rtvs[i].put() = rawRtvs[i];
+        }
+        ComRef<ID3D11DepthStencilView> dsv;
+        *dsv.put() = rawDsv;
+
+        BR_REQUIRE(rtvs[0].get() == expectedRtv);
+        for (std::size_t i = 1u; i < rtvs.size(); ++i) {
+            BR_REQUIRE(!rtvs[i]);
+        }
+        BR_REQUIRE(!dsv);
+    };
+
+    struct SimulatedCompositionFrameError {};
+    struct CompositionCleanupCase {
+        bool clearFlushFlag;
+        bool invalidateFrame;
+        bool throwInScope;
+        UINT nextWidth;
+        UINT nextHeight;
+    };
+
+    constexpr CompositionCleanupCase kCases[] = {
+        // 1. Normal exit (default flushContext == true): unbinds real backbuffer + flushes.
+        {false, false, false, 48u, 24u},
+        // 2. Normal exit (flushContext == false, invalidated frame): validity forces Flush().
+        {true, true, false, 20u, 40u},
+        // 3. Exceptional exit: stack unwind unbinds real backbuffer, releases RTV, and flushes.
+        {false, false, true, 64u, 32u},
+    };
+
+    context->OMSetRenderTargets(0u, nullptr, nullptr);
+    context->Flush();
+    requireOmBound(nullptr);
+
+    UINT expectedWidth = kInitialWidth;
+    UINT expectedHeight = kInitialHeight;
+
+    for (const CompositionCleanupCase& tc : kCases) {
+        const ULONG baselineContextRefs = queryComRefCount(context);
+        const ULONG baselineSwapChainRefs = queryComRefCount(swapChain1.get());
+        BR_REQUIRE(baselineContextRefs >= 1u);
+        BR_REQUIRE(baselineSwapChainRefs >= 1u);
+
+        FlyComRef<ID3D11RenderTargetView> frameRtv;
+        {
+            ComRef<ID3D11Texture2D> backBuffer;
+            BR_REQUIRE_HR(
+                swapChain1->GetBuffer(
+                    0u, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(backBuffer.put())),
+                "IDXGISwapChain1::GetBuffer(0)");
+            BR_REQUIRE(backBuffer.get() != nullptr);
+
+            D3D11_TEXTURE2D_DESC bbDesc{};
+            backBuffer->GetDesc(&bbDesc);
+            BR_REQUIRE(bbDesc.Width == expectedWidth && bbDesc.Height == expectedHeight);
+            BR_REQUIRE(bbDesc.Format == kSwapFormat);
+
+            BR_REQUIRE_HR(
+                device->CreateRenderTargetView(backBuffer.get(), nullptr, frameRtv.put()),
+                "CreateRenderTargetView(composition backbuffer)");
+            BR_REQUIRE(frameRtv.get() != nullptr);
+        }
+
+        const ULONG preAcquireContextRefs = queryComRefCount(context);
+        const ULONG preAcquireSwapChainRefs = queryComRefCount(swapChain1.get());
+        FlyComRef<ID3D11DeviceContext> frameContext =
+            FlyComRef<ID3D11DeviceContext>::acquire(context);
+        FlyComRef<IDXGISwapChain> frameSwapChain =
+            FlyComRef<IDXGISwapChain>::acquire(swapChain1.get());
+        BR_REQUIRE(frameContext && frameSwapChain);
+        BR_REQUIRE(queryComRefCount(context) == preAcquireContextRefs + 1u);
+        BR_REQUIRE(queryComRefCount(swapChain1.get()) == preAcquireSwapChainRefs + 1u);
+
+        bool frameValid = true;
+        bool allHeldDuringCheck = false;
+        std::size_t validChecks = 0u;
+        bool caught = false;
+        auto isFrameStillValid = [&]() noexcept -> bool {
+            ++validChecks;
+            allHeldDuringCheck = static_cast<bool>(frameContext) &&
+                                 static_cast<bool>(frameSwapChain) &&
+                                 static_cast<bool>(frameRtv);
+            return frameValid && allHeldDuringCheck;
+        };
+
+        try {
+            FlyFrameCleanup cleanup{
+                frameContext, frameSwapChain, frameRtv, isFrameStillValid};
+            static_assert(std::is_nothrow_destructible_v<decltype(cleanup)>,
+                          "FlyFrameCleanup with IDXGISwapChain must be nothrow-destructible");
+            BR_REQUIRE(cleanup.flushContext);
+
+            ID3D11RenderTargetView* rawRtv = frameRtv.get();
+            frameContext->OMSetRenderTargets(1u, &rawRtv, nullptr);
+            frameContext->ClearRenderTargetView(rawRtv, kClearColor.data());
+            requireOmBound(rawRtv);
+
+            if (tc.clearFlushFlag) {
+                cleanup.flushContext = false;
+            }
+            if (tc.invalidateFrame) {
+                frameValid = false;
+            }
+            if (tc.throwInScope) {
+                throw SimulatedCompositionFrameError{};
+            }
+        } catch (const SimulatedCompositionFrameError&) {
+            caught = true;
+        }
+
+        BR_REQUIRE(caught == tc.throwInScope);
+        const std::size_t expectedValidChecks = tc.clearFlushFlag ? 1u : 0u;
+        BR_REQUIRE(validChecks == expectedValidChecks);
+        BR_REQUIRE(expectedValidChecks == 0u || allHeldDuringCheck);
+
+        // Local frame handles released, refcounts restored, and real backbuffer unbound.
+        BR_REQUIRE(!frameContext && !frameSwapChain && !frameRtv);
+        BR_REQUIRE(queryComRefCount(context) == baselineContextRefs);
+        BR_REQUIRE(queryComRefCount(swapChain1.get()) == baselineSwapChainRefs);
+        requireOmBound(nullptr);
+
+        // Immediate ResizeBuffers without any extra test-side OM unbind or Flush proves
+        // FlyFrameCleanup released and flushed every backbuffer reference.
+        BR_REQUIRE_HR(
+            swapChain1->ResizeBuffers(
+                kBufferCount, tc.nextWidth, tc.nextHeight, kSwapFormat, 0u),
+            "IDXGISwapChain1::ResizeBuffers after FlyFrameCleanup");
+
+        DXGI_SWAP_CHAIN_DESC1 resizedDesc{};
+        BR_REQUIRE_HR(swapChain1->GetDesc1(&resizedDesc), "IDXGISwapChain1::GetDesc1");
+        BR_REQUIRE(resizedDesc.Width == tc.nextWidth && resizedDesc.Height == tc.nextHeight);
+        BR_REQUIRE(resizedDesc.Format == kSwapFormat);
+
+        expectedWidth = tc.nextWidth;
+        expectedHeight = tc.nextHeight;
+    }
+
+    // Confirm the final post-exception ResizeBuffers produced a live, usable backbuffer.
+    {
+        ComRef<ID3D11Texture2D> finalBackBuffer;
+        BR_REQUIRE_HR(
+            swapChain1->GetBuffer(
+                0u,
+                __uuidof(ID3D11Texture2D),
+                reinterpret_cast<void**>(finalBackBuffer.put())),
+            "IDXGISwapChain1::GetBuffer(0) after final ResizeBuffers");
+        BR_REQUIRE(finalBackBuffer.get() != nullptr);
+
+        D3D11_TEXTURE2D_DESC finalDesc{};
+        finalBackBuffer->GetDesc(&finalDesc);
+        BR_REQUIRE(finalDesc.Width == expectedWidth && finalDesc.Height == expectedHeight);
+        BR_REQUIRE(finalDesc.Format == kSwapFormat);
+
+        ComRef<ID3D11RenderTargetView> finalRtv;
+        BR_REQUIRE_HR(
+            device->CreateRenderTargetView(finalBackBuffer.get(), nullptr, finalRtv.put()),
+            "CreateRenderTargetView(final resized composition backbuffer)");
+        BR_REQUIRE(finalRtv.get() != nullptr);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -11043,6 +11330,7 @@ int main() {
         {"testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw",
          &testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw},
         {"testFlyFrameCleanupRealD3D11Lifetime", &testFlyFrameCleanupRealD3D11Lifetime},
+        {"testFlyFrameCleanupCompositionSwapChain", &testFlyFrameCleanupCompositionSwapChain},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
@@ -11057,7 +11345,9 @@ int main() {
         std::string("mode=") + backendModeName(mode) + " driver=" + backendDriverTypeName(mode);
     const char* activePhase = "device initialization";
     std::size_t gpuPassed = 0u;
+    std::size_t gpuUnavailable = 0u;
     std::size_t cpuPassed = 0u;
+    gUnavailableGpuTests = 0u;
 
     try {
         D3D11TestHarness harness;
@@ -11067,8 +11357,13 @@ int main() {
 
         for (const GpuTestCase& test : kGpuTests) {
             activePhase = test.name;
+            const std::size_t unavailableBefore = gUnavailableGpuTests;
             test.fn(harness);
-            ++gpuPassed;
+            if (gUnavailableGpuTests != unavailableBefore) {
+                ++gpuUnavailable;
+            } else {
+                ++gpuPassed;
+            }
         }
         for (const CpuTestCase& test : kCpuTests) {
             activePhase = test.name;
@@ -11079,19 +11374,35 @@ int main() {
         const std::size_t totalPassed = gpuPassed + cpuPassed;
         std::cout << "BoundaryRenderTests passed ("
                   << gpuPassed << '/' << kGpuTestCount << " synthetic "
-                  << backendModeName(mode) << " D3D11 checks + "
+                  << backendModeName(mode) << " D3D11 checks";
+        if (gpuUnavailable > 0u) {
+            std::cout << ", " << gpuUnavailable << " unavailable";
+        }
+        std::cout << " + "
                   << cpuPassed << '/' << kCpuTestCount
                   << " CPU terrain tint check; total "
-                  << totalPassed << '/' << kTotalTestCount << ")\n";
+                  << totalPassed << '/' << kTotalTestCount;
+        if (gpuUnavailable > 0u) {
+            std::cout << ", " << gpuUnavailable << " unavailable";
+        }
+        std::cout << ")\n";
         return 0;
     } catch (const std::exception& error) {
         const std::size_t totalPassed = gpuPassed + cpuPassed;
         std::cerr << "BoundaryRenderTests failed during " << activePhase
                   << " (" << gpuPassed << '/' << kGpuTestCount << " synthetic "
-                  << backendModeName(mode) << " D3D11 checks + "
+                  << backendModeName(mode) << " D3D11 checks";
+        if (gpuUnavailable > 0u) {
+            std::cerr << ", " << gpuUnavailable << " unavailable";
+        }
+        std::cerr << " + "
                   << cpuPassed << '/' << kCpuTestCount
                   << " CPU terrain tint check; total "
-                  << totalPassed << '/' << kTotalTestCount << ") ["
+                  << totalPassed << '/' << kTotalTestCount;
+        if (gpuUnavailable > 0u) {
+            std::cerr << ", " << gpuUnavailable << " unavailable";
+        }
+        std::cerr << ") ["
                   << deviceDiagSummary << "]: "
                   << error.what() << '\n';
         return 1;
