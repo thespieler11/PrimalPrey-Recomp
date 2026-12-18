@@ -154,6 +154,8 @@ public:
 
     const std::vector<std::string>* lookup(std::string_view cueId) const;
     std::optional<std::string> nextVariant(std::string_view cueId);
+    bool containsStem(std::string_view wavStem) const;
+    const std::map<std::string, std::vector<std::string>>& entries() const noexcept { return cues_; }
     std::size_t cueCount() const noexcept { return cues_.size(); }
     void resetCursors() noexcept { cursors_.clear(); }
 
@@ -161,6 +163,20 @@ private:
     std::map<std::string, std::vector<std::string>> cues_;
     std::map<std::string, std::size_t> cursors_;
 };
+
+// Audit how completely an AudioCueTable covers the clips loaded in an AudioBank.
+struct CueCoverageReport {
+    std::size_t totalClips = 0;
+    std::size_t boundClips = 0;
+    std::vector<std::string> unboundStems;    // in bank, not bound to any cue
+    std::vector<std::string> missingCueStems; // bound in cue table, absent from bank
+
+    bool allClipsBound() const noexcept { return unboundStems.empty(); }
+    bool complete() const noexcept { return unboundStems.empty() && missingCueStems.empty(); }
+};
+
+CueCoverageReport auditBankCueCoverage(const AudioBank& bank,
+                                       const AudioCueTable& cues);
 
 using VoiceHandle = std::uint32_t;
 inline constexpr VoiceHandle kInvalidVoice = 0;

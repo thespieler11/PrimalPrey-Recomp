@@ -841,6 +841,49 @@ void runCorpusTests(int argc, char** argv) {
               "corpus session binds all 21 authentic WeaponSounds stems");
         check(session.sound().boundWorldUiCues() == 34,
               "corpus session binds all 34 authentic World/Ambient/UI/Hazard stems");
+        check(session.sound().boundResidualCues() == 7,
+              "corpus session binds all 7 residual CallBox/Weather/Dino stems");
+        const auto cov = session.sound().auditCueCoverage();
+        if (!cov.allClipsBound()) {
+            std::cerr << "UNBOUND_CORPUS_STEMS (" << cov.unboundStems.size() << "):";
+            for (const auto& s : cov.unboundStems) std::cerr << " " << s;
+            std::cerr << "\n";
+        }
+        check(cov.totalClips == 118 && cov.boundClips == 118 && cov.allClipsBound(),
+              "corpus SoundRuntime binds 118/118 WAV stems");
+        {
+            const pp::audio::SpatialSoundParams p{};
+            auto& snd = session.sound();
+            const auto cbSw = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kCallBoxCueSwitch, snd.listener(), p);
+            const auto cbLp = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kCallBoxCueLoop, snd.listener(), p);
+            const auto wRain = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeatherCueRain, snd.listener(), p);
+            const auto wTh1 = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeatherCueThunder, snd.listener(), p);
+            const auto wTh2 = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWeatherCueThunder, snd.listener(), p);
+            const auto dDrop = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kDinoCueDeathDrop, snd.listener(), p);
+            const auto qOld = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kDinoCueQuetzalLegacy, snd.listener(), p);
+            check(cbSw.ok() && cbSw.stem == "callbox-changecall-switch" &&
+                      cbLp.ok() && cbLp.stem == "callbox-loop" &&
+                      wRain.ok() && wRain.stem == "rain" &&
+                      wTh1.ok() && wTh1.stem == "thunder01" &&
+                      wTh2.ok() && wTh2.stem == "thunder02" &&
+                      dDrop.ok() && dDrop.stem == "dyno-death-drop" &&
+                      qOld.ok() && qOld.stem == "as-quetzalcoatlus-roar3old",
+                  "corpus residual CallBox/Weather/Dino cues resolve cleanly");
+        }
         // Verify authentic world/ambient/UI/hazard cue bindings resolve to corpus WAVs.
         {
             const pp::audio::SpatialSoundParams p{};
@@ -925,7 +968,10 @@ void runCorpusTests(int argc, char** argv) {
                   << " callBoxEvents=" << res.callBoxSoundEvents.size()
                   << " playerCues=" << session.sound().boundPlayerCues()
                   << " weaponCues=" << session.sound().boundWeaponCues()
-                  << " worldUiCues=" << session.sound().boundWorldUiCues() << "\n";
+                  << " worldUiCues=" << session.sound().boundWorldUiCues()
+                  << " residualCues=" << session.sound().boundResidualCues()
+                  << " cov=" << cov.boundClips << "/" << cov.totalClips
+                  << " missingCueStems=" << cov.missingCueStems.size() << "\n";
     }
 }
 
@@ -1179,6 +1225,31 @@ void testHudAudioBridge() {
               amph2.ok() && amph2.stem == "anphibian02" &&
               amph3.ok() && amph3.stem == "anphibian03",
           "ambient:amphibian cycles across anphibian/02/03");
+
+    // Residual CallBox / Weather / Dino death-drop / legacy vocal bindings + coverage audit.
+    AudioBank resBank;
+    for (const char* stem : {
+             "callbox-changecall-switch", "callbox-loop",
+             "rain", "thunder01", "thunder02",
+             "dyno-death-drop", "as-quetzalcoatlus-roar3old",
+         }) {
+        resBank.addClip(makeConstClip(stem, 22050, 32, 500));
+    }
+    AudioCueTable resCues;
+    const auto emptyCov = auditBankCueCoverage(resBank, resCues);
+    check(emptyCov.totalClips == 7 && emptyCov.boundClips == 0 && !emptyCov.allClipsBound(),
+          "auditBankCueCoverage reports unbound clips before binding");
+    const std::size_t resBound = bindCorpusResidualSoundCues(resCues, resBank);
+    check(resBound == 7, "bindCorpusResidualSoundCues binds all 7 residual corpus stems");
+    const auto fullCov = auditBankCueCoverage(resBank, resCues);
+    check(fullCov.complete() && fullCov.boundClips == 7 && resCues.containsStem("thunder02"),
+          "auditBankCueCoverage reports complete coverage after binding");
+    resCues.bind("bogus:missing", "does-not-exist");
+    const auto missCov = auditBankCueCoverage(resBank, resCues);
+    check(missCov.allClipsBound() && !missCov.complete() &&
+              missCov.missingCueStems.size() == 1 &&
+              missCov.missingCueStems[0] == "does-not-exist",
+          "auditBankCueCoverage reports missing cue stems");
 }
 
 void testWeatherAudio() {

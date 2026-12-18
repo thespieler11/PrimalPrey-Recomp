@@ -307,6 +307,59 @@ std::optional<std::string> AudioCueTable::nextVariant(std::string_view cueId) {
     return chosen;
 }
 
+bool AudioCueTable::containsStem(std::string_view wavStem) const {
+    const std::string target = normalizeWavStem(wavStem);
+    if (target.empty()) return false;
+    for (const auto& [cueId, stems] : cues_) {
+        (void)cueId;
+        for (const auto& stem : stems) {
+            if (stem == target) return true;
+        }
+    }
+    return false;
+}
+
+CueCoverageReport auditBankCueCoverage(const AudioBank& bank,
+                                       const AudioCueTable& cues) {
+    CueCoverageReport report{};
+    std::vector<std::string> bankStems;
+    bankStems.reserve(bank.clips().size());
+    for (const auto& clip : bank.clips()) {
+        if (!clip.stem.empty()) {
+            bankStems.push_back(clip.stem);
+        }
+    }
+    std::sort(bankStems.begin(), bankStems.end());
+    bankStems.erase(std::unique(bankStems.begin(), bankStems.end()), bankStems.end());
+
+    std::vector<std::string> cueStems;
+    for (const auto& [cueId, stems] : cues.entries()) {
+        (void)cueId;
+        for (const auto& stem : stems) {
+            if (!stem.empty()) {
+                cueStems.push_back(normalizeWavStem(stem));
+            }
+        }
+    }
+    std::sort(cueStems.begin(), cueStems.end());
+    cueStems.erase(std::unique(cueStems.begin(), cueStems.end()), cueStems.end());
+
+    report.totalClips = bankStems.size();
+    for (const auto& stem : bankStems) {
+        if (std::binary_search(cueStems.begin(), cueStems.end(), stem)) {
+            ++report.boundClips;
+        } else {
+            report.unboundStems.push_back(stem);
+        }
+    }
+    for (const auto& stem : cueStems) {
+        if (!std::binary_search(bankStems.begin(), bankStems.end(), stem)) {
+            report.missingCueStems.push_back(stem);
+        }
+    }
+    return report;
+}
+
 SoftwareAudioMixer::SoftwareAudioMixer(std::uint32_t outputSampleRate) noexcept
     : outputSampleRate_(outputSampleRate > 0 ? outputSampleRate : 44100) {}
 

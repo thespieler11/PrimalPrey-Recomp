@@ -138,6 +138,7 @@ bool SoundRuntime::loadCorpus(const std::filesystem::path& audioDir,
     boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
     boundWeaponCues_ = bindWeaponSoundCues(cues_, bank_);
     boundWorldUiCues_ = bindWorldAndUiSoundCues(cues_, bank_);
+    boundResidualCues_ = bindCorpusResidualSoundCues(cues_, bank_);
     return ok;
 }
 
@@ -146,6 +147,7 @@ void SoundRuntime::populateDefaultCues() {
     boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
     boundWeaponCues_ = bindWeaponSoundCues(cues_, bank_);
     boundWorldUiCues_ = bindWorldAndUiSoundCues(cues_, bank_);
+    boundResidualCues_ = bindCorpusResidualSoundCues(cues_, bank_);
 }
 
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
@@ -369,6 +371,7 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " voices=" << backend_.activeVoiceCount()
        << " clips=" << bank_.clips().size()
        << " cues=" << cues_.cueCount()
+       << " cov=" << auditCueCoverage().boundClips << "/" << bank_.clips().size()
        << " emitters=" << stats_.activeEmitters << "/" << emitters_.size()
        << " pending=" << scheduler_.pendingCount()
        << " master=" << backend_.masterGain()

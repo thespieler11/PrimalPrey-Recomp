@@ -204,6 +204,8 @@ public:
     std::size_t boundPlayerCues() const noexcept { return boundPlayerCues_; }
     std::size_t boundWeaponCues() const noexcept { return boundWeaponCues_; }
     std::size_t boundWorldUiCues() const noexcept { return boundWorldUiCues_; }
+    std::size_t boundResidualCues() const noexcept { return boundResidualCues_; }
+    CueCoverageReport auditCueCoverage() const { return auditBankCueCoverage(bank_, cues_); }
 
 private:
     SpatialSoundParams scaleParams(SpatialSoundParams params,
@@ -232,6 +234,7 @@ private:
     std::size_t boundPlayerCues_ = 0;
     std::size_t boundWeaponCues_ = 0;
     std::size_t boundWorldUiCues_ = 0;
+    std::size_t boundResidualCues_ = 0;
     bool soundEnabled_ = true;
     bool sound3DEnabled_ = true;
     int sound3DResolution_ = 1; // PLACEHOLDER: pending PrimalPrey.exe parity

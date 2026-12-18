@@ -98,6 +98,19 @@ inline constexpr std::string_view kUiCueDyno = "ui:dyno";
 // `bank` into `cues`. Returns number of bound stems.
 std::size_t bindWorldAndUiSoundCues(AudioCueTable& cues, const AudioBank& bank);
 
+// Explicit cue IDs for CallBox, Weather, Dino death-drop, and legacy vocal
+// stems present in the 118-file Primal Prey corpus.
+inline constexpr std::string_view kCallBoxCueSwitch = "callbox:switch";
+inline constexpr std::string_view kCallBoxCueLoop = "callbox:loop";
+inline constexpr std::string_view kWeatherCueRain = "weather:rain";
+inline constexpr std::string_view kWeatherCueThunder = "weather:thunder";
+inline constexpr std::string_view kDinoCueDeathDrop = "dino:death_drop";
+inline constexpr std::string_view kDinoCueQuetzalLegacy = "dino:quetzalcoatlus:legacy";
+
+// Bind CallBox, Weather, Dino death-drop, and legacy vocal WAV stems present
+// in `bank` into `cues`. Returns number of bound stems.
+std::size_t bindCorpusResidualSoundCues(AudioCueTable& cues, const AudioBank& bank);
+
 // Explicit edge/action triggers that are not derivable purely by diffing
 // two HudSnapshot values (e.g. a dry-fire click or a footstep contact).
 struct HudAudioTriggers {

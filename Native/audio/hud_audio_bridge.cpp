@@ -152,6 +152,30 @@ std::size_t bindWorldAndUiSoundCues(AudioCueTable& cues, const AudioBank& bank) 
     return bound;
 }
 
+std::size_t bindCorpusResidualSoundCues(AudioCueTable& cues, const AudioBank& bank) {
+    struct Binding {
+        std::string_view cueId;
+        std::string_view wavStem;
+    };
+    static constexpr Binding kBindings[] = {
+        {kCallBoxCueSwitch,      "callbox-changecall-switch"}, // 0x005F178C
+        {kCallBoxCueLoop,        "callbox-loop"},              // 0x005F17B4
+        {kWeatherCueRain,        "rain"},                      // weather.sss WeatherElementRain
+        {kWeatherCueThunder,     "thunder01"},                 // weather.sss Thunder00
+        {kWeatherCueThunder,     "thunder02"},                 // weather.sss Thunder01
+        {kDinoCueDeathDrop,      "dyno-death-drop"},           // corpus dino death drop
+        {kDinoCueQuetzalLegacy,  "as-quetzalcoatlus-roar3old"},// legacy corpus variant
+    };
+    std::size_t bound = 0;
+    for (const auto& b : kBindings) {
+        if (bank.findClip(b.wavStem) != nullptr) {
+            cues.bind(b.cueId, b.wavStem);
+            ++bound;
+        }
+    }
+    return bound;
+}
+
 ListenerState computeListenerFromHud(const pp::hud::HudSnapshot& snapshot,
                                      float eyeHeight) noexcept {
     const float yawRad = pp::hud::normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;

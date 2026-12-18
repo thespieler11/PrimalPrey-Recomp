@@ -521,3 +521,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2210` (`Run-AudioHud.ps1 -Action build -Num 2210`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.95s` with 0 errors and 0 warnings.
 - Filtered CTest `2211` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.23s).
 - Full CTest `2212` (no filter, 82 tests): `82/82` passed (`100%`, `20.47 sec`, `Exit=0`).
+
+## Implemented (Turn 25)
+
+### 1. Audio Cue Coverage Auditing & 118/118 Corpus Binding (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`, `Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `AudioCueTable::containsStem()`, `AudioCueTable::entries()`, `CueCoverageReport`, and `auditBankCueCoverage(bank, cues)` reporting `totalClips`, `boundClips`, `unboundStems`, and `missingCueStems`.
+- Added explicit `kCallBoxCueSwitch`, `kCallBoxCueLoop`, `kWeatherCueRain`, `kWeatherCueThunder`, `kDinoCueDeathDrop`, `kDinoCueQuetzalLegacy` constants and `bindCorpusResidualSoundCues(cues, bank)` binding the 7 remaining corpus stems (`callbox-changecall-switch`, `callbox-loop`, `rain`, `thunder01`, `thunder02`, `dyno-death-drop`, `as-quetzalcoatlus-roar3old`).
+- Wired `bindCorpusResidualSoundCues(cues_, bank_)` into `SoundRuntime::loadCorpus()` and `SoundRuntime::populateDefaultCues()`, exposed `SoundRuntime::boundResidualCues()` and `SoundRuntime::auditCueCoverage()`, and added `cov=<bound>/<total>` to `formatSoundStatus()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic coverage for `bindCorpusResidualSoundCues` (7 stems) and `auditBankCueCoverage` (unbound detection, complete coverage, and missing cue stem detection).
+- Added corpus assertions proving `SoundRuntime` binds **118/118** corpus `.wav` stems and resolving `callbox:switch`, `callbox:loop`, `weather:rain`, `weather:thunder` (`thunder01` / `thunder02`), `dino:death_drop`, and `dino:quetzalcoatlus:legacy`.
+
+## Verification (Turn 25)
+- Build `2220` (`Run-AudioHud.ps1 -Action build -Num 2220`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `9.53s` with 0 errors and 0 warnings.
+- Filtered CTest `2221` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.22s).
+- Full CTest `2222` (no filter, 82 tests): `82/82` passed (`100%`, `20.46 sec`, `Exit=0`).
