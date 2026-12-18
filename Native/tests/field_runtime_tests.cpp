@@ -790,6 +790,125 @@ OBJECT Utahraptor:Dinosaur
     rtA.reset(&wA.sampler(), &resetFrame);
     FR_REQUIRE(rtA.stats().ticksExecuted == 0u && rtA.isActive());
 
+    // Synthetic aim press/hold/release through zoomedVerticalFovDegrees and projection math.
+    {
+        pp::WalkRuntime aimWalk = pp::WalkRuntime::create(map, walkCfg);
+        pp::FieldRuntime aimRt = pp::FieldRuntime::create(aimWalk, &lethalHunt, lethalSpec, &dinos, cfg);
+        FR_REQUIRE(aimRt.hasSession() && aimRt.isActive());
+
+        const double baseFovDeg = 60.0;
+        const double baseFovRad = baseFovDeg * (kPi / 180.0);
+        const float aspect = 16.0f / 9.0f;
+        const float nearZ = 1.0f;
+        const float farZ = 1000.0f;
+
+        auto makePerspFromDeg = [&](double fovDeg) -> pp::PerspectiveParams {
+            pp::PerspectiveParams p{};
+            p.verticalFovRadians = static_cast<float>(fovDeg * (kPi / 180.0));
+            p.aspectRatio = aspect;
+            p.nearPlane = nearZ;
+            p.farPlane = farZ;
+            p.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+            return p;
+        };
+
+        const double initialFovDeg = aimRt.zoomedVerticalFovDegrees(baseFovDeg);
+        FR_REQUIRE_NEAR(initialFovDeg, baseFovDeg, 1e-4);
+        const pp::PerspectiveParams basePersp = makePerspFromDeg(initialFovDeg);
+        const pp::Matrix baseProj = pp::makePerspectiveMatrix(basePersp);
+
+        const float probeZ = 10.0f;
+        const double baseTanHalfFov = std::tan(0.5 * baseFovRad);
+        const pp::Point probePoint{
+            static_cast<float>(0.3 * static_cast<double>(probeZ) * baseTanHalfFov * static_cast<double>(aspect)),
+            static_cast<float>(0.3 * static_cast<double>(probeZ) * baseTanHalfFov),
+            probeZ,
+        };
+        const pp::ClipPoint baseClip = pp::transformToClip(probePoint, baseProj);
+        FR_REQUIRE(pp::isInsideClipVolume(baseClip));
+        const pp::Point baseNdc = pp::perspectiveDivide(baseClip);
+
+        const float dt = 0.05f;
+        const double transitionSec = std::max(0.0, static_cast<double>(aimRt.session().weaponConfig().aimTransitionSeconds));
+        const int transitionSteps = std::max(1, static_cast<int>(std::ceil(transitionSec / static_cast<double>(dt))) + 2);
+
+        pp::FieldInputBridge aimBridge{};
+        pp::input::Pad aimPad{};
+        aimPad.connected = true;
+
+        // Press.
+        aimPad.lt = 1.0f;
+        const pp::FieldTickInput pressIn = aimBridge.update({}, aimPad, true);
+        FR_REQUIRE(pressIn.weapon.aimHeld);
+        pp::FieldTickResult aimRes = aimRt.step(aimWalk, pressIn, dt);
+
+        // Hold until transition completes.
+        for (int i = 0; i < transitionSteps; ++i) {
+            const pp::FieldTickInput holdIn = aimBridge.update({}, aimPad, true);
+            FR_REQUIRE(holdIn.weapon.aimHeld);
+            aimRes = aimRt.step(aimWalk, holdIn, dt);
+        }
+        FR_REQUIRE(aimRes.sim.aiming);
+        FR_REQUIRE(aimRt.effectiveZoom() > 1.0f);
+
+        const double aimedFovDeg = aimRt.zoomedVerticalFovDegrees(baseFovDeg);
+        FR_REQUIRE(std::isfinite(aimedFovDeg) && aimedFovDeg > 0.0 && aimedFovDeg < baseFovDeg);
+        const pp::PerspectiveParams zoomedFromSession = aimRt.zoomedPerspective(basePersp);
+        FR_REQUIRE_NEAR(static_cast<double>(zoomedFromSession.verticalFovRadians),
+                        aimedFovDeg * (kPi / 180.0), 1e-5);
+
+        const pp::PerspectiveParams aimedPersp = makePerspFromDeg(aimedFovDeg);
+        const pp::Matrix aimedProj = pp::makePerspectiveMatrix(aimedPersp);
+        FR_REQUIRE(aimedProj[0][0] > baseProj[0][0]);
+        FR_REQUIRE(aimedProj[1][1] > baseProj[1][1]);
+
+        const pp::ClipPoint aimedClip = pp::transformToClip(probePoint, aimedProj);
+        FR_REQUIRE(aimedClip.w > 0.0f);
+        const pp::Point aimedNdc = pp::perspectiveDivide(aimedClip);
+        FR_REQUIRE(aimedNdc.x > baseNdc.x);
+        FR_REQUIRE(aimedNdc.y > baseNdc.y);
+
+        const double aimedTanHalfFov = std::tan(0.5 * static_cast<double>(aimedPersp.verticalFovRadians));
+        const double expectedScale = baseTanHalfFov / aimedTanHalfFov;
+        FR_REQUIRE_NEAR(static_cast<double>(aimedNdc.x) / static_cast<double>(baseNdc.x), expectedScale, 1e-4);
+        FR_REQUIRE_NEAR(static_cast<double>(aimedNdc.y) / static_cast<double>(baseNdc.y), expectedScale, 1e-4);
+
+        // A point strictly between zoomed and baseline vertical frustum extents is visible at hip and clipped under zoom.
+        const double midYRatio = 0.5 * (1.0 + aimedTanHalfFov / baseTanHalfFov);
+        const pp::Point edgePoint{
+            0.0f,
+            static_cast<float>(midYRatio * static_cast<double>(probeZ) * baseTanHalfFov),
+            probeZ,
+        };
+        FR_REQUIRE(pp::isInsideClipVolume(pp::transformToClip(edgePoint, baseProj)));
+        FR_REQUIRE(!pp::isInsideClipVolume(pp::transformToClip(edgePoint, aimedProj)));
+
+        // Release and wait for restoration.
+        aimPad.lt = 0.0f;
+        pp::FieldTickResult releaseRes{};
+        for (int i = 0; i < transitionSteps; ++i) {
+            const pp::FieldTickInput releaseIn = aimBridge.update({}, aimPad, true);
+            FR_REQUIRE(!releaseIn.weapon.aimHeld);
+            releaseRes = aimRt.step(aimWalk, releaseIn, dt);
+        }
+        FR_REQUIRE(!releaseRes.sim.aiming);
+        FR_REQUIRE_NEAR(static_cast<double>(aimRt.effectiveZoom()), 1.0, 1e-5);
+
+        const double restoredFovDeg = aimRt.zoomedVerticalFovDegrees(baseFovDeg);
+        FR_REQUIRE_NEAR(restoredFovDeg, baseFovDeg, 1e-4);
+        const pp::PerspectiveParams restoredPersp = makePerspFromDeg(restoredFovDeg);
+        const pp::Matrix restoredProj = pp::makePerspectiveMatrix(restoredPersp);
+        FR_REQUIRE_NEAR(static_cast<double>(restoredProj[0][0]), static_cast<double>(baseProj[0][0]), 1e-4);
+        FR_REQUIRE_NEAR(static_cast<double>(restoredProj[1][1]), static_cast<double>(baseProj[1][1]), 1e-4);
+
+        const pp::ClipPoint restoredClip = pp::transformToClip(probePoint, restoredProj);
+        FR_REQUIRE(pp::isInsideClipVolume(restoredClip));
+        const pp::Point restoredNdc = pp::perspectiveDivide(restoredClip);
+        FR_REQUIRE_NEAR(static_cast<double>(restoredNdc.x), static_cast<double>(baseNdc.x), 1e-4);
+        FR_REQUIRE_NEAR(static_cast<double>(restoredNdc.y), static_cast<double>(baseNdc.y), 1e-4);
+        FR_REQUIRE(pp::isInsideClipVolume(pp::transformToClip(edgePoint, restoredProj)));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

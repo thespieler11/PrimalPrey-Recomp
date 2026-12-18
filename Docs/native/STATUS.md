@@ -1,5 +1,13 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 `2587`–`2588` & `Walk2589` (`25891`–`25892`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (DIAGNOSTIC CAPTURES IDENTICAL TO `walk2586`; LIVE INPUT, ZOOMED RENDER & GAMEPLAY PARITY NOT VERIFIED; usage `94%` to `94%`)
+- **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
+  - `Run.ps1 -Arch x64 -Action build -Num 2587` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2588` (`77/77` excluding `installed_assets`, incl. `field_runtime_synthetic` aim press/hold/release projection regression and `field_runtime_corpus`).
+  - `Walk2589.ps1 -Num 25891` and `-Num 25892`: both exit `0`, released.
+  - **Diagnostic captures:** `walk2589-terrain13-start.png` and `walk2589-terrain13-2s.png` SHA256-identical to matching `walk2586` captures.
+- **Helium changes:** `115714` (`field_runtime_tests.cpp`), `115717` (review), and `115813` (`zone_capture.cpp` live transition diagnostics).
+- **Not verified / assumptions / next:** Live input, zoomed render, and gameplay parity not verified. Assumption: existing shell only. Usage `94%` to `94%`. **Next:** verify live transitions when permitted.
+
 ## 2026-12-18 `2584`–`2585` & `Walk2586` (`25861`–`25862`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (DIAGNOSTIC CAPTURES IDENTICAL TO `walk2583`; NO AIM ZOOM OR GAMEPLAY PARITY VERIFIED; usage `94%` to `94%`)
 - **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
   - `Run.ps1 -Arch x64 -Action build -Num 2584` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2585` (`77/77` excluding `installed_assets`).

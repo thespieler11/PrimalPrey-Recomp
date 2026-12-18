@@ -7910,10 +7910,7 @@ WalkFovDiagnostics resolveWalkFovDiagnostics(double baseFovYDeg,
             ? effectiveFovYDeg
             : diag.baseFovYDeg;
     diag.aimZoom = (std::isfinite(aimZoom) && aimZoom > 0.0f) ? aimZoom : 1.0f;
-    diag.projFovYRad =
-        (std::isfinite(actualProjFovYRad) && actualProjFovYRad > 0.0f)
-            ? actualProjFovYRad
-            : static_cast<float>(diag.effectiveFovYDeg * kPi / 180.0);
+    diag.projFovYRad = actualProjFovYRad;
     diag.baseFovSource = "placeholder_kFogViewFovYDeg";
     // PLACEHOLDER: pending PrimalPrey.exe parity — FieldBridge aim-zoom FOV scaling
     const bool aimZoomApplied =
@@ -12915,9 +12912,7 @@ int main(int argc, char** argv) {
                 pp::logWalkStart(std::cout, *walkRuntime);
                 const WalkFovDiagnostics walkFovDiag = resolveWalkFovDiagnostics(
                     kFogViewFovYDeg,
-                    fieldBridge.has_value()
-                        ? fieldBridge->zoomedVerticalFovDegrees(kFogViewFovYDeg)
-                        : kFogViewFovYDeg,
+                    camera.fovYDeg,
                     fieldBridge.has_value() ? fieldBridge->effectiveZoom() : 1.0f,
                     fieldBridge.has_value(),
                     camera.perspective.verticalFovRadians);
@@ -12965,7 +12960,8 @@ int main(int argc, char** argv) {
             auto renderLiveFrame = [&](const pp::FlyPose& pose,
                                        ID3D11RenderTargetView* backbufferRtv,
                                        double eyeClearanceBase,
-                                       double verticalFovDeg) -> void {
+                                       double verticalFovDeg,
+                                       std::optional<float>* outProjFovYRad) -> void {
                 try {
                     if (!backbufferRtv ||
                         !std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.z) ||
@@ -13048,6 +13044,9 @@ int main(int argc, char** argv) {
 
                     const pp::CameraMatrices frameMats =
                         pp::buildCameraMatrices(frameCamPose, framePersp);
+                    if (outProjFovYRad != nullptr) {
+                        *outProjFovYRad = framePersp.verticalFovRadians;
+                    }
 
                     for (auto& batch : scene.batches) {
                         batch.viewProjection = frameMats.viewProjection;
@@ -13325,6 +13324,12 @@ int main(int argc, char** argv) {
                 walkWindowOpts.device = walkRuntime->config().device;
                 walkWindowOpts.title = L"Primal Prey / Walk";
 
+                bool walkWasZoomed = false;
+                if (fieldBridge.has_value()) {
+                    const float initialZoom = fieldBridge->effectiveZoom();
+                    walkWasZoomed = std::isfinite(initialZoom) && initialZoom > 1.0f + 1e-4f;
+                }
+
                 auto renderWalkFrame = [&](const pp::WalkWindowFrame& frame,
                                            ID3D11RenderTargetView* backbufferRtv) -> void {
                     try {
@@ -13353,8 +13358,43 @@ int main(int argc, char** argv) {
                             0.05,
                             static_cast<double>(stepped.cameraPose.eye.y) -
                                 static_cast<double>(stepped.footPosition.y));
+                        std::optional<float> liveProjFovYRad;
                         renderLiveFrame(
-                            stepped.flyPose, backbufferRtv, walkEyeClearance, frameFovDeg);
+                            stepped.flyPose,
+                            backbufferRtv,
+                            walkEyeClearance,
+                            frameFovDeg,
+                            &liveProjFovYRad);
+                        if (fieldBridge.has_value() && liveProjFovYRad.has_value()) {
+                            const float aimZoom = fieldBridge->effectiveZoom();
+                            const bool isZoomed =
+                                std::isfinite(aimZoom) && aimZoom > 1.0f + 1e-4f;
+                            if (isZoomed != walkWasZoomed) {
+                                walkWasZoomed = isZoomed;
+                                const WalkFovDiagnostics liveFovDiag = resolveWalkFovDiagnostics(
+                                    kFogViewFovYDeg,
+                                    frameFovDeg,
+                                    aimZoom,
+                                    true,
+                                    *liveProjFovYRad);
+                                const std::ios::fmtflags savedFlags = std::cout.flags();
+                                const std::streamsize savedPrecision = std::cout.precision();
+                                std::cout << std::fixed << std::setprecision(4)
+                                          << "walk_zoom_transition"
+                                          << " state=" << (isZoomed ? "entering" : "leaving")
+                                          << " aim_zoom=" << liveFovDiag.aimZoom
+                                          << " effective_fov_y_deg=" << liveFovDiag.effectiveFovYDeg
+                                          << " effective_fov_y_source="
+                                          << liveFovDiag.effectiveFovSource
+                                          << " proj_fov_y_rad=" << liveFovDiag.projFovYRad
+                                          << " proj_fov_y_deg="
+                                          << (static_cast<double>(liveFovDiag.projFovYRad) * 180.0 /
+                                              kPi)
+                                          << "\n";
+                                std::cout.flags(savedFlags);
+                                std::cout.precision(savedPrecision);
+                            }
+                        }
                     } catch (const std::exception& ex) {
                         if (!loggedFlyFrameError) {
                             loggedFlyFrameError = true;
@@ -13380,7 +13420,7 @@ int main(int argc, char** argv) {
 
             auto renderFlyFrame = [&](const pp::FlyPose& pose,
                                       ID3D11RenderTargetView* backbufferRtv) -> void {
-                renderLiveFrame(pose, backbufferRtv, flyEyeClearanceBase, kFogViewFovYDeg);
+                renderLiveFrame(pose, backbufferRtv, flyEyeClearanceBase, kFogViewFovYDeg, nullptr);
             };
 
             return pp::runFlyWindow(
