@@ -25,6 +25,7 @@
 #define PP_EXTERNAL_IMAGES_CPU_ONLY 1
 #include "renderer/placed_models.hpp"
 #include "../renderer/terrain_tint.hpp"
+#include "animated_triangle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11260,6 +11261,181 @@ void testFlyFrameCleanupCompositionSwapChain(WarpHarness& harness) {
     }
 }
 
+void testAnimatedTriangleWarpMotionAndRewind(WarpHarness& harness) {
+    struct PixelMetrics {
+        std::size_t coveredPixels = 0u;
+        std::uint32_t minX = kWidth;
+        std::uint32_t maxX = 0u;
+        std::uint32_t minY = kHeight;
+        std::uint32_t maxY = 0u;
+        double centroidX = 0.0;
+        double centroidY = 0.0;
+        float minDepth = 1.0f;
+        float maxDepth = 0.0f;
+        std::size_t submittedBatches = 0u;
+    };
+
+    pp::ActorPlaybackScene playback = pp_test::makeAnimatedTriangle();
+    BR_REQUIRE(playback.actorCount() == 1u && playback.animatedActorCount() == 1u);
+
+    // Frame a fixed camera from the union world bounds across t = 0, 0.5, 1.0 s.
+    pp::Bounds unionBounds{};
+    bool hasUnionBounds = false;
+    auto expandUnion = [&](const pp::Point& p) {
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+            return;
+        }
+        if (!hasUnionBounds) {
+            unionBounds.min = p;
+            unionBounds.max = p;
+            hasUnionBounds = true;
+            return;
+        }
+        unionBounds.min.x = std::min(unionBounds.min.x, p.x);
+        unionBounds.min.y = std::min(unionBounds.min.y, p.y);
+        unionBounds.min.z = std::min(unionBounds.min.z, p.z);
+        unionBounds.max.x = std::max(unionBounds.max.x, p.x);
+        unionBounds.max.y = std::max(unionBounds.max.y, p.y);
+        unionBounds.max.z = std::max(unionBounds.max.z, p.z);
+    };
+
+    for (const double sampleTime : {0.0, 0.5, 1.0}) {
+        playback.evaluateAtTime(sampleTime);
+        playback.updateFrame(pp::identityMatrix(), pp::Point{0.f, 0.f, 0.f});
+        std::size_t seen = 0u;
+        playback.forEachVisibleBatchWhile(
+            pp::ModelPassFilter::OpaqueOnly,
+            [&](const pp::PlacedModelBatch& b) -> bool {
+                BR_REQUIRE(b.batch.vertices.size() >= 3u && b.batch.indices.size() >= 3u);
+                for (const pp::SceneVertex& v : b.batch.vertices) {
+                    expandUnion(pp::transformPoint(v.position, b.batch.world));
+                }
+                ++seen;
+                return true;
+            });
+        BR_REQUIRE(seen == 1u);
+    }
+    BR_REQUIRE(hasUnionBounds);
+
+    const pp::Point center{
+        0.5f * (unionBounds.min.x + unionBounds.max.x),
+        0.5f * (unionBounds.min.y + unionBounds.max.y),
+        0.5f * (unionBounds.min.z + unionBounds.max.z),
+    };
+    const float spanX = std::max(0.0f, unionBounds.max.x - unionBounds.min.x);
+    const float spanY = std::max(0.0f, unionBounds.max.y - unionBounds.min.y);
+    const float spanZ = std::max(0.0f, unionBounds.max.z - unionBounds.min.z);
+    const float maxExtent = std::max({spanX, spanY, spanZ, 0.1f});
+    const float camDistance = maxExtent * 1.25f;
+    const pp::Point eye{center.x, center.y, unionBounds.min.z - camDistance};
+    const float nearPlane = std::max(0.05f, camDistance * 0.1f);
+    const float farPlane = camDistance + spanZ + maxExtent * 10.0f;
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, nearPlane, farPlane);
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+    auto isClearPixel = [](const Rgba8& px) noexcept -> bool {
+        return std::abs(static_cast<int>(px[0]) - static_cast<int>(kClearRgb[0])) <= 1 &&
+               std::abs(static_cast<int>(px[1]) - static_cast<int>(kClearRgb[1])) <= 1 &&
+               std::abs(static_cast<int>(px[2]) - static_cast<int>(kClearRgb[2])) <= 1;
+    };
+
+    auto sampleAndRender = [&](double t, const char* label, FrameReadback& outFrame) -> PixelMetrics {
+        playback.evaluateAtTime(t);
+        playback.updateFrame(cam.viewProjection, eye);
+        harness.clear();
+
+        PixelMetrics m{};
+        playback.forEachVisibleBatchWhile(
+            pp::ModelPassFilter::OpaqueOnly,
+            [&](const pp::PlacedModelBatch& b) -> bool {
+                BR_REQUIRE(b.batch.vertices.size() >= 3u && b.batch.indices.size() >= 3u);
+                BR_REQUIRE_HR(harness.submit(target, b.batch), label);
+                ++m.submittedBatches;
+                return true;
+            });
+        BR_REQUIRE(m.submittedBatches == 1u);
+
+        outFrame = harness.readback();
+        double sumX = 0.0;
+        double sumY = 0.0;
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const Rgba8& px = outFrame.pixel(x, y);
+                const bool colorHit = !isClearPixel(px);
+                const bool depthHit = outFrame.hasDepth && (outFrame.depthAt(x, y) < 1.0f);
+                if (!colorHit && !depthHit) {
+                    continue;
+                }
+                ++m.coveredPixels;
+                m.minX = std::min(m.minX, x);
+                m.maxX = std::max(m.maxX, x);
+                m.minY = std::min(m.minY, y);
+                m.maxY = std::max(m.maxY, y);
+                sumX += static_cast<double>(x);
+                sumY += static_cast<double>(y);
+                if (outFrame.hasDepth) {
+                    const float d = outFrame.depthAt(x, y);
+                    m.minDepth = std::min(m.minDepth, d);
+                    m.maxDepth = std::max(m.maxDepth, d);
+                }
+            }
+        }
+        if (m.coveredPixels > 0u) {
+            m.centroidX = sumX / static_cast<double>(m.coveredPixels);
+            m.centroidY = sumY / static_cast<double>(m.coveredPixels);
+        }
+
+        std::cout << "animated_triangle_warp sample=" << label
+                  << " time=" << std::fixed << std::setprecision(2) << t
+                  << " batches=" << m.submittedBatches
+                  << " pixels=" << m.coveredPixels;
+        if (m.coveredPixels > 0u) {
+            std::cout << " bbox=[" << m.minX << ".." << m.maxX << "," << m.minY << ".." << m.maxY << "]"
+                      << " centroid=(" << std::setprecision(2) << m.centroidX << "," << m.centroidY << ")";
+            if (outFrame.hasDepth) {
+                std::cout << " depth=[" << std::setprecision(4) << m.minDepth << ".." << m.maxDepth << "]";
+            }
+        }
+        std::cout << '\n';
+        return m;
+    };
+
+    FrameReadback frame0{};
+    FrameReadback frame05{};
+    FrameReadback frame1{};
+    FrameReadback frameRewind{};
+
+    const PixelMetrics m0 = sampleAndRender(0.0, "t0", frame0);
+    const PixelMetrics m05 = sampleAndRender(0.5, "t0.5", frame05);
+    const PixelMetrics m1 = sampleAndRender(1.0, "t1", frame1);
+    const PixelMetrics mRewind = sampleAndRender(0.0, "rewind_t0", frameRewind);
+
+    // Visible pixel coverage across all samples.
+    BR_REQUIRE(m0.coveredPixels >= 50u);
+    BR_REQUIRE(m05.coveredPixels >= 50u);
+    BR_REQUIRE(m1.coveredPixels >= 50u);
+    BR_REQUIRE(mRewind.coveredPixels == m0.coveredPixels);
+
+    // Expected upward world +Y motion maps to decreasing screen Y in D3D top-down coordinates.
+    BR_REQUIRE(m0.centroidY > m05.centroidY && m05.centroidY > m1.centroidY);
+    BR_REQUIRE(m0.minY > m05.minY && m05.minY > m1.minY);
+    BR_REQUIRE(m0.maxY > m05.maxY && m05.maxY > m1.maxY);
+    BR_REQUIRE(std::abs(m05.centroidX - m0.centroidX) < 3.0);
+    BR_REQUIRE(std::abs(m1.centroidX - m0.centroidX) < 3.0);
+    BR_REQUIRE(m05.coveredPixels > m0.coveredPixels && m1.coveredPixels > m05.coveredPixels);
+
+    BR_REQUIRE(frame0.color != frame05.color);
+    BR_REQUIRE(frame05.color != frame1.color);
+    BR_REQUIRE(frame0.color != frame1.color);
+
+    // Exact repeat after rewinding from t = 1.0 s back to t = 0.0 s.
+    BR_REQUIRE(frameRewind.color == frame0.color);
+    BR_REQUIRE(frameRewind.hasDepth == frame0.hasDepth);
+    if (frameRewind.hasDepth) {
+        BR_REQUIRE(frameRewind.depth == frame0.depth);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -11331,6 +11507,7 @@ int main() {
          &testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw},
         {"testFlyFrameCleanupRealD3D11Lifetime", &testFlyFrameCleanupRealD3D11Lifetime},
         {"testFlyFrameCleanupCompositionSwapChain", &testFlyFrameCleanupCompositionSwapChain},
+        {"testAnimatedTriangleWarpMotionAndRewind", &testAnimatedTriangleWarpMotionAndRewind},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},

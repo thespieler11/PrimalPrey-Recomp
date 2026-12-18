@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 (`2609`–`2610`) Verification & Parallel Synthetic Animated-Triangle/WARP Render Jobs: `x64 Release` `77/77` Excluding `installed_assets` (`boundary_render_synthetic` `39/39`; HARDWARE, REAL ACTORS & PARITY NOT VERIFIED; usage `94` to `94`)
+- **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2609` (exit `0`), `Run.ps1 -Arch x64 -Action test -Num 2610` (`77/77` excluding `installed_assets`). `boundary_render_synthetic` `39/39`; `2610-x64-test.out` lines `1316-1319` synthetic diagnostic WARP pixels `561`/`867`/`1156` at `0`/`0.5`/`1s`, centroid Y `167.33`/`144.51`/`121.84`, exact color and depth rewind. No PNGs.
+- **Parallel `gemini-helium-medium` jobs:** `122558` (shared `animated_triangle.hpp` and `field_runtime_tests.cpp`) and `122601` (`boundary_render_tests.cpp`).
+- **Not verified / assumptions / next:** Hardware, real actors, and parity not verified. Assumption: synthetic fixture only. Usage `94` to `94`. **Next:** review supplied animation sources when available.
+
 ## 2026-12-18 (`2605`–`2608`) Verification & Parallel Synthetic Fixture/Review Jobs: `x64 Release` `77/77` Excluding `installed_assets` (REAL RENDERING & PARITY NOT VERIFIED; usage `94` to `94`)
 - **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2605` and `2607` (exit `0`), `Run.ps1 -Arch x64 -Action test -Num 2606` and `2608` (each `77/77` excluding `installed_assets`). No captures.
 - **Parallel `gemini-helium-medium` jobs:** `122200` (`field_runtime_tests.cpp` CPU synthetic triangle visible batch vertices `0`/`0.5`/`1s` repeated samples and rewind), `122203` (cache review, no defect), and `122332` (isolated fixture).

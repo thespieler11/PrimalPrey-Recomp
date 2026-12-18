@@ -5,6 +5,7 @@
 #endif
 #include "renderer/field_bridge.hpp"
 
+#include "animated_triangle.hpp"
 #include "assets.hpp"
 #include "core/catalog.hpp"
 #include "core/hunt.hpp"
@@ -13,7 +14,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +24,6 @@
 #include <iostream>
 #include <limits>
 #include <optional>
-#include <random>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1192,162 +1191,7 @@ OBJECT Utahraptor:Dinosaur
     // 0, 0.5, and 1.0 seconds (CPU fake submitter, no GPU). Verifies transformed vertex motion
     // matches expected interpolation and repeated evaluations at the same timestamp are stable.
     {
-        struct TempFixtureGuard {
-            fs::path dir;
-            fs::path file;
-            ~TempFixtureGuard() {
-                std::error_code ec;
-                if (!file.empty()) {
-                    fs::remove(file, ec);
-                    ec.clear();
-                }
-                if (!dir.empty()) {
-                    fs::remove(dir, ec);
-                }
-            }
-        };
-
-        const fs::path cwd = fs::current_path();
-        const auto nowTicks = static_cast<std::uint64_t>(
-            std::chrono::high_resolution_clock::now().time_since_epoch().count());
-        std::random_device rd;
-        const std::uint64_t seed =
-            (static_cast<std::uint64_t>(rd()) << 32u) ^
-            static_cast<std::uint64_t>(rd()) ^
-            nowTicks;
-        std::mt19937_64 rng(seed);
-
-        TempFixtureGuard ssmGuard{};
-        constexpr int kMaxDirAttempts = 64;
-        for (int attempt = 0; attempt < kMaxDirAttempts; ++attempt) {
-            std::ostringstream dirName;
-            dirName << "pp_field_runtime_synth_tri_" << std::hex << nowTicks
-                    << '_' << rng() << '_' << std::dec << attempt;
-            const fs::path candidate = cwd / dirName.str();
-            std::error_code ec;
-            if (fs::create_directory(candidate, ec)) {
-                ssmGuard.dir = candidate;
-                break;
-            }
-            if (!ec || ec == std::errc::file_exists) {
-                continue;
-            }
-            throw std::runtime_error("failed to create temp fixture directory '" +
-                                     candidate.string() + "': " + ec.message());
-        }
-        FR_REQUIRE(!ssmGuard.dir.empty());
-
-        const fs::path ssmPath = ssmGuard.dir / "synth_tri.ssm";
-        ssmGuard.file = ssmPath;
-
-        ByteBuilder ssm;
-        ssm.ascii("SSMO");
-        ssm.u32(1u); // version
-        ssm.u16(3u); // vertices
-        ssm.u16(1u); // triangles
-        ssm.u16(1u); // materials
-        ssm.u16(2u); // frames
-        ssm.u16(1u); // animations (clips)
-        ssm.u16(1u); // groups
-        ssm.u16(0u); // modelTags
-
-        // Triangle 0 (group 0)
-        ssm.u16(0u); ssm.u16(1u); ssm.u16(2u);
-        ssm.fill(2u);
-        ssm.f32(0.0f); ssm.f32(0.0f);
-        ssm.f32(1.0f); ssm.f32(0.0f);
-        ssm.f32(0.0f); ssm.f32(1.0f);
-        ssm.u16(0u);
-        ssm.fill(2u);
-
-        // Material 0
-        ssm.fill(4u);
-        ssm.str("synth_tri_mat");
-
-        // Frame 0
-        ssm.u32(0u); ssm.u32(0u);
-        ssm.str("f0");
-        ssm.u8(1u); // group 0 visible
-        ssm.f32(0.0f); ssm.f32(0.0f); ssm.f32(0.0f);
-        ssm.f32(2.0f); ssm.f32(0.0f); ssm.f32(0.0f);
-        ssm.f32(0.0f); ssm.f32(2.0f); ssm.f32(0.0f);
-
-        // Frame 1
-        ssm.u32(0u); ssm.u32(0u);
-        ssm.str("f1");
-        ssm.u8(1u); // group 0 visible
-        ssm.f32(0.0f); ssm.f32(2.0f); ssm.f32(0.0f);
-        ssm.f32(2.0f); ssm.f32(2.0f); ssm.f32(0.0f);
-        ssm.f32(0.0f); ssm.f32(6.0f); ssm.f32(0.0f);
-
-        // Clip 0: "stand" (keys [0, 1], durations [1.0s, 1.0s], total 2.0s)
-        ssm.u32(0u); ssm.u32(0u);
-        ssm.u16(2u);
-        ssm.str("stand");
-        ssm.u16(0u); ssm.u16(1u);
-        ssm.f32(1.0f); ssm.f32(1.0f);
-
-        // Group 0: flags0 bit 0x02 marks visible
-        ssm.u32(0x02u);
-        ssm.u32(0u);
-        ssm.str("body");
-        ssm.u16(1u);
-        ssm.u16(0u);
-        ssm.str("default");
-        ssm.u16(0u); // group tags
-
-        {
-            std::ofstream out(ssmPath, std::ios::binary | std::ios::trunc);
-            FR_REQUIRE(static_cast<bool>(out));
-            out.write(ssm.data.data(), static_cast<std::streamsize>(ssm.data.size()));
-            FR_REQUIRE(static_cast<bool>(out));
-        }
-
-        const pp::Matrix world{{
-            {0.1f, 0.0f, 0.0f, 0.0f},
-            {0.0f, 0.1f, 0.0f, 0.0f},
-            {0.0f, 0.0f, 0.1f, 0.0f},
-            {0.1f, 0.0f, 0.5f, 1.0f},
-        }};
-
-        pp::PlacedModelBatch pmb{};
-        pmb.placementIndex = 0u;
-        pmb.modelAssetId = 9001u;
-        pmb.pass = pp::ModelRenderPass::Opaque;
-        pmb.materialLit = true;
-        pmb.batch.source = pp::BatchSourceKind::Model;
-        pmb.batch.materialGroup = 0u;
-        pmb.batch.texture = pp::TextureRef{1u, true, "synth_tri_tex"};
-        pmb.batch.world = world;
-        pmb.batch.state.vertexColor = pp::VertexColorMode::ModulateRgb;
-        pmb.batch.state.cull = pp::CullMode::None;
-        pmb.batch.vertices.resize(3u);
-        pmb.batch.indices = {0u, 1u, 2u};
-        pmb.batch.sourceVertexIndices = {0u, 1u, 2u};
-
-        pp::PlacedModelScene placedScene{};
-        placedScene.batches.push_back(std::move(pmb));
-
-        pp::SsmCorpusEntry entry{};
-        entry.modelId = 9001u;
-        entry.filePath = ssmPath;
-        entry.filename = "synth_tri.ssm";
-        pp::SsmModelCorpus corpus{};
-        corpus.idToEntry.emplace(9001u, 0u);
-        corpus.entries.push_back(std::move(entry));
-
-        pp::AnimatedActorSpec spec{};
-        spec.placementIndex = 0u;
-        spec.modelAssetId = 9001u;
-        spec.actorName = "synth_tri_actor";
-        spec.speciesName = "SynthTri";
-        spec.preferredClipName = "stand";
-        spec.playbackOptions.wrap = pp::ClipWrapMode::Loop;
-        spec.playbackOptions.interpolate = true;
-
-        pp::ActorPlaybackScene playback = pp::ActorPlaybackScene::build(
-            placedScene, corpus, {spec}, pp::ActorLightingParams{});
-        FR_REQUIRE(placedScene.batches.empty());
+        pp::ActorPlaybackScene playback = pp_test::makeAnimatedTriangle();
         FR_REQUIRE(playback.actorCount() == 1u && playback.animatedActorCount() == 1u);
         FR_REQUIRE(playback.uniqueModelsCached() == 1u && playback.diskReadsAtBuild() == 1u);
         FR_REQUIRE(playback.actors()[0].clip.resolvedName == "stand");
