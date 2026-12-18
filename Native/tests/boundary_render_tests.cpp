@@ -467,6 +467,7 @@ public:
 
     ID3D11Device* device() const noexcept { return device_.get(); }
     ID3D11DeviceContext* context() const noexcept { return context_.get(); }
+    ID3D11Texture2D* depthTex() const noexcept { return depthTex_.get(); }
     ID3D11ShaderResourceView* whiteSrv() const noexcept { return whiteSrv_.get(); }
     ID3D11ShaderResourceView* waterSceneDepthSrv() const noexcept { return waterSceneDepthSrv_.get(); }
 
@@ -5847,6 +5848,262 @@ void testAdditiveFogAttenuationWarp(WarpHarness& harness) {
     }
 }
 
+void testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(WarpHarness& harness) {
+    // Regression test for water vs wading-model depth ordering (PreyZoneCapture pass order):
+    // When waterDepthSnapshotTex captures opaque terrain depth BEFORE OpaqueAndAlphaTest models
+    // (honoring D3D11Renderer::submitWaterBatch's opaque-terrain depth SRV contract), opaque water
+    // cleanly occludes submerged model pixels right up to the exact Z-intersection waterline (even
+    // 1 px below the waterline, inside evaluateWaterShorelineAlpha's 1.90 px shore radius) and
+    // writes water depth so subsequent AlphaBlendOnly models behind the water surface are also
+    // occluded. Conversely, copying depth AFTER opaque models causes evaluateWaterShorelineAlpha
+    // to mistake the emergent model for a terrain shoreline bank, clipping water Pass 1 (no depth
+    // write) and leaking both the submerged opaque model and subsequent AlphaBlendOnly models.
+    const std::uint32_t cx = kWidth / 2u;
+    const pp::Point eye{0.f, 20.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const pp::FogParams noFog{};
+
+    constexpr Rgb8 kBedRgb{90u, 70u, 50u};
+    constexpr Rgb8 kModelRgb{230u, 50u, 40u};
+    constexpr Rgb8 kWaterRgb{30u, 110u, 220u};
+    constexpr Rgb8 kAlphaRgb{40u, 235u, 50u};
+    constexpr std::uint8_t kAlphaByte = 192u;
+    constexpr float kFadeDepth = 2.0f;
+
+    // Horizontal lakebed at y = -12 and water plane at y = 0.
+    // Vertical wading opaque model at z = 100 (waterline projects to py = 153.1):
+    //   py = 152 (z_water = 104.49 > 100.0): emergent model above water
+    //   py = 153 (z_water = 100.39 > 100.0): emergent model immediately above waterline
+    //   py = 154 (z_water =  96.60 < 100.0): submerged model 1 px below waterline
+    //   py = 155 (z_water =  93.09 < 100.0): submerged model 2 px below waterline
+    //   py = 160 (z_water =  78.77 < 100.0): deep submerged model 7 px below waterline
+    const pp::DrawBatch lakebedBatch = makeWorldQuadBatch(
+        std::array<pp::Point, 4>{{
+            {-120.f, -12.f, 25.f},
+            {120.f, -12.f, 25.f},
+            {120.f, -12.f, 250.f},
+            {-120.f, -12.f, 250.f},
+        }},
+        kBedRgb,
+        cam.viewProjection,
+        noFog);
+
+    const pp::DrawBatch waterBatch = makeWorldQuadBatch(
+        std::array<pp::Point, 4>{{
+            {-120.f, 0.f, 25.f},
+            {120.f, 0.f, 25.f},
+            {120.f, 0.f, 250.f},
+            {-120.f, 0.f, 250.f},
+        }},
+        kWaterRgb,
+        cam.viewProjection,
+        noFog);
+
+    const pp::DrawBatch wadingOpaqueModel = makeWorldQuadBatch(
+        std::array<pp::Point, 4>{{
+            {-12.f, -8.f, 100.f},
+            {12.f, -8.f, 100.f},
+            {12.f, 12.f, 100.f},
+            {-12.f, 12.f, 100.f},
+        }},
+        kModelRgb,
+        cam.viewProjection,
+        noFog);
+
+    // AlphaBlendOnly quad at z = 98.5 (strictly behind water z = 96.60 at py = 154, strictly
+    // in front of wadingOpaqueModel z = 100.0 at py = 152 and py = 154).
+    pp::DrawBatch wadingAlphaModel = makeWorldQuadBatch(
+        std::array<pp::Point, 4>{{
+            {-10.f, -6.f, 98.5f},
+            {10.f, -6.f, 98.5f},
+            {10.f, 10.f, 98.5f},
+            {-10.f, 10.f, 98.5f},
+        }},
+        kAlphaRgb,
+        cam.viewProjection,
+        noFog);
+    wadingAlphaModel.state.alpha = pp::AlphaMode::AlphaBlend;
+    wadingAlphaModel.state.depth = pp::DepthMode::ReadOnly;
+    wadingAlphaModel.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+    for (pp::SceneVertex& v : wadingAlphaModel.vertices) {
+        v.alpha = kAlphaByte;
+    }
+
+    // Expected SrcAlpha/InvSrcAlpha blend of kAlphaRgb(alpha=192) over kModelRgb at emergent py=152.
+    Rgb8 expectedEmergentAlphaBlend{};
+    {
+        const float a = static_cast<float>(kAlphaByte) / 255.f;
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const float blended =
+                static_cast<float>(kAlphaRgb[c]) * a + static_cast<float>(kModelRgb[c]) * (1.f - a);
+            expectedEmergentAlphaBlend[c] =
+                static_cast<std::uint8_t>(std::lround(std::clamp(blended, 0.f, 255.f)));
+        }
+    }
+
+    // Caller-owned R32_TYPELESS depth snapshot texture + R32_FLOAT SRV (matching zone_capture.cpp).
+    D3D11_TEXTURE2D_DESC snapDesc{};
+    snapDesc.Width = kWidth;
+    snapDesc.Height = kHeight;
+    snapDesc.MipLevels = 1u;
+    snapDesc.ArraySize = 1u;
+    snapDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+    snapDesc.SampleDesc.Count = 1u;
+    snapDesc.Usage = D3D11_USAGE_DEFAULT;
+    snapDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+
+    ComRef<ID3D11Texture2D> depthSnapshotTex;
+    BR_REQUIRE_HR(harness.device()->CreateTexture2D(&snapDesc, nullptr, depthSnapshotTex.put()),
+                  "CreateTexture2D(waterModelOcclusionDepthSnapshot)");
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC snapSrvDesc{};
+    snapSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+    snapSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    snapSrvDesc.Texture2D.MostDetailedMip = 0u;
+    snapSrvDesc.Texture2D.MipLevels = 1u;
+
+    ComRef<ID3D11ShaderResourceView> depthSnapshotSrv;
+    BR_REQUIRE_HR(harness.device()->CreateShaderResourceView(
+                      depthSnapshotTex.get(), &snapSrvDesc, depthSnapshotSrv.put()),
+                  "CreateShaderResourceView(waterModelOcclusionDepthSnapshot)");
+
+    const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+
+    // Capture reference depths for the model at z = 100 and unobstructed water at py = 154.
+    harness.clear();
+    BR_REQUIRE_HR(harness.submit(baseTarget, lakebedBatch), "water occlusion ref lakebed");
+    BR_REQUIRE_HR(harness.submit(baseTarget, wadingOpaqueModel), "water occlusion ref model");
+    const FrameReadback refModelFrame = harness.readback();
+    BR_REQUIRE(refModelFrame.hasDepth);
+    const float refModelDepth153 = refModelFrame.depthAt(cx, 153u);
+    const float refModelDepth154 = refModelFrame.depthAt(cx, 154u);
+
+    harness.clear();
+    BR_REQUIRE_HR(harness.submit(baseTarget, lakebedBatch), "water occlusion ref water lakebed");
+    harness.context()->CopyResource(depthSnapshotTex.get(), harness.depthTex());
+    BR_REQUIRE_HR(harness.renderer().submitWaterBatch(
+                      baseTarget, waterBatch, harness.whiteSrv(), depthSnapshotSrv.get(), kFadeDepth),
+                  "water occlusion ref water");
+    const FrameReadback refWaterFrame = harness.readback();
+    BR_REQUIRE(refWaterFrame.hasDepth);
+    const float refWaterDepth154 = refWaterFrame.depthAt(cx, 154u);
+    BR_REQUIRE(refWaterDepth154 < refModelDepth154 - 1e-4f);
+
+    // 1. Fixed terrain-only depth snapshot (opaque terrain -> snapshot -> opaque model -> water -> alpha model):
+    //    water cleanly occludes submerged model pixels at py=154/155/160 (both color and depth)
+    //    and blocks submerged AlphaBlendOnly pixels behind water while preserving emergent pixels.
+    {
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(baseTarget, lakebedBatch), "fixed pass lakebed");
+        harness.context()->CopyResource(depthSnapshotTex.get(), harness.depthTex());
+        BR_REQUIRE_HR(harness.submit(baseTarget, wadingOpaqueModel), "fixed pass opaque model");
+        BR_REQUIRE_HR(harness.renderer().submitWaterBatch(
+                          baseTarget, waterBatch, harness.whiteSrv(), depthSnapshotSrv.get(), kFadeDepth),
+                      "fixed pass water");
+
+        const FrameReadback postWater = harness.readback();
+        BR_EXPECT_RGB(postWater.pixel(cx, 152u), kModelRgb, 2,
+                      "fixed pass emergent model py=152 remains visible above water");
+        BR_EXPECT_RGB(postWater.pixel(cx, 153u), kModelRgb, 2,
+                      "fixed pass emergent model py=153 immediately above waterline remains visible");
+        BR_EXPECT_RGB(postWater.pixel(cx, 154u), kWaterRgb, 2,
+                      "fixed pass submerged model py=154 (1 px below waterline) is fully occluded by opaque water");
+        BR_EXPECT_RGB(postWater.pixel(cx, 155u), kWaterRgb, 2,
+                      "fixed pass submerged model py=155 (2 px below waterline) is fully occluded by opaque water");
+        BR_EXPECT_RGB(postWater.pixel(cx, 160u), kWaterRgb, 2,
+                      "fixed pass deep submerged model py=160 is fully occluded by opaque water");
+        if (postWater.hasDepth) {
+            BR_REQUIRE(std::abs(postWater.depthAt(cx, 153u) - refModelDepth153) <= 1e-5f);
+            BR_REQUIRE(std::abs(postWater.depthAt(cx, 154u) - refWaterDepth154) <= 1e-5f);
+            BR_REQUIRE(postWater.depthAt(cx, 154u) < refModelDepth154 - 1e-4f);
+        }
+
+        BR_REQUIRE_HR(harness.submit(baseTarget, wadingAlphaModel), "fixed pass alpha model");
+        const FrameReadback postAlpha = harness.readback();
+        BR_EXPECT_RGB(postAlpha.pixel(cx, 152u), expectedEmergentAlphaBlend, 3,
+                      "fixed pass emergent AlphaBlendOnly py=152 blends cleanly over model above water");
+        BR_EXPECT_RGB(postAlpha.pixel(cx, 154u), kWaterRgb, 2,
+                      "fixed pass submerged AlphaBlendOnly py=154 is occluded by water depth");
+        if (postAlpha.hasDepth) {
+            BR_REQUIRE(std::abs(postAlpha.depthAt(cx, 154u) - refWaterDepth154) <= 1e-5f);
+        }
+    }
+
+    // 2. Non-vacuous contrast control (buggy post-model depth snapshot):
+    //    copying depthTex AFTER opaque model causes evaluateWaterShorelineAlpha to treat py=153 as
+    //    a shoreline bank, clipping water Pass 1 at py=154 (leaving model depth + leaking both the
+    //    submerged opaque model and the subsequent AlphaBlendOnly quad through the water).
+    {
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(baseTarget, lakebedBatch), "buggy control lakebed");
+        BR_REQUIRE_HR(harness.submit(baseTarget, wadingOpaqueModel), "buggy control opaque model");
+        harness.context()->CopyResource(depthSnapshotTex.get(), harness.depthTex());
+        BR_REQUIRE_HR(harness.renderer().submitWaterBatch(
+                          baseTarget, waterBatch, harness.whiteSrv(), depthSnapshotSrv.get(), kFadeDepth),
+                      "buggy control water");
+
+        const FrameReadback postWaterBuggy = harness.readback();
+        const Rgba8 leakySubmerged = postWaterBuggy.pixel(cx, 154u);
+        BR_REQUIRE(static_cast<int>(leakySubmerged[0]) >= static_cast<int>(kWaterRgb[0]) + 40);
+        if (postWaterBuggy.hasDepth) {
+            BR_REQUIRE(std::abs(postWaterBuggy.depthAt(cx, 154u) - refModelDepth154) <= 1e-5f);
+        }
+
+        BR_REQUIRE_HR(harness.submit(baseTarget, wadingAlphaModel), "buggy control alpha model");
+        const FrameReadback postAlphaBuggy = harness.readback();
+        const Rgba8 leakyAlpha = postAlphaBuggy.pixel(cx, 154u);
+        BR_REQUIRE(static_cast<int>(leakyAlpha[1]) >= static_cast<int>(leakySubmerged[1]) + 50);
+    }
+
+    // 3. ProductionD3D11Submitter + mandatory clamped boundary fog (PSBoundaryWaterScene):
+    //    same terrain-only snapshot order occludes submerged opaque and AlphaBlendOnly pixels at py=154.
+    {
+        const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+        pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+        prodTarget.boundaryFog = &policy;
+        prodTarget.cameraXZ = pp::BoundaryPoint2D{eye.x, eye.z};
+        prodTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+        BR_REQUIRE_HR(prodSubmitter.initialize(harness.device(), harness.context()),
+                      "ProductionD3D11Submitter::initialize(water model depth occlusion)");
+
+        harness.clear();
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, lakebedBatch, harness.whiteSrv()),
+                      "prod fixed pass lakebed");
+        harness.context()->CopyResource(depthSnapshotTex.get(), harness.depthTex());
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, wadingOpaqueModel, harness.whiteSrv()),
+                      "prod fixed pass opaque model");
+        BR_REQUIRE_HR(prodSubmitter.submitWaterBatch(
+                          prodTarget, waterBatch, harness.whiteSrv(), depthSnapshotSrv.get(), kFadeDepth),
+                      "prod fixed pass water");
+
+        const FrameReadback prodPostWater = harness.readback();
+        BR_EXPECT_RGB(prodPostWater.pixel(cx, 153u), kModelRgb, 2,
+                      "prod fixed pass emergent model py=153 remains visible above water");
+        BR_EXPECT_RGB(prodPostWater.pixel(cx, 154u), kWaterRgb, 2,
+                      "prod fixed pass submerged opaque model py=154 is fully occluded by water");
+        if (prodPostWater.hasDepth) {
+            BR_REQUIRE(std::abs(prodPostWater.depthAt(cx, 153u) - refModelDepth153) <= 1e-5f);
+            BR_REQUIRE(std::abs(prodPostWater.depthAt(cx, 154u) - refWaterDepth154) <= 1e-5f);
+        }
+
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, wadingAlphaModel, harness.whiteSrv()),
+                      "prod fixed pass alpha model");
+        const FrameReadback prodPostAlpha = harness.readback();
+        BR_EXPECT_RGB(prodPostAlpha.pixel(cx, 152u), expectedEmergentAlphaBlend, 3,
+                      "prod fixed pass emergent AlphaBlendOnly py=152 blends cleanly over model");
+        BR_EXPECT_RGB(prodPostAlpha.pixel(cx, 153u), expectedEmergentAlphaBlend, 3,
+                      "prod fixed pass emergent AlphaBlendOnly py=153 blends cleanly over model");
+        BR_EXPECT_RGB(prodPostAlpha.pixel(cx, 154u), kWaterRgb, 2,
+                      "prod fixed pass submerged AlphaBlendOnly py=154 is occluded by water depth");
+        if (prodPostAlpha.hasDepth) {
+            BR_REQUIRE(std::abs(prodPostAlpha.depthAt(cx, 154u) - refWaterDepth154) <= 1e-5f);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -5878,9 +6135,10 @@ int main() {
         testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(harness);
         testAdditiveBlendAndMaterialRoutingWarp(harness);
         testAdditiveFogAttenuationWarp(harness);
+        testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (24/24 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        std::cout << "BoundaryRenderTests passed (25/25 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

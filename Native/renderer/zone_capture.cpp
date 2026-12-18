@@ -12018,6 +12018,15 @@ int main(int argc, char** argv) {
                         }
                     }
 
+                    if (needWaterDepthSnapshot) {
+                        // Snapshot opaque-terrain depth before placed models (matching
+                        // D3D11Renderer::submitWaterBatch's opaque-terrain depth SRV contract)
+                        // so wading/submerged models are never treated as shoreline banks.
+                        context->CopyResource(
+                            flyDepth.waterDepthSnapshotTex.get(),
+                            flyDepth.depthTex.get());
+                    }
+
                     if (hasOpaqueOrCutoutModels) {
                         frameHr = pp::d3d11::submitPlacedModelPass(
                             renderer,
@@ -12034,9 +12043,6 @@ int main(int argc, char** argv) {
                     }
 
                     if (needWaterDepthSnapshot) {
-                        context->CopyResource(
-                            flyDepth.waterDepthSnapshotTex.get(),
-                            flyDepth.depthTex.get());
                         for (const WaterBatchEntry& entry : waterBatches) {
                             frameHr = renderer.submitWaterBatch(
                                 frameTarget,
@@ -12273,6 +12279,34 @@ int main(int argc, char** argv) {
             }
         }
 
+        ComRef<ID3D11Texture2D> waterDepthSnapshotTex;
+        ComRef<ID3D11ShaderResourceView> waterDepthSnapshotSrv;
+        if (!waterBatches.empty()) {
+            D3D11_TEXTURE2D_DESC waterDepthDesc = depthDesc;
+            waterDepthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            waterDepthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+
+            hr = device->CreateTexture2D(&waterDepthDesc, nullptr, waterDepthSnapshotTex.put());
+            pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotTex),
+                        "failed to create water depth snapshot texture");
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC waterDepthSrvDesc{};
+            waterDepthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            waterDepthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            waterDepthSrvDesc.Texture2D.MostDetailedMip = 0u;
+            waterDepthSrvDesc.Texture2D.MipLevels = 1u;
+
+            hr = device->CreateShaderResourceView(
+                waterDepthSnapshotTex.get(), &waterDepthSrvDesc, waterDepthSnapshotSrv.put());
+            pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotSrv),
+                        "failed to create water depth snapshot SRV");
+
+            // Single opaque-terrain depth snapshot prior to placed models and water
+            // (matching D3D11Renderer::submitWaterBatch's opaque-terrain depth SRV contract)
+            // so wading/submerged models are never treated as shoreline banks.
+            context->CopyResource(waterDepthSnapshotTex.get(), depthTex.get());
+        }
+
         ComRef<ID3D11Texture2D> preModelDepthStaging;
         ComRef<ID3D11Texture2D> postOpaqueModelDepthStaging;
         ComRef<ID3D11Texture2D> preModelColorStaging;
@@ -12336,30 +12370,6 @@ int main(int argc, char** argv) {
         }
 
         if (!waterBatches.empty()) {
-            D3D11_TEXTURE2D_DESC waterDepthDesc = depthDesc;
-            waterDepthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
-            waterDepthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
-
-            ComRef<ID3D11Texture2D> waterDepthSnapshotTex;
-            hr = device->CreateTexture2D(&waterDepthDesc, nullptr, waterDepthSnapshotTex.put());
-            pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotTex),
-                        "failed to create water depth snapshot texture");
-
-            D3D11_SHADER_RESOURCE_VIEW_DESC waterDepthSrvDesc{};
-            waterDepthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
-            waterDepthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-            waterDepthSrvDesc.Texture2D.MostDetailedMip = 0u;
-            waterDepthSrvDesc.Texture2D.MipLevels = 1u;
-
-            ComRef<ID3D11ShaderResourceView> waterDepthSnapshotSrv;
-            hr = device->CreateShaderResourceView(
-                waterDepthSnapshotTex.get(), &waterDepthSrvDesc, waterDepthSnapshotSrv.put());
-            pp::require(SUCCEEDED(hr) && static_cast<bool>(waterDepthSnapshotSrv),
-                        "failed to create water depth snapshot SRV");
-
-            // Single depth snapshot of all opaque terrain and opaque/cutout models prior to water.
-            context->CopyResource(waterDepthSnapshotTex.get(), depthTex.get());
-
             for (const WaterBatchEntry& entry : waterBatches) {
                 ID3D11ShaderResourceView* srv = resolveBatchSrv(entry.batchIndex);
                 hr = renderer.submitWaterBatch(
