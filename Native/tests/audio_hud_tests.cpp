@@ -741,6 +741,7 @@ void runCorpusTests(int argc, char** argv) {
                           showTxt.find("wx=WeatherElementRain") != std::string::npos &&
                           showTxt.find("wx_gain=") != std::string::npos &&
                           showTxt.find("cb_loop=0") != std::string::npos &&
+                          showTxt.find("cb_gain=0.0") != std::string::npos &&
                           emTxt.find("id=camp_rain") != std::string::npos,
                       "corpus formatSoundStatus/formatSoundEmitters include expected fields");
 
@@ -2267,14 +2268,44 @@ void testCallBoxAudioBridge() {
     const VoiceHandle firstLoop = runtime.activeCallBoxLoop();
     check(firstLoop != kInvalidVoice && mixer.isPlaying(firstLoop),
           "activeCallBoxLoop tracks playing loop voice");
+    check(near(runtime.callBoxLoopGain(), kCallBoxLoopBaseGain * 0.5f, 1e-3f),
+          "callBoxLoopGain reflects AreaLimitations soundPct scaling at start");
     check(runtime.stats().dispatchedCallBoxEvents == 3,
           "SoundRuntime counts dispatched callbox events");
+
+    // Changing Sfx bus gain and AreaLimitations live-scales the active callbox loop.
+    snap.areaLimitations.soundPct = 25.0f;
+    runtime.buses().setBusGain(AudioBus::Sfx, 0.5f);
+    runtime.update(snap, 0.016, {}, 0.0f, &mixer);
+    check(near(runtime.callBoxLoopGain(), kCallBoxLoopBaseGain * 0.125f, 1e-3f),
+          "SoundRuntime::update live-scales active callbox loop by Sfx bus * area soundPct");
+    const std::string cbShow = runtime.formatSoundStatus();
+    check(cbShow.find("cb_loop=1") != std::string::npos &&
+              cbShow.find("cb_gain=0.1") != std::string::npos,
+          "SOUND SHOW reports cb_loop=1 and scaled cb_gain");
+    runtime.buses().setBusGain(AudioBus::Sfx, 1.0f);
+    snap.areaLimitations.soundPct = 50.0f;
+
+    // External backend stop clears stale activeCallBoxLoop handle on next update.
+    mixer.stop(firstLoop);
+    runtime.update(snap, 0.016, {}, 0.0f, &mixer);
+    check(runtime.activeCallBoxLoop() == kInvalidVoice && near(runtime.callBoxLoopGain(), 0.0f, 1e-4f),
+          "SoundRuntime::update prunes stale callbox loop handle after external stop");
+
+    // Re-start and confirm LoopStop emits cleanly and terminates the looping voice.
+    check(cb.stopCall(), "callbox bridge stopCall resets state before restart");
+    runtime.dispatchCallBox(cb);
+    check(cb.triggerCall(), "callbox bridge triggerCall restart");
+    res = runtime.dispatchCallBox(cb);
+    const VoiceHandle secondLoop = runtime.activeCallBoxLoop();
+    check(secondLoop != kInvalidVoice && mixer.isPlaying(secondLoop),
+          "activeCallBoxLoop tracks restarted loop voice");
 
     // Calling stopCall() emits LoopStop and terminates the looping voice.
     check(cb.stopCall(), "callbox bridge stopCall");
     res = runtime.dispatchCallBox(cb);
     check(res.empty(), "LoopStop does not append a play result");
-    check(runtime.activeCallBoxLoop() == kInvalidVoice && !mixer.isPlaying(firstLoop),
+    check(runtime.activeCallBoxLoop() == kInvalidVoice && !mixer.isPlaying(secondLoop),
           "LoopStop stops active callbox loop voice");
 
     // Repeated LoopStart without LoopStop replaces the previous loop voice cleanly.
@@ -2291,8 +2322,8 @@ void testCallBoxAudioBridge() {
           "repeated LoopStart stops previous loop voice before starting new one");
     mixer.stop(loopVoice);
 
-    // Status line includes cb_ev counter.
-    check(runtime.formatSoundStatus().find("cb_ev=3") != std::string::npos,
+    // Status line includes cb_ev counter (Switch + LoopStart + Roar + restarted LoopStart + Roar).
+    check(runtime.formatSoundStatus().find("cb_ev=5") != std::string::npos,
           "formatSoundStatus reports cb_ev count");
 
     // Reset stops any active callbox loop and clears stats.
@@ -2507,8 +2538,9 @@ void testSoundRuntimeConsoleAndToggles() {
               msg.find("3dsw=0") != std::string::npos &&
               msg.find("ambi=1") != std::string::npos &&
               msg.find("wx=none") != std::string::npos &&
-              msg.find("cb_loop=0") != std::string::npos,
-          "SOUND SHOW reports snd, 3d, 3dres, 3dsw, ambi, wx, and cb_loop flags");
+              msg.find("cb_loop=0") != std::string::npos &&
+              msg.find("cb_gain=0.0") != std::string::npos,
+          "SOUND SHOW reports snd, 3d, 3dres, 3dsw, ambi, wx, cb_loop, and cb_gain flags");
     check(runtime.executeConsoleCommand("SHOWEMITTER", &msg) &&
               msg.find("camp_wind") != std::string::npos,
           "SHOWEMITTER lists registered emitter");

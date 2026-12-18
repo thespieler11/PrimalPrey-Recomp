@@ -157,6 +157,13 @@ float SoundRuntime::ambientGainScale() const noexcept {
     return areaScale * buses_.effectiveGain(AudioBus::Ambient);
 }
 
+float SoundRuntime::sfxGainScale() const noexcept {
+    const float areaScale = areaLimits_.valid
+        ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
+        : 1.0f;
+    return areaScale * buses_.effectiveGain(AudioBus::Sfx);
+}
+
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
                                               AudioBus bus) const noexcept {
     if (!sound3DEnabled_) {
@@ -218,6 +225,25 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
     // Keep live weather loop scaled by Ambient bus, ducking, and AreaLimitations.
     if (weather_.loopVoice() != kInvalidVoice) {
         weather_.applyLoopGainScale(ambientGainScale(), mixer);
+    }
+
+    // Keep live SDECallBox standby loop scaled by Sfx bus, ducking, and
+    // AreaLimitations, and prune stale handles if the backend stopped it.
+    if (callBoxLoopVoice_ != kInvalidVoice) {
+        if (!backend_.isPlaying(callBoxLoopVoice_)) {
+            callBoxLoopVoice_ = kInvalidVoice;
+            callBoxLoopEffectiveGain_ = 0.0f;
+        } else {
+            callBoxLoopEffectiveGain_ = kCallBoxLoopBaseGain * sfxGainScale();
+            if (mixer) {
+                SpatialSoundParams cbParams{};
+                cbParams.position = listener_.position;
+                cbParams.positional = false;
+                cbParams.baseGain = callBoxLoopEffectiveGain_;
+                cbParams.loop = true;
+                mixer->updateVoiceParams(callBoxLoopVoice_, cbParams);
+            }
+        }
     }
 
     stats_.activeVoices = backend_.activeVoiceCount();
@@ -402,7 +428,8 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0)
        << " wx=" << (weather_.activeElementName().empty() ? "none" : weather_.activeElementName())
        << " wx_gain=" << weather_.effectiveLoopGain()
-       << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0);
+       << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
+       << " cb_gain=" << callBoxLoopGain();
     return ss.str();
 }
 
@@ -663,12 +690,11 @@ std::vector<CuePlayResult> SoundRuntime::dispatchCallBoxEvents(
     if (events.empty() || !soundEnabled_) {
         return {};
     }
-    const float areaScale = areaLimits_.valid
-        ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
-        : 1.0f;
-    const float gainScale = areaScale * buses_.effectiveGain(AudioBus::Sfx);
+    const float gainScale = sfxGainScale();
     auto results = pp::audio::dispatchCallBoxEvents(
         backend_, bank_, cues_, events, listener_, callBoxLoopVoice_, gainScale);
+    callBoxLoopEffectiveGain_ =
+        (callBoxLoopVoice_ != kInvalidVoice) ? (kCallBoxLoopBaseGain * gainScale) : 0.0f;
     for (const auto& res : results) {
         if (res.ok()) {
             ++stats_.dispatchedCallBoxEvents;
@@ -682,6 +708,7 @@ void SoundRuntime::stopCallBoxLoop() noexcept {
     if (callBoxLoopVoice_ != kInvalidVoice) {
         backend_.stop(callBoxLoopVoice_);
         callBoxLoopVoice_ = kInvalidVoice;
+        callBoxLoopEffectiveGain_ = 0.0f;
         stats_.activeVoices = backend_.activeVoiceCount();
     }
 }

@@ -160,6 +160,8 @@ private:
     pp::hud::HudSnapshot previous_{};
 };
 
+inline constexpr float kCallBoxLoopBaseGain = 0.6f;
+
 // Dispatch queued CallBoxAudioEvent entries (Switch / LoopStart / LoopStop / Roar)
 // through an IAudioBackend using cue lookup with AudioBank stem fallback.
 // Tracks the active callbox loop voice handle in `activeLoopVoice` so LoopStop

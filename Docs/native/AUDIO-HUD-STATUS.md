@@ -556,3 +556,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2230` (`Run-AudioHud.ps1 -Action build -Num 2230`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `6.37s` with 0 errors and 0 warnings (`Exit=0`).
 - Filtered CTest `2231` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.27 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.25s).
 - Full CTest `2232` (no filter, 82 tests): `82/82` passed (`100%`, `20.37 sec`, `Exit=0`).
+
+## Implemented (Turn 27)
+
+### 1. Live CallBox Loop Scaling & Stale Handle Pruning (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Shared `kCallBoxLoopBaseGain = 0.6f` between `dispatchCallBoxEvents()` and `SoundRuntime`.
+- Added `SoundRuntime::sfxGainScale()` combining `AreaLimitations::soundPct` (VA `0x005F331C`) with `AudioBusController::effectiveGain(AudioBus::Sfx)` (including ducking), plus `SoundRuntime::callBoxLoopGain()` and `callBoxLoopEffectiveGain_` tracking.
+- In `SoundRuntime::update(..., mixer)`: prunes stale `callBoxLoopVoice_` handles when `!backend_.isPlaying(callBoxLoopVoice_)` and live-updates active callbox loop gain/params on `mixer` with `loop = true`.
+- Reset `callBoxLoopEffectiveGain_` in `SoundRuntime::stopCallBoxLoop()` (and `reset()`).
+- Extended `SoundRuntime::formatSoundStatus()` (`SOUND SHOW`, VA `0x005F07AC`) with `cb_gain=<callBoxLoopGain>` alongside `cb_loop=<0|1>`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Verified `callBoxLoopGain()` at start under `AreaLimitations::soundPct = 50%`, live scaling under `AudioBus::Sfx = 0.5` × `soundPct = 25%` (`0.6 * 0.125 = 0.075`), `SOUND SHOW` reporting `cb_loop=1` / `cb_gain=0.1` (and `cb_gain=0.0` when inactive in both synthetic and corpus tests), and stale handle pruning after an external `mixer.stop(firstLoop)`.
+- Updated `cb_ev=5` assertion to account for the restarted callbox loop test.
+
+## Verification (Turn 27)
+- Build `2236` (`Run-AudioHud.ps1 -Action build -Num 2236`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.81s` with 0 errors and 0 warnings (`Exit=0`). (Earlier build `2234` also succeeded before updating `cb_ev=5`.)
+- Filtered CTest `2237` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.22s).
+- Full CTest `2238` (no filter, 82 tests): `82/82` passed (`100%`, `20.07 sec`, `Exit=0`).

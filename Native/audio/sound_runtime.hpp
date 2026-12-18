@@ -179,6 +179,9 @@ public:
         const std::vector<pp::hud::CallBoxAudioEvent>& events);
     void stopCallBoxLoop() noexcept;
     VoiceHandle activeCallBoxLoop() const noexcept { return callBoxLoopVoice_; }
+    float callBoxLoopGain() const noexcept {
+        return callBoxLoopVoice_ != kInvalidVoice ? callBoxLoopEffectiveGain_ : 0.0f;
+    }
 
     void reset() noexcept;
 
@@ -209,6 +212,7 @@ public:
 
 private:
     float ambientGainScale() const noexcept;
+    float sfxGainScale() const noexcept;
     SpatialSoundParams scaleParams(SpatialSoundParams params,
                                    AudioBus bus = AudioBus::Sfx) const noexcept;
     void updateEmitters(double dtSec,
@@ -227,6 +231,7 @@ private:
     ScheduledSoundQueue scheduler_;
     std::vector<AmbientEmitter> emitters_;
     VoiceHandle callBoxLoopVoice_ = kInvalidVoice;
+    float callBoxLoopEffectiveGain_ = 0.0f;
     ListenerState listener_{};
     pp::hud::AreaLimitations areaLimits_{};
     SoundRuntimeStats stats_{};

@@ -344,7 +344,7 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
                     backend.stop(activeLoopVoice);
                     activeLoopVoice = kInvalidVoice;
                 }
-                SpatialSoundParams params = makeNonPositionalParams(listener.position, 0.6f * clampedScale);
+                SpatialSoundParams params = makeNonPositionalParams(listener.position, kCallBoxLoopBaseGain * clampedScale);
                 params.loop = true;
                 CuePlayResult res = playCueOrStem(
                     backend, bank, cues, ev.stem, AudioCueCategory::Unknown, listener, params);
