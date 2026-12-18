@@ -1,5 +1,6 @@
 #include "core/stex.hpp"
 #include "core/stock_fog.hpp"
+#include "core/zone.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
@@ -222,7 +223,7 @@ void testWaterAndAnimationsSynthetic() {
     check(approx(dino.blendWeight(), 1.0f), "blend finishes after blendInSec");
 
     check(dino.transitionTo(pp::visuals::DinoAnimState::Roar), "Walk -> Roar allowed");
-    dino.step(2.0f);
+    dino.step(4.1f);
     check(dino.completedEventThisStep, "Roar completion raises event");
     check(dino.current == pp::visuals::DinoAnimState::Idle, "Roar returns to Idle");
 
@@ -302,6 +303,53 @@ void testWaterAndAnimationsSynthetic() {
     water.applyWaterFogRgb(skyEval.waterFogRgb);
     check(approx(water.waterFogRgb[0], 10.0f / 255.0f, 1e-3f), "water fog R updated from STX FOG-WaterRGB");
     check(approx(water.waterFogRgb[2], 60.0f / 255.0f, 1e-3f), "water fog B updated from STX FOG-WaterRGB");
+
+    // Multi-slot TOD overlap blending test using buildStockTodFogEntriesFromSlots
+    pp::StockTodSlotSpec dawnSlot{};
+    dawnSlot.slotIndex = 0;
+    dawnSlot.backgroundFile = "dawn.stx";
+    dawnSlot.skyboxStem = "dawn";
+    dawnSlot.startMinute = 300;
+    dawnSlot.endMinute = 480;
+
+    pp::StockTodSlotSpec daySlot{};
+    daySlot.slotIndex = 1;
+    daySlot.backgroundFile = "day.stx";
+    daySlot.skyboxStem = "day";
+    daySlot.startMinute = 420;
+    daySlot.endMinute = 1080;
+
+    const auto dawnFog = pp::parseStexFogTags(
+        pp::StockTagList{
+            {"FOG-ColorRGB", "240 200 180"},
+            {"FOG-WaterRGB", "19 17 35"},
+            {"FOG-RangeNear", "0"},
+            {"FOG-RangeFar", "1500"},
+        },
+        true);
+    const auto dayFog = pp::parseStexFogTags(
+        pp::StockTagList{
+            {"FOG-ColorRGB", "180 240 255"},
+            {"FOG-WaterRGB", "19 17 35"},
+            {"FOG-RangeNear", "250"},
+            {"FOG-RangeFar", "2000"},
+        },
+        true);
+    const auto joined = pp::visuals::buildStockTodFogEntriesFromSlots(
+        {dawnSlot, daySlot},
+        {{"0064-dawn", dawnFog}, {"0074-day", dayFog}});
+    check(joined.size() == 2, "buildStockTodFogEntriesFromSlots matches numbered archive stems");
+
+    const auto overlapEval = pp::visuals::evaluateSkyboxTod(joined, 450); // midpoint of [420, 480]
+    check(overlapEval.hasStockFog, "overlap TOD evaluation configures stock fog");
+    check(overlapEval.stockFog.selection.hasOverlapBlend,
+          "overlap TOD evaluation blends two active slots");
+    check(overlapEval.lighting.clearColor[0] > 180.0f / 255.0f &&
+              overlapEval.lighting.clearColor[0] < 240.0f / 255.0f,
+          "overlap TOD clearColor R blends between dawn and day");
+    check(overlapEval.lighting.clearColor[2] > 180.0f / 255.0f &&
+              overlapEval.lighting.clearColor[2] < 255.0f / 255.0f,
+          "overlap TOD clearColor B blends between dawn and day");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
@@ -356,6 +404,7 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
     std::size_t parsedModels = 0;
     std::size_t totalClips = 0;
     std::size_t totalMatchedDinoStates = 0;
+    std::size_t totalMatchedWeaponStates = 0;
     std::cout << "Corpus SSM clip timings:\n";
     for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
         if (!entry.is_regular_file()) {
@@ -374,11 +423,25 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
             ++parsedModels;
             totalClips += m.clips.size();
             if (!m.clips.empty()) {
+                const std::string stem = entry.path().stem().string();
+                std::string lowStem = stem;
+                for (char& c : lowStem) {
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                }
                 const auto table = pp::visuals::buildDinoClipTableFromModel(m);
                 totalMatchedDinoStates += table.matchedCount;
-                const std::string stem = entry.path().stem().string();
-                if (stem == "t_rex" || stem == "utahraptor" || stem == "triceratops" ||
-                    stem == "gastonia" || stem == "troodon") {
+                const auto wepTable = pp::visuals::buildWeaponClipTableFromModel(m);
+                if (lowStem.size() >= 2 && lowStem[0] == 'v' && lowStem[1] == '_') {
+                    totalMatchedWeaponStates += wepTable.matchedCount;
+                    std::cout << "  " << entry.path().filename().string()
+                              << ": clips=" << m.clips.size()
+                              << " wep_matched=" << wepTable.matchedCount;
+                    for (const auto& c : m.clips) {
+                        std::cout << " [" << c.name << "]";
+                    }
+                    std::cout << "\n";
+                } else if (lowStem == "t_rex" || lowStem == "utahraptor" || lowStem == "triceratops" ||
+                           lowStem == "gastonia" || lowStem == "troodon") {
                     std::cout << "  " << entry.path().filename().string()
                               << ": clips=" << m.clips.size()
                               << " matched=" << table.matchedCount;
@@ -401,12 +464,16 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
     check(parsedModels > 0, "parsed at least one corpus .ssm model");
     check(totalClips > 0, "extracted at least one .ssm clip from corpus");
     check(totalMatchedDinoStates > 0, "matched at least one DinoAnimState from corpus .ssm");
+    check(totalMatchedWeaponStates >= 20, "matched stock v_*.ssm weapon states from corpus");
     std::cout << "  total_ssm=" << parsedModels << " total_clips=" << totalClips
-              << " total_matched_dino_states=" << totalMatchedDinoStates << "\n";
+              << " total_matched_dino_states=" << totalMatchedDinoStates
+              << " total_matched_weapon_states=" << totalMatchedWeaponStates << "\n";
 }
 
-void testCorpusSkyStx(const std::filesystem::path& textureRoot) {
+void testCorpusSkyStx(const std::filesystem::path& textureRoot,
+                      const std::filesystem::path& zoneRoot) {
     std::size_t skyTopCount = 0;
+    std::vector<std::pair<std::string, pp::StockSkyboxFogData>> skyboxFogByStem;
     std::vector<pp::StockTodFogEntry> entries;
     std::cout << "Corpus skybox STX FOG-* tags:\n";
     for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
@@ -426,6 +493,7 @@ void testCorpusSkyStx(const std::filesystem::path& textureRoot) {
             pp::StexTexture tex(r);
             const auto fog = pp::parseStexFogTags(tex, true);
             ++skyTopCount;
+            const std::string stem = name.substr(0, name.size() - 8);
             std::cout << "  " << name
                       << ": hasFog=" << (fog.hasFog ? 1 : 0)
                       << " color=(" << static_cast<int>(fog.colorRgb[0]) << ","
@@ -439,25 +507,68 @@ void testCorpusSkyStx(const std::filesystem::path& textureRoot) {
                           << static_cast<int>((*fog.waterRgb)[2]) << ")";
             }
             std::cout << "\n";
-            if (fog.hasFog && entries.empty()) {
-                pp::StockTodFogEntry tod{};
-                tod.slot.slotIndex = 0;
-                tod.slot.backgroundFile = name;
-                tod.slot.skyboxStem = name.substr(0, name.size() - 8);
-                tod.slot.startMinute = 0;
-                tod.slot.endMinute = 1440;
-                tod.fog = fog;
-                entries.push_back(std::move(tod));
+            if (fog.hasFog) {
+                skyboxFogByStem.emplace_back(stem, fog);
+                if (entries.empty()) {
+                    pp::StockTodFogEntry tod{};
+                    tod.slot.slotIndex = 0;
+                    tod.slot.backgroundFile = name;
+                    tod.slot.skyboxStem = stem;
+                    tod.slot.startMinute = 0;
+                    tod.slot.endMinute = 1440;
+                    tod.fog = fog;
+                    entries.push_back(std::move(tod));
+                }
             }
         } catch (const std::exception& ex) {
             std::cerr << "WARN: failed to parse skybox STX " << name << ": " << ex.what() << "\n";
         }
     }
-    check(skyTopCount > 0, "found at least one *_top.stx skybox texture");
-    check(!entries.empty(), "at least one skybox *_top.stx contains full FOG-* tags");
+    check(skyTopCount == 8, "found all 8 stock *_top.stx skybox textures");
+    check(skyboxFogByStem.size() == 8, "all 8 stock skybox *_top.stx textures contain full FOG-* tags");
     if (!entries.empty()) {
         const auto eval = pp::visuals::evaluateSkyboxTod(entries, 720);
         check(eval.hasStockFog, "evaluateSkyboxTod succeeds on real corpus skybox STX");
+    }
+
+    if (!zoneRoot.empty()) {
+        std::size_t zonesWithTod = 0;
+        std::cout << "Corpus zone TOD slots:\n";
+        for (const auto& entry : std::filesystem::directory_iterator(zoneRoot)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            std::string ext = entry.path().extension().string();
+            for (char& c : ext) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (ext != ".zon") {
+                continue;
+            }
+            try {
+                pp::Reader zr(entry.path());
+                const pp::Zone zone(zr);
+                const auto slots = pp::parseZoneTodSlots(zone);
+                if (slots.empty()) {
+                    continue;
+                }
+                const auto joined = pp::visuals::buildStockTodFogEntriesFromSlots(slots, skyboxFogByStem);
+                std::cout << "  " << entry.path().filename().string()
+                          << ": slots=" << slots.size()
+                          << " matched_stx=" << joined.size() << "\n";
+                if (!joined.empty()) {
+                    ++zonesWithTod;
+                    for (std::int32_t m = 0; m < pp::kStockMinutesPerDay; m += 180) {
+                        const auto ev = pp::visuals::evaluateSkyboxTod(joined, m);
+                        check(ev.hasStockFog, "zone TOD evaluation succeeds across 24h cycle");
+                    }
+                }
+            } catch (const std::exception& ex) {
+                std::cerr << "WARN: failed to parse zone " << entry.path().filename().string()
+                          << ": " << ex.what() << "\n";
+            }
+        }
+        check(zonesWithTod > 0, "at least one corpus zone has matched MapBackground TOD slots");
     }
 }
 
@@ -467,6 +578,7 @@ int main(int argc, char** argv) {
     std::filesystem::path sssRoot;
     std::filesystem::path modelRoot;
     std::filesystem::path textureRoot;
+    std::filesystem::path zoneRoot;
     bool corpusMode = false;
 
     for (int i = 1; i + 1 < argc; ++i) {
@@ -480,6 +592,9 @@ int main(int argc, char** argv) {
         } else if (arg == "--textures") {
             textureRoot = argv[++i];
             corpusMode = true;
+        } else if (arg == "--zones") {
+            zoneRoot = argv[++i];
+            corpusMode = true;
         }
     }
 
@@ -491,7 +606,7 @@ int main(int argc, char** argv) {
             testCorpusModels(modelRoot);
         }
         if (!textureRoot.empty()) {
-            testCorpusSkyStx(textureRoot);
+            testCorpusSkyStx(textureRoot, zoneRoot);
         }
     } else {
         testWindAndWeatherSynthetic();

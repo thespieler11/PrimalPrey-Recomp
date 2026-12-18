@@ -14,6 +14,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -37,10 +38,19 @@ namespace pp::visuals {
 //   - 0x004F587C..0x004F58B9: default Cluster 5 FOGCOLOR RGB scale = 1.0f
 //   - 0x005C5240: f64 21600.0 (6h * 3600s sunrise offset, xref 0x0050C588)
 //   - 0x005C5238: f64 4.6296296e-05 (1.0 / 21600.0, xref 0x0050C594, 0x0050C5D4)
+//   - 0x005C4928: f64 1609.344 (meters per mile, SWeather::vtable[1] xref 0x004D7DDC)
+//   - 0x005C4930: f64 3600.0 (seconds per hour, SWeather::vtable[1] xref 0x004D7DD6)
+//   - 0x005C1B88: f64 0.4 (SWeather::CheckSpecial threshold, xref 0x004D6F7C)
+//   - 0x005C1F9C: f32 4.0 (SWeatherElement::vtable[24] scale, xref 0x004D98CD)
 //   - 0x005C49D0: f64 1000.0 (SWeatherElement::vtable[24] xref 0x004D9CCA)
+//   - 0x006021B4: "Load Celestial Object(%d): Type %d; Time %d; File %s"
 //   - Corpus scripts: weather.sss, todite.sss, alpha.sss, bark.sss, branches.sss, no_fog.sss
 
-inline constexpr float kMphToMps = 0.44704f; // SI exact conversion: 1 mph = 0.44704 m/s
+inline constexpr double kStockWeatherMilesToMeters = 1609.344; // 0x005C4928 (SWeather::vtable[1])
+inline constexpr double kStockWeatherSecondsPerHour = 3600.0;  // 0x005C4930 (SWeather::vtable[1])
+inline constexpr double kStockWeatherCheckSpecialThreshold = 0.4; // 0x005C1B88 (SWeather::CheckSpecial)
+inline constexpr float kStockWeatherElementMinScale = 4.0f;    // 0x005C1F9C (SWeatherElement::vtable[24])
+inline constexpr float kMphToMps = static_cast<float>(kStockWeatherMilesToMeters / kStockWeatherSecondsPerHour); // exact 0.44704 m/s
 inline constexpr float kDegToRadF = 0.017453292519943295f;
 inline constexpr float kPiF = 3.14159265358979323846f;
 inline constexpr float kTwoPiF = 6.28318530717958647692f;
@@ -642,6 +652,40 @@ inline SkyboxTodEvaluationResult evaluateSkyboxTod(
     out.waterFogRgb = out.stockFog.primaryWaterRgb;
     out.lighting = evaluateTimeOfDayLightingFromStockFog(wrappedMin, out.stockFog, weather, todGate);
     return out;
+}
+
+// Joins parsed zone MapBackground%02d TOD slots with loaded skybox *_top.stx FOG-* data
+// by case-insensitive skybox stem (matching e.g. "0074-day_top.stx" or "day_top.stx" to "day.stx").
+inline std::vector<StockTodFogEntry> buildStockTodFogEntriesFromSlots(
+    const std::vector<StockTodSlotSpec>& slots,
+    const std::vector<std::pair<std::string, StockSkyboxFogData>>& skyboxFogByStem) {
+    std::vector<StockTodFogEntry> entries;
+    entries.reserve(slots.size());
+    for (const auto& slot : slots) {
+        const std::string wantStem = detail::toLowerAscii(slot.skyboxStem);
+        const StockSkyboxFogData* matchedFog = nullptr;
+        for (const auto& [stem, fog] : skyboxFogByStem) {
+            const std::string candidate = detail::toLowerAscii(stem);
+            if (candidate == wantStem) {
+                matchedFog = &fog;
+                break;
+            }
+            // Also accept numbered archive exports like "0074-day" matching zone stem "day".
+            if (candidate.size() > wantStem.size() + 1 &&
+                candidate.compare(candidate.size() - wantStem.size(), wantStem.size(), wantStem) == 0 &&
+                candidate[candidate.size() - wantStem.size() - 1] == '-') {
+                matchedFog = &fog;
+                break;
+            }
+        }
+        if (matchedFog) {
+            StockTodFogEntry entry{};
+            entry.slot = slot;
+            entry.fog = *matchedFog;
+            entries.push_back(std::move(entry));
+        }
+    }
+    return entries;
 }
 
 // ---------------------------------------------------------------------------

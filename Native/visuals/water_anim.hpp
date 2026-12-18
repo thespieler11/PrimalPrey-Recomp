@@ -61,7 +61,9 @@ struct WaterSurfaceState {
     float shorelineFoamWidthRaw = 0.5f; // PLACEHOLDER: pending original binary parity
     float windScrollScale = 0.04f;      // PLACEHOLDER: pending original binary parity
     float reflectivity = 0.45f;         // PLACEHOLDER: pending original binary parity
-    std::array<float, 3> waterFogRgb{0.08f, 0.22f, 0.28f}; // PLACEHOLDER: pending original binary parity
+    // Default FOG-WaterRGB from stock dawn/day/night skybox *_top.stx tags (19, 17, 35);
+    // dusk/dusk2 override to (240, 213, 188) via applyWaterFogRgb().
+    std::array<float, 3> waterFogRgb{19.0f / 255.0f, 17.0f / 255.0f, 35.0f / 255.0f};
 
     void step(const WindState& wind, float precipitation, float dtSec) noexcept {
         const float dt = std::max(0.0f, dtSec);
@@ -201,16 +203,18 @@ inline constexpr std::size_t dinoAnimStateIndex(DinoAnimState state) noexcept {
 }
 
 constexpr DinoAnimClipSpec defaultDinoClipSpec(DinoAnimState state) noexcept {
+    // Durations grounded in corpus .ssm medians (gastonia, triceratops, troodon, t_rex, utahraptor).
+    // Blend-in durations remain placeholders pending original binary parity.
     switch (state) {
-        case DinoAnimState::Idle:    return {2.0f, 0.20f, true};
-        case DinoAnimState::Walk:    return {1.2f, 0.15f, true};
-        case DinoAnimState::Run:     return {0.7f, 0.12f, true};
-        case DinoAnimState::Roar:    return {1.8f, 0.15f, false};
-        case DinoAnimState::Attack:  return {0.9f, 0.10f, false};
-        case DinoAnimState::Hurt:    return {0.5f, 0.08f, false};
-        case DinoAnimState::Stunned: return {2.5f, 0.15f, true};
-        case DinoAnimState::Sleep:   return {3.0f, 0.35f, true};
-        case DinoAnimState::Death:   return {1.6f, 0.10f, false};
+        case DinoAnimState::Idle:    return {3.00f, 0.20f, true};
+        case DinoAnimState::Walk:    return {1.76f, 0.15f, true};
+        case DinoAnimState::Run:     return {0.88f, 0.12f, true};
+        case DinoAnimState::Roar:    return {4.00f, 0.15f, false};
+        case DinoAnimState::Attack:  return {1.65f, 0.10f, false};
+        case DinoAnimState::Hurt:    return {0.50f, 0.08f, false}; // PLACEHOLDER: pending original binary parity
+        case DinoAnimState::Stunned: return {3.00f, 0.15f, true};
+        case DinoAnimState::Sleep:   return {3.00f, 0.35f, true};  // PLACEHOLDER: pending original binary parity
+        case DinoAnimState::Death:   return {2.80f, 0.10f, false};
     }
     return {1.0f, 0.15f, true};
 }
@@ -475,19 +479,27 @@ namespace detail {
 
 inline std::optional<WeaponAnimState> classifyWeaponClipName(std::string_view rawName) {
     const std::string low = toLowerAscii(rawName);
-    if (low.find("open2load") != std::string::npos || low.find("open_to_load") != std::string::npos) {
+    if (low.find("open2load") != std::string::npos ||
+        low.find("open_to_load") != std::string::npos ||
+        low.find("reload_lower") != std::string::npos) {
         return WeaponAnimState::Open2Load;
     }
-    if (low.find("load2open") != std::string::npos || low.find("load_to_open") != std::string::npos) {
+    if (low.find("load2open") != std::string::npos ||
+        low.find("load_to_open") != std::string::npos ||
+        low.find("reload_raise") != std::string::npos) {
         return WeaponAnimState::Load2Open;
     }
     if (low.find("load") != std::string::npos || low.find("reload") != std::string::npos) {
         return WeaponAnimState::Load;
     }
-    if (low.find("fire") != std::string::npos || low.find("shoot") != std::string::npos) {
+    if (low.find("fire") != std::string::npos ||
+        low.find("shoot") != std::string::npos ||
+        low == "use") {
         return WeaponAnimState::Fire;
     }
-    if (low.find("idle") != std::string::npos || low.find("stand") != std::string::npos) {
+    if (low.find("idle") != std::string::npos ||
+        low.find("stand") != std::string::npos ||
+        low == "ready") {
         return WeaponAnimState::Idle;
     }
     return std::nullopt;
