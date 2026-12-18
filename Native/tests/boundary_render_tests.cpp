@@ -41,6 +41,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -7789,8 +7790,35 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
     };
 
     pp::d3d11::D3D11Renderer freshRenderer;
+    static_assert(std::is_same_v<decltype(freshRenderer.uploadNanoseconds()), std::uint64_t>,
+                  "D3D11Renderer::uploadNanoseconds must return uint64_t");
+    static_assert(std::is_same_v<decltype(freshRenderer.uploadBytes()), std::uint64_t>,
+                  "D3D11Renderer::uploadBytes must return uint64_t");
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
     BR_REQUIRE_HR(freshRenderer.initialize(harness.device(), harness.context()),
                   "D3D11Renderer::initialize(dynamic buffer growth/shrink reuse)");
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
+    freshRenderer.setUploadTiming(false);
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
+
+    struct TimedReadback {
+        FrameReadback frame;
+        std::uint64_t nanoseconds = 0u;
+    };
+    auto measureReadback = [&]() -> TimedReadback {
+        const auto start = std::chrono::steady_clock::now();
+        FrameReadback frame = harness.readback();
+        const auto end = std::chrono::steady_clock::now();
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+        return TimedReadback{
+            std::move(frame),
+            (elapsed > 0) ? static_cast<std::uint64_t>(elapsed) : 0u,
+        };
+    };
 
     std::vector<ComRef<ID3D11Buffer>> retainedVbs;
     std::vector<ComRef<ID3D11Buffer>> retainedIbs;
@@ -7908,6 +7936,14 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
     std::size_t exactFitVbReplacements = 0u;
     std::size_t exactFitIbReplacements = 0u;
 
+    std::uint64_t expectedGrowUploadBytes = 0u;
+    std::uint64_t expectedShrinkUploadBytes = 0u;
+    std::uint64_t prevUploadNs = 0u;
+
+    freshRenderer.setUploadTiming(true);
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
+
     auto submitAndObserve = [&](std::size_t quadCount,
                                 const std::array<pp::SceneVertex, 4u>& quadTemplate,
                                 bool isShrinkPhase,
@@ -7933,6 +7969,20 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
 
         harness.clear();
         BR_REQUIRE_HR(freshRenderer.submitBatch(target, batch, harness.whiteSrv()), label);
+
+        const std::uint64_t drawUploadBytes =
+            static_cast<std::uint64_t>(requiredVbBytes) +
+            static_cast<std::uint64_t>(requiredIbBytes);
+        if (isShrinkPhase) {
+            expectedShrinkUploadBytes += drawUploadBytes;
+        } else {
+            expectedGrowUploadBytes += drawUploadBytes;
+        }
+        const std::uint64_t observedUploadBytes = freshRenderer.uploadBytes();
+        const std::uint64_t observedUploadNs = freshRenderer.uploadNanoseconds();
+        BR_REQUIRE(observedUploadBytes == expectedGrowUploadBytes + expectedShrinkUploadBytes);
+        BR_REQUIRE(observedUploadNs >= prevUploadNs);
+        prevUploadNs = observedUploadNs;
 
         ComRef<ID3D11Buffer> boundVb;
         UINT vbStride = 0u;
@@ -8023,6 +8073,10 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
     const ID3D11Buffer* const peakIb = activeIb;
     const UINT peakVbBytes = activeVbBytes;
     const UINT peakIbBytes = activeIbBytes;
+    const std::uint64_t growUploadBytes = freshRenderer.uploadBytes();
+    const std::uint64_t growUploadNs = freshRenderer.uploadNanoseconds();
+    BR_REQUIRE(growUploadBytes == expectedGrowUploadBytes);
+    BR_REQUIRE(growUploadBytes > 0u);
 
     for (std::size_t shrinkQuads : kShrinkQuadCounts) {
         submitAndObserve(shrinkQuads, shrinkQuadTemplate, true,
@@ -8030,10 +8084,21 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
         BR_REQUIRE(activeVb == peakVb && activeIb == peakIb);
     }
 
-    const FrameReadback shrunkFrame = harness.readback();
-    BR_EXPECT_RGB(shrunkFrame.pixel(196u, 196u), kAltGeomRgb, 1,
+    const std::uint64_t growShrinkUploadBytes = freshRenderer.uploadBytes();
+    const std::uint64_t growShrinkUploadNs = freshRenderer.uploadNanoseconds();
+    BR_REQUIRE(growShrinkUploadBytes == expectedGrowUploadBytes + expectedShrinkUploadBytes);
+    BR_REQUIRE(growShrinkUploadBytes > growUploadBytes);
+    BR_REQUIRE(growShrinkUploadNs >= growUploadNs);
+    const std::uint64_t shrinkUploadBytes = growShrinkUploadBytes - growUploadBytes;
+    const std::uint64_t shrinkUploadNs = growShrinkUploadNs - growUploadNs;
+    BR_REQUIRE(shrinkUploadBytes == expectedShrinkUploadBytes);
+
+    const TimedReadback shrunkReadback = measureReadback();
+    BR_REQUIRE(freshRenderer.uploadBytes() == growShrinkUploadBytes);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == growShrinkUploadNs);
+    BR_EXPECT_RGB(shrunkReadback.frame.pixel(196u, 196u), kAltGeomRgb, 1,
                   "Shrunk draw renders active quad on reused dynamic buffers");
-    BR_EXPECT_RGB(shrunkFrame.pixel(36u, 36u), kClearRgb, 1,
+    BR_EXPECT_RGB(shrunkReadback.frame.pixel(36u, 36u), kClearRgb, 1,
                   "Shrunk draw clears prior growing-phase footprint");
 
     std::cout << "DynamicBufferGrowthReuse: growDraws=" << kGrowDrawCount
@@ -8050,6 +8115,15 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
               << ", exactFitBaseline=" << exactFitIbReplacements
               << " replacements/" << exactFitIbAllocations << " allocs"
               << ", peakBytes=" << peakIbBytes << ")\n"
+              << "DynamicBufferGrowthReuseUpload: growDraws=" << kGrowDrawCount
+              << " shrinkDraws=" << kShrinkQuadCounts.size()
+              << " growUploadBytes=" << growUploadBytes
+              << " growUploadNs=" << growUploadNs
+              << " shrinkUploadBytes=" << shrinkUploadBytes
+              << " shrinkUploadNs=" << shrinkUploadNs
+              << " totalUploadBytes=" << growShrinkUploadBytes
+              << " totalUploadNs=" << growShrinkUploadNs
+              << " readbackNs=" << shrunkReadback.nanoseconds << '\n'
               << std::flush;
 
     BR_REQUIRE(exactFitVbAllocations == kGrowDrawCount && exactFitIbAllocations == kGrowDrawCount);
@@ -8069,6 +8143,197 @@ void testDynamicBufferGrowthAndShrinkReuse(WarpHarness& harness) {
     BR_REQUIRE(shrinkVbReplacements == 0u && shrinkIbReplacements == 0u);
     BR_REQUIRE(shrinkVbReuses == kShrinkQuadCounts.size() &&
                shrinkIbReuses == kShrinkQuadCounts.size());
+
+    // Verify setUploadTiming(true) resets non-zero counters while staying enabled, and
+    // setUploadTiming(false) resets counters and suppresses accumulation on subsequent draws.
+    populateQuads(1u, shrinkQuadTemplate);
+    const std::uint64_t singleQuadUploadBytes =
+        static_cast<std::uint64_t>(batch.vertices.size() * sizeof(pp::SceneVertex)) +
+        static_cast<std::uint64_t>(batch.indices.size() * sizeof(std::uint32_t));
+    BR_REQUIRE(singleQuadUploadBytes > 0u);
+
+    freshRenderer.setUploadTiming(true);
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
+    harness.clear();
+    BR_REQUIRE_HR(freshRenderer.submitBatch(target, batch, harness.whiteSrv()),
+                  "submit(dynamic buffer upload timing reset while enabled)");
+    BR_REQUIRE(freshRenderer.uploadBytes() == singleQuadUploadBytes);
+
+    freshRenderer.setUploadTiming(false);
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
+    harness.clear();
+    BR_REQUIRE_HR(freshRenderer.submitBatch(target, batch, harness.whiteSrv()),
+                  "submit(dynamic buffer upload timing disabled after reset)");
+    BR_REQUIRE(freshRenderer.uploadBytes() == 0u);
+    BR_REQUIRE(freshRenderer.uploadNanoseconds() == 0u);
+
+    // Separate warmed mixed-size sequence: pre-warm a dedicated D3D11Renderer to peak size
+    // while upload timing is default-disabled, then measure steady-state mixed-size CPU
+    // uploads with zero VB/IB replacements separately from readback.
+    {
+        iaGuard.unbind();
+
+        pp::d3d11::D3D11Renderer warmedRenderer;
+        BR_REQUIRE(warmedRenderer.uploadBytes() == 0u);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == 0u);
+        BR_REQUIRE_HR(warmedRenderer.initialize(harness.device(), harness.context()),
+                      "D3D11Renderer::initialize(dynamic buffer warmed mixed size)");
+        BR_REQUIRE(warmedRenderer.uploadBytes() == 0u);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == 0u);
+
+        constexpr std::size_t kWarmupQuadCount = 1024u;
+        constexpr std::array<std::size_t, 24u> kMixedQuadCounts{{
+            1u, 1024u, 4u, 512u, 16u, 768u, 64u, 256u,
+            2u, 1024u, 128u, 8u, 384u, 32u, 896u, 3u,
+            512u, 12u, 1024u, 48u, 192u, 6u, 640u, 1u,
+        }};
+
+        populateQuads(kWarmupQuadCount, growQuadTemplate);
+        const std::size_t warmupVbBytes = batch.vertices.size() * sizeof(pp::SceneVertex);
+        const std::size_t warmupIbBytes = batch.indices.size() * sizeof(std::uint32_t);
+        harness.clear();
+        BR_REQUIRE_HR(warmedRenderer.submitBatch(target, batch, harness.whiteSrv()),
+                      "submit(dynamic buffer warmed mixed-size warmup)");
+        BR_REQUIRE(warmedRenderer.uploadBytes() == 0u);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == 0u);
+
+        ComRef<ID3D11Buffer> warmedVb;
+        UINT warmedVbStride = 0u;
+        UINT warmedVbOffset = 0u;
+        harness.context()->IAGetVertexBuffers(0u, 1u, warmedVb.put(), &warmedVbStride, &warmedVbOffset);
+        BR_REQUIRE(warmedVb.get() != nullptr);
+        BR_REQUIRE(warmedVbStride == static_cast<UINT>(sizeof(pp::SceneVertex)));
+        BR_REQUIRE(warmedVbOffset == 0u);
+        D3D11_BUFFER_DESC warmedVbDesc{};
+        warmedVb->GetDesc(&warmedVbDesc);
+        BR_REQUIRE(warmedVbDesc.Usage == D3D11_USAGE_DYNAMIC);
+        BR_REQUIRE((warmedVbDesc.BindFlags & D3D11_BIND_VERTEX_BUFFER) != 0u);
+        BR_REQUIRE(static_cast<std::size_t>(warmedVbDesc.ByteWidth) >= warmupVbBytes);
+
+        ComRef<ID3D11Buffer> warmedIb;
+        DXGI_FORMAT warmedIbFormat = DXGI_FORMAT_UNKNOWN;
+        UINT warmedIbOffset = 0u;
+        harness.context()->IAGetIndexBuffer(warmedIb.put(), &warmedIbFormat, &warmedIbOffset);
+        BR_REQUIRE(warmedIb.get() != nullptr);
+        BR_REQUIRE(warmedIbFormat == DXGI_FORMAT_R32_UINT);
+        BR_REQUIRE(warmedIbOffset == 0u);
+        D3D11_BUFFER_DESC warmedIbDesc{};
+        warmedIb->GetDesc(&warmedIbDesc);
+        BR_REQUIRE(warmedIbDesc.Usage == D3D11_USAGE_DYNAMIC);
+        BR_REQUIRE((warmedIbDesc.BindFlags & D3D11_BIND_INDEX_BUFFER) != 0u);
+        BR_REQUIRE(static_cast<std::size_t>(warmedIbDesc.ByteWidth) >= warmupIbBytes);
+
+        warmedRenderer.setUploadTiming(true);
+        BR_REQUIRE(warmedRenderer.uploadBytes() == 0u);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == 0u);
+
+        std::uint64_t expectedMixedUploadBytes = 0u;
+        std::uint64_t prevMixedUploadNs = 0u;
+        std::size_t mixedVbReplacements = 0u;
+        std::size_t mixedIbReplacements = 0u;
+        std::size_t mixedVbReuses = 0u;
+        std::size_t mixedIbReuses = 0u;
+
+        for (std::size_t i = 0u; i < kMixedQuadCounts.size(); ++i) {
+            const std::size_t quadCount = kMixedQuadCounts[i];
+            BR_REQUIRE(quadCount <= kWarmupQuadCount);
+            const bool isFinalDraw = (i + 1u == kMixedQuadCounts.size());
+            populateQuads(quadCount, isFinalDraw ? shrinkQuadTemplate : growQuadTemplate);
+            const std::size_t requiredVbBytes = batch.vertices.size() * sizeof(pp::SceneVertex);
+            const std::size_t requiredIbBytes = batch.indices.size() * sizeof(std::uint32_t);
+
+            harness.clear();
+            BR_REQUIRE_HR(warmedRenderer.submitBatch(target, batch, harness.whiteSrv()),
+                          "submit(dynamic buffer warmed mixed size)");
+
+            expectedMixedUploadBytes +=
+                static_cast<std::uint64_t>(requiredVbBytes) +
+                static_cast<std::uint64_t>(requiredIbBytes);
+            const std::uint64_t observedMixedBytes = warmedRenderer.uploadBytes();
+            const std::uint64_t observedMixedNs = warmedRenderer.uploadNanoseconds();
+            BR_REQUIRE(observedMixedBytes == expectedMixedUploadBytes);
+            BR_REQUIRE(observedMixedNs >= prevMixedUploadNs);
+            prevMixedUploadNs = observedMixedNs;
+
+            ComRef<ID3D11Buffer> boundVb;
+            UINT vbStride = 0u;
+            UINT vbOffset = 0u;
+            harness.context()->IAGetVertexBuffers(0u, 1u, boundVb.put(), &vbStride, &vbOffset);
+            BR_REQUIRE(boundVb.get() != nullptr);
+            BR_REQUIRE(vbStride == static_cast<UINT>(sizeof(pp::SceneVertex)));
+            BR_REQUIRE(vbOffset == 0u);
+            D3D11_BUFFER_DESC vbDesc{};
+            boundVb->GetDesc(&vbDesc);
+            BR_REQUIRE(vbDesc.Usage == D3D11_USAGE_DYNAMIC);
+            BR_REQUIRE((vbDesc.BindFlags & D3D11_BIND_VERTEX_BUFFER) != 0u);
+            BR_REQUIRE(static_cast<std::size_t>(vbDesc.ByteWidth) >= requiredVbBytes);
+            if (boundVb.get() == warmedVb.get()) {
+                BR_REQUIRE(vbDesc.ByteWidth == warmedVbDesc.ByteWidth);
+                ++mixedVbReuses;
+            } else {
+                ++mixedVbReplacements;
+            }
+
+            ComRef<ID3D11Buffer> boundIb;
+            DXGI_FORMAT ibFormat = DXGI_FORMAT_UNKNOWN;
+            UINT ibOffset = 0u;
+            harness.context()->IAGetIndexBuffer(boundIb.put(), &ibFormat, &ibOffset);
+            BR_REQUIRE(boundIb.get() != nullptr);
+            BR_REQUIRE(ibFormat == DXGI_FORMAT_R32_UINT);
+            BR_REQUIRE(ibOffset == 0u);
+            D3D11_BUFFER_DESC ibDesc{};
+            boundIb->GetDesc(&ibDesc);
+            BR_REQUIRE(ibDesc.Usage == D3D11_USAGE_DYNAMIC);
+            BR_REQUIRE((ibDesc.BindFlags & D3D11_BIND_INDEX_BUFFER) != 0u);
+            BR_REQUIRE(static_cast<std::size_t>(ibDesc.ByteWidth) >= requiredIbBytes);
+            if (boundIb.get() == warmedIb.get()) {
+                BR_REQUIRE(ibDesc.ByteWidth == warmedIbDesc.ByteWidth);
+                ++mixedIbReuses;
+            } else {
+                ++mixedIbReplacements;
+            }
+        }
+
+        const std::uint64_t mixedUploadBytes = warmedRenderer.uploadBytes();
+        const std::uint64_t mixedUploadNs = warmedRenderer.uploadNanoseconds();
+        BR_REQUIRE(mixedUploadBytes == expectedMixedUploadBytes);
+        BR_REQUIRE(mixedUploadBytes > 0u);
+        BR_REQUIRE(mixedVbReplacements == 0u && mixedIbReplacements == 0u);
+        BR_REQUIRE(mixedVbReuses == kMixedQuadCounts.size() &&
+                   mixedIbReuses == kMixedQuadCounts.size());
+
+        const TimedReadback mixedReadback = measureReadback();
+        BR_REQUIRE(warmedRenderer.uploadBytes() == mixedUploadBytes);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == mixedUploadNs);
+        BR_EXPECT_RGB(mixedReadback.frame.pixel(196u, 196u), kAltGeomRgb, 1,
+                      "Warmed mixed-size final draw renders active quad on reused buffers");
+        BR_EXPECT_RGB(mixedReadback.frame.pixel(36u, 36u), kClearRgb, 1,
+                      "Warmed mixed-size final draw clears prior mixed-size footprint");
+
+        std::cout << "DynamicBufferWarmedMixedSize: draws=" << kMixedQuadCounts.size()
+                  << " warmupQuads=" << kWarmupQuadCount
+                  << " vbReplacements=" << mixedVbReplacements
+                  << " (reuses=" << mixedVbReuses
+                  << ", peakBytes=" << warmedVbDesc.ByteWidth << ")"
+                  << " ibReplacements=" << mixedIbReplacements
+                  << " (reuses=" << mixedIbReuses
+                  << ", peakBytes=" << warmedIbDesc.ByteWidth << ")"
+                  << " totalUploadBytes=" << mixedUploadBytes
+                  << " totalUploadNs=" << mixedUploadNs
+                  << " readbackNs=" << mixedReadback.nanoseconds << '\n'
+                  << std::flush;
+
+        warmedRenderer.setUploadTiming(false);
+        BR_REQUIRE(warmedRenderer.uploadBytes() == 0u);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == 0u);
+        harness.clear();
+        BR_REQUIRE_HR(warmedRenderer.submitBatch(target, batch, harness.whiteSrv()),
+                      "submit(dynamic buffer warmed mixed-size disabled after sequence)");
+        BR_REQUIRE(warmedRenderer.uploadBytes() == 0u);
+        BR_REQUIRE(warmedRenderer.uploadNanoseconds() == 0u);
+    }
 }
 
 } // namespace

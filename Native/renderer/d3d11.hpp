@@ -236,6 +236,13 @@ public:
     D3D_FEATURE_LEVEL featureLevel() const noexcept { return featureLevel_; }
     const std::string& lastError() const noexcept { return lastError_; }
 
+    // Opt-in CPU timing and byte accounting for successful dynamic vertex/index buffer
+    // uploads (Map through memcpy and Unmap, excluding allocation and readback).
+    // Disabled by default with zero clock reads. Calling setUploadTiming resets both counters.
+    void setUploadTiming(bool enabled) noexcept;
+    std::uint64_t uploadNanoseconds() const noexcept { return uploadNanoseconds_; }
+    std::uint64_t uploadBytes() const noexcept { return uploadBytes_; }
+
     // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
     // Rejects invalid batches, unbound textures, invalid/contradictory blend modes, or missing
     // required surfaces before upload. For non-commutative standard alpha-blended placed models
@@ -306,7 +313,8 @@ private:
                                 UINT bindFlags) noexcept;
     HRESULT uploadDynamicBuffer(ID3D11Buffer* buffer,
                                 const void* data,
-                                std::size_t byteCount) noexcept;
+                                std::size_t byteCount,
+                                bool recordUploadTiming = false) noexcept;
     HRESULT ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexcept;
     HRESULT prepareSortedTransparentModelIndices(
         const DrawBatch& batch,
@@ -343,6 +351,9 @@ private:
     std::size_t vertexCapacityBytes_ = 0u;
     std::size_t indexCapacityBytes_ = 0u;
     std::size_t boundaryEdgeCapacity_ = 0u;
+    bool uploadTimingEnabled_ = false;
+    std::uint64_t uploadNanoseconds_ = 0u;
+    std::uint64_t uploadBytes_ = 0u;
     std::vector<TransparentTriangleSortEntry> transparentTriangleScratch_;
     std::vector<std::uint32_t> sortedIndicesScratch_;
 

@@ -2,8 +2,10 @@
 #include "renderer/scene_shaders.hpp"
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -621,12 +623,20 @@ std::size_t computeDynamicBufferTargetBytes(std::size_t requiredBytes) noexcept 
 
 } // namespace
 
+void D3D11Renderer::setUploadTiming(bool enabled) noexcept {
+    uploadTimingEnabled_ = enabled;
+    uploadNanoseconds_ = 0u;
+    uploadBytes_ = 0u;
+}
+
 void D3D11Renderer::reset() noexcept {
     initialized_ = false;
     featureLevel_ = D3D_FEATURE_LEVEL_9_1;
     vertexCapacityBytes_ = 0u;
     indexCapacityBytes_ = 0u;
     boundaryEdgeCapacity_ = 0u;
+    uploadNanoseconds_ = 0u;
+    uploadBytes_ = 0u;
     sortedIndicesScratch_.clear();
     transparentTriangleScratch_.clear();
     for (auto& state : rasterizerStates_) state.reset();
@@ -1040,12 +1050,18 @@ HRESULT D3D11Renderer::ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
 
 HRESULT D3D11Renderer::uploadDynamicBuffer(ID3D11Buffer* buffer,
                                            const void* data,
-                                           std::size_t byteCount) noexcept {
+                                           std::size_t byteCount,
+                                           bool recordUploadTiming) noexcept {
     if (!context_) {
         return E_UNEXPECTED;
     }
     if (!buffer || !data || byteCount == 0u) {
         return E_INVALIDARG;
+    }
+    const bool timeUpload = recordUploadTiming && uploadTimingEnabled_;
+    std::chrono::steady_clock::time_point startTime{};
+    if (timeUpload) {
+        startTime = std::chrono::steady_clock::now();
     }
     D3D11_MAPPED_SUBRESOURCE mapped{};
     const HRESULT hr = context_->Map(buffer, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
@@ -1058,6 +1074,22 @@ HRESULT D3D11Renderer::uploadDynamicBuffer(ID3D11Buffer* buffer,
     }
     std::memcpy(mapped.pData, data, byteCount);
     context_->Unmap(buffer, 0u);
+    if (timeUpload) {
+        const auto endTime = std::chrono::steady_clock::now();
+        const auto elapsed =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(endTime - startTime);
+        constexpr std::uint64_t kMaxU64 = (std::numeric_limits<std::uint64_t>::max)();
+        if (elapsed.count() > 0) {
+            const auto deltaNs = static_cast<std::uint64_t>(elapsed.count());
+            uploadNanoseconds_ = (deltaNs > kMaxU64 - uploadNanoseconds_)
+                                     ? kMaxU64
+                                     : (uploadNanoseconds_ + deltaNs);
+        }
+        const auto deltaBytes = static_cast<std::uint64_t>(byteCount);
+        uploadBytes_ = (deltaBytes > kMaxU64 - uploadBytes_)
+                           ? kMaxU64
+                           : (uploadBytes_ + deltaBytes);
+    }
     return S_OK;
 }
 
@@ -1301,11 +1333,11 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
             return hr;
         }
     }
-    hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes);
+    hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
     if (FAILED(hr)) {
         return hr;
     }
-    hr = uploadDynamicBuffer(indexBuffer_.get(), uploadIndicesPtr, indexBytes);
+    hr = uploadDynamicBuffer(indexBuffer_.get(), uploadIndicesPtr, indexBytes, true);
     if (FAILED(hr)) {
         return hr;
     }
@@ -1523,11 +1555,11 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
             return hr;
         }
     }
-    hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes);
+    hr = uploadDynamicBuffer(vertexBuffer_.get(), batch.vertices.data(), vertexBytes, true);
     if (FAILED(hr)) {
         return hr;
     }
-    hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes);
+    hr = uploadDynamicBuffer(indexBuffer_.get(), batch.indices.data(), indexBytes, true);
     if (FAILED(hr)) {
         return hr;
     }
@@ -2047,11 +2079,11 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         if (FAILED(hr)) {
             return hr;
         }
-        hr = uploadDynamicBuffer(vertexBuffer_.get(), skyVertices.data(), vertexBytes);
+        hr = uploadDynamicBuffer(vertexBuffer_.get(), skyVertices.data(), vertexBytes, true);
         if (FAILED(hr)) {
             return hr;
         }
-        hr = uploadDynamicBuffer(indexBuffer_.get(), skyIndices.data(), indexBytes);
+        hr = uploadDynamicBuffer(indexBuffer_.get(), skyIndices.data(), indexBytes, true);
         if (FAILED(hr)) {
             return hr;
         }
