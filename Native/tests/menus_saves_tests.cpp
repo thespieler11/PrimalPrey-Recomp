@@ -5876,6 +5876,149 @@ void testMultiWeaponLoadoutSlots() {
                 "mw: legacy single-weapon save backfills equippedWeaponIds");
 }
 
+void testLoadoutStoreDispatchActions() {
+    using namespace pp::ui;
+
+    CareerCatalog catalog;
+    ContractEntry c;
+    c.objectName = "Mission11";
+    c.displayName = "Dispatch Hunt";
+    c.mapName = "cretaceous13.zon";
+    c.requiredBaseEpisode = 1;
+    c.requiredSubEpisode = 1;
+    c.rewardCredits = 250;
+    catalog.contracts.push_back(c);
+
+    auto makeWeapon = [](const char* id, const char* name) {
+        StoreItem item;
+        item.kind = StoreItem::Kind::Weapon;
+        item.id = id;
+        item.displayName = name;
+        item.price = 100;
+        item.baseEpisode = 1;
+        item.subEpisode = 1;
+        return item;
+    };
+    auto makeEquip = [](const char* id, const char* name) {
+        StoreItem item;
+        item.kind = StoreItem::Kind::Equipment;
+        item.id = id;
+        item.displayName = name;
+        item.price = 50;
+        item.baseEpisode = 1;
+        item.subEpisode = 1;
+        return item;
+    };
+    catalog.weapons.push_back(makeWeapon("TranqPistol", "Tranq Pistol"));
+    catalog.weapons.push_back(makeWeapon("Rifle308", ".308 Rifle"));
+    catalog.weapons.push_back(makeWeapon("Shotgun", "Shotgun"));
+    catalog.equipment.push_back(makeEquip("Binoculars", "Binoculars"));
+    catalog.equipment.push_back(makeEquip("CoverScent", "Cover Scent"));
+    catalog.equipment.push_back(makeEquip("CallBox", "Call Box"));
+    catalog.equipment.push_back(makeEquip("Radar", "Radar"));
+
+    ScopedTempDir tmp("loadout_dispatch");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    const pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.createHunter("DispatchHunter").ok, "ld: createHunter");
+    pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "ld: to ContractSelect");
+
+    // Loadout dispatch shortcuts must not fire outside LoadoutStore.
+    const auto offScreenRes = ctrl.dispatchAction("buy_weapon", "TranqPistol");
+    pp::require(!offScreenRes.ok &&
+                    offScreenRes.error.find("unknown action") != std::string::npos,
+                "ld: buy_weapon rejected outside LoadoutStore");
+
+    pp::require(ctrl.selectContract("Mission11").ok, "ld: select Mission11");
+    pp::require(ctrl.flow().transitionTo(ScreenId::LoadoutStore).ok, "ld: to LoadoutStore");
+
+    // Buy weapons and verify single trace entry per action (no double-recording).
+    const std::size_t beforeBuyW1 = trace.entries().size();
+    pp::require(ctrl.dispatchAction("buy_weapon", "TranqPistol").ok, "ld: buy TranqPistol");
+    pp::require(trace.entries().size() == beforeBuyW1 + 1u &&
+                    trace.entries().back().actionId == "purchase_item" &&
+                    trace.entries().back().ok,
+                "ld: buy_weapon records single purchase_item trace");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "TranqPistol",
+                "ld: buy_weapon auto-equips first weapon");
+
+    pp::require(ctrl.dispatchAction("buy_weapon", "Rifle308").ok, "ld: buy Rifle308");
+    pp::require(ctrl.dispatchAction("buy_weapon", "Shotgun").ok, "ld: buy Shotgun");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "Shotgun",
+                "ld: buy_weapon auto-equips latest purchased weapon into primary slot");
+    pp::require(ctrl.dispatchAction("unequip_weapon_slot", "Shotgun").ok,
+                "ld: unequip auto-equipped Shotgun before slot test");
+
+    // Equip weapon slots via dispatchAction.
+    const std::size_t beforeSlot1 = trace.entries().size();
+    pp::require(ctrl.dispatchAction("equip_weapon_slot", "TranqPistol").ok, "ld: equip slot TranqPistol");
+    pp::require(trace.entries().size() == beforeSlot1 + 1u &&
+                    trace.entries().back().actionId == "equip_weapon_slot",
+                "ld: equip_weapon_slot records single trace");
+    pp::require(ctrl.dispatchAction("equip_weapon_slot", "Rifle308").ok, "ld: equip slot Rifle308");
+
+    const auto wCapRes = ctrl.dispatchAction("equip_weapon_slot", "Shotgun");
+    pp::require(!wCapRes.ok && wCapRes.error == "cannot equip more than 2 weapons",
+                "ld: 3rd weapon rejected via dispatchAction");
+    pp::require(ctrl.lastStatusMessage() == wCapRes.error, "ld: status synced on weapon cap error");
+
+    // Swap primary weapon via equip_weapon.
+    const std::size_t beforeSwap = trace.entries().size();
+    pp::require(ctrl.dispatchAction("equip_weapon", "Rifle308").ok, "ld: swap primary via dispatch");
+    pp::require(trace.entries().size() == beforeSwap + 1u &&
+                    trace.entries().back().actionId == "equip_weapon",
+                "ld: equip_weapon records single trace");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "Rifle308" &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds.size() == 2u &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds[1] == "TranqPistol",
+                "ld: swap keeps both slots ordered");
+
+    // Unequip primary via unequip_weapon_slot promotes secondary.
+    const std::size_t beforeUnequipW = trace.entries().size();
+    pp::require(ctrl.dispatchAction("unequip_weapon_slot", "Rifle308").ok, "ld: unequip primary");
+    pp::require(trace.entries().size() == beforeUnequipW + 1u &&
+                    trace.entries().back().actionId == "unequip_weapon_slot",
+                "ld: unequip_weapon_slot records single trace");
+    pp::require(ctrl.flow().activeProfile()->equippedWeaponId == "TranqPistol" &&
+                    ctrl.flow().activeProfile()->equippedWeaponIds.size() == 1u,
+                "ld: unequip_weapon_slot promotes secondary");
+
+    // Buy equipment (first 3 auto-equip; 4th is owned but blocked from auto-equip at cap).
+    pp::require(ctrl.dispatchAction("buy_equipment", "Binoculars").ok, "ld: buy Binoculars");
+    pp::require(ctrl.dispatchAction("buy_equipment", "CoverScent").ok, "ld: buy CoverScent");
+    pp::require(ctrl.dispatchAction("buy_equipment", "CallBox").ok, "ld: buy CallBox");
+    pp::require(ctrl.dispatchAction("buy_equipment", "Radar").ok, "ld: buy Radar");
+    pp::require(ctrl.flow().activeProfile()->equippedEquipmentIds.size() == kMaxLoadoutEquipment &&
+                    ctrl.flow().activeProfile()->equippedEquipmentIds.count("Radar") == 0u,
+                "ld: buy_equipment auto-equips up to cap of 3");
+
+    const auto eCapRes = ctrl.dispatchAction("equip_equipment", "Radar");
+    pp::require(!eCapRes.ok && eCapRes.error == "cannot equip more than 3 equipment items",
+                "ld: 4th equipment rejected via dispatchAction");
+    pp::require(ctrl.lastStatusMessage() == eCapRes.error, "ld: status synced on equip cap error");
+
+    const std::size_t beforeUnequipEq = trace.entries().size();
+    pp::require(ctrl.dispatchAction("unequip_equipment", "CoverScent").ok, "ld: unequip CoverScent");
+    pp::require(trace.entries().size() == beforeUnequipEq + 1u &&
+                    trace.entries().back().actionId == "unequip_equipment",
+                "ld: unequip_equipment records single trace");
+    pp::require(ctrl.dispatchAction("equip_equipment", "Radar").ok, "ld: equip Radar after unequip");
+
+    // Persistence round-trip confirms dispatched mutations were saved.
+    const auto reloaded = pp::profile::loadProfileState(store, "DispatchHunter");
+    pp::require(reloaded.has_value() &&
+                    reloaded->equippedWeaponId == "TranqPistol" &&
+                    reloaded->equippedWeaponIds.size() == 1u &&
+                    reloaded->equippedEquipmentIds.size() == 3u &&
+                    reloaded->equippedEquipmentIds.count("Radar") == 1u &&
+                    reloaded->equippedEquipmentIds.count("CoverScent") == 0u,
+                "ld: dispatched loadout mutations persisted");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -5938,6 +6081,7 @@ int main(int argc, char** argv) {
         testViewModelAssetKeyWiringAndLastMissionController();
         testLoadoutEquipmentCapEnforcement();
         testMultiWeaponLoadoutSlots();
+        testLoadoutStoreDispatchActions();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

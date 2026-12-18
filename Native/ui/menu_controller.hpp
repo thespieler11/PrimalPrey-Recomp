@@ -504,6 +504,29 @@ public:
         if (actionId == "select_contract" && cur == ScreenId::ContractSelect) {
             return selectContract(payload);
         }
+        if (cur == ScreenId::LoadoutStore) {
+            if (actionId == "buy_weapon") {
+                return purchaseItemAndSave(StoreItem::Kind::Weapon, payload);
+            }
+            if (actionId == "buy_equipment") {
+                return purchaseItemAndSave(StoreItem::Kind::Equipment, payload);
+            }
+            if (actionId == "equip_weapon") {
+                return equipWeaponAndSave(payload);
+            }
+            if (actionId == "equip_weapon_slot") {
+                return equipWeaponSlotAndSave(payload, true);
+            }
+            if (actionId == "unequip_weapon_slot") {
+                return equipWeaponSlotAndSave(payload, false);
+            }
+            if (actionId == "equip_equipment") {
+                return equipEquipmentAndSave(payload, true);
+            }
+            if (actionId == "unequip_equipment") {
+                return equipEquipmentAndSave(payload, false);
+            }
+        }
         if (actionId == "briefing" && (cur == ScreenId::ContractSelect || cur == ScreenId::LoadoutStore)) {
             return finish(flow_.enterHuntBriefing());
         }
