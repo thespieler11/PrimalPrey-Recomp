@@ -930,6 +930,7 @@ struct DinosaurSpec {
     DinosaurStatRange size{};
     DinosaurStatRange weight{};
     DinosaurStatRange hitPoints{};
+    DinosaurStatRange tranqPoints{};         // Full 8-slot TranqPoints stat string from Dinosaurs.sss
     std::array<std::string, 3> skinGroups{};   // SkinGroup00..02 (note: base Dinosaur typo SkinGroup03 is ignored)
     std::array<std::string, 3> femaleSkins{};  // FemaleSkin00..02
     std::array<std::string, 3> corpseSkins{};  // CorpseSkin00..02
@@ -1091,6 +1092,9 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
         }
         if (const auto it = obj.fieldsLower.find("hitpoints"); it != obj.fieldsLower.end()) {
             spec.hitPoints = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("tranqpoints"); it != obj.fieldsLower.end()) {
+            spec.tranqPoints = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
         }
 
         constexpr std::array<const char*, 3> kSkinGroupKeys = {

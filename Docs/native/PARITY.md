@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`TranqPoints` data parity — direct Helium smoke turn)
+- **Replaced placeholder:** `Native/renderer/field_runtime.hpp` `makeDefaultSpeciesTuning` previously set `t.sleepThreshold = t.maxHealth` instead of reading `Dinosaurs.sss` `TranqPoints`.
+- **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`, key `TranqPoints`, 8-slot `DyFMn:DyFMx:DyMMn:DyMMx:NtFMn:NtFMx:NtMMn:NtMMx`):**
+  - `Dinosaur` (line `88`): `01000:02000:01000:02000:01000:02000:01000:02000` (vs `HitPoints` line `87`: `01000:02000:...`)
+  - `Gastonia` (line `388`): `00350:00450:00350:00450:00350:00450:00350:00450` (vs `HitPoints` line `387`: `00350:00750:00400:00750:...`)
+  - `Styracosaurus` (line `454`): `00400:00500:00450:00500:00400:00500:00450:00500` (vs `HitPoints` line `453`: `00900:01250:01000:01350:...`)
+  - `Triceratops` (line `527`): `00700:00800:00750:00850:00700:00800:00750:00850` (vs `HitPoints` line `526`: `01200:01700:01300:01800:...`)
+  - `Iguanodon` (line `591`): `00500:00600:00550:00650:00500:00600:00550:00650` (vs `HitPoints` line `590`: `00900:01200:01000:01300:...`)
+  - `Lambeosaurus` (line `647`): `00800:01000:00900:01050:00800:01000:00900:01050` (vs `HitPoints` line `646`: `01000:01500:01200:01700:...`)
+  - `Quetzalcoatlus` (line `714`): `00250:00350:00300:00400:00250:00350:00300:00400` (vs `HitPoints` line `713`: `00350:00600:00400:00700:...`)
+  - `Utahraptor` (line `775`): `00250:00350:00300:00400:00250:00350:00300:00400` (vs `HitPoints` line `774`: `00700:01000:00750:01100:...`)
+  - `Troodon` (line `849`): `00200:00300:00250:00350:00200:00300:00250:00350` (vs `HitPoints` line `848`: `00060:00080:00075:00100:...`)
+  - `TRex` (line `925`): `00800:00900:00900:01000:00800:00900:00900:01000` (vs `HitPoints` line `924`: `01500:02000:01700:02200:...`)
+- **Code changes:** `Native/core/hunt.hpp` (`DinosaurSpec::tranqPoints` parsed from `tranqpoints`), `Native/renderer/field_runtime.hpp` (`makeDefaultSpeciesTuning` interpolates `spec->tranqPoints` when present and valid, falling back to `maxHp` otherwise), `Native/tests/field_runtime_tests.cpp` (synthetic check for `Troodon`, `TRex`, and fallback).
+- **Still pending in `makeDefaultSpeciesTuning`:** speeds (`WalkSpeed`/`RunSpeed`), turn rates, `DamageRange`, perception ranges, AI timers, and `PrimalPrey.exe` tranq buildup/delay (`StunDelayTime`) parity. Also note `original-1.0.0.1.bin` read access was denied inside the sandbox this turn; data-only derivation from `Dinosaurs.sss` was used.
+
 ## 2026-12-18 (`2609`–`2610`) Verification & Parallel Synthetic Animated-Triangle/WARP Render Jobs: `x64 Release` `77/77` Excluding `installed_assets` (`boundary_render_synthetic` `39/39`; HARDWARE, REAL ACTORS & PARITY NOT VERIFIED; usage `94` to `94`)
 - **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2609` (exit `0`), `Run.ps1 -Arch x64 -Action test -Num 2610` (`77/77` excluding `installed_assets`). `boundary_render_synthetic` `39/39`; `2610-x64-test.out` lines `1316-1319` synthetic diagnostic WARP pixels `561`/`867`/`1156` at `0`/`0.5`/`1s`, centroid Y `167.33`/`144.51`/`121.84`, exact color and depth rewind. No PNGs.
 - **Parallel `gemini-helium-medium` jobs:** `122558` (shared `animated_triangle.hpp` and `field_runtime_tests.cpp`) and `122601` (`boundary_render_tests.cpp`).

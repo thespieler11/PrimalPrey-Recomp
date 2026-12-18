@@ -756,16 +756,24 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     t.eyeHeight = dfr::safeNarrowF(dfr::maxVal(0.4, static_cast<double>(t.halfExtents.y) * 1.4));
 
     double maxHp = dfr::maxVal(1.0, dfr::sanitizeNonNegativeD(policy.defaultMaxHealth));
+    double sleepThreshold = maxHp;
+    const int clampedHour = (timeOfDayHour < 0) ? 0 : (timeOfDayHour > 23 ? 23 : timeOfDayHour);
+    const float rf = (std::isfinite(spawn.randFactor) && spawn.randFactor >= 0.0f && spawn.randFactor <= 1.0f)
+                         ? spawn.randFactor
+                         : 0.5f;
     if (policy.scaleHealthFromDinosaurScript && spec != nullptr && spec->hitPoints.valid) {
-        const int clampedHour = (timeOfDayHour < 0) ? 0 : (timeOfDayHour > 23 ? 23 : timeOfDayHour);
-        const float rf = (std::isfinite(spawn.randFactor) && spawn.randFactor >= 0.0f && spawn.randFactor <= 1.0f)
-                             ? spawn.randFactor
-                             : 0.5f;
         const float interpHp = spec->hitPoints.interpolate(clampedHour, spawn.sex, rf);
         if (std::isfinite(interpHp) && interpHp > 0.0f) maxHp = static_cast<double>(interpHp);
+        sleepThreshold = maxHp;
+    }
+    // Derived from Dinosaurs.sss TranqPoints (8-slot day/night, female/male min:max range).
+    // Falls back to maxHp only when TranqPoints is absent/invalid in the script or policy disabled.
+    if (policy.scaleHealthFromDinosaurScript && spec != nullptr && spec->tranqPoints.valid) {
+        const float interpTranq = spec->tranqPoints.interpolate(clampedHour, spawn.sex, rf);
+        if (std::isfinite(interpTranq) && interpTranq > 0.0f) sleepThreshold = static_cast<double>(interpTranq);
     }
     t.maxHealth = dfr::safeNarrowF(maxHp);
-    t.sleepThreshold = t.maxHealth;
+    t.sleepThreshold = dfr::safeNarrowF(sleepThreshold);
 
     const bool isPredator = (spec != nullptr) ? spec->isCarnivore : dfr::isDefaultPredatorSpecies(spawn.species);
     t.canFlee = true;

@@ -751,6 +751,58 @@ OBJECT Utahraptor:Dinosaur
     FR_REQUIRE(lethalSum.objectiveCredited && lethalSum.usedWalkVantage &&
                lethalSum.finalStatus == pp::MissionStatus::Succeeded);
 
+    // Verify Dinosaurs.sss TranqPoints populates sleepThreshold separately from HitPoints,
+    // and falls back to maxHealth when TranqPoints is absent.
+    {
+        const pp::DinosaurScript tranqScript = pp::parseDinosaurScript(R"(OBJECT Dinosaur
+{
+    set HitPoints 1000:2000:1000:2000:1000:2000:1000:2000
+}
+OBJECT Troodon:Dinosaur
+{
+    set Carnivore true
+    set HitPoints 60:80:75:100:60:80:75:100
+    set TranqPoints 200:300:250:350:200:300:250:350
+}
+OBJECT TRex:Dinosaur
+{
+    set Carnivore true
+    set HitPoints 1500:2000:1700:2200:1500:2000:1700:2200
+    set TranqPoints 800:900:900:1000:800:900:900:1000
+}
+OBJECT NoTranq:Dinosaur
+{
+    set Carnivore false
+    set HitPoints 400:600:400:600:400:600:400:600
+}
+)");
+        const pp::DinosaurSpec* tro = tranqScript.findSpecies(pp::DinosaurSpecies::Troodon);
+        const pp::DinosaurSpec* rex = tranqScript.findSpecies(pp::DinosaurSpecies::TRex);
+        const pp::DinosaurSpec* fallback = tranqScript.findByName("NoTranq");
+        FR_REQUIRE(tro != nullptr && tro->tranqPoints.valid);
+        FR_REQUIRE(rex != nullptr && rex->tranqPoints.valid);
+        FR_REQUIRE(fallback != nullptr && !fallback->tranqPoints.valid);
+
+        pp::HuntDinosaurSpawn s{};
+        s.species = pp::DinosaurSpecies::Troodon;
+        s.sex = pp::DinosaurSex::Female;
+        s.randFactor = 0.0f;
+        const pp::WildlifeSpeciesTuning tTro = pp::makeDefaultSpeciesTuning(s, tro, nullptr, 12);
+        FR_REQUIRE_NEAR(tTro.maxHealth, 60.0, 1e-4);
+        FR_REQUIRE_NEAR(tTro.sleepThreshold, 200.0, 1e-4);
+
+        s.species = pp::DinosaurSpecies::TRex;
+        s.sex = pp::DinosaurSex::Male;
+        s.randFactor = 1.0f;
+        const pp::WildlifeSpeciesTuning tRex = pp::makeDefaultSpeciesTuning(s, rex, nullptr, 12);
+        FR_REQUIRE_NEAR(tRex.maxHealth, 2200.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.sleepThreshold, 1000.0, 1e-4);
+
+        const pp::WildlifeSpeciesTuning tFb = pp::makeDefaultSpeciesTuning(s, fallback, nullptr, 12);
+        FR_REQUIRE_NEAR(tFb.maxHealth, 600.0, 1e-4);
+        FR_REQUIRE_NEAR(tFb.sleepThreshold, 600.0, 1e-4);
+    }
+
     const pp::HuntSpawnResult tranqHunt =
         pp::spawnHuntDinosaurs(missions, dinos, map, "MissionSynthTranq", 0x24681357u);
     const auto tranqSum = verifyFieldRuntimeMission(
