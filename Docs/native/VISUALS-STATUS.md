@@ -45,13 +45,16 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 6. Flora wave-bob spatial phase seed (`0.73f`) and wind-sway gain (`0.015f`) in `evaluateAndSubmitFloraInstance`.
 
 ## Verification
-- Build `4064`: `Exit=0`, `Elapsed=3.58s` (`PreyVisualParityTests` built cleanly).
-- Full CTest `4065`: **81/81 passed (100%)** in `19.81s` (including both `visual_parity_synthetic` and `visual_parity_corpus`).
-- Added multi-frame flora soak checks in `testVisualSoakSequenceSynthetic` (240 frames) and `testCorpusVisualSoak` (144 frames per matched `.zon` zone) over `stepAndSubmitSceneWithFlora` verifying bit-identical `VisualSequenceDigest` across runs, divergence on weather/wind changes and vs. zero-flora soak, bounded floating wave bob advancing across frames, zero wave bob on dry/terrestrial flora, wind sway response, LOD culling, Water-pass routing, pass ordering, and transition stats.
-- Previous flora unit/step checks (`4061`/`4062`) remain active and passing for `stepAndSubmitSceneWithFlora`, `waveBobOffsetRaw` / `effectiveRenderYRaw()`, `windSwayOffset`, and `computeSubmissionDigest` sensitivity.
-- Previous corpus checks (`4058`/`4059`, `4054`/`4055`, `4013`) remain active and passing: `total_ssm=113 total_clips=240 total_matched_dino_states=61 total_matched_weapon_states=64`; 8/8 `*_top.stx` skyboxes; 5/5 TOD slots matched on `cretaceous13.zon`, `cretaceous24.zon`, `trophy_gallery.ZON`.
+- Build `4072`: `Exit=0`, `Elapsed=3.57s` (`PreyVisualParityTests` built cleanly).
+- Filtered `visual_parity` run `4073`: **2/2 passed** in `0.12s`.
+- Full CTest `4074`: **81/81 passed (100%)** in `20.55s` (including both `visual_parity_synthetic` and `visual_parity_corpus`).
+- Added mid-soak weather regime-switch & `AnimPlaybackBridge` event-log determinism tests (`testWeatherRegimeSwitchAndAnimEventsSynthetic`, 160 frames across `Clear` -> `Rain` -> `Snow` -> `Clear`; `testCorpusWeatherRegimeSwitch`, 144 frames on `cretaceous13.zon` with real `weather.sss` Rain/Snow specs, `t_rex.SSM`, `v_rifle.SSM`, and stock material scripts). Verified bit-identical `VisualSequenceDigest` across runs, divergence on Rain/Snow order swap, animation triggers, and lightning flash toggle, wet/dry/flash-decay invariants, eligible thunder cues, monotonic bit-identical `AnimEvent` logs (dino `Roar`/`Attack`/`Death` and weapon `Open2Load`/`Load`/`Load2Open`), and clean `reset()` replay.
+- Expanded `testCorpusModels` to audit all **9** dinosaur `.ssm` models and report unmapped clips (`total_ssm=113 total_clips=240 total_matched_dino_states=61 total_matched_weapon_states=64`):
+  - Ground dinosaurs all carry an unmapped `dead=0.1s/1k` resting pose; herbivores (`gastonia`, `iguanadon`, `lambeosaurus`, `triceratops`) carry unmapped `graze` clips (`3.3s`–`4.5s`); `utahraptor.ssm` carries `hump=2.45s/49k`; `quetzalcoatlus.SSM` carries unmapped `fly=1s`, `glide=2s`, `fall=1.5s`, `dead=0.1s`.
+  - No corpus dinosaur `.ssm` contains a `Sleep` clip; only `quetzalcoatlus.SSM` matches `Animhurt` (`1.6s/16k`).
+- Previous flora soak and unit checks (`4064`/`4065`, `4061`/`4062`) remain active and passing.
 
 ## Next Steps
 1. Disassemble cloud plane, skybox, and lightning render/update routines in the original binary (outside `_local_disasm/disasm_gameplay.txt`) to replace remaining placeholder altitude, scroll, and decay constants.
-2. Audit `DinoAnimState` blend-in durations and `Hurt`/`Sleep` fallback timings against any remaining dinosaur `.ssm` clips or disassembly references.
-3. Add a targeted corpus/synthetic test verifying `VisualDrawSubmission` digest stability and `AnimPlaybackBridge` event-log determinism when switching between `Rain`, `Snow`, and clear-weather regimes mid-soak.
+2. Reconcile `defaultDinoClipSpec(DinoAnimState::Hurt)` (`0.50s` placeholder vs. `quetzalcoatlus.SSM` `1.6s/16k`) and optionally classify `dead` (resting corpse), `graze`, and pterosaur `fly`/`glide`/`fall` clip names without breaking existing 61-state matching.
+3. Extract or disassemble original binary animation blend-in timings (if any) to replace the remaining `DinoAnimClipSpec::blendInSec` placeholders.

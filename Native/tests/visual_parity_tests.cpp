@@ -863,7 +863,9 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
                     }
                     std::cout << "\n";
                 } else if (lowStem == "t_rex" || lowStem == "utahraptor" || lowStem == "triceratops" ||
-                           lowStem == "gastonia" || lowStem == "troodon") {
+                           lowStem == "gastonia" || lowStem == "troodon" ||
+                           lowStem == "iguanadon" || lowStem == "lambeosaurus" ||
+                           lowStem == "quetzalcoatlus" || lowStem == "styrachosaurus") {
                     std::cout << "  " << entry.path().filename().string()
                               << ": clips=" << m.clips.size()
                               << " matched=" << table.matchedCount;
@@ -873,6 +875,21 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
                             std::cout << " " << pp::visuals::dinoAnimKey(st)
                                       << "=" << table.specs[i].durationSec << "s"
                                       << "(" << table.specs[i].keyCount << "k)";
+                        }
+                    }
+                    // Audit any clips not mapped to a DinoAnimState.
+                    const auto timings = pp::visuals::extractSsmClipTimings(m);
+                    for (const auto& t : timings) {
+                        bool isMapped = false;
+                        for (std::size_t i = 0; i < 9; ++i) {
+                            if (table.fromSsm[i] && table.sourceClipNames[i] == t.name) {
+                                isMapped = true;
+                                break;
+                            }
+                        }
+                        if (!isMapped) {
+                            std::cout << " [unmapped:" << t.name << "=" << t.totalDurationSec
+                                      << "s/" << t.keyCount << "k]";
                         }
                     }
                     std::cout << "\n";
@@ -2162,6 +2179,383 @@ void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
     check(soakedZones > 0, "corpus soak exercised at least one real zone with matched TOD slots");
 }
 
+bool animEventLogsEqual(const std::vector<pp::visuals::AnimEvent>& a,
+                        const std::vector<pp::visuals::AnimEvent>& b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].source != b[i].source ||
+            a[i].kind != b[i].kind ||
+            a[i].key != b[i].key ||
+            a[i].prevState != b[i].prevState ||
+            a[i].nextState != b[i].nextState ||
+            !approx(a[i].timeSec, b[i].timeSec, 1e-6f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool animEventLogMonotonic(const std::vector<pp::visuals::AnimEvent>& log) {
+    for (std::size_t i = 1; i < log.size(); ++i) {
+        if (log[i].timeSec < log[i - 1].timeSec - 1e-6f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void testWeatherRegimeSwitchAndAnimEventsSynthetic() {
+    using namespace pp::visuals;
+
+    const WeatherElementSpec rainSpec = [] {
+        WeatherElementSpec s{};
+        s.name = "WeatherElementRain";
+        s.minElements = 80;
+        s.maxElements = 240;
+        s.minAddRate = 100;
+        s.dragFactor = 0.05f;
+        s.fallRate = 9.0f;
+        s.loopMinVolume = -2000;
+        s.hasThunder = true;
+        s.isWet = true;
+        s.isSprite = false;
+        return s;
+    }();
+    const WeatherElementSpec snowSpec = [] {
+        WeatherElementSpec s{};
+        s.name = "WeatherElementSnow";
+        s.minElements = 120;
+        s.maxElements = 350;
+        s.minAddRate = 300;
+        s.dragFactor = 0.2f;
+        s.fallRate = 0.7f;
+        s.loopMinVolume = -10000;
+        s.hasThunder = false;
+        s.isWet = false;
+        s.isSprite = true;
+        return s;
+    }();
+
+    const std::vector<std::string_view> extras{"bark", "todite", "alpha", "crosshair_add"};
+
+    auto runRegimeSoak = [&](bool swapRainSnow, bool triggerAnim)
+        -> std::pair<VisualSequenceDigest, std::vector<AnimEvent>> {
+        VisualRig rig{};
+        rig.water.elevationRaw = 3.0f;
+        rig.materials.loadFromSss("bark",
+                                  "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+        rig.materials.loadFromSss("todite",
+                                  "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSAlphaRef \"128\"\n}\n");
+        rig.materials.loadFromSss("alpha",
+                                  "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n}\n");
+        rig.materials.loadFromSss("crosshair_add",
+                                  "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSSrcBlend \"One\"\n"
+                                  "    set TXT-RSDstBlend \"One\"\n    set TXT-RSZTest \"No\"\n    set TXT-RSZWrite \"No\"\n}\n");
+
+        VisualSequenceDigest seq{};
+        WindState wind{};
+        constexpr float dt = 0.25f;
+        constexpr int totalFrames = 160; // 40s across 4 regimes (Clear, A, B, Clear)
+
+        bool seenWet = false;
+        bool seenDrySnow = false;
+        bool seenFlashDecay = false;
+        float lastFlash = 0.0f;
+
+        for (int f = 0; f < totalFrames; ++f) {
+            const int regime = f / 40;
+            if (regime == 0 || regime == 3) {
+                rig.sky.activeWeatherSpec = nullptr;
+                rig.sky.weather.precipitation = 0.0f;
+                wind.setFromMph(45.0f, 3.0f);
+            } else if ((regime == 1 && !swapRainSnow) || (regime == 2 && swapRainSnow)) {
+                rig.sky.activeWeatherSpec = &rainSpec;
+                rig.sky.weather.precipitation = 0.8f;
+                wind.setFromMph(120.0f, 14.0f);
+                if (f % 40 == 4) {
+                    triggerLightningFlash(rig.sky.weather, 1.0f, 8.0f);
+                    lastFlash = 1.0f;
+                }
+            } else {
+                rig.sky.activeWeatherSpec = &snowSpec;
+                rig.sky.weather.precipitation = 0.7f;
+                wind.setFromMph(260.0f, 18.0f);
+            }
+
+            if (triggerAnim) {
+                if (f == 5) {
+                    rig.anim.dino.transitionTo(DinoAnimState::Walk);
+                } else if (f == 20) {
+                    rig.anim.dino.transitionTo(DinoAnimState::Roar); // one-shot -> Idle
+                } else if (f == 50) {
+                    rig.anim.weapon.triggerFire();
+                    rig.anim.weapon.triggerReload(); // queued until Fire finishes
+                } else if (f == 80) {
+                    rig.anim.dino.transitionTo(DinoAnimState::Attack); // one-shot -> Idle
+                } else if (f == 130) {
+                    rig.anim.dino.transitionTo(DinoAnimState::Death); // terminal
+                } else if (f == 145) {
+                    // Should be rejected because Death is terminal.
+                    rig.anim.dino.transitionTo(DinoAnimState::Run);
+                }
+            }
+
+            const std::int32_t minute = (360 + f * 3) % static_cast<std::int32_t>(pp::kStockMinutesPerDay);
+            const VisualDrawSubmission sub =
+                stepAndSubmitVisualRig(rig, minute, dt, wind, "day", extras);
+            seq.append(computeSubmissionDigest(sub));
+
+            if (rig.sky.activeWeatherSpec == &rainSpec) {
+                seenWet = seenWet || sub.frame.sky.wetSurface;
+                if (lastFlash > 0.0f && sub.frame.sky.lightningFlash < lastFlash) {
+                    seenFlashDecay = true;
+                }
+                lastFlash = sub.frame.sky.lightningFlash;
+            } else if (rig.sky.activeWeatherSpec == &snowSpec) {
+                if (!sub.frame.sky.wetSurface && sub.frame.sky.activeParticles > 0) {
+                    seenDrySnow = true;
+                }
+            }
+        }
+
+        check(seenWet, "regime switch soak saw wet surface during Rain");
+        check(seenDrySnow, "regime switch soak saw dry active particles during Snow");
+        check(seenFlashDecay, "regime switch soak saw lightning flash decay during Rain");
+        return {seq, rig.anim.events};
+    };
+
+    const auto [seqA, logA] = runRegimeSoak(false, true);
+    const auto [seqB, logB] = runRegimeSoak(false, true);
+    const auto [seqSwapped, logSwapped] = runRegimeSoak(true, true);
+    const auto [seqNoAnim, logNoAnim] = runRegimeSoak(false, false);
+
+    check(seqA == seqB && seqA.frameCount == 160,
+          "synthetic regime-switch soak digest is bit-identical across runs");
+    check(!(seqA == seqSwapped) && seqA.hash != seqSwapped.hash,
+          "synthetic regime-switch soak digest diverges when Rain/Snow order swaps");
+    check(!(seqA == seqNoAnim) && seqA.hash != seqNoAnim.hash,
+          "synthetic regime-switch soak digest diverges when animation triggers change");
+    check(animEventLogsEqual(logA, logB),
+          "synthetic AnimPlaybackBridge event log is bit-identical across runs");
+    check(animEventLogMonotonic(logA),
+          "synthetic AnimPlaybackBridge event log timestamps are monotonic");
+    check(logNoAnim.empty(),
+          "synthetic AnimPlaybackBridge event log stays empty without triggers");
+
+    bool sawDinoRoarDone = false;
+    bool sawDinoAttackDone = false;
+    bool sawDinoDeathDone = false;
+    bool sawWeaponReloadOpen = false;
+    bool sawWeaponReloadLoad = false;
+    bool sawWeaponReloadClose = false;
+    for (const auto& ev : logA) {
+        if (ev.source == AnimEventSource::Dino && ev.kind == AnimEventKind::OneShotCompleted) {
+            if (ev.key == "Animroar") sawDinoRoarDone = true;
+            if (ev.key == "Animattack") sawDinoAttackDone = true;
+            if (ev.key == "Animdeath") sawDinoDeathDone = true;
+        }
+        if (ev.source == AnimEventSource::Weapon && ev.kind == AnimEventKind::OneShotCompleted) {
+            if (ev.key == "Anim_Open2Load") sawWeaponReloadOpen = true;
+            if (ev.key == "Anim_Load") sawWeaponReloadLoad = true;
+            if (ev.key == "Anim_Load2Open") sawWeaponReloadClose = true;
+        }
+    }
+    check(sawDinoRoarDone && sawDinoAttackDone && sawDinoDeathDone,
+          "synthetic AnimPlaybackBridge emits Roar/Attack/Death OneShotCompleted events");
+    check(sawWeaponReloadOpen && sawWeaponReloadLoad && sawWeaponReloadClose,
+          "synthetic AnimPlaybackBridge emits Open2Load/Load/Load2Open reload events");
+
+    // Verify clean reset + clearEvents produces identical replay log.
+    AnimPlaybackBridge replay{};
+    replay.dino.transitionTo(DinoAnimState::Roar);
+    replay.step(4.5f);
+    const auto firstReplay = replay.events;
+    replay.reset();
+    replay.dino.transitionTo(DinoAnimState::Roar);
+    replay.step(4.5f);
+    check(animEventLogsEqual(firstReplay, replay.events),
+          "AnimPlaybackBridge reset() reproduces identical replay event log");
+}
+
+void testCorpusWeatherRegimeSwitch(const std::filesystem::path& sssRoot,
+                                   const std::filesystem::path& modelRoot,
+                                   const std::filesystem::path& textureRoot,
+                                   const std::filesystem::path& zoneRoot) {
+    using namespace pp::visuals;
+
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    if (weatherText.empty()) {
+        check(false, "corpus regime switch requires weather.sss");
+        return;
+    }
+    const WeatherProfile weatherProfile = parseWeatherSss(weatherText);
+    const WeatherElementSpec* rainSpec = weatherProfile.findElement("WeatherElementRain");
+    const WeatherElementSpec* snowSpec = weatherProfile.findElement("WeatherElementSnow");
+    check(rainSpec != nullptr && snowSpec != nullptr,
+          "corpus regime switch finds Rain and Snow specs in weather.sss");
+    if (!rainSpec || !snowSpec) {
+        return;
+    }
+
+    // Load real corpus dino & weapon clip tables.
+    DinoAnimClipTable dinoTable{};
+    WeaponAnimClipTable weaponTable{};
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string low = entry.path().filename().string();
+        for (char& c : low) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (low == "t_rex.ssm") {
+            pp::Reader r(entry.path());
+            pp::Model m(r);
+            dinoTable = buildDinoClipTableFromModel(m);
+        } else if (low == "v_rifle.ssm") {
+            pp::Reader r(entry.path());
+            pp::Model m(r);
+            weaponTable = buildWeaponClipTableFromModel(m);
+        }
+    }
+    check(dinoTable.matchedCount > 0 && weaponTable.matchedCount > 0,
+          "corpus regime switch loads t_rex.SSM and v_rifle.SSM clip tables");
+
+    // Load skybox fog tags & first zone with matched TOD slots.
+    std::vector<std::pair<std::string, pp::StockSkyboxFogData>> skyboxFogByStem;
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string low = entry.path().filename().string();
+        for (char& c : low) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (low.size() < 8 || low.substr(low.size() - 8) != "_top.stx") {
+            continue;
+        }
+        try {
+            pp::Reader r(entry.path());
+            pp::StexTexture tex(r);
+            const auto fog = pp::parseStexFogTags(tex, true);
+            if (fog.hasFog) {
+                const std::string name = entry.path().filename().string();
+                skyboxFogByStem.emplace_back(name.substr(0, name.size() - 8), fog);
+            }
+        } catch (const std::exception&) {
+        }
+    }
+
+    std::vector<pp::StockTodSlotSpec> matchedSlots;
+    std::string matchedZoneName;
+    for (const auto& entry : std::filesystem::directory_iterator(zoneRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext != ".zon") {
+            continue;
+        }
+        try {
+            pp::Reader r(entry.path());
+            pp::Zone z(r);
+            const auto slots = pp::parseZoneTodSlots(z);
+            const auto entries = buildStockTodFogEntriesFromSlots(slots, skyboxFogByStem);
+            if (!entries.empty()) {
+                matchedSlots = slots;
+                matchedZoneName = entry.path().filename().string();
+                break;
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    check(!matchedSlots.empty(), "corpus regime switch matched a real zone with TOD slots");
+    if (matchedSlots.empty()) {
+        return;
+    }
+
+    VisualMaterialCache baseMaterials{};
+    const std::size_t loadedMaterials = loadStockMaterialCacheFromDirectory(sssRoot, baseMaterials);
+    check(loadedMaterials >= 5, "corpus regime switch loads stock material scripts");
+    const std::vector<std::string_view> extras{"bark", "todite", "branches", "alpha", "crosshair_add"};
+
+    auto runCorpusRegimeSoak = [&](bool includeThunderFlash)
+        -> std::pair<VisualSequenceDigest, std::vector<AnimEvent>> {
+        VisualRig rig{};
+        rig.materials = baseMaterials;
+        rig.sky.loadFromZoneSlots(matchedSlots, skyboxFogByStem);
+        rig.water.elevationRaw = 2.5f;
+        rig.anim.dino.setClipTable(&dinoTable);
+        rig.anim.weapon.setClipTable(&weaponTable);
+
+        VisualSequenceDigest seq{};
+        WindState wind{};
+        constexpr float dt = 0.25f;
+        constexpr int totalFrames = 144; // 36s across Clear -> Rain -> Snow -> Clear
+
+        for (int f = 0; f < totalFrames; ++f) {
+            const int regime = f / 36;
+            if (regime == 0 || regime == 3) {
+                rig.sky.activeWeatherSpec = nullptr;
+                rig.sky.weather.precipitation = 0.0f;
+                wind.setFromMph(30.0f, 4.0f);
+            } else if (regime == 1) {
+                rig.sky.activeWeatherSpec = rainSpec;
+                rig.sky.weather.precipitation = 0.85f;
+                wind.setFromMph(140.0f, 16.0f);
+                if (includeThunderFlash && f == 44) {
+                    const auto cues = eligibleThunderCues(weatherProfile,
+                                                            rig.sky.weather.precipitation);
+                    check(!cues.empty(), "corpus rain regime has eligible thunder cues");
+                    triggerLightningFlash(rig.sky.weather, 0.9f, 8.0f);
+                }
+            } else {
+                rig.sky.activeWeatherSpec = snowSpec;
+                rig.sky.weather.precipitation = 0.75f;
+                wind.setFromMph(250.0f, 20.0f);
+            }
+
+            if (f == 4) {
+                rig.anim.dino.transitionTo(DinoAnimState::Walk);
+            } else if (f == 40) {
+                rig.anim.dino.transitionTo(DinoAnimState::Roar);
+            } else if (f == 48) {
+                rig.anim.weapon.triggerFire();
+                rig.anim.weapon.triggerReload();
+            } else if (f == 96) {
+                rig.anim.dino.transitionTo(DinoAnimState::Stunned);
+            } else if (f == 120) {
+                rig.anim.dino.transitionTo(DinoAnimState::Death);
+            }
+
+            const std::int32_t minute = (f * 10) % static_cast<std::int32_t>(pp::kStockMinutesPerDay);
+            const VisualDrawSubmission sub =
+                stepAndSubmitVisualRig(rig, minute, dt, wind, "day", extras);
+            seq.append(computeSubmissionDigest(sub));
+        }
+        return {seq, rig.anim.events};
+    };
+
+    const auto [seqA, logA] = runCorpusRegimeSoak(true);
+    const auto [seqB, logB] = runCorpusRegimeSoak(true);
+    const auto [seqNoFlash, logNoFlash] = runCorpusRegimeSoak(false);
+
+    check(seqA == seqB && seqA.frameCount == 144,
+          "corpus regime-switch soak digest is bit-identical across runs");
+    check(!(seqA == seqNoFlash) && seqA.hash != seqNoFlash.hash,
+          "corpus regime-switch soak digest diverges with lightning flash enabled");
+    check(animEventLogsEqual(logA, logB) && !logA.empty() && animEventLogMonotonic(logA),
+          "corpus AnimPlaybackBridge event log is deterministic and monotonic");
+    std::cout << "  corpus_regime_switch zone=" << matchedZoneName
+              << " frames=" << seqA.frameCount
+              << " events=" << logA.size() << "\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2200,6 +2594,7 @@ int main(int argc, char** argv) {
         }
         if (!sssRoot.empty() && !modelRoot.empty() && !textureRoot.empty() && !zoneRoot.empty()) {
             testCorpusVisualSoak(sssRoot, modelRoot, textureRoot, zoneRoot);
+            testCorpusWeatherRegimeSwitch(sssRoot, modelRoot, textureRoot, zoneRoot);
         }
     } else {
         testWindAndWeatherSynthetic();
@@ -2208,6 +2603,7 @@ int main(int argc, char** argv) {
         testWaterAndAnimationsSynthetic();
         testDrawBatcherSynthetic();
         testVisualSoakSequenceSynthetic();
+        testWeatherRegimeSwitchAndAnimEventsSynthetic();
     }
 
     if (g_failures != 0) {
