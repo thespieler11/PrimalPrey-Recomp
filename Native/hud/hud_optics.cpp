@@ -100,6 +100,7 @@ const char* opticsModeName(OpticsMode mode) noexcept {
     case OpticsMode::None: return "None";
     case OpticsMode::Binoculars: return "Binoculars";
     case OpticsMode::NightVisionBinocs: return "NightVisionBinocs";
+    case OpticsMode::ThermalOptics: return "ThermalOptics";
     case OpticsMode::Scope: return "Scope";
     }
     return "None";
@@ -146,6 +147,17 @@ void OpticsState::setBinoc(bool enabled, bool nightVision) noexcept {
     }
     mode_ = nightVision ? OpticsMode::NightVisionBinocs : OpticsMode::Binoculars;
     scopeFovDeg_ = std::clamp(static_cast<float>(baseFovDeg_ / kBinocDefaultZoom), 2.0f, baseFovDeg_);
+}
+
+void OpticsState::setThermal(bool enabled) noexcept {
+    if (!enabled) {
+        if (isThermalActive()) {
+            mode_ = OpticsMode::None;
+        }
+        return;
+    }
+    mode_ = OpticsMode::ThermalOptics;
+    scopeFovDeg_ = std::clamp(static_cast<float>(baseFovDeg_ / kBinocDefaultZoom), 2.0f, baseFovDeg_); // PLACEHOLDER: pending PrimalPrey.exe parity
 }
 
 void OpticsState::setScope(bool enabled, int scopeIndex) noexcept {
@@ -263,6 +275,13 @@ bool OpticsState::executeConsoleCommand(std::string_view command) {
         return true;
     }
 
+    if (cmd == "usethermal") {
+        bool on = !isThermalActive();
+        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        setThermal(on);
+        return true;
+    }
+
     if (cmd == "loadscope") {
         loadScope();
         return true;
@@ -273,6 +292,11 @@ bool OpticsState::executeConsoleCommand(std::string_view command) {
         if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
         if (on && !hasScopeLoaded_) return false;
         setScope(on, scopeIndex_);
+        return true;
+    }
+
+    if (cmd == "unusescope") {
+        setScope(false, scopeIndex_);
         return true;
     }
 
@@ -348,7 +372,16 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
     const std::uint8_t overlayAlpha =
         static_cast<std::uint8_t>(std::clamp(kBinocOverlayAlphaScale * 255.0f, 0.0f, 255.0f));
 
-    if (isBinocActive()) {
+    if (isThermalActive()) {
+        HudSpriteCommand overlay;
+        overlay.id = "optics_thermal_overlay";
+        overlay.textureStem = kThermalOverlayStem;
+        overlay.rect = HudRect{0.0f, 0.0f, viewportW, viewportH};
+        overlay.tint = HudColorRgba{255, 160, 64, overlayAlpha}; // PLACEHOLDER: pending PrimalPrey.exe parity
+        overlay.blend = CrosshairBlendMode::AlphaBlend;
+        overlay.layer = 4;
+        out.sprites.push_back(std::move(overlay));
+    } else if (isBinocActive()) {
         HudSpriteCommand overlay;
         overlay.id = isNightVisionActive() ? "optics_nightvision_overlay" : "optics_binoculars_overlay";
         overlay.textureStem = kBinocularsOverlayStem;
@@ -379,7 +412,9 @@ OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
     float ty = out.anchorRect.y + 6.0f;
     const HudColorRgba textColor = isNightVisionActive()
         ? HudColorRgba{140, 255, 140, 255}
-        : HudColorRgba{230, 240, 220, 255};
+        : isThermalActive()
+            ? HudColorRgba{255, 200, 120, 255} // PLACEHOLDER: pending PrimalPrey.exe parity
+            : HudColorRgba{230, 240, 220, 255};
 
     auto pushLine = [&](std::string id, std::string text) {
         HudTextCommand cmd;

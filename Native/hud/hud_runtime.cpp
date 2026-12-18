@@ -228,8 +228,9 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     // Optics console commands
     if (first == "setbinoc" || first == "setscope" || first == "setscopefov" ||
-        first == "usebinoculars" || first == "usenightvision" ||
-        first == "loadscope" || first == "usescope" || first == "cl_scopeindex") {
+        first == "usebinoculars" || first == "usenightvision" || first == "usethermal" ||
+        first == "loadscope" || first == "usescope" || first == "unusescope" ||
+        first == "cl_scopeindex") {
         const bool ok = optics_.executeConsoleCommand(trimmed);
         if (ok) {
             optics_.syncScreenState(screens_, config_.viewportWidth);

@@ -880,3 +880,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2300` (`Run-AudioHud.ps1 -Action build -Num 2300`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `7.68s` (`Exit=0`).
 - Filtered CTest `2301` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2302` (no filter, 82 tests): `82/82` passed (`100%`, `20.82 sec`, `Exit=0`).
+
+## Implemented (Turn 45)
+
+### HUD (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`, `Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `OpticsMode::ThermalOptics` grounded in `PrimalPrey.exe` strings (`"ThermalOptics"` at VA `0x005F4A28`/`0x005F4AB4`/`0x005F7EE4`/`0x005F7F44`/`0x005FAB88`, `"Thermal Optics"` at `0x005F7410`/`0x005FA170`, `"MiscTextures-thermal--24-0"` at `0x005FF810`) and verified STX stems `0140-thermal.stx` (`kThermalIconStem = "thermal"`) and `0183-thermal_optics.stx` (`kThermalOverlayStem = "thermal_optics"`) in `verify-1215/stx`.
+- Added `OpticsState::setThermal(bool)` and `OpticsState::isThermalActive()`. `ThermalOptics` shares binocular-class screen sync, `ReticleMode::Binoculars`, and weapon-hiding rules (`showsWeapon() == false`), and emits `"optics_thermal_overlay"` using `kThermalOverlayStem` (tint and zoom factor marked `// PLACEHOLDER: pending PrimalPrey.exe parity`).
+- Added `"usethermal [0|1|on|off]"` (VA `0x005EF5FC`) and `"unusescope"` (VA `0x005FAF88`) to `OpticsState::executeConsoleCommand()` and routed both through `HudRuntime::executeConsoleCommand()` (and thus `AudioHudSession::executeConsoleCommand()`).
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `"thermal"` and `"thermal_optics"` to the required STX stems checked by `audio_hud_corpus`.
+- Extended `testHudOptics()` for `usethermal 1` / toggle-off / invalid arg rejection, `"optics_thermal_overlay"` using `kThermalOverlayStem`, and `unusescope` clearing active scope.
+- Extended `testHudRuntime()` and `testAudioHudSession()` for `usethermal` and `unusescope` routing (updating `AudioHudSession` expected `consoleCommands` count from 11 to 13).
+
+## Verification (Turn 45)
+- Build `2305` (`Run-AudioHud.ps1 -Action build -Num 2305`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.98s` (`Exit=0`).
+- Filtered CTest `2306` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.23s).
+- Full CTest `2307` (no filter, 82 tests): `82/82` passed (`100%`, `20.84 sec`, `Exit=0`).

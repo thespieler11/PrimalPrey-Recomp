@@ -10,10 +10,14 @@
 namespace pp::hud {
 
 // Authentic STX overlay stems verified in verify-1215/stx:
-//   0174-binoculars.stx -> "binoculars"
-//   0179-scope.stx      -> "scope"
+//   0140-thermal.stx        -> "thermal"
+//   0174-binoculars.stx     -> "binoculars"
+//   0179-scope.stx          -> "scope"
+//   0183-thermal_optics.stx -> "thermal_optics"
 inline constexpr const char* kBinocularsOverlayStem = "binoculars";
 inline constexpr const char* kScopeOverlayStem = "scope";
+inline constexpr const char* kThermalOverlayStem = "thermal_optics";
+inline constexpr const char* kThermalIconStem = "thermal";
 
 // Disassembly-grounded SDEBinoc float/double constants from PrimalPrey.exe
 // (SHA-256 4FE6AEB8...B6278) floats_and_tables.txt:
@@ -33,11 +37,13 @@ inline constexpr float kBinocUnitScale = 1.0f;
 // Optics modes grounded in PrimalPrey.exe strings_gameplay.txt:
 // - "Binoculars"        (0x005F1698, .?AVSDEBinoc@@       0x005F1688)
 // - "NightVisionBinocs" (0x005F1F80, .?AVSDENightVision@@ 0x005F1F68)
+// - "ThermalOptics"     (0x005F4A28, "Thermal Optics"     0x005F7410)
 // - "Scope"             (0x005F40EC, "crosshair_scope"    0x005F1B74)
 enum class OpticsMode {
     None = 0,
     Binoculars,
     NightVisionBinocs,
+    ThermalOptics,
     Scope,
 };
 
@@ -88,7 +94,9 @@ struct WeaponScopeState {
 // - "setscopefov"    (0x005F1D9C)
 // - "usebinoculars"  (0x005EF608)
 // - "usenightvision" (0x005EF5EC)
+// - "usethermal"     (0x005EF5FC)
 // - "usescope"       (0x005F39CC)
+// - "unusescope"     (0x005FAF88)
 // - "loadscope"      (0x005F3E34 / 0x005F4134 / 0x005F46AC)
 // - "cl_scopeindex"  (0x005EEE38)
 // - "binoculardino"  (0x005EEAA0)
@@ -98,6 +106,7 @@ public:
 
     void setBaseFovDeg(float fovDeg) noexcept;
     void setBinoc(bool enabled, bool nightVision = false) noexcept;
+    void setThermal(bool enabled) noexcept;
     void setScope(bool enabled, int scopeIndex = 0) noexcept;
     void setScopeFovDeg(float fovDeg) noexcept;
     void setScopeIndex(int scopeIndex) noexcept;
@@ -114,16 +123,22 @@ public:
     // Parses and applies optics console commands:
     //   "setbinoc 0|1 [nightvision]", "setscope 0|1 [index]",
     //   "setscopefov <deg>", "usebinoculars [0|1]",
-    //   "usescope [0|1]", "cl_scopeindex <index>".
+    //   "usenightvision [0|1]", "usethermal [0|1]",
+    //   "usescope [0|1]", "unusescope", "loadscope", "cl_scopeindex <index>".
     // Returns true if recognized and applied.
     bool executeConsoleCommand(std::string_view command);
 
     OpticsMode mode() const noexcept { return mode_; }
     bool isBinocActive() const noexcept {
-        return mode_ == OpticsMode::Binoculars || mode_ == OpticsMode::NightVisionBinocs;
+        return mode_ == OpticsMode::Binoculars ||
+               mode_ == OpticsMode::NightVisionBinocs ||
+               mode_ == OpticsMode::ThermalOptics;
     }
     bool isNightVisionActive() const noexcept {
         return mode_ == OpticsMode::NightVisionBinocs;
+    }
+    bool isThermalActive() const noexcept {
+        return mode_ == OpticsMode::ThermalOptics;
     }
     bool isScopeActive() const noexcept { return mode_ == OpticsMode::Scope; }
     bool showsWeapon() const noexcept {

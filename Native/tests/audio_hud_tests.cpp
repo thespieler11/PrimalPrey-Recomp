@@ -833,7 +833,7 @@ void runCorpusTests(int argc, char** argv) {
         }
         const std::vector<const char*> required = {
             "hud_compass", "tsu", "tsu_map", "tsu_compass", "tsu_beam", "tsu_key",
-            "binoculars", "scope",
+            "binoculars", "scope", "thermal", "thermal_optics",
             "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item", "tsu_blip_player",
             "crosshair_indicator", "crosshair_indicator_ring",
             "crosshair_reticle_cross", "crosshair_reticle_green", "crosshair_reticle_red",
@@ -2371,17 +2371,40 @@ void testHudOptics() {
     check(optics.executeConsoleCommand("usebinoculars") &&
               optics.mode() == OpticsMode::None && optics.showsWeapon(),
           "usebinoculars toggles optics off");
+
+    // ThermalOptics (VA 0x005F4A28) & usethermal (VA 0x005EF5FC).
+    check(optics.executeConsoleCommand("usethermal 1") &&
+              optics.mode() == OpticsMode::ThermalOptics &&
+              optics.isThermalActive() && optics.isBinocActive() &&
+              !optics.showsWeapon() &&
+              optics.activeReticleMode() == ReticleMode::Binoculars,
+          "usethermal 1 activates ThermalOptics and hides weapon");
+    const auto thermalOverlay = optics.buildOverlayLayout(1024.0f, 768.0f);
+    check(thermalOverlay.sprites.size() == 1 &&
+              thermalOverlay.sprites[0].id == "optics_thermal_overlay" &&
+              thermalOverlay.sprites[0].textureStem == kThermalOverlayStem,
+          "thermal overlay uses thermal_optics STX stem");
+    check(optics.executeConsoleCommand("usethermal") &&
+              optics.mode() == OpticsMode::None && optics.showsWeapon(),
+          "usethermal toggles ThermalOptics off");
+    check(!optics.executeConsoleCommand("usethermal bogus"),
+          "usethermal rejects invalid argument");
     optics.syncScreenState(screens, 1024.0f);
     check(!screens.activeInLayer("binocinfo").has_value() &&
               screens.isVisible(ScreenLayoutSlot::HudWeapon),
           "clearing optics hides binocinfo and restores HudWeapon");
 
-    // Scope commands & FOV clamping.
+    // Scope commands, unusescope (VA 0x005FAF88) & FOV clamping.
     check(optics.executeConsoleCommand("cl_scopeindex 2") && optics.scopeIndex() == 2,
           "cl_scopeindex updates scope index");
     check(optics.executeConsoleCommand("setscope 1") && optics.isScopeActive() &&
               optics.activeReticleMode() == ReticleMode::Scope && !optics.showsWeapon(),
           "setscope 1 activates scope reticle and hides weapon");
+    check(optics.executeConsoleCommand("unusescope") &&
+              !optics.isScopeActive() && optics.mode() == OpticsMode::None,
+          "unusescope disables active scope");
+    check(optics.executeConsoleCommand("setscope 1") && optics.isScopeActive(),
+          "setscope 1 re-enables scope after unusescope");
     check(optics.executeConsoleCommand("setscopefov 16") &&
               std::fabs(optics.effectiveFovDeg() - 16.0f) < 1e-4f &&
               std::fabs(optics.effectiveZoomFactor() - 4.0f) < 1e-4f,
@@ -3053,6 +3076,19 @@ void testHudRuntime() {
     check(hud.executeConsoleCommand("usenightvision", &msg) &&
               !hud.optics().isNightVisionActive(),
           "HudRuntime toggles usenightvision off when invoked without args");
+    // usethermal (VA 0x005EF5FC) & unusescope (VA 0x005FAF88).
+    check(hud.executeConsoleCommand("usethermal 1", &msg) &&
+              hud.optics().isThermalActive() && msg == "optics=ThermalOptics",
+          "HudRuntime routes usethermal 1 to OpticsState");
+    check(hud.executeConsoleCommand("usethermal", &msg) &&
+              !hud.optics().isThermalActive(),
+          "HudRuntime toggles usethermal off when invoked without args");
+    check(hud.executeConsoleCommand("setscope 1", &msg) &&
+              hud.optics().isScopeActive(),
+          "HudRuntime activates scope before unusescope test");
+    check(hud.executeConsoleCommand("unusescope", &msg) &&
+              !hud.optics().isScopeActive() && msg == "optics=None",
+          "HudRuntime routes unusescope to OpticsState");
     // Re-enable binoculars for downstream zoomed-FOV assertion.
     check(hud.executeConsoleCommand("setbinoc 1", &msg),
           "HudRuntime restores binoculars after usenightvision test");
@@ -3187,12 +3223,18 @@ void testAudioHudSession() {
     check(session.executeConsoleCommand("usescope 1", &msg) &&
               session.hud().optics().mode() == OpticsMode::Scope,
           "AudioHudSession routes usescope 1 after loadscope");
+    check(session.executeConsoleCommand("unusescope", &msg) &&
+              session.hud().optics().mode() == OpticsMode::None,
+          "AudioHudSession routes unusescope to HudRuntime");
     check(session.executeConsoleCommand("cl_fov 75", &msg) &&
               near(session.hud().optics().baseFovDeg(), 75.0f),
           "AudioHudSession routes cl_fov to HudRuntime");
     check(session.executeConsoleCommand("usenightvision 1", &msg) &&
               session.hud().optics().isNightVisionActive(),
           "AudioHudSession routes usenightvision 1 to HudRuntime");
+    check(session.executeConsoleCommand("usethermal 1", &msg) &&
+              session.hud().optics().isThermalActive(),
+          "AudioHudSession routes usethermal 1 to HudRuntime");
     check(session.executeConsoleCommand("usecallbox 1", &msg) &&
               session.hud().callBox().isEquipped(),
           "AudioHudSession routes usecallbox 1 to HudRuntime");
@@ -3203,7 +3245,7 @@ void testAudioHudSession() {
           "AudioHudSession routes callbox use to HudRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 11,
+    check(session.stats().consoleCommands == 13,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.
