@@ -2436,6 +2436,197 @@ void testSerializeSaveScriptAndKeyValidation() {
                 "serializeSaveScript rejects LF in unquoted bind arg");
 }
 
+void testProfileAdapterRoundTripAndSaturation() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("adapter_roundtrip_sat");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    // 1) Credits and totalEarned outside int32 range saturate instead of wrapping.
+    HunterProfileState big;
+    big.name = "SatHunter";
+    big.credits = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max()) + 50000LL;
+    big.totalEarned = static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min()) - 123LL;
+    big.trophies.push_back({"Tyrannosaurus Rex", "male", 14200, "cretaceous11.zon",
+                            "Dawn|Patrol \"Alpha\"\r\nTest"});
+    big.trophies.push_back({"Triceratops Horridus", "female", 9800, "cretaceous12.zon",
+                            "Ridge Run"});
+    big.trophies.push_back({"Deinonychus Antirrhopus", "", 320, "cretaceous13.zon",
+                            "Canyon Sweep"});
+    saveProfileState(store, big, true);
+
+    const auto loadedBig = loadProfileState(store, "SatHunter");
+    pp::require(loadedBig.has_value(), "SatHunter reloads");
+    pp::require(loadedBig->credits == std::numeric_limits<std::int32_t>::max(),
+                "credits above INT32_MAX saturates cleanly");
+    pp::require(loadedBig->totalEarned == std::numeric_limits<std::int32_t>::min(),
+                "totalEarned below INT32_MIN saturates cleanly");
+    pp::require(loadedBig->trophies.size() == 3u, "all 3 trophies reload");
+    pp::require(loadedBig->trophies[0].species == "Tyrannosaurus Rex" &&
+                    loadedBig->trophies[0].missionName == "Dawn_Patrol _Alpha___Test",
+                "multi-word species and sanitized mission label round-trip");
+    pp::require(loadedBig->trophies[2].sex == "unknown",
+                "empty trophy sex persists as unknown");
+
+    // 2) Shrinking trophies prunes stale trophy_<i> entries from DinoPrefs.txt.
+    HunterProfileState shrunk = *loadedBig;
+    shrunk.trophies.resize(1u);
+    saveProfileState(store, shrunk, true);
+    const auto prefsAfterShrink = store.loadDinoPrefs("SatHunter");
+    pp::require(prefsAfterShrink.has_value(), "DinoPrefs exists after shrink");
+    pp::require(getLastSetValue(*prefsAfterShrink, "trophy_0").has_value(),
+                "trophy_0 remains after shrink");
+    pp::require(!getLastSetValue(*prefsAfterShrink, "trophy_1").has_value() &&
+                    !getLastSetValue(*prefsAfterShrink, "trophy_2").has_value(),
+                "stale trophy_1 and trophy_2 entries removed on shrink");
+
+    // 3) Empty hunter_name in DinoPrefs.txt falls back to caller-supplied hunterName.
+    pp::SaveScript emptyNamePrefs = *prefsAfterShrink;
+    upsertSetRecord(emptyNamePrefs, "hunter_name", "", true);
+    store.saveDinoPrefs("SatHunter", emptyNamePrefs);
+    const auto fallbackLoaded = loadProfileState(store, "SatHunter");
+    pp::require(fallbackLoaded.has_value() && fallbackLoaded->name == "SatHunter",
+                "empty hunter_name falls back to profile directory name");
+
+    // 4) Edge config.cfg cvar values (negative / out-of-range) round-trip verbatim.
+    SettingsSnapshot edge;
+    edge.lastHunter = "SatHunter";
+    edge.hudEnabled = false;
+    edge.ammoStringEnabled = false;
+    edge.hudDepth = 999;
+    edge.showWindEnabled = false;
+    edge.scopeIndex = -3;
+    edge.fov = -10;
+    edge.autoReloadEnabled = false;
+
+    GameConfig cfg = store.loadConfig();
+    applySettingsSnapshot(cfg, edge);
+    store.saveConfig(cfg);
+
+    const SettingsSnapshot reloaded = toSettingsSnapshot(store.loadConfig());
+    pp::require(reloaded.lastHunter == "SatHunter" &&
+                    !reloaded.hudEnabled &&
+                    !reloaded.ammoStringEnabled &&
+                    reloaded.hudDepth == 999 &&
+                    !reloaded.showWindEnabled &&
+                    reloaded.scopeIndex == -3 &&
+                    reloaded.fov == -10 &&
+                    !reloaded.autoReloadEnabled,
+                "edge config.cfg cvar values round-trip verbatim");
+
+    edge.fov = 250;
+    applySettingsSnapshot(cfg, edge);
+    store.saveConfig(cfg);
+    pp::require(toSettingsSnapshot(store.loadConfig()).fov == 250,
+                "high cl_fov round-trips verbatim");
+}
+
+void testMenuControllerAllScreensWithoutProfile() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("no_profile_all_screens");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    CareerCatalog catalog;
+    ContractEntry c;
+    c.objectName = "Mission11";
+    c.displayName = "First Hunt";
+    c.mapName = "cretaceous11.zon";
+    c.rewardCredits = 500;
+    c.requiredBaseEpisode = 1;
+    c.requiredSubEpisode = 1;
+    catalog.contracts.push_back(c);
+
+    StoreItem w;
+    w.kind = StoreItem::Kind::Weapon;
+    w.id = "TrankProj";
+    w.displayName = "Tranq Pistol";
+    w.price = 200;
+    w.baseEpisode = 1;
+    w.subEpisode = 1;
+    catalog.weapons.push_back(w);
+
+    MenuController ctrl(store, catalog);
+    pp::require(!ctrl.flow().activeProfile().has_value(), "starts with no active profile");
+
+    // Verify controller-reachable screens without an active profile.
+    const ScreenViewModel mainVm = ctrl.buildCurrentView();
+    pp::require(mainVm.screenId == ScreenId::MainMenu &&
+                    !mainVm.screenKey.empty() && !mainVm.title.empty(),
+                "MainMenu view valid without profile");
+    const auto* contractsAction = mainVm.findAction("contracts");
+    const auto* trophyAction = mainVm.findAction("trophy_room");
+    pp::require(contractsAction != nullptr && !contractsAction->enabled &&
+                    trophyAction != nullptr && !trophyAction->enabled,
+                "MainMenu disables profile-gated actions without profile");
+    pp::require(!ctrl.dispatchAction("contracts").ok, "cannot enter ContractSelect without profile");
+    pp::require(!ctrl.dispatchAction("trophy_room").ok, "cannot enter TrophyRoom without profile");
+
+    pp::require(ctrl.dispatchAction("profiles").ok, "ProfileSelect reachable without profile");
+    const ScreenViewModel profileVm = ctrl.buildCurrentView();
+    pp::require(profileVm.screenId == ScreenId::ProfileSelect &&
+                    !profileVm.screenKey.empty() && !profileVm.title.empty() &&
+                    profileVm.rows.empty(),
+                "ProfileSelect view valid with no profiles");
+    const auto* delAction = profileVm.findAction("delete");
+    const auto* contAction = profileVm.findAction("continue");
+    pp::require(delAction != nullptr && !delAction->enabled &&
+                    contAction != nullptr && !contAction->enabled,
+                "ProfileSelect disables delete/continue without active profile");
+    pp::require(ctrl.dispatchAction("back").ok, "return to MainMenu from ProfileSelect");
+
+    pp::require(ctrl.dispatchAction("dinopedia").ok, "Dinopedia reachable without profile");
+    const ScreenViewModel dinoVm = ctrl.buildCurrentView();
+    pp::require(dinoVm.screenId == ScreenId::Dinopedia &&
+                    !dinoVm.screenKey.empty() && !dinoVm.title.empty() &&
+                    dinoVm.rows.empty(),
+                "Dinopedia view valid without profile or catalog");
+    pp::require(ctrl.dispatchAction("main_menu").ok, "return to MainMenu from Dinopedia");
+
+    pp::require(ctrl.dispatchAction("credits").ok, "Credits reachable without profile");
+    const ScreenViewModel creditsVm = ctrl.buildCurrentView();
+    pp::require(creditsVm.screenId == ScreenId::Credits &&
+                    !creditsVm.screenKey.empty() && !creditsVm.title.empty(),
+                "Credits view valid without profile");
+
+    // Verify all direct ScreenViewModel builders handle an empty CareerFlow with no profile.
+    const CareerFlow emptyFlow;
+    const auto contractVm = buildContractSelectView(emptyFlow, catalog, true);
+    pp::require(contractVm.screenId == ScreenId::ContractSelect &&
+                    contractVm.rows.size() == 1u && contractVm.rows[0].locked,
+                "ContractSelect locks contracts without profile when gated");
+
+    const auto storeVm = buildLoadoutStoreView(emptyFlow, catalog);
+    pp::require(storeVm.screenId == ScreenId::LoadoutStore &&
+                    storeVm.rows.size() == 1u && !storeVm.rows[0].selected,
+                "LoadoutStore lists items unselected without profile");
+
+    const auto briefingVm = buildHuntBriefingView(emptyFlow);
+    pp::require(briefingVm.screenId == ScreenId::HuntBriefing &&
+                    !briefingVm.title.empty() && !briefingVm.summaryLines.empty(),
+                "HuntBriefing valid without profile");
+
+    const auto summaryVm = buildPostHuntSummaryView(emptyFlow);
+    pp::require(summaryVm.screenId == ScreenId::PostHuntSummary &&
+                    !summaryVm.title.empty() && !summaryVm.summaryLines.empty(),
+                "PostHuntSummary valid without profile");
+
+    const TrophyRoomGallery emptyGallery;
+    const auto trophyVm = buildTrophyRoomView(emptyGallery);
+    pp::require(trophyVm.screenId == ScreenId::TrophyRoom &&
+                    trophyVm.rows.empty() && !trophyVm.summaryLines.empty(),
+                "TrophyRoom valid without profile");
+
+    const SettingsSnapshot defaults;
+    const auto settingsVm = buildSettingsView(defaults);
+    pp::require(settingsVm.screenKey == "settings" && settingsVm.rows.size() == 7u,
+                "Settings view valid without profile");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2480,6 +2671,8 @@ int main(int argc, char** argv) {
         testDinopediaAndScreenModelEdgeCases();
         testFlowTraceAndSessionBridgeEdgeCases();
         testSerializeSaveScriptAndKeyValidation();
+        testProfileAdapterRoundTripAndSaturation();
+        testMenuControllerAllScreensWithoutProfile();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -105,6 +106,16 @@ inline std::optional<ui::TrophyRecord> parseTrophyEntry(std::string_view s) {
     return t;
 }
 
+inline std::int32_t clampToInt32(std::int64_t v) noexcept {
+    if (v > std::numeric_limits<std::int32_t>::max()) {
+        return std::numeric_limits<std::int32_t>::max();
+    }
+    if (v < std::numeric_limits<std::int32_t>::min()) {
+        return std::numeric_limits<std::int32_t>::min();
+    }
+    return static_cast<std::int32_t>(v);
+}
+
 inline std::string singleTokenOrDefault(std::string_view s, std::string_view fallback) {
     std::string out;
     out.reserve(s.size());
@@ -148,8 +159,8 @@ inline void saveProfileState(const SandboxProfileStore& store,
     // PLACEHOLDER: pending PrimalPrey.exe parity for exact DinoPrefs.txt key names
     // for career credits/inventory/trophy serialization.
     upsertSetRecord(prefs, "hunter_name", state.name, true);
-    upsertSetInt(prefs, "credits", static_cast<std::int32_t>(state.credits), false);
-    upsertSetInt(prefs, "total_earned", static_cast<std::int32_t>(state.totalEarned), false);
+    upsertSetInt(prefs, "credits", detail::clampToInt32(state.credits), false);
+    upsertSetInt(prefs, "total_earned", detail::clampToInt32(state.totalEarned), false);
     upsertSetInt(prefs, "unlocked_base_ep", state.unlockedEpisode.baseEpisode, false);
     upsertSetInt(prefs, "unlocked_sub_ep", state.unlockedEpisode.subEpisode, false);
     upsertSetRecord(prefs, "equipped_weapon", state.equippedWeaponId, true);
@@ -166,6 +177,21 @@ inline void saveProfileState(const SandboxProfileStore& store,
                         detail::serializeTrophyEntry(state.trophies[i]),
                         true);
     }
+    // Remove stale trophy_<i> entries left over if the trophy list shrank.
+    prefs.entries.erase(
+        std::remove_if(prefs.entries.begin(), prefs.entries.end(),
+                       [&](const ScriptEntry& e) {
+                           if (e.kind != ScriptKind::set || e.args.size() != 2u) {
+                               return false;
+                           }
+                           const std::string_view k = e.args[0].text;
+                           if (k.size() <= 7u || k.substr(0, 7u) != "trophy_") {
+                               return false;
+                           }
+                           const auto idx = ui::parseInt32(k.substr(7u));
+                           return idx.has_value() && *idx >= trophyCount;
+                       }),
+        prefs.entries.end());
 
     store.saveDinoPrefs(state.name, prefs);
 
@@ -191,7 +217,12 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
     }
 
     ui::HunterProfileState state;
-    state.name = getLastSetValue(*prefs, "hunter_name").value_or(std::string(hunterName));
+    if (auto savedName = getLastSetValue(*prefs, "hunter_name");
+        savedName.has_value() && !savedName->empty()) {
+        state.name = std::move(*savedName);
+    } else {
+        state.name = std::string(hunterName);
+    }
     if (auto credits = getLastSetInt(*prefs, "credits")) {
         state.credits = *credits;
     }
