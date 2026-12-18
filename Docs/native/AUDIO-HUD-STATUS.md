@@ -768,3 +768,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2277` (`Run-AudioHud.ps1 -Action build -Num 2277`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.35s` (`Exit=0`).
 - Filtered CTest `2278` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.23s).
 - Full CTest `2279` (no filter, 82 tests): `82/82` passed (`100%`, `20.50 sec`, `Exit=0`).
+
+## Implemented (Turn 38)
+
+### Audio (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.cpp`)
+- Added `quicksand`, `mineExplosion`, and `vortexClaim` fields to `HudAudioTriggers` and emitted `kPlayerCueQuicksand` (`"player:quicksand"`, gain `0.7f`), `kWeaponCueMineExplosion` (`"weapon:mine:explosion"`, gain `1.0f`), and `kWorldCueVortexClaim` (`"world:vortex_claim"`, gain `0.9f`) in `HudAudioDispatcher::diff()`.
+- Updated `SoundRuntime::update()` to pass an empty weapon name to `WeaponLoopController::update()` when `snapshot.vitals.health <= 0.0f` so equipped-weapon idle hum loops (`SDWRail` / `SDWShrink` / `ElectronRod`) stop immediately on player death.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `HudAudioDispatcher` verification for `quicksand`, `mineExplosion`, and `vortexClaim` trigger emission in `testHudAudioBridge()`.
+- Added `SoundRuntime` / `AudioHudSession` verification that player death (`health <= 0.0f`) stops an active Railgun idle loop and clears `weaponLoopGain()`.
+
+## Verification (Turn 38)
+- Build `2280` (`Run-AudioHud.ps1 -Action build -Num 2280`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.27s` (`Exit=0`).
+- Filtered CTest `2281` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.27 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.25s).
+- Full CTest `2282` (no filter, 82 tests): `82/82` passed (`100%`, `20.61 sec`, `Exit=0`).

@@ -1373,6 +1373,17 @@ void testHudAudioBridge() {
         auto deathRes = wDisp.dispatch(mixer, fullBank, fullCues, wSnap);
         check(deathRes.size() == 1 && deathRes[0].ok() && deathRes[0].stem == "player-death",
               "HudAudioDispatcher dispatches player:death when health transitions to 0");
+
+        HudAudioTriggers hazardTriggers{};
+        hazardTriggers.quicksand = true;
+        hazardTriggers.mineExplosion = true;
+        hazardTriggers.vortexClaim = true;
+        auto hazardEv = wDisp.diff(wSnap, hazardTriggers);
+        check(hazardEv.size() == 3 &&
+                  hazardEv[0].cueId == kPlayerCueQuicksand &&
+                  hazardEv[1].cueId == kWeaponCueMineExplosion &&
+                  hazardEv[2].cueId == kWorldCueVortexClaim,
+              "HudAudioDispatcher emits quicksand, mine_explosion, and vortex_claim triggers");
     }
 
     // World / Ambient / Vortex / UI / Player-Hazard explicit cue bindings.
@@ -3388,6 +3399,17 @@ void testSoundRuntimeWeaponLoop() {
     check(rt.activeWeaponLoop() == kInvalidVoice && mixer.activeVoiceCount() == 0 &&
               rt.weaponLoopGain() == 0.0f,
           "SoundRuntime::reset stops active weapon loop and clears gain");
+
+    // Player death (health <= 0) stops an active weapon idle loop.
+    snap.vitals.health = 100.0f;
+    snap.weapon.name = "Railgun";
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() != kInvalidVoice,
+          "Railgun loop starts while player is alive");
+    snap.vitals.health = 0.0f;
+    session.step(snap, 0.016);
+    check(rt.activeWeaponLoop() == kInvalidVoice && rt.weaponLoopGain() == 0.0f,
+          "player death stops active weapon idle loop");
 }
 
 int main(int argc, char** argv) {

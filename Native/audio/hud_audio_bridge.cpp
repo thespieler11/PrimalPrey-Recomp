@@ -308,6 +308,27 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
             makeNonPositionalParams(pos, 0.95f),
         });
     }
+    if (triggers.quicksand) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::Unknown,
+            std::string(kPlayerCueQuicksand),
+            makeNonPositionalParams(pos, 0.7f),
+        });
+    }
+    if (triggers.mineExplosion) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::Unknown,
+            std::string(kWeaponCueMineExplosion),
+            makeNonPositionalParams(pos, 1.0f),
+        });
+    }
+    if (triggers.vortexClaim) {
+        events.push_back(HudAudioEvent{
+            AudioCueCategory::Unknown,
+            std::string(kWorldCueVortexClaim),
+            makeNonPositionalParams(pos, 0.9f),
+        });
+    }
 
     previous_ = current;
     hasPrevious_ = true;

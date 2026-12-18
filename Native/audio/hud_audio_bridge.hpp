@@ -119,6 +119,9 @@ struct HudAudioTriggers {
     bool footstepInWater = false; // legacy shorthand: overrides footstepSurface to Water
     FootstepSurface footstepSurface = FootstepSurface::Dirt;
     bool boneCrunch = false;
+    bool quicksand = false;
+    bool mineExplosion = false;
+    bool vortexClaim = false;
 };
 
 struct HudAudioEvent {

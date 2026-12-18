@@ -255,7 +255,10 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
 
     // Keep live equipped-weapon idle loop (SDWRail / SDWShrink vtable[17]/[18])
     // synchronized with snapshot.weapon.name and scaled by Sfx bus/duck/AreaLimitations.
-    weaponLoop_.update(backend_, bank_, cues_, snapshot.weapon.name,
+    // Stop the loop when the player is dead (health <= 0).
+    const std::string_view activeLoopWeapon =
+        (snapshot.vitals.health <= 0.0f) ? std::string_view{} : std::string_view(snapshot.weapon.name);
+    weaponLoop_.update(backend_, bank_, cues_, activeLoopWeapon,
                        listener_, sfxGainScale(), &resolvedTarget);
 
     stats_.activeVoices = backend_.activeVoiceCount();
