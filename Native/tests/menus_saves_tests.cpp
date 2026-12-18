@@ -1905,6 +1905,53 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                     "corpus ep: uppercase EP12.dat rejected");
         expectThrow([] { pp::profile::SandboxRoot::validateEpisodeBasename("ep14.dat"); },
                     "corpus ep: out-of-range ep14.dat rejected");
+
+        // 5) Atomic overwrite of config.cfg and DinoPrefs.txt preserves CRLF and leaves no .tmp siblings.
+        pp::profile::GameConfig cfg1;
+        cfg1.setLastHunter("EpRecoverHunter");
+        cfg1.setFov(70);
+        epStore.saveConfig(cfg1);
+
+        pp::profile::GameConfig cfg2;
+        cfg2.setLastHunter("EpRecoverHunter");
+        cfg2.setFov(85);
+        cfg2.setHudEnabled(false);
+        epStore.saveConfig(cfg2);
+
+        const auto cfgPath = epRoot.resolveChild(pp::profile::kConfigFileName);
+        const std::string cfgRaw = epRoot.readTextFile(cfgPath);
+        pp::require(!cfgRaw.empty() && cfgRaw.find("\r\n") != std::string::npos,
+                    "corpus atomic overwrite: config.cfg contains CRLF");
+        for (std::size_t i = 0; i < cfgRaw.size(); ++i) {
+            pp::require(cfgRaw[i] != '\n' || (i > 0 && cfgRaw[i - 1] == '\r'),
+                        "corpus atomic overwrite: config.cfg has no bare LF");
+        }
+        pp::require(!epRoot.readTextFileIfExists(epRoot.resolveChild("config.cfg.tmp")).has_value(),
+                    "corpus atomic overwrite: no leftover config.cfg.tmp");
+        const auto cfgReloaded = epStore.loadConfig();
+        pp::require(cfgReloaded.fov() == 85 && cfgReloaded.hudEnabled() == 0,
+                    "corpus atomic overwrite: updated config.cfg values loaded");
+
+        auto prefsBefore = epStore.loadDinoPrefs("EpRecoverHunter");
+        pp::require(prefsBefore.has_value(), "corpus atomic overwrite: DinoPrefs loaded before overwrite");
+        pp::profile::upsertSetInt(*prefsBefore, "credits", 999, false);
+        epStore.saveDinoPrefs("EpRecoverHunter", *prefsBefore);
+
+        const auto prefsPath = epRoot.resolveNested({"profiles", "EpRecoverHunter", pp::profile::kDinoPrefsFileName});
+        const std::string prefsRaw = epRoot.readTextFile(prefsPath);
+        pp::require(!prefsRaw.empty() && prefsRaw.find("\r\n") != std::string::npos,
+                    "corpus atomic overwrite: DinoPrefs.txt contains CRLF");
+        for (std::size_t i = 0; i < prefsRaw.size(); ++i) {
+            pp::require(prefsRaw[i] != '\n' || (i > 0 && prefsRaw[i - 1] == '\r'),
+                        "corpus atomic overwrite: DinoPrefs.txt has no bare LF");
+        }
+        const auto prefsTmp = epRoot.resolveNested({"profiles", "EpRecoverHunter", "DinoPrefs.txt.tmp"});
+        pp::require(!epRoot.readTextFileIfExists(prefsTmp).has_value(),
+                    "corpus atomic overwrite: no leftover DinoPrefs.txt.tmp");
+        const auto prefsReloaded = epStore.loadDinoPrefs("EpRecoverHunter");
+        pp::require(prefsReloaded.has_value() &&
+                        pp::profile::getLastSetInt(*prefsReloaded, "credits") == 999,
+                    "corpus atomic overwrite: updated DinoPrefs.txt credits loaded");
     }
 }
 
@@ -4318,6 +4365,23 @@ void testSandboxValidateComponentAndAtomicWrite() {
                 "removeFileIfExists: existing regular file returns true");
     pp::require(!root.readTextFileIfExists(filePath).has_value(),
                 "removeFileIfExists: regular file removed");
+
+    // 8) readTextFile / readTextFileIfExists refuse existing directories, and
+    //    SandboxRoot::fromPath rejects Win32 device / reserved extended-length paths.
+    expectThrow([&] { (void)root.readTextFile(emptyDir); },
+                "readTextFile: refuses existing directory");
+    expectThrow([&] { (void)root.readTextFileIfExists(emptyDir); },
+                "readTextFileIfExists: refuses existing directory");
+    expectThrow([&] { (void)root.readTextFile(root.path()); },
+                "readTextFile: refuses sandbox root directory");
+    expectThrow([] { SandboxRoot::fromPath("\\\\.\\PhysicalDrive0"); },
+                "fromPath: rejects Win32 device namespace");
+    expectThrow([] { SandboxRoot::fromPath("\\\\?\\GLOBALROOT\\Device\\Harddisk0\\DR0"); },
+                "fromPath: rejects extended-length GLOBALROOT");
+    expectThrow([] { SandboxRoot::fromPath("\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\"); },
+                "fromPath: rejects extended-length Volume path");
+    expectThrow([] { SandboxRoot::fromPath("\\\\?\\"); },
+                "fromPath: rejects bare extended-length prefix");
 }
 
 } // namespace

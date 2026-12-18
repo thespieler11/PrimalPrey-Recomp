@@ -150,6 +150,12 @@ public:
                 "sandbox path must not contain '..' traversal");
 
         const std::string rawNorm = detail::normalizeSlashesLower(raw);
+        require(rawNorm.rfind("//./", 0) != 0,
+                "sandbox path must not use Win32 device namespace");
+        require(rawNorm != "//?/" && rawNorm != "//?" &&
+                    rawNorm.rfind("//?/globalroot", 0) != 0 &&
+                    rawNorm.rfind("//?/volume{", 0) != 0,
+                "sandbox path must not use reserved extended-length device path");
         require(rawNorm.find("%appdata%") == std::string::npos,
                 "sandbox path must not reference %APPDATA%");
         require(rawNorm.find("%localappdata%") == std::string::npos,
@@ -265,6 +271,11 @@ public:
 
     std::string readTextFile(const std::filesystem::path& target) const {
         ensureContained(target);
+        {
+            std::error_code dirEc;
+            const bool isDir = std::filesystem::is_directory(target, dirEc);
+            require(dirEc || !isDir, "sandbox read target must not be a directory");
+        }
         std::ifstream in(target, std::ios::binary);
         require(static_cast<bool>(in), "failed to open sandbox file for reading");
         in.seekg(0, std::ios::end);
