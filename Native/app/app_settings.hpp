@@ -331,15 +331,7 @@ inline void applySettings(AppShell& shell, const AppSettings& settings) noexcept
     shell.setDisplay(clean.display);
     shell.controls().setSettings(clean.sensitivity);
     auto& table = shell.controls().bindings();
-    table.resetDefaults();
-    for (std::size_t i = 0; i < kAppActionCount; ++i) {
-        const auto act = static_cast<AppAction>(i);
-        const auto& b = clean.bindings[i];
-        table.bindKey(act, b.primaryKey, false);
-        table.bindKey(act, b.secondaryKey, true);
-        table.bindMouse(act, b.mouse);
-        table.bindPad(act, b.pad);
-    }
+    table.setAll(clean.bindings);
 }
 
 inline std::string serializeAppSettings(const AppSettings& raw) {

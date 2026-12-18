@@ -1,7 +1,10 @@
 #include "app/app_shell.hpp"
 #include "app/app_settings.hpp"
+#include "app/briefing_card.hpp"
 #include "app/contract_catalog.hpp"
 #include "app/field_session_bridge.hpp"
+#include "app/frame_limiter.hpp"
+#include "app/headless_shell_runner.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
 #include "app/win32_raw_input_reg.hpp"
@@ -457,6 +460,35 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
     CHECK(shell.router().lastSummary().missionId == missionName);
     CHECK(shell.router().requestExit() == TransitionResult::Ok);
     CHECK(shell.router().isExiting());
+
+    // Verify BriefingCard and full headless scripted scenario on a real corpus contract.
+    if (!catalog.empty()) {
+        const auto& realContract = catalog[0];
+        const auto card = buildBriefingCard(realContract);
+        CHECK(card.valid());
+        CHECK(!formatBriefingCardText(card).empty());
+
+        AppSettings settings{};
+        settings.display.width = 1920;
+        settings.display.height = 1080;
+        settings.display.refreshHz = 144;
+        settings.display.vsync = false;
+
+        pp::HuntSummary summary{};
+        summary.missionId = realContract.selection.contractId;
+        summary.earnedReward = card.payDollars;
+
+        HeadlessScenarioConfig scenCfg{};
+        scenCfg.frameDtSeconds = 1.0 / 120.0;
+        const auto scen = runHeadlessShellScenario(realContract, settings, summary, scenCfg);
+        CHECK(scen.ok);
+        CHECK(scen.settingsRoundTripOk);
+        CHECK(scen.fixedStepsWhilePaused == 0);
+        CHECK(scen.sawPauseInputRelease);
+        CHECK(scen.finalState == AppState::TrophySummary);
+        CHECK(scen.samplePaceDecision.active);
+        CHECK(!scen.diagnosticsSummary.empty());
+    }
 }
 
 } // namespace
@@ -523,6 +555,8 @@ void testAppSettingsRoundTripAndSanitization() {
     CHECK(!restored.controls().settings().autoReload);
     CHECK(restored.controls().bindings().get(AppAction::Reload).primaryKey == AppKey::F);
     CHECK(restored.controls().bindings().get(AppAction::Crouch).pad == AppPadBtn::R3);
+    CHECK(restored.controls().bindings().get(AppAction::Pause).primaryKey == AppKey::Escape);
+    CHECK(restored.controls().bindings().get(AppAction::Cancel).primaryKey == AppKey::Escape);
 
     // Corrupted / out-of-range values should sanitize cleanly and count malformed/ignored lines.
     const std::string badText =
@@ -1243,6 +1277,113 @@ void testWin32WindowPumpAndSpeciesMask() {
     CHECK(!pump.consumeFrameInput().hasKey(AppKey::W));
 }
 
+void testBriefingCardFrameLimiterAndHeadlessRunner() {
+    using namespace pp::app;
+
+    // BriefingCard formatting.
+    CHECK(formatBriefingTimeLimit(0) == "Unlimited");
+    CHECK(formatBriefingTimeLimit(125) == "2:05");
+    CHECK(joinSpeciesList({}) == "None");
+    CHECK(joinSpeciesList({"Gastonia", "TRex"}) == "Gastonia, TRex");
+
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "m_synth_brief";
+    entry.selection.title = "Trophy TRex";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    entry.selection.missionKey = "m_synth_brief:Mission";
+    entry.timeOfDay = "06:30";
+    entry.isTrophyHunt = true;
+    entry.hasParsedTrigger1 = parseMissionTrigger1("TRex 1500 male 1 2 13 180 0 0 0 7 450", entry.parsedTrigger1);
+
+    const BriefingCard card = buildBriefingCard(entry);
+    CHECK(card.valid());
+    CHECK(card.targetSpecies == "TRex");
+    CHECK(card.payDollars == 1500);
+    CHECK(card.quantity == 2);
+    CHECK(card.aliveRequired);
+    CHECK(card.isTrophyHunt);
+    CHECK(card.weightReqPounds == 450);
+    CHECK(card.otherSpecies.size() == 3);
+    const std::string cardText = formatBriefingCardText(card);
+    CHECK(cardText.find("Trophy TRex") != std::string::npos);
+    CHECK(cardText.find("Limit: 3:00") != std::string::npos);
+    CHECK(cardText.find("Gastonia, Styracosaurus, Iguanodon") != std::string::npos);
+    CHECK(cardText.find("Type: Trophy Hunt") != std::string::npos);
+
+    // FrameLimiter high-refresh pacing math.
+    FrameLimiter limiter;
+    CHECK(!limiter.isActive()); // default vsync=true, targetFps=0
+
+    FrameLimiterConfig cfg{};
+    cfg.vsyncEnabled = false;
+    cfg.targetFps = 120;
+    cfg.spinGuardSeconds = 0.0015;
+    limiter.setConfig(cfg);
+    CHECK(limiter.isActive());
+    CHECK(approxEq(limiter.targetFrameSeconds(), 1.0 / 120.0, 1e-6));
+
+    const auto paceSleep = limiter.evaluate(0.002);
+    CHECK(paceSleep.active && !paceSleep.overBudget);
+    CHECK(paceSleep.sleepSeconds > 0.0);
+    CHECK(approxEq(paceSleep.spinSeconds, 0.0015, 1e-6));
+    CHECK(approxEq(paceSleep.sleepSeconds + paceSleep.spinSeconds, paceSleep.remainingSeconds, 1e-6));
+
+    const auto paceSpinOnly = limiter.evaluate((1.0 / 120.0) - 0.0005);
+    CHECK(paceSpinOnly.active && !paceSpinOnly.overBudget);
+    CHECK(approxEq(paceSpinOnly.sleepSeconds, 0.0, 1e-9));
+    CHECK(approxEq(paceSpinOnly.spinSeconds, 0.0005, 1e-6));
+
+    const auto paceOver = limiter.evaluate(0.02);
+    CHECK(paceOver.active && paceOver.overBudget);
+    CHECK(approxEq(paceOver.remainingSeconds, 0.0, 1e-9));
+
+    DisplayConfig disp{};
+    disp.vsync = false;
+    disp.refreshHz = 240;
+    limiter.configureFromDisplay(disp);
+    CHECK(limiter.isActive());
+    CHECK(limiter.config().targetFps == 240);
+
+    // Headless shell runner full scenario.
+    AppSettings settings{};
+    settings.display.width = 1920;
+    settings.display.height = 1080;
+    settings.display.refreshHz = 144;
+    settings.display.vsync = false;
+    settings.display.verticalFovDegrees = 72.0f;
+
+    pp::HuntSummary summary{};
+    summary.missionId = "m_synth_brief";
+    summary.earnedReward = 1500;
+
+    HeadlessScenarioConfig scenCfg{};
+    scenCfg.frameDtSeconds = 1.0 / 120.0;
+    scenCfg.loadingFrames = 3;
+    scenCfg.prePauseHuntFrames = 10;
+    scenCfg.pauseFrames = 4;
+    scenCfg.postPauseHuntFrames = 10;
+
+    const auto scen = runHeadlessShellScenario(entry, settings, summary, scenCfg);
+    CHECK(scen.ok);
+    CHECK(scen.settingsRoundTripOk);
+    CHECK(scen.sawPauseInputRelease);
+    CHECK(scen.fixedStepsPrePause > 0);
+    CHECK(scen.fixedStepsWhilePaused == 0);
+    CHECK(scen.fixedStepsPostPause > 0);
+    CHECK(scen.finalState == AppState::TrophySummary);
+    CHECK(scen.visitedStates.size() == 7);
+    CHECK(scen.visitedStates[0] == AppState::MainMenu);
+    CHECK(scen.visitedStates[1] == AppState::ContractBriefing);
+    CHECK(scen.visitedStates[2] == AppState::Loading);
+    CHECK(scen.visitedStates[3] == AppState::LiveHunt);
+    CHECK(scen.visitedStates[4] == AppState::PauseMenu);
+    CHECK(scen.visitedStates[5] == AppState::LiveHunt);
+    CHECK(scen.visitedStates[6] == AppState::TrophySummary);
+    CHECK(scen.samplePaceDecision.active);
+    CHECK(!scen.diagnosticsSummary.empty());
+    CHECK(!scen.serializedSettings.empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -1262,6 +1403,7 @@ int main(int argc, char** argv) {
             testHighRefreshDeterminism();
             testPauseFocusLossDeterminism();
             testWin32WindowPumpAndSpeciesMask();
+            testBriefingCardFrameLimiterAndHeadlessRunner();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

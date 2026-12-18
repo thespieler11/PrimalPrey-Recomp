@@ -181,6 +181,15 @@ public:
         return bindings_;
     }
 
+    // Replaces the full binding table verbatim (preserving intentional shared bindings
+    // across gameplay and menu contexts, such as Pause/Cancel on Escape).
+    void setAll(const std::array<ActionBinding, kAppActionCount>& bindings) noexcept {
+        bindings_ = bindings;
+        for (std::size_t i = 0; i < kAppActionCount; ++i) {
+            bindings_[i].action = static_cast<AppAction>(i);
+        }
+    }
+
 private:
     std::array<ActionBinding, kAppActionCount> bindings_{};
 };
