@@ -105,8 +105,12 @@ inline DisplayConfig sanitizeDisplayConfig(const DisplayConfig& in) noexcept {
     if (!std::isfinite(out.farClip) || out.farClip <= out.nearClip + 1.0f) {
         out.farClip = out.nearClip + 100.0f;
     }
-    if (!std::isfinite(out.aspectOverride) || out.aspectOverride < 0.0f) {
+    if (!std::isfinite(out.aspectOverride) || out.aspectOverride <= 0.0f) {
         out.aspectOverride = 0.0f;
+    } else if (out.aspectOverride < 0.5f) {
+        out.aspectOverride = 0.5f;
+    } else if (out.aspectOverride > 6.0f) {
+        out.aspectOverride = 6.0f;
     }
     return out;
 }

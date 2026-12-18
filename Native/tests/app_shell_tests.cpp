@@ -4523,6 +4523,204 @@ void testPauseSettingsApplyRevertAndDisplayBoundaries() {
     }
 }
 
+void testHostDisplaySummaryPauseCancelAndDisplayCaps() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // 1. Canonical formatDisplaySummaryLine() appears in both frame diagnostics and shutdown summary.
+    {
+        AppShellWin32Host host;
+        DisplayConfig cfg = host.driver().controller().shell().display();
+        cfg.width = 2560;
+        cfg.height = 1440;
+        cfg.refreshHz = 240;
+        cfg.mode = DisplayMode::BorderlessFullscreen;
+        cfg.vsync = false;
+        cfg.verticalFovDegrees = 80.0f;
+        host.driver().controller().shell().setDisplay(cfg);
+        host.driver().syncSettingsFromShell();
+        host.frameLimiter().configureFromDisplay(cfg, 0);
+
+        const std::string expectedDisp = formatDisplaySummaryLine(cfg);
+        const auto rep = host.stepFrame(1.0 / 240.0, 0.002, noopStep);
+        const std::string diag = host.formatFrameDiagnostics(rep);
+        CHECK(diag.find(expectedDisp) != std::string::npos);
+
+        // Resizing via WM_SIZE updates the canonical display segment live.
+        const std::intptr_t lParamSize = (static_cast<std::intptr_t>(1080) << 16) | 1920;
+        host.dispatchWindowMessage(win32_window_msg::kSize, 0, lParamSize);
+        const auto rep2 = host.stepFrame(1.0 / 240.0, 0.002, noopStep);
+        const std::string expectedResized =
+            formatDisplaySummaryLine(host.driver().controller().shell().display());
+        CHECK(expectedResized.find("res=1920x1080@240Hz") != std::string::npos);
+        CHECK(host.formatFrameDiagnostics(rep2).find(expectedResized) != std::string::npos);
+
+        host.shutdown(false);
+        CHECK(host.lastShutdownSummary().find(expectedResized) != std::string::npos);
+    }
+
+    // 2. ShellSessionDriver Pause vs Cancel on PauseMenu with open dirty settings:
+    //    distinct bindings vs shared binding.
+    {
+        // 2a. Distinct bindings: Pause=M/Start, Cancel=Escape/East.
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "pc_distinct";
+        entry.selection.zoneFile = "ZoneA.zon";
+        driver.controller().setCatalog({entry});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.controller().activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+
+        ActionBindingTable bindings = driver.controller().shell().controls().bindings();
+        bindings.bindKey(AppAction::Pause, AppKey::M, false);
+        bindings.bindKey(AppAction::Pause, AppKey::None, true);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+        bindings.bindKey(AppAction::Cancel, AppKey::Escape, false);
+        bindings.bindKey(AppAction::Cancel, AppKey::None, true);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+        driver.controller().shell().controls().bindings().setAll(bindings.all());
+        driver.syncSettingsFromShell();
+
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(85.0f);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.shouldSuppressPauseToggle());
+        CHECK(!driver.pauseAndCancelShareBinding());
+
+        // Pressing distinct Pause (M) suppresses unpause AND does NOT cancel settings overlay.
+        RawFrameInput pauseOnly{};
+        pauseOnly.setKey(AppKey::M, true);
+        const auto pauseSuppressedRep = driver.advanceFrame(1.0 / 60.0, pauseOnly, noopStep);
+        CHECK(pauseSuppressedRep.controller.pauseToggleSuppressed);
+        CHECK(!pauseSuppressedRep.controller.cancelled);
+        CHECK(pauseSuppressedRep.controller.settingsOpen);
+        CHECK(pauseSuppressedRep.settingsDirty);
+        CHECK(pauseSuppressedRep.controller.stateAfter == AppState::PauseMenu);
+        driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+
+        // Pressing distinct Cancel (Escape) closes settings overlay and reverts dirty edits.
+        RawFrameInput cancelOnly{};
+        cancelOnly.setKey(AppKey::Escape, true);
+        const auto cancelRep = driver.advanceFrame(1.0 / 60.0, cancelOnly, noopStep);
+        CHECK(cancelRep.controller.pauseToggleSuppressed);
+        CHECK(cancelRep.controller.cancelled);
+        CHECK(!cancelRep.controller.settingsOpen);
+        CHECK(!cancelRep.settingsDirty);
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 60.0f));
+        CHECK(cancelRep.controller.stateAfter == AppState::PauseMenu);
+        driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+
+        // Now Pause (M) unpauses cleanly to LiveHunt.
+        const auto resumeRep = driver.advanceFrame(1.0 / 60.0, pauseOnly, noopStep);
+        CHECK(!resumeRep.controller.pauseToggleSuppressed);
+        CHECK(resumeRep.controller.stateAfter == AppState::LiveHunt);
+    }
+    {
+        // 2b. Shared binding: Pause and Cancel both bound to Escape.
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "pc_shared";
+        entry.selection.zoneFile = "ZoneA.zon";
+        driver.controller().setCatalog({entry});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.controller().activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+
+        auto all = driver.controller().shell().controls().bindings().all();
+        auto& pauseBind = all[static_cast<std::size_t>(AppAction::Pause)];
+        auto& cancelBind = all[static_cast<std::size_t>(AppAction::Cancel)];
+        pauseBind.primaryKey = AppKey::Escape;
+        pauseBind.secondaryKey = AppKey::None;
+        cancelBind.primaryKey = AppKey::Escape;
+        cancelBind.secondaryKey = AppKey::None;
+        driver.controller().shell().controls().bindings().setAll(all);
+        driver.syncSettingsFromShell();
+
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(88.0f);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.shouldSuppressPauseToggle());
+        CHECK(driver.pauseAndCancelShareBinding());
+
+        // First Escape closes settings & reverts dirty edits without leaving PauseMenu.
+        RawFrameInput esc{};
+        esc.setKey(AppKey::Escape, true);
+        const auto closeRep = driver.advanceFrame(1.0 / 60.0, esc, noopStep);
+        CHECK(closeRep.controller.pauseToggleSuppressed);
+        CHECK(closeRep.controller.cancelled);
+        CHECK(!closeRep.controller.settingsOpen);
+        CHECK(!closeRep.settingsDirty);
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 60.0f));
+        CHECK(closeRep.controller.stateAfter == AppState::PauseMenu);
+        driver.advanceFrame(1.0 / 60.0, RawFrameInput{}, noopStep);
+
+        // Second Escape (after release) unpauses cleanly to LiveHunt.
+        const auto resumeRep = driver.advanceFrame(1.0 / 60.0, esc, noopStep);
+        CHECK(!resumeRep.controller.pauseToggleSuppressed);
+        CHECK(resumeRep.controller.stateAfter == AppState::LiveHunt);
+    }
+
+    // 3. High-refresh (240/360/500 Hz) and ultrawide aspectOverride sanitization & INI parsing.
+    {
+        AppSettings s{};
+        const std::string ini360 =
+            "[display]\n"
+            "width=3440\n"
+            "height=1440\n"
+            "refreshHz=360\n"
+            "vsync=false\n"
+            "aspectOverride=2.388889\n";
+        const auto r360 = parseAppSettings(ini360, s);
+        CHECK(r360.ok && r360.appliedKeys == 5 && r360.malformedLines == 0);
+        CHECK(s.display.refreshHz == 360);
+        CHECK(s.display.isHighRefresh());
+        CHECK(approxEq(s.display.aspectRatio(), 2.388889f, 1e-4));
+        CHECK(s.display.horizontalFovDegrees() > 95.0f);
+
+        FrameLimiter lim;
+        lim.configureFromDisplay(s.display, 0);
+        CHECK(lim.isActive());
+        CHECK(lim.config().targetFps == 360);
+        CHECK(approxEq(lim.targetFrameSeconds(), 1.0 / 360.0, 1e-6));
+
+        // Super-ultrawide 32:9 passes cleanly.
+        const std::string ini32x9 =
+            "[display]\n"
+            "refreshHz=999\n"
+            "aspectOverride=3.555556\n";
+        CHECK(parseAppSettings(ini32x9, s).ok);
+        CHECK(s.display.refreshHz == 500);
+        CHECK(approxEq(s.display.aspectOverride, 3.555556f, 1e-4));
+
+        // Extreme refresh/aspect values clamp safely without NaN/Inf propagation.
+        DisplayConfig lowExtreme{};
+        lowExtreme.refreshHz = 10;
+        lowExtreme.aspectOverride = 0.01f;
+        const auto cleanLow = sanitizeDisplayConfig(lowExtreme);
+        CHECK(cleanLow.refreshHz == 24);
+        CHECK(approxEq(cleanLow.aspectOverride, 0.5f, 1e-5));
+
+        DisplayConfig highExtreme{};
+        highExtreme.aspectOverride = 99.0f;
+        const auto cleanHigh = sanitizeDisplayConfig(highExtreme);
+        CHECK(approxEq(cleanHigh.aspectOverride, 6.0f, 1e-5));
+
+        DisplayConfig badAspect{};
+        badAspect.aspectOverride = -2.0f;
+        CHECK(approxEq(sanitizeDisplayConfig(badAspect).aspectOverride, 0.0f, 1e-6));
+        badAspect.aspectOverride = std::numeric_limits<float>::quiet_NaN();
+        CHECK(approxEq(sanitizeDisplayConfig(badAspect).aspectOverride, 0.0f, 1e-6));
+        badAspect.aspectOverride = std::numeric_limits<float>::infinity();
+        CHECK(approxEq(sanitizeDisplayConfig(badAspect).aspectOverride, 0.0f, 1e-6));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -4564,6 +4762,7 @@ int main(int argc, char** argv) {
             testPauseSettingsFooterAndResetToMainMenuDirty();
             testHostPauseSettingsOverlayAndRestartDirty();
             testPauseSettingsApplyRevertAndDisplayBoundaries();
+            testHostDisplaySummaryPauseCancelAndDisplayCaps();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

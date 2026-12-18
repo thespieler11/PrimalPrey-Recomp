@@ -317,14 +317,16 @@ public:
                formatWin32StateBudgetBreakdown(budgetStats_) + "]";
     }
 
-    // Formats a concise teardown summary line combining saved-settings status
-    // with the final frame-budget summary.
+    // Formats a concise teardown summary line combining saved-settings status,
+    // the final frame-budget summary, and the canonical display summary line.
     std::string formatShutdownSummary(bool savedSettings, bool persistRequested) const {
         const char* settingsState = "skipped";
         if (persistRequested && !hostSession_.startup.settingsPath.empty()) {
             settingsState = savedSettings ? "saved" : "failed";
         }
-        return std::string("shutdown settings=") + settingsState + " " + formatBudgetSummary();
+        return std::string("shutdown settings=") + settingsState + " " +
+               formatBudgetSummary() + " " +
+               formatDisplaySummaryLine(driver_.controller().shell().display());
     }
 
     const std::string& lastShutdownSummary() const noexcept {
@@ -332,12 +334,14 @@ public:
     }
 
     // Combines formatWin32HostFrameReport(report), rolling frame-budget stats,
-    // and formatFrameStatusSnapshot() into a concise single-line log entry.
+    // canonical display summary, and formatFrameStatusSnapshot() into a concise
+    // single-line log entry.
     std::string formatFrameDiagnostics(
         const Win32HostFrameReport& report,
         PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
         return formatWin32HostFrameReport(report) + " " +
-               formatWin32FrameBudgetStats(budgetStats_) + " | " +
+               formatWin32FrameBudgetStats(budgetStats_) + " " +
+               formatDisplaySummaryLine(driver_.controller().shell().display()) + " | " +
                formatFrameStatusSnapshot(promptDevice);
     }
 
