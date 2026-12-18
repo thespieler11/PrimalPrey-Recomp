@@ -44,11 +44,12 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 5. Dino Hurt/Sleep default durations, dino blend-in durations, and standalone weapon `Anim_Load` default duration (`0.65s`).
 
 ## Verification
-- Build `4052`: `Exit=0`, `Elapsed=3.36s` (`PreyVisualParityTests` built cleanly).
-- Full CTest `4053`: **81/81 passed (100%)** in `19.68s` (including both `visual_parity_synthetic` with the new 240-frame `testVisualSoakSequenceSynthetic` and `visual_parity_corpus`).
+- Build `4054`: `Exit=0`, `Elapsed=3.63s` (`PreyVisualParityTests` built cleanly).
+- Full CTest `4055`: **81/81 passed (100%)** in `20.35s` (including both `visual_parity_synthetic` and `visual_parity_corpus` with the new `testCorpusVisualSoak`).
+- `testCorpusVisualSoak` (`Native/tests/visual_parity_tests.cpp`) loads real stock `weather.sss` (`WeatherElementRain` / `WeatherElementSnow`), all 9 stock material scripts (`loadStockMaterialCacheFromDirectory`), all 8 stock `*_top.stx` skybox fog tags, real `t_rex.ssm` and `v_rifle.ssm` clip tables, and every matched `.zon` TOD schedule, running a 144-frame 24h cycle per zone through `stepAndSubmitVisualRig` and asserting bit-identical `VisualSequenceDigest` determinism, weather/wind digest divergence, stock fog propagation, rain/lightning decay, monotonic pass ordering, `forEachDrawTransition` stats parity, and monotonic animation event timestamps.
 - Previous corpus binary check (`4013`): `total_ssm=113 total_clips=240 total_matched_dino_states=61 total_matched_weapon_states=64`; 8/8 `*_top.stx` skyboxes; 5/5 TOD slots matched on `cretaceous13.zon`, `cretaceous24.zon`, `trophy_gallery.ZON`.
 
 ## Next Steps
 1. Disassemble cloud plane, skybox, and lightning render/update routines in the original binary (outside `_local_disasm/disasm_gameplay.txt`) to replace remaining placeholder altitude, scroll, and decay constants.
 2. Audit `DinoAnimState` blend-in durations and `Hurt`/`Sleep` fallback timings against any remaining dinosaur `.ssm` clips or disassembly references.
-3. Add a corpus-backed visual soak test loading real zone TOD slots + stock `weather.sss` + all 9 stock material scripts into `VisualRig` and asserting deterministic sequence digests across 24h cycles.
+3. Add shoreline/floating-flora and billboard-LOD evaluation hooks to `buildDefaultSceneBatch` (e.g., optional flora instance descriptors routed through `evaluateFloatingWaterPlacement` and `evaluateVegetationBillboardAlpha`) and verify against corpus lily-pad models.

@@ -1546,6 +1546,288 @@ void testVisualSoakSequenceSynthetic() {
           "visual soak maintains pass order, transition stats, cloud UV, and water ripple progression");
 }
 
+void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
+                          const std::filesystem::path& modelRoot,
+                          const std::filesystem::path& textureRoot,
+                          const std::filesystem::path& zoneRoot) {
+    using namespace pp::visuals;
+
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    check(!weatherText.empty(), "corpus soak loaded weather.sss");
+    if (weatherText.empty()) {
+        return;
+    }
+    const WeatherProfile weatherProfile = parseWeatherSss(weatherText);
+    const WeatherElementSpec* rainSpec = weatherProfile.findElement("WeatherElementRain");
+    const WeatherElementSpec* snowSpec = weatherProfile.findElement("WeatherElementSnow");
+    check(rainSpec != nullptr && snowSpec != nullptr,
+          "corpus soak resolved WeatherElementRain and WeatherElementSnow");
+    if (rainSpec == nullptr || snowSpec == nullptr) {
+        return;
+    }
+
+    VisualMaterialCache allMatCache{};
+    const std::size_t loadedAll = loadStockMaterialCacheFromDirectory(sssRoot, allMatCache, true);
+    check(loadedAll == kStockAllMaterialTagStems.size(),
+          "corpus soak loaded all 9 stock material scripts");
+
+    // Collect all 8 stock *_top.stx skybox FOG-* datasets in sorted order.
+    std::vector<std::filesystem::path> stxPaths;
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string low = entry.path().filename().string();
+        for (char& c : low) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (low.size() >= 8 && low.substr(low.size() - 8) == "_top.stx") {
+            stxPaths.push_back(entry.path());
+        }
+    }
+    std::sort(stxPaths.begin(), stxPaths.end());
+
+    std::vector<std::pair<std::string, pp::StockSkyboxFogData>> skyboxFogByStem;
+    for (const auto& p : stxPaths) {
+        try {
+            pp::Reader r(p);
+            pp::StexTexture tex(r);
+            const auto fog = pp::parseStexFogTags(tex, true);
+            if (fog.hasFog) {
+                const std::string name = p.filename().string();
+                skyboxFogByStem.emplace_back(name.substr(0, name.size() - 8), fog);
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    check(skyboxFogByStem.size() == 8, "corpus soak loaded all 8 stock skybox fog entries");
+
+    // Load real SSM clip tables for one dinosaur and one weapon viewmodel if present.
+    DinoAnimClipTable dinoClips{};
+    WeaponAnimClipTable weaponClips{};
+    bool loadedDinoSsm = false;
+    bool loadedWeaponSsm = false;
+    std::vector<std::filesystem::path> ssmPaths;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext == ".ssm") {
+            ssmPaths.push_back(entry.path());
+        }
+    }
+    std::sort(ssmPaths.begin(), ssmPaths.end());
+    for (const auto& p : ssmPaths) {
+        std::string lowStem = p.stem().string();
+        for (char& c : lowStem) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (!loadedDinoSsm && lowStem == "t_rex") {
+            try {
+                pp::Reader r(p);
+                pp::Model m(r);
+                dinoClips = buildDinoClipTableFromModel(m);
+                loadedDinoSsm = dinoClips.matchedCount > 0;
+            } catch (const std::exception&) {
+            }
+        } else if (!loadedWeaponSsm && lowStem == "v_rifle") {
+            try {
+                pp::Reader r(p);
+                pp::Model m(r);
+                weaponClips = buildWeaponClipTableFromModel(m);
+                loadedWeaponSsm = weaponClips.matchedCount > 0;
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    check(loadedDinoSsm && loadedWeaponSsm,
+          "corpus soak loaded real t_rex.ssm and v_rifle.ssm clip tables");
+
+    // Gather sorted zone files with matched TOD slots.
+    std::vector<std::filesystem::path> zonePaths;
+    for (const auto& entry : std::filesystem::directory_iterator(zoneRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (ext == ".zon") {
+            zonePaths.push_back(entry.path());
+        }
+    }
+    std::sort(zonePaths.begin(), zonePaths.end());
+
+    const std::vector<std::string_view> allStemsVec(
+        kStockAllMaterialTagStems.begin(),
+        kStockAllMaterialTagStems.end());
+
+    auto runZoneSoak = [&](const std::vector<pp::StockTodFogEntry>& entries,
+                           const WeatherElementSpec* primarySpec,
+                           float windMph,
+                           bool& allFramesHadFog,
+                           bool& sawParticles,
+                           bool& sawLightningDecay,
+                           bool& passesMonotonic,
+                           bool& statsMatched,
+                           bool& eventsMonotonic,
+                           std::size_t& eventCount) {
+        VisualRig rig{};
+        rig.materials = allMatCache;
+        rig.sky.entries = entries;
+        rig.sky.activeWeatherSpec = primarySpec;
+        rig.water.elevationRaw = 8.0f;
+        rig.anim.dino.setClipTable(&dinoClips);
+        rig.anim.weapon.setClipTable(&weaponClips);
+
+        WindState wind{};
+        wind.setFromMph(53.13f, windMph);
+
+        constexpr int kFrames = 144; // 10 minutes per frame -> full 24h cycle
+        constexpr float kDt = 0.1f;
+
+        VisualSequenceDigest seq{};
+        allFramesHadFog = true;
+        sawParticles = false;
+        sawLightningDecay = false;
+        passesMonotonic = true;
+        statsMatched = true;
+        eventsMonotonic = true;
+
+        float prevFlash = 0.0f;
+        bool hadFlash = false;
+        for (int f = 0; f < kFrames; ++f) {
+            const std::int32_t minute = (f * 10) % pp::kStockMinutesPerDay;
+            rig.sky.weather.precipitation = (f >= 24 && f <= 96) ? 0.8f : 0.0f;
+            if (f == 40) {
+                triggerLightningFlash(rig.sky.weather, 1.0f);
+            }
+            if (f == 6)   { rig.anim.dino.transitionTo(DinoAnimState::Walk); }
+            if (f == 28)  { rig.anim.dino.transitionTo(DinoAnimState::Run); }
+            if (f == 52)  { rig.anim.dino.transitionTo(DinoAnimState::Roar); }
+            if (f == 86)  { rig.anim.dino.transitionTo(DinoAnimState::Attack); }
+            if (f == 120) { rig.anim.dino.transitionTo(DinoAnimState::Death); }
+
+            if (f == 4)   { rig.anim.weapon.triggerRaise(); }
+            if (f == 22)  { rig.anim.weapon.triggerFire(); }
+            if (f == 23)  { rig.anim.weapon.triggerReload(); }
+            if (f == 110) { rig.anim.weapon.triggerLower(); }
+
+            const VisualDrawSubmission sub = stepAndSubmitVisualRig(rig, minute, kDt, wind, "day", allStemsVec);
+            seq.append(computeSubmissionDigest(sub));
+
+            if (!sub.uniforms.fog.enabled || !sub.uniforms.fog.hasStockFog) {
+                allFramesHadFog = false;
+            }
+            if (sub.uniforms.weather.activeParticles > 0) {
+                sawParticles = true;
+            }
+            if (f == 40) {
+                hadFlash = sub.uniforms.weather.lightningFlash > 0.0f &&
+                           sub.uniforms.weather.lightningFlash < 1.0f;
+                prevFlash = sub.uniforms.weather.lightningFlash;
+            } else if (hadFlash && f > 40 && f <= 48) {
+                sawLightningDecay = (sub.uniforms.weather.lightningFlash <= prevFlash);
+                prevFlash = sub.uniforms.weather.lightningFlash;
+            }
+            for (std::size_t i = 1; i < sub.sortedItems.size(); ++i) {
+                if (static_cast<std::uint8_t>(sub.sortedItems[i].pass) <
+                    static_cast<std::uint8_t>(sub.sortedItems[i - 1].pass)) {
+                    passesMonotonic = false;
+                }
+            }
+            std::size_t cbCount = 0;
+            std::size_t cbPass = 0;
+            std::size_t cbAlpha = 0;
+            std::size_t cbDepth = 0;
+            std::size_t cbCull = 0;
+            std::size_t cbFog = 0;
+            forEachDrawTransition(sub, [&](const DrawQueueItem&, const DrawStateDiff& diff) {
+                ++cbCount;
+                if (diff.passChanged)  { ++cbPass; }
+                if (diff.alphaChanged) { ++cbAlpha; }
+                if (diff.depthChanged) { ++cbDepth; }
+                if (diff.cullChanged)  { ++cbCull; }
+                if (diff.fogChanged)   { ++cbFog; }
+            });
+            if (cbCount != sub.stats.totalItems ||
+                cbPass != sub.stats.passChanges ||
+                cbAlpha != sub.stats.alphaStateChanges ||
+                cbDepth != sub.stats.depthStateChanges ||
+                cbCull != sub.stats.cullStateChanges ||
+                cbFog != sub.stats.fogStateChanges) {
+                statsMatched = false;
+            }
+        }
+
+        eventCount = rig.anim.events.size();
+        for (std::size_t i = 1; i < rig.anim.events.size(); ++i) {
+            if (rig.anim.events[i].timeSec < rig.anim.events[i - 1].timeSec) {
+                eventsMonotonic = false;
+                break;
+            }
+        }
+        return seq;
+    };
+
+    std::cout << "Corpus visual soak digests:\n";
+    std::size_t soakedZones = 0;
+    for (const auto& zp : zonePaths) {
+        try {
+            pp::Reader zr(zp);
+            const pp::Zone zone(zr);
+            const auto slots = pp::parseZoneTodSlots(zone);
+            if (slots.empty()) {
+                continue;
+            }
+            const auto joined = buildStockTodFogEntriesFromSlots(slots, skyboxFogByStem);
+            if (joined.empty()) {
+                continue;
+            }
+            ++soakedZones;
+
+            bool fogA = false, partA = false, flashA = false, passA = false, statA = false, monoA = false;
+            std::size_t evA = 0;
+            const VisualSequenceDigest seqA = runZoneSoak(
+                joined, rainSpec, 12.0f, fogA, partA, flashA, passA, statA, monoA, evA);
+
+            bool fogB = false, partB = false, flashB = false, passB = false, statB = false, monoB = false;
+            std::size_t evB = 0;
+            const VisualSequenceDigest seqB = runZoneSoak(
+                joined, rainSpec, 12.0f, fogB, partB, flashB, passB, statB, monoB, evB);
+
+            bool fogC = false, partC = false, flashC = false, passC = false, statC = false, monoC = false;
+            std::size_t evC = 0;
+            const VisualSequenceDigest seqC = runZoneSoak(
+                joined, snowSpec, 18.0f, fogC, partC, flashC, passC, statC, monoC, evC);
+
+            std::cout << "  " << zp.filename().string()
+                      << ": frames=" << seqA.frameCount
+                      << " items=" << seqA.totalItems
+                      << " events=" << evA
+                      << " digest=0x" << std::hex << seqA.hash << std::dec << "\n";
+
+            check(seqA == seqB && seqA.frameCount == 144 && seqA.totalItems == 144 * (7 + allStemsVec.size()),
+                  "corpus zone soak sequence digest is bit-identical across runs");
+            check(!(seqA == seqC) && seqA.hash != seqC.hash,
+                  "corpus zone soak sequence digest diverges on weather/wind change");
+            check(fogA && partA && flashA,
+                  "corpus zone soak propagates stock fog, rain particles, and lightning decay");
+            check(passA && statA && evA > 0 && evA == evB && monoA,
+                  "corpus zone soak preserves pass order, transition stats, and monotonic anim events");
+        } catch (const std::exception& ex) {
+            std::cerr << "WARN: corpus soak failed on zone " << zp.filename().string()
+                      << ": " << ex.what() << "\n";
+        }
+    }
+    check(soakedZones > 0, "corpus soak exercised at least one real zone with matched TOD slots");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1581,6 +1863,9 @@ int main(int argc, char** argv) {
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
+        }
+        if (!sssRoot.empty() && !modelRoot.empty() && !textureRoot.empty() && !zoneRoot.empty()) {
+            testCorpusVisualSoak(sssRoot, modelRoot, textureRoot, zoneRoot);
         }
     } else {
         testWindAndWeatherSynthetic();
