@@ -304,6 +304,8 @@ struct UploadedStxGpu {
     bool ok = false;
     ComRef<ID3D11ShaderResourceView> srv;
     bool usedBaseOnlyFallback = false;
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
     std::uint32_t mipCount = 0;
     std::string formatString;
     std::string errorDetail;
@@ -1938,15 +1940,12 @@ void applyFogViewTextureLift(pp::TextureUploadPlan& plan) noexcept {
     }
 }
 
-UploadedStxGpu loadAndUploadStx(ID3D11Device* device,
-                                const fs::path& stxPath,
-                                bool applyFogLightingLift = false) {
+UploadedStxGpu uploadParsedStxGpu(ID3D11Device* device,
+                                  const pp::StexTexture& stex,
+                                  bool applyFogLightingLift = false) {
     UploadedStxGpu out{};
+    out.formatString = stex.formatString;
     try {
-        pp::Reader reader(stxPath);
-        pp::StexTexture stex(reader);
-        out.formatString = stex.formatString;
-
         pp::TextureUploadPlan plan{};
         const pp::TextureUploadValidation fullCheck =
             pp::tryBuildTextureUploadPlan(stex, pp::TextureMipPolicy::DeclaredLevels, plan);
@@ -1969,9 +1968,25 @@ UploadedStxGpu loadAndUploadStx(ID3D11Device* device,
             return out;
         }
 
+        out.width = plan.width;
+        out.height = plan.height;
         out.mipCount = static_cast<std::uint32_t>(plan.levels.size());
         out.ok = true;
         return out;
+    } catch (const std::exception& ex) {
+        out.errorDetail = ex.what();
+        return out;
+    }
+}
+
+UploadedStxGpu loadAndUploadStx(ID3D11Device* device,
+                                const fs::path& stxPath,
+                                bool applyFogLightingLift = false) {
+    UploadedStxGpu out{};
+    try {
+        pp::Reader reader(stxPath);
+        pp::StexTexture stex(reader);
+        return uploadParsedStxGpu(device, stex, applyFogLightingLift);
     } catch (const std::exception& ex) {
         out.errorDetail = ex.what();
         return out;
@@ -10275,7 +10290,18 @@ struct ZoneSkyboxFaceGpu {
     std::string expectedFilename;
     std::string matchedFilename;
     std::string status = "missing";
+    std::string source = "missing";
     bool ok = false;
+    std::uint32_t stexWidth = 0u;
+    std::uint32_t stexHeight = 0u;
+    std::uint32_t stexDeclaredLevels = 0u;
+    bool isExternalizedStub = false;
+    pp::ExternalImageMatchStatus externalMatchStatus = pp::ExternalImageMatchStatus::NotApplicable;
+    std::string externalRgbRelativePath;
+    std::string externalMatchDetail;
+    bool usedExternalImage = false;
+    bool externalDecodeFallbackToStex = false;
+    std::string fallbackReason;
     UploadedStxGpu gpu{};
 };
 
@@ -10286,6 +10312,11 @@ struct ZoneSkyboxGpuState {
     std::array<ZoneSkyboxFaceGpu, pp::kSkyFaceCount> faces{};
     std::size_t loadedFaceCount = 0u;
     std::size_t missingFaceCount = pp::kSkyFaceCount;
+    std::size_t externalizedStubCount = 0u;
+    std::size_t externalUploadedCount = 0u;
+    std::size_t embeddedUploadedCount = 0u;
+    std::size_t stexFallbackCount = 0u;
+    std::size_t externalDecodeFallbackCount = 0u;
     bool usingTexturedSkybox = false;
 
     std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> srvArray() const noexcept {
@@ -10383,6 +10414,7 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
                                      const pp::ZoneMap& zoneMap,
                                      const pp::Catalog& catalog,
                                      const StxCorpus& corpus,
+                                     const pp::ExternalImageCorpus* externalImages,
                                      const ResolvedStockZoneFog& stockFog,
                                      FogViewMode effectiveFogView,
                                      std::optional<std::int32_t> explicitTodSeconds) {
@@ -10393,6 +10425,9 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
     }
 
     if (!device) {
+        for (auto& faceOut : state.faces) {
+            faceOut.fallbackReason = "missing D3D11 device";
+        }
         return state;
     }
 
@@ -10401,6 +10436,9 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
     state.skyboxStem = stem;
     state.stemSource = source;
     if (stem.empty()) {
+        for (auto& faceOut : state.faces) {
+            faceOut.fallbackReason = "no skybox stem resolved";
+        }
         return state;
     }
 
@@ -10462,6 +10500,10 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
         return &entry;
     };
 
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+    std::optional<pp::WicImageDecoderSession> wicSession;
+#endif
+
     for (std::size_t faceIdx = 0u; faceIdx < pp::kSkyFaceCount; ++faceIdx) {
         const pp::SkyFace face = pp::kStockSkyLoadOrder[faceIdx];
         ZoneSkyboxFaceGpu& faceOut = state.faces[faceIdx];
@@ -10470,10 +10512,13 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
             faceOut.expectedFilename = pp::makeStockSkyFaceFilename(stem, face);
         } catch (const std::exception&) {
             faceOut.status = "invalid_name";
+            faceOut.source = "invalid_name";
+            faceOut.fallbackReason = "invalid skybox face filename";
             continue;
         }
 
         const StxCorpusEntry* matchedEntry = nullptr;
+        std::string matchedCatRefHint;
         bool sawAmbiguous = false;
 
         for (const std::string& childStr : catRefsByFace[faceIdx]) {
@@ -10481,6 +10526,7 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
             if (cand.status == StxCandidateStatus::Resolved && cand.assetId.has_value()) {
                 matchedEntry = verifyCorpusEntryFace(*cand.assetId, face);
                 if (matchedEntry != nullptr) {
+                    matchedCatRefHint = childStr;
                     break;
                 }
             } else if (cand.status == StxCandidateStatus::Ambiguous) {
@@ -10509,25 +10555,223 @@ ZoneSkyboxGpuState loadZoneSkyboxGpu(ID3D11Device* device,
 
         if (matchedEntry == nullptr) {
             faceOut.status = sawAmbiguous ? "ambiguous" : "missing";
+            faceOut.source = faceOut.status;
+            faceOut.fallbackReason = sawAmbiguous
+                ? "ambiguous skybox STEX match in corpus"
+                : "skybox STEX not found in corpus";
             continue;
         }
 
         faceOut.matchedFilename = matchedEntry->filename;
-        // Skybox face textures are self-lit (TXT-RSFog="No"): never apply terrain fog-view lift.
-        faceOut.gpu = loadAndUploadStx(device, matchedEntry->filePath, false);
+
+        std::string rawRefHint = matchedCatRefHint;
+        if (rawRefHint.find_first_of("/\\") == std::string::npos) {
+            for (const std::string& ref : catRefsByFace[faceIdx]) {
+                if (ref.find_first_of("/\\") != std::string::npos) {
+                    rawRefHint = ref;
+                    break;
+                }
+            }
+        }
+        if (rawRefHint.empty() && !catRefsByFace[faceIdx].empty()) {
+            rawRefHint = catRefsByFace[faceIdx].front();
+        }
+
+        std::optional<pp::StexTexture> stex;
+        try {
+            pp::Reader reader(matchedEntry->filePath);
+            stex.emplace(reader);
+        } catch (const std::exception& ex) {
+            faceOut.ok = false;
+            faceOut.status = "upload_failed";
+            faceOut.source = "upload_failed";
+            faceOut.gpu.errorDetail = ex.what();
+            faceOut.fallbackReason = faceOut.gpu.errorDetail;
+            continue;
+        }
+
+        const pp::StexMaterialMetadata meta = pp::inspectStexMaterialMetadata(*stex, false);
+        faceOut.stexWidth = meta.width;
+        faceOut.stexHeight = meta.height;
+        faceOut.stexDeclaredLevels = meta.declaredLevels;
+        faceOut.isExternalizedStub = meta.is4x4ExternalizedStub;
+        faceOut.gpu.formatString = meta.formatString;
+        if (faceOut.isExternalizedStub) {
+            ++state.externalizedStubCount;
+        }
+
+        pp::ExternalImageMatchResult extMatch{};
+        if (meta.is4x4ExternalizedStub) {
+            if (externalImages == nullptr) {
+                extMatch.status = pp::ExternalImageMatchStatus::NoImageRoot;
+                extMatch.detail = "4x4 Externalized STEX without --images root";
+            } else {
+                // Skybox faces are opaque self-lit RGB textures (PSBoundarySkybox ignores alpha).
+                extMatch = pp::resolveExternalImagesForStex(
+                    *externalImages,
+                    matchedEntry->indexLabel,
+                    false,
+                    false,
+                    rawRefHint);
+                if (extMatch.status == pp::ExternalImageMatchStatus::AmbiguousRgb) {
+                    for (const std::string& ref : catRefsByFace[faceIdx]) {
+                        if (ref == rawRefHint || ref.find_first_of("/\\") == std::string::npos) {
+                            continue;
+                        }
+                        const pp::ExternalImageMatchResult retryMatch =
+                            pp::resolveExternalImagesForStex(
+                                *externalImages,
+                                matchedEntry->indexLabel,
+                                false,
+                                false,
+                                ref);
+                        if (retryMatch.bound()) {
+                            extMatch = retryMatch;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else {
+            extMatch.status = pp::ExternalImageMatchStatus::NotApplicable;
+        }
+
+        faceOut.externalMatchStatus = extMatch.status;
+        faceOut.externalRgbRelativePath = extMatch.rgbRelativePath;
+        faceOut.externalMatchDetail = extMatch.detail;
+
+        bool uploadedExternal = false;
+        if (extMatch.bound() && !extMatch.rgbPath.empty()) {
+#if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
+            if (!wicSession.has_value()) {
+                wicSession.emplace();
+            }
+            if (!wicSession->ok()) {
+                faceOut.externalDecodeFallbackToStex = true;
+                faceOut.fallbackReason = wicSession->error().empty()
+                    ? std::string("WIC decoder session initialization failed")
+                    : wicSession->error();
+            } else {
+                pp::ExternalMipGenOptions mipOpts{};
+                mipOpts.hasAlpha = false;
+                mipOpts.preserveCutoutCoverage = false;
+
+                pp::TextureUploadPlan extPlan{};
+                std::string extErr;
+                if (pp::tryBuildExternalImageUploadPlanWic(
+                        extMatch.rgbPath,
+                        nullptr,
+                        mipOpts,
+                        extPlan,
+                        &extErr,
+                        wicSession->factory())) {
+                    // Skybox face textures are self-lit (TXT-RSFog="No"): never apply terrain fog-view lift.
+                    ComRef<ID3D11ShaderResourceView> extSrv;
+                    const HRESULT hr = pp::d3d11::createTexture2DSrv(device, extPlan, extSrv);
+                    if (SUCCEEDED(hr) && extSrv) {
+                        faceOut.gpu.ok = true;
+                        faceOut.gpu.srv = std::move(extSrv);
+                        faceOut.gpu.usedBaseOnlyFallback = false;
+                        faceOut.gpu.width = extPlan.width;
+                        faceOut.gpu.height = extPlan.height;
+                        faceOut.gpu.mipCount = static_cast<std::uint32_t>(extPlan.levels.size());
+                        faceOut.usedExternalImage = true;
+                        uploadedExternal = true;
+                    } else {
+                        faceOut.externalDecodeFallbackToStex = true;
+                        faceOut.fallbackReason = "D3D11 external skybox texture creation failed";
+                    }
+                } else {
+                    faceOut.externalDecodeFallbackToStex = true;
+                    faceOut.fallbackReason = extErr.empty()
+                        ? std::string("external JPEG decode failed")
+                        : std::move(extErr);
+                }
+            }
+#else
+            faceOut.externalDecodeFallbackToStex = true;
+            faceOut.fallbackReason = "WIC external JPEG decoding unavailable";
+#endif
+        }
+
+        if (!uploadedExternal) {
+            // Skybox face textures are self-lit (TXT-RSFog="No"): never apply terrain fog-view lift.
+            faceOut.gpu = uploadParsedStxGpu(device, *stex, false);
+            if (faceOut.isExternalizedStub && faceOut.fallbackReason.empty()) {
+                faceOut.fallbackReason = !faceOut.externalMatchDetail.empty()
+                    ? faceOut.externalMatchDetail
+                    : std::string(pp::externalImageMatchStatusLabel(faceOut.externalMatchStatus));
+            }
+        }
+
+        if (faceOut.externalDecodeFallbackToStex) {
+            ++state.externalDecodeFallbackCount;
+        }
+
         if (faceOut.gpu.ok && faceOut.gpu.srv) {
             faceOut.ok = true;
             faceOut.status = "loaded";
+            if (faceOut.usedExternalImage) {
+                faceOut.source = "external_rgb_only";
+                ++state.externalUploadedCount;
+            } else if (faceOut.isExternalizedStub) {
+                faceOut.source = "stex_fallback";
+                ++state.stexFallbackCount;
+            } else {
+                faceOut.source = "stex_embedded";
+                ++state.embeddedUploadedCount;
+            }
             ++state.loadedFaceCount;
         } else {
             faceOut.ok = false;
             faceOut.status = "upload_failed";
+            faceOut.source = "upload_failed";
+            if (faceOut.fallbackReason.empty() && !faceOut.gpu.errorDetail.empty()) {
+                faceOut.fallbackReason = faceOut.gpu.errorDetail;
+            }
         }
     }
 
     state.missingFaceCount = pp::kSkyFaceCount - state.loadedFaceCount;
     state.usingTexturedSkybox = (state.loadedFaceCount > 0u);
     return state;
+}
+
+void printZoneSkyboxFaceLogs(std::ostream& os, const ZoneSkyboxGpuState& zoneSkybox) {
+    for (std::size_t fi = 0u; fi < pp::kSkyFaceCount; ++fi) {
+        const ZoneSkyboxFaceGpu& f = zoneSkybox.faces[fi];
+        const bool isFallback = (!f.ok || f.source == "stex_fallback");
+        os << "skybox_face[" << fi << "]"
+           << " face=" << pp::skyFaceName(f.face)
+           << " status=" << f.status
+           << " expected=\"" << f.expectedFilename << "\"";
+        if (!f.matchedFilename.empty()) {
+            os << " stx=\"" << f.matchedFilename << "\"";
+        }
+        if (f.stexWidth > 0u && f.stexHeight > 0u) {
+            os << " stex_size=" << f.stexWidth << "x" << f.stexHeight
+               << " stex_mips=" << f.stexDeclaredLevels;
+        }
+        os << " externalized_stub=" << (f.isExternalizedStub ? 1 : 0)
+           << " external_status="
+           << pp::externalImageMatchStatusLabel(f.externalMatchStatus)
+           << " source=" << f.source
+           << " fallback=" << (isFallback ? 1 : 0);
+        if (f.ok && f.gpu.ok) {
+            os << " gpu_size=" << f.gpu.width << "x" << f.gpu.height
+               << " gpu_mips=" << f.gpu.mipCount
+               << " mip_mode=" << (f.gpu.usedBaseOnlyFallback ? "base_only" : "declared");
+        }
+        if (!f.externalRgbRelativePath.empty()) {
+            os << " rgb_jpg=\"" << f.externalRgbRelativePath << "\"";
+        }
+        if (!f.fallbackReason.empty()) {
+            os << " fallback_reason=\"" << f.fallbackReason << "\"";
+        } else if (!f.externalMatchDetail.empty()) {
+            os << " detail=\"" << f.externalMatchDetail << "\"";
+        }
+        os << "\n";
+    }
 }
 
 HRESULT submitZoneSkyPass(pp::d3d11::ProductionD3D11Submitter& renderer,
@@ -11200,6 +11444,7 @@ int main(int argc, char** argv) {
                 zoneMap,
                 catalog,
                 corpus,
+                externalImages.has_value() ? &(*externalImages) : nullptr,
                 fogViewState->stockFog,
                 effectiveFogView,
                 opts.fogSeconds);
@@ -11207,6 +11452,12 @@ int main(int argc, char** argv) {
                 std::cerr << "PreyZoneCapture warning: skybox stem '" << zoneSkybox.skyboxStem
                           << "' loaded " << zoneSkybox.loadedFaceCount << "/" << pp::kSkyFaceCount
                           << " faces; preserving boundary sky fallback for missing face(s)\n";
+            }
+            if (zoneSkybox.externalDecodeFallbackCount > 0u) {
+                std::cerr << "PreyZoneCapture warning: skybox stem '" << zoneSkybox.skyboxStem
+                          << "' external JPEG decode/upload failed on "
+                          << zoneSkybox.externalDecodeFallbackCount << "/" << pp::kSkyFaceCount
+                          << " face(s); fell back to STEX\n";
             }
         }
         const std::vector<Vec3d> vertexNormals = computeSmoothUpwardNormals(zoneMap, faceFilter);
@@ -11534,7 +11785,11 @@ int main(int argc, char** argv) {
                               : 0u)
                       << " skybox_stem=\"" << zoneSkybox.skyboxStem << "\""
                       << " skybox_faces=" << zoneSkybox.loadedFaceCount << "/" << pp::kSkyFaceCount
+                      << " skybox_external_uploaded=" << zoneSkybox.externalUploadedCount
+                      << " skybox_embedded_uploaded=" << zoneSkybox.embeddedUploadedCount
+                      << " skybox_stex_fallbacks=" << zoneSkybox.stexFallbackCount
                       << "\n";
+            printZoneSkyboxFaceLogs(std::cout, zoneSkybox);
 
             bool loggedFlyFrameError = false;
             auto logFlyErrorOnce = [&](const char* stage, HRESULT errHr) {
@@ -13099,6 +13354,11 @@ int main(int argc, char** argv) {
                       << " stem_source=" << zoneSkybox.stemSource
                       << " loaded_faces=" << zoneSkybox.loadedFaceCount
                       << " missing_faces=" << zoneSkybox.missingFaceCount
+                      << " externalized_stubs=" << zoneSkybox.externalizedStubCount
+                      << " external_uploaded=" << zoneSkybox.externalUploadedCount
+                      << " embedded_uploaded=" << zoneSkybox.embeddedUploadedCount
+                      << " stex_fallbacks=" << zoneSkybox.stexFallbackCount
+                      << " external_decode_fallbacks=" << zoneSkybox.externalDecodeFallbackCount
                       << " mode="
                       << (zoneSkybox.loadedFaceCount == pp::kSkyFaceCount
                               ? "textured_five_face"
@@ -13111,6 +13371,7 @@ int main(int argc, char** argv) {
                           << (f.ok ? f.matchedFilename : f.status);
             }
             std::cout << "\n";
+            printZoneSkyboxFaceLogs(std::cout, zoneSkybox);
 
             if (fogViewState->matchedProof.has_value()) {
                 const auto& mp = *fogViewState->matchedProof;
