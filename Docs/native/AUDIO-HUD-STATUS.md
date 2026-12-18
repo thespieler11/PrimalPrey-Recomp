@@ -361,3 +361,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2153` (`Run-AudioHud.ps1 -Action build -Num 2153`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.5s` with 0 errors and 0 warnings (after fixing `testCallBoxAudioBridge()` expectations in `2151`/`2152` for non-positional gain and lowercased `AudioBank` stem normalization).
 - Filtered CTest `2154` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.13s).
 - Full CTest `2155` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.95 sec`). The 8 failures are unrelated Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).
+
+## Implemented (Turn 18)
+
+### 1. Audio Bus Volume Controller & Ducking (`Native/audio/audio_bus.hpp`, `Native/audio/audio_bus.cpp`)
+- Added `pp::audio::AudioBus` (`Master`, `Sfx`, `Ambient`, `Music`, `Ui`) and `pp::audio::AudioBusController` grounded in `PrimalPrey.exe` `strings_gameplay.txt`:
+  - `"interfacemusic"` (`0x005F0508`), `"set interfacemusic 0"` (`0x005F5FB0`), `"set interfacemusic 1"` (`0x005F60F8`, `0x005F6140`, `0x005F9FA0`)
+  - `"Set music on."` (`0x005F9654`), `"Set music off."` (`0x005F96B4`)
+  - `"snd_music"` (`0x00602470`)
+- Supports clamped per-bus gain separation, `interfacemusic`/`snd_music` gating, console command execution (`set interfacemusic 0|1`, `snd_music`, `bus <name> <val>`, `duck 0|1`), and deterministic linear ducking ramps attenuating `Ambient` and `Music` while keeping `Sfx` and `Ui` at full level (default duck floor `0.35f` and attack/release `0.08s`/`0.25s` marked `// PLACEHOLDER: pending PrimalPrey.exe parity`).
+- Registered `audio/audio_bus.cpp` in `PreyAudioHudTests` in `Native/CMakeLists.txt`.
+
+### 2. `SoundRuntime` Bus Integration (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `SoundRuntime::buses()` and routed `update()` ducking tick, HUD events (`Ui`/`Sfx`), ambient emitters (`Ambient`), weather thunder (`Ambient`), dino/projectile cues (`Sfx`), and callbox events (`Sfx`) through `buses_.applyBusGain(...)` composed with `AreaLimitations`.
+- Added `imus=` and `duck=` fields to `formatSoundStatus()` and reset `buses_` in `SoundRuntime::reset()`.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testAudioBusController()` covering default unity gains, clamping, `interfacemusic`/`snd_music`/`bus`/`duck` console commands and engine messages, invalid command rejection, ducking attack/release ramps sparing SFX/UI, `SoundRuntime` ambient emitter scaling under bus gain + ducking, `formatSoundStatus()` fields, and `SoundRuntime::reset()`.
+
+## Verification (Turn 18)
+- Build `2160` (`Run-AudioHud.ps1 -Action build -Num 2160`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.16s` with 0 errors and 0 warnings.
+- Filtered CTest `2161` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
+- Full CTest `2162` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.83 sec`). The 8 failures are unrelated Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).

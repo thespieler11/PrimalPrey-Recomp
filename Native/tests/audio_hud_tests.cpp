@@ -1990,6 +1990,115 @@ void testCallBoxAudioBridge() {
           "SoundRuntime::reset stops active callbox loop and resets cb_ev");
 }
 
+void testAudioBusController() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    AudioBusController buses;
+    check(near(buses.effectiveGain(AudioBus::Master), 1.0f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Sfx), 1.0f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Ambient), 1.0f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Music), 1.0f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Ui), 1.0f, 1e-5f) &&
+              buses.isMusicEnabled(),
+          "AudioBusController defaults to unity gain and music enabled");
+
+    // Per-bus gain separation and clamping.
+    buses.setBusGain(AudioBus::Master, 0.8f);
+    buses.setBusGain(AudioBus::Sfx, 0.5f);
+    buses.setBusGain(AudioBus::Ambient, 0.25f);
+    buses.setBusGain(AudioBus::Music, 2.0f); // clamps to 1.0f
+    buses.setBusGain(AudioBus::Ui, -0.5f);   // clamps to 0.0f
+    check(near(buses.effectiveGain(AudioBus::Sfx), 0.4f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Ambient), 0.2f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Music), 0.8f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Ui), 0.0f, 1e-5f),
+          "AudioBusController separates and clamps per-bus gains");
+
+    // PrimalPrey.exe interfacemusic / snd_music commands.
+    std::string msg;
+    check(buses.executeCommand(kCmdSetInterfaceMusicOff, &msg) && msg == kMsgMusicOff &&
+              !buses.interfaceMusicEnabled() &&
+              near(buses.effectiveGain(AudioBus::Music), 0.0f, 1e-5f),
+          "set interfacemusic 0 mutes music bus with engine message");
+    check(buses.executeCommand(kCmdSetInterfaceMusicOn, &msg) && msg == kMsgMusicOn &&
+              buses.interfaceMusicEnabled() &&
+              near(buses.effectiveGain(AudioBus::Music), 0.8f, 1e-5f),
+          "set interfacemusic 1 restores music bus with engine message");
+    check(buses.executeCommand("set snd_music 0.5", &msg) && msg == kMsgMusicOn &&
+              buses.sndMusicEnabled() &&
+              near(buses.effectiveGain(AudioBus::Music), 0.4f, 1e-5f),
+          "set snd_music 0.5 scales music bus");
+    check(buses.executeCommand("snd_music 0", &msg) && msg == kMsgMusicOff &&
+              !buses.sndMusicEnabled() &&
+              near(buses.effectiveGain(AudioBus::Music), 0.0f, 1e-5f),
+          "snd_music 0 disables music bus");
+    check(buses.executeCommand("bus ui 0.75", &msg) &&
+              near(buses.effectiveGain(AudioBus::Ui), 0.6f, 1e-5f),
+          "bus ui command updates UI bus gain");
+    check(!buses.executeCommand("bogus command") &&
+              !buses.executeCommand("set interfacemusic maybe") &&
+              !buses.executeCommand("bus unknown 0.5"),
+          "AudioBusController rejects invalid console commands");
+
+    // Ducking smoothly attenuates Ambient and Music while leaving SFX/UI unchanged.
+    buses.reset();
+    buses.setDuckLevel(0.2f);
+    buses.setDuckRampTimes(0.1f, 0.2f);
+    buses.setDuckActive(true);
+    buses.updateDuck(0.05);
+    check(near(buses.currentDuckGain(), 0.6f, 1e-4f) &&
+              near(buses.effectiveGain(AudioBus::Ambient), 0.6f, 1e-4f) &&
+              near(buses.effectiveGain(AudioBus::Music), 0.6f, 1e-4f) &&
+              near(buses.effectiveGain(AudioBus::Sfx), 1.0f, 1e-5f) &&
+              near(buses.effectiveGain(AudioBus::Ui), 1.0f, 1e-5f),
+          "duck attack ramps Ambient and Music while sparing SFX and UI");
+    buses.updateDuck(0.1);
+    check(near(buses.currentDuckGain(), 0.2f, 1e-4f), "duck reaches floor level");
+    buses.setDuckActive(false);
+    buses.updateDuck(0.1);
+    check(near(buses.currentDuckGain(), 0.6f, 1e-4f), "duck release ramps back up");
+    buses.updateDuck(0.2);
+    check(near(buses.currentDuckGain(), 1.0f, 1e-4f), "duck returns to unity");
+
+    // SoundRuntime integration: ducking + ambient bus scaling + diagnostics + reset.
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime runtime(mixer);
+    runtime.bank().addClip(makeConstClip("wind_loop", 22050, 256, 4000));
+    runtime.populateDefaultCues();
+
+    runtime.buses().setBusGain(AudioBus::Ambient, 0.5f);
+    runtime.buses().setDuckLevel(0.4f);
+    runtime.buses().setDuckRampTimes(0.0f, 0.0f);
+    runtime.buses().setDuckActive(true);
+    runtime.buses().executeCommand(kCmdSetInterfaceMusicOff);
+
+    AmbientEmitter em{};
+    em.id = "ridge_wind";
+    em.cueOrStem = "wind_loop";
+    em.params.positional = false;
+    em.params.baseGain = 1.0f;
+    em.params.loop = true;
+    check(runtime.addEmitter(em), "SoundRuntime accepts ambient emitter for bus test");
+
+    HudSnapshot snap{};
+    auto results = runtime.update(snap, 0.016, {}, 0.0f, &mixer);
+    check(results.size() == 1 && results[0].ok() &&
+              near(results[0].gains.leftGain, 0.2f, 1e-3f) &&
+              near(results[0].gains.rightGain, 0.2f, 1e-3f),
+          "SoundRuntime scales ambient emitter by ambient bus * duck gain");
+    const std::string status = runtime.formatSoundStatus();
+    check(status.find("imus=0") != std::string::npos &&
+              status.find("duck=0.4") != std::string::npos,
+          "formatSoundStatus reports imus and duck");
+
+    runtime.reset();
+    check(runtime.buses().interfaceMusicEnabled() &&
+              near(runtime.buses().effectiveGain(AudioBus::Ambient), 1.0f, 1e-5f) &&
+              !runtime.buses().duckActive(),
+          "SoundRuntime::reset restores AudioBusController defaults");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -2010,6 +2119,7 @@ int main(int argc, char** argv) {
         testHudFontAtlas();
         testHudCallBox();
         testCallBoxAudioBridge();
+        testAudioBusController();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

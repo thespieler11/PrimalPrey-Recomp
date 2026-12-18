@@ -102,8 +102,9 @@ void SoundRuntime::populateDefaultCues() {
     cues_.populateDefaultsFromBank(bank_);
 }
 
-SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params) const noexcept {
-    return applyAreaSoundLimitation(params, areaLimits_);
+SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,
+                                              AudioBus bus) const noexcept {
+    return buses_.applyBusGain(bus, applyAreaSoundLimitation(params, areaLimits_));
 }
 
 std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snapshot,
@@ -112,17 +113,19 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
                                                 float eyeHeight,
                                                 SoftwareAudioMixer* mixer) {
     ++stats_.updateCalls;
+    buses_.updateDuck(dtSec);
     listener_ = computeListenerFromHud(snapshot, eyeHeight);
     areaLimits_ = snapshot.areaLimitations;
     backend_.setListener(listener_);
 
     std::vector<CuePlayResult> results;
 
-    // Edge-detect HUD events, then play with AreaLimitations soundPct scaling.
+    // Edge-detect HUD events, then play with AreaLimitations soundPct & bus scaling.
     const auto events = hudDispatcher_.diff(snapshot, triggers);
     results.reserve(events.size());
     for (const auto& ev : events) {
-        const SpatialSoundParams scaled = scaleParams(ev.params);
+        const AudioBus bus = (ev.category == AudioCueCategory::UiClick) ? AudioBus::Ui : AudioBus::Sfx;
+        const SpatialSoundParams scaled = scaleParams(ev.params, bus);
         CuePlayResult res;
         if (!ev.cueId.empty()) {
             res = playCueAt(backend_, bank_, cues_, ev.cueId, listener_, scaled);
@@ -175,7 +178,7 @@ void SoundRuntime::updateEmitters(double dtSec,
     std::size_t activeCount = 0;
 
     for (auto& em : emitters_) {
-        const SpatialSoundParams scaled = scaleParams(em.params);
+        const SpatialSoundParams scaled = scaleParams(em.params, AudioBus::Ambient);
         em.lastGains = computeSpatialGains(listener_, scaled);
 
         const bool inRange = !scaled.positional ||
@@ -319,7 +322,9 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " cb_ev=" << stats_.dispatchedCallBoxEvents
        << " sched_ev=" << stats_.firedScheduledEvents
        << " em_plays=" << stats_.emitterPlays
-       << " thunder=" << stats_.playedThunder;
+       << " thunder=" << stats_.playedThunder
+       << " imus=" << (buses_.interfaceMusicEnabled() ? 1 : 0)
+       << " duck=" << buses_.currentDuckGain();
     return ss.str();
 }
 
@@ -363,7 +368,7 @@ void SoundRuntime::stopWeather() noexcept {
 CuePlayResult SoundRuntime::triggerThunder(float precipLevel,
                                            const SpatialSoundParams& params) {
     CuePlayResult res = weather_.triggerThunder(
-        backend_, bank_, precipLevel, listener_, scaleParams(params));
+        backend_, bank_, precipLevel, listener_, scaleParams(params, AudioBus::Ambient));
     if (res.ok()) {
         ++stats_.playedThunder;
     }
@@ -413,9 +418,10 @@ std::vector<CuePlayResult> SoundRuntime::dispatchCallBoxEvents(
     if (events.empty()) {
         return {};
     }
-    const float gainScale = areaLimits_.valid
+    const float areaScale = areaLimits_.valid
         ? std::clamp(areaLimits_.soundPct / 100.0f, 0.0f, 1.0f)
         : 1.0f;
+    const float gainScale = areaScale * buses_.effectiveGain(AudioBus::Sfx);
     auto results = pp::audio::dispatchCallBoxEvents(
         backend_, bank_, cues_, events, listener_, callBoxLoopVoice_, gainScale);
     for (const auto& res : results) {
@@ -444,6 +450,7 @@ void SoundRuntime::reset() noexcept {
     cues_.resetCursors();
     areaLimits_ = {};
     listener_ = {};
+    buses_.reset();
     stats_ = {};
 }
 

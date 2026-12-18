@@ -1,5 +1,6 @@
 #pragma once
 
+#include "audio/audio_bus.hpp"
 #include "audio/audio_mixer.hpp"
 #include "audio/hud_audio_bridge.hpp"
 #include "audio/script_audio.hpp"
@@ -137,6 +138,8 @@ public:
     const WeatherAudioController& weather() const noexcept { return weather_; }
     ScheduledSoundQueue& scheduler() noexcept { return scheduler_; }
     const ScheduledSoundQueue& scheduler() const noexcept { return scheduler_; }
+    AudioBusController& buses() noexcept { return buses_; }
+    const AudioBusController& buses() const noexcept { return buses_; }
     const ListenerState& listener() const noexcept { return listener_; }
     const pp::hud::AreaLimitations& areaLimitations() const noexcept { return areaLimits_; }
     const SoundRuntimeStats& stats() const noexcept { return stats_; }
@@ -145,7 +148,8 @@ public:
     std::size_t boundProjectileCues() const noexcept { return boundProjectileCues_; }
 
 private:
-    SpatialSoundParams scaleParams(SpatialSoundParams params) const noexcept;
+    SpatialSoundParams scaleParams(SpatialSoundParams params,
+                                   AudioBus bus = AudioBus::Sfx) const noexcept;
     void updateEmitters(double dtSec,
                         SoftwareAudioMixer* mixer,
                         std::vector<CuePlayResult>& outResults);
@@ -153,6 +157,7 @@ private:
                                    const SpatialSoundParams& scaled);
 
     IAudioBackend& backend_;
+    AudioBusController buses_;
     AudioBank bank_;
     AudioCueTable cues_;
     ScriptAudioConfig scriptConfig_;
