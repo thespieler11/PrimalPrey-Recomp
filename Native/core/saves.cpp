@@ -147,6 +147,16 @@ SaveScript parseSaveScript(std::string_view text) {
     return out;
 }
 
+std::vector<SetRecord> findSetRecords(const SaveScript& script, std::string_view key) {
+    std::vector<SetRecord> matches;
+    for (const auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::set && entry.args.size() == 2 && entry.args[0].text == key) {
+            matches.push_back({entry.line, entry.args[0].text, entry.args[1], entry.setInt});
+        }
+    }
+    return matches;
+}
+
 EpisodeMarker parseEpisodeMarker(std::string_view basename, std::string_view text) {
     require(basename.size() == 8 && basename[0] == 'e' && basename[1] == 'p' &&
                 basename[2] >= '1' && basename[2] <= '4' &&

@@ -22,6 +22,12 @@ struct ScriptEntry {
     std::optional<std::int32_t> setInt; // exact signed decimal int32 for set
 };
 struct SaveScript { std::vector<ScriptEntry> entries; };
+struct SetRecord {
+    std::size_t line = 0; // 1-based physical line number
+    std::string key;
+    ScriptToken value;
+    std::optional<std::int32_t> setInt; // exact signed decimal int32 when numeric
+};
 struct EpisodeMarker {
     int firstDigit = 0;  // 1..4
     int secondDigit = 0; // 1..3
@@ -45,6 +51,10 @@ struct TrophyDocument {
 // Reject >1 MiB, embedded NUL, unsupported control bytes, bare CR,
 // unmatched quotes, and malformed known directives via pp::require.
 SaveScript parseSaveScript(std::string_view text);
+// Return all `set` records matching `key` exactly (case-sensitive) in source
+// order with 1-based line provenance, including nonnumeric values.
+// No duplicate precedence assumptions are applied.
+std::vector<SetRecord> findSetRecords(const SaveScript& script, std::string_view key);
 EpisodeMarker parseEpisodeMarker(std::string_view basename, std::string_view text);
 TrophyDocument parseTrophies(std::string_view text);
 

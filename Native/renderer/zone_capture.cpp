@@ -7886,9 +7886,47 @@ FogViewState buildFogViewSetup(
     };
 }
 
+struct WalkFovDiagnostics {
+    double baseFovYDeg = kFogViewFovYDeg;
+    double effectiveFovYDeg = kFogViewFovYDeg;
+    float projFovYRad = 0.f;
+    float aimZoom = 1.0f;
+    const char* baseFovSource = "placeholder_kFogViewFovYDeg";
+    const char* effectiveFovSource = "placeholder_kFogViewFovYDeg";
+};
+
+WalkFovDiagnostics resolveWalkFovDiagnostics(double baseFovYDeg,
+                                             double effectiveFovYDeg,
+                                             float aimZoom,
+                                             bool hasFieldBridge,
+                                             float actualProjFovYRad) noexcept {
+    WalkFovDiagnostics diag{};
+    diag.baseFovYDeg =
+        (std::isfinite(baseFovYDeg) && baseFovYDeg > 0.0 && baseFovYDeg < 180.0)
+            ? baseFovYDeg
+            : kFogViewFovYDeg;
+    diag.effectiveFovYDeg =
+        (std::isfinite(effectiveFovYDeg) && effectiveFovYDeg > 0.0 && effectiveFovYDeg < 180.0)
+            ? effectiveFovYDeg
+            : diag.baseFovYDeg;
+    diag.aimZoom = (std::isfinite(aimZoom) && aimZoom > 0.0f) ? aimZoom : 1.0f;
+    diag.projFovYRad =
+        (std::isfinite(actualProjFovYRad) && actualProjFovYRad > 0.0f)
+            ? actualProjFovYRad
+            : static_cast<float>(diag.effectiveFovYDeg * kPi / 180.0);
+    diag.baseFovSource = "placeholder_kFogViewFovYDeg";
+    // PLACEHOLDER: pending PrimalPrey.exe parity — FieldBridge aim-zoom FOV scaling
+    const bool aimZoomApplied =
+        hasFieldBridge && std::fabs(diag.effectiveFovYDeg - diag.baseFovYDeg) > 1e-6;
+    diag.effectiveFovSource = aimZoomApplied
+        ? "placeholder_field_bridge_aim_zoom"
+        : "placeholder_kFogViewFovYDeg";
+    return diag;
+}
+
 void logWalkStartProvenance(std::ostream& os,
                             const pp::WalkRuntime& runtime,
-                            double baseFovYDeg,
+                            const WalkFovDiagnostics& fovDiag,
                             bool hasPitchOverride) {
     const std::ios::fmtflags savedFlags = os.flags();
     const std::streamsize savedPrecision = os.precision();
@@ -7916,8 +7954,13 @@ void logWalkStartProvenance(std::ostream& os,
        << " water_source=placeholder_default"
        << " max_water_depth=" << gcfg.maxWaterDepth
        << " pitch_source=" << (hasPitchOverride ? "cli_pitch_deg_override" : "placeholder_default")
-       << " fov_y_source=placeholder_kFogViewFovYDeg"
-       << " base_fov_y_deg=" << baseFovYDeg
+       << " fov_y_source=" << fovDiag.baseFovSource
+       << " base_fov_y_deg=" << fovDiag.baseFovYDeg
+       << " effective_fov_y_deg=" << fovDiag.effectiveFovYDeg
+       << " effective_fov_y_source=" << fovDiag.effectiveFovSource
+       << " proj_fov_y_rad=" << fovDiag.projFovYRad
+       << " proj_fov_y_deg=" << (static_cast<double>(fovDiag.projFovYRad) * 180.0 / kPi)
+       << " aim_zoom=" << fovDiag.aimZoom
        << " camera_convention_source=native_d3d_lh_01"
        << " mouse_sens_source=placeholder_walk_input_default"
        << " mouse_yaw_deg_per_count=" << icfg.mouseYawDegreesPerCount
@@ -12870,8 +12913,16 @@ int main(int argc, char** argv) {
             std::cout << "\n";
             if (isWalkViewer) {
                 pp::logWalkStart(std::cout, *walkRuntime);
+                const WalkFovDiagnostics walkFovDiag = resolveWalkFovDiagnostics(
+                    kFogViewFovYDeg,
+                    fieldBridge.has_value()
+                        ? fieldBridge->zoomedVerticalFovDegrees(kFogViewFovYDeg)
+                        : kFogViewFovYDeg,
+                    fieldBridge.has_value() ? fieldBridge->effectiveZoom() : 1.0f,
+                    fieldBridge.has_value(),
+                    camera.perspective.verticalFovRadians);
                 logWalkStartProvenance(
-                    std::cout, *walkRuntime, kFogViewFovYDeg, opts.pitchDeg.has_value());
+                    std::cout, *walkRuntime, walkFovDiag, opts.pitchDeg.has_value());
                 if (fieldBridge.has_value()) {
                     fieldBridge->logStart(std::cout);
                 }
@@ -14455,7 +14506,22 @@ int main(int argc, char** argv) {
                   << " near=" << camera.perspective.nearPlane
                   << " far=" << camera.perspective.farPlane
                   << " proj_ndc_x=[" << camera.projMinNdcX << "," << camera.projMaxNdcX << "]"
-                  << " proj_ndc_y=[" << camera.projMinNdcY << "," << camera.projMaxNdcY << "]\n";
+                  << " proj_ndc_y=[" << camera.projMinNdcY << "," << camera.projMaxNdcY << "]";
+        if (walkRuntime.has_value()) {
+            const WalkFovDiagnostics camFovDiag = resolveWalkFovDiagnostics(
+                kFogViewFovYDeg,
+                camera.fovYDeg,
+                fieldBridge.has_value() ? fieldBridge->effectiveZoom() : 1.0f,
+                fieldBridge.has_value(),
+                camera.perspective.verticalFovRadians);
+            std::cout << " base_fov_y_deg=" << camFovDiag.baseFovYDeg
+                      << " base_fov_y_source=" << camFovDiag.baseFovSource
+                      << " effective_fov_y_deg=" << camFovDiag.effectiveFovYDeg
+                      << " effective_fov_y_source=" << camFovDiag.effectiveFovSource
+                      << " proj_fov_y_rad=" << camFovDiag.projFovYRad
+                      << " aim_zoom=" << camFovDiag.aimZoom;
+        }
+        std::cout << "\n";
 
         if (fogViewState.has_value()) {
             const auto& cfg = fogViewState->policy.viewConfig();
@@ -16151,8 +16217,14 @@ int main(int argc, char** argv) {
 
         if (walkRuntime.has_value()) {
             pp::logWalkStart(std::cout, *walkRuntime);
+            const WalkFovDiagnostics walkFovDiag = resolveWalkFovDiagnostics(
+                kFogViewFovYDeg,
+                camera.fovYDeg,
+                fieldBridge.has_value() ? fieldBridge->effectiveZoom() : 1.0f,
+                fieldBridge.has_value(),
+                camera.perspective.verticalFovRadians);
             logWalkStartProvenance(
-                std::cout, *walkRuntime, kFogViewFovYDeg, opts.pitchDeg.has_value());
+                std::cout, *walkRuntime, walkFovDiag, opts.pitchDeg.has_value());
             pp::logWalkStats(std::cout, *walkRuntime, "offscreen_deterministic");
         }
         if (fieldBridge.has_value()) {

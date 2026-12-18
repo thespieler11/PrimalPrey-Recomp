@@ -140,11 +140,87 @@ void testTrophies() {
     expectThrow([] { pp::parseTrophies("1 2 3\x01\n"); }, "trophy control rejected");
 }
 
+void testSetLookup() {
+    const std::string text =
+        "-- set CamKey \"999\"\r\n"
+        "set CamKey \"10\"\r\n"
+        "set camkey \"20\"\r\n"
+        "bind CamKey \"look\" \"\"\r\n"
+        "layout CamKey a:b c:d\r\n"
+        "\"set\" CamKey \"30\"\r\n"
+        "set CamKey \"smooth\"\r\n"
+        "set CamKey 42\r\n"
+        "set OtherKey \"1\"\r\n"
+        "set CamKey \"\"\r\n";
+
+    const auto doc = pp::parseSaveScript(text);
+
+    // Duplicates in source order with line provenance, including nonnumeric and empty values.
+    const auto dups = pp::findSetRecords(doc, "CamKey");
+    pp::require(dups.size() == 4, "duplicate set count");
+    pp::require(dups[0].line == 2 && dups[0].key == "CamKey" &&
+                    dups[0].value.text == "10" && dups[0].value.quoted && dups[0].setInt == 10,
+                "first duplicate");
+    pp::require(dups[1].line == 7 && dups[1].key == "CamKey" &&
+                    dups[1].value.text == "smooth" && dups[1].value.quoted &&
+                    !dups[1].setInt.has_value(),
+                "nonnumeric duplicate");
+    pp::require(dups[2].line == 8 && dups[2].key == "CamKey" &&
+                    dups[2].value.text == "42" && !dups[2].value.quoted && dups[2].setInt == 42,
+                "unquoted numeric duplicate");
+    pp::require(dups[3].line == 10 && dups[3].key == "CamKey" &&
+                    dups[3].value.text.empty() && dups[3].value.quoted &&
+                    !dups[3].setInt.has_value(),
+                "empty duplicate");
+
+    // Case-sensitive exact-key matching.
+    const auto lower = pp::findSetRecords(doc, "camkey");
+    pp::require(lower.size() == 1 && lower[0].line == 3 && lower[0].value.text == "20" &&
+                    lower[0].setInt == 20,
+                "case-sensitive match");
+
+    // Absent key.
+    pp::require(pp::findSetRecords(doc, "MissingKey").empty(), "absent key");
+    pp::require(pp::findSetRecords(doc, "Cam").empty(), "prefix does not match");
+
+    // Non-set entries only (bind/layout/comment/quoted set) produce no matches.
+    const auto nonSet = pp::parseSaveScript(
+        "-- set OnlyNonSet \"1\"\n"
+        "bind OnlyNonSet \"a\" \"\"\n"
+        "layout OnlyNonSet a:b c:d\n"
+        "\"set\" OnlyNonSet \"2\"\n"
+        "CustomCmd OnlyNonSet \"3\"\n");
+    pp::require(pp::findSetRecords(nonSet, "OnlyNonSet").empty(), "non-set excluded");
+
+    // Roundtrip: re-serialize matched records as set lines, re-parse, and verify equality.
+    std::string serialized;
+    for (const auto& rec : dups) {
+        serialized += "set " + rec.key + " ";
+        if (rec.value.quoted) {
+            serialized += "\"" + rec.value.text + "\"";
+        } else {
+            serialized += rec.value.text;
+        }
+        serialized += "\n";
+    }
+    const auto reparsed = pp::parseSaveScript(serialized);
+    const auto roundtrip = pp::findSetRecords(reparsed, "CamKey");
+    pp::require(roundtrip.size() == dups.size(), "roundtrip count");
+    for (std::size_t i = 0; i < dups.size(); ++i) {
+        pp::require(roundtrip[i].line == i + 1 && roundtrip[i].key == dups[i].key &&
+                        roundtrip[i].value.text == dups[i].value.text &&
+                        roundtrip[i].value.quoted == dups[i].value.quoted &&
+                        roundtrip[i].setInt == dups[i].setInt,
+                    "roundtrip record preserved");
+    }
+}
+
 } // namespace
 
 int main() {
     testConfigAndPrefs();
     testEpisodeMarkers();
     testTrophies();
+    testSetLookup();
     return 0;
 }

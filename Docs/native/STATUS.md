@@ -1,5 +1,13 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 `2584`–`2585` & `Walk2586` (`25861`–`25862`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (DIAGNOSTIC CAPTURES IDENTICAL TO `walk2583`; NO AIM ZOOM OR GAMEPLAY PARITY VERIFIED; usage `94%` to `94%`)
+- **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
+  - `Run.ps1 -Arch x64 -Action build -Num 2584` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2585` (`77/77` excluding `installed_assets`).
+  - `Walk2586.ps1 -Num 25861` and `-Num 25862`: both `.run` `Exit=0` `RELEASED` (first outer pipeline truncated after four lines; `.run` evidence used).
+  - **Diagnostic captures:** `walk2586-terrain13-start.png` and `walk2586-terrain13-2s.png` are both SHA256-identical to matching `walk2583` captures (`base`/`effective` `55` degrees, projection `0.9599` rad, zoom `1`).
+- **Concurrent Helium changes (parallel `115312` and `115315`):** `Native/core/saves.cpp`, `Native/core/saves.hpp`, `Native/tests/save_tests.cpp` (exact key lookup), and `Native/renderer/zone_capture.cpp` (diagnostics).
+- **Not verified / assumptions / next:** Aim zoom and gameplay parity not verified. Assumption: no key precedence. Usage `94%` to `94%`. **Next:** verify zoom.
+
 ## 2026-12-18 Engine Provenance Audit & `2578`–`2579` / `Walk2580` (`25801`–`25802`) Status: `x64 Release` `77/77` Excluding `installed_assets` (SHELL-ONLY; NO PARITY VERIFIED; usage `94%`)
 - **Guarded scratch `verify-1215` verification (`x64 Release`, excluding `installed_assets`):**
   - `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2578` and `-Action test -Num 2579`: `77/77` passing excluding `installed_assets` (**shell-only; no parity verified**).
