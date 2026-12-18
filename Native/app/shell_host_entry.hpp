@@ -75,6 +75,10 @@ inline ShellHostStartupResult initializeShellHost(ShellHostSession& session,
         }
     }
 
+    if (session.cli.preset) {
+        session.settings = buildShellSettingsPreset(*session.cli.preset, session.settings);
+    }
+
     int fpsCap = 0;
     applyCliOverrides(session.cli, session.settings.display, fpsCap);
     result.effectiveFpsCap = fpsCap;

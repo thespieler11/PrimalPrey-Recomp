@@ -70,6 +70,25 @@ public:
         settingsModel_.syncFromShell(controller_.shell());
     }
 
+    // Returns to MainMenu cleanly from Briefing/Loading/LiveHunt/Pause/Trophy,
+    // resetting any active load, closing the settings overlay, and discarding
+    // unsaved settings edits. Preserves Terminal Exiting state (returns false).
+    bool resetToMainMenu() {
+        GameStateRouter& router = controller_.shell().router();
+        if (router.isExiting()) {
+            return false;
+        }
+        const TransitionResult tr = router.backToMenu();
+        if (tr != TransitionResult::Ok && tr != TransitionResult::IgnoredSameState) {
+            return false;
+        }
+        loader_.reset();
+        controller_.closeSettings();
+        controller_.syncAfterExternalTransition();
+        settingsModel_.syncFromShell(controller_.shell());
+        return true;
+    }
+
     // Explicitly opens the settings overlay on MainMenu and syncs the working copy.
     bool openSettings() {
         if (controller_.shell().router().state() != AppState::MainMenu) {

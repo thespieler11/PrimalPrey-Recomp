@@ -2784,6 +2784,124 @@ void testSettingsPresetsAndHudPromptHints() {
     CHECK(view.promptBarText.empty());
 }
 
+void testCliPresetHudWeaponSlotsAndResetToMainMenu() {
+    using namespace pp::app;
+
+    // 1. CLI --preset parsing (space-separated, inline '=', invalid, and usage text).
+    {
+        const char* argv[] = {"app_shell", "--preset", "high_refresh_competitive"};
+        const ShellCliArgs args = parseShellCliArgs(3, argv);
+        CHECK(args.ok);
+        CHECK(args.preset.has_value());
+        CHECK(*args.preset == ShellSettingsPreset::HighRefreshCompetitive);
+    }
+    {
+        const char* argv[] = {"app_shell", "--preset=controller_couch"};
+        const ShellCliArgs args = parseShellCliArgs(2, argv);
+        CHECK(args.ok);
+        CHECK(args.preset.has_value());
+        CHECK(*args.preset == ShellSettingsPreset::ControllerCouch);
+    }
+    {
+        const char* argv[] = {"app_shell", "--preset", "bogus_preset"};
+        const ShellCliArgs args = parseShellCliArgs(3, argv);
+        CHECK(!args.ok);
+        CHECK(args.error.find("--preset") != std::string::npos);
+    }
+    CHECK(formatShellCliUsage().find("--preset") != std::string::npos);
+
+    // 2. initializeShellHost applies --preset before explicit CLI overrides.
+    {
+        ShellHostSession host{};
+        const char* argv[] = {
+            "app_shell",
+            "--preset", "high_refresh_competitive",
+            "--fov", "82",
+            "--refresh", "144"
+        };
+        const ShellHostStartupResult res = initializeShellHost(host, 7, argv);
+        CHECK(res.ok);
+        CHECK(!res.exitEarly);
+        // Preset values retained where not overridden:
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(!host.controller.shell().controls().settings().autoReload);
+        CHECK(!host.controller.shell().controls().settings().toggleCrouch);
+        // Explicit CLI flags override preset:
+        CHECK(std::fabs(host.controller.shell().display().verticalFovDegrees - 82.0f) < 1e-4f);
+        CHECK(host.controller.shell().display().refreshHz == 144);
+    }
+
+    // 3. ShellHudViewState::weaponSlotHints empty outside LiveHunt, 6 live rebound slots in LiveHunt.
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "slot_reset_test";
+    entry.selection.title = "Slot Reset Test";
+    entry.selection.zoneFile = "test.zon";
+    driver.controller().setCatalog({entry});
+
+    CHECK(buildShellHudViewState(driver).weaponSlotHints.empty());
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(buildShellHudViewState(driver).weaponSlotHints.empty());
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(buildShellHudViewState(driver).weaponSlotHints.empty());
+    CHECK(driver.completeLoad());
+
+    driver.controller().shell().controls().bindings().bindKey(AppAction::Slot1, AppKey::Q);
+    const auto liveView = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveView.state == AppState::LiveHunt);
+    CHECK(liveView.weaponSlotHints.size() == 6);
+    CHECK(liveView.weaponSlotHints[0].preferredLabel == "Q");
+    CHECK(liveView.weaponSlotHints[5].preferredLabel == "6");
+
+    // 4. ShellSessionDriver::resetToMainMenu() cleanly tears down active hunt/load/settings.
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.loader().isActive());
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+
+    // Idempotent when already on MainMenu, and clears open/dirty settings overlay.
+    CHECK(driver.openSettings());
+    driver.settingsModel().setRefreshHz(165);
+    CHECK(driver.settingsModel().isDirty());
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.controller().isSettingsOpen());
+    CHECK(!driver.settingsModel().isDirty());
+
+    // Reset from active Loading stage.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.loader().isActive());
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!driver.loader().isActive());
+
+    // Reset from PauseMenu and TrophySummary.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.completeLoad());
+    pp::HuntSummary summary{};
+    CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+
+    // Terminal Exiting state is preserved.
+    CHECK(driver.controller().shell().router().requestExit() == TransitionResult::Ok);
+    driver.controller().syncAfterExternalTransition();
+    CHECK(!driver.resetToMainMenu());
+    CHECK(driver.controller().shell().router().isExiting());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2813,6 +2931,7 @@ int main(int argc, char** argv) {
             testAudioCueBridgeAndSettingsDiff();
             testInputPromptHintsAndLoadFailureRecovery();
             testSettingsPresetsAndHudPromptHints();
+            testCliPresetHudWeaponSlotsAndResetToMainMenu();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

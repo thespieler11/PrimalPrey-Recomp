@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/display_timing.hpp"
+#include "app/shell_settings_presets.hpp"
 
 #include <cctype>
 #include <cstdlib>
@@ -21,6 +22,7 @@ struct ShellCliArgs {
     std::optional<bool> vsync;
     std::optional<int> fpsCap;
     std::optional<float> fovDegrees;
+    std::optional<ShellSettingsPreset> preset;
     std::string settingsPath;
     std::string initialContractId;
     std::string sssPath;
@@ -189,6 +191,16 @@ inline ShellCliArgs parseShellCliArgs(int argc, const char* const* argv) {
                 return args;
             }
             args.displayMode = mode;
+        } else if (token == "--preset") {
+            const auto v = nextValue(token);
+            if (!v) return args;
+            ShellSettingsPreset preset = ShellSettingsPreset::Default;
+            if (!parseShellSettingsPreset(*v, preset)) {
+                args.ok = false;
+                args.error = "Invalid --preset value: " + std::string(*v);
+                return args;
+            }
+            args.preset = preset;
         } else if (token == "--settings") {
             const auto v = nextValue(token);
             if (!v) return args;
@@ -234,6 +246,7 @@ inline std::string formatShellCliUsage(const char* progName = "app_shell") {
            "  --no-vsync         Disable VSync\n"
            "  --fps-cap <n>      FPS cap (0 = uncapped, up to 1000)\n"
            "  --fov <deg>        Vertical FOV degrees (20..120)\n"
+           "  --preset <name>    default | high_refresh_competitive | controller_couch\n"
            "  --settings <path>  Settings INI file path\n"
            "  --contract <id>    Initial contract ID\n"
            "  --sss <path>       Missions.sss path\n"
