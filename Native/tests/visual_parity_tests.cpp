@@ -550,6 +550,81 @@ void testWaterAndAnimationsSynthetic() {
     check(vrig.isMaterialFogEnabled("bark"), "VisualRig defaults uncached material fog to enabled");
     check(vrig.resolveMaterialDrawState("bark").alpha == pp::AlphaMode::Opaque,
           "VisualRig returns default DrawState for uncached material");
+
+    // Material predicates, sort buckets, and packed sort keys
+    pp::visuals::VisualMaterialCache sortCache{};
+    sortCache.loadFromSss("hud_add",
+                          "Object Tags\n{\n"
+                          "    set TXT-RSAlphaBlend \"Yes\"\n"
+                          "    set TXT-RSSrcBlend \"One\"\n"
+                          "    set TXT-RSDstBlend \"One\"\n"
+                          "    set TXT-RSZTest \"No\"\n"
+                          "    set TXT-TSAddress \"Clamp\"\n"
+                          "    set TXT-RSZFunc \"Always\"\n"
+                          "}\n");
+    sortCache.loadFromSss("glass",
+                          "Object Tags\n{\n"
+                          "    set TXT-SortType \"Alpha\"\n"
+                          "    set TXT-RSAlphaBlend \"Yes\"\n"
+                          "    set TXT-RSSrcBlend \"SrcAlpha\"\n"
+                          "    set TXT-RSDstBlend \"InvSrcAlpha\"\n"
+                          "}\n");
+    sortCache.loadFromSss("foliage",
+                          "Object Tags\n{\n"
+                          "    set TXT-RSAlphaTest \"Yes\"\n"
+                          "    set TXT-RSAlphaRef \"128\"\n"
+                          "    set TXT-RSCull \"None\"\n"
+                          "}\n");
+    sortCache.loadFromSss("stone",
+                          "Object Tags\n{\n"
+                          "    set TXT-RSCull \"Back\"\n"
+                          "}\n");
+
+    const auto* hudEntry = sortCache.find("hud_add");
+    const auto* glassEntry = sortCache.find("glass");
+    const auto* foliageEntry = sortCache.find("foliage");
+    const auto* stoneEntry = sortCache.find("stone");
+    check(hudEntry != nullptr && hudEntry->tags.usesClampAddress() && hudEntry->tags.zFuncCode() == 7,
+          "hud_add uses Clamp address and Always zFuncCode");
+    check(glassEntry != nullptr && glassEntry->tags.isAlphaSorted() && !glassEntry->tags.isOpaque(),
+          "glass is alpha-sorted and non-opaque");
+    check(foliageEntry != nullptr && foliageEntry->tags.isAlphaTested() && foliageEntry->tags.isTwoSided(),
+          "foliage is alpha-tested and two-sided");
+    check(stoneEntry != nullptr && stoneEntry->tags.isOpaque() && !stoneEntry->tags.isTwoSided(),
+          "stone is opaque and single-sided");
+
+    check(sortCache.sortBucket("stone") == pp::visuals::MaterialSortBucket::Opaque,
+          "stone bucket is Opaque");
+    check(sortCache.sortBucket("foliage") == pp::visuals::MaterialSortBucket::AlphaTest,
+          "foliage bucket is AlphaTest");
+    check(sortCache.sortBucket("glass") == pp::visuals::MaterialSortBucket::AlphaBlend,
+          "glass bucket is AlphaBlend");
+    check(sortCache.sortBucket("hud_add") == pp::visuals::MaterialSortBucket::Overlay,
+          "hud_add bucket is Overlay");
+    check(sortCache.sortBucket("uncached") == pp::visuals::MaterialSortBucket::Opaque,
+          "uncached stem defaults to Opaque bucket");
+
+    const auto kStone = sortCache.computeSortKey("stone", 1);
+    const auto kFoliage = sortCache.computeSortKey("foliage", 2);
+    const auto kGlass = sortCache.computeSortKey("glass", 3);
+    const auto kHud = sortCache.computeSortKey("hud_add", 4);
+    check(kStone < kFoliage && kFoliage < kGlass && kGlass < kHud,
+          "MaterialSortKey orders Opaque < AlphaTest < AlphaBlend < Overlay");
+
+    const auto orderedStems = sortCache.sortedStems();
+    check(orderedStems.size() == 4 &&
+              orderedStems[0] == "stone" &&
+              orderedStems[1] == "foliage" &&
+              orderedStems[2] == "glass" &&
+              orderedStems[3] == "hud_add",
+          "sortedStems returns deterministic bucket ordering");
+
+    check(vrig.materialSortBucket("no_fog") == pp::visuals::MaterialSortBucket::Opaque,
+          "VisualRig materialSortBucket returns Opaque for no_fog");
+    check(vrig.materialSortKey("no_fog").bucket == pp::visuals::MaterialSortBucket::Opaque,
+          "VisualRig materialSortKey returns matching bucket");
+    check(std::string_view(pp::visuals::materialSortBucketName(pp::visuals::MaterialSortBucket::Overlay)) == "Overlay",
+          "materialSortBucketName returns Overlay");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
@@ -656,6 +731,32 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
               toditeCached->drawState.alpha == pp::AlphaMode::AlphaTestAndBlend &&
               toditeCached->drawState.depth == pp::DepthMode::ReadWrite,
           "corpus todite.sss DrawState cached");
+
+    // Verify sort buckets & deterministic ordering across all 9 stock material scripts
+    check(allMatCache.sortBucket("bark") == pp::visuals::MaterialSortBucket::Opaque &&
+              allMatCache.sortBucket("no_fog") == pp::visuals::MaterialSortBucket::Opaque,
+          "corpus bark/no_fog sort into Opaque bucket");
+    check(allMatCache.sortBucket("branches") == pp::visuals::MaterialSortBucket::AlphaTest &&
+              allMatCache.sortBucket("todite") == pp::visuals::MaterialSortBucket::AlphaTest,
+          "corpus branches/todite sort into AlphaTest bucket");
+    check(allMatCache.sortBucket("alpha") == pp::visuals::MaterialSortBucket::AlphaBlend,
+          "corpus alpha sorts into AlphaBlend bucket");
+    check(allMatCache.sortBucket("crosshair_add") == pp::visuals::MaterialSortBucket::Overlay &&
+              allMatCache.sortBucket("crosshair_multiply") == pp::visuals::MaterialSortBucket::Overlay,
+          "corpus crosshair_add/crosshair_multiply sort into Overlay bucket");
+    check(chEntry != nullptr && chEntry->tags.usesClampAddress(),
+          "corpus crosshair.sss reports usesClampAddress=true");
+    const auto allSorted = allMatCache.sortedStems();
+    check(allSorted.size() == pp::visuals::kStockAllMaterialTagStems.size(),
+          "allMatCache sortedStems returns all 9 stock stems");
+    bool nonDecreasingBucket = true;
+    for (std::size_t i = 1; i < allSorted.size(); ++i) {
+        if (allMatCache.sortBucket(allSorted[i]) < allMatCache.sortBucket(allSorted[i - 1])) {
+            nonDecreasingBucket = false;
+            break;
+        }
+    }
+    check(nonDecreasingBucket, "corpus sortedStems buckets are non-decreasing");
 }
 
 void testCorpusModels(const std::filesystem::path& modelRoot) {

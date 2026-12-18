@@ -764,6 +764,39 @@ struct SkyTodRig {
 // 4. Material Tag Script Parser (todite.sss, alpha.sss, bark.sss, branches.sss, no_fog.sss)
 // ---------------------------------------------------------------------------
 
+enum class MaterialSortBucket : std::uint8_t {
+    Opaque = 0,     // solid opaque draws (e.g. bark, no_fog)
+    AlphaTest = 1,  // cutout/foliage draws (e.g. todite, branches)
+    AlphaBlend = 2, // translucent draws (e.g. alpha, tsu)
+    Overlay = 3,    // depth-disabled additive/multiply HUD/overlay draws
+};
+
+struct MaterialSortKey {
+    std::uint64_t value = 0;
+    MaterialSortBucket bucket = MaterialSortBucket::Opaque;
+
+    bool operator<(const MaterialSortKey& other) const noexcept {
+        return value < other.value;
+    }
+    bool operator==(const MaterialSortKey& other) const noexcept {
+        return value == other.value;
+    }
+};
+
+inline constexpr const char* materialSortBucketName(MaterialSortBucket bucket) noexcept {
+    switch (bucket) {
+    case MaterialSortBucket::Opaque:
+        return "Opaque";
+    case MaterialSortBucket::AlphaTest:
+        return "AlphaTest";
+    case MaterialSortBucket::AlphaBlend:
+        return "AlphaBlend";
+    case MaterialSortBucket::Overlay:
+        return "Overlay";
+    }
+    return "Opaque";
+}
+
 struct VisualMaterialTags {
     std::string sortType = "Opaque";
     bool alphaBlend = false;
@@ -808,6 +841,109 @@ struct VisualMaterialTags {
         const std::string dst = detail::toLowerAscii(dstBlend);
         return (src == "zero" && dst == "srccolor") ||
                (src == "dstcolor" && dst == "srccolor");
+    }
+
+    bool isOpaque() const noexcept {
+        return !alphaBlend && !alphaTest;
+    }
+
+    bool isAlphaTested() const noexcept {
+        return alphaTest;
+    }
+
+    bool isAlphaSorted() const noexcept {
+        return detail::toLowerAscii(sortType) == "alpha" || (alphaBlend && !alphaTest);
+    }
+
+    bool usesClampAddress() const noexcept {
+        return detail::toLowerAscii(tsAddress) == "clamp";
+    }
+
+    bool isTwoSided() const noexcept {
+        return detail::toLowerAscii(cull) == "none";
+    }
+
+    std::uint8_t blendModeCode() const noexcept {
+        if (!alphaBlend) {
+            return 0;
+        }
+        if (isAdditiveBlend()) {
+            return 2;
+        }
+        if (isMultiplyBlend()) {
+            return 3;
+        }
+        const std::string src = detail::toLowerAscii(srcBlend);
+        const std::string dst = detail::toLowerAscii(dstBlend);
+        if (src == "srcalpha" && dst == "invsrcalpha") {
+            return 1;
+        }
+        return 4;
+    }
+
+    std::uint8_t zFuncCode() const noexcept {
+        const std::string low = detail::toLowerAscii(zFunc);
+        if (low == "never") {
+            return 0;
+        }
+        if (low == "less") {
+            return 1;
+        }
+        if (low == "equal") {
+            return 2;
+        }
+        if (low == "lessequal") {
+            return 3;
+        }
+        if (low == "greater") {
+            return 4;
+        }
+        if (low == "notequal") {
+            return 5;
+        }
+        if (low == "greaterequal") {
+            return 6;
+        }
+        if (low == "always") {
+            return 7;
+        }
+        return 3; // Default LessEqual
+    }
+
+    MaterialSortBucket sortBucket() const noexcept {
+        if (!zTest && (isAdditiveBlend() || isMultiplyBlend())) {
+            return MaterialSortBucket::Overlay;
+        }
+        if (isAlphaSorted()) {
+            return MaterialSortBucket::AlphaBlend;
+        }
+        if (alphaTest) {
+            return MaterialSortBucket::AlphaTest;
+        }
+        return MaterialSortBucket::Opaque;
+    }
+
+    MaterialSortKey computeSortKey(std::uint16_t materialId = 0) const noexcept {
+        const MaterialSortBucket bucket = sortBucket();
+        const DrawState ds = toDrawState();
+        std::uint64_t key = 0;
+        key |= (static_cast<std::uint64_t>(bucket) & 0x3ULL) << 62;
+        key |= (static_cast<std::uint64_t>(blendModeCode()) & 0x7ULL) << 59;
+        key |= (alphaTest ? 1ULL : 0ULL) << 58;
+        key |= (alphaBlend ? 1ULL : 0ULL) << 57;
+        key |= (static_cast<std::uint64_t>(ds.depth) & 0x3ULL) << 55;
+        key |= (static_cast<std::uint64_t>(ds.cull) & 0x3ULL) << 53;
+        key |= (static_cast<std::uint64_t>(zFuncCode()) & 0x7ULL) << 50;
+        key |= (fogEnabled ? 1ULL : 0ULL) << 49;
+        key |= (lightEnabled ? 1ULL : 0ULL) << 48;
+        key |= (usesClampAddress() ? 1ULL : 0ULL) << 47;
+        key |= (static_cast<std::uint64_t>(alphaRef) & 0xFFULL) << 39;
+        const std::uint64_t mipClamped = static_cast<std::uint64_t>(std::clamp(tsMipLevels, 0, 127));
+        key |= mipClamped << 32;
+        const std::uint64_t tsClamped = static_cast<std::uint64_t>(std::clamp(tsIndex, 0, 65535));
+        key |= tsClamped << 16;
+        key |= static_cast<std::uint64_t>(materialId);
+        return MaterialSortKey{key, bucket};
     }
 
     DrawState toDrawState() const noexcept {
@@ -1026,6 +1162,55 @@ struct VisualMaterialCache {
             return entry->tags.fogEnabled;
         }
         return true; // Stock 1.0.0.1 default TXT-RSFog is "Yes" (0x00601300)
+    }
+
+    MaterialSortBucket sortBucket(std::string_view stem) const noexcept {
+        if (const auto* entry = find(stem)) {
+            return entry->tags.sortBucket();
+        }
+        return MaterialSortBucket::Opaque;
+    }
+
+    MaterialSortKey computeSortKey(std::string_view stem, std::uint16_t materialId = 0) const noexcept {
+        if (const auto* entry = find(stem)) {
+            return entry->tags.computeSortKey(materialId);
+        }
+        return VisualMaterialTags{}.computeSortKey(materialId);
+    }
+
+    std::vector<const VisualMaterialEntry*> sortedEntries() const {
+        struct IndexedKey {
+            const VisualMaterialEntry* entry;
+            MaterialSortKey key;
+        };
+        std::vector<IndexedKey> items;
+        items.reserve(entries.size());
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const auto id = static_cast<std::uint16_t>(std::min<std::size_t>(i, 65535));
+            items.push_back(IndexedKey{&entries[i], entries[i].tags.computeSortKey(id)});
+        }
+        std::sort(items.begin(), items.end(), [](const IndexedKey& a, const IndexedKey& b) {
+            if (a.key.value != b.key.value) {
+                return a.key.value < b.key.value;
+            }
+            return a.entry->stem < b.entry->stem;
+        });
+        std::vector<const VisualMaterialEntry*> out;
+        out.reserve(items.size());
+        for (const auto& item : items) {
+            out.push_back(item.entry);
+        }
+        return out;
+    }
+
+    std::vector<std::string> sortedStems() const {
+        const auto ordered = sortedEntries();
+        std::vector<std::string> out;
+        out.reserve(ordered.size());
+        for (const auto* entry : ordered) {
+            out.push_back(entry->stem);
+        }
+        return out;
     }
 };
 

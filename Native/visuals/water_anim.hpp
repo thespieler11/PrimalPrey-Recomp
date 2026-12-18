@@ -923,6 +923,14 @@ struct VisualRig {
         return materials.isFogEnabled(stem);
     }
 
+    MaterialSortBucket materialSortBucket(std::string_view stem) const noexcept {
+        return materials.sortBucket(stem);
+    }
+
+    MaterialSortKey materialSortKey(std::string_view stem, std::uint16_t materialId = 0) const noexcept {
+        return materials.computeSortKey(stem, materialId);
+    }
+
     const VisualFrameState& step(std::int32_t minuteOfDay,
                                  float dtSec,
                                  const WindState& wind,
