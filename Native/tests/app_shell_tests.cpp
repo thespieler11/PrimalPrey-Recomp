@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -620,6 +621,71 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(!view.trophy.missionId.empty());
         CHECK(!formatShellHudStatusLine(view).empty());
         (void)noop;
+    }
+
+    // End-to-end AppShellWin32Host::startup(--sss, --contract) corpus cycle:
+    //   ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary -> shutdown.
+    if (!catalog.empty()) {
+        const auto& realContract = catalog[0];
+        const std::string sssPathStr = missionsPath.string();
+        const std::string contractIdStr = realContract.selection.contractId;
+        const std::string sssArg = "--sss=" + sssPathStr;
+        const std::string contractArg = "--contract=" + contractIdStr;
+        const char* hostArgv[] = {
+            "app_shell",
+            sssArg.c_str(),
+            contractArg.c_str(),
+            "--preset=high_refresh_competitive",
+            "--fps-cap=360",
+            "--headless",
+        };
+
+        AppShellWin32Host host;
+        const auto startRes = host.startup(
+            static_cast<int>(sizeof(hostArgv) / sizeof(hostArgv[0])), hostArgv);
+        CHECK(startRes.ok && !startRes.exitEarly && host.isInitialized());
+        CHECK(startRes.loadedCatalog && startRes.selectedInitialContract);
+        CHECK(startRes.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(startRes.effectiveFpsCap == 360);
+        CHECK(host.frameLimiter().isActive());
+        CHECK(host.frameLimiter().config().targetFps == 360);
+        CHECK(host.driver().controller().shell().router().state() == AppState::ContractBriefing);
+        CHECK(host.driver().controller().briefingCard().contractId == contractIdStr);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+        CHECK(host.driver().loader().isActive());
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        const auto liveRep = host.stepFrame(1.0 / 360.0, 0.001, noop);
+        CHECK(liveRep.pace.active && !liveRep.pace.overBudget);
+        const std::string diagLine = host.formatFrameDiagnostics(liveRep);
+        CHECK(diagLine.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(diagLine.find("pace=ok(") != std::string::npos);
+        CHECK(diagLine.find("LiveHunt") != std::string::npos);
+
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().controller().shell().router().state() == AppState::PauseMenu);
+        CHECK(host.driver().controller().pauseSnapshot().contractId == contractIdStr);
+
+        CHECK(host.driver().activateMenuItemId("resume"));
+        CHECK(host.driver().controller().shell().router().state() == AppState::LiveHunt);
+
+        pp::HuntSummary summary{};
+        summary.missionId = contractIdStr;
+        summary.missionName = realContract.selection.title;
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(host.driver().controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        CHECK(host.driver().controller().shell().router().state() == AppState::TrophySummary);
+        CHECK(host.driver().controller().trophyCard().succeeded());
+
+        CHECK(host.shutdown(false));
+        CHECK(!host.isInitialized());
+        CHECK(host.lastShutdownSummary().find("settings=skipped") != std::string::npos);
     }
 
     // Full-cycle ShellAudioCueTracker check on a real Missions.sss contract:
@@ -5225,6 +5291,179 @@ void testZoneWalkZoomEdgeCliPresetsAndUltrawideDisplay() {
     }
 }
 
+void testCliInlineHelpAndHighRefresh360Pacing() {
+    using namespace pp::app;
+
+    // 1. ShellHostSession --help and -h return ok=true, exitEarly=true, and full usage text.
+    {
+        const char* helpLong[] = {"my_prey_host", "--help"};
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 2, helpLong);
+        CHECK(res.ok && res.exitEarly);
+        CHECK(res.message.find("Usage: my_prey_host") != std::string::npos);
+        CHECK(res.message.find("--fps-cap") != std::string::npos);
+        CHECK(res.message.find("--preset") != std::string::npos);
+        CHECK(res.message.find("--headless") != std::string::npos);
+
+        const char* helpShort[] = {"app_shell", "-h"};
+        ShellHostSession host2{};
+        const auto res2 = initializeShellHost(host2, 2, helpShort);
+        CHECK(res2.ok && res2.exitEarly);
+        CHECK(res2.message.find("Usage: app_shell") != std::string::npos);
+    }
+
+    // 2. --flag=value inline syntax across display, preset, --fps-cap, --no-vsync, and --headless.
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--width=3440",
+            "--height=1440",
+            "--refresh=240",
+            "--mode=borderless_fullscreen",
+            "--no-vsync",
+            "--fps-cap=360",
+            "--fov=88.5",
+            "--preset=high_refresh_competitive",
+            "--headless",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 10, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(host.cli.headless);
+        CHECK(host.controller.shell().display().width == 3440);
+        CHECK(host.controller.shell().display().height == 1440);
+        CHECK(host.controller.shell().display().refreshHz == 240);
+        CHECK(host.controller.shell().display().mode == DisplayMode::BorderlessFullscreen);
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(approxEq(host.controller.shell().display().verticalFovDegrees, 88.5f, 1e-4));
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        CHECK(res.effectiveFpsCap == 360);
+        CHECK(host.frameLimiter.isActive());
+        CHECK(host.frameLimiter.config().targetFps == 360);
+        CHECK(res.startupSummary.find("res=3440x1440@240Hz") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=360") != std::string::npos);
+    }
+
+    // Inline --flag=value with --vsync keeps FrameLimiter inactive even if --fps-cap is supplied.
+    {
+        const char* argv[] = {
+            "app_shell",
+            "--preset=controller_couch",
+            "--vsync",
+            "--fps-cap=120",
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 4, argv);
+        CHECK(res.ok && !res.exitEarly);
+        CHECK(host.controller.shell().display().vsync);
+        CHECK(res.effectiveFpsCap == 120);
+        CHECK(!host.frameLimiter.isActive());
+    }
+
+    // 3. FrameLimiter precision and edge-case clamping across 60/120/144/240/360 Hz.
+    {
+        const int rates[] = {60, 120, 144, 240, 360};
+        for (int hz : rates) {
+            FrameLimiterConfig cfg{};
+            cfg.targetFps = hz;
+            cfg.vsyncEnabled = false;
+            cfg.spinGuardSeconds = 0.0015;
+            FrameLimiter limiter(cfg);
+            CHECK(limiter.isActive());
+
+            const double target = 1.0 / static_cast<double>(hz);
+            CHECK(approxEq(limiter.targetFrameSeconds(), target, 1e-9));
+
+            // Fast frame: remaining = sleep + spin.
+            const auto ok = limiter.evaluate(target * 0.25);
+            CHECK(ok.active && !ok.overBudget);
+            CHECK(approxEq(ok.remainingSeconds, target * 0.75, 1e-9));
+            CHECK(approxEq(ok.sleepSeconds + ok.spinSeconds, ok.remainingSeconds, 1e-9));
+
+            // Exact budget boundary counts as overBudget with zero remaining/sleep/spin.
+            const auto exact = limiter.evaluate(target);
+            CHECK(exact.active && exact.overBudget);
+            CHECK(exact.remainingSeconds == 0.0 && exact.sleepSeconds == 0.0 && exact.spinSeconds == 0.0);
+
+            // Negative and NaN/Inf elapsed clamp safely to 0.0.
+            const auto neg = limiter.evaluate(-0.01);
+            CHECK(neg.elapsedSeconds == 0.0 && !neg.overBudget);
+            CHECK(approxEq(neg.remainingSeconds, target, 1e-9));
+
+            const auto nanDec = limiter.evaluate(std::numeric_limits<double>::quiet_NaN());
+            CHECK(nanDec.elapsedSeconds == 0.0 && !nanDec.overBudget);
+
+            const auto infDec = limiter.evaluate(std::numeric_limits<double>::infinity());
+            CHECK(infDec.elapsedSeconds == 0.0 && !infDec.overBudget);
+        }
+
+        // spinGuardSeconds clamped to [0.0, 0.02] and targetFps clamped to [0, 1000].
+        FrameLimiter clamped(FrameLimiterConfig{5000, false, 1.0});
+        CHECK(clamped.config().targetFps == 1000);
+        CHECK(approxEq(clamped.config().spinGuardSeconds, 0.02, 1e-9));
+        clamped.setConfig(FrameLimiterConfig{-10, false, -0.5});
+        CHECK(clamped.config().targetFps == 0);
+        CHECK(clamped.config().spinGuardSeconds == 0.0);
+        CHECK(!clamped.isActive());
+    }
+
+    // 4. AppShellWin32Host::stepFrame 360 Hz pacing + pause/focus-loss spike clamping.
+    {
+        AppShellWin32Host host;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "hz360";
+        entry.selection.zoneFile = "flat.z";
+        host.driver().controller().setCatalog({entry});
+
+        DisplayConfig disp = host.driver().controller().shell().display();
+        disp.refreshHz = 360;
+        disp.vsync = false;
+        host.driver().controller().shell().setDisplay(disp);
+        host.frameLimiter().configureFromDisplay(disp, 360);
+
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        host.driver().controller().shell().clock().reset();
+        host.resetBudgetStats();
+
+        const double dt = 1.0 / 360.0;
+        int steps = 0;
+        auto countStep = [&](double, const FrameInputSnapshot&) { ++steps; };
+
+        for (int i = 0; i < 360; ++i) {
+            const auto rep = host.stepFrame(dt, 0.0005, countStep);
+            CHECK(rep.pace.active && !rep.pace.overBudget);
+            CHECK(approxEq(rep.pace.targetFrameSeconds, dt, 1e-9));
+            CHECK(rep.pace.sleepSeconds < 0.001); // 360 Hz uses pure QPC spin-wait
+            CHECK(rep.session.controller.frame.interpolationAlpha >= 0.0);
+            CHECK(rep.session.controller.frame.interpolationAlpha < 1.0);
+        }
+        // 1.0 second at 60 Hz fixed step => 60 steps (allow +/-1 for float rounding).
+        CHECK(steps >= 59 && steps <= 61);
+        CHECK(host.budgetStats().pacedFrames == 360);
+        CHECK(host.budgetStats().overBudgetFrames == 0);
+
+        // Over-budget spike combined with focus loss drops excess dt and releases input.
+        host.dispatchWindowMessage(win32_msg::kKillFocus, 0, 0);
+        const auto spikeBlur = host.stepFrame(2.5, 0.005, countStep);
+        CHECK(spikeBlur.pace.active && spikeBlur.pace.overBudget);
+        CHECK(spikeBlur.session.controller.frame.inputReleased);
+        CHECK(spikeBlur.session.controller.frame.stepsExecuted == 0);
+        CHECK(host.budgetStats().overBudgetFrames == 1);
+
+        // While paused, a huge frame spike still executes 0 fixed steps and logs budget accurately.
+        host.dispatchWindowMessage(win32_msg::kSetFocus, 0, 0);
+        host.stepFrame(dt, 0.0005, countStep);
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+        const auto pauseSpike = host.stepFrame(10.0, 0.0005, countStep);
+        CHECK(pauseSpike.session.controller.frame.stepsExecuted == 0);
+        CHECK(pauseSpike.session.controller.frame.state == AppState::PauseMenu);
+        CHECK(!pauseSpike.pace.overBudget);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -5269,6 +5508,7 @@ int main(int argc, char** argv) {
             testHostDisplaySummaryPauseCancelAndDisplayCaps();
             testResizeTransitionsCliOverridesAndBridgeEdgeConsumption();
             testZoneWalkZoomEdgeCliPresetsAndUltrawideDisplay();
+            testCliInlineHelpAndHighRefresh360Pacing();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5256` (`Run-AppShell.ps1 -Action build -Num 5256`): `Exit=0`, `7.70s`.
-- Full CTest `5257` (`Run-AppShell.ps1 -Action test -Num 5257`): `Exit=0`, `81/81` tests passed (`100%`, `20.11s` elapsed / `20.05s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5258` (`Run-AppShell.ps1 -Action build -Num 5258`): `Exit=0`, `7.04s`.
+- Full CTest `5259` (`Run-AppShell.ps1 -Action test -Num 5259`): `Exit=0`, `81/81` tests passed (`100%`, `19.68s` elapsed / `19.62s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Add a targeted test verifying `ShellHostSession` `--help` / `-h` and `--flag=value` inline syntax across display, preset, and `--fps-cap` flags.
-2. Audit `Native/app/frame_limiter.hpp` and `AppShellWin32Host::stepFrame(...)` for exact 60/120/144/240/360 Hz pacing precision and `dt` clamping under pause/focus-loss spikes.
-3. Add a corpus-backed `ShellSessionDriver` test loading `Missions.sss` through `initializeShellHost(...)` with `--sss` + `--contract`, verifying `BriefingCard` -> `Loading` -> `LiveHunt` -> `PauseMenu` -> `TrophySummary` end-to-end.
+1. Verify `app_shell_synthetic` and `app_shell_corpus` pass cleanly with a Win32 host-entry CLI smoke test covering `--settings=<path>` inline syntax and round-trip persistence through `AppShellWin32Host::shutdown(true)`.
+2. Audit `Native/app/win32_input.hpp` and `Native/app/win32_window_pump.hpp` for raw-mouse accumulator reset on `WM_KILLFOCUS` / `WM_CAPTURECHANGED` and high-DPI wheel delta rounding (`WHEEL_DELTA`).
+3. Audit `Native/app/shell_audio_cue_bridge.hpp` cue ordering during `restartHunt()` and `failLoad()` transitions with bounded cue history ring wrap-around.
