@@ -534,7 +534,174 @@ enum class TransientFxKind : std::uint8_t {
     WaterSplash = 3,
     FootprintDecal = 4,
     WaterRipple = 5,
+    MuzzleFlash = 6,
+    RailTrail = 7,
 };
+
+// ---------------------------------------------------------------------------
+// Weapon muzzle flashes & animated railgun trail sequence (corpus STX/SSM)
+// ---------------------------------------------------------------------------
+
+// Grounded in corpus STX assets:
+//   0252-flash_railgun.stx
+//   0253-flash_rifle.stx
+//   0254-flash_shock.stx
+//   0255-flash_shotgun.stx
+//   0256-flash_shrink.stx
+//   0257-flash_sonic.stx
+//   0258-flash_stasis.stx
+//   0259-flash_tranquilizer.stx
+inline constexpr std::array<std::string_view, 8> kStockMuzzleFlashTextureStems = {
+    "flash_railgun",
+    "flash_rifle",
+    "flash_shock",
+    "flash_shotgun",
+    "flash_shrink",
+    "flash_sonic",
+    "flash_stasis",
+    "flash_tranquilizer",
+};
+
+// Grounded in corpus STX/SSM assets:
+//   0260-rail_trail.stx, 0261-rail_trail0000.stx .. 0271-rail_trail0010.stx
+//   rail_trail.SSM
+inline constexpr std::string_view kStockRailTrailBaseTextureStem = "rail_trail";
+inline constexpr std::string_view kStockRailTrailModelStem = "rail_trail";
+inline constexpr std::size_t kStockRailTrailFrameCount = 11u;
+
+inline constexpr std::array<std::string_view, kStockRailTrailFrameCount>
+    kStockRailTrailFrameTextureStems = {
+        "rail_trail0000",
+        "rail_trail0001",
+        "rail_trail0002",
+        "rail_trail0003",
+        "rail_trail0004",
+        "rail_trail0005",
+        "rail_trail0006",
+        "rail_trail0007",
+        "rail_trail0008",
+        "rail_trail0009",
+        "rail_trail0010",
+    };
+
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderMuzzleFlashLifeSec = 0.08f;
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderRailTrailLifeSec = 0.75f;
+
+// Resolves a weapon, viewmodel, or Projectiles.sss projectile name to its stock
+// muzzle flash STX stem. Returns empty string_view for weapons without a stock
+// flash texture (e.g. foam gun / equipment).
+inline constexpr std::string_view resolveMuzzleFlashTextureStem(
+    std::string_view weaponOrProjectileName) noexcept {
+    auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            unsigned char c = static_cast<unsigned char>(a[i]);
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<unsigned char>(c + ('a' - 'A'));
+            }
+            if (static_cast<char>(c) != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    if (eqLower(weaponOrProjectileName, "railgun") ||
+        eqLower(weaponOrProjectileName, "rail") ||
+        eqLower(weaponOrProjectileName, "railproj") ||
+        eqLower(weaponOrProjectileName, "v_railgun") ||
+        eqLower(weaponOrProjectileName, "sdwrail") ||
+        eqLower(weaponOrProjectileName, "flash_railgun")) {
+        return "flash_railgun";
+    }
+    if (eqLower(weaponOrProjectileName, "rifle") ||
+        eqLower(weaponOrProjectileName, "rifleproj") ||
+        eqLower(weaponOrProjectileName, "v_rifle") ||
+        eqLower(weaponOrProjectileName, "sdwrifle") ||
+        eqLower(weaponOrProjectileName, "flash_rifle")) {
+        return "flash_rifle";
+    }
+    if (eqLower(weaponOrProjectileName, "shock") ||
+        eqLower(weaponOrProjectileName, "shockrod") ||
+        eqLower(weaponOrProjectileName, "shock_rod") ||
+        eqLower(weaponOrProjectileName, "electro") ||
+        eqLower(weaponOrProjectileName, "electroproj") ||
+        eqLower(weaponOrProjectileName, "v_shock_rod") ||
+        eqLower(weaponOrProjectileName, "flash_shock")) {
+        return "flash_shock";
+    }
+    if (eqLower(weaponOrProjectileName, "shotgun") ||
+        eqLower(weaponOrProjectileName, "shotgunproj") ||
+        eqLower(weaponOrProjectileName, "v_shotgun") ||
+        eqLower(weaponOrProjectileName, "flash_shotgun")) {
+        return "flash_shotgun";
+    }
+    if (eqLower(weaponOrProjectileName, "shrink") ||
+        eqLower(weaponOrProjectileName, "shrinkray") ||
+        eqLower(weaponOrProjectileName, "shrink_ray") ||
+        eqLower(weaponOrProjectileName, "shrinkproj") ||
+        eqLower(weaponOrProjectileName, "v_shrink_ray") ||
+        eqLower(weaponOrProjectileName, "sdwshrink") ||
+        eqLower(weaponOrProjectileName, "flash_shrink")) {
+        return "flash_shrink";
+    }
+    if (eqLower(weaponOrProjectileName, "sonic") ||
+        eqLower(weaponOrProjectileName, "sonicgun") ||
+        eqLower(weaponOrProjectileName, "sonic_gun") ||
+        eqLower(weaponOrProjectileName, "sonicproj") ||
+        eqLower(weaponOrProjectileName, "v_sonic_gun") ||
+        eqLower(weaponOrProjectileName, "flash_sonic")) {
+        return "flash_sonic";
+    }
+    if (eqLower(weaponOrProjectileName, "stasis") ||
+        eqLower(weaponOrProjectileName, "stasisgun") ||
+        eqLower(weaponOrProjectileName, "stasis_gun") ||
+        eqLower(weaponOrProjectileName, "stasisproj") ||
+        eqLower(weaponOrProjectileName, "v_stasis_gun") ||
+        eqLower(weaponOrProjectileName, "sdwstasis") ||
+        eqLower(weaponOrProjectileName, "flash_stasis")) {
+        return "flash_stasis";
+    }
+    if (eqLower(weaponOrProjectileName, "tranq") ||
+        eqLower(weaponOrProjectileName, "tranquilizer") ||
+        eqLower(weaponOrProjectileName, "tranqpistol") ||
+        eqLower(weaponOrProjectileName, "tranquilizer_pistol") ||
+        eqLower(weaponOrProjectileName, "tranqrifle") ||
+        eqLower(weaponOrProjectileName, "tranquilizer_rifle") ||
+        eqLower(weaponOrProjectileName, "trankproj") ||
+        eqLower(weaponOrProjectileName, "trankrifleproj") ||
+        eqLower(weaponOrProjectileName, "v_tranquilizer_pistol") ||
+        eqLower(weaponOrProjectileName, "v_tranquilizer_rifle") ||
+        eqLower(weaponOrProjectileName, "sdwtranq") ||
+        eqLower(weaponOrProjectileName, "sdwtranqr") ||
+        eqLower(weaponOrProjectileName, "flash_tranquilizer")) {
+        return "flash_tranquilizer";
+    }
+    return {};
+}
+
+// Returns the corpus STX stem for a railgun trail animation frame clamped to [0..10].
+inline constexpr std::string_view railTrailFrameTextureStem(std::size_t frameIndex) noexcept {
+    if (frameIndex >= kStockRailTrailFrameCount) {
+        return kStockRailTrailFrameTextureStems[kStockRailTrailFrameCount - 1u];
+    }
+    return kStockRailTrailFrameTextureStems[frameIndex];
+}
+
+// Maps elapsed railgun trail time into a discrete animation frame [0..10].
+inline std::size_t evaluateRailTrailFrame(float elapsedSec, float durationSec) noexcept {
+    if (durationSec <= 0.0f || elapsedSec <= 0.0f) {
+        return 0u;
+    }
+    const float t = std::clamp(elapsedSec / durationSec, 0.0f, 1.0f);
+    const std::size_t idx = static_cast<std::size_t>(
+        std::floor(t * static_cast<float>(kStockRailTrailFrameCount - 1u) + 1e-4f));
+    return std::min(idx, kStockRailTrailFrameCount - 1u);
+}
 
 struct TransientVisualFx {
     TransientFxKind kind = TransientFxKind::ImpactParticle;
@@ -548,6 +715,17 @@ struct TransientVisualFx {
 
     bool isAlive() const noexcept {
         return remainingLifeSec > 0.0f;
+    }
+
+    float elapsedSec() const noexcept {
+        return std::max(0.0f, initialLifeSec - remainingLifeSec);
+    }
+
+    float progress01() const noexcept {
+        if (initialLifeSec <= 0.0f) {
+            return remainingLifeSec > 0.0f ? 0.0f : 1.0f;
+        }
+        return std::clamp(1.0f - (remainingLifeSec / initialLifeSec), 0.0f, 1.0f);
     }
 
     // PLACEHOLDER: pending original binary parity (linear fade-out over remaining life)
@@ -698,6 +876,48 @@ public:
         }
         push(std::move(*fx));
         return true;
+    }
+
+    bool spawnMuzzleFlash(std::string_view weaponOrProjectileName,
+                          const std::array<float, 3>& position,
+                          float yawRad = 0.0f,
+                          float scale = 1.0f,
+                          float lifeSpanSec = -1.0f,
+                          float cameraDistance = 0.0f) {
+        const std::string_view stem = resolveMuzzleFlashTextureStem(weaponOrProjectileName);
+        if (stem.empty()) {
+            return false;
+        }
+        TransientVisualFx fx{};
+        fx.kind = TransientFxKind::MuzzleFlash;
+        fx.assetStem = std::string(stem);
+        fx.position = position;
+        fx.yawRad = yawRad;
+        fx.scale = std::max(0.01f, scale);
+        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderMuzzleFlashLifeSec;
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        fx.cameraDistance = cameraDistance;
+        push(std::move(fx));
+        return true;
+    }
+
+    void spawnRailTrail(const std::array<float, 3>& position,
+                        float yawRad = 0.0f,
+                        float scale = 1.0f,
+                        float lifeSpanSec = -1.0f,
+                        float cameraDistance = 0.0f) {
+        TransientVisualFx fx{};
+        fx.kind = TransientFxKind::RailTrail;
+        fx.assetStem = std::string(kStockRailTrailBaseTextureStem);
+        fx.position = position;
+        fx.yawRad = yawRad;
+        fx.scale = std::max(0.01f, scale);
+        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderRailTrailLifeSec;
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        fx.cameraDistance = cameraDistance;
+        push(std::move(fx));
     }
 
     // Advances all active FX lifetimes deterministically and compacts expired

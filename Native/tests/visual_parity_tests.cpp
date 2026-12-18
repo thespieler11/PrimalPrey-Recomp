@@ -4135,6 +4135,147 @@ void testCorpusFootprintStxAndImpactBatch(const std::filesystem::path& textureRo
           "corpus Water pass receives ripple + splash");
 }
 
+void testMuzzleFlashAndRailTrailSynthetic() {
+    using namespace pp::visuals;
+
+    // Verify all 8 stock muzzle flash textures resolve from weapon/projectile aliases.
+    check(resolveMuzzleFlashTextureStem("Railgun") == "flash_railgun",
+          "Railgun resolves flash_railgun");
+    check(resolveMuzzleFlashTextureStem("RailProj") == "flash_railgun",
+          "RailProj resolves flash_railgun");
+    check(resolveMuzzleFlashTextureStem("v_rifle") == "flash_rifle",
+          "v_rifle resolves flash_rifle");
+    check(resolveMuzzleFlashTextureStem("ElectroProj") == "flash_shock",
+          "ElectroProj resolves flash_shock");
+    check(resolveMuzzleFlashTextureStem("Shotgun") == "flash_shotgun",
+          "Shotgun resolves flash_shotgun");
+    check(resolveMuzzleFlashTextureStem("SDWShrink") == "flash_shrink",
+          "SDWShrink resolves flash_shrink");
+    check(resolveMuzzleFlashTextureStem("SonicProj") == "flash_sonic",
+          "SonicProj resolves flash_sonic");
+    check(resolveMuzzleFlashTextureStem("StasisGun") == "flash_stasis",
+          "StasisGun resolves flash_stasis");
+    check(resolveMuzzleFlashTextureStem("TrankRifleProj") == "flash_tranquilizer",
+          "TrankRifleProj resolves flash_tranquilizer");
+    check(resolveMuzzleFlashTextureStem("FoamGun").empty(),
+          "FoamGun has no stock muzzle flash texture");
+
+    // Verify 11-frame railgun trail mapping and clamping.
+    check(kStockRailTrailFrameCount == 11u, "rail trail has 11 frames");
+    check(railTrailFrameTextureStem(0u) == "rail_trail0000", "frame 0 is rail_trail0000");
+    check(railTrailFrameTextureStem(5u) == "rail_trail0005", "frame 5 is rail_trail0005");
+    check(railTrailFrameTextureStem(10u) == "rail_trail0010", "frame 10 is rail_trail0010");
+    check(railTrailFrameTextureStem(99u) == "rail_trail0010", "out-of-range rail frame clamps to 10");
+    check(evaluateRailTrailFrame(0.0f, 0.75f) == 0u, "rail trail starts at frame 0");
+    check(evaluateRailTrailFrame(0.375f, 0.75f) == 5u, "rail trail mid-life is frame 5");
+    check(evaluateRailTrailFrame(0.75f, 0.75f) == 10u, "rail trail end-life is frame 10");
+    check(evaluateRailTrailFrame(2.0f, 0.75f) == 10u, "rail trail past end clamps to frame 10");
+
+    // Spawn flash + rail trail into TransientFxQueue and verify draw routing (no_fog).
+    VisualMaterialCache cache{};
+    cache.loadFromSss("no_fog",
+                      "Object Tags\n{\n    set TXT-RSFog \"No\"\n    set TXT-RSAlphaBlend \"No\"\n}\n");
+    cache.loadFromSss("alpha",
+                      "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n}\n");
+
+    TransientFxQueue queue(8u);
+    check(queue.spawnMuzzleFlash("Railgun", {0.0f, 1.5f, 2.0f}, 0.25f, 1.2f),
+          "spawnMuzzleFlash succeeds for Railgun");
+    check(!queue.spawnMuzzleFlash("FoamGun", {0.0f, 1.5f, 2.0f}),
+          "spawnMuzzleFlash returns false for FoamGun");
+    queue.spawnRailTrail({0.0f, 1.5f, 10.0f}, 0.25f, 1.0f);
+    check(queue.size() == 2u, "queue holds muzzle flash and rail trail");
+
+    VisualFrameState frame{};
+    const VisualDrawSubmission sub =
+        buildImpactFxDrawBatch(frame, cache, queue, {0.0f, 1.5f, 0.0f}, 700u);
+    check(sub.stats.totalItems == 2u, "batch contains muzzle flash and rail trail");
+    check(sub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)] == 2u,
+          "muzzle flash and rail trail route to WorldAlphaBlend");
+    for (const auto& item : sub.sortedItems) {
+        check(!item.fogEnabled, "muzzle flash and rail trail disable fog (no_fog)");
+    }
+
+    const VisualSubmissionDigest d1 = computeSubmissionDigest(sub);
+    const VisualSubmissionDigest d2 =
+        computeSubmissionDigest(buildImpactFxDrawBatch(frame, cache, queue, {0.0f, 1.5f, 0.0f}, 700u));
+    check(d1 == d2, "muzzle flash / rail trail batch digest is deterministic");
+
+    // Step past muzzle flash lifetime (0.08s), confirm rail trail survives & advances.
+    const std::size_t expired = queue.step(0.10f);
+    check(expired == 1u && queue.size() == 1u, "0.10s expires 0.08s muzzle flash, keeps rail trail");
+    const auto& trail = queue.active()[0];
+    check(trail.kind == TransientFxKind::RailTrail, "surviving item is RailTrail");
+    check(trail.progress01() > 0.1f && trail.progress01() < 0.2f,
+          "surviving rail trail progress01 reflects elapsed life");
+    check(evaluateRailTrailFrame(trail.elapsedSec(), trail.initialLifeSec) == 1u,
+          "surviving rail trail advances from frame 0 to frame 1");
+}
+
+void testCorpusMuzzleFlashAndRailTrailAssets(const std::filesystem::path& textureRoot,
+                                              const std::filesystem::path& modelRoot,
+                                              const std::filesystem::path& sssRoot) {
+    using namespace pp::visuals;
+
+    std::size_t matchedFlashes = 0u;
+    std::size_t matchedTrailFrames = 0u;
+    bool foundTrailBase = false;
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string name = pp::visuals::detail::toLowerAscii(entry.path().stem().string());
+        for (std::string_view stem : kStockMuzzleFlashTextureStems) {
+            if (name.find(stem) != std::string::npos) {
+                ++matchedFlashes;
+                break;
+            }
+        }
+        bool isFrame = false;
+        for (std::string_view stem : kStockRailTrailFrameTextureStems) {
+            if (name.find(stem) != std::string::npos) {
+                ++matchedTrailFrames;
+                isFrame = true;
+                break;
+            }
+        }
+        const std::string_view trailSuffix("-rail_trail");
+        if (!isFrame && name.size() >= trailSuffix.size() &&
+            name.compare(name.size() - trailSuffix.size(), trailSuffix.size(), trailSuffix) == 0) {
+            foundTrailBase = true;
+        }
+    }
+    check(matchedFlashes == kStockMuzzleFlashTextureStems.size(),
+          "all 8 stock muzzle flash STX textures present in corpus");
+    check(foundTrailBase, "stock rail_trail.stx base texture present in corpus");
+    check(matchedTrailFrames == kStockRailTrailFrameCount,
+          "all 11 stock rail_trail0000..0010 STX textures present in corpus");
+
+    bool foundRailTrailModel = false;
+    for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string name = pp::visuals::detail::toLowerAscii(entry.path().stem().string());
+        if (name == kStockRailTrailModelStem) {
+            foundRailTrailModel = true;
+            break;
+        }
+    }
+    check(foundRailTrailModel, "corpus rail_trail.SSM model present");
+
+    VisualMaterialCache cache{};
+    loadStockMaterialCacheFromDirectory(sssRoot, cache);
+    TransientFxQueue queue(16u);
+    check(queue.spawnMuzzleFlash("RailProj", {1.0f, 2.0f, 3.0f}),
+          "corpus RailProj spawns flash_railgun");
+    queue.spawnRailTrail({1.0f, 2.0f, 12.0f});
+    VisualFrameState frame{};
+    const VisualDrawSubmission sub =
+        buildImpactFxDrawBatch(frame, cache, queue, {0.0f, 2.0f, 0.0f}, 1100u);
+    check(sub.stats.totalItems == 2u, "corpus muzzle flash + rail trail batch submits 2 items");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4178,6 +4319,9 @@ int main(int argc, char** argv) {
         if (!textureRoot.empty() && !sssRoot.empty()) {
             testCorpusFootprintStxAndImpactBatch(textureRoot, sssRoot);
         }
+        if (!textureRoot.empty() && !modelRoot.empty() && !sssRoot.empty()) {
+            testCorpusMuzzleFlashAndRailTrailAssets(textureRoot, modelRoot, sssRoot);
+        }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
         }
@@ -4202,6 +4346,7 @@ int main(int argc, char** argv) {
         testZoneWeatherFlagsAndSelectionSynthetic();
         testProjectilesImpactFxSynthetic();
         testFootprintAndTransientFxQueueSynthetic();
+        testMuzzleFlashAndRailTrailSynthetic();
     }
 
     if (g_failures != 0) {

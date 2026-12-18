@@ -697,6 +697,7 @@ inline std::size_t buildWeatherDrawBatch(RenderDrawBatcher& batcher,
 //   - WaterSplash / WaterRipple       -> VisualDrawPass::Water ("alpha")
 //   - ImpactParticle / ImpactDecal /
 //     FootprintDecal                  -> VisualDrawPass::WorldAlphaBlend ("alpha")
+//   - MuzzleFlash / RailTrail         -> VisualDrawPass::WorldAlphaBlend ("no_fog")
 //   - ImpactModel                     -> VisualDrawPass::WorldOpaque (submitAuto "todite")
 // Returns the number of draw items queued.
 inline std::size_t submitTransientFx(
@@ -730,6 +731,12 @@ inline std::size_t submitTransientFx(
             case TransientFxKind::ImpactDecal:
             case TransientFxKind::FootprintDecal:
                 batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
+                               nextMeshId++, matId, dist);
+                ++submitted;
+                break;
+            case TransientFxKind::MuzzleFlash:
+            case TransientFxKind::RailTrail:
+                batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
                                nextMeshId++, matId, dist);
                 ++submitted;
                 break;
