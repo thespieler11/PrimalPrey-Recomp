@@ -2519,6 +2519,42 @@ void testFlyWindowCanContinueFlyStartup() {
     PP_REQUIRE(!canContinueFlyStartup(true, true, false));
     PP_REQUIRE(!canContinueFlyStartup(true, true, true));
 }
+
+void testFlyWindowTeardownInputGuards() {
+    using pp::detail::FlyWindowFocusSnapshot;
+    using pp::detail::canAcceptFlyWindowInput;
+    using pp::detail::canAcceptForegroundInputPolicy;
+
+    static_assert(std::is_same_v<decltype(canAcceptFlyWindowInput(false, true)), bool>,
+                  "pp::detail::canAcceptFlyWindowInput must return bool");
+
+    // Full truth table for (quitRequested, sameWindow):
+    // true only when !quitRequested && sameWindow.
+    PP_REQUIRE(!canAcceptFlyWindowInput(false, false));
+    PP_REQUIRE(canAcceptFlyWindowInput(false, true));
+    PP_REQUIRE(!canAcceptFlyWindowInput(true, false));
+    PP_REQUIRE(!canAcceptFlyWindowInput(true, true));
+
+    // Quit/teardown blocks foreground input and cursor engagement even with an otherwise
+    // fully eligible focused window snapshot.
+    FlyWindowFocusSnapshot active{};
+    active.hasHwnd = true;
+    active.isForeground = true;
+    active.isActive = true;
+    active.hasKeyboardFocus = true;
+    active.isVisible = true;
+    active.isEnabled = true;
+    active.isIconic = false;
+
+    PP_REQUIRE(canAcceptForegroundInputPolicy(active, true, false, false));
+    PP_REQUIRE(canAcceptForegroundInputPolicy(active, true, false, false, false));
+
+    const bool canAcceptOnQuit = canAcceptForegroundInputPolicy(active, true, false, false, true);
+    PP_REQUIRE(!canAcceptOnQuit);
+    PP_REQUIRE(!pp::detail::canBeginCursorEngage(canAcceptOnQuit, false, false));
+    PP_REQUIRE(!pp::detail::canCompleteCursorEngage(canAcceptOnQuit, true));
+    PP_REQUIRE(pp::detail::mouseActivateResult(canAcceptOnQuit, HTCLIENT) == MA_ACTIVATEANDEAT);
+}
 #endif
 
 } // namespace
@@ -2546,6 +2582,7 @@ int main() {
         testFlyWindowShouldFlushFrameCleanup();
         testFlyWindowFrameRefScopeAndDeferredRelease();
         testFlyWindowCanContinueFlyStartup();
+        testFlyWindowTeardownInputGuards();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;

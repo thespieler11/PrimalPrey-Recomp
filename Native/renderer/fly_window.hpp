@@ -374,11 +374,17 @@ inline std::size_t pumpFlyMessages(Next&& next) {
     return dispatched;
 }
 
+inline bool canAcceptFlyWindowInput(bool quitRequested, bool sameWindow) noexcept {
+    return !quitRequested && sameWindow;
+}
+
 inline bool canAcceptForegroundInputPolicy(const FlyWindowFocusSnapshot& snap,
                                            bool trackedFocus,
                                            bool inMenuLoop,
-                                           bool inSizeMove) noexcept {
-    return trackedFocus &&
+                                           bool inSizeMove,
+                                           bool quitRequested = false) noexcept {
+    return canAcceptFlyWindowInput(quitRequested, snap.hasHwnd) &&
+           trackedFocus &&
            !inMenuLoop &&
            !inSizeMove &&
            hasForegroundFocusEligibility(snap);
@@ -1091,6 +1097,7 @@ public:
     }
 
     void teardown() noexcept {
+        quitRequested_ = true;
         occlusion_.reset();
         loseFocusAndResetInput();
         unregisterRawInput();
@@ -1391,9 +1398,17 @@ private:
         }
     }
 
+    bool canAcceptWindowInput(HWND target) const noexcept {
+        return canAcceptFlyWindowInput(
+            quitRequested_, target != nullptr && hwnd_ == target);
+    }
+
     bool canAcceptForegroundInput() const noexcept {
+        if (!canAcceptWindowInput(hwnd_)) {
+            return false;
+        }
         return canAcceptForegroundInputPolicy(
-            captureFocusSnapshot(hwnd_), input_.hasFocus, inMenuLoop_, inSizeMove_);
+            captureFocusSnapshot(hwnd_), input_.hasFocus, inMenuLoop_, inSizeMove_, quitRequested_);
     }
 
     void engageCursor() noexcept {
@@ -1467,6 +1482,10 @@ private:
     }
 
     bool tryRecoverFocusOnRestore(const FlyWindowFocusSnapshot& focusSnap) noexcept {
+        if (!canAcceptWindowInput(hwnd_)) {
+            loseFocusAndResetInput();
+            return false;
+        }
         if (canRequestKeyboardFocusOnRestore(
                 focusSnap,
                 wasMinimized_,
@@ -1479,6 +1498,10 @@ private:
             // complete keyboard focus assignment without auto-engaging cursor capture.
             clearInputAndDisengage();
             SetFocus(hwnd_);
+            if (!canAcceptWindowInput(hwnd_)) {
+                loseFocusAndResetInput();
+                return false;
+            }
             const FlyWindowFocusSnapshot postSnap = captureFocusSnapshot(hwnd_);
             if (input_.hasFocus && hasForegroundFocusEligibility(postSnap)) {
                 wasMinimized_ = false;
@@ -1507,12 +1530,17 @@ private:
         if (GET_RAWINPUT_CODE_WPARAM(wParam) != RIM_INPUT || lParam == 0) {
             return;
         }
+        if (!canAcceptWindowInput(hwnd_)) {
+            loseFocusAndResetInput();
+            return;
+        }
         const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd_);
         if (!hasForegroundFocusEligibility(focusSnap)) {
             loseFocusAndResetInput();
             return;
         }
-        if (!canAcceptForegroundInputPolicy(focusSnap, input_.hasFocus, inMenuLoop_, inSizeMove_)) {
+        if (!canAcceptForegroundInputPolicy(
+                focusSnap, input_.hasFocus, inMenuLoop_, inSizeMove_, quitRequested_)) {
             return;
         }
 
@@ -1595,6 +1623,10 @@ private:
                 return 0;
             }
             case WM_SETFOCUS: {
+                if (!canAcceptWindowInput(hwnd)) {
+                    loseFocusAndResetInput();
+                    return 0;
+                }
                 const FlyWindowFocusSnapshot focusSnap = captureFocusSnapshot(hwnd);
                 if (focusSnap.isIconic) {
                     wasMinimized_ = true;
@@ -1617,6 +1649,10 @@ private:
                 return 0;
             }
             case WM_ACTIVATE: {
+                if (!canAcceptWindowInput(hwnd)) {
+                    loseFocusAndResetInput();
+                    return 0;
+                }
                 const WORD state = LOWORD(wParam);
                 const BOOL minimized = (HIWORD(wParam) != 0u) ? TRUE : FALSE;
                 const FlyWindowFocusSnapshot preSnap = captureFocusSnapshot(hwnd);
@@ -1632,6 +1668,10 @@ private:
                 // (e.g. Alt+F4) and WM_SETFOCUS/WM_KILLFOCUS transitions work properly.
                 const bool hadFocus = input_.hasFocus;
                 const LRESULT result = DefWindowProcW(hwnd, msg, wParam, lParam);
+                if (!canAcceptWindowInput(hwnd)) {
+                    loseFocusAndResetInput();
+                    return result;
+                }
                 const FlyWindowFocusSnapshot postSnap = captureFocusSnapshot(hwnd);
                 if (postSnap.isIconic) {
                     wasMinimized_ = true;
@@ -1693,7 +1733,8 @@ private:
             }
             case WM_EXITMENULOOP: {
                 inMenuLoop_ = false;
-                if (!hasForegroundFocusEligibility(captureFocusSnapshot(hwnd))) {
+                if (!canAcceptWindowInput(hwnd) ||
+                    !hasForegroundFocusEligibility(captureFocusSnapshot(hwnd))) {
                     loseFocusAndResetInput();
                 } else {
                     clearInputAndDisengage();
@@ -1707,7 +1748,8 @@ private:
             }
             case WM_EXITSIZEMOVE: {
                 inSizeMove_ = false;
-                if (!hasForegroundFocusEligibility(captureFocusSnapshot(hwnd))) {
+                if (!canAcceptWindowInput(hwnd) ||
+                    !hasForegroundFocusEligibility(captureFocusSnapshot(hwnd))) {
                     loseFocusAndResetInput();
                 } else {
                     clearInputAndDisengage();
@@ -1727,6 +1769,10 @@ private:
                 break;
             }
             case WM_SIZE: {
+                if (!canAcceptWindowInput(hwnd)) {
+                    loseFocusAndResetInput();
+                    return 0;
+                }
                 if (wParam == SIZE_MINIMIZED) {
                     wasMinimized_ = true;
                     occlusion_.onMinimized();

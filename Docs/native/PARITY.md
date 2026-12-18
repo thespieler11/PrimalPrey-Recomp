@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Generic Close Teardown Guards (`2456`–`2459`): `x64` Build (`2456`), CTest (`2457`, `64/64` `-E installed_assets`, WARP `33/33` + CPU `1/1`), `Win32` Build (`2458`) & CTest (`2459`, `62/62` `-E installed_assets`, all exit `0`, locks released) (GENERIC RENDERER ONLY; NO NEW FOCUS CALLS; NO LIVE HWND OR CAPTURES; usage `93%`)
+- **Scope:** Generic renderer only—generic close teardown guards only, no new focus calls; no game data or recreation.
+- **Verified by Dispatcher (`Release`, all exit `0`, locks released, `installed_assets` excluded):** `Run.ps1 -Arch x64 -Action build -Num 2456`, `test` `2457` (`64/64`, WARP `33/33` + CPU `1/1`), and `Win32` `build` `2458` / `test` `2459` (`62/62`); `free_fly_synthetic` passed both.
+- **Limits / Not Verified / Next Step:** Generic renderer only; no live `HWND` or captures; usage `93%`. **Next:** attended lifecycle when authorized.
+
 ## 2026-12-18 Synthetic Resize & Alias Verification (`2449`–`2454`): Baseline (`2449`, WARP `32/32` + CPU `1/1`), Builds (`2450`–`2452`), CTest (`2453`, `64/64` `-E installed_assets`, WARP `33/33` + CPU `1/1`), Hardware (`2454`, `1/1`, hardware `33/33` + CPU `1/1`, all exit `0`, locks released) (GENERIC VIEWER ONLY; SYNTHETIC RESIZE & ALIAS TESTS ONLY; NO LIVE HWND, PARITY, OR CAPTURES; usage `93%`)
 - **Scope:** Generic viewer only—synthetic resize and alias tests only; rejected focus patch adding new `SetFocus` calls parked in scratch (`job2449-focus.patch`); no game recreation, game data, reverse engineering, or live launches.
 - **Verified by Dispatcher (`x64 Release`, all exited `0`, locks released):** `Run.ps1 -Arch x64 -Action test -Num 2449 -Only boundary_render_synthetic` (baseline, WARP `32/32` + CPU `1/1`), `build` `2450` (intermediate), `build` `2451` (included rejected focus patch parked as `job2449-focus.patch`), `build` `2452` (final renderer and tests), `test` `2453` (`64/64` excluding `installed_assets`, WARP `33/33` + CPU `1/1`), and `PP_TEST_HARDWARE=1` `test` `2454` `-Only boundary_render_synthetic` (`1/1`, hardware `33/33` + CPU `1/1`).
