@@ -689,3 +689,26 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2263` (`Run-AudioHud.ps1 -Action build -Num 2263`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.86s` with 0 errors and 0 warnings (`Exit=0`).
 - Filtered CTest `2264` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2265` (no filter, 82 tests): `82/82` passed (`100%`, `20.52 sec`, `Exit=0`).
+
+## Implemented (Turn 34)
+
+### 1. Equipped-Weapon Loop Lifecycle Parity (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- Grounded in `PrimalPrey.exe` (SHA-256 `4FE6AEB8...B6278`) `disasm_gameplay.txt` and `strings_gameplay.txt`:
+  - `SDWRail::vtable[1]` (`0x00463D3B`, `vt=0x005C2254`): loads `"ws-railgun-loop"` (`0x005F3E08`) from `"Weapon"` into `[this + 0x1a4]`.
+  - `SDWRail::vtable[17]` (`0x00464086`): starts `[this + 0x1a4]` looping (`arg = 1`).
+  - `SDWRail::vtable[18]` (`0x004640C8`): stops `[this + 0x1a4]`.
+  - `SDWShrink::vtable[17]` (`0x00465EE3`, `vt=0x005C2350`): starts `[this + 0x198]` (`"ws-shrinkray-hum-loop"` `0x005F4354`) looping (`arg = 1`).
+  - `SDWShrink::vtable[18]` (`0x00465F25`): stops `[this + 0x198]`.
+- Added `kWeaponLoopBaseGain = 0.55f` (`// PLACEHOLDER: pending PrimalPrey.exe parity`).
+- Added `weaponIdleLoopCueForName()` (case-insensitive substring map for `"rail"` → `kWeaponCueRailgunLoop`, `"shrink"` → `kWeaponCueShrinkrayLoop`, `"electron"` → `kWeaponCueElectronRodLoop` corpus companion, else empty).
+- Added `WeaponLoopController` managing a single active weapon loop voice handle:
+  - `update()` starts looping voices on equip, stops the previous loop on weapon switch/unequip, keeps the same handle and live-scales gain on redundant same-weapon updates, and prunes stale handles automatically.
+  - `updateGain()`, `stop()`, and `reset()` provide live scaling and clean idempotent teardown.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testWeaponLoopController()` covering cue name mapping (`Railgun`, `SDWRail`, `Shrink Ray`, `SDWShrink`, `ElectronRod`, `Rifle`, `""`), equip loop start, same-weapon handle preservation + gain live-scaling, cross-weapon switch stop/start, `updateGain()`, stale handle prune + restart, non-looping weapon stop, and idempotent `stop()`.
+
+## Verification (Turn 34)
+- Build `2267` (`Run-AudioHud.ps1 -Action build -Num 2267`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.99s` with 0 errors and 0 warnings (`Exit=0`). (Run `2266` caught a 2-arg `SoftwareAudioMixer` constructor call in the new test, fixed immediately.)
+- Filtered CTest `2268` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.24s).
+- Full CTest `2269` (no filter, 82 tests): `82/82` passed (`100%`, `20.85 sec`, `Exit=0`).

@@ -176,4 +176,57 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
     VoiceHandle& activeLoopVoice,
     float gainScale = 1.0f);
 
+// Base gain for equipped-weapon idle hum loops (Railgun / ShrinkRay / ElectronRod).
+inline constexpr float kWeaponLoopBaseGain = 0.55f; // PLACEHOLDER: pending PrimalPrey.exe parity
+
+// Map an equipped weapon name/class (e.g. "Railgun", "SDWRail", "Shrink Ray",
+// "SDWShrink", "ElectronRod") to its authentic looping hum cue ID, or empty
+// if the weapon has no equip/unequip loop.
+// Disassembly references (PrimalPrey.exe, SHA-256 4FE6AEB8...B6278):
+// - SDWRail::vtable[1]  (0x00463D3B, vt=0x005C2254): loads "ws-railgun-loop" (0x005F3E08) into [this+0x1a4]
+// - SDWRail::vtable[17] (0x00464086): starts [this+0x1a4] looping (arg=1)
+// - SDWRail::vtable[18] (0x004640C8): stops  [this+0x1a4]
+// - SDWShrink::vtable[17] (0x00465EE3, vt=0x005C2350): starts [this+0x198] looping (arg=1)
+// - SDWShrink::vtable[18] (0x00465F25): stops  [this+0x198]
+// - "ws-shrinkray-hum-loop" (0x005F4354)
+// - "ws-electron-rod-humloop" (corpus companion)
+std::string_view weaponIdleLoopCueForName(std::string_view weaponName) noexcept;
+
+// Stateful equip/unequip loop controller mirroring SDWRail/SDWShrink vtable[17]/[18].
+// Keeps a single active weapon loop voice handle, stops it when switching away or
+// unequipping, prunes stale handles, and live-scales gain via updateVoiceParams().
+class WeaponLoopController {
+public:
+    // Update the active weapon loop to match `activeWeaponName`.
+    // Returns true if a new loop voice was started.
+    bool update(IAudioBackend& backend,
+                const AudioBank& bank,
+                AudioCueTable& cues,
+                std::string_view activeWeaponName,
+                const ListenerState& listener,
+                float gainScale = 1.0f);
+
+    // Live-scale the currently active loop voice without restarting it.
+    // Returns true if an active voice was updated.
+    bool updateGain(IAudioBackend& backend,
+                    const ListenerState& listener,
+                    float gainScale = 1.0f) noexcept;
+
+    // Stop the active loop voice (if any) and clear state.
+    void stop(IAudioBackend& backend) noexcept;
+
+    // Clear tracked state without calling into a backend.
+    void reset() noexcept;
+
+    VoiceHandle activeVoice() const noexcept { return activeVoice_; }
+    const std::string& activeCueId() const noexcept { return activeCueId_; }
+    float effectiveGain() const noexcept { return effectiveGain_; }
+    bool isActive() const noexcept { return activeVoice_ != kInvalidVoice; }
+
+private:
+    VoiceHandle activeVoice_ = kInvalidVoice;
+    std::string activeCueId_;
+    float effectiveGain_ = 0.0f;
+};
+
 } // namespace pp::audio

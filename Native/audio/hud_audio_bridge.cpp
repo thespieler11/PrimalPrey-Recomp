@@ -376,4 +376,122 @@ std::vector<CuePlayResult> dispatchCallBoxEvents(
     return results;
 }
 
+namespace {
+
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle) noexcept {
+    if (needle.empty() || haystack.size() < needle.size()) {
+        return false;
+    }
+    const std::size_t limit = haystack.size() - needle.size();
+    for (std::size_t i = 0; i <= limit; ++i) {
+        bool match = true;
+        for (std::size_t j = 0; j < needle.size(); ++j) {
+            const unsigned char a = static_cast<unsigned char>(haystack[i + j]);
+            const unsigned char b = static_cast<unsigned char>(needle[j]);
+            const unsigned char la = (a >= 'A' && a <= 'Z') ? static_cast<unsigned char>(a - 'A' + 'a') : a;
+            const unsigned char lb = (b >= 'A' && b <= 'Z') ? static_cast<unsigned char>(b - 'A' + 'a') : b;
+            if (la != lb) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+std::string_view weaponIdleLoopCueForName(std::string_view weaponName) noexcept {
+    if (weaponName.empty()) {
+        return {};
+    }
+    if (containsCaseInsensitive(weaponName, "rail")) {
+        return kWeaponCueRailgunLoop;
+    }
+    if (containsCaseInsensitive(weaponName, "shrink")) {
+        return kWeaponCueShrinkrayLoop;
+    }
+    if (containsCaseInsensitive(weaponName, "electron")) {
+        return kWeaponCueElectronRodLoop;
+    }
+    return {};
+}
+
+bool WeaponLoopController::update(IAudioBackend& backend,
+                                  const AudioBank& bank,
+                                  AudioCueTable& cues,
+                                  std::string_view activeWeaponName,
+                                  const ListenerState& listener,
+                                  float gainScale) {
+    const std::string_view desiredCue = weaponIdleLoopCueForName(activeWeaponName);
+    const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
+
+    if (activeVoice_ != kInvalidVoice && !backend.isPlaying(activeVoice_)) {
+        activeVoice_ = kInvalidVoice;
+        activeCueId_.clear();
+        effectiveGain_ = 0.0f;
+    }
+
+    if (desiredCue.empty()) {
+        stop(backend);
+        return false;
+    }
+
+    if (activeVoice_ != kInvalidVoice && activeCueId_ == desiredCue) {
+        updateGain(backend, listener, clampedScale);
+        return false;
+    }
+
+    stop(backend);
+
+    SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
+    params.loop = true;
+    const CuePlayResult res = playCueOrStem(
+        backend, bank, cues, std::string(desiredCue), AudioCueCategory::Unknown, listener, params);
+    if (res.ok()) {
+        activeVoice_ = res.handle;
+        activeCueId_.assign(desiredCue);
+        effectiveGain_ = params.baseGain;
+        return true;
+    }
+    return false;
+}
+
+bool WeaponLoopController::updateGain(IAudioBackend& backend,
+                                      const ListenerState& listener,
+                                      float gainScale) noexcept {
+    if (activeVoice_ == kInvalidVoice) {
+        return false;
+    }
+    if (!backend.isPlaying(activeVoice_)) {
+        activeVoice_ = kInvalidVoice;
+        activeCueId_.clear();
+        effectiveGain_ = 0.0f;
+        return false;
+    }
+    const float clampedScale = gainScale > 0.0f ? gainScale : 0.0f;
+    SpatialSoundParams params = makeNonPositionalParams(listener.position, kWeaponLoopBaseGain * clampedScale);
+    params.loop = true;
+    effectiveGain_ = params.baseGain;
+    return backend.updateVoiceParams(activeVoice_, params);
+}
+
+void WeaponLoopController::stop(IAudioBackend& backend) noexcept {
+    if (activeVoice_ != kInvalidVoice) {
+        backend.stop(activeVoice_);
+        activeVoice_ = kInvalidVoice;
+    }
+    activeCueId_.clear();
+    effectiveGain_ = 0.0f;
+}
+
+void WeaponLoopController::reset() noexcept {
+    activeVoice_ = kInvalidVoice;
+    activeCueId_.clear();
+    effectiveGain_ = 0.0f;
+}
+
 } // namespace pp::audio

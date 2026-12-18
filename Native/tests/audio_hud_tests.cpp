@@ -3090,6 +3090,89 @@ void testLiveTargetAndEmitterLifecycle() {
           "setSoundEnabled(false) clears activeEmitters immediately");
 }
 
+void testWeaponLoopController() {
+    using namespace pp::audio;
+
+    // Disassembly-grounded weapon loop cue mapping:
+    // SDWRail::vtable[1]/[17]/[18] (0x00463D3B / 0x00464086 / 0x004640C8)
+    // SDWShrink::vtable[17]/[18]   (0x00465EE3 / 0x00465F25)
+    check(weaponIdleLoopCueForName("Railgun") == kWeaponCueRailgunLoop,
+          "Railgun maps to weapon:railgun:loop");
+    check(weaponIdleLoopCueForName("SDWRail") == kWeaponCueRailgunLoop,
+          "SDWRail maps to weapon:railgun:loop");
+    check(weaponIdleLoopCueForName("Shrink Ray") == kWeaponCueShrinkrayLoop,
+          "Shrink Ray maps to weapon:shrinkray:loop");
+    check(weaponIdleLoopCueForName("SDWShrink") == kWeaponCueShrinkrayLoop,
+          "SDWShrink maps to weapon:shrinkray:loop");
+    check(weaponIdleLoopCueForName("ElectronRod") == kWeaponCueElectronRodLoop,
+          "ElectronRod maps to weapon:electronrod:loop");
+    check(weaponIdleLoopCueForName("Rifle").empty() &&
+              weaponIdleLoopCueForName("").empty(),
+          "non-looping weapon and empty name map to empty cue");
+
+    AudioBank bank;
+    bank.addClip(makeConstClip("ws-railgun-loop", 22050, 256, 1000));
+    bank.addClip(makeConstClip("ws-shrinkray-hum-loop", 22050, 256, 1000));
+    bank.addClip(makeConstClip("ws-electron-rod-humloop", 22050, 256, 1000));
+
+    AudioCueTable cues;
+    check(bindWeaponSoundCues(cues, bank) == 3,
+          "bindWeaponSoundCues binds all 3 looping weapon stems");
+
+    SoftwareAudioMixer mixer(44100);
+    ListenerState listener{};
+    WeaponLoopController ctrl;
+
+    check(!ctrl.isActive() && ctrl.activeVoice() == kInvalidVoice,
+          "WeaponLoopController starts inactive");
+
+    check(ctrl.update(mixer, bank, cues, "Railgun", listener, 1.0f),
+          "equipping Railgun starts looping hum voice");
+    const VoiceHandle railHandle = ctrl.activeVoice();
+    check(ctrl.isActive() && ctrl.activeCueId() == kWeaponCueRailgunLoop &&
+              mixer.isPlaying(railHandle) && mixer.activeVoiceCount() == 1,
+          "Railgun loop voice is active and playing");
+    check(std::fabs(ctrl.effectiveGain() - kWeaponLoopBaseGain) < 1e-4f,
+          "Railgun loop effectiveGain matches kWeaponLoopBaseGain");
+
+    check(!ctrl.update(mixer, bank, cues, "Railgun", listener, 0.5f),
+          "re-updating with same looping weapon does not restart voice");
+    check(ctrl.activeVoice() == railHandle &&
+              std::fabs(ctrl.effectiveGain() - kWeaponLoopBaseGain * 0.5f) < 1e-4f,
+          "same-weapon update keeps handle and live-scales gain");
+
+    check(ctrl.update(mixer, bank, cues, "SDWShrink", listener, 0.8f),
+          "switching to SDWShrink starts shrinkray loop");
+    const VoiceHandle shrinkHandle = ctrl.activeVoice();
+    check(!mixer.isPlaying(railHandle) && mixer.isPlaying(shrinkHandle) &&
+              mixer.activeVoiceCount() == 1 &&
+              ctrl.activeCueId() == kWeaponCueShrinkrayLoop,
+          "switching weapons stops previous Railgun loop and starts ShrinkRay loop");
+
+    check(ctrl.updateGain(mixer, listener, 0.25f) &&
+              std::fabs(ctrl.effectiveGain() - kWeaponLoopBaseGain * 0.25f) < 1e-4f,
+          "updateGain live-scales active weapon loop");
+
+    // Simulate external stop (stale handle) and ensure update prunes and restarts.
+    mixer.stop(shrinkHandle);
+    check(!ctrl.updateGain(mixer, listener, 1.0f) && !ctrl.isActive(),
+          "updateGain prunes stale weapon loop handle");
+    check(ctrl.update(mixer, bank, cues, "ElectronRod", listener, 1.0f) &&
+              ctrl.activeCueId() == kWeaponCueElectronRodLoop &&
+              mixer.activeVoiceCount() == 1,
+          "ElectronRod companion loop starts after stale handle prune");
+
+    // Switching to non-looping weapon stops active loop.
+    check(!ctrl.update(mixer, bank, cues, "Rifle", listener, 1.0f) &&
+              !ctrl.isActive() && mixer.activeVoiceCount() == 0,
+          "switching to Rifle stops active weapon loop");
+
+    // Idempotent stop on inactive controller.
+    ctrl.stop(mixer);
+    check(!ctrl.isActive() && ctrl.activeCueId().empty(),
+          "stop() on inactive WeaponLoopController is safe and idempotent");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -3115,6 +3198,7 @@ int main(int argc, char** argv) {
         testHudRuntime();
         testAudioHudSession();
         testLiveTargetAndEmitterLifecycle();
+        testWeaponLoopController();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
