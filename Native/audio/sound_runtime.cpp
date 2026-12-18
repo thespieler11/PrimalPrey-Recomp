@@ -505,6 +505,10 @@ bool SoundRuntime::registerMapSoundEmitter(std::string_view id,
                                            bool isAmbientAnimal,
                                            std::string* outMessage) {
     if (id.empty() || cueOrStem.empty()) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgErrorLoadingEmitterPrefix) +
+                          (id.empty() ? "<empty>" : std::string(id));
+        }
         return false;
     }
     AmbientEmitter em{};
@@ -520,6 +524,9 @@ bool SoundRuntime::registerMapSoundEmitter(std::string_view id,
     em.active = true;
     em.isAmbientAnimal = isAmbientAnimal;
     if (!addEmitter(std::move(em))) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgErrorLoadingEmitterPrefix) + std::string(id);
+        }
         return false;
     }
     if (outMessage) {
@@ -561,8 +568,10 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
         }
         if (toks.size() < 6) {
             if (outErrors) {
-                outErrors->push_back("line " + std::to_string(lineNo) +
-                                     ": expected at least 6 tokens for " + toks[0]);
+                const std::string errId = (toks.size() >= 2) ? toks[1] : toks[0];
+                outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + errId +
+                                     " (line " + std::to_string(lineNo) +
+                                     ": expected at least 6 tokens)");
             }
             continue;
         }
@@ -571,8 +580,9 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
             !parseFloatToken(toks[4], y) ||
             !parseFloatToken(toks[5], z)) {
             if (outErrors) {
-                outErrors->push_back("line " + std::to_string(lineNo) +
-                                     ": invalid coordinates for " + toks[1]);
+                outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                     " (line " + std::to_string(lineNo) +
+                                     ": invalid coordinates)");
             }
             continue;
         }
@@ -586,38 +596,43 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
         if (loop) {
             if (toks.size() >= 7 && !parseFloatToken(toks[6], maxDist)) {
                 if (outErrors) {
-                    outErrors->push_back("line " + std::to_string(lineNo) +
-                                         ": invalid maxDist for " + toks[1]);
+                    outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                         " (line " + std::to_string(lineNo) +
+                                         ": invalid maxDist)");
                 }
                 continue;
             }
             if (toks.size() >= 8 && !parseFloatToken(toks[7], minDist)) {
                 if (outErrors) {
-                    outErrors->push_back("line " + std::to_string(lineNo) +
-                                         ": invalid minDist for " + toks[1]);
+                    outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                         " (line " + std::to_string(lineNo) +
+                                         ": invalid minDist)");
                 }
                 continue;
             }
         } else {
             if (toks.size() >= 7 && !parseDoubleToken(toks[6], intervalSec)) {
                 if (outErrors) {
-                    outErrors->push_back("line " + std::to_string(lineNo) +
-                                         ": invalid intervalSec for " + toks[1]);
+                    outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                         " (line " + std::to_string(lineNo) +
+                                         ": invalid intervalSec)");
                 }
                 continue;
             }
             if (toks.size() >= 8 && !parseFloatToken(toks[7], maxDist)) {
                 if (outErrors) {
-                    outErrors->push_back("line " + std::to_string(lineNo) +
-                                         ": invalid maxDist for " + toks[1]);
+                    outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                         " (line " + std::to_string(lineNo) +
+                                         ": invalid maxDist)");
                 }
                 continue;
             }
         }
         if (toks.size() >= 9 && !parseFloatToken(toks[8], gain)) {
             if (outErrors) {
-                outErrors->push_back("line " + std::to_string(lineNo) +
-                                     ": invalid gain for " + toks[1]);
+                outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                     " (line " + std::to_string(lineNo) +
+                                     ": invalid gain)");
             }
             continue;
         }
@@ -625,8 +640,9 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
             const std::string animalTok = toLowerAscii(toks[9]);
             if (!parseBoolToken(animalTok, isAnimal)) {
                 if (outErrors) {
-                    outErrors->push_back("line " + std::to_string(lineNo) +
-                                         ": invalid animal flag for " + toks[1]);
+                    outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + toks[1] +
+                                         " (line " + std::to_string(lineNo) +
+                                         ": invalid animal flag)");
                 }
                 continue;
             }
@@ -642,6 +658,62 @@ std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
         }
     }
     return registered;
+}
+
+bool SoundRuntime::loadMapSoundEmittersFromFile(const std::filesystem::path& path,
+                                                std::size_t* outRegistered,
+                                                std::vector<std::string>* outLogs,
+                                                std::vector<std::string>* outErrors) {
+    std::string text;
+    if (!readTextFile(path, text)) {
+        if (outErrors) {
+            outErrors->push_back(std::string(kMsgErrorLoadingEmitterPrefix) + path.string());
+        }
+        if (outRegistered) *outRegistered = 0;
+        return false;
+    }
+    const std::size_t count = loadMapSoundEmitters(text, outLogs, outErrors);
+    if (outRegistered) *outRegistered = count;
+    return true;
+}
+
+bool SoundRuntime::hasCueOrClip(std::string_view cueOrStem) const {
+    if (cueOrStem.empty()) {
+        return false;
+    }
+    if (const auto* stems = cues_.lookup(cueOrStem)) {
+        for (const auto& stem : *stems) {
+            if (bank_.findClip(stem) != nullptr) {
+                return true;
+            }
+        }
+    }
+    return bank_.findClip(cueOrStem) != nullptr;
+}
+
+EmitterAuditReport SoundRuntime::auditEmitters() const {
+    EmitterAuditReport report{};
+    report.totalEmitters = emitters_.size();
+    std::size_t index = 0;
+    for (const auto& em : emitters_) {
+        if (hasCueOrClip(em.cueOrStem)) {
+            ++report.resolvedEmitters;
+            if (em.params.loop || em.isAmbientAnimal) {
+                report.diagnostics.push_back(
+                    std::string(kMsgAmbientSoundRegisteredPrefix) + std::to_string(index) + ")");
+            } else {
+                report.diagnostics.push_back(
+                    std::string(kMsgSoundRegisteredPrefix) + std::to_string(index) +
+                    " (" + em.cueOrStem + ")");
+            }
+        } else {
+            report.unresolvedIds.push_back(em.id);
+            report.diagnostics.push_back(
+                std::string(kMsgErrorLoadingEmitterPrefix) + em.id);
+        }
+        ++index;
+    }
+    return report;
 }
 
 std::string SoundRuntime::formatSoundStatus() const {
@@ -804,6 +876,58 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             *outMessage = std::move(errs.front());
         }
         return false;
+    }
+
+    if (tokens[0] == "mapsoundremove" || tokens[0] == "mapsounddel") {
+        const auto rawTokens = tokenizePreserveCase(command);
+        if (rawTokens.size() != 2) {
+            return false;
+        }
+        const bool removed = removeEmitter(rawTokens[1]);
+        if (outMessage) {
+            *outMessage = removed
+                ? ("Removed map sound emitter " + rawTokens[1])
+                : (std::string(kMsgErrorLoadingEmitterPrefix) + rawTokens[1]);
+        }
+        return removed;
+    }
+    if (tokens.size() == 1 && tokens[0] == "mapsoundclear") {
+        const std::size_t prev = emitters_.size();
+        clearEmitters();
+        if (outMessage) {
+            *outMessage = "Cleared " + std::to_string(prev) + " map sound emitter(s).";
+        }
+        return true;
+    }
+    if (tokens[0] == "mapsoundactive") {
+        const auto rawTokens = tokenizePreserveCase(command);
+        if (rawTokens.size() != 3) {
+            return false;
+        }
+        bool flag = false;
+        if (!parseBoolToken(tokens[2], flag)) {
+            return false;
+        }
+        const bool found = setEmitterActive(rawTokens[1], flag);
+        if (outMessage) {
+            *outMessage = found
+                ? ("Emitter " + rawTokens[1] + (flag ? " active." : " inactive."))
+                : (std::string(kMsgErrorLoadingEmitterPrefix) + rawTokens[1]);
+        }
+        return found;
+    }
+    if (tokens.size() == 1 && tokens[0] == "mapsoundcheck") {
+        const EmitterAuditReport audit = auditEmitters();
+        if (outMessage) {
+            std::ostringstream ss;
+            ss << "Emitter audit: " << audit.resolvedEmitters << "/" << audit.totalEmitters
+               << " resolved";
+            for (const auto& id : audit.unresolvedIds) {
+                ss << "; " << kMsgErrorLoadingEmitterPrefix << id;
+            }
+            *outMessage = ss.str();
+        }
+        return true;
     }
 
     if (tokens[0] == "sound") {

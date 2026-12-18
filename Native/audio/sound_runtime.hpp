@@ -35,6 +35,16 @@ inline constexpr std::string_view kKeyMapSound = "MapSound";                    
 inline constexpr std::string_view kKeyMapSoundLoop = "MapSoundLoop";                  // 0x005F64F0
 inline constexpr std::string_view kMsgRegisterMapEmitterPrefix =
     "Registering map sound emitter ";                                                 // 0x005F6500 ("%s")
+inline constexpr std::string_view kMsgErrorLoadingEmitterPrefix =
+    "Error loading sound emitter ";                                                   // 0x005FBCD0, 0x005FBD38, 0x005FBD58 ("%s")
+inline constexpr std::string_view kMsgAmbientSoundRegisteredPrefix =
+    "Ambient sound registered (";                                                     // 0x005FBEBC ("%d)")
+inline constexpr std::string_view kMsgSoundRegisteredPrefix =
+    "Sound registered - #";                                                           // 0x005FBEDC ("%d (%s)")
+inline constexpr std::string_view kMsgErrorLoadingSoundPrefix =
+    "Error loading sound ";                                                           // 0x005FBEFC ("%d!")
+inline constexpr std::string_view kMsgRegisterSoundFailedPrefix =
+    "[SSound::RegisterSound(LPCSTR, LPCSTR)] Failed to load sound [ ";                // 0x005FBCF0 ("%s:%s ]")
 inline constexpr std::string_view kMsgStopDisabled = "[SSound::Stop] : Sound is disabled."; // 0x005FBE28
 inline constexpr std::string_view kMsgStopNoSounds = "[SSound::Stop] : No sounds playing."; // 0x005FBE50
 inline constexpr std::string_view kMsgPlayDisabled = "[SSound::Play] : Sound is disabled."; // 0x005FBF18
@@ -53,6 +63,13 @@ struct SoundRuntimeStats {
     std::size_t activeVoices = 0;
     std::size_t activeEmitters = 0;
     std::size_t pendingScheduled = 0;
+};
+
+struct EmitterAuditReport {
+    std::size_t totalEmitters = 0;
+    std::size_t resolvedEmitters = 0;
+    std::vector<std::string> unresolvedIds;
+    std::vector<std::string> diagnostics;
 };
 
 // Positioned map sound emitter corresponding to SSoundEmitter (0x005C7C68) and
@@ -141,6 +158,23 @@ public:
                                      std::vector<std::string>* outLogs = nullptr,
                                      std::vector<std::string>* outErrors = nullptr);
 
+    // Load MapSound / MapSoundLoop emitter definitions from a file path.
+    // Returns false if the file cannot be read; otherwise returns true and
+    // populates `outRegistered` with the number of registered emitters.
+    bool loadMapSoundEmittersFromFile(const std::filesystem::path& path,
+                                      std::size_t* outRegistered = nullptr,
+                                      std::vector<std::string>* outLogs = nullptr,
+                                      std::vector<std::string>* outErrors = nullptr);
+
+    // Check whether `cueOrStem` resolves to a cue in AudioCueTable or a clip
+    // in AudioBank.
+    bool hasCueOrClip(std::string_view cueOrStem) const;
+
+    // Validate all registered map sound emitters against AudioCueTable and
+    // AudioBank, emitting PrimalPrey.exe-style registration/error diagnostics
+    // (VAs 0x005FBCD0, 0x005FBEBC, 0x005FBEDC).
+    EmitterAuditReport auditEmitters() const;
+
     // Diagnostic text formatters matching PrimalPrey.exe sound console commands:
     // - " SHOW - Shows info about current sound buffers" (VA 0x005F07AC)
     // - " SHOWEMITTER - Shows info about sounds positioned on the map" (VA 0x005F07DB)
@@ -190,6 +224,10 @@ public:
     //   "[set] ambientanimals <0|1|on|off>" / "[set] ambient_animals <0|1|on|off>"
     //   "mapsound <id> <cueOrStem> <x> <y> <z> [intervalSec] [maxDist] [gain] [animal]"
     //   "mapsoundloop <id> <cueOrStem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]"
+    //   "mapsoundactive <id> <0|1|on|off>"
+    //   "mapsoundremove <id>" / "mapsounddel <id>"
+    //   "mapsoundclear"
+    //   "mapsoundcheck"
     // and delegating music/bus/duck commands to AudioBusController.
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 

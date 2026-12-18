@@ -2972,12 +2972,18 @@ void testSoundRuntimeConsoleAndToggles() {
               "remove ambient animal test emitters");
     }
 
-    // MapSound / MapSoundLoop registration & config loader (VAs 0x005F6224, 0x005F64F0, 0x005F6500).
+    // MapSound / MapSoundLoop registration, audit, file loader & lifecycle commands
+    // (VAs 0x005F6224, 0x005F64F0, 0x005F6500, 0x005FBCD0, 0x005FBEBC, 0x005FBEDC).
     {
-        check(!runtime.registerMapSoundEmitter("", "env_wind", Vec3{0.0f, 0.0f, 0.0f}, true),
-              "registerMapSoundEmitter rejects empty id");
-        check(!runtime.registerMapSoundEmitter("bad_cue", "", Vec3{0.0f, 0.0f, 0.0f}, true),
-              "registerMapSoundEmitter rejects empty cue");
+        std::string errMsg;
+        check(!runtime.registerMapSoundEmitter("", "env_wind", Vec3{0.0f, 0.0f, 0.0f}, true,
+                                               2.0f, 120.0f, 0.0, 1.0f, false, &errMsg) &&
+                  errMsg == std::string(kMsgErrorLoadingEmitterPrefix) + "<empty>",
+              "registerMapSoundEmitter rejects empty id with engine error prefix");
+        check(!runtime.registerMapSoundEmitter("bad_cue", "", Vec3{0.0f, 0.0f, 0.0f}, true,
+                                               2.0f, 120.0f, 0.0, 1.0f, false, &errMsg) &&
+                  errMsg == std::string(kMsgErrorLoadingEmitterPrefix) + "bad_cue",
+              "registerMapSoundEmitter rejects empty cue with engine error prefix");
 
         std::string regMsg;
         const std::string cfg =
@@ -2992,6 +2998,9 @@ void testSoundRuntimeConsoleAndToggles() {
         const std::size_t regCount = runtime.loadMapSoundEmitters(cfg, &logs, &errs);
         check(regCount == 2 && logs.size() == 2 && errs.size() == 2,
               "loadMapSoundEmitters registers valid entries and collects errors");
+        check(errs[0].rfind(kMsgErrorLoadingEmitterPrefix, 0) == 0 &&
+                  errs[1].rfind(kMsgErrorLoadingEmitterPrefix, 0) == 0,
+              "loadMapSoundEmitters prefixes errors with Error loading sound emitter");
         check(logs[0] == std::string(kMsgRegisterMapEmitterPrefix) + "River_Bend" &&
                   logs[1] == std::string(kMsgRegisterMapEmitterPrefix) + "BirdCall01",
               "loadMapSoundEmitters formats Registering map sound emitter <id>");
@@ -3009,14 +3018,65 @@ void testSoundRuntimeConsoleAndToggles() {
         check(runtime.executeConsoleCommand("mapsoundloop Falls_Loop env_wind 1 2 3 80", &regMsg) &&
                   regMsg == std::string(kMsgRegisterMapEmitterPrefix) + "Falls_Loop",
               "console mapsoundloop registers emitter and returns exact message");
-        check(!runtime.executeConsoleCommand("mapsound only_id", &regMsg) && !regMsg.empty(),
-              "console mapsound rejects malformed command with error message");
+        check(!runtime.executeConsoleCommand("mapsound only_id", &regMsg) &&
+                  regMsg.rfind(kMsgErrorLoadingEmitterPrefix, 0) == 0,
+              "console mapsound rejects malformed command with engine error prefix");
         check(runtime.findEmitter("Falls_Loop") != nullptr,
               "console mapsoundloop emitter appears in runtime");
+
+        // Audit resolved vs unresolved emitters & test console lifecycle commands.
+        {
+            SoftwareAudioMixer auditMixer(44100);
+            SoundRuntime auditRt(auditMixer);
+            auditRt.bank().addClip(makeConstClip("wind_loop", 22050, 256, 4000));
+            auditRt.populateDefaultCues();
+            check(auditRt.executeConsoleCommand("mapsoundloop River_Bend wind_loop 10 0 5 95 4 0.8 0", &regMsg) &&
+                      auditRt.executeConsoleCommand("mapsound BirdCall01 wind_loop 2 1 3 0.5 60 0.6 1", &regMsg) &&
+                      auditRt.executeConsoleCommand("mapsoundloop Falls_Loop wind_loop 1 2 3 80", &regMsg) &&
+                      auditRt.executeConsoleCommand("mapsound Ghost_Em missing_cue_xyz 0 0 0", &regMsg),
+                  "register emitters for audit");
+            check(auditRt.hasCueOrClip("wind_loop") && !auditRt.hasCueOrClip("missing_cue_xyz"),
+                  "hasCueOrClip distinguishes loaded and missing cues");
+            const EmitterAuditReport audit = auditRt.auditEmitters();
+            check(audit.totalEmitters == 4 && audit.resolvedEmitters == 3 &&
+                      audit.unresolvedIds.size() == 1 && audit.unresolvedIds[0] == "Ghost_Em" &&
+                      audit.diagnostics.size() == 4,
+                  "auditEmitters reports resolved and unresolved emitters accurately");
+            check(audit.diagnostics[0].rfind(kMsgAmbientSoundRegisteredPrefix, 0) == 0 &&
+                      audit.diagnostics[3] == std::string(kMsgErrorLoadingEmitterPrefix) + "Ghost_Em",
+                  "auditEmitters emits authentic PrimalPrey.exe diagnostics");
+            check(auditRt.executeConsoleCommand("mapsoundcheck", &regMsg) &&
+                      regMsg.find("3/4 resolved") != std::string::npos &&
+                      regMsg.find("Ghost_Em") != std::string::npos,
+                  "console mapsoundcheck formats audit summary");
+            check(auditRt.executeConsoleCommand("mapsoundactive Falls_Loop 0", &regMsg) &&
+                      auditRt.findEmitter("Falls_Loop") != nullptr &&
+                      !auditRt.findEmitter("Falls_Loop")->active,
+                  "console mapsoundactive toggles emitter active state");
+            check(auditRt.executeConsoleCommand("mapsoundremove Ghost_Em", &regMsg) &&
+                      auditRt.findEmitter("Ghost_Em") == nullptr,
+                  "console mapsoundremove deletes emitter by exact case id");
+            check(!auditRt.executeConsoleCommand("mapsounddel No_Such_Em", &regMsg) &&
+                      regMsg == std::string(kMsgErrorLoadingEmitterPrefix) + "No_Such_Em",
+                  "console mapsounddel reports error for missing emitter");
+            check(auditRt.executeConsoleCommand("mapsoundclear", &regMsg) &&
+                      auditRt.emitters().empty(),
+                  "console mapsoundclear empties all emitters");
+        }
 
         check(runtime.removeEmitter("River_Bend") && runtime.removeEmitter("BirdCall01") &&
                   runtime.removeEmitter("Falls_Loop"),
               "remove MapSound test emitters");
+
+        // File loader missing path check.
+        std::vector<std::string> fileErrs;
+        std::size_t fileCount = 99;
+        check(!runtime.loadMapSoundEmittersFromFile(
+                  std::filesystem::path("does_not_exist_pp_emitters.cfg"),
+                  &fileCount, nullptr, &fileErrs) &&
+                  fileCount == 0 && !fileErrs.empty() &&
+                  fileErrs[0].rfind(kMsgErrorLoadingEmitterPrefix, 0) == 0,
+              "loadMapSoundEmittersFromFile fails cleanly for missing file");
     }
 
     // stopsound stops active voices.
@@ -3410,9 +3470,15 @@ void testAudioHudSession() {
               msg == std::string(kMsgRegisterMapEmitterPrefix) + "Camp_Fire" &&
               session.sound().findEmitter("Camp_Fire") != nullptr,
           "AudioHudSession routes mapsoundloop to SoundRuntime");
+    check(session.executeConsoleCommand("mapsoundcheck", &msg) &&
+              msg.find("Emitter audit:") != std::string::npos,
+          "AudioHudSession routes mapsoundcheck to SoundRuntime");
+    check(session.executeConsoleCommand("mapsoundremove Camp_Fire", &msg) &&
+              session.sound().findEmitter("Camp_Fire") == nullptr,
+          "AudioHudSession routes mapsoundremove to SoundRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 18,
+    check(session.stats().consoleCommands == 20,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.

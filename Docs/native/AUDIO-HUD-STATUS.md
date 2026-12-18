@@ -963,3 +963,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2317` (`Run-AudioHud.ps1 -Action build -Num 2317`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.72s` (`Exit=0`).
 - Filtered CTest `2318` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.22s).
 - Full CTest `2319` (no filter, 82 tests): `82/82` passed (`100%`, `20.17 sec`, `Exit=0`).
+
+## Implemented (Turn 50)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants:
+  - `kMsgErrorLoadingEmitterPrefix = "Error loading sound emitter "` (VAs `0x005FBCD0`, `0x005FBD38`, `0x005FBD58`, `"%s"`).
+  - `kMsgAmbientSoundRegisteredPrefix = "Ambient sound registered ("` (VA `0x005FBEBC`, `"%d)"`).
+  - `kMsgSoundRegisteredPrefix = "Sound registered - #"` (VA `0x005FBEDC`, `"%d (%s)"`).
+  - `kMsgErrorLoadingSoundPrefix = "Error loading sound "` (VA `0x005FBEFC`, `"%d!"`).
+  - `kMsgRegisterSoundFailedPrefix = "[SSound::RegisterSound(LPCSTR, LPCSTR)] Failed to load sound [ "` (VA `0x005FBCF0`, `"%s:%s ]"`).
+- Updated `SoundRuntime::registerMapSoundEmitter()` and `loadMapSoundEmitters()` to emit `"Error loading sound emitter <id>"` (`0x005FBCD0`) on rejected/malformed entries.
+- Added `SoundRuntime::loadMapSoundEmittersFromFile()`, `SoundRuntime::hasCueOrClip()`, and `SoundRuntime::auditEmitters()` (returning `EmitterAuditReport` with resolved/unresolved counts and authentic `PrimalPrey.exe` diagnostics).
+- Routed case-preserving emitter lifecycle console commands through `SoundRuntime::executeConsoleCommand()`: `mapsoundactive <id> <0|1|on|off>`, `mapsoundremove <id>` / `mapsounddel <id>`, `mapsoundclear`, and `mapsoundcheck`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testSoundRuntimeConsoleAndToggles()` to verify `kMsgErrorLoadingEmitterPrefix` on empty id/cue and malformed lines, `loadMapSoundEmittersFromFile()` missing-path handling, `hasCueOrClip()`, `auditEmitters()` diagnostics on a dedicated `auditRt`, and `mapsoundcheck` / `mapsoundactive` / `mapsoundremove` / `mapsounddel` / `mapsoundclear` console commands.
+- Extended `testAudioHudSession()` to route `mapsoundcheck` and `mapsoundremove Camp_Fire` (updating expected `consoleCommands` count from 18 to 20).
+
+## Verification (Turn 50)
+- Build `2322` (`Run-AudioHud.ps1 -Action build -Num 2322`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.15s` (`Exit=0`). (Earlier build `2320` passed in `5.13s`; test `2321` caught a test fixture stem mismatch `env_wind` vs `wind_loop` and `mapsoundclear` clearing `camp_wind`, fixed in `2322`.)
+- Filtered CTest `2323` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2324` (no filter, 82 tests): `82/82` passed (`100%`, `19.80 sec`, `Exit=0`).
