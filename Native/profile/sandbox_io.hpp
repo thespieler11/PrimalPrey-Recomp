@@ -377,11 +377,12 @@ inline std::string serializeSaveScript(const SaveScript& script) {
 
 inline void upsertSetRecord(SaveScript& script, std::string_view key, std::string_view value, bool quoted = true) {
     require(!key.empty(), "set key must not be empty");
-    for (auto& entry : script.entries) {
-        if (entry.kind == ScriptKind::set && entry.args.size() == 2u && entry.args[0].text == key) {
-            entry.args[1].text = std::string(value);
-            entry.args[1].quoted = quoted;
-            entry.setInt.reset();
+    // Update the last matching `set` entry to match last-wins semantics in getLastSetValue/getLastSetInt.
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == key) {
+            it->args[1].text = std::string(value);
+            it->args[1].quoted = quoted;
+            it->setInt.reset();
             return;
         }
     }
@@ -396,9 +397,9 @@ inline void upsertSetRecord(SaveScript& script, std::string_view key, std::strin
 
 inline void upsertSetInt(SaveScript& script, std::string_view key, std::int32_t value, bool quoted = false) {
     upsertSetRecord(script, key, std::to_string(value), quoted);
-    for (auto& entry : script.entries) {
-        if (entry.kind == ScriptKind::set && entry.args.size() == 2u && entry.args[0].text == key) {
-            entry.setInt = value;
+    for (auto it = script.entries.rbegin(); it != script.entries.rend(); ++it) {
+        if (it->kind == ScriptKind::set && it->args.size() == 2u && it->args[0].text == key) {
+            it->setInt = value;
             break;
         }
     }

@@ -4,6 +4,7 @@
 #include "ui/career_flow.hpp"
 #include "ui/screen_models.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -213,8 +214,13 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
 
     const std::int32_t trophyCount = getLastSetInt(*prefs, "trophy_count").value_or(0);
     if (trophyCount > 0) {
-        state.trophies.reserve(static_cast<std::size_t>(trophyCount));
-        for (std::int32_t i = 0; i < trophyCount; ++i) {
+        // Bound reservation and iteration to the number of entries actually present in the file
+        // so a corrupted huge trophy_count cannot cause excessive allocation or spinning.
+        const std::size_t maxEntries = prefs->entries.size();
+        const std::size_t boundedCount =
+            std::min<std::size_t>(static_cast<std::size_t>(trophyCount), maxEntries);
+        state.trophies.reserve(boundedCount);
+        for (std::size_t i = 0; i < boundedCount; ++i) {
             if (auto raw = getLastSetValue(*prefs, "trophy_" + std::to_string(i))) {
                 if (auto parsed = detail::parseTrophyEntry(*raw)) {
                     state.trophies.push_back(std::move(*parsed));

@@ -906,6 +906,42 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     pp::require(dinoVm.rows.size() == 9u &&
                     !dinoVm.findAction("clear_diet_filter")->enabled,
                 "corpus dinopedia: view restored to 9 species after resetFilters");
+
+    // Verify CareerFlow::selectContract and MenuController::selectContract episode gating
+    // across all corpus contracts at representative episode ranks.
+    const EpisodeRank probeRanks[] = {{1, 1}, {1, 3}, {2, 2}, {4, 3}};
+    for (const EpisodeRank& rank : probeRanks) {
+        HunterProfileState gateHunter;
+        gateHunter.name = "GateHunter";
+        gateHunter.unlockedEpisode = rank;
+
+        CareerFlow gateFlow;
+        pp::require(gateFlow.selectProfile(gateHunter).ok, "corpus gate: selectProfile");
+        pp::require(gateFlow.transitionTo(ScreenId::ContractSelect).ok,
+                    "corpus gate: enter ContractSelect");
+
+        MenuController gateCtrl(corpusStore, catalog, &dinos, true);
+        pp::require(gateCtrl.flow().selectProfile(gateHunter).ok &&
+                        gateCtrl.flow().transitionTo(ScreenId::ContractSelect).ok,
+                    "corpus gate: controller enter ContractSelect");
+
+        const auto avail = gateFlow.availableContracts(catalog, true);
+        std::size_t expectedAvail = 0;
+        for (const auto& c : catalog.contracts) {
+            const bool shouldUnlock = rank.meets(c.requiredBaseEpisode, c.requiredSubEpisode);
+            if (shouldUnlock) {
+                ++expectedAvail;
+            }
+            const auto flowRes = gateFlow.selectContract(catalog, c.objectName, true);
+            const auto ctrlRes = gateCtrl.selectContract(c.objectName);
+            pp::require(flowRes.ok == shouldUnlock,
+                        "corpus gate: CareerFlow::selectContract matches Missions.sss episode rank");
+            pp::require(ctrlRes.ok == shouldUnlock,
+                        "corpus gate: MenuController::selectContract matches Missions.sss episode rank");
+        }
+        pp::require(avail.size() == expectedAvail,
+                    "corpus gate: availableContracts count matches unlocked Missions.sss contracts");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -1879,6 +1915,65 @@ void testTrophyExportAndMultiWordSpeciesPersistence() {
                 "trophies.txt stores sanitized single-token multi-word species and total count");
 }
 
+void testProfileAdapterAndSandboxEdgeCases() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    // 1) Duplicate `set` keys: upsertSetRecord/upsertSetInt must update the LAST entry
+    //    so getLastSetValue/getLastSetInt observe the updated value.
+    pp::SaveScript dupScript = pp::parseSaveScript(
+        "set last_hunter \"First\"\r\n"
+        "set last_hunter \"Second\"\r\n"
+        "set cl_fov 60\r\n"
+        "set cl_fov 65\r\n");
+    upsertSetRecord(dupScript, "last_hunter", "Third", true);
+    upsertSetInt(dupScript, "cl_fov", 85, false);
+    pp::require(getLastSetValue(dupScript, "last_hunter") == std::optional<std::string>("Third"),
+                "upsertSetRecord updates last duplicate key");
+    pp::require(getLastSetInt(dupScript, "cl_fov") == std::optional<std::int32_t>(85),
+                "upsertSetInt updates last duplicate key");
+
+    ScopedTempDir tmp("adapter_edges");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    // 2) Negative trophy_count and out-of-range episode ranks.
+    store.createProfile("NegHunter");
+    pp::SaveScript negPrefs = pp::parseSaveScript(
+        "set hunter_name \"NegHunter\"\r\n"
+        "set unlocked_base_ep 9\r\n"
+        "set unlocked_sub_ep 0\r\n"
+        "set trophy_count -5\r\n"
+        "set trophy_0 \"Gastonia|male|1800|cretaceous11.zon|Starter\"\r\n");
+    store.saveDinoPrefs("NegHunter", negPrefs);
+    const auto negLoaded = loadProfileState(store, "NegHunter");
+    pp::require(negLoaded.has_value(), "NegHunter loads cleanly");
+    pp::require(negLoaded->unlockedEpisode == EpisodeRank{1, 1},
+                "out-of-range episode ranks reset to 1.1");
+    pp::require(negLoaded->trophies.empty(), "negative trophy_count yields zero trophies");
+
+    // 3) Huge corrupted trophy_count + malformed trophy_i entries.
+    store.createProfile("CorruptHunter");
+    pp::SaveScript corruptPrefs = pp::parseSaveScript(
+        "set hunter_name \"CorruptHunter\"\r\n"
+        "set trophy_count 2000000000\r\n"
+        "set trophy_0 \"Gastonia|male|2200|cretaceous11.zon|Valid\"\r\n"
+        "set trophy_1 \"Missing|Pipes|100\"\r\n"
+        "set trophy_2 \"|male|300|map.zon|EmptySpecies\"\r\n"
+        "set trophy_3 \"TRex|female|not_a_number|map.zon|BadWeight\"\r\n");
+    store.saveDinoPrefs("CorruptHunter", corruptPrefs);
+    const auto corruptLoaded = loadProfileState(store, "CorruptHunter");
+    pp::require(corruptLoaded.has_value(), "CorruptHunter loads without OOM or hang");
+    pp::require(corruptLoaded->trophies.size() == 2u,
+                "malformed trophy_1 and empty-species trophy_2 skipped; valid & bad-weight kept");
+    pp::require(corruptLoaded->trophies[0].species == "Gastonia" &&
+                    corruptLoaded->trophies[0].weight == 2200,
+                "valid trophy_0 preserved");
+    pp::require(corruptLoaded->trophies[1].species == "TRex" &&
+                    corruptLoaded->trophies[1].weight == 0,
+                "non-numeric weight defaults to 0");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1918,6 +2013,7 @@ int main(int argc, char** argv) {
         testStoreTraceAndScreenEdgeCases();
         testHunterDirectTracingAndSettingsRoundTrip();
         testTrophyExportAndMultiWordSpeciesPersistence();
+        testProfileAdapterAndSandboxEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
