@@ -906,12 +906,22 @@ inline VisualFrameState buildVisualFrameState(const SkyTodFrame& sky,
 }
 
 // Synchronized rig advancing SkyTodRig, WaterSurfaceState, and AnimPlaybackBridge
-// together and returning a single VisualFrameState for renderer submission.
+// together and returning a single VisualFrameState for renderer submission, plus
+// a lightweight material-tag cache mapping script stems to pp::DrawState.
 struct VisualRig {
     SkyTodRig sky{};
     WaterSurfaceState water{};
     AnimPlaybackBridge anim{};
+    VisualMaterialCache materials{};
     VisualFrameState lastFrame{};
+
+    DrawState resolveMaterialDrawState(std::string_view stem) const noexcept {
+        return materials.drawStateOrDefault(stem);
+    }
+
+    bool isMaterialFogEnabled(std::string_view stem) const noexcept {
+        return materials.isFogEnabled(stem);
+    }
 
     const VisualFrameState& step(std::int32_t minuteOfDay,
                                  float dtSec,

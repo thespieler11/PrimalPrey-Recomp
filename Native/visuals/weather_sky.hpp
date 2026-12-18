@@ -783,6 +783,8 @@ struct VisualMaterialTags {
     bool genRgbMip0 = false;
     std::string externRgbMip0;
     std::string externAlphaMip0;
+    std::string downFilter;
+    std::string upFilter;
 
     DrawState toDrawState() const noexcept {
         DrawState ds{};
@@ -873,11 +875,103 @@ inline VisualMaterialTags parseMaterialTagsSss(std::string_view text) {
                 tags.externRgbMip0 = val;
             } else if (key == "externalphamip-0") {
                 tags.externAlphaMip0 = val;
+            } else if (key == "downfilter") {
+                tags.downFilter = val;
+            } else if (key == "upfilter") {
+                tags.upFilter = val;
             }
         }
     }
 
     return tags;
 }
+
+inline constexpr std::array<std::string_view, 5> kStockMaterialTagStems{
+    "todite",
+    "alpha",
+    "bark",
+    "branches",
+    "no_fog",
+};
+
+struct VisualMaterialEntry {
+    std::string stem;
+    VisualMaterialTags tags{};
+    DrawState drawState{};
+};
+
+// Lightweight cache mapping material script stems (e.g. "todite", "alpha", "bark",
+// "branches", "no_fog") to parsed VisualMaterialTags and precomputed pp::DrawState.
+struct VisualMaterialCache {
+    std::vector<VisualMaterialEntry> entries;
+
+    static std::string normalizeStem(std::string_view rawStem) {
+        std::string out = detail::toLowerAscii(rawStem);
+        if (out.size() > 4 && out.compare(out.size() - 4, 4, ".sss") == 0) {
+            out.resize(out.size() - 4);
+        }
+        return out;
+    }
+
+    void clear() noexcept {
+        entries.clear();
+    }
+
+    std::size_t size() const noexcept {
+        return entries.size();
+    }
+
+    bool empty() const noexcept {
+        return entries.empty();
+    }
+
+    void setFromTags(std::string_view stem, const VisualMaterialTags& tags) {
+        const std::string key = normalizeStem(stem);
+        const DrawState ds = tags.toDrawState();
+        for (auto& entry : entries) {
+            if (entry.stem == key) {
+                entry.tags = tags;
+                entry.drawState = ds;
+                return;
+            }
+        }
+        entries.push_back(VisualMaterialEntry{key, tags, ds});
+    }
+
+    void loadFromSss(std::string_view stem, std::string_view sssText) {
+        setFromTags(stem, parseMaterialTagsSss(sssText));
+    }
+
+    const VisualMaterialEntry* find(std::string_view stem) const noexcept {
+        const std::string key = normalizeStem(stem);
+        for (const auto& entry : entries) {
+            if (entry.stem == key) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    const DrawState* findDrawState(std::string_view stem) const noexcept {
+        if (const auto* entry = find(stem)) {
+            return &entry->drawState;
+        }
+        return nullptr;
+    }
+
+    DrawState drawStateOrDefault(std::string_view stem) const noexcept {
+        if (const auto* ds = findDrawState(stem)) {
+            return *ds;
+        }
+        return DrawState{};
+    }
+
+    bool isFogEnabled(std::string_view stem) const noexcept {
+        if (const auto* entry = find(stem)) {
+            return entry->tags.fogEnabled;
+        }
+        return true; // Stock 1.0.0.1 default TXT-RSFog is "Yes" (0x00601300)
+    }
+};
 
 } // namespace pp::visuals

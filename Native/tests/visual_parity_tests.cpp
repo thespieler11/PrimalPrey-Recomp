@@ -185,6 +185,43 @@ Object Tags
 )";
     const auto nf = pp::visuals::parseMaterialTagsSss(kNoFog);
     check(!nf.fogEnabled, "no_fog disables fog");
+
+    // VisualMaterialCache lookup, normalization, update, and fallback behavior
+    constexpr std::string_view kAlpha = R"(
+Object Tags
+{
+    set TXT-RSAlphaBlend "Yes"
+    set TXT-RSZWrite "No"
+    set TXT-RSZTest "No"
+    set TXT-RSFog "No"
+    set TXT-SortType "Alpha"
+    set DownFilter "Catrom"
+    set UpFilter "Catrom"
+}
+)";
+    pp::visuals::VisualMaterialCache cache{};
+    check(cache.empty(), "material cache starts empty");
+    cache.loadFromSss("Branches.sss", kBranches);
+    cache.loadFromSss("alpha", kAlpha);
+    cache.loadFromSss("NO_FOG.SSS", kNoFog);
+    check(cache.size() == 3, "material cache stores 3 normalized stems");
+    const auto* branchesDs = cache.findDrawState("branches");
+    check(branchesDs != nullptr && branchesDs->alpha == pp::AlphaMode::AlphaTestAndBlend,
+          "material cache resolves Branches.sss via lowercase stem");
+    const auto* alphaEntry = cache.find("ALPHA.SSS");
+    check(alphaEntry != nullptr && alphaEntry->tags.downFilter == "Catrom" &&
+              alphaEntry->tags.upFilter == "Catrom",
+          "material cache captures DownFilter/UpFilter tags");
+    check(!cache.isFogEnabled("alpha"), "material cache reports fog disabled for alpha");
+    check(!cache.isFogEnabled("no_fog"), "material cache reports fog disabled for no_fog");
+    check(cache.isFogEnabled("branches"), "material cache reports fog enabled for branches");
+    check(cache.isFogEnabled("unknown_material"), "unknown material defaults to fog enabled");
+    const auto defaultDs = cache.drawStateOrDefault("unknown_material");
+    check(defaultDs.alpha == pp::AlphaMode::Opaque && defaultDs.depth == pp::DepthMode::ReadWrite,
+          "unknown material returns default DrawState");
+    cache.loadFromSss("no_fog", kBranches);
+    check(cache.size() == 3 && cache.isFogEnabled("no_fog"),
+          "material cache updates existing stem in place");
 }
 
 void testWaterAndAnimationsSynthetic() {
@@ -459,6 +496,12 @@ void testWaterAndAnimationsSynthetic() {
     check(approx(manualFrame.water.uvOffsetU, vframe.water.uvOffsetU) &&
               manualFrame.anim.dinoState == vframe.anim.dinoState,
           "buildVisualFrameState matches VisualRig lastFrame");
+
+    vrig.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+    check(!vrig.isMaterialFogEnabled("NO_FOG.SSS"), "VisualRig resolves fog-disabled material");
+    check(vrig.isMaterialFogEnabled("bark"), "VisualRig defaults uncached material fog to enabled");
+    check(vrig.resolveMaterialDrawState("bark").alpha == pp::AlphaMode::Opaque,
+          "VisualRig returns default DrawState for uncached material");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
@@ -507,6 +550,33 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
         const auto tags = pp::visuals::parseMaterialTagsSss(noFogText);
         check(!tags.fogEnabled, "corpus no_fog.sss disables fog");
     }
+
+    pp::visuals::VisualMaterialCache matCache{};
+    for (const std::string_view stem : pp::visuals::kStockMaterialTagStems) {
+        const std::string text = readTextFile(sssRoot / (std::string(stem) + ".sss"));
+        check(!text.empty(), "corpus stock material script loaded for cache");
+        if (!text.empty()) {
+            matCache.loadFromSss(stem, text);
+        }
+    }
+    check(matCache.size() == pp::visuals::kStockMaterialTagStems.size(),
+          "material cache loaded all 5 stock material scripts");
+    check(matCache.isFogEnabled("todite") && matCache.isFogEnabled("bark") &&
+              matCache.isFogEnabled("branches"),
+          "todite/bark/branches keep fog enabled in cache");
+    check(!matCache.isFogEnabled("alpha") && !matCache.isFogEnabled("no_fog"),
+          "alpha/no_fog disable fog in cache");
+    const auto* alphaCached = matCache.find("alpha");
+    check(alphaCached != nullptr && alphaCached->tags.downFilter == "Catrom" &&
+              alphaCached->tags.upFilter == "Catrom" &&
+              alphaCached->drawState.alpha == pp::AlphaMode::AlphaBlend &&
+              alphaCached->drawState.depth == pp::DepthMode::Disabled,
+          "corpus alpha.sss DrawState and filter tags cached");
+    const auto* toditeCached = matCache.find("todite");
+    check(toditeCached != nullptr &&
+              toditeCached->drawState.alpha == pp::AlphaMode::AlphaTestAndBlend &&
+              toditeCached->drawState.depth == pp::DepthMode::ReadWrite,
+          "corpus todite.sss DrawState cached");
 }
 
 void testCorpusModels(const std::filesystem::path& modelRoot) {
