@@ -78,6 +78,13 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       forward throw offset = 5.0f (0x40a00000, 0x00441B1B).
 //   - SDEStasisMine::vtable[13] (0x00442CC4, vt=0x005C1C78):
 //       when [this+0x16c] == 0, displays "screens.scr:itemuseddialog" for 5000 ms (0x1388).
+//   - SRailTrail::vtable[24] (0x00464520, vt=0x005C21C8):
+//       frame = (GetTickCount() - startTick[+0x1ac]) / 0x64 (100 ms/frame).
+//       if frame != currentFrame[+0x1b0]:
+//         if frame < 0x0b (11 frames: 0..10): swaps texture prefix "rail_trail" (0x005F3FE8)
+//         using "RailTrail-rail_trail0000--24-0" (0x005F3FAC) .. "RailTrail-rail_trail0010--24-0"
+//         (0x005F3E6C), and stores frame at [+0x1b0].
+//         if frame >= 0x0b (>= 1100 ms): calls 0x4112e0(this, 1) to destroy trail actor.
 inline constexpr const char* kWeaponSoundGroup = "Weapon";
 inline constexpr const char* kRailgunLoopSoundName = "ws-railgun-loop";
 inline constexpr const char* kShrinkRayLoopSoundName = "ws-shrinkray-hum-loop";
@@ -109,6 +116,101 @@ inline constexpr std::uint32_t kDinoBaitMaxCount = 3u;
 inline constexpr float kDinoBaitThrowDistance = 5.0f;
 inline constexpr const char* kStasisMineEmptyMessageKey = "screens.scr:itemuseddialog";
 inline constexpr std::uint32_t kStasisMineEmptyMessageDurationMs = 5000u;
+inline constexpr const char* kRailTrailTexturePrefix = "rail_trail"; // 0x005F3FE8
+inline constexpr const char* kRailTrailActorName = "RailTrailTempActor"; // 0x005F3FF4
+inline constexpr std::uint32_t kRailTrailFrameDurationMs = 100u; // 0x64 at 0x0046456D
+inline constexpr std::uint32_t kRailTrailFrameCount = 11u;       // 0x0b at 0x00464585 (frames 0..10)
+inline constexpr float kRailTrailLifetimeSeconds =
+    static_cast<float>(kRailTrailFrameDurationMs * kRailTrailFrameCount) * 0.001f; // 1.1f
+
+// Indexed SRailTrail texture names from .data (0x005F3FAC..0x005F3E6C), frame 0..10.
+inline constexpr const char* kRailTrailTextureNames[kRailTrailFrameCount] = {
+    "RailTrail-rail_trail0000--24-0",
+    "RailTrail-rail_trail0001--24-0",
+    "RailTrail-rail_trail0002--24-0",
+    "RailTrail-rail_trail0003--24-0",
+    "RailTrail-rail_trail0004--24-0",
+    "RailTrail-rail_trail0005--24-0",
+    "RailTrail-rail_trail0006--24-0",
+    "RailTrail-rail_trail0007--24-0",
+    "RailTrail-rail_trail0008--24-0",
+    "RailTrail-rail_trail0009--24-0",
+    "RailTrail-rail_trail0010--24-0",
+};
+
+// Matches SRailTrail::vtable[24] (0x00464520): returns frame index [0..10] or -1 if expired (>= 1100 ms).
+inline constexpr int railTrailFrameForElapsedMs(std::uint32_t elapsedMs) noexcept {
+    const std::uint32_t frame = elapsedMs / kRailTrailFrameDurationMs;
+    return (frame < kRailTrailFrameCount) ? static_cast<int>(frame) : -1;
+}
+
+inline constexpr const char* railTrailFrameTextureName(int frame) noexcept {
+    if (frame < 0 || static_cast<std::uint32_t>(frame) >= kRailTrailFrameCount) {
+        return nullptr;
+    }
+    return kRailTrailTextureNames[frame];
+}
+
+struct FieldRailTrailStepResult {
+    bool frameChanged = false;
+    bool expired = false;
+    int currentFrame = 0;
+    const char* textureName = kRailTrailTextureNames[0];
+};
+
+// Clean-room runtime state for SRailTrail::vtable[24] (0x00464520, vt=0x005C21C8).
+struct FieldRailTrailState {
+    std::uint32_t elapsedMs = 0u;
+    int currentFrame = 0;
+    bool expired = false;
+
+    const char* currentTextureName() const noexcept {
+        return expired ? nullptr : railTrailFrameTextureName(currentFrame);
+    }
+
+    FieldRailTrailStepResult advanceMs(std::uint32_t deltaMs) noexcept {
+        FieldRailTrailStepResult out{};
+        if (expired) {
+            out.expired = true;
+            out.currentFrame = -1;
+            out.textureName = nullptr;
+            return out;
+        }
+        const std::uint32_t maxMs = kRailTrailFrameDurationMs * kRailTrailFrameCount;
+        if (deltaMs >= maxMs - elapsedMs) {
+            elapsedMs = maxMs;
+        } else {
+            elapsedMs += deltaMs;
+        }
+        const int nextFrame = railTrailFrameForElapsedMs(elapsedMs);
+        if (nextFrame < 0) {
+            expired = true;
+            currentFrame = -1;
+            out.expired = true;
+            out.frameChanged = true;
+            out.currentFrame = -1;
+            out.textureName = nullptr;
+            return out;
+        }
+        if (nextFrame != currentFrame) {
+            currentFrame = nextFrame;
+            out.frameChanged = true;
+        }
+        out.currentFrame = currentFrame;
+        out.textureName = railTrailFrameTextureName(currentFrame);
+        return out;
+    }
+
+    FieldRailTrailStepResult advanceSeconds(float dtSeconds) noexcept {
+        if (!(dtSeconds > 0.0f) || !std::isfinite(dtSeconds)) {
+            return FieldRailTrailStepResult{false, expired, currentFrame, currentTextureName()};
+        }
+        const double maxMs = static_cast<double>(kRailTrailFrameDurationMs * kRailTrailFrameCount);
+        const double ms = static_cast<double>(dtSeconds) * 1000.0;
+        const double clampedMs = (ms >= maxMs) ? maxMs : ms;
+        return advanceMs(static_cast<std::uint32_t>(std::llround(clampedMs)));
+    }
+};
 
 inline constexpr bool isCrosshairVisible(std::uint32_t flags) noexcept {
     return (flags & 1u) != 0u;

@@ -4164,6 +4164,67 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(zeroStrength.windLine == "WIND CALM");
     }
 
+    // 42. SRailTrail::vtable[24] (0x00464520, vt=0x005C21C8) 100 ms / 11-frame trail progression.
+    {
+        FR_REQUIRE(pp::kRailTrailFrameDurationMs == 100u);
+        FR_REQUIRE(pp::kRailTrailFrameCount == 11u);
+        FR_REQUIRE_NEAR(pp::kRailTrailLifetimeSeconds, 1.1f, 1e-6f);
+        FR_REQUIRE(std::string(pp::kRailTrailTexturePrefix) == "rail_trail");
+        FR_REQUIRE(std::string(pp::kRailTrailActorName) == "RailTrailTempActor");
+
+        FR_REQUIRE(pp::railTrailFrameForElapsedMs(0u) == 0);
+        FR_REQUIRE(pp::railTrailFrameForElapsedMs(99u) == 0);
+        FR_REQUIRE(pp::railTrailFrameForElapsedMs(100u) == 1);
+        FR_REQUIRE(pp::railTrailFrameForElapsedMs(1099u) == 10);
+        FR_REQUIRE(pp::railTrailFrameForElapsedMs(1100u) == -1);
+        FR_REQUIRE(pp::railTrailFrameForElapsedMs(5000u) == -1);
+
+        FR_REQUIRE(std::string(pp::railTrailFrameTextureName(0)) == "RailTrail-rail_trail0000--24-0");
+        FR_REQUIRE(std::string(pp::railTrailFrameTextureName(10)) == "RailTrail-rail_trail0010--24-0");
+        FR_REQUIRE(pp::railTrailFrameTextureName(-1) == nullptr);
+        FR_REQUIRE(pp::railTrailFrameTextureName(11) == nullptr);
+
+        pp::FieldRailTrailState trail{};
+        FR_REQUIRE(trail.currentFrame == 0);
+        FR_REQUIRE(!trail.expired);
+        FR_REQUIRE(std::string(trail.currentTextureName()) == "RailTrail-rail_trail0000--24-0");
+
+        const auto step0 = trail.advanceMs(50u);
+        FR_REQUIRE(!step0.frameChanged);
+        FR_REQUIRE(!step0.expired);
+        FR_REQUIRE(step0.currentFrame == 0);
+
+        const auto stepNaN = trail.advanceSeconds(std::numeric_limits<float>::quiet_NaN());
+        FR_REQUIRE(!stepNaN.frameChanged);
+        FR_REQUIRE(!stepNaN.expired);
+        FR_REQUIRE(stepNaN.currentFrame == 0);
+
+        const auto step1 = trail.advanceMs(50u);
+        FR_REQUIRE(step1.frameChanged);
+        FR_REQUIRE(!step1.expired);
+        FR_REQUIRE(step1.currentFrame == 1);
+        FR_REQUIRE(std::string(step1.textureName) == "RailTrail-rail_trail0001--24-0");
+
+        const auto step10 = trail.advanceSeconds(0.9f);
+        FR_REQUIRE(step10.frameChanged);
+        FR_REQUIRE(!step10.expired);
+        FR_REQUIRE(step10.currentFrame == 10);
+        FR_REQUIRE(std::string(step10.textureName) == "RailTrail-rail_trail0010--24-0");
+
+        const auto stepExpire = trail.advanceMs(100u);
+        FR_REQUIRE(stepExpire.frameChanged);
+        FR_REQUIRE(stepExpire.expired);
+        FR_REQUIRE(stepExpire.currentFrame == -1);
+        FR_REQUIRE(stepExpire.textureName == nullptr);
+        FR_REQUIRE(trail.currentTextureName() == nullptr);
+
+        const auto stepAfter = trail.advanceMs(500u);
+        FR_REQUIRE(!stepAfter.frameChanged);
+        FR_REQUIRE(stepAfter.expired);
+        FR_REQUIRE(stepAfter.currentFrame == -1);
+        FR_REQUIRE(stepAfter.textureName == nullptr);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
