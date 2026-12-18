@@ -298,6 +298,20 @@ public:
                formatWin32StateBudgetBreakdown(budgetStats_) + "]";
     }
 
+    // Formats a concise teardown summary line combining saved-settings status
+    // with the final frame-budget summary.
+    std::string formatShutdownSummary(bool savedSettings, bool persistRequested) const {
+        const char* settingsState = "skipped";
+        if (persistRequested && !hostSession_.startup.settingsPath.empty()) {
+            settingsState = savedSettings ? "saved" : "failed";
+        }
+        return std::string("shutdown settings=") + settingsState + " " + formatBudgetSummary();
+    }
+
+    const std::string& lastShutdownSummary() const noexcept {
+        return lastShutdownSummary_;
+    }
+
     // Combines formatWin32HostFrameReport(report), rolling frame-budget stats,
     // and formatFrameStatusSnapshot() into a concise single-line log entry.
     std::string formatFrameDiagnostics(
@@ -329,6 +343,7 @@ public:
             pendingResize_ = false;
             pendingDisplayChange_ = false;
             budgetStats_.reset();
+            lastShutdownSummary_.clear();
             initialized_ = true;
         }
         return res;
@@ -342,6 +357,7 @@ public:
         // Sync live driver settings back to hostSession_ before persistence.
         applySettings(hostSession_.controller.shell(), captureSettings(driver_.controller().shell()));
         const bool saved = shutdownShellHost(hostSession_, persistSettings);
+        lastShutdownSummary_ = formatShutdownSummary(saved, persistSettings);
         if (!driver_.controller().shell().router().isExiting()) {
             driver_.controller().shell().router().requestExit();
         }
@@ -495,6 +511,7 @@ private:
     std::int32_t lastClientWidth_ = 0;
     std::int32_t lastClientHeight_ = 0;
     Win32FrameBudgetStats budgetStats_{};
+    std::string lastShutdownSummary_{};
 };
 
 } // namespace pp::app

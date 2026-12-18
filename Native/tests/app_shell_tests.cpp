@@ -903,6 +903,98 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(closed.shouldQuit);
         CHECK(hostSave.shutdown(true));
         CHECK(std::filesystem::exists(tmpIni));
+        CHECK(hostSave.lastShutdownSummary().find("shutdown settings=saved budget=") != std::string::npos);
+
+        // Corpus PauseMenu -> open settings -> dirty edit -> Escape auto-revert.
+        {
+            ShellSessionDriver corpusDriver;
+            corpusDriver.controller().setCatalog(catalog);
+            CHECK(corpusDriver.controller().selectCatalogContractById(c.contractId));
+            CHECK(corpusDriver.activateMenuItemId("start_hunt"));
+            CHECK(corpusDriver.completeLoad());
+            CHECK(corpusDriver.controller().shell().router().requestPause() == TransitionResult::Ok);
+            corpusDriver.controller().syncAfterExternalTransition();
+
+            const float origFov = corpusDriver.controller().shell().display().verticalFovDegrees;
+            const bool origInvertY = corpusDriver.controller().shell().controls().settings().invertMouseY;
+
+            CHECK(corpusDriver.openSettings());
+            CHECK(corpusDriver.shouldSuppressPauseToggle());
+            const auto sharedHud = buildShellHudViewState(corpusDriver);
+            CHECK(sharedHud.pauseToggleSuppressed);
+            CHECK(sharedHud.pauseAndCancelShareBinding);
+            CHECK(sharedHud.promptBarText.find("[Esc] Close") != std::string::npos);
+            CHECK(sharedHud.promptBarText.find("Suppressed") == std::string::npos);
+            corpusDriver.settingsModel().setVerticalFovDegrees(origFov + 15.0f);
+            corpusDriver.settingsModel().setInvertMouseY(!origInvertY);
+            CHECK(corpusDriver.settingsModel().isDirty());
+
+            RawFrameInput escDown{};
+            escDown.setKey(AppKey::Escape, true);
+            const auto escStep = corpusDriver.advanceFrame(1.0 / 60.0, escDown, noop);
+            CHECK(escStep.controller.pauseToggleSuppressed);
+            CHECK(escStep.controller.cancelled);
+            CHECK(escStep.settingsSynced);
+            CHECK(!corpusDriver.controller().isSettingsOpen());
+            CHECK(!corpusDriver.settingsModel().isDirty());
+            CHECK(corpusDriver.controller().shell().router().state() == AppState::PauseMenu);
+            CHECK(approxEq(corpusDriver.controller().shell().display().verticalFovDegrees, origFov, 1e-4));
+            CHECK(corpusDriver.controller().shell().controls().settings().invertMouseY == origInvertY);
+        }
+
+        // Corpus PauseMenu with distinct Pause/Cancel bindings (M/Start vs Escape/East).
+        {
+            ShellSessionDriver corpusDistinct;
+            corpusDistinct.controller().setCatalog(catalog);
+            ActionBindingTable& binds = corpusDistinct.controller().shell().controls().bindings();
+            binds.bindKey(AppAction::Pause, AppKey::M, false);
+            binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+            binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+            binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+            CHECK(!corpusDistinct.pauseAndCancelShareBinding());
+
+            CHECK(corpusDistinct.controller().selectCatalogContractById(c.contractId));
+            CHECK(corpusDistinct.activateMenuItemId("start_hunt"));
+            CHECK(corpusDistinct.completeLoad());
+            CHECK(corpusDistinct.controller().shell().router().requestPause() == TransitionResult::Ok);
+            corpusDistinct.controller().syncAfterExternalTransition();
+
+            CHECK(corpusDistinct.openSettings());
+            CHECK(corpusDistinct.shouldSuppressPauseToggle());
+            const auto kbHud = buildShellHudViewState(corpusDistinct, PromptDeviceFamily::KeyboardMouse);
+            CHECK(kbHud.pauseToggleSuppressed);
+            CHECK(!kbHud.pauseAndCancelShareBinding);
+            CHECK(kbHud.promptBarText.find("[Esc] Close") != std::string::npos);
+            CHECK(kbHud.promptBarText.find("[M] Pause (Suppressed)") != std::string::npos);
+            const auto padHud = buildShellHudViewState(corpusDistinct, PromptDeviceFamily::Gamepad);
+            CHECK(padHud.promptBarText.find("[B] Close") != std::string::npos);
+            CHECK(padHud.promptBarText.find("[Start] Pause (Suppressed)") != std::string::npos);
+
+            const float origFov = corpusDistinct.controller().shell().display().verticalFovDegrees;
+            corpusDistinct.settingsModel().setVerticalFovDegrees(origFov + 12.0f);
+            CHECK(corpusDistinct.settingsModel().isDirty());
+
+            // M/Start is suppressed while pause settings overlay is open.
+            RawFrameInput pauseKey{};
+            pauseKey.setKey(AppKey::M, true);
+            const auto pStep = corpusDistinct.advanceFrame(1.0 / 60.0, pauseKey, noop);
+            CHECK(pStep.controller.pauseToggleSuppressed);
+            CHECK(!pStep.controller.cancelled);
+            CHECK(corpusDistinct.controller().isSettingsOpen());
+            CHECK(corpusDistinct.settingsModel().isDirty());
+
+            // East closes overlay and auto-reverts dirty edit.
+            RawFrameInput cancelPad{};
+            cancelPad.padConnected = true;
+            cancelPad.setPad(AppPadBtn::East, true);
+            const auto cStep = corpusDistinct.advanceFrame(1.0 / 60.0, cancelPad, noop);
+            CHECK(cStep.controller.pauseToggleSuppressed);
+            CHECK(cStep.controller.cancelled);
+            CHECK(cStep.settingsSynced);
+            CHECK(!corpusDistinct.controller().isSettingsOpen());
+            CHECK(!corpusDistinct.settingsModel().isDirty());
+            CHECK(approxEq(corpusDistinct.controller().shell().display().verticalFovDegrees, origFov, 1e-4));
+        }
 
         // Reload persisted INI and verify resized resolution survived teardown.
         const char* argvReload[] = {
@@ -3920,6 +4012,227 @@ void testHostBudgetSummaryAndPauseEscapeRevert() {
     }
 }
 
+void testPauseCancelDistinctBindingsAndShutdownSummary() {
+    using namespace pp::app;
+
+    // 1. Distinct Pause vs Cancel bindings (e.g. M/Start vs Escape/East) while PauseMenu settings overlay is open.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "pause_cancel_01";
+        entry.selection.title = "Pause Cancel Test";
+        entry.selection.zoneFile = "pc.zon";
+        driver.controller().setCatalog({entry});
+
+        CHECK(!driver.shouldSuppressPauseToggle());
+        CHECK(driver.pauseAndCancelShareBinding()); // Default Pause and Cancel share Escape.
+
+        // Rebind Pause to M + Start, keeping Cancel on Escape + East.
+        ActionBindingTable& binds = driver.controller().shell().controls().bindings();
+        binds.bindKey(AppAction::Pause, AppKey::M, false);
+        binds.bindPad(AppAction::Pause, AppPadBtn::Start);
+        binds.bindKey(AppAction::Cancel, AppKey::Escape, false);
+        binds.bindPad(AppAction::Cancel, AppPadBtn::East);
+        CHECK(!driver.pauseAndCancelShareBinding());
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(!driver.shouldSuppressPauseToggle());
+
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(!driver.shouldSuppressPauseToggle());
+
+        CHECK(driver.openSettings());
+        CHECK(driver.shouldSuppressPauseToggle());
+        const auto distinctKbHud = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(distinctKbHud.pauseToggleSuppressed);
+        CHECK(!distinctKbHud.pauseAndCancelShareBinding);
+        CHECK(distinctKbHud.promptBarText.find("[Esc] Close") != std::string::npos);
+        CHECK(distinctKbHud.promptBarText.find("[M] Pause (Suppressed)") != std::string::npos);
+        const auto distinctPadHud = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(distinctPadHud.promptBarText.find("[B] Close") != std::string::npos);
+        CHECK(distinctPadHud.promptBarText.find("[Start] Pause (Suppressed)") != std::string::npos);
+        driver.settingsModel().setVerticalFovDegrees(88.0f);
+        CHECK(driver.settingsModel().isDirty());
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+
+        // Pressing Pause (Start / M) is suppressed: stays on PauseMenu with settings still open.
+        RawFrameInput pausePad{};
+        pausePad.padConnected = true;
+        pausePad.setPad(AppPadBtn::Start, true);
+        const auto pauseStep = driver.advanceFrame(1.0 / 60.0, pausePad, noop);
+        CHECK(pauseStep.controller.pauseToggleSuppressed);
+        CHECK(!pauseStep.controller.cancelled);
+        CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+        CHECK(driver.controller().isSettingsOpen());
+        CHECK(driver.settingsModel().isDirty());
+
+        // Pressing Cancel (East) closes settings overlay and auto-reverts dirty edits.
+        RawFrameInput cancelPad{};
+        cancelPad.padConnected = true;
+        cancelPad.setPad(AppPadBtn::East, true);
+        const auto cancelStep = driver.advanceFrame(1.0 / 60.0, cancelPad, noop);
+        CHECK(cancelStep.controller.pauseToggleSuppressed);
+        CHECK(cancelStep.controller.cancelled);
+        CHECK(cancelStep.settingsSynced);
+        CHECK(driver.controller().shell().router().state() == AppState::PauseMenu);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(!driver.shouldSuppressPauseToggle());
+    }
+
+    // 2. AppShellWin32Host shutdown summary helper reports saved/skipped status + final budget summary.
+    {
+        AppShellWin32Host hostNoSave;
+        const char* argvNoSave[] = {"app_shell_test", "--refresh", "144", "--no-vsync"};
+        const auto start1 = hostNoSave.startup(4, argvNoSave);
+        CHECK(start1.ok && !start1.exitEarly);
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        (void)hostNoSave.stepFrame(1.0 / 144.0, 0.004, noop);
+        CHECK(hostNoSave.shutdown(false));
+        CHECK(hostNoSave.lastShutdownSummary().find("shutdown settings=skipped ") == 0);
+        CHECK(hostNoSave.lastShutdownSummary().find("budget=0/1(") != std::string::npos);
+
+        // Re-running startup clears previous shutdown summary.
+        const auto start2 = hostNoSave.startup(4, argvNoSave);
+        CHECK(start2.ok && !start2.exitEarly);
+        CHECK(hostNoSave.lastShutdownSummary().empty());
+
+        const auto tmpIni = std::filesystem::temp_directory_path() / "pp_app_shell_shutdown_summary.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmpIni, ec);
+        const std::string iniArg = tmpIni.string();
+        const char* argvSave[] = {"app_shell_test", "--refresh", "120", "--no-vsync", "--settings", iniArg.c_str()};
+        AppShellWin32Host hostSave;
+        const auto start3 = hostSave.startup(6, argvSave);
+        CHECK(start3.ok && !start3.exitEarly);
+        (void)hostSave.stepFrame(1.0 / 120.0, 0.015, noop);
+        CHECK(hostSave.shutdown(true));
+        CHECK(hostSave.lastShutdownSummary().find("shutdown settings=saved ") == 0);
+        CHECK(hostSave.lastShutdownSummary().find("budget=1/1(") != std::string::npos);
+        CHECK(hostSave.lastShutdownSummary().find("[MainMenu=1/1(max=15.00ms)]") != std::string::npos);
+        std::filesystem::remove(tmpIni, ec);
+
+        // Passing an existing directory as --settings forces save failure -> "shutdown settings=failed".
+        const auto tmpDirPath = std::filesystem::temp_directory_path() / "pp_app_shell_shutdown_fail_dir";
+        std::filesystem::create_directories(tmpDirPath, ec);
+        const std::string dirArg = tmpDirPath.string();
+        const char* argvFail[] = {"app_shell_test", "--refresh", "120", "--no-vsync", "--settings", dirArg.c_str()};
+        AppShellWin32Host hostFail;
+        const auto startFail = hostFail.startup(6, argvFail);
+        CHECK(startFail.ok && !startFail.exitEarly);
+        (void)hostFail.stepFrame(1.0 / 120.0, 0.004, noop);
+        CHECK(!hostFail.shutdown(true));
+        CHECK(hostFail.lastShutdownSummary().find("shutdown settings=failed ") == 0);
+        CHECK(hostFail.lastShutdownSummary().find("budget=0/1(") != std::string::npos);
+        std::filesystem::remove_all(tmpDirPath, ec);
+    }
+}
+
+void testPauseSettingsFooterAndResetToMainMenuDirty() {
+    using namespace pp::app;
+
+    auto makeContract = []() {
+        ContractCatalogEntry c{};
+        c.selection.contractId = "footer_reset_hunt";
+        c.selection.title = "Footer Reset Hunt";
+        c.selection.zoneFile = "cretaceous13.zon";
+        return c;
+    };
+
+    // 1. Clean & dirty pause settings footer with shared Escape/East bindings.
+    {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog({makeContract()});
+        CHECK(buildShellHudViewState(driver).pauseSettingsFooterText.empty());
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        // PauseMenu without settings open -> footer empty.
+        CHECK(buildShellHudViewState(driver).pauseSettingsFooterText.empty());
+
+        // Open settings (clean).
+        CHECK(driver.openSettings());
+        const auto cleanKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(cleanKb.pauseToggleSuppressed);
+        CHECK(cleanKb.pauseAndCancelShareBinding);
+        CHECK(cleanKb.pauseSettingsFooterText == "[Esc] Close");
+        const auto cleanPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(cleanPad.pauseSettingsFooterText == "[B] Close");
+
+        // Dirty settings -> includes Apply / Revert and compact diff.
+        const float origFov = driver.controller().shell().display().verticalFovDegrees;
+        driver.settingsModel().setVerticalFovDegrees(85.0f);
+        const auto dirtyKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(dirtyKb.settingsDirty);
+        CHECK(dirtyKb.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+        CHECK(dirtyKb.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(dirtyKb.pauseSettingsFooterText.find("display.cl_fov:") != std::string::npos);
+        CHECK(dirtyKb.pauseSettingsFooterText == formatPauseSettingsFooter(dirtyKb));
+
+        // resetToMainMenu() while open and dirty on PauseMenu clears overlay, dirty flag, and suppression.
+        CHECK(driver.resetToMainMenu());
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(!driver.shouldSuppressPauseToggle());
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, origFov));
+        const auto afterResetHud = buildShellHudViewState(driver);
+        CHECK(afterResetHud.pauseSettingsFooterText.empty());
+        CHECK(!afterResetHud.settingsOpen);
+        CHECK(!afterResetHud.settingsDirty);
+        CHECK(!afterResetHud.pauseToggleSuppressed);
+    }
+
+    // 2. Distinct Pause/Cancel bindings (M/Start vs Escape/East) show suppressed Pause in footer.
+    {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog({makeContract()});
+        ActionBindingTable bindings = driver.controller().shell().controls().bindings();
+        bindings.bindKey(AppAction::Pause, AppKey::M, true);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+        bindings.bindKey(AppAction::Cancel, AppKey::Escape, true);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+        driver.controller().shell().controls().bindings().setAll(bindings.all());
+        driver.syncSettingsFromShell();
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.openSettings());
+
+        const auto cleanKb = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(!cleanKb.pauseAndCancelShareBinding);
+        CHECK(cleanKb.pauseSettingsFooterText.find("[Esc] Close") != std::string::npos);
+        CHECK(cleanKb.pauseSettingsFooterText.find("[M] Pause (Suppressed)") != std::string::npos);
+        CHECK(cleanKb.pauseSettingsFooterText.find("Apply / Revert") == std::string::npos);
+
+        driver.settingsModel().setVerticalFovDegrees(78.0f);
+        const auto dirtyPad = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+        CHECK(dirtyPad.pauseSettingsFooterText.find("[B] Close") != std::string::npos);
+        CHECK(dirtyPad.pauseSettingsFooterText.find("[Start] Pause (Suppressed)") != std::string::npos);
+        CHECK(dirtyPad.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(dirtyPad.pauseSettingsFooterText.find("display.cl_fov:") != std::string::npos);
+        CHECK(formatPauseSettingsFooter(dirtyPad, " / ").find(" / [Start] Pause (Suppressed) / Apply / Revert") != std::string::npos);
+
+        // Clean teardown from PauseMenu with distinct bindings and dirty overlay.
+        CHECK(driver.resetToMainMenu());
+        CHECK(driver.controller().shell().router().state() == AppState::MainMenu);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(!driver.shouldSuppressPauseToggle());
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3957,6 +4270,8 @@ int main(int argc, char** argv) {
             testBudgetStatsCompactDiffAndCombinedWin32Messages();
             testRollingBudgetBreakdownAndHudPendingDiff();
             testHostBudgetSummaryAndPauseEscapeRevert();
+            testPauseCancelDistinctBindingsAndShutdownSummary();
+            testPauseSettingsFooterAndResetToMainMenuDirty();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

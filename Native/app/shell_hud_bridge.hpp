@@ -19,6 +19,8 @@ struct ShellHudViewState {
     bool isExiting = false;
     bool settingsOpen = false;
     bool settingsDirty = false;
+    bool pauseToggleSuppressed = false;
+    bool pauseAndCancelShareBinding = true;
     std::string settingsDiffSummary;
     std::string lastError;
     double elapsedHuntSeconds = 0.0;
@@ -43,7 +45,31 @@ struct ShellHudViewState {
     std::vector<ActionPromptHint> weaponSlotHints;
     std::string weaponSlotBarText;
     std::string promptBarText;
+    std::string pauseSettingsFooterText;
 };
+
+inline std::string formatPauseSettingsFooter(
+    const ShellHudViewState& view,
+    std::string_view separator = "  |  ") {
+    if (!view.hasActivePause || !view.settingsOpen) {
+        return {};
+    }
+    std::string out = !view.promptHints.empty()
+        ? formatPromptBarText(view.promptHints, separator)
+        : view.promptBarText;
+    if (view.settingsDirty) {
+        if (!out.empty()) {
+            out += separator;
+        }
+        out += "Apply / Revert";
+        if (!view.settingsDiffSummary.empty()) {
+            out += " (";
+            out += view.settingsDiffSummary;
+            out.push_back(')');
+        }
+    }
+    return out;
+}
 
 inline ShellHudViewState buildShellHudViewState(
     const ShellSessionDriver& driver,
@@ -58,6 +84,8 @@ inline ShellHudViewState buildShellHudViewState(
     out.isExiting = router.isExiting();
     out.settingsOpen = controller.isSettingsOpen();
     out.settingsDirty = driver.settingsModel().isDirty();
+    out.pauseToggleSuppressed = controller.shouldSuppressPauseToggle();
+    out.pauseAndCancelShareBinding = controller.pauseAndCancelShareBinding();
     if (out.settingsOpen && out.settingsDirty) {
         out.settingsDiffSummary = driver.settingsModel().diffSummaryLine();
     }
@@ -84,12 +112,18 @@ inline ShellHudViewState buildShellHudViewState(
     }
 
     out.promptDevice = promptDevice;
-    out.promptHints = buildStatePromptHints(shell.controls().bindings(), out.state, promptDevice);
+    if (out.pauseToggleSuppressed) {
+        out.promptHints = buildPauseSettingsPromptHints(
+            shell.controls().bindings(), out.pauseAndCancelShareBinding, promptDevice);
+    } else {
+        out.promptHints = buildStatePromptHints(shell.controls().bindings(), out.state, promptDevice);
+    }
     if (out.state == AppState::LiveHunt) {
         out.weaponSlotHints = buildWeaponSlotPromptHints(shell.controls().bindings(), promptDevice);
         out.weaponSlotBarText = formatWeaponSlotPromptBar(out.weaponSlotHints);
     }
     out.promptBarText = formatPromptBarText(out.promptHints);
+    out.pauseSettingsFooterText = formatPauseSettingsFooter(out);
     return out;
 }
 

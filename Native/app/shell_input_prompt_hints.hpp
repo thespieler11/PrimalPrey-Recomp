@@ -191,6 +191,18 @@ inline std::vector<ActionPromptHint> buildStatePromptHints(
     return hints;
 }
 
+inline std::vector<ActionPromptHint> buildPauseSettingsPromptHints(
+    const ActionBindingTable& bindings,
+    bool pauseAndCancelShareBinding,
+    PromptDeviceFamily family = PromptDeviceFamily::KeyboardMouse) {
+    std::vector<ActionPromptHint> hints;
+    hints.push_back(buildActionPromptHint(bindings, AppAction::Cancel, "Close", family));
+    if (!pauseAndCancelShareBinding) {
+        hints.push_back(buildActionPromptHint(bindings, AppAction::Pause, "Pause (Suppressed)", family));
+    }
+    return hints;
+}
+
 inline std::vector<ActionPromptHint> buildWeaponSlotPromptHints(
     const ActionBindingTable& bindings,
     PromptDeviceFamily family = PromptDeviceFamily::KeyboardMouse) {

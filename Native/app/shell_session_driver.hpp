@@ -45,6 +45,14 @@ public:
     bool autoBeginLoadOnEnter() const noexcept { return autoBeginLoadOnEnter_; }
     void setAutoBeginLoadOnEnter(bool enabled) noexcept { autoBeginLoadOnEnter_ = enabled; }
 
+    bool shouldSuppressPauseToggle() const noexcept {
+        return controller_.shouldSuppressPauseToggle();
+    }
+
+    bool pauseAndCancelShareBinding() const noexcept {
+        return controller_.pauseAndCancelShareBinding();
+    }
+
     void syncSettingsFromShell() noexcept {
         settingsModel_.syncFromShell(controller_.shell());
     }

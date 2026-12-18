@@ -30,6 +30,7 @@ struct ShellControllerStepReport {
     std::string activatedItemId;
     bool cancelled = false;
     bool settingsOpen = false;
+    bool pauseToggleSuppressed = false;
     AppFrameReport frame{};
 };
 
@@ -122,6 +123,36 @@ public:
 
     void closeSettings() noexcept {
         settingsOpen_ = false;
+    }
+
+    // Returns true when Pause input should be suppressed from toggling PauseMenu -> LiveHunt
+    // (currently while the settings overlay is open so Cancel closes the overlay instead).
+    bool shouldSuppressPauseToggle() const noexcept {
+        return shell_.router().state() == AppState::PauseMenu && settingsOpen_;
+    }
+
+    // Returns true when Pause and Cancel share at least one active binding slot
+    // (keyboard primary/secondary, mouse, or gamepad). When false (e.g., gamepad
+    // Start vs East), Cancel closes the open settings overlay while Pause is
+    // suppressed without unpausing.
+    bool pauseAndCancelShareBinding() const noexcept {
+        const ActionBinding& p = shell_.controls().bindings().get(AppAction::Pause);
+        const ActionBinding& c = shell_.controls().bindings().get(AppAction::Cancel);
+        if (p.primaryKey != AppKey::None &&
+            (p.primaryKey == c.primaryKey || p.primaryKey == c.secondaryKey)) {
+            return true;
+        }
+        if (p.secondaryKey != AppKey::None &&
+            (p.secondaryKey == c.primaryKey || p.secondaryKey == c.secondaryKey)) {
+            return true;
+        }
+        if (p.mouse != AppMouseBtn::None && p.mouse == c.mouse) {
+            return true;
+        }
+        if (p.pad != AppPadBtn::None && p.pad == c.pad) {
+            return true;
+        }
+        return false;
     }
 
     void reset() {
@@ -256,12 +287,13 @@ public:
         // When the settings overlay is open on PauseMenu, keep Pause/Escape from
         // toggling straight back to LiveHunt so MenuNav can close the overlay instead.
         RawFrameInput shellInput = rawInput;
-        if (stateBefore == AppState::PauseMenu && settingsOpen_) {
+        if (shouldSuppressPauseToggle()) {
             const ActionBinding& pauseBind = shell_.controls().bindings().get(AppAction::Pause);
             shellInput.setKey(pauseBind.primaryKey, false);
             shellInput.setKey(pauseBind.secondaryKey, false);
             shellInput.setMouse(pauseBind.mouse, false);
             shellInput.setPad(pauseBind.pad, false);
+            report.pauseToggleSuppressed = true;
         }
 
         // Advance simulation/controls/pause toggle first.
@@ -289,7 +321,14 @@ public:
                    stateNow == AppState::ContractBriefing ||
                    stateNow == AppState::PauseMenu ||
                    stateNow == AppState::TrophySummary) {
-            MenuNavInput navIn = edgeTracker_.sample(rawInput, shell_.controls().bindings());
+            // When Pause toggle is suppressed and Pause/Cancel are distinct bindings
+            // (e.g. Start vs East), feed the suppressed input to MenuNav so Pause
+            // doesn't also trigger Cancel via MenuNavEdgeTracker.
+            const RawFrameInput& navRaw =
+                (report.pauseToggleSuppressed && !pauseAndCancelShareBinding())
+                    ? shellInput
+                    : rawInput;
+            MenuNavInput navIn = edgeTracker_.sample(navRaw, shell_.controls().bindings());
             navIn.hoveredIndex = hoveredMenuIndex;
             navIn.confirmClick = menuConfirmClick;
             const MenuNavResult navRes = menu_.step(navIn);
