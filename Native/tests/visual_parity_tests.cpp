@@ -430,6 +430,35 @@ void testWaterAndAnimationsSynthetic() {
               bridge.events[0].kind == pp::visuals::AnimEventKind::OneShotCompleted &&
               bridge.events[0].key == "Animroar",
           "bridge dino OneShotCompleted event reports Animroar");
+
+    // VisualRig + VisualFrameState single-call renderer submission snapshot
+    pp::visuals::VisualRig vrig{};
+    vrig.sky.loadFromZoneSlots({dawnSlot, daySlot}, {{"0064-dawn", dawnFog}, {"0074-day", dayFog}});
+    vrig.water.elevationRaw = 12.5f;
+    vrig.anim.dino.transitionTo(pp::visuals::DinoAnimState::Walk);
+    vrig.anim.weapon.triggerRaise();
+    pp::visuals::WindState vwind{};
+    vwind.setFromMps(90.0f, 6.0f);
+    const auto& vframe = vrig.step(450, 0.25f, vwind, 1.0f);
+    check(vframe.sky.hasStockFog && vframe.sky.cloudUvOffsetU > 0.0f,
+          "VisualRig populates sky fog and cloud UV offset");
+    check(approx(vframe.water.elevationRaw, 12.5f) &&
+              vframe.water.uvOffsetU > 0.0f &&
+              vframe.water.ripplePhaseRad > 0.0f,
+          "VisualRig populates water snapshot");
+    check(approx(vframe.water.waterFogRgb[0], 19.0f / 255.0f, 1e-3f) &&
+              approx(vframe.water.waterFogRgb[2], 35.0f / 255.0f, 1e-3f),
+          "VisualRig forwards FOG-WaterRGB to water snapshot");
+    check(vframe.anim.dinoState == pp::visuals::DinoAnimState::Walk &&
+              vframe.anim.dinoKey == "Animwalk",
+          "VisualRig populates dino anim snapshot");
+    check(vframe.anim.weaponState == pp::visuals::WeaponAnimState::Raise &&
+              vframe.anim.weaponBusy,
+          "VisualRig populates weapon anim snapshot");
+    const auto manualFrame = pp::visuals::buildVisualFrameState(vframe.sky, vrig.water, vrig.anim);
+    check(approx(manualFrame.water.uvOffsetU, vframe.water.uvOffsetU) &&
+              manualFrame.anim.dinoState == vframe.anim.dinoState,
+          "buildVisualFrameState matches VisualRig lastFrame");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {

@@ -859,4 +859,69 @@ struct AnimPlaybackBridge {
     }
 };
 
+// ---------------------------------------------------------------------------
+// 5. Combined Renderer Frame Snapshot (Sky/TOD/Weather + Water + Animation)
+// ---------------------------------------------------------------------------
+
+struct WaterFrameSnapshot {
+    float elevationRaw = 0.0f;
+    float uvOffsetU = 0.0f;
+    float uvOffsetV = 0.0f;
+    float ripplePhaseRad = 0.0f;
+    float rippleAmplitude = 0.04f;      // PLACEHOLDER: pending original binary parity
+    float shorelineFoamWidthRaw = 0.5f; // PLACEHOLDER: pending original binary parity
+    float reflectivity = 0.45f;         // PLACEHOLDER: pending original binary parity
+    std::array<float, 3> waterFogRgb{19.0f / 255.0f, 17.0f / 255.0f, 35.0f / 255.0f};
+};
+
+inline WaterFrameSnapshot snapshotWaterSurface(const WaterSurfaceState& water) noexcept {
+    WaterFrameSnapshot out{};
+    out.elevationRaw = water.elevationRaw;
+    out.uvOffsetU = water.uvOffsetU;
+    out.uvOffsetV = water.uvOffsetV;
+    out.ripplePhaseRad = water.ripplePhaseRad;
+    out.rippleAmplitude = water.rippleAmplitude;
+    out.shorelineFoamWidthRaw = water.shorelineFoamWidthRaw;
+    out.reflectivity = water.reflectivity;
+    out.waterFogRgb = water.waterFogRgb;
+    return out;
+}
+
+// Single-call renderer submission snapshot combining sky/TOD/cloud/weather,
+// water surface, and dinosaur/weapon animation playback state.
+struct VisualFrameState {
+    SkyTodFrame sky{};
+    WaterFrameSnapshot water{};
+    AnimPlaybackSnapshot anim{};
+};
+
+inline VisualFrameState buildVisualFrameState(const SkyTodFrame& sky,
+                                              const WaterSurfaceState& water,
+                                              const AnimPlaybackBridge& anim) noexcept {
+    VisualFrameState frame{};
+    frame.sky = sky;
+    frame.water = snapshotWaterSurface(water);
+    frame.anim = anim.snapshot();
+    return frame;
+}
+
+// Synchronized rig advancing SkyTodRig, WaterSurfaceState, and AnimPlaybackBridge
+// together and returning a single VisualFrameState for renderer submission.
+struct VisualRig {
+    SkyTodRig sky{};
+    WaterSurfaceState water{};
+    AnimPlaybackBridge anim{};
+    VisualFrameState lastFrame{};
+
+    const VisualFrameState& step(std::int32_t minuteOfDay,
+                                 float dtSec,
+                                 const WindState& wind,
+                                 float dinoSpeedScale = 1.0f) {
+        const SkyTodFrame& skyFrame = stepEnvironment(sky, water, minuteOfDay, dtSec, wind);
+        anim.step(dtSec, dinoSpeedScale);
+        lastFrame = buildVisualFrameState(skyFrame, water, anim);
+        return lastFrame;
+    }
+};
+
 } // namespace pp::visuals
