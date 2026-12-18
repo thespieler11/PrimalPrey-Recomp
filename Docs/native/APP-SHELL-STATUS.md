@@ -20,7 +20,8 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/shell_host_entry.hpp` — Portable startup/shutdown sequence helper (`ShellHostSession`, `ShellHostStartupResult`, `initializeShellHost`, `shutdownShellHost`) coordinating CLI parsing, INI load/save, CLI overrides, `Missions.sss` catalog loading, initial contract selection, and `FrameLimiter` configuration.
 - `Native/app/settings_menu_model.hpp` — UI-agnostic settings screen model (`SettingsMenuModel`, `SettingsActionRow`, `SettingsRebindSlot`, `RebindConflict`, `RebindResult`, `SettingsDiffEntry`, `collectSettingsDiff`, `formatSettingsDiff`) exposing display mode/resolution/refresh/vsync/`cl_fov`, mouse/scope sensitivity, invert-Y, deadzones, crouch/sprint/`game_autoreload` toggles, and rebindable action rows with conflict-reporting `rebind*WithReport`, working-copy dirty tracking, `apply`, `revert`, `resetWorkingToDefaults`, and unsaved-edit diff formatting.
 - `Native/app/loading_coordinator.hpp` — Deterministic staged loading helper (`LoadingCoordinator`, `LoadStage`, `LoadCoordinatorStatus`) tracking `ZoneGeometry` -> `CatalogAssets` -> `SessionEntities` -> `Finalize` progress (`[0, 1]`), surfacing load failures back to `ContractBriefing`, and advancing `Loading -> LiveHunt` via `ShellController::syncAfterExternalTransition()`.
-- `Native/app/shell_session_driver.hpp` — Unified session driver (`ShellSessionDriver`, `ShellSessionStepReport`) wiring `ShellController`, `SettingsMenuModel`, and `LoadingCoordinator` with automatic settings sync/revert on overlay toggle and automatic `LoadingCoordinator::begin` on `Loading` entry.
+- `Native/app/shell_session_driver.hpp` — Unified session driver (`ShellSessionDriver`, `ShellSessionStepReport`) wiring `ShellController`, `SettingsMenuModel`, and `LoadingCoordinator` with automatic settings sync/revert on overlay toggle, `activateMenuItemId(...)` forwarding, and configurable `autoBeginLoadOnEnter()` on `Loading` entry.
+- `Native/app/shell_input_prompt_hints.hpp` — UI-agnostic input prompt hint formatter (`PromptDeviceFamily`, `ActionPromptHint`, `buildActionPromptHint`, `buildStatePromptHints`, `buildWeaponSlotPromptHints`, `formatPromptBarText`, `keyLabelForPrompt`, `mouseLabelForPrompt`, `padLabelForPrompt`) formatting live rebound keyboard/mouse/gamepad labels without exposing `ActionBindingTable` internals.
 - `Native/app/shell_hud_bridge.hpp` — Thin UI-agnostic HUD/UI view-state export (`ShellHudViewState`, `buildShellHudViewState`, `formatShellHudStatusLine`) consolidating `AppState`, layout tag, `settingsOpen`/`settingsDirty`, `DisplayConfig`, `AppShellDiagnostics`, `LoadCoordinatorStatus`, menu items, and active `BriefingCard`/`PauseSnapshot`/`TrophyCard` without pulling in Win32 headers.
 - `Native/app/shell_audio_cue_bridge.hpp` — Thin audio-agnostic cue event export (`ShellAudioCueId`, `ShellAudioCueEvent`, `ShellAudioCueTracker`, `shellAudioCueName`, `audioCueForEnteringState`) mapping router state transitions, menu navigation/confirm/cancel edges, settings open/close/apply/revert, and loading stage/completion/failure events for audio layers without coupling to shell or Win32 internals.
 - `Native/app/app_shell_win32_host.hpp` — Portable Win32 host loop contract (`AppShellWin32Host`, `Win32HostFrameReport`) combining `ShellHostSession`, `ShellSessionDriver`, `Win32WindowPump`, and `FrameLimiter`, with `_WIN32`-guarded non-blocking `pumpPendingMessages` and QPC hybrid sleep/spin `paceFrame`.
@@ -47,14 +48,16 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5180` (`Run-AppShell.ps1 -Action build -Num 5180`): `Exit=0`, `6.1s`
-- Full CTest `5181` (`Run-AppShell.ps1 -Action test -Num 5181`): `Exit=8`, `80/81` passed (`app_shell_synthetic` line 2463 needed explicit `driver.beginLoad()`; `app_shell_corpus` passed)
-- Build `5182` (`Run-AppShell.ps1 -Action build -Num 5182`): `Exit=0`, `6.02s`
-- Full CTest `5183` (`Run-AppShell.ps1 -Action test -Num 5183`): `Exit=0`, `81/81` tests passed (`100%`, `19.88s` elapsed / `19.82s` CTest), including:
+- Build `5184` (`Run-AppShell.ps1 -Action build -Num 5184`): `Exit=1`, `1.82s` (`app_shell_tests.cpp` referenced `selection.briefingText` instead of `entry.description`)
+- Build `5185` (`Run-AppShell.ps1 -Action build -Num 5185`): `Exit=0`, `6.07s`
+- Full CTest `5186` (`Run-AppShell.ps1 -Action test -Num 5186`): `Exit=8`, `80/81` passed (`app_shell_synthetic` needed an intermediate `tracker.collect` call after entering `Loading` before `failLoad`; `app_shell_corpus` passed)
+- Filtered CTest `5187` (`Run-AppShell.ps1 -Action test -Num 5187 -Filter app_shell`): `Exit=8`, `1/2` passed (confirmed `FAIL [line 2566]: briefingIdx >= 0`)
+- Build `5188` (`Run-AppShell.ps1 -Action build -Num 5188`): `Exit=0`, `6.03s`
+- Full CTest `5189` (`Run-AppShell.ps1 -Action test -Num 5189`): `Exit=0`, `81/81` tests passed (`100%`, `19.58s` elapsed / `19.52s` CTest), including:
   - `app_shell_synthetic`: Passed
   - `app_shell_corpus`: Passed
 
 ## Next 3 Steps
-1. Add a `Native/app/shell_input_prompt_hints.hpp` helper formatting active binding labels (keyboard/mouse/gamepad) for menu navigation, pause, reload, crouch, sprint, and weapon slots so HUD/UI overlays display live rebound key glyphs without reading `ActionBindingTable` internals.
-2. Add a `LoadingCoordinator` retry/cancel transition test plus `ShellAudioCueTracker` load-failure cue assertion in `app_shell_synthetic` verifying `LoadFailed` and `StateEnterBriefing` are emitted in order on failed load recovery.
-3. Add a `ShellSessionDriver::autoBeginLoadOnEnter()` or `ShellController` callback hook so external `activateMenuItemId("start_hunt")` calls can auto-start `LoadingCoordinator` consistently with `advanceFrame` transitions.
+1. Extend `ShellHudViewState` (`Native/app/shell_hud_bridge.hpp`) to carry the active state's `std::vector<ActionPromptHint>` / formatted prompt bar text so HUD/UI consumers receive live rebound key glyphs in a single snapshot.
+2. Add a `ShellAudioCueTracker` check in `app_shell_corpus` exercising a full menu -> briefing -> load -> live hunt -> pause -> trophy cycle with zero spurious cues on idle frames.
+3. Add a `Native/app/shell_settings_presets.hpp` helper defining portable quality/input presets (e.g. `Default`, `HighRefreshCompetitive`, `ControllerCouch`) applied cleanly through `SettingsMenuModel` with full dirty/diff tracking.

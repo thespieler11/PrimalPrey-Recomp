@@ -15,6 +15,7 @@
 #include "app/shell_controller.hpp"
 #include "app/shell_host_entry.hpp"
 #include "app/shell_hud_bridge.hpp"
+#include "app/shell_input_prompt_hints.hpp"
 #include "app/shell_session_driver.hpp"
 #include "app/trophy_card.hpp"
 #include "app/win32_display.hpp"
@@ -2478,6 +2479,122 @@ void testAudioCueBridgeAndSettingsDiff() {
     CHECK(std::strcmp(shellAudioCueName(reverted.id), "SettingsReverted") == 0);
 }
 
+void testInputPromptHintsAndLoadFailureRecovery() {
+    using namespace pp::app;
+
+    // 1. Default and rebound input prompt hints across keyboard/mouse/gamepad.
+    ActionBindingTable table;
+    const auto liveHintsKb = buildStatePromptHints(table, AppState::LiveHunt, PromptDeviceFamily::KeyboardMouse);
+    CHECK(liveHintsKb.size() == 7);
+    CHECK(liveHintsKb[0].preferredLabel == "LMB");
+    CHECK(liveHintsKb[1].preferredLabel == "RMB");
+    CHECK(liveHintsKb[2].preferredLabel == "R");
+    CHECK(liveHintsKb[3].preferredLabel == "Ctrl");
+    CHECK(liveHintsKb[4].preferredLabel == "Shift");
+    CHECK(liveHintsKb[5].preferredLabel == "M");
+    CHECK(liveHintsKb[6].preferredLabel == "Esc");
+
+    const auto liveHintsPad = buildStatePromptHints(table, AppState::LiveHunt, PromptDeviceFamily::Gamepad);
+    CHECK(liveHintsPad[0].preferredLabel == "RT");
+    CHECK(liveHintsPad[2].preferredLabel == "X");
+    CHECK(liveHintsPad[3].preferredLabel == "B");
+    CHECK(liveHintsPad[6].preferredLabel == "Start");
+
+    const auto slotHints = buildWeaponSlotPromptHints(table, PromptDeviceFamily::KeyboardMouse);
+    CHECK(slotHints.size() == 6);
+    CHECK(slotHints[0].preferredLabel == "1");
+    CHECK(slotHints[5].preferredLabel == "6");
+
+    // Rebind Reload to F and confirm prompt updates immediately.
+    table.bindKey(AppAction::Reload, AppKey::F);
+    const auto reloadHint = buildActionPromptHint(table, AppAction::Reload, "Reload", PromptDeviceFamily::KeyboardMouse);
+    CHECK(reloadHint.preferredLabel == "F");
+    CHECK(reloadHint.gamepadLabel == "X");
+
+    // Auto fallback picks gamepad when keyboard/mouse is unbound.
+    table.bindKey(AppAction::Reload, AppKey::None, false);
+    table.bindKey(AppAction::Reload, AppKey::None, true);
+    const auto reloadAuto = buildActionPromptHint(table, AppAction::Reload, "Reload", PromptDeviceFamily::Auto);
+    CHECK(reloadAuto.preferredLabel == "X");
+
+    const auto bar = formatPromptBarText(buildStatePromptHints(table, AppState::ContractBriefing, PromptDeviceFamily::KeyboardMouse));
+    CHECK(bar.find("[Enter] Start Hunt") != std::string::npos);
+    CHECK(bar.find("[Esc] Back") != std::string::npos);
+
+    // 2. ShellSessionDriver::activateMenuItemId("start_hunt") auto-begins load when enabled.
+    ShellSessionDriver driver;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hint_test";
+    entry.selection.title = "Hint Test Hunt";
+    entry.selection.zoneFile = "test.zon";
+    entry.description = "Verify prompt hints and load recovery.";
+    driver.controller().setCatalog({entry});
+
+    CHECK(driver.autoBeginLoadOnEnter());
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+
+    ShellAudioCueTracker tracker;
+    tracker.reset(driver);
+
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(driver.loader().isActive());
+    CHECK(driver.loader().stage() == LoadStage::ZoneGeometry);
+
+    ShellSessionStepReport startStep{};
+    startStep.loadStatus = driver.loader().status();
+    const auto startCues = tracker.collect(driver, startStep);
+    bool sawEnterLoading = false;
+    for (const auto& c : startCues) {
+        if (c.id == ShellAudioCueId::StateEnterLoading) {
+            sawEnterLoading = true;
+        }
+    }
+    CHECK(sawEnterLoading);
+
+    // Advance one stage, then fail load and verify audio cues emit StateEnterBriefing + LoadFailed.
+    CHECK(driver.setLoadStageProgress(LoadStage::CatalogAssets, 0.5f, "Loading catalog"));
+    CHECK(driver.failLoad("Missing test.zon"));
+    CHECK(driver.controller().shell().router().state() == AppState::ContractBriefing);
+    CHECK(driver.loader().isFailed());
+    CHECK(driver.loader().error() == "Missing test.zon");
+
+    ShellSessionStepReport failStep{};
+    failStep.loadStatus = driver.loader().status();
+    const auto failCues = tracker.collect(driver, failStep);
+    int briefingIdx = -1;
+    int loadFailedIdx = -1;
+    for (std::size_t i = 0; i < failCues.size(); ++i) {
+        if (failCues[i].id == ShellAudioCueId::StateEnterBriefing && briefingIdx < 0) {
+            briefingIdx = static_cast<int>(i);
+        }
+        if (failCues[i].id == ShellAudioCueId::LoadFailed && loadFailedIdx < 0) {
+            loadFailedIdx = static_cast<int>(i);
+            CHECK(failCues[i].detail == "Missing test.zon");
+        }
+    }
+    CHECK(briefingIdx >= 0);
+    CHECK(loadFailedIdx >= 0);
+
+    // Retry from ContractBriefing with autoBeginLoadOnEnter disabled, then start manually and complete.
+    driver.setAutoBeginLoadOnEnter(false);
+    CHECK(!driver.autoBeginLoadOnEnter());
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    CHECK(driver.controller().shell().router().state() == AppState::Loading);
+    CHECK(!driver.loader().isActive());
+
+    CHECK(driver.beginLoad("Retry zone geometry"));
+    CHECK(driver.loader().isActive());
+    CHECK(!driver.loader().isFailed());
+    CHECK(driver.advanceLoadStage());
+    CHECK(driver.advanceLoadStage());
+    CHECK(driver.advanceLoadStage());
+    CHECK(driver.advanceLoadStage());
+    CHECK(driver.loader().isCompleted());
+    CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2505,6 +2622,7 @@ int main(int argc, char** argv) {
             testRebindConflictReportAndHudBridge();
             testHighRefreshBudgetTelemetryAndHostRecovery();
             testAudioCueBridgeAndSettingsDiff();
+            testInputPromptHintsAndLoadFailureRecovery();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

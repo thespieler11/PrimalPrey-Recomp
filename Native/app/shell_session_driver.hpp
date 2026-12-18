@@ -42,8 +42,26 @@ public:
     LoadingCoordinator& loader() noexcept { return loader_; }
     const LoadingCoordinator& loader() const noexcept { return loader_; }
 
+    bool autoBeginLoadOnEnter() const noexcept { return autoBeginLoadOnEnter_; }
+    void setAutoBeginLoadOnEnter(bool enabled) noexcept { autoBeginLoadOnEnter_ = enabled; }
+
     void syncSettingsFromShell() noexcept {
         settingsModel_.syncFromShell(controller_.shell());
+    }
+
+    // Forwards menu item activation to ShellController and auto-starts
+    // LoadingCoordinator when transitioning into AppState::Loading.
+    bool activateMenuItemId(std::string_view itemId) {
+        const AppState stateBefore = controller_.shell().router().state();
+        const bool ok = controller_.activateMenuItemId(itemId);
+        const AppState stateAfter = controller_.shell().router().state();
+        if (ok &&
+            autoBeginLoadOnEnter_ &&
+            stateAfter == AppState::Loading &&
+            stateBefore != AppState::Loading) {
+            loader_.begin(controller_);
+        }
+        return ok;
     }
 
     void reset() {
@@ -135,7 +153,9 @@ public:
         }
 
         const AppState stateAfter = controller_.shell().router().state();
-        if (stateAfter == AppState::Loading && stateBefore != AppState::Loading) {
+        if (autoBeginLoadOnEnter_ &&
+            stateAfter == AppState::Loading &&
+            stateBefore != AppState::Loading) {
             out.loadAutoStarted = loader_.begin(controller_);
         }
 
@@ -148,6 +168,7 @@ private:
     ShellController controller_{};
     SettingsMenuModel settingsModel_{};
     LoadingCoordinator loader_{};
+    bool autoBeginLoadOnEnter_ = true;
 };
 
 } // namespace pp::app
