@@ -121,6 +121,13 @@ public:
             std::map<std::string, sss::Value> fields;
         };
 
+        auto hasNonWs = [](std::string_view s) noexcept {
+            for (unsigned char c : s) {
+                if (!std::isspace(c)) return true;
+            }
+            return false;
+        };
+
         auto lower = [](std::string_view s) {
             std::string out;
             out.reserve(s.size());
@@ -146,7 +153,7 @@ public:
                 r.fields[lower(f.key)] = f.value;
             }
             const std::string nameLow = lower(r.name);
-            if (!nameLow.empty()) {
+            if (hasNonWs(nameLow)) {
                 byNameLower[nameLow] = rawObjs.size();
             }
             rawObjs.push_back(std::move(r));
@@ -271,8 +278,8 @@ public:
         DinopediaCatalog cat;
         for (std::size_t i = 0; i < rawObjs.size(); ++i) {
             const std::string nameLow = lower(rawObjs[i].name);
-            // Skip empty names and abstract template base objects.
-            if (nameLow.empty() || nameLow == "dinosaur" || nameLow == "herbivore" ||
+            // Skip empty/whitespace-only names and abstract template base objects.
+            if (!hasNonWs(nameLow) || nameLow == "dinosaur" || nameLow == "herbivore" ||
                 nameLow == "carnivore") {
                 continue;
             }
@@ -303,6 +310,16 @@ public:
     const std::vector<DinopediaCard>& cards() const noexcept { return cards_; }
 
     const DinopediaCard* find(std::string_view speciesName) const noexcept {
+        bool hasContent = false;
+        for (unsigned char c : speciesName) {
+            if (!std::isspace(c)) {
+                hasContent = true;
+                break;
+            }
+        }
+        if (!hasContent) {
+            return nullptr;
+        }
         for (const auto& c : cards_) {
             if (c.speciesName.size() == speciesName.size() &&
                 std::equal(c.speciesName.begin(), c.speciesName.end(), speciesName.begin(),

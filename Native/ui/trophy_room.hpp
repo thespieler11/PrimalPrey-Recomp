@@ -124,8 +124,8 @@ public:
             sign.actorName = "Trophy-" + t.species + "-" + std::to_string(i);
             sign.trophy = t;
             sign.weightLabel = std::to_string(t.weight) + " lbs";
-            sign.sexLabel = t.sex.empty() ? "unknown" : t.sex;
-            sign.missionLabel = t.missionName.empty() ? t.mapName : t.missionName;
+            sign.sexLabel = !hasNonWhitespace(t.sex) ? "unknown" : t.sex;
+            sign.missionLabel = !hasNonWhitespace(t.missionName) ? t.mapName : t.missionName;
 
             if (t.weight == maxWeight[key] && !bestClaimed[key]) {
                 sign.isPersonalBestForSpecies = true;
@@ -149,6 +149,7 @@ public:
     }
 
     const TrophyRoomSign* findByActor(std::string_view actorName) const noexcept {
+        if (!hasNonWhitespace(actorName)) return nullptr;
         for (const auto& s : signs_) {
             if (::pp::detail::hunt::iequalsAscii(s.actorName, actorName)) {
                 return &s;
@@ -172,7 +173,8 @@ public:
     std::string exportInfoText(TrophySortOrder order = TrophySortOrder::SlotIndex,
                                std::string_view speciesFilter = {}) const {
         std::string out;
-        const std::string filterKey = toLowerKey(speciesFilter);
+        const std::string filterKey =
+            hasNonWhitespace(speciesFilter) ? toLowerKey(speciesFilter) : std::string{};
         for (const TrophyRoomSign* sign : sortedSigns(order)) {
             if (!filterKey.empty() && toLowerKey(sign->trophy.species) != filterKey) {
                 continue;
@@ -184,8 +186,9 @@ public:
     }
 
     std::vector<const TrophyRoomSign*> signsForSpecies(std::string_view species) const {
-        const std::string key = toLowerKey(species);
         std::vector<const TrophyRoomSign*> out;
+        if (!hasNonWhitespace(species)) return out;
+        const std::string key = toLowerKey(species);
         for (const auto& s : signs_) {
             if (toLowerKey(s.trophy.species) == key) {
                 out.push_back(&s);
@@ -195,6 +198,7 @@ public:
     }
 
     const TrophyRoomSign* heaviestForSpecies(std::string_view species) const noexcept {
+        if (!hasNonWhitespace(species)) return nullptr;
         const TrophyRoomSign* best = nullptr;
         for (const auto& s : signs_) {
             if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
@@ -244,8 +248,10 @@ public:
     std::vector<const TrophyRoomSign*> filter(std::string_view species = {},
                                               std::string_view sex = {},
                                               std::int32_t minWeight = 0) const {
-        const std::string speciesKey = toLowerKey(species);
-        const std::string sexKey = toLowerKey(sex);
+        const std::string speciesKey =
+            hasNonWhitespace(species) ? toLowerKey(species) : std::string{};
+        const std::string sexKey =
+            hasNonWhitespace(sex) ? toLowerKey(sex) : std::string{};
         std::vector<const TrophyRoomSign*> out;
         for (const auto& s : signs_) {
             if (!speciesKey.empty() && toLowerKey(s.trophy.species) != speciesKey) continue;
@@ -269,17 +275,17 @@ private:
         card.mapName = sign.trophy.mapName;
         card.isPersonalBest = sign.isPersonalBestForSpecies;
         const std::string displaySpecies =
-            sign.trophy.species.empty() ? std::string("Unknown") : sign.trophy.species;
+            !hasNonWhitespace(sign.trophy.species) ? std::string("Unknown") : sign.trophy.species;
         card.title = displaySpecies +
                      (sign.isPersonalBestForSpecies ? " (Personal Best)" : "");
         card.detailLines.push_back("Actor: " + sign.actorName);
         card.detailLines.push_back("Sign: " + sign.signAssetKey);
         card.detailLines.push_back("Weight: " + sign.weightLabel);
         card.detailLines.push_back("Sex: " + sign.sexLabel);
-        if (!sign.missionLabel.empty()) {
+        if (hasNonWhitespace(sign.missionLabel)) {
             card.detailLines.push_back("Mission: " + sign.missionLabel);
         }
-        if (!sign.trophy.mapName.empty()) {
+        if (hasNonWhitespace(sign.trophy.mapName)) {
             card.detailLines.push_back("Zone: " + sign.trophy.mapName);
         }
         return card;

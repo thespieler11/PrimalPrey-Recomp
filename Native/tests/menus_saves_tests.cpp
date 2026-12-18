@@ -1751,6 +1751,38 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         badCtrl.buildCurrentView().rows.size() == 1u,
                     "corpus corrupt: TrophyRoom renders recovered trophy cleanly");
     }
+
+    // Corpus-backed MenuController invalid config.cfg negative-path test:
+    // whitespace-only last_hunter, non-integer cl_fov, and negative cl_scopeindex
+    // must degrade safely without throwing.
+    {
+        ScopedTempDir cfgTmp("corpus_invalid_config_recovery");
+        const auto cfgRoot = pp::profile::SandboxRoot::fromPath(cfgTmp.dir);
+        pp::profile::SandboxProfileStore cfgStore(cfgRoot);
+
+        pp::profile::GameConfig badCfg;
+        pp::profile::upsertSetRecord(badCfg.script, "last_hunter", "   \t ", true);
+        pp::profile::upsertSetRecord(badCfg.script, "cl_fov", "not_an_int", true);
+        pp::profile::upsertSetInt(badCfg.script, "cl_scopeindex", -5, false);
+        pp::profile::upsertSetInt(badCfg.script, "cl_hud", 1, false);
+        cfgStore.saveConfig(badCfg);
+
+        MenuController cfgCtrl(cfgStore, catalog, &dinos, true);
+        pp::require(!cfgCtrl.loadLastHunter(),
+                    "corpus bad cfg: loadLastHunter returns false for whitespace-only last_hunter");
+        const SettingsSnapshot snap = cfgCtrl.loadSettings();
+        pp::require(snap.lastHunter.empty(),
+                    "corpus bad cfg: whitespace-only last_hunter normalizes to empty");
+        pp::require(snap.fov == 90,
+                    "corpus bad cfg: non-integer cl_fov falls back to default 90");
+        pp::require(snap.scopeIndex == -5,
+                    "corpus bad cfg: integer cl_scopeindex preserved");
+        pp::require(snap.hudEnabled,
+                    "corpus bad cfg: valid cl_hud preserved");
+        pp::require(cfgCtrl.createHunter("CfgOkHunter", true).ok &&
+                        cfgStore.loadConfig().lastHunter() == "CfgOkHunter",
+                    "corpus bad cfg: subsequent profile creation overwrites bad last_hunter cleanly");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -2668,8 +2700,8 @@ void testTrophyExportAndMultiWordSpeciesPersistence() {
     });
     pp::require(nonEmpty.exportInfoText(TrophySortOrder::WeightDescending, "NoSuchSpecies").empty(),
                 "exportInfoText returns empty when filter matches no trophies");
-    pp::require(nonEmpty.exportInfoText(TrophySortOrder::SpeciesAscending, "   ").empty(),
-                "exportInfoText returns empty when filter is whitespace-only");
+    pp::require(nonEmpty.exportInfoText(TrophySortOrder::SpeciesAscending, "   ").find("TRex") != std::string::npos,
+                "exportInfoText treats whitespace-only filter as unfiltered");
 
     // 3) toObservedTrophy sanitization with multi-word species/sex and empty fallbacks.
     const TrophyRecord multiWord{"Tyrannosaurus Rex", "alpha male", 11400,
@@ -3702,6 +3734,51 @@ void testMenuControllerWhitespaceEdgeCases() {
                 "controller ws: dispatch filter_species clears on whitespace-only payload");
 }
 
+void testTrophyAndDinopediaWhitespaceEdgeCases() {
+    using namespace pp::ui;
+
+    const std::vector<TrophyRecord> trophies = {
+        {"Gastonia", "male", 1800, "cretaceous13.zon", "Mission 1"},
+        {"TRex", "   ", 6200, "cretaceous13.zon", "   "},
+        {"   ", "female", 900, "   ", "   "},
+    };
+    const TrophyRoomGallery gallery = TrophyRoomGallery::build(trophies);
+    pp::require(gallery.filter("   ", " \t ").size() == 3u,
+                "trophy ws: filter treats whitespace-only species and sex as unfiltered");
+    pp::require(gallery.filter("Gastonia", "   ").size() == 1u,
+                "trophy ws: filter ignores whitespace-only sex while applying species");
+    pp::require(gallery.exportInfoText(TrophySortOrder::SlotIndex, "   \t ").find("Gastonia") != std::string::npos &&
+                    gallery.exportInfoText(TrophySortOrder::SlotIndex, "   \t ").find("TRex") != std::string::npos,
+                "trophy ws: exportInfoText treats whitespace-only speciesFilter as unfiltered");
+    pp::require(gallery.signsForSpecies("   ").empty(),
+                "trophy ws: signsForSpecies returns empty for whitespace-only species");
+    pp::require(gallery.heaviestForSpecies("   ") == nullptr,
+                "trophy ws: heaviestForSpecies returns nullptr for whitespace-only species");
+    pp::require(gallery.findByActor("   ") == nullptr,
+                "trophy ws: findByActor returns nullptr for whitespace-only actor");
+
+    const auto* trexSign = gallery.findBySlot(1u);
+    pp::require(trexSign != nullptr && trexSign->sexLabel == "unknown" &&
+                    trexSign->missionLabel == "cretaceous13.zon",
+                "trophy ws: whitespace-only sex/missionName fall back cleanly");
+    const auto blankCard = gallery.buildInfoCard(2u);
+    pp::require(blankCard.has_value() && blankCard->title.find("Unknown") == 0u,
+                "trophy ws: whitespace-only species card title falls back to Unknown");
+    const std::string blankText = blankCard->formatText();
+    pp::require(blankText.find("Mission:") == std::string::npos &&
+                    blankText.find("Zone:") == std::string::npos,
+                "trophy ws: whitespace-only mission/zone lines omitted from info card");
+
+    const std::string dinoSss =
+        "object :Herbivore\n{\n  set desc \"blank\"\n}\n"
+        "object Gastonia:Herbivore\n{\n  set desc \"Armored\"\n}\n";
+    const DinopediaCatalog dinoCat = DinopediaCatalog::buildFromSss(dinoSss);
+    pp::require(dinoCat.cards().size() == 1u && dinoCat.cards()[0].speciesName == "Gastonia",
+                "dinopedia ws: whitespace-only species object skipped");
+    pp::require(dinoCat.find("   \t ") == nullptr && dinoCat.find("gastonia") != nullptr,
+                "dinopedia ws: find rejects whitespace-only query and matches case-insensitively");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3752,6 +3829,7 @@ int main(int argc, char** argv) {
         testTrophyAndScreenModelEmptyFieldEdgeCases();
         testCareerAndAdapterWhitespaceEdgeCases();
         testMenuControllerWhitespaceEdgeCases();
+        testTrophyAndDinopediaWhitespaceEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

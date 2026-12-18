@@ -272,7 +272,7 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
 inline std::optional<ui::HunterProfileState> loadLastHunterProfile(const SandboxProfileStore& store) {
     const GameConfig cfg = store.loadConfig();
     const std::string last = cfg.lastHunter();
-    if (last.empty()) {
+    if (!ui::hasNonWhitespace(last)) {
         return std::nullopt;
     }
     return loadProfileState(store, last);
@@ -303,7 +303,10 @@ inline ui::TransitionResult finishHuntAndSave(const SandboxProfileStore& store,
 
 inline ui::SettingsSnapshot toSettingsSnapshot(const GameConfig& cfg) {
     ui::SettingsSnapshot s;
-    s.lastHunter = cfg.lastHunter();
+    const std::string last = cfg.lastHunter();
+    if (ui::hasNonWhitespace(last)) {
+        s.lastHunter = last;
+    }
     if (auto v = cfg.hudEnabled()) s.hudEnabled = (*v != 0);
     if (auto v = cfg.ammoStringEnabled()) s.ammoStringEnabled = (*v != 0);
     if (auto v = cfg.hudDepth()) s.hudDepth = *v;
