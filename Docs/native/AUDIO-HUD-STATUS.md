@@ -864,3 +864,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2297` (`Run-AudioHud.ps1 -Action build -Num 2297`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.07s` (`Exit=0`). (Run `2295` built; `2296` caught `optics=scope` vs `optics=Scope` casing in the new test assertion, fixed immediately.)
 - Filtered CTest `2298` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.19s).
 - Full CTest `2299` (no filter, 82 tests): `82/82` passed (`100%`, `21.17 sec`, `Exit=0`).
+
+## Implemented (Turn 44)
+
+### HUD (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`, `Native/hud/hud_callbox.hpp`, `Native/hud/hud_callbox.cpp`, `Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `"usenightvision [0|1]"` (VA `0x005EF5EC` in `_local_disasm/strings_gameplay.txt`) to `OpticsState::executeConsoleCommand()`, toggling `OpticsMode::NightVisionBinocs` via `setBinoc(on, on)`.
+- Added `"usecallbox [0|1|on|off]"` (VA `0x005EF5C8`) to `CallBoxState::executeCommand()`, equipping/unequipping with `HudScreenState` sync.
+- Added `kCvarClFov = "cl_fov"` (VA `0x005EEE5C`) and routed `usecallbox`, `usenightvision`, and `[set] cl_fov <deg>` through `HudRuntime::executeConsoleCommand()` (and therefore `AudioHudSession::executeConsoleCommand()`). `cl_fov` delegates to `OpticsState::setBaseFovDeg()` (clamping to `[10, 120]` and keeping `scopeFovDeg_ <= baseFovDeg_`) and returns `"cl_fov=<val>"`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudRuntime()` for `set cl_fov 80`, bare `cl_fov 65`, non-numeric `cl_fov` rejection, `usenightvision 1` / toggle-off, `usecallbox 1` / `0` / toggle-on, and invalid `usecallbox` argument rejection.
+- Extended `testAudioHudSession()` for `cl_fov 75`, `usenightvision 1`, and `usecallbox 1` routing (updating expected `consoleCommands` count from 8 to 11).
+
+## Verification (Turn 44)
+- Build `2300` (`Run-AudioHud.ps1 -Action build -Num 2300`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `7.68s` (`Exit=0`).
+- Filtered CTest `2301` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2302` (no filter, 82 tests): `82/82` passed (`100%`, `20.82 sec`, `Exit=0`).

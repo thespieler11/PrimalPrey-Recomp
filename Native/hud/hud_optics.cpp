@@ -256,6 +256,13 @@ bool OpticsState::executeConsoleCommand(std::string_view command) {
         return true;
     }
 
+    if (cmd == "usenightvision") {
+        bool on = !isNightVisionActive();
+        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        setBinoc(on, on);
+        return true;
+    }
+
     if (cmd == "loadscope") {
         loadScope();
         return true;

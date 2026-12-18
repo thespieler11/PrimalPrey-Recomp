@@ -374,10 +374,32 @@ CallBoxLayout CallBoxState::buildLayout(const HudConfig& config,
 
 bool CallBoxState::executeCommand(std::string_view command, HudScreenState* screens) {
     const auto tokens = splitTokens(command);
-    if (tokens.size() < 2) {
+    if (tokens.empty()) {
         return false;
     }
     const std::string cmd = toLowerAscii(tokens[0]);
+    if (cmd == "usecallbox") {
+        bool on = !isEquipped();
+        if (tokens.size() >= 2) {
+            const std::string arg = toLowerAscii(tokens[1]);
+            if (arg == "1" || arg == "on" || arg == "true" || arg == "yes") {
+                on = true;
+            } else if (arg == "0" || arg == "off" || arg == "false" || arg == "no") {
+                on = false;
+            } else {
+                return false;
+            }
+        }
+        if (on) {
+            equip(screens);
+        } else {
+            unequip(screens);
+        }
+        return true;
+    }
+    if (tokens.size() < 2) {
+        return false;
+    }
     if (cmd != "callbox") {
         return false;
     }

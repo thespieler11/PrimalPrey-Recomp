@@ -3038,6 +3038,38 @@ void testHudRuntime() {
     check(hud.executeConsoleCommand("setbinoc 1", &msg),
           "HudRuntime restores binoculars for downstream checks");
 
+    // cl_fov (VA 0x005EEE5C) and usenightvision (VA 0x005EF5EC).
+    check(hud.executeConsoleCommand("set cl_fov 80", &msg) &&
+              near(hud.optics().baseFovDeg(), 80.0f) && msg == "cl_fov=80.00",
+          "HudRuntime routes set cl_fov to OpticsState");
+    check(hud.executeConsoleCommand("cl_fov 65", &msg) &&
+              near(hud.optics().baseFovDeg(), 65.0f) && msg == "cl_fov=65.00",
+          "HudRuntime routes bare cl_fov to OpticsState");
+    check(!hud.executeConsoleCommand("cl_fov bad", &msg),
+          "HudRuntime rejects non-numeric cl_fov");
+    check(hud.executeConsoleCommand("usenightvision 1", &msg) &&
+              hud.optics().isNightVisionActive() && msg == "optics=NightVisionBinocs",
+          "HudRuntime routes usenightvision 1 to OpticsState");
+    check(hud.executeConsoleCommand("usenightvision", &msg) &&
+              !hud.optics().isNightVisionActive(),
+          "HudRuntime toggles usenightvision off when invoked without args");
+    // Re-enable binoculars for downstream zoomed-FOV assertion.
+    check(hud.executeConsoleCommand("setbinoc 1", &msg),
+          "HudRuntime restores binoculars after usenightvision test");
+
+    // usecallbox (VA 0x005EF5C8) toggle + explicit 0/1.
+    check(hud.executeConsoleCommand("usecallbox 1", &msg) &&
+              hud.callBox().isEquipped() && msg == "callbox=stand",
+          "HudRuntime routes usecallbox 1");
+    check(hud.executeConsoleCommand("usecallbox 0", &msg) &&
+              !hud.callBox().isEquipped() && msg == "callbox=inactive",
+          "HudRuntime routes usecallbox 0");
+    check(hud.executeConsoleCommand("usecallbox", &msg) &&
+              hud.callBox().isEquipped(),
+          "HudRuntime toggles usecallbox on");
+    check(!hud.executeConsoleCommand("usecallbox bogus", &msg),
+          "HudRuntime rejects invalid usecallbox argument");
+
     // CallBox equip/use + SoundRuntime audio event bridge.
     check(hud.executeConsoleCommand("callbox on", &msg) && hud.callBox().isEquipped(),
           "HudRuntime routes callbox on");
@@ -3155,6 +3187,15 @@ void testAudioHudSession() {
     check(session.executeConsoleCommand("usescope 1", &msg) &&
               session.hud().optics().mode() == OpticsMode::Scope,
           "AudioHudSession routes usescope 1 after loadscope");
+    check(session.executeConsoleCommand("cl_fov 75", &msg) &&
+              near(session.hud().optics().baseFovDeg(), 75.0f),
+          "AudioHudSession routes cl_fov to HudRuntime");
+    check(session.executeConsoleCommand("usenightvision 1", &msg) &&
+              session.hud().optics().isNightVisionActive(),
+          "AudioHudSession routes usenightvision 1 to HudRuntime");
+    check(session.executeConsoleCommand("usecallbox 1", &msg) &&
+              session.hud().callBox().isEquipped(),
+          "AudioHudSession routes usecallbox 1 to HudRuntime");
     check(session.executeConsoleCommand("callbox on", &msg) &&
               session.hud().callBox().isEquipped(),
           "AudioHudSession routes callbox on to HudRuntime");
@@ -3162,7 +3203,7 @@ void testAudioHudSession() {
           "AudioHudSession routes callbox use to HudRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 8,
+    check(session.stats().consoleCommands == 11,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.

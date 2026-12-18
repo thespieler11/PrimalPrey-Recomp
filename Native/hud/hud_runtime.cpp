@@ -214,8 +214,8 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         return ok;
     }
 
-    // callbox <next|prev|use|stop|on|off>
-    if (first == "callbox") {
+    // callbox <next|prev|use|stop|on|off> / usecallbox [0|1|on|off] (VA 0x005EF5C8)
+    if (first == "callbox" || first == "usecallbox") {
         const bool ok = callBox_.executeCommand(trimmed, &screens_);
         if (ok) {
             ++stats_.consoleCommands;
@@ -228,8 +228,8 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
 
     // Optics console commands
     if (first == "setbinoc" || first == "setscope" || first == "setscopefov" ||
-        first == "usebinoculars" || first == "loadscope" || first == "usescope" ||
-        first == "cl_scopeindex") {
+        first == "usebinoculars" || first == "usenightvision" ||
+        first == "loadscope" || first == "usescope" || first == "cl_scopeindex") {
         const bool ok = optics_.executeConsoleCommand(trimmed);
         if (ok) {
             optics_.syncScreenState(screens_, config_.viewportWidth);
@@ -283,6 +283,18 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         if (outMessage) {
             std::ostringstream oss;
             oss << "cl_huddepth=" << std::fixed << std::setprecision(2) << clHudDepth_;
+            *outMessage = oss.str();
+        }
+        return true;
+    }
+    if (key == kCvarClFov) {
+        float fov = 0.0f;
+        if (!parseFloatToken(val, fov)) return false;
+        optics_.setBaseFovDeg(fov);
+        ++stats_.consoleCommands;
+        if (outMessage) {
+            std::ostringstream oss;
+            oss << "cl_fov=" << std::fixed << std::setprecision(2) << optics_.baseFovDeg();
             *outMessage = oss.str();
         }
         return true;

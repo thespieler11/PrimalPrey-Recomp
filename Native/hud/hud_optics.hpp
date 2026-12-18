@@ -83,14 +83,15 @@ struct WeaponScopeState {
 
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
-// - "setbinoc"      (0x005F1DA8)
-// - "setscope"      (0x005F1DC8)
-// - "setscopefov"   (0x005F1D9C)
-// - "usebinoculars" (0x005EF608)
-// - "usescope"      (0x005F39CC)
-// - "loadscope"     (0x005F3E34 / 0x005F4134 / 0x005F46AC)
-// - "cl_scopeindex" (0x005EEE38)
-// - "binoculardino" (0x005EEAA0)
+// - "setbinoc"       (0x005F1DA8)
+// - "setscope"       (0x005F1DC8)
+// - "setscopefov"    (0x005F1D9C)
+// - "usebinoculars"  (0x005EF608)
+// - "usenightvision" (0x005EF5EC)
+// - "usescope"       (0x005F39CC)
+// - "loadscope"      (0x005F3E34 / 0x005F4134 / 0x005F46AC)
+// - "cl_scopeindex"  (0x005EEE38)
+// - "binoculardino"  (0x005EEAA0)
 class OpticsState {
 public:
     OpticsState() noexcept = default;
