@@ -54,7 +54,13 @@ public:
     TrophySortOrder trophySortOrder() const noexcept { return trophySortOrder_; }
     void setTrophySortOrder(TrophySortOrder order) noexcept { trophySortOrder_ = order; }
     const std::string& trophySpeciesFilter() const noexcept { return trophySpeciesFilter_; }
-    void setTrophySpeciesFilter(std::string_view species) { trophySpeciesFilter_ = std::string(species); }
+    void setTrophySpeciesFilter(std::string_view species) {
+        if (!hasNonWhitespace(species)) {
+            trophySpeciesFilter_.clear();
+            return;
+        }
+        trophySpeciesFilter_ = std::string(species);
+    }
     void clearTrophySpeciesFilter() noexcept { trophySpeciesFilter_.clear(); }
 
     const StoreAssetReport* storeAssetReport() const noexcept { return storeAssets_; }
@@ -102,7 +108,7 @@ public:
 
     TransitionResult createHunter(std::string_view hunterName, bool selectAndSave = true) {
         const ScreenId cur = flow_.currentScreen();
-        if (hunterName.empty()) {
+        if (!hasNonWhitespace(hunterName)) {
             const auto res = TransitionResult::fail("hunter name must not be empty");
             recordTrace(cur, cur, "create", hunterName, false, res.error);
             return res;
@@ -136,7 +142,7 @@ public:
 
     TransitionResult selectHunter(std::string_view hunterName) {
         const ScreenId cur = flow_.currentScreen();
-        if (hunterName.empty()) {
+        if (!hasNonWhitespace(hunterName)) {
             const auto res = TransitionResult::fail("hunter name must not be empty");
             recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
             return res;
@@ -178,6 +184,10 @@ public:
                 return res;
             }
             effectiveName = flow_.activeProfile()->name;
+        } else if (!hasNonWhitespace(effectiveName)) {
+            const auto res = TransitionResult::fail("hunter name must not be empty");
+            recordTrace(cur, cur, "delete", hunterName, false, res.error);
+            return res;
         }
         try {
             profile::SandboxRoot::validateComponent(effectiveName);
@@ -382,10 +392,13 @@ public:
                 return finish(TransitionResult::success());
             }
             if (actionId == "filter_species") {
-                trophySpeciesFilter_ = std::string(payload);
-                lastStatus_ = trophySpeciesFilter_.empty()
-                                  ? "Cleared trophy species filter"
-                                  : "Filtered trophies to " + trophySpeciesFilter_;
+                if (!hasNonWhitespace(payload)) {
+                    trophySpeciesFilter_.clear();
+                    lastStatus_ = "Cleared trophy species filter";
+                } else {
+                    trophySpeciesFilter_ = std::string(payload);
+                    lastStatus_ = "Filtered trophies to " + trophySpeciesFilter_;
+                }
                 return finish(TransitionResult::success());
             }
             if (actionId == "clear_filter") {

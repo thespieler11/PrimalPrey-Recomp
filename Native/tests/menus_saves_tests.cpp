@@ -1714,6 +1714,43 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
             }
         }
     }
+
+    // Corpus-backed MenuController corrupted-save recovery test: huge trophy_count,
+    // out-of-range episode ranks, and whitespace-only hunter_name must degrade cleanly.
+    {
+        ScopedTempDir badTmp("corpus_corrupted_save_recovery");
+        const auto badRoot = pp::profile::SandboxRoot::fromPath(badTmp.dir);
+        pp::profile::SandboxProfileStore badStore(badRoot);
+        badStore.createProfile("RecoverHunter");
+
+        pp::SaveScript badPrefs;
+        pp::profile::upsertSetRecord(badPrefs, "hunter_name", "   \t ", true);
+        pp::profile::upsertSetInt(badPrefs, "credits", 500, false);
+        pp::profile::upsertSetInt(badPrefs, "unlocked_base_ep", 99, false);
+        pp::profile::upsertSetInt(badPrefs, "unlocked_sub_ep", -5, false);
+        pp::profile::upsertSetInt(badPrefs, "trophy_count", 999999999, false);
+        pp::profile::upsertSetRecord(badPrefs, "trophy_0",
+                                     gastonia->speciesName + "|male|1750|" + m11->mapName + "|" + m11->displayName,
+                                     true);
+        pp::profile::upsertSetRecord(badPrefs, "trophy_1", "   |female|900|m|n", true);
+        badStore.saveDinoPrefs("RecoverHunter", badPrefs);
+
+        MenuController badCtrl(badStore, catalog, &dinos, true);
+        pp::require(badCtrl.selectHunter("RecoverHunter").ok,
+                    "corpus corrupt: selectHunter recovers from corrupted DinoPrefs.txt");
+        const auto& prof = badCtrl.flow().activeProfile();
+        pp::require(prof.has_value() && prof->name == "RecoverHunter",
+                    "corpus corrupt: whitespace-only hunter_name falls back to directory name");
+        pp::require(prof->unlockedEpisode == EpisodeRank{1, 1},
+                    "corpus corrupt: out-of-range episode rank falls back to [1, 1]");
+        pp::require(prof->trophies.size() == 1u &&
+                        prof->trophies[0].species == gastonia->speciesName &&
+                        prof->trophies[0].weight == 1750,
+                    "corpus corrupt: huge trophy_count bounded and invalid entry skipped");
+        pp::require(badCtrl.dispatchAction("trophy_room").ok &&
+                        badCtrl.buildCurrentView().rows.size() == 1u,
+                    "corpus corrupt: TrophyRoom renders recovered trophy cleanly");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -3622,6 +3659,49 @@ void testCareerAndAdapterWhitespaceEdgeCases() {
                 "whitespace: applySettingsSnapshot ignores whitespace-only lastHunter");
 }
 
+void testMenuControllerWhitespaceEdgeCases() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("controller_ws_edges");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript("object Mission\n{\n}\n"),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+
+    MenuController ctrl(store, catalog);
+
+    const auto createRes = ctrl.createHunter("   ");
+    pp::require(!createRes.ok && createRes.error == "hunter name must not be empty",
+                "controller ws: createHunter rejects whitespace-only name cleanly");
+
+    const auto selectRes = ctrl.selectHunter("  \t ");
+    pp::require(!selectRes.ok && selectRes.error == "hunter name must not be empty",
+                "controller ws: selectHunter rejects whitespace-only name cleanly");
+
+    const auto deleteRes = ctrl.requestDeleteHunter("   ");
+    pp::require(!deleteRes.ok && deleteRes.error == "hunter name must not be empty",
+                "controller ws: requestDeleteHunter rejects whitespace-only name cleanly");
+
+    ctrl.setTrophySpeciesFilter("Gastonia");
+    pp::require(ctrl.trophySpeciesFilter() == "Gastonia", "controller ws: filter set");
+    ctrl.setTrophySpeciesFilter("   \t ");
+    pp::require(ctrl.trophySpeciesFilter().empty(),
+                "controller ws: setTrophySpeciesFilter clears on whitespace-only input");
+
+    pp::require(ctrl.createHunter("WsFilterHunter", true).ok, "controller ws: create hunter");
+    pp::require(ctrl.dispatchAction("trophy_room").ok, "controller ws: enter TrophyRoom");
+    pp::require(ctrl.dispatchAction("filter_species", "Gastonia").ok &&
+                    ctrl.trophySpeciesFilter() == "Gastonia",
+                "controller ws: dispatch filter_species sets filter");
+    pp::require(ctrl.dispatchAction("filter_species", "  \t ").ok &&
+                    ctrl.trophySpeciesFilter().empty() &&
+                    ctrl.lastStatusMessage() == "Cleared trophy species filter",
+                "controller ws: dispatch filter_species clears on whitespace-only payload");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3671,6 +3751,7 @@ int main(int argc, char** argv) {
         testStoreAssetAndTrophyExtremeEdgeCases();
         testTrophyAndScreenModelEmptyFieldEdgeCases();
         testCareerAndAdapterWhitespaceEdgeCases();
+        testMenuControllerWhitespaceEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
