@@ -276,6 +276,14 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
         if (outMessage) *outMessage = b ? "cl_showwind=1" : "cl_showwind=0";
         return true;
     }
+    if (key == kCvarClLgunImage) {
+        bool b = false;
+        if (!parseBoolToken(val, b)) return false;
+        config_.clLgunImage = b;
+        ++stats_.consoleCommands;
+        if (outMessage) *outMessage = b ? "cl_lgunimage=1" : "cl_lgunimage=0";
+        return true;
+    }
     if (key == kCvarClHudDepth) {
         float d = 0.0f;
         if (!parseFloatToken(val, d)) return false;
@@ -331,6 +339,7 @@ std::string HudRuntime::formatStatus() const {
         << "hud=" << (config_.clHud ? 1 : 0)
         << " ammo=" << (config_.clAmmoString ? 1 : 0)
         << " wind=" << (config_.clShowWind ? 1 : 0)
+        << " lgun=" << (config_.clLgunImage ? 1 : 0)
         << " depth=" << clHudDepth_
         << " optics=" << opticsModeName(optics_.mode())
         << " fov=" << optics_.effectiveFovDeg()

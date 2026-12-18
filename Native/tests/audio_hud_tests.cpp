@@ -3035,6 +3035,38 @@ void testHudRuntime() {
           "HudRuntime handles set cl_ammostring 0");
     check(hud.executeConsoleCommand("set cl_showwind 0", &msg) && !hud.config().clShowWind,
           "HudRuntime handles set cl_showwind 0");
+    // cl_lgunimage (VA 0x005EEE24) toggles hud_ammo_icon without hiding ammo digits.
+    check(hud.config().clLgunImage, "HudRuntime defaults cl_lgunimage to true");
+    check(hud.executeConsoleCommand("set cl_lgunimage 0", &msg) &&
+              !hud.config().clLgunImage && msg == "cl_lgunimage=0",
+          "HudRuntime handles set cl_lgunimage 0");
+    check(hud.formatStatus().find("lgun=0") != std::string::npos,
+          "HudRuntime::formatStatus reports lgun=0");
+    {
+        const HudLayout noIconLayout = computeHudLayout(hud.config(), snap);
+        bool sawAmmoIcon = false;
+        bool sawAmmoDigit = false;
+        for (const auto& s : noIconLayout.sprites) {
+            if (s.id == "hud_ammo_icon") sawAmmoIcon = true;
+            if (s.id.rfind("hud_ammo_digit", 0) == 0) sawAmmoDigit = true;
+        }
+        check(!sawAmmoIcon && sawAmmoDigit,
+              "cl_lgunimage=0 hides hud_ammo_icon while keeping ammo digits");
+    }
+    check(!hud.executeConsoleCommand("cl_lgunimage maybe", &msg) &&
+              !hud.config().clLgunImage,
+          "HudRuntime rejects invalid cl_lgunimage argument");
+    check(hud.executeConsoleCommand("cl_lgunimage 1", &msg) &&
+              hud.config().clLgunImage && msg == "cl_lgunimage=1",
+          "HudRuntime handles bare cl_lgunimage 1");
+    {
+        const HudLayout withIconLayout = computeHudLayout(hud.config(), snap);
+        bool sawAmmoIcon = false;
+        for (const auto& s : withIconLayout.sprites) {
+            if (s.id == "hud_ammo_icon") sawAmmoIcon = true;
+        }
+        check(sawAmmoIcon, "cl_lgunimage=1 shows hud_ammo_icon");
+    }
     check(hud.executeConsoleCommand("setbinoc 1", &msg) &&
               hud.optics().isBinocActive() &&
               hud.screens().isVisible(ScreenLayoutSlot::BinocInfoHiRes),
@@ -3211,6 +3243,9 @@ void testAudioHudSession() {
     check(session.executeConsoleCommand("cl_huddepth 1.5", &msg) &&
               near(session.hud().hudDepth(), 1.5f),
           "AudioHudSession routes cl_huddepth to HudRuntime");
+    check(session.executeConsoleCommand("cl_lgunimage 0", &msg) &&
+              !session.hud().config().clLgunImage,
+          "AudioHudSession routes cl_lgunimage 0 to HudRuntime");
     check(session.executeConsoleCommand("setbinoc 1", &msg) &&
               session.hud().optics().mode() == OpticsMode::Binoculars,
           "AudioHudSession routes setbinoc to HudRuntime");
@@ -3245,7 +3280,7 @@ void testAudioHudSession() {
           "AudioHudSession routes callbox use to HudRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 13,
+    check(session.stats().consoleCommands == 14,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.

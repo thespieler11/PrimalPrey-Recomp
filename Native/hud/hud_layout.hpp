@@ -303,6 +303,7 @@ struct HudConfig {
     bool clHud = true;         // VA 0x005EECFC
     bool clAmmoString = true;  // VA 0x005EED28
     bool clShowWind = true;    // VA 0x005EEE04
+    bool clLgunImage = true;   // VA 0x005EEE24 (cl_lgunimage)
     bool showRadarDisc = true;
     float radarRange = 120.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
     float compassFovDeg = 120.0f;

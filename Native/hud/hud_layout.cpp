@@ -670,12 +670,16 @@ HudLayout computeHudLayout(const HudConfig& config, const HudSnapshot& snapshot)
     const float ammoRight = w - margin;
     const float ammoY = h - margin - ammoIconSize;
     if (showWeapon) {
-        HudSpriteCommand ammoIcon;
-        ammoIcon.id = "hud_ammo_icon";
-        ammoIcon.textureStem = ammoIconSpriteStem(snapshot.weapon.ammoIcon);
-        ammoIcon.rect = {ammoRight - ammoIconSize, ammoY, ammoIconSize, ammoIconSize};
-        ammoIcon.layer = 3;
-        layout.sprites.push_back(std::move(ammoIcon));
+        // cl_lgunimage (VA 0x005EEE24) toggles the HUD weapon/ammo image.
+        // PLACEHOLDER: pending PrimalPrey.exe parity for exact weapon image placement.
+        if (config.clLgunImage) {
+            HudSpriteCommand ammoIcon;
+            ammoIcon.id = "hud_ammo_icon";
+            ammoIcon.textureStem = ammoIconSpriteStem(snapshot.weapon.ammoIcon);
+            ammoIcon.rect = {ammoRight - ammoIconSize, ammoY, ammoIconSize, ammoIconSize};
+            ammoIcon.layer = 3;
+            layout.sprites.push_back(std::move(ammoIcon));
+        }
 
         auto digits = layoutNumericDigits(
             snapshot.weapon.ammoInMag,

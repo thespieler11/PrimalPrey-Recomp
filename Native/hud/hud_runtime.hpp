@@ -20,6 +20,7 @@ inline constexpr std::string_view kCvarClHud = "cl_hud";               // 0x005E
 inline constexpr std::string_view kCvarClAmmoString = "cl_ammostring"; // 0x005EED28
 inline constexpr std::string_view kCvarClHudDepth = "cl_huddepth";     // 0x005EED4C
 inline constexpr std::string_view kCvarClShowWind = "cl_showwind";     // 0x005EEE04
+inline constexpr std::string_view kCvarClLgunImage = "cl_lgunimage";   // 0x005EEE24
 inline constexpr std::string_view kCvarClFov = "cl_fov";               // 0x005EEE5C
 
 struct HudRuntimeStats {
@@ -79,6 +80,7 @@ public:
     //   "[set] cl_hud <0|1|on|off>"
     //   "[set] cl_ammostring <0|1|on|off>"
     //   "[set] cl_showwind <0|1|on|off>"
+    //   "[set] cl_lgunimage <0|1|on|off>"
     //   "[set] cl_huddepth <float>"
     //   "[set] cl_fov <deg>"
     //   "[set] tsu_key <0|1|on|off>"

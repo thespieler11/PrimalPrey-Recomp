@@ -897,3 +897,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2305` (`Run-AudioHud.ps1 -Action build -Num 2305`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.98s` (`Exit=0`).
 - Filtered CTest `2306` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.23s).
 - Full CTest `2307` (no filter, 82 tests): `82/82` passed (`100%`, `20.84 sec`, `Exit=0`).
+
+## Implemented (Turn 46)
+
+### HUD (`Native/hud/hud_layout.hpp`, `Native/hud/hud_layout.cpp`, `Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Added `HudConfig::clLgunImage` (default `true`) and `kCvarClLgunImage = "cl_lgunimage"` grounded in `PrimalPrey.exe` `strings_gameplay.txt` (VA `0x005EEE24`). This completes all 7/7 `cl_*` HUD/optics cvars (`cl_hud`, `cl_ammostring`, `cl_huddepth`, `cl_showwind`, `cl_lgunimage`, `cl_scopeindex`, `cl_fov`).
+- Gated emitting the `"hud_ammo_icon"` sprite in `computeHudLayout()` on `config.clLgunImage` while preserving numeric ammo digits and `cl_ammostring` text (exact weapon image placement marked `// PLACEHOLDER: pending PrimalPrey.exe parity`).
+- Routed `[set] cl_lgunimage <0|1|on|off>` through `HudRuntime::executeConsoleCommand()` (and thus `AudioHudSession::executeConsoleCommand()`) and added `lgun=<0|1>` to `HudRuntime::formatStatus()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudRuntime()` for default `clLgunImage == true`, `set cl_lgunimage 0`, `formatStatus()` reporting `lgun=0`, suppressing `"hud_ammo_icon"` while keeping ammo digits, invalid argument rejection, and bare `cl_lgunimage 1` restoration.
+- Extended `testAudioHudSession()` for `cl_lgunimage 0` routing (updating expected `consoleCommands` count from 13 to 14).
+
+## Verification (Turn 46)
+- Build `2308` (`Run-AudioHud.ps1 -Action build -Num 2308`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `10.34s` (`Exit=0`).
+- Filtered CTest `2309` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2310` (no filter, 82 tests): `82/82` passed (`100%`, `20.51 sec`, `Exit=0`).
