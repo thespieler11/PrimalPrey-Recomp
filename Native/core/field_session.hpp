@@ -135,12 +135,17 @@ inline bool playerStateIsHurt(std::uint32_t state) noexcept {
 // "screens.scr:outofbounds" (5000 ms) constants live in Native/core/ground_walk.hpp.
 
 // Audio cue event emitted by FieldSession::step when a dinosaur call timer fires
-// (SDinosaur::vtable[42], 0x0044F08A).
+// (SDinosaur::vtable[42], 0x0044F08A) or a weapon loop sound starts/stops
+// (SDWRail::vtable[17]/[18], 0x00464086/0x004640C8).
 struct FieldAudioCueEvent {
     ActorId actorId = kInvalidActorId;
     std::size_t animalIndex = 0u;
     Point position{0.0f, 0.0f, 0.0f};
     float pitchScale = 1.0f;
+    const char* soundName = nullptr;
+    const char* soundGroup = nullptr;
+    bool looping = false;
+    bool stopLoop = false;
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
@@ -273,6 +278,9 @@ struct FieldSessionStepResult {
     float effectiveZoom = 1.0f;
     float lookSensitivityScale = 1.0f;
     bool showWeaponViewmodel = true;
+    bool showShrinkBeam = false;
+    bool weaponLoopSoundActive = false;
+    const char* weaponLoopSoundName = nullptr;
     float crosshairRangeMeters = kCrosshairDefaultRange;
     bool crosshairRangeUpdateDue = false;
     bool shotHitAnimal = false;
@@ -436,6 +444,8 @@ public:
         weaponConfig_ = config_.weapon;
         weaponState_ = makeFieldWeaponState(weaponConfig_);
         crosshairState_ = FieldCrosshairState{};
+        weaponLoopSoundActive_ = false;
+        weaponLoopSoundName_ = nullptr;
         tracker_.reset();
 
         player_ = FieldPlayerState{};
@@ -479,6 +489,11 @@ public:
     void setCrosshairAttachments(bool binocActive, bool scopeActive) noexcept {
         crosshairState_.binocActive = binocActive;
         crosshairState_.scopeActive = scopeActive;
+    }
+
+    void setWeaponExeState(std::int16_t exeWeaponState, std::uint32_t exeWeaponFlags) noexcept {
+        weaponState_.exeWeaponState = exeWeaponState;
+        weaponState_.exeWeaponFlags = exeWeaponFlags;
     }
     const std::vector<FieldAnimalState>& animals() const noexcept { return animals_; }
     const FieldMissionTracker& missionTracker() const noexcept { return tracker_; }
@@ -775,6 +790,31 @@ public:
             targets,
             scratchVitals,
             worldOccluder);
+        if (result.weapon.loopSoundActive != weaponLoopSoundActive_ ||
+            result.weapon.loopSoundName != weaponLoopSoundName_) {
+            if (weaponLoopSoundActive_ && weaponLoopSoundName_ != nullptr) {
+                FieldAudioCueEvent stopCue{};
+                stopCue.actorId = player_.id;
+                stopCue.position = player_.eyePosition;
+                stopCue.soundName = weaponLoopSoundName_;
+                stopCue.soundGroup = kWeaponSoundGroup;
+                stopCue.looping = false;
+                stopCue.stopLoop = true;
+                result.audioCues.push_back(stopCue);
+            }
+            if (result.weapon.loopSoundActive && result.weapon.loopSoundName != nullptr) {
+                FieldAudioCueEvent startCue{};
+                startCue.actorId = player_.id;
+                startCue.position = player_.eyePosition;
+                startCue.soundName = result.weapon.loopSoundName;
+                startCue.soundGroup = kWeaponSoundGroup;
+                startCue.looping = true;
+                startCue.stopLoop = false;
+                result.audioCues.push_back(startCue);
+            }
+            weaponLoopSoundActive_ = result.weapon.loopSoundActive;
+            weaponLoopSoundName_ = result.weapon.loopSoundName;
+        }
         result.crosshairRangeUpdateDue = shouldUpdateCrosshairRange(crosshairState_, clampedDt);
         if (result.crosshairRangeUpdateDue) {
             // SDECrosshair::vtable[14] (0x004413AD, vt=0x005C1B30):
@@ -1155,6 +1195,9 @@ private:
         result.effectiveZoom = weaponState_.effectiveZoom;
         result.lookSensitivityScale = lookSensitivityScale();
         result.showWeaponViewmodel = crosshairState_.showWeaponViewmodel();
+        result.showShrinkBeam = result.weapon.showShrinkBeam;
+        result.weaponLoopSoundActive = weaponLoopSoundActive_;
+        result.weaponLoopSoundName = weaponLoopSoundName_;
         result.crosshairRangeMeters = crosshairState_.rangeMeters;
         result.playerHealth = player_.health;
         result.playerDowned = player_.downed;
@@ -1166,6 +1209,8 @@ private:
     FieldWeaponConfig weaponConfig_{};
     FieldWeaponState weaponState_{};
     FieldCrosshairState crosshairState_{};
+    bool weaponLoopSoundActive_ = false;
+    const char* weaponLoopSoundName_ = nullptr;
     FieldMissionTracker tracker_;
     FieldPlayerState player_{};
     std::vector<FieldAnimalState> animals_;

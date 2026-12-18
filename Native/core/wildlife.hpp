@@ -116,6 +116,24 @@ inline constexpr bool shouldResetDinosaurAnimEventFrame(std::int32_t currentAnim
     return currentAnimIndex != lastAnimIndex || currentFrame < lastProcessedFrame;
 }
 
+// PrimalPrey.exe SDinosaurBrain::vtable[1] (0x0045BC2F, vt=0x005C1FB0) debug state formatting:
+//   "Main Interest: %s SubInterest: %s Action: %s"
+//   When [this+0x14] == 2 -> subinterest from [this+0x24] (0x4516d4);
+//   when [this+0x14] == 1 -> subinterest from [this+0x1c] (0x4517f6);
+//   otherwise -> "????".
+inline constexpr std::uint32_t kBrainInterestSub1 = 1u;
+inline constexpr std::uint32_t kBrainInterestSub2 = 2u;
+inline constexpr const char* kBrainSubInterestUnknown = "????";
+inline constexpr const char* kBrainDebugFormat = "Main Interest: %s SubInterest: %s Action: %s";
+
+inline constexpr std::int32_t selectDinosaurBrainSubInterestSlot(std::uint32_t mainInterest,
+                                                                 std::int32_t subInterest1,
+                                                                 std::int32_t subInterest2) noexcept {
+    if (mainInterest == kBrainInterestSub2) return subInterest2;
+    if (mainInterest == kBrainInterestSub1) return subInterest1;
+    return -1;
+}
+
 struct WildlifeWeaponEmotionMods {
     float fear = 0.0f;
     float anger = 0.0f;

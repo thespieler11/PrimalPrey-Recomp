@@ -1,5 +1,17 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SDWShrink`[4] beam gate, `SDWRail`[1]/[17]/[18] loop audio cues, and `SDinosaurBrain`[1] subinterest helper)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `kWeaponGunKindShrinkRay` (`7u`), `kWeaponGunKindRailGun` (`11u`), `weaponLoopSoundName(gunKind)`, `FieldWeaponState::exeWeaponFlags` (`[this+0x188]`), and `FieldWeaponStepResult::{showShrinkBeam, loopSoundActive, loopSoundName}` populated in `stepCore` (matching `SDWShrink::vtable[4]` and `SDWRail::vtable[17]/[18]`).
+  - `Native/core/field_session.hpp`: extended `FieldAudioCueEvent` with `{soundName, soundGroup, looping, stopLoop}`, added `FieldSession::setWeaponExeState(exeWeaponState, exeWeaponFlags)`, forwarded `{showShrinkBeam, weaponLoopSoundActive, weaponLoopSoundName}` on `FieldSessionStepResult`, and emitted start/stop `"ws-railgun-loop"` (`"Weapon"`) cues on loop state transitions.
+  - `Native/core/wildlife.hpp`: added `SDinosaurBrain::vtable[1]` (`0x0045BC2F`, `vt=0x005C1FB0`) constants (`kBrainInterestSub1 = 1u`, `kBrainInterestSub2 = 2u`, `kBrainSubInterestUnknown = "????"`, `kBrainDebugFormat`) and `selectDinosaurBrainSubInterestSlot`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 31 verifying shrink beam gating, railgun loop start/steady/stop audio cue transitions, and brain subinterest slot selection.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDWShrink::vtable[4]` (`0x00465A8D`, `vt=0x005C2350`): writes `1` to `[([this+0x194])+0x14]` iff `word [this+0x80] == 2` and `([this+0x188] & 1) != 0`, else `0`.
+  - `SDWRail::vtable[1]` (`0x00463D3B`, `vt=0x005C2254`): loads `"ws-railgun-loop"` (`0x00463D85`) in group `"Weapon"` (`0x00463DA7`) into `[this+0x1a4]`. `vtable[17]` (`0x00464086`) plays looping (`1, 0, 0`); `vtable[18]` (`0x004640C8`) stops it.
+  - `SDinosaurBrain::vtable[1]` (`0x0045BC2F`, `vt=0x005C1FB0`): formats `"Main Interest: %s SubInterest: %s Action: %s"` using `[this+0x24]` when `[this+0x14] == 2`, `[this+0x1c]` when `[this+0x14] == 1`, else `"????"`.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SDWTranqR` vtable[1] scope constants, `AnimEventTracker` (`SDinosaur`[43]), `SDECrosshair`[14] rangefinder raycast)
 - **Wired:**
   - `Native/core/field_weapon.hpp`: added `SDWTranqR::vtable[1]` (`0x0046689D`, `vt=0x005C24A0`) scope model constants (`kTranqRifleScopeModelSection = "ModelFiles"`, `kTranqRifleScopeModelGroup = "Equipment"`, `kTranqRifleScopeModelName = "Scope"`).

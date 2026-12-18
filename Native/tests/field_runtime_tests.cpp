@@ -3176,6 +3176,85 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(std::fabs(wallStep.crosshairRangeMeters - 300.0f) < 1e-3f);
     }
 
+    // 31. SDWShrink vtable[4] beam gate, SDWRail vtable[1]/[17]/[18] loop audio cue transitions,
+    //     and SDinosaurBrain vtable[1] subinterest selection.
+    {
+        // SDWShrink::vtable[4] (0x00465A8D): beam visible iff ShrinkRay, state==2, flags&1.
+        FR_REQUIRE(pp::kWeaponGunKindShrinkRay ==
+                   static_cast<std::uint8_t>(pp::WildlifeGunKind::ShrinkRay));
+        FR_REQUIRE(pp::kWeaponGunKindRailGun ==
+                   static_cast<std::uint8_t>(pp::WildlifeGunKind::RailGun));
+        FR_REQUIRE(pp::weaponLoopSoundName(pp::kWeaponGunKindRailGun) != nullptr);
+        FR_REQUIRE(std::strcmp(pp::weaponLoopSoundName(pp::kWeaponGunKindRailGun),
+                               "ws-railgun-loop") == 0);
+        FR_REQUIRE(pp::weaponLoopSoundName(pp::kWeaponGunKindShrinkRay) == nullptr);
+
+        pp::FieldWeaponConfig shrinkCfg{};
+        shrinkCfg.gunKind = pp::kWeaponGunKindShrinkRay;
+        pp::FieldWeaponState shrinkState = pp::makeFieldWeaponState(shrinkCfg);
+        pp::FieldWeaponInput idleIn{};
+        shrinkState.exeWeaponState = pp::kWeaponStateActive;
+        shrinkState.exeWeaponFlags = 0u;
+        FR_REQUIRE(!pp::stepFieldWeaponState(shrinkState, shrinkCfg, idleIn, 0.016f).showShrinkBeam);
+        shrinkState.exeWeaponFlags = 1u;
+        FR_REQUIRE(pp::stepFieldWeaponState(shrinkState, shrinkCfg, idleIn, 0.016f).showShrinkBeam);
+        shrinkState.exeWeaponState = pp::kWeaponStateZoomBlocked3;
+        FR_REQUIRE(!pp::stepFieldWeaponState(shrinkState, shrinkCfg, idleIn, 0.016f).showShrinkBeam);
+
+        // SDWRail::vtable[17]/[18] (0x00464086 / 0x004640C8): start/stop "ws-railgun-loop" cue.
+        pp::FieldSessionConfig railCfg{};
+        railCfg.weapon.gunKind = pp::kWeaponGunKindRailGun;
+        pp::FieldObjectiveSpec railObj{};
+        railObj.id = "rail_obj";
+        railObj.role = pp::ObjectiveRole::Required;
+        railObj.targetCount = 1u;
+        railCfg.mission.objectives.push_back(railObj);
+        pp::FieldSession railSess(railCfg);
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+        pp::FieldSessionInput railIn{};
+        railIn.player.eyePosition = pp::Point{0.0f, 1.5f, 0.0f};
+        railIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+
+        railSess.setWeaponExeState(pp::kWeaponStateActive, 1u);
+        const auto startStep = railSess.step(railIn, 0.016f, flatGround);
+        FR_REQUIRE(startStep.weaponLoopSoundActive);
+        FR_REQUIRE(startStep.weaponLoopSoundName != nullptr &&
+                   std::strcmp(startStep.weaponLoopSoundName, "ws-railgun-loop") == 0);
+        FR_REQUIRE(startStep.audioCues.size() == 1u);
+        FR_REQUIRE(startStep.audioCues[0].looping);
+        FR_REQUIRE(!startStep.audioCues[0].stopLoop);
+        FR_REQUIRE(startStep.audioCues[0].soundGroup != nullptr &&
+                   std::strcmp(startStep.audioCues[0].soundGroup, "Weapon") == 0);
+        FR_REQUIRE(startStep.audioCues[0].soundName != nullptr &&
+                   std::strcmp(startStep.audioCues[0].soundName, "ws-railgun-loop") == 0);
+
+        // Steady state: no duplicate start cue.
+        const auto steadyStep = railSess.step(railIn, 0.016f, flatGround);
+        FR_REQUIRE(steadyStep.weaponLoopSoundActive);
+        FR_REQUIRE(steadyStep.audioCues.empty());
+
+        // Deactivate flag -> emits stopLoop cue.
+        railSess.setWeaponExeState(pp::kWeaponStateActive, 0u);
+        const auto stopStep = railSess.step(railIn, 0.016f, flatGround);
+        FR_REQUIRE(!stopStep.weaponLoopSoundActive);
+        FR_REQUIRE(stopStep.audioCues.size() == 1u);
+        FR_REQUIRE(!stopStep.audioCues[0].looping);
+        FR_REQUIRE(stopStep.audioCues[0].stopLoop);
+        FR_REQUIRE(stopStep.audioCues[0].soundName != nullptr &&
+                   std::strcmp(stopStep.audioCues[0].soundName, "ws-railgun-loop") == 0);
+
+        // SDinosaurBrain::vtable[1] (0x0045BC2F) subinterest slot selection.
+        FR_REQUIRE(std::strcmp(pp::kBrainSubInterestUnknown, "????") == 0);
+        FR_REQUIRE(pp::selectDinosaurBrainSubInterestSlot(pp::kBrainInterestSub1, 11, 22) == 11);
+        FR_REQUIRE(pp::selectDinosaurBrainSubInterestSlot(pp::kBrainInterestSub2, 11, 22) == 22);
+        FR_REQUIRE(pp::selectDinosaurBrainSubInterestSlot(0u, 11, 22) == -1);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

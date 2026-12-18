@@ -79,6 +79,8 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       when [this+0x16c] == 0, displays "screens.scr:itemuseddialog" for 5000 ms (0x1388).
 inline constexpr const char* kWeaponSoundGroup = "Weapon";
 inline constexpr const char* kRailgunLoopSoundName = "ws-railgun-loop";
+inline constexpr std::uint8_t kWeaponGunKindShrinkRay = 7u; // matches WildlifeGunKind::ShrinkRay
+inline constexpr std::uint8_t kWeaponGunKindRailGun = 11u;  // matches WildlifeGunKind::RailGun
 inline constexpr std::int16_t kWeaponStateActive = 2;
 inline constexpr std::int16_t kWeaponStateZoomBlocked3 = 3;
 inline constexpr std::int16_t kWeaponStateZoomBlocked4 = 4;
@@ -117,6 +119,10 @@ inline constexpr bool canWeaponKeepZoom(std::int16_t weaponState) noexcept {
 inline constexpr bool shouldShowShrinkBeam(std::int16_t weaponState,
                                            std::uint32_t weaponFlags) noexcept {
     return weaponState == kWeaponStateActive && (weaponFlags & 1u) != 0u;
+}
+
+inline constexpr const char* weaponLoopSoundName(std::uint8_t gunKind) noexcept {
+    return gunKind == kWeaponGunKindRailGun ? kRailgunLoopSoundName : nullptr;
 }
 
 inline constexpr bool shouldShowWeaponViewmodel(bool binocActive, bool scopeActive) noexcept {
@@ -199,6 +205,7 @@ struct FieldWeaponState {
     bool prevReloadHeld = false;
     std::uint64_t shotsFired = 0u;
     std::int16_t exeWeaponState = kWeaponStateActive; // PrimalPrey.exe [this+0x80]: 3/4 clear zoom
+    std::uint32_t exeWeaponFlags = 0u;                // PrimalPrey.exe [this+0x188]: bit 0 = active beam/loop
 };
 
 struct FieldWeaponInput {
@@ -234,6 +241,9 @@ struct FieldWeaponStepResult {
     float aimBlend = 0.0f;
     float effectiveZoom = 1.0f;
     bool shotResolved = false;
+    bool showShrinkBeam = false;       // SDWShrink::vtable[4] (0x00465A8D) beam visibility
+    bool loopSoundActive = false;      // SDWRail::vtable[17]/[18] (0x00464086/0x004640C8) loop state
+    const char* loopSoundName = nullptr; // e.g. "ws-railgun-loop" for RailGun
     ShotResolution shot{};
     // Populated only when config.spreadShots > 1 and a shot resolves (one entry per pellet/wave).
     std::vector<ShotResolution> pelletShots{};
@@ -853,6 +863,12 @@ inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
     out.aiming = state.aiming;
     out.aimBlend = state.aimBlend;
     out.effectiveZoom = state.effectiveZoom;
+    out.showShrinkBeam = (config.gunKind == kWeaponGunKindShrinkRay) &&
+                         shouldShowShrinkBeam(state.exeWeaponState, state.exeWeaponFlags);
+    out.loopSoundName = weaponLoopSoundName(config.gunKind);
+    out.loopSoundActive = (out.loopSoundName != nullptr) &&
+                          (state.exeWeaponState == kWeaponStateActive) &&
+                          ((state.exeWeaponFlags & 1u) != 0u);
     return out;
 }
 
