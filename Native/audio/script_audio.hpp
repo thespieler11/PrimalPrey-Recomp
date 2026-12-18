@@ -41,16 +41,33 @@ struct DinoAudioEntry {
     std::map<std::string, std::vector<std::string>> otherSoundStems;
 };
 
+// Material-keyed impact sound table extracted from Projectiles.sss collision
+// schemes (ProjectileCollision, ProjBullet, ProjArrow) using fields such as:
+//   set Sound00 "dirt:[Projectile:ps-bhit-dirt01]"
+struct ProjectileCollisionAudio {
+    std::string name;
+    std::string parentName;
+    std::map<std::string, std::vector<std::string>> refsByMaterial;
+    std::map<std::string, std::vector<std::string>> stemsByMaterial;
+};
+
 struct ScriptAudioConfig {
     std::vector<EquipAudioEntry> equip;
     std::vector<DinoAudioEntry> dinos;
+    std::vector<ProjectileCollisionAudio> projectileCollisions;
 
     const EquipAudioEntry* findEquip(std::string_view name) const noexcept;
     const DinoAudioEntry* findDino(std::string_view name) const noexcept;
+    const ProjectileCollisionAudio* findProjectileCollision(std::string_view name) const noexcept;
 
     // Sorted, deduplicated list of all non-empty WAV stems referenced across
     // equip and dino audio entries.
     std::vector<std::string> allReferencedStems() const;
+
+    // Sorted, deduplicated list of all non-empty WAV stems referenced across
+    // projectile collision schemes (reported separately because the 118-file
+    // corpus omits legacy ps-* projectile impact WAVs).
+    std::vector<std::string> allProjectileStems() const;
 };
 
 // Parse Equip.sss objects with parent inheritance ("Child:Parent" naming).
@@ -58,6 +75,10 @@ std::vector<EquipAudioEntry> parseEquipAudio(const pp::sss::Document& doc);
 
 // Parse Dinosaurs.sss objects with parent inheritance ("Child:Parent" naming).
 std::vector<DinoAudioEntry> parseDinoAudio(const pp::sss::Document& doc);
+
+// Parse Projectiles.sss collision schemes with parent inheritance and
+// "material:[Category:stem]" Sound* fields.
+std::vector<ProjectileCollisionAudio> parseProjectileCollisionAudio(const pp::sss::Document& doc);
 
 // Bind parsed script audio entries into an AudioCueTable using deterministic keys:
 //   equip:<name>:use
@@ -68,9 +89,20 @@ std::vector<DinoAudioEntry> parseDinoAudio(const pp::sss::Document& doc);
 // Returns the total number of cue bindings registered.
 std::size_t bindScriptAudioCues(AudioCueTable& cues, const ScriptAudioConfig& cfg);
 
-// Cross-check every stem referenced by `cfg` against `bank`, returning a sorted
-// list of stems not present in `bank`.
+// Bind projectile collision impact sounds into an AudioCueTable using keys:
+//   proj:<scheme>:<material>
+// Returns the total number of cue bindings registered.
+std::size_t bindProjectileCollisionCues(
+    AudioCueTable& cues,
+    const std::vector<ProjectileCollisionAudio>& collisions);
+
+// Cross-check every stem referenced by `cfg` (equip + dinos) against `bank`,
+// returning a sorted list of stems not present in `bank`.
 std::vector<std::string> findMissingScriptAudioStems(const ScriptAudioConfig& cfg,
                                                      const AudioBank& bank);
+
+// Cross-check every projectile collision stem referenced by `cfg` against `bank`.
+std::vector<std::string> findMissingProjectileStems(const ScriptAudioConfig& cfg,
+                                                    const AudioBank& bank);
 
 } // namespace pp::audio

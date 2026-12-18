@@ -598,6 +598,33 @@ void runCorpusTests(int argc, char** argv) {
               "corpus Dinosaurs.sss produced non-empty script audio bindings");
         check(missingCount == 0,
               "all script_audio referenced WAV stems exist in corpus AudioBank");
+
+        const auto projPath = root / "Projectiles.sss";
+        if (std::filesystem::is_regular_file(projPath)) {
+            scriptCfg.projectileCollisions = pp::audio::parseProjectileCollisionAudio(
+                pp::sss::parse(readTextFile(projPath)));
+            pp::audio::AudioCueTable projCues;
+            const std::size_t projBound = pp::audio::bindProjectileCollisionCues(
+                projCues, scriptCfg.projectileCollisions);
+            const auto projRefs = scriptCfg.allProjectileStems();
+            std::size_t projMissing = 0;
+            if (!waveRoot.empty()) {
+                projMissing = pp::audio::findMissingProjectileStems(scriptCfg, bank).size();
+            }
+            const auto* bullet = scriptCfg.findProjectileCollision("ProjBullet");
+            const auto* arrow = scriptCfg.findProjectileCollision("ProjArrow");
+            check(bullet != nullptr && bullet->stemsByMaterial.size() == 6,
+                  "corpus Projectiles.sss ProjBullet has 6 materials");
+            check(arrow != nullptr && arrow->stemsByMaterial.size() == 6,
+                  "corpus Projectiles.sss ProjArrow has 6 materials");
+            check(projBound == 22,
+                  "corpus Projectiles.sss binds 22 impact cue entries (11 bullet + 11 arrow)");
+            std::cout << "PROJECTILE_AUDIO_CORPUS schemes="
+                      << scriptCfg.projectileCollisions.size()
+                      << " cues=" << projBound
+                      << " refs=" << projRefs.size()
+                      << " missing=" << projMissing << "\n";
+        }
     }
 
     if (!texRoot.empty()) {
@@ -1004,6 +1031,54 @@ object Raptor:BaseDino
     const auto missing = findMissingScriptAudioStems(cfg, bank);
     check(missing.size() == 1 && missing[0] == "raptor_die",
           "findMissingScriptAudioStems reports exact missing stem");
+
+    // Projectiles.sss collision scheme parsing & cue binding
+    const std::string projSrc = R"(
+object ProjectileCollision
+{
+    set Sound00 "water:[Projectile:base_splash]"
+}
+object ProjBullet:ProjectileCollision
+{
+    set Sound00 "dirt:[Projectile:ps-bhit-dirt01]"
+    set Sound01 "dirt:[Projectile:ps-bhit-dirt02]"
+    set Sound02 "generic:[Projectile:ps-bric01]"
+    set Sound03 "empty:[]"
+}
+object EmptyProj:Projectile
+{
+    set Velocity 500
+}
+)";
+    cfg.projectileCollisions = parseProjectileCollisionAudio(pp::sss::parse(projSrc));
+    check(cfg.projectileCollisions.size() == 2,
+          "parseProjectileCollisionAudio skips non-audio object");
+    const auto* bullet = cfg.findProjectileCollision("projbullet");
+    check(bullet != nullptr, "findProjectileCollision is case-insensitive");
+    if (bullet) {
+        check(bullet->parentName == "ProjectileCollision",
+              "ProjBullet inherits parentName ProjectileCollision");
+        check(bullet->stemsByMaterial.count("water") == 1 &&
+                  bullet->stemsByMaterial.at("water")[0] == "base_splash",
+              "ProjBullet inherits water sound from parent");
+        check(bullet->stemsByMaterial.count("dirt") == 1 &&
+                  bullet->stemsByMaterial.at("dirt").size() == 2,
+              "ProjBullet parses two dirt impact stems");
+        check(bullet->stemsByMaterial.count("empty") == 0,
+              "ProjBullet ignores empty [] material sound");
+    }
+    AudioCueTable projCues;
+    const std::size_t projBound = bindProjectileCollisionCues(projCues, cfg.projectileCollisions);
+    check(projBound == 5, "bindProjectileCollisionCues registers 5 impact entries");
+    check(projCues.nextVariant("proj:projbullet:dirt") == "ps-bhit-dirt01",
+          "proj:projbullet:dirt #0");
+    check(projCues.nextVariant("proj:projbullet:dirt") == "ps-bhit-dirt02",
+          "proj:projbullet:dirt #1");
+    check(projCues.nextVariant("proj:projbullet:dirt") == "ps-bhit-dirt01",
+          "proj:projbullet:dirt wraps");
+    const auto projMissing = findMissingProjectileStems(cfg, bank);
+    check(projMissing.size() == 4,
+          "findMissingProjectileStems reports all 4 missing projectile stems");
 }
 
 int main(int argc, char** argv) {

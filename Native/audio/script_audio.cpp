@@ -200,6 +200,31 @@ void applyDinoFields(DinoAudioEntry& entry, const pp::sss::Object& obj) {
     }
 }
 
+void applyProjectileCollisionFields(ProjectileCollisionAudio& entry, const pp::sss::Object& obj) {
+    for (const auto& field : obj.fields) {
+        const std::string key = toLowerAscii(field.key);
+        if (!startsWithNoCase(key, "sound")) {
+            continue;
+        }
+        const std::string raw = fieldAsString(field);
+        const std::size_t colon = raw.find(':');
+        if (colon == std::string::npos || colon == 0 || colon + 1 >= raw.size()) {
+            continue;
+        }
+        const std::string material = toLowerAscii(raw.substr(0, colon));
+        std::string ref = raw.substr(colon + 1);
+        if (ref.empty() || ref == "[]") {
+            continue;
+        }
+        const std::string stem = extractSoundStem(ref);
+        if (stem.empty() || !looksLikeSoundRef(stem)) {
+            continue;
+        }
+        appendUnique(entry.refsByMaterial[material], ref);
+        appendUnique(entry.stemsByMaterial[material], stem);
+    }
+}
+
 } // namespace
 
 const EquipAudioEntry* ScriptAudioConfig::findEquip(std::string_view name) const noexcept {
@@ -220,6 +245,16 @@ const DinoAudioEntry* ScriptAudioConfig::findDino(std::string_view name) const n
     return nullptr;
 }
 
+const ProjectileCollisionAudio* ScriptAudioConfig::findProjectileCollision(
+    std::string_view name) const noexcept {
+    for (const auto& entry : projectileCollisions) {
+        if (equalsNoCase(entry.name, name)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 std::vector<std::string> ScriptAudioConfig::allReferencedStems() const {
     std::set<std::string> unique;
     for (const auto& e : equip) {
@@ -230,6 +265,16 @@ std::vector<std::string> ScriptAudioConfig::allReferencedStems() const {
         for (const auto& s : d.footSoundStems) unique.insert(s);
         for (const auto& s : d.splashSoundStems) unique.insert(s);
         for (const auto& kv : d.otherSoundStems) {
+            for (const auto& s : kv.second) unique.insert(s);
+        }
+    }
+    return std::vector<std::string>(unique.begin(), unique.end());
+}
+
+std::vector<std::string> ScriptAudioConfig::allProjectileStems() const {
+    std::set<std::string> unique;
+    for (const auto& p : projectileCollisions) {
+        for (const auto& kv : p.stemsByMaterial) {
             for (const auto& s : kv.second) unique.insert(s);
         }
     }
@@ -289,6 +334,31 @@ std::vector<DinoAudioEntry> parseDinoAudio(const pp::sss::Document& doc) {
     return out;
 }
 
+std::vector<ProjectileCollisionAudio> parseProjectileCollisionAudio(
+    const pp::sss::Document& doc) {
+    std::map<std::string, const pp::sss::Object*> rawObjects;
+    for (const auto& obj : doc.objects()) {
+        std::string name;
+        std::string parent;
+        splitObjectName(obj.name, name, parent);
+        rawObjects[toLowerAscii(name)] = &obj;
+    }
+
+    std::vector<ProjectileCollisionAudio> out;
+    for (const auto& obj : doc.objects()) {
+        ProjectileCollisionAudio entry;
+        splitObjectName(obj.name, entry.name, entry.parentName);
+        const auto chain = buildInheritanceChain(obj, rawObjects);
+        for (const auto* node : chain) {
+            applyProjectileCollisionFields(entry, *node);
+        }
+        if (!entry.stemsByMaterial.empty()) {
+            out.push_back(std::move(entry));
+        }
+    }
+    return out;
+}
+
 std::size_t bindScriptAudioCues(AudioCueTable& cues, const ScriptAudioConfig& cfg) {
     std::size_t count = 0;
     for (const auto& e : cfg.equip) {
@@ -322,10 +392,37 @@ std::size_t bindScriptAudioCues(AudioCueTable& cues, const ScriptAudioConfig& cf
     return count;
 }
 
+std::size_t bindProjectileCollisionCues(
+    AudioCueTable& cues,
+    const std::vector<ProjectileCollisionAudio>& collisions) {
+    std::size_t count = 0;
+    for (const auto& p : collisions) {
+        const std::string base = "proj:" + toLowerAscii(p.name);
+        for (const auto& kv : p.stemsByMaterial) {
+            for (const auto& stem : kv.second) {
+                cues.bind(base + ":" + kv.first, stem);
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
 std::vector<std::string> findMissingScriptAudioStems(const ScriptAudioConfig& cfg,
                                                      const AudioBank& bank) {
     std::vector<std::string> missing;
     for (const auto& stem : cfg.allReferencedStems()) {
+        if (bank.findClip(stem) == nullptr) {
+            missing.push_back(stem);
+        }
+    }
+    return missing;
+}
+
+std::vector<std::string> findMissingProjectileStems(const ScriptAudioConfig& cfg,
+                                                    const AudioBank& bank) {
+    std::vector<std::string> missing;
+    for (const auto& stem : cfg.allProjectileStems()) {
         if (bank.findClip(stem) == nullptr) {
             missing.push_back(stem);
         }

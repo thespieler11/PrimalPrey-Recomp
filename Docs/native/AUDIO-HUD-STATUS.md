@@ -173,6 +173,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2053` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.41 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
 - Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from command output.
 
+## Implemented (Turn 9)
+
+### 1. Projectile Collision Audio Parser & Cue Binder (`Native/audio/script_audio.hpp`, `Native/audio/script_audio.cpp`)
+- Added `ProjectileCollisionAudio` and `parseProjectileCollisionAudio(const pp::sss::Document&)` to parse `Projectiles.sss` collision schemes (`ProjectileCollision`, `ProjBullet`, `ProjArrow`) with parent inheritance and material-tagged `Sound*` entries (e.g. `"dirt:[Projectile:ps-bhit-dirt01]"`).
+- Added `ScriptAudioConfig::projectileCollisions`, `findProjectileCollision`, `allProjectileStems`, `bindProjectileCollisionCues` (`proj:<scheme>:<material>` round-robin bindings), and `findMissingProjectileStems`.
+- Kept `allReferencedStems()` / `findMissingScriptAudioStems()` scoped to `Equip.sss` + `Dinosaurs.sss` so the 118-WAV corpus check remains at 0 missing while reporting legacy omitted `ps-*` projectile impact WAVs separately.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic coverage for `parseProjectileCollisionAudio` inheritance, empty `[]` filtering, `findProjectileCollision`, `bindProjectileCollisionCues` wrapping, and `findMissingProjectileStems`.
+- Added `PROJECTILE_AUDIO_CORPUS` validation in `audio_hud_corpus` asserting `ProjBullet` (6 materials), `ProjArrow` (6 materials), and 22 bound impact cue entries.
+
+### 3. Verification (Turn 9)
+- Build `2080` (`Run-AudioHud.ps1 -Action build -Num 2080`): built `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) cleanly in `2.89s` with 0 errors and 0 warnings.
+- Filtered CTest `2081` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.12 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.10s).
+- Full CTest `2082` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.72 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
