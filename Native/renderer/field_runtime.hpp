@@ -1463,6 +1463,11 @@ public:
         if (!session_.has_value()) throw std::runtime_error("FieldRuntime has no active FieldSession");
         return *session_;
     }
+    void setPlayerHurtVoicePlaying(bool playing, bool enableGate = true) noexcept {
+        if (session_.has_value()) {
+            session_->setPlayerHurtVoicePlaying(playing, enableGate);
+        }
+    }
     const FieldRuntimeConfig& config() const noexcept { return config_; }
     const FieldRuntimeStats& stats() const noexcept { return stats_; }
     const FieldMissionSnapshot& missionSnapshot() const noexcept { return missionSnapshot_; }

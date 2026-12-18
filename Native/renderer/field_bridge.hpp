@@ -132,6 +132,7 @@ struct FieldBridgeStats {
     std::uint64_t audioPlayerDeathCues = 0u;
     std::uint64_t audioDinosaurCallCues = 0u;
     std::uint64_t audioWeaponLoopCues = 0u;
+    std::uint64_t audioWavDurationHits = 0u;
     std::size_t audioActiveVoices = 0u;
     std::size_t audioActiveLoops = 0u;
     bool playerHurtVoiceActive = false;
@@ -1206,6 +1207,15 @@ public:
     const AudioCueRouter& audioRouter() const noexcept { return audioRouter_; }
     const AudioRouterStats& audioStats() const noexcept { return audioRouter_.stats(); }
     void setSoundIndex(const SoundIndex* index) noexcept { soundIndex_ = index; }
+    bool registerAudioWavDuration(std::string_view nameOrStem, float durationSeconds) {
+        return audioRouter_.setWavStemDuration(nameOrStem, durationSeconds);
+    }
+    bool registerAudioWave(std::string_view nameOrStem, const Wave& wave) {
+        return audioRouter_.registerWaveDuration(nameOrStem, wave);
+    }
+    void clearAudioWavDurations() noexcept {
+        audioRouter_.clearWavDurations();
+    }
     bool isPlayerHurtAndPlaying() const noexcept {
         return audioRouter_.isPlayerHurtAndPlaying(runtime_.session().player().hurtState);
     }
@@ -1280,6 +1290,7 @@ public:
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops
+           << " audio_wav_duration_hits=" << stats_.audioWavDurationHits
            << " audio_hurt_voice=" << (stats_.playerHurtVoiceActive ? 1 : 0)
            << " last_collision=" << playerCollisionKindLabel(stats_.lastCollisionKind)
            << " wall_elapsed_seconds=" << stats_.wallElapsedSeconds
@@ -1363,9 +1374,13 @@ private:
         stats_.audioPlayerDeathCues = aStats.playerDeathCues;
         stats_.audioDinosaurCallCues = aStats.dinosaurCallCues;
         stats_.audioWeaponLoopCues = aStats.weaponLoopCues;
+        stats_.audioWavDurationHits = aStats.wavDurationHits;
         stats_.audioActiveVoices = aStats.activeVoiceCount;
         stats_.audioActiveLoops = aStats.activeLoopCount;
         stats_.playerHurtVoiceActive = aStats.playerHurtVoiceActive;
+        // SPlayer::vtable[36] (0x004B68D0): feed live router voice state back into FieldSession
+        // so SPlayer::vtable[37] hurt flash/pain cues gate on voice->isPlaying() (0x518750).
+        runtime_.setPlayerHurtVoicePlaying(aStats.playerHurtVoiceActive, true);
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
         hitTimer_.advance(wallDtSeconds);
         if (tick.sim.shotHitAnimal) {

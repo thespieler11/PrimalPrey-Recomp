@@ -3659,6 +3659,7 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(stats.outOfBoundsMessageDurationMs == 0u);
         FR_REQUIRE(stats.outOfBoundsMessageKey == nullptr);
         FR_REQUIRE(stats.audioCuesDispatched == 0u);
+        FR_REQUIRE(stats.audioWavDurationHits == 0u);
         FR_REQUIRE(stats.audioLoopsStarted == 0u);
         FR_REQUIRE(stats.audioLoopsStopped == 0u);
         FR_REQUIRE(stats.audioActiveVoices == 0u);
@@ -3808,6 +3809,59 @@ OBJECT TestDino:Dinosaur
         }
         FR_REQUIRE(s3.anyChargeContact);
         FR_REQUIRE(s3.hurtFlash.active);
+
+        // WAV duration registry: real waveDurationSeconds (sampleFrames / sampleRate) overrides placeholder.
+        auto makePcm16MonoWav = [](std::uint32_t sampleRate, std::uint32_t frames) {
+            const std::uint32_t dataSize = frames * 2u;
+            const std::uint32_t riffSize = 36u + dataSize;
+            std::vector<char> buf(44u + dataSize, '\0');
+            auto put4 = [&](std::size_t off, const char* s) { std::memcpy(buf.data() + off, s, 4u); };
+            auto putU32 = [&](std::size_t off, std::uint32_t v) { std::memcpy(buf.data() + off, &v, 4u); };
+            auto putU16 = [&](std::size_t off, std::uint16_t v) { std::memcpy(buf.data() + off, &v, 2u); };
+            put4(0u, "RIFF");
+            putU32(4u, riffSize);
+            put4(8u, "WAVE");
+            put4(12u, "fmt ");
+            putU32(16u, 16u);
+            putU16(20u, 1u); // PCM
+            putU16(22u, 1u); // mono
+            putU32(24u, sampleRate);
+            putU32(28u, sampleRate * 2u);
+            putU16(32u, 2u); // blockAlign
+            putU16(34u, 16u); // bitsPerSample
+            put4(36u, "data");
+            putU32(40u, dataSize);
+            return buf;
+        };
+
+        pp::AudioCueRouter durRouter;
+        FR_REQUIRE(!durRouter.setWavStemDuration("pain_01", 0.0f));
+        FR_REQUIRE(!durRouter.setWavStemDuration("pain_01", -1.0f));
+        FR_REQUIRE(durRouter.registeredWavDurationCount() == 0u);
+
+        pp::Reader wavReader(makePcm16MonoWav(22050u, 11025u));
+        const pp::Wave sampleWave(wavReader);
+        FR_REQUIRE(std::fabs(pp::waveDurationSeconds(sampleWave) - 0.5f) < 1e-5f);
+        FR_REQUIRE(durRouter.registerWaveDuration("Pain_01.WAV", sampleWave));
+        FR_REQUIRE(durRouter.registeredWavDurationCount() == 1u);
+
+        pp::SoundIndex durIndex({"pain_01.wav"});
+        pp::FieldAudioCueEvent namedHurt{};
+        namedHurt.actorId = 1u;
+        namedHurt.soundGroup = pp::kPlayerSoundGroup;
+        namedHurt.soundName = "pain_01";
+        namedHurt.soundSlot = 11u;
+        const auto rec = durRouter.submitCue(namedHurt, &durIndex);
+        FR_REQUIRE(rec.voiceId != 0u);
+        FR_REQUIRE(durRouter.stats().wavDurationHits == 1u);
+        FR_REQUIRE(durRouter.isPlayerHurtVoicePlaying());
+        durRouter.advance(0.45);
+        FR_REQUIRE(durRouter.isPlayerHurtVoicePlaying());
+        durRouter.advance(0.10);
+        FR_REQUIRE(!durRouter.isPlayerHurtVoicePlaying());
+        FR_REQUIRE(durRouter.stats().activeVoiceCount == 0u);
+        durRouter.clearWavDurations();
+        FR_REQUIRE(durRouter.registeredWavDurationCount() == 0u);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

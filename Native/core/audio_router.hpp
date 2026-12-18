@@ -3,12 +3,14 @@
 #include "core/field_session.hpp"
 #include "core/geometry.hpp"
 #include "core/sound_refs.hpp"
+#include "core/wave.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,6 +61,14 @@ inline bool sameCStrOrNull(const char* a, const char* b) noexcept {
     return std::strcmp(a, b) == 0;
 }
 
+inline float waveDurationSeconds(const Wave& wave) noexcept {
+    if (wave.sampleRate == 0u || wave.sampleFrames == 0u) return 0.0f;
+    const double seconds =
+        static_cast<double>(wave.sampleFrames) / static_cast<double>(wave.sampleRate);
+    if (!std::isfinite(seconds) || seconds <= 0.0) return 0.0f;
+    return static_cast<float>(seconds);
+}
+
 struct AudioVoiceHandle {
     std::uint64_t id = 0u;
     ActorId actorId = kInvalidActorId;
@@ -85,6 +95,7 @@ struct AudioRouterStats {
     std::uint64_t weaponLoopCues = 0u;
     std::uint64_t voicesRetired = 0u;
     std::uint64_t wavResolutions = 0u;
+    std::uint64_t wavDurationHits = 0u;
     std::size_t activeVoiceCount = 0u;
     std::size_t activeLoopCount = 0u;
     bool playerHurtVoiceActive = false;
@@ -108,6 +119,44 @@ public:
 
     float defaultOneShotDurationSeconds() const noexcept {
         return defaultOneShotDurationSeconds_;
+    }
+
+    bool setWavStemDuration(std::string_view nameOrStem, float durationSeconds) {
+        if (!std::isfinite(durationSeconds) || durationSeconds <= 0.0f) return false;
+        std::string key = normalizeWavStem(nameOrStem);
+        if (key.empty()) return false;
+        wavStemDurations_[std::move(key)] = durationSeconds;
+        return true;
+    }
+
+    bool registerWaveDuration(std::string_view nameOrStem, const Wave& wave) {
+        return setWavStemDuration(nameOrStem, waveDurationSeconds(wave));
+    }
+
+    void clearWavDurations() noexcept {
+        wavStemDurations_.clear();
+    }
+
+    std::size_t registeredWavDurationCount() const noexcept {
+        return wavStemDurations_.size();
+    }
+
+    float lookupWavDuration(const char* soundName,
+                            const std::vector<std::size_t>& resolvedWavIndices,
+                            const SoundIndex* soundIndex) const noexcept {
+        if (soundName != nullptr && soundName[0] != '\0') {
+            const auto it = wavStemDurations_.find(normalizeWavStem(soundName));
+            if (it != wavStemDurations_.end()) return it->second;
+        }
+        if (soundIndex != nullptr) {
+            const auto& wavs = soundIndex->wavs();
+            for (const std::size_t idx : resolvedWavIndices) {
+                if (idx >= wavs.size()) continue;
+                const auto it = wavStemDurations_.find(wavs[idx].normalizedStem);
+                if (it != wavStemDurations_.end()) return it->second;
+            }
+        }
+        return 0.0f;
     }
 
     void reset() noexcept {
@@ -175,10 +224,18 @@ public:
         if (cue.soundGroup != nullptr) voice.soundGroup = cue.soundGroup;
         voice.soundSlot = cue.soundSlot;
         voice.looping = cue.looping;
-        const float duration =
-            (std::isfinite(durationOverrideSeconds) && durationOverrideSeconds > 0.0f)
-                ? durationOverrideSeconds
-                : defaultOneShotDurationSeconds_;
+        float duration = defaultOneShotDurationSeconds_;
+        if (!cue.looping) {
+            if (std::isfinite(durationOverrideSeconds) && durationOverrideSeconds > 0.0f) {
+                duration = durationOverrideSeconds;
+            } else {
+                const float wavDuration = lookupWavDuration(cue.soundName, wavIndices, soundIndex);
+                if (wavDuration > 0.0f) {
+                    duration = wavDuration;
+                    ++stats_.wavDurationHits;
+                }
+            }
+        }
         voice.remainingSeconds = cue.looping ? 0.0f : duration;
         voice.active = true;
         voice.resolvedWavIndices = wavIndices;
@@ -303,6 +360,7 @@ private:
     }
 
     std::vector<AudioVoiceHandle> voices_;
+    std::map<std::string, float> wavStemDurations_;
     std::uint64_t nextVoiceId_ = 1u;
     float defaultOneShotDurationSeconds_ = kAudioDefaultOneShotDurationPlaceholder;
     AudioRouterStats stats_{};
