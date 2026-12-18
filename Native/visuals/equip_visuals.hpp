@@ -1,0 +1,336 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "draw_batcher.hpp"
+#include "weather_sky.hpp"
+
+namespace pp::visuals {
+
+// ---------------------------------------------------------------------------
+// Equipment visual definitions (Equip.sss, 0x005F66C8: "exec Equip.sss") and
+// optics overlay asset bindings (binoculars, scope, night vision, thermal, TSU)
+// ---------------------------------------------------------------------------
+
+enum class OpticsOverlayKind : std::uint8_t {
+    None = 0,
+    Binoculars = 1,
+    WeaponScope = 2,
+    NightVision = 3,
+    ThermalOptics = 4,
+};
+
+inline constexpr const char* opticsOverlayKey(OpticsOverlayKind kind) noexcept {
+    switch (kind) {
+    case OpticsOverlayKind::None:
+        return "";
+    case OpticsOverlayKind::Binoculars:
+        return "Binoculars"; // 0x005F4A08 / 0x005F1698
+    case OpticsOverlayKind::WeaponScope:
+        return "Scope"; // 0x005F4A58 / 0x005F40EC
+    case OpticsOverlayKind::NightVision:
+        return "NightVisionBinocs"; // 0x005F1F80 / 0x005F4A38
+    case OpticsOverlayKind::ThermalOptics:
+        return "ThermalOptics"; // 0x005F4A28 / 0x005F4AB4
+    }
+    return "";
+}
+
+inline OpticsOverlayKind classifyOpticsOverlay(std::string_view nameOrCommand) noexcept {
+    const std::string low = detail::toLowerAscii(nameOrCommand);
+    if (low == "binoculars" || low == "usebinoculars" || low == "crosshair_binoculars") {
+        return OpticsOverlayKind::Binoculars;
+    }
+    if (low == "weaponscope" || low == "scope" || low == "usescope" || low == "normal_scope" ||
+        low == "crosshair_scope") {
+        return OpticsOverlayKind::WeaponScope;
+    }
+    if (low == "nightvision" || low == "nightvisionbinocs" || low == "night_vision" ||
+        low == "usenightvision" || low == "sdenightvision") {
+        return OpticsOverlayKind::NightVision;
+    }
+    if (low == "thermaloptics" || low == "thermal_optics" || low == "thermal" ||
+        low == "usethermal") {
+        return OpticsOverlayKind::ThermalOptics;
+    }
+    return OpticsOverlayKind::None;
+}
+
+struct EquipVisualSpec {
+    std::string objectName;
+    std::string displayName;
+    std::string ssmSource;
+    std::string ssmClass;
+    std::string ssmName;
+    float ssmScale = 1.0f;
+    float range = 0.0f;
+    float stun = 0.0f;
+    float ammo = 0.0f;
+    std::int32_t price = 0;
+    std::int32_t baseEpisode = 0;
+    std::int32_t subEpisode = 0;
+    OpticsOverlayKind opticsKind = OpticsOverlayKind::None;
+};
+
+struct EquipVisualTable {
+    std::vector<EquipVisualSpec> entries;
+
+    const EquipVisualSpec* findByObjectName(std::string_view objectName) const noexcept {
+        const std::string want = detail::toLowerAscii(objectName);
+        for (const auto& e : entries) {
+            if (detail::toLowerAscii(e.objectName) == want) {
+                return &e;
+            }
+        }
+        return nullptr;
+    }
+
+    const EquipVisualSpec* findBySsmName(std::string_view ssmName) const noexcept {
+        const std::string want = detail::toLowerAscii(ssmName);
+        for (const auto& e : entries) {
+            if (!e.ssmName.empty() && detail::toLowerAscii(e.ssmName) == want) {
+                return &e;
+            }
+        }
+        return nullptr;
+    }
+};
+
+inline EquipVisualTable parseEquipVisualSss(std::string_view text) {
+    EquipVisualTable table{};
+    const auto doc = pp::sss::parse(text);
+
+    for (const auto& obj : doc.objects()) {
+        std::string_view baseView;
+        EquipVisualSpec spec{};
+        spec.objectName = detail::stripInheritanceBase(obj.name, &baseView);
+        if (spec.objectName.empty()) {
+            continue;
+        }
+        for (const auto& field : obj.fields) {
+            const std::string key = detail::toLowerAscii(field.key);
+            if (key == "name") {
+                spec.displayName = detail::valueToString(field.value);
+            } else if (key == "ssmsource") {
+                spec.ssmSource = detail::valueToString(field.value);
+            } else if (key == "ssmclass") {
+                spec.ssmClass = detail::valueToString(field.value);
+            } else if (key == "ssmname") {
+                spec.ssmName = detail::valueToString(field.value);
+            } else if (key == "ssmscale") {
+                spec.ssmScale = static_cast<float>(detail::valueToDouble(field.value, spec.ssmScale));
+            } else if (key == "range") {
+                spec.range = static_cast<float>(detail::valueToDouble(field.value, spec.range));
+            } else if (key == "stun") {
+                spec.stun = static_cast<float>(detail::valueToDouble(field.value, spec.stun));
+            } else if (key == "ammo") {
+                spec.ammo = static_cast<float>(detail::valueToDouble(field.value, spec.ammo));
+            } else if (key == "price") {
+                spec.price = detail::valueToInt32(field.value, spec.price);
+            } else if (key == "baseepisode") {
+                spec.baseEpisode = detail::valueToInt32(field.value, spec.baseEpisode);
+            } else if (key == "subepisode") {
+                spec.subEpisode = detail::valueToInt32(field.value, spec.subEpisode);
+            }
+        }
+        spec.opticsKind = classifyOpticsOverlay(spec.objectName);
+        if (spec.opticsKind == OpticsOverlayKind::None && !spec.ssmName.empty()) {
+            spec.opticsKind = classifyOpticsOverlay(spec.ssmName);
+        }
+        table.entries.push_back(std::move(spec));
+    }
+    return table;
+}
+
+// ---------------------------------------------------------------------------
+// Verified corpus STX/SSM bindings for all 9 stock Equip.sss items
+// ---------------------------------------------------------------------------
+
+inline constexpr std::array<std::string_view, 9> kStockTsuTextureStems{
+    "tsu",
+    "tsu_beam",
+    "tsu_blip_dino",
+    "tsu_blip_goal",
+    "tsu_blip_item",
+    "tsu_blip_player",
+    "tsu_compass",
+    "tsu_key",
+    "tsu_map",
+};
+
+struct EquipAssetBinding {
+    std::string_view objectName;
+    std::string_view ssmName;
+    std::string_view worldModelStem;
+    std::string_view viewmodelStem;
+    std::string_view overlayModelStem;
+    std::string_view beamModelStem;
+    std::string_view iconTextureStem;
+    std::string_view overlayTextureStem;
+    std::string_view overlayMaterialStem;
+    OpticsOverlayKind opticsKind = OpticsOverlayKind::None;
+    float defaultSsmScale = 1.0f;
+};
+
+inline constexpr std::array<EquipAssetBinding, 9> kStockEquipAssetBindings{{
+    // CallBox: world/viewmodel + holographic call_box_beam.SSM
+    {"CallBox", "Callbox", "call_box", "v_call_box", "", "call_box_beam", "call_box", "", "no_fog",
+     OpticsOverlayKind::None, 1.15f},
+    // Binoculars: crosshair_binoculars.SSM (0x005F1BA4)
+    {"Binoculars", "Binoculars", "binoculars", "", "crosshair_binoculars", "", "binoculars", "",
+     "crosshair", OpticsOverlayKind::Binoculars, 3.0f},
+    // WeaponScope: crosshair_scope.SSM (0x005F1B74)
+    {"WeaponScope", "Scope", "scope", "", "crosshair_scope", "", "scope", "", "crosshair",
+     OpticsOverlayKind::WeaponScope, 2.5f},
+    // DinoBait: world/viewmodel
+    {"DinoBait", "Bait", "dino_bait", "v_dino_bait", "", "", "dino_bait", "", "",
+     OpticsOverlayKind::None, 1.1f},
+    // Nightvision: night_vision.ssm / 0178-night_vision.stx
+    {"Nightvision", "NightVisionBinocs", "night_vision", "", "", "", "night_vision", "",
+     "crosshair_add", OpticsOverlayKind::NightVision, 3.0f},
+    // StasisMine: world/viewmodel
+    {"StasisMine", "StasisMine", "stasis_mine", "v_stasis_mine", "", "", "stasis_mine", "", "",
+     OpticsOverlayKind::None, 1.65f},
+    // ThermalOptics: 0183-thermal_optics.stx + 0140-thermal.stx overlay LUT/ramp
+    {"ThermalOptics", "ThermalOptics", "", "", "", "", "thermal_optics", "thermal",
+     "crosshair_multiply", OpticsOverlayKind::ThermalOptics, 3.0f},
+    // MappingDevice (TSU): world/viewmodel + tsu_hologram / tsu_map / tsu_blip + tsu.sss
+    {"MappingDevice", "TSU", "tsu", "v_tsu", "tsu_map", "tsu_hologram", "tsu", "tsu_map", "tsu",
+     OpticsOverlayKind::None, 1.0f},
+    // CoverScent: no dedicated corpus STX/SSM extracted in stock verify set
+    {"CoverScent", "CoverScent", "", "", "", "", "", "", "", OpticsOverlayKind::None, 1.8f},
+}};
+
+inline const EquipAssetBinding* resolveEquipAssetBinding(std::string_view nameOrSsmName) noexcept {
+    const std::string low = detail::toLowerAscii(nameOrSsmName);
+    if (low.empty()) {
+        return nullptr;
+    }
+    for (const auto& b : kStockEquipAssetBindings) {
+        if (detail::toLowerAscii(b.objectName) == low || detail::toLowerAscii(b.ssmName) == low) {
+            return &b;
+        }
+    }
+    // Common alias matching (e.g. viewmodel/script stems).
+    if (low == "call_box" || low == "v_call_box") return &kStockEquipAssetBindings[0];
+    if (low == "usebinoculars" || low == "crosshair_binoculars") return &kStockEquipAssetBindings[1];
+    if (low == "usescope" || low == "crosshair_scope" || low == "normal_scope") {
+        return &kStockEquipAssetBindings[2];
+    }
+    if (low == "dino_bait" || low == "v_dino_bait") return &kStockEquipAssetBindings[3];
+    if (low == "night_vision" || low == "usenightvision" || low == "sdenightvision") {
+        return &kStockEquipAssetBindings[4];
+    }
+    if (low == "stasis_mine" || low == "v_stasis_mine") return &kStockEquipAssetBindings[5];
+    if (low == "thermal_optics" || low == "usethermal" || low == "thermal") {
+        return &kStockEquipAssetBindings[6];
+    }
+    if (low == "v_tsu" || low == "tsu_map" || low == "tsu_hologram") {
+        return &kStockEquipAssetBindings[7];
+    }
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Optics overlay draw descriptors & batcher helpers
+// ---------------------------------------------------------------------------
+
+struct OpticsOverlayDrawDesc {
+    OpticsOverlayKind kind = OpticsOverlayKind::None;
+    bool active = false;
+    std::string_view overlayModelStem;
+    std::string_view overlayTextureStem;
+    std::string_view materialStem;
+    std::array<std::uint8_t, 3> tintRgb{255, 255, 255};
+    float opacity01 = 1.0f;
+    bool disablesFog = true;
+};
+
+inline OpticsOverlayDrawDesc buildOpticsOverlayDraw(OpticsOverlayKind kind,
+                                                    float intensity01 = 1.0f) noexcept {
+    OpticsOverlayDrawDesc desc{};
+    desc.kind = kind;
+    const float clamped = std::clamp(intensity01, 0.0f, 1.0f);
+    if (kind == OpticsOverlayKind::None || clamped <= 0.0f) {
+        return desc;
+    }
+    desc.active = true;
+    desc.opacity01 = clamped;
+    desc.disablesFog = true;
+    switch (kind) {
+    case OpticsOverlayKind::Binoculars:
+        desc.overlayModelStem = "crosshair_binoculars";
+        desc.materialStem = "crosshair";
+        desc.tintRgb = {255, 255, 255};
+        break;
+    case OpticsOverlayKind::WeaponScope:
+        desc.overlayModelStem = "crosshair_scope";
+        desc.materialStem = "crosshair";
+        desc.tintRgb = {255, 255, 255};
+        break;
+    case OpticsOverlayKind::NightVision:
+        // PLACEHOLDER: pending original binary parity (exact NV green tint & gain curve)
+        desc.materialStem = "crosshair_add";
+        desc.tintRgb = {64, 255, 96};
+        break;
+    case OpticsOverlayKind::ThermalOptics:
+        // PLACEHOLDER: pending original binary parity (exact thermal tint & ramp weighting)
+        desc.overlayTextureStem = "thermal";
+        desc.materialStem = "crosshair_multiply";
+        desc.tintRgb = {255, 160, 64};
+        break;
+    case OpticsOverlayKind::None:
+        desc.active = false;
+        break;
+    }
+    return desc;
+}
+
+// Submits an equipment world/beam draw pair into RenderDrawBatcher:
+// - World model uses material "bark" (opaque) or "tsu" when MappingDevice.
+// - Beam/hologram model (call_box_beam / tsu_hologram) routes into WorldAlphaBlend
+//   with "no_fog" so holographic beams remain crisp through storm fog.
+inline std::size_t submitEquipVisual(RenderDrawBatcher& batcher,
+                                     const VisualMaterialCache& cache,
+                                     const EquipAssetBinding& binding,
+                                     bool includeBeam,
+                                     float cameraDistance,
+                                     std::uint32_t& nextMeshId) {
+    std::size_t submitted = 0u;
+    if (!binding.worldModelStem.empty()) {
+        const std::string_view worldMat =
+            (binding.objectName == "MappingDevice") ? "tsu" : "bark";
+        batcher.submitAuto(cache, worldMat, nextMeshId++, 500u, cameraDistance);
+        ++submitted;
+    }
+    if (includeBeam && !binding.beamModelStem.empty()) {
+        batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog", nextMeshId++, 501u,
+                       cameraDistance);
+        ++submitted;
+    }
+    return submitted;
+}
+
+// Submits an active optics overlay into VisualDrawPass::Overlay.
+inline bool submitOpticsOverlay(RenderDrawBatcher& batcher,
+                                const VisualMaterialCache& cache,
+                                OpticsOverlayKind kind,
+                                float intensity01,
+                                std::uint32_t& nextMeshId) {
+    const OpticsOverlayDrawDesc desc = buildOpticsOverlayDraw(kind, intensity01);
+    if (!desc.active) {
+        return false;
+    }
+    batcher.submit(VisualDrawPass::Overlay, cache, desc.materialStem, nextMeshId++, 510u, 0.0f);
+    return true;
+}
+
+} // namespace pp::visuals

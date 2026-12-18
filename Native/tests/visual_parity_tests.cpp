@@ -2,6 +2,7 @@
 #include "core/stock_fog.hpp"
 #include "core/zone.hpp"
 #include "visuals/draw_batcher.hpp"
+#include "visuals/equip_visuals.hpp"
 #include "visuals/impact_fx.hpp"
 #include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
@@ -4276,6 +4277,219 @@ void testCorpusMuzzleFlashAndRailTrailAssets(const std::filesystem::path& textur
     check(sub.stats.totalItems == 2u, "corpus muzzle flash + rail trail batch submits 2 items");
 }
 
+void testEquipVisualsSynthetic() {
+    using namespace pp::visuals;
+
+    const char* kEquipSss =
+        "object CallBox\n"
+        "{\n"
+        "    set Name \"Call Box\"\n"
+        "    set Price 2500\n"
+        "    set Range 100\n"
+        "    set Stun 100\n"
+        "    set Ammo 100\n"
+        "    set BaseEpisode 1\n"
+        "    set SubEpisode 1\n"
+        "    set SSMSource \"ModelFiles\"\n"
+        "    set SSMClass \"Equipment\"\n"
+        "    set SSMName \"Callbox\"\n"
+        "    set SSMScale 1.15\n"
+        "}\n"
+        "object Binoculars\n"
+        "{\n"
+        "    set Name \"Binoculars\"\n"
+        "    set SSMName \"Binoculars\"\n"
+        "    set SSMScale 3.0\n"
+        "}\n"
+        "object WeaponScope\n"
+        "{\n"
+        "    set Name \"Weapon Scope\"\n"
+        "    set SSMName \"Scope\"\n"
+        "    set SSMScale 2.5\n"
+        "}\n"
+        "object Nightvision\n"
+        "{\n"
+        "    set Name \"Nightvision\"\n"
+        "    set SSMName \"NightVisionBinocs\"\n"
+        "    set SSMScale 3.0\n"
+        "}\n"
+        "object ThermalOptics\n"
+        "{\n"
+        "    set Name \"Thermal Optics\"\n"
+        "    set SSMName \"ThermalOptics\"\n"
+        "    set SSMScale 3.0\n"
+        "}\n"
+        "object MappingDevice\n"
+        "{\n"
+        "    set Name \"Mapping Device\"\n"
+        "    set SSMName \"TSU\"\n"
+        "    set SSMScale 1.0\n"
+        "}\n";
+
+    const EquipVisualTable table = parseEquipVisualSss(kEquipSss);
+    check(table.entries.size() == 6u, "parseEquipVisualSss parses 6 synthetic equipment objects");
+
+    const EquipVisualSpec* callbox = table.findByObjectName("callbox");
+    check(callbox != nullptr && callbox->ssmName == "Callbox" &&
+              approx(callbox->ssmScale, 1.15f) && callbox->price == 2500 &&
+              callbox->baseEpisode == 1 && callbox->subEpisode == 1,
+          "CallBox fields parsed case-insensitively");
+
+    const EquipVisualSpec* nv = table.findBySsmName("nightvisionbinocs");
+    check(nv != nullptr && nv->objectName == "Nightvision" &&
+              nv->opticsKind == OpticsOverlayKind::NightVision,
+          "findBySsmName matches NightVisionBinocs and classifies NightVision optics");
+
+    check(classifyOpticsOverlay("usebinoculars") == OpticsOverlayKind::Binoculars,
+          "usebinoculars classifies to Binoculars");
+    check(classifyOpticsOverlay("usescope") == OpticsOverlayKind::WeaponScope,
+          "usescope classifies to WeaponScope");
+    check(classifyOpticsOverlay("usenightvision") == OpticsOverlayKind::NightVision,
+          "usenightvision classifies to NightVision");
+    check(classifyOpticsOverlay("usethermal") == OpticsOverlayKind::ThermalOptics,
+          "usethermal classifies to ThermalOptics");
+    check(classifyOpticsOverlay("CallBox") == OpticsOverlayKind::None,
+          "CallBox does not classify as optics overlay");
+    check(std::string_view(opticsOverlayKey(OpticsOverlayKind::NightVision)) ==
+              "NightVisionBinocs",
+          "opticsOverlayKey returns exe string NightVisionBinocs");
+
+    const EquipAssetBinding* callboxBind = resolveEquipAssetBinding("v_call_box");
+    check(callboxBind != nullptr && callboxBind->beamModelStem == "call_box_beam" &&
+              callboxBind->overlayMaterialStem == "no_fog",
+          "resolveEquipAssetBinding maps v_call_box to call_box_beam with no_fog");
+
+    const EquipAssetBinding* thermalBind = resolveEquipAssetBinding("thermal");
+    check(thermalBind != nullptr && thermalBind->overlayTextureStem == "thermal" &&
+              thermalBind->iconTextureStem == "thermal_optics",
+          "resolveEquipAssetBinding maps thermal alias to thermal LUT and icon");
+
+    const EquipAssetBinding* tsuBind = resolveEquipAssetBinding("TSU");
+    check(tsuBind != nullptr && tsuBind->overlayModelStem == "tsu_map" &&
+              tsuBind->beamModelStem == "tsu_hologram" && tsuBind->overlayMaterialStem == "tsu",
+          "resolveEquipAssetBinding maps TSU to map/hologram and tsu material");
+
+    check(resolveEquipAssetBinding("UnknownGadget") == nullptr,
+          "resolveEquipAssetBinding returns null for unknown equipment");
+
+    const OpticsOverlayDrawDesc scopeDraw =
+        buildOpticsOverlayDraw(OpticsOverlayKind::WeaponScope, 0.8f);
+    check(scopeDraw.active && scopeDraw.overlayModelStem == "crosshair_scope" &&
+              scopeDraw.materialStem == "crosshair" && approx(scopeDraw.opacity01, 0.8f) &&
+              scopeDraw.disablesFog,
+          "WeaponScope overlay descriptor uses crosshair_scope and disables fog");
+
+    const OpticsOverlayDrawDesc disabledDraw =
+        buildOpticsOverlayDraw(OpticsOverlayKind::ThermalOptics, 0.0f);
+    check(!disabledDraw.active, "optics overlay inactive at zero intensity");
+
+    VisualMaterialCache cache{};
+    VisualMaterialTags barkTags{};
+    barkTags.fogEnabled = true;
+    cache.setFromTags("bark", barkTags);
+    VisualMaterialTags noFogTags{};
+    noFogTags.alphaBlend = true;
+    noFogTags.fogEnabled = false;
+    cache.setFromTags("no_fog", noFogTags);
+    VisualMaterialTags crosshairTags{};
+    crosshairTags.alphaBlend = true;
+    crosshairTags.zTest = false;
+    crosshairTags.zWrite = false;
+    crosshairTags.fogEnabled = false;
+    cache.setFromTags("crosshair", crosshairTags);
+    VisualMaterialTags tsuTags = crosshairTags;
+    cache.setFromTags("tsu", tsuTags);
+
+    RenderDrawBatcher batch{};
+    std::uint32_t nextId = 1u;
+    const std::size_t nCall = submitEquipVisual(batch, cache, *callboxBind, true, 6.0f, nextId);
+    check(nCall == 2u, "submitEquipVisual emits world model + call_box_beam");
+    check(batch.items[0].pass == VisualDrawPass::WorldOpaque,
+          "CallBox world model routes to WorldOpaque");
+    check(batch.items[1].pass == VisualDrawPass::WorldAlphaBlend &&
+              batch.items[1].materialStem == "no_fog" && !batch.items[1].fogEnabled,
+          "call_box_beam routes to WorldAlphaBlend with no_fog");
+
+    check(submitOpticsOverlay(batch, cache, OpticsOverlayKind::Binoculars, 1.0f, nextId),
+          "submitOpticsOverlay accepts active Binoculars overlay");
+    check(batch.items[2].pass == VisualDrawPass::Overlay &&
+              batch.items[2].materialStem == "crosshair" && !batch.items[2].fogEnabled,
+          "Binoculars overlay routes to Overlay pass without fog");
+    check(!submitOpticsOverlay(batch, cache, OpticsOverlayKind::None, 1.0f, nextId),
+          "submitOpticsOverlay rejects None");
+}
+
+void testCorpusEquipVisuals(const std::filesystem::path& sssRoot,
+                            const std::filesystem::path& textureRoot,
+                            const std::filesystem::path& modelRoot) {
+    using namespace pp::visuals;
+
+    const std::string text = readTextFile(sssRoot / "Equip.sss");
+    if (text.empty()) {
+        check(false, "corpus Equip.sss unreadable");
+        return;
+    }
+    const EquipVisualTable table = parseEquipVisualSss(text);
+    check(table.entries.size() == 9u, "corpus Equip.sss contains all 9 equipment objects");
+
+    for (const auto& binding : kStockEquipAssetBindings) {
+        const EquipVisualSpec* spec = table.findByObjectName(binding.objectName);
+        check(spec != nullptr, "corpus Equip.sss contains bound equipment object");
+        if (spec) {
+            check(spec->ssmName == binding.ssmName,
+                  "corpus Equip.sss SSMName matches stock asset binding");
+            check(approx(spec->ssmScale, binding.defaultSsmScale, 1e-3f),
+                  "corpus Equip.sss SSMScale matches stock asset binding");
+        }
+    }
+
+    auto hasModelStem = [&](std::string_view want) -> bool {
+        if (want.empty()) return true;
+        const std::string lowWant = detail::toLowerAscii(want);
+        for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+            if (!entry.is_regular_file()) continue;
+            if (detail::toLowerAscii(entry.path().stem().string()) == lowWant) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto hasTextureStem = [&](std::string_view want) -> bool {
+        if (want.empty()) return true;
+        const std::string lowWant = detail::toLowerAscii(want);
+        const std::string suffix = "-" + lowWant;
+        for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string stem = detail::toLowerAscii(entry.path().stem().string());
+            if (stem == lowWant ||
+                (stem.size() >= suffix.size() &&
+                 stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (const auto& binding : kStockEquipAssetBindings) {
+        check(hasModelStem(binding.worldModelStem), "corpus equip world SSM present");
+        check(hasModelStem(binding.viewmodelStem), "corpus equip viewmodel SSM present");
+        check(hasModelStem(binding.overlayModelStem), "corpus equip overlay SSM present");
+        check(hasModelStem(binding.beamModelStem), "corpus equip beam/hologram SSM present");
+        check(hasTextureStem(binding.iconTextureStem), "corpus equip icon STX present");
+        check(hasTextureStem(binding.overlayTextureStem), "corpus equip overlay STX present");
+    }
+
+    std::size_t matchedTsu = 0u;
+    for (std::string_view stem : kStockTsuTextureStems) {
+        if (hasTextureStem(stem)) {
+            ++matchedTsu;
+        }
+    }
+    check(matchedTsu == kStockTsuTextureStems.size(),
+          "all 9 stock TSU STX textures present in corpus");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4321,6 +4535,7 @@ int main(int argc, char** argv) {
         }
         if (!textureRoot.empty() && !modelRoot.empty() && !sssRoot.empty()) {
             testCorpusMuzzleFlashAndRailTrailAssets(textureRoot, modelRoot, sssRoot);
+            testCorpusEquipVisuals(sssRoot, textureRoot, modelRoot);
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
@@ -4347,6 +4562,7 @@ int main(int argc, char** argv) {
         testProjectilesImpactFxSynthetic();
         testFootprintAndTransientFxQueueSynthetic();
         testMuzzleFlashAndRailTrailSynthetic();
+        testEquipVisualsSynthetic();
     }
 
     if (g_failures != 0) {
