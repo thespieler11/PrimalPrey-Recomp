@@ -2302,6 +2302,49 @@ void testFlyWindowPumpFlyMessages() {
         PP_REQUIRE(dispatched[0] == 1 && dispatched[1] == 2);
     }
 }
+
+void testFlyWindowShouldFlushFrameCleanup() {
+    using pp::detail::FlyPresentAction;
+    using pp::detail::shouldFlushFrameCleanup;
+
+    // Normal: only a completed, still-valid S_OK + Continue Present skips Flush.
+    PP_REQUIRE(!shouldFlushFrameCleanup(true, true, S_OK, FlyPresentAction::Continue));
+
+    // Non-S_OK success status codes still flush conservatively.
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, S_FALSE, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, DXGI_STATUS_CLIPPED, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, true, DXGI_STATUS_MODE_CHANGED, FlyPresentAction::Continue));
+
+    // Failure: incomplete Present (early exit/exception) or failed HRESULT/action flushes.
+    PP_REQUIRE(shouldFlushFrameCleanup(false, true, S_OK, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(false, true, E_FAIL, FlyPresentAction::Fail));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, true, DXGI_ERROR_DEVICE_REMOVED, FlyPresentAction::Fail));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, true, DXGI_ERROR_DEVICE_RESET, FlyPresentAction::Fail));
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, E_FAIL, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, S_OK, FlyPresentAction::Fail));
+
+    // Occlusion: DXGI_STATUS_OCCLUDED and any occlusion-related action flush.
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, true, DXGI_STATUS_OCCLUDED, FlyPresentAction::EnterOccluded));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, true, DXGI_STATUS_OCCLUDED, FlyPresentAction::StayOccluded));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, true, DXGI_STATUS_OCCLUDED, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, S_OK, FlyPresentAction::EnterOccluded));
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, S_OK, FlyPresentAction::StayOccluded));
+    PP_REQUIRE(shouldFlushFrameCleanup(true, true, S_OK, FlyPresentAction::RecoverAndResetClock));
+
+    // Invalidation: invalidated frame always flushes, even after S_OK + Continue.
+    PP_REQUIRE(shouldFlushFrameCleanup(true, false, S_OK, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(false, false, S_OK, FlyPresentAction::Continue));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, false, DXGI_STATUS_OCCLUDED, FlyPresentAction::EnterOccluded));
+    PP_REQUIRE(shouldFlushFrameCleanup(
+        true, false, DXGI_ERROR_DEVICE_REMOVED, FlyPresentAction::Fail));
+}
 #endif
 
 } // namespace
@@ -2326,6 +2369,7 @@ int main() {
         testFlyWindowFrameComLifetimeAndPresentPolicy();
         testFlyWindowOcclusionAndPresentClassification();
         testFlyWindowPumpFlyMessages();
+        testFlyWindowShouldFlushFrameCleanup();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;

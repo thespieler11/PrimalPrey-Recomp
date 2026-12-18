@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Alternating Targets, Cleanup Policy & Deferred `WM_CLOSE` During Active Frame Refs (`2437`–`2439`): `x64` Build (`2437`), CTest (`2438`, `64/64` `-E installed_assets`, WARP `32/32` + CPU `1/1`), Hardware `boundary_render_synthetic` (`2439`, `1/1`, `32/32` + CPU `1/1`, locks released) (GENERIC RENDERER ONLY; NO LIVE WINDOW, CAPTURES, FPS, OR PARITY CLAIM; usage `93%`)
+- **Code & Scope:** Generic renderer only—alternating targets, cleanup policy, and deferred `WM_CLOSE` during active frame refs (normal `Present` already skipped `Flush` before changes); no new programs, game data, or other edits.
+- **Verified by Dispatcher (`x64 Release`, locks released, `installed_assets` excluded):** `Run.ps1 -Arch x64 -Action build -Num 2437` (`exit 0`), `test` `2438` (`64/64`, WARP `32/32` + CPU `1/1`), and `PP_TEST_HARDWARE=1` `test` `2439` `-Only boundary_render_synthetic` (`1/1`, hardware `32/32` + CPU `1/1`).
+- **Limits / Not Verified:** Generic renderer only; no live window, captures, FPS, or parity claim; usage `93%`.
+
 ## 2026-12-18 Allocation Failure Rollback/Retry & Missing/Restored Same-Path Synthetic Regression (`2432`–`2436`): `x64` Build (`2432`), CTest (`2433`, `64/64` `-E installed_assets`, WARP `31/31` + CPU `1/1`), Hardware `boundary_render_synthetic` (`2434`, `1/1`, `31/31` + CPU `1/1`), `Win32` Build (`2435`) & CTest (`2436`, `62/62` `-E installed_assets`, all locks released) (GENERIC SYNTHETIC RENDERER ONLY; NO LIVE OR PARITY CLAIM; usage `93%`)
 - **Code & Scope:** Generic synthetic renderer only—synthetic allocation failure rollback and retry on both architectures (`x64`, `Win32`), plus missing texture and restored same-path regression on `x64`; no new programs, game data, or other edits.
 - **Verified by Dispatcher (`Release`, all locks released, `installed_assets` excluded):** `Run.ps1 -Arch x64 -Action build -Num 2432` (`exit 0`), `test` `2433` (`64/64`, WARP `31/31` + CPU `1/1`), `PP_TEST_HARDWARE=1` `test` `2434` `-Only boundary_render_synthetic` (`1/1`, hardware `31/31` + CPU `1/1`), and `Win32` `build` `2435` / `test` `2436` (`62/62`).

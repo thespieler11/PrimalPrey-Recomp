@@ -245,6 +245,16 @@ enum class FlyPresentAction : std::uint8_t {
     Fail = 4,
 };
 
+inline bool shouldFlushFrameCleanup(bool presentCompleted,
+                                    bool frameStillValid,
+                                    HRESULT presentHr,
+                                    FlyPresentAction presentAction) noexcept {
+    return !presentCompleted ||
+           !frameStillValid ||
+           presentHr != S_OK ||
+           presentAction != FlyPresentAction::Continue;
+}
+
 struct FlyOcclusionTracker {
     static constexpr std::uint32_t kDefaultPollIntervalMs = 50u;
 
@@ -749,7 +759,8 @@ public:
         };
 
         auto isHostAlive = [&]() noexcept {
-            return !quitRequested_ && hwnd_ != nullptr && swapChain_ && backBufferRtv_;
+            return !quitRequested_ && hwnd_ != nullptr && context_ != nullptr &&
+                   swapChain_ && backBufferRtv_;
         };
 
         auto waitForMessageOrTimeout = [&](DWORD timeoutMs) noexcept {
@@ -834,12 +845,18 @@ public:
             } else if (frameSafety == FlyFrameSafetyAction::LostCaptureAndDisengage) {
                 clearInputAndDisengage();
             }
+            if (!isHostAlive()) {
+                break;
+            }
 
             if (occlusion_.occluded) {
                 // While DXGI reports DXGI_STATUS_OCCLUDED, skip scene updates and rendering,
                 // keep cursor/input disengaged, and poll Present(0, DXGI_PRESENT_TEST) on a
                 // message-aware throttled interval until visible again.
                 clearInputAndDisengage();
+                if (!isHostAlive()) {
+                    break;
+                }
                 lastTick = Clock::now();
 
                 const FlyOccludedStep step = occlusion_.evaluateStep(steadyNowMs());
@@ -848,37 +865,42 @@ public:
                     continue;
                 }
 
-                FlyComRef<IDXGISwapChain> probeSwapChain =
-                    FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
-                FlyComRef<ID3D11RenderTargetView> probeRtv =
-                    FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
-                if (!canPresentFrame(quitRequested_,
-                                     hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
-                                     swapChain_.get(),
-                                     probeSwapChain.get(),
-                                     backBufferRtv_.get(),
-                                     probeRtv.get())) {
+                HRESULT testHr = S_OK;
+                bool probeStillValid = false;
+                {
+                    FrameRefScope probeRefScope{activeFrameRefDepth_};
+                    FlyComRef<IDXGISwapChain> probeSwapChain =
+                        FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
+                    FlyComRef<ID3D11RenderTargetView> probeRtv =
+                        FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
+                    if (!canPresentFrame(quitRequested_,
+                                         hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                                         swapChain_.get(),
+                                         probeSwapChain.get(),
+                                         backBufferRtv_.get(),
+                                         probeRtv.get())) {
+                        probeRtv.reset();
+                        if (context_) {
+                            context_->Flush();
+                        }
+                        probeSwapChain.reset();
+                        break;
+                    }
+
+                    testHr = probeSwapChain->Present(0u, DXGI_PRESENT_TEST);
+                    probeStillValid = canPresentFrame(
+                        quitRequested_,
+                        hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                        swapChain_.get(),
+                        probeSwapChain.get(),
+                        backBufferRtv_.get(),
+                        probeRtv.get());
                     probeRtv.reset();
-                    if (context_) {
+                    if (!probeStillValid && context_) {
                         context_->Flush();
                     }
                     probeSwapChain.reset();
-                    break;
                 }
-
-                const HRESULT testHr = probeSwapChain->Present(0u, DXGI_PRESENT_TEST);
-                const bool probeStillValid = canPresentFrame(
-                    quitRequested_,
-                    hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
-                    swapChain_.get(),
-                    probeSwapChain.get(),
-                    backBufferRtv_.get(),
-                    probeRtv.get());
-                probeRtv.reset();
-                if (!probeStillValid && context_) {
-                    context_->Flush();
-                }
-                probeSwapChain.reset();
 
                 if (!probeStillValid) {
                     break;
@@ -910,11 +932,50 @@ public:
 
             // Hold local COM references through callback and Present so synchronous close/destroy
             // during callback cannot release borrowed swapchain/RTV pointers out from under us.
+            // Track active frame-ref depth so reentrant WM_CLOSE defers swapchain release and
+            // DestroyWindow until local refs are released and host teardown runs.
+            FrameRefScope frameRefScope{activeFrameRefDepth_};
             FlyComRef<IDXGISwapChain> frameSwapChain =
                 FlyComRef<IDXGISwapChain>::acquire(swapChain_.get());
             FlyComRef<ID3D11RenderTargetView> frameRtv =
                 FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv_.get());
             if (!frameSwapChain || !frameRtv) {
+                break;
+            }
+
+            auto isFrameStillValid = [&]() noexcept {
+                return canPresentFrame(quitRequested_,
+                                       hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
+                                       swapChain_.get(),
+                                       frameSwapChain.get(),
+                                       backBufferRtv_.get(),
+                                       frameRtv.get());
+            };
+
+            auto releaseFrameRefs = [&](bool flushContext) noexcept {
+                if (context_) {
+                    context_->OMSetRenderTargets(0u, nullptr, nullptr);
+                }
+                const bool needFlush = flushContext || !isFrameStillValid();
+                frameRtv.reset();
+                if (needFlush && context_) {
+                    context_->Flush();
+                }
+                frameSwapChain.reset();
+            };
+            // Always unbind OM and release local COM refs in order (RTV before swapchain) on
+            // scope exit. Flush the immediate context on exceptions, early exits, occlusion
+            // transitions, or teardown/invalidation, but avoid a redundant Flush after a
+            // successful ordinary Present while the host swapchain/RTV remain valid.
+            struct FrameCleanupGuard {
+                decltype(releaseFrameRefs)& cleanup;
+                bool flushContext = true;
+                ~FrameCleanupGuard() noexcept {
+                    cleanup(flushContext);
+                }
+            } frameCleanup{releaseFrameRefs, true};
+
+            if (!isFrameStillValid()) {
                 break;
             }
 
@@ -928,37 +989,6 @@ public:
             viewport.MinDepth = 0.f;
             viewport.MaxDepth = 1.f;
             context_->RSSetViewports(1u, &viewport);
-
-            auto releaseFrameRefs = [&]() noexcept {
-                if (context_) {
-                    context_->OMSetRenderTargets(0u, nullptr, nullptr);
-                }
-                frameRtv.reset();
-                if (context_) {
-                    context_->Flush();
-                }
-                frameSwapChain.reset();
-            };
-            // Ensure early exits, occlusion transitions, and callback exceptions unbind OM
-            // and release local COM refs in order (RTV before swapchain).
-            struct FrameCleanupGuard {
-                decltype(releaseFrameRefs)& cleanup;
-                bool active = true;
-                ~FrameCleanupGuard() noexcept {
-                    if (active) {
-                        cleanup();
-                    }
-                }
-            } frameCleanup{releaseFrameRefs, true};
-
-            auto isFrameStillValid = [&]() noexcept {
-                return canPresentFrame(quitRequested_,
-                                       hwnd_ != nullptr && IsWindow(hwnd_) != FALSE,
-                                       swapChain_.get(),
-                                       frameSwapChain.get(),
-                                       backBufferRtv_.get(),
-                                       frameRtv.get());
-            };
 
             callback(static_cast<const FlyPose&>(pose), rtv);
 
@@ -989,7 +1019,8 @@ public:
                 exitCode = 1;
                 break;
             }
-            frameCleanup.active = false;
+            frameCleanup.flushContext = shouldFlushFrameCleanup(
+                true, isFrameStillValid(), presentHr, presentAction);
         }
 
         occlusion_.reset();
@@ -1019,6 +1050,20 @@ public:
     }
 
 private:
+    struct FrameRefScope {
+        std::size_t& depth;
+
+        explicit FrameRefScope(std::size_t& targetDepth) noexcept : depth(targetDepth) {
+            ++depth;
+        }
+        ~FrameRefScope() noexcept {
+            --depth;
+        }
+
+        FrameRefScope(const FrameRefScope&) = delete;
+        FrameRefScope& operator=(const FrameRefScope&) = delete;
+    };
+
     void releaseSwapChainResources() noexcept {
         const bool hadResources = static_cast<bool>(backBufferRtv_) || static_cast<bool>(swapChain_);
         if (hadResources && context_) {
@@ -1622,8 +1667,12 @@ private:
                 occlusion_.reset();
                 loseFocusAndResetInput();
                 unregisterRawInput();
-                releaseSwapChainResources();
-                DestroyWindow(hwnd);
+                if (activeFrameRefDepth_ == 0u) {
+                    releaseSwapChainResources();
+                    if (hwnd_ == hwnd) {
+                        DestroyWindow(hwnd);
+                    }
+                }
                 return 0;
             }
             case WM_DESTROY: {
@@ -1631,7 +1680,9 @@ private:
                 occlusion_.reset();
                 loseFocusAndResetInput();
                 unregisterRawInput();
-                releaseSwapChainResources();
+                if (activeFrameRefDepth_ == 0u) {
+                    releaseSwapChainResources();
+                }
                 return 0;
             }
             default:
@@ -1688,6 +1739,7 @@ private:
     bool releasingCapture_ = false;
     int cursorHideCount_ = 0;
     bool quitRequested_ = false;
+    std::size_t activeFrameRefDepth_ = 0u;
     std::vector<std::uint8_t> rawInputBuffer_;
 };
 

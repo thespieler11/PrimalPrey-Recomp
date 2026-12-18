@@ -9201,6 +9201,195 @@ void testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch(WarpHarness& harne
     }
 }
 
+void testConsecutiveAlternatingTargetsWithoutIntermediateReadback(WarpHarness& harness) {
+    constexpr std::array<float, 4> kClearColorB{24.f / 255.f, 56.f / 255.f, 184.f / 255.f, 1.0f};
+    constexpr Rgb8 kClearRgbB{24u, 56u, 184u};
+    constexpr Rgb8 kStaleRgbA{240u, 30u, 30u};
+    constexpr Rgb8 kStaleRgbB{245u, 140u, 20u};
+    constexpr Rgb8 kFinalRgbA1{30u, 220u, 60u};
+    constexpr Rgb8 kFinalRgbA2{240u, 220u, 40u};
+    constexpr Rgb8 kFinalRgbB1{30u, 210u, 230u};
+    constexpr Rgb8 kFinalRgbB2{175u, 245u, 130u};
+
+    ID3D11Device* const device = harness.device();
+    ID3D11DeviceContext* const context = harness.context();
+    BR_REQUIRE(device != nullptr && context != nullptr);
+
+    // Second offscreen RGBA8 color + D32F depth target on the same harness device.
+    D3D11_TEXTURE2D_DESC colorDesc{};
+    colorDesc.Width = kWidth;
+    colorDesc.Height = kHeight;
+    colorDesc.MipLevels = 1u;
+    colorDesc.ArraySize = 1u;
+    colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    colorDesc.SampleDesc.Count = 1u;
+    colorDesc.Usage = D3D11_USAGE_DEFAULT;
+    colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    ComRef<ID3D11Texture2D> colorTexB;
+    BR_REQUIRE_HR(device->CreateTexture2D(&colorDesc, nullptr, colorTexB.put()),
+                  "CreateTexture2D(alt colorB)");
+
+    D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+    rtvDesc.Format = colorDesc.Format;
+    rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    ComRef<ID3D11RenderTargetView> rtvB;
+    BR_REQUIRE_HR(device->CreateRenderTargetView(colorTexB.get(), &rtvDesc, rtvB.put()),
+                  "CreateRenderTargetView(alt rtvB)");
+
+    D3D11_TEXTURE2D_DESC colorStagingDesc = colorDesc;
+    colorStagingDesc.Usage = D3D11_USAGE_STAGING;
+    colorStagingDesc.BindFlags = 0u;
+    colorStagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComRef<ID3D11Texture2D> colorStagingB;
+    BR_REQUIRE_HR(device->CreateTexture2D(&colorStagingDesc, nullptr, colorStagingB.put()),
+                  "CreateTexture2D(alt colorStagingB)");
+
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = kWidth;
+    depthDesc.Height = kHeight;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    ComRef<ID3D11Texture2D> depthTexB;
+    BR_REQUIRE_HR(device->CreateTexture2D(&depthDesc, nullptr, depthTexB.put()),
+                  "CreateTexture2D(alt depthB)");
+
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+    dsvDesc.Format = depthDesc.Format;
+    dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    ComRef<ID3D11DepthStencilView> dsvB;
+    BR_REQUIRE_HR(device->CreateDepthStencilView(depthTexB.get(), &dsvDesc, dsvB.put()),
+                  "CreateDepthStencilView(alt dsvB)");
+
+    const pp::d3d11::OffscreenPassTarget targetA = harness.makeBaseTarget();
+    pp::d3d11::OffscreenPassTarget targetB = targetA;
+    targetB.colorTarget = rtvB.get();
+    targetB.depthTarget = dsvB.get();
+    BR_REQUIRE(targetA.colorTarget != targetB.colorTarget &&
+               targetA.depthTarget != targetB.depthTarget);
+
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 200.f);
+
+    auto makeNdcQuad = [&](float ndcCenterX,
+                           float ndcCenterY,
+                           float ndcHalf,
+                           float depth,
+                           const Rgb8& rgb) -> pp::DrawBatch {
+        const pp::Point center = addScaled(
+            addScaled(addScaled(eye, cam.basis.forward, depth),
+                      cam.basis.right,
+                      ndcCenterX * depth),
+            cam.basis.up,
+            ndcCenterY * depth);
+        const float halfWorld = ndcHalf * depth;
+        const std::array<pp::Point, 4> corners{{
+            addScaled(addScaled(center, cam.basis.right, -halfWorld), cam.basis.up, -halfWorld),
+            addScaled(addScaled(center, cam.basis.right, +halfWorld), cam.basis.up, -halfWorld),
+            addScaled(addScaled(center, cam.basis.right, +halfWorld), cam.basis.up, +halfWorld),
+            addScaled(addScaled(center, cam.basis.right, -halfWorld), cam.basis.up, +halfWorld),
+        }};
+        return makeWorldQuadBatch(corners, rgb, cam.viewProjection, pp::FogParams{});
+    };
+
+    auto clearTargetB = [&](const std::array<float, 4>& clearRgba, float clearDepth = 1.0f) {
+        context->ClearRenderTargetView(rtvB.get(), clearRgba.data());
+        context->ClearDepthStencilView(dsvB.get(), D3D11_CLEAR_DEPTH, clearDepth, 0u);
+    };
+
+    // Larger, closer quads (depth 30) that must be wiped in both color and depth by re-clears.
+    const pp::DrawBatch staleQuadA = makeNdcQuad(-0.5f, +0.5f, 0.25f, 30.f, kStaleRgbA);
+    const pp::DrawBatch staleQuadB = makeNdcQuad(+0.5f, +0.5f, 0.25f, 30.f, kStaleRgbB);
+    // Smaller, farther quads (depth 40) drawn across alternating A/B passes without readback/Flush.
+    const pp::DrawBatch quadA1 = makeNdcQuad(-0.5f, +0.5f, 0.125f, 40.f, kFinalRgbA1);
+    const pp::DrawBatch quadB1 = makeNdcQuad(+0.5f, +0.5f, 0.125f, 40.f, kFinalRgbB1);
+    const pp::DrawBatch quadA2 = makeNdcQuad(+0.5f, -0.5f, 0.125f, 40.f, kFinalRgbA2);
+    const pp::DrawBatch quadB2 = makeNdcQuad(-0.5f, -0.5f, 0.125f, 40.f, kFinalRgbB2);
+
+    // Issue six consecutive alternating submissions across A and B with interleaved clears,
+    // no intermediate readbacks, and no explicit ID3D11DeviceContext::Flush().
+    harness.clear(kClearColor);
+    BR_REQUIRE_HR(harness.submit(targetA, staleQuadA), "submit(consecutive alt A1 stale)");
+
+    clearTargetB(kClearColorB);
+    BR_REQUIRE_HR(harness.submit(targetB, staleQuadB), "submit(consecutive alt B1 stale)");
+
+    harness.clear(kClearColor);
+    BR_REQUIRE_HR(harness.submit(targetA, quadA1), "submit(consecutive alt A2 after clear)");
+
+    clearTargetB(kClearColorB);
+    BR_REQUIRE_HR(harness.submit(targetB, quadB1), "submit(consecutive alt B2 after clear)");
+
+    BR_REQUIRE_HR(harness.submit(targetA, quadA2), "submit(consecutive alt A3 preserve)");
+    BR_REQUIRE_HR(harness.submit(targetB, quadB2), "submit(consecutive alt B3 preserve)");
+
+    // Read back both targets only after the entire consecutive sequence completes.
+    const FrameReadback frameA = harness.readback();
+
+    FrameReadback frameB{};
+    frameB.color.resize(static_cast<std::size_t>(kWidth) * kHeight);
+    context->CopyResource(colorStagingB.get(), colorTexB.get());
+    D3D11_MAPPED_SUBRESOURCE mappedB{};
+    BR_REQUIRE_HR(context->Map(colorStagingB.get(), 0u, D3D11_MAP_READ, 0u, &mappedB),
+                  "Map(alt colorStagingB)");
+    {
+        MappedResourceGuard guard(context, colorStagingB.get(), 0u);
+        BR_REQUIRE(mappedB.pData != nullptr);
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            const auto* row =
+                static_cast<const std::uint8_t*>(mappedB.pData) +
+                static_cast<std::size_t>(y) * mappedB.RowPitch;
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const std::size_t src = static_cast<std::size_t>(x) * 4u;
+                frameB.color[static_cast<std::size_t>(y) * kWidth + x] = {
+                    row[src + 0u],
+                    row[src + 1u],
+                    row[src + 2u],
+                    row[src + 3u],
+                };
+            }
+        }
+    }
+
+    // Verify Target A: post-clear draws preserved, stale draw wiped, Target B draws absent.
+    BR_EXPECT_RGB(frameA.pixel(64u, 64u), kFinalRgbA1, 1,
+                  "Target A top-left preserves quadA1 after clear and alternating switches");
+    BR_EXPECT_RGB(frameA.pixel(40u, 40u), kClearRgb, 1,
+                  "Target A clears staleQuadA footprint without leaking prior pass");
+    BR_EXPECT_RGB(frameA.pixel(192u, 192u), kFinalRgbA2, 1,
+                  "Target A bottom-right preserves quadA2 after switching back without clear");
+    BR_EXPECT_RGB(frameA.pixel(192u, 64u), kClearRgb, 1,
+                  "Target A top-right unaffected by Target B quadB1");
+    BR_EXPECT_RGB(frameA.pixel(64u, 192u), kClearRgb, 1,
+                  "Target A bottom-left unaffected by Target B quadB2");
+    BR_EXPECT_RGB(frameA.pixel(128u, 128u), kClearRgb, 1,
+                  "Target A center remains at Target A clear color");
+    if (frameA.hasDepth) {
+        BR_REQUIRE(frameA.depthAt(64u, 64u) < 1.f);
+        BR_REQUIRE(frameA.depthAt(192u, 192u) < 1.f);
+        BR_REQUIRE(std::abs(frameA.depthAt(40u, 40u) - 1.f) < 1e-6f);
+        BR_REQUIRE(std::abs(frameA.depthAt(128u, 128u) - 1.f) < 1e-6f);
+    }
+
+    // Verify Target B: post-clear draws preserved, stale draw wiped, Target A draws absent.
+    BR_EXPECT_RGB(frameB.pixel(192u, 64u), kFinalRgbB1, 1,
+                  "Target B top-right preserves quadB1 after clear and alternating switches");
+    BR_EXPECT_RGB(frameB.pixel(216u, 40u), kClearRgbB, 1,
+                  "Target B clears staleQuadB footprint without leaking prior pass");
+    BR_EXPECT_RGB(frameB.pixel(64u, 192u), kFinalRgbB2, 1,
+                  "Target B bottom-left preserves quadB2 after switching back without clear");
+    BR_EXPECT_RGB(frameB.pixel(64u, 64u), kClearRgbB, 1,
+                  "Target B top-left unaffected by Target A quadA1");
+    BR_EXPECT_RGB(frameB.pixel(192u, 192u), kClearRgbB, 1,
+                  "Target B bottom-right unaffected by Target A quadA2");
+    BR_EXPECT_RGB(frameB.pixel(128u, 128u), kClearRgbB, 1,
+                  "Target B center remains at Target B clear color");
+}
+
 } // namespace
 
 int main() {
@@ -9262,6 +9451,8 @@ int main() {
         {"testDynamicBufferGrowthAndShrinkReuse", &testDynamicBufferGrowthAndShrinkReuse},
         {"testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch",
          &testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch},
+        {"testConsecutiveAlternatingTargetsWithoutIntermediateReadback",
+         &testConsecutiveAlternatingTargetsWithoutIntermediateReadback},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
