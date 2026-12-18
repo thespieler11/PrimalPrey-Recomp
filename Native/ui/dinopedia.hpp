@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -44,17 +46,29 @@ struct StatRange8 {
 
     static StatRange8 parse(std::string_view text) noexcept {
         StatRange8 r;
+        if (text.empty()) {
+            return r;
+        }
         std::int32_t vals[8]{};
         std::size_t count = 0;
         std::size_t start = 0;
-        while (start <= text.size() && count < 8u) {
+        while (start <= text.size()) {
+            if (count >= 8u) {
+                return r; // Too many fields (> 8).
+            }
             const std::size_t colon = text.find(':', start);
             const std::size_t end = (colon == std::string_view::npos) ? text.size() : colon;
             const std::string_view tok = text.substr(start, end - start);
+            if (tok.empty() || std::isspace(static_cast<unsigned char>(tok.front()))) {
+                return r;
+            }
             std::string tmp(tok);
+            errno = 0;
             char* stop = nullptr;
             const long long v = std::strtoll(tmp.c_str(), &stop, 10);
-            if (stop == tmp.c_str() || *stop != '\0') {
+            if (errno == ERANGE || stop == tmp.c_str() || *stop != '\0' ||
+                v < std::numeric_limits<std::int32_t>::min() ||
+                v > std::numeric_limits<std::int32_t>::max()) {
                 return r;
             }
             vals[count++] = static_cast<std::int32_t>(v);
@@ -134,23 +148,37 @@ public:
             rawObjs.push_back(std::move(r));
         }
 
+        struct ResolvedObject {
+            std::map<std::string, sss::Value> fields;
+            bool carnivoreAncestor = false;
+        };
+
         auto resolveFields = [&](std::size_t idx) {
             std::vector<std::size_t> chain;
             std::size_t cur = idx;
+            bool carnivoreAncestor = false;
             for (int depth = 0; depth < 8; ++depth) {
                 chain.push_back(cur);
                 if (rawObjs[cur].parent.empty()) break;
-                auto it = byNameLower.find(lower(rawObjs[cur].parent));
+                const std::string parentLow = lower(rawObjs[cur].parent);
+                if (parentLow == "carnivore") {
+                    carnivoreAncestor = true;
+                }
+                auto it = byNameLower.find(parentLow);
                 if (it == byNameLower.end()) break;
+                if (std::find(chain.begin(), chain.end(), it->second) != chain.end()) {
+                    break; // Break parent inheritance cycle.
+                }
                 cur = it->second;
             }
-            std::map<std::string, sss::Value> merged;
+            ResolvedObject out;
+            out.carnivoreAncestor = carnivoreAncestor;
             for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
                 for (const auto& kv : rawObjs[*it].fields) {
-                    merged[kv.first] = kv.second;
+                    out.fields[kv.first] = kv.second;
                 }
             }
-            return merged;
+            return out;
         };
 
         auto getString = [](const std::map<std::string, sss::Value>& m, const char* key) -> std::string {
@@ -188,8 +216,31 @@ public:
             } else if (const auto* s = std::get_if<std::string>(&it->second)) {
                 const std::size_t col = s->find(':');
                 if (col != std::string::npos) {
-                    a = static_cast<std::int32_t>(std::strtol(s->substr(0, col).c_str(), nullptr, 10));
-                    b = static_cast<std::int32_t>(std::strtol(s->substr(col + 1).c_str(), nullptr, 10));
+                    const std::string lhs = s->substr(0, col);
+                    const std::string rhs = s->substr(col + 1);
+                    if (lhs.empty() || rhs.empty() ||
+                        std::isspace(static_cast<unsigned char>(lhs.front())) ||
+                        std::isspace(static_cast<unsigned char>(rhs.front()))) {
+                        return;
+                    }
+                    errno = 0;
+                    char* stopA = nullptr;
+                    const long long va = std::strtoll(lhs.c_str(), &stopA, 10);
+                    if (errno == ERANGE || stopA == lhs.c_str() || *stopA != '\0' ||
+                        va < std::numeric_limits<std::int32_t>::min() ||
+                        va > std::numeric_limits<std::int32_t>::max()) {
+                        return;
+                    }
+                    errno = 0;
+                    char* stopB = nullptr;
+                    const long long vb = std::strtoll(rhs.c_str(), &stopB, 10);
+                    if (errno == ERANGE || stopB == rhs.c_str() || *stopB != '\0' ||
+                        vb < std::numeric_limits<std::int32_t>::min() ||
+                        vb > std::numeric_limits<std::int32_t>::max()) {
+                        return;
+                    }
+                    a = static_cast<std::int32_t>(va);
+                    b = static_cast<std::int32_t>(vb);
                 }
             }
         };
@@ -197,16 +248,18 @@ public:
         DinopediaCatalog cat;
         for (std::size_t i = 0; i < rawObjs.size(); ++i) {
             const std::string nameLow = lower(rawObjs[i].name);
-            // Skip abstract template base objects.
-            if (nameLow == "dinosaur" || nameLow == "herbivore" || nameLow == "carnivore") {
+            // Skip empty names and abstract template base objects.
+            if (nameLow.empty() || nameLow == "dinosaur" || nameLow == "herbivore" ||
+                nameLow == "carnivore") {
                 continue;
             }
-            const auto merged = resolveFields(i);
+            const auto resolved = resolveFields(i);
+            const auto& merged = resolved.fields;
             DinopediaCard card;
             card.speciesName = rawObjs[i].name;
             card.parentGroup = rawObjs[i].parent;
             card.description = getString(merged, "desc");
-            card.isCarnivore = getBool(merged, "carnivore") || lower(rawObjs[i].parent) == "carnivore";
+            card.isCarnivore = getBool(merged, "carnivore") || resolved.carnivoreAncestor;
             card.walkSpeed = getDouble(merged, "walkspeed");
             card.runSpeed = getDouble(merged, "runspeed");
             card.flightHeight = getDouble(merged, "flightheight");

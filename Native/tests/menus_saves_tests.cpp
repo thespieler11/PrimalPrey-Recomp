@@ -661,6 +661,43 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
             }
         }
         pp::require(foundAssetSummary, "corpus loadout store view includes Store assets summary line");
+
+        // Verify MenuController::setStoreAssetReport surfaces diagnostics via buildCurrentView().
+        ScopedTempDir diagTmp("corpus_store_diag");
+        const auto diagRoot = pp::profile::SandboxRoot::fromPath(diagTmp.dir);
+        pp::profile::SandboxProfileStore diagStore(diagRoot);
+        MenuController diagCtrl(diagStore, catalog, &dinos, false);
+        pp::require(diagCtrl.createHunter("DiagHunter", true).ok, "corpus diag createHunter");
+        pp::require(diagCtrl.dispatchAction("contracts").ok, "corpus diag to ContractSelect");
+        pp::require(diagCtrl.dispatchAction("loadout").ok, "corpus diag to LoadoutStore");
+        pp::require(diagCtrl.storeAssetReport() == nullptr, "corpus diag report starts null");
+
+        diagCtrl.setStoreAssetReport(&assetReport);
+        pp::require(diagCtrl.storeAssetReport() == &assetReport, "corpus diag report getter matches");
+        const auto ctrlDiagVm = diagCtrl.buildCurrentView();
+        bool ctrlHasSummary = false;
+        for (const auto& line : ctrlDiagVm.summaryLines) {
+            if (line == expectedSummary) {
+                ctrlHasSummary = true;
+                break;
+            }
+        }
+        pp::require(ctrlHasSummary,
+                    "MenuController::setStoreAssetReport surfaces summary line on LoadoutStore");
+        pp::require(ctrlDiagVm.rows.size() == catalog.weapons.size() + catalog.equipment.size(),
+                    "corpus diag LoadoutStore preserves all catalog rows");
+
+        diagCtrl.setStoreAssetReport(nullptr);
+        const auto ctrlNoDiagVm = diagCtrl.buildCurrentView();
+        bool ctrlStillHasSummary = false;
+        for (const auto& line : ctrlNoDiagVm.summaryLines) {
+            if (line == expectedSummary) {
+                ctrlStillHasSummary = true;
+                break;
+            }
+        }
+        pp::require(!ctrlStillHasSummary,
+                    "clearing MenuController::setStoreAssetReport removes summary line");
     }
     const auto corpusDinoVm = buildDinopediaView(dinos);
     pp::require(corpusDinoVm.rows.size() == 9u, "corpus dinopedia view has 9 rows");
@@ -2122,6 +2159,97 @@ void testCareerFlowAndStoreAssetsEdgeCases() {
                 "missing asset flagged correctly");
 }
 
+void testDinopediaAndScreenModelEdgeCases() {
+    using namespace pp::ui;
+
+    // 1) StatRange8::parse boundary and malformed inputs.
+    pp::require(!StatRange8::parse("").valid, "empty StatRange8 invalid");
+    pp::require(!StatRange8::parse("1:2:3:4:5:6:7").valid, "7-token StatRange8 invalid");
+    pp::require(!StatRange8::parse("1:2:3:4:5:6:7:8:9").valid, "9-token StatRange8 invalid");
+    pp::require(!StatRange8::parse("1:2:3:4:5:6:7:8:").valid, "trailing colon StatRange8 invalid");
+    pp::require(!StatRange8::parse(" 1:2:3:4:5:6:7:8").valid, "leading whitespace StatRange8 invalid");
+    pp::require(!StatRange8::parse("1:2:3:4:bad:6:7:8").valid, "non-numeric StatRange8 invalid");
+    pp::require(!StatRange8::parse("1:2:3:4:5:6:7:9999999999999").valid,
+                "int32 overflow StatRange8 invalid");
+    const auto validRange = StatRange8::parse("10:20:30:40:5:25:35:50");
+    pp::require(validRange.valid && validRange.minValue() == 5 && validRange.maxValue() == 50,
+                "valid 8-token StatRange8 parses min/max correctly");
+
+    // 2) DinopediaCatalog inheritance cycles, multi-level carnivore ancestor, malformed pairs.
+    const std::string edgeSss =
+        "object Dinosaur\n{\n  set numlegs 2\n}\n"
+        "object Herbivore:Dinosaur\n{\n  set carnivore false\n}\n"
+        "object Carnivore:Dinosaur\n{\n  set carnivore true\n}\n"
+        "object SelfCycle:SelfCycle\n{\n  set desc \"Self loop\"\n  set weight \"bad\"\n}\n"
+        "object AlphaCycle:BetaCycle\n{\n  set desc \"Alpha\"\n  set herdsize \"2:bad\"\n}\n"
+        "object BetaCycle:AlphaCycle\n{\n  set walkspeed 4.5\n}\n"
+        "object MidPredator:Carnivore\n{\n  set runspeed 22.0\n}\n"
+        "object SubPredator:MidPredator\n{\n  set desc \"Sub\"\n  set herdsize \" 1:4\"\n  set weight \"100:200:150:250:90:180:140:240\"\n}\n";
+
+    const auto dinoCat = DinopediaCatalog::buildFromSss(edgeSss);
+    // Abstract templates Dinosaur/Herbivore/Carnivore must be excluded.
+    pp::require(dinoCat.cards().size() == 5u, "dinopedia excludes abstract bases and keeps 5 objects");
+
+    const auto* selfCard = dinoCat.find("SelfCycle");
+    pp::require(selfCard != nullptr && selfCard->description == "Self loop" &&
+                    !selfCard->weightLbs.valid,
+                "self-cycle terminates cleanly and malformed weight stays invalid");
+
+    const auto* alphaCard = dinoCat.find("AlphaCycle");
+    pp::require(alphaCard != nullptr && alphaCard->walkSpeed == 4.5 &&
+                    alphaCard->herdSizeMin == 0 && alphaCard->herdSizeMax == 0,
+                "mutual cycle inherits safely and malformed herdsize stays default 0:0");
+
+    const auto* subPred = dinoCat.find("SubPredator");
+    pp::require(subPred != nullptr && subPred->isCarnivore && subPred->runSpeed == 22.0 &&
+                    subPred->herdSizeMin == 0 && subPred->herdSizeMax == 0 &&
+                    subPred->weightLbs.valid,
+                "multi-level carnivore ancestor sets isCarnivore and rejects leading-space herdsize");
+
+    // 3) Empty catalog / profile ScreenViewModel views.
+    CareerFlow emptyFlow;
+    CareerCatalog emptyCatalog;
+    DinopediaCatalog emptyDinos;
+    TrophyRoomGallery emptyGallery;
+
+    const auto mainVm = buildMainMenuView(emptyFlow);
+    pp::require(!mainVm.findAction("contracts")->enabled &&
+                    !mainVm.findAction("trophy_room")->enabled &&
+                    mainVm.findAction("dinopedia")->enabled,
+                "empty MainMenu disables profile-gated actions");
+
+    const auto profVm = buildProfileSelectView({}, "", "");
+    pp::require(profVm.rows.empty() && !profVm.findAction("delete")->enabled &&
+                    !profVm.findAction("continue")->enabled,
+                "empty ProfileSelect has no rows and disables delete/continue");
+
+    const auto contractVm = buildContractSelectView(emptyFlow, emptyCatalog, true);
+    pp::require(contractVm.rows.empty() && !contractVm.findAction("loadout")->enabled &&
+                    !contractVm.findAction("briefing")->enabled,
+                "empty ContractSelect has no rows and disables loadout/briefing");
+
+    const auto storeVm = buildLoadoutStoreView(emptyFlow, emptyCatalog);
+    pp::require(storeVm.rows.empty() && !storeVm.findAction("briefing")->enabled,
+                "empty LoadoutStore has no rows and disables briefing");
+
+    const auto trophyVm = buildTrophyRoomView(emptyGallery);
+    pp::require(trophyVm.rows.empty() && trophyVm.summaryLines[0] == "Trophies: 0",
+                "empty TrophyRoom view renders 0 trophies");
+
+    const auto emptyDinoVm = buildDinopediaView(emptyDinos);
+    pp::require(emptyDinoVm.rows.empty() && emptyDinoVm.summaryLines[0] == "Entries: 0",
+                "empty Dinopedia view renders 0 entries");
+
+    const auto populatedDinoVm = buildDinopediaView(dinoCat);
+    const auto* selfRow = populatedDinoVm.findRow("SelfCycle");
+    pp::require(selfRow != nullptr && selfRow->value.empty(),
+                "Dinopedia row omits value text when weightLbs is invalid");
+    const auto* subRow = populatedDinoVm.findRow("SubPredator");
+    pp::require(subRow != nullptr && subRow->badge == "Carnivore" &&
+                    subRow->value == "90-250 lbs",
+                "Dinopedia row formats carnivore badge and valid weight range");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2163,6 +2291,7 @@ int main(int argc, char** argv) {
         testTrophyExportAndMultiWordSpeciesPersistence();
         testProfileAdapterAndSandboxEdgeCases();
         testCareerFlowAndStoreAssetsEdgeCases();
+        testDinopediaAndScreenModelEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
