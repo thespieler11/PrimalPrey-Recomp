@@ -3430,6 +3430,192 @@ void testCorpusMissionsAndParticleBox(const std::filesystem::path& sssRoot) {
     }
 }
 
+void testDinosaursProfileAndEventsSynthetic() {
+    using namespace pp::visuals;
+    const std::string_view kSample = R"SSS(
+object Dinosaur
+{
+    set WalkSpeed 1.5
+    set RunSpeed 3.5
+    set DeathDropSoundDelay 0.5
+    set Carnivore false
+    set Animstand "stand"
+    set Animwalk "walk"
+    set Animrun "run"
+    set Animroar "call"
+    set Animattack "attack"
+    set Animstunned "stunned"
+    set Animdeath "death"
+    set Animdead "dead"
+    set Animsleep "stand"
+    set Animhit "xxx"
+    set StepFrame00 "walk:10:0.10:0:0.5"
+    set StepFrame01 "walk:17:0.10:0:0.5"
+    set StepFrame02 "run:4:0.10:0:0.5"
+    set StepFrame03 "run:7:0.10:0:0.5"
+}
+object Carnivore:Dinosaur
+{
+}
+object Herbivore:Dinosaur
+{
+}
+object TRex:Carnivore
+{
+    set WalkSpeed 3.0
+    set RunSpeed 16.0
+    set Carnivore true
+    set DeathDropSoundDelay 2.95
+    set StepFrame04 "attack:4:0.10:0:0.5"
+    set StepFrame05 "attack:7:0.10:0:0.5"
+    set FemaleSkin00 "FemaleDinos-trex_f_head--24-0"
+}
+object Quetzalcoatlus:Herbivore
+{
+    set Animstand "fly"
+    set Animwalk "glide"
+    set Animrun "glide"
+    set Animroar "fly"
+    set Animattack "glide"
+    set Animstunned "dead"
+    set Animdeath "death"
+    set Animsleep "glide"
+    set Animhit "hit"
+    set Animfall "fall"
+    set DeathDropSoundDelay 0.0
+}
+)SSS";
+
+    const auto profiles = parseDinosaursAnimProfilesSss(kSample);
+    check(profiles.size() == 5, "parsed 5 dino profile objects from synthetic Dinosaurs.sss");
+
+    const auto* trex = findDinoAnimProfile(profiles, "t_rex");
+    check(trex != nullptr && trex->carnivore && approx(trex->deathDropSoundDelaySec, 2.95f),
+          "normalized t_rex resolves TRex profile with DeathDropSoundDelay=2.95s");
+    check(trex && trex->stepFrames.size() == 6 &&
+              trex->clipNameForState(DinoAnimState::Sleep) == "stand" &&
+              trex->skins.femaleSkins[0] == "FemaleDinos-trex_f_head--24-0",
+          "TRex inherits base StepFrame00..03 and Animsleep='stand', adds StepFrame04..05 & FemaleSkin00");
+
+    const auto* quetz = findDinoAnimProfile(profiles, "Quetzalcoatlus");
+    check(quetz != nullptr &&
+              quetz->clipNameForState(DinoAnimState::Idle) == "fly" &&
+              quetz->clipNameForState(DinoAnimState::Walk) == "glide" &&
+              quetz->clipNameForState(DinoAnimState::Hurt) == "hit" &&
+              quetz->fallClipName == "fall",
+          "Quetzalcoatlus overrides Animstand/walk/hit/fall");
+
+    // Synthetic clip list to verify profile-driven binding (especially Animsleep -> "stand").
+    auto makeClip = [](const char* name, std::size_t keys, float keyDur) {
+        pp::Clip c{};
+        c.name = name;
+        c.keys.resize(keys);
+        c.duration.assign(keys, keyDur);
+        return c;
+    };
+    std::vector<pp::Clip> trexClips{
+        makeClip("stand", 20, 0.15f), // 3.0s
+        makeClip("walk", 20, 0.10f),  // 2.0s (frame 10 @ 1.0s, frame 17 @ 1.7s)
+        makeClip("death", 32, 0.10f), // 3.2s
+    };
+    if (trex) {
+        const auto table = buildDinoClipTableFromProfileAndClips(*trex, trexClips);
+        check(table.hasSsmClip(DinoAnimState::Sleep) &&
+                  table.sourceClipNames[dinoAnimStateIndex(DinoAnimState::Sleep)] == "stand" &&
+                  approx(table.get(DinoAnimState::Sleep).durationSec, 3.0f),
+              "profile-driven clip table binds Animsleep to real 'stand' clip");
+
+        const auto& walkSpec = table.get(DinoAnimState::Walk);
+        const auto ev1 = evaluateDinoAnimEvents(*trex, DinoAnimState::Walk, walkSpec, 0.9f, 1.1f, false);
+        check(ev1.size() == 1 && ev1[0].kind == DinoTriggeredEvent::Kind::StepFrame &&
+                  ev1[0].frameIndex == 10,
+              "walk step-frame 10 triggers when crossing 1.0s");
+
+        const auto evWrap = evaluateDinoAnimEvents(*trex, DinoAnimState::Walk, walkSpec, 1.65f, 0.1f, true);
+        check(evWrap.size() == 1 && evWrap[0].frameIndex == 17,
+              "walk step-frame 17 triggers on loop wrap-around");
+
+        const auto& deathSpec = table.get(DinoAnimState::Death);
+        const auto evDeath = evaluateDinoAnimEvents(*trex, DinoAnimState::Death, deathSpec, 2.9f, 3.0f, false);
+        check(evDeath.size() == 1 && evDeath[0].kind == DinoTriggeredEvent::Kind::DeathDrop &&
+                  approx(evDeath[0].eventTimeSec, 2.95f),
+              "TRex DeathDropSoundDelay fires at 2.95s");
+    }
+}
+
+void testCorpusDinosaursProfilesAndModels(const std::filesystem::path& sssRoot,
+                                          const std::filesystem::path& modelRoot) {
+    using namespace pp::visuals;
+    const std::string text = readTextFile(sssRoot / "Dinosaurs.sss");
+    if (text.empty()) {
+        std::cout << "  Dinosaurs.sss not found under sssRoot; skipping corpus dino profile test\n";
+        return;
+    }
+    const auto profiles = parseDinosaursAnimProfilesSss(text);
+    const std::array<std::string_view, 9> kSpecies{{
+        "Gastonia", "Styracosaurus", "Triceratops", "Iguanodon", "Lambeosaurus",
+        "Quetzalcoatlus", "Utahraptor", "Troodon", "TRex"
+    }};
+    std::size_t found = 0;
+    for (std::string_view sp : kSpecies) {
+        if (findDinoAnimProfile(profiles, sp) != nullptr) {
+            ++found;
+        }
+    }
+    check(found == 9, "corpus Dinosaurs.sss resolves all 9 species with inheritance");
+
+    const auto* trex = findDinoAnimProfile(profiles, "t_rex");
+    const auto* quetz = findDinoAnimProfile(profiles, "quetzalcoatlus");
+    check(trex != nullptr && approx(trex->deathDropSoundDelaySec, 2.95f) && trex->stepFrames.size() == 6,
+          "corpus TRex has DeathDropSoundDelay=2.95s and 6 step frames (walk/run/attack)");
+    check(quetz != nullptr &&
+              quetz->clipNameForState(DinoAnimState::Idle) == "fly" &&
+              quetz->clipNameForState(DinoAnimState::Walk) == "glide" &&
+              quetz->clipNameForState(DinoAnimState::Hurt) == "hit",
+          "corpus Quetzalcoatlus overrides Idle=fly, Walk=glide, Hurt=hit");
+
+    // Verify profile-driven binding against real corpus .ssm models if present.
+    auto findModelCaseInsensitive = [&](std::string_view targetStem) -> std::filesystem::path {
+        const std::string want = std::string(targetStem);
+        for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+            if (!entry.is_regular_file()) {
+                continue;
+            }
+            std::string ext = entry.path().extension().string();
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ext != ".ssm") continue;
+            std::string stem = entry.path().stem().string();
+            for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (stem == want) {
+                return entry.path();
+            }
+        }
+        return {};
+    };
+
+    const auto trexPath = findModelCaseInsensitive("t_rex");
+    if (trex && !trexPath.empty()) {
+        pp::Reader r(trexPath);
+        pp::Model m(r);
+        const auto table = buildDinoClipTableFromProfileAndModel(*trex, m);
+        check(table.hasSsmClip(DinoAnimState::Sleep) &&
+                  table.hasSsmClip(DinoAnimState::Walk) &&
+                  table.hasSsmClip(DinoAnimState::Death),
+              "corpus t_rex.ssm binds Sleep/Walk/Death via Dinosaurs.sss profile");
+    }
+
+    const auto quetzPath = findModelCaseInsensitive("quetzalcoatlus");
+    if (quetz && !quetzPath.empty()) {
+        pp::Reader r(quetzPath);
+        pp::Model m(r);
+        const auto table = buildDinoClipTableFromProfileAndModel(*quetz, m);
+        check(table.hasSsmClip(DinoAnimState::Idle) &&
+                  table.hasSsmClip(DinoAnimState::Walk) &&
+                  table.hasSsmClip(DinoAnimState::Hurt),
+              "corpus quetzalcoatlus.ssm binds fly/glide/hit via Dinosaurs.sss profile");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3466,6 +3652,9 @@ int main(int argc, char** argv) {
         if (!modelRoot.empty()) {
             testCorpusModels(modelRoot);
         }
+        if (!sssRoot.empty() && !modelRoot.empty()) {
+            testCorpusDinosaursProfilesAndModels(sssRoot, modelRoot);
+        }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
         }
@@ -3484,6 +3673,7 @@ int main(int argc, char** argv) {
         testWeatherRenderDescAndBatchSynthetic();
         testFullSceneStormSequenceSynthetic();
         testCelestialAndParticleBoxSynthetic();
+        testDinosaursProfileAndEventsSynthetic();
     }
 
     if (g_failures != 0) {

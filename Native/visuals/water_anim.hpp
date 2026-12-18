@@ -441,6 +441,381 @@ inline DinoAnimClipTable buildDinoClipTableFromModel(const Model& model) {
     return buildDinoClipTableFromClips(model.clips);
 }
 
+// ---------------------------------------------------------------------------
+// 2b. Dinosaurs.sss Animation Profile, Skin Overrides & Step-Frame Events
+// ---------------------------------------------------------------------------
+// Parsed via pp::sss::parse from corpus scripts/Dinosaurs.sss:
+//   - Per-species Anim* clip name mappings (including Animsleep -> "stand"
+//     and Quetzalcoatlus overrides: Animstand="fly", Animwalk="glide", etc.)
+//   - StepFrameXX ("anim:frame:scalepct:orientationoffset[:extra]") event frames
+//   - DeathDropSoundDelay timing in seconds
+//   - FemaleSkinXX / CorpseSkinXX / HoloSkinXX material overrides
+
+struct DinoStepFrameEvent {
+    std::string slotKey;   // Lowercased key, e.g. "stepframe00"
+    std::string animName;  // Lowercased clip name, e.g. "walk", "run", "attack"
+    std::uint32_t frameIndex = 0;
+    float scalePct = 0.0f;
+    float orientationOffsetDeg = 0.0f;
+    float extraParam = 0.0f;
+};
+
+struct DinoSkinOverrides {
+    std::array<std::string, 3> skinGroups{};
+    std::array<std::string, 3> femaleSkins{};
+    std::array<std::string, 3> corpseSkins{};
+    std::array<std::string, 3> holoSkins{};
+};
+
+struct DinoAnimProfile {
+    std::string speciesName;
+    std::string baseName;
+    float walkSpeed = 1.5f;
+    float runSpeed = 3.5f;
+    float deathDropSoundDelaySec = 0.5f;
+    bool carnivore = false;
+    std::array<std::string, 9> stateClipNames{};
+    std::string deadClipName;
+    std::string eatClipName;
+    std::string fallClipName;
+    std::vector<DinoStepFrameEvent> stepFrames;
+    DinoSkinOverrides skins;
+
+    const std::string& clipNameForState(DinoAnimState state) const noexcept {
+        return stateClipNames[dinoAnimStateIndex(state)];
+    }
+};
+
+namespace detail {
+
+inline bool parseStepFrameString(std::string_view slotKey,
+                                 std::string_view raw,
+                                 DinoStepFrameEvent& out) {
+    // Format: "anim:frame:scalepct:orientationoffset[:extra]"
+    std::array<std::string_view, 5> parts{};
+    std::size_t count = 0;
+    std::size_t pos = 0;
+    while (count < parts.size()) {
+        const std::size_t colon = raw.find(':', pos);
+        if (colon == std::string_view::npos) {
+            parts[count++] = raw.substr(pos);
+            break;
+        }
+        parts[count++] = raw.substr(pos, colon - pos);
+        pos = colon + 1;
+    }
+    if (count < 2 || parts[0].empty()) {
+        return false;
+    }
+    out = DinoStepFrameEvent{};
+    out.slotKey = toLowerAscii(slotKey);
+    out.animName = toLowerAscii(parts[0]);
+    try {
+        out.frameIndex = static_cast<std::uint32_t>(std::max(0, std::stoi(std::string(parts[1]))));
+        if (count >= 3 && !parts[2].empty()) {
+            out.scalePct = std::stof(std::string(parts[2]));
+        }
+        if (count >= 4 && !parts[3].empty()) {
+            out.orientationOffsetDeg = std::stof(std::string(parts[3]));
+        }
+        if (count >= 5 && !parts[4].empty()) {
+            out.extraParam = std::stof(std::string(parts[4]));
+        }
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+inline std::optional<std::size_t> parseTwoDigitSuffix(std::string_view key, std::string_view prefix) {
+    if (key.size() != prefix.size() + 2 || key.substr(0, prefix.size()) != prefix) {
+        return std::nullopt;
+    }
+    const char c0 = key[prefix.size()];
+    const char c1 = key[prefix.size() + 1];
+    if (c0 < '0' || c0 > '9' || c1 < '0' || c1 > '9') {
+        return std::nullopt;
+    }
+    return static_cast<std::size_t>((c0 - '0') * 10 + (c1 - '0'));
+}
+
+inline void applyDinoProfileFields(const std::vector<sss::Field>& fields, DinoAnimProfile& profile) {
+    for (const auto& field : fields) {
+        const std::string key = toLowerAscii(field.key);
+        const std::string val = valueToString(field.value);
+        const std::string lowVal = toLowerAscii(val);
+
+        if (key == "walkspeed") {
+            try { profile.walkSpeed = std::stof(val); } catch (...) {}
+        } else if (key == "runspeed") {
+            try { profile.runSpeed = std::stof(val); } catch (...) {}
+        } else if (key == "deathdropsounddelay") {
+            try { profile.deathDropSoundDelaySec = std::max(0.0f, std::stof(val)); } catch (...) {}
+        } else if (key == "carnivore") {
+            profile.carnivore = (lowVal == "true" || lowVal == "1" || lowVal == "yes");
+        } else if (key == "animstand") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Idle)] = lowVal;
+        } else if (key == "animwalk") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Walk)] = lowVal;
+        } else if (key == "animrun") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Run)] = lowVal;
+        } else if (key == "animroar") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Roar)] = lowVal;
+        } else if (key == "animattack") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Attack)] = lowVal;
+        } else if (key == "animhit" || key == "animhurt") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Hurt)] = lowVal;
+        } else if (key == "animstunned") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Stunned)] = lowVal;
+        } else if (key == "animsleep") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Sleep)] = lowVal;
+        } else if (key == "animdeath") {
+            profile.stateClipNames[dinoAnimStateIndex(DinoAnimState::Death)] = lowVal;
+        } else if (key == "animdead") {
+            profile.deadClipName = lowVal;
+        } else if (key == "animeat") {
+            profile.eatClipName = lowVal;
+        } else if (key == "animfall") {
+            profile.fallClipName = lowVal;
+        } else if (key.rfind("stepframe", 0) == 0) {
+            DinoStepFrameEvent ev{};
+            if (parseStepFrameString(key, val, ev)) {
+                auto it = std::find_if(profile.stepFrames.begin(), profile.stepFrames.end(),
+                                       [&](const DinoStepFrameEvent& e) { return e.slotKey == ev.slotKey; });
+                if (it != profile.stepFrames.end()) {
+                    *it = std::move(ev);
+                } else {
+                    profile.stepFrames.push_back(std::move(ev));
+                }
+            }
+        } else if (const auto idx = parseTwoDigitSuffix(key, "skingroup"); idx && *idx < 3) {
+            profile.skins.skinGroups[*idx] = val;
+        } else if (const auto idx = parseTwoDigitSuffix(key, "femaleskin"); idx && *idx < 3) {
+            profile.skins.femaleSkins[*idx] = val;
+        } else if (const auto idx = parseTwoDigitSuffix(key, "corpseskin"); idx && *idx < 3) {
+            profile.skins.corpseSkins[*idx] = val;
+        } else if (const auto idx = parseTwoDigitSuffix(key, "holoskin"); idx && *idx < 3) {
+            profile.skins.holoSkins[*idx] = val;
+        }
+    }
+}
+
+inline std::string normalizeDinoSpeciesKey(std::string_view raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (char ch : raw) {
+        if (ch == '_' || ch == '-' || ch == ' ') {
+            continue;
+        }
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+    }
+    // Reconcile corpus .ssm spelling variants against Dinosaurs.sss object names.
+    if (out == "iguanadon") {
+        return "iguanodon";
+    }
+    if (out == "styrachosaurus") {
+        return "styracosaurus";
+    }
+    return out;
+}
+
+} // namespace detail
+
+inline std::vector<DinoAnimProfile> parseDinosaursAnimProfilesSss(std::string_view text) {
+    const sss::Document doc = sss::parse(text);
+    const auto& objects = doc.objects();
+    struct RawEntry {
+        std::string name;
+        std::string lowName;
+        std::string baseName;
+        std::string lowBase;
+        const std::vector<sss::Field>* fields = nullptr;
+    };
+    std::vector<RawEntry> raw;
+    raw.reserve(objects.size());
+    for (const auto& obj : objects) {
+        std::string_view baseView;
+        std::string name = detail::stripInheritanceBase(obj.name, &baseView);
+        std::string base(baseView);
+        raw.push_back(RawEntry{
+            name,
+            detail::toLowerAscii(name),
+            base,
+            detail::toLowerAscii(base),
+            &obj.fields,
+        });
+    }
+
+    auto findRaw = [&](const std::string& lowName) -> const RawEntry* {
+        if (lowName.empty()) {
+            return nullptr;
+        }
+        for (const auto& e : raw) {
+            if (e.lowName == lowName) {
+                return &e;
+            }
+        }
+        return nullptr;
+    };
+
+    std::vector<DinoAnimProfile> out;
+    out.reserve(raw.size());
+    for (const auto& entry : raw) {
+        // Walk inheritance chain up to root, then apply root -> derived.
+        std::vector<const RawEntry*> chain;
+        const RawEntry* cur = &entry;
+        for (int depth = 0; cur && depth < 8; ++depth) {
+            chain.push_back(cur);
+            cur = findRaw(cur->lowBase);
+        }
+        DinoAnimProfile profile{};
+        profile.speciesName = entry.name;
+        profile.baseName = entry.baseName;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            if ((*it)->fields) {
+                detail::applyDinoProfileFields(*(*it)->fields, profile);
+            }
+        }
+        std::sort(profile.stepFrames.begin(), profile.stepFrames.end(),
+                  [](const DinoStepFrameEvent& a, const DinoStepFrameEvent& b) {
+                      return a.slotKey < b.slotKey;
+                  });
+        out.push_back(std::move(profile));
+    }
+    return out;
+}
+
+inline const DinoAnimProfile* findDinoAnimProfile(const std::vector<DinoAnimProfile>& profiles,
+                                                  std::string_view speciesName) noexcept {
+    const std::string want = detail::normalizeDinoSpeciesKey(speciesName);
+    for (const auto& p : profiles) {
+        if (detail::normalizeDinoSpeciesKey(p.speciesName) == want) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+// Builds a DinoAnimClipTable driven by Dinosaurs.sss per-species Anim* mappings,
+// falling back to heuristic clip-name classification for unmapped states.
+inline DinoAnimClipTable buildDinoClipTableFromProfileAndClips(const DinoAnimProfile& profile,
+                                                               const std::vector<Clip>& clips) {
+    DinoAnimClipTable table{};
+    const auto timings = extractClipTimings(clips);
+
+    auto findExactTiming = [&](std::string_view wantLow) -> const SsmClipTiming* {
+        if (wantLow.empty() || wantLow == "xxx" || wantLow == "none") {
+            return nullptr;
+        }
+        for (const auto& t : timings) {
+            if (t.totalDurationSec > 0.0f && detail::toLowerAscii(t.name) == wantLow) {
+                return &t;
+            }
+        }
+        return nullptr;
+    };
+
+    for (std::size_t i = 0; i < 9; ++i) {
+        const std::string& want = profile.stateClipNames[i];
+        if (const auto* t = findExactTiming(want)) {
+            table.specs[i].durationSec = t->totalDurationSec;
+            table.specs[i].keyCount = t->keyCount;
+            table.sourceClipNames[i] = t->name;
+            table.fromSsm[i] = true;
+            ++table.matchedCount;
+        }
+    }
+
+    // Fill any remaining unmatched states via the generic clip classifier.
+    for (const auto& t : timings) {
+        if (t.totalDurationSec <= 0.0f) {
+            continue;
+        }
+        const auto stateOpt = detail::classifyDinoClipName(t.name);
+        if (!stateOpt.has_value()) {
+            continue;
+        }
+        const std::size_t idx = dinoAnimStateIndex(*stateOpt);
+        if (!table.fromSsm[idx]) {
+            table.specs[idx].durationSec = t.totalDurationSec;
+            table.specs[idx].keyCount = t.keyCount;
+            table.sourceClipNames[idx] = t.name;
+            table.fromSsm[idx] = true;
+            ++table.matchedCount;
+        }
+    }
+    return table;
+}
+
+inline DinoAnimClipTable buildDinoClipTableFromProfileAndModel(const DinoAnimProfile& profile,
+                                                               const Model& model) {
+    return buildDinoClipTableFromProfileAndClips(profile, model.clips);
+}
+
+struct DinoTriggeredEvent {
+    enum class Kind : std::uint8_t {
+        StepFrame = 0,
+        DeathDrop = 1,
+    };
+    Kind kind = Kind::StepFrame;
+    DinoAnimState state = DinoAnimState::Walk;
+    std::uint32_t frameIndex = 0;
+    float eventTimeSec = 0.0f;
+    float scalePct = 0.0f;
+};
+
+// Evaluates deterministic Dinosaurs.sss step-frame and death-drop events crossed
+// during the interval (prevTimeSec, currTimeSec] (with optional wrap-around for loops).
+inline std::vector<DinoTriggeredEvent> evaluateDinoAnimEvents(
+    const DinoAnimProfile& profile,
+    DinoAnimState state,
+    const DinoAnimClipSpec& spec,
+    float prevTimeSec,
+    float currTimeSec,
+    bool wrappedLoop = false) {
+    std::vector<DinoTriggeredEvent> out;
+    if (spec.durationSec <= 0.0f) {
+        return out;
+    }
+    auto crossed = [&](float t) noexcept -> bool {
+        if (!wrappedLoop) {
+            return (t > prevTimeSec && t <= currTimeSec);
+        }
+        return (t > prevTimeSec && t <= spec.durationSec) || (t >= 0.0f && t <= currTimeSec);
+    };
+
+    const std::string& activeClip = profile.clipNameForState(state);
+    if (spec.keyCount > 0 && !activeClip.empty() && activeClip != "xxx" && activeClip != "none") {
+        for (const auto& sf : profile.stepFrames) {
+            if (sf.animName != activeClip) {
+                continue;
+            }
+            const float eventTime = spec.durationSec *
+                (static_cast<float>(sf.frameIndex) / static_cast<float>(spec.keyCount));
+            if (crossed(eventTime)) {
+                out.push_back(DinoTriggeredEvent{
+                    DinoTriggeredEvent::Kind::StepFrame,
+                    state,
+                    sf.frameIndex,
+                    eventTime,
+                    sf.scalePct,
+                });
+            }
+        }
+    }
+
+    if (state == DinoAnimState::Death && crossed(profile.deathDropSoundDelaySec)) {
+        out.push_back(DinoTriggeredEvent{
+            DinoTriggeredEvent::Kind::DeathDrop,
+            state,
+            0,
+            profile.deathDropSoundDelaySec,
+            1.0f,
+        });
+    }
+    return out;
+}
+
 // Secondary / species-specific dinosaur clip kinds observed across the 9 corpus
 // dinosaur .ssm models without altering the 9-state DinoAnimState enum:
 //   - DeadPose: resting corpse pose ("dead" ~0.1s/1k when "die" already claims Death)
