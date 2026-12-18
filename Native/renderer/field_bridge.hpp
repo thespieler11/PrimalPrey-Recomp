@@ -689,6 +689,38 @@ public:
     }
 
     template <class SubmitterT>
+    HRESULT drawHudText(SubmitterT& submitter,
+                        const d3d11::OffscreenPassTarget& target,
+                        const d3d11::FieldHudTextParams& params) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!params.enabled || !params.text || params.text[0] == '\0' || !(params.opacity > 0.f)) {
+            return S_OK;
+        }
+        return reticle_->drawHudText(submitter, target, params);
+    }
+
+    template <class SubmitterT>
+    HRESULT drawHudText(SubmitterT& submitter,
+                        ID3D11RenderTargetView* colorTarget,
+                        const d3d11::FieldHudTextParams& params) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!params.enabled || !params.text || params.text[0] == '\0' || !(params.opacity > 0.f)) {
+            return S_OK;
+        }
+        return reticle_->drawHudText(submitter, colorTarget, params);
+    }
+
+    template <class SubmitterT>
     HRESULT drawFieldOverlays(SubmitterT& submitter,
                               const d3d11::OffscreenPassTarget& target) noexcept {
         HRESULT hr = drawHurtFlash(submitter, target);

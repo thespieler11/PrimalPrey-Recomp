@@ -12,9 +12,11 @@
 
 #include "renderer/d3d11.hpp"
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <new>
 #include <utility>
 
@@ -685,9 +687,12 @@ struct FieldOutOfBoundsBannerParams {
     bool enabled = true;
     float opacity = 0.f; // [0, 1]; 0 disables banner draw.
     const char* messageKey = nullptr;
+    const char* displayText = nullptr; // Optional override (defaults to "OUT OF BOUNDS" for screens.scr:outofbounds).
     FieldReticleColor backdropColor{16u, 10u, 8u, 200u};
     FieldReticleColor borderColor{224u, 76u, 36u, 240u};
     FieldReticleColor stripeColor{244u, 180u, 72u, 232u};
+    FieldReticleColor textColor{255u, 244u, 224u, 250u};
+    FieldReticleColor textShadowColor{8u, 6u, 4u, 232u};
 };
 
 inline bool isValidFieldOutOfBoundsBannerParams(const FieldOutOfBoundsBannerParams& p) noexcept {
@@ -756,11 +761,257 @@ private:
     const char* messageKey_ = nullptr;
 };
 
-// Builds a top-center warning banner indicator batch (backdrop + border + inner warning
-// stripe) with DepthMode::Disabled and fog off. Reuses the cached 1x1 white SRV so no
+namespace field_reticle_detail {
+
+// Compact 5x7 uppercase bitmap font (7 rows, lower 5 bits = pixels MSB-left).
+// Used for crisp HUD status messages and the SPlayer::vtable[26] OOB banner without
+// requiring an external font atlas in headless/offscreen builds.
+inline constexpr std::size_t kGlyph5x7Width = 5u;
+inline constexpr std::size_t kGlyph5x7Height = 7u;
+inline constexpr std::size_t kGlyph5x7Advance = 6u;
+
+inline const std::uint8_t* lookupGlyph5x7(char rawCh) noexcept {
+    static constexpr std::array<std::uint8_t, 7> kSpace{0x00,0x00,0x00,0x00,0x00,0x00,0x00};
+    static constexpr std::array<std::uint8_t, 7> kLetters[26]{
+        {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, // A
+        {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}, // B
+        {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, // C
+        {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C}, // D
+        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, // E
+        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}, // F
+        {0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}, // G
+        {0x11,0x11,0x11,0x1F,0x11,0x11,0x11}, // H
+        {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, // I
+        {0x07,0x02,0x02,0x02,0x12,0x12,0x0C}, // J
+        {0x11,0x12,0x14,0x18,0x14,0x12,0x11}, // K
+        {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, // L
+        {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, // M
+        {0x11,0x19,0x15,0x13,0x11,0x11,0x11}, // N
+        {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}, // O
+        {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, // P
+        {0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}, // Q
+        {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, // R
+        {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, // S
+        {0x1F,0x04,0x04,0x04,0x04,0x04,0x04}, // T
+        {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, // U
+        {0x11,0x11,0x11,0x11,0x11,0x0A,0x04}, // V
+        {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, // W
+        {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, // X
+        {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, // Y
+        {0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}, // Z
+    };
+    static constexpr std::array<std::uint8_t, 7> kDigits[10]{
+        {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, // 0
+        {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, // 1
+        {0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}, // 2
+        {0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}, // 3
+        {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, // 4
+        {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, // 5
+        {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, // 6
+        {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, // 7
+        {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, // 8
+        {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}, // 9
+    };
+    static constexpr std::array<std::uint8_t, 7> kColon{0x00,0x04,0x04,0x00,0x04,0x04,0x00};
+    static constexpr std::array<std::uint8_t, 7> kDash{0x00,0x00,0x00,0x1F,0x00,0x00,0x00};
+    static constexpr std::array<std::uint8_t, 7> kDot{0x00,0x00,0x00,0x00,0x00,0x0C,0x0C};
+    static constexpr std::array<std::uint8_t, 7> kSlash{0x01,0x01,0x02,0x04,0x08,0x10,0x10};
+    static constexpr std::array<std::uint8_t, 7> kBang{0x04,0x04,0x04,0x04,0x04,0x00,0x04};
+    static constexpr std::array<std::uint8_t, 7> kQuestion{0x0E,0x11,0x01,0x02,0x04,0x00,0x04};
+    static constexpr std::array<std::uint8_t, 7> kLParen{0x02,0x04,0x08,0x08,0x08,0x04,0x02};
+    static constexpr std::array<std::uint8_t, 7> kRParen{0x08,0x04,0x02,0x02,0x02,0x04,0x08};
+    static constexpr std::array<std::uint8_t, 7> kPercent{0x19,0x19,0x02,0x04,0x08,0x13,0x13};
+    static constexpr std::array<std::uint8_t, 7> kPlus{0x00,0x04,0x04,0x1F,0x04,0x04,0x00};
+    static constexpr std::array<std::uint8_t, 7> kComma{0x00,0x00,0x00,0x00,0x04,0x04,0x08};
+    static constexpr std::array<std::uint8_t, 7> kUnderscore{0x00,0x00,0x00,0x00,0x00,0x00,0x1F};
+
+    const unsigned char uch = static_cast<unsigned char>(rawCh);
+    const char ch = (uch >= 'a' && uch <= 'z') ? static_cast<char>(uch - ('a' - 'A')) : rawCh;
+    if (ch >= 'A' && ch <= 'Z') return kLetters[ch - 'A'].data();
+    if (ch >= '0' && ch <= '9') return kDigits[ch - '0'].data();
+    switch (ch) {
+        case ' ': return kSpace.data();
+        case ':': return kColon.data();
+        case '-': return kDash.data();
+        case '.': return kDot.data();
+        case '/': return kSlash.data();
+        case '!': return kBang.data();
+        case '?': return kQuestion.data();
+        case '(': return kLParen.data();
+        case ')': return kRParen.data();
+        case '%': return kPercent.data();
+        case '+': return kPlus.data();
+        case ',': return kComma.data();
+        case '_': return kUnderscore.data();
+        default: return kQuestion.data();
+    }
+}
+
+inline double measureText5x7WidthPx(const char* text, double pixelSize) noexcept {
+    if (!text || text[0] == '\0' || !(pixelSize > 0.0)) return 0.0;
+    const std::size_t len = std::strlen(text);
+    if (len == 0u) return 0.0;
+    const std::size_t cols = (len - 1u) * kGlyph5x7Advance + kGlyph5x7Width;
+    return static_cast<double>(cols) * pixelSize;
+}
+
+inline void appendText5x7Px(pp::DrawBatch& batch,
+                            double vpW,
+                            double vpH,
+                            double startX,
+                            double startY,
+                            double pixelSize,
+                            const char* text,
+                            const FieldReticleColor& color,
+                            std::uint8_t alpha) {
+    if (!text || text[0] == '\0' || !(pixelSize > 0.0) || alpha == 0u) return;
+    double cursorX = startX;
+    for (const char* p = text; *p != '\0'; ++p) {
+        const std::uint8_t* rows = lookupGlyph5x7(*p);
+        for (std::size_t r = 0u; r < kGlyph5x7Height; ++r) {
+            const std::uint8_t bits = rows[r];
+            if (bits == 0u) continue;
+            // Coalesce contiguous horizontal pixels into one quad per run.
+            std::size_t c = 0u;
+            while (c < kGlyph5x7Width) {
+                const bool lit = (bits & (1u << (kGlyph5x7Width - 1u - c))) != 0u;
+                if (!lit) {
+                    ++c;
+                    continue;
+                }
+                const std::size_t runStart = c;
+                while (c < kGlyph5x7Width &&
+                       (bits & (1u << (kGlyph5x7Width - 1u - c))) != 0u) {
+                    ++c;
+                }
+                const double x0 = cursorX + static_cast<double>(runStart) * pixelSize;
+                const double x1 = cursorX + static_cast<double>(c) * pixelSize;
+                const double y0 = startY + static_cast<double>(r) * pixelSize;
+                const double y1 = y0 + pixelSize;
+                appendRectPx(batch, vpW, vpH, x0, y0, x1, y1, color, alpha);
+            }
+        }
+        cursorX += static_cast<double>(kGlyph5x7Advance) * pixelSize;
+    }
+}
+
+inline const char* resolveOutOfBoundsBannerText(const FieldOutOfBoundsBannerParams& p) noexcept {
+    if (p.displayText && p.displayText[0] != '\0') {
+        return p.displayText;
+    }
+    if (p.messageKey && p.messageKey[0] != '\0') {
+        if (std::strcmp(p.messageKey, "screens.scr:outofbounds") == 0) {
+            return "OUT OF BOUNDS";
+        }
+        return p.messageKey;
+    }
+    return nullptr;
+}
+
+} // namespace field_reticle_detail
+
+struct FieldHudTextParams {
+    bool enabled = true;
+    const char* text = nullptr;
+    float xPx = 16.f;
+    float yPx = 16.f;
+    float pixelSize = 2.f; // Size of each 5x7 glyph pixel in screen pixels (0, 16].
+    float opacity = 1.f;   // Master opacity in [0, 1].
+    bool centeredX = false;
+    bool shadow = true;
+    FieldReticleColor color{246u, 250u, 240u, 246u};
+    FieldReticleColor shadowColor{8u, 10u, 12u, 224u};
+};
+
+inline bool isValidFieldHudTextParams(const FieldHudTextParams& p) noexcept {
+    return std::isfinite(p.xPx) && std::isfinite(p.yPx) &&
+           std::isfinite(p.pixelSize) && (p.pixelSize > 0.f) && p.pixelSize <= 16.f &&
+           std::isfinite(p.opacity) && p.opacity >= 0.f && p.opacity <= 1.f;
+}
+
+// Builds a screen-space NDC DrawBatch of crisp 5x7 bitmap glyphs using the cached 1x1 white SRV.
+inline bool buildFieldHudTextBatch(const pp::Viewport& viewport,
+                                   const FieldHudTextParams& params,
+                                   pp::DrawBatch& outBatch) noexcept {
+    outBatch.vertices.clear();
+    outBatch.indices.clear();
+    outBatch.sourceFaceIndices.clear();
+
+    if (!field_reticle_detail::isValidReticleViewport(viewport) ||
+        !isValidFieldHudTextParams(params)) {
+        return false;
+    }
+
+    try {
+        outBatch.source = pp::BatchSourceKind::Custom;
+        outBatch.layerOrdinal = 0u;
+        outBatch.materialGroup = 0u;
+        outBatch.world = field_reticle_detail::makeIdentityMatrix();
+        outBatch.viewProjection = field_reticle_detail::makeIdentityMatrix();
+        outBatch.fog = pp::FogParams{};
+
+        pp::DrawState state{};
+        state.addressU = pp::AddressMode::Clamp;
+        state.addressV = pp::AddressMode::Clamp;
+        state.filter = pp::FilterMode::Point;
+        state.alpha = pp::AlphaMode::AlphaBlend;
+        state.alphaReference = 0.5f;
+        state.depth = pp::DepthMode::Disabled;
+        state.cull = pp::CullMode::None;
+        state.frontCounterClockwise = false;
+        state.colorOrder = pp::ColorChannelOrder::Rgb;
+        state.vertexColor = pp::VertexColorMode::ModulateRgba;
+        outBatch.state = state;
+        outBatch.texture = pp::TextureRef{0xFFFFFFFFu, true, "field_hud_text_white"};
+
+        if (!params.enabled || !params.text || params.text[0] == '\0' || !(params.opacity > 0.f)) {
+            return true;
+        }
+
+        const double vpW = static_cast<double>(viewport.width);
+        const double vpH = static_cast<double>(viewport.height);
+        const double px = static_cast<double>(params.pixelSize);
+        const double textW = field_reticle_detail::measureText5x7WidthPx(params.text, px);
+        const double startX = params.centeredX
+            ? std::floor((vpW - textW) * 0.5 + 0.5)
+            : static_cast<double>(params.xPx);
+        const double startY = static_cast<double>(params.yPx);
+
+        const std::uint8_t fgA =
+            field_reticle_detail::scaleAlphaByte(params.color.a, params.opacity);
+        const std::uint8_t shA = params.shadow
+            ? field_reticle_detail::scaleAlphaByte(params.shadowColor.a, params.opacity)
+            : 0u;
+        if (fgA == 0u && shA == 0u) {
+            return true;
+        }
+
+        if (shA > 0u) {
+            const double shadowOff = field_reticle_detail::maxD(1.0, std::floor(px * 0.5 + 0.5));
+            field_reticle_detail::appendText5x7Px(
+                outBatch, vpW, vpH, startX + shadowOff, startY + shadowOff, px,
+                params.text, params.shadowColor, shA);
+        }
+        if (fgA > 0u) {
+            field_reticle_detail::appendText5x7Px(
+                outBatch, vpW, vpH, startX, startY, px,
+                params.text, params.color, fgA);
+        }
+        return true;
+    } catch (...) {
+        outBatch.vertices.clear();
+        outBatch.indices.clear();
+        outBatch.sourceFaceIndices.clear();
+        return false;
+    }
+}
+
+// Builds a top-center warning banner batch (backdrop + border + centered 5x7 bitmap text)
+// with DepthMode::Disabled and fog off. Reuses the cached 1x1 white SRV so no external
 // font/bitmap asset is required in headless or offscreen builds.
-// PLACEHOLDER: pending PrimalPrey.exe parity — localized text glyph rendering for
-// "screens.scr:outofbounds" pending HUD font renderer port.
+// Falls back to the inner warning stripe when no displayText/messageKey resolves.
+// PLACEHOLDER: pending PrimalPrey.exe parity — localized screens.scr font atlas & exact
+// translated strings pending screens.scr / HUD font renderer port.
 inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
                                              const FieldOutOfBoundsBannerParams& params,
                                              pp::DrawBatch& outBatch) noexcept {
@@ -821,7 +1072,11 @@ inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
             field_reticle_detail::scaleAlphaByte(params.borderColor.a, params.opacity);
         const std::uint8_t stA =
             field_reticle_detail::scaleAlphaByte(params.stripeColor.a, params.opacity);
-        if (bgA == 0u && brA == 0u && stA == 0u) {
+        const std::uint8_t txA =
+            field_reticle_detail::scaleAlphaByte(params.textColor.a, params.opacity);
+        const std::uint8_t shA =
+            field_reticle_detail::scaleAlphaByte(params.textShadowColor.a, params.opacity);
+        if (bgA == 0u && brA == 0u && stA == 0u && txA == 0u) {
             return true;
         }
 
@@ -837,7 +1092,38 @@ inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
             outBatch, vpW, vpH, left, top + border, left + border, bottom - border, params.borderColor, brA);
         field_reticle_detail::appendRectPx(
             outBatch, vpW, vpH, right - border, top + border, right, bottom - border, params.borderColor, brA);
-        // Centered inner warning bar indicating active OOB message.
+
+        const char* label = field_reticle_detail::resolveOutOfBoundsBannerText(params);
+        if (label) {
+            const double innerW = field_reticle_detail::maxD(0.0, bannerW - 2.0 * (border + 6.0));
+            const double innerH = field_reticle_detail::maxD(0.0, bannerH - 2.0 * (border + 4.0));
+            const double unitW = field_reticle_detail::measureText5x7WidthPx(label, 1.0);
+            const double unitH = static_cast<double>(field_reticle_detail::kGlyph5x7Height);
+            if (unitW > 0.0 && innerW >= unitW && innerH >= unitH) {
+                const double maxPxW = innerW / unitW;
+                const double maxPxH = innerH / unitH;
+                const double px = field_reticle_detail::maxD(
+                    1.0, std::floor(field_reticle_detail::minD(maxPxW, maxPxH)));
+                const double textW = unitW * px;
+                const double textH = unitH * px;
+                const double textX = std::floor(left + (bannerW - textW) * 0.5 + 0.5);
+                const double textY = std::floor(top + (bannerH - textH) * 0.5 + 0.5);
+                const double shadowOff = field_reticle_detail::maxD(1.0, std::floor(px * 0.5 + 0.5));
+                if (shA > 0u) {
+                    field_reticle_detail::appendText5x7Px(
+                        outBatch, vpW, vpH, textX + shadowOff, textY + shadowOff, px,
+                        label, params.textShadowColor, shA);
+                }
+                if (txA > 0u) {
+                    field_reticle_detail::appendText5x7Px(
+                        outBatch, vpW, vpH, textX, textY, px,
+                        label, params.textColor, txA);
+                }
+                return true;
+            }
+        }
+
+        // Fallback inner warning bar when no text resolves or viewport is too tiny for glyphs.
         const double innerPadX = field_reticle_detail::minD(bannerW * 0.12, 18.0 * scale);
         const double stripeH = field_reticle_detail::maxD(2.0, std::floor(bannerH * 0.22 + 0.5));
         const double stripeTop = top + (bannerH - stripeH) * 0.5;
@@ -997,6 +1283,30 @@ public:
         return drawOutOfBoundsBannerFullTargetImpl(submitter, colorTarget, params);
     }
 
+    HRESULT drawHudText(D3D11Renderer& renderer,
+                        const OffscreenPassTarget& target,
+                        const FieldHudTextParams& params) noexcept {
+        return drawHudTextImpl(renderer, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawHudText(ProductionD3D11Submitter& submitter,
+                        const OffscreenPassTarget& target,
+                        const FieldHudTextParams& params) noexcept {
+        return drawHudTextImpl(submitter, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawHudText(D3D11Renderer& renderer,
+                        ID3D11RenderTargetView* colorTarget,
+                        const FieldHudTextParams& params) noexcept {
+        return drawHudTextFullTargetImpl(renderer, colorTarget, params);
+    }
+
+    HRESULT drawHudText(ProductionD3D11Submitter& submitter,
+                        ID3D11RenderTargetView* colorTarget,
+                        const FieldHudTextParams& params) noexcept {
+        return drawHudTextFullTargetImpl(submitter, colorTarget, params);
+    }
+
 private:
     template <class RendererT>
     HRESULT drawFullTargetImpl(RendererT& renderer,
@@ -1097,6 +1407,58 @@ private:
             return S_OK;
         }
         if (!buildFieldOutOfBoundsBannerBatch(viewport, params, batchScratch_)) {
+            return E_OUTOFMEMORY;
+        }
+        if (batchScratch_.indices.empty()) {
+            return S_OK;
+        }
+
+        OffscreenPassTarget overlayTarget{};
+        overlayTarget.colorTarget = colorTarget;
+        overlayTarget.depthTarget = nullptr;
+        overlayTarget.viewport = viewport;
+        overlayTarget.boundaryFog = nullptr;
+        overlayTarget.cameraXZ = pp::BoundaryPoint2D{};
+        overlayTarget.farClipGuard = BoundaryFarClipGuard{};
+        overlayTarget.boundaryFogRangePolicy = BoundaryFogRangePolicy::RespectPolicyConstraint;
+
+        return renderer.submitBatch(
+            overlayTarget, batchScratch_, whiteSrv_.get(), BlendMode::Standard);
+    }
+
+    template <class RendererT>
+    HRESULT drawHudTextFullTargetImpl(RendererT& renderer,
+                                      ID3D11RenderTargetView* colorTarget,
+                                      const FieldHudTextParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        pp::Viewport vp{};
+        if (!resolveRenderTargetViewport(colorTarget, vp)) {
+            return E_INVALIDARG;
+        }
+        return drawHudTextImpl(renderer, colorTarget, vp, params);
+    }
+
+    template <class RendererT>
+    HRESULT drawHudTextImpl(RendererT& renderer,
+                            ID3D11RenderTargetView* colorTarget,
+                            const pp::Viewport& viewport,
+                            const FieldHudTextParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!colorTarget || !field_reticle_detail::isValidReticleViewport(viewport) ||
+            !isValidFieldHudTextParams(params)) {
+            return E_INVALIDARG;
+        }
+        if (!field_reticle_detail::childBelongsToDevice(colorTarget, device_.get())) {
+            return E_INVALIDARG;
+        }
+        if (!params.enabled || !params.text || params.text[0] == '\0' || !(params.opacity > 0.f)) {
+            return S_OK;
+        }
+        if (!buildFieldHudTextBatch(viewport, params, batchScratch_)) {
             return E_OUTOFMEMORY;
         }
         if (batchScratch_.indices.empty()) {

@@ -11495,11 +11495,27 @@ void testFieldOutOfBoundsBannerBatchAndTimer() {
     pp::Viewport vp{0.f, 0.f, 640.f, 360.f};
     pp::DrawBatch batch{};
     BR_REQUIRE(pp::d3d11::buildFieldOutOfBoundsBannerBatch(vp, initial, batch));
-    // Backdrop + 4 border strips + inner stripe = 6 quads (24 verts, 36 indices).
-    BR_REQUIRE(batch.vertices.size() == 24u && batch.indices.size() == 36u);
+    // Backdrop + 4 border strips (5 quads) + centered 5x7 shadow+foreground glyph runs for "OUT OF BOUNDS".
+    BR_REQUIRE(batch.vertices.size() > 24u && batch.indices.size() > 36u);
+    BR_REQUIRE((batch.vertices.size() % 4u) == 0u && (batch.indices.size() % 6u) == 0u);
     BR_REQUIRE(batch.state.depth == pp::DepthMode::Disabled);
     BR_REQUIRE(batch.state.alpha == pp::AlphaMode::AlphaBlend);
     BR_REQUIRE(!batch.fog.enabled);
+
+    // Explicit displayText override (ready for localized screens.scr strings).
+    pp::d3d11::FieldOutOfBoundsBannerParams overrideParams = initial;
+    overrideParams.displayText = "STOP";
+    pp::DrawBatch overrideBatch{};
+    BR_REQUIRE(pp::d3d11::buildFieldOutOfBoundsBannerBatch(vp, overrideParams, overrideBatch));
+    BR_REQUIRE(overrideBatch.vertices.size() > 24u && overrideBatch.vertices.size() < batch.vertices.size());
+
+    // Without any messageKey/displayText, falls back to the 6-quad indicator bar (24 verts, 36 indices).
+    pp::d3d11::FieldOutOfBoundsBannerParams fallbackParams = initial;
+    fallbackParams.messageKey = nullptr;
+    fallbackParams.displayText = nullptr;
+    pp::DrawBatch fallbackBatch{};
+    BR_REQUIRE(pp::d3d11::buildFieldOutOfBoundsBannerBatch(vp, fallbackParams, fallbackBatch));
+    BR_REQUIRE(fallbackBatch.vertices.size() == 24u && fallbackBatch.indices.size() == 36u);
 
     // Still solid before final 0.5s fade window.
     timer.advance(4.25f);
@@ -11523,6 +11539,63 @@ void testFieldOutOfBoundsBannerBatchAndTimer() {
 
     timer.trigger(0.f, kKey);
     BR_REQUIRE(!timer.active());
+}
+
+void testFieldHudTextBatchAndGlyphs() {
+    // Uppercase/lowercase folding and punctuation coverage.
+    const std::uint8_t* gA = pp::d3d11::field_reticle_detail::lookupGlyph5x7('A');
+    const std::uint8_t* ga = pp::d3d11::field_reticle_detail::lookupGlyph5x7('a');
+    const std::uint8_t* g0 = pp::d3d11::field_reticle_detail::lookupGlyph5x7('0');
+    const std::uint8_t* gSpace = pp::d3d11::field_reticle_detail::lookupGlyph5x7(' ');
+    BR_REQUIRE(gA == ga && gA != nullptr && g0 != nullptr && gSpace != nullptr);
+    BR_REQUIRE(gSpace[0] == 0u && gSpace[3] == 0u && gSpace[6] == 0u);
+
+    pp::Viewport vp{0.f, 0.f, 640.f, 360.f};
+    pp::d3d11::FieldHudTextParams params{};
+    params.text = "AMMO 5/20";
+    params.xPx = 16.f;
+    params.yPx = 20.f;
+    params.pixelSize = 2.f;
+    params.shadow = false;
+
+    pp::DrawBatch batchNoShadow{};
+    BR_REQUIRE(pp::d3d11::buildFieldHudTextBatch(vp, params, batchNoShadow));
+    BR_REQUIRE(!batchNoShadow.vertices.empty());
+    BR_REQUIRE((batchNoShadow.vertices.size() % 4u) == 0u);
+    BR_REQUIRE(batchNoShadow.indices.size() == (batchNoShadow.vertices.size() / 4u) * 6u);
+    BR_REQUIRE(batchNoShadow.state.depth == pp::DepthMode::Disabled);
+    BR_REQUIRE(batchNoShadow.state.alpha == pp::AlphaMode::AlphaBlend);
+    BR_REQUIRE(!batchNoShadow.fog.enabled);
+
+    // Shadow doubles vertex count cleanly.
+    params.shadow = true;
+    pp::DrawBatch batchWithShadow{};
+    BR_REQUIRE(pp::d3d11::buildFieldHudTextBatch(vp, params, batchWithShadow));
+    BR_REQUIRE(batchWithShadow.vertices.size() == batchNoShadow.vertices.size() * 2u);
+
+    // Centered X produces symmetric NDC bounds around 0.
+    params.centeredX = true;
+    params.shadow = false;
+    pp::DrawBatch batchCentered{};
+    BR_REQUIRE(pp::d3d11::buildFieldHudTextBatch(vp, params, batchCentered));
+    float minX = 1e9f;
+    float maxX = -1e9f;
+    for (const pp::SceneVertex& v : batchCentered.vertices) {
+        if (v.position.x < minX) minX = v.position.x;
+        if (v.position.x > maxX) maxX = v.position.x;
+    }
+    BR_REQUIRE(std::fabs(minX + maxX) < 0.02f);
+
+    // Empty / disabled / zero-opacity skip cleanly.
+    params.text = "";
+    pp::DrawBatch emptyBatch{};
+    BR_REQUIRE(pp::d3d11::buildFieldHudTextBatch(vp, params, emptyBatch));
+    BR_REQUIRE(emptyBatch.indices.empty());
+
+    // Invalid pixelSize rejected.
+    params.text = "OK";
+    params.pixelSize = 0.f;
+    BR_REQUIRE(!pp::d3d11::buildFieldHudTextBatch(vp, params, emptyBatch));
 }
 
 } // namespace
@@ -11602,6 +11675,7 @@ int main() {
         {"testTerrainTintRegression", &testTerrainTintRegression},
         {"testFieldScreenFlashBatchAndTimer", &testFieldScreenFlashBatchAndTimer},
         {"testFieldOutOfBoundsBannerBatchAndTimer", &testFieldOutOfBoundsBannerBatchAndTimer},
+        {"testFieldHudTextBatchAndGlyphs", &testFieldHudTextBatchAndGlyphs},
     };
     constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
     constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);
