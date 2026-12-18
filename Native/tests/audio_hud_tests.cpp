@@ -3213,6 +3213,38 @@ void testSoundRuntimeConsoleAndToggles() {
         check(SoundRuntime::formatAmbientAnimalName(7) == "STAAmbientAnimal7",
               "formatAmbientAnimalName matches STAAmbientAnimal%d (VA 0x005FC234)");
 
+        // sound / sound help / sound ? / sound init [driverName] (VAs 0x005F0770..0x005FBC0C).
+        check(runtime.executeConsoleCommand("sound", &diag) &&
+                  diag.find(kMsgSoundCmdHelp) == 0 &&
+                  diag.find(kMsgSoundCmdShowHelp) != std::string::npos &&
+                  diag.find(kMsgSoundCmdShowEmitterHelp) != std::string::npos,
+              "sound command returns PrimalPrey.exe help text");
+        check(runtime.executeConsoleCommand("sound help", &diag) &&
+                  diag.find(kMsgSoundCmdHelp) == 0,
+              "sound help returns PrimalPrey.exe help text");
+        check(runtime.executeConsoleCommand("sound ?", &diag) &&
+                  diag.find(kMsgSoundCmdHelp) == 0,
+              "sound ? returns PrimalPrey.exe help text");
+        check(runtime.executeConsoleCommand("sound init", &diag) &&
+                  diag.find(kMsgDinoSoundInitDefaultDriver) == 0 &&
+                  diag.find("SoftwareAudioMixer initialized") != std::string::npos &&
+                  diag.find(kMsgDinoSoundInitSunstorm3D) != std::string::npos &&
+                  diag.find(kMsgDinoSoundInitMaxHwBuffers) != std::string::npos &&
+                  diag.find(kMsgDinoSoundInitFree3DHwBuffers) != std::string::npos,
+              "sound init reports default driver and Sunstorm 3D diagnostics");
+        check(runtime.executeConsoleCommand("sound init Primary Sound Driver", &diag) &&
+                  diag.find(kMsgDinoSoundInitSelectedDriver) == 0 &&
+                  diag.find("Primary Sound Driver initialized") != std::string::npos,
+              "sound init <driver> reports selected driver name preserving case");
+        {
+            SoftwareAudioMixer offMixer(44100);
+            SoundRuntime offRt(offMixer);
+            offRt.setSoundEnabled(false);
+            check(offRt.executeConsoleCommand("sound init", &diag) &&
+                      diag == kMsgDinoSoundInitOff,
+                  "sound init reports Sound is turned off when disabled");
+        }
+
         check(runtime.executeConsoleCommand("sound queued", &diag) &&
                   diag.find(kMsgPlayingQueuedHeaderPrefix) == 0,
               "sound queued console command returns queued sounds header");

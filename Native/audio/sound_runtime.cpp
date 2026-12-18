@@ -992,6 +992,39 @@ std::string SoundRuntime::formatAmbientAnimalName(std::size_t index) {
     return std::string(kMsgAmbientAnimalPrefix) + std::to_string(index);
 }
 
+std::string SoundRuntime::formatSoundHelp() const {
+    std::ostringstream ss;
+    ss << kMsgSoundCmdHelp << "\n"
+       << kMsgSoundCmdShowHelp << "\n"
+       << kMsgSoundCmdShowEmitterHelp << "\n"
+       << " QUEUED - Shows active queued/playing sounds\n"
+       << " LIST|BANK - Shows loaded sound bank status\n"
+       << " INIT [driver] - Shows [SDinoSound::Initialize] diagnostics\n"
+       << " PLAY <cue|stem> [x y z] [gain] [loop] - Plays a sound\n"
+       << " STOP [id] - Stops one or all playing sounds";
+    return ss.str();
+}
+
+std::string SoundRuntime::formatSoundInitReport(std::string_view driverName) const {
+    if (!soundEnabled_) {
+        return std::string(kMsgDinoSoundInitOff);
+    }
+    const std::string_view resolvedDriver =
+        driverName.empty() ? std::string_view("SoftwareAudioMixer") : driverName;
+    std::ostringstream ss;
+    ss << (driverName.empty() ? kMsgDinoSoundInitDefaultDriver : kMsgDinoSoundInitSelectedDriver)
+       << "\n" << kMsgDinoSoundInitPrefix << " : " << resolvedDriver << " initialized";
+    if (!sound3DEnabled_ || sound3DSoftware_) {
+        ss << "\n" << kMsgDinoSoundInitSunstorm3D;
+    }
+    // PLACEHOLDER: pending PrimalPrey.exe parity (headless software mixer reports 0 HW buffers)
+    ss << "\n" << kMsgDinoSoundInitMaxHwBuffers << 0
+       << "\n" << kMsgDinoSoundInitFreeHwBuffers << 0
+       << "\n" << kMsgDinoSoundInitMax3DHwBuffers << 0
+       << "\n" << kMsgDinoSoundInitFree3DHwBuffers << 0;
+    return ss.str();
+}
+
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = tokenizeAscii(command);
     if (tokens.empty()) {
@@ -1152,6 +1185,23 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
     }
 
     if (tokens[0] == "sound") {
+        if (tokens.size() == 1 ||
+            (tokens.size() == 2 && (tokens[1] == "help" || tokens[1] == "?"))) {
+            if (outMessage) *outMessage = formatSoundHelp();
+            return true;
+        }
+        if (tokens.size() >= 2 && tokens[1] == "init") {
+            std::string driverName;
+            if (tokens.size() >= 3) {
+                const auto rawTokens = tokenizePreserveCase(command);
+                for (std::size_t i = 2; i < rawTokens.size(); ++i) {
+                    if (i > 2) driverName.push_back(' ');
+                    driverName += rawTokens[i];
+                }
+            }
+            if (outMessage) *outMessage = formatSoundInitReport(driverName);
+            return true;
+        }
         if (tokens.size() == 2 && tokens[1] == "show") {
             if (outMessage) *outMessage = formatSoundStatus();
             return true;

@@ -1028,3 +1028,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ## Verification (Turn 52)
 - Build `2342` (`Run-AudioHud.ps1 -Action build -Num 2342`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.11s` (`Exit=0`). (Initial build `2340` passed in `10.39s`; filtered test `2341` caught the test asserting 3D metadata while `sound3DEnabled == false`, updated assertions and rebuilt as `2342`.)
 - Full CTest `2343` (no filter, 82 tests): `82/82` passed (`100%`, `20.08 sec`, `Exit=0`).
+
+## Implemented (Turn 53)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants for `sound` command help and `[SDinoSound::Initialize]` diagnostics:
+  - `kMsgSoundCmdHelp` (`0x005F0770`), `kMsgSoundCmdShowHelp` (`0x005F07AC`), `kMsgSoundCmdShowEmitterHelp` (`0x005F07DB`).
+  - `kMsgDinoSoundInitPrefix` (`0x005FB950`), `kMsgDinoSoundInitOff` (`0x005FB991`), `kMsgDinoSoundInitSelectedDriver` (`0x005FB9C4`), `kMsgDinoSoundInitDefaultDriver` (`0x005FBA0C`), `kMsgDinoSoundInitSunstorm3D` (`0x005FBAFC`), `kMsgDinoSoundInitMaxHwBuffers` (`0x005FBB50`), `kMsgDinoSoundInitFreeHwBuffers` (`0x005FBB90`), `kMsgDinoSoundInitMax3DHwBuffers` (`0x005FBBD0`), `kMsgDinoSoundInitFree3DHwBuffers` (`0x005FBC0C`).
+- Added `SoundRuntime::formatSoundHelp()` and `SoundRuntime::formatSoundInitReport(driverName)` (hardware buffer counts marked `// PLACEHOLDER: pending PrimalPrey.exe parity` for the headless software mixer).
+- Routed `sound`, `sound help`, `sound ?`, and `sound init [driverName]` through `SoundRuntime::executeConsoleCommand()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions covering `sound`, `sound help`, `sound ?`, `sound init` (default driver + Sunstorm 3D + buffer lines), `sound init Primary Sound Driver` (case-preserved selected driver), and `sound init` when sound is disabled.
+
+## Verification (Turn 53)
+- Build `2350` (`Run-AudioHud.ps1 -Action build -Num 2350`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.22s` (`Exit=0`).
+- Full CTest `2351` (no filter, 82 tests): `82/82` passed (`100%`, `20.90 sec`, `Exit=0`).

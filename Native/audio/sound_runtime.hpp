@@ -61,6 +61,30 @@ inline constexpr std::string_view kMsgPlayingQueuedVolume = " Volume ";         
 inline constexpr std::string_view kMsgPlayingQueuedDistance3D = " (3D) Distance "; // 0x005FC128
 inline constexpr std::string_view kMsgSoundNotLoadedKb = " k] (not loaded [";     // 0x005FC1DC
 inline constexpr std::string_view kMsgAmbientAnimalPrefix = "STAAmbientAnimal";   // 0x005FC234 ("%d")
+inline constexpr std::string_view kMsgSoundCmdHelp =
+    "Allows you to perform certain actions with the sound object";                // 0x005F0770
+inline constexpr std::string_view kMsgSoundCmdShowHelp =
+    " SHOW - Shows info about current sound buffers";                             // 0x005F07AC
+inline constexpr std::string_view kMsgSoundCmdShowEmitterHelp =
+    " SHOWEMITTER - Shows info about sounds positioned on the map";               // 0x005F07DB
+inline constexpr std::string_view kMsgDinoSoundInitPrefix =
+    "[SDinoSound::Initialize]";                                                   // 0x005FB950
+inline constexpr std::string_view kMsgDinoSoundInitOff =
+    "[SDinoSound::Initialize] : Sound is turned off";                             // 0x005FB991
+inline constexpr std::string_view kMsgDinoSoundInitSelectedDriver =
+    "[SDinoSound::Initialize] : Attempting to load selected sound driver";        // 0x005FB9C4
+inline constexpr std::string_view kMsgDinoSoundInitDefaultDriver =
+    "[SDinoSound::Initialize] : Attempting to load default sound driver";         // 0x005FBA0C
+inline constexpr std::string_view kMsgDinoSoundInitSunstorm3D =
+    "[SDinoSound::Initialize] : DirectSound 3D NOT Selected - using Sunstorm 3D Sound"; // 0x005FBAFC
+inline constexpr std::string_view kMsgDinoSoundInitMaxHwBuffers =
+    "[SDinoSound::Initialize] : Max Hardware Buffers All Types: ";                // 0x005FBB50
+inline constexpr std::string_view kMsgDinoSoundInitFreeHwBuffers =
+    "[SDinoSound::Initialize] : Free Hardware Buffers All Types: ";               // 0x005FBB90
+inline constexpr std::string_view kMsgDinoSoundInitMax3DHwBuffers =
+    "[SDinoSound::Initialize] : Max 3D Hardware Buffers All: ";                   // 0x005FBBD0
+inline constexpr std::string_view kMsgDinoSoundInitFree3DHwBuffers =
+    "[SDinoSound::Initialize] : Free 3D Hardware Buffers All: ";                  // 0x005FBC0C
 inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
     "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
@@ -258,7 +282,18 @@ public:
     // ("STAAmbientAnimal%d").
     static std::string formatAmbientAnimalName(std::size_t index);
 
+    // Format authentic `sound` command help text matching VAs 0x005F0770,
+    // 0x005F07AC, and 0x005F07DB.
+    std::string formatSoundHelp() const;
+
+    // Format authentic `[SDinoSound::Initialize]` diagnostic report matching
+    // VAs 0x005FB950, 0x005FB991, 0x005FB9C4, 0x005FBA0C, 0x005FBAD0,
+    // 0x005FBAFC, and 0x005FBB50..0x005FBC0C.
+    std::string formatSoundInitReport(std::string_view driverName = {}) const;
+
     // Unified console command dispatcher handling:
+    //   "sound" / "sound help" / "sound ?"
+    //   "sound init [driverName]"
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
     //   "SOUND QUEUED" / "SOUND STATS"
