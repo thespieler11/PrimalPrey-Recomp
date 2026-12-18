@@ -50,12 +50,18 @@ struct RectPx {
 inline RectPx computeWindowRect(const DisplayConfig& config,
                                 const RectPx& monitorWorkArea,
                                 const RectPx& monitorBounds) noexcept {
-    if (config.mode == DisplayMode::BorderlessFullscreen ||
-        config.mode == DisplayMode::ExclusiveFullscreen) {
-        return monitorBounds;
+    const DisplayConfig clean = sanitizeDisplayConfig(config);
+    if (clean.mode == DisplayMode::BorderlessFullscreen ||
+        clean.mode == DisplayMode::ExclusiveFullscreen) {
+        if (monitorBounds.valid()) {
+            return monitorBounds;
+        }
+        if (monitorWorkArea.valid()) {
+            return monitorWorkArea;
+        }
+        return RectPx{0, 0, clean.width, clean.height};
     }
 
-    const DisplayConfig clean = sanitizeDisplayConfig(config);
     const int availW = monitorWorkArea.width() > 0 ? monitorWorkArea.width() : clean.width;
     const int availH = monitorWorkArea.height() > 0 ? monitorWorkArea.height() : clean.height;
     const int w = clean.width < availW ? clean.width : availW;
@@ -98,20 +104,29 @@ inline bool chooseClosestDisplayMode(const std::vector<DisplayModeDesc>& modes,
                                      int targetRefreshHz,
                                      DisplayModeDesc& outBest) noexcept {
     bool found = false;
-    std::int64_t bestScore = 0;
+    std::int64_t bestResDist = 0;
+    std::int64_t bestRefreshDist = 0;
 
     for (const auto& m : modes) {
-        if (m.width <= 0 || m.height <= 0 || m.refreshHz <= 0) {
+        if (m.width <= 0 || m.height <= 0 || m.refreshHz <= 0 || m.bitsPerPixel < 16) {
             continue;
         }
         const std::int64_t dw = static_cast<std::int64_t>(m.width) - targetWidth;
         const std::int64_t dh = static_cast<std::int64_t>(m.height) - targetHeight;
         const std::int64_t dr = static_cast<std::int64_t>(m.refreshHz) - targetRefreshHz;
-        // Strongly prioritize resolution match over refresh rate delta.
-        const std::int64_t score = (dw * dw + dh * dh) * 100 + (dr * dr);
-        if (!found || score < bestScore || (score == bestScore && m.refreshHz > outBest.refreshHz)) {
+        const std::int64_t resDist = dw * dw + dh * dh;
+        const std::int64_t refreshDist = dr * dr;
+        const bool isBetter =
+            !found ||
+            resDist < bestResDist ||
+            (resDist == bestResDist && refreshDist < bestRefreshDist) ||
+            (resDist == bestResDist && refreshDist == bestRefreshDist && m.refreshHz > outBest.refreshHz) ||
+            (resDist == bestResDist && refreshDist == bestRefreshDist &&
+             m.refreshHz == outBest.refreshHz && m.bitsPerPixel > outBest.bitsPerPixel);
+        if (isBetter) {
             found = true;
-            bestScore = score;
+            bestResDist = resDist;
+            bestRefreshDist = refreshDist;
             outBest = m;
         }
     }

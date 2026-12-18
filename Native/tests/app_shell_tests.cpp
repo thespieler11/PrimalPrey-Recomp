@@ -4355,6 +4355,174 @@ void testHostPauseSettingsOverlayAndRestartDirty() {
     }
 }
 
+void testPauseSettingsApplyRevertAndDisplayBoundaries() {
+    using namespace pp::app;
+
+    auto makeContract = []() {
+        ContractCatalogEntry c{};
+        c.selection.contractId = "pause_apply_revert";
+        c.selection.title = "Pause Apply Revert";
+        c.selection.zoneFile = "cretaceous13.zon";
+        return c;
+    };
+
+    // 1. formatShellHudStatusLine() shares exact formatDisplaySummaryLine() segment.
+    {
+        ShellSessionDriver driver;
+        DisplayConfig disp = driver.controller().shell().display();
+        disp.width = 2560;
+        disp.height = 1440;
+        disp.refreshHz = 240;
+        disp.mode = DisplayMode::Windowed;
+        disp.vsync = false;
+        disp.verticalFovDegrees = 82.0f;
+        driver.controller().shell().setDisplay(disp);
+        const auto view = buildShellHudViewState(driver);
+        const std::string status = formatShellHudStatusLine(view);
+        const std::string expectedDisp = formatDisplaySummaryLine(disp);
+        CHECK(expectedDisp == "res=2560x1440@240Hz mode=Windowed vsync=off fov=82.0");
+        CHECK(status.find(expectedDisp) != std::string::npos);
+    }
+
+    // 2. ShellSessionDriver::openSettings() / applySettings() / revertSettings() on PauseMenu
+    //    with distinct Pause/Cancel bindings update pauseSettingsFooterText and host overlay live,
+    //    and clear cleanly on Pause -> LiveHunt resume.
+    {
+        AppShellWin32Host host;
+        auto& driver = host.driver();
+        driver.controller().setCatalog({makeContract()});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+
+        // Configure distinct Pause (M / Start) and Cancel (Escape / East) bindings.
+        ActionBindingTable bindings = driver.controller().shell().controls().bindings();
+        bindings.bindKey(AppAction::Pause, AppKey::M, true);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+        bindings.bindKey(AppAction::Cancel, AppKey::Escape, true);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+        driver.controller().shell().controls().bindings().setAll(bindings.all());
+        driver.syncSettingsFromShell();
+
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        CHECK(driver.openSettings());
+        CHECK(driver.shouldSuppressPauseToggle());
+        CHECK(!driver.pauseAndCancelShareBinding());
+        const auto openCleanHud = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(openCleanHud.pauseSettingsFooterText == "[Esc] Close  |  [M] Pause (Suppressed)");
+        CHECK(host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse) ==
+              "PauseMenu | Pause Apply Revert | [Esc] Close  |  [M] Pause (Suppressed)");
+
+        // Dirty -> Apply updates footer and host overlay back to clean.
+        driver.settingsModel().setVerticalFovDegrees(78.0f);
+        const auto dirtyHud = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(dirtyHud.settingsDirty);
+        CHECK(dirtyHud.pauseSettingsFooterText.find("Apply / Revert") != std::string::npos);
+        CHECK(dirtyHud.pauseSettingsFooterText.find("display.cl_fov:") != std::string::npos);
+        CHECK(host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse).find("Apply / Revert") !=
+              std::string::npos);
+
+        CHECK(driver.applySettings());
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 78.0f));
+        const auto afterApplyHud = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(!afterApplyHud.settingsDirty);
+        CHECK(afterApplyHud.pauseSettingsFooterText == "[Esc] Close  |  [M] Pause (Suppressed)");
+        CHECK(host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse) ==
+              "PauseMenu | Pause Apply Revert | [Esc] Close  |  [M] Pause (Suppressed)");
+
+        // Dirty -> Revert restores applied value and clears dirty footer segment.
+        driver.settingsModel().setVerticalFovDegrees(92.0f);
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse).find("display.cl_fov:") !=
+              std::string::npos);
+        driver.revertSettings();
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, 78.0f));
+        CHECK(buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse).pauseSettingsFooterText ==
+              "[Esc] Close  |  [M] Pause (Suppressed)");
+
+        // Close settings and resume LiveHunt -> footer and suppression clear completely.
+        driver.controller().closeSettings();
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.shouldSuppressPauseToggle());
+        CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
+        const auto liveHud = buildShellHudViewState(driver, PromptDeviceFamily::KeyboardMouse);
+        CHECK(liveHud.pauseSettingsFooterText.empty());
+        CHECK(!liveHud.settingsOpen);
+        CHECK(!liveHud.settingsDirty);
+        CHECK(!liveHud.pauseToggleSuppressed);
+        CHECK(host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse).find("Apply / Revert") ==
+              std::string::npos);
+        CHECK(host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse).find("Suppressed") ==
+              std::string::npos);
+    }
+
+    // 3. Multi-monitor borderless/windowed & high-refresh mode matching boundary assertions.
+    {
+        // Secondary monitor to the left of primary (negative X origin).
+        const RectPx leftBounds{-1920, 0, 0, 1080};
+        const RectPx leftWork{-1920, 40, 0, 1080};
+
+        DisplayConfig borderless{};
+        borderless.mode = DisplayMode::BorderlessFullscreen;
+        borderless.width = 1280;
+        borderless.height = 720;
+        const RectPx bLeft = computeWindowRect(borderless, leftWork, leftBounds);
+        CHECK(bLeft.left == -1920 && bLeft.top == 0 && bLeft.width() == 1920 && bLeft.height() == 1080);
+
+        DisplayConfig windowed{};
+        windowed.mode = DisplayMode::Windowed;
+        windowed.width = 1280;
+        windowed.height = 720;
+        const RectPx wLeft = computeWindowRect(windowed, leftWork, leftBounds);
+        CHECK(wLeft.left == -1600 && wLeft.top == 200 && wLeft.width() == 1280 && wLeft.height() == 720);
+
+        // Invalid monitorBounds falls back to valid workArea, then sanitized config size.
+        const RectPx emptyRect{0, 0, 0, 0};
+        const RectPx fallbackWork = computeWindowRect(borderless, leftWork, emptyRect);
+        CHECK(fallbackWork.left == -1920 && fallbackWork.top == 40 &&
+              fallbackWork.width() == 1920 && fallbackWork.height() == 1040);
+        const RectPx fallbackSize = computeWindowRect(borderless, emptyRect, emptyRect);
+        CHECK(fallbackSize.left == 0 && fallbackSize.top == 0 &&
+              fallbackSize.width() == 1280 && fallbackSize.height() == 720);
+
+        // Exact resolution at 60 Hz strictly beats 8px-off resolution at 144 Hz.
+        DisplayModeDesc best{};
+        const std::vector<DisplayModeDesc> resVsRefresh{
+            {1920, 1072, 144, 32},
+            {1920, 1080, 60, 32},
+        };
+        CHECK(chooseClosestDisplayMode(resVsRefresh, 1920, 1080, 144, best));
+        CHECK(best.width == 1920 && best.height == 1080 && best.refreshHz == 60);
+
+        // Equidistant refresh rate tie prefers the higher refresh rate.
+        const std::vector<DisplayModeDesc> refreshTie{
+            {1920, 1080, 60, 32},
+            {1920, 1080, 144, 32},
+        };
+        CHECK(chooseClosestDisplayMode(refreshTie, 1920, 1080, 102, best));
+        CHECK(best.refreshHz == 144);
+
+        // Same resolution and refresh rate prefers higher bitsPerPixel.
+        const std::vector<DisplayModeDesc> bppTie{
+            {1920, 1080, 144, 16},
+            {1920, 1080, 144, 32},
+        };
+        CHECK(chooseClosestDisplayMode(bppTie, 1920, 1080, 144, best));
+        CHECK(best.bitsPerPixel == 32);
+
+        // Sub-16bpp modes are rejected consistently with dedupeDisplayModes().
+        const std::vector<DisplayModeDesc> lowBppOnly{
+            {1920, 1080, 144, 8},
+        };
+        CHECK(!chooseClosestDisplayMode(lowBppOnly, 1920, 1080, 144, best));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -4395,6 +4563,7 @@ int main(int argc, char** argv) {
             testPauseCancelDistinctBindingsAndShutdownSummary();
             testPauseSettingsFooterAndResetToMainMenuDirty();
             testHostPauseSettingsOverlayAndRestartDirty();
+            testPauseSettingsApplyRevertAndDisplayBoundaries();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
