@@ -797,6 +797,70 @@ inline std::optional<std::int32_t> parseMissionTimeOfDayMinutes(std::string_view
     return hours * 60 + mins;
 }
 
+// Parsed mission time-of-day entry extracted from Missions.sss (e.g. Mission11..MissionN).
+struct MissionTodEntry {
+    std::string objectName;
+    std::string missionName;
+    std::string mapName;
+    std::string timeOfDayRaw;
+    std::int32_t minuteOfDay = 720;
+};
+
+// Parses all mission objects carrying a valid "timeofday" HH:MM string from Missions.sss
+// via pp::sss::parse and parseMissionTimeOfDayMinutes.
+inline std::vector<MissionTodEntry> parseMissionsTodTable(std::string_view missionsSssText) {
+    std::vector<MissionTodEntry> out;
+    if (missionsSssText.empty()) {
+        return out;
+    }
+    const pp::sss::Document doc = pp::sss::parse(missionsSssText);
+    for (const auto& obj : doc.objects()) {
+        std::string missionName;
+        std::string mapName;
+        std::string timeRaw;
+        bool hasTime = false;
+        for (const auto& field : obj.fields) {
+            const std::string key = detail::toLowerAscii(field.key);
+            if (key == "name") {
+                missionName = detail::valueToString(field.value);
+            } else if (key == "mapname") {
+                mapName = detail::valueToString(field.value);
+            } else if (key == "timeofday") {
+                timeRaw = detail::valueToString(field.value);
+                hasTime = true;
+            }
+        }
+        if (!hasTime) {
+            continue;
+        }
+        const auto mins = parseMissionTimeOfDayMinutes(timeRaw);
+        if (!mins.has_value()) {
+            continue;
+        }
+        MissionTodEntry entry{};
+        std::string_view baseView;
+        entry.objectName = detail::stripInheritanceBase(obj.name, &baseView);
+        entry.missionName = std::move(missionName);
+        entry.mapName = std::move(mapName);
+        entry.timeOfDayRaw = std::move(timeRaw);
+        entry.minuteOfDay = *mins;
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
+inline const MissionTodEntry* findMissionTodByObjectName(
+    const std::vector<MissionTodEntry>& table,
+    std::string_view objectName) noexcept {
+    const std::string want = detail::toLowerAscii(objectName);
+    for (const auto& entry : table) {
+        if (detail::toLowerAscii(entry.objectName) == want) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 // Celestial sun/moon arc state grounded in:
 //   - 0x005FE630: "Hunt_Init2::Celestial Skybox Objects..."
 //   - 0x006021B4: "Load Celestial Object(%d): Type %d; Time %d; File %s"
@@ -1006,6 +1070,7 @@ struct SkyTodFrame {
     bool hasStockFog = false;
     StockTodFogEvaluation stockFog{};
     TimeOfDayLighting lighting{};
+    CelestialBodyState celestial{};
     std::optional<StockRgb8> waterFogRgb;
     float cloudUvOffsetU = 0.0f;
     float cloudUvOffsetV = 0.0f;
@@ -1056,6 +1121,7 @@ struct SkyTodRig {
         frame.hasStockFog = eval.hasStockFog;
         frame.stockFog = eval.stockFog;
         frame.lighting = eval.lighting;
+        frame.celestial = evaluateCelestialArc(eval.lighting.minuteOfDay);
         frame.waterFogRgb = eval.waterFogRgb;
         frame.cloudUvOffsetU = clouds.uvOffsetU;
         frame.cloudUvOffsetV = clouds.uvOffsetV;

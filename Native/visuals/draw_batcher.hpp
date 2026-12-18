@@ -317,6 +317,11 @@ struct LightingUniforms {
     };
     float sunElevationRad = kPiF * 0.5f;
     float sunAzimuthRad = 0.0f;
+    std::array<float, 3> moonDirection{0.0f, -1.0f, 0.0f};
+    float moonElevationRad = -kPiF * 0.5f;
+    float daylightFactor = 1.0f;
+    bool sunVisible = true;
+    bool moonVisible = false;
 };
 
 struct CloudUniforms {
@@ -385,6 +390,11 @@ inline VisualFrameUniforms extractFrameUniforms(const VisualFrameState& frame) n
     out.lighting.clearColor = frame.sky.lighting.clearColor;
     out.lighting.sunElevationRad = frame.sky.lighting.sunElevationRad;
     out.lighting.sunAzimuthRad = frame.sky.lighting.sunAzimuthRad;
+    out.lighting.moonDirection = frame.sky.celestial.moonDirection;
+    out.lighting.moonElevationRad = frame.sky.celestial.moonElevationRad;
+    out.lighting.daylightFactor = frame.sky.celestial.daylightFactor;
+    out.lighting.sunVisible = frame.sky.celestial.sunVisible;
+    out.lighting.moonVisible = frame.sky.celestial.moonVisible;
 
     out.clouds.altitude = frame.sky.cloudAltitude;
     out.clouds.uvOffsetU = frame.sky.cloudUvOffsetU;
@@ -510,6 +520,18 @@ inline VisualDrawSubmission finalizeVisualSubmission(const VisualFrameState& fra
     out.passRanges = batcher.passRanges();
     out.stats = batcher.computeStats();
     return out;
+}
+
+// Emits deterministic camera-centered weather particle instances for a finalized
+// submission when submission.weatherRender is populated and active.
+inline std::vector<WeatherParticleInstance> generateWeatherParticlesForSubmission(
+    const VisualDrawSubmission& submission,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
+    std::uint32_t seed = 0x51A7E123u) {
+    if (!submission.weatherRender.has_value()) {
+        return {};
+    }
+    return generateWeatherParticleBox(*submission.weatherRender, cameraPos, seed);
 }
 
 // Builds a deterministic default scene submission containing the 5 skybox faces
@@ -840,6 +862,12 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     for (float c : u.lighting.sunDirection) {
         detail::fnv1aMixFloatQ(fh, c);
     }
+    for (float c : u.lighting.moonDirection) {
+        detail::fnv1aMixFloatQ(fh, c);
+    }
+    detail::fnv1aMixFloatQ(fh, u.lighting.daylightFactor);
+    detail::fnv1aMixU8(fh, u.lighting.sunVisible ? 1u : 0u);
+    detail::fnv1aMixU8(fh, u.lighting.moonVisible ? 1u : 0u);
     for (float c : u.lighting.sunColor) {
         detail::fnv1aMixFloatQ(fh, c);
     }

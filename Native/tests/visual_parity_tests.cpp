@@ -3241,6 +3241,60 @@ void testCelestialAndParticleBoxSynthetic() {
               sub.weatherRender->activeParticles == outWr.activeParticles &&
               approx(sub.weatherRender->streakSlopeXZ[0], outWr.streakSlopeXZ[0], 1e-6f),
           "stepAndSubmitFullScene populates submission.weatherRender matching outWeatherRender");
+
+    // 5. Celestial arc flows into SkyTodFrame, LightingUniforms, and submission digest
+    check(sub.frame.sky.celestial.minuteOfDay == 720 &&
+              sub.uniforms.lighting.sunVisible && !sub.uniforms.lighting.moonVisible &&
+              approx(sub.uniforms.lighting.daylightFactor, 1.0f, 1e-4f) &&
+              approx(sub.uniforms.lighting.moonDirection[1], -1.0f, 1e-4f),
+          "noon SkyTodFrame and LightingUniforms expose verified celestial arc state");
+
+    const VisualDrawSubmission nightSub = stepAndSubmitFullScene(
+        rig, 0, 0.5f, wind, "night", {}, {}, nullptr, 1.0f, nullptr);
+    check(!nightSub.uniforms.lighting.sunVisible && nightSub.uniforms.lighting.moonVisible &&
+              approx(nightSub.uniforms.lighting.moonDirection[1], 1.0f, 1e-4f) &&
+              approx(nightSub.uniforms.lighting.daylightFactor, 0.0f, 1e-4f),
+          "midnight LightingUniforms expose visible zenith moon and zero daylightFactor");
+    check(!(computeSubmissionDigest(sub) == computeSubmissionDigest(nightSub)),
+          "submission digest diverges across noon and midnight celestial states");
+
+    // 6. generateWeatherParticlesForSubmission emits camera-centered box from submission.weatherRender
+    const auto subParticles = generateWeatherParticlesForSubmission(sub, cam, 555u);
+    check(subParticles.size() == static_cast<std::size_t>(sub.weatherRender->activeParticles) &&
+              !subParticles.empty(),
+          "generateWeatherParticlesForSubmission emits active weatherRender particles");
+    VisualDrawSubmission noWeatherSub = sub;
+    noWeatherSub.weatherRender.reset();
+    check(generateWeatherParticlesForSubmission(noWeatherSub, cam, 555u).empty(),
+          "generateWeatherParticlesForSubmission returns empty when weatherRender is unset");
+
+    // 7. parseMissionsTodTable extracts mission object metadata and minuteOfDay
+    const std::string sampleMissions =
+        "object Mission11:Mission\n"
+        "{\n"
+        "  set name \"Art Research\"\n"
+        "  set timeofday \"12:00\"\n"
+        "  set mapname \"cretaceous13.zon\"\n"
+        "}\n"
+        "object Mission13:Mission\n"
+        "{\n"
+        "  set name \"Dawn Hunt\"\n"
+        "  set timeofday \"06:00\"\n"
+        "  set mapname \"cretaceous24.zon\"\n"
+        "}\n"
+        "object BadMission:Mission\n"
+        "{\n"
+        "  set name \"Bad Time\"\n"
+        "  set timeofday \"99:99\"\n"
+        "}\n";
+    const auto table = parseMissionsTodTable(sampleMissions);
+    const MissionTodEntry* m11 = findMissionTodByObjectName(table, "mission11");
+    const MissionTodEntry* m13 = findMissionTodByObjectName(table, "Mission13");
+    check(table.size() == 2 && m11 != nullptr && m13 != nullptr &&
+              m11->minuteOfDay == 720 && m11->mapName == "cretaceous13.zon" &&
+              m11->missionName == "Art Research" &&
+              m13->minuteOfDay == 360 && m13->mapName == "cretaceous24.zon",
+          "parseMissionsTodTable parses valid Missions.sss entries and skips invalid times");
 }
 
 void testCorpusMissionsAndParticleBox(const std::filesystem::path& sssRoot) {
@@ -3270,6 +3324,13 @@ void testCorpusMissionsAndParticleBox(const std::filesystem::path& sssRoot) {
         }
         check(todCount > 0 && allValid,
               "corpus Missions.sss timeofday entries parse cleanly through evaluateCelestialArc");
+
+        const auto table = parseMissionsTodTable(missionsText);
+        const MissionTodEntry* m11 = findMissionTodByObjectName(table, "Mission11");
+        const MissionTodEntry* m13 = findMissionTodByObjectName(table, "Mission13");
+        check(table.size() == todCount && m11 != nullptr && m11->minuteOfDay == 720 &&
+                  !m11->mapName.empty() && m13 != nullptr && m13->minuteOfDay == 360,
+              "corpus parseMissionsTodTable matches all Missions.sss entries including Mission11/Mission13");
     }
 
     const std::string weatherText = readTextFile(sssRoot / "weather.sss");
