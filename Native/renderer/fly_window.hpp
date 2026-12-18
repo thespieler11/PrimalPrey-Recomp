@@ -279,6 +279,49 @@ inline bool shouldFlushFrameCleanup(bool presentCompleted,
            presentAction != FlyPresentAction::Continue;
 }
 
+template <class ContextRef, class SwapChainRef, class RtvRef, class ValidityFn>
+class FlyFrameCleanup {
+public:
+    bool flushContext = true;
+
+    FlyFrameCleanup(ContextRef& frameContext,
+                    SwapChainRef& frameSwapChain,
+                    RtvRef& frameRtv,
+                    ValidityFn& isFrameStillValid) noexcept
+        : frameContext_(frameContext),
+          frameSwapChain_(frameSwapChain),
+          frameRtv_(frameRtv),
+          isFrameStillValid_(isFrameStillValid) {}
+
+    ~FlyFrameCleanup() noexcept {
+        if (frameContext_) {
+            frameContext_->OMSetRenderTargets(0u, nullptr, nullptr);
+        }
+        const bool needFlush = flushContext || !isFrameStillValid_();
+        frameRtv_.reset();
+        if (needFlush && frameContext_) {
+            frameContext_->Flush();
+        }
+        frameSwapChain_.reset();
+        frameContext_.reset();
+    }
+
+    FlyFrameCleanup(const FlyFrameCleanup&) = delete;
+    FlyFrameCleanup& operator=(const FlyFrameCleanup&) = delete;
+    FlyFrameCleanup(FlyFrameCleanup&&) = delete;
+    FlyFrameCleanup& operator=(FlyFrameCleanup&&) = delete;
+
+private:
+    ContextRef& frameContext_;
+    SwapChainRef& frameSwapChain_;
+    RtvRef& frameRtv_;
+    ValidityFn& isFrameStillValid_;
+};
+
+template <class ContextRef, class SwapChainRef, class RtvRef, class ValidityFn>
+FlyFrameCleanup(ContextRef&, SwapChainRef&, RtvRef&, ValidityFn&)
+    -> FlyFrameCleanup<ContextRef, SwapChainRef, RtvRef, ValidityFn>;
+
 struct FlyOcclusionTracker {
     static constexpr std::uint32_t kDefaultPollIntervalMs = 50u;
 
@@ -1002,29 +1045,12 @@ public:
                                        frameRtv.get());
             };
 
-            auto releaseFrameRefs = [&](bool flushContext) noexcept {
-                if (frameContext) {
-                    frameContext->OMSetRenderTargets(0u, nullptr, nullptr);
-                }
-                const bool needFlush = flushContext || !isFrameStillValid();
-                frameRtv.reset();
-                if (needFlush && frameContext) {
-                    frameContext->Flush();
-                }
-                frameSwapChain.reset();
-                frameContext.reset();
-            };
             // Always unbind OM and release local COM refs in order (RTV, swapchain, context) on
             // scope exit. Flush the immediate context on exceptions, early exits, occlusion
             // transitions, or teardown/invalidation, but avoid a redundant Flush after a
             // successful ordinary Present while the host swapchain/RTV remain valid.
-            struct FrameCleanupGuard {
-                decltype(releaseFrameRefs)& cleanup;
-                bool flushContext = true;
-                ~FrameCleanupGuard() noexcept {
-                    cleanup(flushContext);
-                }
-            } frameCleanup{releaseFrameRefs, true};
+            FlyFrameCleanup frameCleanup{
+                frameContext, frameSwapChain, frameRtv, isFrameStillValid};
 
             if (!isFrameStillValid()) {
                 break;

@@ -2555,6 +2555,120 @@ void testFlyWindowTeardownInputGuards() {
     PP_REQUIRE(!pp::detail::canCompleteCursorEngage(canAcceptOnQuit, true));
     PP_REQUIRE(pp::detail::mouseActivateResult(canAcceptOnQuit, HTCLIENT) == MA_ACTIVATEANDEAT);
 }
+
+void testFlyWindowFrameCleanupGuard() {
+    enum class Event { Unbind, ResetRtv, Flush, ResetSwapChain, ResetContext };
+
+    struct EventLog {
+        std::array<Event, 8> items{};
+        std::size_t count = 0u;
+        void push(Event e) noexcept {
+            if (count < items.size()) { items[count] = e; }
+            ++count;
+        }
+    };
+
+    struct FakeContext {
+        EventLog* log = nullptr;
+        std::size_t unbindCalls = 0u, flushCalls = 0u;
+        bool unbindArgsZero = false;
+        void OMSetRenderTargets(unsigned numViews, const void* rtvs, const void* dsv) noexcept {
+            unbindArgsZero = (numViews == 0u && rtvs == nullptr && dsv == nullptr);
+            ++unbindCalls;
+            if (log) { log->push(Event::Unbind); }
+        }
+        void Flush() noexcept {
+            ++flushCalls;
+            if (log) { log->push(Event::Flush); }
+        }
+    };
+
+    struct FakeContextRef {
+        FakeContext* ptr = nullptr;
+        EventLog* log = nullptr;
+        explicit operator bool() const noexcept { return ptr != nullptr; }
+        FakeContext* operator->() const noexcept { return ptr; }
+        void reset() noexcept {
+            if (ptr != nullptr) { ptr = nullptr; if (log) { log->push(Event::ResetContext); } }
+        }
+    };
+
+    struct FakeHandleRef {
+        bool held = true;
+        EventLog* log = nullptr;
+        Event resetEvent = Event::ResetRtv;
+        explicit operator bool() const noexcept { return held; }
+        void reset() noexcept {
+            if (held) { held = false; if (log) { log->push(resetEvent); } }
+        }
+    };
+
+    struct SimulatedFrameError {};
+    struct Case {
+        bool hasContext, clearFlushFlag, invalidateFrame, throwInScope;
+        std::size_t expectedValidChecks, expectedFlushCalls, expectedEventCount;
+        Event expectedEvents[5];
+    };
+
+    constexpr Case kCases[] = {
+        // 1. Exceptional unwind keeps default flushContext == true and runs full cleanup order.
+        {true, false, false, true, 0u, 1u, 5u,
+         {Event::Unbind, Event::ResetRtv, Event::Flush, Event::ResetSwapChain, Event::ResetContext}},
+        // 2. Invalidated normal exit still flushes even when flushContext was cleared to false.
+        {true, true, true, false, 1u, 1u, 5u,
+         {Event::Unbind, Event::ResetRtv, Event::Flush, Event::ResetSwapChain, Event::ResetContext}},
+        // 3. Valid normal exit with flushContext == false skips Flush while keeping release order.
+        {true, true, false, false, 1u, 0u, 4u,
+         {Event::Unbind, Event::ResetRtv, Event::ResetSwapChain, Event::ResetContext}},
+        // 4. Empty context skips OMSetRenderTargets/Flush while still releasing RTV before swapchain.
+        {false, false, true, false, 0u, 0u, 2u,
+         {Event::ResetRtv, Event::ResetSwapChain}},
+    };
+
+    for (const Case& tc : kCases) {
+        EventLog log{};
+        FakeContext ctx{&log};
+        FakeContextRef frameContext{tc.hasContext ? &ctx : nullptr, &log};
+        FakeHandleRef frameSwapChain{true, &log, Event::ResetSwapChain};
+        FakeHandleRef frameRtv{true, &log, Event::ResetRtv};
+        bool frameValid = true, allHeldDuringCheck = false, caught = false;
+        std::size_t validChecks = 0u;
+        auto isFrameStillValid = [&]() noexcept -> bool {
+            ++validChecks;
+            allHeldDuringCheck = static_cast<bool>(frameContext) &&
+                                 static_cast<bool>(frameSwapChain) &&
+                                 static_cast<bool>(frameRtv);
+            return frameValid && allHeldDuringCheck;
+        };
+
+        try {
+            pp::detail::FlyFrameCleanup cleanup{
+                frameContext, frameSwapChain, frameRtv, isFrameStillValid};
+            static_assert(std::is_same_v<decltype(cleanup.flushContext), bool>,
+                          "pp::detail::FlyFrameCleanup::flushContext must be bool");
+            static_assert(std::is_nothrow_destructible_v<decltype(cleanup)>,
+                          "pp::detail::FlyFrameCleanup must be nothrow-destructible");
+            PP_REQUIRE(cleanup.flushContext);
+            if (tc.clearFlushFlag) { cleanup.flushContext = false; }
+            if (tc.invalidateFrame) { frameValid = false; }
+            if (tc.throwInScope) { throw SimulatedFrameError{}; }
+        } catch (const SimulatedFrameError&) {
+            caught = true;
+        }
+
+        PP_REQUIRE(caught == tc.throwInScope);
+        PP_REQUIRE(validChecks == tc.expectedValidChecks);
+        PP_REQUIRE(tc.expectedValidChecks == 0u || allHeldDuringCheck);
+        PP_REQUIRE(!frameContext && !frameSwapChain && !frameRtv);
+        PP_REQUIRE(ctx.unbindCalls == (tc.hasContext ? 1u : 0u) &&
+                   ctx.unbindArgsZero == tc.hasContext &&
+                   ctx.flushCalls == tc.expectedFlushCalls);
+        PP_REQUIRE(log.count == tc.expectedEventCount);
+        for (std::size_t i = 0u; i < tc.expectedEventCount; ++i) {
+            PP_REQUIRE(log.items[i] == tc.expectedEvents[i]);
+        }
+    }
+}
 #endif
 
 } // namespace
@@ -3127,6 +3241,7 @@ int main() {
         testFlyWindowFrameRefScopeAndDeferredRelease();
         testFlyWindowCanContinueFlyStartup();
         testFlyWindowTeardownInputGuards();
+        testFlyWindowFrameCleanupGuard();
         testFlyWindowMessageOnlyWndProcTeardown();
         testFlyWindowPumpOneMessageCloseDuringPeek();
 #endif
