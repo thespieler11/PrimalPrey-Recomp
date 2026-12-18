@@ -1142,6 +1142,206 @@ inline bool buildFieldOutOfBoundsBannerBatch(const pp::Viewport& viewport,
     }
 }
 
+// World-space railgun beam segment matching SRailTrail::vtable[24] (0x00464520) 11-frame fade.
+// Uses fallback untextured billboard ribbons with whiteSrv_ until RailTrail-rail_trail0000..0010
+// textures are bound in the GPU cache.
+struct FieldRailTrailSegment {
+    pp::Point origin{};
+    pp::Point endPoint{};
+    int frameIndex = 0; // [0..10]; <0 or >=11 treated as expired and skipped.
+};
+
+struct FieldRailTrailRenderParams {
+    pp::Matrix viewProjection = pp::identityMatrix();
+    pp::Point cameraEye{};
+    float outerHalfWidth = 0.08f; // PLACEHOLDER: pending PrimalPrey.exe SRailTrail mesh width.
+    float coreHalfWidth = 0.025f; // PLACEHOLDER: pending PrimalPrey.exe SRailTrail mesh width.
+    FieldReticleColor outerColor{90u, 200u, 255u, 180u};
+    FieldReticleColor coreColor{240u, 252u, 255u, 255u};
+    bool useDepthReadOnly = true;
+};
+
+namespace field_rail_detail {
+
+inline bool isFinitePoint(pp::Point p) noexcept {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+inline pp::Point crossVec(pp::Point a, pp::Point b) noexcept {
+    return pp::Point{
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x,
+    };
+}
+
+inline float lengthVec(pp::Point v) noexcept {
+    return std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+inline void appendWorldQuad(pp::DrawBatch& batch,
+                            pp::Point p0,
+                            pp::Point p1,
+                            pp::Point side,
+                            float halfWidth,
+                            FieldReticleColor c,
+                            std::uint8_t alphaByte) {
+    if (alphaByte == 0u || !(halfWidth > 0.f)) {
+        return;
+    }
+    const std::uint32_t base = static_cast<std::uint32_t>(batch.vertices.size());
+    const float sx = side.x * halfWidth;
+    const float sy = side.y * halfWidth;
+    const float sz = side.z * halfWidth;
+
+    auto makeV = [&](pp::Point pos, float u, float v) noexcept -> pp::SceneVertex {
+        pp::SceneVertex sv{};
+        sv.position = pos;
+        sv.u = u;
+        sv.v = v;
+        sv.color = {c.r, c.g, c.b};
+        sv.alpha = alphaByte;
+        return sv;
+    };
+
+    batch.vertices.push_back(makeV(pp::Point{p0.x - sx, p0.y - sy, p0.z - sz}, 0.f, 0.f));
+    batch.vertices.push_back(makeV(pp::Point{p0.x + sx, p0.y + sy, p0.z + sz}, 0.f, 1.f));
+    batch.vertices.push_back(makeV(pp::Point{p1.x + sx, p1.y + sy, p1.z + sz}, 1.f, 1.f));
+    batch.vertices.push_back(makeV(pp::Point{p1.x - sx, p1.y - sy, p1.z - sz}, 1.f, 0.f));
+
+    batch.indices.push_back(base + 0u);
+    batch.indices.push_back(base + 1u);
+    batch.indices.push_back(base + 2u);
+    batch.indices.push_back(base + 0u);
+    batch.indices.push_back(base + 2u);
+    batch.indices.push_back(base + 3u);
+}
+
+} // namespace field_rail_detail
+
+// Builds a camera-facing additive world-space DrawBatch for active SRailTrail segments.
+// Pure CPU helper; returns true on success with zero GPU dependencies.
+inline bool buildFieldRailTrailBatch(const FieldRailTrailSegment* segments,
+                                     std::size_t segmentCount,
+                                     const FieldRailTrailRenderParams& params,
+                                     pp::DrawBatch& outBatch) noexcept {
+    try {
+        outBatch.vertices.clear();
+        outBatch.indices.clear();
+        outBatch.sourceFaceIndices.clear();
+        outBatch.world = pp::identityMatrix();
+        outBatch.viewProjection = params.viewProjection;
+        outBatch.fog = pp::FogParams{};
+        outBatch.texture = pp::TextureRef{0xFFFFFFFFu, true, "field_reticle_white"};
+
+        pp::DrawState state{};
+        state.addressU = pp::AddressMode::Clamp;
+        state.addressV = pp::AddressMode::Clamp;
+        state.filter = pp::FilterMode::Point;
+        state.alpha = pp::AlphaMode::AlphaBlend;
+        state.alphaReference = 0.5f;
+        state.depth = params.useDepthReadOnly ? pp::DepthMode::ReadOnly : pp::DepthMode::Disabled;
+        state.cull = pp::CullMode::None;
+        state.frontCounterClockwise = false;
+        state.colorOrder = pp::ColorChannelOrder::Rgb;
+        state.vertexColor = pp::VertexColorMode::ModulateRgba;
+        outBatch.state = state;
+
+        if (!segments || segmentCount == 0u ||
+            !field_rail_detail::isFinitePoint(params.cameraEye)) {
+            return true;
+        }
+
+        const float outerW =
+            (std::isfinite(params.outerHalfWidth) && params.outerHalfWidth > 0.f)
+                ? params.outerHalfWidth
+                : 0.f;
+        const float coreW =
+            (std::isfinite(params.coreHalfWidth) && params.coreHalfWidth > 0.f)
+                ? params.coreHalfWidth
+                : 0.f;
+        if (!(outerW > 0.f) && !(coreW > 0.f)) {
+            return true;
+        }
+
+        for (std::size_t i = 0u; i < segmentCount; ++i) {
+            const FieldRailTrailSegment& seg = segments[i];
+            if (seg.frameIndex < 0 || seg.frameIndex >= 11) {
+                continue;
+            }
+            if (!field_rail_detail::isFinitePoint(seg.origin) ||
+                !field_rail_detail::isFinitePoint(seg.endPoint)) {
+                continue;
+            }
+            const pp::Point dir{
+                seg.endPoint.x - seg.origin.x,
+                seg.endPoint.y - seg.origin.y,
+                seg.endPoint.z - seg.origin.z,
+            };
+            const float len = field_rail_detail::lengthVec(dir);
+            if (!std::isfinite(len) || len < 1.0e-4f) {
+                continue;
+            }
+            const pp::Point unitDir{dir.x / len, dir.y / len, dir.z / len};
+            const pp::Point mid{
+                (seg.origin.x + seg.endPoint.x) * 0.5f,
+                (seg.origin.y + seg.endPoint.y) * 0.5f,
+                (seg.origin.z + seg.endPoint.z) * 0.5f,
+            };
+            const pp::Point toCam{
+                params.cameraEye.x - mid.x,
+                params.cameraEye.y - mid.y,
+                params.cameraEye.z - mid.z,
+            };
+            pp::Point side = field_rail_detail::crossVec(unitDir, toCam);
+            float sideLen = field_rail_detail::lengthVec(side);
+            if (!std::isfinite(sideLen) || sideLen < 1.0e-5f) {
+                side = field_rail_detail::crossVec(unitDir, pp::Point{0.f, 1.f, 0.f});
+                sideLen = field_rail_detail::lengthVec(side);
+            }
+            if (!std::isfinite(sideLen) || sideLen < 1.0e-5f) {
+                side = field_rail_detail::crossVec(unitDir, pp::Point{1.f, 0.f, 0.f});
+                sideLen = field_rail_detail::lengthVec(side);
+            }
+            if (!std::isfinite(sideLen) || sideLen < 1.0e-5f) {
+                continue;
+            }
+            side.x /= sideLen;
+            side.y /= sideLen;
+            side.z /= sideLen;
+
+            // Fade monotonically over SRailTrail's 11 frames (0..10, 100 ms/frame).
+            // D3D11 BlendMode::Additive uses ONE+ONE, so premultiply RGB by effective fade too.
+            const float lifeT = static_cast<float>(seg.frameIndex) / 10.0f;
+            const float fade = 1.0f - lifeT * 0.9f;
+            const auto scaleRgb = [&](FieldReticleColor c, std::uint8_t a) noexcept -> FieldReticleColor {
+                const float k = static_cast<float>(a) / 255.0f;
+                return FieldReticleColor{
+                    static_cast<std::uint8_t>(std::lround(static_cast<float>(c.r) * k)),
+                    static_cast<std::uint8_t>(std::lround(static_cast<float>(c.g) * k)),
+                    static_cast<std::uint8_t>(std::lround(static_cast<float>(c.b) * k)),
+                    a,
+                };
+            };
+            const std::uint8_t outerA =
+                field_reticle_detail::scaleAlphaByte(params.outerColor.a, fade);
+            const std::uint8_t coreA =
+                field_reticle_detail::scaleAlphaByte(params.coreColor.a, fade);
+
+            field_rail_detail::appendWorldQuad(
+                outBatch, seg.origin, seg.endPoint, side, outerW, scaleRgb(params.outerColor, outerA), outerA);
+            field_rail_detail::appendWorldQuad(
+                outBatch, seg.origin, seg.endPoint, side, coreW, scaleRgb(params.coreColor, coreA), coreA);
+        }
+        return true;
+    } catch (...) {
+        outBatch.vertices.clear();
+        outBatch.indices.clear();
+        outBatch.sourceFaceIndices.clear();
+        return false;
+    }
+}
+
 // Reusable D3D11 overlay helper owning a cached 1x1 white SRV and scratch DrawBatch.
 class FieldReticleOverlay {
 public:
@@ -1287,6 +1487,22 @@ public:
                         const OffscreenPassTarget& target,
                         const FieldHudTextParams& params) noexcept {
         return drawHudTextImpl(renderer, target.colorTarget, target.viewport, params);
+    }
+
+    HRESULT drawRailTrails(D3D11Renderer& renderer,
+                           const OffscreenPassTarget& target,
+                           const FieldRailTrailSegment* segments,
+                           std::size_t segmentCount,
+                           const FieldRailTrailRenderParams& params) noexcept {
+        return drawRailTrailsImpl(renderer, target, segments, segmentCount, params);
+    }
+
+    HRESULT drawRailTrails(ProductionD3D11Submitter& submitter,
+                           const OffscreenPassTarget& target,
+                           const FieldRailTrailSegment* segments,
+                           std::size_t segmentCount,
+                           const FieldRailTrailRenderParams& params) noexcept {
+        return drawRailTrailsImpl(submitter, target, segments, segmentCount, params);
     }
 
     HRESULT drawHudText(ProductionD3D11Submitter& submitter,
@@ -1476,6 +1692,39 @@ private:
 
         return renderer.submitBatch(
             overlayTarget, batchScratch_, whiteSrv_.get(), BlendMode::Standard);
+    }
+
+    template <class RendererT>
+    HRESULT drawRailTrailsImpl(RendererT& renderer,
+                               const OffscreenPassTarget& target,
+                               const FieldRailTrailSegment* segments,
+                               std::size_t segmentCount,
+                               const FieldRailTrailRenderParams& params) noexcept {
+        if (!initialized_ || !device_ || !whiteSrv_ || !renderer.isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        if (!target.colorTarget ||
+            !field_reticle_detail::isValidReticleViewport(target.viewport)) {
+            return E_INVALIDARG;
+        }
+        if (!field_reticle_detail::childBelongsToDevice(target.colorTarget, device_.get())) {
+            return E_INVALIDARG;
+        }
+        if (!segments || segmentCount == 0u) {
+            return S_OK;
+        }
+        FieldRailTrailRenderParams effectiveParams = params;
+        if (!target.depthTarget) {
+            effectiveParams.useDepthReadOnly = false;
+        }
+        if (!buildFieldRailTrailBatch(segments, segmentCount, effectiveParams, batchScratch_)) {
+            return E_OUTOFMEMORY;
+        }
+        if (batchScratch_.indices.empty()) {
+            return S_OK;
+        }
+        return renderer.submitBatch(
+            target, batchScratch_, whiteSrv_.get(), BlendMode::Additive);
     }
 
     template <class RendererT>

@@ -11683,6 +11683,116 @@ void testFieldHudTextAndBannerWarp(WarpHarness& harness) {
     BR_REQUIRE(topCornerNonClear == 0u);
 }
 
+void testFieldRailTrailBatch() {
+    pp::d3d11::FieldRailTrailRenderParams params{};
+    params.viewProjection = pp::identityMatrix();
+    params.cameraEye = pp::Point{0.f, 0.f, -2.f};
+    params.outerHalfWidth = 0.08f;
+    params.coreHalfWidth = 0.025f;
+    params.useDepthReadOnly = true;
+
+    pp::DrawBatch batch{};
+    // Empty input emits zero vertices.
+    BR_REQUIRE(pp::d3d11::buildFieldRailTrailBatch(nullptr, 0u, params, batch));
+    BR_REQUIRE(batch.vertices.empty());
+    BR_REQUIRE(batch.indices.empty());
+
+    // Invalid/expired frames and degenerate zero-length segment are skipped.
+    const pp::d3d11::FieldRailTrailSegment skipped[] = {
+        {pp::Point{-0.5f, 0.f, 0.f}, pp::Point{0.5f, 0.f, 0.f}, -1},
+        {pp::Point{-0.5f, 0.f, 0.f}, pp::Point{0.5f, 0.f, 0.f}, 11},
+        {pp::Point{0.f, 0.f, 0.f}, pp::Point{0.f, 0.f, 0.f}, 0},
+    };
+    BR_REQUIRE(pp::d3d11::buildFieldRailTrailBatch(skipped, 3u, params, batch));
+    BR_REQUIRE(batch.vertices.empty());
+    BR_REQUIRE(batch.indices.empty());
+
+    // Valid frame 0 emits outer glow quad + core quad (8 verts, 12 indices), DepthMode::ReadOnly.
+    const pp::d3d11::FieldRailTrailSegment f0{pp::Point{-0.6f, 0.f, 0.f}, pp::Point{0.6f, 0.f, 0.f}, 0};
+    BR_REQUIRE(pp::d3d11::buildFieldRailTrailBatch(&f0, 1u, params, batch));
+    BR_REQUIRE(batch.vertices.size() == 8u);
+    BR_REQUIRE(batch.indices.size() == 12u);
+    BR_REQUIRE(batch.state.depth == pp::DepthMode::ReadOnly);
+    const std::uint8_t a0Outer = batch.vertices[0].alpha;
+    const std::uint8_t a0Core = batch.vertices[4].alpha;
+
+    // Frame 9 fades monotonically relative to frame 0.
+    const pp::d3d11::FieldRailTrailSegment f9{pp::Point{-0.6f, 0.f, 0.f}, pp::Point{0.6f, 0.f, 0.f}, 9};
+    BR_REQUIRE(pp::d3d11::buildFieldRailTrailBatch(&f9, 1u, params, batch));
+    BR_REQUIRE(batch.vertices.size() == 8u);
+    const std::uint8_t a9Outer = batch.vertices[0].alpha;
+    const std::uint8_t a9Core = batch.vertices[4].alpha;
+    BR_REQUIRE(a0Outer > a9Outer);
+    BR_REQUIRE(a0Core > a9Core);
+    BR_REQUIRE(a9Core > 0u);
+}
+
+void testFieldRailTrailWarp(WarpHarness& harness) {
+    pp::d3d11::FieldReticleOverlay overlay{};
+    BR_REQUIRE(SUCCEEDED(overlay.initialize(harness.device())));
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+    auto rgbDeltaSum = [](const FrameReadback& frame, std::size_t& outNonClear,
+                          std::size_t& outTopCorner) -> std::uint64_t {
+        std::uint64_t sum = 0u;
+        outNonClear = 0u;
+        outTopCorner = 0u;
+        for (std::uint32_t y = 0u; y < kHeight; ++y) {
+            for (std::uint32_t x = 0u; x < kWidth; ++x) {
+                const Rgba8 px = frame.pixel(x, y);
+                const int dr = std::abs(static_cast<int>(px[0]) - static_cast<int>(kClearRgb[0]));
+                const int dg = std::abs(static_cast<int>(px[1]) - static_cast<int>(kClearRgb[1]));
+                const int db = std::abs(static_cast<int>(px[2]) - static_cast<int>(kClearRgb[2]));
+                if (dr > 1 || dg > 1 || db > 1) {
+                    ++outNonClear;
+                    sum += static_cast<std::uint64_t>(dr + dg + db);
+                    if (x < 24u && y < 24u) {
+                        ++outTopCorner;
+                    }
+                }
+            }
+        }
+        return sum;
+    };
+
+    pp::d3d11::FieldRailTrailRenderParams params{};
+    params.viewProjection = pp::identityMatrix();
+    params.cameraEye = pp::Point{0.f, 0.f, -2.f};
+    params.outerHalfWidth = 0.08f;
+    params.coreHalfWidth = 0.025f;
+    params.useDepthReadOnly = false;
+
+    // 1. Frame 0 renders a bright horizontal beam across the center, leaving top-left clear.
+    harness.clear();
+    const pp::d3d11::FieldRailTrailSegment f0{pp::Point{-0.7f, 0.f, 0.f}, pp::Point{0.7f, 0.f, 0.f}, 0};
+    BR_REQUIRE(SUCCEEDED(overlay.drawRailTrails(harness.renderer(), target, &f0, 1u, params)));
+    std::size_t nonClear0 = 0u;
+    std::size_t corner0 = 0u;
+    const std::uint64_t energy0 = rgbDeltaSum(harness.readback(), nonClear0, corner0);
+    BR_REQUIRE(nonClear0 >= 500u);
+    BR_REQUIRE(corner0 == 0u);
+
+    // 2. Frame 9 fades strictly dimmer than frame 0.
+    harness.clear();
+    const pp::d3d11::FieldRailTrailSegment f9{pp::Point{-0.7f, 0.f, 0.f}, pp::Point{0.7f, 0.f, 0.f}, 9};
+    BR_REQUIRE(SUCCEEDED(overlay.drawRailTrails(harness.renderer(), target, &f9, 1u, params)));
+    std::size_t nonClear9 = 0u;
+    std::size_t corner9 = 0u;
+    const std::uint64_t energy9 = rgbDeltaSum(harness.readback(), nonClear9, corner9);
+    BR_REQUIRE(nonClear9 > 0u);
+    BR_REQUIRE(energy9 < energy0);
+    BR_REQUIRE(corner9 == 0u);
+
+    // 3. Expired frame (>= 11) leaves target completely clear.
+    harness.clear();
+    const pp::d3d11::FieldRailTrailSegment fExp{pp::Point{-0.7f, 0.f, 0.f}, pp::Point{0.7f, 0.f, 0.f}, 11};
+    BR_REQUIRE(SUCCEEDED(overlay.drawRailTrails(harness.renderer(), target, &fExp, 1u, params)));
+    std::size_t nonClearExp = 0u;
+    std::size_t cornerExp = 0u;
+    (void)rgbDeltaSum(harness.readback(), nonClearExp, cornerExp);
+    BR_REQUIRE(nonClearExp == 0u);
+}
+
 } // namespace
 
 int main() {
@@ -11756,12 +11866,14 @@ int main() {
         {"testFlyFrameCleanupCompositionSwapChain", &testFlyFrameCleanupCompositionSwapChain},
         {"testAnimatedTriangleWarpMotionAndRewind", &testAnimatedTriangleWarpMotionAndRewind},
         {"testFieldHudTextAndBannerWarp", &testFieldHudTextAndBannerWarp},
+        {"testFieldRailTrailWarp", &testFieldRailTrailWarp},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
         {"testFieldScreenFlashBatchAndTimer", &testFieldScreenFlashBatchAndTimer},
         {"testFieldOutOfBoundsBannerBatchAndTimer", &testFieldOutOfBoundsBannerBatchAndTimer},
         {"testFieldHudTextBatchAndGlyphs", &testFieldHudTextBatchAndGlyphs},
+        {"testFieldRailTrailBatch", &testFieldRailTrailBatch},
     };
     constexpr std::size_t kGpuTestCount = sizeof(kGpuTests) / sizeof(kGpuTests[0]);
     constexpr std::size_t kCpuTestCount = sizeof(kCpuTests) / sizeof(kCpuTests[0]);

@@ -130,6 +130,8 @@ struct FieldBridgeStats {
     std::uint64_t outOfBoundsMessageEvents = 0u;
     std::uint64_t outOfBoundsBannerDrawCalls = 0u;
     std::uint64_t hudStatusDrawCalls = 0u;
+    std::uint64_t railTrailDrawCalls = 0u;
+    std::uint64_t railTrailSegmentsSubmitted = 0u;
     std::uint64_t audioCuesDispatched = 0u;
     std::uint64_t audioLoopsStarted = 0u;
     std::uint64_t audioLoopsStopped = 0u;
@@ -892,9 +894,53 @@ public:
     }
 
     template <class SubmitterT>
+    HRESULT drawRailTrails(SubmitterT& submitter,
+                           const d3d11::OffscreenPassTarget& target) noexcept {
+        if (!hasFrameCamera_ || !reticle_ || !reticle_->isInitialized()) {
+            return S_OK;
+        }
+        const auto& trails = runtime_.session().activeRailTrails();
+        if (trails.empty()) {
+            return S_OK;
+        }
+        try {
+            railTrailScratch_.clear();
+            railTrailScratch_.reserve(trails.size());
+            for (const FieldRailTrailInstance& inst : trails) {
+                if (inst.state.expired) {
+                    continue;
+                }
+                d3d11::FieldRailTrailSegment seg{};
+                seg.origin = inst.origin;
+                seg.endPoint = inst.endPoint;
+                seg.frameIndex = inst.state.currentFrame;
+                railTrailScratch_.push_back(seg);
+            }
+            if (railTrailScratch_.empty()) {
+                return S_OK;
+            }
+            d3d11::FieldRailTrailRenderParams params{};
+            params.viewProjection = lastViewProjection_;
+            params.cameraEye = lastCameraEye_;
+            params.useDepthReadOnly = (target.depthTarget != nullptr);
+            const HRESULT hr = reticle_->drawRailTrails(
+                submitter, target, railTrailScratch_.data(), railTrailScratch_.size(), params);
+            if (SUCCEEDED(hr)) {
+                ++stats_.railTrailDrawCalls;
+                stats_.railTrailSegmentsSubmitted += railTrailScratch_.size();
+            }
+            return hr;
+        } catch (...) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    template <class SubmitterT>
     HRESULT drawFieldOverlays(SubmitterT& submitter,
                               const d3d11::OffscreenPassTarget& target) noexcept {
-        HRESULT hr = drawHurtFlash(submitter, target);
+        HRESULT hr = drawRailTrails(submitter, target);
+        if (FAILED(hr)) return hr;
+        hr = drawHurtFlash(submitter, target);
         if (FAILED(hr)) return hr;
         hr = drawOutOfBoundsBanner(submitter, target);
         if (FAILED(hr)) return hr;
@@ -1292,6 +1338,9 @@ public:
         if (frameFog != nullptr) {
             validateFog(*frameFog);
         }
+        lastViewProjection_ = viewProjection;
+        lastCameraEye_ = cameraEye;
+        hasFrameCamera_ = true;
 
         visibleOpaque_.clear();
         visibleAlphaTest_.clear();
@@ -1523,6 +1572,8 @@ public:
            << " oob_events=" << stats_.outOfBoundsMessageEvents
            << " oob_banner_draws=" << stats_.outOfBoundsBannerDrawCalls
            << " hud_status_draws=" << stats_.hudStatusDrawCalls
+           << " rail_trail_draws=" << stats_.railTrailDrawCalls
+           << " rail_trail_segments=" << stats_.railTrailSegmentsSubmitted
            << " audio_cues=" << stats_.audioCuesDispatched
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops
@@ -1744,6 +1795,9 @@ private:
     bool prevPadZoomOut_ = false;
     bool hasOpaqueOrAlphaTest_ = false;
     bool hasAlphaBlend_ = false;
+    bool hasFrameCamera_ = false;
+    Matrix lastViewProjection_ = identityMatrix();
+    Point lastCameraEye_{};
     std::vector<VisualActor> visualActors_;
     std::vector<BatchRef> visibleOpaque_;
     std::vector<BatchRef> visibleAlphaTest_;
@@ -1751,6 +1805,7 @@ private:
     std::vector<AlphaSortEntry> alphaSortScratch_;
 #if defined(PP_FIELD_BRIDGE_HAS_D3D11)
     std::unique_ptr<d3d11::FieldReticleOverlay> reticle_;
+    std::vector<d3d11::FieldRailTrailSegment> railTrailScratch_;
     d3d11::FieldReticleHitTimer hitTimer_{};
     d3d11::FieldScreenFlashTimer hurtFlashTimer_{};
     d3d11::FieldOutOfBoundsBannerTimer outOfBoundsBannerTimer_{};
