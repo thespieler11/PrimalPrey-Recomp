@@ -4871,6 +4871,90 @@ void testControllerPersistenceAndCatalogBoundaries() {
                     "preval: ep12.dat not created when config.cfg fails pre-validation");
     }
 
+    // 2d) Verify prepareEpisodeProgress and saveProfileStateAndEpisodeProgress pre-validate
+    // ep*.dat token and directory target before writing DinoPrefs.txt or trophies.txt.
+    {
+        ScopedTempDir epTmp("profile_prevalidate_ep");
+        const auto epRoot = pp::profile::SandboxRoot::fromPath(epTmp.dir);
+        pp::profile::SandboxProfileStore epStore(epRoot);
+
+        pp::MissionScript ms;
+        decltype(ms.missions)::value_type m;
+        m.objectName = "Mission11";
+        m.displayName = "Mission 11";
+        m.mapName = "cretaceous11.zon";
+        ms.missions.push_back(m);
+        const CareerCatalog cat = CareerCatalog::build(ms, pp::ProjectileScript{}, pp::EquipmentScript{}, nullptr);
+
+        pp::ui::MenuController epCtrl(epStore, cat, nullptr, true);
+        pp::require(epCtrl.flow().transitionTo(ScreenId::ProfileSelect).ok, "ep_preval: enter ProfileSelect");
+        pp::require(epCtrl.createHunter("EpHunter", true).ok, "ep_preval: create hunter");
+
+        const auto prefsPath = epRoot.resolveNested({"profiles", "EpHunter", pp::profile::kDinoPrefsFileName});
+        const auto trophiesPath = epRoot.resolveNested({"profiles", "EpHunter", pp::profile::kTrophiesFileName});
+        const auto ep12Path = epRoot.resolveNested({"profiles", "EpHunter", "ep12.dat"});
+        const std::string prefsBefore = epRoot.readTextFile(prefsPath);
+
+        // prepareEpisodeProgress helper rejects malformed tokens and formats valid tokens.
+        HunterProfileState hp;
+        hp.name = "EpHunter";
+        hp.unlockedEpisode = pp::ui::EpisodeRank{1, 2};
+        const auto prepared = pp::profile::prepareEpisodeProgress(hp, "vwxyz");
+        pp::require(prepared.basename == "ep12.dat" && prepared.text == "vwxyz\r\n",
+                    "ep_preval: prepareEpisodeProgress formats valid token");
+        bool badTokenThrew = false;
+        try {
+            (void)pp::profile::prepareEpisodeProgress(hp, "12345");
+        } catch (const std::exception&) {
+            badTokenThrew = true;
+        }
+        pp::require(badTokenThrew, "ep_preval: prepareEpisodeProgress rejects non-letter token");
+
+        pp::require(epCtrl.flow().transitionTo(ScreenId::ContractSelect).ok &&
+                        epCtrl.selectContract("Mission11").ok &&
+                        epCtrl.flow().enterHuntBriefing().ok &&
+                        epCtrl.flow().transitionTo(ScreenId::Loading).ok &&
+                        epCtrl.flow().transitionTo(ScreenId::InHunt).ok,
+                    "ep_preval: enter InHunt");
+        const auto prevCredits = epCtrl.flow().activeProfile()->credits;
+        const auto prevEp = epCtrl.flow().activeProfile()->unlockedEpisode;
+
+        PostHuntOutcome epOutcome;
+        epOutcome.succeeded = true;
+        epOutcome.missionObjectName = "Mission11";
+        epOutcome.prizeMoney = 500;
+        epOutcome.trophy = pp::ui::TrophyRecord{"TRex", "male", 4500, "cretaceous11.zon", "Mission11"};
+
+        // Invalid custom episode token fails before any file is written.
+        const auto badRes = epCtrl.completeHuntAndSave(epOutcome, true, "BAD!");
+        pp::require(!badRes.ok, "ep_preval: completeHuntAndSave fails on invalid episode token");
+        pp::require(epCtrl.currentScreen() == ScreenId::InHunt &&
+                        epCtrl.flow().activeProfile()->credits == prevCredits &&
+                        epCtrl.flow().activeProfile()->trophies.empty() &&
+                        epCtrl.flow().activeProfile()->unlockedEpisode == prevEp,
+                    "ep_preval: completeHuntAndSave rolls back on invalid episode token");
+        pp::require(epRoot.readTextFile(prefsPath) == prefsBefore,
+                    "ep_preval: DinoPrefs.txt untouched on invalid episode token");
+        pp::require(!std::filesystem::exists(trophiesPath),
+                    "ep_preval: trophies.txt not created on invalid episode token");
+        pp::require(!std::filesystem::exists(ep12Path),
+                    "ep_preval: ep12.dat not created on invalid episode token");
+
+        // Directory squatting at ep12.dat also fails pre-validation before any file is written.
+        epRoot.ensureDirectoryExists(ep12Path);
+        const auto dirRes = epCtrl.completeHuntAndSave(epOutcome, true, "ABCDE");
+        pp::require(!dirRes.ok, "ep_preval: completeHuntAndSave fails when ep12.dat is a directory");
+        pp::require(epCtrl.currentScreen() == ScreenId::InHunt &&
+                        epCtrl.flow().activeProfile()->credits == prevCredits &&
+                        epCtrl.flow().activeProfile()->trophies.empty() &&
+                        epCtrl.flow().activeProfile()->unlockedEpisode == prevEp,
+                    "ep_preval: completeHuntAndSave rolls back when ep12.dat is a directory");
+        pp::require(epRoot.readTextFile(prefsPath) == prefsBefore,
+                    "ep_preval: DinoPrefs.txt untouched when ep12.dat is a directory");
+        pp::require(!std::filesystem::exists(trophiesPath),
+                    "ep_preval: trophies.txt not created when ep12.dat is a directory");
+    }
+
     // 3) Trophy/screen model audit checks: ASCII-only toLowerKey and PostHuntSummary row.id fallback.
     {
         pp::require(pp::ui::toLowerKey("T-ReX\xC0") == std::string("t-rex\xC0"),

@@ -151,16 +151,37 @@ inline TrophyObserved toObservedTrophy(const ui::TrophyRecord& record, std::int3
     return obs;
 }
 
-// Persist HunterProfileState strictly inside the SandboxProfileStore:
-//   - profiles/<name>/DinoPrefs.txt: full lossless career state via `set` records.
-//   - profiles/<name>/trophies.txt: observed 6-line record when at least one trophy exists.
-//   - config.cfg: updates `last_hunter` (VA 0x005F4EA0) while preserving other cvars.
-// Pre-loads and pre-validates all touched payloads in memory before creating the
-// profile directory or writing any file, avoiding partial cross-file writes on
-// corrupt/oversized existing files or serialization errors.
-inline void saveProfileState(const SandboxProfileStore& store,
-                             const ui::HunterProfileState& state,
-                             bool updateLastHunter = true) {
+struct PreparedEpisodeWrite {
+    std::string basename;
+    std::string text;
+};
+
+// Validate and serialize an episode marker (ep<base><sub>.dat) in memory without writing to disk.
+inline PreparedEpisodeWrite prepareEpisodeProgress(const ui::HunterProfileState& state,
+                                                   std::string_view token = "ABCDE") {
+    SandboxRoot::validateComponent(state.name);
+    EpisodeMarker marker;
+    marker.firstDigit = state.unlockedEpisode.baseEpisode;
+    marker.secondDigit = state.unlockedEpisode.subEpisode;
+    marker.token = std::string(token);
+    PreparedEpisodeWrite out;
+    out.basename = episodeBasename(marker.firstDigit, marker.secondDigit);
+    out.text = serializeEpisodeMarker(marker);
+    return out;
+}
+
+namespace detail {
+
+inline void requireWriteTargetNotDirectory(const std::filesystem::path& target) {
+    std::error_code dirEc;
+    const bool isDir = std::filesystem::is_directory(target, dirEc);
+    require(dirEc || !isDir, "sandbox write target must not be a directory");
+}
+
+inline void saveProfileStateImpl(const SandboxProfileStore& store,
+                                 const ui::HunterProfileState& state,
+                                 bool updateLastHunter,
+                                 std::optional<std::string_view> episodeToken) {
     SandboxRoot::validateComponent(state.name);
 
     SaveScript prefs = store.loadDinoPrefs(state.name).value_or(SaveScript{});
@@ -201,7 +222,7 @@ inline void saveProfileState(const SandboxProfileStore& store,
                        }),
         prefs.entries.end());
 
-    // Pre-validate all serialized payloads before writing any file on disk.
+    // Pre-validate all serialized payloads and target paths before writing any file on disk.
     const std::string prefsText = serializeSaveScript(prefs);
 
     std::optional<std::string> trophyText;
@@ -216,17 +237,71 @@ inline void saveProfileState(const SandboxProfileStore& store,
         configText = serializeSaveScript(cfg.script);
     }
 
+    std::optional<PreparedEpisodeWrite> episodeWrite;
+    if (episodeToken.has_value()) {
+        episodeWrite = prepareEpisodeProgress(state, *episodeToken);
+    }
+
     const auto& root = store.root();
-    store.createProfile(state.name);
-    root.writeTextFileAtomic(root.resolveNested({"profiles", state.name, kDinoPrefsFileName}), prefsText);
+    const auto prefsPath = root.resolveNested({"profiles", state.name, kDinoPrefsFileName});
+    requireWriteTargetNotDirectory(prefsPath);
 
+    std::optional<std::filesystem::path> trophyPath;
     if (trophyText.has_value()) {
-        root.writeTextFileAtomic(root.resolveNested({"profiles", state.name, kTrophiesFileName}), *trophyText);
+        trophyPath = root.resolveNested({"profiles", state.name, kTrophiesFileName});
+        requireWriteTargetNotDirectory(*trophyPath);
     }
 
+    std::optional<std::filesystem::path> configPath;
     if (configText.has_value()) {
-        root.writeTextFileAtomic(root.resolveChild(kConfigFileName), *configText);
+        configPath = root.resolveChild(kConfigFileName);
+        requireWriteTargetNotDirectory(*configPath);
     }
+
+    std::optional<std::filesystem::path> episodePath;
+    if (episodeWrite.has_value()) {
+        episodePath = root.resolveNested({"profiles", state.name, episodeWrite->basename});
+        requireWriteTargetNotDirectory(*episodePath);
+    }
+
+    store.createProfile(state.name);
+    root.writeTextFileAtomic(prefsPath, prefsText);
+
+    if (trophyPath.has_value()) {
+        root.writeTextFileAtomic(*trophyPath, *trophyText);
+    }
+
+    if (configPath.has_value()) {
+        root.writeTextFileAtomic(*configPath, *configText);
+    }
+
+    if (episodePath.has_value()) {
+        root.writeTextFileAtomic(*episodePath, episodeWrite->text);
+    }
+}
+
+} // namespace detail
+
+// Persist HunterProfileState strictly inside the SandboxProfileStore:
+//   - profiles/<name>/DinoPrefs.txt: full lossless career state via `set` records.
+//   - profiles/<name>/trophies.txt: observed 6-line record when at least one trophy exists.
+//   - config.cfg: updates `last_hunter` (VA 0x005F4EA0) while preserving other cvars.
+// Pre-loads and pre-validates all touched payloads and target paths in memory before
+// creating the profile directory or writing any file, avoiding partial cross-file writes.
+inline void saveProfileState(const SandboxProfileStore& store,
+                             const ui::HunterProfileState& state,
+                             bool updateLastHunter = true) {
+    detail::saveProfileStateImpl(store, state, updateLastHunter, std::nullopt);
+}
+
+// Persist HunterProfileState and ep<base><sub>.dat together, pre-validating all touched
+// payloads (DinoPrefs.txt, optional trophies.txt, optional config.cfg, ep*.dat) and target
+// paths before creating the profile directory or writing any file on disk.
+inline void saveProfileStateAndEpisodeProgress(const SandboxProfileStore& store,
+                                               const ui::HunterProfileState& state,
+                                               bool updateLastHunter = true,
+                                               std::string_view token = "ABCDE") {
+    detail::saveProfileStateImpl(store, state, updateLastHunter, token);
 }
 
 // Load HunterProfileState from profiles/<hunterName>/DinoPrefs.txt.
@@ -302,12 +377,10 @@ inline std::optional<ui::HunterProfileState> loadLastHunterProfile(const Sandbox
 inline void saveEpisodeProgress(const SandboxProfileStore& store,
                                 const ui::HunterProfileState& state,
                                 std::string_view token = "ABCDE") {
-    SandboxRoot::validateComponent(state.name);
-    EpisodeMarker marker;
-    marker.firstDigit = state.unlockedEpisode.baseEpisode;
-    marker.secondDigit = state.unlockedEpisode.subEpisode;
-    marker.token = std::string(token);
-    store.saveEpisodeMarker(state.name, marker);
+    const PreparedEpisodeWrite prepared = prepareEpisodeProgress(state, token);
+    const auto& root = store.root();
+    root.writeTextFileAtomic(root.resolveNested({"profiles", state.name, prepared.basename}),
+                             prepared.text);
 }
 
 // Complete the active hunt in CareerFlow and persist the updated profile inside the sandbox.

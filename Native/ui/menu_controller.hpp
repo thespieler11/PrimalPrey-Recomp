@@ -362,7 +362,8 @@ public:
     }
 
     TransitionResult completeHuntAndSave(PostHuntOutcome outcome,
-                                         bool unlockNextOnSuccess = false) {
+                                         bool unlockNextOnSuccess = false,
+                                         std::string_view episodeToken = "ABCDE") {
         const ScreenId cur = flow_.currentScreen();
         const std::string missionName = outcome.missionObjectName;
         const bool succeeded = outcome.succeeded;
@@ -378,9 +379,11 @@ public:
         }
         if (flow_.activeProfile().has_value()) {
             try {
-                profile::saveProfileState(store_, *flow_.activeProfile(), true);
                 if (unlockedNext) {
-                    profile::saveEpisodeProgress(store_, *flow_.activeProfile());
+                    profile::saveProfileStateAndEpisodeProgress(
+                        store_, *flow_.activeProfile(), true, episodeToken);
+                } else {
+                    profile::saveProfileState(store_, *flow_.activeProfile(), true);
                 }
             } catch (const std::exception& ex) {
                 flow_ = std::move(prevFlow);
