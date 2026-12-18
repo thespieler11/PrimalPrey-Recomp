@@ -5277,7 +5277,7 @@ void testLoadingCreditsInHuntAndSettingsViewModels() {
         const auto loadVm = buildLoadingView(emptyFlow);
         pp::require(loadVm.screenId == ScreenId::Loading &&
                         loadVm.screenKey == "loading_screen" &&
-                        loadVm.title == "Loading Hunt" &&
+                        loadVm.title == kLoadingProgressText &&
                         !loadVm.summaryLines.empty() &&
                         loadVm.summaryLines[0] == "No hunt briefing prepared.",
                     "loading_vm: empty flow summary");
@@ -6267,6 +6267,106 @@ void testAuthenticUiTooltipsAndLabels() {
                 "tip: LoadoutStore briefing tooltip");
     pp::require(storeVm.findAction("back")->tooltip == kReturnToChooseMissionTip,
                 "tip: LoadoutStore back tooltip");
+
+    // Additional authentic labels/prompts and mainMenuUpsellAssetKey.
+    pp::require(kNewHunterUpperLabel == "NEW HUNTER", "tip: kNewHunterUpperLabel");
+    pp::require(kCreditsTitle == "Credits", "tip: kCreditsTitle");
+    pp::require(kRandomHuntSubtitle == "Hunt dinos for profit", "tip: kRandomHuntSubtitle");
+    pp::require(kLoadingProgressText == "Loading...", "tip: kLoadingProgressText");
+    pp::require(kMissionCompleteBonusPrompt ==
+                    "Complete, take more trophies for extra earnings.",
+                "tip: kMissionCompleteBonusPrompt");
+    pp::require(kSettingsApplyTip == "Apply changes and exit to the main menu.",
+                "tip: kSettingsApplyTip");
+    pp::require(kSettingsCancelTip == "Cancel changes and exit to the main menu.",
+                "tip: kSettingsCancelTip");
+
+    pp::require(mainMenuUpsellAssetKey(0).empty(), "upsell: ep 0 empty");
+    pp::require(mainMenuUpsellAssetKey(1) == "main_menu:pp_upsell_for_e1", "upsell: ep 1");
+    pp::require(mainMenuUpsellAssetKey(4) == "main_menu:pp_upsell_for_e4", "upsell: ep 4");
+    pp::require(mainMenuUpsellAssetKey(5).empty(), "upsell: ep 5 empty");
+
+    // Random hunt contract row falls back to kRandomHuntSubtitle when mapName is blank.
+    catalog.contracts.push_back(randContract);
+    const auto randContractVm = buildContractSelectView(flow, catalog, false);
+    const auto* randRow = randContractVm.findRow("Random1");
+    pp::require(randRow && randRow->subtitle == kRandomHuntSubtitle,
+                "tip: random hunt subtitle fallback");
+
+    // Tooltips on remaining screens: HuntBriefing, Loading, InHunt, Credits,
+    // PostHuntSummary (empty + succeeded), TrophyRoom, Dinopedia, Settings.
+    const auto briefEmptyVm = buildHuntBriefingView(flow);
+    pp::require(briefEmptyVm.findAction("back")->tooltip == kReturnToChooseMissionTip,
+                "tip: HuntBriefing empty back tooltip");
+
+    const auto loadVm = buildLoadingView(flow);
+    pp::require(loadVm.title == kLoadingProgressText, "tip: Loading title");
+    pp::require(loadVm.findAction("cancel")->tooltip == kReturnToChooseMissionTip,
+                "tip: Loading cancel tooltip");
+
+    const auto inHuntVm = buildInHuntView(flow);
+    pp::require(inHuntVm.findAction("main_menu")->tooltip == kReturnToMainMenuTip,
+                "tip: InHunt main_menu tooltip");
+
+    const auto creditsVm = buildCreditsView();
+    pp::require(creditsVm.title == kCreditsTitle, "tip: Credits title");
+    pp::require(creditsVm.findAction("back")->tooltip == kReturnToMainMenuTip,
+                "tip: Credits back tooltip");
+
+    const auto postEmptyVm = buildPostHuntSummaryView(flow);
+    pp::require(postEmptyVm.findAction("main_menu")->tooltip == kReturnToMainMenuTip,
+                "tip: PostHuntSummary empty main_menu tooltip");
+
+    CareerFlow winFlow;
+    HunterProfileState winProfile;
+    winProfile.name = "Winner";
+    winProfile.credits = 100;
+    winProfile.ownedWeapons.insert("Rifle");
+    winProfile.equippedWeaponId = "Rifle";
+    winProfile.equippedWeaponIds = {"Rifle"};
+    pp::require(winFlow.selectProfile(winProfile).ok, "tip: selectProfile Winner");
+    pp::require(winFlow.transitionTo(ScreenId::ContractSelect).ok, "tip: to ContractSelect");
+    pp::require(winFlow.selectContract(catalog, "Mission11").ok, "tip: selectContract Mission11");
+    pp::require(winFlow.enterHuntBriefing().ok, "tip: enterHuntBriefing");
+    pp::require(winFlow.transitionTo(ScreenId::Loading).ok, "tip: to Loading");
+    pp::require(winFlow.transitionTo(ScreenId::InHunt).ok, "tip: to InHunt");
+    PostHuntOutcome winOutcome;
+    winOutcome.succeeded = true;
+    winOutcome.missionObjectName = "Mission11";
+    winOutcome.prizeMoney = 250;
+    winOutcome.elapsedSeconds = 42;
+    pp::require(winFlow.finishHunt(winOutcome).ok, "tip: finishHunt");
+    const auto postWinVm = buildPostHuntSummaryView(winFlow);
+    pp::require(!postWinVm.summaryLines.empty() &&
+                    postWinVm.summaryLines[0] == kMissionCompleteBonusPrompt,
+                "tip: PostHuntSummary win bonus prompt");
+    pp::require(postWinVm.findAction("trophy_room")->tooltip == kMainMenuTrophiesTip,
+                "tip: PostHuntSummary trophy_room tooltip");
+    pp::require(postWinVm.findAction("contracts")->tooltip == kMainMenuContractsTip,
+                "tip: PostHuntSummary contracts tooltip");
+    pp::require(postWinVm.findAction("main_menu")->tooltip == kReturnToMainMenuTip,
+                "tip: PostHuntSummary main_menu tooltip");
+
+    TrophyRoomGallery gallery;
+    const auto trophyVm = buildTrophyRoomView(gallery);
+    pp::require(trophyVm.findAction("contracts")->tooltip == kMainMenuContractsTip,
+                "tip: TrophyRoom contracts tooltip");
+    pp::require(trophyVm.findAction("main_menu")->tooltip == kReturnToMainMenuTip,
+                "tip: TrophyRoom main_menu tooltip");
+
+    DinopediaCatalog dinoCat;
+    const auto dinoVm = buildDinopediaView(dinoCat);
+    pp::require(dinoVm.findAction("trophy_room")->tooltip == kMainMenuTrophiesTip,
+                "tip: Dinopedia trophy_room tooltip");
+    pp::require(dinoVm.findAction("main_menu")->tooltip == kReturnToMainMenuTip,
+                "tip: Dinopedia main_menu tooltip");
+
+    SettingsSnapshot settings;
+    const auto settingsVm = buildSettingsView(settings);
+    pp::require(settingsVm.findAction("save_settings")->tooltip == kSettingsApplyTip,
+                "tip: Settings save tooltip");
+    pp::require(settingsVm.findAction("back")->tooltip == kSettingsCancelTip,
+                "tip: Settings back tooltip");
 }
 
 int main(int argc, char** argv) {
