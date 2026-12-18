@@ -100,8 +100,17 @@ struct EpisodeRank {
         return subEpisode < rhs.subEpisode;
     }
 
+    // Normalize out-of-range ranks (e.g. from corrupted saves) to [1..4, 1..3].
+    void clamp() noexcept {
+        if (baseEpisode < 1) baseEpisode = 1;
+        if (baseEpisode > 4) baseEpisode = 4;
+        if (subEpisode < 1) subEpisode = 1;
+        if (subEpisode > 3) subEpisode = 3;
+    }
+
     // Advance one sub-episode (1.1->1.2->1.3->2.1 ... capped at 4.3).
     bool advance() noexcept {
+        clamp();
         if (baseEpisode >= 4 && subEpisode >= 3) {
             baseEpisode = 4;
             subEpisode = 3;
@@ -377,6 +386,7 @@ public:
         if (profile.name.empty()) {
             return TransitionResult::fail("hunter name must not be empty");
         }
+        profile.unlockedEpisode.clamp();
         activeProfile_ = std::move(profile);
         selectedContract_.reset();
         briefing_.reset();
@@ -428,10 +438,8 @@ public:
         if (!activeProfile_.has_value()) {
             return false;
         }
-        if (rank.baseEpisode < 1) rank.baseEpisode = 1;
-        if (rank.baseEpisode > 4) rank.baseEpisode = 4;
-        if (rank.subEpisode < 1) rank.subEpisode = 1;
-        if (rank.subEpisode > 3) rank.subEpisode = 3;
+        rank.clamp();
+        activeProfile_->unlockedEpisode.clamp();
         if (activeProfile_->unlockedEpisode < rank) {
             activeProfile_->unlockedEpisode = rank;
             return true;
@@ -553,7 +561,7 @@ public:
                 activeProfile_->completedMissions.insert(outcome.missionObjectName);
             }
         }
-        if (outcome.trophy.has_value()) {
+        if (outcome.trophy.has_value() && !outcome.trophy->species.empty()) {
             activeProfile_->trophies.push_back(*outcome.trophy);
         }
         lastOutcome_ = std::move(outcome);

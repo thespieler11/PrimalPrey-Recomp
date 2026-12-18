@@ -1028,6 +1028,99 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
         pp::require(avail.size() == expectedAvail,
                     "corpus gate: availableContracts count matches unlocked Missions.sss contracts");
     }
+
+    // Verify MenuController::completeHuntAndSave() round-trips a multi-trophy career
+    // (win with trophy + episode unlock + ep*.dat, duplicate mission win, loss without
+    // trophy, loss with trophy, and shrink/reload pruning stale trophy_<i> entries).
+    {
+        ScopedTempDir careerTmp("corpus_career_roundtrip");
+        const auto careerRoot = pp::profile::SandboxRoot::fromPath(careerTmp.dir);
+        pp::profile::SandboxProfileStore careerStore(careerRoot);
+        MenuController careerCtrl(careerStore, catalog, &dinos, true);
+
+        pp::require(careerCtrl.createHunter("CareerHunter", true).ok,
+                    "corpus career: create CareerHunter");
+        const std::int64_t startCredits = careerCtrl.flow().activeProfile()->credits;
+
+        auto runHunt = [&](std::string_view missionId, PostHuntOutcome outcome, bool unlockNext) {
+            pp::require(careerCtrl.flow().transitionTo(ScreenId::ContractSelect).ok ||
+                            careerCtrl.flow().currentScreen() == ScreenId::ContractSelect,
+                        "corpus career: enter ContractSelect");
+            pp::require(careerCtrl.selectContract(missionId).ok,
+                        "corpus career: select contract");
+            pp::require(careerCtrl.flow().enterHuntBriefing().ok,
+                        "corpus career: enter HuntBriefing");
+            pp::require(careerCtrl.flow().transitionTo(ScreenId::Loading).ok,
+                        "corpus career: enter Loading");
+            pp::require(careerCtrl.flow().transitionTo(ScreenId::InHunt).ok,
+                        "corpus career: enter InHunt");
+            pp::require(careerCtrl.completeHuntAndSave(std::move(outcome), unlockNext).ok,
+                        "corpus career: completeHuntAndSave");
+            pp::require(careerCtrl.currentScreen() == ScreenId::PostHuntSummary,
+                        "corpus career: landed on PostHuntSummary");
+        };
+
+        // 1) Win Mission11 with Gastonia trophy -> unlocks 1.2 and writes ep12.dat.
+        PostHuntOutcome win1;
+        win1.succeeded = true;
+        win1.missionObjectName = m11->objectName;
+        win1.prizeMoney = m11->rewardCredits;
+        win1.elapsedSeconds = 80;
+        win1.trophy = TrophyRecord{gastonia->speciesName, "female", 2050, m11->mapName, m11->displayName};
+        runHunt(m11->objectName, win1, true);
+
+        // 2) Lose Mission11 with zero prize and empty-species trophy -> ignored trophy, no credit gain.
+        PostHuntOutcome loseEmptyTrophy;
+        loseEmptyTrophy.succeeded = false;
+        loseEmptyTrophy.missionObjectName = m11->objectName;
+        loseEmptyTrophy.prizeMoney = 999;
+        loseEmptyTrophy.elapsedSeconds = 35;
+        loseEmptyTrophy.trophy = TrophyRecord{"", "male", 100, m11->mapName, m11->displayName};
+        runHunt(m11->objectName, loseEmptyTrophy, true);
+
+        // 3) Re-win Mission11 (duplicate completion) with TRex trophy -> unlocks 1.3 and writes ep13.dat.
+        PostHuntOutcome win2;
+        win2.succeeded = true;
+        win2.missionObjectName = m11->objectName;
+        win2.prizeMoney = m11->rewardCredits;
+        win2.elapsedSeconds = 110;
+        win2.trophy = TrophyRecord{trex->speciesName, "male", 9400, secondMap, secondMission};
+        runHunt(m11->objectName, win2, true);
+
+        // Reload and verify persistence across DinoPrefs.txt, trophies.txt, and ep13.dat.
+        const auto loaded = pp::profile::loadProfileState(careerStore, "CareerHunter");
+        pp::require(loaded.has_value(), "corpus career: reload CareerHunter");
+        pp::require(loaded->unlockedEpisode == EpisodeRank{1, 3},
+                    "corpus career: unlocked episode advanced to 1.3");
+        pp::require(careerStore.loadEpisodeMarker("CareerHunter", 1, 2).has_value() &&
+                        careerStore.loadEpisodeMarker("CareerHunter", 1, 3).has_value(),
+                    "corpus career: ep12.dat and ep13.dat persisted");
+        pp::require(loaded->completedMissions.size() == 1u &&
+                        loaded->completedMissions.count(m11->objectName) == 1u,
+                    "corpus career: duplicate mission completion stays deduplicated");
+        pp::require(loaded->credits == startCredits + 2LL * m11->rewardCredits,
+                    "corpus career: failed hunt prize ignored and two wins summed");
+        pp::require(loaded->trophies.size() == 2u &&
+                        loaded->trophies[0].species == gastonia->speciesName &&
+                        loaded->trophies[1].species == trex->speciesName,
+                    "corpus career: empty-species trophy skipped and 2 valid trophies persisted");
+        pp::require(careerStore.loadTrophies("CareerHunter").has_value(),
+                    "corpus career: trophies.txt written");
+
+        // 4) Shrink trophies from 2 -> 1, save, and verify stale trophy_1 is pruned.
+        HunterProfileState shrunk = *loaded;
+        shrunk.trophies.resize(1u);
+        pp::profile::saveProfileState(careerStore, shrunk, true);
+        const auto shrunkPrefs = careerStore.loadDinoPrefs("CareerHunter");
+        pp::require(shrunkPrefs.has_value() &&
+                        pp::profile::getLastSetValue(*shrunkPrefs, "trophy_0").has_value() &&
+                        !pp::profile::getLastSetValue(*shrunkPrefs, "trophy_1").has_value(),
+                    "corpus career: shrinking trophies prunes stale trophy_1");
+        const auto shrunkReload = pp::profile::loadProfileState(careerStore, "CareerHunter");
+        pp::require(shrunkReload.has_value() && shrunkReload->trophies.size() == 1u &&
+                        shrunkReload->trophies[0].species == gastonia->speciesName,
+                    "corpus career: shrunk trophy list reloads cleanly");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -2141,7 +2234,34 @@ void testCareerFlowAndStoreAssetsEdgeCases() {
     pp::require(flow.activeProfile()->totalEarned == std::numeric_limits<std::int64_t>::max(),
                 "totalEarned saturated at INT64_MAX");
 
-    // 2) StoreAssetReport: empty report, duplicate/empty key normalization, ssm: & slash handling.
+    // 2) Finish hunt with empty-species trophy and out-of-range EpisodeRank.
+    HunterProfileState badRank;
+    badRank.name = "ClampHunter";
+    badRank.unlockedEpisode = EpisodeRank{99, -3};
+    pp::require(flow.selectProfile(badRank).ok, "select ClampHunter with out-of-range rank");
+    pp::require(flow.activeProfile()->unlockedEpisode == EpisodeRank{4, 1},
+                "selectProfile clamps out-of-range EpisodeRank to [1..4, 1..3]");
+    EpisodeRank lowRank{0, 0};
+    lowRank.clamp();
+    pp::require(lowRank == EpisodeRank{1, 1}, "EpisodeRank::clamp lifts 0.0 to 1.1");
+
+    pp::require(flow.transitionTo(ScreenId::ContractSelect).ok, "to ContractSelect for empty trophy");
+    pp::require(flow.selectContract(cat, "Mission11", true).ok, "select Mission11 for empty trophy");
+    pp::require(flow.enterHuntBriefing().ok, "enter HuntBriefing for empty trophy");
+    pp::require(flow.transitionTo(ScreenId::Loading).ok, "to Loading for empty trophy");
+    pp::require(flow.transitionTo(ScreenId::InHunt).ok, "to InHunt for empty trophy");
+    PostHuntOutcome emptyTrophyWin;
+    emptyTrophyWin.succeeded = true;
+    emptyTrophyWin.missionObjectName = "Mission11";
+    emptyTrophyWin.prizeMoney = 100;
+    emptyTrophyWin.trophy = TrophyRecord{"", "male", 500, "cretaceous11.zon", "Starter"};
+    pp::require(flow.finishHunt(emptyTrophyWin).ok, "finishHunt with empty-species trophy succeeds");
+    pp::require(flow.activeProfile()->trophies.empty(),
+                "finishHunt skips empty-species trophy to match persistence invariant");
+    pp::require(flow.activeProfile()->completedMissions.count("Mission11") == 1u,
+                "finishHunt records completed mission");
+
+    // 3) StoreAssetReport: empty report, duplicate/empty key normalization, ssm: & slash handling.
     StoreAssetReport emptyReport;
     pp::require(emptyReport.checks.empty() && emptyReport.okCount() == 0u &&
                     emptyReport.missingCount() == 0u &&
