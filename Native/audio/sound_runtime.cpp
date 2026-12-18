@@ -2,8 +2,10 @@
 
 #include "core/sss.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 
 namespace pp::audio {
@@ -107,7 +109,8 @@ SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params) const no
 std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snapshot,
                                                 double dtSec,
                                                 const HudAudioTriggers& triggers,
-                                                float eyeHeight) {
+                                                float eyeHeight,
+                                                SoftwareAudioMixer* mixer) {
     ++stats_.updateCalls;
     listener_ = computeListenerFromHud(snapshot, eyeHeight);
     areaLimits_ = snapshot.areaLimitations;
@@ -142,9 +145,202 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
         results.push_back(std::move(res));
     }
 
+    // Update positioned map emitters (range culling & periodic one-shots).
+    updateEmitters(dtSec, mixer, results);
+
     stats_.activeVoices = backend_.activeVoiceCount();
     stats_.pendingScheduled = scheduler_.pendingCount();
     return results;
+}
+
+CuePlayResult SoundRuntime::playEmitterSound(AmbientEmitter& emitter,
+                                             const SpatialSoundParams& scaled) {
+    CuePlayResult res = playCueAt(backend_, bank_, cues_, emitter.cueOrStem, listener_, scaled);
+    if (!res.ok()) {
+        if (const AudioClip* clip = bank_.findClip(emitter.cueOrStem)) {
+            res.gains = computeSpatialGains(listener_, scaled);
+            res.handle = backend_.play(*clip, scaled);
+            if (res.ok()) {
+                res.stem = clip->stem;
+            }
+        }
+    }
+    return res;
+}
+
+void SoundRuntime::updateEmitters(double dtSec,
+                                  SoftwareAudioMixer* mixer,
+                                  std::vector<CuePlayResult>& outResults) {
+    const double stepSec = dtSec > 0.0 ? dtSec : 0.0;
+    std::size_t activeCount = 0;
+
+    for (auto& em : emitters_) {
+        const SpatialSoundParams scaled = scaleParams(em.params);
+        em.lastGains = computeSpatialGains(listener_, scaled);
+
+        const bool inRange = !scaled.positional ||
+                             (scaled.maxDistance > 0.0f && em.lastGains.distance < scaled.maxDistance);
+        const bool audible = em.active && inRange && scaled.baseGain > 0.0f;
+
+        if (!audible) {
+            if (em.activeVoice != kInvalidVoice) {
+                backend_.stop(em.activeVoice);
+                em.activeVoice = kInvalidVoice;
+            }
+            if (em.active && em.cooldownSec > 0.0) {
+                em.cooldownSec = std::max(0.0, em.cooldownSec - stepSec);
+            }
+            continue;
+        }
+
+        if (em.params.loop) {
+            if (em.activeVoice == kInvalidVoice || !backend_.isPlaying(em.activeVoice)) {
+                CuePlayResult res = playEmitterSound(em, scaled);
+                if (res.ok()) {
+                    em.activeVoice = res.handle;
+                    ++em.playCount;
+                    ++stats_.emitterPlays;
+                    outResults.push_back(std::move(res));
+                }
+            } else if (mixer) {
+                mixer->updateVoiceParams(em.activeVoice, scaled);
+            }
+            if (em.activeVoice != kInvalidVoice && backend_.isPlaying(em.activeVoice)) {
+                ++activeCount;
+            }
+        } else {
+            if (em.activeVoice != kInvalidVoice && !backend_.isPlaying(em.activeVoice)) {
+                em.activeVoice = kInvalidVoice;
+            }
+            if (em.cooldownSec > 0.0) {
+                em.cooldownSec = std::max(0.0, em.cooldownSec - stepSec);
+            }
+            if (em.intervalSec > 0.0 && em.cooldownSec <= 0.0) {
+                CuePlayResult res = playEmitterSound(em, scaled);
+                if (res.ok()) {
+                    em.activeVoice = res.handle;
+                    em.cooldownSec = em.intervalSec;
+                    ++em.playCount;
+                    ++stats_.emitterPlays;
+                    ++activeCount;
+                    outResults.push_back(std::move(res));
+                }
+            } else if (em.activeVoice != kInvalidVoice) {
+                ++activeCount;
+            }
+        }
+    }
+
+    stats_.activeEmitters = activeCount;
+}
+
+bool SoundRuntime::addEmitter(AmbientEmitter emitter) {
+    if (emitter.id.empty()) {
+        return false;
+    }
+    emitter.activeVoice = kInvalidVoice;
+    emitter.cooldownSec = 0.0;
+    emitter.playCount = 0;
+    emitter.lastGains = {};
+
+    for (auto& existing : emitters_) {
+        if (existing.id == emitter.id) {
+            if (existing.activeVoice != kInvalidVoice) {
+                backend_.stop(existing.activeVoice);
+            }
+            existing = std::move(emitter);
+            return true;
+        }
+    }
+    emitters_.push_back(std::move(emitter));
+    return true;
+}
+
+bool SoundRuntime::removeEmitter(std::string_view id) {
+    const auto it = std::find_if(emitters_.begin(), emitters_.end(),
+                                 [id](const AmbientEmitter& em) { return em.id == id; });
+    if (it == emitters_.end()) {
+        return false;
+    }
+    if (it->activeVoice != kInvalidVoice) {
+        backend_.stop(it->activeVoice);
+    }
+    emitters_.erase(it);
+    return true;
+}
+
+bool SoundRuntime::setEmitterActive(std::string_view id, bool active) {
+    const auto it = std::find_if(emitters_.begin(), emitters_.end(),
+                                 [id](const AmbientEmitter& em) { return em.id == id; });
+    if (it == emitters_.end()) {
+        return false;
+    }
+    it->active = active;
+    if (!active && it->activeVoice != kInvalidVoice) {
+        backend_.stop(it->activeVoice);
+        it->activeVoice = kInvalidVoice;
+    }
+    return true;
+}
+
+void SoundRuntime::stopAllEmitters() noexcept {
+    for (auto& em : emitters_) {
+        if (em.activeVoice != kInvalidVoice) {
+            backend_.stop(em.activeVoice);
+            em.activeVoice = kInvalidVoice;
+        }
+    }
+    stats_.activeEmitters = 0;
+}
+
+void SoundRuntime::clearEmitters() noexcept {
+    stopAllEmitters();
+    emitters_.clear();
+}
+
+const AmbientEmitter* SoundRuntime::findEmitter(std::string_view id) const {
+    const auto it = std::find_if(emitters_.begin(), emitters_.end(),
+                                 [id](const AmbientEmitter& em) { return em.id == id; });
+    return it != emitters_.end() ? &(*it) : nullptr;
+}
+
+std::string SoundRuntime::formatSoundStatus() const {
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(1);
+    ss << "SOUND SHOW"
+       << " voices=" << backend_.activeVoiceCount()
+       << " clips=" << bank_.clips().size()
+       << " cues=" << cues_.cueCount()
+       << " emitters=" << stats_.activeEmitters << "/" << emitters_.size()
+       << " pending=" << scheduler_.pendingCount()
+       << " master=" << backend_.masterGain()
+       << " area_sound_pct=" << (areaLimits_.valid ? areaLimits_.soundPct : 100.0f)
+       << " hud_ev=" << stats_.dispatchedHudEvents
+       << " sched_ev=" << stats_.firedScheduledEvents
+       << " em_plays=" << stats_.emitterPlays
+       << " thunder=" << stats_.playedThunder;
+    return ss.str();
+}
+
+std::string SoundRuntime::formatSoundEmitters() const {
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2);
+    ss << "SOUND SHOWEMITTER count=" << emitters_.size()
+       << " active=" << stats_.activeEmitters;
+    for (const auto& em : emitters_) {
+        ss << "\n  id=" << em.id
+           << " cue=" << em.cueOrStem
+           << " pos=(" << em.params.position.x << "," << em.params.position.y << ","
+           << em.params.position.z << ")"
+           << " dist=" << em.lastGains.distance
+           << " atten=" << em.lastGains.attenuation
+           << " pan=" << em.lastGains.pan
+           << " loop=" << (em.params.loop ? 1 : 0)
+           << " active=" << (em.active ? 1 : 0)
+           << " playing=" << (em.activeVoice != kInvalidVoice ? 1 : 0)
+           << " plays=" << em.playCount;
+    }
+    return ss.str();
 }
 
 bool SoundRuntime::setWeather(std::string_view elementName, float elementCount) {
@@ -211,6 +407,7 @@ void SoundRuntime::reset() noexcept {
     hudDispatcher_.reset();
     scheduler_.clear();
     weather_.stopLoop(backend_);
+    clearEmitters();
     cues_.resetCursors();
     areaLimits_ = {};
     listener_ = {};

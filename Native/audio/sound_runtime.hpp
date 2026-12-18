@@ -22,8 +22,27 @@ struct SoundRuntimeStats {
     std::size_t playedDinoCues = 0;
     std::size_t playedProjectileImpacts = 0;
     std::size_t playedThunder = 0;
+    std::size_t emitterPlays = 0;
     std::size_t activeVoices = 0;
+    std::size_t activeEmitters = 0;
     std::size_t pendingScheduled = 0;
+};
+
+// Positioned map sound emitter corresponding to SSoundEmitter (0x005C7C68) and
+// "ambisounds" (VA 0x005F36BC). Exact default range/attenuation coefficients
+// remain pending full disassembly parity.
+struct AmbientEmitter {
+    std::string id;
+    std::string cueOrStem;      // cue ID in AudioCueTable, or WAV stem in AudioBank
+    SpatialSoundParams params{}; // position, min/maxDistance, rolloff, baseGain, loop
+    double intervalSec = 0.0;   // > 0 for periodic one-shots; ignored when params.loop is true
+    bool active = true;
+
+    // Runtime state managed by SoundRuntime::update().
+    VoiceHandle activeVoice = kInvalidVoice;
+    double cooldownSec = 0.0;
+    std::size_t playCount = 0;
+    SpatialGainResult lastGains{};
 };
 
 // Unified headless audio runtime coordinator tying together:
@@ -51,11 +70,30 @@ public:
     void populateDefaultCues();
 
     // Advance one frame: sync listener from HUD snapshot, cache AreaLimitations,
-    // dispatch HUD edge/action audio events, and tick scheduled one-shots.
+    // dispatch HUD edge/action audio events, tick scheduled one-shots, and
+    // update positioned ambient map emitters (range culling & periodic shots).
+    // If `mixer` is non-null, looping emitters receive live gain/pan updates.
     std::vector<CuePlayResult> update(const pp::hud::HudSnapshot& snapshot,
                                       double dtSec,
                                       const HudAudioTriggers& triggers = {},
-                                      float eyeHeight = 0.0f);
+                                      float eyeHeight = 0.0f,
+                                      SoftwareAudioMixer* mixer = nullptr);
+
+    // Positioned ambient map emitter management (SSoundEmitter / "ambisounds").
+    // Returns false if `id` is empty. Replaces an existing emitter with the same `id`.
+    bool addEmitter(AmbientEmitter emitter);
+    bool removeEmitter(std::string_view id);
+    bool setEmitterActive(std::string_view id, bool active);
+    void stopAllEmitters() noexcept;
+    void clearEmitters() noexcept;
+    const AmbientEmitter* findEmitter(std::string_view id) const;
+    const std::vector<AmbientEmitter>& emitters() const noexcept { return emitters_; }
+
+    // Diagnostic text formatters matching PrimalPrey.exe sound console commands:
+    // - " SHOW - Shows info about current sound buffers" (VA 0x005F07AC)
+    // - " SHOWEMITTER - Shows info about sounds positioned on the map" (VA 0x005F07DB)
+    std::string formatSoundStatus() const;
+    std::string formatSoundEmitters() const;
 
     // Weather ambient loop & thunder helpers (using current listener/area limits).
     bool setWeather(std::string_view elementName, float elementCount);
@@ -99,6 +137,11 @@ public:
 
 private:
     SpatialSoundParams scaleParams(SpatialSoundParams params) const noexcept;
+    void updateEmitters(double dtSec,
+                        SoftwareAudioMixer* mixer,
+                        std::vector<CuePlayResult>& outResults);
+    CuePlayResult playEmitterSound(AmbientEmitter& emitter,
+                                   const SpatialSoundParams& scaled);
 
     IAudioBackend& backend_;
     AudioBank bank_;
@@ -107,6 +150,7 @@ private:
     WeatherAudioController weather_;
     HudAudioDispatcher hudDispatcher_;
     ScheduledSoundQueue scheduler_;
+    std::vector<AmbientEmitter> emitters_;
     ListenerState listener_{};
     pp::hud::AreaLimitations areaLimits_{};
     SoundRuntimeStats stats_{};

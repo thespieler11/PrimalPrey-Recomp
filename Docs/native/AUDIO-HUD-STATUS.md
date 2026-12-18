@@ -233,6 +233,26 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2099` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.28 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
 - Direct corpus output: `SOUND_RUNTIME_CORPUS wavs=118 script_cues=72 proj_cues=22 hud_ev=2 sched_ev=1 thunder=1`, `AUDIO_HUD_TESTS passed`.
 
+## Implemented (Turn 12)
+
+### 1. Positioned Map Emitters & Sound Diagnostics (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `pp::audio::AmbientEmitter` corresponding to `SSoundEmitter` (`0x005C7C68`) and `"ambisounds"` (`VA 0x005F36BC`), with runtime tracking for `activeVoice`, `cooldownSec`, `playCount`, and `lastGains`.
+- Added emitter lifecycle methods on `SoundRuntime`: `addEmitter()`, `removeEmitter()`, `setEmitterActive()`, `stopAllEmitters()`, `clearEmitters()`, `findEmitter()`, and `emitters()`.
+- Wired `updateEmitters()` into `SoundRuntime::update(snapshot, dtSec, triggers, eyeHeight, mixer)` with `maxDistance` range culling, `AreaLimitations` `soundPct` scaling, looping start/stop + optional live `SoftwareAudioMixer::updateVoiceParams()`, and periodic one-shot firing (`intervalSec > 0`).
+- Added `SoundRuntimeStats::emitterPlays` and `activeEmitters`, and cleared emitters on `SoundRuntime::reset()`.
+- Added diagnostic formatters matching `PrimalPrey.exe` console strings:
+  - `formatSoundStatus()` (`" SHOW - Shows info about current sound buffers"`, `VA 0x005F07AC`).
+  - `formatSoundEmitters()` (`" SHOWEMITTER - Shows info about sounds positioned on the map"`, `VA 0x005F07DB`).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testSoundEmittersAndDiagnostics()` to `audio_hud_synthetic` verifying empty-id rejection, range culling, `AreaLimitations` scaling, looping start/live-update voice preservation/deactivation, periodic one-shot cooldown firing, `formatSoundStatus()`, `formatSoundEmitters()`, `removeEmitter()`, and `reset()`.
+- Extended `SOUND_RUNTIME_CORPUS` in `audio_hud_corpus` with a corpus `rain` ambient emitter and diagnostic string checks.
+
+### 3. Verification (Turn 12)
+- Build `2104` (`Run-AudioHud.ps1 -Action build -Num 2104`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly in `2.29s` with 0 errors and 0 warnings (after fixing `snap1` -> `s1` in `SOUND_RUNTIME_CORPUS` after `2101`, and updating `activeEmitters` assertion to account for the unmixed bird one-shot after `2103`).
+- Filtered CTest `2105` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.19 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
+- Full CTest `2106` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.75 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.

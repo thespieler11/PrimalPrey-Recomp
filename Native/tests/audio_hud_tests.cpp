@@ -698,12 +698,31 @@ void runCorpusTests(int argc, char** argv) {
                 auto afterDeath = runtime.update(s1, 10.0);
                 check(!afterDeath.empty(), "SoundRuntime fires scheduled death-drop");
 
+                // Ambient map emitter smoke check using corpus rain loop.
+                AmbientEmitter em{};
+                em.id = "camp_rain";
+                em.cueOrStem = "rain";
+                em.params.position = {2.0f, 0.0f, 0.0f};
+                em.params.minDistance = 2.0f;
+                em.params.maxDistance = 60.0f;
+                em.params.baseGain = 0.5f;
+                em.params.loop = true;
+                check(runtime.addEmitter(em), "corpus SoundRuntime accepts rain emitter");
+                auto emRes = runtime.update(s1, 0.05, {}, 0.0f, &rtMixer);
+                check(!emRes.empty() && emRes[0].ok() && emRes[0].stem == "rain",
+                      "corpus rain emitter starts when in range");
+                const std::string showTxt = runtime.formatSoundStatus();
+                const std::string emTxt = runtime.formatSoundEmitters();
+                check(showTxt.find("SOUND SHOW") == 0 && emTxt.find("id=camp_rain") != std::string::npos,
+                      "corpus formatSoundStatus/formatSoundEmitters include expected fields");
+
                 const auto& st = runtime.stats();
                 std::cout << "SOUND_RUNTIME_CORPUS wavs=" << runtime.bank().stats().fileCount
                           << " script_cues=" << runtime.boundScriptCues()
                           << " proj_cues=" << runtime.boundProjectileCues()
                           << " hud_ev=" << st.dispatchedHudEvents
                           << " sched_ev=" << st.firedScheduledEvents
+                          << " em_plays=" << st.emitterPlays
                           << " thunder=" << st.playedThunder << "\n";
             }
         }
@@ -1358,6 +1377,115 @@ void testSoundRuntimeAndWindConstants() {
           "SoundRuntime::reset clears stats and pending queue");
 }
 
+void testSoundEmittersAndDiagnostics() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime rt(mixer);
+    auto addClip = [&](const char* stem, AudioCueCategory cat) {
+        AudioClip c;
+        c.stem = stem;
+        c.category = cat;
+        c.formatTag = pp::kWaveFormatPcm;
+        c.sampleRate = 44100;
+        c.pcm.assign(256, 8000);
+        rt.bank().addClip(std::move(c));
+    };
+    addClip("ambient_wind", AudioCueCategory::AmbientLoop);
+    addClip("bird_call", AudioCueCategory::DinoVocal);
+    rt.populateDefaultCues();
+
+    check(!rt.addEmitter(AmbientEmitter{}), "addEmitter rejects empty id");
+
+    // Looping emitter with range culling.
+    AmbientEmitter loopEm{};
+    loopEm.id = "wind_ridge";
+    loopEm.cueOrStem = "ambient_wind";
+    loopEm.params.position = {50.0f, 0.0f, 0.0f};
+    loopEm.params.minDistance = 2.0f;
+    loopEm.params.maxDistance = 30.0f;
+    loopEm.params.baseGain = 0.8f;
+    loopEm.params.loop = true;
+    check(rt.addEmitter(loopEm), "addEmitter accepts looping emitter");
+
+    // Periodic one-shot emitter.
+    AmbientEmitter birdEm{};
+    birdEm.id = "bird_tree";
+    birdEm.cueOrStem = "bird_call";
+    birdEm.params.position = {5.0f, 0.0f, 0.0f};
+    birdEm.params.minDistance = 1.0f;
+    birdEm.params.maxDistance = 40.0f;
+    birdEm.params.baseGain = 0.6f;
+    birdEm.params.loop = false;
+    birdEm.intervalSec = 1.0;
+    check(rt.addEmitter(birdEm), "addEmitter accepts periodic one-shot emitter");
+
+    HudSnapshot snap{};
+    snap.viewerX = 0.0f;
+    snap.viewerZ = 0.0f;
+    snap.areaLimitations = {true, 100.0f, 100.0f, 50.0f};
+
+    // Frame 1: wind_ridge is 50m away (> 30m maxDistance) -> culled; bird_tree fires immediately.
+    auto r1 = rt.update(snap, 0.1, {}, 0.0f, &mixer);
+    check(r1.size() == 1 && r1[0].ok() && r1[0].stem == "bird_call",
+          "periodic emitter fires in range while far loop is culled");
+    check(r1[0].gains.leftGain <= 0.6f && r1[0].gains.rightGain <= 0.6f,
+          "emitter obeys AreaLimitations scaling");
+    const auto* wPtr = rt.findEmitter("wind_ridge");
+    check(wPtr && wPtr->activeVoice == kInvalidVoice && wPtr->playCount == 0,
+          "culled looping emitter holds no voice");
+
+    // Move player into wind_ridge range (40m -> dist 10m < 30m).
+    snap.viewerX = 40.0f;
+    auto r2 = rt.update(snap, 0.5, {}, 0.0f, &mixer);
+    check(r2.size() == 1 && r2[0].ok() && r2[0].stem == "ambient_wind",
+          "looping emitter starts upon entering range");
+    wPtr = rt.findEmitter("wind_ridge");
+    check(wPtr && wPtr->activeVoice != kInvalidVoice && wPtr->playCount == 1,
+          "looping emitter tracks activeVoice and playCount");
+    check(rt.stats().activeEmitters == 2,
+          "activeEmitters reflects both running wind loop and unmixed bird one-shot");
+
+    // Live update while still inside range does not restart the looping voice.
+    const VoiceHandle windVoice = wPtr->activeVoice;
+    snap.viewerX = 45.0f;
+    auto r3 = rt.update(snap, 0.1, {}, 0.0f, &mixer);
+    check(r3.empty(), "staying in range keeps looping emitter without restarting");
+    check(rt.findEmitter("wind_ridge")->activeVoice == windVoice,
+          "looping emitter preserves voice handle on live update");
+
+    // Deactivate wind_ridge -> stops voice.
+    check(rt.setEmitterActive("wind_ridge", false), "setEmitterActive returns true for known id");
+    check(rt.findEmitter("wind_ridge")->activeVoice == kInvalidVoice &&
+              !mixer.isPlaying(windVoice),
+          "deactivating emitter stops its active voice");
+
+    // Re-enable, advance past bird_tree cooldown while moving back near bird.
+    check(rt.setEmitterActive("wind_ridge", true), "re-activate wind_ridge");
+    snap.viewerX = 0.0f;
+    auto r4 = rt.update(snap, 0.5, {}, 0.0f, &mixer);
+    check(r4.size() == 1 && r4[0].stem == "bird_call" &&
+              rt.findEmitter("bird_tree")->playCount == 2,
+          "periodic emitter fires again after cooldown expires");
+
+    // Diagnostics formatting (SHOW / SHOWEMITTER).
+    const std::string status = rt.formatSoundStatus();
+    const std::string list = rt.formatSoundEmitters();
+    check(status.find("SOUND SHOW") == 0 && status.find("emitters=") != std::string::npos,
+          "formatSoundStatus prints SOUND SHOW header and emitters count");
+    check(list.find("SOUND SHOWEMITTER count=2") == 0 &&
+              list.find("id=wind_ridge") != std::string::npos &&
+              list.find("id=bird_tree") != std::string::npos,
+          "formatSoundEmitters lists both emitters");
+
+    check(rt.removeEmitter("bird_tree"), "removeEmitter removes known emitter");
+    check(!rt.removeEmitter("nonexistent"), "removeEmitter returns false for unknown id");
+    rt.reset();
+    check(rt.emitters().empty() && rt.stats().activeEmitters == 0,
+          "reset clears all emitters and activeEmitters");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1372,6 +1500,7 @@ int main(int argc, char** argv) {
         testScriptAudio();
         testSoundScene();
         testSoundRuntimeAndWindConstants();
+        testSoundEmittersAndDiagnostics();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
