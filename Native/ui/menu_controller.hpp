@@ -4,6 +4,7 @@
 #include "profile/sandbox_io.hpp"
 #include "ui/career_flow.hpp"
 #include "ui/dinopedia.hpp"
+#include "ui/flow_trace.hpp"
 #include "ui/screen_models.hpp"
 #include "ui/session_bridge.hpp"
 #include "ui/store_assets.hpp"
@@ -64,6 +65,15 @@ public:
         dinopediaDietFilter_ = carnivoreFilter;
     }
     void clearDinopediaDietFilter() noexcept { dinopediaDietFilter_.reset(); }
+
+    void resetFilters() noexcept {
+        trophySpeciesFilter_.clear();
+        dinopediaDietFilter_.reset();
+        lastStatus_ = "Cleared filters";
+    }
+
+    ScreenFlowTrace* flowTrace() const noexcept { return flowTrace_; }
+    void setFlowTrace(ScreenFlowTrace* trace) noexcept { flowTrace_ = trace; }
 
     std::optional<HuntLaunchDescriptor> buildLaunchDescriptor() const {
         const SettingsSnapshot settings = loadSettings();
@@ -266,81 +276,88 @@ public:
     TransitionResult dispatchAction(std::string_view actionId,
                                     std::string_view payload = {}) {
         const ScreenId cur = flow_.currentScreen();
+        const auto finish = [&](TransitionResult res) -> TransitionResult {
+            if (flowTrace_ != nullptr) {
+                flowTrace_->record(cur, flow_.currentScreen(), actionId, payload, res.ok,
+                                   res.ok ? lastStatus_ : res.error);
+            }
+            return res;
+        };
 
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {
-            return createHunter(payload, true);
+            return finish(createHunter(payload, true));
         }
         if (actionId == "select_profile" && cur == ScreenId::ProfileSelect) {
-            return selectHunter(payload);
+            return finish(selectHunter(payload));
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
-            return requestDeleteHunter(payload);
+            return finish(requestDeleteHunter(payload));
         }
         if (actionId == "confirm_delete") {
-            return confirmDeleteHunter();
+            return finish(confirmDeleteHunter());
         }
         if (actionId == "cancel_delete") {
             cancelDeleteHunter();
-            return TransitionResult::success();
+            return finish(TransitionResult::success());
         }
         if (actionId == "select_contract" && cur == ScreenId::ContractSelect) {
-            return selectContract(payload);
+            return finish(selectContract(payload));
         }
         if (actionId == "briefing" && (cur == ScreenId::ContractSelect || cur == ScreenId::LoadoutStore)) {
-            return flow_.enterHuntBriefing();
+            return finish(flow_.enterHuntBriefing());
         }
         if (actionId == "launch" && cur == ScreenId::HuntBriefing) {
-            return flow_.transitionTo(ScreenId::Loading);
+            return finish(flow_.transitionTo(ScreenId::Loading));
         }
         if (cur == ScreenId::TrophyRoom) {
             if (actionId == "sort_slot") {
                 trophySortOrder_ = TrophySortOrder::SlotIndex;
                 lastStatus_ = "Sorted trophies by Slot";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "sort_weight") {
                 trophySortOrder_ = TrophySortOrder::WeightDescending;
                 lastStatus_ = "Sorted trophies by Weight";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "sort_species") {
                 trophySortOrder_ = TrophySortOrder::SpeciesAscending;
                 lastStatus_ = "Sorted trophies by Species";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "cycle_sort") {
                 trophySortOrder_ = nextSortOrder(trophySortOrder_);
                 lastStatus_ = "Sorted trophies by " + std::string(sortOrderName(trophySortOrder_));
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "filter_species") {
                 trophySpeciesFilter_ = std::string(payload);
                 lastStatus_ = trophySpeciesFilter_.empty()
                                   ? "Cleared trophy species filter"
                                   : "Filtered trophies to " + trophySpeciesFilter_;
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "clear_filter") {
                 trophySpeciesFilter_.clear();
                 lastStatus_ = "Cleared trophy species filter";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
         }
         if (cur == ScreenId::Dinopedia) {
             if (actionId == "filter_carnivore") {
                 dinopediaDietFilter_ = true;
                 lastStatus_ = "Filtered Dinopedia to Carnivores";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "filter_herbivore") {
                 dinopediaDietFilter_ = false;
                 lastStatus_ = "Filtered Dinopedia to Herbivores";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
             if (actionId == "clear_diet_filter") {
                 dinopediaDietFilter_.reset();
                 lastStatus_ = "Cleared Dinopedia diet filter";
-                return TransitionResult::success();
+                return finish(TransitionResult::success());
             }
         }
 
@@ -348,18 +365,18 @@ public:
         const ScreenViewModel vm = buildCurrentView();
         const ScreenAction* action = vm.findAction(actionId);
         if (!action) {
-            return TransitionResult::fail("unknown action '" + std::string(actionId) +
-                                          "' on screen " + std::string(screenName(cur)));
+            return finish(TransitionResult::fail("unknown action '" + std::string(actionId) +
+                                                 "' on screen " + std::string(screenName(cur))));
         }
         if (!action->enabled) {
-            return TransitionResult::fail(action->disabledReason.empty()
-                                              ? "action disabled: " + std::string(actionId)
-                                              : action->disabledReason);
+            return finish(TransitionResult::fail(action->disabledReason.empty()
+                                                     ? "action disabled: " + std::string(actionId)
+                                                     : action->disabledReason));
         }
         if (action->targetScreen.has_value()) {
-            return flow_.transitionTo(*action->targetScreen);
+            return finish(flow_.transitionTo(*action->targetScreen));
         }
-        return TransitionResult::success();
+        return finish(TransitionResult::success());
     }
 
     ScreenViewModel buildCurrentView(std::optional<TrophySortOrder> trophySort = std::nullopt,
@@ -415,6 +432,7 @@ private:
     const CareerCatalog& catalog_;
     const DinopediaCatalog* dinopedia_ = nullptr;
     const StoreAssetReport* storeAssets_ = nullptr;
+    ScreenFlowTrace* flowTrace_ = nullptr;
     bool enforceEpisodeGate_ = true;
     CareerFlow flow_;
     std::optional<std::string> pendingDeleteHunter_;

@@ -1,0 +1,77 @@
+#pragma once
+
+#include "ui/career_flow.hpp"
+
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::ui {
+
+// Deterministic action/transition transcript entry for M5 UI integration tests
+// and future frontend harnesses. Renderer-agnostic and strictly in-memory.
+struct ScreenFlowTraceEntry {
+    ScreenId fromScreen = ScreenId::MainMenu;
+    ScreenId toScreen = ScreenId::MainMenu;
+    std::string actionId;
+    std::string payload;
+    bool ok = true;
+    std::string message;
+};
+
+class ScreenFlowTrace {
+public:
+    void record(ScreenId fromScreen,
+                ScreenId toScreen,
+                std::string_view actionId,
+                std::string_view payload,
+                bool ok,
+                std::string_view message = {}) {
+        ScreenFlowTraceEntry entry;
+        entry.fromScreen = fromScreen;
+        entry.toScreen = toScreen;
+        entry.actionId = std::string(actionId);
+        entry.payload = std::string(payload);
+        entry.ok = ok;
+        entry.message = std::string(message);
+        entries_.push_back(std::move(entry));
+    }
+
+    const std::vector<ScreenFlowTraceEntry>& entries() const noexcept { return entries_; }
+    std::size_t size() const noexcept { return entries_.size(); }
+    bool empty() const noexcept { return entries_.empty(); }
+    void clear() noexcept { entries_.clear(); }
+
+    std::size_t failureCount() const noexcept {
+        std::size_t count = 0;
+        for (const auto& entry : entries_) {
+            if (!entry.ok) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    std::string formatTranscript() const {
+        std::ostringstream os;
+        for (std::size_t i = 0; i < entries_.size(); ++i) {
+            const auto& e = entries_[i];
+            os << i << ": " << screenName(e.fromScreen) << " --[" << e.actionId;
+            if (!e.payload.empty()) {
+                os << "(" << e.payload << ")";
+            }
+            os << "]--> " << screenName(e.toScreen) << " [" << (e.ok ? "OK" : "FAIL") << "]";
+            if (!e.message.empty()) {
+                os << " " << e.message;
+            }
+            os << '\n';
+        }
+        return os.str();
+    }
+
+private:
+    std::vector<ScreenFlowTraceEntry> entries_;
+};
+
+} // namespace pp::ui

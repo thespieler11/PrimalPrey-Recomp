@@ -635,6 +635,47 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
     }
     const auto corpusDinoVm = buildDinopediaView(dinos);
     pp::require(corpusDinoVm.rows.size() == 9u, "corpus dinopedia view has 9 rows");
+
+    // Verify Dinopedia diet filter counts partition all 9 corpus species.
+    const auto corpusCarnVm = buildDinopediaView(dinos, true);
+    const auto corpusHerbVm = buildDinopediaView(dinos, false);
+    pp::require(corpusCarnVm.rows.size() > 0u && corpusHerbVm.rows.size() > 0u &&
+                    corpusCarnVm.rows.size() + corpusHerbVm.rows.size() == 9u,
+                "corpus dinopedia diet filters partition all 9 species");
+
+    // Verify CareerSessionBridge::buildDescriptor across all corpus missions.
+    std::size_t validCount = 0;
+    std::size_t timeFormattedCount = 0;
+    std::size_t trophyHuntCount = 0;
+    for (const auto& c : catalog.contracts) {
+        CareerFlow missionFlow;
+        HunterProfileState hp;
+        hp.name = "CorpusBridge";
+        hp.credits = 5000;
+        pp::require(missionFlow.selectProfile(hp).ok, "corpus bridge select profile");
+        pp::require(missionFlow.transitionTo(ScreenId::ContractSelect).ok, "corpus bridge ContractSelect");
+        pp::require(missionFlow.selectContract(catalog, c.objectName, false).ok, "corpus bridge select contract");
+        pp::require(missionFlow.enterHuntBriefing().ok, "corpus bridge briefing");
+        const auto desc = CareerSessionBridge::buildDescriptor(missionFlow);
+        pp::require(desc.has_value(), "corpus bridge descriptor present");
+        pp::require(desc->zoneName == c.mapName, "corpus bridge zoneName matches contract");
+        pp::require(desc->rewardCredits == c.rewardCredits, "corpus bridge rewardCredits matches");
+        pp::require(desc->isTrophyHunt == c.isTrophyHunt, "corpus bridge isTrophyHunt matches");
+        if (desc->isValid()) {
+            ++validCount;
+        }
+        if (desc->isTrophyHunt) {
+            ++trophyHuntCount;
+        }
+        if (!desc->timeOfDay.empty()) {
+            pp::require(desc->timeOfDay.size() == 5u && desc->timeOfDay[2] == ':',
+                        "corpus bridge timeOfDay is zero-padded HH:MM");
+            ++timeFormattedCount;
+        }
+    }
+    pp::require(validCount == catalog.contracts.size(), "all corpus mission descriptors are valid");
+    pp::require(timeFormattedCount > 0u, "corpus has missions with HH:MM timeOfDay");
+    pp::require(trophyHuntCount > 0u, "corpus has trophy hunt missions");
 }
 
 void testMenuControllerAndSettings() {
@@ -1152,6 +1193,64 @@ void testDinopediaFilterAndSessionBridge() {
                 "descriptor settings snapshot");
 }
 
+void testFlowTraceAndResetFilters() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("flow_trace_filters");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText = "object Mission\n{\n}\n";
+    const std::string dinosText =
+        "object Dinosaur\n{\n  set Weight \"100:200:150:250:100:200:150:250\"\n}\n"
+        "object Gastonia:Dinosaur\n{\n  set Carnivore false\n}\n"
+        "object TRex:Dinosaur\n{\n  set Carnivore true\n}\n";
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+    const auto dinos = DinopediaCatalog::buildFromSss(dinosText);
+
+    ScreenFlowTrace trace;
+    MenuController ctrl(store, catalog, &dinos);
+    ctrl.setFlowTrace(&trace);
+    pp::require(ctrl.flowTrace() == &trace, "flowTrace getter returns attached pointer");
+
+    pp::require(!ctrl.dispatchAction("contracts").ok, "contracts blocked before profile");
+    pp::require(ctrl.dispatchAction("dinopedia").ok, "navigate to dinopedia");
+    pp::require(ctrl.dispatchAction("filter_carnivore").ok, "filter carnivores");
+    pp::require(ctrl.dispatchAction("profiles").ok == false, "profiles unknown on dinopedia");
+
+    pp::require(trace.size() == 4u, "trace recorded 4 dispatches");
+    pp::require(trace.failureCount() == 2u, "trace recorded 2 failures");
+    pp::require(trace.entries()[0].fromScreen == ScreenId::MainMenu &&
+                    trace.entries()[0].toScreen == ScreenId::MainMenu &&
+                    !trace.entries()[0].ok,
+                "trace captured blocked contracts action");
+    pp::require(trace.entries()[1].fromScreen == ScreenId::MainMenu &&
+                    trace.entries()[1].toScreen == ScreenId::Dinopedia &&
+                    trace.entries()[1].ok,
+                "trace captured navigation to dinopedia");
+
+    const std::string transcript = trace.formatTranscript();
+    pp::require(transcript.find("0: mainmenu --[contracts]--> mainmenu [FAIL]") != std::string::npos,
+                "transcript formats failed action");
+    pp::require(transcript.find("1: mainmenu --[dinopedia]--> dinopedia_screen [OK]") != std::string::npos,
+                "transcript formats navigation transition");
+
+    ctrl.setTrophySpeciesFilter("TRex");
+    pp::require(ctrl.trophySpeciesFilter() == "TRex" && ctrl.dinopediaDietFilter().has_value(),
+                "both filters active before resetFilters");
+    ctrl.resetFilters();
+    pp::require(ctrl.trophySpeciesFilter().empty() && !ctrl.dinopediaDietFilter().has_value(),
+                "resetFilters clears both trophy and dinopedia filters");
+
+    trace.clear();
+    pp::require(trace.empty() && trace.size() == 0u && trace.failureCount() == 0u,
+                "trace clear resets entries");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1186,6 +1285,7 @@ int main(int argc, char** argv) {
         testStoreAssetsAndTrophyRoomController();
         testMenuControllerEdgeCasesAndStoreDiagnostics();
         testDinopediaFilterAndSessionBridge();
+        testFlowTraceAndResetFilters();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {
