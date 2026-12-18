@@ -4921,6 +4921,310 @@ void testResizeTransitionsCliOverridesAndBridgeEdgeConsumption() {
     }
 }
 
+void testZoneWalkZoomEdgeCliPresetsAndUltrawideDisplay() {
+    using namespace pp::app;
+
+    // 1. advanceAppShellWithZoneWalkSession single-consumption zoomDelta/look at 144/240 Hz
+    //    and focus-loss dropping in LiveHunt.
+    {
+        auto makeZoneWalk = []() {
+            std::vector<char> bytes;
+            auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+            auto pushU16 = [&](std::uint16_t v) {
+                pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+                pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+            };
+            auto pushU32 = [&](std::uint32_t v) {
+                pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+                pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+            };
+            auto pushF32 = [&](float v) {
+                std::uint32_t bits = 0u;
+                std::memcpy(&bits, &v, sizeof(bits));
+                pushU32(bits);
+            };
+            auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+            auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+            pushRaw("SMAP", 4u);
+            pushU16(0x0202u);
+            pushU32(1u); pushU32(1u);
+            pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+            pushZeros(14u); pushU32(0u);
+            const char psName[] = "PlayerStart";
+            pushU16(5u); pushU32(66u); pushU32(1u);
+            pushU16(11u); pushRaw(psName, 11u);
+            pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+            pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+            pushZeros(29u);
+            pushU16(7u); pushU32(4u); pushU32(0u);
+            pushU16(10u); pushU32(4u); pushU32(0u);
+            pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+            pushU16(13u); pushU32(4u); pushU32(0u);
+            pushU16(15u); pushU32(4u); pushU16(0u);
+            pushU16(16u); pushU32(4u); pushU32(0u);
+            pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+            pushU16(20u); pushU32(1u); pushU8(0u);
+            pushU16(21u); pushU32(1u); pushU8(0u);
+            pushU16(22u); pushU32(0u); pushU32(0u);
+            pushU16(23u); pushU32(4u); pushU32(0u);
+            pushU8(2u);
+
+            pp::Reader reader(bytes);
+            pp::ZoneMap map(reader);
+            map.vertices = {
+                {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+                {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+                {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+                {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+            };
+            pp::ZoneMap::Triangle t0{};
+            t0.code = 0x07u;
+            t0.vertices = {0u, 2u, 1u};
+            pp::ZoneMap::Triangle t1{};
+            t1.code = 0x07u;
+            t1.vertices = {0u, 3u, 2u};
+            map.triangles = {t0, t1};
+
+            pp::ZoneWalkSamplerOptions sOpts{};
+            sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+            pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+            pp::ZonePlayerStartInfo start{};
+            start.found = true;
+            start.x = 50.0f;
+            start.z = 50.0f;
+            start.yawRadians = 0.0f;
+            pp::ZoneWalkOptions wOpts{};
+            wOpts.sampler = sOpts;
+            wOpts.syncBoundsFromSampler = false;
+            return pp::ZoneWalkSession(std::move(sampler), start, wOpts);
+        };
+
+        auto makeSession = [](const char* id) {
+            pp::FieldSessionConfig sCfg{};
+            sCfg.mission.missionId = id;
+            pp::FieldObjectiveSpec obj{};
+            obj.id = "obj_1";
+            obj.targetCount = 1u;
+            obj.reward = 100;
+            sCfg.mission.objectives.push_back(obj);
+            return pp::FieldSession(sCfg);
+        };
+
+        auto runAtHz = [&](int refreshHz, bool singleBigFrame) {
+            AppShell shell;
+            DisplayConfig disp = shell.display();
+            disp.refreshHz = refreshHz;
+            shell.setDisplay(disp);
+            CHECK(shell.router().selectContract(ContractSelection{"zw_edge", "ZW Edge", "flat.z"}) == TransitionResult::Ok);
+            CHECK(shell.router().startLoad() == TransitionResult::Ok);
+            CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+            pp::ZoneWalkSession zw = makeZoneWalk();
+            pp::FieldSession session = makeSession("zw_edge");
+            CHECK(session.isValid());
+
+            RawFrameInput lookIn{};
+            lookIn.mouseDeltaX = 12.0f;
+            lookIn.mouseDeltaY = -5.0f;
+
+            if (singleBigFrame) {
+                const auto res = advanceAppShellWithZoneWalkSession(
+                    shell, zw, session, 3.0 / 60.0, lookIn, false, false, 1.0f);
+                CHECK(res.frame.stepsExecuted == 3);
+            } else {
+                const auto r1 = advanceAppShellWithZoneWalkSession(
+                    shell, zw, session, 1.0 / 60.0, lookIn, false, false, 1.0f);
+                CHECK(r1.frame.stepsExecuted == 1);
+                const auto r2 = advanceAppShellWithZoneWalkSession(
+                    shell, zw, session, 1.0 / 60.0, RawFrameInput{}, false, false, 0.0f);
+                CHECK(r2.frame.stepsExecuted == 1);
+                const auto r3 = advanceAppShellWithZoneWalkSession(
+                    shell, zw, session, 1.0 / 60.0, RawFrameInput{}, false, false, 0.0f);
+                CHECK(r3.frame.stepsExecuted == 1);
+            }
+            return std::pair<float, float>{zw.controller().state().yaw, session.weaponState().effectiveZoom};
+        };
+
+        for (int hz : {144, 240}) {
+            const auto big = runAtHz(hz, true);
+            const auto split = runAtHz(hz, false);
+            CHECK(approxEq(big.first, split.first, 1e-4));
+            CHECK(approxEq(big.second, split.second, 1e-4));
+        }
+
+        // Focus loss drops movement, look, fire, reload, and zoomDelta on ZoneWalkSession bridge.
+        AppShell shell;
+        CHECK(shell.router().selectContract(ContractSelection{"zw_focus", "ZW Focus", "flat.z"}) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        pp::ZoneWalkSession zw = makeZoneWalk();
+        pp::FieldSession session = makeSession("zw_focus");
+        const float startYaw = zw.controller().state().yaw;
+        const float startZoom = session.weaponState().effectiveZoom;
+
+        RawFrameInput unfocused{};
+        unfocused.focused = false;
+        unfocused.mouseDeltaX = 40.0f;
+        unfocused.setKey(AppKey::W, true);
+        unfocused.setKey(AppKey::R, true);
+        unfocused.setMouse(AppMouseBtn::Left, true);
+        const auto lost = advanceAppShellWithZoneWalkSession(
+            shell, zw, session, 1.0 / 60.0, unfocused, false, false, 2.0f);
+        CHECK(lost.frame.inputReleased);
+        CHECK(!lost.walkedThisFrame);
+        CHECK(!lost.steppedSessionThisFrame);
+        CHECK(approxEq(zw.controller().state().yaw, startYaw, 1e-6));
+        CHECK(approxEq(session.weaponState().effectiveZoom, startZoom, 1e-6));
+    }
+
+    // 2. ShellHostSession --preset + --settings + --mode fullscreen / --fps-cap precedence
+    //    and invalid CLI flag error messages.
+    {
+        namespace fs = std::filesystem;
+        const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_preset_cli_test.ini";
+        std::error_code ec;
+        fs::remove(iniPath, ec);
+
+        // Seed INI with custom resolution and aspectOverride.
+        AppSettings seed{};
+        seed.display.width = 2560;
+        seed.display.height = 1440;
+        seed.display.refreshHz = 60;
+        seed.display.mode = DisplayMode::Windowed;
+        seed.display.vsync = true;
+        seed.display.verticalFovDegrees = 60.0f;
+        CHECK(saveAppSettingsFile(iniPath.string(), seed));
+
+        const std::string iniStr = iniPath.string();
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--preset", "high_refresh_competitive",
+            "--mode", "fullscreen",
+            "--fps-cap", "180"
+        };
+        ShellHostSession host{};
+        const auto res = initializeShellHost(host, 9, argv);
+        CHECK(res.ok && !res.exitEarly && res.loadedSettings);
+        CHECK(res.effectivePreset == ShellSettingsPreset::HighRefreshCompetitive);
+        // Resolution preserved from INI, vsync/autoReload/toggleCrouch from preset,
+        // mode and fps-cap from explicit CLI flags.
+        CHECK(host.controller.shell().display().width == 2560);
+        CHECK(host.controller.shell().display().height == 1440);
+        CHECK(host.controller.shell().display().mode == DisplayMode::ExclusiveFullscreen);
+        CHECK(!host.controller.shell().display().vsync);
+        CHECK(!host.controller.shell().controls().settings().autoReload);
+        CHECK(!host.controller.shell().controls().settings().toggleCrouch);
+        CHECK(res.effectiveFpsCap == 180);
+        CHECK(host.frameLimiter.isActive());
+        CHECK(host.frameLimiter.config().targetFps == 180);
+        CHECK(res.startupSummary.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(res.startupSummary.find("fpsCap=180") != std::string::npos);
+        CHECK(res.startupSummary.find("settings=loaded") != std::string::npos);
+
+        // --contract without --sss fails with clear error.
+        const char* noSssArgv[] = {"app_shell", "--contract", "m01"};
+        ShellHostSession noSssHost{};
+        const auto noSssRes = initializeShellHost(noSssHost, 3, noSssArgv);
+        CHECK(!noSssRes.ok && noSssRes.exitEarly);
+        CHECK(noSssRes.message.find("--contract") != std::string::npos);
+        CHECK(noSssRes.message.find("--sss") != std::string::npos);
+
+        // Invalid CLI flag error messages.
+        struct BadCase { const char* flag; const char* val; const char* expect; };
+        const BadCase badCases[] = {
+            {"--width", "100", "--width"},
+            {"--height", "100", "--height"},
+            {"--refresh", "10", "--refresh"},
+            {"--fps-cap", "-5", "--fps-cap"},
+            {"--fov", "150", "--fov"},
+            {"--mode", "invalid_mode", "--mode"},
+            {"--preset", "invalid_preset", "--preset"},
+        };
+        for (const auto& bc : badCases) {
+            const char* badArgv[] = {"app_shell", bc.flag, bc.val};
+            const ShellCliArgs parsed = parseShellCliArgs(3, badArgv);
+            CHECK(!parsed.ok);
+            CHECK(parsed.error.find(bc.expect) != std::string::npos);
+        }
+        {
+            const char* missingVal[] = {"app_shell", "--refresh"};
+            const ShellCliArgs parsed = parseShellCliArgs(2, missingVal);
+            CHECK(!parsed.ok);
+            CHECK(parsed.error.find("Missing value") != std::string::npos);
+        }
+        {
+            const char* unknown[] = {"app_shell", "--bogus-flag"};
+            const ShellCliArgs parsed = parseShellCliArgs(2, unknown);
+            CHECK(!parsed.ok);
+            CHECK(parsed.error.find("Unknown argument") != std::string::npos);
+        }
+
+        fs::remove(iniPath, ec);
+    }
+
+    // 3. win32_display.hpp ultrawide (3440x1440, 5120x1440) & mixed-DPI multi-monitor audit.
+    {
+        // Windowed 1280x720 centered on 3440x1440 ultrawide monitor with 40px taskbar.
+        DisplayConfig win1280{};
+        win1280.mode = DisplayMode::Windowed;
+        win1280.width = 1280;
+        win1280.height = 720;
+        const RectPx uwBounds{0, 0, 3440, 1440};
+        const RectPx uwWork{0, 0, 3440, 1400};
+        const RectPx uwRect = computeWindowRect(win1280, uwWork, uwBounds);
+        CHECK(uwRect.left == 1080 && uwRect.top == 340);
+        CHECK(uwRect.width() == 1280 && uwRect.height() == 720);
+
+        // Oversized 5120x1440 Windowed clamped cleanly inside a left negative-origin 1920x1080 monitor.
+        DisplayConfig uw5120{};
+        uw5120.mode = DisplayMode::Windowed;
+        uw5120.width = 5120;
+        uw5120.height = 1440;
+        const RectPx leftBounds{-1920, 0, 0, 1080};
+        const RectPx leftWork{-1920, 0, 0, 1040};
+        const RectPx clamped = computeWindowRect(uw5120, leftWork, leftBounds);
+        CHECK(clamped.left == -1920 && clamped.top == 0);
+        CHECK(clamped.right == 0 && clamped.bottom == 1040);
+
+        // Borderless fullscreen on negative-origin super-ultrawide monitor fills full monitorBounds.
+        DisplayConfig borderless = uw5120;
+        borderless.mode = DisplayMode::BorderlessFullscreen;
+        const RectPx negUwBounds{-5120, 0, 0, 1440};
+        const RectPx negUwWork{-5120, 0, 0, 1400};
+        const RectPx fullRect = computeWindowRect(borderless, negUwWork, negUwBounds);
+        CHECK(fullRect.left == -5120 && fullRect.top == 0);
+        CHECK(fullRect.right == 0 && fullRect.bottom == 1440);
+
+        // Invalid monitorWorkArea falls back cleanly to valid monitorBounds (no leaked invalid origin).
+        const RectPx invalidWork{900, 700, 100, 100};
+        const RectPx fallbackToBounds = computeWindowRect(win1280, invalidWork, uwBounds);
+        CHECK(fallbackToBounds.left == 1080 && fallbackToBounds.top == 360);
+        CHECK(fallbackToBounds.width() == 1280 && fallbackToBounds.height() == 720);
+
+        // Both rects invalid fall back cleanly to {0, 0, width, height}.
+        const RectPx bothInvalid = computeWindowRect(win1280, invalidWork, RectPx{0, 0, 0, 0});
+        CHECK(bothInvalid.left == 0 && bothInvalid.top == 0);
+        CHECK(bothInvalid.right == 1280 && bothInvalid.bottom == 720);
+
+        // chooseClosestDisplayMode prefers exact ultrawide resolution and highest matching Hz/bpp.
+        const std::vector<DisplayModeDesc> modes = {
+            {1920, 1080, 240, 32},
+            {3440, 1440, 144, 32},
+            {3440, 1440, 240, 32},
+            {3440, 1440, 240, 8},
+            {5120, 1440, 120, 32},
+            {5120, 1440, 240, 32},
+        };
+        DisplayModeDesc best{};
+        CHECK(chooseClosestDisplayMode(modes, 3440, 1440, 240, best));
+        CHECK(best.width == 3440 && best.height == 1440 && best.refreshHz == 240 && best.bitsPerPixel == 32);
+        CHECK(chooseClosestDisplayMode(modes, 5120, 1440, 165, best));
+        CHECK(best.width == 5120 && best.height == 1440 && best.refreshHz == 120 && best.bitsPerPixel == 32);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -4964,6 +5268,7 @@ int main(int argc, char** argv) {
             testPauseSettingsApplyRevertAndDisplayBoundaries();
             testHostDisplaySummaryPauseCancelAndDisplayCaps();
             testResizeTransitionsCliOverridesAndBridgeEdgeConsumption();
+            testZoneWalkZoomEdgeCliPresetsAndUltrawideDisplay();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

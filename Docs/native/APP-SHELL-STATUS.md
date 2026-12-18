@@ -30,7 +30,7 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/frame_limiter.hpp` — Portable high-refresh frame pacing helper (`FrameLimiter`, `FrameLimiterConfig`, `FramePaceDecision`) computing hybrid sleep/spin budgets decoupled from OS sleep calls and honoring `vsync` / uncapped / `DisplayConfig::refreshHz`.
 - `Native/app/headless_shell_runner.hpp` — Scripted headless driver (`HeadlessScenarioConfig`, `HeadlessScenarioResult`, `runHeadlessShellScenario`) executing `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary` against a `ContractCatalogEntry` and `AppSettings` round-trip.
 - `Native/app/app_settings.hpp` — Human-readable INI-style persistent settings serialization (`AppSettings`, `captureSettings`, `applySettings`, `serializeAppSettings`, `parseAppSettings`, `saveAppSettingsFile`, `loadAppSettingsFile`) with bounds sanitization and named enum mapping for display, sensitivity, and all 23 action bindings (preserving intentional shared menu/gameplay bindings via `ActionBindingTable::setAll`).
-- `Native/app/win32_display.hpp` — Portable display-mode deduplication, lexicographic closest-mode matching (exact resolution strictly prioritized over high-refresh delta, then higher Hz, then higher bpp, rejecting `<16 bpp`), and window-rect placement helpers (`DisplayModeDesc`, `RectPx`, `computeWindowRect` with multi-monitor negative-origin support and invalid-bounds fallback, `dedupeDisplayModes`, `chooseClosestDisplayMode`), paired with `_WIN32`-guarded `enumerateDisplayModes`, `queryMonitorRects`, `windowStyleForDisplayMode`, and `applyWindowDisplayMode`.
+- `Native/app/win32_display.hpp` — Portable display-mode deduplication, lexicographic closest-mode matching (exact resolution strictly prioritized over high-refresh delta, then higher Hz, then higher bpp, rejecting `<16 bpp`), and window-rect placement helpers (`DisplayModeDesc`, `RectPx`, `computeWindowRect` with multi-monitor negative-origin support and clean `monitorWorkArea` -> `monitorBounds` -> `{0,0,w,h}` fallback when invalid, `dedupeDisplayModes`, `chooseClosestDisplayMode`), paired with `_WIN32`-guarded `enumerateDisplayModes`, `queryMonitorRects`, `windowStyleForDisplayMode`, and `applyWindowDisplayMode`.
 - `Native/tests/app_shell_tests.cpp` — Synthetic (`app_shell_synthetic`) and `Missions.sss` corpus (`app_shell_corpus`) test suite covering router invariants, bindings/sensitivity, high-refresh clock, `AppShell` orchestration, settings round-trip & sanitization, and display helpers.
 - `Native/CMakeLists.txt` — Appended registration block for `PreyAppShellTests`.
 
@@ -55,10 +55,10 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5254` (`Run-AppShell.ps1 -Action build -Num 5254`): `Exit=0`, `8.04s`.
-- Full CTest `5255` (`Run-AppShell.ps1 -Action test -Num 5255`): `Exit=0`, `81/81` tests passed (`100%`, `20.21s` elapsed / `20.14s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
+- Build `5256` (`Run-AppShell.ps1 -Action build -Num 5256`): `Exit=0`, `7.70s`.
+- Full CTest `5257` (`Run-AppShell.ps1 -Action test -Num 5257`): `Exit=0`, `81/81` tests passed (`100%`, `20.11s` elapsed / `20.05s` CTest), including `app_shell_synthetic` and `app_shell_corpus`.
 
 ## Next 3 Steps
-1. Extend `testResizeTransitionsCliOverridesAndBridgeEdgeConsumption()` or add a `ZoneWalkSession` bridge test verifying single-consumption `zoomDelta` and focus-loss dropping on `advanceAppShellWithZoneWalkSession(...)` at `144`/`240` Hz.
-2. Add a targeted test for `ShellHostSession` `--preset` + `--settings` + `--mode fullscreen` / `--fps-cap` interaction and invalid CLI flag error messages.
-3. Audit `Native/app/win32_display.hpp` (`computeWindowRect` / `chooseClosestDisplayMode`) for ultrawide (`3440x1440`, `5120x1440`) and mixed-DPI multi-monitor bounds.
+1. Add a targeted test verifying `ShellHostSession` `--help` / `-h` and `--flag=value` inline syntax across display, preset, and `--fps-cap` flags.
+2. Audit `Native/app/frame_limiter.hpp` and `AppShellWin32Host::stepFrame(...)` for exact 60/120/144/240/360 Hz pacing precision and `dt` clamping under pause/focus-loss spikes.
+3. Add a corpus-backed `ShellSessionDriver` test loading `Missions.sss` through `initializeShellHost(...)` with `--sss` + `--contract`, verifying `BriefingCard` -> `Loading` -> `LiveHunt` -> `PauseMenu` -> `TrophySummary` end-to-end.

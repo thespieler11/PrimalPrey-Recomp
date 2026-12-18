@@ -62,12 +62,15 @@ inline RectPx computeWindowRect(const DisplayConfig& config,
         return RectPx{0, 0, clean.width, clean.height};
     }
 
-    const int availW = monitorWorkArea.width() > 0 ? monitorWorkArea.width() : clean.width;
-    const int availH = monitorWorkArea.height() > 0 ? monitorWorkArea.height() : clean.height;
+    const RectPx work = monitorWorkArea.valid()
+        ? monitorWorkArea
+        : (monitorBounds.valid() ? monitorBounds : RectPx{0, 0, clean.width, clean.height});
+    const int availW = work.width();
+    const int availH = work.height();
     const int w = clean.width < availW ? clean.width : availW;
     const int h = clean.height < availH ? clean.height : availH;
-    const int left = monitorWorkArea.left + (availW - w) / 2;
-    const int top = monitorWorkArea.top + (availH - h) / 2;
+    const int left = work.left + (availW - w) / 2;
+    const int top = work.top + (availH - h) / 2;
     return RectPx{left, top, left + w, top + h};
 }
 
