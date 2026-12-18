@@ -790,6 +790,18 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
                 t.attackDamage = interpAtk;
             }
         }
+        if (spec->foamPoints.valid) {
+            const float interpFoam = spec->foamPoints.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpFoam) && interpFoam > 0.0f) {
+                t.foamThreshold = interpFoam;
+            }
+        }
+        if (spec->shrinkPct.valid) {
+            const float interpShrink = spec->shrinkPct.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpShrink) && interpShrink > 0.0f) {
+                t.shrinkPct = interpShrink;
+            }
+        }
     }
 
     const bool isPredator = (spec != nullptr) ? spec->isCarnivore : dfr::isDefaultPredatorSpecies(spawn.species);

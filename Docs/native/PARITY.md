@@ -1,5 +1,23 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Dinosaurs.sss` `FoamPoints`, `ShrinkPct`, emotion reactions & `Projectiles.sss` `Stun`/`Foam`/`Shrink` status effects)
+- **Wired:**
+  - `Native/core/hunt.hpp`: added `DinosaurSpec::foamPoints`, `shrinkPct`, `angerReactions`, `waryReactions`, `hungerReactions`, and `parentReactions`, parsed from `Dinosaurs.sss` (`Object:Parent` inheritance + colon-delimited reaction lists).
+  - `Native/core/shot_trace.hpp`: extended `ShotEffectMode` with `Stun = 3`, `Foam = 4`, `Shrink = 5`; added `stunDose`/`foamDose`/`shrinkDose` to `ShotPayload`, `stunMeter`/`stunThreshold`/`stunDurationSeconds`/`stunRemainingSeconds`/`foamThreshold`/`foamMeter`/`foamed`/`shrinkPct`/`shrinkAmount`/`shrinkScale` to `ActorVitalState`, `stunApplied`/`foamApplied`/`shrinkApplied`/`transitionedToStunned`/`transitionedToFoamed` to `ShotApplyResult`, and `isActorImmobilized`. Updated `normalizeActorVitalState`, `applyShotPayload`, and `stepActorVitalState`.
+  - `Native/core/field_weapon.hpp`: added `makeStunShotPayload`, `makeFoamShotPayload`, `makeShrinkShotPayload`; mapped all 5 `Projectiles.sss` `DmgType` values in `shotEffectModeFromProjectileDamageType` and `makeShotPayloadFromProjectile`; validated the new dose fields in `isValidFieldWeaponConfig`.
+  - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::foamThreshold` and `shrinkPct`, forwarded them in `makeWildlifeAgent`, and halted movement (`velocity = {0,0,0}`) in `stepWildlifeAgent` while `foamed || stunRemainingSeconds > 0`.
+  - `Native/renderer/field_runtime.hpp`: `makeDefaultSpeciesTuning` wires `DinosaurSpec::foamPoints` and `DinosaurSpec::shrinkPct` (8-slot day/night, female/male interpolation) into `WildlifeSpeciesTuning`.
+- **Source findings:**
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`:
+    - `Dinosaur` base (lines `89`–`90`): `FoamPoints "00005:00006:..."`, `ShrinkPct "00090:00110:..."`.
+    - `TRex` (line `926`): overrides `FoamPoints` to `"00007:00008:..."`.
+    - `Styracosaurus` (line `455`), `Iguanodon` (line `592`), `Utahraptor` (line `776`): override `ShrinkPct` to `"00050:00075:..."`.
+    - Emotion reactions: `Herbivore` `HungerReaction "Graze"` (line `344`); `Styracosaurus` (lines `480`–`482`); `Triceratops` `AngerReaction "Stampede:Scatter:Strike"` (lines `552`–`554`); `Quetzalcoatlus` `AngerReaction "DiveStrike"` (line `732`); `Utahraptor` (lines `799`–`800`); `Troodon` (lines `876`–`878`); `TRex` (lines `962`–`963`).
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\Projectiles.sss`:
+    - All concrete projectiles (`FoamProj` lines `184`–`190`, `RailProj` `234`–`240`, `RifleProj` `286`–`292`, `ShotgunProj` `332`–`338`, `ShrinkProj` `381`–`387`, `StasisProj` `534`–`540`, `TrankProj` `591`–`597`, `TrankRifleProj` `638`–`644`) set `DmgNonKZMin/Max = 0` and `DmgKZMin/Max = 0`, placing all damage/dose values in `DmgHeadMin..DmgHeadMax`.
+- **Tests:** `Native/tests/field_weapon_tests.cpp` (`FoamProj`/`StasisProj`/`ShrinkProj` binding + Stun/Foam/Shrink vital transitions & `isActorImmobilized`); `Native/tests/field_runtime_tests.cpp` (`FieldBridge::setProjectile` with `FoamProj`, plus block 15 covering `FoamPoints`, `ShrinkPct`, emotion reaction parsing, `makeDefaultSpeciesTuning`, and foamed wildlife immobilization).
+- **Still pending (placeholders):** `stunThreshold`/`stunDurationSeconds` and shrink scale curve (`1.0 -> 0.25` linear floor) pending `PrimalPrey.exe` verification; AI emotion/reaction FSM execution using parsed reaction lists; wind generator / `scentAwarenessRate`; player `maxHealth`/physics/camera & weapon fire rate/magazine/reload/zoom.
+
 ## 2026-12-18 (`Dinosaurs.sss` `MaxScentRange` & wind-carried scent perception)
 - **Wired:**
   - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::scentRange` (default `0.0f` until populated) and `scentAwarenessRate` (`0.45f`, placeholder pending `PrimalPrey.exe`), `WildlifeMissionTuning::scentRangeScale` (`1.0f`), `windDirection` (`{0, 0, 0}`, calm disables wind-carried scent), and `windStrength` (`1.0f`), `WildlifePlayerStimulus::scentLevel` (`1.0f`), and `WildlifeStepResult::smelledPlayer` / `scentSignal`. `stepWildlifeAgent` detects players strictly downwind (`dot(unitWindDir, dirFromPlayerToDino) > 0`) within `scentRange * scentRangeScale * scentLevel * windStrength * alignment`, updates `lastStimulusPosition` when not seen/heard, and contributes `scentSignal * scentAwarenessRate * gainScale * dt` to `awareness`.

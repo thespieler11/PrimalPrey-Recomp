@@ -48,6 +48,9 @@ enum class ShotEffectMode : std::uint8_t {
     Damage = 0,   // Reduces health; transitions to Defeated when health reaches 0
     Sleep = 1,    // Nonlethal buildup on sleepMeter; transitions to Asleep at sleepThreshold
     Combined = 2, // Applies both health damage and sleep buildup (Defeated takes precedence)
+    Stun = 3,     // Projectiles.sss DmgType 3 (StasisProj): temporary immobilization
+    Foam = 4,     // Projectiles.sss DmgType 4 (FoamProj): builds foamMeter toward Dinosaurs.sss FoamPoints
+    Shrink = 5,   // Projectiles.sss DmgType 5 (ShrinkProj): reduces scale scaled by Dinosaurs.sss ShrinkPct
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell swept-AABB shot query defaults (range/sweep mode).
@@ -97,6 +100,9 @@ struct ShotPayload {
     float healthDamage = 0.0f;             // Abstract game health reduction (>= 0)
     float sleepDose = 0.0f;                // Abstract nonlethal sleep buildup (>= 0)
     bool wakeOnDamage = false;             // If true, non-fatal health damage wakes an Asleep actor
+    float stunDose = 0.0f;                 // Projectiles.sss DmgType 3 (StasisProj) buildup (>= 0)
+    float foamDose = 0.0f;                 // Projectiles.sss DmgType 4 (FoamProj) buildup (>= 0)
+    float shrinkDose = 0.0f;               // Projectiles.sss DmgType 5 (ShrinkProj) buildup (>= 0)
 };
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell actor vital-state defaults (health/sleep meter/decay/duration).
@@ -110,10 +116,27 @@ struct ActorVitalState {
     float sleepRemainingSeconds = 0.0f;    // Remaining auto-wake time while Asleep
     float sleepDelaySeconds = 0.0f;        // Delay (s) before entering Asleep (Dinosaurs.sss StunDelayTime ms / 1000)
     float sleepPendingSeconds = 0.0f;      // Remaining delay countdown once sleepMeter >= sleepThreshold while Awake
+    float stunMeter = 0.0f;                // Accumulated stasis/stun buildup
+    float stunThreshold = 0.0f;            // Threshold to trigger temporary stun (0 = instant on any dose; PLACEHOLDER pending exe)
+    float stunDurationSeconds = 5.0f;      // PLACEHOLDER: pending PrimalPrey.exe parity — stasis immobilization duration
+    float stunRemainingSeconds = 0.0f;     // Remaining temporary stun duration (> 0 = immobilized)
+    float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
+    float foamMeter = 0.0f;                // Accumulated foam buildup
+    bool foamed = false;                   // True once foamMeter >= foamThreshold (with foamThreshold > 0)
+    float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
+    float shrinkAmount = 0.0f;             // Accumulated shrink progress in [0, 100]
+    float shrinkScale = 1.0f;              // Effective runtime scale factor in [0.25, 1.0] (PLACEHOLDER floor pending exe)
     bool immuneToDamage = false;
     bool immuneToSleep = false;
     ActorVitalStatus status = ActorVitalStatus::Awake;
 };
+
+inline bool isActorImmobilized(const ActorVitalState& state) noexcept {
+    return state.status == ActorVitalStatus::Defeated ||
+           state.status == ActorVitalStatus::Asleep ||
+           state.foamed ||
+           state.stunRemainingSeconds > 0.0f;
+}
 
 struct ShotApplyResult {
     bool affected = false;
@@ -121,8 +144,13 @@ struct ShotApplyResult {
     ActorVitalStatus newStatus = ActorVitalStatus::Awake;
     float damageApplied = 0.0f;
     float sleepApplied = 0.0f;
+    float stunApplied = 0.0f;
+    float foamApplied = 0.0f;
+    float shrinkApplied = 0.0f;
     bool transitionedToAsleep = false;
     bool transitionedToDefeated = false;
+    bool transitionedToStunned = false;
+    bool transitionedToFoamed = false;
     bool wokeFromDamage = false;
 };
 
@@ -235,7 +263,10 @@ inline bool tryNormalizeDirection(Point dir, double& ux, double& uy, double& uz)
 inline bool isValidEffectMode(ShotEffectMode mode) noexcept {
     return mode == ShotEffectMode::Damage ||
            mode == ShotEffectMode::Sleep ||
-           mode == ShotEffectMode::Combined;
+           mode == ShotEffectMode::Combined ||
+           mode == ShotEffectMode::Stun ||
+           mode == ShotEffectMode::Foam ||
+           mode == ShotEffectMode::Shrink;
 }
 
 struct SlabHit {
@@ -877,6 +908,26 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
     state.sleepDurationSeconds = detail::shot_trace::safeNarrowF(sleepDur);
     state.sleepDelaySeconds = detail::shot_trace::safeNarrowF(
         detail::shot_trace::sanitizeNonNegativeD(state.sleepDelaySeconds));
+    state.stunMeter = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.stunMeter));
+    state.stunThreshold = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.stunThreshold));
+    state.stunDurationSeconds = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.stunDurationSeconds));
+    state.stunRemainingSeconds = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.stunRemainingSeconds));
+    state.foamThreshold = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.foamThreshold));
+    state.foamMeter = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.foamMeter));
+    state.shrinkPct = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.shrinkPct));
+    const double rawShrinkAmt = detail::shot_trace::sanitizeNonNegativeD(state.shrinkAmount);
+    state.shrinkAmount = detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(rawShrinkAmt, 0.0, 100.0));
+    const double rawShrinkScale = std::isfinite(static_cast<double>(state.shrinkScale))
+                                      ? static_cast<double>(state.shrinkScale)
+                                      : 1.0;
+    state.shrinkScale = detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(rawShrinkScale, 0.25, 1.0));
 
     const double rawHp = detail::shot_trace::sanitizeNonNegativeD(state.health);
     const double hp = detail::shot_trace::clampD(rawHp, 0.0, maxHp);
@@ -919,6 +970,62 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
 
     if (state.status == ActorVitalStatus::Defeated ||
         !detail::shot_trace::isValidEffectMode(payload.mode)) {
+        return out;
+    }
+
+    if (payload.mode == ShotEffectMode::Stun) {
+        const double stunIn = detail::shot_trace::sanitizeNonNegativeD(payload.stunDose);
+        if (stunIn > 0.0) {
+            const bool wasStunned = state.stunRemainingSeconds > 0.0f;
+            state.stunMeter = detail::shot_trace::safeNarrowF(static_cast<double>(state.stunMeter) + stunIn);
+            out.stunApplied = detail::shot_trace::safeNarrowF(stunIn);
+            out.affected = true;
+            if (state.stunThreshold <= 0.0f || state.stunMeter >= state.stunThreshold) {
+                const double dur = detail::shot_trace::sanitizeNonNegativeD(state.stunDurationSeconds);
+                if (dur > static_cast<double>(state.stunRemainingSeconds)) {
+                    state.stunRemainingSeconds = detail::shot_trace::safeNarrowF(dur);
+                }
+                if (state.stunThreshold > 0.0f) {
+                    state.stunMeter = state.stunThreshold;
+                }
+                out.transitionedToStunned = !wasStunned && (state.stunRemainingSeconds > 0.0f);
+            }
+        }
+        out.newStatus = state.status;
+        return out;
+    }
+
+    if (payload.mode == ShotEffectMode::Foam) {
+        const double foamIn = detail::shot_trace::sanitizeNonNegativeD(payload.foamDose);
+        if (foamIn > 0.0 && state.foamThreshold > 0.0f) {
+            const bool wasFoamed = state.foamed;
+            const double nextFoam = static_cast<double>(state.foamMeter) + foamIn;
+            const double thresh = static_cast<double>(state.foamThreshold);
+            state.foamMeter = detail::shot_trace::safeNarrowF(nextFoam < thresh ? nextFoam : thresh);
+            out.foamApplied = detail::shot_trace::safeNarrowF(foamIn);
+            out.affected = true;
+            if (nextFoam >= thresh) {
+                state.foamed = true;
+                out.transitionedToFoamed = !wasFoamed;
+            }
+        }
+        out.newStatus = state.status;
+        return out;
+    }
+
+    if (payload.mode == ShotEffectMode::Shrink) {
+        const double shrinkIn = detail::shot_trace::sanitizeNonNegativeD(payload.shrinkDose);
+        if (shrinkIn > 0.0) {
+            const double speedMod = (state.shrinkPct > 0.0f) ? (static_cast<double>(state.shrinkPct) * 0.01) : 1.0;
+            const double effShrink = shrinkIn * speedMod;
+            const double nextAmt = detail::shot_trace::clampD(static_cast<double>(state.shrinkAmount) + effShrink, 0.0, 100.0);
+            state.shrinkAmount = detail::shot_trace::safeNarrowF(nextAmt);
+            // PLACEHOLDER: pending PrimalPrey.exe parity — linear scale map from 1.0 down to 0.25 over [0, 100].
+            state.shrinkScale = detail::shot_trace::safeNarrowF(1.0 - 0.75 * (nextAmt * 0.01));
+            out.shrinkApplied = detail::shot_trace::safeNarrowF(effShrink);
+            out.affected = effShrink > 0.0;
+        }
+        out.newStatus = state.status;
         return out;
     }
 
@@ -1011,6 +1118,14 @@ inline bool stepActorVitalState(ActorVitalState& state, float dtSeconds) noexcep
     const double dt = detail::shot_trace::sanitizeNonNegativeD(dtSeconds);
     if (dt <= 0.0 || state.status == ActorVitalStatus::Defeated) {
         return false;
+    }
+
+    if (state.stunRemainingSeconds > 0.0f) {
+        const double nextStun = static_cast<double>(state.stunRemainingSeconds) - dt;
+        state.stunRemainingSeconds = nextStun > 0.0 ? detail::shot_trace::safeNarrowF(nextStun) : 0.0f;
+        if (state.stunRemainingSeconds == 0.0f && state.stunThreshold > 0.0f) {
+            state.stunMeter = 0.0f;
+        }
     }
 
     if (state.status == ActorVitalStatus::Awake) {

@@ -199,20 +199,43 @@ inline ShotPayload makeCombinedShotPayload(float healthDamage,
     return ShotPayload{ShotEffectMode::Combined, healthDamage, sleepDose, wakeOnDamage};
 }
 
-// Maps Projectiles.sss DmgType to currently supported ShotEffectMode values.
-// Stun (3), Foam (4), and Shrink (5) return std::nullopt until dedicated mechanics are ported.
+inline ShotPayload makeStunShotPayload(float stunDose) noexcept {
+    ShotPayload p{};
+    p.mode = ShotEffectMode::Stun;
+    p.stunDose = stunDose;
+    return p;
+}
+
+inline ShotPayload makeFoamShotPayload(float foamDose) noexcept {
+    ShotPayload p{};
+    p.mode = ShotEffectMode::Foam;
+    p.foamDose = foamDose;
+    return p;
+}
+
+inline ShotPayload makeShrinkShotPayload(float shrinkDose) noexcept {
+    ShotPayload p{};
+    p.mode = ShotEffectMode::Shrink;
+    p.shrinkDose = shrinkDose;
+    return p;
+}
+
+// Maps all 5 Projectiles.sss DmgType values to ShotEffectMode.
 inline std::optional<ShotEffectMode> shotEffectModeFromProjectileDamageType(
     ProjectileDamageType type) noexcept {
     switch (type) {
         case ProjectileDamageType::Wound: return ShotEffectMode::Damage;
         case ProjectileDamageType::Tranquilize: return ShotEffectMode::Sleep;
+        case ProjectileDamageType::Stun: return ShotEffectMode::Stun;
+        case ProjectileDamageType::Foam: return ShotEffectMode::Foam;
+        case ProjectileDamageType::Shrink: return ShotEffectMode::Shrink;
         default: return std::nullopt;
     }
 }
 
 // Builds a ShotPayload from a ProjectileSpec's DmgHeadMin..DmgHeadMax range and DmgType.
 // Uses roll01 in [0, 1] (default 0.5 midpoint when no RNG roll is supplied).
-// Returns false for unsupported DmgType values or invalid/zero damage ranges.
+// Returns false for unknown DmgType values or invalid/zero damage ranges.
 inline bool makeShotPayloadFromProjectile(const ProjectileSpec& spec,
                                           ShotPayload& outPayload,
                                           float roll01 = 0.5f) noexcept {
@@ -228,10 +251,12 @@ inline bool makeShotPayloadFromProjectile(const ProjectileSpec& spec,
     const double rawU = static_cast<double>(roll01);
     const double u = std::isfinite(rawU) ? detail::shot_trace::clampD(rawU, 0.0, 1.0) : 0.5;
     const float amount = detail::shot_trace::safeNarrowF(lo + (hi - lo) * u);
-    if (*mode == ShotEffectMode::Sleep) {
-        outPayload = makeSleepShotPayload(amount);
-    } else {
-        outPayload = makeDamageShotPayload(amount, false);
+    switch (*mode) {
+        case ShotEffectMode::Sleep: outPayload = makeSleepShotPayload(amount); break;
+        case ShotEffectMode::Stun: outPayload = makeStunShotPayload(amount); break;
+        case ShotEffectMode::Foam: outPayload = makeFoamShotPayload(amount); break;
+        case ShotEffectMode::Shrink: outPayload = makeShrinkShotPayload(amount); break;
+        default: outPayload = makeDamageShotPayload(amount, false); break;
     }
     return true;
 }
@@ -280,6 +305,9 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
     const double sweepDur = static_cast<double>(config.sweepDurationSeconds);
     const double dmg = static_cast<double>(config.payload.healthDamage);
     const double sleep = static_cast<double>(config.payload.sleepDose);
+    const double stun = static_cast<double>(config.payload.stunDose);
+    const double foam = static_cast<double>(config.payload.foamDose);
+    const double shrink = static_cast<double>(config.payload.shrinkDose);
     const double spreadAngle = static_cast<double>(config.spreadAngleDeg);
     const double vel = static_cast<double>(config.projectileVelocity);
     const double decel = static_cast<double>(config.projectileDeceleration);
@@ -296,6 +324,9 @@ inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
            std::isfinite(sweepDur) && sweepDur >= 0.0 &&
            std::isfinite(dmg) && dmg >= 0.0 &&
            std::isfinite(sleep) && sleep >= 0.0 &&
+           std::isfinite(stun) && stun >= 0.0 &&
+           std::isfinite(foam) && foam >= 0.0 &&
+           std::isfinite(shrink) && shrink >= 0.0 &&
            std::isfinite(spreadAngle) && spreadAngle >= 0.0 &&
            config.spreadShots >= 1u &&
            std::isfinite(vel) && vel >= 0.0 &&

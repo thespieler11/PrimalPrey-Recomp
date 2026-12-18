@@ -861,16 +861,49 @@ object ShrinkProj:Projectile
         FW_REQUIRE_NEAR(cfg.projectileDrift, 0.1, 1e-6);
     }
 
-    // 5. Unsupported DmgTypes (Foam, Stasis, Shrink) fail closed and leave config untouched.
+    // 5. Status DmgTypes (Foam, Stasis, Shrink) bind to dedicated ShotEffectModes and doses.
     {
         pp::FieldWeaponConfig cfg{};
-        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *rifle, 0.5f));
-        FW_REQUIRE(!pp::applyProjectileSpecToWeaponConfig(cfg, *foam, 0.5f));
-        FW_REQUIRE(!pp::applyProjectileSpecToWeaponConfig(cfg, *stasis, 0.5f));
-        FW_REQUIRE(!pp::applyProjectileSpecToWeaponConfig(cfg, *shrink, 0.5f));
-        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Damage);
-        FW_REQUIRE_NEAR(cfg.payload.healthDamage, 450.0, 1e-6);
-        FW_REQUIRE_NEAR(cfg.projectileVelocity, 900.0, 1e-6);
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *foam, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Foam);
+        FW_REQUIRE_NEAR(cfg.payload.foamDose, 2.5, 1e-6);
+
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *stasis, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Stun);
+        FW_REQUIRE_NEAR(cfg.payload.stunDose, 2.5, 1e-6);
+
+        FW_REQUIRE(pp::applyProjectileSpecToWeaponConfig(cfg, *shrink, 0.5f));
+        FW_REQUIRE(pp::isValidFieldWeaponConfig(cfg));
+        FW_REQUIRE(cfg.payload.mode == pp::ShotEffectMode::Shrink);
+        FW_REQUIRE_NEAR(cfg.payload.shrinkDose, 10.0, 1e-6);
+
+        // Stun, Foam (against FoamPoints), and Shrink vital state transitions.
+        pp::ActorVitalState vs{};
+        vs.maxHealth = 1000.0f;
+        vs.health = 1000.0f;
+        vs.foamThreshold = 5.0f;   // Dinosaurs.sss base FoamPoints min
+        vs.shrinkPct = 50.0f;      // Dinosaurs.sss Styracosaurus/Iguanodon/Utahraptor ShrinkPct min
+        vs.stunDurationSeconds = 4.0f;
+
+        const auto rStun = pp::applyShotPayload(vs, pp::makeStunShotPayload(2.5f));
+        FW_REQUIRE(rStun.affected && rStun.transitionedToStunned && pp::isActorImmobilized(vs));
+        FW_REQUIRE_NEAR(vs.stunRemainingSeconds, 4.0, 1e-6);
+        pp::stepActorVitalState(vs, 4.0f);
+        FW_REQUIRE_NEAR(vs.stunRemainingSeconds, 0.0, 1e-6);
+        FW_REQUIRE(!pp::isActorImmobilized(vs));
+
+        const auto rFoam1 = pp::applyShotPayload(vs, pp::makeFoamShotPayload(2.5f));
+        FW_REQUIRE(rFoam1.affected && !rFoam1.transitionedToFoamed && !vs.foamed);
+        const auto rFoam2 = pp::applyShotPayload(vs, pp::makeFoamShotPayload(2.5f));
+        FW_REQUIRE(rFoam2.affected && rFoam2.transitionedToFoamed && vs.foamed && pp::isActorImmobilized(vs));
+
+        const auto rShrink = pp::applyShotPayload(vs, pp::makeShrinkShotPayload(10.0f));
+        FW_REQUIRE(rShrink.affected);
+        FW_REQUIRE_NEAR(rShrink.shrinkApplied, 5.0, 1e-6); // 10 * (50/100)
+        FW_REQUIRE_NEAR(vs.shrinkAmount, 5.0, 1e-6);
+        FW_REQUIRE(vs.shrinkScale < 1.0f && vs.shrinkScale >= 0.25f);
     }
 
     // 6. Firing a TrankProj-configured weapon sedates an actor using real TranqPoints threshold.

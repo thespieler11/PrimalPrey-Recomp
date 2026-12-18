@@ -931,8 +931,14 @@ struct DinosaurSpec {
     DinosaurStatRange weight{};
     DinosaurStatRange hitPoints{};
     DinosaurStatRange tranqPoints{};         // Full 8-slot TranqPoints stat string from Dinosaurs.sss
+    DinosaurStatRange foamPoints{};          // Full 8-slot FoamPoints stat string from Dinosaurs.sss
+    DinosaurStatRange shrinkPct{};           // Full 8-slot ShrinkPct stat string (%) from Dinosaurs.sss
     DinosaurStatRange stunDelayTimeMs{};     // Full 8-slot StunDelayTime stat string (ms) from Dinosaurs.sss
     DinosaurStatRange attackDamage{};        // Full 8-slot AttackDamage stat string from Dinosaurs.sss
+    std::vector<std::string> angerReactions; // Dinosaurs.sss AngerReaction ("Action:Action")
+    std::vector<std::string> waryReactions;  // Dinosaurs.sss WaryReaction ("Action:Action")
+    std::vector<std::string> hungerReactions;// Dinosaurs.sss HungerReaction ("Action:Action")
+    std::vector<std::string> parentReactions;// Dinosaurs.sss ParentReaction ("Action:Action")
     DinosaurStatRange minHearingRange{};     // Full 8-slot MinHearingRange stat string from Dinosaurs.sss
     DinosaurStatRange maxHearingRange{};     // Full 8-slot MaxHearingRange stat string from Dinosaurs.sss
     DinosaurStatRange minSightRange{};       // Full 8-slot MinSightRange stat string from Dinosaurs.sss
@@ -1115,6 +1121,39 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
         }
         if (const auto it = obj.fieldsLower.find("tranqpoints"); it != obj.fieldsLower.end()) {
             spec.tranqPoints = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("foampoints"); it != obj.fieldsLower.end()) {
+            spec.foamPoints = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("shrinkpct"); it != obj.fieldsLower.end()) {
+            spec.shrinkPct = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        auto parseReactionList = [](std::string_view raw) {
+            std::vector<std::string> out;
+            std::size_t start = 0u;
+            while (start <= raw.size()) {
+                const std::size_t sep = raw.find(':', start);
+                const std::string_view tok = detail::hunt::trimAscii(
+                    sep == std::string_view::npos ? raw.substr(start) : raw.substr(start, sep - start));
+                if (!tok.empty() && !detail::hunt::iequalsAscii(tok, "none")) {
+                    out.emplace_back(tok);
+                }
+                if (sep == std::string_view::npos) break;
+                start = sep + 1u;
+            }
+            return out;
+        };
+        if (const auto it = obj.fieldsLower.find("angerreaction"); it != obj.fieldsLower.end()) {
+            spec.angerReactions = parseReactionList(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("waryreaction"); it != obj.fieldsLower.end()) {
+            spec.waryReactions = parseReactionList(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("hungerreaction"); it != obj.fieldsLower.end()) {
+            spec.hungerReactions = parseReactionList(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("parentreaction"); it != obj.fieldsLower.end()) {
+            spec.parentReactions = parseReactionList(detail::hunt::sssValueToString(it->second));
         }
         if (const auto it = obj.fieldsLower.find("stundelaytime"); it != obj.fieldsLower.end()) {
             spec.stunDelayTimeMs = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));

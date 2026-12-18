@@ -1535,8 +1535,9 @@ object FoamProj:Projectile
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().spreadAngleDeg, 3.0, 1e-6);
             FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 70.0, 1e-6);
 
-            FR_REQUIRE(!bridge.setProjectile(*projScript.findById("FoamProj"), 0.5f));
-            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.healthDamage, 70.0, 1e-6);
+            FR_REQUIRE(bridge.setProjectile(*projScript.findById("FoamProj"), 0.5f));
+            FR_REQUIRE(bridge.runtime().session().weaponConfig().payload.mode == pp::ShotEffectMode::Foam);
+            FR_REQUIRE_NEAR(bridge.runtime().session().weaponConfig().payload.foamDose, 2.5, 1e-6);
         }
     }
 
@@ -1755,6 +1756,69 @@ object FoamProj:Projectile
         auto halfFar = pp::makeWildlifeAgent(307u, {0.0f, 0.0f, 250.0f}, 0.0f, 7u, st, windMission);
         const auto hfRes = pp::stepWildlifeAgent(halfFar, halfScent, 0.1f, st, windMission, flatGround);
         FR_REQUIRE(!hfRes.smelledPlayer);
+    }
+
+    // 15. Dinosaurs.sss FoamPoints, ShrinkPct & emotion reaction parsing + immobilization in wildlife.
+    {
+        const std::string dinoText = R"(
+object Dinosaur {
+    set FoamPoints "00005:00006:00005:00006:00005:00006:00005:00006"
+    set ShrinkPct  "00090:00110:00090:00110:00090:00110:00090:00110"
+}
+object TRex:Dinosaur {
+    set Carnivore true
+    set FoamPoints "00007:00008:00007:00008:00007:00008:00007:00008"
+    set AngerReaction "Strike"
+    set HungerReaction "Sprint"
+}
+object Triceratops:Dinosaur {
+    set AngerReaction "Stampede:Scatter:Strike"
+    set WaryReaction "Defend"
+    set HungerReaction "Graze"
+}
+)";
+        const pp::DinosaurScript parsed = pp::parseDinosaurScript(dinoText);
+        const pp::DinosaurSpec* trex = parsed.findByName("TRex");
+        const pp::DinosaurSpec* trike = parsed.findByName("Triceratops");
+        FR_REQUIRE(trex != nullptr && trike != nullptr);
+        FR_REQUIRE(trex->foamPoints.valid && trex->shrinkPct.valid);
+        FR_REQUIRE_NEAR(trex->foamPoints.interpolate(12.0f, pp::DinosaurSex::Male, 0.5f), 7.5, 1e-5);
+        FR_REQUIRE_NEAR(trex->shrinkPct.interpolate(12.0f, pp::DinosaurSex::Male, 0.5f), 100.0, 1e-5);
+        FR_REQUIRE(trex->angerReactions.size() == 1u && trex->angerReactions[0] == "Strike");
+        FR_REQUIRE(trex->hungerReactions.size() == 1u && trex->hungerReactions[0] == "Sprint");
+        FR_REQUIRE(trike->angerReactions.size() == 3u && trike->angerReactions[0] == "Stampede" &&
+                   trike->angerReactions[1] == "Scatter" && trike->angerReactions[2] == "Strike");
+        FR_REQUIRE(trike->waryReactions.size() == 1u && trike->waryReactions[0] == "Defend");
+        FR_REQUIRE(trike->hungerReactions.size() == 1u && trike->hungerReactions[0] == "Graze");
+
+        pp::HuntDinosaurSpawn sp{};
+        sp.species = pp::DinosaurSpecies::TRex;
+        sp.sex = pp::DinosaurSex::Male;
+        sp.randFactor = 0.5f;
+        const pp::WildlifeSpeciesTuning wt = pp::makeDefaultSpeciesTuning(sp, trex, nullptr, 12);
+        FR_REQUIRE_NEAR(wt.foamThreshold, 7.5, 1e-5);
+        FR_REQUIRE_NEAR(wt.shrinkPct, 100.0, 1e-5);
+
+        pp::WildlifeMissionTuning mt{};
+        pp::WildlifeAgent agent = pp::makeWildlifeAgent(1u, pp::Point{0.0f, 0.0f, 0.0f}, 0.0f, 42u, wt, mt);
+        FR_REQUIRE_NEAR(agent.vitals.foamThreshold, 7.5, 1e-5);
+        FR_REQUIRE_NEAR(agent.vitals.shrinkPct, 100.0, 1e-5);
+        const auto foamRes = pp::applyShotPayload(agent.vitals, pp::makeFoamShotPayload(8.0f));
+        FR_REQUIRE(foamRes.transitionedToFoamed && agent.vitals.foamed);
+        const auto flatGround = [](float, float) noexcept {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifePlayerStimulus stim{};
+        stim.present = true;
+        stim.position = pp::Point{0.0f, 0.0f, 5.0f};
+        pp::stepWildlifeAgent(agent, stim, 0.25f, wt, mt, flatGround);
+        FR_REQUIRE_NEAR(agent.velocity.x, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(agent.velocity.z, 0.0, 1e-6);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

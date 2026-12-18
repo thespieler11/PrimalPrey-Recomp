@@ -60,6 +60,8 @@ struct WildlifeSpeciesTuning {
     float sleepDecayPerSecond = 2.0f;
     float sleepDurationSeconds = 12.0f;
     float sleepDelaySeconds = 0.0f;        // Dinosaurs.sss StunDelayTime (ms / 1000); 0 = instant knockout
+    float foamThreshold = 0.0f;            // Dinosaurs.sss FoamPoints (0 = disabled until populated)
+    float shrinkPct = 100.0f;              // Dinosaurs.sss ShrinkPct (shrink speed modifier %)
     float attackDamage = 0.0f;             // Dinosaurs.sss AttackDamage; 0 = use player config fallback
     bool immuneToDamage = false;
     bool immuneToSleep = false;
@@ -650,6 +652,8 @@ inline WildlifeAgent makeWildlifeAgent(ActorId id, Point position, float yawRadi
     agent.vitals.sleepDurationSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDurationSeconds));
     agent.vitals.sleepDelaySeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDelaySeconds));
     agent.vitals.sleepPendingSeconds = 0.0f;
+    agent.vitals.foamThreshold = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.foamThreshold));
+    agent.vitals.shrinkPct = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.shrinkPct));
     agent.vitals.immuneToDamage = species.immuneToDamage;
     agent.vitals.immuneToSleep = species.immuneToSleep;
     agent.vitals.status = ActorVitalStatus::Awake;
@@ -796,6 +800,14 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         } else {
             agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
         }
+        result.newBehavior = agent.behavior;
+        result.stateChanged = (result.newBehavior != result.previousBehavior);
+        return result;
+    }
+
+    if (agent.vitals.foamed || agent.vitals.stunRemainingSeconds > 0.0f) {
+        agent.velocity = Point{0.0f, 0.0f, 0.0f};
+        agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
         result.newBehavior = agent.behavior;
         result.stateChanged = (result.newBehavior != result.previousBehavior);
         return result;
