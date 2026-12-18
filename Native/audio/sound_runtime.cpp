@@ -340,6 +340,17 @@ void SoundRuntime::updateEmitters(double dtSec,
     stats_.activeEmitters = activeCount;
 }
 
+void SoundRuntime::syncActiveEmitterCount() noexcept {
+    std::size_t activeCount = 0;
+    for (const auto& em : emitters_) {
+        if (em.activeVoice != kInvalidVoice && backend_.isPlaying(em.activeVoice)) {
+            ++activeCount;
+        }
+    }
+    stats_.activeEmitters = activeCount;
+    stats_.activeVoices = backend_.activeVoiceCount();
+}
+
 bool SoundRuntime::addEmitter(AmbientEmitter emitter) {
     if (emitter.id.empty()) {
         return false;
@@ -351,10 +362,14 @@ bool SoundRuntime::addEmitter(AmbientEmitter emitter) {
 
     for (auto& existing : emitters_) {
         if (existing.id == emitter.id) {
-            if (existing.activeVoice != kInvalidVoice) {
+            const bool hadVoice = existing.activeVoice != kInvalidVoice;
+            if (hadVoice) {
                 backend_.stop(existing.activeVoice);
             }
             existing = std::move(emitter);
+            if (hadVoice) {
+                syncActiveEmitterCount();
+            }
             return true;
         }
     }
@@ -368,10 +383,14 @@ bool SoundRuntime::removeEmitter(std::string_view id) {
     if (it == emitters_.end()) {
         return false;
     }
-    if (it->activeVoice != kInvalidVoice) {
+    const bool hadVoice = it->activeVoice != kInvalidVoice;
+    if (hadVoice) {
         backend_.stop(it->activeVoice);
     }
     emitters_.erase(it);
+    if (hadVoice) {
+        syncActiveEmitterCount();
+    }
     return true;
 }
 
@@ -385,6 +404,7 @@ bool SoundRuntime::setEmitterActive(std::string_view id, bool active) {
     if (!active && it->activeVoice != kInvalidVoice) {
         backend_.stop(it->activeVoice);
         it->activeVoice = kInvalidVoice;
+        syncActiveEmitterCount();
     }
     return true;
 }
@@ -397,6 +417,7 @@ void SoundRuntime::stopAllEmitters() noexcept {
         }
     }
     stats_.activeEmitters = 0;
+    stats_.activeVoices = backend_.activeVoiceCount();
 }
 
 void SoundRuntime::clearEmitters() noexcept {
@@ -425,6 +446,8 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " hud_ev=" << stats_.dispatchedHudEvents
        << " cb_ev=" << stats_.dispatchedCallBoxEvents
        << " sched_ev=" << stats_.firedScheduledEvents
+       << " dino_ev=" << stats_.playedDinoCues
+       << " proj_ev=" << stats_.playedProjectileImpacts
        << " em_plays=" << stats_.emitterPlays
        << " thunder=" << stats_.playedThunder
        << " imus=" << (buses_.interfaceMusicEnabled() ? 1 : 0)

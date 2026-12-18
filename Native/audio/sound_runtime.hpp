@@ -216,6 +216,7 @@ private:
     float sfxGainScale() const noexcept;
     SpatialSoundParams scaleParams(SpatialSoundParams params,
                                    AudioBus bus = AudioBus::Sfx) const noexcept;
+    void syncActiveEmitterCount() noexcept;
     void updateEmitters(double dtSec,
                         IAudioBackend* liveTarget,
                         std::vector<CuePlayResult>& outResults);

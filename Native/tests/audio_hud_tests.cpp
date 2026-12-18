@@ -2961,6 +2961,41 @@ void testLiveTargetAndEmitterLifecycle() {
     session.step(snap, 0.016);
     check(session.sound().stats().activeEmitters == 1,
           "activeEmitters restored after stopAllSounds");
+    check(session.sound().setEmitterActive("wind_1", false),
+          "setEmitterActive(false) succeeds");
+    check(session.sound().stats().activeEmitters == 0 &&
+              session.sound().stats().activeVoices == 0,
+          "setEmitterActive(false) immediately syncs activeEmitters/activeVoices");
+
+    check(session.sound().setEmitterActive("wind_1", true),
+          "setEmitterActive(true) succeeds");
+    session.step(snap, 0.016);
+    check(session.sound().stats().activeEmitters == 1,
+          "activeEmitters restored after re-activating emitter");
+    check(session.sound().addEmitter(em),
+          "addEmitter replaces active emitter");
+    check(session.sound().stats().activeEmitters == 0 &&
+              session.sound().stats().activeVoices == 0,
+          "addEmitter replacement immediately syncs activeEmitters/activeVoices");
+
+    session.step(snap, 0.016);
+    check(session.sound().stats().activeEmitters == 1,
+          "activeEmitters restored after replacement");
+    check(session.sound().removeEmitter("wind_1"),
+          "removeEmitter removes active emitter");
+    check(session.sound().stats().activeEmitters == 0 &&
+              session.sound().stats().activeVoices == 0,
+          "removeEmitter immediately syncs activeEmitters/activeVoices");
+
+    const std::string status = session.sound().formatSoundStatus();
+    check(status.find("dino_ev=") != std::string::npos &&
+              status.find("proj_ev=") != std::string::npos,
+          "formatSoundStatus reports dino_ev and proj_ev counters");
+
+    check(session.sound().addEmitter(em), "re-add emitter before sound disable");
+    session.step(snap, 0.016);
+    check(session.sound().stats().activeEmitters == 1,
+          "activeEmitters active before setSoundEnabled(false)");
     session.sound().setSoundEnabled(false);
     check(session.sound().stats().activeEmitters == 0,
           "setSoundEnabled(false) clears activeEmitters immediately");

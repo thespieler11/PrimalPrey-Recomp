@@ -630,3 +630,18 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2252` (`Run-AudioHud.ps1 -Action build -Num 2252`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `1.94s` with 0 errors and 0 warnings (`Exit=0`). (Earlier build `2250` + test `2251` caught an unintended duplicate `activeEmitters = 0` replacement at the end of `SoundRuntime::update()`.)
 - Filtered CTest `2253` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.01s, `audio_hud_corpus` 0.20s).
 - Full CTest `2254` (no filter, 82 tests): `82/82` passed (`100%`, `20.16 sec`, `Exit=0`).
+
+## Implemented (Turn 31)
+
+### 1. Immediate Emitter Counter Sync & Diagnostics (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `SoundRuntime::syncActiveEmitterCount()` and called it when stopping a live emitter voice inside `addEmitter()` (replacement), `removeEmitter()`, and `setEmitterActive(id, false)`, keeping `stats_.activeEmitters` and `stats_.activeVoices` immediately accurate without waiting for the next `update()`.
+- Updated `SoundRuntime::stopAllEmitters()` to also refresh `stats_.activeVoices`.
+- Added `dino_ev=` and `proj_ev=` counters to `SoundRuntime::formatSoundStatus()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testLiveTargetAndEmitterLifecycle()` to verify immediate `activeEmitters`/`activeVoices` synchronization on `setEmitterActive(false)`, `addEmitter()` replacement, and `removeEmitter()`, plus `dino_ev=` and `proj_ev=` presence in `formatSoundStatus()`.
+
+## Verification (Turn 31)
+- Build `2255` (`Run-AudioHud.ps1 -Action build -Num 2255`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.7s` with 0 errors and 0 warnings (`Exit=0`).
+- Filtered CTest `2256` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2257` (no filter, 82 tests): `82/82` passed (`100%`, `20.29 sec`, `Exit=0`).
