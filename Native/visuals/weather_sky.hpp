@@ -596,6 +596,122 @@ inline const ThunderCue* selectEligibleThunderCue(const WeatherProfile& profile,
     return nullptr;
 }
 
+// Deterministic per-particle geometry descriptor emitted from WeatherRenderDesc
+// (weather.sss BoxSize, MinLength/MaxLength, TextureScale, LineHead/Tail, IntensityRange).
+struct WeatherParticleInstance {
+    bool isSprite = true;
+    std::array<float, 3> headPos{0.0f, 0.0f, 0.0f}; // world-space position (or sprite center)
+    std::array<float, 3> tailPos{0.0f, 0.0f, 0.0f}; // line tail (equals headPos for sprites)
+    float lengthMeters = 0.0f;
+    float spriteScale = 0.0f;
+    std::array<std::uint8_t, 4> headRgba{255, 255, 255, 255};
+    std::array<std::uint8_t, 4> tailRgba{255, 255, 255, 255};
+};
+
+namespace detail {
+
+inline std::uint32_t weatherHashU32(std::uint32_t x) noexcept {
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+
+inline float weatherHashUnitFloat(std::uint32_t seed, std::uint32_t index, std::uint32_t salt) noexcept {
+    const std::uint32_t h = weatherHashU32(seed ^ (index * 0x9E3779B9u) ^ (salt * 0x85EBCA6Bu));
+    return static_cast<float>(h & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+}
+
+inline float wrapSignedBox(float value, float boxSize) noexcept {
+    if (boxSize <= 0.0f) {
+        return 0.0f;
+    }
+    const float half = boxSize * 0.5f;
+    float w = std::fmod(value + half, boxSize);
+    if (w < 0.0f) {
+        w += boxSize;
+    }
+    return w - half;
+}
+
+inline std::uint8_t clampRgbDelta(std::uint8_t base, std::int32_t delta) noexcept {
+    return static_cast<std::uint8_t>(std::clamp<std::int32_t>(static_cast<std::int32_t>(base) + delta, 0, 255));
+}
+
+} // namespace detail
+
+// Generates a deterministic camera-centered box of active rain streaks or snow
+// sprites driven strictly by WeatherRenderDesc fields from weather.sss.
+inline std::vector<WeatherParticleInstance> generateWeatherParticleBox(
+    const WeatherRenderDesc& desc,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
+    std::uint32_t seed = 0x51A7E123u) {
+    std::vector<WeatherParticleInstance> out;
+    if (!desc.active || desc.activeParticles <= 0 || desc.boxSizeMeters <= 0.0f) {
+        return out;
+    }
+
+    const std::size_t count = static_cast<std::size_t>(desc.activeParticles);
+    out.reserve(count);
+    const float minLen = std::max(0.0f, desc.minLengthMeters);
+    const float maxLen = std::max(minLen, desc.maxLengthMeters);
+    const float box = desc.boxSizeMeters;
+    const float fallShift = desc.fallRateMps * desc.dropRange;
+
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto idx = static_cast<std::uint32_t>(i);
+        const float uX = detail::weatherHashUnitFloat(seed, idx, 1u);
+        const float uY = detail::weatherHashUnitFloat(seed, idx, 2u);
+        const float uZ = detail::weatherHashUnitFloat(seed, idx, 3u);
+        const float uLen = detail::weatherHashUnitFloat(seed, idx, 4u);
+        const float uInt = detail::weatherHashUnitFloat(seed, idx, 5u);
+
+        const float relX = detail::wrapSignedBox((uX - 0.5f) * box + desc.driftXZ[0], box);
+        const float relY = detail::wrapSignedBox((uY - 0.5f) * box - fallShift * (0.5f + uLen), box);
+        const float relZ = detail::wrapSignedBox((uZ - 0.5f) * box + desc.driftXZ[1], box);
+
+        WeatherParticleInstance inst{};
+        inst.isSprite = desc.isSprite;
+        inst.headPos = {cameraPos[0] + relX, cameraPos[1] + relY, cameraPos[2] + relZ};
+
+        const std::int32_t range = std::max(0, desc.intensityRange);
+        const std::int32_t delta = (range > 0)
+            ? static_cast<std::int32_t>(std::lround((uInt * 2.0f - 1.0f) * static_cast<float>(range)))
+            : 0;
+        inst.headRgba = {
+            detail::clampRgbDelta(desc.lineHeadRgb[0], delta),
+            detail::clampRgbDelta(desc.lineHeadRgb[1], delta),
+            detail::clampRgbDelta(desc.lineHeadRgb[2], delta),
+            desc.lineHeadTint,
+        };
+        inst.tailRgba = {
+            detail::clampRgbDelta(desc.lineTailRgb[0], delta),
+            detail::clampRgbDelta(desc.lineTailRgb[1], delta),
+            detail::clampRgbDelta(desc.lineTailRgb[2], delta),
+            desc.lineTailTint,
+        };
+
+        if (desc.isSprite) {
+            inst.tailPos = inst.headPos;
+            inst.lengthMeters = 0.0f;
+            inst.spriteScale = std::max(0.0f, desc.textureScale);
+        } else {
+            inst.lengthMeters = minLen + (maxLen - minLen) * uLen;
+            inst.spriteScale = 0.0f;
+            inst.tailPos = {
+                inst.headPos[0] - desc.streakSlopeXZ[0] * inst.lengthMeters,
+                inst.headPos[1] + inst.lengthMeters,
+                inst.headPos[2] - desc.streakSlopeXZ[1] * inst.lengthMeters,
+            };
+        }
+        out.push_back(inst);
+    }
+
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // 3. Skybox (5-face), Cloud Plane & Time-of-Day Lighting State
 // ---------------------------------------------------------------------------
@@ -634,6 +750,97 @@ struct CloudPlaneState {
         }
     }
 };
+
+// Parses Missions.sss "timeofday" strings (e.g. "06:30", "12:00", "18:00")
+// into minute-of-day [0..1439]. Matches Missions.sss comment:
+// "sunrise is at 6:00-6:30 sunset is at 18:00-18:30".
+inline std::optional<std::int32_t> parseMissionTimeOfDayMinutes(std::string_view hhmm) noexcept {
+    while (!hhmm.empty() && std::isspace(static_cast<unsigned char>(hhmm.front()))) {
+        hhmm.remove_prefix(1);
+    }
+    while (!hhmm.empty() && std::isspace(static_cast<unsigned char>(hhmm.back()))) {
+        hhmm.remove_suffix(1);
+    }
+    const std::size_t colon = hhmm.find(':');
+    if (colon == std::string_view::npos || colon == 0 || colon + 1 >= hhmm.size()) {
+        return std::nullopt;
+    }
+    const std::string_view hPart = hhmm.substr(0, colon);
+    const std::string_view mPart = hhmm.substr(colon + 1);
+    for (char c : hPart) {
+        if (!std::isdigit(static_cast<unsigned char>(c))) {
+            return std::nullopt;
+        }
+    }
+    for (char c : mPart) {
+        if (!std::isdigit(static_cast<unsigned char>(c))) {
+            return std::nullopt;
+        }
+    }
+    std::int32_t hours = 0;
+    std::int32_t mins = 0;
+    for (char c : hPart) {
+        hours = hours * 10 + (c - '0');
+        if (hours > 24) {
+            return std::nullopt;
+        }
+    }
+    for (char c : mPart) {
+        mins = mins * 10 + (c - '0');
+        if (mins >= 60) {
+            return std::nullopt;
+        }
+    }
+    if (hours > 23) {
+        return std::nullopt;
+    }
+    return hours * 60 + mins;
+}
+
+// Celestial sun/moon arc state grounded in:
+//   - 0x005FE630: "Hunt_Init2::Celestial Skybox Objects..."
+//   - 0x006021B4: "Load Celestial Object(%d): Type %d; Time %d; File %s"
+//   - 0x005C5240: kStockTodQuarterDaySeconds = 21600.0 (06:00 sunrise offset)
+struct CelestialBodyState {
+    std::int32_t minuteOfDay = 720;
+    std::int32_t todSeconds = 43200;
+    std::array<float, 3> sunDirection{0.0f, 1.0f, 0.0f};
+    std::array<float, 3> moonDirection{0.0f, -1.0f, 0.0f};
+    float sunElevationRad = kPiF * 0.5f;
+    float moonElevationRad = -kPiF * 0.5f;
+    float sunAzimuthRad = 0.0f;
+    float daylightFactor = 1.0f;
+    bool sunVisible = true;
+    bool moonVisible = false;
+};
+
+inline CelestialBodyState evaluateCelestialArc(std::int32_t minuteOfDay) noexcept {
+    CelestialBodyState out{};
+    std::int32_t wrapped = minuteOfDay % kStockMinutesPerDay;
+    if (wrapped < 0) {
+        wrapped += kStockMinutesPerDay;
+    }
+    out.minuteOfDay = wrapped;
+    out.todSeconds = wrapped * kStockSecondsPerMinute;
+
+    // Angle relative to 06:00 sunrise (kStockTodQuarterDaySeconds = 21600.0).
+    const double quarterPhase =
+        (static_cast<double>(out.todSeconds) - kStockTodQuarterDaySeconds) * kStockTodInvQuarterDaySeconds;
+    const float angle = static_cast<float>(quarterPhase * (static_cast<double>(kPiF) * 0.5));
+    const float sinEl = std::sin(angle);
+    const float cosEl = std::cos(angle);
+    const float azimuth = (static_cast<float>(wrapped) / static_cast<float>(kStockMinutesPerDay)) * kTwoPiF;
+
+    out.sunElevationRad = std::asin(std::clamp(sinEl, -1.0f, 1.0f));
+    out.moonElevationRad = -out.sunElevationRad;
+    out.sunAzimuthRad = azimuth;
+    out.sunDirection = {cosEl * std::sin(azimuth), sinEl, cosEl * std::cos(azimuth)};
+    out.moonDirection = {-out.sunDirection[0], -out.sunDirection[1], -out.sunDirection[2]};
+    out.sunVisible = (sinEl >= -0.05f);
+    out.moonVisible = (sinEl <= 0.05f);
+    out.daylightFactor = std::clamp((sinEl + 0.12f) / 0.62f, 0.0f, 1.0f);
+    return out;
+}
 
 struct TimeOfDayLighting {
     std::int32_t minuteOfDay = 720; // [0..1439], 720 = 12:00 noon

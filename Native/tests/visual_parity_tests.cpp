@@ -3110,6 +3110,188 @@ void testCorpusFullSceneStormSequence(const std::filesystem::path& sssRoot) {
           "corpus full scene storm triggers >=2 thunder cues and decays lightning bolt cleanly");
 }
 
+void testCelestialAndParticleBoxSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. Mission timeofday parser
+    check(parseMissionTimeOfDayMinutes("00:00") == 0, "parse 00:00 -> 0");
+    check(parseMissionTimeOfDayMinutes("06:00") == 360, "parse 06:00 -> 360");
+    check(parseMissionTimeOfDayMinutes(" 06:30 ") == 390, "parse trimmed 06:30 -> 390");
+    check(parseMissionTimeOfDayMinutes("12:00") == 720, "parse 12:00 -> 720");
+    check(parseMissionTimeOfDayMinutes("18:30") == 1110, "parse 18:30 -> 1110");
+    check(parseMissionTimeOfDayMinutes("23:59") == 1439, "parse 23:59 -> 1439");
+    check(!parseMissionTimeOfDayMinutes("24:00").has_value(), "reject 24:00");
+    check(!parseMissionTimeOfDayMinutes("12:60").has_value(), "reject 12:60");
+    check(!parseMissionTimeOfDayMinutes("noon").has_value(), "reject non-numeric");
+    check(!parseMissionTimeOfDayMinutes("12").has_value(), "reject missing colon");
+
+    // 2. Celestial sun/moon arc (06:00 sunrise offset from 0x005C5240)
+    const CelestialBodyState dawn = evaluateCelestialArc(360);
+    const CelestialBodyState noon = evaluateCelestialArc(720);
+    const CelestialBodyState dusk = evaluateCelestialArc(1080);
+    const CelestialBodyState midnight = evaluateCelestialArc(0);
+    const CelestialBodyState wrapped = evaluateCelestialArc(1440 + 720);
+
+    check(approx(dawn.sunElevationRad, 0.0f, 1e-4f) && dawn.sunVisible && dawn.moonVisible,
+          "celestial arc places sun at horizon at 06:00 with both bodies near horizon");
+    check(approx(noon.sunElevationRad, kPiF * 0.5f, 1e-4f) && noon.sunVisible && !noon.moonVisible &&
+              approx(noon.daylightFactor, 1.0f, 1e-4f),
+          "celestial arc places sun at zenith at 12:00");
+    check(approx(dusk.sunElevationRad, 0.0f, 1e-4f) && dusk.sunVisible && dusk.moonVisible,
+          "celestial arc places sun at horizon at 18:00");
+    check(approx(midnight.moonElevationRad, kPiF * 0.5f, 1e-4f) && !midnight.sunVisible &&
+              midnight.moonVisible && approx(midnight.daylightFactor, 0.0f, 1e-4f),
+          "celestial arc places moon at zenith at 00:00");
+    check(approx(noon.sunDirection[0], -noon.moonDirection[0], 1e-5f) &&
+              approx(noon.sunDirection[1], -noon.moonDirection[1], 1e-5f) &&
+              approx(noon.sunDirection[2], -noon.moonDirection[2], 1e-5f),
+          "celestial arc keeps sun and moon antipodal");
+    check(wrapped.minuteOfDay == noon.minuteOfDay &&
+              approx(wrapped.sunElevationRad, noon.sunElevationRad, 1e-5f),
+          "celestial arc wraps minuteOfDay modulo 1440");
+
+    // 3. Weather particle box (rain line mode + snow sprite mode)
+    WeatherRenderDesc rain{};
+    rain.active = true;
+    rain.isSprite = false;
+    rain.activeParticles = 64;
+    rain.boxSizeMeters = 4.0f;
+    rain.fallRateMps = 9.0f;
+    rain.dropRange = 0.4f;
+    rain.minLengthMeters = 0.10f;
+    rain.maxLengthMeters = 0.40f;
+    rain.lineHeadRgb = {120, 120, 150};
+    rain.lineHeadTint = 255;
+    rain.lineTailRgb = {120, 120, 120};
+    rain.lineTailTint = 90;
+    rain.intensityRange = 32;
+    rain.driftXZ = {0.75f, -0.5f};
+    rain.streakSlopeXZ = {0.5f, -0.25f};
+
+    const std::array<float, 3> cam{10.0f, 5.0f, -20.0f};
+    const auto pA = generateWeatherParticleBox(rain, cam, 1234u);
+    const auto pB = generateWeatherParticleBox(rain, cam, 1234u);
+    check(pA.size() == 64 && pB.size() == 64, "rain particle box emits activeParticles count");
+    bool rainOk = true;
+    for (std::size_t i = 0; i < pA.size(); ++i) {
+        if (pA[i].isSprite || pA[i].headPos != pB[i].headPos || pA[i].tailPos != pB[i].tailPos ||
+            pA[i].headRgba != pB[i].headRgba || pA[i].tailRgba != pB[i].tailRgba) {
+            rainOk = false;
+            break;
+        }
+        const float dx = std::abs(pA[i].headPos[0] - cam[0]);
+        const float dy = std::abs(pA[i].headPos[1] - cam[1]);
+        const float dz = std::abs(pA[i].headPos[2] - cam[2]);
+        if (dx > 2.001f || dy > 2.001f || dz > 2.001f) {
+            rainOk = false;
+            break;
+        }
+        if (pA[i].lengthMeters < 0.10f - 1e-5f || pA[i].lengthMeters > 0.40f + 1e-5f) {
+            rainOk = false;
+            break;
+        }
+        const float expectedTailX = pA[i].headPos[0] - rain.streakSlopeXZ[0] * pA[i].lengthMeters;
+        const float expectedTailY = pA[i].headPos[1] + pA[i].lengthMeters;
+        if (!approx(pA[i].tailPos[0], expectedTailX, 1e-4f) ||
+            !approx(pA[i].tailPos[1], expectedTailY, 1e-4f)) {
+            rainOk = false;
+            break;
+        }
+        if (pA[i].headRgba[3] != 255 || pA[i].tailRgba[3] != 90 ||
+            pA[i].headRgba[0] < 88 || pA[i].headRgba[0] > 152) {
+            rainOk = false;
+            break;
+        }
+    }
+    check(rainOk, "rain particle box is deterministic, wrapped, sloped, and RGBA-bounded");
+
+    WeatherRenderDesc drifted = rain;
+    drifted.driftXZ = {1.25f, 0.25f};
+    const auto pDrift = generateWeatherParticleBox(drifted, cam, 1234u);
+    check(pDrift.size() == pA.size() && pDrift[0].headPos != pA[0].headPos,
+          "rain particle box shifts with driftXZ");
+
+    WeatherRenderDesc snow{};
+    snow.active = true;
+    snow.isSprite = true;
+    snow.activeParticles = 32;
+    snow.boxSizeMeters = 8.0f;
+    snow.textureScale = 0.08f;
+    const auto sParts = generateWeatherParticleBox(snow, cam, 99u);
+    check(sParts.size() == 32 && sParts[0].isSprite && approx(sParts[0].spriteScale, 0.08f) &&
+              sParts[0].tailPos == sParts[0].headPos && approx(sParts[0].lengthMeters, 0.0f),
+          "snow particle box emits zero-length sprite instances with textureScale");
+
+    // 4. stepAndSubmitFullScene populates VisualDrawSubmission::weatherRender
+    VisualRig rig{};
+    WeatherElementSpec spec{};
+    spec.minElements = 80;
+    spec.maxElements = 240;
+    spec.minAddRate = 100;
+    spec.isSprite = false;
+    spec.fallRate = 9.0f;
+    rig.sky.activeWeatherSpec = &spec;
+    rig.sky.weather.precipitation = 0.5f;
+    WindState wind{};
+    wind.setFromMph(90.0f, 10.0f);
+    WeatherRenderDesc outWr{};
+    const VisualDrawSubmission sub = stepAndSubmitFullScene(
+        rig, 720, 0.5f, wind, "day", {}, {}, nullptr, 1.0f, &outWr);
+    check(sub.weatherRender.has_value() && sub.weatherRender->active &&
+              sub.weatherRender->activeParticles == outWr.activeParticles &&
+              approx(sub.weatherRender->streakSlopeXZ[0], outWr.streakSlopeXZ[0], 1e-6f),
+          "stepAndSubmitFullScene populates submission.weatherRender matching outWeatherRender");
+}
+
+void testCorpusMissionsAndParticleBox(const std::filesystem::path& sssRoot) {
+    using namespace pp::visuals;
+
+    const std::string missionsText = readTextFile(sssRoot / "Missions.sss");
+    if (!missionsText.empty()) {
+        const pp::sss::Document doc = pp::sss::parse(missionsText);
+        std::size_t todCount = 0;
+        bool allValid = true;
+        for (const auto& obj : doc.objects()) {
+            for (const auto& field : obj.fields) {
+                if (detail::toLowerAscii(field.key) == "timeofday") {
+                    const std::string val = detail::valueToString(field.value);
+                    const auto mins = parseMissionTimeOfDayMinutes(val);
+                    if (!mins.has_value() || *mins < 0 || *mins >= pp::kStockMinutesPerDay) {
+                        allValid = false;
+                    } else {
+                        const CelestialBodyState arc = evaluateCelestialArc(*mins);
+                        if (arc.minuteOfDay != *mins) {
+                            allValid = false;
+                        }
+                        ++todCount;
+                    }
+                }
+            }
+        }
+        check(todCount > 0 && allValid,
+              "corpus Missions.sss timeofday entries parse cleanly through evaluateCelestialArc");
+    }
+
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    if (!weatherText.empty()) {
+        const WeatherProfile profile = parseWeatherSss(weatherText);
+        const WeatherElementSpec* rain = profile.findElement("WeatherElementRain");
+        if (rain) {
+            WeatherSimulationState state{};
+            state.precipitation = 1.0f;
+            state.wind.setFromMph(90.0f, 15.0f);
+            stepWeatherState(state, rain, 3.0f);
+            const WeatherRenderDesc wr = buildWeatherRenderDesc(state, rain, &profile);
+            const auto particles = generateWeatherParticleBox(wr, {0.0f, 2.0f, 0.0f}, 777u);
+            check(particles.size() == static_cast<std::size_t>(wr.activeParticles) &&
+                      !particles.empty() && !particles[0].isSprite &&
+                      wr.boxSizeMeters == 4.0f && wr.intensityRange == 32 &&
+                      wr.lineHeadTint == 255 && wr.lineTailTint == 90,
+                  "corpus weather.sss Rain generates sloped line particles matching script bounds");
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3141,6 +3323,7 @@ int main(int argc, char** argv) {
             testCorpusScripts(sssRoot);
             testCorpusWeatherRenderDescAndBatch(sssRoot);
             testCorpusFullSceneStormSequence(sssRoot);
+            testCorpusMissionsAndParticleBox(sssRoot);
         }
         if (!modelRoot.empty()) {
             testCorpusModels(modelRoot);
@@ -3162,6 +3345,7 @@ int main(int argc, char** argv) {
         testWeatherRegimeSwitchAndAnimEventsSynthetic();
         testWeatherRenderDescAndBatchSynthetic();
         testFullSceneStormSequenceSynthetic();
+        testCelestialAndParticleBoxSynthetic();
     }
 
     if (g_failures != 0) {

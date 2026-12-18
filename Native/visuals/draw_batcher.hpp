@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -494,6 +495,7 @@ struct VisualDrawSubmission {
     VisualFrameUniforms uniforms{};
     std::vector<DrawQueueItem> sortedItems;
     std::vector<EvaluatedFloraInstance> floraInstances;
+    std::optional<WeatherRenderDesc> weatherRender;
     std::array<DrawQueueRange, kVisualDrawPassCount> passRanges{};
     DrawBatchStats stats{};
 };
@@ -695,6 +697,9 @@ inline VisualDrawSubmission buildFullSceneBatch(
 
     VisualDrawSubmission sub = finalizeVisualSubmission(frame, batcher);
     sub.floraInstances = std::move(evaluated);
+    if (weatherRender) {
+        sub.weatherRender = *weatherRender;
+    }
     return sub;
 }
 
