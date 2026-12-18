@@ -628,7 +628,8 @@ if(BUILD_TESTING)
         audio/sound_scene.cpp
         audio/wasapi_backend.cpp
         audio/weather_audio.cpp
-        hud/hud_layout.cpp)
+        hud/hud_layout.cpp
+        hud/hud_screens.cpp)
     target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
     if(WIN32)
         target_compile_definitions(PreyAudioHudTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

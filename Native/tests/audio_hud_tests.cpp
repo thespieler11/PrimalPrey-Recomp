@@ -9,6 +9,7 @@
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_layout.hpp"
+#include "hud/hud_screens.hpp"
 #endif
 
 #include <cmath>
@@ -736,7 +737,7 @@ void runCorpusTests(int argc, char** argv) {
             for (const auto& e : stxErrors) std::cerr << "STX ERR: " << e << "\n";
         }
         const std::vector<const char*> required = {
-            "hud_compass", "tsu", "tsu_map", "tsu_compass", "tsu_beam",
+            "hud_compass", "tsu", "tsu_map", "tsu_compass", "tsu_beam", "tsu_key",
             "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item", "tsu_blip_player",
             "crosshair_indicator", "crosshair_indicator_ring",
             "crosshair_reticle_cross", "crosshair_reticle_green", "crosshair_reticle_red",
@@ -1486,6 +1487,126 @@ void testSoundEmittersAndDiagnostics() {
           "reset clears all emitters and activeEmitters");
 }
 
+void testHudScreensAndDialogs() {
+    using namespace pp::hud;
+
+    // Descriptor & command formatting / parsing round-trip.
+    const std::string showMission =
+        formatLayoutCommand(ScreenCommandOp::Show, ScreenLayoutSlot::MissionDialog);
+    check(showMission == "layout s gameinfo screens.scr:missiondialog",
+          "formatLayoutCommand matches PrimalPrey.exe missiondialog string");
+    const std::string hideBinoc =
+        formatLayoutCommand(ScreenCommandOp::Hide, ScreenLayoutSlot::BinocInfoHiRes);
+    check(hideBinoc == "layout h binocinfo screens.scr:hiresbinoc",
+          "formatLayoutCommand matches PrimalPrey.exe hiresbinoc string");
+
+    ScreenLayoutCommand parsed{};
+    check(parseLayoutCommand("layout h binocinfo", parsed) &&
+              parsed.op == ScreenCommandOp::Hide &&
+              parsed.layer == "binocinfo" &&
+              parsed.target.empty(),
+          "parseLayoutCommand accepts targetless 'layout h binocinfo'");
+    check(parseLayoutCommand("layout sm gameinfo screens.scr:windialog", parsed) &&
+              parsed.op == ScreenCommandOp::ShowModal &&
+              parsed.layer == "gameinfo" &&
+              parsed.target == "screens.scr:windialog",
+          "parseLayoutCommand parses modal 'layout sm'");
+    check(!parseLayoutCommand("layout s gameinfo", parsed),
+          "parseLayoutCommand rejects 'layout s' without target");
+    check(!parseLayoutCommand("other command", parsed),
+          "parseLayoutCommand rejects non-layout commands");
+
+    // HudScreenState per-layer exclusivity and command log.
+    HudScreenState state(4);
+    state.show(ScreenLayoutSlot::HudWeapon);
+    state.show(ScreenLayoutSlot::MissionDialog, true);
+    check(state.isVisible(ScreenLayoutSlot::HudWeapon), "HudWeapon visible");
+    check(state.isVisible(ScreenLayoutSlot::MissionDialog), "MissionDialog visible");
+    check(state.hasModalDialog(), "modal dialog reported active");
+
+    // Showing WinDialog on gameinfo replaces MissionDialog.
+    check(state.executeCommand("layout s gameinfo screens.scr:windialog"),
+          "executeCommand accepts windialog");
+    check(!state.isVisible(ScreenLayoutSlot::MissionDialog) &&
+              state.isVisible(ScreenLayoutSlot::WinDialog) &&
+              !state.hasModalDialog(),
+          "showing WinDialog replaces MissionDialog in gameinfo layer");
+
+    // Binoc high-res vs low-res selection.
+    state.setBinocVisible(true, 1024.0f);
+    check(state.isVisible(ScreenLayoutSlot::BinocInfoHiRes) &&
+              !state.isVisible(ScreenLayoutSlot::BinocInfoLowRes),
+          "1024px viewport selects BinocInfoHiRes");
+    state.setBinocVisible(true, 640.0f);
+    check(state.isVisible(ScreenLayoutSlot::BinocInfoLowRes) &&
+              !state.isVisible(ScreenLayoutSlot::BinocInfoHiRes),
+          "640px viewport selects BinocInfoLowRes");
+    check(state.executeCommand("layout h binocinfo"),
+          "targetless hide closes binocinfo layer");
+    check(!state.activeInLayer("binocinfo").has_value(),
+          "binocinfo layer empty after hide");
+
+    // Command log ring bound (maxLogEntries = 4).
+    check(state.commandLog().size() == 4, "HudScreenState caps command log length");
+    check(!state.executeCommand("layout s unknown screens.scr:bogus"),
+          "executeCommand rejects unknown slot");
+
+    // Word wrapping and gameinfo dialog panel builder.
+    BitmapFontMetrics font{};
+    const auto wrapped = wrapHudText("Locate and tag the alpha velociraptor near the north ridge",
+                                     font,
+                                     180.0f,
+                                     1.0f);
+    check(wrapped.size() >= 2, "wrapHudText splits long briefing line");
+    for (const auto& line : wrapped) {
+        check(font.measureTextWidth(line, 1.0f) <= 180.0f,
+              "wrapped line fits within maxWidthPixels");
+    }
+
+    HudDialogContent content{};
+    content.bodyLines = {"Track the target downwind and deploy a stasis mine."};
+    content.footerHint = "Press ENTER to continue";
+    content.showStats = true;
+    content.elapsedSeconds = 185.0f;
+    content.trophyWeightKg = 42.5f;
+    content.missionScore = 1250;
+    content.font = font;
+
+    const auto panel = buildGameInfoPanel(1024.0f, 768.0f, ScreenLayoutSlot::MissionCompleteDialog, content);
+    check(panel.bounds.x > 0.0f && panel.bounds.y > 0.0f &&
+              panel.bounds.right() < 1024.0f && panel.bounds.bottom() < 768.0f,
+          "gameinfo panel centered inside viewport");
+    bool sawTitle = false, sawStats = false, sawFooter = false;
+    for (const auto& t : panel.texts) {
+        if (t.id == "panel_title" && t.text == "MISSION COMPLETE") sawTitle = true;
+        if (t.id == "panel_stats" && t.text.find("03:05") != std::string::npos &&
+            t.text.find("1250") != std::string::npos &&
+            t.text.find("42.5 kg") != std::string::npos) {
+            sawStats = true;
+        }
+        if (t.id == "panel_footer" && t.text == "Press ENTER to continue") sawFooter = true;
+    }
+    check(sawTitle && sawStats && sawFooter, "gameinfo panel emits title, stats, and footer");
+
+    // TSU key legend uses authentic tsu_key + tsu_blip_* stems.
+    const auto legend = computeTsuKeyLegend(TsuKeyLegendConfig{});
+    check(legend.sprites.size() == 5 && legend.sprites[0].textureStem == "tsu_key",
+          "TSU key legend emits tsu_key backdrop and 4 blip icons");
+    check(legend.texts.size() == 4, "TSU key legend emits 4 labels");
+
+    // Layer sort orders back-to-front deterministically.
+    std::vector<HudSpriteCommand> unsorted = {
+        {"top", "a", {}, {}, CrosshairBlendMode::AlphaBlend, 0.0f, 1.0f, 1.0f, 20},
+        {"mid1", "b", {}, {}, CrosshairBlendMode::AlphaBlend, 0.0f, 1.0f, 1.0f, 5},
+        {"mid2", "c", {}, {}, CrosshairBlendMode::AlphaBlend, 0.0f, 1.0f, 1.0f, 5},
+        {"bg", "d", {}, {}, CrosshairBlendMode::AlphaBlend, 0.0f, 1.0f, 1.0f, 0},
+    };
+    sortHudSpritesByLayer(unsorted);
+    check(unsorted[0].id == "bg" && unsorted[1].id == "mid1" &&
+              unsorted[2].id == "mid2" && unsorted[3].id == "top",
+          "sortHudSpritesByLayer stably sorts ascending by layer");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1501,6 +1622,7 @@ int main(int argc, char** argv) {
         testSoundScene();
         testSoundRuntimeAndWindConstants();
         testSoundEmittersAndDiagnostics();
+        testHudScreensAndDialogs();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

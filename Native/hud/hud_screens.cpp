@@ -1,0 +1,481 @@
+#include "hud/hud_screens.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <sstream>
+
+namespace pp::hud {
+
+namespace {
+
+constexpr std::array<ScreenSlotDescriptor, 11> kSlotTable = {{
+    {ScreenLayoutSlot::HudWeapon, "hudweapon", "screens.scr:hudweapon"},
+    {ScreenLayoutSlot::HudCallbox, "hudcallbox", "screens.scr:hudcallbox"},
+    {ScreenLayoutSlot::HudTime, "hud", "screens.scr:hudtime"},
+    {ScreenLayoutSlot::BinocInfoHiRes, "binocinfo", "screens.scr:hiresbinoc"},
+    {ScreenLayoutSlot::BinocInfoLowRes, "binocinfo", "screens.scr:lowresbinoc"},
+    {ScreenLayoutSlot::MissionDialog, "gameinfo", "screens.scr:missiondialog"},
+    {ScreenLayoutSlot::MissionStartDialog, "gameinfo", "screens.scr:missionstartdialog"},
+    {ScreenLayoutSlot::MissionCompleteDialog, "gameinfo", "screens.scr:missioncompletedialog"},
+    {ScreenLayoutSlot::WinDialog, "gameinfo", "screens.scr:windialog"},
+    {ScreenLayoutSlot::TrophyDialog, "gameinfo", "screens.scr:trophydialog"},
+    {ScreenLayoutSlot::DescribeDino, "gameinfo", "screens.scr:describedino"},
+}};
+
+std::string defaultTitleForSlot(ScreenLayoutSlot slot) {
+    switch (slot) {
+        case ScreenLayoutSlot::MissionDialog: return "MISSION BRIEFING";
+        case ScreenLayoutSlot::MissionStartDialog: return "MISSION START";
+        case ScreenLayoutSlot::MissionCompleteDialog: return "MISSION COMPLETE";
+        case ScreenLayoutSlot::WinDialog: return "HUNT SUCCESSFUL";
+        case ScreenLayoutSlot::TrophyDialog: return "TROPHY RECORDED";
+        case ScreenLayoutSlot::DescribeDino: return "DINOPEDIA ENTRY";
+        case ScreenLayoutSlot::BinocInfoHiRes:
+        case ScreenLayoutSlot::BinocInfoLowRes: return "BINOCULARS";
+        case ScreenLayoutSlot::HudWeapon: return "WEAPON";
+        case ScreenLayoutSlot::HudCallbox: return "CALLBOX";
+        case ScreenLayoutSlot::HudTime: return "TIME";
+    }
+    return "INFO";
+}
+
+std::string formatElapsedMmSs(float seconds) {
+    const int total = std::max(0, static_cast<int>(std::floor(seconds)));
+    const int mm = total / 60;
+    const int ss = total % 60;
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", mm, ss);
+    return buf;
+}
+
+} // namespace
+
+ScreenSlotDescriptor screenSlotDescriptor(ScreenLayoutSlot slot) noexcept {
+    for (const auto& entry : kSlotTable) {
+        if (entry.slot == slot) {
+            return entry;
+        }
+    }
+    return kSlotTable.front();
+}
+
+const char* screenSlotLayer(ScreenLayoutSlot slot) noexcept {
+    return screenSlotDescriptor(slot).layer;
+}
+
+const char* screenSlotTarget(ScreenLayoutSlot slot) noexcept {
+    return screenSlotDescriptor(slot).target;
+}
+
+std::optional<ScreenLayoutSlot> findScreenSlot(std::string_view layer,
+                                               std::string_view target) noexcept {
+    for (const auto& entry : kSlotTable) {
+        if (layer == entry.layer && target == entry.target) {
+            return entry.slot;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string formatLayoutCommand(ScreenCommandOp op, ScreenLayoutSlot slot) {
+    const auto desc = screenSlotDescriptor(slot);
+    const char* verb = "s";
+    switch (op) {
+        case ScreenCommandOp::Show: verb = "s"; break;
+        case ScreenCommandOp::Hide: verb = "h"; break;
+        case ScreenCommandOp::ShowModal: verb = "sm"; break;
+    }
+    std::string cmd = "layout ";
+    cmd += verb;
+    cmd += ' ';
+    cmd += desc.layer;
+    cmd += ' ';
+    cmd += desc.target;
+    return cmd;
+}
+
+bool parseLayoutCommand(std::string_view command, ScreenLayoutCommand& out) {
+    std::vector<std::string> tokens;
+    std::string cur;
+    for (char c : command) {
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            if (!cur.empty()) {
+                tokens.push_back(std::move(cur));
+                cur.clear();
+            }
+        } else {
+            cur.push_back(c);
+        }
+    }
+    if (!cur.empty()) {
+        tokens.push_back(std::move(cur));
+    }
+
+    if (tokens.size() < 3 || tokens[0] != "layout") {
+        return false;
+    }
+
+    ScreenCommandOp op = ScreenCommandOp::Show;
+    if (tokens[1] == "s") {
+        op = ScreenCommandOp::Show;
+    } else if (tokens[1] == "h") {
+        op = ScreenCommandOp::Hide;
+    } else if (tokens[1] == "sm") {
+        op = ScreenCommandOp::ShowModal;
+    } else {
+        return false;
+    }
+
+    // "layout s" and "layout sm" require a target; "layout h" may omit it (e.g. "layout h binocinfo").
+    if (op != ScreenCommandOp::Hide && tokens.size() < 4) {
+        return false;
+    }
+
+    out.op = op;
+    out.layer = tokens[2];
+    out.target = (tokens.size() >= 4) ? tokens[3] : std::string{};
+    out.raw = std::string(command);
+    return true;
+}
+
+void HudScreenState::show(ScreenLayoutSlot slot, bool modal) {
+    const auto desc = screenSlotDescriptor(slot);
+    const std::string layer(desc.layer);
+    activeByLayer_[layer] = slot;
+    modalByLayer_[layer] = modal;
+    recordCommand(modal ? ScreenCommandOp::ShowModal : ScreenCommandOp::Show, layer, desc.target);
+}
+
+void HudScreenState::hide(ScreenLayoutSlot slot) {
+    const auto desc = screenSlotDescriptor(slot);
+    const std::string layer(desc.layer);
+    auto it = activeByLayer_.find(layer);
+    if (it != activeByLayer_.end() && it->second == slot) {
+        activeByLayer_.erase(it);
+        modalByLayer_.erase(layer);
+    }
+    recordCommand(ScreenCommandOp::Hide, layer, desc.target);
+}
+
+void HudScreenState::hideLayer(std::string_view layer) {
+    const std::string key(layer);
+    activeByLayer_.erase(key);
+    modalByLayer_.erase(key);
+    recordCommand(ScreenCommandOp::Hide, key, {});
+}
+
+void HudScreenState::setBinocVisible(bool visible, float viewportW) {
+    if (visible) {
+        // Matches HudScreenAnchors threshold (PLACEHOLDER: pending PrimalPrey.exe parity).
+        const ScreenLayoutSlot slot = (viewportW >= 800.0f)
+                                          ? ScreenLayoutSlot::BinocInfoHiRes
+                                          : ScreenLayoutSlot::BinocInfoLowRes;
+        show(slot, false);
+    } else {
+        hideLayer("binocinfo");
+    }
+}
+
+bool HudScreenState::executeCommand(std::string_view command) {
+    ScreenLayoutCommand parsed{};
+    if (!parseLayoutCommand(command, parsed)) {
+        return false;
+    }
+
+    if (parsed.op == ScreenCommandOp::Hide) {
+        if (parsed.target.empty()) {
+            hideLayer(parsed.layer);
+            return true;
+        }
+        auto slot = findScreenSlot(parsed.layer, parsed.target);
+        if (!slot) {
+            return false;
+        }
+        hide(*slot);
+        return true;
+    }
+
+    auto slot = findScreenSlot(parsed.layer, parsed.target);
+    if (!slot) {
+        return false;
+    }
+    show(*slot, parsed.op == ScreenCommandOp::ShowModal);
+    return true;
+}
+
+bool HudScreenState::isVisible(ScreenLayoutSlot slot) const noexcept {
+    const auto desc = screenSlotDescriptor(slot);
+    auto it = activeByLayer_.find(desc.layer);
+    return it != activeByLayer_.end() && it->second == slot;
+}
+
+std::optional<ScreenLayoutSlot> HudScreenState::activeInLayer(std::string_view layer) const noexcept {
+    auto it = activeByLayer_.find(std::string(layer));
+    if (it == activeByLayer_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+bool HudScreenState::hasModalDialog() const noexcept {
+    for (const auto& kv : modalByLayer_) {
+        if (kv.second) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void HudScreenState::reset() noexcept {
+    activeByLayer_.clear();
+    modalByLayer_.clear();
+    log_.clear();
+}
+
+void HudScreenState::recordCommand(ScreenCommandOp op,
+                                   const std::string& layer,
+                                   const std::string& target) {
+    if (maxLogEntries_ == 0) {
+        return;
+    }
+    if (log_.size() >= maxLogEntries_) {
+        log_.erase(log_.begin());
+    }
+    ScreenLayoutCommand entry{};
+    entry.op = op;
+    entry.layer = layer;
+    entry.target = target;
+    entry.raw = "layout ";
+    switch (op) {
+        case ScreenCommandOp::Show: entry.raw += 's'; break;
+        case ScreenCommandOp::Hide: entry.raw += 'h'; break;
+        case ScreenCommandOp::ShowModal: entry.raw += "sm"; break;
+    }
+    entry.raw += ' ';
+    entry.raw += layer;
+    if (!target.empty()) {
+        entry.raw += ' ';
+        entry.raw += target;
+    }
+    log_.push_back(std::move(entry));
+}
+
+std::vector<std::string> wrapHudText(std::string_view text,
+                                     const BitmapFontMetrics& font,
+                                     float maxWidthPixels,
+                                     float scale) {
+    std::vector<std::string> lines;
+    if (text.empty()) {
+        return lines;
+    }
+    if (maxWidthPixels <= 0.0f) {
+        lines.emplace_back(text);
+        return lines;
+    }
+
+    std::istringstream iss{std::string(text)};
+    std::string word;
+    std::string current;
+    while (iss >> word) {
+        if (current.empty()) {
+            current = word;
+        } else {
+            const std::string candidate = current + " " + word;
+            if (font.measureTextWidth(candidate, scale) <= maxWidthPixels) {
+                current = candidate;
+            } else {
+                lines.push_back(std::move(current));
+                current = word;
+            }
+        }
+    }
+    if (!current.empty()) {
+        lines.push_back(std::move(current));
+    }
+    return lines;
+}
+
+HudPanelLayout buildGameInfoPanel(float viewportW,
+                                  float viewportH,
+                                  ScreenLayoutSlot slot,
+                                  const HudDialogContent& content) {
+    HudPanelLayout panel{};
+    panel.slot = slot;
+
+    const float w = std::max(1.0f, viewportW);
+    const float h = std::max(1.0f, viewportH);
+
+    // PLACEHOLDER: pending PrimalPrey.exe parity (screens.scr not extracted yet).
+    const float panelW = std::min(520.0f, w * 0.72f);
+    const float panelH = std::min(340.0f, h * 0.68f);
+    const float pad = 18.0f;
+    panel.bounds = {
+        (w - panelW) * 0.5f,
+        (h - panelH) * 0.5f,
+        panelW,
+        panelH,
+    };
+
+    // Backdrop panel + top header bar.
+    panel.sprites.push_back({
+        "panel_bg",
+        "hud_bar_solid_unavailable",
+        panel.bounds,
+        {12, 18, 16, 224},
+        CrosshairBlendMode::AlphaBlend,
+        0.0f,
+        1.0f,
+        1.0f,
+        20,
+    });
+    panel.sprites.push_back({
+        "panel_header",
+        "hud_bar_solid_full",
+        {panel.bounds.x, panel.bounds.y, panel.bounds.w, 34.0f},
+        {48, 86, 62, 235},
+        CrosshairBlendMode::AlphaBlend,
+        0.0f,
+        1.0f,
+        1.0f,
+        21,
+    });
+
+    const std::string title = content.title.empty() ? defaultTitleForSlot(slot) : content.title;
+    panel.texts.push_back({
+        "panel_title",
+        title,
+        panel.bounds.x + pad,
+        panel.bounds.y + 9.0f,
+        1.1f,
+        {240, 248, 220, 255},
+        22,
+    });
+
+    float cursorY = panel.bounds.y + 48.0f;
+    const float textMaxW = std::max(40.0f, panel.bounds.w - pad * 2.0f);
+    const float maxBodyY = panel.bounds.bottom() - (content.showStats ? 72.0f : 40.0f);
+    int lineIdx = 0;
+
+    for (const auto& paragraph : content.bodyLines) {
+        const auto wrapped = wrapHudText(paragraph, content.font, textMaxW, 1.0f);
+        for (const auto& line : wrapped) {
+            if (cursorY + content.font.lineSpacing > maxBodyY) {
+                break;
+            }
+            panel.texts.push_back({
+                "panel_body_" + std::to_string(lineIdx++),
+                line,
+                panel.bounds.x + pad,
+                cursorY,
+                1.0f,
+                {220, 226, 214, 255},
+                22,
+            });
+            cursorY += content.font.lineSpacing;
+        }
+    }
+
+    if (content.showStats) {
+        char statsBuf[128]{};
+        std::snprintf(statsBuf,
+                      sizeof(statsBuf),
+                      "TIME %s   SCORE %d   TROPHY %.1f kg",
+                      formatElapsedMmSs(content.elapsedSeconds).c_str(),
+                      content.missionScore,
+                      static_cast<double>(std::max(0.0f, content.trophyWeightKg)));
+        panel.texts.push_back({
+            "panel_stats",
+            statsBuf,
+            panel.bounds.x + pad,
+            panel.bounds.bottom() - 54.0f,
+            1.0f,
+            {196, 232, 168, 255},
+            22,
+        });
+    }
+
+    if (!content.footerHint.empty()) {
+        panel.texts.push_back({
+            "panel_footer",
+            content.footerHint,
+            panel.bounds.x + pad,
+            panel.bounds.bottom() - 28.0f,
+            0.9f,
+            {180, 190, 178, 255},
+            22,
+        });
+    }
+
+    return panel;
+}
+
+TsuKeyLegendLayout computeTsuKeyLegend(const TsuKeyLegendConfig& config) {
+    struct LegendEntry {
+        CompassBlipKind kind;
+        const char* id;
+        const char* label;
+    };
+    constexpr std::array<LegendEntry, 4> kEntries = {{
+        {CompassBlipKind::Player, "tsu_key_player", "PLAYER"},
+        {CompassBlipKind::Dino, "tsu_key_dino", "DINO"},
+        {CompassBlipKind::Goal, "tsu_key_goal", "GOAL"},
+        {CompassBlipKind::Item, "tsu_key_item", "ITEM"},
+    }};
+
+    TsuKeyLegendLayout out{};
+    const float pad = 6.0f;
+    const float height = pad * 2.0f + config.rowHeight * static_cast<float>(kEntries.size());
+    out.bounds = {config.x, config.y, config.width, height};
+
+    out.sprites.push_back({
+        "tsu_key_bg",
+        kTsuKeySpriteStem,
+        out.bounds,
+        {255, 255, 255, 210},
+        CrosshairBlendMode::AlphaBlend,
+        0.0f,
+        1.0f,
+        1.0f,
+        4,
+    });
+
+    for (std::size_t i = 0; i < kEntries.size(); ++i) {
+        const auto& e = kEntries[i];
+        const float rowY = config.y + pad + config.rowHeight * static_cast<float>(i);
+        const float iconY = rowY + (config.rowHeight - config.iconSize) * 0.5f;
+        out.sprites.push_back({
+            std::string(e.id) + "_icon",
+            blipSpriteStem(e.kind),
+            {config.x + pad, iconY, config.iconSize, config.iconSize},
+            {255, 255, 255, 255},
+            CrosshairBlendMode::AlphaBlend,
+            0.0f,
+            1.0f,
+            1.0f,
+            5,
+        });
+        out.texts.push_back({
+            std::string(e.id) + "_label",
+            e.label,
+            config.x + pad + config.iconSize + 8.0f,
+            rowY + 2.0f,
+            0.9f,
+            {220, 232, 216, 255},
+            6,
+        });
+    }
+
+    return out;
+}
+
+void sortHudSpritesByLayer(std::vector<HudSpriteCommand>& sprites) {
+    std::stable_sort(sprites.begin(),
+                     sprites.end(),
+                     [](const HudSpriteCommand& a, const HudSpriteCommand& b) {
+                         return a.layer < b.layer;
+                     });
+}
+
+} // namespace pp::hud

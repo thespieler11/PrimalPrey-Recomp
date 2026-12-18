@@ -253,6 +253,28 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Filtered CTest `2105` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.19 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
 - Full CTest `2106` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `19.75 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
 
+## Implemented (Turn 13)
+
+### 1. `screens.scr` Layout State Machine, Gameinfo Dialogs & TSU Key Legend (`Native/hud/hud_screens.hpp`, `Native/hud/hud_screens.cpp`)
+- Added `pp::hud::ScreenLayoutSlot`, `screenSlotDescriptor()`, `screenSlotLayer()`, `screenSlotTarget()`, and `findScreenSlot()` grounded in `PrimalPrey.exe` `strings_gameplay.txt`:
+  - `HudWeapon` (`0x005F1030`, `0x005F10E4`), `HudCallbox` (`0x005F18E4`, `0x005F1A00`), `HudTime` (`0x005F5418`, `0x005F563C`, `0x005F6098`),
+  - `BinocInfoHiRes` (`0x005F16B8`), `BinocInfoLowRes` (`0x005F16E4`),
+  - `MissionDialog` (`0x005F14E0`, `0x005F150C`), `MissionStartDialog` (`0x005F5EE4`), `MissionCompleteDialog` (`0x005F543C`),
+  - `WinDialog` (`0x005F1250`, `0x005FC414`), `TrophyDialog` (`0x005F108C`, `0x005F10B8`), `DescribeDino` (`0x005FB014`, `0x005FB040`, `0x005FB06C`, `0x005FB3F8`).
+- Added `formatLayoutCommand()` / `parseLayoutCommand()` supporting `layout s`, `layout h` (with optional target), and modal `layout sm` (`0x005F7888`).
+- Added `HudScreenState` enforcing single active slot per layer, modal tracking, `setBinocVisible(visible, viewportW)` hi/low-res selection, and bounded command log history.
+- Added `wrapHudText()` (driven by `BitmapFontMetrics::measureTextWidth`), `buildGameInfoPanel()` (centered backdrop/header/title/wrapped body/stats/footer; exact padding marked `// PLACEHOLDER: pending PrimalPrey.exe parity`), `computeTsuKeyLegend()` (using `0191-tsu_key.stx` and `TSUBlips-tsu_blip_dino--24-0` `VA 0x005F2534`), and stable back-to-front `sortHudSpritesByLayer()`.
+- Registered `hud/hud_screens.cpp` in `PreyAudioHudTests` in `Native/CMakeLists.txt`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testHudScreensAndDialogs()` to `audio_hud_synthetic` covering command formatting/parsing, per-layer exclusivity, modal flag, binoc hi/low-res selection, bounded command log, word wrapping, `buildGameInfoPanel`, `computeTsuKeyLegend`, and `sortHudSpritesByLayer`.
+- Added `"tsu_key"` to the required STX stem corpus check in `audio_hud_corpus`.
+
+### 3. Verification (Turn 13)
+- Build `2110` (`Run-AudioHud.ps1 -Action build -Num 2110`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly in `3.95s` with 0 errors and 0 warnings.
+- Filtered CTest `2111` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.14s).
+- Full CTest `2112` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.53 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
