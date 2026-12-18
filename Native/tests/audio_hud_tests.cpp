@@ -753,7 +753,20 @@ void runCorpusTests(int argc, char** argv) {
                 check(near(runtime.weather().currentGainScale(), 0.25f, 1e-3f),
                       "corpus SoundRuntime scales active weather loop by Ambient bus * area soundPct");
 
+                // External backend stop prunes stale weather loop handle cleanly.
+                const VoiceHandle wxLoop = runtime.weather().loopVoice();
+                check(wxLoop != kInvalidVoice && rtMixer.isPlaying(wxLoop),
+                      "corpus weather loop voice is active before external stop");
+                rtMixer.stop(wxLoop);
+                runtime.update(s1, 0.016, {}, 0.0f, &rtMixer);
+                check(runtime.weather().loopVoice() == kInvalidVoice &&
+                          runtime.weather().activeElementName().empty() &&
+                          near(runtime.weather().effectiveLoopGain(), 0.0f, 1e-4f),
+                      "corpus SoundRuntime prunes stale weather loop handle after external stop");
+
                 // ambisounds 0 stops the active weather loop and suppresses thunder/setWeather.
+                check(runtime.setWeather("WeatherElementRain", 120.0f),
+                      "corpus weather loop restarts before ambisounds 0 check");
                 std::string ambiMsg;
                 check(runtime.executeConsoleCommand("ambisounds 0", &ambiMsg) &&
                           runtime.weather().loopVoice() == kInvalidVoice &&
@@ -1724,9 +1737,66 @@ void testSoundRuntimeAndWindConstants() {
     check(fired.size() == 1 && fired[0].ok() && fired[0].stem == "dino_die",
           "SoundRuntime fires scheduled death-drop");
 
+    // Stale weather loop handle pruning after external backend stop.
+    {
+        SoundRuntime wxRt(mixer);
+        AudioClip rainClip;
+        rainClip.stem = "rain";
+        rainClip.category = AudioCueCategory::AmbientLoop;
+        rainClip.formatTag = pp::kWaveFormatPcm;
+        rainClip.sampleRate = 44100;
+        rainClip.pcm.assign(256, 4000);
+        wxRt.bank().addClip(rainClip);
+        WeatherAudioConfig wcfg;
+        WeatherElementAudio rainElem;
+        rainElem.name = "WeatherElementRain";
+        rainElem.loopSoundStem = "rain";
+        rainElem.loopMinVolumeMb = -2000;
+        rainElem.minElements = 0;
+        rainElem.maxElements = 100;
+        wcfg.elements.push_back(rainElem);
+        wxRt.weather().setConfig(wcfg);
+        check(wxRt.setWeather("WeatherElementRain", 100.0f),
+              "synthetic weather loop starts for stale handle pruning check");
+        const VoiceHandle wxVoice = wxRt.weather().loopVoice();
+        check(wxVoice != kInvalidVoice && mixer.isPlaying(wxVoice),
+              "synthetic weather loop voice is active");
+        mixer.stop(wxVoice);
+        wxRt.update(snap1, 0.016, {}, 0.0f, &mixer);
+        check(wxRt.weather().loopVoice() == kInvalidVoice &&
+                  wxRt.weather().activeElementName().empty() &&
+                  near(wxRt.weather().effectiveLoopGain(), 0.0f, 1e-4f),
+              "SoundRuntime::update prunes stale weather loop handle after external stop");
+    }
+
+    // Fire-time scaling for scheduled death-drops: change soundPct, Sfx bus, and 3D flag after scheduling.
+    {
+        HudSnapshot s2 = snap1;
+        s2.areaLimitations.valid = true;
+        s2.areaLimitations.soundPct = 100.0f;
+        rt.update(s2, 0.0);
+        SpatialSoundParams rawP{};
+        rawP.position = {10.0f, 0.0f, 0.0f};
+        rawP.minDistance = 1.0f;
+        rawP.maxDistance = 50.0f;
+        rawP.baseGain = 1.0f;
+        rt.scheduleDinoDeathDrop("Raptor", rawP);
+        // Modify live state before the 0.4s delay expires.
+        s2.areaLimitations.soundPct = 50.0f;
+        rt.buses().setBusGain(AudioBus::Sfx, 0.5f);
+        rt.setSound3DEnabled(false);
+        auto firedScaled = rt.update(s2, 0.45);
+        check(firedScaled.size() == 1 && firedScaled[0].ok() &&
+                  near(firedScaled[0].gains.leftGain, 0.25f, 1e-3f) &&
+                  near(firedScaled[0].gains.rightGain, 0.25f, 1e-3f),
+              "SoundRuntime scales scheduled death-drop at fire time (bus * area * 3D toggle)");
+        rt.buses().setBusGain(AudioBus::Sfx, 1.0f);
+        rt.setSound3DEnabled(true);
+    }
+
     const auto& st = rt.stats();
-    check(st.updateCalls == 4 && st.dispatchedHudEvents == 1 &&
-              st.firedScheduledEvents == 1 && st.playedDinoCues == 1 &&
+    check(st.updateCalls == 6 && st.dispatchedHudEvents == 1 &&
+              st.firedScheduledEvents == 2 && st.playedDinoCues == 1 &&
               st.playedProjectileImpacts == 1,
           "SoundRuntimeStats counters match");
 

@@ -210,8 +210,11 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
         results.push_back(std::move(res));
     }
 
-    // Tick delayed one-shots (e.g. Dinosaurs.sss DeathDropSoundDelay).
-    auto fired = scheduler_.tick(dtSec, backend_, bank_, cues_, listener_);
+    // Tick delayed one-shots (e.g. Dinosaurs.sss DeathDropSoundDelay), applying
+    // live AreaLimitations, Sfx bus/ducking, and 3D settings at fire time.
+    auto fired = scheduler_.tick(
+        dtSec, backend_, bank_, cues_, listener_,
+        [this](SpatialSoundParams p) { return scaleParams(p, AudioBus::Sfx); });
     for (auto& res : fired) {
         if (res.ok()) {
             ++stats_.firedScheduledEvents;
@@ -222,9 +225,14 @@ std::vector<CuePlayResult> SoundRuntime::update(const pp::hud::HudSnapshot& snap
     // Update positioned map emitters (range culling & periodic one-shots).
     updateEmitters(dtSec, mixer, results);
 
-    // Keep live weather loop scaled by Ambient bus, ducking, and AreaLimitations.
+    // Keep live weather loop scaled by Ambient bus, ducking, and AreaLimitations,
+    // and prune stale handles if the backend stopped it externally.
     if (weather_.loopVoice() != kInvalidVoice) {
-        weather_.applyLoopGainScale(ambientGainScale(), mixer);
+        if (!backend_.isPlaying(weather_.loopVoice())) {
+            weather_.stopLoop(backend_);
+        } else {
+            weather_.applyLoopGainScale(ambientGainScale(), mixer);
+        }
     }
 
     // Keep live SDECallBox standby loop scaled by Sfx bus, ducking, and
@@ -676,8 +684,10 @@ void SoundRuntime::scheduleDinoDeathDrop(std::string_view dinoName,
     if (!soundEnabled_) {
         return;
     }
+    // Store unscaled params; SoundRuntime::update() applies live bus, ducking,
+    // AreaLimitations, and 3D settings when the delayed sound actually fires.
     scheduler_.scheduleDinoDeathDrop(
-        scriptConfig_, dinoName, scaleParams(params), fallbackVariantIndex);
+        scriptConfig_, dinoName, params, fallbackVariantIndex);
     stats_.pendingScheduled = scheduler_.pendingCount();
 }
 

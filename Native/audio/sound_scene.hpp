@@ -5,6 +5,7 @@
 #include "hud/hud_layout.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -94,12 +95,16 @@ public:
 
     // Advance all pending timers by `dtSec` (clamped >= 0) and play any events
     // whose delay reaches <= 0, preserving insertion order among simultaneous
-    // fires.
-    std::vector<CuePlayResult> tick(double dtSec,
-                                    IAudioBackend& backend,
-                                    const AudioBank& bank,
-                                    AudioCueTable& cues,
-                                    const ListenerState& listener);
+    // fires. When `paramsTransform` is provided, it is applied at fire time so
+    // live bus/ducking/AreaLimitations/3D settings take effect instead of stale
+    // schedule-time snapshots.
+    std::vector<CuePlayResult> tick(
+        double dtSec,
+        IAudioBackend& backend,
+        const AudioBank& bank,
+        AudioCueTable& cues,
+        const ListenerState& listener,
+        const std::function<SpatialSoundParams(SpatialSoundParams)>& paramsTransform = {});
 
 private:
     std::vector<ScheduledSoundEvent> pending_;

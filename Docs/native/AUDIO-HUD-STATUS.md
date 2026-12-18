@@ -574,3 +574,21 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2236` (`Run-AudioHud.ps1 -Action build -Num 2236`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.81s` with 0 errors and 0 warnings (`Exit=0`). (Earlier build `2234` also succeeded before updating `cb_ev=5`.)
 - Filtered CTest `2237` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.22s).
 - Full CTest `2238` (no filter, 82 tests): `82/82` passed (`100%`, `20.07 sec`, `Exit=0`).
+
+## Implemented (Turn 28)
+
+### 1. Fire-Time Scaling for Scheduled Sounds & Stale Weather Loop Pruning (`Native/audio/sound_scene.hpp`, `Native/audio/sound_scene.cpp`, `Native/audio/sound_runtime.cpp`)
+- Added optional `paramsTransform` callback (`std::function<SpatialSoundParams(SpatialSoundParams)>`) to `ScheduledSoundQueue::tick()` so scheduled one-shots can evaluate live audio state when they actually fire rather than relying on stale schedule-time snapshots.
+- Updated `SoundRuntime::scheduleDinoDeathDrop()` to store unscaled `params` and updated `SoundRuntime::update()` to pass `[this](SpatialSoundParams p) { return scaleParams(p, AudioBus::Sfx); }` into `scheduler_.tick(...)`, ensuring live `AreaLimitations::soundPct`, `AudioBus::Sfx`, ducking, and `sound3DEnabled` changes apply when delayed death-drop cues fire.
+- Added stale weather loop handle pruning in `SoundRuntime::update()`: when `weather_.loopVoice() != kInvalidVoice && !backend_.isPlaying(weather_.loopVoice())`, `weather_.stopLoop(backend_)` clears the dead handle, `activeElementName_`, and gain state cleanly (matching Turn 27's callbox loop pruning).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic test proving `SoundRuntime::update()` prunes a stale weather loop handle after an external `mixer.stop()`.
+- Added synthetic test proving a scheduled death-drop scales at fire time under changed `AreaLimitations::soundPct` (50%), `AudioBus::Sfx` (0.5), and `sound3DEnabled = false` (`0.25` L/R non-positional gain).
+- Updated `SoundRuntimeStats` counter expectation (`updateCalls == 6`, `firedScheduledEvents == 2`).
+- Added corpus test proving external `rtMixer.stop(wxLoop)` prunes `weather().loopVoice()` and clears `activeElementName()` and `effectiveLoopGain()` before restarting for the `ambisounds 0` check.
+
+## Verification (Turn 28)
+- Build `2241` (`Run-AudioHud.ps1 -Action build -Num 2241`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.81s` with 0 errors and 0 warnings (`Exit=0`). (Earlier build `2240` caught 3 test field names on `WeatherElementAudio`.)
+- Filtered CTest `2242` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.27 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 0.25s).
+- Full CTest `2243` (no filter, 82 tests): `82/82` passed (`100%`, `20.80 sec`, `Exit=0`).

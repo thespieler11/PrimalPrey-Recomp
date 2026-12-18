@@ -125,11 +125,13 @@ void ScheduledSoundQueue::scheduleDinoDeathDrop(const ScriptAudioConfig& cfg,
     schedule(cueId, delay, params, AudioCueCategory::DinoDeath, fallbackVariantIndex);
 }
 
-std::vector<CuePlayResult> ScheduledSoundQueue::tick(double dtSec,
-                                                     IAudioBackend& backend,
-                                                     const AudioBank& bank,
-                                                     AudioCueTable& cues,
-                                                     const ListenerState& listener) {
+std::vector<CuePlayResult> ScheduledSoundQueue::tick(
+    double dtSec,
+    IAudioBackend& backend,
+    const AudioBank& bank,
+    AudioCueTable& cues,
+    const ListenerState& listener,
+    const std::function<SpatialSoundParams(SpatialSoundParams)>& paramsTransform) {
     const double step = (dtSec > 0.0) ? dtSec : 0.0;
     std::vector<CuePlayResult> fired;
     std::vector<ScheduledSoundEvent> remaining;
@@ -138,9 +140,11 @@ std::vector<CuePlayResult> ScheduledSoundQueue::tick(double dtSec,
     for (auto& ev : pending_) {
         ev.delayRemainingSec -= step;
         if (ev.delayRemainingSec <= 1e-9) {
+            const SpatialSoundParams playParams =
+                paramsTransform ? paramsTransform(ev.params) : ev.params;
             CuePlayResult res{};
             if (!ev.cueId.empty()) {
-                res = playCueAt(backend, bank, cues, ev.cueId, listener, ev.params);
+                res = playCueAt(backend, bank, cues, ev.cueId, listener, playParams);
             }
             if (!res.ok() && ev.fallbackCategory != AudioCueCategory::Unknown) {
                 res = playCategoryAt(backend,
@@ -148,7 +152,7 @@ std::vector<CuePlayResult> ScheduledSoundQueue::tick(double dtSec,
                                      ev.fallbackCategory,
                                      ev.fallbackVariantIndex,
                                      listener,
-                                     ev.params);
+                                     playParams);
             }
             fired.push_back(std::move(res));
         } else {
