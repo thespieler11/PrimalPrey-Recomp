@@ -748,3 +748,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2274` (`Run-AudioHud.ps1 -Action build -Num 2274`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.31s` (`Exit=0`).
 - Filtered CTest `2275` (`-Filter audio_hud`): `3/3` passed (`100%`, `1.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.03s, `audio_hud_corpus` 1.22s).
 - Full CTest `2276` (no filter, 82 tests): `82/82` passed (`100%`, `20.99 sec`, `Exit=0`).
+
+## Implemented (Turn 37)
+
+### Audio (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- Extended `weaponFireCueForName()` to map `stasis` -> `kWeaponCueStasisMine` and `mine` -> `kWeaponCueMineBeep` (`"ws-mine-beep"`, VA `0x005F21A8`).
+- Added `weaponCockCueForName()` mapping `shot` -> `kWeaponCueShotgunCock` and `rifle` -> `kWeaponCueRifleCock` (returning empty for `tranq`/`trank` so tranquilizer rifles never collide with hunting rifles).
+- Added `weaponPowerupCueForName()` mapping `rail` -> `kWeaponCueRailgunPowerup` (`"ws-railgun-powerup"`, VA `0x005F3DEC`) and `stasis` -> `kWeaponCueStasisPowerup` (`"ws-stasis-powerup"`, VA `0x005F44D0`).
+- Updated `HudAudioDispatcher::diff()` to:
+  - Emit `weaponCockCueForName()` (gain `0.85f`) when reload finishes on the same weapon slot (`sameSlot && previous_.weapon.reloading && !current.weapon.reloading`).
+  - Emit `weaponPowerupCueForName()` (gain `0.8f`) when switching onto a weapon slot with a power-up cue (`!sameSlot`).
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `weaponFireCueForName()` checks for `Stasis Mine`, `SDWStasis`, and `Proximity Mine`.
+- Added unit tests for `weaponCockCueForName()` (including `Tranq Rifle` / `SDWTranqR` precedence) and `weaponPowerupCueForName()` (`Railgun`, `SDWRail`, `Stasis Mine`, `SDWStasis`).
+- Added end-to-end `HudAudioDispatcher` checks verifying emission of `weapon:shotgun:cock` on reload finish, `weapon:railgun:powerup` and `weapon:stasis:powerup` on slot switch, and `weapon:stasis:mine` on stasis deploy.
+
+## Verification (Turn 37)
+- Build `2277` (`Run-AudioHud.ps1 -Action build -Num 2277`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.35s` (`Exit=0`).
+- Filtered CTest `2278` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.23s).
+- Full CTest `2279` (no filter, 82 tests): `82/82` passed (`100%`, `20.50 sec`, `Exit=0`).

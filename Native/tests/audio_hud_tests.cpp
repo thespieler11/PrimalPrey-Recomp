@@ -1280,6 +1280,9 @@ void testHudAudioBridge() {
               weaponFireCueForName("Tranq Rifle") == kWeaponCueTrankFire &&
               weaponFireCueForName("SDWTranqR") == kWeaponCueTrankFire &&
               weaponFireCueForName("ElectronRod") == kWeaponCueElectronRodFire &&
+              weaponFireCueForName("Stasis Mine") == kWeaponCueStasisMine &&
+              weaponFireCueForName("SDWStasis") == kWeaponCueStasisMine &&
+              weaponFireCueForName("Proximity Mine") == kWeaponCueMineBeep &&
               weaponFireCueForName("Hunting Rifle") == kWeaponCueRifleFire &&
               weaponFireCueForName("Unknown") == std::string_view{} &&
               weaponFireCueForName("") == std::string_view{},
@@ -1292,8 +1295,22 @@ void testHudAudioBridge() {
               weaponReloadCueForName("Railgun") == std::string_view{} &&
               weaponReloadCueForName("") == std::string_view{},
           "weaponReloadCueForName maps authentic weapon names with Tranq precedence");
+    check(weaponCockCueForName("Shotgun") == kWeaponCueShotgunCock &&
+              weaponCockCueForName("Hunting Rifle") == kWeaponCueRifleCock &&
+              weaponCockCueForName("Tranq Rifle") == std::string_view{} &&
+              weaponCockCueForName("SDWTranqR") == std::string_view{} &&
+              weaponCockCueForName("Railgun") == std::string_view{} &&
+              weaponCockCueForName("") == std::string_view{},
+          "weaponCockCueForName maps rifle/shotgun with Tranq precedence");
+    check(weaponPowerupCueForName("Railgun") == kWeaponCueRailgunPowerup &&
+              weaponPowerupCueForName("SDWRail") == kWeaponCueRailgunPowerup &&
+              weaponPowerupCueForName("Stasis Mine") == kWeaponCueStasisPowerup &&
+              weaponPowerupCueForName("SDWStasis") == kWeaponCueStasisPowerup &&
+              weaponPowerupCueForName("Shotgun") == std::string_view{} &&
+              weaponPowerupCueForName("") == std::string_view{},
+          "weaponPowerupCueForName maps Railgun and Stasis power-up cues");
 
-    // HudAudioDispatcher routes weapon-specific fire/reload cues and lethal death cue.
+    // HudAudioDispatcher routes weapon-specific fire/reload/cock/powerup cues and lethal death cue.
     {
         AudioBank fullBank = weaponBank;
         fullBank.addClip(makeConstClip("player-death", 22050, 32, 500));
@@ -1319,6 +1336,29 @@ void testHudAudioBridge() {
               "HudAudioDispatcher dispatches weapon-specific Shotgun reload cue");
 
         wSnap.weapon.reloading = false;
+        auto cockEv = wDisp.diff(wSnap);
+        check(cockEv.size() == 1 && cockEv[0].cueId == kWeaponCueShotgunCock,
+              "HudAudioDispatcher emits weapon:shotgun:cock when reload finishes");
+
+        wSnap.weapon.slotIndex = 2;
+        wSnap.weapon.name = "Railgun";
+        wSnap.weapon.ammoInMag = 1;
+        auto railEquipEv = wDisp.diff(wSnap);
+        check(railEquipEv.size() == 1 && railEquipEv[0].cueId == kWeaponCueRailgunPowerup,
+              "HudAudioDispatcher emits weapon:railgun:powerup on slot switch");
+
+        wSnap.weapon.slotIndex = 3;
+        wSnap.weapon.name = "SDWStasis";
+        wSnap.weapon.ammoInMag = 2;
+        auto stasisEquipEv = wDisp.diff(wSnap);
+        check(stasisEquipEv.size() == 1 && stasisEquipEv[0].cueId == kWeaponCueStasisPowerup,
+              "HudAudioDispatcher emits weapon:stasis:powerup on slot switch");
+
+        wSnap.weapon.ammoInMag = 1;
+        auto stasisFireEv = wDisp.diff(wSnap);
+        check(stasisFireEv.size() == 1 && stasisFireEv[0].cueId == kWeaponCueStasisMine,
+              "HudAudioDispatcher emits weapon:stasis:mine on stasis deploy");
+
         wSnap.weapon.slotIndex = 1;
         wSnap.weapon.name = "Tranq Rifle";
         wSnap.weapon.ammoInMag = 4;

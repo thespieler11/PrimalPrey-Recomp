@@ -244,6 +244,26 @@ std::vector<HudAudioEvent> HudAudioDispatcher::diff(const pp::hud::HudSnapshot& 
                 makeNonPositionalParams(pos, 0.9f),
             });
         }
+        if (sameSlot && previous_.weapon.reloading && !current.weapon.reloading) {
+            const std::string_view cockCue = weaponCockCueForName(current.weapon.name);
+            if (!cockCue.empty()) {
+                events.push_back(HudAudioEvent{
+                    AudioCueCategory::Unknown,
+                    std::string(cockCue),
+                    makeNonPositionalParams(pos, 0.85f),
+                });
+            }
+        }
+        if (!sameSlot) {
+            const std::string_view powerupCue = weaponPowerupCueForName(current.weapon.name);
+            if (!powerupCue.empty()) {
+                events.push_back(HudAudioEvent{
+                    AudioCueCategory::Unknown,
+                    std::string(powerupCue),
+                    makeNonPositionalParams(pos, 0.8f),
+                });
+            }
+        }
         if (current.callboxActive && !previous_.callboxActive) {
             events.push_back(HudAudioEvent{
                 AudioCueCategory::UiClick,
@@ -426,6 +446,12 @@ std::string_view weaponFireCueForName(std::string_view weaponName) noexcept {
     if (containsCaseInsensitive(weaponName, "electron")) {
         return kWeaponCueElectronRodFire;
     }
+    if (containsCaseInsensitive(weaponName, "stasis")) {
+        return kWeaponCueStasisMine;
+    }
+    if (containsCaseInsensitive(weaponName, "mine")) {
+        return kWeaponCueMineBeep;
+    }
     if (containsCaseInsensitive(weaponName, "rifle")) {
         return kWeaponCueRifleFire;
     }
@@ -448,6 +474,36 @@ std::string_view weaponReloadCueForName(std::string_view weaponName) noexcept {
     }
     if (containsCaseInsensitive(weaponName, "rifle")) {
         return kWeaponCueRifleLoad;
+    }
+    return {};
+}
+
+std::string_view weaponCockCueForName(std::string_view weaponName) noexcept {
+    if (weaponName.empty()) {
+        return {};
+    }
+    if (containsCaseInsensitive(weaponName, "shot")) {
+        return kWeaponCueShotgunCock;
+    }
+    if (containsCaseInsensitive(weaponName, "trank") ||
+        containsCaseInsensitive(weaponName, "tranq")) {
+        return {};
+    }
+    if (containsCaseInsensitive(weaponName, "rifle")) {
+        return kWeaponCueRifleCock;
+    }
+    return {};
+}
+
+std::string_view weaponPowerupCueForName(std::string_view weaponName) noexcept {
+    if (weaponName.empty()) {
+        return {};
+    }
+    if (containsCaseInsensitive(weaponName, "rail")) {
+        return kWeaponCueRailgunPowerup;
+    }
+    if (containsCaseInsensitive(weaponName, "stasis")) {
+        return kWeaponCueStasisPowerup;
     }
     return {};
 }
