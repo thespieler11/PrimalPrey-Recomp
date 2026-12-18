@@ -3013,6 +3013,79 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, true, false, pp::kDinosaurAnimFlagInterruptible));
     }
 
+    // 29. SDECrosshair vtable[1]/[13], SDWRifle vtable[1], SDinosaur vtable[43],
+    //     and runtime wiring of FieldCrosshairState + canTransitionDinosaurAnim.
+    {
+        FR_REQUIRE(std::string(pp::kCrosshairModelSection) == "ModelFiles");
+        FR_REQUIRE(std::string(pp::kCrosshairModelGroup) == "Weapons");
+        FR_REQUIRE(std::string(pp::kCrosshairModelName) == "Crosshair");
+        FR_REQUIRE(pp::kCrosshairModelScale == 16.0f);
+        FR_REQUIRE(std::string(pp::kCrosshairDefaultAnimName) == "Normal");
+        FR_REQUIRE(pp::kCrosshairInitialAlphaOrScale == 1.0f);
+        FR_REQUIRE(std::string(pp::kRifleScopeModelName) == "Scope");
+        FR_REQUIRE(pp::isCrosshairVisible(1u));
+        FR_REQUIRE(!pp::isCrosshairVisible(0u));
+        FR_REQUIRE(!pp::isCrosshairVisible(2u));
+
+        pp::FieldCrosshairState ch{};
+        FR_REQUIRE(ch.rangeMeters == pp::kCrosshairDefaultRange);
+        FR_REQUIRE(ch.showWeaponViewmodel());
+        FR_REQUIRE(ch.visible());
+        ch.binocActive = true;
+        FR_REQUIRE(!ch.showWeaponViewmodel());
+        ch.binocActive = false;
+        ch.scopeActive = true;
+        FR_REQUIRE(!ch.showWeaponViewmodel());
+        ch.scopeActive = false;
+        FR_REQUIRE(pp::shouldUpdateCrosshairRange(ch, 0.0f));
+        FR_REQUIRE(!pp::shouldUpdateCrosshairRange(ch, 0.10f));
+        FR_REQUIRE(!pp::shouldUpdateCrosshairRange(ch, 0.10f));
+        FR_REQUIRE(pp::shouldUpdateCrosshairRange(ch, 0.06f));
+
+        FR_REQUIRE(std::string(pp::kDinosaurAnimKeyFormat) == "Anim%s");
+        FR_REQUIRE(pp::kDinosaurAnimEventFrameReset == -1);
+        FR_REQUIRE(!pp::shouldResetDinosaurAnimEventFrame(2, 2, 5, 5));
+        FR_REQUIRE(pp::shouldResetDinosaurAnimEventFrame(3, 2, 5, 5));
+        FR_REQUIRE(pp::shouldResetDinosaurAnimEventFrame(2, 2, 4, 5));
+
+        pp::WildlifeAgent animAgent{};
+        animAgent.animStateId = 0;
+        animAgent.animBlocked = true;
+        pp::detail::wildlife::enterState(animAgent, pp::WildlifeBehaviorState::Alert, 1.0);
+        FR_REQUIRE(animAgent.behavior == pp::WildlifeBehaviorState::Alert);
+        FR_REQUIRE(animAgent.animStateId == 0);
+        animAgent.animBlocked = false;
+        pp::detail::wildlife::enterState(animAgent, pp::WildlifeBehaviorState::Wander, 1.0);
+        FR_REQUIRE(animAgent.animStateId == static_cast<std::int32_t>(pp::WildlifeBehaviorState::Wander));
+
+        pp::FieldSessionConfig sCfg{};
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj1";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldSession sess(sCfg);
+        FR_REQUIRE(sess.isActive());
+        auto chFlatGround = [](float, float) noexcept {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+        FR_REQUIRE(sess.crosshairState().showWeaponViewmodel());
+        sess.setCrosshairAttachments(true, false);
+        const pp::FieldSessionStepResult stepHidden =
+            sess.step(pp::FieldSessionInput{}, 0.016f, chFlatGround);
+        FR_REQUIRE(!stepHidden.showWeaponViewmodel);
+        FR_REQUIRE(stepHidden.crosshairRangeMeters == pp::kCrosshairDefaultRange);
+        FR_REQUIRE(stepHidden.crosshairRangeUpdateDue);
+        sess.setCrosshairAttachments(false, false);
+        const pp::FieldSessionStepResult stepShown =
+            sess.step(pp::FieldSessionInput{}, 0.016f, chFlatGround);
+        FR_REQUIRE(stepShown.showWeaponViewmodel);
+        FR_REQUIRE(!stepShown.crosshairRangeUpdateDue);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

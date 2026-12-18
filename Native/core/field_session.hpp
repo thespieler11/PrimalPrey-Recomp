@@ -272,6 +272,9 @@ struct FieldSessionStepResult {
     float aimBlend = 0.0f;
     float effectiveZoom = 1.0f;
     float lookSensitivityScale = 1.0f;
+    bool showWeaponViewmodel = true;
+    float crosshairRangeMeters = kCrosshairDefaultRange;
+    bool crosshairRangeUpdateDue = false;
     bool shotHitAnimal = false;
     std::size_t hitAnimalIndex = kInvalidShotTargetIndex;
     ActorId hitAnimalId = kInvalidActorId;
@@ -432,6 +435,7 @@ public:
 
         weaponConfig_ = config_.weapon;
         weaponState_ = makeFieldWeaponState(weaponConfig_);
+        crosshairState_ = FieldCrosshairState{};
         tracker_.reset();
 
         player_ = FieldPlayerState{};
@@ -471,6 +475,11 @@ public:
     const FieldPlayerState& player() const noexcept { return player_; }
     const FieldWeaponConfig& weaponConfig() const noexcept { return weaponConfig_; }
     const FieldWeaponState& weaponState() const noexcept { return weaponState_; }
+    const FieldCrosshairState& crosshairState() const noexcept { return crosshairState_; }
+    void setCrosshairAttachments(bool binocActive, bool scopeActive) noexcept {
+        crosshairState_.binocActive = binocActive;
+        crosshairState_.scopeActive = scopeActive;
+    }
     const std::vector<FieldAnimalState>& animals() const noexcept { return animals_; }
     const FieldMissionTracker& missionTracker() const noexcept { return tracker_; }
 
@@ -645,6 +654,8 @@ public:
             result.aimBlend = weaponState_.aimBlend;
             result.effectiveZoom = weaponState_.effectiveZoom;
             result.lookSensitivityScale = lookSensitivityScale();
+            result.showWeaponViewmodel = crosshairState_.showWeaponViewmodel();
+            result.crosshairRangeMeters = crosshairState_.rangeMeters;
             result.playerHealth = player_.health;
             result.playerDowned = player_.downed;
             return result;
@@ -764,6 +775,7 @@ public:
             targets,
             scratchVitals,
             static_cast<WorldOccluder&&>(worldOccluder));
+        result.crosshairRangeUpdateDue = shouldUpdateCrosshairRange(crosshairState_, clampedDt);
 
         // 4. Apply wildlife shot reaction and deduplicated objective transition for every hit pellet.
         if (result.weapon.fired && result.weapon.shotResolved) {
@@ -1117,6 +1129,8 @@ private:
         result.aimBlend = weaponState_.aimBlend;
         result.effectiveZoom = weaponState_.effectiveZoom;
         result.lookSensitivityScale = lookSensitivityScale();
+        result.showWeaponViewmodel = crosshairState_.showWeaponViewmodel();
+        result.crosshairRangeMeters = crosshairState_.rangeMeters;
         result.playerHealth = player_.health;
         result.playerDowned = player_.downed;
         result.playerHurtState = player_.hurtState;
@@ -1126,6 +1140,7 @@ private:
     std::vector<FieldAnimalSpawn> initialAnimals_;
     FieldWeaponConfig weaponConfig_{};
     FieldWeaponState weaponState_{};
+    FieldCrosshairState crosshairState_{};
     FieldMissionTracker tracker_;
     FieldPlayerState player_{};
     std::vector<FieldAnimalState> animals_;

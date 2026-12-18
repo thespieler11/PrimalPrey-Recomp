@@ -1,5 +1,18 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SDECrosshair` vtable[1]/[13], `SDWRifle` vtable[1], `SDinosaur` vtable[43], runtime wiring)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `SDECrosshair::vtable[1]` (`0x0043FB67`, `vt=0x005C1B30`) constants (`kCrosshairModelSection = "ModelFiles"`, `kCrosshairModelGroup = "Weapons"`, `kCrosshairModelName = "Crosshair"`, `kCrosshairModelScale = 16.0f`, `kCrosshairDefaultAnimName = "Normal"`, `kCrosshairInitialAlphaOrScale = 1.0f`), `SDECrosshair::vtable[13]` (`0x004400E9`) helper `isCrosshairVisible(flags)`, `SDWRifle::vtable[1]` (`0x00464C6A`, `vt=0x005C22A8`) constant `kRifleScopeModelName = "Scope"`, and `FieldCrosshairState` + `shouldUpdateCrosshairRange` (`250 ms` cooldown).
+  - `Native/core/field_session.hpp`: added `FieldSession::crosshairState_` / `setCrosshairAttachments(binocActive, scopeActive)` and wired `showWeaponViewmodel`, `crosshairRangeMeters`, and `crosshairRangeUpdateDue` into `FieldSession::step`.
+  - `Native/core/wildlife.hpp`: added `SDinosaur::vtable[43]` (`0x0044F1B2`, `vt=0x005C1EA4`) constants & helper (`kDinosaurAnimKeyFormat = "Anim%s"`, `kDinosaurAnimEventFrameReset = -1`, `shouldResetDinosaurAnimEventFrame`), added `WildlifeAgent` anim transition fields (`animBlocked`, `currentAnimPlaying`, `currentAnimLooping`, `targetAnimFlags`, `animStateId`), and wired `canTransitionDinosaurAnim` into `detail::wildlife::enterState`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 29 verifying the new constants, helpers, `enterState` anim gate, and `FieldSession` crosshair wiring.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDECrosshair::vtable[1]` (`0x0043FB67`): loads `"Crosshair"` under `"ModelFiles"`/`"Weapons"` (`0x0043FB9A..0x0043FBA4`), scale `0x41800000` (`16.0f`, `0x0043FBF2`), anim `"Normal"` (`0x0043FC08`), `[this+0x50] = 0x3f800000` (`1.0f`, `0x0043FC9B`), `[this+0x14] = 1` (`0x0043FCCC`).
+  - `SDECrosshair::vtable[13]` (`0x004400E9`): returns `([this+0x14] & 1) != 0`.
+  - `SDWRifle::vtable[1]` (`0x00464C6A`): when `[this+0x198] != 0`, allocates `0xa4`-byte scope object and loads `"Scope"` (`0x00464D10`).
+  - `SDinosaur::vtable[43]` (`0x0044F1B2`): resets last-processed frame `[this+0x348] = -1` when anim index != `[this+0x34c]` or `currentFrame < lastProcessedFrame`; formats anim key with `"Anim%s"` (`0x0044F2C2`).
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SDWShrink` vtable[1], `SDEDinoBait` vtable[13], `SDEStasisMine` vtable[13], `SDinosaur` vtable[35]/[44])
 - **Wired:**
   - `Native/core/field_weapon.hpp`: added `SDWShrink::vtable[1]` (`0x004656FA`, `vt=0x005C2350`) constants (`kShrinkArcModelSection = "ModelFiles"`, `kShrinkArcModelGroup = "Weapons"`, `kShrinkArcModelName = "shrink_arc"`, `kShrinkDataOffset64Init = 2u`), `SDEDinoBait::vtable[13]` (`0x00441A17`, `vt=0x005C1B94`) constants (`kDinoBaitMaxCount = 3u`, `kDinoBaitThrowDistance = 5.0f`), and `SDEStasisMine::vtable[13]` (`0x00442CC4`, `vt=0x005C1C78`) constants/helper (`kStasisMineEmptyMessageKey = "screens.scr:itemuseddialog"`, `kStasisMineEmptyMessageDurationMs = 5000u`, `shouldShowItemUsedDialog`).

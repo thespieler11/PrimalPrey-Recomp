@@ -51,12 +51,20 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       0x004668EA writes 0xC0800000 (-4.0f) to [([this+0xe0])+0x3c].
 //   - SDWStasis::vtable[1] (0x004663D6, vt=0x005C23F8):
 //       0x004663FD writes 1 to [([this+0x18c])+0x88] after base init succeeds.
+//   - SDECrosshair::vtable[1] (0x0043FB67, vt=0x005C1B30):
+//       loads model "Crosshair" under "ModelFiles"/"Weapons" (0x0043FB9A..0x0043FBA4),
+//       sets scale 16.0f (0x41800000, 0x0043FBF2), anim "Normal" (0x0043FC08),
+//       [this+0x50] = 1.0f (0x3f800000, 0x0043FC9B), [this+0x14] = 1 (0x0043FCCC).
+//   - SDECrosshair::vtable[13] (0x004400E9, vt=0x005C1B30):
+//       returns ([this+0x14] & 1) != 0.
 //   - SDECrosshair::vtable[2] (0x00441116, vt=0x005C1B30):
 //       "showweapon" returns 0 when binocActive ([this+0xb4]) == 1 or scopeActive ([this+0xb0]) == 1, else 1.
 //       "setscopefov" stores atoi(arg) at [this+0xc8]; "setbinoc" sets [this+0xb4] = (arg == "yes").
 //   - SDECrosshair::vtable[14] (0x004413AD, vt=0x005C1B30):
 //       default range = -1.0f (0x0044143D), update interval = 250 ms (0x00441449, 0xfa),
 //       rangefinder ray distance = 1024.0f (0x004414EB, 0x44800000).
+//   - SDWRifle::vtable[1] (0x00464C6A, vt=0x005C22A8):
+//       when [this+0x198] != 0, allocates 0xa4-byte scope object and loads "Scope" (0x00464D10).
 //   - SDWShrink::vtable[1] (0x004656FA, vt=0x005C2350):
 //       loads model "shrink_arc" under "ModelFiles"/"Weapons" (0x00465785..0x0046578F),
 //       initializes word ptr [([this+0xe0])+0x64] = 2 (0x00465812).
@@ -74,9 +82,16 @@ inline constexpr std::int16_t kWeaponStateZoomBlocked3 = 3;
 inline constexpr std::int16_t kWeaponStateZoomBlocked4 = 4;
 inline constexpr float kTranqRifleDataOffset3C = -4.0f;
 inline constexpr std::uint32_t kStasisDataOffset88Flag = 1u;
+inline constexpr const char* kCrosshairModelSection = "ModelFiles";
+inline constexpr const char* kCrosshairModelGroup = "Weapons";
+inline constexpr const char* kCrosshairModelName = "Crosshair";
+inline constexpr float kCrosshairModelScale = 16.0f;
+inline constexpr const char* kCrosshairDefaultAnimName = "Normal";
+inline constexpr float kCrosshairInitialAlphaOrScale = 1.0f;
 inline constexpr float kCrosshairDefaultRange = -1.0f;
 inline constexpr std::uint32_t kCrosshairRangeUpdateIntervalMs = 250u;
 inline constexpr float kCrosshairRangeRayDistance = 1024.0f;
+inline constexpr const char* kRifleScopeModelName = "Scope";
 inline constexpr const char* kShrinkArcModelSection = "ModelFiles";
 inline constexpr const char* kShrinkArcModelGroup = "Weapons";
 inline constexpr const char* kShrinkArcModelName = "shrink_arc";
@@ -85,6 +100,10 @@ inline constexpr std::uint32_t kDinoBaitMaxCount = 3u;
 inline constexpr float kDinoBaitThrowDistance = 5.0f;
 inline constexpr const char* kStasisMineEmptyMessageKey = "screens.scr:itemuseddialog";
 inline constexpr std::uint32_t kStasisMineEmptyMessageDurationMs = 5000u;
+
+inline constexpr bool isCrosshairVisible(std::uint32_t flags) noexcept {
+    return (flags & 1u) != 0u;
+}
 
 inline constexpr bool canWeaponKeepZoom(std::int16_t weaponState) noexcept {
     return weaponState != kWeaponStateZoomBlocked3 && weaponState != kWeaponStateZoomBlocked4;
@@ -101,6 +120,33 @@ inline constexpr bool shouldShowWeaponViewmodel(bool binocActive, bool scopeActi
 
 inline constexpr bool shouldShowItemUsedDialog(std::int32_t remainingCount) noexcept {
     return remainingCount == 0;
+}
+
+struct FieldCrosshairState {
+    float rangeMeters = kCrosshairDefaultRange;
+    float rangeUpdateCooldownSeconds = 0.0f;
+    bool binocActive = false;
+    bool scopeActive = false;
+    std::uint32_t flags = 1u;
+
+    bool showWeaponViewmodel() const noexcept {
+        return shouldShowWeaponViewmodel(binocActive, scopeActive);
+    }
+
+    bool visible() const noexcept {
+        return isCrosshairVisible(flags);
+    }
+};
+
+inline bool shouldUpdateCrosshairRange(FieldCrosshairState& crosshair, float dtSeconds) noexcept {
+    const float safeDt = (std::isfinite(dtSeconds) && dtSeconds > 0.0f) ? dtSeconds : 0.0f;
+    if (crosshair.rangeUpdateCooldownSeconds > safeDt) {
+        crosshair.rangeUpdateCooldownSeconds -= safeDt;
+        return false;
+    }
+    crosshair.rangeUpdateCooldownSeconds =
+        static_cast<float>(kCrosshairRangeUpdateIntervalMs) * 0.001f;
+    return true;
 }
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell weapon tuning defaults (fire rate, mag/reserve, reload, aim/zoom, range, damage).

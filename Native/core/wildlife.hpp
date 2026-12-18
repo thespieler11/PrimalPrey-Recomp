@@ -102,6 +102,20 @@ inline constexpr bool canTransitionDinosaurAnim(std::int32_t currentState,
     return (targetAnimFlags & kDinosaurAnimFlagInterruptible) != 0u;
 }
 
+// PrimalPrey.exe SDinosaur::vtable[43] (0x0044F1B2, vt=0x005C1EA4) anim-event watcher:
+//   - Resets lastProcessedFrame ([this+0x348]) to -1 when anim index ([model+0xc]) changes
+//     from [this+0x34c] or currentFrame < lastProcessedFrame (0x0044F23E..0x0044F25D).
+//   - Formats anim key with "Anim%s" (0x0044F2C2).
+inline constexpr const char* kDinosaurAnimKeyFormat = "Anim%s";
+inline constexpr std::int32_t kDinosaurAnimEventFrameReset = -1;
+
+inline constexpr bool shouldResetDinosaurAnimEventFrame(std::int32_t currentAnimIndex,
+                                                        std::int32_t lastAnimIndex,
+                                                        std::int32_t currentFrame,
+                                                        std::int32_t lastProcessedFrame) noexcept {
+    return currentAnimIndex != lastAnimIndex || currentFrame < lastProcessedFrame;
+}
+
 struct WildlifeWeaponEmotionMods {
     float fear = 0.0f;
     float anger = 0.0f;
@@ -334,6 +348,11 @@ struct WildlifeAgent {
     std::uint64_t rngState = 0x9E3779B97F4A7C15ull;
     ActorVitalState vitals{};
     DinosaurCallTimerState callTimer{};
+    bool animBlocked = false;
+    bool currentAnimPlaying = false;
+    bool currentAnimLooping = true;
+    std::uint32_t targetAnimFlags = kDinosaurAnimFlagInterruptible;
+    std::int32_t animStateId = 0;
 };
 
 struct WildlifeStepResult {
@@ -718,6 +737,12 @@ inline bool tryPickWanderWaypoint(WildlifeAgent& agent, const WildlifeSpeciesTun
 
 inline void enterState(WildlifeAgent& agent, WildlifeBehaviorState nextState,
                        double durationSeconds = 0.0) noexcept {
+    const std::int32_t targetAnimState = static_cast<std::int32_t>(nextState);
+    if (canTransitionDinosaurAnim(agent.animStateId, targetAnimState,
+                                  agent.animBlocked, agent.currentAnimPlaying,
+                                  agent.currentAnimLooping, agent.targetAnimFlags)) {
+        agent.animStateId = targetAnimState;
+    }
     agent.behavior = nextState;
     agent.stateElapsedSeconds = 0.0f;
     agent.stateDurationSeconds = safeNarrowF(durationSeconds > 0.0 ? durationSeconds : 0.0);
