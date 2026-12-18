@@ -1,0 +1,350 @@
+#include "hud/hud_optics.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+
+namespace pp::hud {
+
+namespace {
+
+std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char ch : s) {
+        out.push_back(static_cast<char>(std::tolower(ch)));
+    }
+    return out;
+}
+
+std::vector<std::string> splitTokens(std::string_view s) {
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) {
+            ++i;
+        }
+        if (i >= s.size()) break;
+        const std::size_t start = i;
+        while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i]))) {
+            ++i;
+        }
+        tokens.emplace_back(s.substr(start, i - start));
+    }
+    return tokens;
+}
+
+bool parseBoolInt(std::string_view token, bool& out) noexcept {
+    if (token == "1" || toLowerAscii(token) == "true" || toLowerAscii(token) == "on") {
+        out = true;
+        return true;
+    }
+    if (token == "0" || toLowerAscii(token) == "false" || toLowerAscii(token) == "off") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+bool parseInt(std::string_view token, int& out) noexcept {
+    if (token.empty()) return false;
+    std::size_t i = 0;
+    bool neg = false;
+    if (token[0] == '-') {
+        neg = true;
+        i = 1;
+    }
+    if (i >= token.size()) return false;
+    int value = 0;
+    for (; i < token.size(); ++i) {
+        unsigned char ch = static_cast<unsigned char>(token[i]);
+        if (!std::isdigit(ch)) return false;
+        value = value * 10 + static_cast<int>(ch - '0');
+    }
+    out = neg ? -value : value;
+    return true;
+}
+
+bool parseFloat(std::string_view token, float& out) {
+    if (token.empty()) return false;
+    try {
+        std::size_t consumed = 0;
+        const std::string copy(token);
+        const float value = std::stof(copy, &consumed);
+        if (consumed != copy.size() || !std::isfinite(value)) return false;
+        out = value;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+std::string formatOneDecimal(float v) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1) << v;
+    return oss.str();
+}
+
+std::string formatZeroDecimal(float v) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(0) << v;
+    return oss.str();
+}
+
+} // namespace
+
+const char* opticsModeName(OpticsMode mode) noexcept {
+    switch (mode) {
+    case OpticsMode::None: return "None";
+    case OpticsMode::Binoculars: return "Binoculars";
+    case OpticsMode::NightVisionBinocs: return "NightVisionBinocs";
+    case OpticsMode::Scope: return "Scope";
+    }
+    return "None";
+}
+
+void OpticsState::setBaseFovDeg(float fovDeg) noexcept {
+    if (!std::isfinite(fovDeg)) return;
+    baseFovDeg_ = std::clamp(fovDeg, 10.0f, 120.0f);
+    scopeFovDeg_ = std::clamp(scopeFovDeg_, 2.0f, baseFovDeg_);
+}
+
+void OpticsState::setBinoc(bool enabled, bool nightVision) noexcept {
+    if (!enabled) {
+        if (isBinocActive()) {
+            mode_ = OpticsMode::None;
+        }
+        return;
+    }
+    mode_ = nightVision ? OpticsMode::NightVisionBinocs : OpticsMode::Binoculars;
+    scopeFovDeg_ = std::clamp(static_cast<float>(baseFovDeg_ / kBinocDefaultZoom), 2.0f, baseFovDeg_);
+}
+
+void OpticsState::setScope(bool enabled, int scopeIndex) noexcept {
+    if (!enabled) {
+        if (isScopeActive()) {
+            mode_ = OpticsMode::None;
+        }
+        return;
+    }
+    mode_ = OpticsMode::Scope;
+    scopeIndex_ = std::max(0, scopeIndex);
+}
+
+void OpticsState::setScopeFovDeg(float fovDeg) noexcept {
+    if (!std::isfinite(fovDeg)) return;
+    scopeFovDeg_ = std::clamp(fovDeg, 2.0f, baseFovDeg_);
+}
+
+void OpticsState::setScopeIndex(int scopeIndex) noexcept {
+    scopeIndex_ = std::max(0, scopeIndex);
+}
+
+void OpticsState::clearOptics() noexcept {
+    mode_ = OpticsMode::None;
+}
+
+void OpticsState::setTargetTelemetry(bool hasTarget,
+                                     std::string dinoName,
+                                     float distanceMeters,
+                                     float bearingDeg) {
+    hasTarget_ = hasTarget;
+    targetDinoName_ = hasTarget ? std::move(dinoName) : std::string{};
+    targetDistanceMeters_ = hasTarget
+        ? std::clamp(distanceMeters, 0.0f, kBinocMaxRangeMeters)
+        : 0.0f;
+    targetBearingDeg_ = hasTarget ? normalizeAngleDeg(bearingDeg) : 0.0f;
+}
+
+bool OpticsState::executeConsoleCommand(std::string_view command) {
+    const auto tokens = splitTokens(command);
+    if (tokens.empty()) return false;
+    const std::string cmd = toLowerAscii(tokens[0]);
+
+    if (cmd == "setbinoc") {
+        if (tokens.size() < 2) return false;
+        bool on = false;
+        if (!parseBoolInt(tokens[1], on)) return false;
+        bool nv = false;
+        if (tokens.size() >= 3) {
+            if (!parseBoolInt(tokens[2], nv)) {
+                nv = (toLowerAscii(tokens[2]) == "nightvision");
+            }
+        }
+        setBinoc(on, nv);
+        return true;
+    }
+
+    if (cmd == "setscope") {
+        if (tokens.size() < 2) return false;
+        bool on = false;
+        if (!parseBoolInt(tokens[1], on)) return false;
+        int idx = scopeIndex_;
+        if (tokens.size() >= 3 && !parseInt(tokens[2], idx)) return false;
+        setScope(on, idx);
+        return true;
+    }
+
+    if (cmd == "setscopefov") {
+        if (tokens.size() < 2) return false;
+        float fov = 0.0f;
+        if (!parseFloat(tokens[1], fov)) return false;
+        setScopeFovDeg(fov);
+        return true;
+    }
+
+    if (cmd == "usebinoculars") {
+        bool on = !isBinocActive();
+        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        setBinoc(on, false);
+        return true;
+    }
+
+    if (cmd == "usescope") {
+        bool on = !isScopeActive();
+        if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        setScope(on, scopeIndex_);
+        return true;
+    }
+
+    if (cmd == "cl_scopeindex") {
+        if (tokens.size() < 2) return false;
+        int idx = 0;
+        if (!parseInt(tokens[1], idx)) return false;
+        setScopeIndex(idx);
+        return true;
+    }
+
+    return false;
+}
+
+float OpticsState::effectiveFovDeg() const noexcept {
+    if (mode_ == OpticsMode::None) return baseFovDeg_;
+    if (isBinocActive()) {
+        return std::clamp(static_cast<float>(baseFovDeg_ / kBinocDefaultZoom), 2.0f, baseFovDeg_);
+    }
+    return std::clamp(scopeFovDeg_, 2.0f, baseFovDeg_);
+}
+
+float OpticsState::effectiveZoomFactor() const noexcept {
+    const float eff = effectiveFovDeg();
+    if (eff <= 0.0f) return kBinocUnitScale;
+    return baseFovDeg_ / eff;
+}
+
+ReticleMode OpticsState::activeReticleMode() const noexcept {
+    if (isBinocActive()) return ReticleMode::Binoculars;
+    if (isScopeActive()) return ReticleMode::Scope;
+    return ReticleMode::Default;
+}
+
+void OpticsState::syncScreenState(HudScreenState& screens, float viewportW) const {
+    screens.setBinocVisible(isBinocActive(), viewportW);
+    if (showsWeapon()) {
+        screens.show(ScreenLayoutSlot::HudWeapon);
+    } else {
+        screens.hide(ScreenLayoutSlot::HudWeapon);
+    }
+}
+
+void OpticsState::applyToSnapshot(HudSnapshot& snapshot) const {
+    snapshot.reticleMode = activeReticleMode();
+    if (isBinocActive() || isScopeActive()) {
+        snapshot.binocTarget.active = true;
+        snapshot.binocTarget.targetName = hasTarget_ ? targetDinoName_ : "";
+        snapshot.binocTarget.distanceMeters = hasTarget_ ? targetDistanceMeters_ : 0.0f;
+        snapshot.binocTarget.bearingDeg = hasTarget_ ? targetBearingDeg_ : 0.0f;
+        snapshot.binocTarget.zoomFactor = effectiveZoomFactor();
+    } else {
+        snapshot.binocTarget.active = false;
+        snapshot.binocTarget.targetName.clear();
+        snapshot.binocTarget.distanceMeters = 0.0f;
+        snapshot.binocTarget.bearingDeg = 0.0f;
+        snapshot.binocTarget.zoomFactor = 1.0f;
+    }
+}
+
+OpticsOverlayLayout OpticsState::buildOverlayLayout(float viewportW,
+                                                    float viewportH,
+                                                    const BitmapFontMetrics& font) const {
+    OpticsOverlayLayout out;
+    out.mode = mode_;
+    if (mode_ == OpticsMode::None || viewportW <= 0.0f || viewportH <= 0.0f) {
+        return out;
+    }
+
+    const HudScreenAnchors anchors = computeHudScreenAnchors(viewportW, viewportH);
+    out.anchorRect = anchors.binocInfo;
+
+    const std::uint8_t overlayAlpha =
+        static_cast<std::uint8_t>(std::clamp(kBinocOverlayAlphaScale * 255.0f, 0.0f, 255.0f));
+
+    if (isBinocActive()) {
+        HudSpriteCommand overlay;
+        overlay.id = isNightVisionActive() ? "optics_nightvision_overlay" : "optics_binoculars_overlay";
+        overlay.textureStem = kBinocularsOverlayStem;
+        overlay.rect = HudRect{0.0f, 0.0f, viewportW, viewportH};
+        overlay.tint = isNightVisionActive()
+            ? HudColorRgba{96, 255, 112, overlayAlpha}
+            : HudColorRgba{255, 255, 255, overlayAlpha};
+        overlay.blend = isNightVisionActive()
+            ? CrosshairBlendMode::Multiply
+            : CrosshairBlendMode::AlphaBlend;
+        overlay.layer = 4;
+        out.sprites.push_back(std::move(overlay));
+    } else if (isScopeActive()) {
+        HudSpriteCommand overlay;
+        overlay.id = "optics_scope_overlay";
+        overlay.textureStem = kScopeOverlayStem;
+        overlay.rect = HudRect{0.0f, 0.0f, viewportW, viewportH};
+        overlay.tint = HudColorRgba{255, 255, 255, 255};
+        overlay.blend = CrosshairBlendMode::AlphaBlend;
+        overlay.layer = 4;
+        out.sprites.push_back(std::move(overlay));
+    }
+
+    // Telemetry lines anchored in binocinfo region.
+    // Exact line spacing/padding pending PrimalPrey.exe parity.
+    const float lineStep = std::max(14.0f, font.lineSpacing); // PLACEHOLDER: pending PrimalPrey.exe parity
+    const float tx = out.anchorRect.x + 8.0f;
+    float ty = out.anchorRect.y + 6.0f;
+    const HudColorRgba textColor = isNightVisionActive()
+        ? HudColorRgba{140, 255, 140, 255}
+        : HudColorRgba{230, 240, 220, 255};
+
+    auto pushLine = [&](std::string id, std::string text) {
+        HudTextCommand cmd;
+        cmd.id = std::move(id);
+        cmd.text = std::move(text);
+        cmd.x = tx;
+        cmd.y = ty;
+        cmd.scale = 1.0f;
+        cmd.color = textColor;
+        cmd.layer = 12;
+        out.texts.push_back(std::move(cmd));
+        ty += lineStep;
+    };
+
+    const std::string zoomLine =
+        std::string(opticsModeName(mode_)) + " " +
+        formatOneDecimal(effectiveZoomFactor()) + "x (FOV " +
+        formatZeroDecimal(effectiveFovDeg()) + ")";
+    pushLine("optics_zoom", zoomLine);
+
+    if (hasTarget_) {
+        std::string targetLine = targetDinoName_.empty() ? "Unknown" : targetDinoName_;
+        pushLine("optics_target", targetLine);
+
+        std::string rangeLine =
+            formatZeroDecimal(targetDistanceMeters_) + "m  " +
+            formatZeroDecimal(targetBearingDeg_) + " deg " +
+            windDirectionCardinal(targetBearingDeg_);
+        pushLine("optics_range", rangeLine);
+    }
+
+    return out;
+}
+
+} // namespace pp::hud

@@ -9,6 +9,7 @@
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_layout.hpp"
+#include "hud/hud_optics.hpp"
 #include "hud/hud_screens.hpp"
 #endif
 
@@ -738,6 +739,7 @@ void runCorpusTests(int argc, char** argv) {
         }
         const std::vector<const char*> required = {
             "hud_compass", "tsu", "tsu_map", "tsu_compass", "tsu_beam", "tsu_key",
+            "binoculars", "scope",
             "tsu_blip_dino", "tsu_blip_goal", "tsu_blip_item", "tsu_blip_player",
             "crosshair_indicator", "crosshair_indicator_ring",
             "crosshair_reticle_cross", "crosshair_reticle_green", "crosshair_reticle_red",
@@ -1607,6 +1609,104 @@ void testHudScreensAndDialogs() {
           "sortHudSpritesByLayer stably sorts ascending by layer");
 }
 
+void testHudOptics() {
+    using namespace pp::hud;
+
+    // Grounded SDEBinoc constants.
+    check(kBinocMaxRangeMeters == 10240.0f, "SDEBinoc max range matches 0x005C19C8");
+    check(kBinocDefaultZoom == 2.0, "SDEBinoc default zoom matches 0x005C1A30");
+    check(std::fabs(kBinocOverlayAlphaScale - 0.85f) < 1e-5f,
+          "SDEBinoc overlay alpha matches 0x005C1A20");
+
+    OpticsState optics;
+    optics.setBaseFovDeg(64.0f);
+    check(optics.mode() == OpticsMode::None && optics.showsWeapon() &&
+              optics.activeReticleMode() == ReticleMode::Default,
+          "initial optics state is None with weapon shown");
+
+    // Console commands: setbinoc, nightvision, usebinoculars.
+    check(optics.executeConsoleCommand("setbinoc 1"), "setbinoc 1 succeeds");
+    check(optics.mode() == OpticsMode::Binoculars && optics.isBinocActive() &&
+              !optics.showsWeapon() && optics.activeReticleMode() == ReticleMode::Binoculars,
+          "setbinoc 1 activates Binoculars and hides weapon");
+    check(std::fabs(optics.effectiveZoomFactor() - 2.0f) < 1e-4f,
+          "binoculars default to 2x zoom");
+    check(optics.executeConsoleCommand("setbinoc 1 nightvision") &&
+              optics.isNightVisionActive() &&
+              optics.mode() == OpticsMode::NightVisionBinocs,
+          "setbinoc 1 nightvision activates NightVisionBinocs");
+
+    // Screen sync: hi-res vs low-res binocinfo and hudweapon hiding.
+    HudScreenState screens;
+    optics.syncScreenState(screens, 1024.0f);
+    check(screens.isVisible(ScreenLayoutSlot::BinocInfoHiRes) &&
+              !screens.isVisible(ScreenLayoutSlot::HudWeapon),
+          "syncScreenState shows BinocInfoHiRes and hides HudWeapon");
+    optics.syncScreenState(screens, 640.0f);
+    check(screens.isVisible(ScreenLayoutSlot::BinocInfoLowRes) &&
+              !screens.isVisible(ScreenLayoutSlot::HudWeapon),
+          "syncScreenState switches to BinocInfoLowRes at 640px");
+
+    // Target telemetry + overlay layout.
+    optics.setTargetTelemetry(true, "Triceratops", 142.4f, 365.0f);
+    const auto nvOverlay = optics.buildOverlayLayout(1024.0f, 768.0f);
+    check(nvOverlay.sprites.size() == 1 &&
+              nvOverlay.sprites[0].textureStem == kBinocularsOverlayStem &&
+              nvOverlay.sprites[0].blend == CrosshairBlendMode::Multiply,
+          "night vision overlay uses binoculars STX with Multiply blend");
+    bool sawZoom = false, sawTarget = false, sawRange = false;
+    for (const auto& t : nvOverlay.texts) {
+        if (t.id == "optics_zoom" && t.text.find("2.0x") != std::string::npos) sawZoom = true;
+        if (t.id == "optics_target" && t.text == "Triceratops") sawTarget = true;
+        if (t.id == "optics_range" && t.text.find("142m") != std::string::npos &&
+            t.text.find("5 deg N") != std::string::npos) {
+            sawRange = true;
+        }
+    }
+    check(sawZoom && sawTarget && sawRange, "optics overlay emits zoom, target, and range/bearing");
+
+    // Toggle binoculars off via usebinoculars.
+    check(optics.executeConsoleCommand("usebinoculars") &&
+              optics.mode() == OpticsMode::None && optics.showsWeapon(),
+          "usebinoculars toggles optics off");
+    optics.syncScreenState(screens, 1024.0f);
+    check(!screens.activeInLayer("binocinfo").has_value() &&
+              screens.isVisible(ScreenLayoutSlot::HudWeapon),
+          "clearing optics hides binocinfo and restores HudWeapon");
+
+    // Scope commands & FOV clamping.
+    check(optics.executeConsoleCommand("cl_scopeindex 2") && optics.scopeIndex() == 2,
+          "cl_scopeindex updates scope index");
+    check(optics.executeConsoleCommand("setscope 1") && optics.isScopeActive() &&
+              optics.activeReticleMode() == ReticleMode::Scope && !optics.showsWeapon(),
+          "setscope 1 activates scope reticle and hides weapon");
+    check(optics.executeConsoleCommand("setscopefov 16") &&
+              std::fabs(optics.effectiveFovDeg() - 16.0f) < 1e-4f &&
+              std::fabs(optics.effectiveZoomFactor() - 4.0f) < 1e-4f,
+          "setscopefov 16 on 64 base FOV yields 4.0x zoom");
+    check(optics.executeConsoleCommand("setscopefov 0.5") &&
+              optics.effectiveFovDeg() == 2.0f,
+          "setscopefov clamps minimum FOV to 2.0 deg");
+    check(!optics.executeConsoleCommand("unknown_cmd 1"),
+          "executeConsoleCommand rejects unknown commands");
+
+    // Snapshot integration & scope overlay.
+    HudSnapshot snap{};
+    optics.applyToSnapshot(snap);
+    check(snap.reticleMode == ReticleMode::Scope && snap.binocTarget.active &&
+              snap.binocTarget.targetName == "Triceratops" &&
+              std::fabs(snap.binocTarget.distanceMeters - 142.4f) < 1e-3f,
+          "applyToSnapshot populates scope reticleMode and binocTarget telemetry");
+    const auto scopeOverlay = optics.buildOverlayLayout(1024.0f, 768.0f);
+    check(scopeOverlay.sprites.size() == 1 &&
+              scopeOverlay.sprites[0].textureStem == kScopeOverlayStem,
+          "scope overlay uses scope STX stem");
+    optics.setScope(false);
+    optics.applyToSnapshot(snap);
+    check(snap.reticleMode == ReticleMode::Default && !snap.binocTarget.active,
+          "disabling scope resets snapshot reticleMode and binocTarget");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -1623,6 +1723,7 @@ int main(int argc, char** argv) {
         testSoundRuntimeAndWindConstants();
         testSoundEmittersAndDiagnostics();
         testHudScreensAndDialogs();
+        testHudOptics();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

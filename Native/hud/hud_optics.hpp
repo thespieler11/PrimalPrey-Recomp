@@ -1,0 +1,133 @@
+#pragma once
+
+#include "hud/hud_layout.hpp"
+#include "hud/hud_screens.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace pp::hud {
+
+// Authentic STX overlay stems verified in verify-1215/stx:
+//   0174-binoculars.stx -> "binoculars"
+//   0179-scope.stx      -> "scope"
+inline constexpr const char* kBinocularsOverlayStem = "binoculars";
+inline constexpr const char* kScopeOverlayStem = "scope";
+
+// Disassembly-grounded SDEBinoc float/double constants from PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) floats_and_tables.txt:
+// - 0x005C19C8 (f32 10240.0) xref 0x0043BB4D SDEBinoc::vtable[4] (vt=0x005C1974)
+// - 0x005C0FBC (f32 10.0)    xref 0x0045F1DB SDEBinoc::vtable[6] (vt=0x005C1974)
+// - 0x005C1A20 (f32 0.85)    xref 0x0043C987 SDEBinoc::vtable[0] (vt=0x005C1974)
+// - 0x005C1A28 (f64 0.7)     xref 0x0043C933 SDEBinoc::vtable[0] (vt=0x005C1974)
+// - 0x005C1A30 (f64 2.0)     xref 0x0043C917 SDEBinoc::vtable[0] (vt=0x005C1974)
+// - 0x005C0EE8 (f32 1.0)     xref 0x0043BF0E SDEBinoc::vtable[8] (vt=0x005C1974)
+inline constexpr float kBinocMaxRangeMeters = 10240.0f;
+inline constexpr float kBinocZoomStepRef = 10.0f;
+inline constexpr float kBinocOverlayAlphaScale = 0.85f;
+inline constexpr double kBinocContrastScale = 0.7;
+inline constexpr double kBinocDefaultZoom = 2.0;
+inline constexpr float kBinocUnitScale = 1.0f;
+
+// Optics modes grounded in PrimalPrey.exe strings_gameplay.txt:
+// - "Binoculars"        (0x005F1698, .?AVSDEBinoc@@       0x005F1688)
+// - "NightVisionBinocs" (0x005F1F80, .?AVSDENightVision@@ 0x005F1F68)
+// - "Scope"             (0x005F40EC, "crosshair_scope"    0x005F1B74)
+enum class OpticsMode {
+    None = 0,
+    Binoculars,
+    NightVisionBinocs,
+    Scope,
+};
+
+const char* opticsModeName(OpticsMode mode) noexcept;
+
+struct OpticsOverlayLayout {
+    OpticsMode mode = OpticsMode::None;
+    HudRect anchorRect{};
+    std::vector<HudSpriteCommand> sprites;
+    std::vector<HudTextCommand> texts;
+};
+
+// Headless optics controller coordinating binoculars, night-vision binoculars,
+// and weapon scopes along with console commands from PrimalPrey.exe:
+// - "setbinoc"      (0x005F1DA8)
+// - "setscope"      (0x005F1DC8)
+// - "setscopefov"   (0x005F1D9C)
+// - "usebinoculars" (0x005EF608)
+// - "usescope"      (0x005F39CC)
+// - "cl_scopeindex" (0x005EEE38)
+// - "binoculardino" (0x005EEAA0)
+class OpticsState {
+public:
+    OpticsState() noexcept = default;
+
+    void setBaseFovDeg(float fovDeg) noexcept;
+    void setBinoc(bool enabled, bool nightVision = false) noexcept;
+    void setScope(bool enabled, int scopeIndex = 0) noexcept;
+    void setScopeFovDeg(float fovDeg) noexcept;
+    void setScopeIndex(int scopeIndex) noexcept;
+    void clearOptics() noexcept;
+
+    void setTargetTelemetry(bool hasTarget,
+                            std::string dinoName,
+                            float distanceMeters,
+                            float bearingDeg);
+
+    // Parses and applies optics console commands:
+    //   "setbinoc 0|1 [nightvision]", "setscope 0|1 [index]",
+    //   "setscopefov <deg>", "usebinoculars [0|1]",
+    //   "usescope [0|1]", "cl_scopeindex <index>".
+    // Returns true if recognized and applied.
+    bool executeConsoleCommand(std::string_view command);
+
+    OpticsMode mode() const noexcept { return mode_; }
+    bool isBinocActive() const noexcept {
+        return mode_ == OpticsMode::Binoculars || mode_ == OpticsMode::NightVisionBinocs;
+    }
+    bool isNightVisionActive() const noexcept {
+        return mode_ == OpticsMode::NightVisionBinocs;
+    }
+    bool isScopeActive() const noexcept { return mode_ == OpticsMode::Scope; }
+    bool showsWeapon() const noexcept {
+        return crosshairShowsWeapon(isBinocActive(), isScopeActive());
+    }
+
+    int scopeIndex() const noexcept { return scopeIndex_; }
+    float baseFovDeg() const noexcept { return baseFovDeg_; }
+    float scopeFovDeg() const noexcept { return scopeFovDeg_; }
+    float effectiveFovDeg() const noexcept;
+    float effectiveZoomFactor() const noexcept;
+    ReticleMode activeReticleMode() const noexcept;
+
+    bool hasTarget() const noexcept { return hasTarget_; }
+    const std::string& targetDinoName() const noexcept { return targetDinoName_; }
+    float targetDistanceMeters() const noexcept { return targetDistanceMeters_; }
+    float targetBearingDeg() const noexcept { return targetBearingDeg_; }
+
+    // Synchronize screens.scr layout slots (binocinfo hi/low-res and hudweapon).
+    void syncScreenState(HudScreenState& screens, float viewportW) const;
+
+    // Populate HudSnapshot reticleMode and binocTarget fields from current optics state.
+    void applyToSnapshot(HudSnapshot& snapshot) const;
+
+    // Build deterministic overlay sprite + telemetry text commands.
+    // Exact overlay UV framing and text offsets are provisional pending
+    // full SDEBinoc::vtable draw-path extraction.
+    OpticsOverlayLayout buildOverlayLayout(float viewportW,
+                                           float viewportH,
+                                           const BitmapFontMetrics& font = {}) const;
+
+private:
+    OpticsMode mode_ = OpticsMode::None;
+    int scopeIndex_ = 0;
+    float baseFovDeg_ = 65.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity
+    float scopeFovDeg_ = 32.5f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    bool hasTarget_ = false;
+    std::string targetDinoName_;
+    float targetDistanceMeters_ = 0.0f;
+    float targetBearingDeg_ = 0.0f;
+};
+
+} // namespace pp::hud

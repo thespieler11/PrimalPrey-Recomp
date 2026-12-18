@@ -275,6 +275,31 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Filtered CTest `2111` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.14s).
 - Full CTest `2112` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.53 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
 
+## Implemented (Turn 14)
+
+### 1. Optics Overlay & Console State (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Added `pp::hud::OpticsMode` (`None`, `Binoculars`, `NightVisionBinocs`, `Scope`), `opticsModeName()`, and `pp::hud::OpticsState` grounded in `PrimalPrey.exe` `strings_gameplay.txt` and `floats_and_tables.txt`:
+  - `kBinocMaxRangeMeters = 10240.0f` (`0x005C19C8`, xref `0x0043BB4D` `SDEBinoc::vtable[4]`).
+  - `kBinocZoomStepRef = 10.0f` (`0x005C0FBC`, xref `0x0045F1DB` `SDEBinoc::vtable[6]`).
+  - `kBinocOverlayAlphaScale = 0.85f` (`0x005C1A20`, xref `0x0043C987` `SDEBinoc::vtable[0]`).
+  - `kBinocContrastScale = 0.7` (`0x005C1A28`, xref `0x0043C933` `SDEBinoc::vtable[0]`).
+  - `kBinocDefaultZoom = 2.0` (`0x005C1A30`, xref `0x0043C917` `SDEBinoc::vtable[0]`).
+  - `kBinocUnitScale = 1.0f` (`0x005C0EE8`, xref `0x0043BF0E` `SDEBinoc::vtable[8]`).
+  - STX overlay stems `"binoculars"` (`0174-binoculars.stx`) and `"scope"` (`0179-scope.stx`).
+  - Console command parsing (`executeConsoleCommand`) for `setbinoc` (`0x005F1DA8`), `setscope` (`0x005F1DC8`), `setscopefov` (`0x005F1D9C`), `usebinoculars` (`0x005EF608`), `usescope` (`0x005F39CC`), and `cl_scopeindex` (`0x005EEE38`).
+- Added `syncScreenState(HudScreenState&, viewportW)` coordinating `binocinfo` hi/low-res selection and `HudWeapon` hiding via `crosshairShowsWeapon()`.
+- Added `applyToSnapshot(HudSnapshot&)` and `buildOverlayLayout(viewportW, viewportH, font)` emitting `binoculars`/`scope` overlay sprites (green Multiply tint for `NightVisionBinocs`) and zoom/target/range/bearing telemetry anchored to `binocInfo`. Default FOV values (`65.0f`/`32.5f`) and line spacing marked `// PLACEHOLDER: pending PrimalPrey.exe parity`.
+- Registered `hud/hud_optics.cpp` in `PreyAudioHudTests` in `Native/CMakeLists.txt`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testHudOptics()` to `audio_hud_synthetic` verifying `SDEBinoc` constants, `setbinoc`/`nightvision`/`usebinoculars`, `syncScreenState` hi/low-res + `HudWeapon` hiding, `NightVisionBinocs` overlay & telemetry lines, `cl_scopeindex`, `setscope`, `setscopefov` clamping, `applyToSnapshot`, and `scope` overlay stem.
+- Added `"binoculars"` and `"scope"` to the required STX stem corpus check in `audio_hud_corpus`.
+
+### 3. Verification (Turn 14)
+- Build `2120` (`Run-AudioHud.ps1 -Action build -Num 2120`): `PreyAudioWasapiSmoke.exe` and `PreyAudioHudTests.exe` (Release x64) built cleanly in `3.85s` with 0 errors and 0 warnings.
+- Filtered CTest `2121` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.18 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
+- Full CTest `2122` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.10 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5.
+
 ## Open / Next Steps
 1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
 2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
