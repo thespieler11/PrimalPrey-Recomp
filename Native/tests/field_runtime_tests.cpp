@@ -2962,6 +2962,31 @@ OBJECT TestDino:Dinosaur
                    st2.audioCues[0].pitchScale <= 1.2f + 1e-4f);
     }
 
+    // 27. SDECrosshair vtable[2]/[14], SDWStasis vtable[1], SDinosaur vtable[36] stat keys,
+    //     and SPlayer::vtable[27] type-3 effect timer field on FieldPlayerState.
+    {
+        FR_REQUIRE(pp::kStasisDataOffset88Flag == 1u);
+        FR_REQUIRE(pp::kCrosshairDefaultRange == -1.0f);
+        FR_REQUIRE(pp::kCrosshairRangeUpdateIntervalMs == 250u);
+        FR_REQUIRE(pp::kCrosshairRangeRayDistance == 1024.0f);
+        FR_REQUIRE(pp::shouldShowWeaponViewmodel(false, false));
+        FR_REQUIRE(!pp::shouldShowWeaponViewmodel(true, false));
+        FR_REQUIRE(!pp::shouldShowWeaponViewmodel(false, true));
+        FR_REQUIRE(!pp::shouldShowWeaponViewmodel(true, true));
+
+        FR_REQUIRE(std::string(pp::kDinosaurStatKeyAge) == "Age");
+        FR_REQUIRE(std::string(pp::kDinosaurStatKeyHitPoints) == "HitPoints");
+        FR_REQUIRE(std::string(pp::kDinosaurStatKeyTranqPoints) == "TranqPoints");
+        FR_REQUIRE(std::string(pp::kDinosaurStatKeyShrinkPct) == "ShrinkPct");
+        FR_REQUIRE(std::string(pp::kDinosaurStatKeyStunDelayTime) == "StunDelayTime");
+        FR_REQUIRE(std::string(pp::kDinosaurStatKeyFoamPoints) == "FoamPoints");
+
+        pp::FieldPlayerState ps{};
+        FR_REQUIRE(ps.type3EffectTimerRemainingSeconds == 0.0f);
+        FR_REQUIRE(pp::kPlayerType3EffectTimerSeconds == 30.0f);
+        FR_REQUIRE(pp::scalePlayerDamageFromExe(400.0f, 3u, 2000.0f) == 200.0f);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

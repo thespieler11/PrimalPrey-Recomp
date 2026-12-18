@@ -69,6 +69,14 @@ enum class WildlifeGunKind : std::uint8_t {
 
 inline constexpr std::size_t kWildlifeGunKindCount = 11u;
 
+// PrimalPrey.exe SDinosaur::vtable[36] (0x00449BA1, vt=0x005C1EA4) stat/SSS keys:
+inline constexpr const char* kDinosaurStatKeyAge = "Age";
+inline constexpr const char* kDinosaurStatKeyHitPoints = "HitPoints";
+inline constexpr const char* kDinosaurStatKeyTranqPoints = "TranqPoints";
+inline constexpr const char* kDinosaurStatKeyShrinkPct = "ShrinkPct";
+inline constexpr const char* kDinosaurStatKeyStunDelayTime = "StunDelayTime";
+inline constexpr const char* kDinosaurStatKeyFoamPoints = "FoamPoints";
+
 struct WildlifeWeaponEmotionMods {
     float fear = 0.0f;
     float anger = 0.0f;

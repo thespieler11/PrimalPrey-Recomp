@@ -49,12 +49,24 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //       beam visibility [([this+0x194])+0x14] = 1 iff [this+0x80] == 2 && ([this+0x188] & 1) != 0.
 //   - SDWTranqR::vtable[1] (0x0046689D, vt=0x005C24A0):
 //       0x004668EA writes 0xC0800000 (-4.0f) to [([this+0xe0])+0x3c].
+//   - SDWStasis::vtable[1] (0x004663D6, vt=0x005C23F8):
+//       0x004663FD writes 1 to [([this+0x18c])+0x88] after base init succeeds.
+//   - SDECrosshair::vtable[2] (0x00441116, vt=0x005C1B30):
+//       "showweapon" returns 0 when binocActive ([this+0xb4]) == 1 or scopeActive ([this+0xb0]) == 1, else 1.
+//       "setscopefov" stores atoi(arg) at [this+0xc8]; "setbinoc" sets [this+0xb4] = (arg == "yes").
+//   - SDECrosshair::vtable[14] (0x004413AD, vt=0x005C1B30):
+//       default range = -1.0f (0x0044143D), update interval = 250 ms (0x00441449, 0xfa),
+//       rangefinder ray distance = 1024.0f (0x004414EB, 0x44800000).
 inline constexpr const char* kWeaponSoundGroup = "Weapon";
 inline constexpr const char* kRailgunLoopSoundName = "ws-railgun-loop";
 inline constexpr std::int16_t kWeaponStateActive = 2;
 inline constexpr std::int16_t kWeaponStateZoomBlocked3 = 3;
 inline constexpr std::int16_t kWeaponStateZoomBlocked4 = 4;
 inline constexpr float kTranqRifleDataOffset3C = -4.0f;
+inline constexpr std::uint32_t kStasisDataOffset88Flag = 1u;
+inline constexpr float kCrosshairDefaultRange = -1.0f;
+inline constexpr std::uint32_t kCrosshairRangeUpdateIntervalMs = 250u;
+inline constexpr float kCrosshairRangeRayDistance = 1024.0f;
 
 inline constexpr bool canWeaponKeepZoom(std::int16_t weaponState) noexcept {
     return weaponState != kWeaponStateZoomBlocked3 && weaponState != kWeaponStateZoomBlocked4;
@@ -63,6 +75,10 @@ inline constexpr bool canWeaponKeepZoom(std::int16_t weaponState) noexcept {
 inline constexpr bool shouldShowShrinkBeam(std::int16_t weaponState,
                                            std::uint32_t weaponFlags) noexcept {
     return weaponState == kWeaponStateActive && (weaponFlags & 1u) != 0u;
+}
+
+inline constexpr bool shouldShowWeaponViewmodel(bool binocActive, bool scopeActive) noexcept {
+    return !binocActive && !scopeActive;
 }
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell weapon tuning defaults (fire rate, mag/reserve, reload, aim/zoom, range, damage).

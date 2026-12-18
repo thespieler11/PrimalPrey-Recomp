@@ -1,5 +1,19 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SDECrosshair` vtable[2]/[14], `SDWStasis` vtable[1], `SDinosaur` vtable[36] stat keys, `SPlayer` type-3 timer)
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `SDECrosshair::vtable[2]` (`0x00441116`, `vt=0x005C1B30`) helper `shouldShowWeaponViewmodel(binocActive, scopeActive)`, `SDECrosshair::vtable[14]` (`0x004413AD`, `vt=0x005C1B30`) constants (`kCrosshairDefaultRange = -1.0f`, `kCrosshairRangeUpdateIntervalMs = 250u`, `kCrosshairRangeRayDistance = 1024.0f`), and `SDWStasis::vtable[1]` (`0x004663D6`, `vt=0x005C23F8`) flag constant (`kStasisDataOffset88Flag = 1u`).
+  - `Native/core/field_session.hpp`: added `FieldPlayerState::type3EffectTimerRemainingSeconds` (reset in `reset()`, ticked down in `step()`), and added `std::uint32_t damageType = 0u` to `applyPlayerChargeContactDamage` so `damageType == 3u` halves damage and sets `type3EffectTimerRemainingSeconds = kPlayerType3EffectTimerSeconds` (`30.0f`).
+  - `Native/core/wildlife.hpp`: added `SDinosaur::vtable[36]` (`0x00449BA1`, `vt=0x005C1EA4`) stat/SSS key constants (`kDinosaurStatKeyAge`, `HitPoints`, `TranqPoints`, `ShrinkPct`, `StunDelayTime`, `FoamPoints`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 27 verifying the new constants, `shouldShowWeaponViewmodel`, stat key strings, and `type3EffectTimerRemainingSeconds` default/scaling.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDECrosshair::vtable[2]` (`0x00441116`): `"showweapon"` returns `0` if `[this+0xb4] == 1 || [this+0xb0] == 1`, else `1`; `"setscopefov"` stores `atoi(arg)` at `[this+0xc8]`; `"setbinoc"` sets `[this+0xb4] = (arg == "yes")`.
+  - `SDECrosshair::vtable[14]` (`0x004413AD`): default range `-1.0f` (`0xbf800000`), interval `250 ms` (`0xfa`), ray distance `1024.0f` (`0x44800000`).
+  - `SDWStasis::vtable[1]` (`0x004663D6`): writes `1` to `[([this+0x18c])+0x88]` after base init succeeds.
+  - `SDinosaur::vtable[36]` (`0x00449BA1`): loads `"Age"`, `"HitPoints"`, `"TranqPoints"`, `"ShrinkPct"`, `"StunDelayTime"`, `"FoamPoints"`.
+  - `SPlayer::vtable[27]` (`0x004B6070..0x004B6093`): `damageType == 3` halves damage and sets `[this+0x248] = 30.0f` (`0x41f00000`).
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SPlayer::vtable[26]` collision bitmasks & `"screens.scr:outofbounds"` into `ground_walk`/`zone_walk`)
 - **Wired:**
   - `Native/core/ground_walk.hpp`: moved `SPlayer::vtable[26]` (`0x004B6AED`, `vt=0x005C43A0`) collision flag constants (`kPlayerCollideTree = 0x01u`, `kPlayerCollideTreePixel = 0x02u`, `kPlayerCollideStaticActor = 0x10u`, `kPlayerCollideActor = 0x20u`, `kPlayerCollideTerrain = 0x100u`, `kPlayerCollideWater = 0x400u`, `kPlayerOutOfBoundsMessageDurationMs = 5000u`, `kPlayerOutOfBoundsMessageKey = "screens.scr:outofbounds"`) here so all walk/session headers share one definition, and added pure helpers `playerCollisionMaskFromGroundReject(GroundRejectReason)` and `shouldTriggerOutOfBoundsMessage(collisionFlags, terrainOutOfBoundsFlag, messageAlreadyShowing)`.

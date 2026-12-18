@@ -229,6 +229,7 @@ struct FieldPlayerState {
     std::uint32_t hurtState = 4u;            // SPlayer::vtable[37]: 4 (>50%), 5 (>25%), 6 (<=25%)
     bool coverScentActive = false;
     float damageCooldownRemainingSeconds = 0.0f;
+    float type3EffectTimerRemainingSeconds = 0.0f; // SPlayer::vtable[27] (0x004B6093): 30.0f on damageType == 3
     float noiseLevel = 0.0f;
     float visibility = 1.0f;
     std::uint64_t chargeHitsTaken = 0u;
@@ -441,6 +442,7 @@ public:
         player_.hurtState = playerHurtStateFromHealth(player_.health, player_.maxHealth);
         player_.downed = false;
         player_.damageCooldownRemainingSeconds = 0.0f;
+        player_.type3EffectTimerRemainingSeconds = 0.0f;
 
         animals_.clear();
         animals_.reserve(initialAnimals_.size());
@@ -668,6 +670,13 @@ public:
                 static_cast<double>(clampedDt);
             player_.damageCooldownRemainingSeconds =
                 nextCd > 0.0 ? dfs::safeNarrowF(nextCd) : 0.0f;
+        }
+        if (player_.type3EffectTimerRemainingSeconds > 0.0f && clampedDt > 0.0f) {
+            const double nextType3 =
+                static_cast<double>(player_.type3EffectTimerRemainingSeconds) -
+                static_cast<double>(clampedDt);
+            player_.type3EffectTimerRemainingSeconds =
+                nextType3 > 0.0 ? dfs::safeNarrowF(nextType3) : 0.0f;
         }
 
         const Point prevFootPos = player_.footPosition;
@@ -975,7 +984,9 @@ private:
         return kInvalidActorId;
     }
 
-    void applyPlayerChargeContactDamage(FieldSessionStepResult& result, float speciesAttackDamage = 0.0f) {
+    void applyPlayerChargeContactDamage(FieldSessionStepResult& result,
+                                        float speciesAttackDamage = 0.0f,
+                                        std::uint32_t damageType = 0u) {
         namespace dfs = detail::field_session;
         if (config_.player.invulnerable || player_.maxHealth <= 0.0f) {
             return;
@@ -989,12 +1000,17 @@ private:
             if (spDmg > 0.0) {
                 dmg = config_.player.useExeDamageScale
                           ? static_cast<double>(
-                                scalePlayerDamageFromExe(static_cast<float>(spDmg), 0u, player_.maxHealth))
-                          : spDmg;
+                                scalePlayerDamageFromExe(static_cast<float>(spDmg), damageType, player_.maxHealth))
+                          : (damageType == 3u ? spDmg / static_cast<double>(kPlayerType3DamageDivisor) : spDmg);
             }
+        } else if (damageType == 3u) {
+            dmg /= static_cast<double>(kPlayerType3DamageDivisor);
         }
         if (dmg <= 0.0) {
             return;
+        }
+        if (damageType == 3u) {
+            player_.type3EffectTimerRemainingSeconds = kPlayerType3EffectTimerSeconds;
         }
 
         const double prevHp = static_cast<double>(player_.health);
