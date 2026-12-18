@@ -20,6 +20,7 @@
 #include "core/camera.hpp"
 #include "core/scene.hpp"
 #include "renderer/d3d11.hpp"
+#include "renderer/fly_window.hpp"
 #define PP_EXTERNAL_IMAGES_CPU_ONLY 1
 #include "renderer/placed_models.hpp"
 #include "../renderer/terrain_tint.hpp"
@@ -10662,6 +10663,316 @@ void testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw(WarpHarness& harness) {
     }
 }
 
+void testFlyFrameCleanupRealD3D11Lifetime(WarpHarness& harness) {
+    using pp::detail::FlyComRef;
+    using pp::detail::FlyFrameCleanup;
+
+    ID3D11Device* const device = harness.device();
+    ID3D11DeviceContext* const context = harness.context();
+    BR_REQUIRE(device != nullptr && context != nullptr);
+
+    // Arbitrary test-only GUID for D3D11 SetPrivateDataInterface lifetime tracking.
+    static constexpr GUID kLifetimeGuid{
+        0x7c4b2f91u, 0x3a6du, 0x4e8bu, {0x92u, 0x54u, 0x18u, 0x6fu, 0xd0u, 0x41u, 0xb3u, 0x2au}};
+
+    class ComLifetimeSentinel final : public IUnknown {
+    public:
+        ComLifetimeSentinel() noexcept = default;
+        ComLifetimeSentinel(const ComLifetimeSentinel&) = delete;
+        ComLifetimeSentinel& operator=(const ComLifetimeSentinel&) = delete;
+
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override {
+            if (!ppvObject) {
+                return E_POINTER;
+            }
+            if (IsEqualGUID(riid, __uuidof(IUnknown)) != 0) {
+                *ppvObject = static_cast<IUnknown*>(this);
+                AddRef();
+                return S_OK;
+            }
+            *ppvObject = nullptr;
+            return E_NOINTERFACE;
+        }
+
+        ULONG STDMETHODCALLTYPE AddRef() override {
+            ++addRefCalls_;
+            return ++refCount_;
+        }
+
+        ULONG STDMETHODCALLTYPE Release() override {
+            ++releaseCalls_;
+            if (refCount_ == 0u) {
+                return 0u;
+            }
+            return --refCount_;
+        }
+
+        bool heldByD3D11() const noexcept { return addRefCalls_ > 0u && refCount_ > 1u; }
+        bool releasedByD3D11() const noexcept {
+            return addRefCalls_ > 0u && releaseCalls_ == addRefCalls_ && refCount_ == 1u;
+        }
+
+    private:
+        ULONG refCount_ = 1u; // Stack owner holds baseline ref 1; never `delete this`.
+        std::size_t addRefCalls_ = 0u;
+        std::size_t releaseCalls_ = 0u;
+    };
+
+    auto queryComRefCount = [](IUnknown* obj) noexcept -> ULONG {
+        if (!obj) {
+            return 0u;
+        }
+        obj->AddRef();
+        return obj->Release();
+    };
+
+    auto requireOmBound = [&](ID3D11RenderTargetView* expectedRtv,
+                              ID3D11DepthStencilView* expectedDsv) {
+        std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rawRtvs{};
+        ID3D11DepthStencilView* rawDsv = nullptr;
+        context->OMGetRenderTargets(
+            static_cast<UINT>(rawRtvs.size()), rawRtvs.data(), &rawDsv);
+        std::array<ComRef<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs;
+        for (std::size_t i = 0u; i < rawRtvs.size(); ++i) {
+            *rtvs[i].put() = rawRtvs[i];
+        }
+        ComRef<ID3D11DepthStencilView> dsv;
+        *dsv.put() = rawDsv;
+
+        BR_REQUIRE(rtvs[0].get() == expectedRtv);
+        for (std::size_t i = 1u; i < rtvs.size(); ++i) {
+            BR_REQUIRE(!rtvs[i]);
+        }
+        BR_REQUIRE(dsv.get() == expectedDsv);
+    };
+
+    struct ScopedContextCleanup {
+        ID3D11DeviceContext* ctx = nullptr;
+        ~ScopedContextCleanup() noexcept {
+            if (ctx) {
+                ctx->OMSetRenderTargets(0u, nullptr, nullptr);
+                ctx->Flush();
+            }
+        }
+    };
+
+    struct SimulatedFlyFrameError {};
+    struct FlyCleanupCase {
+        bool clearFlushFlag;
+        bool invalidateFrame;
+        bool throwInScope;
+        bool dropDsvBeforeExit;
+    };
+
+    constexpr FlyCleanupCase kCases[] = {
+        // 1. Normal exit (default flushContext == true): unbinds RTV+DSV, releases refs, flushes.
+        {false, false, false, true},
+        // 2. Normal exit (flushContext == false, valid frame): unbinds live RTV+DSV, releases refs.
+        {true, false, false, false},
+        // 3. Normal exit (flushContext == false, invalidated frame): validity forces Flush().
+        {true, true, false, true},
+        // 4. Exception exit (DSV dropped while bound): unwind unbinds, flushes, destroys resources.
+        {false, false, true, true},
+        // 5. Exception exit (live DSV kept): proves OMGetRenderTargets DSV unbind + RTV destruction.
+        {false, false, true, false},
+    };
+
+    context->OMSetRenderTargets(0u, nullptr, nullptr);
+    context->Flush();
+    requireOmBound(nullptr, nullptr);
+
+    D3D11_TEXTURE2D_DESC colorDesc{};
+    colorDesc.Width = 16u;
+    colorDesc.Height = 16u;
+    colorDesc.MipLevels = 1u;
+    colorDesc.ArraySize = 1u;
+    colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    colorDesc.SampleDesc.Count = 1u;
+    colorDesc.Usage = D3D11_USAGE_DEFAULT;
+    colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+
+    D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+    rtvDesc.Format = colorDesc.Format;
+    rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+
+    D3D11_TEXTURE2D_DESC depthDesc{};
+    depthDesc.Width = 16u;
+    depthDesc.Height = 16u;
+    depthDesc.MipLevels = 1u;
+    depthDesc.ArraySize = 1u;
+    depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    depthDesc.SampleDesc.Count = 1u;
+    depthDesc.Usage = D3D11_USAGE_DEFAULT;
+    depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+    dsvDesc.Format = depthDesc.Format;
+    dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+
+    for (const FlyCleanupCase& tc : kCases) {
+        // Declare sentinels first and context cleanup second so even a failing assertion unwinds
+        // all COM refs and flushes D3D11 before any stack sentinel is destroyed.
+        ComLifetimeSentinel colorTexSentinel;
+        ComLifetimeSentinel rtvSentinel;
+        ComLifetimeSentinel depthTexSentinel;
+        ComLifetimeSentinel dsvSentinel;
+        ComLifetimeSentinel swapStandInSentinel;
+        ScopedContextCleanup unwindGuard{context};
+
+        ComRef<ID3D11Texture2D> colorTex;
+        BR_REQUIRE_HR(device->CreateTexture2D(&colorDesc, nullptr, colorTex.put()),
+                      "CreateTexture2D(FlyFrameCleanup color)");
+        BR_REQUIRE_HR(colorTex->SetPrivateDataInterface(kLifetimeGuid, &colorTexSentinel),
+                      "SetPrivateDataInterface(FlyFrameCleanup colorTex)");
+
+        FlyComRef<ID3D11RenderTargetView> frameRtv;
+        BR_REQUIRE_HR(device->CreateRenderTargetView(colorTex.get(), &rtvDesc, frameRtv.put()),
+                      "CreateRenderTargetView(FlyFrameCleanup)");
+        BR_REQUIRE_HR(frameRtv->SetPrivateDataInterface(kLifetimeGuid, &rtvSentinel),
+                      "SetPrivateDataInterface(FlyFrameCleanup rtv)");
+
+        ComRef<ID3D11Texture2D> depthTex;
+        BR_REQUIRE_HR(device->CreateTexture2D(&depthDesc, nullptr, depthTex.put()),
+                      "CreateTexture2D(FlyFrameCleanup depth)");
+        BR_REQUIRE_HR(depthTex->SetPrivateDataInterface(kLifetimeGuid, &depthTexSentinel),
+                      "SetPrivateDataInterface(FlyFrameCleanup depthTex)");
+
+        ComRef<ID3D11DepthStencilView> dsv;
+        BR_REQUIRE_HR(device->CreateDepthStencilView(depthTex.get(), &dsvDesc, dsv.put()),
+                      "CreateDepthStencilView(FlyFrameCleanup)");
+        BR_REQUIRE_HR(dsv->SetPrivateDataInterface(kLifetimeGuid, &dsvSentinel),
+                      "SetPrivateDataInterface(FlyFrameCleanup dsv)");
+
+        // Real offscreen D3D11 texture as SwapChainRef stand-in (no windows, no swapchain).
+        ComRef<ID3D11Texture2D> ownerSwapStandIn;
+        BR_REQUIRE_HR(device->CreateTexture2D(&colorDesc, nullptr, ownerSwapStandIn.put()),
+                      "CreateTexture2D(FlyFrameCleanup swapStandIn)");
+        BR_REQUIRE_HR(
+            ownerSwapStandIn->SetPrivateDataInterface(kLifetimeGuid, &swapStandInSentinel),
+            "SetPrivateDataInterface(FlyFrameCleanup swapStandIn)");
+        FlyComRef<ID3D11Texture2D> frameSwapStandIn =
+            FlyComRef<ID3D11Texture2D>::acquire(ownerSwapStandIn.get());
+
+        // Drop local backing-texture refs so only frameRtv and dsv keep them alive.
+        colorTex.reset();
+        depthTex.reset();
+        BR_REQUIRE(colorTexSentinel.heldByD3D11());
+        BR_REQUIRE(rtvSentinel.heldByD3D11());
+        BR_REQUIRE(depthTexSentinel.heldByD3D11());
+        BR_REQUIRE(dsvSentinel.heldByD3D11());
+        BR_REQUIRE(swapStandInSentinel.heldByD3D11());
+        BR_REQUIRE(queryComRefCount(frameRtv.get()) == 1u);
+        BR_REQUIRE(queryComRefCount(dsv.get()) == 1u);
+        BR_REQUIRE(queryComRefCount(ownerSwapStandIn.get()) == 2u);
+
+        const ULONG baselineContextRefs = queryComRefCount(context);
+        BR_REQUIRE(baselineContextRefs >= 1u);
+        FlyComRef<ID3D11DeviceContext> frameContext =
+            FlyComRef<ID3D11DeviceContext>::acquire(context);
+        BR_REQUIRE(queryComRefCount(context) == baselineContextRefs + 1u);
+
+        bool frameValid = true;
+        bool allHeldDuringCheck = false;
+        std::size_t validChecks = 0u;
+        bool caught = false;
+        auto isFrameStillValid = [&]() noexcept -> bool {
+            ++validChecks;
+            allHeldDuringCheck = static_cast<bool>(frameContext) &&
+                                 static_cast<bool>(frameSwapStandIn) &&
+                                 static_cast<bool>(frameRtv);
+            return frameValid && allHeldDuringCheck;
+        };
+
+        try {
+            FlyFrameCleanup cleanup{
+                frameContext, frameSwapStandIn, frameRtv, isFrameStillValid};
+            static_assert(std::is_nothrow_destructible_v<decltype(cleanup)>,
+                          "FlyFrameCleanup must be nothrow-destructible");
+            BR_REQUIRE(cleanup.flushContext);
+
+            ID3D11RenderTargetView* rawRtv = frameRtv.get();
+            frameContext->OMSetRenderTargets(1u, &rawRtv, dsv.get());
+            frameContext->ClearRenderTargetView(rawRtv, kClearColor.data());
+            frameContext->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+            requireOmBound(rawRtv, dsv.get());
+
+            if (tc.dropDsvBeforeExit) {
+                // Dropping the sole external DSV ref and flushing while still bound proves
+                // OM binding alone keeps dsv + depthTex alive until FlyFrameCleanup unbinds.
+                dsv.reset();
+                context->Flush();
+                BR_REQUIRE(dsvSentinel.heldByD3D11());
+                BR_REQUIRE(depthTexSentinel.heldByD3D11());
+                BR_REQUIRE(rtvSentinel.heldByD3D11());
+                BR_REQUIRE(colorTexSentinel.heldByD3D11());
+                BR_REQUIRE(swapStandInSentinel.heldByD3D11());
+            }
+
+            if (tc.clearFlushFlag) {
+                cleanup.flushContext = false;
+            }
+            if (tc.invalidateFrame) {
+                frameValid = false;
+            }
+            if (tc.throwInScope) {
+                throw SimulatedFlyFrameError{};
+            }
+        } catch (const SimulatedFlyFrameError&) {
+            caught = true;
+        }
+
+        BR_REQUIRE(caught == tc.throwInScope);
+        const std::size_t expectedValidChecks = tc.clearFlushFlag ? 1u : 0u;
+        BR_REQUIRE(validChecks == expectedValidChecks);
+        BR_REQUIRE(expectedValidChecks == 0u || allHeldDuringCheck);
+
+        // Local frame COM handles are all released and context/swapStandIn refcounts restored.
+        BR_REQUIRE(!frameContext && !frameSwapStandIn && !frameRtv);
+        BR_REQUIRE(queryComRefCount(context) == baselineContextRefs);
+        BR_REQUIRE(queryComRefCount(ownerSwapStandIn.get()) == 1u);
+
+        // Both OM RTV slots and OM DSV slot are unbound on the real D3D11 context.
+        requireOmBound(nullptr, nullptr);
+
+        const bool cleanupFlushed = !tc.clearFlushFlag || tc.invalidateFrame;
+        if (cleanupFlushed) {
+            // Without any extra test-side Flush(), FlyFrameCleanup itself unbound OM, released
+            // frameRtv, and flushed deferred destruction of RTV + backing color texture.
+            BR_REQUIRE(rtvSentinel.releasedByD3D11());
+            BR_REQUIRE(colorTexSentinel.releasedByD3D11());
+            if (tc.dropDsvBeforeExit) {
+                // Proves OM DSV unbind + Flush destroyed DSV + backing depth texture.
+                BR_REQUIRE(dsvSentinel.releasedByD3D11());
+                BR_REQUIRE(depthTexSentinel.releasedByD3D11());
+            } else {
+                BR_REQUIRE(queryComRefCount(dsv.get()) == 1u);
+                BR_REQUIRE(dsvSentinel.heldByD3D11());
+                BR_REQUIRE(depthTexSentinel.heldByD3D11());
+                dsv.reset();
+                context->Flush();
+                BR_REQUIRE(dsvSentinel.releasedByD3D11());
+                BR_REQUIRE(depthTexSentinel.releasedByD3D11());
+            }
+        } else {
+            // Steady-state normal exit intentionally skips Flush(); verify live DSV stayed
+            // solely test-owned, then release and flush to confirm zero leaked references.
+            BR_REQUIRE(queryComRefCount(dsv.get()) == 1u);
+            BR_REQUIRE(dsvSentinel.heldByD3D11());
+            BR_REQUIRE(depthTexSentinel.heldByD3D11());
+            dsv.reset();
+            context->Flush();
+            BR_REQUIRE(rtvSentinel.releasedByD3D11());
+            BR_REQUIRE(colorTexSentinel.releasedByD3D11());
+            BR_REQUIRE(dsvSentinel.releasedByD3D11());
+            BR_REQUIRE(depthTexSentinel.releasedByD3D11());
+        }
+
+        ownerSwapStandIn.reset();
+        context->Flush();
+        BR_REQUIRE(swapStandInSentinel.releasedByD3D11());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -10731,6 +11042,7 @@ int main() {
          &testInheritedD3D11PredicationIgnoredOnProductionDraws},
         {"testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw",
          &testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw},
+        {"testFlyFrameCleanupRealD3D11Lifetime", &testFlyFrameCleanupRealD3D11Lifetime},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
