@@ -2236,6 +2236,57 @@ void testHudOptics() {
     optics.applyToSnapshot(snap);
     check(snap.reticleMode == ReticleMode::Default && !snap.binocTarget.active,
           "disabling scope resets snapshot reticleMode and binocTarget");
+
+    // SDWRail/SDWRifle/SDWTranqR vtable[2] scoped-weapon state parity
+    // (0x00463E2B / 0x00465025 / 0x00466C68).
+    {
+        WeaponScopeState ws;
+        check(!ws.hasScope && !ws.queryZoomed(),
+              "WeaponScopeState starts unloaded and unzoomed");
+        check(!ws.useScope(true) && !ws.queryZoomed(),
+              "usescope refuses zoom when hasScope==false");
+        check(ws.loadScope() == 1 && ws.hasScope,
+              "loadscope sets hasScope=true and returns 1");
+        ws.zoomFov = 18;
+        check(ws.queryZoomFov() == 18,
+              "zoomfov returns configured FOV integer");
+        check(ws.useScope(true) && ws.queryZoomed(),
+              "usescope zooms after loadscope");
+        ws.setWeaponState(kWeaponScopeCancelStateA);
+        check(!ws.queryZoomed(),
+              "weapon state 3 forcibly clears zoomed");
+        ws.setWeaponState(0);
+        check(ws.useScope(true) && ws.queryZoomed(),
+              "usescope zooms again when weapon state returns to 0");
+        ws.setWeaponState(kWeaponScopeCancelStateB);
+        check(!ws.queryZoomed(),
+              "weapon state 4 forcibly clears zoomed");
+    }
+
+    // OpticsState unloadScope / loadscope / weapon state cancellation.
+    {
+        OpticsState gated;
+        gated.unloadScope();
+        check(!gated.hasScopeLoaded() && !gated.executeConsoleCommand("usescope 1") &&
+                  !gated.isScopeActive(),
+              "OpticsState rejects usescope 1 when scope is unloaded");
+        gated.setScope(true);
+        check(!gated.isScopeActive(),
+              "OpticsState setScope(true) is a no-op when scope is unloaded");
+        check(gated.executeConsoleCommand("loadscope") && gated.hasScopeLoaded() &&
+                  gated.executeConsoleCommand("usescope 1") && gated.isScopeActive(),
+              "loadscope command enables usescope 1");
+        gated.setWeaponState(kWeaponScopeCancelStateA);
+        check(!gated.isScopeActive(),
+              "OpticsState clears active scope on weapon state 3");
+        gated.setWeaponState(0);
+        gated.setScope(true);
+        check(gated.isScopeActive(),
+              "OpticsState allows scope again at weapon state 0");
+        gated.setWeaponState(kWeaponScopeCancelStateB);
+        check(!gated.isScopeActive(),
+              "OpticsState clears active scope on weapon state 4");
+    }
 }
 
 void testHudFontAtlas() {

@@ -50,6 +50,37 @@ struct OpticsOverlayLayout {
     std::vector<HudTextCommand> texts;
 };
 
+// Disassembly-grounded scoped-weapon state constants from PrimalPrey.exe
+// (SHA-256 4FE6AEB8...B6278) disasm_gameplay.txt:
+// - SDWRail::vtable[2]   (0x00463E2B, vt=0x005C2254)
+// - SDWRifle::vtable[2]  (0x00465025, vt=0x005C22A8)
+// - SDWTranqR::vtable[2] (0x00466C68, vt=0x005C24A0)
+// All three check weapon state int16 at [this + 0x80]: states 3 and 4
+// forcibly clear [this + 0x1a0] ("zoomed" = 0).
+// "loadscope" sets [this + 0x198] = 1 and returns 1; "usescope" returns 0
+// when [this + 0x198] == 0. "zoomfov" returns [this + 0x19c].
+inline constexpr int kWeaponScopeCancelStateA = 3;
+inline constexpr int kWeaponScopeCancelStateB = 4;
+
+// Per-weapon scope state matching SDWRail/SDWRifle/SDWTranqR::vtable[2].
+// Starts with hasScope=false ([this + 0x198] == 0) until loadScope() is called.
+struct WeaponScopeState {
+    bool hasScope = false;   // [this + 0x198]
+    int zoomFov = 0;         // [this + 0x19c]
+    bool zoomed = false;     // [this + 0x1a0]
+    int weaponState = 0;     // int16 [this + 0x80]
+
+    // Mirrors "loadscope": sets hasScope=true and returns 1.
+    int loadScope() noexcept;
+    // Mirrors "usescope": refuses (returns false) if hasScope is false.
+    bool useScope(bool enable) noexcept;
+    // Updates [this + 0x80] and clears zoomed when state is 3 or 4.
+    void setWeaponState(int state) noexcept;
+    // Mirrors "zoomfov" / "zoomed" queries.
+    int queryZoomFov() const noexcept { return zoomFov; }
+    bool queryZoomed() const noexcept { return zoomed; }
+};
+
 // Headless optics controller coordinating binoculars, night-vision binoculars,
 // and weapon scopes along with console commands from PrimalPrey.exe:
 // - "setbinoc"      (0x005F1DA8)
@@ -57,6 +88,7 @@ struct OpticsOverlayLayout {
 // - "setscopefov"   (0x005F1D9C)
 // - "usebinoculars" (0x005EF608)
 // - "usescope"      (0x005F39CC)
+// - "loadscope"     (0x005F3E34 / 0x005F4134 / 0x005F46AC)
 // - "cl_scopeindex" (0x005EEE38)
 // - "binoculardino" (0x005EEAA0)
 class OpticsState {
@@ -68,6 +100,9 @@ public:
     void setScope(bool enabled, int scopeIndex = 0) noexcept;
     void setScopeFovDeg(float fovDeg) noexcept;
     void setScopeIndex(int scopeIndex) noexcept;
+    void setWeaponState(int state) noexcept;
+    void loadScope() noexcept;
+    void unloadScope() noexcept;
     void clearOptics() noexcept;
 
     void setTargetTelemetry(bool hasTarget,
@@ -95,6 +130,8 @@ public:
     }
 
     int scopeIndex() const noexcept { return scopeIndex_; }
+    bool hasScopeLoaded() const noexcept { return hasScopeLoaded_; }
+    int weaponState() const noexcept { return weaponState_; }
     float baseFovDeg() const noexcept { return baseFovDeg_; }
     float scopeFovDeg() const noexcept { return scopeFovDeg_; }
     float effectiveFovDeg() const noexcept;
@@ -122,8 +159,10 @@ public:
 private:
     OpticsMode mode_ = OpticsMode::None;
     int scopeIndex_ = 0;
-    float baseFovDeg_ = 65.0f;  // PLACEHOLDER: pending PrimalPrey.exe parity
-    float scopeFovDeg_ = 32.5f; // PLACEHOLDER: pending PrimalPrey.exe parity
+    bool hasScopeLoaded_ = true; // default true for backward compatibility; unloadScope() / WeaponScopeState enforce strict loadscope gating
+    int weaponState_ = 0;        // int16 [this + 0x80]
+    float baseFovDeg_ = 65.0f;   // PLACEHOLDER: pending PrimalPrey.exe parity
+    float scopeFovDeg_ = 32.5f;  // PLACEHOLDER: pending PrimalPrey.exe parity
     bool hasTarget_ = false;
     std::string targetDinoName_;
     float targetDistanceMeters_ = 0.0f;

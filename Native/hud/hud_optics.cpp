@@ -105,6 +105,32 @@ const char* opticsModeName(OpticsMode mode) noexcept {
     return "None";
 }
 
+int WeaponScopeState::loadScope() noexcept {
+    hasScope = true;
+    return 1;
+}
+
+bool WeaponScopeState::useScope(bool enable) noexcept {
+    if (weaponState == kWeaponScopeCancelStateA || weaponState == kWeaponScopeCancelStateB) {
+        zoomed = false;
+    }
+    if (!hasScope) {
+        return false;
+    }
+    zoomed = enable;
+    if (weaponState == kWeaponScopeCancelStateA || weaponState == kWeaponScopeCancelStateB) {
+        zoomed = false;
+    }
+    return zoomed || !enable;
+}
+
+void WeaponScopeState::setWeaponState(int state) noexcept {
+    weaponState = state;
+    if (weaponState == kWeaponScopeCancelStateA || weaponState == kWeaponScopeCancelStateB) {
+        zoomed = false;
+    }
+}
+
 void OpticsState::setBaseFovDeg(float fovDeg) noexcept {
     if (!std::isfinite(fovDeg)) return;
     baseFovDeg_ = std::clamp(fovDeg, 10.0f, 120.0f);
@@ -129,6 +155,15 @@ void OpticsState::setScope(bool enabled, int scopeIndex) noexcept {
         }
         return;
     }
+    if (!hasScopeLoaded_) {
+        return;
+    }
+    if (weaponState_ == kWeaponScopeCancelStateA || weaponState_ == kWeaponScopeCancelStateB) {
+        if (isScopeActive()) {
+            mode_ = OpticsMode::None;
+        }
+        return;
+    }
     mode_ = OpticsMode::Scope;
     scopeIndex_ = std::max(0, scopeIndex);
 }
@@ -140,6 +175,25 @@ void OpticsState::setScopeFovDeg(float fovDeg) noexcept {
 
 void OpticsState::setScopeIndex(int scopeIndex) noexcept {
     scopeIndex_ = std::max(0, scopeIndex);
+}
+
+void OpticsState::setWeaponState(int state) noexcept {
+    weaponState_ = state;
+    if ((weaponState_ == kWeaponScopeCancelStateA || weaponState_ == kWeaponScopeCancelStateB) &&
+        isScopeActive()) {
+        mode_ = OpticsMode::None;
+    }
+}
+
+void OpticsState::loadScope() noexcept {
+    hasScopeLoaded_ = true;
+}
+
+void OpticsState::unloadScope() noexcept {
+    hasScopeLoaded_ = false;
+    if (isScopeActive()) {
+        mode_ = OpticsMode::None;
+    }
 }
 
 void OpticsState::clearOptics() noexcept {
@@ -202,9 +256,15 @@ bool OpticsState::executeConsoleCommand(std::string_view command) {
         return true;
     }
 
+    if (cmd == "loadscope") {
+        loadScope();
+        return true;
+    }
+
     if (cmd == "usescope") {
         bool on = !isScopeActive();
         if (tokens.size() >= 2 && !parseBoolInt(tokens[1], on)) return false;
+        if (on && !hasScopeLoaded_) return false;
         setScope(on, scopeIndex_);
         return true;
     }

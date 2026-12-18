@@ -669,3 +669,23 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2260` (`Run-AudioHud.ps1 -Action build -Num 2260`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `9.96s` with 0 errors and 0 warnings (`Exit=0`).
 - Filtered CTest `2261` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.24s).
 - Full CTest `2262` (no filter, 82 tests): `82/82` passed (`100%`, `21.31 sec`, `Exit=0`).
+
+## Implemented (Turn 33)
+
+### 1. Scoped-Weapon State Parity (`Native/hud/hud_optics.hpp`, `Native/hud/hud_optics.cpp`)
+- Grounded in `PrimalPrey.exe` (SHA-256 `4FE6AEB8...B6278`) `disasm_gameplay.txt`:
+  - `SDWRail::vtable[2]` (`0x00463E2B`, `vt=0x005C2254`)
+  - `SDWRifle::vtable[2]` (`0x00465025`, `vt=0x005C22A8`)
+  - `SDWTranqR::vtable[2]` (`0x00466C68`, `vt=0x005C24A0`)
+- Added `kWeaponScopeCancelStateA = 3` and `kWeaponScopeCancelStateB = 4` matching the `int16 [this + 0x80]` checks that forcibly clear `[this + 0x1a0]` (`zoomed = 0`).
+- Added `WeaponScopeState` (`hasScope` `[this + 0x198]` defaulting to `false`, `zoomFov` `[this + 0x19c]`, `zoomed` `[this + 0x1a0]`, `weaponState` `[this + 0x80]`) with `loadScope()`, `useScope()`, `setWeaponState()`, `queryZoomFov()`, and `queryZoomed()`.
+- Extended `OpticsState` with `loadScope()`, `unloadScope()`, `hasScopeLoaded()`, `setWeaponState()`, `weaponState()`, scope-loaded gating in `setScope()` / `usescope`, weapon-state `3`/`4` cancellation, and `"loadscope"` console command support (keeping `hasScopeLoaded_ = true` by default for backward compatibility with existing tests/callers).
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudOptics()` with `WeaponScopeState` assertions covering default unloaded state, `usescope` refusal before `loadscope`, `loadscope` returning `1`, `zoomfov` query, and forced unzoom on weapon states `3` and `4`.
+- Added `OpticsState` assertions verifying `unloadScope()` gating on `setScope(true)` / `usescope 1`, re-enabling via `loadscope`, and clearing active scope on weapon states `3` and `4`.
+
+## Verification (Turn 33)
+- Build `2263` (`Run-AudioHud.ps1 -Action build -Num 2263`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.86s` with 0 errors and 0 warnings (`Exit=0`).
+- Filtered CTest `2264` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2265` (no filter, 82 tests): `82/82` passed (`100%`, `20.52 sec`, `Exit=0`).
