@@ -1525,6 +1525,144 @@ void testStoreTraceAndScreenEdgeCases() {
     pp::require(hasZeroPrize, "zero-prize hunt prints Prize money: 0");
 }
 
+void testHunterDirectTracingAndSettingsRoundTrip() {
+    using namespace pp::profile;
+    using namespace pp::ui;
+
+    ScopedTempDir tmp("hunter_trace_settings");
+    const auto root = SandboxRoot::fromPath(tmp.dir);
+    SandboxProfileStore store(root);
+
+    const std::string missionsText =
+        "object Mission\n{\n}\n"
+        "object Mission11:Mission\n{\n"
+        "  set name \"Starter\"\n"
+        "  set mapname \"cretaceous11.zon\"\n"
+        "  set trigger1 \"Gastonia 200 dontCare 1 1 13 0 0 0 0 1 0\"\n"
+        "}\n";
+    const auto catalog = CareerCatalog::build(
+        pp::parseMissionScript(missionsText),
+        pp::parseProjectileScript(""),
+        pp::parseEquipmentScript(""));
+
+    MenuController ctrl(store, catalog);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    auto countTrace = [&](std::string_view actionId, std::string_view payload, bool ok) {
+        std::size_t count = 0;
+        for (const auto& e : trace.entries()) {
+            if (e.actionId == actionId && e.payload == payload && e.ok == ok) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    // 1) Direct-call hunter lifecycle tracing (failure + success paths).
+    pp::require(!ctrl.createHunter("").ok, "direct createHunter empty fails");
+    pp::require(!ctrl.createHunter("../bad").ok, "direct createHunter traversal fails");
+    pp::require(ctrl.createHunter("Alpha", true).ok, "direct createHunter Alpha succeeds");
+    pp::require(!ctrl.selectHunter("").ok, "direct selectHunter empty fails");
+    pp::require(!ctrl.selectHunter("Missing").ok, "direct selectHunter missing fails");
+    pp::require(ctrl.selectHunter("Alpha").ok, "direct selectHunter Alpha succeeds");
+    pp::require(!ctrl.requestDeleteHunter("../bad").ok, "direct requestDeleteHunter traversal fails");
+    pp::require(ctrl.requestDeleteHunter("Alpha").ok, "direct requestDeleteHunter Alpha succeeds");
+    ctrl.cancelDeleteHunter();
+    pp::require(!ctrl.confirmDeleteHunter().ok, "direct confirmDeleteHunter without pending fails");
+    pp::require(ctrl.requestDeleteHunter("").ok, "direct requestDeleteHunter active profile succeeds");
+    pp::require(ctrl.confirmDeleteHunter().ok, "direct confirmDeleteHunter Alpha succeeds");
+    pp::require(!ctrl.selectContract("NoMission").ok, "direct selectContract missing fails");
+    ctrl.resetFilters();
+
+    pp::require(countTrace("create", "", false) == 1u, "trace empty create failure");
+    pp::require(countTrace("create", "../bad", false) == 1u, "trace traversal create failure");
+    pp::require(countTrace("create", "Alpha", true) == 1u, "trace Alpha create success");
+    pp::require(countTrace("select_profile", "", false) == 1u, "trace empty select failure");
+    pp::require(countTrace("select_profile", "Missing", false) == 1u, "trace missing select failure");
+    pp::require(countTrace("select_profile", "Alpha", true) == 1u, "trace Alpha select success");
+    pp::require(countTrace("delete", "../bad", false) == 1u, "trace traversal delete failure");
+    pp::require(countTrace("delete", "Alpha", true) == 2u, "trace Alpha delete requests (explicit + active)");
+    pp::require(countTrace("cancel_delete", "", true) == 1u, "trace cancel_delete");
+    pp::require(countTrace("confirm_delete", "", false) == 1u, "trace confirm_delete failure");
+    pp::require(countTrace("confirm_delete", "Alpha", true) == 1u, "trace confirm_delete success");
+    pp::require(countTrace("select_contract", "NoMission", false) == 1u, "trace select_contract failure");
+    pp::require(countTrace("reset_filters", "", true) == 1u, "trace reset_filters");
+
+    // 2) Verify dispatchAction delegates without double-recording trace entries.
+    trace.clear();
+    pp::require(ctrl.dispatchAction("profiles").ok, "dispatch profiles");
+    pp::require(ctrl.dispatchAction("create", "Beta").ok, "dispatch create Beta");
+    pp::require(countTrace("create", "Beta", true) == 1u, "dispatch create records exactly once");
+    pp::require(ctrl.dispatchAction("continue").ok, "dispatch continue to contracts");
+    pp::require(ctrl.dispatchAction("select_contract", "Mission11").ok, "dispatch select_contract");
+    pp::require(countTrace("select_contract", "Mission11", true) == 1u,
+                "dispatch select_contract records exactly once");
+    pp::require(ctrl.dispatchAction("back").ok, "back to main menu");
+    pp::require(ctrl.dispatchAction("profiles").ok, "back to profiles");
+    pp::require(ctrl.dispatchAction("delete", "Beta").ok, "dispatch delete Beta");
+    pp::require(countTrace("delete", "Beta", true) == 1u, "dispatch delete records exactly once");
+    pp::require(ctrl.dispatchAction("cancel_delete").ok, "dispatch cancel_delete");
+    pp::require(countTrace("cancel_delete", "", true) == 1u, "dispatch cancel_delete records exactly once");
+    pp::require(ctrl.dispatchAction("delete", "Beta").ok, "dispatch delete Beta again");
+    pp::require(ctrl.dispatchAction("confirm_delete").ok, "dispatch confirm_delete");
+    pp::require(countTrace("confirm_delete", "Beta", true) == 1u,
+                "dispatch confirm_delete records exactly once");
+
+    // 3) buildSettingsView round-trip with empty last_hunter and extreme integer cvars.
+    SettingsSnapshot edge;
+    edge.lastHunter = "";
+    edge.hudEnabled = false;
+    edge.ammoStringEnabled = false;
+    edge.hudDepth = -42;
+    edge.showWindEnabled = false;
+    edge.scopeIndex = 99;
+    edge.fov = 140;
+    edge.autoReloadEnabled = false;
+    ctrl.saveSettings(edge);
+    pp::require(countTrace("save_settings", "", true) == 1u, "trace save_settings");
+
+    const SettingsSnapshot loaded = ctrl.loadSettings();
+    pp::require(loaded.lastHunter.empty(), "empty last_hunter round-trips");
+    pp::require(!loaded.hudEnabled && !loaded.ammoStringEnabled &&
+                    !loaded.showWindEnabled && !loaded.autoReloadEnabled,
+                "disabled boolean cvars round-trip");
+    pp::require(loaded.hudDepth == -42 && loaded.scopeIndex == 99 && loaded.fov == 140,
+                "extreme integer cvars round-trip");
+
+    const auto vmEmpty = buildSettingsView(loaded);
+    pp::require(vmEmpty.screenKey == "settings" && vmEmpty.summaryLines.empty(),
+                "buildSettingsView omits Last hunter summary when empty");
+    pp::require(vmEmpty.findRow("cl_huddepth") != nullptr &&
+                    vmEmpty.findRow("cl_huddepth")->value == "-42",
+                "cl_huddepth row formats negative value");
+    pp::require(vmEmpty.findRow("cl_scopeindex") != nullptr &&
+                    vmEmpty.findRow("cl_scopeindex")->value == "99",
+                "cl_scopeindex row formats high value");
+    pp::require(vmEmpty.findRow("cl_fov") != nullptr &&
+                    vmEmpty.findRow("cl_fov")->value == "140",
+                "cl_fov row formats extreme value");
+    pp::require(vmEmpty.findRow("cl_hud") != nullptr &&
+                    vmEmpty.findRow("cl_hud")->value == "Off",
+                "cl_hud row shows Off");
+    pp::require(vmEmpty.findRow("game_autoreload") != nullptr &&
+                    vmEmpty.findRow("game_autoreload")->value == "Off",
+                "game_autoreload row shows Off");
+
+    // Non-empty last_hunter adds summary line.
+    SettingsSnapshot named = loaded;
+    named.lastHunter = "EdgeConfigHunter";
+    named.fov = 45;
+    ctrl.saveSettings(named);
+    const auto vmNamed = buildSettingsView(ctrl.loadSettings());
+    pp::require(vmNamed.summaryLines.size() == 1u &&
+                    vmNamed.summaryLines[0] == "Last hunter: EdgeConfigHunter",
+                "buildSettingsView includes Last hunter summary when set");
+    pp::require(vmNamed.findRow("cl_fov") != nullptr &&
+                    vmNamed.findRow("cl_fov")->value == "45",
+                "cl_fov updates to 45");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1562,6 +1700,7 @@ int main(int argc, char** argv) {
         testFlowTraceAndResetFilters();
         testTrophyTieAndInfoCardFormatting();
         testStoreTraceAndScreenEdgeCases();
+        testHunterDirectTracingAndSettingsRoundTrip();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

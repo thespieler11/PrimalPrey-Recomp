@@ -70,6 +70,8 @@ public:
         trophySpeciesFilter_.clear();
         dinopediaDietFilter_.reset();
         lastStatus_ = "Cleared filters";
+        recordTrace(flow_.currentScreen(), flow_.currentScreen(), "reset_filters", {}, true,
+                    lastStatus_);
     }
 
     ScreenFlowTrace* flowTrace() const noexcept { return flowTrace_; }
@@ -99,13 +101,18 @@ public:
     }
 
     TransitionResult createHunter(std::string_view hunterName, bool selectAndSave = true) {
+        const ScreenId cur = flow_.currentScreen();
         if (hunterName.empty()) {
-            return TransitionResult::fail("hunter name must not be empty");
+            const auto res = TransitionResult::fail("hunter name must not be empty");
+            recordTrace(cur, cur, "create", hunterName, false, res.error);
+            return res;
         }
         try {
             profile::SandboxRoot::validateComponent(hunterName);
         } catch (const std::exception& ex) {
-            return TransitionResult::fail(ex.what());
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, cur, "create", hunterName, false, res.error);
+            return res;
         }
 
         HunterProfileState state;
@@ -117,25 +124,35 @@ public:
             if (res.ok) {
                 lastStatus_ = "Created hunter " + std::string(hunterName);
             }
+            recordTrace(cur, flow_.currentScreen(), "create", hunterName, res.ok,
+                        res.ok ? lastStatus_ : res.error);
             return res;
         }
         profile::saveProfileState(store_, state, false);
         lastStatus_ = "Created hunter " + std::string(hunterName);
+        recordTrace(cur, flow_.currentScreen(), "create", hunterName, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult selectHunter(std::string_view hunterName) {
+        const ScreenId cur = flow_.currentScreen();
         if (hunterName.empty()) {
-            return TransitionResult::fail("hunter name must not be empty");
+            const auto res = TransitionResult::fail("hunter name must not be empty");
+            recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
+            return res;
         }
         try {
             profile::SandboxRoot::validateComponent(hunterName);
         } catch (const std::exception& ex) {
-            return TransitionResult::fail(ex.what());
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
+            return res;
         }
         auto loaded = profile::loadProfileState(store_, hunterName);
         if (!loaded.has_value()) {
-            return TransitionResult::fail("profile not found: " + std::string(hunterName));
+            const auto res = TransitionResult::fail("profile not found: " + std::string(hunterName));
+            recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
+            return res;
         }
         profile::GameConfig cfg = store_.loadConfig();
         cfg.setLastHunter(hunterName);
@@ -145,42 +162,58 @@ public:
         if (res.ok) {
             lastStatus_ = "Selected hunter " + std::string(hunterName);
         }
+        recordTrace(cur, flow_.currentScreen(), "select_profile", hunterName, res.ok,
+                    res.ok ? lastStatus_ : res.error);
         return res;
     }
 
     // Two-step delete confirmation mirroring screens.scr:confirmdeletehunter (0x005F1200).
     TransitionResult requestDeleteHunter(std::string_view hunterName) {
-        if (hunterName.empty()) {
+        const ScreenId cur = flow_.currentScreen();
+        std::string_view effectiveName = hunterName;
+        if (effectiveName.empty()) {
             if (!flow_.activeProfile().has_value()) {
-                return TransitionResult::fail("no hunter selected to delete");
+                const auto res = TransitionResult::fail("no hunter selected to delete");
+                recordTrace(cur, cur, "delete", hunterName, false, res.error);
+                return res;
             }
-            hunterName = flow_.activeProfile()->name;
+            effectiveName = flow_.activeProfile()->name;
         }
         try {
-            profile::SandboxRoot::validateComponent(hunterName);
+            profile::SandboxRoot::validateComponent(effectiveName);
         } catch (const std::exception& ex) {
-            return TransitionResult::fail(ex.what());
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, cur, "delete", effectiveName, false, res.error);
+            return res;
         }
-        pendingDeleteHunter_ = std::string(hunterName);
+        pendingDeleteHunter_ = std::string(effectiveName);
         lastStatus_ = "Confirm delete hunter: " + *pendingDeleteHunter_;
+        recordTrace(cur, cur, "delete", *pendingDeleteHunter_, true, lastStatus_);
         return TransitionResult::success();
     }
 
     void cancelDeleteHunter() noexcept {
+        const ScreenId cur = flow_.currentScreen();
         pendingDeleteHunter_.reset();
         lastStatus_ = "Cancelled delete hunter";
+        recordTrace(cur, cur, "cancel_delete", {}, true, lastStatus_);
     }
 
     TransitionResult confirmDeleteHunter() {
+        const ScreenId cur = flow_.currentScreen();
         if (!pendingDeleteHunter_.has_value()) {
-            return TransitionResult::fail("no delete confirmation pending");
+            const auto res = TransitionResult::fail("no delete confirmation pending");
+            recordTrace(cur, cur, "confirm_delete", {}, false, res.error);
+            return res;
         }
         const std::string target = *pendingDeleteHunter_;
         pendingDeleteHunter_.reset();
 
         const bool removed = store_.deleteProfile(target);
         if (!removed) {
-            return TransitionResult::fail("profile not found to delete: " + target);
+            const auto res = TransitionResult::fail("profile not found to delete: " + target);
+            recordTrace(cur, cur, "confirm_delete", target, false, res.error);
+            return res;
         }
 
         if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == target) {
@@ -192,14 +225,18 @@ public:
             store_.saveConfig(cfg);
         }
         lastStatus_ = "Deleted hunter " + target;
+        recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, true, lastStatus_);
         return TransitionResult::success();
     }
 
     TransitionResult selectContract(std::string_view contractObjectName) {
+        const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.selectContract(catalog_, contractObjectName, enforceEpisodeGate_);
         if (res.ok) {
             lastStatus_ = "Selected contract " + std::string(contractObjectName);
         }
+        recordTrace(cur, flow_.currentScreen(), "select_contract", contractObjectName, res.ok,
+                    res.ok ? lastStatus_ : res.error);
         return res;
     }
 
@@ -284,6 +321,8 @@ public:
         profile::applySettingsSnapshot(cfg, settings);
         store_.saveConfig(cfg);
         lastStatus_ = "Saved settings";
+        recordTrace(flow_.currentScreen(), flow_.currentScreen(), "save_settings",
+                    settings.lastHunter, true, lastStatus_);
     }
 
     // Dispatch a ScreenAction id emitted by the current ScreenViewModel.
@@ -297,23 +336,23 @@ public:
         };
 
         if (actionId == "create" && cur == ScreenId::ProfileSelect) {
-            return finish(createHunter(payload, true));
+            return createHunter(payload, true);
         }
         if (actionId == "select_profile" && cur == ScreenId::ProfileSelect) {
-            return finish(selectHunter(payload));
+            return selectHunter(payload);
         }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
-            return finish(requestDeleteHunter(payload));
+            return requestDeleteHunter(payload);
         }
         if (actionId == "confirm_delete") {
-            return finish(confirmDeleteHunter());
+            return confirmDeleteHunter();
         }
         if (actionId == "cancel_delete") {
             cancelDeleteHunter();
-            return finish(TransitionResult::success());
+            return TransitionResult::success();
         }
         if (actionId == "select_contract" && cur == ScreenId::ContractSelect) {
-            return finish(selectContract(payload));
+            return selectContract(payload);
         }
         if (actionId == "briefing" && (cur == ScreenId::ContractSelect || cur == ScreenId::LoadoutStore)) {
             return finish(flow_.enterHuntBriefing());
