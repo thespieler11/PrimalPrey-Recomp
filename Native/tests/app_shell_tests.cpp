@@ -5,8 +5,10 @@
 #include "app/field_session_bridge.hpp"
 #include "app/frame_limiter.hpp"
 #include "app/headless_shell_runner.hpp"
+#include "app/loading_coordinator.hpp"
 #include "app/menu_nav.hpp"
 #include "app/pause_snapshot.hpp"
+#include "app/settings_menu_model.hpp"
 #include "app/shell_cli_args.hpp"
 #include "app/shell_controller.hpp"
 #include "app/shell_host_entry.hpp"
@@ -494,6 +496,70 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(scen.finalState == AppState::TrophySummary);
         CHECK(scen.samplePaceDecision.active);
         CHECK(!scen.diagnosticsSummary.empty());
+
+        // End-to-end host entry + LoadingCoordinator + ShellController corpus cycle:
+        //   MainMenu/ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary -> Exiting.
+        const std::string sssPathStr = missionsPath.string();
+        const std::string contractIdStr = realContract.selection.contractId;
+        const char* argvCorpus[] = {
+            "host",
+            "--sss", sssPathStr.c_str(),
+            "--contract", contractIdStr.c_str(),
+            "--width", "1920",
+            "--height", "1080",
+            "--refresh", "144",
+            "--no-vsync",
+            "--fps-cap", "144",
+            "--fov", "70",
+        };
+
+        ShellHostSession host{};
+        const auto startRes = initializeShellHost(
+            host, static_cast<int>(sizeof(argvCorpus) / sizeof(argvCorpus[0])), argvCorpus);
+        CHECK(startRes.ok && !startRes.exitEarly);
+        CHECK(startRes.loadedCatalog);
+        CHECK(startRes.selectedInitialContract);
+        CHECK(host.controller.shell().router().state() == AppState::ContractBriefing);
+        CHECK(host.controller.briefingCard().contractId == contractIdStr);
+
+        CHECK(host.controller.activateMenuItemId("start_hunt"));
+        CHECK(host.controller.shell().router().state() == AppState::Loading);
+
+        LoadingCoordinator loader;
+        CHECK(loader.begin(host.controller));
+        CHECK(loader.advanceStage(host.controller)); // CatalogAssets
+        CHECK(loader.advanceStage(host.controller)); // SessionEntities
+        CHECK(loader.advanceStage(host.controller)); // Finalize
+        CHECK(loader.advanceStage(host.controller)); // Completed -> LiveHunt
+        CHECK(loader.isCompleted());
+        CHECK(host.controller.shell().router().state() == AppState::LiveHunt);
+
+        RawFrameInput idleIn{};
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        for (int i = 0; i < 4; ++i) {
+            host.controller.advanceFrame(1.0 / 120.0, idleIn, noop);
+        }
+
+        CHECK(host.controller.shell().router().requestPause() == TransitionResult::Ok);
+        host.controller.syncAfterExternalTransition();
+        CHECK(host.controller.shell().router().state() == AppState::PauseMenu);
+        CHECK(host.controller.pauseSnapshot().contractId == contractIdStr);
+
+        CHECK(host.controller.activateMenuItemId("resume"));
+        CHECK(host.controller.shell().router().state() == AppState::LiveHunt);
+
+        pp::HuntSummary hs{};
+        hs.missionId = contractIdStr;
+        hs.missionName = realContract.selection.title;
+        hs.status = pp::MissionStatus::Succeeded;
+        hs.earnedReward = card.payDollars;
+        CHECK(host.controller.shell().router().completeHunt(hs) == TransitionResult::Ok);
+        host.controller.syncAfterExternalTransition();
+        CHECK(host.controller.shell().router().state() == AppState::TrophySummary);
+        CHECK(host.controller.trophyCard().succeeded());
+
+        CHECK(shutdownShellHost(host, false));
+        CHECK(host.controller.shell().router().isExiting());
     }
 }
 
@@ -1790,6 +1856,128 @@ void testPauseSnapshotControllerAndHostEntry() {
     std::filesystem::remove_all(tmpDir, ec);
 }
 
+void testSettingsMenuModelAndLoadingCoordinator() {
+    using namespace pp::app;
+
+    // 1. SettingsMenuModel: dirty tracking, display/sensitivity/binding edits, apply/revert/reset.
+    AppShell shell;
+    SettingsMenuModel model(shell);
+    CHECK(!model.isDirty());
+    CHECK(model.actionRows().size() == kAppActionCount);
+
+    const float defaultYaw = shell.controls().settings().mouseYawDegPerCount;
+    const float defaultFov = shell.display().verticalFovDegrees;
+
+    model.setDisplayMode(DisplayMode::Windowed);
+    model.setResolution(1920, 1080);
+    model.setRefreshHz(240);
+    model.setVsync(false);
+    model.setVerticalFovDegrees(78.0f);
+    model.setMouseSensitivity(0.11f, 0.09f);
+    model.setScopeZoomSensitivityMultiplier(0.35f);
+    model.setInvertMouseY(true);
+    model.setToggleCrouch(true);
+    model.setToggleSprint(true);
+    model.setAutoReload(false);
+    CHECK(model.rebindKey(AppAction::Reload, AppKey::F, false));
+    CHECK(model.rebindPad(AppAction::Crouch, AppPadBtn::R3));
+    CHECK(model.isDirty());
+
+    // Live shell is unchanged until apply().
+    CHECK(shell.display().width != 1920 || shell.display().refreshHz != 240);
+    CHECK(!shell.controls().settings().invertMouseY);
+
+    // Revert restores committed snapshot and clears dirty flag.
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(approxEq(model.working().display.verticalFovDegrees, defaultFov, 1e-4));
+    CHECK(approxEq(model.working().sensitivity.mouseYawDegPerCount, defaultYaw, 1e-4));
+
+    // Re-edit and apply into shell.
+    model.cycleDisplayMode(1);
+    model.setResolution(2560, 1440);
+    model.setRefreshHz(144);
+    model.setVsync(false);
+    model.setVerticalFovDegrees(74.0f);
+    model.setMouseSensitivity(0.14f, 0.12f);
+    model.setInvertMouseY(true);
+    model.setAutoReload(false);
+    CHECK(model.rebindKey(AppAction::ToggleRadar, AppKey::Tab, false));
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(shell.display().width == 2560 && shell.display().height == 1440);
+    CHECK(shell.display().refreshHz == 144 && !shell.display().vsync);
+    CHECK(approxEq(shell.display().verticalFovDegrees, 74.0f, 1e-3));
+    CHECK(approxEq(shell.controls().settings().mouseYawDegPerCount, 0.14f, 1e-4));
+    CHECK(shell.controls().settings().invertMouseY);
+    CHECK(!shell.controls().settings().autoReload);
+    CHECK(shell.controls().bindings().get(AppAction::ToggleRadar).primaryKey == AppKey::Tab);
+
+    // Applying again with no edits returns false.
+    CHECK(!model.apply(shell));
+
+    // Reset working to factory defaults marks dirty until apply().
+    model.resetWorkingToDefaults();
+    CHECK(model.isDirty());
+    CHECK(model.apply(shell));
+    CHECK(!model.isDirty());
+    CHECK(!shell.controls().settings().invertMouseY);
+    CHECK(shell.controls().settings().autoReload);
+    CHECK(approxEq(shell.display().verticalFovDegrees, defaultFov, 1e-3));
+
+    // 2. LoadingCoordinator: staged progress, failure recovery, and completion transition.
+    ShellController ctrl;
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "load_m1";
+    entry.selection.title = "Loader Test";
+    entry.selection.zoneFile = "cretaceous13.zon";
+    ctrl.setCatalog({entry});
+    CHECK(ctrl.selectCatalogContractById("load_m1"));
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+
+    LoadingCoordinator loader;
+    CHECK(!loader.begin(ctrl)); // not in Loading state yet
+
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(ctrl.shell().router().state() == AppState::Loading);
+    CHECK(loader.begin(ctrl));
+    CHECK(loader.isActive());
+    CHECK(loader.stage() == LoadStage::ZoneGeometry);
+    CHECK(approxEq(ctrl.shell().router().loadProgress(), 0.0f, 1e-4));
+
+    CHECK(loader.setStageProgress(ctrl, LoadStage::ZoneGeometry, 0.5f, "Reading heightfield"));
+    CHECK(approxEq(loader.progress(), 0.20f, 1e-4));
+    CHECK(approxEq(ctrl.shell().router().loadProgress(), 0.20f, 1e-4));
+
+    // Simulate failure -> returns to ContractBriefing with error surfaced.
+    CHECK(loader.fail(ctrl, "Missing zone texture"));
+    CHECK(loader.isFailed());
+    CHECK(!loader.isActive());
+    CHECK(loader.error() == "Missing zone texture");
+    CHECK(ctrl.shell().router().state() == AppState::ContractBriefing);
+    CHECK(ctrl.shell().router().lastError() == "Missing zone texture");
+
+    // Retry and complete all stages deterministically.
+    CHECK(ctrl.activateMenuItemId("start_hunt"));
+    CHECK(loader.begin(ctrl));
+    CHECK(loader.advanceStage(ctrl)); // CatalogAssets (0.40)
+    CHECK(loader.stage() == LoadStage::CatalogAssets);
+    CHECK(approxEq(loader.progress(), 0.40f, 1e-4));
+    CHECK(loader.advanceStage(ctrl)); // SessionEntities (0.70)
+    CHECK(loader.stage() == LoadStage::SessionEntities);
+    CHECK(approxEq(loader.progress(), 0.70f, 1e-4));
+    CHECK(loader.advanceStage(ctrl)); // Finalize (0.90)
+    CHECK(loader.stage() == LoadStage::Finalize);
+    CHECK(approxEq(loader.progress(), 0.90f, 1e-4));
+    CHECK(loader.advanceStage(ctrl)); // Completed -> LiveHunt (1.00)
+    CHECK(loader.isCompleted());
+    CHECK(!loader.isActive());
+    CHECK(approxEq(loader.progress(), 1.0f, 1e-4));
+    CHECK(ctrl.shell().router().state() == AppState::LiveHunt);
+    CHECK(ctrl.shell().router().loadProgress() == 1.0f);
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -1812,6 +2000,7 @@ int main(int argc, char** argv) {
             testBriefingCardFrameLimiterAndHeadlessRunner();
             testMenuNavTrophyCardAndCliArgs();
             testPauseSnapshotControllerAndHostEntry();
+            testSettingsMenuModelAndLoadingCoordinator();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
