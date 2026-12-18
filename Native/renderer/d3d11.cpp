@@ -31,6 +31,328 @@ bool belongsToDevice(Child* child, ID3D11Device* expectedDevice) noexcept {
     return owner.get() == expectedDevice;
 }
 
+bool sameComObject(IUnknown* a, IUnknown* b) noexcept {
+    if (!a || !b) {
+        return false;
+    }
+    if (a == b) {
+        return true;
+    }
+    ComRef<IUnknown> unkA;
+    ComRef<IUnknown> unkB;
+    if (FAILED(a->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(unkA.put()))) ||
+        FAILED(b->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(unkB.put())))) {
+        return false;
+    }
+    return unkA.get() == unkB.get();
+}
+
+UINT mipDimension(UINT baseSize, UINT mipSlice) noexcept {
+    if (baseSize == 0u) {
+        return 0u;
+    }
+    if (mipSlice >= 32u) {
+        return 1u;
+    }
+    const UINT shifted = baseSize >> mipSlice;
+    return (shifted > 0u) ? shifted : 1u;
+}
+
+UINT resolveViewArraySize(UINT totalArraySize, UINT firstArraySlice, UINT viewArraySize) noexcept {
+    if (firstArraySlice >= totalArraySize) {
+        return 0u;
+    }
+    const UINT remaining = totalArraySize - firstArraySlice;
+    if (viewArraySize == static_cast<UINT>(-1)) {
+        return remaining;
+    }
+    return (viewArraySize <= remaining) ? viewArraySize : 0u;
+}
+
+struct RenderTargetSurfaceShape {
+    enum class Kind : std::uint8_t {
+        Texture1D = 0,
+        Texture1DArray = 1,
+        Texture2D = 2,
+        Texture2DArray = 3,
+        Texture2DMS = 4,
+        Texture2DMSArray = 5,
+    };
+
+    Kind kind = Kind::Texture2D;
+    UINT width = 0u;
+    UINT height = 1u;
+    UINT arraySize = 1u;
+    UINT sampleCount = 1u;
+    UINT sampleQuality = 0u;
+
+    bool matches(const RenderTargetSurfaceShape& other) const noexcept {
+        return kind == other.kind &&
+               width == other.width &&
+               height == other.height &&
+               arraySize == other.arraySize &&
+               sampleCount == other.sampleCount &&
+               sampleQuality == other.sampleQuality;
+    }
+};
+
+bool extractRtvSurfaceShape(ID3D11Resource* resource,
+                            const D3D11_RENDER_TARGET_VIEW_DESC& desc,
+                            RenderTargetSurfaceShape& out) noexcept {
+    out = RenderTargetSurfaceShape{};
+    if (!resource) {
+        return false;
+    }
+    switch (desc.ViewDimension) {
+        case D3D11_RTV_DIMENSION_TEXTURE1D:
+        case D3D11_RTV_DIMENSION_TEXTURE1DARRAY: {
+            ComRef<ID3D11Texture1D> tex;
+            if (FAILED(resource->QueryInterface(
+                    __uuidof(ID3D11Texture1D),
+                    reinterpret_cast<void**>(tex.put()))) ||
+                !tex) {
+                return false;
+            }
+            D3D11_TEXTURE1D_DESC texDesc{};
+            tex->GetDesc(&texDesc);
+            const bool isArray = (desc.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE1DARRAY);
+            const UINT mipSlice = isArray ? desc.Texture1DArray.MipSlice : desc.Texture1D.MipSlice;
+            const UINT arraySize = isArray
+                ? resolveViewArraySize(texDesc.ArraySize,
+                                       desc.Texture1DArray.FirstArraySlice,
+                                       desc.Texture1DArray.ArraySize)
+                : 1u;
+            out.kind = isArray ? RenderTargetSurfaceShape::Kind::Texture1DArray
+                               : RenderTargetSurfaceShape::Kind::Texture1D;
+            out.width = mipDimension(texDesc.Width, mipSlice);
+            out.height = 1u;
+            out.arraySize = arraySize;
+            out.sampleCount = 1u;
+            out.sampleQuality = 0u;
+            return out.width > 0u && out.arraySize > 0u;
+        }
+        case D3D11_RTV_DIMENSION_TEXTURE2D:
+        case D3D11_RTV_DIMENSION_TEXTURE2DARRAY:
+        case D3D11_RTV_DIMENSION_TEXTURE2DMS:
+        case D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY: {
+            ComRef<ID3D11Texture2D> tex;
+            if (FAILED(resource->QueryInterface(
+                    __uuidof(ID3D11Texture2D),
+                    reinterpret_cast<void**>(tex.put()))) ||
+                !tex) {
+                return false;
+            }
+            D3D11_TEXTURE2D_DESC texDesc{};
+            tex->GetDesc(&texDesc);
+            UINT mipSlice = 0u;
+            UINT arraySize = 1u;
+            switch (desc.ViewDimension) {
+                case D3D11_RTV_DIMENSION_TEXTURE2D:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2D;
+                    mipSlice = desc.Texture2D.MipSlice;
+                    break;
+                case D3D11_RTV_DIMENSION_TEXTURE2DARRAY:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2DArray;
+                    mipSlice = desc.Texture2DArray.MipSlice;
+                    arraySize = resolveViewArraySize(texDesc.ArraySize,
+                                                     desc.Texture2DArray.FirstArraySlice,
+                                                     desc.Texture2DArray.ArraySize);
+                    break;
+                case D3D11_RTV_DIMENSION_TEXTURE2DMS:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2DMS;
+                    break;
+                case D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2DMSArray;
+                    arraySize = resolveViewArraySize(texDesc.ArraySize,
+                                                     desc.Texture2DMSArray.FirstArraySlice,
+                                                     desc.Texture2DMSArray.ArraySize);
+                    break;
+                default:
+                    return false;
+            }
+            out.width = mipDimension(texDesc.Width, mipSlice);
+            out.height = mipDimension(texDesc.Height, mipSlice);
+            out.arraySize = arraySize;
+            out.sampleCount = texDesc.SampleDesc.Count;
+            out.sampleQuality = texDesc.SampleDesc.Quality;
+            return out.width > 0u && out.height > 0u && out.arraySize > 0u && out.sampleCount > 0u;
+        }
+        default:
+            return false;
+    }
+}
+
+bool extractDsvSurfaceShape(ID3D11Resource* resource,
+                            const D3D11_DEPTH_STENCIL_VIEW_DESC& desc,
+                            RenderTargetSurfaceShape& out) noexcept {
+    out = RenderTargetSurfaceShape{};
+    if (!resource) {
+        return false;
+    }
+    switch (desc.ViewDimension) {
+        case D3D11_DSV_DIMENSION_TEXTURE1D:
+        case D3D11_DSV_DIMENSION_TEXTURE1DARRAY: {
+            ComRef<ID3D11Texture1D> tex;
+            if (FAILED(resource->QueryInterface(
+                    __uuidof(ID3D11Texture1D),
+                    reinterpret_cast<void**>(tex.put()))) ||
+                !tex) {
+                return false;
+            }
+            D3D11_TEXTURE1D_DESC texDesc{};
+            tex->GetDesc(&texDesc);
+            const bool isArray = (desc.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE1DARRAY);
+            const UINT mipSlice = isArray ? desc.Texture1DArray.MipSlice : desc.Texture1D.MipSlice;
+            const UINT arraySize = isArray
+                ? resolveViewArraySize(texDesc.ArraySize,
+                                       desc.Texture1DArray.FirstArraySlice,
+                                       desc.Texture1DArray.ArraySize)
+                : 1u;
+            out.kind = isArray ? RenderTargetSurfaceShape::Kind::Texture1DArray
+                               : RenderTargetSurfaceShape::Kind::Texture1D;
+            out.width = mipDimension(texDesc.Width, mipSlice);
+            out.height = 1u;
+            out.arraySize = arraySize;
+            out.sampleCount = 1u;
+            out.sampleQuality = 0u;
+            return out.width > 0u && out.arraySize > 0u;
+        }
+        case D3D11_DSV_DIMENSION_TEXTURE2D:
+        case D3D11_DSV_DIMENSION_TEXTURE2DARRAY:
+        case D3D11_DSV_DIMENSION_TEXTURE2DMS:
+        case D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY: {
+            ComRef<ID3D11Texture2D> tex;
+            if (FAILED(resource->QueryInterface(
+                    __uuidof(ID3D11Texture2D),
+                    reinterpret_cast<void**>(tex.put()))) ||
+                !tex) {
+                return false;
+            }
+            D3D11_TEXTURE2D_DESC texDesc{};
+            tex->GetDesc(&texDesc);
+            UINT mipSlice = 0u;
+            UINT arraySize = 1u;
+            switch (desc.ViewDimension) {
+                case D3D11_DSV_DIMENSION_TEXTURE2D:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2D;
+                    mipSlice = desc.Texture2D.MipSlice;
+                    break;
+                case D3D11_DSV_DIMENSION_TEXTURE2DARRAY:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2DArray;
+                    mipSlice = desc.Texture2DArray.MipSlice;
+                    arraySize = resolveViewArraySize(texDesc.ArraySize,
+                                                     desc.Texture2DArray.FirstArraySlice,
+                                                     desc.Texture2DArray.ArraySize);
+                    break;
+                case D3D11_DSV_DIMENSION_TEXTURE2DMS:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2DMS;
+                    break;
+                case D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY:
+                    out.kind = RenderTargetSurfaceShape::Kind::Texture2DMSArray;
+                    arraySize = resolveViewArraySize(texDesc.ArraySize,
+                                                     desc.Texture2DMSArray.FirstArraySlice,
+                                                     desc.Texture2DMSArray.ArraySize);
+                    break;
+                default:
+                    return false;
+            }
+            out.width = mipDimension(texDesc.Width, mipSlice);
+            out.height = mipDimension(texDesc.Height, mipSlice);
+            out.arraySize = arraySize;
+            out.sampleCount = texDesc.SampleDesc.Count;
+            out.sampleQuality = texDesc.SampleDesc.Quality;
+            return out.width > 0u && out.height > 0u && out.arraySize > 0u && out.sampleCount > 0u;
+        }
+        default:
+            return false;
+    }
+}
+
+bool texture2DSrvContainsSliceMip(const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc,
+                                  UINT targetMip,
+                                  UINT targetFirstArray,
+                                  UINT targetArraySize) noexcept {
+    if (srvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
+        return true;
+    }
+    if (targetFirstArray != 0u || targetArraySize == 0u) {
+        return false;
+    }
+    const UINT mostDetailedMip = srvDesc.Texture2D.MostDetailedMip;
+    if (targetMip < mostDetailedMip) {
+        return false;
+    }
+    const UINT mipLevels = srvDesc.Texture2D.MipLevels;
+    if (mipLevels == static_cast<UINT>(-1)) {
+        return true;
+    }
+    if (mipLevels == 0u) {
+        return false;
+    }
+    return (targetMip - mostDetailedMip) < mipLevels;
+}
+
+bool rtvOverlapsTexture2DSrv(ID3D11Resource* rtvResource,
+                             const D3D11_RENDER_TARGET_VIEW_DESC& rtvDesc,
+                             ID3D11Resource* srvResource,
+                             const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc) noexcept {
+    if (!sameComObject(rtvResource, srvResource)) {
+        return false;
+    }
+    switch (rtvDesc.ViewDimension) {
+        case D3D11_RTV_DIMENSION_TEXTURE2D:
+            return texture2DSrvContainsSliceMip(srvDesc, rtvDesc.Texture2D.MipSlice, 0u, 1u);
+        case D3D11_RTV_DIMENSION_TEXTURE2DARRAY: {
+            const UINT arraySize = (rtvDesc.Texture2DArray.ArraySize == static_cast<UINT>(-1))
+                                       ? 1u
+                                       : rtvDesc.Texture2DArray.ArraySize;
+            return texture2DSrvContainsSliceMip(
+                srvDesc,
+                rtvDesc.Texture2DArray.MipSlice,
+                rtvDesc.Texture2DArray.FirstArraySlice,
+                arraySize);
+        }
+        default:
+            return true;
+    }
+}
+
+bool isStencilOnlySrvFormat(DXGI_FORMAT format) noexcept {
+    return format == DXGI_FORMAT_X24_TYPELESS_G8_UINT ||
+           format == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+}
+
+bool dsvHazardsTexture2DSrv(ID3D11Resource* dsvResource,
+                            const D3D11_DEPTH_STENCIL_VIEW_DESC& dsvDesc,
+                            ID3D11Resource* srvResource,
+                            const D3D11_SHADER_RESOURCE_VIEW_DESC& srvDesc) noexcept {
+    if (!sameComObject(dsvResource, srvResource)) {
+        return false;
+    }
+    const bool readOnlyForSrvPlane = isStencilOnlySrvFormat(srvDesc.Format)
+        ? ((dsvDesc.Flags & D3D11_DSV_READ_ONLY_STENCIL) != 0u)
+        : ((dsvDesc.Flags & D3D11_DSV_READ_ONLY_DEPTH) != 0u);
+    if (readOnlyForSrvPlane) {
+        return false;
+    }
+    switch (dsvDesc.ViewDimension) {
+        case D3D11_DSV_DIMENSION_TEXTURE2D:
+            return texture2DSrvContainsSliceMip(srvDesc, dsvDesc.Texture2D.MipSlice, 0u, 1u);
+        case D3D11_DSV_DIMENSION_TEXTURE2DARRAY: {
+            const UINT arraySize = (dsvDesc.Texture2DArray.ArraySize == static_cast<UINT>(-1))
+                                       ? 1u
+                                       : dsvDesc.Texture2DArray.ArraySize;
+            return texture2DSrvContainsSliceMip(
+                srvDesc,
+                dsvDesc.Texture2DArray.MipSlice,
+                dsvDesc.Texture2DArray.FirstArraySlice,
+                arraySize);
+        }
+        default:
+            return true;
+    }
+}
+
 bool isValidD3D11Viewport(const Viewport& viewport) noexcept {
     constexpr float kMinBound = static_cast<float>(D3D11_VIEWPORT_BOUNDS_MIN);
     constexpr float kMaxBound = static_cast<float>(D3D11_VIEWPORT_BOUNDS_MAX);
@@ -1280,6 +1602,11 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (rtvDesc.ViewDimension == D3D11_RTV_DIMENSION_UNKNOWN) {
         return E_INVALIDARG;
     }
+    ComRef<ID3D11Resource> rtvResource;
+    target.colorTarget->GetResource(rtvResource.put());
+    if (!rtvResource) {
+        return E_INVALIDARG;
+    }
 
     D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
     textureSrv->GetDesc(&srvDesc);
@@ -1288,6 +1615,14 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     }
     if (srvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
         return DXGI_ERROR_UNSUPPORTED;
+    }
+    ComRef<ID3D11Resource> srvResource;
+    textureSrv->GetResource(srvResource.put());
+    if (!srvResource) {
+        return E_INVALIDARG;
+    }
+    if (rtvOverlapsTexture2DSrv(rtvResource.get(), rtvDesc, srvResource.get(), srvDesc)) {
+        return E_INVALIDARG;
     }
 
     if (batch.state.depth != DepthMode::Disabled) {
@@ -1298,6 +1633,21 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
         }
         if (batch.state.depth == DepthMode::ReadWrite &&
             (dsvDesc.Flags & D3D11_DSV_READ_ONLY_DEPTH) != 0u) {
+            return E_INVALIDARG;
+        }
+        ComRef<ID3D11Resource> dsvResource;
+        target.depthTarget->GetResource(dsvResource.put());
+        if (!dsvResource) {
+            return E_INVALIDARG;
+        }
+        RenderTargetSurfaceShape rtvShape{};
+        RenderTargetSurfaceShape dsvShape{};
+        if (!extractRtvSurfaceShape(rtvResource.get(), rtvDesc, rtvShape) ||
+            !extractDsvSurfaceShape(dsvResource.get(), dsvDesc, dsvShape) ||
+            !rtvShape.matches(dsvShape)) {
+            return E_INVALIDARG;
+        }
+        if (dsvHazardsTexture2DSrv(dsvResource.get(), dsvDesc, srvResource.get(), srvDesc)) {
             return E_INVALIDARG;
         }
     }
@@ -1366,6 +1716,9 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     }
 
     PipelineUnbindGuard unbindGuard{context_.get()};
+
+    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+    context_->PSSetShaderResources(0u, 3u, nullSrvs);
 
     ID3D11RenderTargetView* rtv = target.colorTarget;
     ID3D11DepthStencilView* dsv = (batch.state.depth == DepthMode::Disabled)
@@ -1761,6 +2114,11 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     if (rtvDesc.ViewDimension == D3D11_RTV_DIMENSION_UNKNOWN) {
         return E_INVALIDARG;
     }
+    ComRef<ID3D11Resource> rtvResource;
+    target.colorTarget->GetResource(rtvResource.put());
+    if (!rtvResource) {
+        return E_INVALIDARG;
+    }
 
     if (target.boundaryFog->polygon().vertices().size() < 3u) {
         return E_INVALIDARG;
@@ -1816,6 +2174,11 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
         return hr;
     }
 
+    PipelineUnbindGuard unbindGuard{context_.get()};
+
+    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+    context_->PSSetShaderResources(0u, 3u, nullSrvs);
+
     ID3D11RenderTargetView* rtv = target.colorTarget;
     context_->OMSetRenderTargets(1u, &rtv, nullptr);
 
@@ -1845,11 +2208,9 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
 
     context_->RSSetState(rasterizerStates_[rasterizerIndex(CullMode::None, false)].get());
 
-    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     ID3D11SamplerState* nullSampler = nullptr;
     ID3D11Buffer* psCbs[4] = {nullptr, nullptr, skyConstantBuffer_.get(), nullptr};
     context_->PSSetShader(skyPixelShader_.get(), nullptr, 0u);
-    context_->PSSetShaderResources(0u, 3u, nullSrvs);
     context_->PSSetSamplers(0u, 1u, &nullSampler);
     context_->PSSetConstantBuffers(0u, 4u, psCbs);
 
@@ -1859,11 +2220,6 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
                               blendFactor, 0xFFFFFFFFu);
 
     context_->Draw(3u, 0u);
-
-    // Explicitly unbind caller-owned surfaces and constant buffers at submission end.
-    ID3D11Buffer* nullPsCbs[4] = {nullptr, nullptr, nullptr, nullptr};
-    context_->PSSetConstantBuffers(0u, 4u, nullPsCbs);
-    context_->OMSetRenderTargets(0u, nullptr, nullptr);
     return S_OK;
 }
 
@@ -1952,6 +2308,11 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
     if (rtvDesc.ViewDimension == D3D11_RTV_DIMENSION_UNKNOWN) {
         return E_INVALIDARG;
     }
+    ComRef<ID3D11Resource> rtvResource;
+    target.colorTarget->GetResource(rtvResource.put());
+    if (!rtvResource) {
+        return E_INVALIDARG;
+    }
 
     for (std::size_t i = 0u; i < pp::kSkyFaceCount; ++i) {
         ID3D11ShaderResourceView* srv = params.faceSrvs[i];
@@ -1968,6 +2329,14 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         }
         if (srvDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
             return DXGI_ERROR_UNSUPPORTED;
+        }
+        ComRef<ID3D11Resource> srvResource;
+        srv->GetResource(srvResource.put());
+        if (!srvResource) {
+            return E_INVALIDARG;
+        }
+        if (rtvOverlapsTexture2DSrv(rtvResource.get(), rtvDesc, srvResource.get(), srvDesc)) {
+            return E_INVALIDARG;
         }
     }
 
@@ -2141,6 +2510,9 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
 
     PipelineUnbindGuard unbindGuard{context_.get()};
 
+    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
+    context_->PSSetShaderResources(0u, 3u, nullSrvs);
+
     ID3D11RenderTargetView* rtv = target.colorTarget;
     context_->OMSetRenderTargets(1u, &rtv, nullptr);
 
@@ -2177,11 +2549,9 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
 
     context_->RSSetState(rasterizerStates_[rasterizerIndex(CullMode::None, false)].get());
 
-    ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     ID3D11SamplerState* nullSampler = nullptr;
     ID3D11Buffer* basePsCbs[5] = {nullptr, nullptr, skyConstantBuffer_.get(), nullptr, nullptr};
     context_->PSSetShader(skyPixelShader_.get(), nullptr, 0u);
-    context_->PSSetShaderResources(0u, 3u, nullSrvs);
     context_->PSSetSamplers(0u, 1u, &nullSampler);
     context_->PSSetConstantBuffers(0u, 5u, basePsCbs);
 

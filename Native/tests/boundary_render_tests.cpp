@@ -9390,6 +9390,710 @@ void testConsecutiveAlternatingTargetsWithoutIntermediateReadback(WarpHarness& h
                   "Target B center remains at Target B clear color");
 }
 
+void testOffscreenTargetResizeAndReadbackResourceSafety(WarpHarness& harness) {
+    ID3D11Device* const device = harness.device();
+    ID3D11DeviceContext* const context = harness.context();
+    BR_REQUIRE(device != nullptr && context != nullptr);
+
+    struct SizedReadback {
+        std::uint32_t width = 0u;
+        std::uint32_t height = 0u;
+        std::vector<Rgba8> color;
+
+        const Rgba8& pixel(std::uint32_t x, std::uint32_t y) const {
+            BR_REQUIRE(x < width && y < height);
+            return color[static_cast<std::size_t>(y) * width + x];
+        }
+    };
+
+    auto readbackTexture2DSubresource = [&](ID3D11Texture2D* srcTex,
+                                            UINT srcSubresource,
+                                            ID3D11Texture2D* stagingTex,
+                                            std::uint32_t width,
+                                            std::uint32_t height,
+                                            const char* mapLabel) -> SizedReadback {
+        SizedReadback out{};
+        out.width = width;
+        out.height = height;
+        out.color.resize(static_cast<std::size_t>(width) * height);
+
+        if (srcSubresource == 0u) {
+            context->CopyResource(stagingTex, srcTex);
+        } else {
+            context->CopySubresourceRegion(stagingTex, 0u, 0u, 0u, 0u, srcTex, srcSubresource, nullptr);
+        }
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        BR_REQUIRE_HR(context->Map(stagingTex, 0u, D3D11_MAP_READ, 0u, &mapped), mapLabel);
+        MappedResourceGuard guard(context, stagingTex, 0u);
+        BR_REQUIRE(mapped.pData != nullptr);
+        for (std::uint32_t y = 0u; y < height; ++y) {
+            const auto* row =
+                static_cast<const std::uint8_t*>(mapped.pData) +
+                static_cast<std::size_t>(y) * mapped.RowPitch;
+            for (std::uint32_t x = 0u; x < width; ++x) {
+                const std::size_t src = static_cast<std::size_t>(x) * 4u;
+                out.color[static_cast<std::size_t>(y) * width + x] = {
+                    row[src + 0u],
+                    row[src + 1u],
+                    row[src + 2u],
+                    row[src + 3u],
+                };
+            }
+        }
+        return out;
+    };
+
+    struct ResizableOffscreenTarget {
+        std::uint32_t width = 0u;
+        std::uint32_t height = 0u;
+        ComRef<ID3D11Texture2D> colorTex;
+        ComRef<ID3D11RenderTargetView> rtv;
+        ComRef<ID3D11ShaderResourceView> colorSrv;
+        ComRef<ID3D11Texture2D> colorStaging;
+        ComRef<ID3D11Texture2D> depthTex;
+        ComRef<ID3D11DepthStencilView> dsv;
+
+        void reset() noexcept {
+            dsv.reset();
+            depthTex.reset();
+            colorStaging.reset();
+            colorSrv.reset();
+            rtv.reset();
+            colorTex.reset();
+            width = 0u;
+            height = 0u;
+        }
+
+        void resize(ID3D11Device* dev, std::uint32_t newWidth, std::uint32_t newHeight) {
+            reset();
+            width = newWidth;
+            height = newHeight;
+
+            D3D11_TEXTURE2D_DESC colorDesc{};
+            colorDesc.Width = newWidth;
+            colorDesc.Height = newHeight;
+            colorDesc.MipLevels = 1u;
+            colorDesc.ArraySize = 1u;
+            colorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            colorDesc.SampleDesc.Count = 1u;
+            colorDesc.Usage = D3D11_USAGE_DEFAULT;
+            colorDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            BR_REQUIRE_HR(dev->CreateTexture2D(&colorDesc, nullptr, colorTex.put()),
+                          "CreateTexture2D(resizable color)");
+
+            D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+            rtvDesc.Format = colorDesc.Format;
+            rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            BR_REQUIRE_HR(dev->CreateRenderTargetView(colorTex.get(), &rtvDesc, rtv.put()),
+                          "CreateRenderTargetView(resizable color)");
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = colorDesc.Format;
+            srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Texture2D.MipLevels = 1u;
+            BR_REQUIRE_HR(dev->CreateShaderResourceView(colorTex.get(), &srvDesc, colorSrv.put()),
+                          "CreateShaderResourceView(resizable color)");
+
+            D3D11_TEXTURE2D_DESC stagingDesc = colorDesc;
+            stagingDesc.Usage = D3D11_USAGE_STAGING;
+            stagingDesc.BindFlags = 0u;
+            stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            BR_REQUIRE_HR(dev->CreateTexture2D(&stagingDesc, nullptr, colorStaging.put()),
+                          "CreateTexture2D(resizable colorStaging)");
+
+            D3D11_TEXTURE2D_DESC depthDesc{};
+            depthDesc.Width = newWidth;
+            depthDesc.Height = newHeight;
+            depthDesc.MipLevels = 1u;
+            depthDesc.ArraySize = 1u;
+            depthDesc.Format = DXGI_FORMAT_D32_FLOAT;
+            depthDesc.SampleDesc.Count = 1u;
+            depthDesc.Usage = D3D11_USAGE_DEFAULT;
+            depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+            BR_REQUIRE_HR(dev->CreateTexture2D(&depthDesc, nullptr, depthTex.put()),
+                          "CreateTexture2D(resizable depth)");
+
+            D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+            dsvDesc.Format = depthDesc.Format;
+            dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+            BR_REQUIRE_HR(dev->CreateDepthStencilView(depthTex.get(), &dsvDesc, dsv.put()),
+                          "CreateDepthStencilView(resizable depth)");
+        }
+
+        void clear(ID3D11DeviceContext* ctx,
+                   const std::array<float, 4>& rgba,
+                   float depth = 1.0f) const noexcept {
+            ctx->ClearRenderTargetView(rtv.get(), rgba.data());
+            ctx->ClearDepthStencilView(dsv.get(), D3D11_CLEAR_DEPTH, depth, 0u);
+        }
+
+        pp::d3d11::OffscreenPassTarget makeTarget() const noexcept {
+            pp::d3d11::OffscreenPassTarget target{};
+            target.colorTarget = rtv.get();
+            target.depthTarget = dsv.get();
+            target.viewport = pp::Viewport{
+                0.f,
+                0.f,
+                static_cast<float>(width),
+                static_cast<float>(height),
+                0.f,
+                1.f,
+            };
+            return target;
+        }
+    };
+
+    auto requireNoCallerBindingsOnContext = [&]() {
+        ComRef<ID3D11RenderTargetView> boundRtv;
+        ComRef<ID3D11DepthStencilView> boundDsv;
+        context->OMGetRenderTargets(1u, boundRtv.put(), boundDsv.put());
+        BR_REQUIRE(!boundRtv && !boundDsv);
+
+        ID3D11ShaderResourceView* rawSrvs[3] = {nullptr, nullptr, nullptr};
+        context->PSGetShaderResources(0u, 3u, rawSrvs);
+        for (ID3D11ShaderResourceView* raw : rawSrvs) {
+            ComRef<ID3D11ShaderResourceView> owned;
+            if (raw) {
+                owned = ComRef<ID3D11ShaderResourceView>::fromBorrowed(raw);
+                raw->Release();
+            }
+            BR_REQUIRE(!owned);
+        }
+    };
+
+    auto makeSizedCamera = [](std::uint32_t width, std::uint32_t height) -> pp::CameraMatrices {
+        pp::CameraPose pose{};
+        pose.eye = pp::Point{0.f, 0.f, 0.f};
+        pose.lookDirection = pp::Point{0.f, 0.f, 1.f};
+        pose.up = pp::Point{0.f, 1.f, 0.f};
+        pose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+
+        pp::PerspectiveParams persp{};
+        persp.verticalFovRadians = static_cast<float>(kPi * 0.5);
+        persp.aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+        persp.nearPlane = 1.f;
+        persp.farPlane = 200.f;
+        persp.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+        return pp::buildCameraMatrices(pose, persp);
+    };
+
+    auto makeCenteredFracQuad = [&](std::uint32_t width,
+                                    std::uint32_t height,
+                                    float depth,
+                                    float ndcHalfFrac,
+                                    const Rgb8& rgb) -> pp::DrawBatch {
+        const pp::CameraMatrices cam = makeSizedCamera(width, height);
+        const float aspect = static_cast<float>(width) / static_cast<float>(height);
+        const float halfH = depth * ndcHalfFrac;
+        const float halfW = halfH * aspect;
+        return makeCameraFacingQuad(
+            pp::Point{0.f, 0.f, 0.f}, cam, depth, halfW, halfH, rgb, pp::FogParams{});
+    };
+
+    // Part 1: Full offscreen render target resize & readback lifecycle across square, shrunk
+    // non-square, and grown non-square targets with immediate post-draw context unbind checks.
+    {
+        struct ResizeStep {
+            std::uint32_t width = 0u;
+            std::uint32_t height = 0u;
+            std::array<float, 4> clearColor{};
+            Rgb8 clearRgb{};
+        };
+        const std::array<ResizeStep, 3u> steps{{
+            {256u, 256u, kClearColor, kClearRgb},
+            {128u, 96u, {20.f / 255.f, 90.f / 255.f, 180.f / 255.f, 1.f}, {20u, 90u, 180u}},
+            {320u, 180u, {35.f / 255.f, 145.f / 255.f, 75.f / 255.f, 1.f}, {35u, 145u, 75u}},
+        }};
+
+        ResizableOffscreenTarget resizable;
+        for (const ResizeStep& step : steps) {
+            resizable.resize(device, step.width, step.height);
+            resizable.clear(context, step.clearColor, 1.0f);
+
+            const pp::d3d11::OffscreenPassTarget target = resizable.makeTarget();
+            const pp::DrawBatch farQuad =
+                makeCenteredFracQuad(step.width, step.height, 60.f, 0.50f, kGeomRgb);
+            const pp::DrawBatch nearQuad =
+                makeCenteredFracQuad(step.width, step.height, 30.f, 0.20f, kAltGeomRgb);
+
+            BR_REQUIRE_HR(harness.submit(target, farQuad), "submit(resizable far quad)");
+            requireNoCallerBindingsOnContext();
+            BR_REQUIRE_HR(harness.submit(target, nearQuad), "submit(resizable near quad)");
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback frame = readbackTexture2DSubresource(
+                resizable.colorTex.get(), 0u, resizable.colorStaging.get(),
+                step.width, step.height, "Map(resizable colorStaging)");
+            BR_EXPECT_RGB(frame.pixel(step.width / 2u, step.height / 2u), kAltGeomRgb, 1,
+                          "Resized offscreen target renders near quad at center");
+            BR_EXPECT_RGB(frame.pixel((step.width * 3u) / 8u, step.height / 2u), kGeomRgb, 1,
+                          "Resized offscreen target renders far quad around near quad");
+            BR_EXPECT_RGB(frame.pixel(4u, 4u), step.clearRgb, 1,
+                          "Resized offscreen target preserves outer clear margin");
+        }
+        resizable.reset();
+    }
+
+    // Dedicated renderer with upload timing enabled to prove rejected resource-safety calls
+    // perform zero dynamic buffer uploads and leave target pixels untouched.
+    pp::d3d11::D3D11Renderer strictRenderer;
+    BR_REQUIRE_HR(strictRenderer.initialize(device, context),
+                  "D3D11Renderer::initialize(resource safety)");
+
+    ResizableOffscreenTarget targetA;
+    ResizableOffscreenTarget targetB;
+    targetA.resize(device, 160u, 120u);
+    targetB.resize(device, 96u, 64u);
+
+    constexpr std::array<float, 4> kClearColorA{24.f / 255.f, 64.f / 255.f, 160.f / 255.f, 1.f};
+    constexpr Rgb8 kClearRgbA{24u, 64u, 160u};
+    constexpr std::array<float, 4> kClearColorB{140.f / 255.f, 40.f / 255.f, 110.f / 255.f, 1.f};
+    constexpr Rgb8 kClearRgbB{140u, 40u, 110u};
+
+    // Part 2: Mismatched RTV vs DSV shapes (partial resize, mip-slice size mismatch, MSAA mismatch)
+    // must be rejected with E_INVALIDARG before uploads or draws, while DepthMode::Disabled remains valid.
+    {
+        targetA.clear(context, kClearColorA, 1.0f);
+        targetB.clear(context, kClearColorB, 1.0f);
+
+        // 2a. Resized color (96x64) paired with stale depth (160x120) under DepthMode::ReadWrite.
+        {
+            pp::d3d11::OffscreenPassTarget badTarget = targetB.makeTarget();
+            badTarget.depthTarget = targetA.dsv.get();
+            const pp::DrawBatch quad = makeCenteredFracQuad(96u, 64u, 40.f, 0.6f, kGeomRgb);
+
+            strictRenderer.setUploadTiming(true);
+            BR_REQUIRE(strictRenderer.submitBatch(badTarget, quad, harness.whiteSrv()) == E_INVALIDARG);
+            BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback frameB = readbackTexture2DSubresource(
+                targetB.colorTex.get(), 0u, targetB.colorStaging.get(), 96u, 64u, "Map(2a colorB)");
+            BR_EXPECT_RGB(frameB.pixel(48u, 32u), kClearRgbB, 1,
+                          "Partial-resize colorB/depthA mismatch leaves colorB untouched");
+        }
+
+        // 2b. Unresized color (160x120) paired with resized depth (96x64) under DepthMode::ReadOnly.
+        {
+            pp::d3d11::OffscreenPassTarget badTarget = targetA.makeTarget();
+            badTarget.depthTarget = targetB.dsv.get();
+            pp::DrawBatch quad = makeCenteredFracQuad(160u, 120u, 40.f, 0.6f, kGeomRgb);
+            quad.state.depth = pp::DepthMode::ReadOnly;
+
+            strictRenderer.setUploadTiming(true);
+            BR_REQUIRE(strictRenderer.submitBatch(badTarget, quad, harness.whiteSrv()) == E_INVALIDARG);
+            BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback frameA = readbackTexture2DSubresource(
+                targetA.colorTex.get(), 0u, targetA.colorStaging.get(), 160u, 120u, "Map(2b colorA)");
+            BR_EXPECT_RGB(frameA.pixel(80u, 60u), kClearRgbA, 1,
+                          "Partial-resize colorA/depthB mismatch leaves colorA untouched");
+        }
+
+        // 2c. Mip-slice dimension mismatch: 128x128 mip-1 RTV (64x64) vs 128x128 mip-0 DSV (128x128)
+        //     must fail, while pairing with a matching 64x64 DSV must succeed.
+        {
+            D3D11_TEXTURE2D_DESC mipColorDesc{};
+            mipColorDesc.Width = 128u;
+            mipColorDesc.Height = 128u;
+            mipColorDesc.MipLevels = 2u;
+            mipColorDesc.ArraySize = 1u;
+            mipColorDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            mipColorDesc.SampleDesc.Count = 1u;
+            mipColorDesc.Usage = D3D11_USAGE_DEFAULT;
+            mipColorDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            ComRef<ID3D11Texture2D> mipColorTex;
+            BR_REQUIRE_HR(device->CreateTexture2D(&mipColorDesc, nullptr, mipColorTex.put()),
+                          "CreateTexture2D(2-mip color)");
+
+            D3D11_RENDER_TARGET_VIEW_DESC mip1RtvDesc{};
+            mip1RtvDesc.Format = mipColorDesc.Format;
+            mip1RtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+            mip1RtvDesc.Texture2D.MipSlice = 1u;
+            ComRef<ID3D11RenderTargetView> mip1Rtv;
+            BR_REQUIRE_HR(device->CreateRenderTargetView(mipColorTex.get(), &mip1RtvDesc, mip1Rtv.put()),
+                          "CreateRenderTargetView(mip1)");
+
+            auto createDepthDsv = [&](std::uint32_t w, std::uint32_t h,
+                                      ComRef<ID3D11Texture2D>& outTex,
+                                      ComRef<ID3D11DepthStencilView>& outDsv) {
+                D3D11_TEXTURE2D_DESC dDesc{};
+                dDesc.Width = w;
+                dDesc.Height = h;
+                dDesc.MipLevels = 1u;
+                dDesc.ArraySize = 1u;
+                dDesc.Format = DXGI_FORMAT_D32_FLOAT;
+                dDesc.SampleDesc.Count = 1u;
+                dDesc.Usage = D3D11_USAGE_DEFAULT;
+                dDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+                BR_REQUIRE_HR(device->CreateTexture2D(&dDesc, nullptr, outTex.put()),
+                              "CreateTexture2D(mip check depth)");
+                D3D11_DEPTH_STENCIL_VIEW_DESC vDesc{};
+                vDesc.Format = dDesc.Format;
+                vDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                BR_REQUIRE_HR(device->CreateDepthStencilView(outTex.get(), &vDesc, outDsv.put()),
+                              "CreateDepthStencilView(mip check depth)");
+            };
+
+            ComRef<ID3D11Texture2D> depth128Tex;
+            ComRef<ID3D11DepthStencilView> dsv128;
+            createDepthDsv(128u, 128u, depth128Tex, dsv128);
+
+            ComRef<ID3D11Texture2D> depth64Tex;
+            ComRef<ID3D11DepthStencilView> dsv64;
+            createDepthDsv(64u, 64u, depth64Tex, dsv64);
+
+            D3D11_TEXTURE2D_DESC staging64Desc{};
+            staging64Desc.Width = 64u;
+            staging64Desc.Height = 64u;
+            staging64Desc.MipLevels = 1u;
+            staging64Desc.ArraySize = 1u;
+            staging64Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            staging64Desc.SampleDesc.Count = 1u;
+            staging64Desc.Usage = D3D11_USAGE_STAGING;
+            staging64Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ComRef<ID3D11Texture2D> staging64;
+            BR_REQUIRE_HR(device->CreateTexture2D(&staging64Desc, nullptr, staging64.put()),
+                          "CreateTexture2D(staging64)");
+
+            pp::d3d11::OffscreenPassTarget mipTarget{};
+            mipTarget.colorTarget = mip1Rtv.get();
+            mipTarget.depthTarget = dsv128.get();
+            mipTarget.viewport = pp::Viewport{0.f, 0.f, 64.f, 64.f, 0.f, 1.f};
+            const pp::DrawBatch quad64 = makeCenteredFracQuad(64u, 64u, 40.f, 0.6f, kGeomRgb);
+
+            context->ClearRenderTargetView(mip1Rtv.get(), kClearColorA.data());
+            context->ClearDepthStencilView(dsv128.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+            strictRenderer.setUploadTiming(true);
+            BR_REQUIRE(strictRenderer.submitBatch(mipTarget, quad64, harness.whiteSrv()) == E_INVALIDARG);
+            BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+
+            // Matching 64x64 DSV must succeed and render into mip 1.
+            mipTarget.depthTarget = dsv64.get();
+            context->ClearDepthStencilView(dsv64.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+            BR_REQUIRE_HR(strictRenderer.submitBatch(mipTarget, quad64, harness.whiteSrv()),
+                          "submit(mip1 RTV with matching 64x64 DSV)");
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback mip1Frame = readbackTexture2DSubresource(
+                mipColorTex.get(), 1u, staging64.get(), 64u, 64u, "Map(mip1 matched DSV)");
+            BR_EXPECT_RGB(mip1Frame.pixel(32u, 32u), kGeomRgb, 1,
+                          "Mip-1 RTV paired with matching 64x64 DSV renders quad");
+
+            // 2d. MSAA sample count mismatch (4x MSAA color RTV vs 1x depth DSV at same 64x64 size).
+            UINT msaaQuality = 0u;
+            if (SUCCEEDED(device->CheckMultisampleQualityLevels(
+                    DXGI_FORMAT_R8G8B8A8_UNORM, 4u, &msaaQuality)) &&
+                msaaQuality > 0u) {
+                D3D11_TEXTURE2D_DESC msaaDesc{};
+                msaaDesc.Width = 64u;
+                msaaDesc.Height = 64u;
+                msaaDesc.MipLevels = 1u;
+                msaaDesc.ArraySize = 1u;
+                msaaDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                msaaDesc.SampleDesc.Count = 4u;
+                msaaDesc.SampleDesc.Quality = 0u;
+                msaaDesc.Usage = D3D11_USAGE_DEFAULT;
+                msaaDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                ComRef<ID3D11Texture2D> msaaColorTex;
+                BR_REQUIRE_HR(device->CreateTexture2D(&msaaDesc, nullptr, msaaColorTex.put()),
+                              "CreateTexture2D(4x MSAA color)");
+
+                D3D11_RENDER_TARGET_VIEW_DESC msaaRtvDesc{};
+                msaaRtvDesc.Format = msaaDesc.Format;
+                msaaRtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS;
+                ComRef<ID3D11RenderTargetView> msaaRtv;
+                BR_REQUIRE_HR(device->CreateRenderTargetView(
+                                  msaaColorTex.get(), &msaaRtvDesc, msaaRtv.put()),
+                              "CreateRenderTargetView(4x MSAA color)");
+
+                pp::d3d11::OffscreenPassTarget msaaMismatchTarget{};
+                msaaMismatchTarget.colorTarget = msaaRtv.get();
+                msaaMismatchTarget.depthTarget = dsv64.get();
+                msaaMismatchTarget.viewport = pp::Viewport{0.f, 0.f, 64.f, 64.f, 0.f, 1.f};
+
+                strictRenderer.setUploadTiming(true);
+                BR_REQUIRE(strictRenderer.submitBatch(msaaMismatchTarget, quad64, harness.whiteSrv()) ==
+                           E_INVALIDARG);
+                BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+                requireNoCallerBindingsOnContext();
+            }
+
+            // 3b (using the same 2-mip texture): Same-texture SRV/RTV overlap on mip 1 must fail,
+            //     while disjoint mip-0 SRV -> mip-1 RTV downsample must succeed and sample mip 0.
+            constexpr Rgb8 kMip0Rgb{45u, 215u, 130u};
+            std::vector<std::uint8_t> mip0Pixels(128u * 128u * 4u, 255u);
+            for (std::size_t i = 0u; i < 128u * 128u; ++i) {
+                mip0Pixels[i * 4u + 0u] = kMip0Rgb[0];
+                mip0Pixels[i * 4u + 1u] = kMip0Rgb[1];
+                mip0Pixels[i * 4u + 2u] = kMip0Rgb[2];
+                mip0Pixels[i * 4u + 3u] = 255u;
+            }
+            context->UpdateSubresource(mipColorTex.get(), 0u, nullptr, mip0Pixels.data(), 128u * 4u, 0u);
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC allMipsSrvDesc{};
+            allMipsSrvDesc.Format = mipColorDesc.Format;
+            allMipsSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            allMipsSrvDesc.Texture2D.MostDetailedMip = 0u;
+            allMipsSrvDesc.Texture2D.MipLevels = 2u;
+            ComRef<ID3D11ShaderResourceView> allMipsSrv;
+            BR_REQUIRE_HR(device->CreateShaderResourceView(
+                              mipColorTex.get(), &allMipsSrvDesc, allMipsSrv.put()),
+                          "CreateShaderResourceView(all mips)");
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC mip0SrvDesc{};
+            mip0SrvDesc.Format = mipColorDesc.Format;
+            mip0SrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            mip0SrvDesc.Texture2D.MostDetailedMip = 0u;
+            mip0SrvDesc.Texture2D.MipLevels = 1u;
+            ComRef<ID3D11ShaderResourceView> mip0Srv;
+            BR_REQUIRE_HR(device->CreateShaderResourceView(
+                              mipColorTex.get(), &mip0SrvDesc, mip0Srv.put()),
+                          "CreateShaderResourceView(mip0 only)");
+
+            const pp::DrawBatch whiteQuad64 =
+                makeCenteredFracQuad(64u, 64u, 40.f, 0.6f, Rgb8{255u, 255u, 255u});
+
+            context->ClearRenderTargetView(mip1Rtv.get(), kClearColorA.data());
+            context->ClearDepthStencilView(dsv64.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+            strictRenderer.setUploadTiming(true);
+            BR_REQUIRE(strictRenderer.submitBatch(mipTarget, whiteQuad64, allMipsSrv.get()) ==
+                       E_INVALIDARG);
+            BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+            requireNoCallerBindingsOnContext();
+
+            BR_REQUIRE_HR(strictRenderer.submitBatch(mipTarget, whiteQuad64, mip0Srv.get()),
+                          "submit(disjoint mip0 SRV into mip1 RTV)");
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback mip1Sampled = readbackTexture2DSubresource(
+                mipColorTex.get(), 1u, staging64.get(), 64u, 64u, "Map(mip1 sampled from mip0)");
+            BR_EXPECT_RGB(mip1Sampled.pixel(32u, 32u), kMip0Rgb, 1,
+                          "Disjoint mip-0 SRV into mip-1 RTV samples mip-0 color cleanly");
+        }
+
+        // 2e. DepthMode::Disabled does not bind depthTarget, so mismatched unused depthTarget succeeds.
+        {
+            targetB.clear(context, kClearColorB, 1.0f);
+            pp::d3d11::OffscreenPassTarget colorOnlyTarget = targetB.makeTarget();
+            colorOnlyTarget.depthTarget = targetA.dsv.get();
+            pp::DrawBatch quad = makeCenteredFracQuad(96u, 64u, 40.f, 0.6f, kAltGeomRgb);
+            quad.state.depth = pp::DepthMode::Disabled;
+
+            BR_REQUIRE_HR(strictRenderer.submitBatch(colorOnlyTarget, quad, harness.whiteSrv()),
+                          "submit(DepthMode::Disabled ignores mismatched unused depthTarget)");
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback frameB = readbackTexture2DSubresource(
+                targetB.colorTex.get(), 0u, targetB.colorStaging.get(), 96u, 64u, "Map(2e colorB)");
+            BR_EXPECT_RGB(frameB.pixel(48u, 32u), kAltGeomRgb, 1,
+                          "DepthMode::Disabled draws cleanly onto colorB");
+        }
+    }
+
+    // Part 3: Simultaneous RTV/SRV and writable DSV/SRV read-write aliasing hazards in
+    // submitBatch and drawBoundarySkybox must reject before uploads or draws.
+    {
+        // 3a. submitBatch RTV == SRV aliasing on targetA.
+        targetA.clear(context, kClearColorA, 1.0f);
+        const pp::d3d11::OffscreenPassTarget passA = targetA.makeTarget();
+        const pp::DrawBatch quadA = makeCenteredFracQuad(160u, 120u, 40.f, 0.6f, kGeomRgb);
+
+        strictRenderer.setUploadTiming(true);
+        BR_REQUIRE(strictRenderer.submitBatch(passA, quadA, targetA.colorSrv.get()) == E_INVALIDARG);
+        BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+        requireNoCallerBindingsOnContext();
+
+        const SizedReadback frameA = readbackTexture2DSubresource(
+            targetA.colorTex.get(), 0u, targetA.colorStaging.get(), 160u, 120u, "Map(3a colorA)");
+        BR_EXPECT_RGB(frameA.pixel(80u, 60u), kClearRgbA, 1,
+                      "RTV/SRV aliasing rejection leaves targetA untouched");
+
+        // 3c. Writable DSV == SRV aliasing (even under DepthMode::ReadOnly) must reject, while
+        //     explicit D3D11_DSV_READ_ONLY_DEPTH + DepthMode::ReadOnly must succeed cleanly.
+        {
+            ResizableOffscreenTarget color64;
+            color64.resize(device, 64u, 64u);
+            color64.clear(context, kClearColorA, 1.0f);
+
+            D3D11_TEXTURE2D_DESC typelessDepthDesc{};
+            typelessDepthDesc.Width = 64u;
+            typelessDepthDesc.Height = 64u;
+            typelessDepthDesc.MipLevels = 1u;
+            typelessDepthDesc.ArraySize = 1u;
+            typelessDepthDesc.Format = DXGI_FORMAT_R32_TYPELESS;
+            typelessDepthDesc.SampleDesc.Count = 1u;
+            typelessDepthDesc.Usage = D3D11_USAGE_DEFAULT;
+            typelessDepthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+            ComRef<ID3D11Texture2D> sharedDepthTex;
+            BR_REQUIRE_HR(device->CreateTexture2D(&typelessDepthDesc, nullptr, sharedDepthTex.put()),
+                          "CreateTexture2D(typeless depth)");
+
+            D3D11_DEPTH_STENCIL_VIEW_DESC writableDsvDesc{};
+            writableDsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+            writableDsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+            ComRef<ID3D11DepthStencilView> writableDsv;
+            BR_REQUIRE_HR(device->CreateDepthStencilView(
+                              sharedDepthTex.get(), &writableDsvDesc, writableDsv.put()),
+                          "CreateDepthStencilView(writable typeless depth)");
+
+            D3D11_DEPTH_STENCIL_VIEW_DESC readOnlyDsvDesc = writableDsvDesc;
+            readOnlyDsvDesc.Flags = D3D11_DSV_READ_ONLY_DEPTH;
+            ComRef<ID3D11DepthStencilView> readOnlyDsv;
+            BR_REQUIRE_HR(device->CreateDepthStencilView(
+                              sharedDepthTex.get(), &readOnlyDsvDesc, readOnlyDsv.put()),
+                          "CreateDepthStencilView(read-only typeless depth)");
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
+            depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
+            depthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            depthSrvDesc.Texture2D.MipLevels = 1u;
+            ComRef<ID3D11ShaderResourceView> depthSrv;
+            BR_REQUIRE_HR(device->CreateShaderResourceView(
+                              sharedDepthTex.get(), &depthSrvDesc, depthSrv.put()),
+                          "CreateShaderResourceView(typeless depth R32F)");
+
+            context->ClearDepthStencilView(writableDsv.get(), D3D11_CLEAR_DEPTH, 1.0f, 0u);
+
+            pp::DrawBatch depthSampleQuad =
+                makeCenteredFracQuad(64u, 64u, 40.f, 0.6f, Rgb8{255u, 255u, 255u});
+            depthSampleQuad.state.depth = pp::DepthMode::ReadOnly;
+            depthSampleQuad.state.filter = pp::FilterMode::Point;
+            depthSampleQuad.state.addressU = pp::AddressMode::Clamp;
+            depthSampleQuad.state.addressV = pp::AddressMode::Clamp;
+
+            pp::d3d11::OffscreenPassTarget depthHazardTarget = color64.makeTarget();
+            depthHazardTarget.depthTarget = writableDsv.get();
+
+            strictRenderer.setUploadTiming(true);
+            BR_REQUIRE(strictRenderer.submitBatch(depthHazardTarget, depthSampleQuad, depthSrv.get()) ==
+                       E_INVALIDARG);
+            BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+            requireNoCallerBindingsOnContext();
+
+            // Switching to D3D11_DSV_READ_ONLY_DEPTH resolves the D3D11 hazard and samples 1.0f -> red.
+            depthHazardTarget.depthTarget = readOnlyDsv.get();
+            BR_REQUIRE_HR(strictRenderer.submitBatch(depthHazardTarget, depthSampleQuad, depthSrv.get()),
+                          "submit(read-only DSV with matching depth SRV)");
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback depthSampleFrame = readbackTexture2DSubresource(
+                color64.colorTex.get(), 0u, color64.colorStaging.get(), 64u, 64u, "Map(3c depthSample)");
+            BR_EXPECT_RGB(depthSampleFrame.pixel(32u, 32u), (Rgb8{255u, 0u, 0u}), 1,
+                          "Read-only DSV with matching R32F depth SRV samples cleared depth 1.0");
+        }
+
+        // 3d. drawBoundarySkybox faceSrv aliasing target.colorTarget must reject BEFORE the base
+        //     fallback sky pass overwrites targetA.
+        {
+            const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+            targetA.clear(context, kClearColorA, 1.0f);
+
+            pp::d3d11::OffscreenPassTarget skyTarget = targetA.makeTarget();
+            skyTarget.boundaryFog = &policy;
+            skyTarget.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+
+            pp::d3d11::BoundarySkyboxParams skyParams{};
+            skyParams.cameraBasis.right = pp::SkyVec3{1.f, 0.f, 0.f};
+            skyParams.cameraBasis.up = pp::SkyVec3{0.f, 1.f, 0.f};
+            skyParams.cameraBasis.forward = pp::SkyVec3{0.f, 0.f, 1.f};
+            skyParams.verticalFovRadians = static_cast<float>(kPi * 0.5);
+            skyParams.aspectRatio = 160.f / 120.f;
+            skyParams.fallbackZenith = kSkyZenithColor;
+            skyParams.uvBounds = pp::kSkyUvUnit;
+            skyParams.horizonFadeSin = 0.08f;
+            skyParams.faceSrvs[pp::skyFaceIndex(pp::SkyFace::Front)] = targetA.colorSrv.get();
+
+            strictRenderer.setUploadTiming(true);
+            BR_REQUIRE(strictRenderer.drawBoundarySkybox(skyTarget, skyParams) == E_INVALIDARG);
+            BR_REQUIRE(strictRenderer.uploadBytes() == 0u);
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback afterReject = readbackTexture2DSubresource(
+                targetA.colorTex.get(), 0u, targetA.colorStaging.get(), 160u, 120u, "Map(3d reject)");
+            BR_EXPECT_RGB(afterReject.pixel(80u, 20u), kClearRgbA, 1,
+                          "Skybox faceSrv/RTV aliasing rejects before fallback sky overwrites targetA");
+
+            skyParams.faceSrvs[pp::skyFaceIndex(pp::SkyFace::Front)] = harness.whiteSrv();
+            BR_REQUIRE_HR(strictRenderer.drawBoundarySkybox(skyTarget, skyParams),
+                          "drawBoundarySkybox(valid non-aliasing faceSrv)");
+            requireNoCallerBindingsOnContext();
+
+            const SizedReadback afterValid = readbackTexture2DSubresource(
+                targetA.colorTex.get(), 0u, targetA.colorStaging.get(), 160u, 120u, "Map(3d valid)");
+            BR_EXPECT_RGB(afterValid.pixel(80u, 20u), (Rgb8{255u, 255u, 255u}), 2,
+                          "Skybox valid non-aliasing faceSrv renders white upper Front face");
+        }
+    }
+
+    // Part 4: Pre-bound stale target SRV on caller context before submitBatch / drawBoundarySky
+    // must be cleared cleanly before OM binding and left unbound on exit.
+    {
+        constexpr Rgb8 kPingPongRgb{55u, 230u, 95u};
+        const std::array<std::uint8_t, 4> pingPongPixel{
+            kPingPongRgb[0], kPingPongRgb[1], kPingPongRgb[2], 255u};
+        D3D11_TEXTURE2D_DESC texDesc{};
+        texDesc.Width = 1u;
+        texDesc.Height = 1u;
+        texDesc.MipLevels = 1u;
+        texDesc.ArraySize = 1u;
+        texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        texDesc.SampleDesc.Count = 1u;
+        texDesc.Usage = D3D11_USAGE_IMMUTABLE;
+        texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA initData{};
+        initData.pSysMem = pingPongPixel.data();
+        initData.SysMemPitch = 4u;
+        ComRef<ID3D11Texture2D> pingPongTex;
+        BR_REQUIRE_HR(device->CreateTexture2D(&texDesc, &initData, pingPongTex.put()),
+                      "CreateTexture2D(pingPong)");
+        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+        srvDesc.Format = texDesc.Format;
+        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srvDesc.Texture2D.MipLevels = 1u;
+        ComRef<ID3D11ShaderResourceView> pingPongSrv;
+        BR_REQUIRE_HR(device->CreateShaderResourceView(
+                          pingPongTex.get(), &srvDesc, pingPongSrv.put()),
+                      "CreateShaderResourceView(pingPong)");
+
+        targetA.clear(context, kClearColorA, 1.0f);
+        ID3D11ShaderResourceView* staleSrv = targetA.colorSrv.get();
+        context->PSSetShaderResources(0u, 1u, &staleSrv);
+
+        const pp::d3d11::OffscreenPassTarget passA = targetA.makeTarget();
+        const pp::DrawBatch whiteQuadA =
+            makeCenteredFracQuad(160u, 120u, 40.f, 0.6f, Rgb8{255u, 255u, 255u});
+        BR_REQUIRE_HR(strictRenderer.submitBatch(passA, whiteQuadA, pingPongSrv.get()),
+                      "submit(with stale target SRV pre-bound on context)");
+        requireNoCallerBindingsOnContext();
+
+        const SizedReadback pingPongFrame = readbackTexture2DSubresource(
+            targetA.colorTex.get(), 0u, targetA.colorStaging.get(), 160u, 120u, "Map(4a pingPong)");
+        BR_EXPECT_RGB(pingPongFrame.pixel(80u, 60u), kPingPongRgb, 1,
+                      "Pre-bound stale target SRV cleared cleanly before submitBatch");
+
+        // Same stale pre-bound SRV check for drawBoundarySky.
+        const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+        pp::d3d11::OffscreenPassTarget skyTarget = targetA.makeTarget();
+        skyTarget.boundaryFog = &policy;
+        skyTarget.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+
+        targetA.clear(context, kClearColorA, 1.0f);
+        context->PSSetShaderResources(0u, 1u, &staleSrv);
+        BR_REQUIRE_HR(strictRenderer.drawBoundarySky(skyTarget, kSkyZenithColor),
+                      "drawBoundarySky(with stale target SRV pre-bound on context)");
+        requireNoCallerBindingsOnContext();
+
+        const SizedReadback skyFrame = readbackTexture2DSubresource(
+            targetA.colorTex.get(), 0u, targetA.colorStaging.get(), 160u, 120u, "Map(4b sky)");
+        const float topNormY = 0.5f / 120.f;
+        const Rgb8 expectedTop = expectedBoundarySkyRgb(kPolicyFogColor, kSkyZenithColor, 1.f, topNormY);
+        BR_EXPECT_RGB(skyFrame.pixel(80u, 0u), expectedTop, 3,
+                      "Pre-bound stale target SRV cleared cleanly before drawBoundarySky");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -9453,6 +10157,8 @@ int main() {
          &testPlacedModelGpuCacheInPlaceUpdateReuseAndDeviceSwitch},
         {"testConsecutiveAlternatingTargetsWithoutIntermediateReadback",
          &testConsecutiveAlternatingTargetsWithoutIntermediateReadback},
+        {"testOffscreenTargetResizeAndReadbackResourceSafety",
+         &testOffscreenTargetResizeAndReadbackResourceSafety},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
