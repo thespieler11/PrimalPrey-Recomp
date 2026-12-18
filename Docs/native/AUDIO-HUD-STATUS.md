@@ -929,3 +929,20 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2311` (`Run-AudioHud.ps1 -Action build -Num 2311`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.44s` (`Exit=0`).
 - Filtered CTest `2312` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2313` (no filter, 82 tests): `82/82` passed (`100%`, `20.17 sec`, `Exit=0`).
+
+## Implemented (Turn 48)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `kCvarAmbientAnimals = "ambientanimals"` (VA `0x005F04A4`), `kCvarAmbientAnimalsAlias = "ambient_animals"` (VA `0x005F4EAC`), `kMsgAmbientAnimalsOn = "Set ambient animals on."` (VA `0x005F9A6C`), and `kMsgAmbientAnimalsOff = "Set ambient animals off."` (VA `0x005F9AD4`) grounded in `PrimalPrey.exe` `strings_gameplay.txt`.
+- Added `AmbientEmitter::isAmbientAnimal` (default `false`), `SoundRuntime::setAmbientAnimalsEnabled(bool)` / `ambientAnimalsEnabled()`, and `reset()` restoration (`true`). Disabling `ambientanimals` stops and suppresses only `isAmbientAnimal` emitters without muting SFX or general ambient loops.
+- Routed `[set] ambientanimals <0|1|on|off>` and `[set] ambient_animals <0|1|on|off>` through `SoundRuntime::executeConsoleCommand()` (and thus `AudioHudSession::executeConsoleCommand()`).
+- Added `ambi_anim=<0|1>` to `SoundRuntime::formatSoundStatus()` and `anim=<0|1>` to `SoundRuntime::formatSoundEmitters()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testSoundRuntime()` to verify `ambientanimals 0` stops/suppresses only `isAmbientAnimal` emitters while non-animal emitters keep playing, `SOUND SHOW` reports `ambi_anim=0`, `SHOWEMITTER` reports `anim=1`, and `set ambient_animals 1` resumes playback.
+- Extended `testAudioHudSession()` to route `set ambientanimals 0` through `AudioHudSession` (updating expected `consoleCommands` count from 16 to 17).
+
+## Verification (Turn 48)
+- Build `2314` (`Run-AudioHud.ps1 -Action build -Num 2314`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.72s` (`Exit=0`).
+- Filtered CTest `2315` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.28 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.26s).
+- Full CTest `2316` (no filter, 82 tests): `82/82` passed (`100%`, `20.06 sec`, `Exit=0`).

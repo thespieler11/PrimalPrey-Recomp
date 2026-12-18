@@ -296,7 +296,9 @@ void SoundRuntime::updateEmitters(double dtSec,
 
         const bool inRange = !scaled.positional ||
                              (scaled.maxDistance > 0.0f && em.lastGains.distance < scaled.maxDistance);
-        const bool audible = ambientSoundsEnabled_ && em.active && inRange && scaled.baseGain > 0.0f;
+        const bool audible = ambientSoundsEnabled_ &&
+                             (!em.isAmbientAnimal || ambientAnimalsEnabled_) &&
+                             em.active && inRange && scaled.baseGain > 0.0f;
 
         if (!audible) {
             if (em.activeVoice != kInvalidVoice) {
@@ -468,6 +470,7 @@ std::string SoundRuntime::formatSoundStatus() const {
        << " 3dres=" << sound3DResolution_
        << " 3dsw=" << (sound3DSoftware_ ? 1 : 0)
        << " ambi=" << (ambientSoundsEnabled_ ? 1 : 0)
+       << " ambi_anim=" << (ambientAnimalsEnabled_ ? 1 : 0)
        << " wx=" << (weather_.activeElementName().empty() ? "none" : weather_.activeElementName())
        << " wx_gain=" << weather_.effectiveLoopGain()
        << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
@@ -508,6 +511,23 @@ void SoundRuntime::setAmbientSoundsEnabled(bool enabled) noexcept {
         stopAllEmitters();
         stats_.activeEmitters = 0;
         stats_.activeVoices = backend_.activeVoiceCount();
+    }
+}
+
+void SoundRuntime::setAmbientAnimalsEnabled(bool enabled) noexcept {
+    ambientAnimalsEnabled_ = enabled;
+    if (!enabled) {
+        bool stoppedAny = false;
+        for (auto& em : emitters_) {
+            if (em.isAmbientAnimal && em.activeVoice != kInvalidVoice) {
+                backend_.stop(em.activeVoice);
+                em.activeVoice = kInvalidVoice;
+                stoppedAny = true;
+            }
+        }
+        if (stoppedAny) {
+            syncActiveEmitterCount();
+        }
     }
 }
 
@@ -636,6 +656,14 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             }
             return true;
         }
+        if ((var == kCvarAmbientAnimals || var == kCvarAmbientAnimalsAlias) &&
+            parseBoolToken(valTok, flag)) {
+            setAmbientAnimalsEnabled(flag);
+            if (outMessage) {
+                *outMessage = std::string(flag ? kMsgAmbientAnimalsOn : kMsgAmbientAnimalsOff);
+            }
+            return true;
+        }
     }
 
     return buses_.executeCommand(command, outMessage);
@@ -656,6 +684,7 @@ std::string SoundRuntime::formatSoundEmitters() const {
            << " pan=" << em.lastGains.pan
            << " loop=" << (em.params.loop ? 1 : 0)
            << " active=" << (em.active ? 1 : 0)
+           << " anim=" << (em.isAmbientAnimal ? 1 : 0)
            << " playing=" << (em.activeVoice != kInvalidVoice ? 1 : 0)
            << " plays=" << em.playCount;
     }
@@ -800,6 +829,7 @@ void SoundRuntime::reset() noexcept {
     sound3DResolution_ = 1;
     sound3DSoftware_ = true;
     ambientSoundsEnabled_ = true;
+    ambientAnimalsEnabled_ = true;
     stats_ = {};
 }
 

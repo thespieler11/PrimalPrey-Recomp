@@ -20,6 +20,8 @@ namespace pp::audio {
 // (SHA-256 4FE6AEB8...B6278) strings_gameplay.txt:
 inline constexpr std::string_view kCmdStopSound = "stopsound";           // 0x005F3C1C
 inline constexpr std::string_view kCmdAmbiSounds = "ambisounds";         // 0x005F36BC
+inline constexpr std::string_view kCvarAmbientAnimals = "ambientanimals";      // 0x005F04A4
+inline constexpr std::string_view kCvarAmbientAnimalsAlias = "ambient_animals"; // 0x005F4EAC
 inline constexpr std::string_view kCvarSnd3DEnabled = "snd_3denabled";       // 0x006023F8
 inline constexpr std::string_view kCvarSnd3DResolution = "snd_3dresolution"; // 0x00602408
 inline constexpr std::string_view kCvarSnd3DSoftware = "snd_3dsoftware";     // 0x0060241C
@@ -27,6 +29,8 @@ inline constexpr std::string_view kMsgSound3DOn = "Set 3D sound buffers on.";   
 inline constexpr std::string_view kMsgSound3DOff = "Set 3D sound buffers off."; // 0x005F9528
 inline constexpr std::string_view kMsgSoundOn = "Set sound on.";                // 0x005F9594
 inline constexpr std::string_view kMsgSoundOff = "Set sound off.";              // 0x005F95F4
+inline constexpr std::string_view kMsgAmbientAnimalsOn = "Set ambient animals on.";   // 0x005F9A6C
+inline constexpr std::string_view kMsgAmbientAnimalsOff = "Set ambient animals off."; // 0x005F9AD4
 inline constexpr std::string_view kMsgStopDisabled = "[SSound::Stop] : Sound is disabled."; // 0x005FBE28
 inline constexpr std::string_view kMsgStopNoSounds = "[SSound::Stop] : No sounds playing."; // 0x005FBE50
 inline constexpr std::string_view kMsgPlayDisabled = "[SSound::Play] : Sound is disabled."; // 0x005FBF18
@@ -56,6 +60,7 @@ struct AmbientEmitter {
     SpatialSoundParams params{}; // position, min/maxDistance, rolloff, baseGain, loop
     double intervalSec = 0.0;   // > 0 for periodic one-shots; ignored when params.loop is true
     bool active = true;
+    bool isAmbientAnimal = false; // gated by "ambientanimals" (VA 0x005F04A4)
 
     // Runtime state managed by SoundRuntime::update().
     VoiceHandle activeVoice = kInvalidVoice;
@@ -138,6 +143,11 @@ public:
     void setAmbientSoundsEnabled(bool enabled) noexcept;
     bool ambientSoundsEnabled() const noexcept { return ambientSoundsEnabled_; }
 
+    // Ambient animal wildlife toggle ("ambientanimals" 0x005F04A4 / "ambient_animals" 0x005F4EAC).
+    // Stops and suppresses emitters marked `isAmbientAnimal` without muting SFX or general ambience.
+    void setAmbientAnimalsEnabled(bool enabled) noexcept;
+    bool ambientAnimalsEnabled() const noexcept { return ambientAnimalsEnabled_; }
+
     // Stops all active voices, emitters, weather/callbox loops, and scheduled
     // one-shots ("stopsound", VA 0x005F3C1C). Returns the number of voices
     // stopped (0 if sound is disabled or nothing was playing).
@@ -150,6 +160,7 @@ public:
     //   "[set] sound <0|1|on|off>"
     //   "[set] sound3d <0|1|on|off>" / "[set] 3dsound <0|1|on|off>"
     //   "[set] ambisounds <0|1|on|off>"
+    //   "[set] ambientanimals <0|1|on|off>" / "[set] ambient_animals <0|1|on|off>"
     // and delegating music/bus/duck commands to AudioBusController.
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 
@@ -256,6 +267,7 @@ private:
     int sound3DResolution_ = 1; // PLACEHOLDER: pending PrimalPrey.exe parity
     bool sound3DSoftware_ = true;
     bool ambientSoundsEnabled_ = true;
+    bool ambientAnimalsEnabled_ = true;
 };
 
 } // namespace pp::audio

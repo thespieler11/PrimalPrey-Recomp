@@ -2920,6 +2920,58 @@ void testSoundRuntimeConsoleAndToggles() {
               runtime.ambientSoundsEnabled(),
           "ambisounds 1 re-enables ambient emitters");
 
+    // ambientanimals / ambient_animals only gates emitters marked isAmbientAnimal.
+    {
+        AmbientEmitter bird{};
+        bird.id = "bird_loop";
+        bird.cueOrStem = "trex_roar";
+        bird.params.positional = false;
+        bird.params.loop = true;
+        bird.params.baseGain = 0.5f;
+        bird.isAmbientAnimal = true;
+        check(runtime.addEmitter(bird), "add ambient animal emitter");
+
+        AmbientEmitter wind{};
+        wind.id = "wind_loop";
+        wind.cueOrStem = "trex_roar";
+        wind.params.positional = false;
+        wind.params.loop = true;
+        wind.params.baseGain = 0.5f;
+        wind.isAmbientAnimal = false;
+        check(runtime.addEmitter(wind), "add non-animal ambient emitter");
+
+        (void)runtime.update(snap, 0.05, {}, 0.0f, &mixer);
+        check(runtime.findEmitter("bird_loop")->activeVoice != kInvalidVoice &&
+                  runtime.findEmitter("wind_loop")->activeVoice != kInvalidVoice,
+              "both animal and non-animal emitters play when ambientanimals is on");
+
+        check(runtime.executeConsoleCommand("ambientanimals 0", &msg) &&
+                  msg == kMsgAmbientAnimalsOff && !runtime.ambientAnimalsEnabled(),
+              "ambientanimals 0 disables ambient animal emitters");
+        check(runtime.findEmitter("bird_loop")->activeVoice == kInvalidVoice &&
+                  runtime.findEmitter("wind_loop")->activeVoice != kInvalidVoice,
+              "ambientanimals 0 stops only isAmbientAnimal emitters");
+        check(runtime.formatSoundStatus().find("ambi_anim=0") != std::string::npos,
+              "SOUND SHOW reports ambi_anim=0");
+        check(runtime.formatSoundEmitters().find("anim=1") != std::string::npos,
+              "SHOWEMITTER reports anim=1 for ambient animal emitter");
+
+        (void)runtime.update(snap, 0.05, {}, 0.0f, &mixer);
+        check(runtime.findEmitter("bird_loop")->activeVoice == kInvalidVoice &&
+                  runtime.findEmitter("wind_loop")->activeVoice != kInvalidVoice,
+              "ambientanimals 0 keeps animal emitters suppressed on update");
+
+        check(runtime.executeConsoleCommand("set ambient_animals 1", &msg) &&
+                  msg == kMsgAmbientAnimalsOn && runtime.ambientAnimalsEnabled(),
+              "set ambient_animals 1 re-enables ambient animal emitters");
+        (void)runtime.update(snap, 0.05, {}, 0.0f, &mixer);
+        check(runtime.findEmitter("bird_loop")->activeVoice != kInvalidVoice,
+              "ambient animal emitter resumes when ambient_animals is re-enabled");
+
+        check(runtime.removeEmitter("bird_loop") && runtime.removeEmitter("wind_loop"),
+              "remove ambient animal test emitters");
+    }
+
     // stopsound stops active voices.
     check(runtime.executeConsoleCommand(kCmdStopSound, &msg) &&
               mixer.activeVoiceCount() == 0,
@@ -3304,9 +3356,12 @@ void testAudioHudSession() {
           "AudioHudSession routes usestasismine to HudRuntime");
     check(session.executeConsoleCommand("usebait", &msg) && msg == "equip=bait",
           "AudioHudSession routes usebait to HudRuntime");
+    check(session.executeConsoleCommand("set ambientanimals 0", &msg) &&
+              msg == kMsgAmbientAnimalsOff && !session.sound().ambientAnimalsEnabled(),
+          "AudioHudSession routes ambientanimals to SoundRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 16,
+    check(session.stats().consoleCommands == 17,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.
