@@ -2,6 +2,7 @@
 
 #include "app/app_shell.hpp"
 #include "core/field_session.hpp"
+#include "core/zone_walk.hpp"
 
 #include <cmath>
 
@@ -110,6 +111,77 @@ inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
 
             result.lastSessionStep = session.step(
                 sessionIn, static_cast<float>(fixedDtSeconds), groundSampler);
+            result.steppedSessionThisFrame = true;
+
+            if (result.lastSessionStep.missionStatus != MissionStatus::Active &&
+                shell.router().state() == AppState::LiveHunt) {
+                shell.router().completeHunt(session.summary());
+                result.missionCompletedThisFrame = true;
+            }
+        },
+        zoomFactor,
+        extSensScale);
+
+    result.frame.state = shell.router().state();
+    return result;
+}
+
+struct ZoneWalkFieldBridgeResult {
+    AppFrameReport frame{};
+    ZoneWalkFrame lastZoneFrame{};
+    FieldSessionStepResult lastSessionStep{};
+    bool walkedThisFrame = false;
+    bool steppedSessionThisFrame = false;
+    bool missionCompletedThisFrame = false;
+};
+
+// Headless bridge overload pairing AppShell with pp::ZoneWalkSession and pp::FieldSession.
+// Honors ZoneWalkSession's built-in sampler, boundary enforcement, and mouse sensitivity.
+inline ZoneWalkFieldBridgeResult advanceAppShellWithZoneWalkSession(
+    AppShell& shell,
+    ZoneWalkSession& zoneWalk,
+    FieldSession& session,
+    double rawFrameDtSeconds,
+    const RawFrameInput& rawInput,
+    bool requestExtract = false,
+    bool requestAbort = false,
+    float zoomDelta = 0.0f) {
+    ZoneWalkFieldBridgeResult result{};
+
+    const float zoomFactor = session.weaponState().effectiveZoom;
+    const float extSensScale = session.lookSensitivityScale();
+    const float walkSens = zoneWalk.controller().config().ground.mouseSensitivity;
+
+    // Consume look and reload edge deltas only once per render frame across multi-step ticks.
+    bool consumedLook = false;
+
+    result.frame = shell.advanceFrame(
+        rawFrameDtSeconds,
+        rawInput,
+        [&](double fixedDtSeconds, const FrameInputSnapshot& snap) {
+            FrameInputSnapshot stepSnap = snap;
+            if (consumedLook) {
+                stepSnap.lookYawDeltaRad = 0.0f;
+                stepSnap.lookPitchDeltaRad = 0.0f;
+                stepSnap.reloadPressed = false;
+            }
+            consumedLook = true;
+
+            const GroundWalkInput walkIn = toGroundWalkInput(stepSnap, walkSens);
+            result.lastZoneFrame = zoneWalk.stepGround(walkIn, static_cast<float>(fixedDtSeconds));
+            result.walkedThisFrame = true;
+
+            FieldSessionInput sessionIn{};
+            sessionIn.player = makeFieldPlayerPose(zoneWalk.controller().state());
+            sessionIn.weapon = toFieldWeaponInput(stepSnap, rawInput.focused, zoomDelta);
+            sessionIn.requestExtract = requestExtract;
+            sessionIn.requestAbort = requestAbort;
+
+            auto samplerFn = [&](float x, float z) noexcept -> GroundSample {
+                return zoneWalk.sampler().sample(x, z);
+            };
+            result.lastSessionStep = session.step(
+                sessionIn, static_cast<float>(fixedDtSeconds), samplerFn);
             result.steppedSessionThisFrame = true;
 
             if (result.lastSessionStep.missionStatus != MissionStatus::Active &&

@@ -1,0 +1,225 @@
+#pragma once
+
+#include "app/input_controls.hpp"
+
+#include <cstdint>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace pp::app {
+
+// Portable Win32 window-message & virtual-key translation into RawFrameInput.
+// On Windows, message and VK constants match <windows.h>; on other platforms,
+// identical numeric constants are used so translation logic remains testable.
+
+namespace win32_msg {
+#ifdef _WIN32
+inline constexpr std::uint32_t kSetFocus = WM_SETFOCUS;
+inline constexpr std::uint32_t kKillFocus = WM_KILLFOCUS;
+inline constexpr std::uint32_t kKeyDown = WM_KEYDOWN;
+inline constexpr std::uint32_t kKeyUp = WM_KEYUP;
+inline constexpr std::uint32_t kSysKeyDown = WM_SYSKEYDOWN;
+inline constexpr std::uint32_t kSysKeyUp = WM_SYSKEYUP;
+inline constexpr std::uint32_t kMouseMove = WM_MOUSEMOVE;
+inline constexpr std::uint32_t kLButtonDown = WM_LBUTTONDOWN;
+inline constexpr std::uint32_t kLButtonUp = WM_LBUTTONUP;
+inline constexpr std::uint32_t kRButtonDown = WM_RBUTTONDOWN;
+inline constexpr std::uint32_t kRButtonUp = WM_RBUTTONUP;
+inline constexpr std::uint32_t kMButtonDown = WM_MBUTTONDOWN;
+inline constexpr std::uint32_t kMButtonUp = WM_MBUTTONUP;
+inline constexpr std::uint32_t kMouseWheel = WM_MOUSEWHEEL;
+#else
+inline constexpr std::uint32_t kSetFocus = 0x0007u;
+inline constexpr std::uint32_t kKillFocus = 0x0008u;
+inline constexpr std::uint32_t kKeyDown = 0x0100u;
+inline constexpr std::uint32_t kKeyUp = 0x0101u;
+inline constexpr std::uint32_t kSysKeyDown = 0x0104u;
+inline constexpr std::uint32_t kSysKeyUp = 0x0105u;
+inline constexpr std::uint32_t kMouseMove = 0x0200u;
+inline constexpr std::uint32_t kLButtonDown = 0x0201u;
+inline constexpr std::uint32_t kLButtonUp = 0x0202u;
+inline constexpr std::uint32_t kRButtonDown = 0x0204u;
+inline constexpr std::uint32_t kRButtonUp = 0x0205u;
+inline constexpr std::uint32_t kMButtonDown = 0x0207u;
+inline constexpr std::uint32_t kMButtonUp = 0x0208u;
+inline constexpr std::uint32_t kMouseWheel = 0x020Au;
+#endif
+} // namespace win32_msg
+
+inline AppKey translateWin32VirtualKey(std::uint32_t vk) noexcept {
+    switch (vk) {
+    case 'W': return AppKey::W;
+    case 'A': return AppKey::A;
+    case 'S': return AppKey::S;
+    case 'D': return AppKey::D;
+    case 'C': return AppKey::C;
+    case 'R': return AppKey::R;
+    case 'Q': return AppKey::Q;
+    case 'E': return AppKey::E;
+    case 'F': return AppKey::F;
+    case 'M': return AppKey::M;
+    case '1': return AppKey::Digit1;
+    case '2': return AppKey::Digit2;
+    case '3': return AppKey::Digit3;
+    case '4': return AppKey::Digit4;
+    case '5': return AppKey::Digit5;
+    case '6': return AppKey::Digit6;
+    case 0x26u: return AppKey::Up;           // VK_UP
+    case 0x28u: return AppKey::Down;         // VK_DOWN
+    case 0x25u: return AppKey::Left;         // VK_LEFT
+    case 0x27u: return AppKey::Right;        // VK_RIGHT
+    case 0x10u:                              // VK_SHIFT
+    case 0xA0u: return AppKey::LeftShift;    // VK_LSHIFT
+    case 0x11u:                              // VK_CONTROL
+    case 0xA2u: return AppKey::LeftCtrl;     // VK_LCONTROL
+    case 0x09u: return AppKey::Tab;          // VK_TAB
+    case 0x1Bu: return AppKey::Escape;       // VK_ESCAPE
+    case 0x0Du: return AppKey::Enter;        // VK_RETURN
+    case 0x20u: return AppKey::Space;        // VK_SPACE
+    case 0xDBu: return AppKey::BracketLeft;  // VK_OEM_4 '['
+    case 0xDDu: return AppKey::BracketRight; // VK_OEM_6 ']'
+    default: return AppKey::None;
+    }
+}
+
+class Win32InputAccumulator {
+public:
+    Win32InputAccumulator() noexcept = default;
+
+    bool isFocused() const noexcept { return state_.focused; }
+
+    // Feeds a single Win32 window message (msg, wParam, lParam).
+    // Returns true if the message was recognized and consumed as input/focus state.
+    bool handleMessage(std::uint32_t msg,
+                       std::uintptr_t wParam,
+                       std::intptr_t lParam) noexcept {
+        switch (msg) {
+        case win32_msg::kSetFocus:
+            state_.focused = true;
+            hasLastCursor_ = false;
+            return true;
+
+        case win32_msg::kKillFocus:
+            clearTransientState();
+            state_.focused = false;
+            return true;
+
+        case win32_msg::kKeyDown:
+        case win32_msg::kSysKeyDown: {
+            const AppKey key = translateWin32VirtualKey(static_cast<std::uint32_t>(wParam));
+            if (key != AppKey::None) {
+                state_.setKey(key, true);
+                return true;
+            }
+            return false;
+        }
+
+        case win32_msg::kKeyUp:
+        case win32_msg::kSysKeyUp: {
+            const AppKey key = translateWin32VirtualKey(static_cast<std::uint32_t>(wParam));
+            if (key != AppKey::None) {
+                state_.setKey(key, false);
+                return true;
+            }
+            return false;
+        }
+
+        case win32_msg::kLButtonDown:
+            state_.setMouse(AppMouseBtn::Left, true);
+            return true;
+        case win32_msg::kLButtonUp:
+            state_.setMouse(AppMouseBtn::Left, false);
+            return true;
+        case win32_msg::kRButtonDown:
+            state_.setMouse(AppMouseBtn::Right, true);
+            return true;
+        case win32_msg::kRButtonUp:
+            state_.setMouse(AppMouseBtn::Right, false);
+            return true;
+        case win32_msg::kMButtonDown:
+            state_.setMouse(AppMouseBtn::Middle, true);
+            return true;
+        case win32_msg::kMButtonUp:
+            state_.setMouse(AppMouseBtn::Middle, false);
+            return true;
+
+        case win32_msg::kMouseWheel: {
+            const std::int16_t delta = static_cast<std::int16_t>(
+                (static_cast<std::uint32_t>(wParam) >> 16) & 0xFFFFu);
+            if (delta > 0) {
+                state_.setMouse(AppMouseBtn::WheelUp, true);
+            } else if (delta < 0) {
+                state_.setMouse(AppMouseBtn::WheelDown, true);
+            }
+            return true;
+        }
+
+        case win32_msg::kMouseMove: {
+            const std::int16_t x = static_cast<std::int16_t>(
+                static_cast<std::uint32_t>(lParam) & 0xFFFFu);
+            const std::int16_t y = static_cast<std::int16_t>(
+                (static_cast<std::uint32_t>(lParam) >> 16) & 0xFFFFu);
+            if (hasLastCursor_) {
+                state_.mouseDeltaX += static_cast<float>(x - lastCursorX_);
+                // RawFrameInput expects +Y up; Win32 client coords are +Y down.
+                state_.mouseDeltaY += static_cast<float>(lastCursorY_ - y);
+            }
+            lastCursorX_ = x;
+            lastCursorY_ = y;
+            hasLastCursor_ = true;
+            return true;
+        }
+
+        default:
+            return false;
+        }
+    }
+
+    // Adds relative raw mouse counts (e.g. from WM_INPUT / GetRawInputData).
+    // dx: +X right, dy: +Y up.
+    void addRawMouseDelta(float dx, float dy) noexcept {
+        state_.mouseDeltaX += dx;
+        state_.mouseDeltaY += dy;
+    }
+
+    // Resets cursor-delta anchor (call after SetCursorPos recentering).
+    void resetCursorAnchor() noexcept {
+        hasLastCursor_ = false;
+    }
+
+    // Clears held keys, buttons, and accumulated deltas (focus lost / reset).
+    void clearTransientState() noexcept {
+        state_.keyMask = 0;
+        state_.mouseMask = 0;
+        state_.mouseDeltaX = 0.0f;
+        state_.mouseDeltaY = 0.0f;
+        hasLastCursor_ = false;
+    }
+
+    // Returns the current frame's RawFrameInput snapshot and clears one-shot
+    // per-frame mouse deltas and wheel pulses.
+    RawFrameInput consumeFrameInput() noexcept {
+        RawFrameInput out = state_;
+        state_.mouseDeltaX = 0.0f;
+        state_.mouseDeltaY = 0.0f;
+        state_.setMouse(AppMouseBtn::WheelUp, false);
+        state_.setMouse(AppMouseBtn::WheelDown, false);
+        return out;
+    }
+
+private:
+    RawFrameInput state_{};
+    std::int16_t lastCursorX_ = 0;
+    std::int16_t lastCursorY_ = 0;
+    bool hasLastCursor_ = false;
+};
+
+} // namespace pp::app

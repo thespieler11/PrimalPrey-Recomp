@@ -5,6 +5,8 @@
 #include "app/input_controls.hpp"
 
 #include <cstdint>
+#include <cstdio>
+#include <string>
 
 namespace pp::app {
 
@@ -39,6 +41,25 @@ struct AppShellDiagnostics {
             : 0.0;
     }
 };
+
+// Compact single-line summary for HUD/debug overlays without depending on Native/hud/*.
+inline std::string formatDiagnosticsSummary(const AppShellDiagnostics& d) {
+    char buf[256];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "frames=%llu steps=%llu avgDt=%.2fms maxDt=%.2fms avgSteps=%.2f alpha=%.2f drops=%llu pauses=%llu focusLoss=%llu",
+        static_cast<unsigned long long>(d.framesProcessed),
+        static_cast<unsigned long long>(d.totalStepsExecuted),
+        d.averageClampedDtSeconds() * 1000.0,
+        d.maxClampedDtSeconds * 1000.0,
+        d.averageStepsPerFrame(),
+        d.lastInterpolationAlpha,
+        static_cast<unsigned long long>(d.droppedTimeFrames),
+        static_cast<unsigned long long>(d.pauseTransitions),
+        static_cast<unsigned long long>(d.focusLossEvents));
+    return std::string(buf);
+}
 
 struct AppFrameReport {
     AppState state = AppState::MainMenu;

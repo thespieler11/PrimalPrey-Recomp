@@ -2,6 +2,7 @@
 #include "app/app_settings.hpp"
 #include "app/field_session_bridge.hpp"
 #include "app/win32_display.hpp"
+#include "app/win32_input.hpp"
 #include "core/sss.hpp"
 
 #include <cmath>
@@ -379,23 +380,45 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
     CHECK(shell.router().startLoad() == TransitionResult::Ok);
     CHECK(shell.router().completeLoad() == TransitionResult::Ok);
 
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = missionName;
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "corpus_obj_1";
+    obj.targetCount = 1u;
+    obj.reward = 500;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    pp::GroundWalkState walkState{};
+    pp::GroundWalkConfig walkCfg{};
+    auto flatGround = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
     int steps = 0;
     RawFrameInput in{};
     in.setKey(AppKey::W, true);
     for (int i = 0; i < 6; ++i) {
-        auto rep = shell.advanceFrame(1.0 / 60.0, in, [&](double, const FrameInputSnapshot&) {
-            ++steps;
-        });
-        CHECK(rep.state == AppState::LiveHunt);
+        const auto res = advanceAppShellWithFieldSession(
+            shell, walkState, session, 1.0 / 60.0, in, flatGround, walkCfg);
+        CHECK(res.frame.state == AppState::LiveHunt);
+        steps += res.frame.stepsExecuted;
     }
     CHECK(steps >= 5);
+    CHECK(walkState.z > 0.0f);
 
-    pp::HuntSummary summary{};
-    summary.missionId = missionName;
-    summary.status = pp::MissionStatus::Succeeded;
-    summary.earnedReward = 500;
-    CHECK(shell.router().completeHunt(summary) == TransitionResult::Ok);
+    RawFrameInput idle{};
+    const auto endRes = advanceAppShellWithFieldSession(
+        shell, walkState, session, 1.0 / 60.0, idle, flatGround, walkCfg, false, true);
+    CHECK(endRes.missionCompletedThisFrame);
     CHECK(shell.router().state() == AppState::TrophySummary);
+    CHECK(shell.router().lastSummary().missionId == missionName);
     CHECK(shell.router().requestExit() == TransitionResult::Ok);
     CHECK(shell.router().isExiting());
 }
@@ -636,6 +659,12 @@ void testAppShellDiagnostics() {
     CHECK(d.averageClampedDtSeconds() > 0.0);
     CHECK(d.averageStepsPerFrame() > 0.0);
 
+    const std::string summary = formatDiagnosticsSummary(d);
+    CHECK(summary.find("frames=5") != std::string::npos);
+    CHECK(summary.find("drops=1") != std::string::npos);
+    CHECK(summary.find("pauses=1") != std::string::npos);
+    CHECK(summary.find("focusLoss=1") != std::string::npos);
+
     shell.resetDiagnostics();
     CHECK(shell.diagnostics().framesProcessed == 0);
     CHECK(!shell.diagnostics().hasDtSample);
@@ -720,25 +749,202 @@ void testAppShellFieldSessionBridge() {
     CHECK(shell.router().lastSummary().missionId == "bridge_hunt");
 }
 
+void testWin32InputTranslation() {
+    using namespace pp::app;
+
+    CHECK(translateWin32VirtualKey('W') == AppKey::W);
+    CHECK(translateWin32VirtualKey(0x1Bu) == AppKey::Escape);
+    CHECK(translateWin32VirtualKey(0x10u) == AppKey::LeftShift);
+    CHECK(translateWin32VirtualKey(0xDBu) == AppKey::BracketLeft);
+    CHECK(translateWin32VirtualKey(0xDDu) == AppKey::BracketRight);
+    CHECK(translateWin32VirtualKey(0xFFu) == AppKey::None);
+
+    Win32InputAccumulator acc;
+    CHECK(acc.isFocused());
+    CHECK(acc.handleMessage(win32_msg::kKeyDown, 'W', 0));
+    CHECK(acc.handleMessage(win32_msg::kLButtonDown, 0, 0));
+    CHECK(acc.handleMessage(win32_msg::kMouseWheel, static_cast<std::uintptr_t>(120u << 16), 0));
+    // First mouse move sets anchor; second computes delta (+25 X, +10 Y up).
+    auto packXY = [](std::int16_t x, std::int16_t y) -> std::intptr_t {
+        return static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(static_cast<std::uint16_t>(y)) << 16) |
+            static_cast<std::uint32_t>(static_cast<std::uint16_t>(x)));
+    };
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0, packXY(100, 200)));
+    CHECK(acc.handleMessage(win32_msg::kMouseMove, 0, packXY(125, 190)));
+
+    const RawFrameInput f1 = acc.consumeFrameInput();
+    CHECK(f1.focused);
+    CHECK(f1.hasKey(AppKey::W));
+    CHECK(f1.hasMouse(AppMouseBtn::Left));
+    CHECK(f1.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(approxEq(f1.mouseDeltaX, 25.0, 1e-4));
+    CHECK(approxEq(f1.mouseDeltaY, 10.0, 1e-4));
+
+    // One-shot deltas and wheel pulse cleared; held key & button persist.
+    const RawFrameInput f2 = acc.consumeFrameInput();
+    CHECK(f2.hasKey(AppKey::W));
+    CHECK(f2.hasMouse(AppMouseBtn::Left));
+    CHECK(!f2.hasMouse(AppMouseBtn::WheelUp));
+    CHECK(approxEq(f2.mouseDeltaX, 0.0, 1e-4));
+    CHECK(approxEq(f2.mouseDeltaY, 0.0, 1e-4));
+
+    // WM_KILLFOCUS clears held inputs and marks unfocused.
+    CHECK(acc.handleMessage(win32_msg::kKillFocus, 0, 0));
+    const RawFrameInput f3 = acc.consumeFrameInput();
+    CHECK(!f3.focused);
+    CHECK(!f3.hasKey(AppKey::W));
+    CHECK(!f3.hasMouse(AppMouseBtn::Left));
+
+    CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
+    CHECK(acc.isFocused());
+}
+
+void testZoneWalkFieldSessionBridge() {
+    using namespace pp::app;
+
+    // Minimal valid empty SMAP binary header + sections for ZoneMap construction.
+    std::vector<char> bytes;
+    auto pushU8 = [&](std::uint8_t v) { bytes.push_back(static_cast<char>(v)); };
+    auto pushU16 = [&](std::uint16_t v) {
+        pushU8(static_cast<std::uint8_t>(v & 0xFFu));
+        pushU8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+    };
+    auto pushU32 = [&](std::uint32_t v) {
+        pushU16(static_cast<std::uint16_t>(v & 0xFFFFu));
+        pushU16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+    };
+    auto pushF32 = [&](float v) {
+        std::uint32_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof(bits));
+        pushU32(bits);
+    };
+    auto pushRaw = [&](const char* p, std::size_t n) { bytes.insert(bytes.end(), p, p + n); };
+    auto pushZeros = [&](std::size_t n) { bytes.insert(bytes.end(), n, '\0'); };
+
+    pushRaw("SMAP", 4u);
+    pushU16(0x0202u);
+    pushU32(1u); pushU32(1u);
+    pushF32(16.0f); pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+    pushZeros(14u); pushU32(0u);
+    // Section 5: single PlayerStart actor (matches zone_walk_tests.cpp makeBaseZoneMap).
+    const char psName[] = "PlayerStart";
+    pushU16(5u); pushU32(66u); pushU32(1u);
+    pushU16(11u); pushRaw(psName, 11u);
+    pushF32(50.0f); pushF32(50.0f); pushF32(5.0f);
+    pushF32(0.0f); pushF32(0.0f); pushF32(0.0f);
+    pushZeros(29u);
+    pushU16(7u); pushU32(4u); pushU32(0u);
+    pushU16(10u); pushU32(4u); pushU32(0u);
+    pushU16(12u); pushU32(8u); pushU32(0u); pushU32(0u);
+    pushU16(13u); pushU32(4u); pushU32(0u);
+    pushU16(15u); pushU32(4u); pushU16(0u);
+    pushU16(16u); pushU32(4u); pushU32(0u);
+    pushU16(18u); pushU32(6u); pushU32(1u); pushU16(0u);
+    pushU16(20u); pushU32(1u); pushU8(0u);
+    pushU16(21u); pushU32(1u); pushU8(0u);
+    pushU16(22u); pushU32(0u); pushU32(0u);
+    pushU16(23u); pushU32(4u); pushU32(0u);
+    pushU8(2u);
+
+    pp::Reader reader(bytes);
+    pp::ZoneMap map(reader);
+    map.vertices = {
+        {pp::Point{0.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        {pp::Point{100.0f, 5.0f, 0.0f}, {0.0f, 0.0f, 0.0f}},
+        {pp::Point{100.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+        {pp::Point{0.0f, 5.0f, 100.0f}, {0.0f, 0.0f, 0.0f}},
+    };
+    pp::ZoneMap::Triangle t0{};
+    t0.code = 0x07u; // SMAP terrain face code
+    t0.vertices = {0u, 2u, 1u};
+    pp::ZoneMap::Triangle t1{};
+    t1.code = 0x07u;
+    t1.vertices = {0u, 3u, 2u};
+    map.triangles = {t0, t1};
+
+    pp::ZoneWalkSamplerOptions sOpts{};
+    sOpts.boundaryMode = pp::ZoneWalkBoundaryMode::None;
+    pp::ZoneWalkSampler sampler = pp::ZoneWalkSampler::build(map, sOpts);
+    pp::ZonePlayerStartInfo start{};
+    start.found = true;
+    start.x = 50.0f;
+    start.z = 50.0f;
+    start.yawRadians = 0.0f;
+    pp::ZoneWalkOptions wOpts{};
+    wOpts.sampler = sOpts;
+    wOpts.syncBoundsFromSampler = false;
+    pp::ZoneWalkSession zoneWalk(std::move(sampler), start, wOpts);
+    CHECK(zoneWalk.isGrounded());
+    CHECK(approxEq(zoneWalk.footPosition().y, 5.0, 1e-3));
+
+    AppShell shell;
+    ContractSelection c{};
+    c.contractId = "zw_bridge";
+    c.title = "ZoneWalk Bridge";
+    c.zoneFile = "synthetic.zon";
+    CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+    CHECK(shell.router().startLoad() == TransitionResult::Ok);
+    CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+    pp::FieldSessionConfig sCfg{};
+    sCfg.mission.missionId = "zw_bridge";
+    pp::FieldObjectiveSpec obj{};
+    obj.id = "zw_obj";
+    obj.targetCount = 1u;
+    obj.reward = 900;
+    sCfg.mission.objectives.push_back(obj);
+    pp::FieldSession session(sCfg);
+    CHECK(session.isValid());
+
+    RawFrameInput moveIn{};
+    moveIn.setKey(AppKey::W, true);
+    moveIn.mouseDeltaX = 50.0f;
+    const auto r1 = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 1.0 / 30.0, moveIn);
+    CHECK(r1.frame.state == AppState::LiveHunt);
+    CHECK(r1.frame.stepsExecuted == 2);
+    CHECK(r1.walkedThisFrame);
+    CHECK(r1.steppedSessionThisFrame);
+    CHECK(zoneWalk.footPosition().z > 50.0f);
+    CHECK(approxEq(session.player().footPosition.y, 5.0, 1e-3));
+    const float expectedYaw = 50.0f * shell.controls().settings().mouseYawDegPerCount *
+                              static_cast<float>(kDegToRad);
+    CHECK(approxEq(zoneWalk.controller().state().yaw, expectedYaw, 1e-4));
+
+    RawFrameInput idle{};
+    const auto rEnd = advanceAppShellWithZoneWalkSession(
+        shell, zoneWalk, session, 1.0 / 60.0, idle, false, true);
+    CHECK(rEnd.missionCompletedThisFrame);
+    CHECK(rEnd.frame.state == AppState::TrophySummary);
+}
+
 int main(int argc, char** argv) {
-    if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
-        testCorpusMissionFlow(argv[2]);
-    } else {
-        testRouterLifecycleAndInvariants();
-        testBindingsAndSensitivityControls();
-        testDisplayAndHighRefreshClock();
-        testAppShellIntegration();
-        testAppSettingsRoundTripAndSanitization();
-        testWin32DisplayHelpers();
-        testAppSettingsFileRoundTrip();
-        testAppShellDiagnostics();
-        testAppShellFieldSessionBridge();
+    try {
+        if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
+            testCorpusMissionFlow(argv[2]);
+        } else {
+            testRouterLifecycleAndInvariants();
+            testBindingsAndSensitivityControls();
+            testDisplayAndHighRefreshClock();
+            testAppShellIntegration();
+            testAppSettingsRoundTripAndSanitization();
+            testWin32DisplayHelpers();
+            testAppSettingsFileRoundTrip();
+            testAppShellDiagnostics();
+            testAppShellFieldSessionBridge();
+            testWin32InputTranslation();
+            testZoneWalkFieldSessionBridge();
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "EXCEPTION: " << e.what() << std::endl;
+        return 2;
     }
 
     if (gFailures != 0) {
-        std::cerr << "app_shell_tests: " << gFailures << " failure(s)\n";
+        std::cerr << "app_shell_tests: " << gFailures << " failure(s)" << std::endl;
         return 1;
     }
-    std::cout << "app_shell_tests: OK\n";
+    std::cout << "app_shell_tests: OK" << std::endl;
     return 0;
 }
