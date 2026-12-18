@@ -730,6 +730,32 @@ inline VisualDrawSubmission stepAndSubmitVisualRig(
     return buildDefaultSceneBatch(frame, rig.materials, skyboxBaseName, extraMaterialStems);
 }
 
+// Advances VisualRig by one frame, builds WeatherRenderDesc from the stepped
+// weather simulation and active spec (plus optional WeatherProfile for lightning
+// model metadata), and returns a complete finalized scene submission containing
+// skybox, cloud plane, water plane, extra stems, evaluated flora (wave bob &
+// wind sway), and active weather/lightning draw items.
+inline VisualDrawSubmission stepAndSubmitFullScene(
+    VisualRig& rig,
+    std::int32_t minuteOfDay,
+    float dtSec,
+    const WindState& wind,
+    std::string_view skyboxBaseName,
+    const std::vector<std::string_view>& extraMaterialStems,
+    const std::vector<FloraInstanceDesc>& floraInstances,
+    const WeatherProfile* weatherProfile = nullptr,
+    float dinoSpeedScale = 1.0f,
+    WeatherRenderDesc* outWeatherRender = nullptr) {
+    const VisualFrameState& frame = rig.step(minuteOfDay, dtSec, wind, dinoSpeedScale);
+    const WeatherRenderDesc weatherRender =
+        buildWeatherRenderDesc(rig.sky.weather, rig.sky.activeWeatherSpec, weatherProfile);
+    if (outWeatherRender) {
+        *outWeatherRender = weatherRender;
+    }
+    return buildFullSceneBatch(frame, rig.materials, skyboxBaseName,
+                               extraMaterialStems, floraInstances, &weatherRender, wind.speedMps);
+}
+
 // ---------------------------------------------------------------------------
 // Deterministic Regression / Parity Digest
 // ---------------------------------------------------------------------------
@@ -829,6 +855,7 @@ inline VisualSubmissionDigest computeSubmissionDigest(const VisualDrawSubmission
     detail::fnv1aMixI32(fh, u.weather.loopVolumeDb100);
     detail::fnv1aMixFloatQ(fh, u.weather.lightningFlash);
     detail::fnv1aMixU8(fh, u.weather.wetSurface ? 1u : 0u);
+    detail::fnv1aMixU8(fh, u.weather.lightningActive ? 1u : 0u);
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.dinoState));
     detail::fnv1aMixFloatQ(fh, submission.frame.anim.dinoNormalizedTime);
     detail::fnv1aMixU8(fh, static_cast<std::uint8_t>(submission.frame.anim.weaponState));

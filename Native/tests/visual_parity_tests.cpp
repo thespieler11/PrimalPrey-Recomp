@@ -2820,6 +2820,296 @@ void testCorpusWeatherRenderDescAndBatch(const std::filesystem::path& sssRoot) {
           "corpus buildFullSceneBatch emits rain particles + lightning bolt in WorldAlphaBlend");
 }
 
+void testFullSceneStormSequenceSynthetic() {
+    using namespace pp::visuals;
+
+    const char* kWeatherSss =
+        "Object Weather\n"
+        "{\n"
+        "    set Thunder0 \"0.3:1.0:[Weather:thunder01]\"\n"
+        "    set Thunder1 \"0.5:1.0:[Weather:thunder02]\"\n"
+        "    set Lightning0 \"Model_Misc:Other:Lightning1\"\n"
+        "    set Element0 \"WeatherElementRain\"\n"
+        "}\n"
+        "Object WeatherElement\n"
+        "{\n"
+        "    set MinElements \"0\"\n"
+        "    set MaxElements \"100\"\n"
+        "    set MinAddRate \"100\"\n"
+        "    set DragFactor \"0.1\"\n"
+        "    set FallRate \"10.0\"\n"
+        "    set DropRange \"20.0\"\n"
+        "    set LoopMinVolume \"-2400\"\n"
+        "    set HasThunder \"0\"\n"
+        "    set IsWet \"0\"\n"
+        "    set IsSprite \"1\"\n"
+        "    set BoxSize \"32.0\"\n"
+        "}\n"
+        "Object WeatherElementRain:WeatherElement\n"
+        "{\n"
+        "    set MinElements \"40\"\n"
+        "    set MaxElements \"200\"\n"
+        "    set MinAddRate \"200\"\n"
+        "    set DragFactor \"0.05\"\n"
+        "    set FallRate \"9.0\"\n"
+        "    set LoopMinVolume \"-2000\"\n"
+        "    set HasThunder \"1\"\n"
+        "    set IsWet \"1\"\n"
+        "    set IsSprite \"0\"\n"
+        "    set Texture \"MiscTextures-Rain01--24-0\"\n"
+        "}\n";
+
+    const WeatherProfile profile = parseWeatherSss(kWeatherSss);
+    const WeatherElementSpec* rain = profile.findElement("WeatherElementRain");
+    check(rain != nullptr, "storm sequence finds synthetic WeatherElementRain");
+    if (!rain) {
+        return;
+    }
+
+    const std::vector<std::string_view> extras{"bark", "todite", "alpha", "crosshair_add"};
+    const std::vector<FloraInstanceDesc> flora{
+        FloraInstanceDesc{"Lilly_pad.SSM", "branches", 5001u, 400u, 12.0f, 7.6f, 8.1f,
+                          pp::kVegetationSurfaceMaskWater},
+        FloraInstanceDesc{"Lilly_pad.SSM", "branches", 5002u, 401u, 15.0f, 8.5f, 8.1f,
+                          pp::kVegetationSurfaceCodeTerrain},
+        FloraInstanceDesc{"conifer.SSM", "branches", 5003u, 402u,
+                          pp::kVegetationLodDistanceRaw + 5.0f, 8.0f, 0.0f,
+                          pp::kVegetationSurfaceCodeTerrain},
+    };
+
+    struct StormOutcome {
+        VisualSequenceDigest seq{};
+        std::vector<std::string> thunderSounds;
+        bool sawParticleOnly = false;
+        bool sawParticleAndLightning = false;
+        bool sawWindSlopeShift = false;
+        bool sawNonZeroBob = false;
+        bool dryBobAlwaysZero = true;
+        bool farFloraAlwaysCulled = true;
+        bool sawWindSwayDelta = false;
+        bool passOrderValid = true;
+        bool statsValid = true;
+    };
+
+    auto runStorm = [&](bool enableLightning, float windScale) -> StormOutcome {
+        StormOutcome res{};
+        VisualRig rig{};
+        rig.water.elevationRaw = 8.0f;
+        rig.sky.activeWeatherSpec = rain;
+        rig.materials.loadFromSss("bark", "Object Tags\n{\n    set TXT-RSFog \"Yes\"\n}\n");
+        rig.materials.loadFromSss("todite",
+                                  "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSAlphaRef \"128\"\n}\n");
+        rig.materials.loadFromSss("branches",
+                                  "Object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSAlphaRef \"96\"\n}\n");
+        rig.materials.loadFromSss("alpha",
+                                  "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSZWrite \"No\"\n}\n");
+        rig.materials.loadFromSss("no_fog", "Object Tags\n{\n    set TXT-RSFog \"No\"\n}\n");
+        rig.materials.loadFromSss("crosshair_add",
+                                  "Object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n"
+                                  "    set TXT-RSSrcBlend \"One\"\n    set TXT-RSDstBlend \"One\"\n"
+                                  "    set TXT-RSZTest \"No\"\n    set TXT-RSZWrite \"No\"\n}\n");
+
+        constexpr int kFrames = 120; // 30s at 0.25s/frame
+        constexpr float kDt = 0.25f;
+        std::size_t thunderIdx = 0;
+        float firstStormSlopeX = 0.0f;
+        bool capturedSlope = false;
+        float maxSway = 0.0f;
+        float minSway = 0.0f;
+
+        for (int f = 0; f < kFrames; ++f) {
+            WindState wind{};
+            if (f < 16) {
+                rig.sky.weather.precipitation = 0.0f;
+                wind.setFromMph(20.0f, 2.0f * windScale);
+            } else if (f < 55) {
+                rig.sky.weather.precipitation = 0.9f;
+                wind.setFromMph(30.0f, 16.0f * windScale);
+            } else if (f < 96) {
+                rig.sky.weather.precipitation = 0.9f;
+                wind.setFromMph(210.0f, 20.0f * windScale);
+            } else {
+                rig.sky.weather.precipitation = 0.0f;
+                wind.setFromMph(210.0f, 4.0f * windScale);
+            }
+
+            if (enableLightning) {
+                if (const ThunderCue* cue =
+                        selectEligibleThunderCue(profile, rig.sky.weather, rain, thunderIdx)) {
+                    res.thunderSounds.push_back(cue->soundKey);
+                    ++thunderIdx;
+                    triggerLightningFlash(rig.sky.weather, 1.0f, kPlaceholderThunderCooldownSec);
+                }
+            }
+
+            WeatherRenderDesc wr{};
+            const std::int32_t minute = (600 + f * 2) % static_cast<std::int32_t>(pp::kStockMinutesPerDay);
+            const VisualDrawSubmission sub = stepAndSubmitFullScene(
+                rig, minute, kDt, wind, "day", extras, flora, &profile, 1.0f, &wr);
+            res.seq.append(computeSubmissionDigest(sub));
+
+            if (f == 30) {
+                firstStormSlopeX = wr.streakSlopeXZ[0];
+                capturedSlope = true;
+            } else if (f == 70 && capturedSlope) {
+                if (std::abs(wr.streakSlopeXZ[0] - firstStormSlopeX) > 0.1f &&
+                    wr.streakSlopeXZ[0] * firstStormSlopeX < 0.0f) {
+                    res.sawWindSlopeShift = true;
+                }
+            }
+
+            const std::size_t blendCount =
+                sub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)];
+            if (wr.active && !wr.lightningActive && blendCount == 2) {
+                // "alpha" extra stem + rain particle batch
+                res.sawParticleOnly = true;
+            }
+            if (wr.active && wr.lightningActive && blendCount == 3 &&
+                sub.uniforms.weather.lightningActive) {
+                bool foundNoFogBolt = false;
+                const auto& blendRange = sub.passRanges[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)];
+                for (std::size_t i = blendRange.offset; i < blendRange.offset + blendRange.count; ++i) {
+                    if (sub.sortedItems[i].materialStem == "no_fog" &&
+                        sub.sortedItems[i].materialId == 301u &&
+                        !sub.sortedItems[i].fogEnabled) {
+                        foundNoFogBolt = true;
+                    }
+                }
+                if (foundNoFogBolt) {
+                    res.sawParticleAndLightning = true;
+                }
+            }
+
+            if (sub.floraInstances.size() == 3) {
+                if (std::abs(sub.floraInstances[0].waveBobOffsetRaw) > 1e-4f) {
+                    res.sawNonZeroBob = true;
+                }
+                if (!approx(sub.floraInstances[1].waveBobOffsetRaw, 0.0f)) {
+                    res.dryBobAlwaysZero = false;
+                }
+                if (sub.floraInstances[2].visible) {
+                    res.farFloraAlwaysCulled = false;
+                }
+                maxSway = std::max(maxSway, sub.floraInstances[0].windSwayOffset);
+                minSway = std::min(minSway, sub.floraInstances[0].windSwayOffset);
+            }
+
+            for (std::size_t i = 1; i < sub.sortedItems.size(); ++i) {
+                if (static_cast<std::uint8_t>(sub.sortedItems[i].pass) <
+                    static_cast<std::uint8_t>(sub.sortedItems[i - 1].pass)) {
+                    res.passOrderValid = false;
+                }
+            }
+            if (sub.stats.totalItems != sub.sortedItems.size()) {
+                res.statsValid = false;
+            }
+        }
+        res.sawWindSwayDelta = (maxSway - minSway) > 0.05f;
+        return res;
+    };
+
+    const StormOutcome a = runStorm(true, 1.0f);
+    const StormOutcome b = runStorm(true, 1.0f);
+    const StormOutcome noLightning = runStorm(false, 1.0f);
+    const StormOutcome strongerWind = runStorm(true, 1.5f);
+
+    check(a.seq == b.seq && a.seq.frameCount == 120,
+          "full scene storm sequence digest is bit-identical across runs");
+    check(!(a.seq == noLightning.seq) && a.seq.hash != noLightning.seq.hash,
+          "full scene storm sequence digest diverges without lightning");
+    check(!(a.seq == strongerWind.seq) && a.seq.hash != strongerWind.seq.hash,
+          "full scene storm sequence digest diverges with stronger wind");
+    check(a.thunderSounds.size() >= 2 && a.thunderSounds[0] == "Weather:thunder01" &&
+              a.thunderSounds[1] == "Weather:thunder02",
+          "storm sequence fires round-robin eligible thunder cues across cooldown");
+    check(a.sawParticleOnly && a.sawParticleAndLightning,
+          "storm sequence transitions WorldAlphaBlend between rain-only and rain+no_fog lightning bolt");
+    check(a.sawWindSlopeShift,
+          "storm sequence flips rain streakSlopeXZ when wind direction reverses");
+    check(a.sawNonZeroBob && a.dryBobAlwaysZero && a.farFloraAlwaysCulled && a.sawWindSwayDelta,
+          "storm sequence evaluates flora wave bob, dry zero-bob, LOD cull, and wind sway");
+    check(a.passOrderValid && a.statsValid,
+          "storm sequence maintains monotonic pass ordering and valid batch stats");
+}
+
+void testCorpusFullSceneStormSequence(const std::filesystem::path& sssRoot) {
+    using namespace pp::visuals;
+
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    if (weatherText.empty()) {
+        check(false, "corpus storm sequence requires weather.sss");
+        return;
+    }
+    const WeatherProfile profile = parseWeatherSss(weatherText);
+    const WeatherElementSpec* rain = profile.findElement("WeatherElementRain");
+    check(rain != nullptr, "corpus storm sequence finds WeatherElementRain");
+    if (!rain) {
+        return;
+    }
+
+    VisualMaterialCache cache{};
+    loadStockMaterialCacheFromDirectory(sssRoot, cache);
+
+    const std::vector<std::string_view> extras{"bark", "todite", "alpha"};
+    const std::vector<FloraInstanceDesc> flora{
+        FloraInstanceDesc{"Lilly_pad.SSM", "branches", 6001u, 500u, 10.0f, 7.65f, 8.1f,
+                          pp::kVegetationSurfaceMaskWater},
+        FloraInstanceDesc{"Lilly_Blossom.SSM", "branches", 6002u, 501u, 12.0f, 7.7f, 8.1f,
+                          pp::kVegetationSurfaceMaskWater},
+    };
+
+    auto runCorpusStorm = [&](bool enableLightning, std::size_t& thunderCount,
+                              bool& sawBolt, bool& sawDecayBack) {
+        VisualRig rig{};
+        rig.materials = cache;
+        rig.water.elevationRaw = 8.0f;
+        rig.sky.activeWeatherSpec = rain;
+        thunderCount = 0;
+        sawBolt = false;
+        sawDecayBack = false;
+        VisualSequenceDigest seq{};
+        constexpr int kFrames = 80; // 20s at 0.25s/frame
+        constexpr float kDt = 0.25f;
+        for (int f = 0; f < kFrames; ++f) {
+            rig.sky.weather.precipitation = (f >= 8 && f < 68) ? 0.85f : 0.0f;
+            WindState wind{};
+            wind.setFromMph((f < 40) ? 45.0f : 225.0f, 15.0f);
+
+            if (enableLightning) {
+                if (selectEligibleThunderCue(profile, rig.sky.weather, rain, thunderCount) != nullptr) {
+                    ++thunderCount;
+                    triggerLightningFlash(rig.sky.weather, 1.0f, kPlaceholderThunderCooldownSec);
+                }
+            }
+
+            WeatherRenderDesc wr{};
+            const VisualDrawSubmission sub = stepAndSubmitFullScene(
+                rig, 720 + f, kDt, wind, "day", extras, flora, &profile, 1.0f, &wr);
+            seq.append(computeSubmissionDigest(sub));
+
+            if (wr.lightningActive && wr.lightningModelName == "Model_Misc:Other:Lightning1") {
+                sawBolt = true;
+            } else if (sawBolt && wr.active && !wr.lightningActive) {
+                sawDecayBack = true;
+            }
+        }
+        return seq;
+    };
+
+    std::size_t tA = 0, tB = 0, tOff = 0;
+    bool boltA = false, decayA = false, boltB = false, decayB = false, boltOff = false, decayOff = false;
+    const VisualSequenceDigest sA = runCorpusStorm(true, tA, boltA, decayA);
+    const VisualSequenceDigest sB = runCorpusStorm(true, tB, boltB, decayB);
+    const VisualSequenceDigest sOff = runCorpusStorm(false, tOff, boltOff, decayOff);
+
+    check(sA == sB && sA.frameCount == 80,
+          "corpus full scene storm sequence digest is bit-identical across runs");
+    check(!(sA == sOff) && sA.hash != sOff.hash,
+          "corpus full scene storm sequence digest diverges when lightning is disabled");
+    check(tA >= 2 && tA == tB && boltA && decayA,
+          "corpus full scene storm triggers >=2 thunder cues and decays lightning bolt cleanly");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2850,6 +3140,7 @@ int main(int argc, char** argv) {
         if (!sssRoot.empty()) {
             testCorpusScripts(sssRoot);
             testCorpusWeatherRenderDescAndBatch(sssRoot);
+            testCorpusFullSceneStormSequence(sssRoot);
         }
         if (!modelRoot.empty()) {
             testCorpusModels(modelRoot);
@@ -2870,6 +3161,7 @@ int main(int argc, char** argv) {
         testVisualSoakSequenceSynthetic();
         testWeatherRegimeSwitchAndAnimEventsSynthetic();
         testWeatherRenderDescAndBatchSynthetic();
+        testFullSceneStormSequenceSynthetic();
     }
 
     if (g_failures != 0) {
