@@ -3660,6 +3660,7 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(stats.outOfBoundsMessageKey == nullptr);
         FR_REQUIRE(stats.audioCuesDispatched == 0u);
         FR_REQUIRE(stats.audioWavDurationHits == 0u);
+        FR_REQUIRE(stats.audioWavFilesRegistered == 0u);
         FR_REQUIRE(stats.audioLoopsStarted == 0u);
         FR_REQUIRE(stats.audioLoopsStopped == 0u);
         FR_REQUIRE(stats.audioActiveVoices == 0u);
@@ -3862,6 +3863,74 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(durRouter.stats().activeVoiceCount == 0u);
         durRouter.clearWavDurations();
         FR_REQUIRE(durRouter.registeredWavDurationCount() == 0u);
+
+        // Startup directory scanner + sibling audio dir resolver + IAudioPlaybackBackend hooks.
+        const auto resolvedAudio = pp::resolveSiblingAudioDir(
+            std::filesystem::path("corpus") / "catalog" / "Dino.cat");
+        FR_REQUIRE(resolvedAudio == std::filesystem::path("corpus") / "audio");
+
+        std::error_code tmpEc;
+        const std::filesystem::path tmpAudioDir =
+            std::filesystem::temp_directory_path(tmpEc) / "pp_audio_scan_test";
+        FR_REQUIRE(!tmpEc);
+        std::filesystem::remove_all(tmpAudioDir, tmpEc);
+        std::filesystem::create_directories(tmpAudioDir, tmpEc);
+        FR_REQUIRE(!tmpEc);
+        auto writeBytes = [&](const std::filesystem::path& p, const std::vector<char>& bytes) {
+            std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+            FR_REQUIRE(ofs.is_open());
+            ofs.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            FR_REQUIRE(ofs.good());
+        };
+        writeBytes(tmpAudioDir / "step_a.wav", makePcm16MonoWav(22050u, 5512u));  // ~0.25s
+        writeBytes(tmpAudioDir / "ROAR_B.WAV", makePcm16MonoWav(22050u, 11025u)); // 0.50s
+        writeBytes(tmpAudioDir / "corrupt.wav", {'B', 'A', 'D', '!'});
+
+        struct MockAudioBackend final : pp::IAudioPlaybackBackend {
+            std::uint64_t started = 0u;
+            std::uint64_t stopped = 0u;
+            double advancedSeconds = 0.0;
+            bool reportPlaying = true;
+            void onVoiceStarted(const pp::AudioVoiceHandle&) override { ++started; }
+            void onVoiceStopped(std::uint64_t) override { ++stopped; }
+            void onAdvance(double dt) override { advancedSeconds += dt; }
+            bool isVoicePlaying(std::uint64_t) const noexcept override { return reportPlaying; }
+        } mockBackend;
+
+        pp::AudioCueRouter scanRouter;
+        scanRouter.setPlaybackBackend(&mockBackend);
+        const pp::WavDurationScanResult scanRes =
+            pp::scanWavDurationsFromDirectory(tmpAudioDir, scanRouter);
+        std::filesystem::remove_all(tmpAudioDir, tmpEc);
+
+        FR_REQUIRE(scanRes.filesScanned == 3u);
+        FR_REQUIRE(scanRes.durationsRegistered == 2u);
+        FR_REQUIRE(scanRes.filesSkipped == 1u);
+        FR_REQUIRE(scanRes.wavBasenames.size() == 2u);
+        FR_REQUIRE(scanRes.wavBasenames[0] == "ROAR_B.WAV");
+        FR_REQUIRE(scanRes.wavBasenames[1] == "step_a.wav");
+        FR_REQUIRE(scanRes.totalDurationSeconds > 0.70 && scanRes.totalDurationSeconds < 0.80);
+
+        pp::SoundIndex scanIndex(scanRes.wavBasenames);
+        pp::FieldAudioCueEvent scanHurt{};
+        scanHurt.actorId = 7u;
+        scanHurt.soundGroup = pp::kPlayerSoundGroup;
+        scanHurt.soundName = "roar_b";
+        scanHurt.soundSlot = 11u;
+        scanRouter.submitCue(scanHurt, &scanIndex);
+        FR_REQUIRE(scanRouter.stats().wavDurationHits == 1u);
+        FR_REQUIRE(mockBackend.started == 1u);
+        FR_REQUIRE(scanRouter.isPlayerHurtVoicePlaying());
+
+        mockBackend.reportPlaying = false;
+        FR_REQUIRE(!scanRouter.isPlayerHurtVoicePlaying());
+        mockBackend.reportPlaying = true;
+        FR_REQUIRE(scanRouter.isPlayerHurtVoicePlaying());
+
+        scanRouter.advance(0.55);
+        FR_REQUIRE(mockBackend.stopped == 1u);
+        FR_REQUIRE(std::fabs(mockBackend.advancedSeconds - 0.55) < 1e-6);
+        FR_REQUIRE(!scanRouter.isPlayerHurtVoicePlaying());
     }
 
     std::cout << "field_runtime_synthetic PASS\n";

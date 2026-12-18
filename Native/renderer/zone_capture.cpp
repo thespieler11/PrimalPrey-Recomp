@@ -12595,6 +12595,20 @@ int main(int argc, char** argv) {
                             ? &(*placedModels->huntDinosaurs)
                             : nullptr,
                         bridgeCfg));
+                    const fs::path siblingAudioDir = pp::resolveSiblingAudioDir(opts.catalogPath);
+                    std::error_code audioEc;
+                    if (!siblingAudioDir.empty() &&
+                        fs::exists(siblingAudioDir, audioEc) && !audioEc &&
+                        fs::is_directory(siblingAudioDir, audioEc) && !audioEc) {
+                        const pp::WavDurationScanResult audioScan =
+                            fieldBridge->loadAudioDirectory(siblingAudioDir, &catalog);
+                        std::cout << "audio_wav_scan dir=" << siblingAudioDir.string()
+                                  << " files_scanned=" << audioScan.filesScanned
+                                  << " wav_registered=" << audioScan.durationsRegistered
+                                  << " files_skipped=" << audioScan.filesSkipped
+                                  << " total_s=" << std::fixed << std::setprecision(2)
+                                  << audioScan.totalDurationSeconds << "\n";
+                    }
                     const HRESULT reticleHr = fieldBridge->initializeReticle(device.get());
                     pp::require(SUCCEEDED(reticleHr),
                                 "failed to initialize field reticle overlay");

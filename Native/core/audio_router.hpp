@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <string>
 #include <string_view>
@@ -107,9 +108,36 @@ struct AudioCueDispatchRecord {
     std::vector<std::size_t> resolvedWavIndices;
 };
 
+// Optional live playback backend hook (e.g. XAudio2 / WASAPI or a deterministic test double).
+// AudioCueRouter owns cue routing and duration fallback; the backend owns hardware voice playback.
+class IAudioPlaybackBackend {
+public:
+    virtual ~IAudioPlaybackBackend() = default;
+    virtual void onVoiceStarted(const AudioVoiceHandle& voice) = 0;
+    virtual void onVoiceStopped(std::uint64_t voiceId) = 0;
+    virtual void onAdvance(double dtSeconds) = 0;
+    virtual bool isVoicePlaying(std::uint64_t voiceId) const noexcept = 0;
+};
+
+struct WavDurationScanResult {
+    std::size_t filesScanned = 0u;
+    std::size_t durationsRegistered = 0u;
+    std::size_t filesSkipped = 0u;
+    double totalDurationSeconds = 0.0;
+    std::vector<std::string> wavBasenames;
+};
+
 class AudioCueRouter {
 public:
     AudioCueRouter() = default;
+
+    void setPlaybackBackend(IAudioPlaybackBackend* backend) noexcept {
+        backend_ = backend;
+    }
+
+    IAudioPlaybackBackend* playbackBackend() const noexcept {
+        return backend_;
+    }
 
     void setDefaultOneShotDurationSeconds(float seconds) noexcept {
         if (std::isfinite(seconds) && seconds > 0.0f) {
@@ -160,6 +188,11 @@ public:
     }
 
     void reset() noexcept {
+        if (backend_ != nullptr) {
+            for (const AudioVoiceHandle& v : voices_) {
+                if (v.active) backend_->onVoiceStopped(v.id);
+            }
+        }
         voices_.clear();
         nextVoiceId_ = 1u;
         stats_ = AudioRouterStats{};
@@ -243,6 +276,9 @@ public:
         record.voiceId = voice.id;
         record.resolvedWavIndices = voice.resolvedWavIndices;
         voices_.push_back(std::move(voice));
+        if (backend_ != nullptr) {
+            backend_->onVoiceStarted(voices_.back());
+        }
 
         if (cue.looping) {
             ++stats_.loopsStarted;
@@ -258,6 +294,9 @@ public:
             refreshActiveCounts();
             return;
         }
+        if (backend_ != nullptr) {
+            backend_->onAdvance(dtSeconds);
+        }
         const float dt = static_cast<float>(dtSeconds);
         for (AudioVoiceHandle& v : voices_) {
             if (!v.active || v.looping) continue;
@@ -265,6 +304,9 @@ public:
             if (v.remainingSeconds <= 0.0f) {
                 v.remainingSeconds = 0.0f;
                 v.active = false;
+                if (backend_ != nullptr) {
+                    backend_->onVoiceStopped(v.id);
+                }
                 ++stats_.voicesRetired;
             }
         }
@@ -295,12 +337,15 @@ public:
     }
 
     // Matches the voice->isPlaying() (0x518750) portion of SPlayer::vtable[36] (0x004B68D0).
+    // When a live playback backend is attached, defers to backend->isVoicePlaying(id).
     bool isPlayerHurtVoicePlaying() const noexcept {
         for (const AudioVoiceHandle& v : voices_) {
             if (v.active && isPlayerHurtSoundSlot(
                                 v.soundGroup.empty() ? nullptr : v.soundGroup.c_str(),
                                 v.soundSlot)) {
-                return true;
+                if (backend_ == nullptr || backend_->isVoicePlaying(v.id)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -329,6 +374,9 @@ private:
                 sameCStrOrNull(v.soundGroup.empty() ? nullptr : v.soundGroup.c_str(), soundGroup) &&
                 sameCStrOrNull(v.soundName.empty() ? nullptr : v.soundName.c_str(), soundName)) {
                 v.active = false;
+                if (backend_ != nullptr) {
+                    backend_->onVoiceStopped(v.id);
+                }
                 ++stats_.loopsStopped;
                 ++stats_.voicesRetired;
                 stoppedAny = true;
@@ -351,7 +399,9 @@ private:
             if (v.looping) ++loops;
             if (isPlayerHurtSoundSlot(v.soundGroup.empty() ? nullptr : v.soundGroup.c_str(),
                                       v.soundSlot)) {
-                hurtPlaying = true;
+                if (backend_ == nullptr || backend_->isVoicePlaying(v.id)) {
+                    hurtPlaying = true;
+                }
             }
         }
         stats_.activeVoiceCount = active;
@@ -361,9 +411,60 @@ private:
 
     std::vector<AudioVoiceHandle> voices_;
     std::map<std::string, float> wavStemDurations_;
+    IAudioPlaybackBackend* backend_ = nullptr;
     std::uint64_t nextVoiceId_ = 1u;
     float defaultOneShotDurationSeconds_ = kAudioDefaultOneShotDurationPlaceholder;
     AudioRouterStats stats_{};
 };
+
+// Resolves sibling corpus/audio directory relative to corpus/catalog/Dino.cat.
+inline std::filesystem::path resolveSiblingAudioDir(const std::filesystem::path& catalogPath) {
+    if (catalogPath.empty()) return {};
+    return catalogPath.parent_path().parent_path() / "audio";
+}
+
+// Non-throwing startup scanner: reads .wav headers under audioDir with pp::Wave,
+// registers stem durations into router, and returns sorted wav basenames for SoundIndex.
+inline WavDurationScanResult scanWavDurationsFromDirectory(
+    const std::filesystem::path& audioDir,
+    AudioCueRouter& router) {
+    WavDurationScanResult result{};
+    std::error_code ec;
+    if (audioDir.empty() || !std::filesystem::exists(audioDir, ec) || ec ||
+        !std::filesystem::is_directory(audioDir, ec) || ec) {
+        return result;
+    }
+
+    for (std::filesystem::directory_iterator it(
+             audioDir, std::filesystem::directory_options::skip_permission_denied, ec),
+         end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code entryEc;
+        if (!it->is_regular_file(entryEc) || entryEc) continue;
+        const std::filesystem::path entryPath = it->path();
+        const std::string extLower = normalizeAsciiLower(entryPath.extension().string());
+        if (extLower != ".wav") continue;
+
+        ++result.filesScanned;
+        const std::string basename = entryPath.filename().string();
+        try {
+            Reader reader(entryPath);
+            const Wave wave(reader);
+            const float duration = waveDurationSeconds(wave);
+            if (duration > 0.0f && router.setWavStemDuration(basename, duration)) {
+                ++result.durationsRegistered;
+                result.totalDurationSeconds += static_cast<double>(duration);
+                result.wavBasenames.push_back(basename);
+            } else {
+                ++result.filesSkipped;
+            }
+        } catch (...) {
+            ++result.filesSkipped;
+        }
+    }
+
+    std::sort(result.wavBasenames.begin(), result.wavBasenames.end());
+    return result;
+}
 
 } // namespace pp

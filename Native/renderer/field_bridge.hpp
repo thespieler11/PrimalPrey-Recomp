@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <ios>
 #include <limits>
@@ -133,6 +134,7 @@ struct FieldBridgeStats {
     std::uint64_t audioDinosaurCallCues = 0u;
     std::uint64_t audioWeaponLoopCues = 0u;
     std::uint64_t audioWavDurationHits = 0u;
+    std::size_t audioWavFilesRegistered = 0u;
     std::size_t audioActiveVoices = 0u;
     std::size_t audioActiveLoops = 0u;
     bool playerHurtVoiceActive = false;
@@ -1207,14 +1209,36 @@ public:
     const AudioCueRouter& audioRouter() const noexcept { return audioRouter_; }
     const AudioRouterStats& audioStats() const noexcept { return audioRouter_.stats(); }
     void setSoundIndex(const SoundIndex* index) noexcept { soundIndex_ = index; }
+    void setAudioPlaybackBackend(IAudioPlaybackBackend* backend) noexcept {
+        audioRouter_.setPlaybackBackend(backend);
+    }
+    WavDurationScanResult loadAudioDirectory(const std::filesystem::path& audioDir,
+                                             const Catalog* catalog = nullptr) {
+        WavDurationScanResult scan = scanWavDurationsFromDirectory(audioDir, audioRouter_);
+        if (!scan.wavBasenames.empty()) {
+            if (catalog != nullptr) {
+                ownedSoundIndex_.emplace(scan.wavBasenames, *catalog);
+            } else {
+                ownedSoundIndex_.emplace(scan.wavBasenames);
+            }
+            soundIndex_ = &(*ownedSoundIndex_);
+        }
+        stats_.audioWavFilesRegistered = audioRouter_.registeredWavDurationCount();
+        return scan;
+    }
     bool registerAudioWavDuration(std::string_view nameOrStem, float durationSeconds) {
-        return audioRouter_.setWavStemDuration(nameOrStem, durationSeconds);
+        const bool ok = audioRouter_.setWavStemDuration(nameOrStem, durationSeconds);
+        stats_.audioWavFilesRegistered = audioRouter_.registeredWavDurationCount();
+        return ok;
     }
     bool registerAudioWave(std::string_view nameOrStem, const Wave& wave) {
-        return audioRouter_.registerWaveDuration(nameOrStem, wave);
+        const bool ok = audioRouter_.registerWaveDuration(nameOrStem, wave);
+        stats_.audioWavFilesRegistered = audioRouter_.registeredWavDurationCount();
+        return ok;
     }
     void clearAudioWavDurations() noexcept {
         audioRouter_.clearWavDurations();
+        stats_.audioWavFilesRegistered = 0u;
     }
     bool isPlayerHurtAndPlaying() const noexcept {
         return audioRouter_.isPlayerHurtAndPlaying(runtime_.session().player().hurtState);
@@ -1291,6 +1315,7 @@ public:
            << " audio_active_voices=" << stats_.audioActiveVoices
            << " audio_active_loops=" << stats_.audioActiveLoops
            << " audio_wav_duration_hits=" << stats_.audioWavDurationHits
+           << " audio_wav_registered=" << stats_.audioWavFilesRegistered
            << " audio_hurt_voice=" << (stats_.playerHurtVoiceActive ? 1 : 0)
            << " last_collision=" << playerCollisionKindLabel(stats_.lastCollisionKind)
            << " wall_elapsed_seconds=" << stats_.wallElapsedSeconds
@@ -1498,6 +1523,7 @@ private:
     FieldWeaponPayloadMode payloadMode_ = FieldWeaponPayloadMode::Damage;
     FieldBridgeStats stats_{};
     AudioCueRouter audioRouter_{};
+    std::optional<SoundIndex> ownedSoundIndex_{};
     const SoundIndex* soundIndex_ = nullptr;
     float lastAimBlend_ = 0.0f;
     bool prevPadZoomIn_ = false;
