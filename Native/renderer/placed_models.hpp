@@ -4782,15 +4782,13 @@ inline void shadePlacedModelScene(PlacedModelScene& scene,
             worldPos[i] = {static_cast<double>(wp.x), static_cast<double>(wp.y), static_cast<double>(wp.z)};
         }
 
-        const auto& m = batch.world;
-        const double det3 =
-            static_cast<double>(m[0][0]) * (static_cast<double>(m[1][1]) * static_cast<double>(m[2][2]) -
-                                            static_cast<double>(m[1][2]) * static_cast<double>(m[2][1])) -
-            static_cast<double>(m[0][1]) * (static_cast<double>(m[1][0]) * static_cast<double>(m[2][2]) -
-                                            static_cast<double>(m[1][2]) * static_cast<double>(m[2][0])) +
-            static_cast<double>(m[0][2]) * (static_cast<double>(m[1][0]) * static_cast<double>(m[2][1]) -
-                                            static_cast<double>(m[1][1]) * static_cast<double>(m[2][0]));
-        const double windingSign = (det3 < 0.0) ? -1.0 : 1.0;
+        // In D3D LH world space, cross3d(p1 - p0, p2 - p0) is the outward normal of a CW
+        // triangle (frontCounterClockwise == false, including post-ZUpToYUpRemap120NegYZX
+        // .ssm meshes) and points inward for a CCW triangle (frontCounterClockwise == true,
+        // e.g. ZUpToYUpSwapYZ). CullMode::Front draws the opposite winding side (TXT-RSCull="CW").
+        const bool visibleIsCCW =
+            batch.state.frontCounterClockwise != (batch.state.cull == CullMode::Front);
+        const double windingSign = visibleIsCCW ? -1.0 : 1.0;
 
         std::vector<detail::placed_models::Vec3d> accum(accumSize, {0.0, 0.0, 0.0});
         for (std::size_t t = 0u; t < triCount; ++t) {

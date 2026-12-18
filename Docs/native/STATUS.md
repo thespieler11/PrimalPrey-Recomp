@@ -1,5 +1,13 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-17 Placed-Model Normal Orientation by Winding/Cull Side (`fog2141` / `2354`–`2355`): Build (`2354`), CTest (`2355`, 63/63 `-E installed_assets`, `hunt_synthetic` 7 groups, `25/25` WARP), `Still2141` (`21411`–`21414`) Byte-Identical to `fog2140` (DIAGNOSTIC ONLY; NO VISUAL IMPROVEMENT OR `Mission21` FIX; NO INTERACTIVE LAUNCH; usage `93%`)
+- **Verified by Codex (Guarded `x64 Release`):**
+  - `Run.ps1 -Arch x64 -Action build -Num 2354` succeeded (`Native/renderer/placed_models.hpp` model normal orientation by winding and cull side; `Native/tests/hunt_tests.cpp` synthetic coverage).
+  - `Run.ps1 -Arch x64 -Action test -Num 2355` (`-E installed_assets`): `63/63` passed, including `hunt_synthetic` (`7` groups) and `25/25` WARP.
+  - `Still2141.ps1` (`21411`–`21414`): `terrain13`/`terrain24` matched then `terrain13`/`terrain24` edge all exited `0` with byte-identical hashes to `fog2140`; edge coverage `88.32%` (`terrain13`) vs `30.87%` (`terrain24`).
+- **Capture / Log Review:** Inspected `fog2141-terrain13-matched.png`, `fog2141-terrain24-matched.png`, and `verify-1215\21411-x64-still.out` (`cretaceous13.zon` matched: `90.08%` depth coverage, `57.5214%` model pixel coverage, `2548` assembled instances, `3` in-frustum `Mission11` Iguanodons; both matched stills visually intact and consistent with identical `fog2140` hashes).
+- **Not Verified / Guardrails:** Diagnostic checkpoint only—no visual improvement, no game/visual parity claim, no `Mission21` fix, and no interactive launch (usage `93%`).
+
 ## 2026-12-17 Free-Fly Window Focus Handling (`fog2140` / `2352`–`2353`): Build (`2352`), CTest (`2353`, 63/63 `-E installed_assets`, `25/25` WARP), `Still2140` (`21401`–`21404`) Byte-Identical to `fog2139` (DIAGNOSTIC ONLY; NO GAME/VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; FOCUS UNVERIFIED; usage `93%`)
 - **Verified by Codex (Guarded `x64 Release`):**
   - Change under verification: `Native/renderer/fly_window.hpp` focus handling.

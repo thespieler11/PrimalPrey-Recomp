@@ -1953,6 +1953,209 @@ void testSyntheticFrillsMismatchAndMissedBindingAccounting() {
     }
 }
 
+void testSyntheticFrame0TransformBoundsNormalsAndVisibility() {
+    TempDirGuard tmp("frame0_normal_winding");
+    const fs::path modelDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "textures";
+
+    // Horizontal top face (CW in D3D LH after ZUpToYUpRemap120NegYZX -> outward +Y normal)
+    // plus a canonical 2-triangle "Normal" anchor group (flags0=0x08 -> hidden).
+    SyntheticSsmSpec remapSsm{};
+    remapSsm.vertices = {
+        {0.0f, 0.0f, 2.0f},   // 0 -> (0, 2, 0)
+        {1.0f, 0.0f, 2.0f},   // 1 -> (0, 2, 1)
+        {0.0f, -1.0f, 2.0f},  // 2 -> (1, 2, 0)
+        {0.0f, -0.05f, 0.0f}, // 3 -> (0.05, 0, 0) wing0
+        {0.0f, 0.0f, 0.0f},   // 4 -> (0, 0, 0) tail
+        {1.0f, 0.0f, 0.0f},   // 5 -> (0, 0, 1) tip
+        {0.0f, 0.05f, 0.0f},  // 6 -> (-0.05, 0, 0) wing1
+    };
+    remapSsm.tris = {
+        {{0u, 1u, 2u}, 0u}, // top (+Y outward CW)
+        {{4u, 5u, 3u}, 1u}, // Normal anchor tri 0 (+Y)
+        {{4u, 6u, 5u}, 1u}, // Normal anchor tri 1
+    };
+    remapSsm.materials = {
+        "file;syn_cull_ccw.stx",
+        "file;syn_cull_cw.stx",
+    };
+    remapSsm.groups = {
+        {0x02u, 0u, "top", 1u, {{0u, "ccw"}, {1u, "cw"}}},
+        {0x08u, 0u, "Normal", 1u, {}},
+    };
+    const std::vector<char> remapBytes = buildSyntheticSsm(remapSsm);
+    writeBinaryFile(modelDir / "syn_remap_tri.ssm", remapBytes);
+
+    // Horizontal face whose ZUpToYUpSwapYZ image is CCW (frontCounterClockwise flipped true).
+    SyntheticSsmSpec swapSsm{};
+    swapSsm.vertices = {
+        {0.0f, 0.0f, 2.0f},  // 0 -> (0, 2, 0)
+        {0.0f, -1.0f, 2.0f}, // 1 -> (0, 2, -1)
+        {1.0f, 0.0f, 2.0f},  // 2 -> (1, 2, 0)
+    };
+    swapSsm.tris = {
+        {{0u, 1u, 2u}, 0u},
+    };
+    swapSsm.materials = {
+        "file;syn_cull_ccw.stx",
+    };
+    swapSsm.groups = {
+        {0x02u, 0u, "top", 1u, {{0u, "ccw"}}},
+    };
+    writeBinaryFile(modelDir / "syn_swap_tri.ssm", buildSyntheticSsm(swapSsm));
+
+    writeBinaryFile(stxDir / "syn_cull_ccw.stx", buildSyntheticStex4x4("888", {
+        {"TXT-RSCull", "CCW"}, {"TXT-Light", "Yes"},
+    }));
+    writeBinaryFile(stxDir / "syn_cull_cw.stx", buildSyntheticStex4x4("888", {
+        {"TXT-RSCull", "CW"}, {"TXT-Light", "Yes"},
+    }));
+
+    // 1. Frame-0 anchor extraction, oriented bounds, and world transform invariants.
+    {
+        pp::Reader mr(remapBytes);
+        const pp::Model parsed(mr);
+        const auto anchor = pp::extractFrame0NormalAnchor(
+            parsed, pp::ModelAxisConvention::ZUpToYUpRemap120NegYZX);
+        pp::require(anchor.has_value() && anchor->valid && anchor->groupIndex == 1u &&
+                        nearFloat(anchor->origin.x, 0.0f) && nearFloat(anchor->origin.y, 0.0f) &&
+                        nearFloat(anchor->origin.z, 0.0f) &&
+                        nearFloat(anchor->right.x, 1.0f) && nearFloat(anchor->up.y, 1.0f) &&
+                        nearFloat(anchor->forward.z, 1.0f) && nearFloat(anchor->length, 1.0f),
+                    "frame-0 Normal anchor basis mismatch");
+
+        const pp::Bounds bounds = pp::computeFrame0OrientedBounds(
+            parsed, pp::ModelAxisConvention::ZUpToYUpRemap120NegYZX, &(*anchor));
+        pp::require(nearFloat(bounds.min.x, -0.05f) && nearFloat(bounds.max.x, 1.0f) &&
+                        nearFloat(bounds.min.y, 0.0f) && nearFloat(bounds.max.y, 2.0f) &&
+                        nearFloat(bounds.min.z, 0.0f) && nearFloat(bounds.max.z, 1.0f),
+                    "frame-0 oriented bounds mismatch");
+
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_remap_tri.ssm";
+        spec.x = 10.0f;
+        spec.y = 20.0f;
+        spec.z = 30.0f;
+        spec.scale = 2.0f;
+        pp::ModelTransformOptions xform{};
+        xform.axisConvention = pp::ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+        xform.applyNormalAnchorTransform = true;
+        const pp::Matrix world = pp::makePlacementWorldMatrix(spec, xform, &bounds, &(*anchor));
+        const pp::Point wpTop = pp::transformPoint(remapSsm.vertices[0], world);
+        const pp::Point wpTail = pp::transformPoint(remapSsm.vertices[4], world);
+        const pp::Point wpTip = pp::transformPoint(remapSsm.vertices[5], world);
+        pp::require(nearFloat(wpTop.x, 10.0f) && nearFloat(wpTop.y, 24.0f) && nearFloat(wpTop.z, 30.0f) &&
+                        nearFloat(wpTail.x, 10.0f) && nearFloat(wpTail.y, 20.0f) && nearFloat(wpTail.z, 30.0f) &&
+                        nearFloat(wpTip.x, 10.0f) && nearFloat(wpTip.y, 20.0f) && nearFloat(wpTip.z, 32.0f),
+                    "frame-0 placement world matrix transform mismatch");
+    }
+
+    const pp::SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    const std::array<float, 3> diffuseRgb{1.0f, 1.0f, 1.0f};
+    const std::array<float, 3> ambientRgb{0.2f, 0.2f, 0.2f};
+    constexpr float kDiffuseWeight = 0.8f;
+
+    // 2. ZUpToYUpRemap120NegYZX (det < 0, frontCounterClockwise=false) + CullMode::Back:
+    //    outward normal must point +Y (lit by sun above, shaded dark by sun below).
+    {
+        pp::PlacedModelAssemblyOptions opts{};
+        opts.defaultState.vertexColor = pp::VertexColorMode::ModulateRgb;
+        opts.transform.axisConvention = pp::ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+        opts.transform.applyNormalAnchorTransform = true;
+        opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        opts.missingMaterial = pp::MissingMaterialPolicy::Reject;
+
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_remap_tri.ssm";
+        spec.skin = "ccw";
+
+        pp::PlacedModelScene litAbove = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, opts);
+        pp::require(litAbove.batches.size() == 1u &&
+                        litAbove.instances.size() == 1u &&
+                        litAbove.instances[0].hiddenGroups == 1u &&
+                        litAbove.instances[0].appliedNormalAnchor &&
+                        litAbove.batches[0].batch.state.cull == pp::CullMode::Back &&
+                        !litAbove.batches[0].batch.state.frontCounterClockwise,
+                    "remap CCW cull assembly invariants");
+
+        pp::PlacedModelScene litBelow = litAbove;
+        pp::shadePlacedModelScene(litAbove, pp::Point{0.0f, 1.0f, 0.0f}, diffuseRgb, ambientRgb, kDiffuseWeight);
+        pp::shadePlacedModelScene(litBelow, pp::Point{0.0f, -1.0f, 0.0f}, diffuseRgb, ambientRgb, kDiffuseWeight);
+        for (std::size_t i = 0u; i < litAbove.batches[0].batch.vertices.size(); ++i) {
+            pp::require(litAbove.batches[0].batch.vertices[i].color == std::array<std::uint8_t, 3>{255u, 255u, 255u},
+                        "remap CullMode::Back +Y face must be fully lit by overhead sun");
+            pp::require(litBelow.batches[0].batch.vertices[i].color == std::array<std::uint8_t, 3>{51u, 51u, 51u},
+                        "remap CullMode::Back +Y face must stay ambient-only under sun below");
+        }
+    }
+
+    // 3. ZUpToYUpRemap120NegYZX + CullMode::Front (TXT-RSCull="CW"): visible face is CCW (-Y).
+    {
+        pp::PlacedModelAssemblyOptions opts{};
+        opts.defaultState.vertexColor = pp::VertexColorMode::ModulateRgb;
+        opts.transform.axisConvention = pp::ModelAxisConvention::ZUpToYUpRemap120NegYZX;
+        opts.transform.applyNormalAnchorTransform = true;
+        opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        opts.missingMaterial = pp::MissingMaterialPolicy::Reject;
+
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_remap_tri.ssm";
+        spec.skin = "cw";
+
+        pp::PlacedModelScene litAbove = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, opts);
+        pp::require(litAbove.batches.size() == 1u &&
+                        litAbove.batches[0].batch.state.cull == pp::CullMode::Front &&
+                        !litAbove.batches[0].batch.state.frontCounterClockwise,
+                    "remap CW cull assembly invariants");
+
+        pp::PlacedModelScene litBelow = litAbove;
+        pp::shadePlacedModelScene(litAbove, pp::Point{0.0f, 1.0f, 0.0f}, diffuseRgb, ambientRgb, kDiffuseWeight);
+        pp::shadePlacedModelScene(litBelow, pp::Point{0.0f, -1.0f, 0.0f}, diffuseRgb, ambientRgb, kDiffuseWeight);
+        for (std::size_t i = 0u; i < litAbove.batches[0].batch.vertices.size(); ++i) {
+            pp::require(litAbove.batches[0].batch.vertices[i].color == std::array<std::uint8_t, 3>{43u, 43u, 43u},
+                        "remap CullMode::Front visible -Y face must stay dark under overhead sun");
+            pp::require(litBelow.batches[0].batch.vertices[i].color == std::array<std::uint8_t, 3>{247u, 247u, 247u},
+                        "remap CullMode::Front visible -Y face must be lit by sun below");
+        }
+    }
+
+    // 4. ZUpToYUpSwapYZ (frontCounterClockwise=true) + CullMode::Back: preserved both before
+    //    and after mergeStaticPlacedModelBatches (where batch.world resets to identity).
+    {
+        pp::PlacedModelAssemblyOptions opts{};
+        opts.defaultState.vertexColor = pp::VertexColorMode::ModulateRgb;
+        opts.transform.axisConvention = pp::ModelAxisConvention::ZUpToYUpSwapYZ;
+        opts.transform.applyNormalAnchorTransform = false;
+        opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        opts.missingMaterial = pp::MissingMaterialPolicy::Reject;
+
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_swap_tri.ssm";
+        spec.skin = "ccw";
+
+        pp::PlacedModelScene direct = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, opts);
+        pp::require(direct.batches.size() == 1u &&
+                        direct.batches[0].batch.state.cull == pp::CullMode::Back &&
+                        direct.batches[0].batch.state.frontCounterClockwise,
+                    "swapYZ CCW cull must flip frontCounterClockwise=true");
+
+        pp::PlacedModelScene merged = pp::mergeStaticPlacedModelBatches(direct);
+        pp::shadePlacedModelScene(direct, pp::Point{0.0f, 1.0f, 0.0f}, diffuseRgb, ambientRgb, kDiffuseWeight);
+        pp::shadePlacedModelScene(merged, pp::Point{0.0f, 1.0f, 0.0f}, diffuseRgb, ambientRgb, kDiffuseWeight);
+        for (std::size_t i = 0u; i < direct.batches[0].batch.vertices.size(); ++i) {
+            pp::require(direct.batches[0].batch.vertices[i].color == std::array<std::uint8_t, 3>{255u, 255u, 255u},
+                        "swapYZ frontCounterClockwise=true +Y face must be lit by overhead sun");
+            pp::require(merged.batches[0].batch.vertices[i].color == std::array<std::uint8_t, 3>{255u, 255u, 255u},
+                        "merged swapYZ batch must preserve normal orientation when world=identity");
+        }
+    }
+}
+
 void runSyntheticTests() {
     testHuntRngAndStatRanges();
     testSyntheticSssParsingAndInheritance();
@@ -1960,7 +2163,8 @@ void runSyntheticTests() {
     testSyntheticHuntSpawnerCoreAndPolicies();
     testSyntheticPerGroupSkinAndVisibilityOverrides();
     testSyntheticFrillsMismatchAndMissedBindingAccounting();
-    std::cout << "hunt_synthetic ok tests=6\n";
+    testSyntheticFrame0TransformBoundsNormalsAndVisibility();
+    std::cout << "hunt_synthetic ok tests=7\n";
 }
 
 // ---------------------------------------------------------------------------
