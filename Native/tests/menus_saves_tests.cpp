@@ -1410,6 +1410,117 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         transcript.find("6: dinopedia_screen --[main_menu]--> mainmenu [OK]") != std::string::npos,
                     "corpus dino trace: transcript matches exact sequence");
     }
+
+    // Verify corpus-backed MenuController full career + Trophy Room exportInfoText + ScreenFlowTrace
+    // integration exercising completeHuntAndSave followed by sorting/filtering and transcript checks.
+    {
+        ScopedTempDir careerTmp("corpus_career_trophy_trace");
+        const auto careerRoot = pp::profile::SandboxRoot::fromPath(careerTmp.dir);
+        pp::profile::SandboxProfileStore careerStore(careerRoot);
+        ScreenFlowTrace careerTrace;
+        MenuController ctrl(careerStore, catalog, &dinos, true);
+        ctrl.setFlowTrace(&careerTrace);
+
+        pp::require(ctrl.createHunter("TrophyHunter", true).ok,
+                    "corpus career trophy: createHunter");
+        pp::require(ctrl.dispatchAction("contracts").ok &&
+                        ctrl.currentScreen() == ScreenId::ContractSelect,
+                    "corpus career trophy: enter ContractSelect");
+        pp::require(!catalog.contracts.empty(), "corpus career trophy: catalog has contracts");
+        const std::string firstContract = catalog.contracts.front().objectName;
+        pp::require(ctrl.selectContract(firstContract).ok &&
+                        ctrl.currentScreen() == ScreenId::ContractSelect,
+                    "corpus career trophy: select first contract");
+        pp::require(ctrl.dispatchAction("briefing").ok &&
+                        ctrl.currentScreen() == ScreenId::HuntBriefing,
+                    "corpus career trophy: enter HuntBriefing");
+        pp::require(ctrl.dispatchAction("launch").ok &&
+                        ctrl.currentScreen() == ScreenId::Loading,
+                    "corpus career trophy: launch");
+        pp::require(ctrl.flow().transitionTo(ScreenId::InHunt).ok &&
+                        ctrl.currentScreen() == ScreenId::InHunt,
+                    "corpus career trophy: enter InHunt #1");
+
+        PostHuntOutcome outcome1;
+        outcome1.succeeded = true;
+        outcome1.missionObjectName = firstContract;
+        outcome1.prizeMoney = 200;
+        outcome1.notes = "First corpus hunt";
+        outcome1.trophy = TrophyRecord{"Gastonia", "male", 1800, "cretaceous13.zon", firstContract};
+        pp::require(ctrl.completeHuntAndSave(outcome1).ok &&
+                        ctrl.currentScreen() == ScreenId::PostHuntSummary,
+                    "corpus career trophy: completeHuntAndSave #1");
+
+        // Run a second hunt to award a heavier TRex trophy.
+        pp::require(ctrl.dispatchAction("contracts").ok &&
+                        ctrl.currentScreen() == ScreenId::ContractSelect,
+                    "corpus career trophy: re-enter ContractSelect");
+        pp::require(ctrl.selectContract(firstContract).ok &&
+                        ctrl.dispatchAction("briefing").ok &&
+                        ctrl.dispatchAction("launch").ok &&
+                        ctrl.flow().transitionTo(ScreenId::InHunt).ok &&
+                        ctrl.currentScreen() == ScreenId::InHunt,
+                    "corpus career trophy: launch second hunt");
+        PostHuntOutcome outcome2;
+        outcome2.succeeded = true;
+        outcome2.missionObjectName = firstContract;
+        outcome2.prizeMoney = 350;
+        outcome2.notes = "Second corpus hunt";
+        outcome2.trophy = TrophyRecord{"TRex", "female", 6200, "cretaceous13.zon", firstContract};
+        pp::require(ctrl.completeHuntAndSave(outcome2).ok &&
+                        ctrl.currentScreen() == ScreenId::PostHuntSummary,
+                    "corpus career trophy: completeHuntAndSave #2");
+
+        pp::require(ctrl.dispatchAction("trophy_room").ok &&
+                        ctrl.currentScreen() == ScreenId::TrophyRoom,
+                    "corpus career trophy: enter TrophyRoom");
+        pp::require(ctrl.dispatchAction("sort_weight").ok,
+                    "corpus career trophy: sort_weight");
+        const ScreenViewModel weightVm = ctrl.buildCurrentView();
+        pp::require(weightVm.rows.size() == 2u &&
+                        weightVm.rows[0].title.find("TRex") != std::string::npos &&
+                        weightVm.rows[1].title.find("Gastonia") != std::string::npos,
+                    "corpus career trophy: weight descending orders TRex before Gastonia");
+
+        pp::require(ctrl.dispatchAction("filter_species", "Gastonia").ok,
+                    "corpus career trophy: filter_species Gastonia");
+        const ScreenViewModel filteredVm = ctrl.buildCurrentView();
+        pp::require(filteredVm.rows.size() == 1u &&
+                        filteredVm.rows[0].title.find("Gastonia") != std::string::npos,
+                    "corpus career trophy: species filter narrows to Gastonia");
+
+        const auto gallery = TrophyRoomGallery::build(ctrl.flow().activeProfile()->trophies);
+        const std::string exported = gallery.exportInfoText(TrophySortOrder::WeightDescending);
+        pp::require(exported.find("TRex") != std::string::npos &&
+                        exported.find("6200") != std::string::npos &&
+                        exported.find("Gastonia") != std::string::npos &&
+                        exported.find("1800") != std::string::npos,
+                    "corpus career trophy: exportInfoText includes awarded trophies");
+
+        pp::require(ctrl.dispatchAction("clear_filter").ok &&
+                        ctrl.buildCurrentView().rows.size() == 2u,
+                    "corpus career trophy: clear_filter restores both trophies");
+
+        pp::require(careerTrace.size() == 15u && careerTrace.failureCount() == 0u,
+                    "corpus career trophy: 15 trace entries with 0 failures");
+        const std::string transcript = careerTrace.formatTranscript();
+        pp::require(transcript.find("0: mainmenu --[create(TrophyHunter)]--> mainmenu [OK]") != std::string::npos &&
+                        transcript.find("1: mainmenu --[contracts]--> mission_select [OK]") != std::string::npos &&
+                        transcript.find("2: mission_select --[select_contract(" + firstContract + ")]--> mission_select [OK]") != std::string::npos &&
+                        transcript.find("3: mission_select --[briefing]--> missionstartdialog [OK]") != std::string::npos &&
+                        transcript.find("4: missionstartdialog --[launch]--> loading_screen [OK]") != std::string::npos &&
+                        transcript.find("5: in_hunt --[complete_hunt(" + firstContract + ")]--> missioncompletedialog [OK]") != std::string::npos &&
+                        transcript.find("6: missioncompletedialog --[contracts]--> mission_select [OK]") != std::string::npos &&
+                        transcript.find("7: mission_select --[select_contract(" + firstContract + ")]--> mission_select [OK]") != std::string::npos &&
+                        transcript.find("8: mission_select --[briefing]--> missionstartdialog [OK]") != std::string::npos &&
+                        transcript.find("9: missionstartdialog --[launch]--> loading_screen [OK]") != std::string::npos &&
+                        transcript.find("10: in_hunt --[complete_hunt(" + firstContract + ")]--> missioncompletedialog [OK]") != std::string::npos &&
+                        transcript.find("11: missioncompletedialog --[trophy_room]--> trophy_gallery [OK]") != std::string::npos &&
+                        transcript.find("12: trophy_gallery --[sort_weight]--> trophy_gallery [OK]") != std::string::npos &&
+                        transcript.find("13: trophy_gallery --[filter_species(Gastonia)]--> trophy_gallery [OK]") != std::string::npos &&
+                        transcript.find("14: trophy_gallery --[clear_filter]--> trophy_gallery [OK]") != std::string::npos,
+                    "corpus career trophy: transcript matches exact career+trophy sequence");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -2811,6 +2922,39 @@ void testFlowTraceAndSessionBridgeEdgeCases() {
     const HuntLaunchDescriptor invalidDesc =
         CareerSessionBridge::buildDescriptor(minimalBriefing, &fallbackContract, nullptr);
     pp::require(!invalidDesc.isValid(), "descriptor invalid without hunterName");
+
+    // Whitespace-only required fields make descriptor invalid.
+    HuntLaunchDescriptor wsDesc;
+    wsDesc.hunterName = "   \t";
+    wsDesc.contractObjectName = "M1";
+    wsDesc.zoneName = "z.zon";
+    pp::require(!wsDesc.isValid(), "descriptor invalid with whitespace-only hunterName");
+    wsDesc.hunterName = "Hunter";
+    wsDesc.zoneName = "\r\n ";
+    pp::require(!wsDesc.isValid(), "descriptor invalid with whitespace-only zoneName");
+
+    // Bare briefing without ContractEntry falls back contractDisplayName to contractObjectName.
+    HuntBriefingData bareBriefing;
+    bareBriefing.hunterName = "SoloHunter";
+    bareBriefing.contractObjectName = "MissionBare";
+    bareBriefing.contractDisplayName.clear();
+    bareBriefing.mapName = "cretaceous13.zon";
+    const HuntLaunchDescriptor bareDesc =
+        CareerSessionBridge::buildDescriptor(bareBriefing, nullptr, nullptr);
+    pp::require(bareDesc.isValid() && bareDesc.contractDisplayName == "MissionBare",
+                "bare briefing falls back contractDisplayName to contractObjectName");
+
+    // Control characters (\0, \t, \x01, \x7F) are escaped in ScreenFlowTrace transcripts
+    // while normal backslashes remain readable.
+    std::string ctrlPayload("a\tb");
+    ctrlPayload.push_back('\0');
+    ctrlPayload.push_back('\x01');
+    ctrlPayload.push_back('\x7F');
+    trace.record(ScreenId::MainMenu, ScreenId::MainMenu, "ctrl_test", ctrlPayload, true, "C:\\path\\ok");
+    const std::string ctrlTranscript = trace.formatTranscript();
+    pp::require(ctrlTranscript.find("0: mainmenu --[ctrl_test(a\\tb\\0\\x01\\x7F)]--> mainmenu [OK] C:\\path\\ok\n") !=
+                    std::string::npos,
+                "control chars escaped in transcript while backslashes preserved");
 }
 
 void testSerializeSaveScriptAndKeyValidation() {

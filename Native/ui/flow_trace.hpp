@@ -72,13 +72,23 @@ public:
 
 private:
     static std::string escapeLineField(std::string_view value) {
+        static constexpr char kHex[] = "0123456789ABCDEF";
         std::string out;
         out.reserve(value.size());
         for (const char ch : value) {
+            const auto byte = static_cast<unsigned char>(ch);
             if (ch == '\r') {
                 out += "\\r";
             } else if (ch == '\n') {
                 out += "\\n";
+            } else if (ch == '\t') {
+                out += "\\t";
+            } else if (ch == '\0') {
+                out += "\\0";
+            } else if (byte < 0x20u || byte == 0x7Fu) {
+                out += "\\x";
+                out.push_back(kHex[(byte >> 4) & 0x0Fu]);
+                out.push_back(kHex[byte & 0x0Fu]);
             } else {
                 out.push_back(ch);
             }

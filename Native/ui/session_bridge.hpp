@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pp::ui {
@@ -32,7 +33,18 @@ struct HuntLaunchDescriptor {
     bool hudEnabled = true;
 
     bool isValid() const noexcept {
-        return !hunterName.empty() && !contractObjectName.empty() && !zoneName.empty();
+        return hasNonWhitespace(hunterName) && hasNonWhitespace(contractObjectName) &&
+               hasNonWhitespace(zoneName);
+    }
+
+private:
+    static bool hasNonWhitespace(std::string_view value) noexcept {
+        for (const char ch : value) {
+            if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != '\v' && ch != '\f') {
+                return true;
+            }
+        }
+        return false;
     }
 };
 
@@ -70,6 +82,10 @@ public:
             if (desc.timeOfDay.empty()) {
                 desc.timeOfDay = contract->timeOfDay;
             }
+        }
+
+        if (desc.contractDisplayName.empty() && !desc.contractObjectName.empty()) {
+            desc.contractDisplayName = desc.contractObjectName;
         }
 
         if (settings != nullptr) {
