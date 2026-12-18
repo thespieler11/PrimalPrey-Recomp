@@ -137,6 +137,36 @@ constexpr T clampVal(T v, T lo, T hi) noexcept {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+inline std::int32_t saturatingAddI32(std::int32_t a, std::int32_t b) noexcept {
+    const std::int64_t sum = static_cast<std::int64_t>(a) + static_cast<std::int64_t>(b);
+    constexpr std::int64_t kMin =
+        static_cast<std::int64_t>((std::numeric_limits<std::int32_t>::min)());
+    constexpr std::int64_t kMax =
+        static_cast<std::int64_t>((std::numeric_limits<std::int32_t>::max)());
+    if (sum < kMin) {
+        return (std::numeric_limits<std::int32_t>::min)();
+    }
+    if (sum > kMax) {
+        return (std::numeric_limits<std::int32_t>::max)();
+    }
+    return static_cast<std::int32_t>(sum);
+}
+
+inline std::int32_t saturatingSubI32(std::int32_t a, std::int32_t b) noexcept {
+    const std::int64_t diff = static_cast<std::int64_t>(a) - static_cast<std::int64_t>(b);
+    constexpr std::int64_t kMin =
+        static_cast<std::int64_t>((std::numeric_limits<std::int32_t>::min)());
+    constexpr std::int64_t kMax =
+        static_cast<std::int64_t>((std::numeric_limits<std::int32_t>::max)());
+    if (diff < kMin) {
+        return (std::numeric_limits<std::int32_t>::min)();
+    }
+    if (diff > kMax) {
+        return (std::numeric_limits<std::int32_t>::max)();
+    }
+    return static_cast<std::int32_t>(diff);
+}
+
 inline std::uint32_t floatBits(float v) noexcept {
     std::uint32_t bits = 0u;
     std::memcpy(&bits, &v, sizeof(bits));
@@ -606,25 +636,26 @@ public:
         std::int32_t payloadDelta = actions.payloadSwitchDelta;
         std::int32_t zoomNotches = 0;
         if (actions.aimHeld) {
+            namespace fb = detail::field_bridge;
             if (actions.mouseWheelNotches != 0) {
-                zoomNotches += actions.mouseWheelNotches;
+                zoomNotches = fb::saturatingAddI32(zoomNotches, actions.mouseWheelNotches);
                 if (actionConfig.mouseWheelSwitchesPayload) {
-                    payloadDelta -= actions.mouseWheelNotches;
+                    payloadDelta = fb::saturatingSubI32(payloadDelta, actions.mouseWheelNotches);
                 }
             }
             if (rbEdge != 0) {
-                zoomNotches += rbEdge;
+                zoomNotches = fb::saturatingAddI32(zoomNotches, rbEdge);
                 if (actionConfig.padPayloadNext == pp::input::Control::RB &&
                     actionConfig.padPayloadNext != actionConfig.padPayloadSwitch) {
-                    payloadDelta -= rbEdge;
+                    payloadDelta = fb::saturatingSubI32(payloadDelta, rbEdge);
                 }
             }
             if (lbEdge != 0) {
-                zoomNotches -= lbEdge;
+                zoomNotches = fb::saturatingSubI32(zoomNotches, lbEdge);
                 if (actionConfig.padPayloadPrev == pp::input::Control::LB &&
                     actionConfig.padPayloadPrev != actionConfig.padPayloadSwitch &&
                     actionConfig.padPayloadPrev != actionConfig.padPayloadNext) {
-                    payloadDelta += lbEdge;
+                    payloadDelta = fb::saturatingAddI32(payloadDelta, lbEdge);
                 }
             }
         }
@@ -1055,7 +1086,9 @@ private:
     };
 
     void recordTickEffects(const FieldTickResult& tick, float dtSeconds) noexcept {
-        lastAimBlend_ = tick.sim.aimBlend;
+        lastAimBlend_ = std::isfinite(tick.sim.aimBlend)
+                            ? detail::field_bridge::clampVal(tick.sim.aimBlend, 0.0f, 1.0f)
+                            : 0.0f;
         if (std::isfinite(tick.sim.effectiveZoom) && tick.sim.effectiveZoom > stats_.maxAimZoom) {
             stats_.maxAimZoom = tick.sim.effectiveZoom;
         }

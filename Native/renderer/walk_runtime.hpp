@@ -373,11 +373,11 @@ public:
         ZoneWalkFrame latest = session_.currentFrame();
         for (std::uint64_t stepIdx = 0u; stepIdx < schedule.fullSteps; ++stepIdx) {
             latest = session_.step(forwardKb, schedule.fixedDtSeconds);
-            recordStep(latest, static_cast<double>(schedule.fixedDtSeconds));
+            recordStep(latest, static_cast<double>(latest.walk.step.clampedDtSeconds));
         }
         if (schedule.remainderDtSeconds > 0.0f) {
             latest = session_.step(forwardKb, schedule.remainderDtSeconds);
-            recordStep(latest, static_cast<double>(schedule.remainderDtSeconds));
+            recordStep(latest, static_cast<double>(latest.walk.step.clampedDtSeconds));
         }
         return latest;
     }

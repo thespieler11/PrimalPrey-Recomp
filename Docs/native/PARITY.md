@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`2601`–`2602`) Verification & Parallel Field/Camera Jobs: `x64 Release` `77/77` Excluding `installed_assets` (`19.12s`, incl. `field_runtime_synthetic`) (HARDWARE INPUT & ORIGINAL PARITY NOT VERIFIED; usage `94%` to `94%`)
+- **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2601` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2602` (`77/77` excluding `installed_assets`, `19.12s`, incl. `field_runtime_synthetic`). No captures.
+- **Parallel `gemini-helium-medium` jobs:** `121339` (camera review, unchanged) and `121342` (`field_bridge.hpp` wheel saturation and aim sanitization, `walk_runtime.hpp` clamped simulation time, and `field_runtime_tests.cpp`).
+- **Not verified / assumptions / next:** Hardware input and original parity not verified. Assumptions: elapsed time measures simulated time. Usage `94%` start and last reading. **Next:** verify live focus when permitted.
+
+## 2026-12-18 `8372be2` (`2599`–`2600`) Verification & Settings Reviews: `x64 Release` `77/77` Excluding `installed_assets` (`19.35s`) (ORIGINAL UNITS, PARITY & LIVE INPUT NOT VERIFIED; usage `94` to `94`)
+- **Verified by dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):** `Run.ps1 -Arch x64 -Action build -Num 2599` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2600` (exit `0`, `77/77` excluding `installed_assets`, `19.35s`).
+- **Read-only reviews (parallel `gemini-helium-medium`):** `agy-20261218-121036` (settings units, limited discovery) and `121039` (settings lookup provenance, no concrete bug reported). No tuning changes, commits, or captures.
+- **Not verified / assumptions / next:** Original units, parity, and live input not verified. Assumptions: none applied. Usage `94` to `94`. **Next:** require explicit unit evidence before binding.
+
 ## 2026-12-18 `2596`–`2597` & `Walk2598` (`25981`–`25982`) Verification: `x64 Release` `77/77` Excluding `installed_assets` (DIAGNOSTIC CAPTURES IDENTICAL TO `walk2589`; HARDWARE FOCUS & ORIGINAL PARITY NOT VERIFIED; usage `94%` to `94%`)
 - **Verified (`x64 Release`, `H:\PP-scratch\native\verify-1215`, excluding `installed_assets`):**
   - `Run.ps1 -Arch x64 -Action build -Num 2596` (exit `0`) and `Run.ps1 -Arch x64 -Action test -Num 2597` (`77/77` excluding `installed_assets`, incl. `field_runtime_synthetic`).

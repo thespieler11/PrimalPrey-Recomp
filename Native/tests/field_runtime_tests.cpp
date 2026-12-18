@@ -21,6 +21,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -1016,6 +1017,116 @@ OBJECT Utahraptor:Dinosaur
         FR_REQUIRE_NEAR(static_cast<double>(restoredNdc.x), static_cast<double>(baseNdc.x), 1e-4);
         FR_REQUIRE_NEAR(static_cast<double>(restoredNdc.y), static_cast<double>(baseNdc.y), 1e-4);
         FR_REQUIRE(pp::isInsideClipVolume(pp::transformToClip(edgePoint, restoredProj)));
+    }
+
+    // Regression: FieldBridge aim/zoom vs payload arbitration, saturating wheel deltas,
+    // FieldRuntime::buildFrameView aim-camera sync across focus loss, and WalkRuntime
+    // deterministic elapsedSeconds matching clamped step dt.
+    {
+        pp::FieldBridge arbBridge{};
+        pp::WalkActionConfig defaultActCfg{};
+        pp::input::Pad rbPad{};
+        rbPad.connected = true;
+        rbPad.buttons.set(pp::input::index(pp::input::Control::RB), true);
+
+        // Aim held: wheel +1 and RB rising edge route to zoom without switching payload.
+        pp::WalkActionInput aimedActions{};
+        aimedActions.aimHeld = true;
+        aimedActions.mouseWheelNotches = 1;
+        aimedActions.payloadSwitchDelta = 2; // WalkDevice sum of wheel (+1) and RB (+1)
+        const pp::FieldActionBridgeOutput aimedOut =
+            arbBridge.translateWalkActionInput({}, aimedActions, rbPad, true, defaultActCfg);
+        FR_REQUIRE_NEAR(aimedOut.zoomDelta, 2.0, 1e-6);
+        FR_REQUIRE(aimedOut.payloadSwitchDelta == 0);
+
+        // Extreme signed int wheel notches saturate instead of overflowing.
+        pp::WalkActionInput extremeActions{};
+        extremeActions.aimHeld = true;
+        extremeActions.mouseWheelNotches = (std::numeric_limits<std::int32_t>::min)();
+        extremeActions.payloadSwitchDelta = (std::numeric_limits<std::int32_t>::min)();
+        const pp::FieldActionBridgeOutput extremeOut =
+            arbBridge.translateWalkActionInput({}, extremeActions, {}, true, defaultActCfg);
+        FR_REQUIRE(extremeOut.payloadSwitchDelta == 0);
+        FR_REQUIRE_NEAR(extremeOut.zoomDelta,
+                        static_cast<double>((std::numeric_limits<std::int32_t>::min)()), 1.0);
+
+        // Un-aimed: wheel/RB stay payload switches with zero zoomDelta.
+        pp::WalkActionInput hipActions{};
+        hipActions.aimHeld = false;
+        hipActions.mouseWheelNotches = 1;
+        hipActions.payloadSwitchDelta = 2;
+        const pp::FieldActionBridgeOutput hipOut =
+            arbBridge.translateWalkActionInput({}, hipActions, rbPad, true, defaultActCfg);
+        FR_REQUIRE_NEAR(hipOut.zoomDelta, 0.0, 1e-6);
+        FR_REQUIRE(hipOut.payloadSwitchDelta == 2);
+
+        // Aim-camera sync via FieldRuntime::buildFrameView across hip, zoomed aim, and focus loss.
+        pp::WalkRuntime syncWalk = pp::WalkRuntime::create(map, walkCfg);
+        pp::FieldRuntime syncRt = pp::FieldRuntime::create(syncWalk, &lethalHunt, lethalSpec, &dinos, cfg);
+        pp::BoundaryViewFogConfig fogCfg{};
+        fogCfg.original = pp::BoundaryFogRange{50.0f, 120.0f, 150.0f};
+        fogCfg.custom = pp::BoundaryFogRange{80.0f, 200.0f, 240.0f};
+        fogCfg.color = {0.5f, 0.5f, 0.5f};
+        fogCfg.blendWidth = 10.0f;
+        const pp::BoundaryFogPolicy fogPolicy(
+            pp::BoundaryZonePolygon({{0.0f, 0.0f}, {1024.0f, 0.0f}, {1024.0f, 1024.0f}, {0.0f, 1024.0f}}),
+            fogCfg,
+            10.0f);
+
+        const double baseFovDeg = 60.0;
+        const pp::WalkFrameView baseView =
+            syncRt.buildFrameView(syncWalk.currentFrame(), fogPolicy, 1280u, 720u, baseFovDeg, 512.0);
+        FR_REQUIRE_NEAR(static_cast<double>(baseView.perspective.verticalFovRadians),
+                        baseFovDeg * (kPi / 180.0), 1e-5);
+
+        pp::FieldTickResult zoomedTick{};
+        for (int i = 0; i < 4; ++i) {
+            pp::FieldTickInput aimIn{};
+            aimIn.weapon.aimHeld = true;
+            aimIn.weapon.zoomDelta = (i == 0) ? 1.0f : 0.0f;
+            zoomedTick = syncRt.step(syncWalk, aimIn, 0.05f);
+        }
+        const pp::WalkFrameView zoomedView =
+            syncRt.buildFrameView(zoomedTick.walk, fogPolicy, 1280u, 720u, baseFovDeg, 512.0);
+        const double expectedZoomFovRad =
+            syncRt.zoomedVerticalFovDegrees(baseFovDeg) * (kPi / 180.0);
+        FR_REQUIRE_NEAR(static_cast<double>(zoomedView.perspective.verticalFovRadians),
+                        expectedZoomFovRad, 1e-5);
+        FR_REQUIRE(zoomedView.matrices.projection[1][1] > baseView.matrices.projection[1][1]);
+        const double expectedHorizonZoom =
+            0.5 + 0.5 * std::tan(static_cast<double>(zoomedTick.walk.flyPose.pitch)) /
+                      std::tan(0.5 * static_cast<double>(zoomedView.perspective.verticalFovRadians));
+        FR_REQUIRE_NEAR(zoomedView.horizonY, expectedHorizonZoom, 1e-5);
+
+        const pp::Point preLossEye = zoomedTick.walk.cameraPose.eye;
+        pp::FieldTickInput staleLoss{};
+        staleLoss.focused = false;
+        staleLoss.walk.forward = 1.0f;
+        staleLoss.walk.lookYawDeltaRad = 0.25f;
+        staleLoss.weapon.focused = true;
+        staleLoss.weapon.aimHeld = true;
+        staleLoss.weapon.zoomDelta = 1.0f;
+        pp::FieldTickResult afterLoss{};
+        for (int i = 0; i < 5; ++i) {
+            afterLoss = syncRt.step(syncWalk, staleLoss, 0.05f);
+        }
+        const pp::WalkFrameView lossView =
+            syncRt.buildFrameView(afterLoss.walk, fogPolicy, 1280u, 720u, baseFovDeg, 512.0);
+        FR_REQUIRE_NEAR(static_cast<double>(lossView.perspective.verticalFovRadians),
+                        static_cast<double>(baseView.perspective.verticalFovRadians), 1e-5);
+        FR_REQUIRE_NEAR(static_cast<double>(lossView.matrices.projection[1][1]),
+                        static_cast<double>(baseView.matrices.projection[1][1]), 1e-4);
+        FR_REQUIRE_NEAR(lossView.cameraPose.eye.x, preLossEye.x, 1e-6);
+        FR_REQUIRE_NEAR(lossView.cameraPose.eye.z, preLossEye.z, 1e-6);
+
+        // WalkRuntime deterministic elapsedSeconds must reflect clamped step dt.
+        pp::WalkRuntimeConfig slowCfg = walkCfg;
+        slowCfg.deterministicHz = 2.0; // fixedDt = 0.5s > default GroundWalkConfig::maxStepDtSeconds
+        pp::WalkRuntime slowWalk = pp::WalkRuntime::create(map, slowCfg);
+        const pp::ZoneWalkFrame slowFrame = slowWalk.runDeterministicForward(0.5);
+        FR_REQUIRE(slowWalk.stats().stepsExecuted == 1u);
+        FR_REQUIRE_NEAR(slowWalk.stats().elapsedSeconds,
+                        static_cast<double>(slowFrame.walk.step.clampedDtSeconds), 1e-6);
     }
 
     std::cout << "field_runtime_synthetic PASS\n";
