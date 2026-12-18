@@ -1200,11 +1200,18 @@ private:
 
     void releaseSwapChainResources() noexcept {
         const bool hadResources = static_cast<bool>(backBufferRtv_) || static_cast<bool>(swapChain_);
-        if (hadResources && context_) {
+        if (!hadResources) {
+            return;
+        }
+        // Keep activeFrameRefDepth_ non-zero while COM releases/Flush are on the stack so
+        // reentrant WM_CLOSE/WM_DESTROY cannot reenter resource teardown or destroy hwnd_
+        // before IDXGISwapChain::Release() returns.
+        FlyFrameRefScope releaseScope{activeFrameRefDepth_};
+        if (context_) {
             context_->OMSetRenderTargets(0u, nullptr, nullptr);
         }
         backBufferRtv_.reset();
-        if (hadResources && context_) {
+        if (context_) {
             context_->Flush();
         }
         swapChain_.reset();
@@ -1889,7 +1896,7 @@ private:
                 unregisterRawInput();
                 if (canReleaseFlyResources(activeFrameRefDepth_)) {
                     releaseSwapChainResources();
-                    if (hwnd_ == hwnd) {
+                    if (canReleaseFlyResources(activeFrameRefDepth_) && hwnd_ == hwnd) {
                         hwnd_ = nullptr;
                         destroyAndDetachWindow(hwnd);
                     }

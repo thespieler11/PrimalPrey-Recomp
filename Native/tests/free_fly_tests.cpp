@@ -2751,6 +2751,15 @@ struct FlyWindowHostTestAccess {
     static bool pumpOneMessage(FlyWindowHost& host, int& exitCode) noexcept {
         return host.pumpOneMessage(exitCode);
     }
+    static void attachSwapChainResources(FlyWindowHost& host,
+                                         IDXGISwapChain* swapChain,
+                                         ID3D11RenderTargetView* backBufferRtv) noexcept {
+        host.swapChain_ = FlyComRef<IDXGISwapChain>::acquire(swapChain);
+        host.backBufferRtv_ = FlyComRef<ID3D11RenderTargetView>::acquire(backBufferRtv);
+    }
+    static bool hasSwapChainResources(const FlyWindowHost& host) noexcept {
+        return static_cast<bool>(host.swapChain_) || static_cast<bool>(host.backBufferRtv_);
+    }
     static void seedNonCursorState(FlyWindowHost& host) noexcept {
         host.occlusion_.occluded = true;
         host.occlusion_.probeImmediately = true;
@@ -3214,6 +3223,213 @@ void testFlyWindowPumpOneMessageCloseDuringPeek() {
     PP_REQUIRE(!Access::classRegistered(host) && !Access::quitRequested(host));
 }
 
+struct ReentrantCloseProbe {
+    HWND hwnd = nullptr;
+    bool triggerClose = false;
+    bool closeSent = false;
+    bool aliveOnReleaseEntry = false;
+    bool aliveBeforeClose = false;
+    bool aliveAfterClose = false;
+    LRESULT closeResult = -1;
+    std::size_t releaseOrder = 0u;
+    std::size_t* releaseSequence = nullptr;
+    std::size_t* otherReleaseCalls = nullptr;
+    std::size_t otherReleaseCallsBeforeClose = 0u;
+    std::size_t otherReleaseCallsAfterClose = 0u;
+    ULONG refs = 0u;
+    std::size_t releaseCalls = 0u;
+
+    ULONG addRef() noexcept { return ++refs; }
+
+    ULONG release() noexcept {
+        ++releaseCalls;
+        if (releaseSequence != nullptr && releaseOrder == 0u) {
+            releaseOrder = ++(*releaseSequence);
+        }
+        if (releaseCalls == 1u && hwnd != nullptr) {
+            aliveOnReleaseEntry = (IsWindow(hwnd) != FALSE);
+        }
+        if (refs > 0u) {
+            --refs;
+        }
+        if (triggerClose && !closeSent && hwnd != nullptr) {
+            closeSent = true;
+            aliveBeforeClose = (IsWindow(hwnd) != FALSE);
+            if (otherReleaseCalls != nullptr) {
+                otherReleaseCallsBeforeClose = *otherReleaseCalls;
+            }
+            closeResult = SendMessageW(hwnd, WM_CLOSE, 0u, 0);
+            aliveAfterClose = (IsWindow(hwnd) != FALSE);
+            if (otherReleaseCalls != nullptr) {
+                otherReleaseCallsAfterClose = *otherReleaseCalls;
+            }
+        }
+        return refs;
+    }
+};
+
+struct FakeTeardownRtv final : public ID3D11RenderTargetView {
+    ReentrantCloseProbe probe{};
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** ppv) override {
+        if (ppv != nullptr) { *ppv = nullptr; }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return probe.addRef(); }
+    ULONG STDMETHODCALLTYPE Release() override { return probe.release(); }
+    void STDMETHODCALLTYPE GetDevice(ID3D11Device** ppDevice) override {
+        if (ppDevice != nullptr) { *ppDevice = nullptr; }
+    }
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID, UINT*, void*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID, UINT, const void*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override {
+        return E_NOTIMPL;
+    }
+    void STDMETHODCALLTYPE GetResource(ID3D11Resource** ppResource) override {
+        if (ppResource != nullptr) { *ppResource = nullptr; }
+    }
+    void STDMETHODCALLTYPE GetDesc(D3D11_RENDER_TARGET_VIEW_DESC*) override {}
+};
+
+struct FakeTeardownSwapChain final : public IDXGISwapChain {
+    ReentrantCloseProbe probe{};
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** ppv) override {
+        if (ppv != nullptr) { *ppv = nullptr; }
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return probe.addRef(); }
+    ULONG STDMETHODCALLTYPE Release() override { return probe.release(); }
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID, UINT, const void*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID, UINT*, void*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetParent(REFIID, void** ppParent) override {
+        if (ppParent != nullptr) { *ppParent = nullptr; }
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID, void** ppDevice) override {
+        if (ppDevice != nullptr) { *ppDevice = nullptr; }
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE Present(UINT, UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetBuffer(UINT, REFIID, void** ppSurface) override {
+        if (ppSurface != nullptr) { *ppSurface = nullptr; }
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL, IDXGIOutput*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL*, IDXGIOutput** ppTarget) override {
+        if (ppTarget != nullptr) { *ppTarget = nullptr; }
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetDesc(DXGI_SWAP_CHAIN_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE ResizeBuffers(UINT, UINT, UINT, DXGI_FORMAT, UINT) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetContainingOutput(IDXGIOutput** ppOutput) override {
+        if (ppOutput != nullptr) { *ppOutput = nullptr; }
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetFrameStatistics(DXGI_FRAME_STATISTICS*) override {
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT*) override { return E_NOTIMPL; }
+};
+
+void testFlyWindowTeardownCloseDuringComRelease() {
+    using Access = pp::detail::FlyWindowHostTestAccess;
+
+    for (const bool triggerDuringRtvRelease : {true, false}) {
+        std::size_t releaseSequence = 0u;
+        FakeTeardownSwapChain swapChain{};
+        FakeTeardownRtv rtv{};
+        pp::detail::FlyWindowHost host;
+
+        const HWND hwnd = Access::createMessageOnlyWindow(host);
+        PP_REQUIRE(hwnd != nullptr && IsWindow(hwnd) != FALSE);
+        PP_REQUIRE(IsWindowVisible(hwnd) == FALSE);
+        PP_REQUIRE((GetWindowLongPtrW(hwnd, GWL_STYLE) & static_cast<LONG_PTR>(WS_VISIBLE)) == 0);
+        const HWND messageParent = GetAncestor(hwnd, GA_PARENT);
+        PP_REQUIRE(messageParent != nullptr && messageParent != GetDesktopWindow());
+        PP_REQUIRE(GetForegroundWindow() != hwnd && GetActiveWindow() != hwnd &&
+                   GetFocus() != hwnd);
+
+        const HINSTANCE hInstance = Access::instance(host);
+        wchar_t className[64]{};
+        const wchar_t* hostClassName = Access::className(host);
+        for (std::size_t i = 0u; i < 64u; ++i) {
+            className[i] = hostClassName[i];
+            if (hostClassName[i] == L'\0') {
+                break;
+            }
+        }
+        className[63] = L'\0';
+
+        rtv.probe.hwnd = hwnd;
+        rtv.probe.triggerClose = triggerDuringRtvRelease;
+        rtv.probe.releaseSequence = &releaseSequence;
+        rtv.probe.otherReleaseCalls = &swapChain.probe.releaseCalls;
+
+        swapChain.probe.hwnd = hwnd;
+        swapChain.probe.triggerClose = !triggerDuringRtvRelease;
+        swapChain.probe.releaseSequence = &releaseSequence;
+        swapChain.probe.otherReleaseCalls = &rtv.probe.releaseCalls;
+
+        Access::attachSwapChainResources(host, &swapChain, &rtv);
+        PP_REQUIRE(Access::hasSwapChainResources(host));
+        PP_REQUIRE(rtv.probe.refs == 1u && swapChain.probe.refs == 1u);
+        PP_REQUIRE(Access::activeFrameRefDepth(host) == 0u);
+
+        host.teardown();
+
+        PP_REQUIRE(rtv.probe.releaseCalls == 1u && rtv.probe.refs == 0u);
+        PP_REQUIRE(swapChain.probe.releaseCalls == 1u && swapChain.probe.refs == 0u);
+        PP_REQUIRE(rtv.probe.releaseOrder == 1u && swapChain.probe.releaseOrder == 2u);
+        PP_REQUIRE(rtv.probe.aliveOnReleaseEntry);
+        PP_REQUIRE(swapChain.probe.aliveOnReleaseEntry);
+
+        const ReentrantCloseProbe& activeProbe =
+            triggerDuringRtvRelease ? rtv.probe : swapChain.probe;
+        PP_REQUIRE(activeProbe.closeSent);
+        PP_REQUIRE(activeProbe.closeResult == 0);
+        PP_REQUIRE(activeProbe.aliveBeforeClose);
+        PP_REQUIRE(activeProbe.aliveAfterClose);
+        if (triggerDuringRtvRelease) {
+            PP_REQUIRE(rtv.probe.otherReleaseCallsBeforeClose == 0u);
+            PP_REQUIRE(rtv.probe.otherReleaseCallsAfterClose == 0u);
+        } else {
+            PP_REQUIRE(swapChain.probe.otherReleaseCallsBeforeClose == 1u);
+            PP_REQUIRE(swapChain.probe.otherReleaseCallsAfterClose == 1u);
+        }
+
+        PP_REQUIRE(IsWindow(hwnd) == FALSE);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, className, nullptr) == nullptr);
+        PP_REQUIRE(Access::hwnd(host) == nullptr);
+        PP_REQUIRE(!Access::hasSwapChainResources(host));
+        PP_REQUIRE(!Access::classRegistered(host));
+        PP_REQUIRE(!Access::quitRequested(host));
+        PP_REQUIRE(Access::activeFrameRefDepth(host) == 0u);
+
+        WNDCLASSEXW probeClass{};
+        probeClass.cbSize = sizeof(WNDCLASSEXW);
+        PP_REQUIRE(GetClassInfoExW(hInstance, className, &probeClass) == FALSE);
+
+        MSG quitMsg{};
+        PP_REQUIRE(PeekMessageW(&quitMsg, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE) == FALSE);
+
+        host.teardown();
+        PP_REQUIRE(rtv.probe.releaseCalls == 1u && swapChain.probe.releaseCalls == 1u);
+        PP_REQUIRE(GetClassInfoExW(hInstance, className, &probeClass) == FALSE);
+        PP_REQUIRE(PeekMessageW(&quitMsg, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE) == FALSE);
+    }
+}
+
 } // namespace
 #endif
 
@@ -3244,6 +3460,7 @@ int main() {
         testFlyWindowFrameCleanupGuard();
         testFlyWindowMessageOnlyWndProcTeardown();
         testFlyWindowPumpOneMessageCloseDuringPeek();
+        testFlyWindowTeardownCloseDuringComRelease();
 #endif
         std::cout << "free_fly_tests: all synthetic checks passed\n";
         return 0;

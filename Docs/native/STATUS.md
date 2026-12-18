@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Deferred Reentrant `WM_CLOSE` During Teardown COM Release (`2513`–`2516`): `Win32` Build (`2513`) / CTest (`2514`, `62/62` `-E installed_assets`) & `x64` Build (`2515`) / CTest (`2516`, `64/64` `-E installed_assets`, locks released) (GENERIC D3D11 VIEWER RELIABILITY ONLY; MESSAGE-ONLY `HWND` / FAKE COM ONLY; NO LIVE SWAPCHAIN OR CAPTURES; usage `94%`)
+- **Code & Scope (`Native/renderer/fly_window.hpp`, `Native/tests/free_fly_tests.cpp`):** Generic D3D11 viewer reliability only—`fly_window.hpp` defers reentrant `WM_CLOSE` during COM release, covered by `testFlyWindowTeardownCloseDuringComRelease` in `free_fly_tests.cpp` using a message-only `HWND` and fake COM. No game assets, launches, live swapchain, or captures.
+- **Verified by Dispatcher (`Release`, `installed_assets` excluded, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch Win32 -Action build -Num 2513` then `-Action test -Num 2514` (`62/62`); `-Arch x64 -Action build -Num 2515` then `-Action test -Num 2516` (`64/64`).
+- **Limits / Not Verified / Next Step:** Generic D3D11 viewer reliability only; message-only `HWND` and fake COM only; no live swapchain or captures; usage `94%`. **Next:** attended verification.
+
 ## 2026-12-18 `FlyFrameCleanup` WARP Lifetime Tests (`2511`–`2512`): `x64` Build (`2511`) / CTest (`2512`, `64/64` `-E installed_assets`, `NOT_GAMING` idle `>651` min, locks released) (GENERIC STANDALONE D3D11 RELIABILITY ONLY; STAND-IN ONLY / NO REAL SWAPCHAIN; LIVE UNVERIFIED; NO CAPTURES; usage `94%`)
 - **Code & Scope (`Native/tests/boundary_render_tests.cpp`):** Generic standalone D3D11 reliability only—added five-case generic D3D11 WARP `testFlyFrameCleanupRealD3D11Lifetime` (no real swapchain; stand-in only). No game assets, reconstruction, launches, or captures.
 - **Verified by Dispatcher (`x64 Release`, `NOT_GAMING` idle `>651` min, locks released, `installed_assets` excluded):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2511` then `-Action test -Num 2512` passed `64/64` (Neon logs `075124`, `075127`).
