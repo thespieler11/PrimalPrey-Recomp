@@ -407,3 +407,24 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2171` (`Run-AudioHud.ps1 -Action build -Num 2171`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.55s` with 0 errors and 0 warnings (after adding `using namespace pp::audio; using namespace pp::hud;` to `testSoundRuntimeConsoleAndToggles()` following `2170`).
 - Filtered CTest `2172` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.17 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.15s).
 - Full CTest `2173` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.32 sec`). The 8 failures are unrelated Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`).
+
+## Implemented (Turn 20)
+
+### 1. Unified HUD Runtime Coordinator (`Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`)
+- Composes `HudConfig`, `HudSpriteCatalog`, `BitmapFontAtlas` (`f_16` large and `f_11` small), `HudScreenState`, `OpticsState`, and `CallBoxState` into a single headless frame coordinator matching `SoundRuntime` on the audio side.
+- Grounded `PrimalPrey.exe` `strings_gameplay.txt` HUD cvar constants:
+  - `kCvarClHud = "cl_hud"` (`0x005EECFC`)
+  - `kCvarClAmmoString = "cl_ammostring"` (`0x005EED28`)
+  - `kCvarClHudDepth = "cl_huddepth"` (`0x005EED4C`)
+  - `kCvarClShowWind = "cl_showwind"` (`0x005EEE04`)
+- `update(snapshot, dtSec, inputs)` advances `CallBoxState`, drains `CallBoxAudioEvent`s, syncs `OpticsState`/`CallBoxState`/`HudTime` into `HudScreenState`, builds base HUD + optics overlay + callbox widget + optional `TsuKeyLegendLayout` + optional `HudPanelLayout` gameinfo dialog, and stably sorts `mergedSprites` back-to-front by layer.
+- `executeConsoleCommand()` routes `layout s|h|sm`, `callbox`, optics commands (`setbinoc`, `setscope`, `setscopefov`, `usebinoculars`, `usescope`, `cl_scopeindex`), and `[set] cl_hud|cl_ammostring|cl_showwind|cl_huddepth|tsu_key`.
+- Registered `hud/hud_runtime.cpp` in `Native/CMakeLists.txt` under `PreyAudioHudTests`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added `testHudRuntime()` covering cvar/console routing (including `cl_huddepth`), `setbinoc` hi-res screen sync, `callbox on`/`use`, modal gameinfo panel construction, non-decreasing layer sort order on `mergedSprites`, end-to-end `HudRuntime` -> `SoundRuntime::dispatchCallBoxEvents` handoff, `formatStatus()`, `layout h gameinfo`, and `HudRuntime::reset()`.
+
+## Verification (Turn 20)
+- Build `2177` (`Run-AudioHud.ps1 -Action build -Num 2177`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `2.62s` with 0 errors and 0 warnings (after fixing `HudWeaponState` field names, `deriveDigitFontMetrics` signature, and `makeConstClip` + `populateDefaultCues()` in the new test following `2174`/`2175`/`2176`).
+- Filtered CTest `2178` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.18 sec`: `audio_hud_synthetic` 0.01s, `audio_hud_wasapi_smoke` 0.01s, `audio_hud_corpus` 0.17s).
+- Full CTest `2179` (no filter, 82 tests): `82/82` passed (`100%`, `20.37 sec`, `Exit=0`).

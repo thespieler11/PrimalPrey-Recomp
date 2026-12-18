@@ -1,0 +1,323 @@
+#include "hud/hud_runtime.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <iomanip>
+#include <sstream>
+
+namespace pp::hud {
+
+namespace {
+
+std::string toLowerAscii(std::string_view sv) {
+    std::string out;
+    out.reserve(sv.size());
+    for (unsigned char c : sv) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+std::string_view trimAscii(std::string_view sv) noexcept {
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) {
+        sv.remove_suffix(1);
+    }
+    return sv;
+}
+
+std::vector<std::string_view> splitTokens(std::string_view sv) {
+    std::vector<std::string_view> tokens;
+    std::size_t i = 0;
+    while (i < sv.size()) {
+        while (i < sv.size() && std::isspace(static_cast<unsigned char>(sv[i]))) ++i;
+        const std::size_t start = i;
+        while (i < sv.size() && !std::isspace(static_cast<unsigned char>(sv[i]))) ++i;
+        if (i > start) {
+            tokens.push_back(sv.substr(start, i - start));
+        }
+    }
+    return tokens;
+}
+
+bool parseBoolToken(std::string_view tok, bool& out) noexcept {
+    const std::string lower = toLowerAscii(tok);
+    if (lower == "1" || lower == "on" || lower == "true" || lower == "yes") {
+        out = true;
+        return true;
+    }
+    if (lower == "0" || lower == "off" || lower == "false" || lower == "no") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+bool parseFloatToken(std::string_view tok, float& out) noexcept {
+    if (tok.empty()) return false;
+    std::string buf(tok);
+    char* end = nullptr;
+    const float v = std::strtof(buf.c_str(), &end);
+    if (end == buf.c_str() || *end != '\0') return false;
+    out = v;
+    return true;
+}
+
+void appendSprites(std::vector<HudSpriteCommand>& dst,
+                   const std::vector<HudSpriteCommand>& src) {
+    dst.insert(dst.end(), src.begin(), src.end());
+}
+
+void appendTexts(std::vector<HudTextCommand>& dst,
+                 const std::vector<HudTextCommand>& src) {
+    dst.insert(dst.end(), src.begin(), src.end());
+}
+
+} // namespace
+
+HudRuntime::HudRuntime()
+    : largeFont_(BitmapFontAtlas::makeDefaultLarge()),
+      smallFont_(BitmapFontAtlas::makeDefaultSmall()) {
+    config_.font = largeFont_.fallbackMetrics();
+    callBox_.setTargets(makeDefaultCallBoxTargets());
+}
+
+bool HudRuntime::loadCatalog(const std::filesystem::path& stxDir,
+                             std::vector<std::string>* errors) {
+    const bool ok = catalog_.loadDirectory(stxDir, errors);
+    if (!ok) {
+        return false;
+    }
+    largeFont_.populateDigitsFromCatalog(catalog_, 1.0f);
+    BitmapFontMetrics derived{};
+    if (catalog_.deriveDigitFontMetrics(derived, 1.0f)) {
+        config_.font = derived;
+    }
+    return true;
+}
+
+HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
+                                  double dtSec,
+                                  const HudRuntimeInputs& inputs) {
+    HudFrameOutput out{};
+    HudSnapshot effective = snapshot;
+
+    // Advance callbox timer and drain events before rendering snapshot.
+    callBox_.update(dtSec);
+    out.callBoxAudioEvents = callBox_.drainAudioEvents();
+    stats_.drainedCallBoxEvents += out.callBoxAudioEvents.size();
+
+    // Sync optics & callbox into snapshot and screen layout slots.
+    optics_.applyToSnapshot(effective);
+    optics_.syncScreenState(screens_, config_.viewportWidth);
+
+    if (callBox_.isEquipped()) {
+        callBox_.applyToSnapshot(effective);
+        screens_.show(ScreenLayoutSlot::HudCallbox);
+    } else {
+        screens_.hide(ScreenLayoutSlot::HudCallbox);
+    }
+
+    if (effective.showHudTime) {
+        screens_.show(ScreenLayoutSlot::HudTime);
+    } else {
+        screens_.hide(ScreenLayoutSlot::HudTime);
+    }
+
+    // Build base HUD layout.
+    out.baseLayout = computeHudLayout(config_, effective);
+    appendSprites(out.mergedSprites, out.baseLayout.sprites);
+    appendTexts(out.mergedTexts, out.baseLayout.texts);
+
+    // Build optics overlay when binoculars/NVG/scope are active.
+    if (optics_.mode() != OpticsMode::None) {
+        out.opticsLayout = optics_.buildOverlayLayout(config_.viewportWidth,
+                                                      config_.viewportHeight,
+                                                      smallFont_.fallbackMetrics());
+        appendSprites(out.mergedSprites, out.opticsLayout.sprites);
+        appendTexts(out.mergedTexts, out.opticsLayout.texts);
+    }
+
+    // Build callbox widget when equipped.
+    if (callBox_.isEquipped()) {
+        out.callBoxLayout = callBox_.buildLayout(config_, out.baseLayout.anchors);
+        appendSprites(out.mergedSprites, out.callBoxLayout.sprites);
+        appendTexts(out.mergedTexts, out.callBoxLayout.texts);
+    }
+
+    // Optional TSU key legend overlay.
+    if (config_.clHud && (showTsuKeyLegend_ || inputs.showTsuKeyLegend)) {
+        TsuKeyLegendConfig legendCfg{};
+        legendCfg.font = smallFont_.fallbackMetrics();
+        out.tsuKeyLegend = computeTsuKeyLegend(legendCfg);
+        appendSprites(out.mergedSprites, out.tsuKeyLegend.sprites);
+        appendTexts(out.mergedTexts, out.tsuKeyLegend.texts);
+    }
+
+    // Optional gameinfo modal/panel dialog.
+    if (inputs.showGameInfoDialog) {
+        HudDialogContent content = inputs.dialogContent;
+        if (content.font.glyphWidth <= 0.0f) {
+            content.font = smallFont_.fallbackMetrics();
+        }
+        if (inputs.dialogElapsedSeconds > 0.0f) {
+            content.elapsedSeconds = inputs.dialogElapsedSeconds;
+        }
+        out.dialogPanel = buildGameInfoPanel(config_.viewportWidth,
+                                             config_.viewportHeight,
+                                             inputs.dialogSlot,
+                                             content);
+        out.hasDialogPanel = true;
+        screens_.show(inputs.dialogSlot, /*modal=*/true);
+        appendSprites(out.mergedSprites, out.dialogPanel.sprites);
+        appendTexts(out.mergedTexts, out.dialogPanel.texts);
+    }
+
+    // Deterministic back-to-front sprite ordering.
+    sortHudSpritesByLayer(out.mergedSprites);
+
+    out.activeFovDeg = optics_.effectiveFovDeg();
+    out.hudDepth = clHudDepth_;
+
+    ++stats_.updateCalls;
+    stats_.mergedSpriteCount = out.mergedSprites.size();
+    stats_.mergedTextCount = out.mergedTexts.size();
+    return out;
+}
+
+bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
+    const std::string_view trimmed = trimAscii(command);
+    if (trimmed.empty()) return false;
+
+    const auto tokens = splitTokens(trimmed);
+    if (tokens.empty()) return false;
+
+    const std::string first = toLowerAscii(tokens[0]);
+
+    // layout s|h|sm <layer> [target]
+    if (first == "layout") {
+        const bool ok = screens_.executeCommand(trimmed);
+        if (ok) {
+            ++stats_.consoleCommands;
+            if (outMessage) *outMessage = std::string(trimmed);
+        }
+        return ok;
+    }
+
+    // callbox <next|prev|use|stop|on|off>
+    if (first == "callbox") {
+        const bool ok = callBox_.executeCommand(trimmed, &screens_);
+        if (ok) {
+            ++stats_.consoleCommands;
+            if (outMessage) {
+                *outMessage = std::string("callbox=") + callBoxPhaseName(callBox_.phase());
+            }
+        }
+        return ok;
+    }
+
+    // Optics console commands
+    if (first == "setbinoc" || first == "setscope" || first == "setscopefov" ||
+        first == "usebinoculars" || first == "usescope" || first == "cl_scopeindex") {
+        const bool ok = optics_.executeConsoleCommand(trimmed);
+        if (ok) {
+            optics_.syncScreenState(screens_, config_.viewportWidth);
+            ++stats_.consoleCommands;
+            if (outMessage) {
+                *outMessage = std::string("optics=") + opticsModeName(optics_.mode());
+            }
+        }
+        return ok;
+    }
+
+    // "[set] <cvar> <value>"
+    std::size_t keyIdx = 0;
+    if (first == "set" && tokens.size() >= 3) {
+        keyIdx = 1;
+    }
+    if (keyIdx + 1 >= tokens.size()) return false;
+
+    const std::string key = toLowerAscii(tokens[keyIdx]);
+    const std::string_view val = tokens[keyIdx + 1];
+
+    if (key == kCvarClHud) {
+        bool b = false;
+        if (!parseBoolToken(val, b)) return false;
+        config_.clHud = b;
+        ++stats_.consoleCommands;
+        if (outMessage) *outMessage = b ? "cl_hud=1" : "cl_hud=0";
+        return true;
+    }
+    if (key == kCvarClAmmoString) {
+        bool b = false;
+        if (!parseBoolToken(val, b)) return false;
+        config_.clAmmoString = b;
+        ++stats_.consoleCommands;
+        if (outMessage) *outMessage = b ? "cl_ammostring=1" : "cl_ammostring=0";
+        return true;
+    }
+    if (key == kCvarClShowWind) {
+        bool b = false;
+        if (!parseBoolToken(val, b)) return false;
+        config_.clShowWind = b;
+        ++stats_.consoleCommands;
+        if (outMessage) *outMessage = b ? "cl_showwind=1" : "cl_showwind=0";
+        return true;
+    }
+    if (key == kCvarClHudDepth) {
+        float d = 0.0f;
+        if (!parseFloatToken(val, d)) return false;
+        clHudDepth_ = d;
+        ++stats_.consoleCommands;
+        if (outMessage) {
+            std::ostringstream oss;
+            oss << "cl_huddepth=" << std::fixed << std::setprecision(2) << clHudDepth_;
+            *outMessage = oss.str();
+        }
+        return true;
+    }
+    if (key == "tsu_key") {
+        bool b = false;
+        if (!parseBoolToken(val, b)) return false;
+        showTsuKeyLegend_ = b;
+        ++stats_.consoleCommands;
+        if (outMessage) *outMessage = b ? "tsu_key=1" : "tsu_key=0";
+        return true;
+    }
+
+    return false;
+}
+
+std::string HudRuntime::formatStatus() const {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "hud=" << (config_.clHud ? 1 : 0)
+        << " ammo=" << (config_.clAmmoString ? 1 : 0)
+        << " wind=" << (config_.clShowWind ? 1 : 0)
+        << " depth=" << clHudDepth_
+        << " optics=" << opticsModeName(optics_.mode())
+        << " fov=" << optics_.effectiveFovDeg()
+        << " callbox=" << callBoxPhaseName(callBox_.phase())
+        << " tsu_key=" << (showTsuKeyLegend_ ? 1 : 0)
+        << " sprites=" << stats_.mergedSpriteCount
+        << " texts=" << stats_.mergedTextCount;
+    return oss.str();
+}
+
+void HudRuntime::reset() noexcept {
+    config_ = HudConfig{};
+    largeFont_ = BitmapFontAtlas::makeDefaultLarge();
+    smallFont_ = BitmapFontAtlas::makeDefaultSmall();
+    config_.font = largeFont_.fallbackMetrics();
+    screens_.reset();
+    optics_.clearOptics();
+    callBox_.reset();
+    clHudDepth_ = 0.0f;
+    showTsuKeyLegend_ = false;
+    stats_ = HudRuntimeStats{};
+}
+
+} // namespace pp::hud

@@ -12,6 +12,7 @@
 #include "hud/hud_font.hpp"
 #include "hud/hud_layout.hpp"
 #include "hud/hud_optics.hpp"
+#include "hud/hud_runtime.hpp"
 #include "hud/hud_screens.hpp"
 #endif
 
@@ -2189,6 +2190,102 @@ void testSoundRuntimeConsoleAndToggles() {
           "SoundRuntime::reset restores sound/3D/ambient flags");
 }
 
+void testHudRuntime() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    HudRuntime hud;
+    check(hud.config().clHud && hud.config().clAmmoString && hud.config().clShowWind,
+          "HudRuntime starts with HUD cvars enabled");
+    check(!hud.callBox().targets().empty(), "HudRuntime populates default callbox targets");
+
+    HudSnapshot snap{};
+    snap.weapon.name = "Rifle";
+    snap.weapon.ammoInMag = 4;
+    snap.weapon.ammoReserve = 16;
+    snap.showHudTime = true;
+    snap.missionTimeSeconds = 75.0f;
+
+    // Console cvar routing including cl_huddepth (VA 0x005EED4C).
+    std::string msg;
+    check(hud.executeConsoleCommand("set cl_huddepth 2.5", &msg) &&
+              near(hud.hudDepth(), 2.5f) && msg == "cl_huddepth=2.50",
+          "HudRuntime handles set cl_huddepth");
+    check(hud.executeConsoleCommand("set tsu_key 1", &msg) && hud.showTsuKeyLegend(),
+          "HudRuntime handles set tsu_key 1");
+    check(hud.executeConsoleCommand("set cl_ammostring 0", &msg) && !hud.config().clAmmoString,
+          "HudRuntime handles set cl_ammostring 0");
+    check(hud.executeConsoleCommand("set cl_showwind 0", &msg) && !hud.config().clShowWind,
+          "HudRuntime handles set cl_showwind 0");
+    check(hud.executeConsoleCommand("setbinoc 1", &msg) &&
+              hud.optics().isBinocActive() &&
+              hud.screens().isVisible(ScreenLayoutSlot::BinocInfoHiRes),
+          "HudRuntime routes setbinoc and syncs hi-res binoc screen slot");
+
+    // CallBox equip/use + SoundRuntime audio event bridge.
+    check(hud.executeConsoleCommand("callbox on", &msg) && hud.callBox().isEquipped(),
+          "HudRuntime routes callbox on");
+    check(hud.executeConsoleCommand("callbox use", &msg) && hud.callBox().isCalling(),
+          "HudRuntime routes callbox use");
+
+    HudRuntimeInputs inputs{};
+    inputs.showGameInfoDialog = true;
+    inputs.dialogSlot = ScreenLayoutSlot::MissionDialog;
+    inputs.dialogContent.title = "Hunt";
+    inputs.dialogContent.bodyLines = {"Track target"};
+    inputs.dialogElapsedSeconds = 12.0f;
+
+    const HudFrameOutput frame = hud.update(snap, 0.25, inputs);
+    check(near(frame.hudDepth, 2.5f), "HudFrameOutput carries cl_huddepth");
+    check(frame.activeFovDeg < hud.optics().baseFovDeg(),
+          "HudFrameOutput reflects zoomed optics FOV");
+    check(frame.hasDialogPanel && hud.screens().hasModalDialog(),
+          "HudRuntime builds modal gameinfo panel");
+    check(hud.screens().isVisible(ScreenLayoutSlot::HudCallbox) &&
+              hud.screens().isVisible(ScreenLayoutSlot::HudTime),
+          "HudRuntime syncs hudcallbox and hudtime screen slots");
+    check(!frame.callBoxAudioEvents.empty(),
+          "HudRuntime drains CallBoxAudioEvents");
+    check(!frame.mergedSprites.empty() && !frame.mergedTexts.empty(),
+          "HudRuntime merges sprites and texts");
+
+    // Verify deterministic non-decreasing layer sort.
+    bool sorted = true;
+    for (std::size_t i = 1; i < frame.mergedSprites.size(); ++i) {
+        if (frame.mergedSprites[i].layer < frame.mergedSprites[i - 1].layer) {
+            sorted = false;
+            break;
+        }
+    }
+    check(sorted, "HudRuntime mergedSprites are sorted back-to-front by layer");
+
+    // End-to-end handoff into SoundRuntime::dispatchCallBoxEvents.
+    SoftwareAudioMixer mixer(44100);
+    SoundRuntime sound(mixer);
+    sound.bank().addClip(makeConstClip(kCallBoxLoopSoundStem, 22050, 256, 1000));
+    sound.bank().addClip(makeConstClip(kCallBoxSwitchSoundStem, 22050, 128, 1000));
+    sound.bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 1000));
+    sound.populateDefaultCues();
+    const auto played = sound.dispatchCallBoxEvents(frame.callBoxAudioEvents);
+    check(!played.empty() && sound.stats().dispatchedCallBoxEvents > 0,
+          "SoundRuntime dispatches events drained from HudRuntime");
+
+    // Status formatting & layout command routing.
+    const std::string status = hud.formatStatus();
+    check(status.find("depth=2.50") != std::string::npos &&
+              status.find("callbox=call") != std::string::npos,
+          "HudRuntime::formatStatus reports depth and callbox phase");
+    check(hud.executeConsoleCommand("layout h gameinfo", &msg) &&
+              !hud.screens().isVisible(ScreenLayoutSlot::MissionDialog),
+          "HudRuntime routes layout h command to HudScreenState");
+
+    hud.reset();
+    check(near(hud.hudDepth(), 0.0f) && !hud.showTsuKeyLegend() &&
+              hud.config().clHud && hud.optics().mode() == OpticsMode::None &&
+              !hud.callBox().isEquipped(),
+          "HudRuntime::reset restores default HUD state");
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) {
         runCorpusTests(argc, argv);
@@ -2211,6 +2308,7 @@ int main(int argc, char** argv) {
         testCallBoxAudioBridge();
         testAudioBusController();
         testSoundRuntimeConsoleAndToggles();
+        testHudRuntime();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";

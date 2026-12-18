@@ -633,6 +633,7 @@ if(BUILD_TESTING)
         hud/hud_font.cpp
         hud/hud_layout.cpp
         hud/hud_optics.cpp
+        hud/hud_runtime.cpp
         hud/hud_screens.cpp)
     target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
     if(WIN32)
