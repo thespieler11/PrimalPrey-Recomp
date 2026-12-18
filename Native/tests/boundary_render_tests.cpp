@@ -4995,6 +4995,218 @@ void testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(WarpHarness& harne
                                  pp::SkyFace::Front, 1u, "skybox seam (+Y,+Z) lower-right shows Front TR");
         }
     }
+
+    // 8. Dedicated sky geometry cache upload accounting and pixel verification:
+    //    first textured draw uploads, repeated draws with the same face mask and UV bounds
+    //    (across camera changes and an intervening scene submitBatch) add zero upload bytes,
+    //    and changed UV bounds or a different same-count face mask refresh GPU geometry.
+    {
+        auto createSplitHorizontalRgba8Texture = [](ID3D11Device* device,
+                                                    const Rgb8& leftRgb,
+                                                    const Rgb8& rightRgb,
+                                                    const char* label) -> SyntheticSolidTexture {
+            constexpr std::uint32_t kSplitTexSize = 4u;
+            SyntheticSolidTexture out{};
+            std::array<std::uint8_t, kSplitTexSize * kSplitTexSize * 4u> pixels{};
+            for (std::uint32_t y = 0u; y < kSplitTexSize; ++y) {
+                for (std::uint32_t x = 0u; x < kSplitTexSize; ++x) {
+                    const Rgb8& rgb = (x < kSplitTexSize / 2u) ? leftRgb : rightRgb;
+                    const std::size_t off = (static_cast<std::size_t>(y) * kSplitTexSize + x) * 4u;
+                    pixels[off + 0u] = rgb[0];
+                    pixels[off + 1u] = rgb[1];
+                    pixels[off + 2u] = rgb[2];
+                    pixels[off + 3u] = 255u;
+                }
+            }
+
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = kSplitTexSize;
+            desc.Height = kSplitTexSize;
+            desc.MipLevels = 1u;
+            desc.ArraySize = 1u;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.SampleDesc.Count = 1u;
+            desc.Usage = D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SUBRESOURCE_DATA init{};
+            init.pSysMem = pixels.data();
+            init.SysMemPitch = kSplitTexSize * 4u;
+            BR_REQUIRE_HR(device->CreateTexture2D(&desc, &init, out.texture.put()), label);
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+            srvDesc.Format = desc.Format;
+            srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            srvDesc.Texture2D.MipLevels = 1u;
+            BR_REQUIRE_HR(device->CreateShaderResourceView(out.texture.get(), &srvDesc, out.srv.put()), label);
+            return out;
+        };
+
+        constexpr Rgb8 kSplitLeftRgb{235u, 40u, 35u};
+        constexpr Rgb8 kSplitRightRgb{240u, 235u, 40u};
+        const SyntheticSolidTexture splitFrontTex = createSplitHorizontalRgba8Texture(
+            harness.device(), kSplitLeftRgb, kSplitRightRgb, "CreateTexture2D/SRV(skybox cache split Front)");
+
+        pp::d3d11::D3D11Renderer cacheRenderer;
+        BR_REQUIRE_HR(cacheRenderer.initialize(harness.device(), harness.context()),
+                      "D3D11Renderer::initialize(skybox geometry cache)");
+        cacheRenderer.setUploadTiming(true);
+        BR_REQUIRE(cacheRenderer.uploadBytes() == 0u);
+
+        const pp::SkyCameraBasis frontBasis = makeBasis({0.f, 0.f, 1.f}, {0.f, 1.f, 0.f});
+        const pp::SkyCameraBasis rightBasis = makeBasis({1.f, 0.f, 0.f}, {0.f, 1.f, 0.f});
+        const pp::SkyCameraBasis leftBasis = makeBasis({-1.f, 0.f, 0.f}, {0.f, 1.f, 0.f});
+        const pp::SkyCameraBasis backBasis = makeBasis({0.f, 0.f, -1.f}, {0.f, 1.f, 0.f});
+
+        // Two distinct 2-face masks (same active face count == 2):
+        //   maskASrvs = {Front, Right}
+        //   maskBSrvs = {Left, Back}
+        std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> maskASrvs{};
+        maskASrvs[pp::skyFaceIndex(pp::SkyFace::Front)] = splitFrontTex.srv.get();
+        maskASrvs[pp::skyFaceIndex(pp::SkyFace::Right)] = allFaceSrvs[pp::skyFaceIndex(pp::SkyFace::Right)];
+
+        std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> maskBSrvs{};
+        maskBSrvs[pp::skyFaceIndex(pp::SkyFace::Left)] = allFaceSrvs[pp::skyFaceIndex(pp::SkyFace::Left)];
+        maskBSrvs[pp::skyFaceIndex(pp::SkyFace::Back)] = allFaceSrvs[pp::skyFaceIndex(pp::SkyFace::Back)];
+
+        const pp::BoundaryPoint2D shiftedCam{120.f, -80.f};
+        BR_REQUIRE(policy.evaluateViewFog(shiftedCam).blendFactor == 1.f);
+
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = deepCam;
+
+        // 8a. First textured skybox draw uploads geometry.
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(frontBasis, maskASrvs, 0.08f, pp::kSkyUvUnit)),
+            "skybox cache first textured draw");
+        const std::uint64_t bytesAfterFirst = cacheRenderer.uploadBytes();
+        BR_REQUIRE(bytesAfterFirst > 0u);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(64u, 64u), kSplitLeftRgb, 2,
+                          "skybox cache first draw renders Front left half");
+            BR_EXPECT_RGB(frame.pixel(192u, 64u), kSplitRightRgb, 2,
+                          "skybox cache first draw renders Front right half");
+        }
+
+        // 8b. Repeated draw with identical face mask and UV bounds adds zero bytes even when
+        //     camera heading and position change.
+        target.cameraXZ = shiftedCam;
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(rightBasis, maskASrvs, 0.08f, pp::kSkyUvUnit)),
+            "skybox cache repeat same mask/uv with camera change");
+        BR_REQUIRE(cacheRenderer.uploadBytes() == bytesAfterFirst);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Right)], 2,
+                          "skybox cache camera-change hit renders Right (+X)");
+        }
+
+        // 8c. An intervening scene submitBatch must not clobber or invalidate the dedicated sky cache.
+        target.cameraXZ = deepCam;
+        {
+            const pp::Point eye{0.f, 0.f, 0.f};
+            const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 500.f);
+            const pp::DrawBatch interveningQuad =
+                makeCameraFacingQuad(eye, cam, 50.f, 40.f, 40.f, kGeomRgb, pp::FogParams{});
+            harness.clear();
+            BR_REQUIRE_HR(cacheRenderer.submitBatch(target, interveningQuad, harness.whiteSrv()),
+                          "skybox cache intervening submitBatch");
+        }
+        const std::uint64_t bytesAfterSceneBatch = cacheRenderer.uploadBytes();
+        BR_REQUIRE(bytesAfterSceneBatch > bytesAfterFirst);
+
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(frontBasis, maskASrvs, 0.08f, pp::kSkyUvUnit)),
+            "skybox cache repeat after intervening submitBatch");
+        BR_REQUIRE(cacheRenderer.uploadBytes() == bytesAfterSceneBatch);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(64u, 64u), kSplitLeftRgb, 2,
+                          "skybox cache repeat after submitBatch preserves Front left half");
+            BR_EXPECT_RGB(frame.pixel(192u, 64u), kSplitRightRgb, 2,
+                          "skybox cache repeat after submitBatch preserves Front right half");
+        }
+
+        // 8d. Changed UV bounds with the same face mask refreshes geometry and shifts sampled UVs
+        //     into the right texel half across the whole Front face; repeating adds zero bytes.
+        constexpr pp::SkyUvBounds rightHalfUv{0.625f, 0.875f};
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(frontBasis, maskASrvs, 0.08f, rightHalfUv)),
+            "skybox cache changed uvBounds refresh");
+        const std::uint64_t bytesAfterUvChange = cacheRenderer.uploadBytes();
+        BR_REQUIRE(bytesAfterUvChange > bytesAfterSceneBatch);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(64u, 64u), kSplitRightRgb, 2,
+                          "skybox cache changed UV shifts Front left sample into right half");
+            BR_EXPECT_RGB(frame.pixel(192u, 64u), kSplitRightRgb, 2,
+                          "skybox cache changed UV keeps Front right sample in right half");
+        }
+
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(rightBasis, maskASrvs, 0.08f, rightHalfUv)),
+            "skybox cache repeat after uvBounds refresh");
+        BR_REQUIRE(cacheRenderer.uploadBytes() == bytesAfterUvChange);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Right)], 2,
+                          "skybox cache repeat after UV refresh renders Right (+X)");
+        }
+
+        // 8e. Different face mask with the same active face count (2 -> 2) and unchanged UV bounds
+        //     refreshes geometry, renders newly bound faces, and falls back on evicted faces.
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(leftBasis, maskBSrvs, 0.08f, rightHalfUv)),
+            "skybox cache different same-count face mask refresh");
+        const std::uint64_t bytesAfterMaskChange = cacheRenderer.uploadBytes();
+        BR_REQUIRE(bytesAfterMaskChange > bytesAfterUvChange);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Left)], 2,
+                          "skybox cache same-count mask refresh renders Left (-X)");
+        }
+
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(backBasis, maskBSrvs, 0.08f, rightHalfUv)),
+            "skybox cache repeat after same-count mask refresh");
+        BR_REQUIRE(cacheRenderer.uploadBytes() == bytesAfterMaskChange);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), kFaceColors[pp::skyFaceIndex(pp::SkyFace::Back)], 2,
+                          "skybox cache same-count mask hit renders Back (-Z)");
+        }
+
+        const Rgb8 expectedFallbackRow64 = expectedBoundarySkyRgb(
+            kPolicyFogColor, kSkyZenithColor, 1.f, 64.5f / static_cast<float>(kHeight), 0.5f);
+        harness.clear();
+        BR_REQUIRE_HR(
+            cacheRenderer.drawBoundarySkybox(
+                target, makeSkyboxParams(frontBasis, maskBSrvs, 0.08f, rightHalfUv)),
+            "skybox cache evicted Front face fallback");
+        BR_REQUIRE(cacheRenderer.uploadBytes() == bytesAfterMaskChange);
+        {
+            const FrameReadback frame = harness.readback();
+            BR_EXPECT_RGB(frame.pixel(128u, 64u), expectedFallbackRow64, 3,
+                          "skybox cache evicted Front face falls back to sky gradient");
+        }
+
+        cacheRenderer.setUploadTiming(false);
+    }
 }
 
 struct SyntheticBinaryBuilder {

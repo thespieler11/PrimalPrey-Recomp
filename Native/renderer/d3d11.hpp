@@ -307,6 +307,12 @@ private:
         std::uint32_t firstIndex = 0u;
     };
 
+    struct SkyboxGeometryCacheKey {
+        pp::SkyUvBounds uvBounds{};
+        std::uint8_t activeFaceMask = 0u;
+        bool valid = false;
+    };
+
     HRESULT ensureDynamicBuffer(ComRef<ID3D11Buffer>& buffer,
                                 std::size_t& capacityBytes,
                                 std::size_t requiredBytes,
@@ -348,8 +354,13 @@ private:
     ComRef<ID3D11ShaderResourceView> boundaryEdgeSrv_;
     ComRef<ID3D11Buffer> vertexBuffer_;
     ComRef<ID3D11Buffer> indexBuffer_;
+    ComRef<ID3D11Buffer> skyboxVertexBuffer_;
+    ComRef<ID3D11Buffer> skyboxIndexBuffer_;
     std::size_t vertexCapacityBytes_ = 0u;
     std::size_t indexCapacityBytes_ = 0u;
+    std::size_t skyboxVertexCapacityBytes_ = 0u;
+    std::size_t skyboxIndexCapacityBytes_ = 0u;
+    SkyboxGeometryCacheKey skyboxGeometryCache_{};
     std::size_t boundaryEdgeCapacity_ = 0u;
     bool uploadTimingEnabled_ = false;
     std::uint64_t uploadNanoseconds_ = 0u;

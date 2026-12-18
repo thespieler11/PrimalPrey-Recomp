@@ -634,6 +634,9 @@ void D3D11Renderer::reset() noexcept {
     featureLevel_ = D3D_FEATURE_LEVEL_9_1;
     vertexCapacityBytes_ = 0u;
     indexCapacityBytes_ = 0u;
+    skyboxVertexCapacityBytes_ = 0u;
+    skyboxIndexCapacityBytes_ = 0u;
+    skyboxGeometryCache_ = SkyboxGeometryCacheKey{};
     boundaryEdgeCapacity_ = 0u;
     uploadNanoseconds_ = 0u;
     uploadBytes_ = 0u;
@@ -643,6 +646,8 @@ void D3D11Renderer::reset() noexcept {
     for (auto& state : blendStates_) state.reset();
     for (auto& state : depthStates_) state.reset();
     for (auto& state : samplers_) state.reset();
+    skyboxIndexBuffer_.reset();
+    skyboxVertexBuffer_.reset();
     indexBuffer_.reset();
     vertexBuffer_.reset();
     boundaryEdgeSrv_.reset();
@@ -1988,12 +1993,6 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         return E_INVALIDARG;
     }
 
-    const std::optional<std::array<pp::SkyFaceQuad, pp::kSkyFaceCount>> skyQuads =
-        pp::buildFiveFaceSkybox(1.f, pp::SkyVec3{0.f, 0.f, 0.f}, params.uvBounds, true);
-    if (!skyQuads.has_value()) {
-        return E_INVALIDARG;
-    }
-
     BoundaryViewFogResult viewFog{};
     try {
         viewFog = evaluateBoundaryViewFogForTarget(
@@ -2018,34 +2017,66 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
         return E_INVALIDARG;
     }
 
-    std::array<SceneVertex, pp::kSkyFaceCount * 4u> skyVertices{};
-    std::array<std::uint32_t, pp::kSkyFaceCount * 6u> skyIndices{};
     std::array<ID3D11ShaderResourceView*, pp::kSkyFaceCount> activeFaceSrvs{};
     std::size_t activeFaceCount = 0u;
-
+    std::uint8_t activeFaceMask = 0u;
     for (std::size_t drawIdx = 0u; drawIdx < pp::kSkyFaceCount; ++drawIdx) {
-        const pp::SkyFaceQuad& quad = (*skyQuads)[drawIdx];
-        const std::size_t loadIdx = pp::skyFaceIndex(quad.face);
+        const std::size_t loadIdx = pp::skyFaceIndex(pp::kStockSkyDrawOrder[drawIdx]);
         ID3D11ShaderResourceView* faceSrv = params.faceSrvs[loadIdx];
         if (!faceSrv) {
             continue;
         }
-        const std::uint32_t baseVertex = static_cast<std::uint32_t>(activeFaceCount * 4u);
-        for (std::size_t v = 0u; v < 4u; ++v) {
-            const pp::SkyQuadVertex& sv = quad.vertices[v];
-            SceneVertex dst{};
-            dst.position = Point{sv.position.x, sv.position.y, sv.position.z};
-            dst.u = sv.u;
-            dst.v = sv.v;
-            dst.color = {255u, 255u, 255u};
-            dst.alpha = 255u;
-            skyVertices[activeFaceCount * 4u + v] = dst;
-        }
-        for (std::size_t k = 0u; k < 6u; ++k) {
-            skyIndices[activeFaceCount * 6u + k] = baseVertex + quad.indices[k];
-        }
+        activeFaceMask =
+            static_cast<std::uint8_t>(activeFaceMask | (1u << static_cast<unsigned>(loadIdx)));
         activeFaceSrvs[activeFaceCount] = faceSrv;
         ++activeFaceCount;
+    }
+
+    const std::size_t vertexBytes = activeFaceCount * 4u * sizeof(SceneVertex);
+    const std::size_t indexBytes = activeFaceCount * 6u * sizeof(std::uint32_t);
+    const bool skyboxGeometryCacheHit =
+        (activeFaceCount > 0u) &&
+        skyboxGeometryCache_.valid &&
+        skyboxVertexBuffer_ &&
+        skyboxIndexBuffer_ &&
+        skyboxVertexCapacityBytes_ >= vertexBytes &&
+        skyboxIndexCapacityBytes_ >= indexBytes &&
+        skyboxGeometryCache_.activeFaceMask == activeFaceMask &&
+        skyboxGeometryCache_.uvBounds.minUv == params.uvBounds.minUv &&
+        skyboxGeometryCache_.uvBounds.maxUv == params.uvBounds.maxUv;
+
+    std::array<SceneVertex, pp::kSkyFaceCount * 4u> skyVertices{};
+    std::array<std::uint32_t, pp::kSkyFaceCount * 6u> skyIndices{};
+    if (activeFaceCount > 0u && !skyboxGeometryCacheHit) {
+        const std::optional<std::array<pp::SkyFaceQuad, pp::kSkyFaceCount>> skyQuads =
+            pp::buildFiveFaceSkybox(1.f, pp::SkyVec3{0.f, 0.f, 0.f}, params.uvBounds, true);
+        if (!skyQuads.has_value()) {
+            return E_INVALIDARG;
+        }
+
+        std::size_t builtFaceCount = 0u;
+        for (std::size_t drawIdx = 0u; drawIdx < pp::kSkyFaceCount; ++drawIdx) {
+            const pp::SkyFaceQuad& quad = (*skyQuads)[drawIdx];
+            const std::size_t loadIdx = pp::skyFaceIndex(quad.face);
+            if (!params.faceSrvs[loadIdx]) {
+                continue;
+            }
+            const std::uint32_t baseVertex = static_cast<std::uint32_t>(builtFaceCount * 4u);
+            for (std::size_t v = 0u; v < 4u; ++v) {
+                const pp::SkyQuadVertex& sv = quad.vertices[v];
+                SceneVertex dst{};
+                dst.position = Point{sv.position.x, sv.position.y, sv.position.z};
+                dst.u = sv.u;
+                dst.v = sv.v;
+                dst.color = {255u, 255u, 255u};
+                dst.alpha = 255u;
+                skyVertices[builtFaceCount * 4u + v] = dst;
+            }
+            for (std::size_t k = 0u; k < 6u; ++k) {
+                skyIndices[builtFaceCount * 6u + k] = baseVertex + quad.indices[k];
+            }
+            ++builtFaceCount;
+        }
     }
 
     BoundarySkyConstants skyConstants{};
@@ -2067,25 +2098,35 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
     }
 
     if (activeFaceCount > 0u) {
-        const std::size_t vertexBytes = activeFaceCount * 4u * sizeof(SceneVertex);
-        const std::size_t indexBytes = activeFaceCount * 6u * sizeof(std::uint32_t);
-        hr = ensureDynamicBuffer(vertexBuffer_, vertexCapacityBytes_, vertexBytes,
-                                 D3D11_BIND_VERTEX_BUFFER);
-        if (FAILED(hr)) {
-            return hr;
-        }
-        hr = ensureDynamicBuffer(indexBuffer_, indexCapacityBytes_, indexBytes,
-                                 D3D11_BIND_INDEX_BUFFER);
-        if (FAILED(hr)) {
-            return hr;
-        }
-        hr = uploadDynamicBuffer(vertexBuffer_.get(), skyVertices.data(), vertexBytes, true);
-        if (FAILED(hr)) {
-            return hr;
-        }
-        hr = uploadDynamicBuffer(indexBuffer_.get(), skyIndices.data(), indexBytes, true);
-        if (FAILED(hr)) {
-            return hr;
+        if (!skyboxGeometryCacheHit) {
+            // Invalidate before any buffer replacement or write attempt so partial
+            // failures cannot leave a stale cache entry pointing at modified buffers.
+            skyboxGeometryCache_ = SkyboxGeometryCacheKey{};
+
+            hr = ensureDynamicBuffer(skyboxVertexBuffer_, skyboxVertexCapacityBytes_, vertexBytes,
+                                     D3D11_BIND_VERTEX_BUFFER);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            hr = ensureDynamicBuffer(skyboxIndexBuffer_, skyboxIndexCapacityBytes_, indexBytes,
+                                     D3D11_BIND_INDEX_BUFFER);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            hr = uploadDynamicBuffer(
+                skyboxVertexBuffer_.get(), skyVertices.data(), vertexBytes, true);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            hr = uploadDynamicBuffer(
+                skyboxIndexBuffer_.get(), skyIndices.data(), indexBytes, true);
+            if (FAILED(hr)) {
+                return hr;
+            }
+
+            skyboxGeometryCache_.uvBounds = params.uvBounds;
+            skyboxGeometryCache_.activeFaceMask = activeFaceMask;
+            skyboxGeometryCache_.valid = true;
         }
 
         BoundarySkyboxConstants skyboxConstants{};
@@ -2150,11 +2191,11 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
     if (activeFaceCount > 0u) {
         const UINT stride = static_cast<UINT>(sizeof(SceneVertex));
         const UINT offset = 0u;
-        ID3D11Buffer* vb = vertexBuffer_.get();
+        ID3D11Buffer* vb = skyboxVertexBuffer_.get();
         context_->IASetInputLayout(skyboxInputLayout_.get());
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->IASetVertexBuffers(0u, 1u, &vb, &stride, &offset);
-        context_->IASetIndexBuffer(indexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
+        context_->IASetIndexBuffer(skyboxIndexBuffer_.get(), DXGI_FORMAT_R32_UINT, 0u);
 
         ID3D11Buffer* skyboxVsCbs[5] = {
             nullptr, nullptr, nullptr, nullptr, skyboxConstantBuffer_.get(),
