@@ -52,12 +52,32 @@ namespace pp {
 //   - SPlayer::vtable[37] (0x004B669C, vt=0x005C43A0):
 //       0x004B66EF: fcomp qword ptr [0x5c18f0] (f64 = 0.5)  -> state 4 if health > 0.5
 //       0x004B670B: fcomp qword ptr [0x5c4470] (f64 = 0.25) -> state 5 if health > 0.25, else 6
+//       0x004B6754..0x004B677E: screen flash args (1.125f, 1.0f, 0.0f, 0.0f, 0.8f)
+//       0x004B678B..0x004B67DA: random hurt sound slot in {11, 12, 13} (0xb..0xd)
+//   - SPlayer::vtable[38] (0x004B67EE, vt=0x005C43A0): state 1 (if alive)
+//   - SPlayer::vtable[39] (0x004B6836, vt=0x005C43A0): state 2 (if alive)
+//   - SPlayer::vtable[40] (0x004B6173, vt=0x005C43A0): death state 7 (default),
+//       8 (killAnimType == 1, sound slots 10 & 9), 9 (killAnimType == 2, sound slot 9)
+//   - SPlayer::vtable[35] (0x004B687E, vt=0x005C43A0): isDead() -> state in {7, 8, 9}
+//   - SPlayer::vtable[36] (0x004B68D0, vt=0x005C43A0): isHurt() -> state in {4, 5, 6}
 inline constexpr float kPlayerDamageDivisor = 2000.0f;
 inline constexpr float kPlayerType3DamageDivisor = 2.0f;
 inline constexpr float kPlayerType3EffectTimerSeconds = 30.0f;
 inline constexpr float kPlayerHealthHighThreshold = 0.5f;
 inline constexpr float kPlayerHealthLowThreshold = 0.25f;
 inline constexpr float kPlayerDefaultMaxHealthRaw = kPlayerDamageDivisor;
+inline constexpr std::uint32_t kPlayerStateAction1 = 1u;
+inline constexpr std::uint32_t kPlayerStateAction2 = 2u;
+inline constexpr std::uint32_t kPlayerStateHurtLight = 4u;
+inline constexpr std::uint32_t kPlayerStateHurtMedium = 5u;
+inline constexpr std::uint32_t kPlayerStateHurtHeavy = 6u;
+inline constexpr std::uint32_t kPlayerStateDeathDefault = 7u;
+inline constexpr std::uint32_t kPlayerStateDeathAnim1 = 8u;
+inline constexpr std::uint32_t kPlayerStateDeathAnim2 = 9u;
+inline constexpr std::uint32_t kPlayerDeathSoundSlotSecondary = 9u;
+inline constexpr std::uint32_t kPlayerDeathSoundSlotPrimary = 10u;
+inline constexpr std::uint32_t kPlayerHurtSoundSlotMin = 11u;
+inline constexpr std::uint32_t kPlayerHurtSoundSlotCount = 3u;
 
 // Scales raw Primal Prey damage (e.g. Dinosaurs.sss AttackDamage 200..800) using
 // SPlayer::vtable[27]'s exact /2000.0f normalization (and /2.0f when damageType == 3),
@@ -84,9 +104,30 @@ inline std::uint32_t playerHurtStateFromHealth(float health, float maxHealth) no
     const double ratio = std::isfinite(health)
                              ? (static_cast<double>(health) / static_cast<double>(maxHealth))
                              : 0.0;
-    if (ratio > static_cast<double>(kPlayerHealthHighThreshold)) return 4u;
-    if (ratio > static_cast<double>(kPlayerHealthLowThreshold)) return 5u;
-    return 6u;
+    if (ratio > static_cast<double>(kPlayerHealthHighThreshold)) return kPlayerStateHurtLight;
+    if (ratio > static_cast<double>(kPlayerHealthLowThreshold)) return kPlayerStateHurtMedium;
+    return kPlayerStateHurtHeavy;
+}
+
+// Returns SPlayer::vtable[40] (0x004B6173) death state code from killer dino killAnimType (0x450900).
+inline std::uint32_t playerDeathStateFromKillType(std::int32_t killAnimType) noexcept {
+    if (killAnimType == 1) return kPlayerStateDeathAnim1;
+    if (killAnimType == 2) return kPlayerStateDeathAnim2;
+    return kPlayerStateDeathDefault;
+}
+
+// Matches SPlayer::vtable[35] (0x004B687E): true iff [this+0x250] is 7, 8, or 9.
+inline bool playerStateIsDead(std::uint32_t state) noexcept {
+    return state == kPlayerStateDeathDefault ||
+           state == kPlayerStateDeathAnim1 ||
+           state == kPlayerStateDeathAnim2;
+}
+
+// Matches SPlayer::vtable[36] (0x004B68D0): true iff [this+0x250] is 4, 5, or 6.
+inline bool playerStateIsHurt(std::uint32_t state) noexcept {
+    return state == kPlayerStateHurtLight ||
+           state == kPlayerStateHurtMedium ||
+           state == kPlayerStateHurtHeavy;
 }
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
@@ -946,6 +987,7 @@ private:
         if (nextHp <= 0.0) {
             player_.health = 0.0f;
             player_.downed = true;
+            player_.hurtState = playerDeathStateFromKillType(0);
             result.playerDownedThisTick = true;
             tracker_.failMission(
                 MissionFailureReason::HunterDowned,

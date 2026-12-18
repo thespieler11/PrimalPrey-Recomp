@@ -746,11 +746,95 @@ inline bool isWildlifeIncapacitated(const WildlifeAgent& agent) noexcept {
 //       0x0044D901: fcomp [0x5c1638] (f32 = 0.1f) -> fallback to walkSpeed when moveWeight > 0.1f
 //   - SDinosaur::vtable[45] (0x0044F73A, vt=0x005C1EA4):
 //       0x0044F810..0x0044F844: fadd/fsub [0x5c1674] (f32 = 5.0f) per-tick turn/lean step clamp
+//   - SDinosaur::vtable[38] (0x0044DB44, vt=0x005C1EA4):
+//       getMaxSpeed() = getActorScale() * [this+0x2f4] * [dinoData+0x24]
+//   - SDinosaur::vtable[34] (0x0044927A, vt=0x005C1EA4):
+//       species integer IDs stored at [this+0x1c4]
+//   - SDinosaur::vtable[42] (0x0044F08A, vt=0x005C1EA4):
+//       timed vocal/call emitter: dtMs = (int)(dt * 1000.0f),
+//       scales emitted call by randRange(0.8, 1.2) * actorScale * baseScale,
+//       resets interval to minMs + rand01 * (maxMs - minMs), deactivates when durationMs <= 0.
 inline constexpr float kDinosaurMinActiveMoveScale = 0.1f;
 inline constexpr float kDinosaurMaxTurnStepDeg = 5.0f;
+inline constexpr float kDinosaurMsPerSecond = 1000.0f;
+inline constexpr double kDinosaurCallPitchScaleMin = 0.8;
+inline constexpr double kDinosaurCallPitchScaleMax = 1.2;
 inline constexpr std::uint32_t kDinosaurStateWalk = 2u;
 inline constexpr std::uint32_t kDinosaurStateRun = 4u;
 inline constexpr std::uint32_t kDinosaurStateFlee = 6u;
+inline constexpr std::uint32_t kDinosaurExeIdGastonia = 2u;
+inline constexpr std::uint32_t kDinosaurExeIdUtahraptor = 3u;
+inline constexpr std::uint32_t kDinosaurExeIdStyracosaurus = 4u;
+inline constexpr std::uint32_t kDinosaurExeIdIguanodon = 5u;
+
+struct DinosaurCallTimerState {
+    bool active = false;
+    std::int32_t nextCallMs = 0;      // [this + 0x32c]
+    std::int32_t remainingMs = 0;     // [this + 0x330]
+    float baseCallScale = 1.0f;       // [this + 0x334]
+    std::int32_t minIntervalMs = 0;   // [this + 0x338]
+    std::int32_t maxIntervalMs = 0;   // [this + 0x33c]
+};
+
+struct DinosaurCallStepResult {
+    bool emittedCall = false;
+    float callScale = 0.0f;
+    bool deactivated = false;
+};
+
+// Matches SDinosaur::vtable[38] (0x0044DB44): returns runSpeed * scaleFactor (0 when invalid).
+inline float resolveDinosaurMaxSpeed(const WildlifeSpeciesTuning& species,
+                                     float scaleFactor = 1.0f) noexcept {
+    if (!std::isfinite(scaleFactor) || scaleFactor <= 0.0f) {
+        return 0.0f;
+    }
+    const float runSpeed = species.chargeSpeed > 0.0f ? species.chargeSpeed : species.fleeSpeed;
+    if (!std::isfinite(runSpeed) || runSpeed <= 0.0f) {
+        return 0.0f;
+    }
+    return static_cast<float>(static_cast<double>(runSpeed) * static_cast<double>(scaleFactor));
+}
+
+// Matches SDinosaur::vtable[42] (0x0044F08A) vocal/call timer update.
+inline DinosaurCallStepResult stepDinosaurCallTimer(DinosaurCallTimerState& state,
+                                                    float dtSeconds,
+                                                    float actorScale,
+                                                    double rand01Pitch,
+                                                    double rand01Interval) noexcept {
+    DinosaurCallStepResult out{};
+    if (!state.active || !std::isfinite(dtSeconds)) {
+        return out;
+    }
+    const std::int32_t dtMs = static_cast<std::int32_t>(dtSeconds * kDinosaurMsPerSecond);
+    state.nextCallMs -= dtMs;
+    state.remainingMs -= dtMs;
+    if (state.nextCallMs <= 0) {
+        const double p = std::isfinite(rand01Pitch)
+                             ? (rand01Pitch < 0.0 ? 0.0 : (rand01Pitch > 1.0 ? 1.0 : rand01Pitch))
+                             : 0.5;
+        const double pitchScale =
+            kDinosaurCallPitchScaleMin + (kDinosaurCallPitchScaleMax - kDinosaurCallPitchScaleMin) * p;
+        const double safeScale = (std::isfinite(actorScale) && actorScale > 0.0f)
+                                     ? static_cast<double>(actorScale)
+                                     : 0.0;
+        const double safeBase = std::isfinite(state.baseCallScale)
+                                    ? static_cast<double>(state.baseCallScale)
+                                    : 0.0;
+        out.emittedCall = true;
+        out.callScale = static_cast<float>(safeScale * safeBase * pitchScale);
+
+        const double ri = std::isfinite(rand01Interval)
+                              ? (rand01Interval < 0.0 ? 0.0 : (rand01Interval > 1.0 ? 1.0 : rand01Interval))
+                              : 0.0;
+        const float span = static_cast<float>(state.maxIntervalMs - state.minIntervalMs);
+        state.nextCallMs = state.minIntervalMs + static_cast<std::int32_t>(ri * static_cast<double>(span));
+    }
+    if (state.remainingMs <= 0) {
+        state.active = false;
+        out.deactivated = true;
+    }
+    return out;
+}
 
 inline double wildlifeShrinkSpeedFactor(const ActorVitalState& vitals) noexcept {
     return (std::isfinite(vitals.shrinkScale) && vitals.shrinkScale > 0.0f)

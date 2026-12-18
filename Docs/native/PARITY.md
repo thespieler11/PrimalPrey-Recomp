@@ -1,5 +1,22 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SPlayer::vtable[35..40]` state machine, `SDinosaur::vtable[34]/[38]/[42]`)
+- **Wired:**
+  - `Native/core/field_session.hpp`: added `SPlayer` state constants & helpers (`kPlayerStateAction1 = 1u`, `kPlayerStateAction2 = 2u`, `kPlayerStateHurtLight = 4u`, `kPlayerStateHurtMedium = 5u`, `kPlayerStateHurtHeavy = 6u`, `kPlayerStateDeathDefault = 7u`, `kPlayerStateDeathAnim1 = 8u`, `kPlayerStateDeathAnim2 = 9u`, `kPlayerDeathSoundSlotSecondary = 9u`, `kPlayerDeathSoundSlotPrimary = 10u`, `kPlayerHurtSoundSlotMin = 11u`, `kPlayerHurtSoundSlotCount = 3u`, `playerDeathStateFromKillType`, `playerStateIsDead`, `playerStateIsHurt`). Updated fatal charge contact in `FieldSession` to transition `player_.hurtState` to `playerDeathStateFromKillType(0)` (`7u`).
+  - `Native/core/wildlife.hpp`: added `SDinosaur::vtable[34]` species IDs (`kDinosaurExeIdGastonia = 2u`, `kDinosaurExeIdUtahraptor = 3u`, `kDinosaurExeIdStyracosaurus = 4u`, `kDinosaurExeIdIguanodon = 5u`), `SDinosaur::vtable[38]` (`resolveDinosaurMaxSpeed`), and `SDinosaur::vtable[42]` (`kDinosaurMsPerSecond = 1000.0f`, `kDinosaurCallPitchScaleMin = 0.8`, `kDinosaurCallPitchScaleMax = 1.2`, `DinosaurCallTimerState`, `stepDinosaurCallTimer`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 24 verifying `SPlayer::vtable[35..40]` helpers, fatal `FieldSession` charge transition to death state `7`, `SDinosaur` species IDs, `resolveDinosaurMaxSpeed`, and `stepDinosaurCallTimer`.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[35]` (`0x004B687E`, `vt=0x005C43A0`): `isDead()` checks `[this+0x250] == 7 || 8 || 9`.
+  - `SPlayer::vtable[36]` (`0x004B68D0`): `isHurt()` checks `[this+0x250] == 4 || 5 || 6` and anim playing (`0x518750`).
+  - `SPlayer::vtable[37]` (`0x004B669C`): hurt states `4`/`5`/`6` (`>0.5`, `>0.25`, else), flash args `(1.125f, 1.0f, 0.0f, 0.0f, 0.8f)`, random sound slot `{11, 12, 13}`.
+  - `SPlayer::vtable[38]` (`0x004B67EE`) / `[39]` (`0x004B6836`): states `1` and `2` when alive.
+  - `SPlayer::vtable[40]` (`0x004B6173`): death states `7`/`8`/`9` from `dino->0x450900()` (`0`/`1`/`2`), sound slots `10` & `9` for state `8`, `9` otherwise.
+  - `SDinosaur::vtable[34]` (`0x0044927A`, `vt=0x005C1EA4`): `[this+0x1c4]` species IDs (`Gastonia=2`, `Utahraptor=3`, `Styracosaurus=4`, `Iguanodon=5`).
+  - `SDinosaur::vtable[38]` (`0x0044DB44`): `getMaxSpeed() = getActorScale() * [this+0x2f4] * [dinoData+0x24]`.
+  - `SDinosaur::vtable[40]` (`0x0044ECCD`) / `[41]` (`0x0044ECE8`): getters for `[this+0x384]` (`HitPoints`) and `[this+0x380]`.
+  - `SDinosaur::vtable[42]` (`0x0044F08A`): `dtMs = (int)(dt * 1000.0f)`, pitch scale `randRange(0.8, 1.2)`, interval reset `minMs + rand01 * (maxMs - minMs)`.
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics::vtable[1]` non-virtual method at `0x0042AF93..0x0042B42B` not in `disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SDinosaur::vtable[37]` speed/shrink scaling, `vtable[45]` turn step clamp, `vtable[27]` branch gate)
 - **Wired:**
   - `Native/core/wildlife.hpp`: added `PrimalPrey.exe` `SDinosaur::vtable[37]` (`0x0044D838`, `vt=0x005C1EA4`) & `vtable[45]` (`0x0044F73A`, `vt=0x005C1EA4`) constants/helpers (`kDinosaurMinActiveMoveScale = 0.1f`, `kDinosaurMaxTurnStepDeg = 5.0f`, `kDinosaurStateWalk = 2u`, `kDinosaurStateRun = 4u`, `kDinosaurStateFlee = 6u`, `wildlifeShrinkSpeedFactor`, `resolveDinosaurExeSpeed`, `clampDinosaurTurnStepDeg`). Multiplied `stepWildlifeAgent` `speedScale` by `wildlifeShrinkSpeedFactor(agent.vitals)` so shrunk dinosaurs scale movement speed as well as bounds.

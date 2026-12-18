@@ -2700,6 +2700,102 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE_NEAR(rShrunk.horizontalDistance, rNorm.horizontalDistance * 0.5f, 1e-4);
     }
 
+    // 24. SPlayer::vtable[35..40] state helpers + fatal charge transition, and
+    //     SDinosaur::vtable[34] species IDs, vtable[38] max speed, vtable[42] call timer.
+    {
+        FR_REQUIRE(pp::playerDeathStateFromKillType(0) == pp::kPlayerStateDeathDefault);
+        FR_REQUIRE(pp::playerDeathStateFromKillType(1) == pp::kPlayerStateDeathAnim1);
+        FR_REQUIRE(pp::playerDeathStateFromKillType(2) == pp::kPlayerStateDeathAnim2);
+        FR_REQUIRE(pp::playerStateIsDead(pp::kPlayerStateDeathDefault));
+        FR_REQUIRE(pp::playerStateIsDead(pp::kPlayerStateDeathAnim1));
+        FR_REQUIRE(pp::playerStateIsDead(pp::kPlayerStateDeathAnim2));
+        FR_REQUIRE(!pp::playerStateIsDead(pp::kPlayerStateHurtHeavy));
+        FR_REQUIRE(pp::playerStateIsHurt(pp::kPlayerStateHurtLight));
+        FR_REQUIRE(pp::playerStateIsHurt(pp::kPlayerStateHurtMedium));
+        FR_REQUIRE(pp::playerStateIsHurt(pp::kPlayerStateHurtHeavy));
+        FR_REQUIRE(!pp::playerStateIsHurt(pp::kPlayerStateDeathDefault));
+
+        FR_REQUIRE(pp::kDinosaurExeIdGastonia == 2u);
+        FR_REQUIRE(pp::kDinosaurExeIdUtahraptor == 3u);
+        FR_REQUIRE(pp::kDinosaurExeIdStyracosaurus == 4u);
+        FR_REQUIRE(pp::kDinosaurExeIdIguanodon == 5u);
+
+        pp::WildlifeSpeciesTuning sp{};
+        sp.chargeSpeed = 12.0f;
+        FR_REQUIRE_NEAR(pp::resolveDinosaurMaxSpeed(sp, 0.5f), 6.0f, 1e-6);
+        FR_REQUIRE_NEAR(pp::resolveDinosaurMaxSpeed(sp, 0.0f), 0.0f, 1e-6);
+
+        pp::DinosaurCallTimerState call{};
+        call.active = true;
+        call.nextCallMs = 500;
+        call.remainingMs = 1000;
+        call.baseCallScale = 2.0f;
+        call.minIntervalMs = 200;
+        call.maxIntervalMs = 1200;
+        const auto c1 = pp::stepDinosaurCallTimer(call, 0.25f, 1.5f, 0.5, 0.5);
+        FR_REQUIRE(!c1.emittedCall && !c1.deactivated);
+        FR_REQUIRE(call.nextCallMs == 250 && call.remainingMs == 750);
+        const auto c2 = pp::stepDinosaurCallTimer(call, 0.25f, 1.5f, 0.5, 0.5);
+        FR_REQUIRE(c2.emittedCall && !c2.deactivated);
+        FR_REQUIRE_NEAR(c2.callScale, 3.0f, 1e-5); // 1.5 * 2.0 * 1.0
+        FR_REQUIRE(call.nextCallMs == 700);
+        const auto c3 = pp::stepDinosaurCallTimer(call, 0.5f, 1.5f, 0.0, 0.0);
+        FR_REQUIRE(!c3.emittedCall && c3.deactivated && !call.active);
+
+        // Fatal charge in FieldSession sets player hurtState to kPlayerStateDeathDefault (7).
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifeSpeciesTuning chargerSp{};
+        chargerSp.speciesId = 1u;
+        chargerSp.attackDamage = 2500.0f; // > 2000 raw -> lethal
+        chargerSp.canCharge = true;
+        chargerSp.canFlee = false;
+        chargerSp.aggression = 1.0f;
+        chargerSp.chargeContactRadius = 3.0f;
+        chargerSp.chargeTriggerRange = 20.0f;
+        chargerSp.sightRange = 30.0f;
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 601u;
+        spawn.position = {0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species = chargerSp;
+
+        pp::FieldSessionConfig sCfg{};
+        sCfg.player.maxHealth = 500.0f;
+        sCfg.player.chargeDamageCooldownSeconds = 0.0f;
+        sCfg.mission.missionId = "fatal_charge_death_state";
+        sCfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        sCfg.mission.objectives = {obj};
+        pp::FieldSession session(sCfg, {spawn});
+        session.placeAnimals(flatGround);
+        if (auto* a = session.findMutableAnimal(601u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  sCfg.wildlife, {0.0f, 1.6f, 0.0f}, true);
+        }
+        pp::FieldSessionInput fin{};
+        fin.player.present = true;
+        fin.player.footPosition = {0.0f, 0.0f, 0.0f};
+        fin.player.eyePosition = {0.0f, 1.6f, 0.0f};
+        fin.player.aimDirection = {0.0f, 0.0f, 1.0f};
+        pp::FieldSessionStepResult res{};
+        for (int i = 0; i < 40 && !res.playerDownedThisTick; ++i) {
+            res = session.step(fin, 0.05f, flatGround);
+        }
+        FR_REQUIRE(res.playerDownedThisTick);
+        FR_REQUIRE(res.playerHurtState == pp::kPlayerStateDeathDefault);
+        FR_REQUIRE(pp::playerStateIsDead(session.player().hurtState));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
