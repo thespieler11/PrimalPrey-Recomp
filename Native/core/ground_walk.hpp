@@ -1,0 +1,771 @@
+#pragma once
+
+#include "core/free_fly.hpp"
+#include "core/geometry.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+
+namespace pp {
+
+// Original standalone C++17 grounded movement simulation.
+//
+// Coordinate & orientation convention (matching Native/core/camera.hpp and Native/core/free_fly.hpp):
+//   - Left-handed D3D space: +X right, +Y up, +Z forward.
+//   - yaw = 0 faces +Z with horizontal right = +X.
+//   - Positive yaw turns right (rotating +Z toward +X around +Y), wrapped into [-pi, +pi].
+//   - Positive pitch tilts upward (+Y), clamped strictly inside (-pi/2, +pi/2).
+//   - Horizontal movement is driven strictly by yaw (pitch never alters walk direction or speed),
+//     with diagonal and over-unit inputs normalized to unit speed.
+//
+// Terrain sampler contract:
+//   Any callable invocable as `GroundSample sample = sampler(float x, float z);`
+//   (also accepts callables taking `(double, double)` without narrowing warnings).
+
+constexpr float kDefaultGroundWalkSpeed = 5.0f;                // world units per second
+constexpr float kDefaultGroundCrouchMultiplier = 0.5f;         // crouch speed scale vs walk
+constexpr float kDefaultGroundSprintMultiplier = 1.8f;         // sprint speed scale vs walk
+constexpr float kDefaultStandEyeHeight = 1.7f;                 // eye height above groundY while standing
+constexpr float kDefaultCrouchEyeHeight = 1.0f;                // eye height above groundY while crouching
+constexpr float kDefaultEyeHeightTransitionSpeed = 8.0f;       // eye offset transition rate (units/sec; 0 = instant)
+constexpr float kDefaultGroundMaxSlopeRadians = 0.7853981634f; // 45 degrees in radians
+constexpr float kDefaultGroundMaxWaterDepth = 0.0f;            // max walkable waterY - groundY depth
+constexpr float kDefaultGroundMaxSubstepDistance = 0.25f;      // max horizontal travel per substep
+constexpr std::uint32_t kDefaultGroundMaxSubsteps = 64u;       // hard cap on substeps per frame
+
+enum class GroundStance : std::uint8_t {
+    Standing = 0,
+    Crouching = 1,
+    Sprinting = 2,
+};
+
+enum class GroundRejectReason : std::uint8_t {
+    None = 0,
+    OutOfBounds = 1,
+    InvalidTerrain = 2,
+    Water = 3,
+    SteepSlope = 4,
+};
+
+struct GroundSample {
+    bool valid = false;             // false if outside terrain coverage or missing surface
+    float groundY = 0.0f;           // walkable terrain altitude at (x, z)
+    bool hasWater = false;          // true if a water plane/surface exists at (x, z)
+    float waterY = 0.0f;            // water altitude (used when hasWater is true)
+    bool waterOnly = false;         // true if surface is impassable water with no walkable bed
+    bool hasNormal = false;         // true if normal contains a valid terrain surface normal
+    Point normal{0.0f, 1.0f, 0.0f}; // surface normal (normalized internally when hasNormal is true)
+};
+
+struct GroundWalkBounds {
+    bool enabled = false;
+    float minX = 0.0f;
+    float maxX = 0.0f;
+    float minZ = 0.0f;
+    float maxZ = 0.0f;
+    float margin = 0.0f; // inward inset applied to all four edges (>= 0)
+};
+
+struct GroundWalkInput {
+    float forward = 0.0f; // +1 forward (W), -1 backward (S)
+    float right = 0.0f;   // +1 right (D),   -1 left (A)
+    float mouseX = 0.0f;  // positive turns right (+yaw)
+    float mouseY = 0.0f;  // positive looks down (-pitch)
+    bool sprint = false;  // sprint modifier (ignored while crouching)
+    bool crouch = false;  // crouch modifier (takes precedence over sprint)
+};
+
+struct GroundWalkConfig {
+    float walkSpeed = kDefaultGroundWalkSpeed;
+    float crouchSpeedMultiplier = kDefaultGroundCrouchMultiplier;
+    float sprintSpeedMultiplier = kDefaultGroundSprintMultiplier;
+    float mouseSensitivity = kDefaultFlyMouseSensitivity;
+    float maxDtSeconds = kDefaultFlyMaxDtSeconds;
+    float maxPitchRadians = kDefaultFlyMaxPitchRadians;
+    float standEyeHeight = kDefaultStandEyeHeight;
+    float crouchEyeHeight = kDefaultCrouchEyeHeight;
+    float eyeHeightTransitionSpeed = kDefaultEyeHeightTransitionSpeed;
+    float maxSlopeRadians = kDefaultGroundMaxSlopeRadians;
+    float maxWaterDepth = kDefaultGroundMaxWaterDepth;
+    float maxSubstepDistance = kDefaultGroundMaxSubstepDistance;
+    std::uint32_t maxSubsteps = kDefaultGroundMaxSubsteps;
+    bool rejectSteepDownhill = true;
+    bool allowAxisSlide = true;
+    GroundWalkBounds bounds{};
+};
+
+struct GroundWalkState {
+    float x = 0.0f;
+    float groundY = 0.0f;
+    float z = 0.0f;
+    float yaw = 0.0f;   // radians, [-pi, +pi]
+    float pitch = 0.0f; // radians, strictly inside (-pi/2, +pi/2)
+    float eyeOffset = kDefaultStandEyeHeight;
+    float eyeY = kDefaultStandEyeHeight;
+    GroundStance stance = GroundStance::Standing;
+    bool grounded = false;
+};
+
+struct GroundStepResult {
+    bool moved = false;
+    bool blocked = false;
+    bool slid = false;
+    GroundRejectReason rejectReason = GroundRejectReason::None;
+    std::uint32_t substepsPlanned = 0u;
+    std::uint32_t substepsExecuted = 0u;
+    std::uint32_t substepsAccepted = 0u;
+    float horizontalDistance = 0.0f;
+    float speedApplied = 0.0f;
+    float clampedDtSeconds = 0.0f;
+};
+
+namespace ground_detail {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kTwoPi = 2.0 * kPi;
+constexpr double kHalfPi = 0.5 * kPi;
+constexpr double kHardMaxSlopeRadians = kHalfPi - 1.0e-4;
+constexpr double kMinNormalLengthSq = 1.0e-12;
+constexpr double kSlopeEpsilon = 1.0e-5;
+constexpr double kRiseAbsEpsilon = 1.0e-6;
+constexpr double kSlideAxisRatioEpsilon = 1.0e-5;
+// Relative tolerance on maxSubstepDistance when planning substep counts so exact decimal
+// binary32 float multiples (e.g., 10.0f * 0.1f / 0.25f where double(0.1f) > 0.1) do not
+// spuriously round up to an extra substep via std::ceil.
+constexpr double kSubstepDistRelEpsilon = 1.0e-6;
+// Matches Native/core/free_fly.hpp kFlyMaxWrappedYawF: largest binary32 float <= pi.
+constexpr float kMaxWrappedYawF = 0x1.921fb4p+1f;
+static_assert(static_cast<double>(kMaxWrappedYawF) <= kPi,
+              "kMaxWrappedYawF must not exceed kPi");
+
+inline double sanitizeFiniteD(double value) noexcept {
+    return std::isfinite(value) ? value : 0.0;
+}
+
+inline double sanitizeNonNegativeD(float value) noexcept {
+    const double v = sanitizeFiniteD(static_cast<double>(value));
+    return v > 0.0 ? v : 0.0;
+}
+
+inline float normalizeZeroF(float value) noexcept {
+    return value == 0.0f ? 0.0f : value;
+}
+
+inline double clampD(double value, double lo, double hi) noexcept {
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
+
+inline bool isNarrowableToFloat(double value) noexcept {
+    constexpr double kMaxFloatD = static_cast<double>((std::numeric_limits<float>::max)());
+    return std::isfinite(value) && std::abs(value) <= kMaxFloatD;
+}
+
+inline float safeNarrowFloat(double nextValue, double fallbackValue) noexcept {
+    if (isNarrowableToFloat(nextValue)) {
+        return normalizeZeroF(static_cast<float>(nextValue));
+    }
+    if (isNarrowableToFloat(fallbackValue)) {
+        return normalizeZeroF(static_cast<float>(fallbackValue));
+    }
+    return 0.0f;
+}
+
+inline double wrapYawD(double yawRadians) noexcept {
+    const double y = sanitizeFiniteD(yawRadians);
+    const double wrapped = std::remainder(y, kTwoPi);
+    if (!std::isfinite(wrapped)) {
+        return 0.0;
+    }
+    return wrapped == 0.0 ? 0.0 : wrapped;
+}
+
+inline float narrowWrappedYawF(double wrappedYaw) noexcept {
+    const float narrowed = normalizeZeroF(static_cast<float>(wrappedYaw));
+    if (narrowed > kMaxWrappedYawF) {
+        return kMaxWrappedYawF;
+    }
+    if (narrowed < -kMaxWrappedYawF) {
+        return -kMaxWrappedYawF;
+    }
+    return narrowed;
+}
+
+inline double sanitizeMaxPitchD(float maxPitchRadians) noexcept {
+    constexpr float kProbePitch = 1.5707964f; // > pi/2; clamped by clampFlyPitch to safe limit
+    return static_cast<double>(clampFlyPitch(kProbePitch, maxPitchRadians));
+}
+
+inline double sanitizeMaxSlopeD(float maxSlopeRadians) noexcept {
+    const double s = sanitizeFiniteD(static_cast<double>(maxSlopeRadians));
+    return clampD(s, 0.0, kHardMaxSlopeRadians);
+}
+
+inline double moveTowardsD(double current, double target, double maxDelta) noexcept {
+    const double diff = target - current;
+    if (std::abs(diff) <= maxDelta) {
+        return target;
+    }
+    return diff > 0.0 ? (current + maxDelta) : (current - maxDelta);
+}
+
+inline bool isInsideBoundsD(double x, double z, const GroundWalkBounds& bounds) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(z)) {
+        return false;
+    }
+    if (!bounds.enabled) {
+        return true;
+    }
+    if (!std::isfinite(bounds.minX) || !std::isfinite(bounds.maxX) ||
+        !std::isfinite(bounds.minZ) || !std::isfinite(bounds.maxZ) ||
+        !std::isfinite(bounds.margin)) {
+        return false;
+    }
+    const double inset = bounds.margin > 0.0f ? static_cast<double>(bounds.margin) : 0.0;
+    const double loX = static_cast<double>(bounds.minX) + inset;
+    const double hiX = static_cast<double>(bounds.maxX) - inset;
+    const double loZ = static_cast<double>(bounds.minZ) + inset;
+    const double hiZ = static_cast<double>(bounds.maxZ) - inset;
+    if (!std::isfinite(loX) || !std::isfinite(hiX) ||
+        !std::isfinite(loZ) || !std::isfinite(hiZ) ||
+        loX > hiX || loZ > hiZ) {
+        return false;
+    }
+    return x >= loX && x <= hiX && z >= loZ && z <= hiZ;
+}
+
+struct CandidateEval {
+    GroundRejectReason reason = GroundRejectReason::None;
+    float x = 0.0f;
+    float z = 0.0f;
+    float groundY = 0.0f;
+};
+
+template <typename Sampler>
+inline CandidateEval evaluateCandidate(double candX,
+                                       double candZ,
+                                       bool checkTransition,
+                                       double curX,
+                                       double curGroundY,
+                                       double curZ,
+                                       const Sampler& sampler,
+                                       const GroundWalkConfig& config,
+                                       double cosMaxSlope,
+                                       double tanMaxSlope,
+                                       double maxWaterDepth) {
+    CandidateEval out{};
+    if (!isNarrowableToFloat(candX) || !isNarrowableToFloat(candZ)) {
+        out.reason = GroundRejectReason::OutOfBounds;
+        return out;
+    }
+
+    const float candXF = normalizeZeroF(static_cast<float>(candX));
+    const float candZF = normalizeZeroF(static_cast<float>(candZ));
+    out.x = candXF;
+    out.z = candZF;
+
+    if (!isInsideBoundsD(static_cast<double>(candXF), static_cast<double>(candZF), config.bounds)) {
+        out.reason = GroundRejectReason::OutOfBounds;
+        return out;
+    }
+
+    const GroundSample sample = sampler(candXF, candZF);
+    if (!sample.valid || !std::isfinite(sample.groundY)) {
+        out.reason = GroundRejectReason::InvalidTerrain;
+        return out;
+    }
+    if (sample.hasWater && !std::isfinite(sample.waterY)) {
+        out.reason = GroundRejectReason::InvalidTerrain;
+        return out;
+    }
+
+    double unitNormalY = 1.0;
+    if (sample.hasNormal) {
+        const double nx = static_cast<double>(sample.normal.x);
+        const double ny = static_cast<double>(sample.normal.y);
+        const double nz = static_cast<double>(sample.normal.z);
+        if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz)) {
+            out.reason = GroundRejectReason::InvalidTerrain;
+            return out;
+        }
+        const double lenSq = nx * nx + ny * ny + nz * nz;
+        if (!std::isfinite(lenSq) || lenSq <= kMinNormalLengthSq) {
+            out.reason = GroundRejectReason::InvalidTerrain;
+            return out;
+        }
+        unitNormalY = ny / std::sqrt(lenSq);
+        if (!std::isfinite(unitNormalY)) {
+            out.reason = GroundRejectReason::InvalidTerrain;
+            return out;
+        }
+    }
+
+    if (sample.waterOnly) {
+        out.reason = GroundRejectReason::Water;
+        return out;
+    }
+    if (sample.hasWater) {
+        const double waterDepth =
+            static_cast<double>(sample.waterY) - static_cast<double>(sample.groundY);
+        if (!std::isfinite(waterDepth) || waterDepth > maxWaterDepth) {
+            out.reason = GroundRejectReason::Water;
+            return out;
+        }
+    }
+
+    if (sample.hasNormal) {
+        if (unitNormalY <= 0.0 || (unitNormalY + kSlopeEpsilon) < cosMaxSlope) {
+            out.reason = GroundRejectReason::SteepSlope;
+            return out;
+        }
+    }
+
+    const double sampleGroundY = static_cast<double>(sample.groundY);
+    if (checkTransition) {
+        const double dx = static_cast<double>(candXF) - curX;
+        const double dz = static_cast<double>(candZF) - curZ;
+        const double horizDist = std::hypot(dx, dz);
+        if (std::isfinite(horizDist) && horizDist > 0.0) {
+            const double deltaY = sampleGroundY - curGroundY;
+            if (!std::isfinite(deltaY)) {
+                out.reason = GroundRejectReason::InvalidTerrain;
+                return out;
+            }
+            const double maxRise = horizDist * (tanMaxSlope + kSlopeEpsilon) + kRiseAbsEpsilon;
+            if (deltaY > maxRise) {
+                out.reason = GroundRejectReason::SteepSlope;
+                return out;
+            }
+            if (config.rejectSteepDownhill && (-deltaY) > maxRise) {
+                out.reason = GroundRejectReason::SteepSlope;
+                return out;
+            }
+        }
+    }
+
+    out.reason = GroundRejectReason::None;
+    out.groundY = normalizeZeroF(sample.groundY);
+    return out;
+}
+
+} // namespace ground_detail
+
+inline bool isInsideGroundWalkBounds(float x, float z, const GroundWalkBounds& bounds) noexcept {
+    return ground_detail::isInsideBoundsD(static_cast<double>(x), static_cast<double>(z), bounds);
+}
+
+// Unit horizontal forward vector in the XZ plane for yaw (D3D LH: yaw=0 -> +Z, +yaw -> +X).
+inline Point groundWalkHorizontalForward(float yawRadians) {
+    const double yaw = static_cast<double>(wrapFlyYaw(yawRadians));
+    return Point{
+        ground_detail::normalizeZeroF(static_cast<float>(std::sin(yaw))),
+        0.0f,
+        ground_detail::normalizeZeroF(static_cast<float>(std::cos(yaw))),
+    };
+}
+
+// Unit horizontal right vector in the XZ plane for yaw (D3D LH: yaw=0 -> +X, +pi/2 -> -Z).
+inline Point groundWalkHorizontalRight(float yawRadians) {
+    const double yaw = static_cast<double>(wrapFlyYaw(yawRadians));
+    return Point{
+        ground_detail::normalizeZeroF(static_cast<float>(std::cos(yaw))),
+        0.0f,
+        ground_detail::normalizeZeroF(static_cast<float>(-std::sin(yaw))),
+    };
+}
+
+inline Point groundWalkFootPosition(const GroundWalkState& state) noexcept {
+    return Point{state.x, state.groundY, state.z};
+}
+
+inline Point groundWalkEyePosition(const GroundWalkState& state) noexcept {
+    return Point{state.x, state.eyeY, state.z};
+}
+
+// Converts GroundWalkState eye position and orientation into pp::FlyPose for camera integration.
+inline FlyPose toFlyPose(const GroundWalkState& state) noexcept {
+    return FlyPose{state.x, state.eyeY, state.z, state.yaw, state.pitch};
+}
+
+// Returns the orthonormal D3D LH camera basis (right, up, forward) via Native/core/free_fly.hpp.
+inline FlyBasis groundWalkBasis(const GroundWalkState& state) {
+    return flyBasis(toFlyPose(state));
+}
+
+// Places/validates state onto terrain at (state.x, state.z), updating groundY, eyeOffset, eyeY,
+// and grounded. Preserves Crouching stance if set; otherwise normalizes stance to Standing.
+template <typename Sampler>
+inline GroundRejectReason placeGroundWalk(GroundWalkState& state,
+                                          const Sampler& sampler,
+                                          const GroundWalkConfig& config = GroundWalkConfig{}) {
+    const double maxPitch = ground_detail::sanitizeMaxPitchD(config.maxPitchRadians);
+    const double maxSlope = ground_detail::sanitizeMaxSlopeD(config.maxSlopeRadians);
+    const double cosMaxSlope = std::cos(maxSlope);
+    const double tanMaxSlope = std::tan(maxSlope);
+    const double maxWaterDepth = ground_detail::sanitizeNonNegativeD(config.maxWaterDepth);
+    const double standEye = ground_detail::sanitizeNonNegativeD(config.standEyeHeight);
+    const double crouchEye = ground_detail::sanitizeNonNegativeD(config.crouchEyeHeight);
+
+    const double yaw = ground_detail::wrapYawD(static_cast<double>(state.yaw));
+    const double pitch = ground_detail::clampD(
+        ground_detail::sanitizeFiniteD(static_cast<double>(state.pitch)),
+        -maxPitch,
+        maxPitch);
+    state.yaw = ground_detail::narrowWrappedYawF(yaw);
+    state.pitch = ground_detail::normalizeZeroF(static_cast<float>(pitch));
+
+    const bool crouched = (state.stance == GroundStance::Crouching);
+    state.stance = crouched ? GroundStance::Crouching : GroundStance::Standing;
+    const double targetEye = crouched ? crouchEye : standEye;
+    state.eyeOffset = ground_detail::safeNarrowFloat(targetEye, 0.0);
+
+    if (!std::isfinite(state.x) || !std::isfinite(state.z)) {
+        state.x = ground_detail::safeNarrowFloat(ground_detail::sanitizeFiniteD(state.x), 0.0);
+        state.z = ground_detail::safeNarrowFloat(ground_detail::sanitizeFiniteD(state.z), 0.0);
+        state.groundY = ground_detail::safeNarrowFloat(ground_detail::sanitizeFiniteD(state.groundY), 0.0);
+        state.eyeY = ground_detail::safeNarrowFloat(
+            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+            static_cast<double>(state.groundY));
+        state.grounded = false;
+        return GroundRejectReason::OutOfBounds;
+    }
+
+    const ground_detail::CandidateEval eval = ground_detail::evaluateCandidate(
+        static_cast<double>(state.x),
+        static_cast<double>(state.z),
+        false,
+        0.0,
+        0.0,
+        0.0,
+        sampler,
+        config,
+        cosMaxSlope,
+        tanMaxSlope,
+        maxWaterDepth);
+
+    state.x = ground_detail::normalizeZeroF(state.x);
+    state.z = ground_detail::normalizeZeroF(state.z);
+    if (eval.reason != GroundRejectReason::None) {
+        state.groundY = ground_detail::safeNarrowFloat(ground_detail::sanitizeFiniteD(state.groundY), 0.0);
+        state.eyeY = ground_detail::safeNarrowFloat(
+            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+            static_cast<double>(state.groundY));
+        state.grounded = false;
+        return eval.reason;
+    }
+
+    state.groundY = eval.groundY;
+    state.eyeY = ground_detail::safeNarrowFloat(
+        static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+        static_cast<double>(state.groundY));
+    state.grounded = true;
+    return GroundRejectReason::None;
+}
+
+// Advances grounded player movement by dtSeconds using normalized yaw-plane motion, crouch/sprint
+// speed & eye-height transition, substep integration, and boundary/terrain/water/slope rejection.
+template <typename Sampler>
+inline GroundStepResult stepGroundWalk(GroundWalkState& state,
+                                       const GroundWalkInput& input,
+                                       float dtSeconds,
+                                       const Sampler& sampler,
+                                       const GroundWalkConfig& config = GroundWalkConfig{}) {
+    GroundStepResult result{};
+
+    const double walkSpeed = ground_detail::sanitizeNonNegativeD(config.walkSpeed);
+    const double crouchMult = ground_detail::sanitizeNonNegativeD(config.crouchSpeedMultiplier);
+    const double sprintMult = ground_detail::sanitizeNonNegativeD(config.sprintSpeedMultiplier);
+    const double mouseSens = ground_detail::sanitizeNonNegativeD(config.mouseSensitivity);
+    const double maxPitch = ground_detail::sanitizeMaxPitchD(config.maxPitchRadians);
+    const double standEye = ground_detail::sanitizeNonNegativeD(config.standEyeHeight);
+    const double crouchEye = ground_detail::sanitizeNonNegativeD(config.crouchEyeHeight);
+    const double eyeRate = ground_detail::sanitizeNonNegativeD(config.eyeHeightTransitionSpeed);
+    const double maxSlope = ground_detail::sanitizeMaxSlopeD(config.maxSlopeRadians);
+    const double cosMaxSlope = std::cos(maxSlope);
+    const double tanMaxSlope = std::tan(maxSlope);
+    const double maxWaterDepth = ground_detail::sanitizeNonNegativeD(config.maxWaterDepth);
+    const double maxSubstepDist = ground_detail::sanitizeNonNegativeD(config.maxSubstepDistance);
+    const std::uint32_t maxSubsteps = config.maxSubsteps > 0u ? config.maxSubsteps : 1u;
+
+    const float dtF = clampFlyDt(dtSeconds, config.maxDtSeconds);
+    const double dt = static_cast<double>(dtF);
+    result.clampedDtSeconds = dtF;
+
+    // 1. Frame-rate-independent look update (matching Native/core/free_fly.hpp).
+    const double startYaw = ground_detail::wrapYawD(static_cast<double>(state.yaw));
+    const double startPitch = ground_detail::clampD(
+        ground_detail::sanitizeFiniteD(static_cast<double>(state.pitch)),
+        -maxPitch,
+        maxPitch);
+    const double mouseX = ground_detail::sanitizeFiniteD(static_cast<double>(input.mouseX));
+    const double mouseY = ground_detail::sanitizeFiniteD(static_cast<double>(input.mouseY));
+
+    const double yawDelta = ground_detail::wrapYawD(mouseX * mouseSens);
+    const double nextYaw = ground_detail::wrapYawD(startYaw + yawDelta);
+    const double nextPitch = ground_detail::clampD(startPitch - mouseY * mouseSens, -maxPitch, maxPitch);
+
+    state.yaw = ground_detail::narrowWrappedYawF(nextYaw);
+    state.pitch = ground_detail::normalizeZeroF(static_cast<float>(nextPitch));
+
+    // 2. Normalize local horizontal input and resolve crouch/sprint stance & speed.
+    const double rawForward = ground_detail::sanitizeFiniteD(static_cast<double>(input.forward));
+    const double rawRight = ground_detail::sanitizeFiniteD(static_cast<double>(input.right));
+    const double inputLenSq = rawForward * rawForward + rawRight * rawRight;
+    const bool hasMoveInput = std::isfinite(inputLenSq) && inputLenSq > 0.0;
+
+    double normForward = 0.0;
+    double normRight = 0.0;
+    if (hasMoveInput) {
+        if (inputLenSq > 1.0) {
+            const double invLen = 1.0 / std::sqrt(inputLenSq);
+            normForward = rawForward * invLen;
+            normRight = rawRight * invLen;
+        } else {
+            normForward = rawForward;
+            normRight = rawRight;
+        }
+    }
+
+    double speed = walkSpeed;
+    if (input.crouch) {
+        state.stance = GroundStance::Crouching;
+        speed = walkSpeed * crouchMult;
+    } else if (input.sprint && hasMoveInput) {
+        state.stance = GroundStance::Sprinting;
+        speed = walkSpeed * sprintMult;
+    } else {
+        state.stance = GroundStance::Standing;
+        speed = walkSpeed;
+    }
+    if (!std::isfinite(speed) || speed < 0.0) {
+        speed = 0.0;
+    }
+    result.speedApplied = ground_detail::safeNarrowFloat(speed, 0.0);
+
+    // 3. Deterministic frame-rate-independent linear eye-height transition.
+    const double targetEye = (state.stance == GroundStance::Crouching) ? crouchEye : standEye;
+    double curEyeOffset = std::isfinite(state.eyeOffset)
+                              ? static_cast<double>(state.eyeOffset)
+                              : targetEye;
+    if (curEyeOffset < 0.0) {
+        curEyeOffset = 0.0;
+    }
+    double nextEyeOffset = curEyeOffset;
+    if (eyeRate == 0.0) {
+        nextEyeOffset = targetEye;
+    } else if (dt > 0.0) {
+        nextEyeOffset = ground_detail::moveTowardsD(curEyeOffset, targetEye, eyeRate * dt);
+    }
+    state.eyeOffset = ground_detail::safeNarrowFloat(nextEyeOffset, targetEye);
+
+    // 4. Sanitize current position and lazily ground if not yet grounded.
+    const bool rawPosFinite = std::isfinite(state.x) && std::isfinite(state.z);
+    double curX = ground_detail::sanitizeFiniteD(static_cast<double>(state.x));
+    double curZ = ground_detail::sanitizeFiniteD(static_cast<double>(state.z));
+    double curGroundY = ground_detail::sanitizeFiniteD(static_cast<double>(state.groundY));
+
+    if (!rawPosFinite) {
+        state.x = ground_detail::safeNarrowFloat(curX, 0.0);
+        state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
+        state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
+        state.eyeY = ground_detail::safeNarrowFloat(
+            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+            static_cast<double>(state.groundY));
+        state.grounded = false;
+        result.blocked = true;
+        result.rejectReason = GroundRejectReason::OutOfBounds;
+        return result;
+    }
+
+    const bool needsGrounding = !state.grounded || !std::isfinite(state.groundY);
+    if (needsGrounding) {
+        const ground_detail::CandidateEval initEval = ground_detail::evaluateCandidate(
+            curX,
+            curZ,
+            false,
+            0.0,
+            0.0,
+            0.0,
+            sampler,
+            config,
+            cosMaxSlope,
+            tanMaxSlope,
+            maxWaterDepth);
+        if (initEval.reason != GroundRejectReason::None) {
+            state.x = ground_detail::safeNarrowFloat(curX, 0.0);
+            state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
+            state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
+            state.eyeY = ground_detail::safeNarrowFloat(
+                static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+                static_cast<double>(state.groundY));
+            state.grounded = false;
+            result.blocked = true;
+            result.rejectReason = initEval.reason;
+            return result;
+        }
+        curX = static_cast<double>(initEval.x);
+        curZ = static_cast<double>(initEval.z);
+        curGroundY = static_cast<double>(initEval.groundY);
+        state.grounded = true;
+    }
+
+    // 5. Compute yaw-only horizontal displacement (pitch has zero effect on ground travel).
+    const double moveYaw = static_cast<double>(state.yaw);
+    const double sy = std::sin(moveYaw);
+    const double cy = std::cos(moveYaw);
+    const double dirX = sy * normForward + cy * normRight;
+    const double dirZ = cy * normForward - sy * normRight;
+
+    const double totalDx = dirX * speed * dt;
+    const double totalDz = dirZ * speed * dt;
+    const double totalDist = std::hypot(totalDx, totalDz);
+
+    if (!std::isfinite(totalDist) || totalDist <= 0.0) {
+        state.x = ground_detail::safeNarrowFloat(curX, 0.0);
+        state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
+        state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
+        state.eyeY = ground_detail::safeNarrowFloat(
+            static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+            static_cast<double>(state.groundY));
+        return result;
+    }
+
+    // 6. Plan and execute bounded substeps with rejection and optional axis sliding.
+    std::uint32_t substepCount = 1u;
+    if (maxSubstepDist > 0.0) {
+        const double allowedSubstepDist =
+            maxSubstepDist * (1.0 + ground_detail::kSubstepDistRelEpsilon);
+        if (totalDist > allowedSubstepDist) {
+            const double needed = std::ceil(totalDist / allowedSubstepDist);
+            if (!std::isfinite(needed) || needed >= static_cast<double>(maxSubsteps)) {
+                substepCount = maxSubsteps;
+            } else if (needed > 1.0) {
+                substepCount = static_cast<std::uint32_t>(needed);
+            }
+        }
+    }
+    result.substepsPlanned = substepCount;
+
+    const double stepDx = totalDx / static_cast<double>(substepCount);
+    const double stepDz = totalDz / static_cast<double>(substepCount);
+    const double stepLen = std::hypot(stepDx, stepDz);
+    double movedDist = 0.0;
+
+    for (std::uint32_t i = 0u; i < substepCount; ++i) {
+        ++result.substepsExecuted;
+
+        const ground_detail::CandidateEval fullEval = ground_detail::evaluateCandidate(
+            curX + stepDx,
+            curZ + stepDz,
+            true,
+            curX,
+            curGroundY,
+            curZ,
+            sampler,
+            config,
+            cosMaxSlope,
+            tanMaxSlope,
+            maxWaterDepth);
+
+        if (fullEval.reason == GroundRejectReason::None) {
+            const double actualDx = static_cast<double>(fullEval.x) - curX;
+            const double actualDz = static_cast<double>(fullEval.z) - curZ;
+            const double actualDist = std::hypot(actualDx, actualDz);
+            curX = static_cast<double>(fullEval.x);
+            curZ = static_cast<double>(fullEval.z);
+            curGroundY = static_cast<double>(fullEval.groundY);
+            movedDist += actualDist;
+            ++result.substepsAccepted;
+            if (actualDist > 0.0) {
+                result.moved = true;
+            }
+            continue;
+        }
+
+        result.blocked = true;
+        if (result.rejectReason == GroundRejectReason::None) {
+            result.rejectReason = fullEval.reason;
+        }
+
+        bool slidThisSubstep = false;
+        const bool isDiagonal = config.allowAxisSlide &&
+                                stepLen > 0.0 &&
+                                std::abs(stepDx) > ground_detail::kSlideAxisRatioEpsilon * stepLen &&
+                                std::abs(stepDz) > ground_detail::kSlideAxisRatioEpsilon * stepLen;
+
+        if (isDiagonal) {
+            const float curXF = ground_detail::normalizeZeroF(static_cast<float>(curX));
+            const float curZF = ground_detail::normalizeZeroF(static_cast<float>(curZ));
+
+            // Deterministic priority: attempt the larger axis component first (X before Z on ties).
+            const bool tryXFirst = std::abs(stepDx) >= std::abs(stepDz);
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const bool tryX = (attempt == 0) ? tryXFirst : !tryXFirst;
+                const double slideX = tryX ? (curX + stepDx) : curX;
+                const double slideZ = tryX ? curZ : (curZ + stepDz);
+
+                if (!ground_detail::isNarrowableToFloat(slideX) ||
+                    !ground_detail::isNarrowableToFloat(slideZ)) {
+                    continue;
+                }
+                const float slideXF = ground_detail::normalizeZeroF(static_cast<float>(slideX));
+                const float slideZF = ground_detail::normalizeZeroF(static_cast<float>(slideZ));
+                if (slideXF == curXF && slideZF == curZF) {
+                    continue;
+                }
+
+                const ground_detail::CandidateEval slideEval = ground_detail::evaluateCandidate(
+                    slideX,
+                    slideZ,
+                    true,
+                    curX,
+                    curGroundY,
+                    curZ,
+                    sampler,
+                    config,
+                    cosMaxSlope,
+                    tanMaxSlope,
+                    maxWaterDepth);
+
+                if (slideEval.reason == GroundRejectReason::None) {
+                    const double actualDx = static_cast<double>(slideEval.x) - curX;
+                    const double actualDz = static_cast<double>(slideEval.z) - curZ;
+                    const double actualDist = std::hypot(actualDx, actualDz);
+                    curX = static_cast<double>(slideEval.x);
+                    curZ = static_cast<double>(slideEval.z);
+                    curGroundY = static_cast<double>(slideEval.groundY);
+                    movedDist += actualDist;
+                    ++result.substepsAccepted;
+                    result.slid = true;
+                    if (actualDist > 0.0) {
+                        result.moved = true;
+                    }
+                    slidThisSubstep = true;
+                    break;
+                }
+            }
+        }
+
+        if (!slidThisSubstep) {
+            break;
+        }
+    }
+
+    state.x = ground_detail::safeNarrowFloat(curX, 0.0);
+    state.z = ground_detail::safeNarrowFloat(curZ, 0.0);
+    state.groundY = ground_detail::safeNarrowFloat(curGroundY, 0.0);
+    state.eyeY = ground_detail::safeNarrowFloat(
+        static_cast<double>(state.groundY) + static_cast<double>(state.eyeOffset),
+        static_cast<double>(state.groundY));
+    result.horizontalDistance = ground_detail::safeNarrowFloat(movedDist, 0.0);
+    return result;
+}
+
+} // namespace pp

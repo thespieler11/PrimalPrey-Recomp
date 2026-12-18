@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Sky Pitch Verification (`2545`–`2547`, `Sky2547` `25471`–`25472`): `x64 Release` Build (`2545`) / CTest (`2546`, `64/64` excluding `installed_assets`) & `+38 deg` Sky Capture (CLOUDS VISIBLE ABOVE TREES AT LEVEL-SHOT LOCATION; NO SHADER CHANGES)
+- **Verified by Dispatcher (`x64 Release`, `installed_assets` excluded, all `exit 0`):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2545` passed (`exit 0`) and `-Action test -Num 2546` passed `64/64` excluding `installed_assets`; `Sky2547.ps1 -Num 25471` and `-Num 25472` both exited `0`.
+- **Diagnostic Sky Captures (`25471`–`25472`, No Shader Changes):** The `+38 deg` capture shows clouds above trees at the same location as the level shot, with no shader changes.
+- **Exclusions / Limits:** `installed_assets` excluded; `Win32`, `PP_TEST_HARDWARE=1`, and live `--fly` not run in `2545`–`2547`; diagnostic offscreen captures only; no assets in git.
+
 ## 2026-12-18 Lily Cutout (`7dc884d`), Rejected Global Lighting & Pending Targeted Lift (`2536`–`2544`, `Views2538` `25383`–`25384`, `Views2541` `25414`, `Views2544` `25443`–`25444`): Final `x64 Release` (`2542`–`2543`, `64/64` `-E "^installed_assets$"`, locks released) (GLOBAL LIGHTING REJECTED; CUTOUT `7dc884d` ACCEPTED; TARGETED LIFT PENDING; SKY OPEN; usage start `94%`)
 - **Verified by Dispatcher (`x64 Release`, `NOT_GAMING`, `installed_assets` excluded via `-E "^installed_assets$"`, locks released, all `exit 0`):**
   - *Rejected global lighting (`2536`–`2538`):* `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2536` / `-Action test -Num 2537` (`64/64`, WARP `37/37` + CPU `1/1`); `Views2538.ps1 -Num 25383` (`sky`/`interior` `1280x720`, readback mean `86.76`) and `-Num 25384` (`lilies`/`matched` `2560x1440`, readback mean `95.13` vs `25354` `113.70`) — rejected for darkening the wider frame.
