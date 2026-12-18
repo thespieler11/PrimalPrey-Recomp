@@ -1358,6 +1358,58 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                         secondReloadCtrl.flow().activeProfile()->name == "KeepHunter",
                     "corpus delete: loadLastHunter restores KeepHunter");
     }
+
+    // Verify corpus-backed MenuController Dinopedia diet-filter + ScreenFlowTrace transcript
+    // exercising real Dinosaurs.sss records.
+    {
+        ScopedTempDir traceTmp("corpus_dinopedia_trace");
+        const auto traceRoot = pp::profile::SandboxRoot::fromPath(traceTmp.dir);
+        pp::profile::SandboxProfileStore traceStore(traceRoot);
+        ScreenFlowTrace dinoTrace;
+        MenuController traceCtrl(traceStore, catalog, &dinos, true);
+        traceCtrl.setFlowTrace(&dinoTrace);
+
+        pp::require(traceCtrl.dispatchAction("dinopedia").ok &&
+                        traceCtrl.currentScreen() == ScreenId::Dinopedia,
+                    "corpus dino trace: MainMenu -> Dinopedia");
+        const auto allCount = traceCtrl.buildCurrentView().rows.size();
+        pp::require(allCount == 9u, "corpus dino trace: all 9 species visible");
+
+        pp::require(traceCtrl.dispatchAction("filter_carnivore").ok,
+                    "corpus dino trace: filter_carnivore");
+        const auto carnCount = traceCtrl.buildCurrentView().rows.size();
+        pp::require(traceCtrl.dispatchAction("filter_herbivore").ok,
+                    "corpus dino trace: filter_herbivore");
+        const auto herbCount = traceCtrl.buildCurrentView().rows.size();
+        pp::require(carnCount > 0u && herbCount > 0u && carnCount + herbCount == allCount,
+                    "corpus dino trace: carnivore + herbivore counts partition all 9 species");
+
+        pp::require(traceCtrl.dispatchAction("clear_diet_filter").ok,
+                    "corpus dino trace: clear_diet_filter");
+        pp::require(traceCtrl.buildCurrentView().rows.size() == allCount,
+                    "corpus dino trace: clear_diet_filter restores all 9 species");
+
+        pp::require(traceCtrl.dispatchAction("filter_carnivore").ok,
+                    "corpus dino trace: re-apply filter_carnivore");
+        traceCtrl.resetFilters();
+        pp::require(traceCtrl.buildCurrentView().rows.size() == allCount,
+                    "corpus dino trace: resetFilters restores all 9 species");
+        pp::require(traceCtrl.dispatchAction("main_menu").ok &&
+                        traceCtrl.currentScreen() == ScreenId::MainMenu,
+                    "corpus dino trace: Dinopedia -> MainMenu");
+
+        pp::require(dinoTrace.size() == 7u && dinoTrace.failureCount() == 0u,
+                    "corpus dino trace: 7 entries recorded with 0 failures");
+        const std::string transcript = dinoTrace.formatTranscript();
+        pp::require(transcript.find("0: mainmenu --[dinopedia]--> dinopedia_screen [OK]") != std::string::npos &&
+                        transcript.find("1: dinopedia_screen --[filter_carnivore]--> dinopedia_screen [OK]") != std::string::npos &&
+                        transcript.find("2: dinopedia_screen --[filter_herbivore]--> dinopedia_screen [OK]") != std::string::npos &&
+                        transcript.find("3: dinopedia_screen --[clear_diet_filter]--> dinopedia_screen [OK]") != std::string::npos &&
+                        transcript.find("4: dinopedia_screen --[filter_carnivore]--> dinopedia_screen [OK]") != std::string::npos &&
+                        transcript.find("5: dinopedia_screen --[reset_filters]--> dinopedia_screen [OK]") != std::string::npos &&
+                        transcript.find("6: dinopedia_screen --[main_menu]--> mainmenu [OK]") != std::string::npos,
+                    "corpus dino trace: transcript matches exact sequence");
+    }
 }
 
 void testMenuControllerAndSettings() {
@@ -3004,6 +3056,86 @@ void testMenuControllerAllScreensWithoutProfile() {
                 "Settings view valid without profile");
 }
 
+void testStoreAssetAndTrophyExtremeEdgeCases() {
+    using namespace pp::ui;
+
+    // 1) StoreAsset normalization: whitespace, spaced "ssm:" prefix, trailing slash, whitespace-only refs.
+    using namespace pp::ui::detail::store_assets;
+    std::unordered_set<std::string> index;
+    for (std::string_view s : {"  SSM: Models\\Weapons\\Rifle.ssm  ", "   ", "models/empty_base/"}) {
+        const std::string norm = normalizeAssetKey(s);
+        if (norm.empty()) continue;
+        index.insert(norm);
+        const std::string base = basenameLower(norm);
+        if (!base.empty() && base != norm) {
+            index.insert(base);
+        }
+    }
+
+    StoreItem spacedItem;
+    spacedItem.kind = StoreItem::Kind::Weapon;
+    spacedItem.id = "SpacedRifle";
+    spacedItem.ssmSource = "  ssm: models/weapons/rifle.ssm ";
+    spacedItem.ssmName = "   ";
+
+    StoreItem blankItem;
+    blankItem.kind = StoreItem::Kind::Equipment;
+    blankItem.id = "BlankEquip";
+    blankItem.ssmSource = "   \t ";
+    blankItem.ssmName = "\r\n";
+
+    StoreItem trailingSlashItem;
+    trailingSlashItem.kind = StoreItem::Kind::Weapon;
+    trailingSlashItem.id = "TrailingSlash";
+    trailingSlashItem.ssmSource = "other/dir/";
+
+    StoreAssetReport report;
+    for (const auto* item : {&spacedItem, &blankItem, &trailingSlashItem}) {
+        StoreAssetCheck c = validateStoreItemAssets(*item, index);
+        if (c.hasReference) ++report.referencedItems;
+        if (c.sourceFound) ++report.matchedSourceCount;
+        if (c.nameFound) ++report.matchedNameCount;
+        report.checks.push_back(std::move(c));
+    }
+    const auto* spacedCheck = report.find("SpacedRifle");
+    const auto* blankCheck = report.find("BlankEquip");
+    const auto* slashCheck = report.find("TrailingSlash");
+    pp::require(spacedCheck != nullptr && spacedCheck->hasReference &&
+                    spacedCheck->sourceFound && spacedCheck->ok(),
+                "store assets: whitespace and spaced ssm: prefix normalize and match");
+    pp::require(blankCheck != nullptr && !blankCheck->hasReference && blankCheck->ok(),
+                "store assets: whitespace-only references treated as absent and ok");
+    pp::require(slashCheck != nullptr && slashCheck->hasReference &&
+                    !slashCheck->sourceFound && !slashCheck->ok(),
+                "store assets: trailing slash does not falsely match empty basename");
+    pp::require(report.referencedItems == 2u && report.okCount() == 2u && report.missingCount() == 1u,
+                "store assets: report counts match normalized checks");
+
+    // 2) TrophyRoomGallery with extreme INT32_MIN / INT32_MAX weights.
+    const std::vector<TrophyRecord> extreme = {
+        {"Gastonia", "male", std::numeric_limits<std::int32_t>::min(), "z1.zon", "MinHunt"},
+        {"Gastonia", "female", std::numeric_limits<std::int32_t>::max(), "z2.zon", "MaxHunt"},
+        {"TRex", "male", std::numeric_limits<std::int32_t>::min(), "z3.zon", "MinRex"},
+    };
+    const TrophyRoomGallery g = TrophyRoomGallery::build(extreme);
+    const auto sorted = g.sortedSigns(TrophySortOrder::WeightDescending);
+    pp::require(sorted.size() == 3u &&
+                    sorted[0]->trophy.weight == std::numeric_limits<std::int32_t>::max() &&
+                    sorted[1]->slotIndex == 0u &&
+                    sorted[2]->slotIndex == 2u,
+                "trophy room: extreme int32 weights sort deterministically without overflow");
+    const auto* bestGastonia = g.heaviestForSpecies("Gastonia");
+    const auto* bestRex = g.heaviestForSpecies("TRex");
+    pp::require(bestGastonia != nullptr && bestGastonia->slotIndex == 1u &&
+                    bestGastonia->isPersonalBestForSpecies,
+                "trophy room: INT32_MAX wins personal best for Gastonia");
+    pp::require(bestRex != nullptr && bestRex->slotIndex == 2u &&
+                    bestRex->isPersonalBestForSpecies,
+                "trophy room: INT32_MIN still wins personal best when sole entry for species");
+    pp::require(g.filter("Gastonia", {}, std::numeric_limits<std::int32_t>::min()).size() == 2u,
+                "trophy room: filter with INT32_MIN includes extreme minimum weight");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3050,6 +3182,7 @@ int main(int argc, char** argv) {
         testSerializeSaveScriptAndKeyValidation();
         testProfileAdapterRoundTripAndSaturation();
         testMenuControllerAllScreensWithoutProfile();
+        testStoreAssetAndTrophyExtremeEdgeCases();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

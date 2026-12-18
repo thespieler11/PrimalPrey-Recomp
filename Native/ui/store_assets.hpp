@@ -18,7 +18,18 @@ namespace pp::ui {
 
 namespace detail::store_assets {
 
+inline std::string_view trimAscii(std::string_view raw) noexcept {
+    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front()))) {
+        raw.remove_prefix(1);
+    }
+    while (!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back()))) {
+        raw.remove_suffix(1);
+    }
+    return raw;
+}
+
 inline std::string normalizeAssetKey(std::string_view raw) {
+    raw = trimAscii(raw);
     // Strip optional "ssm:" prefix if present.
     if (raw.size() >= 4) {
         const std::string_view pfx = raw.substr(0, 4);
@@ -27,6 +38,7 @@ inline std::string normalizeAssetKey(std::string_view raw) {
             (pfx[2] == 'm' || pfx[2] == 'M') &&
             pfx[3] == ':') {
             raw.remove_prefix(4);
+            raw = trimAscii(raw);
         }
     }
     std::string out;
@@ -54,11 +66,11 @@ inline std::unordered_set<std::string> buildCatalogStringIndex(const Catalog& di
     for (const auto& [id, rec] : dinoCatalog.records) {
         (void)id;
         for (const auto& s : rec.strings) {
-            if (s.empty()) continue;
             const std::string norm = normalizeAssetKey(s);
+            if (norm.empty()) continue;
             index.insert(norm);
             const std::string base = basenameLower(norm);
-            if (base != norm) {
+            if (!base.empty() && base != norm) {
                 index.insert(base);
             }
         }
@@ -67,11 +79,11 @@ inline std::unordered_set<std::string> buildCatalogStringIndex(const Catalog& di
 }
 
 inline bool matchesIndex(const std::unordered_set<std::string>& index, std::string_view value) {
-    if (value.empty()) return false;
     const std::string norm = normalizeAssetKey(value);
+    if (norm.empty()) return false;
     if (index.count(norm) > 0) return true;
     const std::string base = basenameLower(norm);
-    return index.count(base) > 0;
+    return !base.empty() && index.count(base) > 0;
 }
 
 } // namespace detail::store_assets
@@ -87,8 +99,8 @@ struct StoreAssetCheck {
 
     bool ok() const noexcept {
         if (!hasReference) return true;
-        const bool srcOk = ssmSource.empty() || sourceFound;
-        const bool nameOk = ssmName.empty() || nameFound;
+        const bool srcOk = detail::store_assets::trimAscii(ssmSource).empty() || sourceFound;
+        const bool nameOk = detail::store_assets::trimAscii(ssmName).empty() || nameFound;
         return srcOk && nameOk;
     }
 };
@@ -137,7 +149,8 @@ inline StoreAssetCheck validateStoreItemAssets(const StoreItem& item,
     check.itemId = item.id;
     check.ssmSource = item.ssmSource;
     check.ssmName = item.ssmName;
-    check.hasReference = !item.ssmSource.empty() || !item.ssmName.empty();
+    check.hasReference = !detail::store_assets::trimAscii(item.ssmSource).empty() ||
+                         !detail::store_assets::trimAscii(item.ssmName).empty();
     check.sourceFound = detail::store_assets::matchesIndex(index, item.ssmSource);
     check.nameFound = detail::store_assets::matchesIndex(index, item.ssmName);
     return check;
