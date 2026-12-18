@@ -2261,6 +2261,167 @@ object TRex:Dinosaur {
         }
     }
 
+    // 19. PrimalPrey.exe SPlayer damage scaling (vtable[27]), hurt states (vtable[37]),
+    //     SWeather wind unit conversion (vtable[1]), and FieldSession CoverScent hook.
+    {
+        // SPlayer::vtable[27] (0x004B5FE6): rawDamage / 2000.0f (and / 2.0f for dmgType == 3).
+        FR_REQUIRE_NEAR(pp::scalePlayerDamageFromExe(400.0f, 0u, 1.0f), 0.20, 1e-6);
+        FR_REQUIRE_NEAR(pp::scalePlayerDamageFromExe(200.0f, 0u, 1.0f), 0.10, 1e-6);
+        FR_REQUIRE_NEAR(pp::scalePlayerDamageFromExe(400.0f, 3u, 1.0f), 0.10, 1e-6);
+        FR_REQUIRE_NEAR(pp::scalePlayerDamageFromExe(400.0f, 0u, 2000.0f), 400.0, 1e-4);
+        FR_REQUIRE_NEAR(pp::scalePlayerDamageFromExe(400.0f, 0u, 100.0f), 20.0, 1e-5);
+        FR_REQUIRE_NEAR(pp::scalePlayerDamageFromExe(-10.0f, 0u, 1.0f), 0.0, 1e-6);
+
+        // SPlayer::vtable[37] (0x004B669C): >0.5 -> 4, >0.25 -> 5, <=0.25 -> 6.
+        FR_REQUIRE(pp::playerHurtStateFromHealth(1.0f, 1.0f) == 4u);
+        FR_REQUIRE(pp::playerHurtStateFromHealth(0.51f, 1.0f) == 4u);
+        FR_REQUIRE(pp::playerHurtStateFromHealth(0.50f, 1.0f) == 5u);
+        FR_REQUIRE(pp::playerHurtStateFromHealth(0.26f, 1.0f) == 5u);
+        FR_REQUIRE(pp::playerHurtStateFromHealth(0.25f, 1.0f) == 6u);
+        FR_REQUIRE(pp::playerHurtStateFromHealth(0.0f, 1.0f) == 6u);
+
+        // SWeather::vtable[1] (vt=0x005C4910): 1609.344 m/mi, 3600 s/hr.
+        const double tenMphInMps = pp::windMphToMps(10.0);
+        FR_REQUIRE_NEAR(tenMphInMps, 4.4704, 1e-6);
+        FR_REQUIRE_NEAR(pp::windMpsToMph(tenMphInMps), 10.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::windMphToMps(0.0), 0.0, 1e-6);
+        FR_REQUIRE_NEAR(pp::windMphToMps(-5.0), 0.0, 1e-6);
+
+        pp::WildlifeMissionTuning windCfg{};
+        pp::setWildlifeWindFromMphAndDeg(windCfg, 10.0, 90.0);
+        FR_REQUIRE_NEAR(windCfg.windStrength, 4.4704, 1e-5);
+        FR_REQUIRE_NEAR(windCfg.windDirection.x, 1.0, 1e-5);
+        FR_REQUIRE_NEAR(windCfg.windDirection.z, 0.0, 1e-5);
+        pp::setWildlifeWindFromMphAndDeg(windCfg, 0.0, 90.0);
+        FR_REQUIRE_NEAR(windCfg.windStrength, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(windCfg.windDirection.x, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(windCfg.windDirection.z, 0.0, 1e-6);
+
+        const auto flatGround = [](float, float) {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return g;
+        };
+
+        // FieldSession charge contact with useExeDamageScale = true (normalized maxHealth = 1.0).
+        // AttackDamage = 600 -> 600/2000 = 0.30 per hit:
+        //   hit 1: 1.0 -> 0.70 (hurtState 4)
+        //   hit 2: 0.70 -> 0.40 (hurtState 5)
+        //   hit 3: 0.40 -> 0.10 (hurtState 6)
+        {
+            pp::WildlifeSpeciesTuning charger{};
+            charger.speciesId = 1u;
+            charger.canCharge = true;
+            charger.aggression = 1.0f;
+            charger.chargeAggressionThreshold = 0.5f;
+            charger.chargeTriggerRange = 20.0f;
+            charger.chargeContactRadius = 3.0f;
+            charger.chargeCooldownSeconds = 0.0f;
+            charger.chargeSpeed = 10.0f;
+            charger.sightRange = 30.0f;
+            charger.attackDamage = 600.0f;
+
+            pp::FieldAnimalSpawn sp{};
+            sp.actorId = 801u;
+            sp.position = pp::Point{0.0f, 0.0f, 1.5f};
+            sp.yawRadians = 3.14159265f;
+            sp.species = charger;
+
+            pp::FieldSessionConfig sCfg{};
+            sCfg.player.maxHealth = 1.0f;
+            sCfg.player.useSpeciesAttackDamage = true;
+            sCfg.player.useExeDamageScale = true;
+            sCfg.player.chargeDamageCooldownSeconds = 0.0f;
+            sCfg.mission.missionId = "exe_dmg_scale";
+            sCfg.mission.autoCompleteOnRequiredMet = false;
+            pp::FieldObjectiveSpec obj{};
+            obj.id = "survive";
+            obj.role = pp::ObjectiveRole::Required;
+            obj.targetCount = 1u;
+            sCfg.mission.objectives = {obj};
+
+            pp::FieldSession sess(sCfg, {sp});
+            sess.placeAnimals(flatGround);
+            if (auto* a = sess.findMutableAnimal(801u)) {
+                pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                      sCfg.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+            }
+            pp::FieldSessionInput cIn{};
+            cIn.player.present = true;
+            cIn.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+            cIn.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+            cIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+
+            int hits = 0;
+            for (int i = 0; i < 40 && hits < 3; ++i) {
+                const auto r = sess.step(cIn, 0.05f, flatGround);
+                if (r.playerDamageTaken > 0.0f) {
+                    FR_REQUIRE_NEAR(r.playerDamageTaken, 0.30, 1e-5);
+                    ++hits;
+                    if (hits == 1) FR_REQUIRE(r.playerHurtState == 4u);
+                    if (hits == 2) FR_REQUIRE(r.playerHurtState == 5u);
+                    if (hits == 3) FR_REQUIRE(r.playerHurtState == 6u);
+                }
+            }
+            FR_REQUIRE(hits == 3);
+            FR_REQUIRE_NEAR(sess.player().health, 0.10, 1e-5);
+            FR_REQUIRE(sess.player().hurtState == 6u);
+        }
+
+        // FieldSession CoverScent hook reduces downwind scentSignal and updates player().coverScentActive.
+        {
+            pp::WildlifeSpeciesTuning smeller{};
+            smeller.speciesId = 2u;
+            smeller.sightRange = 0.0f;
+            smeller.hearingRange = 0.0f;
+            smeller.scentRange = 40.0f;
+            smeller.scentAwarenessRate = 1.0f;
+            smeller.awarenessDecayPerSecond = 0.0f;
+
+            pp::FieldAnimalSpawn sp{};
+            sp.actorId = 802u;
+            sp.position = pp::Point{0.0f, 0.0f, 15.0f}; // Downwind of player at origin
+            sp.species = smeller;
+
+            pp::FieldSessionConfig sCfg{};
+            sCfg.wildlife.windDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            sCfg.wildlife.windStrength = 1.0f;
+            sCfg.player.coverScentMultiplier = 0.5f;
+            pp::FieldObjectiveSpec obj{};
+            obj.id = "track";
+            obj.role = pp::ObjectiveRole::Required;
+            obj.targetCount = 1u;
+            sCfg.mission.objectives = {obj};
+
+            pp::FieldSessionInput inPlain{};
+            inPlain.player.present = true;
+            inPlain.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+            inPlain.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+            inPlain.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+            inPlain.player.coverScentActive = false;
+
+            pp::FieldSessionInput inCover = inPlain;
+            inCover.player.coverScentActive = true;
+
+            pp::FieldSession sessPlain(sCfg, {sp});
+            pp::FieldSession sessCover(sCfg, {sp});
+            const auto rPlain = sessPlain.step(inPlain, 0.1f, flatGround);
+            const auto rCover = sessCover.step(inCover, 0.1f, flatGround);
+            FR_REQUIRE(!sessPlain.player().coverScentActive);
+            FR_REQUIRE(sessCover.player().coverScentActive);
+            FR_REQUIRE(rPlain.animalSteps[0].wildlife.smelledPlayer);
+            FR_REQUIRE(rCover.animalSteps[0].wildlife.smelledPlayer);
+            FR_REQUIRE(rCover.animalSteps[0].wildlife.scentSignal <
+                       rPlain.animalSteps[0].wildlife.scentSignal);
+            // Expected: 1 - dist/20 (cover) vs 1 - dist/40 (plain) at z=15m.
+            FR_REQUIRE_NEAR(rPlain.animalSteps[0].wildlife.scentSignal, 1.0 - (15.0 / 40.0), 1e-3);
+            FR_REQUIRE_NEAR(rCover.animalSteps[0].wildlife.scentSignal, 1.0 - (15.0 / 20.0), 1e-3);
+        }
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

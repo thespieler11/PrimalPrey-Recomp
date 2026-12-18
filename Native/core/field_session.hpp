@@ -43,13 +43,61 @@ namespace pp {
 //   5. Consume `session.animals()` (position, yaw, velocity, `worldBounds`, behavior, vitals),
 //      `session.player()`, `step`, and `session.summary()` (`pp::HuntSummary`) for rendering & HUD.
 
+// PrimalPrey.exe SPlayer damage & health-state constants:
+//   - SPlayer::vtable[27] (0x004B5FE6, vt=0x005C43A0):
+//       0x004B605E: fdiv dword ptr [0x5c1fc4] (f32 = 2000.0f) — normalizes incoming raw damage
+//       0x004B6070: cmp dmgType, 3; if equal:
+//         0x004B6079: fdiv dword ptr [0x5c1630] (f32 = 2.0f) — halves damage
+//         0x004B6093: mov [player + 0x248], 0x41f00000 (30.0f) — status timer
+//   - SPlayer::vtable[37] (0x004B669C, vt=0x005C43A0):
+//       0x004B66EF: fcomp qword ptr [0x5c18f0] (f64 = 0.5)  -> state 4 if health > 0.5
+//       0x004B670B: fcomp qword ptr [0x5c4470] (f64 = 0.25) -> state 5 if health > 0.25, else 6
+inline constexpr float kPlayerDamageDivisor = 2000.0f;
+inline constexpr float kPlayerType3DamageDivisor = 2.0f;
+inline constexpr float kPlayerType3EffectTimerSeconds = 30.0f;
+inline constexpr float kPlayerHealthHighThreshold = 0.5f;
+inline constexpr float kPlayerHealthLowThreshold = 0.25f;
+inline constexpr float kPlayerDefaultMaxHealthRaw = kPlayerDamageDivisor;
+
+// Scales raw Primal Prey damage (e.g. Dinosaurs.sss AttackDamage 200..800) using
+// SPlayer::vtable[27]'s exact /2000.0f normalization (and /2.0f when damageType == 3),
+// then maps into targetMaxHealth units (1.0f = normalized exe health, 2000.0f = raw).
+inline float scalePlayerDamageFromExe(float rawDamage,
+                                      std::uint32_t damageType = 0u,
+                                      float targetMaxHealth = 1.0f) noexcept {
+    if (!std::isfinite(rawDamage) || rawDamage <= 0.0f ||
+        !std::isfinite(targetMaxHealth) || targetMaxHealth <= 0.0f) {
+        return 0.0f;
+    }
+    double normalized = static_cast<double>(rawDamage) / static_cast<double>(kPlayerDamageDivisor);
+    if (damageType == 3u) {
+        normalized /= static_cast<double>(kPlayerType3DamageDivisor);
+    }
+    return static_cast<float>(normalized * static_cast<double>(targetMaxHealth));
+}
+
+// Returns SPlayer::vtable[37] (0x004B669C) hurt state code: 4 (> 50%), 5 (> 25%), 6 (<= 25%).
+inline std::uint32_t playerHurtStateFromHealth(float health, float maxHealth) noexcept {
+    if (!std::isfinite(maxHealth) || maxHealth <= 0.0f) {
+        return 4u;
+    }
+    const double ratio = std::isfinite(health)
+                             ? (static_cast<double>(health) / static_cast<double>(maxHealth))
+                             : 0.0;
+    if (ratio > static_cast<double>(kPlayerHealthHighThreshold)) return 4u;
+    if (ratio > static_cast<double>(kPlayerHealthLowThreshold)) return 5u;
+    return 6u;
+}
+
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell player vitals, charge damage/cooldown, stance visibility/noise, and gunshot impulse defaults.
 struct FieldPlayerConfig {
     ActorId actorId = 1u;                    // Excluded from actor shot hits via ShotQuery::ownerId
     float maxHealth = 100.0f;                // <= 0 disables hunter downing
     bool invulnerable = false;               // True prevents charge contact damage
     float chargeContactDamage = 35.0f;       // Damage per wildlife charge contact (>= 0)
-    bool useSpeciesAttackDamage = false;     // Opt-in Dinosaurs.sss AttackDamage until exe player maxHealth scale is verified
+    bool useSpeciesAttackDamage = false;     // Opt-in Dinosaurs.sss AttackDamage (raw unless useExeDamageScale is true)
+    bool useExeDamageScale = false;          // Opt-in SPlayer::vtable[27] /2000.0f scaling to player.maxHealth
+    float coverScentMultiplier = kCoverScentMultiplierPlaceholder; // PLACEHOLDER: Equip.sss CoverScent multiplier
     float chargeDamageCooldownSeconds = 0.75f; // Brief post-hit invulnerability window (>= 0)
     float standVisibility = 1.0f;
     float crouchVisibility = 0.55f;
@@ -98,6 +146,7 @@ struct FieldPlayerPose {
     bool hasNoiseOverride = false;
     float noiseOverride = 0.0f;
     bool lineOfSightBlocked = false;
+    bool coverScentActive = false;           // Equip.sss CoverScent active state
 };
 
 struct FieldSessionInput {
@@ -122,6 +171,8 @@ struct FieldPlayerState {
     float maxHealth = 100.0f;
     float health = 100.0f;
     bool downed = false;
+    std::uint32_t hurtState = 4u;            // SPlayer::vtable[37]: 4 (>50%), 5 (>25%), 6 (<=25%)
+    bool coverScentActive = false;
     float damageCooldownRemainingSeconds = 0.0f;
     float noiseLevel = 0.0f;
     float visibility = 1.0f;
@@ -176,6 +227,7 @@ struct FieldSessionStepResult {
     bool playerDownedThisTick = false;
     float playerHealth = 100.0f;
     bool playerDowned = false;
+    std::uint32_t playerHurtState = 4u;
     std::vector<FieldAnimalStepInfo> animalSteps;
 };
 
@@ -330,6 +382,7 @@ public:
         player_.maxHealth = detail::field_session::safeNarrowF(
             detail::field_session::sanitizeNonNegativeD(config_.player.maxHealth));
         player_.health = player_.maxHealth;
+        player_.hurtState = playerHurtStateFromHealth(player_.health, player_.maxHealth);
         player_.downed = false;
         player_.damageCooldownRemainingSeconds = 0.0f;
 
@@ -742,6 +795,10 @@ public:
         stimulus.noiseLevel = player_.noiseLevel;
         stimulus.visibility = player_.visibility;
         stimulus.lineOfSightBlocked = input.player.lineOfSightBlocked;
+        player_.coverScentActive = input.player.coverScentActive;
+        applyCoverScentToStimulus(stimulus,
+                                  input.player.coverScentActive,
+                                  config_.player.coverScentMultiplier);
         stimulus.emittedLoudImpulse = result.weapon.fired && config_.player.gunshotAlertsWildlife;
         stimulus.impulsePosition = dfs::sanitizePoint(ray.origin);
         stimulus.impulseNoise = result.weapon.fired
@@ -859,7 +916,10 @@ private:
         if (config_.player.useSpeciesAttackDamage) {
             const double spDmg = dfs::sanitizeNonNegativeD(speciesAttackDamage);
             if (spDmg > 0.0) {
-                dmg = spDmg;
+                dmg = config_.player.useExeDamageScale
+                          ? static_cast<double>(
+                                scalePlayerDamageFromExe(static_cast<float>(spDmg), 0u, player_.maxHealth))
+                          : spDmg;
             }
         }
         if (dmg <= 0.0) {
@@ -871,6 +931,7 @@ private:
         const double applied = prevHp - nextHp;
 
         player_.health = dfs::safeNarrowF(nextHp);
+        player_.hurtState = playerHurtStateFromHealth(player_.health, player_.maxHealth);
         player_.damageCooldownRemainingSeconds =
             dfs::safeNarrowF(dfs::sanitizeNonNegativeD(config_.player.chargeDamageCooldownSeconds));
         ++player_.chargeHitsTaken;
@@ -970,6 +1031,7 @@ private:
         result.lookSensitivityScale = lookSensitivityScale();
         result.playerHealth = player_.health;
         result.playerDowned = player_.downed;
+        result.playerHurtState = player_.hurtState;
     }
 
     FieldSessionConfig config_{};

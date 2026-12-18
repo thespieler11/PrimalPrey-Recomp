@@ -1,5 +1,16 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SPlayer` damage/hurt scaling, `SWeather` wind unit conversion, and `FieldSession` `CoverScent` hook)
+- **Wired:**
+  - `Native/core/field_session.hpp`: added `PrimalPrey.exe` `SPlayer` constants and helpers: `kPlayerDamageDivisor` (`2000.0f`), `kPlayerType3DamageDivisor` (`2.0f`), `kPlayerType3EffectTimerSeconds` (`30.0f`), `kPlayerHealthHighThreshold` (`0.5f`), `kPlayerHealthLowThreshold` (`0.25f`), `kPlayerDefaultMaxHealthRaw` (`2000.0f`), `scalePlayerDamageFromExe`, and `playerHurtStateFromHealth`. Added `FieldPlayerConfig::useExeDamageScale` (opt-in `/2000.0f` scaling from `Dinosaurs.sss` `AttackDamage` into `player.maxHealth`), `FieldPlayerConfig::coverScentMultiplier`, `FieldPlayerPose::coverScentActive`, `FieldPlayerState::coverScentActive`/`hurtState`, and `FieldSessionStepResult::playerHurtState`. Wired `applyCoverScentToStimulus` into `FieldSession::step`.
+  - `Native/core/wildlife.hpp`: added `PrimalPrey.exe` `SWeather::vtable[1]` wind conversion constants (`kWeatherMetersPerMile = 1609.344`, `kWeatherSecondsPerHour = 3600.0`), `windMphToMps`, `windMpsToMph`, and `setWildlifeWindFromMphAndDeg`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 19 covering `scalePlayerDamageFromExe`, `playerHurtStateFromHealth`, `windMphToMps`/`windMpsToMph`/`setWildlifeWindFromMphAndDeg`, `FieldSession` charge contact with `useExeDamageScale = true` (hurt states `4 -> 5 -> 6`), and `FieldSession` `coverScentActive` downwind scent reduction.
+- **Source (`_local_disasm/` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[27]` (`0x004B5FE6`, `vt=0x005C43A0`): `0x004B605E` (`fdiv [0x005C1FC4]` = `2000.0f`), `0x004B6070..0x004B6079` (`dmgType == 3` -> `fdiv [0x005C1630]` = `2.0f`), `0x004B6093` (`[player+0x248] = 0x41F00000` = `30.0f`).
+  - `SPlayer::vtable[37]` (`0x004B669C`, `vt=0x005C43A0`): `0x004B66EF` (`fcomp [0x005C18F0]` = `0.5` -> state `4`), `0x004B670B` (`fcomp [0x005C4470]` = `0.25` -> state `5`, else `6`).
+  - `SWeather::vtable[1]` (`vt=0x005C4910`): `0x004D7DDC` (`f64 1609.344` at `0x005C4928`), `0x004D7DD6` (`f64 3600.0` at `0x005C4930`), strings `game_wind_mph` (`0x005EE920`) / `game_wind_mps` (`0x005EE930`).
+- **Still pending (placeholders):** `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`Dinosaurs.sss` weapon-specific `Fear*`/`Anger*` runtime wiring & `Equip.sss` corpus check)
 - **Wired:**
   - `Native/core/wildlife.hpp`: added `WildlifeGunKind` (`None`, `AnyGun`, `TranqPistol`, `Shotgun`, `SonicGun`, `ElectronRod`, `TranqRifle`, `ShrinkRay`, `FoamGun`, `Rifle`, `StasisGun`, `RailGun`), `WildlifeWeaponEmotionMods`, `WildlifeSpeciesTuning::fearWeapon`/`angerWeapon` (11 slots), `WildlifePlayerStimulus::impulseGunKind`, and `resolveWildlifeWeaponEmotion` (`max(AnyGun, specific)` pending exe formula parity). Updated `detail::wildlife::tryEscalateThreat` to combine `FearPain`/`AngerPain` with weapon-specific `Fear*`/`Anger*` modifiers; updated `applyWildlifeShot` and all 3 `stepWildlifeAgent` call sites to pass `gunKind`.

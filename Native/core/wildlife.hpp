@@ -229,6 +229,40 @@ inline void applyCoverScentToStimulus(WildlifePlayerStimulus& stimulus,
     stimulus.scentLevel *= clamped;
 }
 
+// PrimalPrey.exe SWeather::vtable[1] (vt=0x005C4910) wind unit conversion constants:
+//   - 0x005C4928 (f64 = 1609.344, ref 0x004D7DDC): meters per mile
+//   - 0x005C4930 (f64 = 3600.0,   ref 0x004D7DD6): seconds per hour
+// Used for game_wind_mph (0x005EE920) <-> game_wind_mps (0x005EE930).
+inline constexpr double kWeatherMetersPerMile = 1609.344;
+inline constexpr double kWeatherSecondsPerHour = 3600.0;
+
+inline double windMphToMps(double mph) noexcept {
+    if (!std::isfinite(mph) || mph <= 0.0) return 0.0;
+    return mph * (kWeatherMetersPerMile / kWeatherSecondsPerHour);
+}
+
+inline double windMpsToMph(double mps) noexcept {
+    if (!std::isfinite(mps) || mps <= 0.0) return 0.0;
+    return mps * (kWeatherSecondsPerHour / kWeatherMetersPerMile);
+}
+
+// Sets WildlifeMissionTuning wind vector from speed in mph (converted via SWeather::vtable[1]
+// constants to m/s) and heading in degrees (0 = +Z, +90 = +X, matching core camera/walk yaw).
+inline void setWildlifeWindFromMphAndDeg(WildlifeMissionTuning& mission,
+                                         double windMph,
+                                         double windDirDeg) noexcept {
+    const double mps = windMphToMps(windMph);
+    if (mps <= 0.0 || !std::isfinite(windDirDeg)) {
+        mission.windStrength = 0.0f;
+        mission.windDirection = {0.0f, 0.0f, 0.0f};
+        return;
+    }
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    const double rad = windDirDeg * kDegToRad;
+    mission.windStrength = static_cast<float>(mps);
+    mission.windDirection = {static_cast<float>(std::sin(rad)), 0.0f, static_cast<float>(std::cos(rad))};
+}
+
 struct WildlifeAgent {
     ActorId id = kInvalidActorId;
     std::uint32_t speciesId = 0u;
