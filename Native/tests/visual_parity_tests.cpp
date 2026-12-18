@@ -1,0 +1,313 @@
+#include "visuals/water_anim.hpp"
+#include "visuals/weather_sky.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool cond, const char* msg) {
+    if (!cond) {
+        std::cerr << "FAIL: " << msg << "\n";
+        ++g_failures;
+    }
+}
+
+bool approx(float a, float b, float eps = 1e-4f) {
+    return std::abs(a - b) <= eps;
+}
+
+std::string readTextFile(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    std::ostringstream oss;
+    oss << in.rdbuf();
+    return oss.str();
+}
+
+void testWindAndWeatherSynthetic() {
+    pp::visuals::WindState wind{};
+    wind.setFromMph(90.0f, 10.0f);
+    check(approx(wind.speedMps, 4.4704f), "10 mph converts to 4.4704 m/s");
+    const auto v = wind.velocityXZ();
+    check(approx(v[0], 4.4704f, 1e-3f) && approx(v[1], 0.0f, 1e-3f), "90 deg wind points along +X");
+
+    wind.setFromMps(-45.0f, 2.0f);
+    check(approx(wind.directionDeg, 315.0f), "negative wind direction wraps to [0,360)");
+
+    constexpr std::string_view kSampleWeather = R"(
+object Weather
+{
+    set Thunder00 "0.2:1.0:[Weather:thunder01]"
+    set Lightning00 "Model_Misc:Other:Lightning1"
+    set Element00 "WeatherElementRain"
+}
+object WeatherElement
+{
+    set MinElements 0
+    set MaxElements 0
+    set LoopMinVolume -10000
+    set HasThunder 0
+    set IsWet 0
+    set BoxSize 32
+    set IsSprite 1
+}
+object WeatherElementRain:WeatherElement
+{
+    set MinElements 80
+    set MaxElements 240
+    set MinAddRate 100
+    set DragFactor 0.05
+    set FallRate 9.0
+    set DropRange 0.4
+    set LoopSound "Ambient:rain"
+    set LoopMinVolume -2000
+    set HasThunder 1
+    set IsWet 1
+    set BoxSize 4
+    set LineHead "120,120,150"
+    set LineHeadTint 255
+    set LineTail "120,120,120"
+    set LineTailTint 90
+    set IsSprite 0
+    set IntensityRange 32
+}
+)";
+    const auto profile = pp::visuals::parseWeatherSss(kSampleWeather);
+    check(profile.thunderCues.size() == 1, "parsed 1 thunder cue");
+    check(profile.thunderCues[0].soundKey == "Weather:thunder01", "thunder sound key stripped brackets");
+    check(profile.lightningModels.size() == 1, "parsed 1 lightning model");
+    check(profile.activeElements.size() == 1 && profile.activeElements[0] == "WeatherElementRain", "parsed active element");
+
+    const auto* rain = profile.findElement("WeatherElementRain");
+    check(rain != nullptr, "found WeatherElementRain");
+    if (rain) {
+        check(rain->minElements == 80 && rain->maxElements == 240, "rain min/max elements");
+        check(rain->isWet && rain->hasThunder && !rain->isSprite, "rain flags");
+        check(rain->lineHeadRgb[0] == 120 && rain->lineHeadRgb[2] == 150, "rain LineHead RGB");
+        check(rain->lineTailTint == 90, "rain LineTailTint");
+    }
+
+    check(pp::visuals::eligibleThunderCues(profile, 0.1f).empty(), "no thunder cue below minPrecip");
+    check(pp::visuals::eligibleThunderCues(profile, 0.5f).size() == 1, "thunder cue active in range");
+
+    pp::visuals::WeatherSimulationState sim{};
+    sim.precipitation = 1.0f;
+    sim.wind.setFromMps(90.0f, 10.0f);
+    pp::visuals::triggerLightningFlash(sim, 1.0f, 5.0f);
+    for (int i = 0; i < 30; ++i) {
+        pp::visuals::stepWeatherState(sim, rain, 0.1f);
+    }
+    check(sim.activeParticles == 240, "rain reaches MaxElements at full precipitation");
+    check(sim.loopVolumeDb100 == 0, "rain loop volume reaches 0 dB at MaxElements");
+    check(sim.wetSurface, "rain sets wetSurface");
+    check(sim.lightningFlash == 0.0f, "lightning flash decays to zero");
+    check(sim.particleDriftXZ[0] > 0.0f, "wind drives horizontal particle drift");
+
+    sim.precipitation = 0.0f;
+    pp::visuals::stepWeatherState(sim, rain, 0.1f);
+    check(sim.activeParticles == 0, "zero precipitation clears active particles");
+    check(!sim.wetSurface, "zero precipitation clears wetSurface");
+}
+
+void testSkyCloudAndTodSynthetic() {
+    const auto faces = pp::visuals::buildSkyboxFaceNames("sky_day");
+    check(faces.faces[0] == "sky_day_front", "skybox front face");
+    check(faces.faces[1] == "sky_day_left", "skybox left face");
+    check(faces.faces[2] == "sky_day_back", "skybox back face");
+    check(faces.faces[3] == "sky_day_right", "skybox right face");
+    check(faces.faces[4] == "sky_day_top", "skybox top face");
+
+    pp::visuals::CloudPlaneState clouds{};
+    pp::visuals::WindState wind{};
+    wind.setFromMps(0.0f, 10.0f);
+    clouds.step(wind, 2.0f);
+    check(clouds.uvOffsetV > 0.0f && clouds.uvOffsetV < 1.0f, "cloud UV scrolls with wind");
+
+    const auto noon = pp::visuals::evaluateTimeOfDayLighting(720);
+    const auto midnight = pp::visuals::evaluateTimeOfDayLighting(0);
+    check(noon.sunElevationRad > 0.0f, "noon sun is above horizon");
+    check(midnight.sunElevationRad < 0.0f, "midnight sun is below horizon");
+    check(noon.clearColor[2] > midnight.clearColor[2], "noon sky brighter than midnight sky");
+
+    pp::visuals::WeatherSimulationState stormy{};
+    stormy.precipitation = 1.0f;
+    const auto noonStorm = pp::visuals::evaluateTimeOfDayLighting(720, &stormy);
+    check(noonStorm.sunColor[0] < noon.sunColor[0], "storm dims sun color");
+
+    pp::visuals::triggerLightningFlash(stormy, 1.0f);
+    const auto noonFlash = pp::visuals::evaluateTimeOfDayLighting(720, &stormy);
+    check(noonFlash.clearColor[0] > noonStorm.clearColor[0], "lightning flash boosts sky color");
+}
+
+void testMaterialTagsSynthetic() {
+    constexpr std::string_view kBranches = R"(
+Object Tags
+{
+    set TXT-SortType "Opaque"
+    set TXT-RSAlphaBlend "Yes"
+    set TXT-RSAlphaRef "128"
+    set TXT-RSAlphaTest "Yes"
+    set TXT-RSAlphaFunc "Greater"
+    set TXT-RSZWrite "Yes"
+    set TXT-RSCull "None"
+    set TXT-RSZTest "Yes"
+    set TXT-TSColorOp "Modulate"
+}
+)";
+    const auto tags = pp::visuals::parseMaterialTagsSss(kBranches);
+    check(tags.alphaBlend && tags.alphaTest && tags.alphaRef == 128, "branches alpha tags parsed");
+    check(tags.fogEnabled, "default TXT-RSFog is true when omitted");
+    const auto ds = tags.toDrawState();
+    check(ds.alpha == pp::AlphaMode::AlphaTestAndBlend, "DrawState AlphaTestAndBlend mapping");
+    check(ds.depth == pp::DepthMode::ReadWrite, "DrawState ReadWrite mapping");
+    check(ds.cull == pp::CullMode::None, "DrawState CullMode::None mapping");
+    check(ds.vertexColor == pp::VertexColorMode::ModulateRgb, "DrawState ModulateRgb mapping");
+
+    constexpr std::string_view kNoFog = R"(
+Object Tags
+{
+    set TXT-RSFog "No"
+}
+)";
+    const auto nf = pp::visuals::parseMaterialTagsSss(kNoFog);
+    check(!nf.fogEnabled, "no_fog disables fog");
+}
+
+void testWaterAndAnimationsSynthetic() {
+    pp::visuals::WaterSurfaceState water{};
+    water.elevationRaw = 10.0f;
+    pp::visuals::WindState wind{};
+    wind.setFromMps(90.0f, 5.0f);
+    water.step(wind, 0.8f, 0.5f);
+    check(water.uvOffsetU > 0.0f && water.uvOffsetV > 0.0f, "water UV drifts with time/wind");
+    check(water.ripplePhaseRad > 0.0f, "water ripple phase advances");
+
+    const float shoreFoam = water.shorelineFoamFactor(9.9f);
+    const float deepFoam = water.shorelineFoamFactor(2.0f);
+    const float dryFoam = water.shorelineFoamFactor(11.0f);
+    check(shoreFoam > deepFoam, "shoreline foam stronger near shore than deep water");
+    check(dryFoam == 0.0f, "no foam above water elevation");
+
+    const float grazingRefl = water.reflectionFactor(0.05f);
+    const float topDownRefl = water.reflectionFactor(0.95f);
+    check(grazingRefl > topDownRefl, "Fresnel reflection higher at grazing angle");
+
+    const float lilySame = pp::visuals::computeFloatingWaterY(10.0f, 10.25f);
+    check(approx(lilySame, 10.25f + pp::kVegetationFloatingWaterClearanceRaw),
+          "floating plant adopts nearby higher water elevation + clearance");
+    const float lilyFar = pp::visuals::computeFloatingWaterY(10.0f, 12.0f);
+    check(approx(lilyFar, 10.0f + pp::kVegetationFloatingWaterClearanceRaw),
+          "floating plant ignores adjacent water above max probe step");
+
+    // Dinosaur animation state machine
+    pp::visuals::DinoAnimMachine dino{};
+    check(dino.current == pp::visuals::DinoAnimState::Idle, "dino starts Idle");
+    check(dino.transitionTo(pp::visuals::DinoAnimState::Walk), "Idle -> Walk allowed");
+    check(pp::visuals::dinoAnimKey(dino.current) == "Animwalk", "Walk key matches exe string");
+    check(dino.blendWeight() == 0.0f, "blend starts at 0 on transition");
+    dino.step(0.15f);
+    check(approx(dino.blendWeight(), 1.0f), "blend finishes after blendInSec");
+
+    check(dino.transitionTo(pp::visuals::DinoAnimState::Roar), "Walk -> Roar allowed");
+    dino.step(2.0f);
+    check(dino.completedEventThisStep, "Roar completion raises event");
+    check(dino.current == pp::visuals::DinoAnimState::Idle, "Roar returns to Idle");
+
+    check(dino.transitionTo(pp::visuals::DinoAnimState::Death), "Idle -> Death allowed");
+    dino.step(2.0f);
+    check(dino.current == pp::visuals::DinoAnimState::Death, "Death stays terminal");
+    check(!dino.transitionTo(pp::visuals::DinoAnimState::Walk), "Death rejects Walk transition");
+
+    // Weapon animation state machine
+    pp::visuals::WeaponAnimMachine wep{};
+    check(wep.triggerFire(), "Idle -> Fire allowed");
+    check(wep.triggerReload(), "reload queues during Fire");
+    wep.step(0.30f);
+    check(wep.current == pp::visuals::WeaponAnimState::Open2Load, "Fire transitions to queued Open2Load");
+    check(pp::visuals::weaponAnimKey(wep.current) == "Anim_Open2Load", "Open2Load key matches exe");
+    wep.step(0.40f);
+    check(wep.current == pp::visuals::WeaponAnimState::Load, "Open2Load -> Load");
+    wep.step(0.70f);
+    check(wep.current == pp::visuals::WeaponAnimState::Load2Open, "Load -> Load2Open");
+    wep.step(0.35f);
+    check(wep.current == pp::visuals::WeaponAnimState::Idle, "Load2Open -> Idle");
+}
+
+void testCorpusScripts(const std::filesystem::path& sssRoot) {
+    const std::string weatherText = readTextFile(sssRoot / "weather.sss");
+    check(!weatherText.empty(), "corpus weather.sss loaded");
+    if (!weatherText.empty()) {
+        const auto profile = pp::visuals::parseWeatherSss(weatherText);
+        check(profile.thunderCues.size() == 2, "corpus weather.sss has 2 thunder cues");
+        check(profile.lightningModels.size() == 1, "corpus weather.sss has 1 lightning model");
+        check(profile.findElement("WeatherElementRain") != nullptr, "corpus has WeatherElementRain");
+        check(profile.findElement("WeatherElementSnow") != nullptr, "corpus has WeatherElementSnow");
+    }
+
+    const std::string alphaText = readTextFile(sssRoot / "alpha.sss");
+    check(!alphaText.empty(), "corpus alpha.sss loaded");
+    if (!alphaText.empty()) {
+        const auto tags = pp::visuals::parseMaterialTagsSss(alphaText);
+        check(tags.alphaBlend && !tags.zWrite && !tags.fogEnabled && !tags.zTest, "corpus alpha.sss tags");
+        check(tags.sortType == "Alpha", "corpus alpha.sss SortType=Alpha");
+    }
+
+    const std::string branchesText = readTextFile(sssRoot / "branches.sss");
+    check(!branchesText.empty(), "corpus branches.sss loaded");
+    if (!branchesText.empty()) {
+        const auto tags = pp::visuals::parseMaterialTagsSss(branchesText);
+        check(tags.alphaTest && tags.alphaRef == 128 && tags.zWrite, "corpus branches.sss tags");
+    }
+
+    const std::string toditeText = readTextFile(sssRoot / "todite.sss");
+    check(!toditeText.empty(), "corpus todite.sss loaded");
+    if (!toditeText.empty()) {
+        const auto tags = pp::visuals::parseMaterialTagsSss(toditeText);
+        check(tags.alphaTest && tags.alphaRef == 128, "corpus todite.sss tags");
+    }
+
+    const std::string barkText = readTextFile(sssRoot / "bark.sss");
+    check(!barkText.empty(), "corpus bark.sss loaded");
+    if (!barkText.empty()) {
+        const auto tags = pp::visuals::parseMaterialTagsSss(barkText);
+        check(tags.genRgbMip0 && tags.externRgbMip0 == "metasequoia_bark.tga", "corpus bark.sss mip tags");
+    }
+
+    const std::string noFogText = readTextFile(sssRoot / "no_fog.sss");
+    check(!noFogText.empty(), "corpus no_fog.sss loaded");
+    if (!noFogText.empty()) {
+        const auto tags = pp::visuals::parseMaterialTagsSss(noFogText);
+        check(!tags.fogEnabled, "corpus no_fog.sss disables fog");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc >= 3 && std::string_view(argv[1]) == "--sss") {
+        testCorpusScripts(argv[2]);
+    } else {
+        testWindAndWeatherSynthetic();
+        testSkyCloudAndTodSynthetic();
+        testMaterialTagsSynthetic();
+        testWaterAndAnimationsSynthetic();
+    }
+
+    if (g_failures != 0) {
+        std::cerr << g_failures << " visual parity check(s) failed\n";
+        return 1;
+    }
+    std::cout << "visual parity tests passed\n";
+    return 0;
+}

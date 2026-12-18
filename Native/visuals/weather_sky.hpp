@@ -1,0 +1,707 @@
+#pragma once
+
+#include "core/scene.hpp"
+#include "core/sss.hpp"
+#include "core/stock_fog.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+namespace pp::visuals {
+
+// Weather, Sky, Time-of-Day, and Material-Tag visual state for Primal Prey 1.0.0.1.
+//
+// Evidence citations (image base 0x00400000, SHA-256 4FE6AEB8...B6278):
+//   - 0x005F66A0: "exec Weather.sss" script loader
+//   - 0x005EE910..0x005EE930, 0x005EEB6C..0x005EEB98, 0x005F0684..0x005F06A4:
+//       console/game wind cvars "game_wind_dir", "game_wind_mph", "game_wind_mps"
+//   - 0x005EEE04: "cl_showwind" debug cvar
+//   - 0x005FE630: "Hunt_Init2::Celestial Skybox Objects..."
+//   - 0x005FE698: "Hunt_Init2::Cloud Planes..."
+//   - 0x005FF898: CArray<SD3D6CloudPlane> RTTI
+//   - 0x005FEC8C..0x005FECB3: 5 skybox face suffixes (_front, _left, _back, _right, _top)
+//       (reused from pp::kStockSkyboxFaceSuffixes in core/stock_fog.hpp)
+//   - 0x004F98C3: 0x006497DA fallback clear/background RGB (100, 151, 218)
+//       (reused from pp::kStockFallbackClearColorRgb in core/stock_fog.hpp)
+//   - 0x004803DB: HuntSetup default TOD fog/sky gate = 2 (pp::kStockConfigDefaultTodGate)
+//   - 0x004F587C..0x004F58B9: default Cluster 5 FOGCOLOR RGB scale = 1.0f
+//   - Corpus scripts: weather.sss, todite.sss, alpha.sss, bark.sss, branches.sss, no_fog.sss
+
+inline constexpr float kMphToMps = 0.44704f; // SI exact conversion: 1 mph = 0.44704 m/s
+inline constexpr float kDegToRadF = 0.017453292519943295f;
+inline constexpr float kPiF = 3.14159265358979323846f;
+inline constexpr float kTwoPiF = 6.28318530717958647692f;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+namespace detail {
+
+inline std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+inline std::string valueToString(const sss::Value& v) {
+    if (const auto* s = std::get_if<std::string>(&v)) {
+        return *s;
+    }
+    if (const auto* i = std::get_if<std::int64_t>(&v)) {
+        return std::to_string(*i);
+    }
+    if (const auto* d = std::get_if<double>(&v)) {
+        std::ostringstream oss;
+        oss << *d;
+        return oss.str();
+    }
+    if (const auto* b = std::get_if<bool>(&v)) {
+        return *b ? "1" : "0";
+    }
+    if (const auto* cp = std::get_if<sss::ColonPair>(&v)) {
+        return std::to_string(cp->first) + ":" + std::to_string(cp->second);
+    }
+    return {};
+}
+
+inline double valueToDouble(const sss::Value& v, double fallback = 0.0) noexcept {
+    if (const auto* d = std::get_if<double>(&v)) {
+        return *d;
+    }
+    if (const auto* i = std::get_if<std::int64_t>(&v)) {
+        return static_cast<double>(*i);
+    }
+    if (const auto* b = std::get_if<bool>(&v)) {
+        return *b ? 1.0 : 0.0;
+    }
+    if (const auto* s = std::get_if<std::string>(&v)) {
+        char* end = nullptr;
+        const double parsed = std::strtod(s->c_str(), &end);
+        if (end && end != s->c_str()) {
+            return parsed;
+        }
+    }
+    return fallback;
+}
+
+inline std::int32_t valueToInt32(const sss::Value& v, std::int32_t fallback = 0) noexcept {
+    if (const auto* i = std::get_if<std::int64_t>(&v)) {
+        return static_cast<std::int32_t>(*i);
+    }
+    if (const auto* d = std::get_if<double>(&v)) {
+        return static_cast<std::int32_t>(std::llround(*d));
+    }
+    if (const auto* b = std::get_if<bool>(&v)) {
+        return *b ? 1 : 0;
+    }
+    if (const auto* s = std::get_if<std::string>(&v)) {
+        char* end = nullptr;
+        const long parsed = std::strtol(s->c_str(), &end, 10);
+        if (end && end != s->c_str()) {
+            return static_cast<std::int32_t>(parsed);
+        }
+    }
+    return fallback;
+}
+
+inline std::array<std::uint8_t, 3> parseRgbCsv(std::string_view csv,
+                                               std::array<std::uint8_t, 3> fallback = {0, 0, 0}) noexcept {
+    std::array<std::uint8_t, 3> out = fallback;
+    std::size_t pos = 0;
+    for (std::size_t ch = 0; ch < 3 && pos <= csv.size(); ++ch) {
+        const std::size_t comma = csv.find(',', pos);
+        const std::string_view part = (comma == std::string_view::npos)
+            ? csv.substr(pos)
+            : csv.substr(pos, comma - pos);
+        std::string tmp(part);
+        char* end = nullptr;
+        const long val = std::strtol(tmp.c_str(), &end, 10);
+        if (end && end != tmp.c_str()) {
+            out[ch] = static_cast<std::uint8_t>(std::clamp<long>(val, 0, 255));
+        }
+        if (comma == std::string_view::npos) {
+            break;
+        }
+        pos = comma + 1;
+    }
+    return out;
+}
+
+inline bool parseYesNoToken(std::string_view raw, bool fallback) noexcept {
+    const std::string low = toLowerAscii(raw);
+    if (low == "yes" || low == "1" || low == "true" || low == "enable" || low == "t" || low == "y") {
+        return true;
+    }
+    if (low == "no" || low == "0" || low == "false" || low == "disable" || low == "f" || low == "n") {
+        return false;
+    }
+    return fallback;
+}
+
+inline std::string stripInheritanceBase(std::string_view objName, std::string_view* outBase = nullptr) {
+    const std::size_t colon = objName.find(':');
+    if (colon == std::string_view::npos) {
+        if (outBase) {
+            outBase->remove_prefix(outBase->size());
+        }
+        return std::string(objName);
+    }
+    if (outBase) {
+        *outBase = objName.substr(colon + 1);
+    }
+    return std::string(objName.substr(0, colon));
+}
+
+} // namespace detail
+
+// ---------------------------------------------------------------------------
+// 1. Wind State (game_wind_dir / game_wind_mph / game_wind_mps)
+// ---------------------------------------------------------------------------
+
+struct WindState {
+    float directionDeg = 0.0f; // Meteorological heading in degrees [0, 360)
+    float speedMph = 0.0f;     // game_wind_mph
+    float speedMps = 0.0f;     // game_wind_mps (= speedMph * 0.44704)
+
+    void setFromMph(float dirDeg, float mph) noexcept {
+        directionDeg = std::fmod(dirDeg, 360.0f);
+        if (directionDeg < 0.0f) {
+            directionDeg += 360.0f;
+        }
+        speedMph = std::max(0.0f, mph);
+        speedMps = speedMph * kMphToMps;
+    }
+
+    void setFromMps(float dirDeg, float mps) noexcept {
+        directionDeg = std::fmod(dirDeg, 360.0f);
+        if (directionDeg < 0.0f) {
+            directionDeg += 360.0f;
+        }
+        speedMps = std::max(0.0f, mps);
+        speedMph = speedMps / kMphToMps;
+    }
+
+    // Horizontal wind velocity (x, z) in meters/second.
+    std::array<float, 2> velocityXZ() const noexcept {
+        const float rad = directionDeg * kDegToRadF;
+        return {std::sin(rad) * speedMps, std::cos(rad) * speedMps};
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 2. Weather Script (weather.sss) Profile & Deterministic Simulation State
+// ---------------------------------------------------------------------------
+
+struct ThunderCue {
+    float minPrecip = 0.0f; // [0..1]
+    float maxPrecip = 1.0f; // [0..1]
+    std::string soundKey;   // e.g. "Weather:thunder01"
+};
+
+struct WeatherElementSpec {
+    std::string name;
+    std::string baseName;
+    std::int32_t minElements = 0;
+    std::int32_t maxElements = 0;
+    std::int32_t minAddRate = 0;
+    float dragFactor = 0.0f;
+    float fallRate = 0.0f;
+    float dropRange = 0.0f;
+    std::string loopSound;
+    std::int32_t loopMinVolume = -10000; // DirectSound hundredths of dB at 0 elements
+    std::string mapTagName = "MapAllow????";
+    bool hasThunder = false;
+    bool isWet = false;
+    std::string voiceClass = "elementname";
+    float boxSize = 32.0f; // meters around camera
+    std::string texture;
+    float textureScale = 1.0f;
+    bool isSprite = true;
+    float minLength = 0.0f;
+    float maxLength = 1.0f;
+    std::array<std::uint8_t, 3> lineHeadRgb{0, 0, 0};
+    std::uint8_t lineHeadTint = 255;
+    std::array<std::uint8_t, 3> lineTailRgb{0, 0, 0};
+    std::uint8_t lineTailTint = 255;
+    std::int32_t intensityRange = 0;
+};
+
+struct WeatherProfile {
+    std::vector<ThunderCue> thunderCues;
+    std::vector<std::string> lightningModels;
+    std::vector<std::string> activeElements;
+    std::vector<WeatherElementSpec> elements;
+
+    const WeatherElementSpec* findElement(std::string_view name) const noexcept {
+        const std::string want = detail::toLowerAscii(name);
+        for (const auto& elem : elements) {
+            if (detail::toLowerAscii(elem.name) == want) {
+                return &elem;
+            }
+        }
+        return nullptr;
+    }
+};
+
+inline std::optional<ThunderCue> parseThunderCue(std::string_view spec) {
+    // Format from weather.sss: "0.0:1.0:[Weather:thunder01]"
+    const std::size_t firstColon = spec.find(':');
+    if (firstColon == std::string_view::npos) {
+        return std::nullopt;
+    }
+    const std::size_t secondColon = spec.find(':', firstColon + 1);
+    if (secondColon == std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::string minStr(spec.substr(0, firstColon));
+    std::string maxStr(spec.substr(firstColon + 1, secondColon - firstColon - 1));
+    std::string_view soundPart = spec.substr(secondColon + 1);
+    if (soundPart.size() >= 2 && soundPart.front() == '[' && soundPart.back() == ']') {
+        soundPart = soundPart.substr(1, soundPart.size() - 2);
+    }
+    ThunderCue cue{};
+    cue.minPrecip = std::clamp(static_cast<float>(std::strtod(minStr.c_str(), nullptr)), 0.0f, 1.0f);
+    cue.maxPrecip = std::clamp(static_cast<float>(std::strtod(maxStr.c_str(), nullptr)), 0.0f, 1.0f);
+    if (cue.maxPrecip < cue.minPrecip) {
+        std::swap(cue.minPrecip, cue.maxPrecip);
+    }
+    cue.soundKey = std::string(soundPart);
+    return cue;
+}
+
+inline void applyWeatherField(WeatherElementSpec& elem, const sss::Field& field) {
+    const std::string key = detail::toLowerAscii(field.key);
+    if (key == "minelements") {
+        elem.minElements = detail::valueToInt32(field.value, elem.minElements);
+    } else if (key == "maxelements") {
+        elem.maxElements = detail::valueToInt32(field.value, elem.maxElements);
+    } else if (key == "minaddrate") {
+        elem.minAddRate = detail::valueToInt32(field.value, elem.minAddRate);
+    } else if (key == "dragfactor") {
+        elem.dragFactor = static_cast<float>(detail::valueToDouble(field.value, elem.dragFactor));
+    } else if (key == "fallrate") {
+        elem.fallRate = static_cast<float>(detail::valueToDouble(field.value, elem.fallRate));
+    } else if (key == "droprange") {
+        elem.dropRange = static_cast<float>(detail::valueToDouble(field.value, elem.dropRange));
+    } else if (key == "loopsound") {
+        elem.loopSound = detail::valueToString(field.value);
+    } else if (key == "loopminvolume") {
+        elem.loopMinVolume = detail::valueToInt32(field.value, elem.loopMinVolume);
+    } else if (key == "maptagname") {
+        elem.mapTagName = detail::valueToString(field.value);
+    } else if (key == "hasthunder") {
+        elem.hasThunder = detail::valueToInt32(field.value, elem.hasThunder ? 1 : 0) != 0;
+    } else if (key == "iswet") {
+        elem.isWet = detail::valueToInt32(field.value, elem.isWet ? 1 : 0) != 0;
+    } else if (key == "voiceclass") {
+        elem.voiceClass = detail::valueToString(field.value);
+    } else if (key == "boxsize") {
+        elem.boxSize = static_cast<float>(detail::valueToDouble(field.value, elem.boxSize));
+    } else if (key == "texture") {
+        elem.texture = detail::valueToString(field.value);
+    } else if (key == "texturescale") {
+        elem.textureScale = static_cast<float>(detail::valueToDouble(field.value, elem.textureScale));
+    } else if (key == "issprite") {
+        elem.isSprite = detail::valueToInt32(field.value, elem.isSprite ? 1 : 0) != 0;
+    } else if (key == "minlength") {
+        elem.minLength = static_cast<float>(detail::valueToDouble(field.value, elem.minLength));
+    } else if (key == "maxlength") {
+        elem.maxLength = static_cast<float>(detail::valueToDouble(field.value, elem.maxLength));
+    } else if (key == "linehead") {
+        elem.lineHeadRgb = detail::parseRgbCsv(detail::valueToString(field.value), elem.lineHeadRgb);
+    } else if (key == "lineheadtint") {
+        elem.lineHeadTint = static_cast<std::uint8_t>(
+            std::clamp(detail::valueToInt32(field.value, elem.lineHeadTint), 0, 255));
+    } else if (key == "linetail") {
+        elem.lineTailRgb = detail::parseRgbCsv(detail::valueToString(field.value), elem.lineTailRgb);
+    } else if (key == "linetailtint") {
+        elem.lineTailTint = static_cast<std::uint8_t>(
+            std::clamp(detail::valueToInt32(field.value, elem.lineTailTint), 0, 255));
+    } else if (key == "intensityrange") {
+        elem.intensityRange = detail::valueToInt32(field.value, elem.intensityRange);
+    }
+}
+
+inline WeatherProfile parseWeatherSss(std::string_view text) {
+    const sss::Document doc = sss::parse(text);
+    WeatherProfile profile{};
+
+    for (const auto& obj : doc.objects()) {
+        std::string_view baseView{};
+        const std::string name = detail::stripInheritanceBase(obj.name, &baseView);
+        const std::string lowName = detail::toLowerAscii(name);
+
+        if (lowName == "weather") {
+            for (const auto& field : obj.fields) {
+                const std::string key = detail::toLowerAscii(field.key);
+                const std::string val = detail::valueToString(field.value);
+                if (key.rfind("thunder", 0) == 0) {
+                    if (auto cue = parseThunderCue(val)) {
+                        profile.thunderCues.push_back(*cue);
+                    }
+                } else if (key.rfind("lightning", 0) == 0) {
+                    if (!val.empty()) {
+                        profile.lightningModels.push_back(val);
+                    }
+                } else if (key.rfind("element", 0) == 0) {
+                    if (!val.empty()) {
+                        profile.activeElements.push_back(val);
+                    }
+                }
+            }
+            continue;
+        }
+
+        WeatherElementSpec spec{};
+        spec.name = name;
+        spec.baseName = std::string(baseView);
+        if (!spec.baseName.empty()) {
+            if (const WeatherElementSpec* parent = profile.findElement(spec.baseName)) {
+                spec = *parent;
+                spec.name = name;
+                spec.baseName = std::string(baseView);
+            }
+        }
+        for (const auto& field : obj.fields) {
+            applyWeatherField(spec, field);
+        }
+        profile.elements.push_back(std::move(spec));
+    }
+
+    return profile;
+}
+
+struct WeatherSimulationState {
+    float precipitation = 0.0f;         // [0..1]
+    std::int32_t activeParticles = 0;   // interpolated between 0 and MaxElements
+    std::int32_t loopVolumeDb100 = -10000; // DirectSound hundredths of dB (0 = full volume)
+    float lightningFlash = 0.0f;        // [0..1] instantaneous flash brightness
+    float thunderCooldownSec = 0.0f;    // seconds until next thunder cue may trigger
+    bool wetSurface = false;
+    WindState wind{};
+    std::array<float, 2> particleDriftXZ{0.0f, 0.0f}; // accumulated wind drift offset (m)
+    float elapsedSec = 0.0f;
+};
+
+// PLACEHOLDER: pending original binary parity (lightning decay rate and thunder cadence).
+inline constexpr float kPlaceholderLightningDecayPerSec = 3.5f;
+inline constexpr float kPlaceholderThunderCooldownSec = 8.0f;
+
+inline void triggerLightningFlash(WeatherSimulationState& state,
+                                  float intensity = 1.0f,
+                                  float cooldownSec = kPlaceholderThunderCooldownSec) noexcept {
+    state.lightningFlash = std::clamp(intensity, 0.0f, 1.0f);
+    state.thunderCooldownSec = std::max(0.0f, cooldownSec);
+}
+
+inline std::vector<const ThunderCue*> eligibleThunderCues(const WeatherProfile& profile,
+                                                          float precipitation) {
+    std::vector<const ThunderCue*> out;
+    const float p = std::clamp(precipitation, 0.0f, 1.0f);
+    for (const auto& cue : profile.thunderCues) {
+        if (p >= cue.minPrecip && p <= cue.maxPrecip) {
+            out.push_back(&cue);
+        }
+    }
+    return out;
+}
+
+inline void stepWeatherState(WeatherSimulationState& state,
+                             const WeatherElementSpec* activeSpec,
+                             float dtSec) noexcept {
+    const float dt = std::max(0.0f, dtSec);
+    state.elapsedSec += dt;
+    state.precipitation = std::clamp(state.precipitation, 0.0f, 1.0f);
+
+    if (state.lightningFlash > 0.0f) {
+        state.lightningFlash = std::max(0.0f, state.lightningFlash - kPlaceholderLightningDecayPerSec * dt);
+    }
+    if (state.thunderCooldownSec > 0.0f) {
+        state.thunderCooldownSec = std::max(0.0f, state.thunderCooldownSec - dt);
+    }
+
+    if (!activeSpec) {
+        state.activeParticles = 0;
+        state.loopVolumeDb100 = -10000;
+        state.wetSurface = false;
+        return;
+    }
+
+    if (state.precipitation <= 0.0f) {
+        state.activeParticles = 0;
+        state.loopVolumeDb100 = activeSpec->loopMinVolume;
+        state.wetSurface = false;
+    } else {
+        const float span = static_cast<float>(std::max(0, activeSpec->maxElements - activeSpec->minElements));
+        const std::int32_t target = activeSpec->minElements + static_cast<std::int32_t>(std::lround(span * state.precipitation));
+        if (activeSpec->minAddRate > 0 && dt > 0.0f) {
+            const std::int32_t maxStep = std::max(1, static_cast<std::int32_t>(std::lround(activeSpec->minAddRate * dt)));
+            if (state.activeParticles < target) {
+                state.activeParticles = std::min(target, state.activeParticles + maxStep);
+            } else if (state.activeParticles > target) {
+                state.activeParticles = std::max(target, state.activeParticles - maxStep);
+            }
+        } else {
+            state.activeParticles = target;
+        }
+        state.activeParticles = std::clamp(state.activeParticles, 0, activeSpec->maxElements);
+
+        const float frac = (activeSpec->maxElements > 0)
+            ? static_cast<float>(state.activeParticles) / static_cast<float>(activeSpec->maxElements)
+            : 0.0f;
+        // Linear interpolation between LoopMinVolume (at 0 elements) and 0 (at max elements).
+        state.loopVolumeDb100 = static_cast<std::int32_t>(
+            std::lround(static_cast<float>(activeSpec->loopMinVolume) * (1.0f - frac)));
+        state.wetSurface = activeSpec->isWet;
+    }
+
+    // Wind-coupled horizontal drift scaled by dragFactor.
+    const auto windXZ = state.wind.velocityXZ();
+    const float dragScale = std::max(0.0f, 1.0f - activeSpec->dragFactor);
+    state.particleDriftXZ[0] += windXZ[0] * dragScale * dt;
+    state.particleDriftXZ[1] += windXZ[1] * dragScale * dt;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Skybox (5-face), Cloud Plane & Time-of-Day Lighting State
+// ---------------------------------------------------------------------------
+
+struct SkyboxFaceNames {
+    std::array<std::string, 5> faces; // _front, _left, _back, _right, _top
+};
+
+inline SkyboxFaceNames buildSkyboxFaceNames(std::string_view baseName) {
+    SkyboxFaceNames out{};
+    for (std::size_t i = 0; i < kStockSkyboxFaceSuffixes.size(); ++i) {
+        out.faces[i] = std::string(baseName);
+        out.faces[i].append(kStockSkyboxFaceSuffixes[i]);
+    }
+    return out;
+}
+
+struct CloudPlaneState {
+    std::string textureName;
+    float altitude = 200.0f; // PLACEHOLDER: pending original binary parity
+    float uvOffsetU = 0.0f;
+    float uvOffsetV = 0.0f;
+    float uvScale = 1.0f;
+    float windScrollFactor = 0.0025f; // PLACEHOLDER: pending original binary parity
+
+    void step(const WindState& wind, float dtSec) noexcept {
+        const float dt = std::max(0.0f, dtSec);
+        const auto v = wind.velocityXZ();
+        uvOffsetU = std::fmod(uvOffsetU + v[0] * windScrollFactor * dt, 1.0f);
+        uvOffsetV = std::fmod(uvOffsetV + v[1] * windScrollFactor * dt, 1.0f);
+        if (uvOffsetU < 0.0f) {
+            uvOffsetU += 1.0f;
+        }
+        if (uvOffsetV < 0.0f) {
+            uvOffsetV += 1.0f;
+        }
+    }
+};
+
+struct TimeOfDayLighting {
+    std::int32_t minuteOfDay = 720; // [0..1439], 720 = 12:00 noon
+    std::int32_t todGate = kStockConfigDefaultTodGate; // 0x004803DB
+    std::array<float, 3> sunDirection{0.0f, 1.0f, 0.0f};
+    std::array<float, 3> sunColor{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> ambientColor{0.35f, 0.35f, 0.40f};
+    std::array<float, 3> clearColor{
+        static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f,
+        static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f,
+    };
+    float sunElevationRad = kPiF * 0.5f;
+    float sunAzimuthRad = 0.0f;
+};
+
+// PLACEHOLDER: pending original binary parity (exact TOD sun/ambient curve tables from binary).
+inline TimeOfDayLighting evaluateTimeOfDayLighting(std::int32_t minuteOfDay,
+                                                   const WeatherSimulationState* weather = nullptr,
+                                                   std::int32_t todGate = kStockConfigDefaultTodGate) noexcept {
+    TimeOfDayLighting out{};
+    std::int32_t wrapped = minuteOfDay % kStockMinutesPerDay;
+    if (wrapped < 0) {
+        wrapped += kStockMinutesPerDay;
+    }
+    out.minuteOfDay = wrapped;
+    out.todGate = todGate;
+
+    // Normalized day angle: 00:00 -> -pi/2 (nadir), 06:00 -> 0 (horizon), 12:00 -> +pi/2 (zenith), 18:00 -> pi.
+    const float dayFrac = static_cast<float>(wrapped) / static_cast<float>(kStockMinutesPerDay);
+    const float angle = (dayFrac - 0.25f) * kTwoPiF;
+    out.sunElevationRad = std::asin(std::clamp(std::sin(angle), -1.0f, 1.0f));
+    out.sunAzimuthRad = dayFrac * kTwoPiF;
+
+    const float sinEl = std::sin(out.sunElevationRad);
+    const float cosEl = std::cos(out.sunElevationRad);
+    out.sunDirection = {cosEl * std::sin(out.sunAzimuthRad), sinEl, cosEl * std::cos(out.sunAzimuthRad)};
+
+    const float daylight = std::clamp((sinEl + 0.12f) / 0.62f, 0.0f, 1.0f);
+    const float rainDim = weather ? (1.0f - 0.35f * std::clamp(weather->precipitation, 0.0f, 1.0f)) : 1.0f;
+    const float flashBoost = weather ? (0.65f * std::clamp(weather->lightningFlash, 0.0f, 1.0f)) : 0.0f;
+
+    const float baseR = static_cast<float>(kStockFallbackClearColorRgb[0]) / 255.0f;
+    const float baseG = static_cast<float>(kStockFallbackClearColorRgb[1]) / 255.0f;
+    const float baseB = static_cast<float>(kStockFallbackClearColorRgb[2]) / 255.0f;
+
+    out.clearColor = {
+        std::clamp(baseR * (0.08f + 0.92f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
+        std::clamp(baseG * (0.10f + 0.90f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
+        std::clamp(baseB * (0.16f + 0.84f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
+    };
+
+    const float warmth = std::clamp(1.0f - std::abs(sinEl) * 1.4f, 0.0f, 1.0f) * daylight;
+    out.sunColor = {
+        std::clamp((0.20f + 0.80f * daylight) * rainDim + flashBoost, 0.0f, 1.0f),
+        std::clamp((0.22f + 0.78f * daylight - 0.18f * warmth) * rainDim + flashBoost, 0.0f, 1.0f),
+        std::clamp((0.30f + 0.70f * daylight - 0.35f * warmth) * rainDim + flashBoost, 0.0f, 1.0f),
+    };
+
+    out.ambientColor = {
+        std::clamp((0.12f + 0.28f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
+        std::clamp((0.14f + 0.28f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
+        std::clamp((0.20f + 0.26f * daylight) * rainDim + flashBoost * 0.5f, 0.0f, 1.0f),
+    };
+
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Material Tag Script Parser (todite.sss, alpha.sss, bark.sss, branches.sss, no_fog.sss)
+// ---------------------------------------------------------------------------
+
+struct VisualMaterialTags {
+    std::string sortType = "Opaque";
+    bool alphaBlend = false;
+    bool alphaTest = false;
+    std::uint8_t alphaRef = 0;
+    std::string alphaFunc = "Greater";
+    std::string srcBlend = "One";
+    std::string dstBlend = "Zero";
+    bool zWrite = true;
+    bool zTest = true;
+    std::string cull = "None";
+    bool fogEnabled = true; // Stock 1.0.0.1 default TXT-RSFog is "Yes" (0x00601300)
+    bool lightEnabled = true;
+    std::string colorOp = "Modulate";
+    std::string colorArg1 = "Texture";
+    std::string colorArg2 = "Diffuse";
+    std::string alphaOp = "SelectArg1";
+    std::string alphaArg1 = "Texture";
+    bool genRgbMip0 = false;
+    std::string externRgbMip0;
+    std::string externAlphaMip0;
+
+    DrawState toDrawState() const noexcept {
+        DrawState ds{};
+        if (alphaTest && alphaBlend) {
+            ds.alpha = AlphaMode::AlphaTestAndBlend;
+        } else if (alphaTest) {
+            ds.alpha = AlphaMode::AlphaTest;
+        } else if (alphaBlend) {
+            ds.alpha = AlphaMode::AlphaBlend;
+        } else {
+            ds.alpha = AlphaMode::Opaque;
+        }
+        ds.alphaReference = static_cast<float>(alphaRef) / 255.0f;
+
+        if (!zTest) {
+            ds.depth = DepthMode::Disabled;
+        } else if (!zWrite) {
+            ds.depth = DepthMode::ReadOnly;
+        } else {
+            ds.depth = DepthMode::ReadWrite;
+        }
+
+        const std::string lowCull = detail::toLowerAscii(cull);
+        if (lowCull == "back" || lowCull == "cw") {
+            ds.cull = CullMode::Back;
+        } else if (lowCull == "front" || lowCull == "ccw") {
+            ds.cull = CullMode::Front;
+        } else {
+            ds.cull = CullMode::None;
+        }
+
+        const std::string lowColorOp = detail::toLowerAscii(colorOp);
+        if (lowColorOp == "selectarg1") {
+            ds.vertexColor = VertexColorMode::Ignore;
+        } else if (lowColorOp == "modulate") {
+            ds.vertexColor = VertexColorMode::ModulateRgb;
+        }
+        return ds;
+    }
+};
+
+inline VisualMaterialTags parseMaterialTagsSss(std::string_view text) {
+    const sss::Document doc = sss::parse(text);
+    VisualMaterialTags tags{};
+
+    for (const auto& obj : doc.objects()) {
+        for (const auto& field : obj.fields) {
+            const std::string key = detail::toLowerAscii(field.key);
+            const std::string val = detail::valueToString(field.value);
+            if (key == "txt-sorttype") {
+                tags.sortType = val;
+            } else if (key == "txt-rsalphablend") {
+                tags.alphaBlend = detail::parseYesNoToken(val, tags.alphaBlend);
+            } else if (key == "txt-rsalphatest") {
+                tags.alphaTest = detail::parseYesNoToken(val, tags.alphaTest);
+            } else if (key == "txt-rsalpharef") {
+                tags.alphaRef = static_cast<std::uint8_t>(
+                    std::clamp(detail::valueToInt32(field.value, tags.alphaRef), 0, 255));
+            } else if (key == "txt-rsalphafunc") {
+                tags.alphaFunc = val;
+            } else if (key == "txt-rssrcblend") {
+                tags.srcBlend = val;
+            } else if (key == "txt-rsdstblend") {
+                tags.dstBlend = val;
+            } else if (key == "txt-rszwrite") {
+                tags.zWrite = detail::parseYesNoToken(val, tags.zWrite);
+            } else if (key == "txt-rsztest") {
+                tags.zTest = detail::parseYesNoToken(val, tags.zTest);
+            } else if (key == "txt-rscull") {
+                tags.cull = val;
+            } else if (key == "txt-rsfog") {
+                tags.fogEnabled = detail::parseYesNoToken(val, tags.fogEnabled);
+            } else if (key == "txt-light") {
+                tags.lightEnabled = detail::parseYesNoToken(val, tags.lightEnabled);
+            } else if (key == "txt-tscolorop") {
+                tags.colorOp = val;
+            } else if (key == "txt-tscolorarg1") {
+                tags.colorArg1 = val;
+            } else if (key == "txt-tscolorarg2") {
+                tags.colorArg2 = val;
+            } else if (key == "txt-tsalphaop") {
+                tags.alphaOp = val;
+            } else if (key == "txt-tsalphaarg1") {
+                tags.alphaArg1 = val;
+            } else if (key == "genrgbmip-0") {
+                tags.genRgbMip0 = detail::parseYesNoToken(val, tags.genRgbMip0);
+            } else if (key == "externrgbmip-0") {
+                tags.externRgbMip0 = val;
+            } else if (key == "externalphamip-0") {
+                tags.externAlphaMip0 = val;
+            }
+        }
+    }
+
+    return tags;
+}
+
+} // namespace pp::visuals
