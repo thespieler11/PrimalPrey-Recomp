@@ -2972,6 +2972,53 @@ void testSoundRuntimeConsoleAndToggles() {
               "remove ambient animal test emitters");
     }
 
+    // MapSound / MapSoundLoop registration & config loader (VAs 0x005F6224, 0x005F64F0, 0x005F6500).
+    {
+        check(!runtime.registerMapSoundEmitter("", "env_wind", Vec3{0.0f, 0.0f, 0.0f}, true),
+              "registerMapSoundEmitter rejects empty id");
+        check(!runtime.registerMapSoundEmitter("bad_cue", "", Vec3{0.0f, 0.0f, 0.0f}, true),
+              "registerMapSoundEmitter rejects empty cue");
+
+        std::string regMsg;
+        const std::string cfg =
+            "# comment line\n"
+            "; semicolon comment\n"
+            "MapSoundLoop \"River_Bend\" env_wind 10.0 0.0 5.0 95.0 4.0 0.8 0\n"
+            "MapSound BirdCall01 env_wind 2.0 1.0 3.0 0.5 60.0 0.6 1\n"
+            "MapSound invalid_too_short\n"
+            "MapSoundLoop bad_coords env_wind x y z\n";
+        std::vector<std::string> logs;
+        std::vector<std::string> errs;
+        const std::size_t regCount = runtime.loadMapSoundEmitters(cfg, &logs, &errs);
+        check(regCount == 2 && logs.size() == 2 && errs.size() == 2,
+              "loadMapSoundEmitters registers valid entries and collects errors");
+        check(logs[0] == std::string(kMsgRegisterMapEmitterPrefix) + "River_Bend" &&
+                  logs[1] == std::string(kMsgRegisterMapEmitterPrefix) + "BirdCall01",
+              "loadMapSoundEmitters formats Registering map sound emitter <id>");
+        const AmbientEmitter* river = runtime.findEmitter("River_Bend");
+        const AmbientEmitter* bird = runtime.findEmitter("BirdCall01");
+        check(river != nullptr && river->params.loop && !river->isAmbientAnimal &&
+                  near(river->params.position.x, 10.0f) && near(river->params.maxDistance, 95.0f) &&
+                  near(river->params.minDistance, 4.0f) && near(river->params.baseGain, 0.8f),
+              "MapSoundLoop preserves case and parses loop/range/gain fields");
+        check(bird != nullptr && !bird->params.loop && bird->isAmbientAnimal &&
+                  near(static_cast<float>(bird->intervalSec), 0.5f) &&
+                  near(bird->params.maxDistance, 60.0f) && near(bird->params.baseGain, 0.6f),
+              "MapSound preserves case and parses interval/range/animal fields");
+
+        check(runtime.executeConsoleCommand("mapsoundloop Falls_Loop env_wind 1 2 3 80", &regMsg) &&
+                  regMsg == std::string(kMsgRegisterMapEmitterPrefix) + "Falls_Loop",
+              "console mapsoundloop registers emitter and returns exact message");
+        check(!runtime.executeConsoleCommand("mapsound only_id", &regMsg) && !regMsg.empty(),
+              "console mapsound rejects malformed command with error message");
+        check(runtime.findEmitter("Falls_Loop") != nullptr,
+              "console mapsoundloop emitter appears in runtime");
+
+        check(runtime.removeEmitter("River_Bend") && runtime.removeEmitter("BirdCall01") &&
+                  runtime.removeEmitter("Falls_Loop"),
+              "remove MapSound test emitters");
+    }
+
     // stopsound stops active voices.
     check(runtime.executeConsoleCommand(kCmdStopSound, &msg) &&
               mixer.activeVoiceCount() == 0,
@@ -3359,9 +3406,13 @@ void testAudioHudSession() {
     check(session.executeConsoleCommand("set ambientanimals 0", &msg) &&
               msg == kMsgAmbientAnimalsOff && !session.sound().ambientAnimalsEnabled(),
           "AudioHudSession routes ambientanimals to SoundRuntime");
+    check(session.executeConsoleCommand("mapsoundloop Camp_Fire env_wind 0 0 0 50", &msg) &&
+              msg == std::string(kMsgRegisterMapEmitterPrefix) + "Camp_Fire" &&
+              session.sound().findEmitter("Camp_Fire") != nullptr,
+          "AudioHudSession routes mapsoundloop to SoundRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 17,
+    check(session.stats().consoleCommands == 18,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.

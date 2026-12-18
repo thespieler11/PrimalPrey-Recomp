@@ -40,6 +40,56 @@ std::vector<std::string> tokenizeAscii(std::string_view sv) {
     return tokens;
 }
 
+std::vector<std::string> tokenizePreserveCase(std::string_view sv) {
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    while (i < sv.size()) {
+        while (i < sv.size() && std::isspace(static_cast<unsigned char>(sv[i]))) {
+            ++i;
+        }
+        if (i >= sv.size()) break;
+        if (sv[i] == '"') {
+            ++i;
+            const std::size_t start = i;
+            while (i < sv.size() && sv[i] != '"') {
+                ++i;
+            }
+            tokens.emplace_back(sv.substr(start, i - start));
+            if (i < sv.size() && sv[i] == '"') ++i;
+            continue;
+        }
+        const std::size_t start = i;
+        while (i < sv.size() && !std::isspace(static_cast<unsigned char>(sv[i]))) {
+            ++i;
+        }
+        if (i > start) {
+            tokens.emplace_back(sv.substr(start, i - start));
+        }
+    }
+    return tokens;
+}
+
+bool parseDoubleToken(std::string_view tok, double& outValue) noexcept {
+    try {
+        std::size_t consumed = 0;
+        const std::string str(tok);
+        const double parsed = std::stod(str, &consumed);
+        if (consumed == str.size()) {
+            outValue = parsed;
+            return true;
+        }
+    } catch (const std::exception&) {
+    }
+    return false;
+}
+
+bool parseFloatToken(std::string_view tok, float& outValue) noexcept {
+    double d = 0.0;
+    if (!parseDoubleToken(tok, d)) return false;
+    outValue = static_cast<float>(d);
+    return true;
+}
+
 bool parseBoolToken(std::string_view tok, bool& outValue) noexcept {
     if (tok == "1" || tok == "on" || tok == "true") {
         outValue = true;
@@ -444,6 +494,156 @@ const AmbientEmitter* SoundRuntime::findEmitter(std::string_view id) const {
     return it != emitters_.end() ? &(*it) : nullptr;
 }
 
+bool SoundRuntime::registerMapSoundEmitter(std::string_view id,
+                                           std::string_view cueOrStem,
+                                           const Vec3& position,
+                                           bool loop,
+                                           float minDistance,
+                                           float maxDistance,
+                                           double intervalSec,
+                                           float baseGain,
+                                           bool isAmbientAnimal,
+                                           std::string* outMessage) {
+    if (id.empty() || cueOrStem.empty()) {
+        return false;
+    }
+    AmbientEmitter em{};
+    em.id = std::string(id);
+    em.cueOrStem = std::string(cueOrStem);
+    em.params.position = position;
+    em.params.positional = true;
+    em.params.minDistance = minDistance > 0.0f ? minDistance : 2.0f;
+    em.params.maxDistance = maxDistance > em.params.minDistance ? maxDistance : 120.0f;
+    em.params.baseGain = std::clamp(baseGain, 0.0f, 1.0f);
+    em.params.loop = loop;
+    em.intervalSec = loop ? 0.0 : (intervalSec > 0.0 ? intervalSec : 0.0);
+    em.active = true;
+    em.isAmbientAnimal = isAmbientAnimal;
+    if (!addEmitter(std::move(em))) {
+        return false;
+    }
+    if (outMessage) {
+        *outMessage = std::string(kMsgRegisterMapEmitterPrefix) + std::string(id);
+    }
+    return true;
+}
+
+std::size_t SoundRuntime::loadMapSoundEmitters(std::string_view configText,
+                                               std::vector<std::string>* outLogs,
+                                               std::vector<std::string>* outErrors) {
+    std::size_t registered = 0;
+    std::size_t lineNo = 0;
+    std::size_t pos = 0;
+    while (pos <= configText.size()) {
+        const std::size_t nl = configText.find('\n', pos);
+        const std::size_t end = (nl == std::string_view::npos) ? configText.size() : nl;
+        std::string_view line = configText.substr(pos, end - pos);
+        ++lineNo;
+        pos = (nl == std::string_view::npos) ? (configText.size() + 1) : (nl + 1);
+
+        // Strip trailing CR and leading whitespace.
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        const std::size_t firstNonWs = line.find_first_not_of(" \t");
+        if (firstNonWs == std::string_view::npos) continue;
+        line = line.substr(firstNonWs);
+        if (line.front() == '#' || line.front() == ';' ||
+            (line.size() >= 2 && line[0] == '/' && line[1] == '/')) {
+            continue;
+        }
+
+        const auto toks = tokenizePreserveCase(line);
+        if (toks.empty()) continue;
+        const std::string key = toLowerAscii(toks[0]);
+        if (key != "mapsound" && key != "mapsoundloop") {
+            continue;
+        }
+        if (toks.size() < 6) {
+            if (outErrors) {
+                outErrors->push_back("line " + std::to_string(lineNo) +
+                                     ": expected at least 6 tokens for " + toks[0]);
+            }
+            continue;
+        }
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        if (!parseFloatToken(toks[3], x) ||
+            !parseFloatToken(toks[4], y) ||
+            !parseFloatToken(toks[5], z)) {
+            if (outErrors) {
+                outErrors->push_back("line " + std::to_string(lineNo) +
+                                     ": invalid coordinates for " + toks[1]);
+            }
+            continue;
+        }
+        const bool loop = (key == "mapsoundloop");
+        float minDist = 2.0f;
+        float maxDist = 120.0f;
+        double intervalSec = 0.0;
+        float gain = 1.0f;
+        bool isAnimal = false;
+
+        if (loop) {
+            if (toks.size() >= 7 && !parseFloatToken(toks[6], maxDist)) {
+                if (outErrors) {
+                    outErrors->push_back("line " + std::to_string(lineNo) +
+                                         ": invalid maxDist for " + toks[1]);
+                }
+                continue;
+            }
+            if (toks.size() >= 8 && !parseFloatToken(toks[7], minDist)) {
+                if (outErrors) {
+                    outErrors->push_back("line " + std::to_string(lineNo) +
+                                         ": invalid minDist for " + toks[1]);
+                }
+                continue;
+            }
+        } else {
+            if (toks.size() >= 7 && !parseDoubleToken(toks[6], intervalSec)) {
+                if (outErrors) {
+                    outErrors->push_back("line " + std::to_string(lineNo) +
+                                         ": invalid intervalSec for " + toks[1]);
+                }
+                continue;
+            }
+            if (toks.size() >= 8 && !parseFloatToken(toks[7], maxDist)) {
+                if (outErrors) {
+                    outErrors->push_back("line " + std::to_string(lineNo) +
+                                         ": invalid maxDist for " + toks[1]);
+                }
+                continue;
+            }
+        }
+        if (toks.size() >= 9 && !parseFloatToken(toks[8], gain)) {
+            if (outErrors) {
+                outErrors->push_back("line " + std::to_string(lineNo) +
+                                     ": invalid gain for " + toks[1]);
+            }
+            continue;
+        }
+        if (toks.size() >= 10) {
+            const std::string animalTok = toLowerAscii(toks[9]);
+            if (!parseBoolToken(animalTok, isAnimal)) {
+                if (outErrors) {
+                    outErrors->push_back("line " + std::to_string(lineNo) +
+                                         ": invalid animal flag for " + toks[1]);
+                }
+                continue;
+            }
+        }
+
+        std::string msg;
+        if (registerMapSoundEmitter(toks[1], toks[2], Vec3{x, y, z}, loop,
+                                    minDist, maxDist, intervalSec, gain, isAnimal, &msg)) {
+            ++registered;
+            if (outLogs) {
+                outLogs->push_back(std::move(msg));
+            }
+        }
+    }
+    return registered;
+}
+
 std::string SoundRuntime::formatSoundStatus() const {
     std::ostringstream ss;
     ss << std::fixed << std::setprecision(1);
@@ -588,6 +788,22 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
     if (tokens.size() == 1 && tokens[0] == kCmdStopSound) {
         stopAllSounds(outMessage);
         return true;
+    }
+
+    if (tokens[0] == "mapsound" || tokens[0] == "mapsoundloop") {
+        std::vector<std::string> logs;
+        std::vector<std::string> errs;
+        const std::size_t count = loadMapSoundEmitters(command, &logs, &errs);
+        if (count == 1) {
+            if (outMessage && !logs.empty()) {
+                *outMessage = std::move(logs.front());
+            }
+            return true;
+        }
+        if (outMessage && !errs.empty()) {
+            *outMessage = std::move(errs.front());
+        }
+        return false;
     }
 
     if (tokens[0] == "sound") {

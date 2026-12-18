@@ -31,6 +31,10 @@ inline constexpr std::string_view kMsgSoundOn = "Set sound on.";                
 inline constexpr std::string_view kMsgSoundOff = "Set sound off.";              // 0x005F95F4
 inline constexpr std::string_view kMsgAmbientAnimalsOn = "Set ambient animals on.";   // 0x005F9A6C
 inline constexpr std::string_view kMsgAmbientAnimalsOff = "Set ambient animals off."; // 0x005F9AD4
+inline constexpr std::string_view kKeyMapSound = "MapSound";                          // 0x005F6224
+inline constexpr std::string_view kKeyMapSoundLoop = "MapSoundLoop";                  // 0x005F64F0
+inline constexpr std::string_view kMsgRegisterMapEmitterPrefix =
+    "Registering map sound emitter ";                                                 // 0x005F6500 ("%s")
 inline constexpr std::string_view kMsgStopDisabled = "[SSound::Stop] : Sound is disabled."; // 0x005FBE28
 inline constexpr std::string_view kMsgStopNoSounds = "[SSound::Stop] : No sounds playing."; // 0x005FBE50
 inline constexpr std::string_view kMsgPlayDisabled = "[SSound::Play] : Sound is disabled."; // 0x005FBF18
@@ -114,6 +118,29 @@ public:
     const AmbientEmitter* findEmitter(std::string_view id) const;
     const std::vector<AmbientEmitter>& emitters() const noexcept { return emitters_; }
 
+    // Register a positioned map sound emitter matching PrimalPrey.exe
+    // MapSound (0x005F6224) / MapSoundLoop (0x005F64F0) and format
+    // "Registering map sound emitter <id>" (0x005F6500) into `outMessage`.
+    bool registerMapSoundEmitter(std::string_view id,
+                                 std::string_view cueOrStem,
+                                 const Vec3& position,
+                                 bool loop,
+                                 float minDistance = 2.0f,
+                                 float maxDistance = 120.0f,
+                                 double intervalSec = 0.0,
+                                 float baseGain = 1.0f,
+                                 bool isAmbientAnimal = false,
+                                 std::string* outMessage = nullptr);
+
+    // Parse MapSound / MapSoundLoop lines from map/zone config text and register
+    // each valid entry. Supported line forms (whitespace-separated, `#`/`;`/`//` comments):
+    //   MapSound     <id> <cueOrStem> <x> <y> <z> [intervalSec] [maxDist] [gain] [animal]
+    //   MapSoundLoop <id> <cueOrStem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]
+    // Returns the number of emitters successfully registered.
+    std::size_t loadMapSoundEmitters(std::string_view configText,
+                                     std::vector<std::string>* outLogs = nullptr,
+                                     std::vector<std::string>* outErrors = nullptr);
+
     // Diagnostic text formatters matching PrimalPrey.exe sound console commands:
     // - " SHOW - Shows info about current sound buffers" (VA 0x005F07AC)
     // - " SHOWEMITTER - Shows info about sounds positioned on the map" (VA 0x005F07DB)
@@ -161,6 +188,8 @@ public:
     //   "[set] sound3d <0|1|on|off>" / "[set] 3dsound <0|1|on|off>"
     //   "[set] ambisounds <0|1|on|off>"
     //   "[set] ambientanimals <0|1|on|off>" / "[set] ambient_animals <0|1|on|off>"
+    //   "mapsound <id> <cueOrStem> <x> <y> <z> [intervalSec] [maxDist] [gain] [animal]"
+    //   "mapsoundloop <id> <cueOrStem> <x> <y> <z> [maxDist] [minDist] [gain] [animal]"
     // and delegating music/bus/duck commands to AudioBusController.
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 
