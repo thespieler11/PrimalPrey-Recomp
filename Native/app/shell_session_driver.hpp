@@ -115,9 +115,10 @@ public:
         return true;
     }
 
-    // Explicitly opens the settings overlay on MainMenu and syncs the working copy.
+    // Explicitly opens the settings overlay on MainMenu or PauseMenu and syncs the working copy.
     bool openSettings() {
-        if (controller_.shell().router().state() != AppState::MainMenu) {
+        const AppState st = controller_.shell().router().state();
+        if (st != AppState::MainMenu && st != AppState::PauseMenu) {
             return false;
         }
         if (!controller_.isSettingsOpen()) {

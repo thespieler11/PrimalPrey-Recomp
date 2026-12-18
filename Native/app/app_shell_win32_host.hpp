@@ -7,6 +7,8 @@
 #include "app/win32_display.hpp"
 #include "app/win32_window_pump.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -94,12 +96,25 @@ inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report
 }
 
 struct Win32FrameBudgetStats {
+    static constexpr std::size_t kStateBucketCount = 7;
+    static constexpr std::size_t kRecentWindowSize = 64;
+
+    struct StateBucket {
+        std::uint64_t pacedFrames = 0;
+        std::uint64_t overBudgetFrames = 0;
+        double maxElapsedSeconds = 0.0;
+    };
+
     std::uint64_t totalFrames = 0;
     std::uint64_t pacedFrames = 0;
     std::uint64_t overBudgetFrames = 0;
     double lastElapsedSeconds = 0.0;
     double maxElapsedSeconds = 0.0;
     double maxOverBudgetSeconds = 0.0;
+    std::array<StateBucket, kStateBucketCount> byState{};
+    std::array<double, kRecentWindowSize> recentElapsedSeconds{};
+    std::size_t recentCount = 0;
+    std::size_t recentCursor = 0;
 
     void reset() noexcept { *this = Win32FrameBudgetStats{}; }
 
@@ -108,6 +123,11 @@ struct Win32FrameBudgetStats {
         lastElapsedSeconds = decision.elapsedSeconds;
         if (decision.elapsedSeconds > maxElapsedSeconds) {
             maxElapsedSeconds = decision.elapsedSeconds;
+        }
+        recentElapsedSeconds[recentCursor] = decision.elapsedSeconds;
+        recentCursor = (recentCursor + 1) % kRecentWindowSize;
+        if (recentCount < kRecentWindowSize) {
+            ++recentCount;
         }
         if (!decision.active) {
             return;
@@ -120,6 +140,55 @@ struct Win32FrameBudgetStats {
                 maxOverBudgetSeconds = over;
             }
         }
+    }
+
+    void record(const FramePaceDecision& decision, AppState state) noexcept {
+        record(decision);
+        const std::size_t idx = static_cast<std::size_t>(state);
+        if (idx >= kStateBucketCount || !decision.active) {
+            return;
+        }
+        StateBucket& bucket = byState[idx];
+        ++bucket.pacedFrames;
+        if (decision.elapsedSeconds > bucket.maxElapsedSeconds) {
+            bucket.maxElapsedSeconds = decision.elapsedSeconds;
+        }
+        if (decision.overBudget) {
+            ++bucket.overBudgetFrames;
+        }
+    }
+
+    StateBucket stateStats(AppState state) const noexcept {
+        const std::size_t idx = static_cast<std::size_t>(state);
+        if (idx >= kStateBucketCount) {
+            return StateBucket{};
+        }
+        return byState[idx];
+    }
+
+    double worstRecentElapsedSeconds() const noexcept {
+        double worst = 0.0;
+        for (std::size_t i = 0; i < recentCount; ++i) {
+            if (recentElapsedSeconds[i] > worst) {
+                worst = recentElapsedSeconds[i];
+            }
+        }
+        return worst;
+    }
+
+    double recentPercentileElapsedSeconds(double percentile) const noexcept {
+        if (recentCount == 0) {
+            return 0.0;
+        }
+        const double clamped = percentile < 0.0 ? 0.0 : (percentile > 1.0 ? 1.0 : percentile);
+        std::array<double, kRecentWindowSize> sorted{};
+        for (std::size_t i = 0; i < recentCount; ++i) {
+            sorted[i] = recentElapsedSeconds[i];
+        }
+        std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(recentCount));
+        const std::size_t rank = static_cast<std::size_t>(
+            clamped * static_cast<double>(recentCount - 1) + 0.5);
+        return sorted[rank < recentCount ? rank : (recentCount - 1)];
     }
 
     double overBudgetRatio() const noexcept {
@@ -135,17 +204,43 @@ inline std::string formatWin32FrameBudgetStats(const Win32FrameBudgetStats& stat
     if (stats.pacedFrames == 0) {
         return "budget=off";
     }
-    char buf[160];
+    char buf[224];
     std::snprintf(
         buf,
         sizeof(buf),
-        "budget=%llu/%llu(%.1f%%) max=%.2fms maxOver=%.2fms",
+        "budget=%llu/%llu(%.1f%%) max=%.2fms maxOver=%.2fms p95=%.2fms",
         static_cast<unsigned long long>(stats.overBudgetFrames),
         static_cast<unsigned long long>(stats.pacedFrames),
         stats.overBudgetRatio() * 100.0,
         stats.maxElapsedSeconds * 1000.0,
-        stats.maxOverBudgetSeconds * 1000.0);
+        stats.maxOverBudgetSeconds * 1000.0,
+        stats.recentPercentileElapsedSeconds(0.95) * 1000.0);
     return buf;
+}
+
+// Formats per-state frame budget counts so LiveHunt spikes are separated from Loading frames.
+inline std::string formatWin32StateBudgetBreakdown(const Win32FrameBudgetStats& stats) {
+    std::string out;
+    char buf[96];
+    for (std::size_t i = 0; i < Win32FrameBudgetStats::kStateBucketCount; ++i) {
+        const auto& bucket = stats.byState[i];
+        if (bucket.pacedFrames == 0) {
+            continue;
+        }
+        if (!out.empty()) {
+            out += " ";
+        }
+        std::snprintf(
+            buf,
+            sizeof(buf),
+            "%s=%llu/%llu(max=%.2fms)",
+            appStateName(static_cast<AppState>(i)),
+            static_cast<unsigned long long>(bucket.overBudgetFrames),
+            static_cast<unsigned long long>(bucket.pacedFrames),
+            bucket.maxElapsedSeconds * 1000.0);
+        out += buf;
+    }
+    return out.empty() ? std::string("none") : out;
 }
 
 class AppShellWin32Host {
@@ -312,7 +407,7 @@ public:
             menuConfirmClick);
 
         report.pace = hostSession_.frameLimiter.evaluate(workElapsedSeconds);
-        budgetStats_.record(report.pace);
+        budgetStats_.record(report.pace, report.session.controller.stateAfter);
         report.shouldQuit = shouldQuit();
         return report;
     }

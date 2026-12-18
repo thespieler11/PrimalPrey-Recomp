@@ -178,23 +178,31 @@ public:
 
         if (st == AppState::PauseMenu) {
             if (itemId == "resume") {
+                settingsOpen_ = false;
                 const bool ok = (shell_.router().resume() == TransitionResult::Ok);
                 syncMenuForState(shell_.router().state());
                 return ok;
             }
+            if (itemId == "settings") {
+                settingsOpen_ = !settingsOpen_;
+                return true;
+            }
             if (itemId == "restart" || itemId == "restart_hunt") {
+                settingsOpen_ = false;
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().restartHunt() == TransitionResult::Ok);
                 syncMenuForState(shell_.router().state());
                 return ok;
             }
             if (itemId == "main_menu") {
+                settingsOpen_ = false;
                 elapsedHuntSeconds_ = 0.0;
                 const bool ok = (shell_.router().backToMenu() == TransitionResult::Ok);
                 syncMenuForState(shell_.router().state());
                 return ok;
             }
             if (itemId == "exit") {
+                settingsOpen_ = false;
                 const bool ok = (shell_.router().requestExit() == TransitionResult::Ok);
                 syncMenuForState(shell_.router().state());
                 return ok;

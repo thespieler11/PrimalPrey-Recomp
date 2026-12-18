@@ -861,6 +861,65 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(host.shutdown(false));
         CHECK(host.shouldQuit());
     }
+
+    // Corpus Win32 message teardown test: WM_SIZE + WM_DISPLAYCHANGE + WM_CLOSE
+    // followed by shutdown(true) persisting updated display settings to INI.
+    {
+        const auto tmpIni = std::filesystem::temp_directory_path() / "pp_app_shell_corpus_wm_close.ini";
+        std::error_code ec;
+        std::filesystem::remove(tmpIni, ec);
+
+        const std::string sssArg = (std::filesystem::path(sssRoot) / "Missions.sss").string();
+        const std::string iniArg = tmpIni.string();
+        const char* argvSave[] = {
+            "app_shell_corpus",
+            "--preset", "default",
+            "--settings", iniArg.c_str(),
+            "--contract", "Mission11",
+            "--sss", sssArg.c_str(),
+        };
+        const int argcSave = static_cast<int>(sizeof(argvSave) / sizeof(argvSave[0]));
+
+        AppShellWin32Host hostSave;
+        const ShellHostStartupResult startSave = hostSave.startup(argcSave, argvSave);
+        CHECK(startSave.ok);
+        CHECK(!startSave.exitEarly);
+        CHECK(startSave.loadedCatalog);
+        CHECK(startSave.selectedInitialContract);
+
+        auto noop = [](double, const FrameInputSnapshot&) {};
+        const std::intptr_t lParamSize = static_cast<std::intptr_t>(
+            (static_cast<std::uint32_t>(900u) << 16) | static_cast<std::uint32_t>(1600u));
+        CHECK(hostSave.dispatchWindowMessage(win32_window_msg::kSize, 0, lParamSize).sizeChanged);
+        CHECK(hostSave.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, lParamSize).displayChanged);
+        const auto resized = hostSave.stepFrame(1.0 / 60.0, 0.004, noop);
+        CHECK(resized.displayResized && resized.displayChanged);
+        CHECK(resized.clientWidth == 1600 && resized.clientHeight == 900);
+        CHECK(hostSave.driver().controller().shell().display().width == 1600);
+        CHECK(hostSave.driver().controller().shell().display().height == 900);
+
+        CHECK(hostSave.dispatchWindowMessage(win32_window_msg::kClose, 0, 0).closeRequested);
+        const auto closed = hostSave.stepFrame(1.0 / 60.0, 0.002, noop);
+        CHECK(closed.shouldQuit);
+        CHECK(hostSave.shutdown(true));
+        CHECK(std::filesystem::exists(tmpIni));
+
+        // Reload persisted INI and verify resized resolution survived teardown.
+        const char* argvReload[] = {
+            "app_shell_corpus",
+            "--settings", iniArg.c_str(),
+            "--sss", sssArg.c_str(),
+        };
+        AppShellWin32Host hostReload;
+        const ShellHostStartupResult startReload = hostReload.startup(5, argvReload);
+        CHECK(startReload.ok);
+        CHECK(startReload.loadedSettings);
+        CHECK(hostReload.driver().controller().shell().display().width == 1600);
+        CHECK(hostReload.driver().controller().shell().display().height == 900);
+        CHECK(hostReload.shutdown(false));
+
+        std::filesystem::remove(tmpIni, ec);
+    }
 }
 
 } // namespace
@@ -3691,6 +3750,99 @@ void testBudgetStatsCompactDiffAndCombinedWin32Messages() {
     }
 }
 
+void testRollingBudgetBreakdownAndHudPendingDiff() {
+    using namespace pp::app;
+
+    // 1. Rolling-window spike stats and per-state breakdown.
+    {
+        Win32FrameBudgetStats stats;
+        CHECK(formatWin32StateBudgetBreakdown(stats) == "none");
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.0));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), 0.0));
+
+        // Record a spike in Loading, then fill the recent window with healthy LiveHunt frames.
+        FramePaceDecision loadSpike{};
+        loadSpike.active = true;
+        loadSpike.overBudget = true;
+        loadSpike.targetFrameSeconds = 1.0 / 120.0;
+        loadSpike.elapsedSeconds = 0.025;
+        stats.record(loadSpike, AppState::Loading);
+
+        CHECK(stats.stateStats(AppState::Loading).pacedFrames == 1);
+        CHECK(stats.stateStats(AppState::Loading).overBudgetFrames == 1);
+        CHECK(approxEq(stats.stateStats(AppState::Loading).maxElapsedSeconds, 0.025, 1e-6));
+        CHECK(stats.stateStats(AppState::LiveHunt).pacedFrames == 0);
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.025, 1e-6));
+
+        for (std::size_t i = 0; i < Win32FrameBudgetStats::kRecentWindowSize; ++i) {
+            FramePaceDecision ok{};
+            ok.active = true;
+            ok.overBudget = false;
+            ok.targetFrameSeconds = 1.0 / 120.0;
+            ok.elapsedSeconds = (i == 0) ? 0.008 : 0.004;
+            stats.record(ok, AppState::LiveHunt);
+        }
+
+        // Loading spike is preserved in cumulative/per-state stats, but evicted from the rolling window.
+        CHECK(approxEq(stats.maxElapsedSeconds, 0.025, 1e-6));
+        CHECK(approxEq(stats.worstRecentElapsedSeconds(), 0.008, 1e-6));
+        CHECK(approxEq(stats.recentPercentileElapsedSeconds(0.95), 0.004, 1e-6));
+        CHECK(stats.stateStats(AppState::LiveHunt).pacedFrames == Win32FrameBudgetStats::kRecentWindowSize);
+        CHECK(stats.stateStats(AppState::LiveHunt).overBudgetFrames == 0);
+
+        const std::string formatted = formatWin32FrameBudgetStats(stats);
+        CHECK(formatted.find("p95=4.00ms") != std::string::npos);
+
+        const std::string breakdown = formatWin32StateBudgetBreakdown(stats);
+        CHECK(breakdown.find("Loading=1/1(max=25.00ms)") != std::string::npos);
+        CHECK(breakdown.find("LiveHunt=0/64(max=8.00ms)") != std::string::npos);
+    }
+
+    // 2. ShellHudViewState & PauseSnapshot automatically surface SettingsMenuModel::diffSummaryLine()
+    //    when settingsOpen && settingsDirty.
+    {
+        ShellSessionDriver driver;
+        ContractCatalogEntry entry{};
+        entry.selection.contractId = "hud_diff_01";
+        entry.selection.title = "Pending Diff Hunt";
+        entry.selection.zoneFile = "diff.zon";
+        driver.controller().setCatalog({entry});
+
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        // Clean pause view has no pending diff summary.
+        auto view = buildShellHudViewState(driver);
+        CHECK(view.hasActivePause);
+        CHECK(view.settingsDiffSummary.empty());
+        CHECK(view.pause.pendingSettingsDiff.empty());
+        CHECK(formatShellHudStatusLine(view).find("pending=[") == std::string::npos);
+        CHECK(formatShellHudOverlaySummary(view).find("pending:") == std::string::npos);
+
+        // Open settings and make a dirty edit.
+        CHECK(driver.openSettings());
+        driver.settingsModel().setVerticalFovDegrees(85.0f);
+        view = buildShellHudViewState(driver);
+        CHECK(view.settingsOpen && view.settingsDirty);
+        CHECK(view.settingsDiffSummary.find("display.cl_fov:") != std::string::npos);
+        CHECK(view.pause.pendingSettingsDiff == view.settingsDiffSummary);
+        CHECK(formatPauseSnapshotText(view.pause).find("Pending: " + view.settingsDiffSummary) != std::string::npos);
+        CHECK(formatShellHudStatusLine(view).find("pending=[display.cl_fov:") != std::string::npos);
+        CHECK(formatShellHudOverlaySummary(view).find(" | pending: display.cl_fov:") != std::string::npos);
+
+        // Applying settings clears dirty state and removes pending diff from HUD/pause views.
+        CHECK(driver.applySettings());
+        view = buildShellHudViewState(driver);
+        CHECK(!view.settingsDirty);
+        CHECK(view.settingsDiffSummary.empty());
+        CHECK(view.pause.pendingSettingsDiff.empty());
+        CHECK(formatShellHudStatusLine(view).find("pending=[") == std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3726,6 +3878,7 @@ int main(int argc, char** argv) {
             testHostSnapshotPauseQuickSettingsAndCueHistory();
             testFrameDiagnosticsAndSanitizationBoundaries();
             testBudgetStatsCompactDiffAndCombinedWin32Messages();
+            testRollingBudgetBreakdownAndHudPendingDiff();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

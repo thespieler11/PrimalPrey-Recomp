@@ -50,6 +50,7 @@ struct PauseSnapshot {
     bool toggleSprint = false;
     bool autoReload = false;
 
+    std::string pendingSettingsDiff;
     std::vector<std::string> summaryLines;
 };
 

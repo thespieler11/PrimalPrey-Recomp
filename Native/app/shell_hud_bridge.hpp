@@ -19,6 +19,7 @@ struct ShellHudViewState {
     bool isExiting = false;
     bool settingsOpen = false;
     bool settingsDirty = false;
+    std::string settingsDiffSummary;
     std::string lastError;
     double elapsedHuntSeconds = 0.0;
 
@@ -57,6 +58,9 @@ inline ShellHudViewState buildShellHudViewState(
     out.isExiting = router.isExiting();
     out.settingsOpen = controller.isSettingsOpen();
     out.settingsDirty = driver.settingsModel().isDirty();
+    if (out.settingsOpen && out.settingsDirty) {
+        out.settingsDiffSummary = driver.settingsModel().diffSummaryLine();
+    }
     out.lastError = router.lastError();
     out.elapsedHuntSeconds = controller.elapsedHuntSeconds();
 
@@ -74,6 +78,10 @@ inline ShellHudViewState buildShellHudViewState(
     out.hasActiveBriefing = (out.state == AppState::ContractBriefing);
     out.hasActivePause = (out.state == AppState::PauseMenu);
     out.hasActiveTrophy = (out.state == AppState::TrophySummary);
+    if (out.hasActivePause && !out.settingsDiffSummary.empty()) {
+        out.pause.pendingSettingsDiff = out.settingsDiffSummary;
+        out.pause.summaryLines.push_back("Pending: " + out.settingsDiffSummary);
+    }
 
     out.promptDevice = promptDevice;
     out.promptHints = buildStatePromptHints(shell.controls().bindings(), out.state, promptDevice);
@@ -100,7 +108,13 @@ inline std::string formatShellHudStatusLine(const ShellHudViewState& view) {
         view.display.width,
         view.display.height,
         view.display.refreshHz);
-    return std::string(buf);
+    std::string out(buf);
+    if (!view.settingsDiffSummary.empty()) {
+        out += " pending=[";
+        out += view.settingsDiffSummary;
+        out.push_back(']');
+    }
+    return out;
 }
 
 inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
@@ -156,6 +170,10 @@ inline std::string formatShellHudOverlaySummary(const ShellHudViewState& view) {
     if (!view.weaponSlotBarText.empty()) {
         out += " | ";
         out += view.weaponSlotBarText;
+    }
+    if (!view.settingsDiffSummary.empty()) {
+        out += " | pending: ";
+        out += view.settingsDiffSummary;
     }
     return out;
 }
