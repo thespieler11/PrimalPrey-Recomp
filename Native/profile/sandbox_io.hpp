@@ -1,0 +1,604 @@
+#pragma once
+
+#include "assets.hpp"
+#include "core/saves.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pp::profile {
+
+namespace detail {
+
+inline std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+inline std::string normalizeSlashesLower(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (c == '\\') {
+            out.push_back('/');
+        } else {
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    return out;
+}
+
+inline bool isEnvVarReferencedOrMatched(const std::string& normLower, const char* envName) {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+    const char* raw = std::getenv(envName);
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
+    if (raw == nullptr || raw[0] == '\0') {
+        return false;
+    }
+    std::string envNorm = normalizeSlashesLower(raw);
+    while (envNorm.size() > 1 && envNorm.back() == '/') {
+        envNorm.pop_back();
+    }
+    if (envNorm.empty()) {
+        return false;
+    }
+    return normLower == envNorm || normLower.rfind(envNorm + "/", 0) == 0;
+}
+
+inline bool hasParentTraversalSegment(const std::filesystem::path& p) {
+    for (const auto& part : p) {
+        if (part == "..") {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool isDriveOrFilesystemRoot(const std::filesystem::path& p) {
+    const auto norm = p.lexically_normal();
+    return norm == norm.root_path();
+}
+
+} // namespace detail
+
+// Exact filenames observed in Primal Prey 1.0.0.1 and core/saves.hpp.
+inline constexpr std::string_view kConfigFileName = "config.cfg";
+inline constexpr std::string_view kDinoPrefsFileName = "DinoPrefs.txt";
+inline constexpr std::string_view kTrophiesFileName = "trophies.txt";
+
+// Strictly validated caller-supplied sandbox directory.
+// SAFETY RULE: rejects empty paths, filesystem roots, %APPDATA%, %LOCALAPPDATA%,
+// %USERPROFILE% top-level, any path containing "gamevault" or "/appdata/", and
+// literal unexpanded "%appdata%" references.
+class SandboxRoot {
+public:
+    SandboxRoot() = default;
+
+    static SandboxRoot fromPath(const std::filesystem::path& candidate) {
+        const std::string raw = candidate.string();
+        require(!raw.empty(), "sandbox path must not be empty");
+        require(!detail::hasParentTraversalSegment(candidate),
+                "sandbox path must not contain '..' traversal");
+
+        const std::string rawNorm = detail::normalizeSlashesLower(raw);
+        require(rawNorm.find("%appdata%") == std::string::npos,
+                "sandbox path must not reference %APPDATA%");
+        require(rawNorm.find("%localappdata%") == std::string::npos,
+                "sandbox path must not reference %LOCALAPPDATA%");
+        require(rawNorm.find("gamevault") == std::string::npos,
+                "sandbox path must not point inside GameVault");
+
+        require(candidate.is_absolute(), "sandbox path must be absolute");
+
+        std::error_code ec;
+        std::filesystem::path canonical = std::filesystem::weakly_canonical(candidate, ec);
+        require(!ec, "sandbox path could not be normalized");
+        require(!detail::isDriveOrFilesystemRoot(canonical),
+                "sandbox path must not be a filesystem root");
+
+        const std::string norm = detail::normalizeSlashesLower(canonical.string());
+        require(norm.find("gamevault") == std::string::npos,
+                "sandbox path must not resolve inside GameVault");
+
+        // On Windows, std::filesystem::temp_directory_path() typically lives under
+        // AppData/Local/Temp. Permit strict subdirectories of the OS temp directory
+        // while still rejecting %APPDATA%, non-Temp %LOCALAPPDATA%, and /AppData/.
+        std::error_code tempEc;
+        const std::filesystem::path tempCanonical =
+            std::filesystem::weakly_canonical(std::filesystem::temp_directory_path(tempEc), tempEc);
+        bool inOsTempSubdir = false;
+        if (!tempEc && !tempCanonical.empty()) {
+            std::string tempNorm = detail::normalizeSlashesLower(tempCanonical.string());
+            while (tempNorm.size() > 1 && tempNorm.back() == '/') {
+                tempNorm.pop_back();
+            }
+            if (!tempNorm.empty() && norm.rfind(tempNorm + "/", 0) == 0) {
+                inOsTempSubdir = true;
+            }
+        }
+
+        if (!inOsTempSubdir) {
+            require(norm.find("/appdata/") == std::string::npos &&
+                        norm.rfind("/appdata") != (norm.size() >= 8 ? norm.size() - 8 : std::string::npos),
+                    "sandbox path must not resolve inside AppData");
+            require(!detail::isEnvVarReferencedOrMatched(norm, "APPDATA"),
+                    "sandbox path must not resolve inside %APPDATA%");
+            require(!detail::isEnvVarReferencedOrMatched(norm, "LOCALAPPDATA"),
+                    "sandbox path must not resolve inside %LOCALAPPDATA%");
+        } else {
+            require(norm.find("/appdata/roaming") == std::string::npos,
+                    "sandbox path must not resolve inside AppData/Roaming");
+        }
+
+        SandboxRoot root;
+        root.path_ = std::move(canonical);
+        return root;
+    }
+
+    bool valid() const noexcept { return !path_.empty(); }
+    const std::filesystem::path& path() const noexcept { return path_; }
+
+    // Validate a single path component (file or profile folder name).
+    static void validateComponent(std::string_view name) {
+        require(!name.empty(), "sandbox component name must not be empty");
+        require(name != "." && name != "..", "sandbox component name must not be '.' or '..'");
+        require(name.size() <= 64u, "sandbox component name exceeds 64 bytes");
+        for (unsigned char c : name) {
+            require(c >= 0x20u && c != 0x7Fu, "sandbox component contains control byte");
+            require(c != '/' && c != '\\' && c != ':', "sandbox component contains path separator");
+        }
+        require(name.back() != ' ' && name.back() != '.',
+                "sandbox component must not end with space or dot");
+    }
+
+    // Validate an episode marker basename: ep11.dat..ep43.dat.
+    static void validateEpisodeBasename(std::string_view basename) {
+        require(basename.size() == 8u &&
+                    basename[0] == 'e' && basename[1] == 'p' &&
+                    basename[2] >= '1' && basename[2] <= '4' &&
+                    basename[3] >= '1' && basename[3] <= '3' &&
+                    basename.substr(4) == ".dat",
+                "invalid episode marker basename");
+    }
+
+    std::filesystem::path resolveChild(std::string_view component) const {
+        require(valid(), "sandbox root is not initialized");
+        validateComponent(component);
+        const std::filesystem::path target = (path_ / std::filesystem::path(component)).lexically_normal();
+        ensureContained(target);
+        return target;
+    }
+
+    std::filesystem::path resolveNested(std::initializer_list<std::string_view> components) const {
+        require(valid(), "sandbox root is not initialized");
+        require(components.size() > 0, "sandbox nested path requires at least one component");
+        std::filesystem::path target = path_;
+        for (std::string_view comp : components) {
+            validateComponent(comp);
+            target /= std::filesystem::path(comp);
+        }
+        target = target.lexically_normal();
+        ensureContained(target);
+        return target;
+    }
+
+    void ensureDirectoryExists(const std::filesystem::path& dir) const {
+        ensureContained(dir);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        require(!ec, "failed to create directory inside sandbox");
+    }
+
+    std::string readTextFile(const std::filesystem::path& target) const {
+        ensureContained(target);
+        std::ifstream in(target, std::ios::binary);
+        require(static_cast<bool>(in), "failed to open sandbox file for reading");
+        in.seekg(0, std::ios::end);
+        const auto size = in.tellg();
+        require(size >= 0 && static_cast<std::uint64_t>(size) <= kMaxSaveInputBytes,
+                "sandbox file exceeds 1 MiB limit");
+        in.seekg(0, std::ios::beg);
+        std::string content;
+        content.resize(static_cast<std::size_t>(size));
+        if (size > 0) {
+            in.read(content.data(), size);
+            require(static_cast<bool>(in), "failed to read sandbox file");
+        }
+        return content;
+    }
+
+    std::optional<std::string> readTextFileIfExists(const std::filesystem::path& target) const {
+        ensureContained(target);
+        std::error_code ec;
+        if (!std::filesystem::exists(target, ec) || ec) {
+            return std::nullopt;
+        }
+        return readTextFile(target);
+    }
+
+    void writeTextFileAtomic(const std::filesystem::path& target, std::string_view content) const {
+        require(content.size() <= kMaxSaveInputBytes, "save output exceeds 1 MiB limit");
+        ensureContained(target);
+        const std::filesystem::path parent = target.parent_path();
+        ensureDirectoryExists(parent);
+
+        const std::filesystem::path tmp =
+            parent / (target.filename().string() + ".tmp");
+        ensureContained(tmp);
+
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            require(static_cast<bool>(out), "failed to open sandbox temp file for writing");
+            out.write(content.data(), static_cast<std::streamsize>(content.size()));
+            out.flush();
+            require(static_cast<bool>(out), "failed to write sandbox temp file");
+        }
+
+        std::error_code ec;
+        std::filesystem::rename(tmp, target, ec);
+        if (ec) {
+            // Windows rename may fail if destination exists; remove destination and retry inside sandbox.
+            ec.clear();
+            std::filesystem::remove(target, ec);
+            ec.clear();
+            std::filesystem::rename(tmp, target, ec);
+            if (ec) {
+                std::error_code rmEc;
+                std::filesystem::remove(tmp, rmEc);
+                require(false, "failed to atomically replace sandbox file");
+            }
+        }
+    }
+
+    bool removeFileIfExists(const std::filesystem::path& target) const {
+        ensureContained(target);
+        std::error_code ec;
+        return std::filesystem::remove(target, ec) && !ec;
+    }
+
+private:
+    void ensureContained(const std::filesystem::path& target) const {
+        require(valid(), "sandbox root is not initialized");
+        std::error_code ec;
+        const std::filesystem::path resolved = std::filesystem::weakly_canonical(target, ec);
+        require(!ec, "failed to resolve sandbox target path");
+        const std::string rootNorm = detail::normalizeSlashesLower(path_.string());
+        const std::string targetNorm = detail::normalizeSlashesLower(resolved.string());
+        std::string prefix = rootNorm;
+        if (prefix.empty() || prefix.back() != '/') {
+            prefix.push_back('/');
+        }
+        require(targetNorm == rootNorm || targetNorm.rfind(prefix, 0) == 0,
+                "path escapes sandbox directory");
+    }
+
+    std::filesystem::path path_;
+};
+
+// ---------------------------------------------------------------------------
+// Save Script Writers (config.cfg / DinoPrefs.txt)
+// Verified syntax from core/saves.hpp and _local_disasm/strings_gameplay.txt:
+//   set <key> "<value>"   (or unquoted integer)
+//   bind <key> "<cmd1>" "<cmd2>"
+//   layout <key> <arg1> <arg2>
+//   -- comment
+// ---------------------------------------------------------------------------
+
+inline std::string quoteScriptValue(std::string_view value) {
+    for (unsigned char c : value) {
+        require(c != '"' && c != '\0' && c != '\r' && c != '\n',
+                "save script value contains illegal character");
+    }
+    std::string out;
+    out.reserve(value.size() + 2);
+    out.push_back('"');
+    out.append(value);
+    out.push_back('"');
+    return out;
+}
+
+inline std::string serializeSaveScript(const SaveScript& script) {
+    std::string out;
+    for (const auto& entry : script.entries) {
+        switch (entry.kind) {
+            case ScriptKind::blank:
+                out.append("\r\n");
+                break;
+            case ScriptKind::comment:
+                out.append(entry.comment);
+                out.append("\r\n");
+                break;
+            case ScriptKind::set:
+                require(entry.args.size() == 2u, "set entry requires 2 args");
+                out.append("set ");
+                out.append(entry.args[0].text);
+                out.push_back(' ');
+                if (entry.args[1].quoted) {
+                    out.append(quoteScriptValue(entry.args[1].text));
+                } else {
+                    out.append(entry.args[1].text);
+                }
+                out.append("\r\n");
+                break;
+            case ScriptKind::bind:
+                require(entry.args.size() == 3u, "bind entry requires 3 args");
+                out.append("bind ");
+                out.append(entry.args[0].text);
+                out.push_back(' ');
+                out.append(entry.args[1].quoted ? quoteScriptValue(entry.args[1].text) : entry.args[1].text);
+                out.push_back(' ');
+                out.append(entry.args[2].quoted ? quoteScriptValue(entry.args[2].text) : entry.args[2].text);
+                out.append("\r\n");
+                break;
+            case ScriptKind::layout:
+                require(entry.args.size() == 3u, "layout entry requires 3 args");
+                out.append("layout ");
+                out.append(entry.args[0].text);
+                out.push_back(' ');
+                out.append(entry.args[1].quoted ? quoteScriptValue(entry.args[1].text) : entry.args[1].text);
+                out.push_back(' ');
+                out.append(entry.args[2].quoted ? quoteScriptValue(entry.args[2].text) : entry.args[2].text);
+                out.append("\r\n");
+                break;
+            case ScriptKind::unknown:
+                out.append(entry.commandQuoted ? quoteScriptValue(entry.command) : entry.command);
+                for (const auto& arg : entry.args) {
+                    out.push_back(' ');
+                    out.append(arg.quoted ? quoteScriptValue(arg.text) : arg.text);
+                }
+                out.append("\r\n");
+                break;
+        }
+    }
+    return out;
+}
+
+inline void upsertSetRecord(SaveScript& script, std::string_view key, std::string_view value, bool quoted = true) {
+    require(!key.empty(), "set key must not be empty");
+    for (auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::set && entry.args.size() == 2u && entry.args[0].text == key) {
+            entry.args[1].text = std::string(value);
+            entry.args[1].quoted = quoted;
+            entry.setInt.reset();
+            return;
+        }
+    }
+    ScriptEntry e;
+    e.kind = ScriptKind::set;
+    e.line = script.entries.size() + 1u;
+    e.command = "set";
+    e.args.push_back({std::string(key), false});
+    e.args.push_back({std::string(value), quoted});
+    script.entries.push_back(std::move(e));
+}
+
+inline void upsertSetInt(SaveScript& script, std::string_view key, std::int32_t value, bool quoted = false) {
+    upsertSetRecord(script, key, std::to_string(value), quoted);
+    for (auto& entry : script.entries) {
+        if (entry.kind == ScriptKind::set && entry.args.size() == 2u && entry.args[0].text == key) {
+            entry.setInt = value;
+            break;
+        }
+    }
+}
+
+inline std::optional<std::string> getLastSetValue(const SaveScript& script, std::string_view key) {
+    const auto matches = findSetRecords(script, key);
+    if (matches.empty()) {
+        return std::nullopt;
+    }
+    return matches.back().value.text;
+}
+
+inline std::optional<std::int32_t> getLastSetInt(const SaveScript& script, std::string_view key) {
+    const auto matches = findSetRecords(script, key);
+    if (matches.empty()) {
+        return std::nullopt;
+    }
+    return matches.back().setInt;
+}
+
+// ---------------------------------------------------------------------------
+// Episode Marker Writer (ep11.dat..ep43.dat)
+// Format verified in core/saves.hpp: single line with 5-letter ASCII token.
+// ---------------------------------------------------------------------------
+
+inline std::string serializeEpisodeMarker(const EpisodeMarker& marker) {
+    require(marker.firstDigit >= 1 && marker.firstDigit <= 4, "episode firstDigit out of range 1..4");
+    require(marker.secondDigit >= 1 && marker.secondDigit <= 3, "episode secondDigit out of range 1..3");
+    require(marker.token.size() == 5u, "episode marker token must be 5 ASCII letters");
+    for (char c : marker.token) {
+        const bool isLetter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+        require(isLetter, "episode marker token must contain ASCII letters only");
+    }
+    // PLACEHOLDER: pending PrimalPrey.exe parity for exact 5-letter token encoding per episode.
+    return marker.token + "\r\n";
+}
+
+inline std::string episodeBasename(int firstDigit, int secondDigit) {
+    require(firstDigit >= 1 && firstDigit <= 4, "episode firstDigit out of range 1..4");
+    require(secondDigit >= 1 && secondDigit <= 3, "episode secondDigit out of range 1..3");
+    return "ep" + std::to_string(firstDigit) + std::to_string(secondDigit) + ".dat";
+}
+
+// ---------------------------------------------------------------------------
+// Trophy Document Writer (trophies.txt)
+// Observed 6-line format verified in core/saves.hpp (parseTrophies).
+// ---------------------------------------------------------------------------
+
+inline std::string serializeTrophyObserved(const TrophyObserved& obs) {
+    // PLACEHOLDER: pending PrimalPrey.exe parity for exact semantics of header[0..2]
+    // and rowValues[0..8] in trophies.txt.
+    require(!obs.firstWord.empty() && !obs.secondWord.empty(),
+            "trophy row requires non-empty firstWord and secondWord");
+    std::ostringstream out;
+    out << obs.header[0] << ' ' << obs.header[1] << ' ' << obs.header[2] << "\r\n";
+    out << obs.rowPrefix << ' ' << obs.firstWord << ' ' << obs.secondWord;
+    for (std::int32_t v : obs.rowValues) {
+        out << ' ' << v;
+    }
+    out << "\r\n";
+    if (obs.subsequentLines.size() == 4u) {
+        for (const auto& line : obs.subsequentLines) {
+            out << line << "\r\n";
+        }
+    } else {
+        out << "0\r\n\r\n0\r\n\r\n";
+    }
+    return out.str();
+}
+
+// ---------------------------------------------------------------------------
+// Sandboxed Config & Profile Store
+// Manages config.cfg, profiles/<hunter>/{DinoPrefs.txt, trophies.txt, ep*.dat}
+// strictly inside the caller-supplied SandboxRoot.
+// ---------------------------------------------------------------------------
+
+struct GameConfig {
+    // Known cvars verified in _local_disasm/strings_gameplay.txt:
+    //   last_hunter      VA 0x005F4EA0
+    //   game_autoreload  VA 0x005EEBE8
+    //   cl_hud           VA 0x005EECFC
+    //   cl_ammostring    VA 0x005EED28
+    //   cl_huddepth      VA 0x005EED4C
+    //   cl_showwind      VA 0x005EEE04
+    //   cl_scopeindex    VA 0x005EEE38
+    //   cl_fov           VA 0x005EEE5C
+    SaveScript script;
+
+    std::string lastHunter() const {
+        return getLastSetValue(script, "last_hunter").value_or("");
+    }
+    void setLastHunter(std::string_view hunter) {
+        upsertSetRecord(script, "last_hunter", hunter, true);
+    }
+    std::optional<std::int32_t> hudEnabled() const {
+        return getLastSetInt(script, "cl_hud");
+    }
+    void setHudEnabled(bool enabled) {
+        upsertSetInt(script, "cl_hud", enabled ? 1 : 0, false);
+    }
+    std::optional<std::int32_t> fov() const {
+        return getLastSetInt(script, "cl_fov");
+    }
+    void setFov(std::int32_t degrees) {
+        upsertSetInt(script, "cl_fov", degrees, false);
+    }
+};
+
+class SandboxProfileStore {
+public:
+    explicit SandboxProfileStore(SandboxRoot root) : root_(std::move(root)) {
+        require(root_.valid(), "SandboxProfileStore requires a valid SandboxRoot");
+    }
+
+    const SandboxRoot& root() const noexcept { return root_; }
+
+    GameConfig loadConfig() const {
+        GameConfig cfg;
+        if (auto text = root_.readTextFileIfExists(root_.resolveChild(kConfigFileName))) {
+            cfg.script = parseSaveScript(*text);
+        }
+        return cfg;
+    }
+
+    void saveConfig(const GameConfig& cfg) const {
+        root_.writeTextFileAtomic(root_.resolveChild(kConfigFileName), serializeSaveScript(cfg.script));
+    }
+
+    std::vector<std::string> listProfiles() const {
+        const auto profilesDir = root_.resolveChild("profiles");
+        std::vector<std::string> names;
+        std::error_code ec;
+        if (!std::filesystem::exists(profilesDir, ec) || ec) {
+            return names;
+        }
+        for (const auto& entry : std::filesystem::directory_iterator(profilesDir, ec)) {
+            if (ec) break;
+            if (entry.is_directory()) {
+                names.push_back(entry.path().filename().string());
+            }
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    void createProfile(std::string_view hunterName) const {
+        SandboxRoot::validateComponent(hunterName);
+        const auto dir = root_.resolveNested({"profiles", hunterName});
+        root_.ensureDirectoryExists(dir);
+    }
+
+    bool deleteProfile(std::string_view hunterName) const {
+        SandboxRoot::validateComponent(hunterName);
+        const auto dir = root_.resolveNested({"profiles", hunterName});
+        std::error_code ec;
+        if (!std::filesystem::exists(dir, ec) || ec) {
+            return false;
+        }
+        const auto removed = std::filesystem::remove_all(dir, ec);
+        return !ec && removed > 0;
+    }
+
+    std::optional<SaveScript> loadDinoPrefs(std::string_view hunterName) const {
+        auto text = root_.readTextFileIfExists(root_.resolveNested({"profiles", hunterName, kDinoPrefsFileName}));
+        if (!text) return std::nullopt;
+        return parseSaveScript(*text);
+    }
+
+    void saveDinoPrefs(std::string_view hunterName, const SaveScript& prefs) const {
+        root_.writeTextFileAtomic(root_.resolveNested({"profiles", hunterName, kDinoPrefsFileName}),
+                                  serializeSaveScript(prefs));
+    }
+
+    std::optional<TrophyDocument> loadTrophies(std::string_view hunterName) const {
+        auto text = root_.readTextFileIfExists(root_.resolveNested({"profiles", hunterName, kTrophiesFileName}));
+        if (!text) return std::nullopt;
+        return parseTrophies(*text);
+    }
+
+    void saveTrophies(std::string_view hunterName, const TrophyObserved& trophies) const {
+        root_.writeTextFileAtomic(root_.resolveNested({"profiles", hunterName, kTrophiesFileName}),
+                                  serializeTrophyObserved(trophies));
+    }
+
+    std::optional<EpisodeMarker> loadEpisodeMarker(std::string_view hunterName, int firstDigit, int secondDigit) const {
+        const std::string base = episodeBasename(firstDigit, secondDigit);
+        auto text = root_.readTextFileIfExists(root_.resolveNested({"profiles", hunterName, base}));
+        if (!text) return std::nullopt;
+        return parseEpisodeMarker(base, *text);
+    }
+
+    void saveEpisodeMarker(std::string_view hunterName, const EpisodeMarker& marker) const {
+        const std::string base = episodeBasename(marker.firstDigit, marker.secondDigit);
+        root_.writeTextFileAtomic(root_.resolveNested({"profiles", hunterName, base}),
+                                  serializeEpisodeMarker(marker));
+    }
+
+private:
+    SandboxRoot root_;
+};
+
+} // namespace pp::profile

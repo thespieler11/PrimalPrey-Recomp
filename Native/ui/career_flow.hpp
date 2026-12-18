@@ -1,0 +1,528 @@
+#pragma once
+
+#include "core/catalog.hpp"
+#include "core/equipment.hpp"
+#include "core/hunt.hpp"
+#include "core/projectiles.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pp::ui {
+
+inline std::optional<std::int32_t> parseInt32(std::string_view s) noexcept {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.remove_suffix(1);
+    if (s.empty()) return std::nullopt;
+    std::string tmp(s);
+    char* end = nullptr;
+    const long long val = std::strtoll(tmp.c_str(), &end, 10);
+    if (end == tmp.c_str() || *end != '\0') return std::nullopt;
+    if (val < std::numeric_limits<std::int32_t>::min() ||
+        val > std::numeric_limits<std::int32_t>::max()) {
+        return std::nullopt;
+    }
+    return static_cast<std::int32_t>(val);
+}
+
+// Authentic Primal Prey 1.0.0.1 Menu & Career Flow screens.
+// Screen layout strings cited from _local_disasm/strings_gameplay.txt:
+//   MainMenu         0x005F0269  "layout s screen:mainmenu mainmenu.scr"
+//   ProfileSelect    0x005EE308  "create_hunter" / 0x005F8900 "screens.scr:createhunter"
+//   ContractSelect   0x005EE2E8  "mission_select" / 0x005F6158 "screens.scr:choosemission"
+//   LoadoutStore     (in-career gear selection backed by Projectiles.sss / Equip.sss)
+//   HuntBriefing     0x005F5EE4  "gameinfo screens.scr:missionstartdialog"
+//   Loading          0x005EE318  "loading_screen" / 0x005F5FD4 "screens.scr:loadingscreen"
+//   InHunt           (active hunt handoff state)
+//   PostHuntSummary  0x005F543C  "screens.scr:missioncompletedialog" / 0x005F1250 "windialog"
+//   TrophyRoom       0x005F5564  "session init trophy_gallery 1" / 0x005FC524 "STrophyRoom::STrophyRoom"
+//   Dinopedia        0x005EE348  "dinopedia_screen" / 0x005FC6C4 "screens.scr:dinopedia"
+//   Credits          0x005EE338  "credit_screen" / 0x005F04D4 "screens.scr:credits"
+enum class ScreenId : std::uint8_t {
+    MainMenu = 0u,
+    ProfileSelect,
+    ContractSelect,
+    LoadoutStore,
+    HuntBriefing,
+    Loading,
+    InHunt,
+    PostHuntSummary,
+    TrophyRoom,
+    Dinopedia,
+    Credits,
+};
+
+inline std::string_view screenName(ScreenId id) noexcept {
+    switch (id) {
+        case ScreenId::MainMenu: return "mainmenu";
+        case ScreenId::ProfileSelect: return "create_hunter";
+        case ScreenId::ContractSelect: return "mission_select";
+        case ScreenId::LoadoutStore: return "loadout_store";
+        case ScreenId::HuntBriefing: return "missionstartdialog";
+        case ScreenId::Loading: return "loading_screen";
+        case ScreenId::InHunt: return "in_hunt";
+        case ScreenId::PostHuntSummary: return "missioncompletedialog";
+        case ScreenId::TrophyRoom: return "trophy_gallery";
+        case ScreenId::Dinopedia: return "dinopedia_screen";
+        case ScreenId::Credits: return "credit_screen";
+    }
+    return "unknown";
+}
+
+struct EpisodeRank {
+    int baseEpisode = 1; // 1..4
+    int subEpisode = 1;  // 1..3
+
+    bool meets(int reqBase, int reqSub) const noexcept {
+        if (baseEpisode != reqBase) return baseEpisode > reqBase;
+        return subEpisode >= reqSub;
+    }
+};
+
+struct StoreItem {
+    enum class Kind : std::uint8_t { Weapon = 0u, Equipment = 1u };
+
+    Kind kind = Kind::Weapon;
+    std::string id;          // SSS object id (e.g. "TrankProj", "CoverScent")
+    std::string displayName; // SSS "name"
+    std::string description; // SSS "desc"
+    std::int64_t price = 0;
+    std::int64_t uiRangeBar = 0;
+    std::int64_t uiStunBar = 0;
+    std::int64_t uiAmmoBar = 0;
+    int baseEpisode = 0;
+    int subEpisode = 0;
+    std::string ssmSource;
+    std::string ssmName;
+};
+
+struct ContractEntry {
+    std::string objectName;
+    std::string displayName;
+    std::string description;
+    std::string dinoDesc;
+    std::string mapName;
+    std::string timeOfDay;
+    std::int32_t winWeight = 0;
+    std::int32_t winTime = 0;
+    std::int32_t rewardCredits = 0;
+    bool isRandom = false;
+    bool isTrophyHunt = false;
+    int triggerCount = 0;
+    int requiredBaseEpisode = 1;
+    int requiredSubEpisode = 1;
+};
+
+struct CareerCatalog {
+    std::vector<ContractEntry> contracts;
+    std::vector<StoreItem> weapons;
+    std::vector<StoreItem> equipment;
+    std::size_t catalogRecordCount = 0; // Optional Dino.cat record count for verification.
+
+    const ContractEntry* findContract(std::string_view objectName) const noexcept {
+        for (const auto& c : contracts) {
+            if (detail::hunt::iequalsAscii(c.objectName, objectName)) return &c;
+        }
+        return nullptr;
+    }
+
+    const StoreItem* findWeapon(std::string_view id) const noexcept {
+        for (const auto& w : weapons) {
+            if (detail::hunt::iequalsAscii(w.id, id)) return &w;
+        }
+        return nullptr;
+    }
+
+    const StoreItem* findEquipment(std::string_view id) const noexcept {
+        for (const auto& e : equipment) {
+            if (detail::hunt::iequalsAscii(e.id, id)) return &e;
+        }
+        return nullptr;
+    }
+
+    static CareerCatalog build(const MissionScript& missions,
+                               const ProjectileScript& projectiles,
+                               const EquipmentScript& equip,
+                               const Catalog* dinoCatalog = nullptr) {
+        CareerCatalog cat;
+        if (dinoCatalog != nullptr) {
+            cat.catalogRecordCount = dinoCatalog->records.size();
+        }
+
+        for (const auto& m : missions.missions) {
+            // Skip abstract template "Mission" object.
+            if (detail::hunt::iequalsAscii(m.objectName, "Mission")) {
+                continue;
+            }
+            ContractEntry entry;
+            entry.objectName = m.objectName;
+            entry.displayName = m.displayName.empty() ? m.objectName : m.displayName;
+            entry.mapName = m.mapName;
+            entry.isRandom = m.isRandom;
+            entry.isTrophyHunt = m.isTrophyHunt;
+            entry.triggerCount = static_cast<int>(m.triggers.size());
+
+            if (auto it = m.resolvedFields.find("desc"); it != m.resolvedFields.end()) {
+                entry.description = it->second;
+            }
+            if (auto it = m.resolvedFields.find("dinodesc"); it != m.resolvedFields.end()) {
+                entry.dinoDesc = it->second;
+            }
+            if (auto it = m.resolvedFields.find("timeofday"); it != m.resolvedFields.end()) {
+                entry.timeOfDay = it->second;
+            }
+            if (auto it = m.resolvedFields.find("winweight"); it != m.resolvedFields.end()) {
+                if (auto v = parseInt32(it->second)) entry.winWeight = *v;
+            }
+            if (auto it = m.resolvedFields.find("wintime"); it != m.resolvedFields.end()) {
+                if (auto v = parseInt32(it->second)) entry.winTime = *v;
+            }
+
+            std::int32_t paySum = 0;
+            for (const auto& trig : m.triggers) {
+                paySum += trig.pay;
+            }
+            entry.rewardCredits = paySum;
+
+            // Derive episode/sub-episode from MissionXY naming (e.g. Mission11 -> ep 1, sub 1).
+            if (m.objectName.size() >= 9 &&
+                detail::hunt::iequalsAscii(std::string_view(m.objectName).substr(0, 7), "Mission")) {
+                const char c1 = m.objectName[7];
+                const char c2 = m.objectName[8];
+                if (c1 >= '1' && c1 <= '4') entry.requiredBaseEpisode = c1 - '0';
+                if (c2 >= '1' && c2 <= '3') entry.requiredSubEpisode = c2 - '0';
+            }
+
+            cat.contracts.push_back(std::move(entry));
+        }
+
+        for (const auto& p : projectiles.projectiles) {
+            if (!p.ui.hasUiMetadata) {
+                continue;
+            }
+            StoreItem item;
+            item.kind = StoreItem::Kind::Weapon;
+            item.id = p.id;
+            item.displayName = p.ui.displayName;
+            item.description = p.ui.description;
+            item.price = p.ui.price;
+            item.uiRangeBar = p.ui.uiRangeBar;
+            item.uiStunBar = p.ui.uiStunBar;
+            item.uiAmmoBar = p.ui.uiAmmoBar;
+            item.baseEpisode = static_cast<int>(p.ui.baseEpisode);
+            item.subEpisode = static_cast<int>(p.ui.subEpisode);
+            item.ssmSource = p.ui.ssmSource;
+            item.ssmName = p.ui.ssmName;
+            cat.weapons.push_back(std::move(item));
+        }
+
+        for (const auto& e : equip.items) {
+            StoreItem item;
+            item.kind = StoreItem::Kind::Equipment;
+            item.id = e.id;
+            item.displayName = e.ui.displayName.empty() ? e.id : e.ui.displayName;
+            item.description = e.ui.description;
+            item.price = e.ui.price;
+            item.uiRangeBar = e.ui.uiRangeBar;
+            item.uiStunBar = e.ui.uiStunBar;
+            item.uiAmmoBar = e.ui.uiAmmoBar;
+            item.baseEpisode = static_cast<int>(e.ui.baseEpisode);
+            item.subEpisode = static_cast<int>(e.ui.subEpisode);
+            item.ssmSource = e.ui.ssmSource;
+            item.ssmName = e.ui.ssmName;
+            cat.equipment.push_back(std::move(item));
+        }
+
+        return cat;
+    }
+};
+
+struct TrophyRecord {
+    std::string species;
+    std::string sex;       // "male" / "female" / "unknown"
+    std::int32_t weight = 0;
+    std::string mapName;
+    std::string missionName;
+};
+
+struct HunterProfileState {
+    std::string name;
+    // PLACEHOLDER: pending PrimalPrey.exe parity for exact starting credits value.
+    std::int64_t credits = 1000;
+    std::int64_t totalEarned = 0; // "Total money earned to date: $" VA 0x005EE714
+    EpisodeRank unlockedEpisode{};
+    std::set<std::string> ownedWeapons;
+    std::set<std::string> ownedEquipment;
+    std::string equippedWeaponId;
+    std::set<std::string> equippedEquipmentIds;
+    std::set<std::string> completedMissions;
+    std::vector<TrophyRecord> trophies;
+};
+
+struct HuntBriefingData {
+    std::string hunterName;
+    std::string contractObjectName;
+    std::string contractDisplayName;
+    std::string description;
+    std::string dinoDesc;
+    std::string mapName;
+    std::string timeOfDay;
+    std::int32_t rewardCredits = 0;
+    std::int32_t winTimeSeconds = 0;
+    std::string equippedWeaponId;
+    std::vector<std::string> equippedEquipmentIds;
+};
+
+struct PostHuntOutcome {
+    bool succeeded = false;
+    std::string missionObjectName;
+    std::int32_t prizeMoney = 0; // "Prize money: " VA 0x005EE974
+    std::int32_t elapsedSeconds = 0;
+    std::string notes;
+    std::optional<TrophyRecord> trophy;
+};
+
+struct TransitionResult {
+    bool ok = false;
+    std::string error;
+
+    static TransitionResult success() { return {true, {}}; }
+    static TransitionResult fail(std::string msg) { return {false, std::move(msg)}; }
+};
+
+class CareerFlow {
+public:
+    CareerFlow() = default;
+
+    ScreenId currentScreen() const noexcept { return screen_; }
+    const std::optional<HunterProfileState>& activeProfile() const noexcept { return activeProfile_; }
+    std::optional<HunterProfileState>& activeProfile() noexcept { return activeProfile_; }
+    const std::optional<ContractEntry>& selectedContract() const noexcept { return selectedContract_; }
+    const std::optional<HuntBriefingData>& currentBriefing() const noexcept { return briefing_; }
+    const std::optional<PostHuntOutcome>& lastOutcome() const noexcept { return lastOutcome_; }
+
+    TransitionResult transitionTo(ScreenId target) {
+        if (target == screen_) {
+            return TransitionResult::success();
+        }
+        if (!isTransitionAllowed(screen_, target)) {
+            return TransitionResult::fail(
+                "transition not allowed from " + std::string(screenName(screen_)) +
+                " to " + std::string(screenName(target)));
+        }
+        if ((target == ScreenId::ContractSelect || target == ScreenId::LoadoutStore ||
+             target == ScreenId::TrophyRoom) &&
+            !activeProfile_.has_value()) {
+            return TransitionResult::fail("active hunter profile required");
+        }
+        if (target == ScreenId::HuntBriefing && !selectedContract_.has_value()) {
+            return TransitionResult::fail("selected contract required for hunt briefing");
+        }
+        if (target == ScreenId::Loading && !briefing_.has_value()) {
+            return TransitionResult::fail("hunt briefing required before loading");
+        }
+        if (target == ScreenId::PostHuntSummary && !lastOutcome_.has_value()) {
+            return TransitionResult::fail("post-hunt outcome required for summary");
+        }
+        screen_ = target;
+        return TransitionResult::success();
+    }
+
+    TransitionResult selectProfile(HunterProfileState profile) {
+        if (profile.name.empty()) {
+            return TransitionResult::fail("hunter name must not be empty");
+        }
+        activeProfile_ = std::move(profile);
+        selectedContract_.reset();
+        briefing_.reset();
+        return TransitionResult::success();
+    }
+
+    void clearProfile() {
+        activeProfile_.reset();
+        selectedContract_.reset();
+        briefing_.reset();
+        lastOutcome_.reset();
+        screen_ = ScreenId::MainMenu;
+    }
+
+    TransitionResult selectContract(const CareerCatalog& catalog, std::string_view contractObjectName) {
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        const ContractEntry* entry = catalog.findContract(contractObjectName);
+        if (!entry) {
+            return TransitionResult::fail("contract not found: " + std::string(contractObjectName));
+        }
+        selectedContract_ = *entry;
+        return TransitionResult::success();
+    }
+
+    TransitionResult purchaseItem(const CareerCatalog& catalog, StoreItem::Kind kind, std::string_view itemId) {
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        const StoreItem* item = (kind == StoreItem::Kind::Weapon)
+                                    ? catalog.findWeapon(itemId)
+                                    : catalog.findEquipment(itemId);
+        if (!item) {
+            return TransitionResult::fail("store item not found: " + std::string(itemId));
+        }
+        auto& owned = (kind == StoreItem::Kind::Weapon)
+                          ? activeProfile_->ownedWeapons
+                          : activeProfile_->ownedEquipment;
+        if (owned.count(item->id) > 0) {
+            return TransitionResult::success(); // already owned
+        }
+        if (!activeProfile_->unlockedEpisode.meets(item->baseEpisode, item->subEpisode)) {
+            return TransitionResult::fail("episode requirement not met for " + item->id);
+        }
+        if (activeProfile_->credits < item->price) {
+            return TransitionResult::fail(
+                "insufficient credits: " + item->id + " will cost " +
+                std::to_string(item->price) + " Credits.");
+        }
+        activeProfile_->credits -= item->price;
+        owned.insert(item->id);
+        return TransitionResult::success();
+    }
+
+    TransitionResult equipWeapon(std::string_view weaponId) {
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        if (activeProfile_->ownedWeapons.count(std::string(weaponId)) == 0) {
+            return TransitionResult::fail("weapon not owned: " + std::string(weaponId));
+        }
+        activeProfile_->equippedWeaponId = std::string(weaponId);
+        return TransitionResult::success();
+    }
+
+    TransitionResult equipEquipment(std::string_view equipmentId, bool equipped) {
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        const std::string key(equipmentId);
+        if (equipped) {
+            if (activeProfile_->ownedEquipment.count(key) == 0) {
+                return TransitionResult::fail("equipment not owned: " + key);
+            }
+            activeProfile_->equippedEquipmentIds.insert(key);
+        } else {
+            activeProfile_->equippedEquipmentIds.erase(key);
+        }
+        return TransitionResult::success();
+    }
+
+    TransitionResult enterHuntBriefing() {
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        if (!selectedContract_.has_value()) {
+            return TransitionResult::fail("no contract selected");
+        }
+        HuntBriefingData b;
+        b.hunterName = activeProfile_->name;
+        b.contractObjectName = selectedContract_->objectName;
+        b.contractDisplayName = selectedContract_->displayName;
+        b.description = selectedContract_->description;
+        b.dinoDesc = selectedContract_->dinoDesc;
+        b.mapName = selectedContract_->mapName;
+        b.timeOfDay = selectedContract_->timeOfDay;
+        b.rewardCredits = selectedContract_->rewardCredits;
+        b.winTimeSeconds = selectedContract_->winTime;
+        b.equippedWeaponId = activeProfile_->equippedWeaponId;
+        b.equippedEquipmentIds.assign(activeProfile_->equippedEquipmentIds.begin(),
+                                      activeProfile_->equippedEquipmentIds.end());
+        briefing_ = std::move(b);
+        return transitionTo(ScreenId::HuntBriefing);
+    }
+
+    TransitionResult finishHunt(PostHuntOutcome outcome) {
+        if (screen_ != ScreenId::InHunt) {
+            return TransitionResult::fail("cannot finish hunt when not in active hunt");
+        }
+        if (!activeProfile_.has_value()) {
+            return TransitionResult::fail("no active hunter profile");
+        }
+        if (outcome.succeeded) {
+            if (outcome.prizeMoney > 0) {
+                activeProfile_->credits += outcome.prizeMoney;
+                activeProfile_->totalEarned += outcome.prizeMoney;
+            }
+            if (!outcome.missionObjectName.empty()) {
+                activeProfile_->completedMissions.insert(outcome.missionObjectName);
+            }
+        }
+        if (outcome.trophy.has_value()) {
+            activeProfile_->trophies.push_back(*outcome.trophy);
+        }
+        lastOutcome_ = std::move(outcome);
+        return transitionTo(ScreenId::PostHuntSummary);
+    }
+
+private:
+    static bool isTransitionAllowed(ScreenId from, ScreenId to) noexcept {
+        switch (from) {
+            case ScreenId::MainMenu:
+                return to == ScreenId::ProfileSelect ||
+                       to == ScreenId::ContractSelect ||
+                       to == ScreenId::TrophyRoom ||
+                       to == ScreenId::Dinopedia ||
+                       to == ScreenId::Credits;
+            case ScreenId::ProfileSelect:
+                return to == ScreenId::MainMenu ||
+                       to == ScreenId::ContractSelect;
+            case ScreenId::ContractSelect:
+                return to == ScreenId::MainMenu ||
+                       to == ScreenId::ProfileSelect ||
+                       to == ScreenId::LoadoutStore ||
+                       to == ScreenId::HuntBriefing ||
+                       to == ScreenId::TrophyRoom;
+            case ScreenId::LoadoutStore:
+                return to == ScreenId::ContractSelect ||
+                       to == ScreenId::HuntBriefing ||
+                       to == ScreenId::MainMenu;
+            case ScreenId::HuntBriefing:
+                return to == ScreenId::ContractSelect ||
+                       to == ScreenId::LoadoutStore ||
+                       to == ScreenId::Loading;
+            case ScreenId::Loading:
+                return to == ScreenId::InHunt ||
+                       to == ScreenId::ContractSelect;
+            case ScreenId::InHunt:
+                return to == ScreenId::PostHuntSummary ||
+                       to == ScreenId::MainMenu;
+            case ScreenId::PostHuntSummary:
+                return to == ScreenId::TrophyRoom ||
+                       to == ScreenId::ContractSelect ||
+                       to == ScreenId::MainMenu;
+            case ScreenId::TrophyRoom:
+                return to == ScreenId::MainMenu ||
+                       to == ScreenId::ContractSelect ||
+                       to == ScreenId::Dinopedia;
+            case ScreenId::Dinopedia:
+                return to == ScreenId::MainMenu ||
+                       to == ScreenId::TrophyRoom;
+            case ScreenId::Credits:
+                return to == ScreenId::MainMenu;
+        }
+        return false;
+    }
+
+    ScreenId screen_ = ScreenId::MainMenu;
+    std::optional<HunterProfileState> activeProfile_;
+    std::optional<ContractEntry> selectedContract_;
+    std::optional<HuntBriefingData> briefing_;
+    std::optional<PostHuntOutcome> lastOutcome_;
+};
+
+} // namespace pp::ui
