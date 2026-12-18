@@ -1673,6 +1673,90 @@ object FoamProj:Projectile
         FR_REQUIRE_NEAR(hit2->agent.vitals.health, 140.0, 1e-5);
     }
 
+    // 14. Dinosaurs.sss MaxScentRange wiring and downwind/upwind/calm/crosswind scent perception.
+    {
+        pp::HuntDinosaurSpawn sp{};
+        sp.species = pp::DinosaurSpecies::Utahraptor;
+        sp.sex = pp::DinosaurSex::Male;
+        sp.randFactor = 0.5f;
+        pp::DinosaurSpec spec{};
+        spec.maxScentRange = pp::parseDinosaurStatRange("00440:00460:00440:00460:00440:00460:00440:00460");
+        const pp::WildlifeSpeciesTuning tuned = pp::makeDefaultSpeciesTuning(sp, &spec, nullptr, 12);
+        FR_REQUIRE_NEAR(tuned.scentRange, 450.0, 1e-4);
+
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = {0.0f, 1.0f, 0.0f};
+            return g;
+        };
+
+        pp::WildlifeSpeciesTuning st{};
+        st.sightRange = 10.0f;
+        st.hearingRange = 10.0f;
+        st.scentRange = 450.0f;
+        st.scentAwarenessRate = 0.45f;
+
+        pp::WildlifePlayerStimulus stim{};
+        stim.present = true;
+        stim.position = {0.0f, 1.0f, 0.0f};
+        stim.scentLevel = 1.0f;
+        stim.lineOfSightBlocked = true;
+
+        pp::WildlifeMissionTuning windMission{};
+        windMission.windDirection = {0.0f, 0.0f, 1.0f}; // Blowing toward +Z
+        windMission.windStrength = 1.0f;
+        windMission.scentRangeScale = 1.0f;
+
+        // Downwind at z=+90m -> detected (signal = 1 - 90/450 = 0.8 -> awareness gain > 0).
+        auto downwind = pp::makeWildlifeAgent(301u, {0.0f, 0.0f, 90.0f}, 0.0f, 1u, st, windMission);
+        const auto dwRes = pp::stepWildlifeAgent(downwind, stim, 0.1f, st, windMission, flatGround);
+        FR_REQUIRE(dwRes.smelledPlayer);
+        FR_REQUIRE(!dwRes.sawPlayer && !dwRes.heardPlayer);
+        FR_REQUIRE_NEAR(dwRes.scentSignal, 0.8, 1e-3);
+        FR_REQUIRE(downwind.awareness > 0.0f);
+        FR_REQUIRE(downwind.hasLastStimulus);
+
+        // Upwind at z=-90m -> not detected.
+        auto upwind = pp::makeWildlifeAgent(302u, {0.0f, 0.0f, -90.0f}, 0.0f, 2u, st, windMission);
+        const auto uwRes = pp::stepWildlifeAgent(upwind, stim, 0.1f, st, windMission, flatGround);
+        FR_REQUIRE(!uwRes.smelledPlayer);
+        FR_REQUIRE_NEAR(uwRes.scentSignal, 0.0, 1e-6);
+
+        // Crosswind at x=+90m, z=0 -> not detected.
+        auto crosswind = pp::makeWildlifeAgent(303u, {90.0f, 0.0f, 0.0f}, 0.0f, 3u, st, windMission);
+        const auto cwRes = pp::stepWildlifeAgent(crosswind, stim, 0.1f, st, windMission, flatGround);
+        FR_REQUIRE(!cwRes.smelledPlayer);
+        FR_REQUIRE_NEAR(cwRes.scentSignal, 0.0, 1e-6);
+
+        // Out of downwind range at z=+460m -> not detected.
+        auto farDownwind = pp::makeWildlifeAgent(304u, {0.0f, 0.0f, 460.0f}, 0.0f, 4u, st, windMission);
+        const auto farRes = pp::stepWildlifeAgent(farDownwind, stim, 0.1f, st, windMission, flatGround);
+        FR_REQUIRE(!farRes.smelledPlayer);
+        FR_REQUIRE_NEAR(farRes.scentSignal, 0.0, 1e-6);
+
+        // Calm wind -> not detected even at z=+90m.
+        pp::WildlifeMissionTuning calmMission = windMission;
+        calmMission.windDirection = {0.0f, 0.0f, 0.0f};
+        auto calmAgent = pp::makeWildlifeAgent(305u, {0.0f, 0.0f, 90.0f}, 0.0f, 5u, st, calmMission);
+        const auto calmRes = pp::stepWildlifeAgent(calmAgent, stim, 0.1f, st, calmMission, flatGround);
+        FR_REQUIRE(!calmRes.smelledPlayer);
+        FR_REQUIRE_NEAR(calmRes.scentSignal, 0.0, 1e-6);
+
+        // Scaled scentLevel (0.5 -> eff range 225m): z=+250m misses, z=+90m hits with signal 0.6.
+        pp::WildlifePlayerStimulus halfScent = stim;
+        halfScent.scentLevel = 0.5f;
+        auto halfNear = pp::makeWildlifeAgent(306u, {0.0f, 0.0f, 90.0f}, 0.0f, 6u, st, windMission);
+        const auto hnRes = pp::stepWildlifeAgent(halfNear, halfScent, 0.1f, st, windMission, flatGround);
+        FR_REQUIRE(hnRes.smelledPlayer);
+        FR_REQUIRE_NEAR(hnRes.scentSignal, 1.0 - (90.0 / 225.0), 1e-3);
+        auto halfFar = pp::makeWildlifeAgent(307u, {0.0f, 0.0f, 250.0f}, 0.0f, 7u, st, windMission);
+        const auto hfRes = pp::stepWildlifeAgent(halfFar, halfScent, 0.1f, st, windMission, flatGround);
+        FR_REQUIRE(!hfRes.smelledPlayer);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

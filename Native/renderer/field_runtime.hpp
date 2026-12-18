@@ -829,6 +829,10 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
             const float interpHear = spec->maxHearingRange.interpolate(clampedHour, spawn.sex, rf);
             if (std::isfinite(interpHear) && interpHear > 0.0f) t.hearingRange = interpHear;
         }
+        if (spec->maxScentRange.valid) {
+            const float interpScent = spec->maxScentRange.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpScent) && interpScent > 0.0f) t.scentRange = interpScent;
+        }
     }
     t.maxSlopeRadians = policy.maxSlopeRadians;
     t.maxWaterDepth = policy.maxWaterDepth;

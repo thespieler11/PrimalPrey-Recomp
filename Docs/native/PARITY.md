@@ -1,5 +1,16 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Dinosaurs.sss` `MaxScentRange` & wind-carried scent perception)
+- **Wired:**
+  - `Native/core/wildlife.hpp`: added `WildlifeSpeciesTuning::scentRange` (default `0.0f` until populated) and `scentAwarenessRate` (`0.45f`, placeholder pending `PrimalPrey.exe`), `WildlifeMissionTuning::scentRangeScale` (`1.0f`), `windDirection` (`{0, 0, 0}`, calm disables wind-carried scent), and `windStrength` (`1.0f`), `WildlifePlayerStimulus::scentLevel` (`1.0f`), and `WildlifeStepResult::smelledPlayer` / `scentSignal`. `stepWildlifeAgent` detects players strictly downwind (`dot(unitWindDir, dirFromPlayerToDino) > 0`) within `scentRange * scentRangeScale * scentLevel * windStrength * alignment`, updates `lastStimulusPosition` when not seen/heard, and contributes `scentSignal * scentAwarenessRate * gainScale * dt` to `awareness`.
+  - `Native/renderer/field_runtime.hpp`: `makeDefaultSpeciesTuning` wires `DinosaurSpec::maxScentRange` (interpolated day/night, female/male, `randFactor`) into `WildlifeSpeciesTuning::scentRange`.
+- **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`):**
+  - `Dinosaur` base (lines `114`–`115`): `MinScentRange "00430:00450:00430:00450:00430:00450:00430:00450"`, `MaxScentRange "00440:00460:00440:00460:00440:00460:00440:00460"`.
+  - `TRex` (lines `942`–`943`): species override is commented out (`// set MinScentRange "00230:00250:..."`), so all species inherit the `Dinosaur` base values.
+  - `H:\PP-scratch\native\verify-1215\corpus\scripts\weather.sss`: confirmed no wind fields exist in `Weather`, `WeatherElementRain`, or `WeatherElementSnow` (wind direction/strength default to calm `{0, 0, 0}` until mission/exe wind source is wired).
+- **Tests:** `Native/tests/field_runtime_tests.cpp` (`field_runtime_synthetic` block 14: `MaxScentRange` interpolation `450.0f`, downwind hit & awareness gain, upwind/crosswind/calm/out-of-range miss, and `scentLevel = 0.5f` range scaling).
+- **Still pending:** `PrimalPrey.exe` wind generator, scent falloff curve & `scentAwarenessRate` (`original-1.0.0.1.bin` read access denied in sandbox), `DmgNonKZ`/`DmgKZ`/`DmgHead` hitbox zones, `Stun`/`Foam`/`Shrink` status effects, AI emotion/reaction FSM, and player `maxHealth`/physics/camera & weapon fire rate/magazine/reload/zoom.
+
 ## 2026-12-18 (Multi-pellet spread fan-out, ballistic arc & `Projectiles.sss` runtime binding)
 - **Wired:**
   - `Native/core/shot_trace.hpp`: added `BallisticParams`, `isActiveBallistic`, `sampleBallisticPosition`, `ballisticFlightTimeForDistance`, and `traceBallisticShotWithWorld` (linear deceleration `v(t) = max(0, v0 - decel * t)`, vertical gravity drop `0.5 * dropAcceleration * t^2`, optional wind drift `0.5 * drift * windAcceleration * t^2`, piecewise-linear swept segments with world occlusion cap, fallback to straight-line `traceShotWithWorld` when inactive).

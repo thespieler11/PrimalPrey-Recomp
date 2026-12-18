@@ -86,8 +86,10 @@ struct WildlifeSpeciesTuning {
     float sightRange = 28.0f;
     float sightFovRadians = 2.0943951f; // 120 deg
     float hearingRange = 20.0f;
+    float scentRange = 0.0f;           // Dinosaurs.sss MaxScentRange (0 disables until populated)
     float sightAwarenessRate = 1.2f;
     float hearingAwarenessRate = 0.9f;
+    float scentAwarenessRate = 0.45f;  // PLACEHOLDER: pending PrimalPrey.exe parity
     float impulseAwarenessGain = 0.85f;
     float awarenessDecayPerSecond = 0.25f;
     float calmThreshold = 0.15f;
@@ -118,6 +120,9 @@ struct WildlifeMissionTuning {
     float speedScale = 1.0f;
     float sightRangeScale = 1.0f;
     float hearingRangeScale = 1.0f;
+    float scentRangeScale = 1.0f;
+    Point windDirection{0.0f, 0.0f, 0.0f}; // Horizontal (X, Z) direction wind blows TOWARD; zero = calm
+    float windStrength = 1.0f;             // Multiplier on downwind scent carry (>= 0)
     float visibilityScale = 1.0f;
     float noiseScale = 1.0f;
     float awarenessGainScale = 1.0f;
@@ -138,6 +143,7 @@ struct WildlifePlayerStimulus {
     Point velocity{0.0f, 0.0f, 0.0f};
     float noiseLevel = 0.0f;
     float visibility = 1.0f;
+    float scentLevel = 1.0f;
     bool lineOfSightBlocked = false;
     bool emittedLoudImpulse = false;
     Point impulsePosition{0.0f, 0.0f, 0.0f};
@@ -176,6 +182,7 @@ struct WildlifeStepResult {
     bool sawPlayer = false;
     bool heardPlayer = false;
     bool heardImpulse = false;
+    bool smelledPlayer = false;
     bool chargeContact = false;
     bool wokeFromSleep = false;
     bool fellAsleep = false;
@@ -184,6 +191,7 @@ struct WildlifeStepResult {
     float horizontalDistance = 0.0f;
     float sightSignal = 0.0f;
     float noiseSignal = 0.0f;
+    float scentSignal = 0.0f;
 };
 
 struct WildlifeShotImpact {
@@ -820,9 +828,10 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         }
     }
 
-    // 3. Player visibility, continuous noise, and transient loud impulse perception.
+    // 3. Player visibility, continuous noise, wind-carried scent, and transient loud impulse perception.
     double sightSignal = 0.0;
     double noiseSignal = 0.0;
+    double scentSignal = 0.0;
     double impulseSignal = 0.0;
     Point perceivedPos = agent.lastStimulusPosition;
     bool perceivedAny = false;
@@ -867,6 +876,35 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
             if (!result.sawPlayer) perceivedPos = stimulus.position;
             perceivedAny = true;
         }
+
+        // Downwind scent detection (windDirection points in the direction wind blows TOWARD).
+        // Zero windDirection disables wind-carried scent so calm/unconfigured missions do not
+        // detect players globally from Dinosaurs.sss MaxScentRange (~450m).
+        const double windBase =
+            dw::sanitizeNonNegativeD(species.scentRange) *
+            dw::sanitizeNonNegativeD(mission.scentRangeScale) *
+            dw::sanitizeNonNegativeD(stimulus.scentLevel) *
+            dw::sanitizeNonNegativeD(mission.windStrength);
+        const double wx = dw::sanitizeFiniteD(static_cast<double>(mission.windDirection.x));
+        const double wz = dw::sanitizeFiniteD(static_cast<double>(mission.windDirection.z));
+        const double windLen = std::hypot(wx, wz);
+        if (windBase > 0.0 && windLen > 1.0e-6) {
+            const double fromPlayerX = static_cast<double>(agent.position.x) - static_cast<double>(stimulus.position.x);
+            const double fromPlayerZ = static_cast<double>(agent.position.z) - static_cast<double>(stimulus.position.z);
+            const double toDinoLen = std::hypot(fromPlayerX, fromPlayerZ);
+            if (toDinoLen > 1.0e-6) {
+                const double alignment = ((wx / windLen) * fromPlayerX + (wz / windLen) * fromPlayerZ) / toDinoLen;
+                if (alignment > 0.0) {
+                    const double effScentRange = windBase * alignment;
+                    if (distPlayer < effScentRange) {
+                        scentSignal = 1.0 - (distPlayer / effScentRange);
+                        result.smelledPlayer = true;
+                        if (!result.sawPlayer && !result.heardPlayer) perceivedPos = stimulus.position;
+                        perceivedAny = true;
+                    }
+                }
+            }
+        }
     }
 
     if (stimulus.emittedLoudImpulse && dw::isFinitePoint(stimulus.impulsePosition)) {
@@ -882,6 +920,7 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
 
     result.sightSignal = dw::safeNarrowF(sightSignal);
     result.noiseSignal = dw::safeNarrowF(noiseSignal > impulseSignal ? noiseSignal : impulseSignal);
+    result.scentSignal = dw::safeNarrowF(scentSignal);
 
     double awarenessD = static_cast<double>(agent.awareness);
     const double gainScale = dw::sanitizeNonNegativeD(mission.awarenessGainScale);
@@ -892,7 +931,8 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
         agent.lastStimulusPosition = dw::sanitizePoint(perceivedPos);
         agent.hasLastStimulus = true;
         const double rate = (sightSignal * dw::sanitizeNonNegativeD(species.sightAwarenessRate) +
-                             noiseSignal * dw::sanitizeNonNegativeD(species.hearingAwarenessRate)) *
+                             noiseSignal * dw::sanitizeNonNegativeD(species.hearingAwarenessRate) +
+                             scentSignal * dw::sanitizeNonNegativeD(species.scentAwarenessRate)) *
                             gainScale;
         awarenessD += rate * dt;
     } else if (dt > 0.0) {
