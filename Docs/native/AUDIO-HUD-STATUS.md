@@ -985,3 +985,25 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2322` (`Run-AudioHud.ps1 -Action build -Num 2322`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.15s` (`Exit=0`). (Earlier build `2320` passed in `5.13s`; test `2321` caught a test fixture stem mismatch `env_wind` vs `wind_loop` and `mapsoundclear` clearing `camp_wind`, fixed in `2322`.)
 - Filtered CTest `2323` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.25 sec`: `audio_hud_synthetic` 0.05s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2324` (no filter, 82 tests): `82/82` passed (`100%`, `19.80 sec`, `Exit=0`).
+
+## Implemented (Turn 51)
+
+### Audio (`Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added `PrimalPrey.exe` `strings_gameplay.txt` constants:
+  - `kMsgStoppingSoundPrefix = "Stopping sound "` (VA `0x005FBE78`, `"%d"`).
+  - `kMsgStopNotFoundPrefix = "[SSound::Stop] : Couldn't find buffer "` (VA `0x005FBE8C`, `"%d"`).
+  - `kMsgSoundsPlayedPrefix = "Sounds played "` (VA `0x005FBF40`, `"%d"`).
+  - `kMsgCreate3DBufferSwFallback = "[SSound::Create3DBuffer] : Hardware buffer failed - Creating in software..."` (VA `0x005FBF8C`).
+  - `kMsgPlayingQueuedHeaderPrefix = "------Playing "` (VA `0x005FC0BC`, `"%d Qued sounds ---------"`).
+  - `kMsgGetActualPathNoWavPrefix = "[SDinoSound::_GetActualPath] Sound file load ("` (VA `0x005FBD8C`, `"%s) failed [no wav found]"`).
+- Added `SoundRuntimeStats::playedManualCues` and `SoundRuntimeStats::totalPlayedSounds()`.
+- Added `SoundRuntime::stopSoundById()`, `SoundRuntime::playCueById()`, and `SoundRuntime::formatQueuedSounds()`.
+- Routed `stopsound <id>`, `sound stop <id>`, `playsound <cueOrStem> [x y z] [gain] [loop]`, `sound play <cueOrStem> [x y z] [gain] [loop]`, `sound queued`, and `sound stats` through `SoundRuntime::executeConsoleCommand()`.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testSoundRuntimeConsoleAndToggles()` to verify `playCueById()` (missing stem `_GetActualPath` failure, 3D-disabled diagnostic, sound-disabled failure), `stopSoundById()` (active voice stop, missing handle error, sound-disabled failure), `formatQueuedSounds()` header matching `0x005FC0BC`, and console commands `sound queued`, `sound stats`, `stopsound <id>`, `sound stop <id>`, `playsound`, and `sound play`.
+
+## Verification (Turn 51)
+- Build `2330` (`Run-AudioHud.ps1 -Action build -Num 2330`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `5.05s` (`Exit=0`).
+- Filtered CTest `2331` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_wasapi_smoke` 0.02s, `audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.21s).
+- Full CTest `2332` (no filter, 82 tests): `82/82` passed (`100%`, `20.61 sec`, `Exit=0`).

@@ -47,9 +47,18 @@ inline constexpr std::string_view kMsgRegisterSoundFailedPrefix =
     "[SSound::RegisterSound(LPCSTR, LPCSTR)] Failed to load sound [ ";                // 0x005FBCF0 ("%s:%s ]")
 inline constexpr std::string_view kMsgStopDisabled = "[SSound::Stop] : Sound is disabled."; // 0x005FBE28
 inline constexpr std::string_view kMsgStopNoSounds = "[SSound::Stop] : No sounds playing."; // 0x005FBE50
+inline constexpr std::string_view kMsgStoppingSoundPrefix = "Stopping sound ";              // 0x005FBE78 ("%d")
+inline constexpr std::string_view kMsgStopNotFoundPrefix =
+    "[SSound::Stop] : Couldn't find buffer ";                                               // 0x005FBE8C ("%d")
 inline constexpr std::string_view kMsgPlayDisabled = "[SSound::Play] : Sound is disabled."; // 0x005FBF18
+inline constexpr std::string_view kMsgSoundsPlayedPrefix = "Sounds played ";                // 0x005FBF40 ("%d")
 inline constexpr std::string_view kMsgListener3DDisabled =
     "[SSound::_Create3DListener] : 3D Sound is disabled."; // 0x005FBF54
+inline constexpr std::string_view kMsgCreate3DBufferSwFallback =
+    "[SSound::Create3DBuffer] : Hardware buffer failed - Creating in software..."; // 0x005FBF8C
+inline constexpr std::string_view kMsgPlayingQueuedHeaderPrefix = "------Playing "; // 0x005FC0BC ("%d Qued sounds ---------")
+inline constexpr std::string_view kMsgGetActualPathNoWavPrefix =
+    "[SDinoSound::_GetActualPath] Sound file load ("; // 0x005FBD8C ("%s) failed [no wav found]")
 
 struct SoundRuntimeStats {
     std::size_t updateCalls = 0;
@@ -59,10 +68,17 @@ struct SoundRuntimeStats {
     std::size_t playedDinoCues = 0;
     std::size_t playedProjectileImpacts = 0;
     std::size_t playedThunder = 0;
+    std::size_t playedManualCues = 0;
     std::size_t emitterPlays = 0;
     std::size_t activeVoices = 0;
     std::size_t activeEmitters = 0;
     std::size_t pendingScheduled = 0;
+
+    std::size_t totalPlayedSounds() const noexcept {
+        return dispatchedHudEvents + dispatchedCallBoxEvents + firedScheduledEvents +
+               playedDinoCues + playedProjectileImpacts + playedThunder +
+               playedManualCues + emitterPlays;
+    }
 };
 
 struct EmitterAuditReport {
@@ -214,10 +230,28 @@ public:
     // stopped (0 if sound is disabled or nothing was playing).
     std::size_t stopAllSounds(std::string* outMessage = nullptr) noexcept;
 
+    // Stop a single active sound buffer/voice by handle, emitting authentic
+    // SSound::Stop diagnostics (VAs 0x005FBE28, 0x005FBE78, 0x005FBE8C).
+    bool stopSoundById(VoiceHandle handle, std::string* outMessage = nullptr) noexcept;
+
+    // Play a cue ID or direct WAV stem through the runtime, emitting authentic
+    // SSound::Play / RegisterSound / _GetActualPath diagnostics (VAs 0x005FBF18,
+    // 0x005FBEDC, 0x005FBD8C, 0x005FBF40).
+    CuePlayResult playCueById(std::string_view cueOrStem,
+                              const SpatialSoundParams& params = {},
+                              std::string* outMessage = nullptr);
+
+    // Format active queued/playing sound summary matching VA 0x005FC0BC
+    // ("------Playing %d Qued sounds ---------").
+    std::string formatQueuedSounds() const;
+
     // Unified console command dispatcher handling:
     //   "SHOW" / "SOUND SHOW"
     //   "SHOWEMITTER" / "SOUND SHOWEMITTER"
+    //   "SOUND QUEUED" / "SOUND STATS"
     //   "stopsound" / "SOUND STOP"
+    //   "stopsound <id>" / "SOUND STOP <id>"
+    //   "playsound <cueOrStem> [x y z] [gain] [loop]" / "SOUND PLAY <cueOrStem> [x y z] [gain] [loop]"
     //   "[set] sound <0|1|on|off>"
     //   "[set] sound3d <0|1|on|off>" / "[set] 3dsound <0|1|on|off>"
     //   "[set] ambisounds <0|1|on|off>"

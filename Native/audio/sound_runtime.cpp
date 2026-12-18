@@ -843,11 +843,188 @@ std::size_t SoundRuntime::stopAllSounds(std::string* outMessage) noexcept {
     return voicesBefore;
 }
 
+bool SoundRuntime::stopSoundById(VoiceHandle handle, std::string* outMessage) noexcept {
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgStopDisabled);
+        }
+        return false;
+    }
+    if (handle == kInvalidVoice || !backend_.isPlaying(handle)) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgStopNotFoundPrefix) + std::to_string(handle);
+        }
+        return false;
+    }
+
+    backend_.stop(handle);
+
+    if (callBoxLoopVoice_ == handle) {
+        callBoxLoopVoice_ = kInvalidVoice;
+        callBoxLoopEffectiveGain_ = 0.0f;
+    }
+    if (weather_.loopVoice() == handle) {
+        weather_.stopLoop(backend_);
+    }
+    if (weaponLoop_.activeVoice() == handle) {
+        weaponLoop_.stop(backend_);
+    }
+    for (auto& em : emitters_) {
+        if (em.activeVoice == handle) {
+            em.activeVoice = kInvalidVoice;
+        }
+    }
+    syncActiveEmitterCount();
+    stats_.activeVoices = backend_.activeVoiceCount();
+
+    if (outMessage) {
+        *outMessage = std::string(kMsgStoppingSoundPrefix) + std::to_string(handle);
+    }
+    return true;
+}
+
+CuePlayResult SoundRuntime::playCueById(std::string_view cueOrStem,
+                                        const SpatialSoundParams& params,
+                                        std::string* outMessage) {
+    if (!soundEnabled_) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgPlayDisabled);
+        }
+        return {};
+    }
+    if (cueOrStem.empty()) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgGetActualPathNoWavPrefix) +
+                          ") failed [no wav found]";
+        }
+        return {};
+    }
+
+    const SpatialSoundParams scaled = scaleParams(params, AudioBus::Sfx);
+    CuePlayResult res{};
+    if (cues_.lookup(cueOrStem) != nullptr) {
+        res = playCueAt(backend_, bank_, cues_, cueOrStem, listener_, scaled);
+    }
+    if (!res.ok()) {
+        if (const AudioClip* clip = bank_.findClip(cueOrStem)) {
+            res.stem = std::string(cueOrStem);
+            if (scaled.positional) {
+                res.gains = computeSpatialGains(listener_, scaled);
+                backend_.setListener(listener_);
+            } else {
+                res.gains.distance = 0.0f;
+                res.gains.attenuation = 1.0f;
+                res.gains.pan = 0.0f;
+                res.gains.leftGain = scaled.baseGain;
+                res.gains.rightGain = scaled.baseGain;
+            }
+            res.handle = backend_.play(*clip, scaled);
+        }
+    }
+
+    if (!res.ok()) {
+        if (outMessage) {
+            *outMessage = std::string(kMsgGetActualPathNoWavPrefix) +
+                          std::string(cueOrStem) + ") failed [no wav found]";
+        }
+        return res;
+    }
+
+    ++stats_.playedManualCues;
+    stats_.activeVoices = backend_.activeVoiceCount();
+    if (outMessage) {
+        std::ostringstream ss;
+        ss << kMsgSoundRegisteredPrefix << res.handle << " (" << res.stem << ")";
+        if (!sound3DEnabled_ && params.positional) {
+            ss << " " << kMsgListener3DDisabled;
+        }
+        *outMessage = ss.str();
+    }
+    return res;
+}
+
+std::string SoundRuntime::formatQueuedSounds() const {
+    const std::size_t active = backend_.activeVoiceCount();
+    std::ostringstream ss;
+    ss << kMsgPlayingQueuedHeaderPrefix << active << " Qued sounds ---------\n"
+       << kMsgSoundsPlayedPrefix << stats_.totalPlayedSounds()
+       << " pending_sched=" << scheduler_.pendingCount()
+       << " active_emitters=" << stats_.activeEmitters
+       << " wx_loop=" << (weather_.loopVoice() != kInvalidVoice ? 1 : 0)
+       << " cb_loop=" << (callBoxLoopVoice_ != kInvalidVoice ? 1 : 0)
+       << " wp_loop=" << (weaponLoop_.isActive() ? 1 : 0);
+    if (sound3DSoftware_) {
+        ss << "\n" << kMsgCreate3DBufferSwFallback;
+    }
+    return ss.str();
+}
+
 bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* outMessage) {
     const auto tokens = tokenizeAscii(command);
     if (tokens.empty()) {
         return false;
     }
+
+    auto parseHandleAndStop = [&](std::string_view idTok) -> bool {
+        try {
+            std::size_t consumed = 0;
+            const std::string idStr(idTok);
+            const unsigned long long parsed = std::stoull(idStr, &consumed);
+            if (consumed == idStr.size()) {
+                return stopSoundById(static_cast<VoiceHandle>(parsed), outMessage);
+            }
+        } catch (const std::exception&) {
+        }
+        if (outMessage) {
+            *outMessage = std::string(kMsgStopNotFoundPrefix) + std::string(idTok);
+        }
+        return false;
+    };
+
+    auto parseAndPlay = [&](std::size_t startIdx) -> bool {
+        const auto rawTokens = tokenizePreserveCase(command);
+        if (rawTokens.size() <= startIdx) {
+            return false;
+        }
+        SpatialSoundParams params{};
+        params.positional = false;
+        params.baseGain = 1.0f;
+        params.loop = false;
+        const std::size_t argCount = rawTokens.size() - (startIdx + 1);
+        if (argCount >= 3) {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            if (!parseFloatToken(rawTokens[startIdx + 1], x) ||
+                !parseFloatToken(rawTokens[startIdx + 2], y) ||
+                !parseFloatToken(rawTokens[startIdx + 3], z)) {
+                return false;
+            }
+            params.positional = true;
+            params.position = Vec3{x, y, z};
+            if (argCount >= 4) {
+                float g = 1.0f;
+                if (!parseFloatToken(rawTokens[startIdx + 4], g)) {
+                    return false;
+                }
+                params.baseGain = std::clamp(g, 0.0f, 1.0f);
+            }
+            if (argCount >= 5) {
+                bool loopFlag = false;
+                if (!parseBoolToken(toLowerAscii(rawTokens[startIdx + 5]), loopFlag)) {
+                    return false;
+                }
+                params.loop = loopFlag;
+            }
+        } else if (argCount == 1) {
+            float g = 1.0f;
+            if (!parseFloatToken(rawTokens[startIdx + 1], g)) {
+                return false;
+            }
+            params.baseGain = std::clamp(g, 0.0f, 1.0f);
+        } else if (argCount == 2) {
+            return false;
+        }
+        return playCueById(rawTokens[startIdx], params, outMessage).ok();
+    };
 
     if (tokens.size() == 1 && tokens[0] == "show") {
         if (outMessage) *outMessage = formatSoundStatus();
@@ -860,6 +1037,12 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
     if (tokens.size() == 1 && tokens[0] == kCmdStopSound) {
         stopAllSounds(outMessage);
         return true;
+    }
+    if (tokens.size() == 2 && tokens[0] == kCmdStopSound) {
+        return parseHandleAndStop(tokens[1]);
+    }
+    if (tokens[0] == "playsound") {
+        return parseAndPlay(1);
     }
 
     if (tokens[0] == "mapsound" || tokens[0] == "mapsoundloop") {
@@ -939,9 +1122,28 @@ bool SoundRuntime::executeConsoleCommand(std::string_view command, std::string* 
             if (outMessage) *outMessage = formatSoundEmitters();
             return true;
         }
+        if (tokens.size() == 2 && tokens[1] == "queued") {
+            if (outMessage) *outMessage = formatQueuedSounds();
+            return true;
+        }
+        if (tokens.size() == 2 && tokens[1] == "stats") {
+            if (outMessage) {
+                *outMessage = std::string(kMsgSoundsPlayedPrefix) +
+                              std::to_string(stats_.totalPlayedSounds()) +
+                              " active=" + std::to_string(backend_.activeVoiceCount()) +
+                              " manual=" + std::to_string(stats_.playedManualCues);
+            }
+            return true;
+        }
         if (tokens.size() == 2 && tokens[1] == "stop") {
             stopAllSounds(outMessage);
             return true;
+        }
+        if (tokens.size() == 3 && tokens[1] == "stop") {
+            return parseHandleAndStop(tokens[2]);
+        }
+        if (tokens.size() >= 3 && tokens[1] == "play") {
+            return parseAndPlay(2);
         }
     }
 

@@ -3160,6 +3160,73 @@ void testSoundRuntimeConsoleAndToggles() {
               "first unmuted update re-baselines without phantom fire/pain cues");
     }
 
+    // SSound::Play / Stop-by-ID / queued sounds diagnostics (VAs 0x005FBE28..0x005FC0BC).
+    {
+        std::string diag;
+        const CuePlayResult missingPlay = runtime.playCueById("no_such_cue", {}, &diag);
+        check(!missingPlay.ok() &&
+                  diag.find(kMsgGetActualPathNoWavPrefix) == 0 &&
+                  diag.find("no_such_cue") != std::string::npos,
+              "playCueById reports SDinoSound::_GetActualPath failure on missing stem");
+
+        runtime.setSound3DEnabled(false);
+        const CuePlayResult manual3D =
+            runtime.playCueById("wind_loop",
+                                SpatialSoundParams{Vec3{10.0f, 0.0f, 0.0f}, 1.0f, 50.0f, 1.0f, 0.5f, true, true},
+                                &diag);
+        check(manual3D.ok() &&
+                  diag.find(kMsgSoundRegisteredPrefix) == 0 &&
+                  diag.find(kMsgListener3DDisabled) != std::string::npos &&
+                  runtime.stats().playedManualCues == 1,
+              "playCueById logs registered handle and 3D-disabled diagnostic");
+
+        const std::string queued = runtime.formatQueuedSounds();
+        check(queued.find(kMsgPlayingQueuedHeaderPrefix) == 0 &&
+                  queued.find("Qued sounds") != std::string::npos &&
+                  queued.find(kMsgSoundsPlayedPrefix) != std::string::npos,
+              "formatQueuedSounds matches PrimalPrey.exe header format");
+
+        check(runtime.executeConsoleCommand("sound queued", &diag) &&
+                  diag.find(kMsgPlayingQueuedHeaderPrefix) == 0,
+              "sound queued console command returns queued sounds header");
+        check(runtime.executeConsoleCommand("sound stats", &diag) &&
+                  diag.find(kMsgSoundsPlayedPrefix) == 0 &&
+                  diag.find("manual=1") != std::string::npos,
+              "sound stats console command reports total/manual played sounds");
+
+        check(runtime.executeConsoleCommand("stopsound " + std::to_string(manual3D.handle), &diag) &&
+                  diag == (std::string(kMsgStoppingSoundPrefix) + std::to_string(manual3D.handle)) &&
+                  !mixer.isPlaying(manual3D.handle),
+              "stopsound <id> stops matching voice and emits Stopping sound <id>");
+
+        check(!runtime.stopSoundById(manual3D.handle, &diag) &&
+                  diag == (std::string(kMsgStopNotFoundPrefix) + std::to_string(manual3D.handle)),
+              "stopSoundById reports Couldn't find buffer for inactive handle");
+
+        runtime.setSound3DEnabled(true);
+        check(runtime.executeConsoleCommand("playsound wind_loop 5 0 0 0.6 1", &diag) &&
+                  diag.find(kMsgSoundRegisteredPrefix) == 0 &&
+                  runtime.stats().playedManualCues == 2,
+              "playsound console command starts positional looping stem");
+        check(runtime.executeConsoleCommand("sound play wind_loop 0.4", &diag) &&
+                  diag.find(kMsgSoundRegisteredPrefix) == 0 &&
+                  runtime.stats().playedManualCues == 3,
+              "sound play console command starts non-positional stem with gain");
+        check(!runtime.executeConsoleCommand("sound stop 99999", &diag) &&
+                  diag == (std::string(kMsgStopNotFoundPrefix) + "99999"),
+              "sound stop <id> rejects unknown buffer handle");
+
+        runtime.setSoundEnabled(false);
+        check(!runtime.playCueById("wind_loop", {}, &diag).ok() &&
+                  diag == kMsgPlayDisabled,
+              "playCueById reports SSound::Play disabled when sound is off");
+        check(!runtime.stopSoundById(1, &diag) &&
+                  diag == kMsgStopDisabled,
+              "stopSoundById reports SSound::Stop disabled when sound is off");
+        runtime.setSoundEnabled(true);
+        runtime.stopAllSounds(&diag);
+    }
+
     runtime.reset();
     check(runtime.soundEnabled() && runtime.sound3DEnabled() &&
               runtime.sound3DResolution() == 1 && runtime.sound3DSoftware() &&
