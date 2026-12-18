@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/shell_input_prompt_hints.hpp"
 #include "app/shell_session_driver.hpp"
 
 #include <cstdio>
@@ -35,9 +36,15 @@ struct ShellHudViewState {
     BriefingCard briefing{};
     PauseSnapshot pause{};
     TrophyCard trophy{};
+
+    PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse;
+    std::vector<ActionPromptHint> promptHints;
+    std::string promptBarText;
 };
 
-inline ShellHudViewState buildShellHudViewState(const ShellSessionDriver& driver) {
+inline ShellHudViewState buildShellHudViewState(
+    const ShellSessionDriver& driver,
+    PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) {
     const ShellController& controller = driver.controller();
     const AppShell& shell = controller.shell();
     const GameStateRouter& router = shell.router();
@@ -65,6 +72,10 @@ inline ShellHudViewState buildShellHudViewState(const ShellSessionDriver& driver
     out.hasActiveBriefing = (out.state == AppState::ContractBriefing);
     out.hasActivePause = (out.state == AppState::PauseMenu);
     out.hasActiveTrophy = (out.state == AppState::TrophySummary);
+
+    out.promptDevice = promptDevice;
+    out.promptHints = buildStatePromptHints(shell.controls().bindings(), out.state, promptDevice);
+    out.promptBarText = formatPromptBarText(out.promptHints);
     return out;
 }
 

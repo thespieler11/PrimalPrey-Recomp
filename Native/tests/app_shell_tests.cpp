@@ -17,6 +17,7 @@
 #include "app/shell_hud_bridge.hpp"
 #include "app/shell_input_prompt_hints.hpp"
 #include "app/shell_session_driver.hpp"
+#include "app/shell_settings_presets.hpp"
 #include "app/trophy_card.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
@@ -619,6 +620,98 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(!view.trophy.missionId.empty());
         CHECK(!formatShellHudStatusLine(view).empty());
         (void)noop;
+    }
+
+    // Full-cycle ShellAudioCueTracker check on a real Missions.sss contract:
+    // MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary
+    // verifying expected cues fire and idle frames emit zero spurious cues.
+    if (!catalog.empty()) {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog(catalog);
+        ShellAudioCueTracker tracker;
+        tracker.reset(driver);
+
+        auto hasCue = [](const std::vector<ShellAudioCueEvent>& cues, ShellAudioCueId id) {
+            for (const auto& c : cues) {
+                if (c.id == id) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        RawFrameInput idleInput{};
+        auto noopCb = [](double, const FrameInputSnapshot&) {};
+
+        // Idle frames in MainMenu emit no cues.
+        for (int i = 0; i < 3; ++i) {
+            const auto step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
+            CHECK(tracker.collect(driver, step).empty());
+        }
+
+        // MainMenu -> ContractBriefing
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        ShellSessionStepReport step{};
+        step.loadStatus = driver.loader().status();
+        auto cues = tracker.collect(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterBriefing));
+        CHECK(!buildShellHudViewState(driver).promptHints.empty());
+        step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
+        CHECK(tracker.collect(driver, step).empty());
+
+        // ContractBriefing -> Loading (auto-begins load via ShellSessionDriver)
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collect(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLoading));
+        CHECK(hasCue(cues, ShellAudioCueId::LoadStageAdvanced));
+        CHECK(buildShellHudViewState(driver).promptHints.empty());
+
+        // Loading -> LiveHunt
+        CHECK(driver.completeLoad());
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collect(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::LoadCompleted));
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+        for (int i = 0; i < 3; ++i) {
+            step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
+            CHECK(tracker.collect(driver, step).empty());
+        }
+
+        // LiveHunt -> PauseMenu
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collect(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterPauseMenu));
+        step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
+        CHECK(tracker.collect(driver, step).empty());
+
+        // PauseMenu -> LiveHunt
+        CHECK(driver.controller().shell().router().resume() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collect(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterLiveHunt));
+
+        // LiveHunt -> TrophySummary
+        pp::HuntSummary summary{};
+        summary.missionId = catalog[0].selection.contractId;
+        summary.missionName = catalog[0].selection.title;
+        summary.mapName = catalog[0].selection.zoneFile;
+        summary.status = pp::MissionStatus::Succeeded;
+        CHECK(driver.controller().shell().router().completeHunt(summary) == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+        step = ShellSessionStepReport{};
+        step.loadStatus = driver.loader().status();
+        cues = tracker.collect(driver, step);
+        CHECK(hasCue(cues, ShellAudioCueId::StateEnterTrophySummary));
+        step = driver.advanceFrame(1.0 / 60.0, idleInput, noopCb);
+        CHECK(tracker.collect(driver, step).empty());
     }
 }
 
@@ -2595,6 +2688,102 @@ void testInputPromptHintsAndLoadFailureRecovery() {
     CHECK(driver.controller().shell().router().state() == AppState::LiveHunt);
 }
 
+void testSettingsPresetsAndHudPromptHints() {
+    using namespace pp::app;
+
+    // 1. Preset names, descriptions, and parsing.
+    CHECK(std::strcmp(shellSettingsPresetName(ShellSettingsPreset::Default), "default") == 0);
+    CHECK(std::strcmp(shellSettingsPresetName(ShellSettingsPreset::HighRefreshCompetitive),
+                      "high_refresh_competitive") == 0);
+    CHECK(std::strcmp(shellSettingsPresetName(ShellSettingsPreset::ControllerCouch),
+                      "controller_couch") == 0);
+    CHECK(shellSettingsPresetDescription(ShellSettingsPreset::Default)[0] != '\0');
+    CHECK(shellSettingsPresetDescription(ShellSettingsPreset::HighRefreshCompetitive)[0] != '\0');
+    CHECK(shellSettingsPresetDescription(ShellSettingsPreset::ControllerCouch)[0] != '\0');
+
+    ShellSettingsPreset parsed = ShellSettingsPreset::Default;
+    CHECK(parseShellSettingsPreset("HIGH_REFRESH_COMPETITIVE", parsed));
+    CHECK(parsed == ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(parseShellSettingsPreset("couch", parsed));
+    CHECK(parsed == ShellSettingsPreset::ControllerCouch);
+    CHECK(parseShellSettingsPreset("factory", parsed));
+    CHECK(parsed == ShellSettingsPreset::Default);
+    CHECK(!parseShellSettingsPreset("unknown_preset", parsed));
+
+    // 2. Apply presets through SettingsMenuModel with full dirty/diff/revert/apply tracking.
+    ShellSessionDriver driver;
+    SettingsMenuModel& model = driver.settingsModel();
+    model.syncFromShell(driver.controller().shell());
+    CHECK(!model.isDirty());
+
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.isDirty());
+    const auto compDiff = formatSettingsDiff(model);
+    CHECK(compDiff.find("display.refresh_hz") != std::string::npos);
+    CHECK(compDiff.find("display.vsync") != std::string::npos);
+    CHECK(compDiff.find("display.cl_fov") != std::string::npos);
+    CHECK(compDiff.find("input.game_autoreload") != std::string::npos);
+
+    model.revert();
+    CHECK(!model.isDirty());
+    CHECK(collectSettingsDiff(model).empty());
+
+    applySettingsPreset(model, ShellSettingsPreset::HighRefreshCompetitive);
+    CHECK(model.apply(driver.controller().shell()));
+    CHECK(!model.isDirty());
+    CHECK(driver.controller().shell().display().refreshHz == 240);
+    CHECK(!driver.controller().shell().display().vsync);
+    CHECK(std::fabs(driver.controller().shell().display().verticalFovDegrees - 90.0f) < 1e-4f);
+    CHECK(!driver.controller().shell().controls().settings().autoReload);
+
+    applySettingsPreset(model, ShellSettingsPreset::ControllerCouch);
+    CHECK(model.isDirty());
+    CHECK(model.working().display.refreshHz == 60);
+    CHECK(model.working().display.vsync);
+    CHECK(model.working().sensitivity.toggleCrouch);
+    CHECK(model.working().sensitivity.toggleSprint);
+    CHECK(model.working().sensitivity.autoReload);
+    CHECK(model.apply(driver.controller().shell()));
+    CHECK(driver.controller().shell().controls().settings().toggleCrouch);
+
+    applySettingsPreset(model, ShellSettingsPreset::Default);
+    CHECK(model.isDirty());
+    CHECK(model.apply(driver.controller().shell()));
+    CHECK(!model.isDirty());
+
+    // 3. ShellHudViewState carries live promptHints and promptBarText.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "hud_prompt_test";
+    entry.selection.title = "HUD Prompt Test";
+    entry.selection.zoneFile = "test.zon";
+    driver.controller().setCatalog({entry});
+
+    auto view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::MainMenu);
+    CHECK(view.promptDevice == PromptDeviceFamily::KeyboardMouse);
+    CHECK(!view.promptHints.empty());
+    CHECK(view.promptBarText.find("Select") != std::string::npos);
+
+    // Rebinding Confirm immediately updates the snapshot's prompt glyphs.
+    driver.controller().shell().controls().bindings().bindKey(AppAction::Confirm, AppKey::F);
+    view = buildShellHudViewState(driver);
+    CHECK(view.promptBarText.find("[F] Select") != std::string::npos);
+
+    // Gamepad snapshot reflects gamepad bindings in ContractBriefing.
+    CHECK(driver.controller().selectCatalogContractByIndex(0));
+    view = buildShellHudViewState(driver, PromptDeviceFamily::Gamepad);
+    CHECK(view.state == AppState::ContractBriefing);
+    CHECK(view.promptDevice == PromptDeviceFamily::Gamepad);
+    CHECK(view.promptBarText.find("[A] Start Hunt") != std::string::npos);
+
+    // Loading and Exiting expose empty prompt bars.
+    CHECK(driver.activateMenuItemId("start_hunt"));
+    view = buildShellHudViewState(driver);
+    CHECK(view.state == AppState::Loading);
+    CHECK(view.promptHints.empty());
+    CHECK(view.promptBarText.empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -2623,6 +2812,7 @@ int main(int argc, char** argv) {
             testHighRefreshBudgetTelemetryAndHostRecovery();
             testAudioCueBridgeAndSettingsDiff();
             testInputPromptHintsAndLoadFailureRecovery();
+            testSettingsPresetsAndHudPromptHints();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
