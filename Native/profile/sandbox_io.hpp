@@ -586,6 +586,9 @@ inline std::string serializeTrophyObserved(const TrophyObserved& obs) {
                                "trophy row requires non-empty single-token firstWord");
     detail::validateTrophyWord(obs.secondWord,
                                "trophy row requires non-empty single-token secondWord");
+    require(obs.firstWord.size() <= kMaxSaveInputBytes &&
+                obs.secondWord.size() <= kMaxSaveInputBytes - obs.firstWord.size(),
+            "serialized trophy document exceeds 1 MiB limit");
     std::ostringstream out;
     out << obs.header[0] << ' ' << obs.header[1] << ' ' << obs.header[2] << "\r\n";
     out << obs.rowPrefix << ' ' << obs.firstWord << ' ' << obs.secondWord;
@@ -596,12 +599,19 @@ inline std::string serializeTrophyObserved(const TrophyObserved& obs) {
     if (obs.subsequentLines.size() == 4u) {
         for (const auto& line : obs.subsequentLines) {
             detail::validateNoLineBreakOrNull(line, "trophy subsequent line contains illegal character");
+            const auto pos = out.tellp();
+            require(pos >= 0 && static_cast<std::size_t>(pos) <= kMaxSaveInputBytes &&
+                        line.size() + 2u <= kMaxSaveInputBytes - static_cast<std::size_t>(pos),
+                    "serialized trophy document exceeds 1 MiB limit");
             out << line << "\r\n";
         }
     } else {
         out << "0\r\n\r\n0\r\n\r\n";
     }
-    return out.str();
+    std::string result = out.str();
+    require(result.size() <= kMaxSaveInputBytes,
+            "serialized trophy document exceeds 1 MiB limit");
+    return result;
 }
 
 // ---------------------------------------------------------------------------

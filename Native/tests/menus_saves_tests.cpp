@@ -4470,6 +4470,118 @@ void testSandboxSizeLimitsAndSerializationBounds() {
     }
 }
 
+void testTrophyBoundsAdapterAndControllerErrorPaths() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::profile::serializeTrophyObserved;
+    using pp::ui::CareerCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::ScreenFlowTrace;
+    using pp::ui::TrophyRecord;
+
+    // 1) serializeTrophyObserved enforces kMaxSaveInputBytes across firstWord, secondWord, subsequentLines.
+    {
+        pp::TrophyObserved obs;
+        obs.header = {1, 0, 0};
+        obs.rowPrefix = 1;
+        obs.firstWord = std::string(pp::kMaxSaveInputBytes + 1u, 'A');
+        obs.secondWord = "male";
+        obs.rowValues = {100, 0, 0, 0, 0, 0, 0, 0, 0};
+        expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                    "serializeTrophyObserved: rejects oversized firstWord");
+    }
+    {
+        pp::TrophyObserved obs;
+        obs.header = {1, 0, 0};
+        obs.rowPrefix = 1;
+        obs.firstWord = "TRex";
+        obs.secondWord = std::string(pp::kMaxSaveInputBytes, 'B');
+        obs.rowValues = {100, 0, 0, 0, 0, 0, 0, 0, 0};
+        expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                    "serializeTrophyObserved: rejects oversized secondWord");
+    }
+    {
+        pp::TrophyObserved obs;
+        obs.header = {1, 0, 0};
+        obs.rowPrefix = 1;
+        obs.firstWord = "TRex";
+        obs.secondWord = "male";
+        obs.rowValues = {100, 0, 0, 0, 0, 0, 0, 0, 0};
+        obs.subsequentLines = {std::string(pp::kMaxSaveInputBytes, 'Z'), "", "0", ""};
+        expectThrow([&] { (void)serializeTrophyObserved(obs); },
+                    "serializeTrophyObserved: rejects oversized subsequentLines");
+    }
+
+    // 2) profile_adapter normalizes whitespace-only trophy sex to "unknown" and equipped_weapon to "".
+    {
+        ScopedTempDir tmp("adapter_whitespace_norm");
+        const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+        const SandboxProfileStore store(root);
+
+        HunterProfileState state;
+        state.name = "NormHunter";
+        state.equippedWeaponId = "   \t  ";
+        state.trophies.push_back(TrophyRecord{"TRex", "   \t ", 5000, "map1", "m1"});
+        pp::profile::saveProfileState(store, state, true);
+
+        const auto loaded = pp::profile::loadProfileState(store, "NormHunter");
+        pp::require(loaded.has_value(), "adapter norm: loaded profile");
+        pp::require(loaded->equippedWeaponId.empty(),
+                    "adapter norm: whitespace-only equipped_weapon normalizes to empty");
+        pp::require(loaded->trophies.size() == 1u && loaded->trophies[0].sex == "unknown",
+                    "adapter norm: whitespace-only trophy sex normalizes to unknown");
+    }
+
+    // 3) MenuController::loadLastHunter() and selectHunter() handle corrupt/oversized files without throwing.
+    {
+        ScopedTempDir tmp("ctrl_corrupt_files");
+        const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+        const SandboxProfileStore store(root);
+        CareerCatalog catalog;
+        ScreenFlowTrace trace;
+        MenuController ctrl(store, catalog);
+        ctrl.setFlowTrace(&trace);
+
+        // Corrupt config.cfg (unterminated quote -> parseSaveScript throws).
+        root.writeTextFileAtomic(root.resolveChild(pp::profile::kConfigFileName),
+                                 "set last_hunter \"unterminated\r\n");
+        pp::require(!ctrl.loadLastHunter(),
+                    "ctrl corrupt: loadLastHunter returns false on corrupt config.cfg");
+        pp::require(!ctrl.lastStatusMessage().empty(),
+                    "ctrl corrupt: loadLastHunter populates lastStatusMessage on error");
+
+        // Restore valid config.cfg pointing to a profile with corrupt DinoPrefs.txt.
+        pp::profile::GameConfig goodCfg;
+        goodCfg.setLastHunter("BadHunter");
+        store.saveConfig(goodCfg);
+        store.createProfile("BadHunter");
+        root.writeTextFileAtomic(
+            root.resolveNested({"profiles", "BadHunter", pp::profile::kDinoPrefsFileName}),
+            "set hunter_name \"BadHunter\r\n");
+
+        pp::require(!ctrl.loadLastHunter(),
+                    "ctrl corrupt: loadLastHunter returns false on corrupt DinoPrefs.txt");
+        const auto selBad = ctrl.selectHunter("BadHunter");
+        pp::require(!selBad.ok,
+                    "ctrl corrupt: selectHunter fails cleanly on corrupt DinoPrefs.txt");
+        pp::require(trace.failureCount() == 1u,
+                    "ctrl corrupt: selectHunter failure recorded in trace");
+
+        // Valid DinoPrefs.txt but corrupt config.cfg during selectHunter.
+        HunterProfileState goodState;
+        goodState.name = "GoodHunter";
+        pp::profile::saveProfileState(store, goodState, false);
+        root.writeTextFileAtomic(root.resolveChild(pp::profile::kConfigFileName),
+                                 "set last_hunter \"broken\r\n");
+        const auto selCfgBad = ctrl.selectHunter("GoodHunter");
+        pp::require(!selCfgBad.ok,
+                    "ctrl corrupt: selectHunter fails cleanly on corrupt config.cfg");
+        pp::require(trace.failureCount() == 2u,
+                    "ctrl corrupt: second selectHunter failure recorded in trace");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4526,6 +4638,7 @@ int main(int argc, char** argv) {
         testProfilesStrayEntriesAndEpisodeBasenames();
         testSandboxValidateComponentAndAtomicWrite();
         testSandboxSizeLimitsAndSerializationBounds();
+        testTrophyBoundsAdapterAndControllerErrorPaths();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

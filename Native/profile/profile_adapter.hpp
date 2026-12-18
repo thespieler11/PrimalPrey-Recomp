@@ -84,7 +84,7 @@ inline std::vector<std::string> splitPipe(std::string_view s) {
 
 inline std::string serializeTrophyEntry(const ui::TrophyRecord& t) {
     return sanitizePipeField(t.species) + "|" +
-           sanitizePipeField(t.sex.empty() ? "unknown" : t.sex) + "|" +
+           sanitizePipeField(ui::hasNonWhitespace(t.sex) ? t.sex : "unknown") + "|" +
            std::to_string(t.weight) + "|" +
            sanitizePipeField(t.mapName) + "|" +
            sanitizePipeField(t.missionName);
@@ -175,7 +175,7 @@ inline void saveProfileState(const SandboxProfileStore& store,
     upsertSetRecord(prefs, "equipped_equipment", detail::joinCsv(state.equippedEquipmentIds), true);
     upsertSetRecord(prefs, "completed_missions", detail::joinCsv(state.completedMissions), true);
 
-    const std::int32_t trophyCount = static_cast<std::int32_t>(state.trophies.size());
+    const std::int32_t trophyCount = detail::clampToInt32(static_cast<std::int64_t>(state.trophies.size()));
     upsertSetInt(prefs, "trophy_count", trophyCount, false);
     for (std::size_t i = 0; i < state.trophies.size(); ++i) {
         upsertSetRecord(prefs,
@@ -241,7 +241,10 @@ inline std::optional<ui::HunterProfileState> loadProfileState(const SandboxProfi
     if (auto subEp = getLastSetInt(*prefs, "unlocked_sub_ep")) {
         state.unlockedEpisode.subEpisode = (*subEp >= 1 && *subEp <= 3) ? *subEp : 1;
     }
-    state.equippedWeaponId = getLastSetValue(*prefs, "equipped_weapon").value_or("");
+    if (auto eqW = getLastSetValue(*prefs, "equipped_weapon");
+        eqW.has_value() && ui::hasNonWhitespace(*eqW)) {
+        state.equippedWeaponId = std::move(*eqW);
+    }
     state.ownedWeapons = detail::splitCsv(getLastSetValue(*prefs, "owned_weapons").value_or(""));
     state.ownedEquipment = detail::splitCsv(getLastSetValue(*prefs, "owned_equipment").value_or(""));
     state.equippedEquipmentIds =

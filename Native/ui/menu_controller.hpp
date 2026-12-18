@@ -98,12 +98,17 @@ public:
 
     // Load last_hunter from config.cfg inside the sandbox, if present.
     bool loadLastHunter() {
-        auto profile = profile::loadLastHunterProfile(store_);
-        if (!profile.has_value()) {
+        try {
+            auto profile = profile::loadLastHunterProfile(store_);
+            if (!profile.has_value()) {
+                return false;
+            }
+            const TransitionResult res = flow_.selectProfile(std::move(*profile));
+            return res.ok;
+        } catch (const std::exception& ex) {
+            lastStatus_ = ex.what();
             return false;
         }
-        const TransitionResult res = flow_.selectProfile(std::move(*profile));
-        return res.ok;
     }
 
     TransitionResult createHunter(std::string_view hunterName, bool selectAndSave = true) {
@@ -154,15 +159,28 @@ public:
             recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
             return res;
         }
-        auto loaded = profile::loadProfileState(store_, hunterName);
+        std::optional<HunterProfileState> loaded;
+        try {
+            loaded = profile::loadProfileState(store_, hunterName);
+        } catch (const std::exception& ex) {
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
+            return res;
+        }
         if (!loaded.has_value()) {
             const auto res = TransitionResult::fail("profile not found: " + std::string(hunterName));
             recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
             return res;
         }
-        profile::GameConfig cfg = store_.loadConfig();
-        cfg.setLastHunter(hunterName);
-        store_.saveConfig(cfg);
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            cfg.setLastHunter(hunterName);
+            store_.saveConfig(cfg);
+        } catch (const std::exception& ex) {
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, cur, "select_profile", hunterName, false, res.error);
+            return res;
+        }
         pendingDeleteHunter_.reset();
         const TransitionResult res = flow_.selectProfile(std::move(*loaded));
         if (res.ok) {
