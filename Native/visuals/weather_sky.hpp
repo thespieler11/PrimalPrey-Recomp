@@ -688,6 +688,76 @@ inline std::vector<StockTodFogEntry> buildStockTodFogEntriesFromSlots(
     return entries;
 }
 
+// Per-frame combined sky, time-of-day, cloud plane, and weather snapshot
+// ready for renderer and water-surface wiring.
+struct SkyTodFrame {
+    std::int32_t minuteOfDay = 720;
+    bool hasStockFog = false;
+    StockTodFogEvaluation stockFog{};
+    TimeOfDayLighting lighting{};
+    std::optional<StockRgb8> waterFogRgb;
+    float cloudUvOffsetU = 0.0f;
+    float cloudUvOffsetV = 0.0f;
+    float cloudAltitude = 0.0f;
+    std::int32_t activeParticles = 0;
+    std::int32_t weatherLoopVolumeDb100 = -10000;
+    float lightningFlash = 0.0f;
+    bool wetSurface = false;
+};
+
+// Coordinates zone MapBackground TOD slots joined with skybox *_top.stx FOG-* tags,
+// CloudPlaneState wind scrolling, and WeatherSimulationState into one per-frame update.
+struct SkyTodRig {
+    std::vector<StockTodFogEntry> entries;
+    CloudPlaneState clouds{};
+    WeatherSimulationState weather{};
+    const WeatherElementSpec* activeWeatherSpec = nullptr;
+    std::int32_t todGate = kStockConfigDefaultTodGate;
+    StockFogRuntimeMultipliers fogMultipliers{{1.0f, 1.0f, 1.0f}, 1.0f};
+    StockDistanceUnit fogOutputUnit = StockDistanceUnit::ScaledWorld;
+    float worldScale = kStockWorldScale;
+    SkyTodFrame lastFrame{};
+
+    void loadFromZoneSlots(
+        const std::vector<StockTodSlotSpec>& slots,
+        const std::vector<std::pair<std::string, StockSkyboxFogData>>& skyboxFogByStem) {
+        entries = buildStockTodFogEntriesFromSlots(slots, skyboxFogByStem);
+    }
+
+    const SkyTodFrame& update(std::int32_t minuteOfDay,
+                              float dtSec,
+                              const WindState& wind) {
+        weather.wind = wind;
+        stepWeatherState(weather, activeWeatherSpec, dtSec);
+        clouds.step(wind, dtSec);
+
+        const SkyboxTodEvaluationResult eval = evaluateSkyboxTod(
+            entries,
+            minuteOfDay,
+            &weather,
+            todGate,
+            fogMultipliers,
+            fogOutputUnit,
+            worldScale);
+
+        SkyTodFrame frame{};
+        frame.minuteOfDay = eval.lighting.minuteOfDay;
+        frame.hasStockFog = eval.hasStockFog;
+        frame.stockFog = eval.stockFog;
+        frame.lighting = eval.lighting;
+        frame.waterFogRgb = eval.waterFogRgb;
+        frame.cloudUvOffsetU = clouds.uvOffsetU;
+        frame.cloudUvOffsetV = clouds.uvOffsetV;
+        frame.cloudAltitude = clouds.altitude;
+        frame.activeParticles = weather.activeParticles;
+        frame.weatherLoopVolumeDb100 = weather.loopVolumeDb100;
+        frame.lightningFlash = weather.lightningFlash;
+        frame.wetSurface = weather.wetSurface;
+        lastFrame = frame;
+        return lastFrame;
+    }
+};
+
 // ---------------------------------------------------------------------------
 // 4. Material Tag Script Parser (todite.sss, alpha.sss, bark.sss, branches.sss, no_fog.sss)
 // ---------------------------------------------------------------------------

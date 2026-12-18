@@ -42,6 +42,8 @@ namespace pp::visuals {
 //   - 0x005F20E4 / 0x005F6F80: "Anim_Load"
 //   - 0x005F20FC / 0x005F6F98: "Anim_Open2Load"
 //   - 0x005F210C / 0x005F6FA8: "Anim_Load2Open"
+//   - 0x005F3894: "reload_raise"
+//   - 0x005F398C: "reload_lower"
 
 inline constexpr std::string_view kWaterGroundTexture = "GroundTexture-Water1--24-0";
 inline constexpr std::string_view kWaterMiscTexture = "MiscTextures-Water--24-0";
@@ -108,6 +110,11 @@ struct WaterSurfaceState {
         };
     }
 
+    // Convenience helper to apply the latest SkyTodFrame water fog color.
+    void applySkyTodFrame(const SkyTodFrame& frame) noexcept {
+        applyWaterFogRgb(frame.waterFogRgb);
+    }
+
     // Schlick-style Fresnel reflection factor [0..1] from cosine of view angle to surface normal.
     float reflectionFactor(float cosViewAngle) const noexcept {
         const float c = std::clamp(cosViewAngle, 0.0f, 1.0f);
@@ -124,6 +131,18 @@ inline float computeFloatingWaterY(float waterElevationRaw, float candidateWater
         ? std::max(waterElevationRaw, candidateWaterRaw)
         : waterElevationRaw;
     return base + kVegetationFloatingWaterClearanceRaw;
+}
+
+// Advances sky/TOD/cloud/weather rig and water surface in one synchronized step.
+inline const SkyTodFrame& stepEnvironment(SkyTodRig& rig,
+                                          WaterSurfaceState& water,
+                                          std::int32_t minuteOfDay,
+                                          float dtSec,
+                                          const WindState& wind) {
+    const SkyTodFrame& frame = rig.update(minuteOfDay, dtSec, wind);
+    water.step(wind, rig.weather.precipitation, dtSec);
+    water.applySkyTodFrame(frame);
+    return frame;
 }
 
 // ---------------------------------------------------------------------------
@@ -420,10 +439,12 @@ struct DinoAnimMachine {
 
 enum class WeaponAnimState : std::uint8_t {
     Idle = 0,
-    Open2Load = 1, // "Anim_Open2Load" (0x005F20FC / 0x005F6F98)
+    Open2Load = 1, // "Anim_Open2Load" (0x005F20FC / 0x005F6F98) / "reload_lower" (0x005F398C)
     Load = 2,      // "Anim_Load"      (0x005F20E4 / 0x005F6F80)
-    Load2Open = 3, // "Anim_Load2Open" (0x005F210C / 0x005F6FA8)
+    Load2Open = 3, // "Anim_Load2Open" (0x005F210C / 0x005F6FA8) / "reload_raise" (0x005F3894)
     Fire = 4,
+    Raise = 5,     // Equip / draw transition -> Idle
+    Lower = 6,     // Holster / put-away transition (terminal until Raise or reset)
 };
 
 constexpr std::string_view weaponAnimKey(WeaponAnimState state) noexcept {
@@ -433,6 +454,8 @@ constexpr std::string_view weaponAnimKey(WeaponAnimState state) noexcept {
         case WeaponAnimState::Load:      return "Anim_Load";
         case WeaponAnimState::Load2Open: return "Anim_Load2Open";
         case WeaponAnimState::Fire:      return "Anim_Fire";
+        case WeaponAnimState::Raise:     return "Anim_Raise";
+        case WeaponAnimState::Lower:     return "Anim_Lower";
     }
     return "Anim_Idle";
 }
@@ -445,6 +468,8 @@ constexpr float defaultWeaponClipDurationSec(WeaponAnimState state) noexcept {
         case WeaponAnimState::Load:      return 0.65f;
         case WeaponAnimState::Load2Open: return 0.30f;
         case WeaponAnimState::Fire:      return 0.25f;
+        case WeaponAnimState::Raise:     return 0.30f;
+        case WeaponAnimState::Lower:     return 0.25f;
     }
     return 1.0f;
 }
@@ -454,16 +479,20 @@ inline constexpr std::size_t weaponAnimStateIndex(WeaponAnimState state) noexcep
 }
 
 struct WeaponAnimClipTable {
-    std::array<float, 5> durationsSec{{
+    static constexpr std::size_t kStateCount = 7;
+
+    std::array<float, kStateCount> durationsSec{{
         defaultWeaponClipDurationSec(WeaponAnimState::Idle),
         defaultWeaponClipDurationSec(WeaponAnimState::Open2Load),
         defaultWeaponClipDurationSec(WeaponAnimState::Load),
         defaultWeaponClipDurationSec(WeaponAnimState::Load2Open),
         defaultWeaponClipDurationSec(WeaponAnimState::Fire),
+        defaultWeaponClipDurationSec(WeaponAnimState::Raise),
+        defaultWeaponClipDurationSec(WeaponAnimState::Lower),
     }};
-    std::array<std::size_t, 5> keyCounts{};
-    std::array<bool, 5> fromSsm{};
-    std::array<std::string, 5> sourceClipNames{};
+    std::array<std::size_t, kStateCount> keyCounts{};
+    std::array<bool, kStateCount> fromSsm{};
+    std::array<std::string, kStateCount> sourceClipNames{};
     std::size_t matchedCount = 0;
 
     float durationSec(WeaponAnimState state) const noexcept {
@@ -479,6 +508,7 @@ namespace detail {
 
 inline std::optional<WeaponAnimState> classifyWeaponClipName(std::string_view rawName) {
     const std::string low = toLowerAscii(rawName);
+    // Check reload_lower / reload_raise BEFORE generic lower / raise so they stay mapped to reload phases.
     if (low.find("open2load") != std::string::npos ||
         low.find("open_to_load") != std::string::npos ||
         low.find("reload_lower") != std::string::npos) {
@@ -491,6 +521,14 @@ inline std::optional<WeaponAnimState> classifyWeaponClipName(std::string_view ra
     }
     if (low.find("load") != std::string::npos || low.find("reload") != std::string::npos) {
         return WeaponAnimState::Load;
+    }
+    if (low.find("raise") != std::string::npos || low.find("draw") != std::string::npos ||
+        low.find("equip") != std::string::npos) {
+        return WeaponAnimState::Raise;
+    }
+    if (low.find("lower") != std::string::npos || low.find("holster") != std::string::npos ||
+        low.find("unequip") != std::string::npos) {
+        return WeaponAnimState::Lower;
     }
     if (low.find("fire") != std::string::npos ||
         low.find("shoot") != std::string::npos ||
@@ -538,14 +576,64 @@ struct WeaponAnimMachine {
     WeaponAnimState current = WeaponAnimState::Idle;
     float clipTimeSec = 0.0f;
     bool reloadRequested = false;
+    bool lowered = false;
+    bool finishedOneShot = false;
+    bool completedEventThisStep = false;
     const WeaponAnimClipTable* clipTable = nullptr;
 
     void setClipTable(const WeaponAnimClipTable* table) noexcept {
         clipTable = table;
     }
 
+    void reset(WeaponAnimState initial = WeaponAnimState::Idle) noexcept {
+        current = initial;
+        clipTimeSec = 0.0f;
+        reloadRequested = false;
+        lowered = (initial == WeaponAnimState::Lower);
+        finishedOneShot = false;
+        completedEventThisStep = false;
+    }
+
     float currentDurationSec(WeaponAnimState state) const noexcept {
         return clipTable ? clipTable->durationSec(state) : defaultWeaponClipDurationSec(state);
+    }
+
+    float normalizedTime() const noexcept {
+        const float dur = currentDurationSec(current);
+        if (dur <= 0.0f) {
+            return 0.0f;
+        }
+        return std::clamp(clipTimeSec / dur, 0.0f, 1.0f);
+    }
+
+    bool isBusy() const noexcept {
+        return current != WeaponAnimState::Idle && !lowered;
+    }
+
+    bool triggerRaise() noexcept {
+        if (current == WeaponAnimState::Raise) {
+            return false;
+        }
+        current = WeaponAnimState::Raise;
+        clipTimeSec = 0.0f;
+        reloadRequested = false;
+        lowered = false;
+        finishedOneShot = false;
+        completedEventThisStep = false;
+        return true;
+    }
+
+    bool triggerLower() noexcept {
+        if (current == WeaponAnimState::Lower) {
+            return false;
+        }
+        current = WeaponAnimState::Lower;
+        clipTimeSec = 0.0f;
+        reloadRequested = false;
+        lowered = false;
+        finishedOneShot = false;
+        completedEventThisStep = false;
+        return true;
     }
 
     bool triggerFire() noexcept {
@@ -554,13 +642,17 @@ struct WeaponAnimMachine {
         }
         current = WeaponAnimState::Fire;
         clipTimeSec = 0.0f;
+        finishedOneShot = false;
+        completedEventThisStep = false;
         return true;
     }
 
     bool triggerReload() noexcept {
         if (current == WeaponAnimState::Open2Load ||
             current == WeaponAnimState::Load ||
-            current == WeaponAnimState::Load2Open) {
+            current == WeaponAnimState::Load2Open ||
+            current == WeaponAnimState::Raise ||
+            current == WeaponAnimState::Lower) {
             return false;
         }
         reloadRequested = true;
@@ -568,15 +660,22 @@ struct WeaponAnimMachine {
             current = WeaponAnimState::Open2Load;
             clipTimeSec = 0.0f;
             reloadRequested = false;
+            finishedOneShot = false;
+            completedEventThisStep = false;
         }
         return true;
     }
 
     void step(float dtSec) noexcept {
+        completedEventThisStep = false;
         const float dt = std::max(0.0f, dtSec);
         const float dur = currentDurationSec(current);
         if (current == WeaponAnimState::Idle) {
             clipTimeSec = (dur > 0.0f) ? std::fmod(clipTimeSec + dt, dur) : 0.0f;
+            return;
+        }
+
+        if (current == WeaponAnimState::Lower && finishedOneShot) {
             return;
         }
 
@@ -585,9 +684,10 @@ struct WeaponAnimMachine {
             return;
         }
 
-        clipTimeSec = 0.0f;
+        completedEventThisStep = true;
         switch (current) {
             case WeaponAnimState::Fire:
+                clipTimeSec = 0.0f;
                 if (reloadRequested) {
                     current = WeaponAnimState::Open2Load;
                     reloadRequested = false;
@@ -596,13 +696,22 @@ struct WeaponAnimMachine {
                 }
                 break;
             case WeaponAnimState::Open2Load:
+                clipTimeSec = 0.0f;
                 current = WeaponAnimState::Load;
                 break;
             case WeaponAnimState::Load:
+                clipTimeSec = 0.0f;
                 current = WeaponAnimState::Load2Open;
                 break;
             case WeaponAnimState::Load2Open:
+            case WeaponAnimState::Raise:
+                clipTimeSec = 0.0f;
                 current = WeaponAnimState::Idle;
+                break;
+            case WeaponAnimState::Lower:
+                clipTimeSec = dur;
+                finishedOneShot = true;
+                lowered = true;
                 break;
             case WeaponAnimState::Idle:
                 break;

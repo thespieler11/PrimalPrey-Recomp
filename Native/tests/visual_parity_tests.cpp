@@ -350,6 +350,55 @@ void testWaterAndAnimationsSynthetic() {
     check(overlapEval.lighting.clearColor[2] > 180.0f / 255.0f &&
               overlapEval.lighting.clearColor[2] < 255.0f / 255.0f,
           "overlap TOD clearColor B blends between dawn and day");
+
+    // Weapon Raise/Lower states, normalizedTime, and completedEventThisStep
+    wep.setClipTable(nullptr);
+    wep.reset(pp::visuals::WeaponAnimState::Idle);
+    check(wep.triggerLower(), "Idle -> Lower allowed");
+    check(wep.isBusy(), "weapon is busy while lowering");
+    check(!wep.triggerFire(), "Fire rejected while lowering");
+    check(!wep.triggerReload(), "Reload rejected while lowering");
+    wep.step(0.125f);
+    check(approx(wep.normalizedTime(), 0.5f, 1e-3f), "Lower normalizedTime halfway at 0.125s");
+    wep.step(0.20f);
+    check(wep.completedEventThisStep && wep.lowered && wep.current == pp::visuals::WeaponAnimState::Lower,
+          "Lower finishes in terminal lowered state with completion event");
+    check(!wep.triggerFire(), "Fire rejected while lowered");
+    check(wep.triggerRaise(), "Lower -> Raise allowed");
+    wep.step(0.35f);
+    check(wep.completedEventThisStep && wep.current == pp::visuals::WeaponAnimState::Idle && !wep.lowered,
+          "Raise finishes back in Idle and clears lowered");
+
+    const std::vector<pp::Clip> raiseLowerClips{
+        {"reload_lower", {0}, {0.20f}, {0, 0}},
+        {"reload_raise", {0}, {0.25f}, {0, 0}},
+        {"draw", {0}, {0.30f}, {0, 0}},
+        {"holster", {0}, {0.22f}, {0, 0}},
+    };
+    const auto rlTable = pp::visuals::buildWeaponClipTableFromClips(raiseLowerClips);
+    check(rlTable.hasSsmClip(pp::visuals::WeaponAnimState::Open2Load), "reload_lower stays mapped to Open2Load");
+    check(rlTable.hasSsmClip(pp::visuals::WeaponAnimState::Load2Open), "reload_raise stays mapped to Load2Open");
+    check(rlTable.hasSsmClip(pp::visuals::WeaponAnimState::Raise), "draw maps to Raise");
+    check(rlTable.hasSsmClip(pp::visuals::WeaponAnimState::Lower), "holster maps to Lower");
+
+    // SkyTodRig + stepEnvironment synchronized update
+    pp::visuals::SkyTodRig rig{};
+    rig.loadFromZoneSlots({dawnSlot, daySlot}, {{"0064-dawn", dawnFog}, {"0074-day", dayFog}});
+    pp::visuals::WaterSurfaceState envWater{};
+    pp::visuals::WindState envWind{};
+    envWind.setFromMps(90.0f, 8.0f);
+    pp::visuals::triggerLightningFlash(rig.weather, 1.0f);
+    const auto& frame = pp::visuals::stepEnvironment(rig, envWater, 450, 0.25f, envWind);
+    check(frame.hasStockFog && frame.stockFog.selection.hasOverlapBlend,
+          "SkyTodRig blends overlapping TOD slots");
+    check(frame.cloudUvOffsetU > 0.0f, "SkyTodRig scrolls cloud UVs with wind");
+    check(envWater.uvOffsetU > 0.0f && envWater.ripplePhaseRad > 0.0f,
+          "stepEnvironment advances water surface UVs and ripples");
+    check(approx(envWater.waterFogRgb[0], 19.0f / 255.0f, 1e-3f) &&
+              approx(envWater.waterFogRgb[2], 35.0f / 255.0f, 1e-3f),
+          "stepEnvironment forwards FOG-WaterRGB to WaterSurfaceState");
+    check(frame.lightningFlash < 1.0f && frame.lightningFlash > 0.0f,
+          "SkyTodRig decays lightning flash across dt");
 }
 
 void testCorpusScripts(const std::filesystem::path& sssRoot) {
@@ -436,8 +485,9 @@ void testCorpusModels(const std::filesystem::path& modelRoot) {
                     std::cout << "  " << entry.path().filename().string()
                               << ": clips=" << m.clips.size()
                               << " wep_matched=" << wepTable.matchedCount;
-                    for (const auto& c : m.clips) {
-                        std::cout << " [" << c.name << "]";
+                    const auto timings = pp::visuals::extractSsmClipTimings(m);
+                    for (const auto& t : timings) {
+                        std::cout << " [" << t.name << "=" << t.totalDurationSec << "s/" << t.keyCount << "k]";
                     }
                     std::cout << "\n";
                 } else if (lowStem == "t_rex" || lowStem == "utahraptor" || lowStem == "triceratops" ||
