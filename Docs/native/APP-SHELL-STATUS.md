@@ -8,7 +8,8 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/display_timing.hpp` — Display mode (`Windowed`, `BorderlessFullscreen`, `ExclusiveFullscreen`), aspect ratio, horizontal/vertical/zoomed FOV, refresh-rate helpers, fixed-timestep `SimulationClock` accumulator with dt clamping, spiral-of-death cap, high-refresh interpolation alpha (`[0, 1)`) for 60/120/144/240 Hz, pause/focus-loss residual clearing, and scalar/shortest-arc angle interpolation helpers.
 - `Native/app/app_shell.hpp` — Cohesive `AppShell` orchestrator wiring `GameStateRouter`, `ControlsState`, `DisplayConfig`, and `SimulationClock` into `advanceFrame(...)`, with lightweight `AppShellDiagnostics` counters and compact single-line `formatDiagnosticsSummary(const AppShellDiagnostics&)`.
 - `Native/app/field_session_bridge.hpp` — Headless integration bridge (`toGroundWalkInput`, `toFieldWeaponInput`, `advanceAppShellWithFieldSession`, `advanceAppShellWithZoneWalkSession`) wiring `AppShell` to `pp::GroundWalkState` / `pp::ZoneWalkSession` and `pp::FieldSession` with single-consumption look/edge deltas across multi-step frames, automatic zoom/sensitivity feedback, and `TrophySummary` transition on mission end.
-- `Native/app/win32_input.hpp` — Portable Win32 virtual-key and window-message translation (`translateWin32VirtualKey`, `Win32InputAccumulator`) mapping `WM_KEYDOWN`/`WM_KEYUP`/`WM_SYSKEY*`, mouse buttons, `WM_MOUSEWHEEL`, relative `WM_MOUSEMOVE`, raw mouse deltas, and `WM_SETFOCUS`/`WM_KILLFOCUS` into `RawFrameInput`.
+- `Native/app/win32_input.hpp` — Portable Win32 virtual-key and window-message translation (`translateWin32VirtualKey`, `Win32InputAccumulator`) mapping `WM_KEYDOWN`/`WM_KEYUP`/`WM_SYSKEY*`, mouse buttons, `WM_MOUSEWHEEL`, relative `WM_MOUSEMOVE`, raw mouse deltas (`addWin32RawMouseCounts` + `_WIN32`-guarded `handleRawMouseInput` for `WM_INPUT`), and `WM_SETFOCUS`/`WM_KILLFOCUS` into `RawFrameInput`.
+- `Native/app/contract_catalog.hpp` — `Missions.sss` contract catalog parser (`ContractCatalogEntry`, `ContractCatalogOptions`, `buildContractCatalog`, `loadContractCatalogFile`, `findContractById`) skipping base `Mission` and `RandomMission:Mission` templates by default for deterministic menu -> briefing selection.
 - `Native/app/app_settings.hpp` — Human-readable INI-style persistent settings serialization (`AppSettings`, `captureSettings`, `applySettings`, `serializeAppSettings`, `parseAppSettings`, `saveAppSettingsFile`, `loadAppSettingsFile`) with bounds sanitization and named enum mapping for display, sensitivity, and all 23 action bindings.
 - `Native/app/win32_display.hpp` — Portable display-mode deduplication, closest-mode matching, and window-rect placement helpers (`DisplayModeDesc`, `RectPx`, `computeWindowRect`, `dedupeDisplayModes`, `chooseClosestDisplayMode`), paired with `_WIN32`-guarded `enumerateDisplayModes`, `queryMonitorRects`, `windowStyleForDisplayMode`, and `applyWindowDisplayMode`.
 - `Native/tests/app_shell_tests.cpp` — Synthetic (`app_shell_synthetic`) and `Missions.sss` corpus (`app_shell_corpus`) test suite covering router invariants, bindings/sensitivity, high-refresh clock, `AppShell` orchestration, settings round-trip & sanitization, and display helpers.
@@ -29,12 +30,12 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5114` (`Run-AppShell.ps1 -Action build -Num 5114`): `Exit=0`, `5.24s` (after adding `PlayerStart` actor in synthetic `SMAP` Section 5 for `testZoneWalkFieldSessionBridge`)
-- Full CTest `5115` (`Run-AppShell.ps1 -Action test -Num 5115`): `Exit=0`, `81/81` tests passed (`100%`, `20.21s`), including:
+- Build `5116` (`Run-AppShell.ps1 -Action build -Num 5116`): `Exit=0`, `5.32s`
+- Full CTest `5117` (`Run-AppShell.ps1 -Action test -Num 5117`): `Exit=0`, `81/81` tests passed (`100%`, `20.45s`), including:
   - `app_shell_synthetic`: Passed
   - `app_shell_corpus`: Passed (`0.01s`)
 
 ## Next 3 Steps
-1. Add a Win32 raw-input (`WM_INPUT` / `RAWINPUT` mouse) helper overload under `_WIN32` in `Native/app/win32_input.hpp` feeding `Win32InputAccumulator::addRawMouseDelta`.
-2. Add a contract-catalog helper in `Native/app/contract_catalog.hpp` parsing `Missions.sss` entries into `std::vector<ContractSelection>` for deterministic menu -> briefing selection.
-3. Add a headless `AppShell` soak/determinism test verifying identical `GroundWalkState`, `FieldSession`, and `AppShellDiagnostics` outputs across 60/120/144/240 Hz frame cadences.
+1. Add a minimal `Native/app/win32_raw_input_reg.hpp` helper (`registerRawMouseDevice`, `_WIN32`-guarded) paired with portable `RAWINPUTDEVICE` flag/usage constants for clean Win32 raw-mouse opt-in/out.
+2. Add a `parseMissionTrigger1` helper in `Native/app/contract_catalog.hpp` decoding the structured `trigger1` fields (`species`, `pay`, `gender`, `alive`, `quantity`, `otherDinos`, `time`, `special`, `missionId`, `weightReq`) for briefing cards.
+3. Add a pause/focus-loss mid-hunt determinism test verifying that inserting a pause/resume + focus-loss/regain cycle produces identical post-resume `GroundWalkState` and `FieldSession` trajectories vs an uninterrupted run.

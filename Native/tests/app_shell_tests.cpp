@@ -1,5 +1,6 @@
 #include "app/app_shell.hpp"
 #include "app/app_settings.hpp"
+#include "app/contract_catalog.hpp"
 #include "app/field_session_bridge.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
@@ -349,33 +350,30 @@ void testAppShellIntegration() {
 void testCorpusMissionFlow(const std::string& sssRoot) {
     using namespace pp::app;
     const std::filesystem::path missionsPath = std::filesystem::path(sssRoot) / "Missions.sss";
-    std::ifstream inFile(missionsPath);
-    CHECK(inFile.is_open());
-    if (!inFile.is_open()) {
-        std::cerr << "Failed to open Missions.sss: " << missionsPath.string() << "\n";
+    std::vector<ContractCatalogEntry> catalog;
+    CHECK(loadContractCatalogFile(missionsPath, catalog));
+    CHECK(!catalog.empty());
+    if (catalog.empty()) {
+        std::cerr << "Failed to load Missions.sss catalog: " << missionsPath.string() << "\n";
         return;
     }
-    std::ostringstream buf;
-    buf << inFile.rdbuf();
-    const auto doc = pp::sss::parse(buf.str());
-    CHECK(!doc.objects().empty());
 
-    std::string zoneName = "cretaceous13.zon";
-    std::string missionName = doc.objects().front().name;
-    for (const auto& obj : doc.objects()) {
-        if (!obj.name.empty()) {
-            missionName = obj.name;
-            break;
-        }
+    const ContractCatalogEntry* m11 = findContractById(catalog, "Mission11");
+    CHECK(m11 != nullptr);
+    if (m11 != nullptr) {
+        CHECK(m11->selection.title == "Art Research");
+        CHECK(m11->selection.zoneFile == "cretaceous13.zon");
+        CHECK(m11->winWeightPounds == 4000);
+        CHECK(m11->winTimeSeconds == 200);
+        CHECK(!m11->trigger1.empty());
     }
+    CHECK(findContractById(catalog, "Mission") == nullptr);
+    CHECK(findContractById(catalog, "RandomMission") == nullptr);
+
+    const ContractSelection& c = (m11 != nullptr) ? m11->selection : catalog.front().selection;
+    const std::string missionName = c.contractId;
 
     AppShell shell;
-    ContractSelection c{};
-    c.contractId = missionName;
-    c.title = missionName;
-    c.zoneFile = zoneName;
-    c.missionIndex = 0;
-
     CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
     CHECK(shell.router().startLoad() == TransitionResult::Ok);
     CHECK(shell.router().completeLoad() == TransitionResult::Ok);
@@ -798,6 +796,84 @@ void testWin32InputTranslation() {
 
     CHECK(acc.handleMessage(win32_msg::kSetFocus, 0, 0));
     CHECK(acc.isFocused());
+
+    // Raw mouse count helper converts Windows +Y down to RawFrameInput +Y up.
+    acc.addWin32RawMouseCounts(12, -8);
+    acc.addWin32RawMouseCounts(-2, 3);
+    const RawFrameInput f4 = acc.consumeFrameInput();
+    CHECK(approxEq(f4.mouseDeltaX, 10.0, 1e-4));
+    CHECK(approxEq(f4.mouseDeltaY, 5.0, 1e-4));
+}
+
+void testHighRefreshDeterminism() {
+    using namespace pp::app;
+
+    auto flatGround = [](float, float) {
+        pp::GroundSample gs{};
+        gs.valid = true;
+        gs.groundY = 0.0f;
+        gs.hasNormal = true;
+        gs.normal = pp::Point{0.0f, 1.0f, 0.0f};
+        return gs;
+    };
+
+    double baselineZ = 0.0;
+    std::uint64_t baselineSteps = 0;
+    bool haveBaseline = false;
+
+    for (int hz : kStandardRefreshRatesHz) {
+        AppShell shell;
+        ContractSelection c{};
+        c.contractId = "determinism_soak";
+        c.title = "Determinism Soak";
+        c.zoneFile = "synthetic.zon";
+        CHECK(shell.router().selectContract(c) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+        pp::FieldSessionConfig sCfg{};
+        sCfg.mission.missionId = "determinism_soak";
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "obj_soak";
+        obj.targetCount = 1u;
+        obj.reward = 100;
+        sCfg.mission.objectives.push_back(obj);
+        pp::FieldSession session(sCfg);
+        CHECK(session.isValid());
+
+        pp::GroundWalkState walkState{};
+        pp::GroundWalkConfig walkCfg{};
+        RawFrameInput moveIn{};
+        moveIn.setKey(AppKey::W, true);
+
+        const double frameDt = 1.0 / static_cast<double>(hz);
+        // Run 1.0s + half a fixed step epsilon so all cadences execute exactly 60 fixed ticks.
+        const int frames = hz;
+        for (int i = 0; i < frames; ++i) {
+            const auto res = advanceAppShellWithFieldSession(
+                shell, walkState, session, frameDt, moveIn, flatGround, walkCfg);
+            CHECK(res.frame.state == AppState::LiveHunt);
+            CHECK(res.frame.interpolationAlpha >= 0.0 && res.frame.interpolationAlpha < 1.0);
+        }
+
+        const std::uint64_t steps = shell.diagnostics().totalStepsExecuted;
+        CHECK(steps >= 59 && steps <= 60);
+        CHECK(shell.diagnostics().droppedTimeFrames == 0);
+        CHECK(walkState.z > 0.0f);
+
+        if (!haveBaseline) {
+            baselineZ = walkState.z;
+            baselineSteps = steps;
+            haveBaseline = true;
+        } else {
+            // If floating-point accumulation yields 59 vs 60 ticks, allow at most 1 tick difference.
+            const double stepDiff = std::fabs(static_cast<double>(steps) - static_cast<double>(baselineSteps));
+            CHECK(stepDiff <= 1.0);
+            if (steps == baselineSteps) {
+                CHECK(approxEq(walkState.z, baselineZ, 1e-5));
+            }
+        }
+    }
 }
 
 void testZoneWalkFieldSessionBridge() {
@@ -935,6 +1011,7 @@ int main(int argc, char** argv) {
             testAppShellFieldSessionBridge();
             testWin32InputTranslation();
             testZoneWalkFieldSessionBridge();
+            testHighRefreshDeterminism();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

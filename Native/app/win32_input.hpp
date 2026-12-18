@@ -36,6 +36,7 @@ inline constexpr std::uint32_t kRButtonUp = WM_RBUTTONUP;
 inline constexpr std::uint32_t kMButtonDown = WM_MBUTTONDOWN;
 inline constexpr std::uint32_t kMButtonUp = WM_MBUTTONUP;
 inline constexpr std::uint32_t kMouseWheel = WM_MOUSEWHEEL;
+inline constexpr std::uint32_t kInput = WM_INPUT;
 #else
 inline constexpr std::uint32_t kSetFocus = 0x0007u;
 inline constexpr std::uint32_t kKillFocus = 0x0008u;
@@ -51,6 +52,7 @@ inline constexpr std::uint32_t kRButtonUp = 0x0205u;
 inline constexpr std::uint32_t kMButtonDown = 0x0207u;
 inline constexpr std::uint32_t kMButtonUp = 0x0208u;
 inline constexpr std::uint32_t kMouseWheel = 0x020Au;
+inline constexpr std::uint32_t kInput = 0x00FFu;
 #endif
 } // namespace win32_msg
 
@@ -189,6 +191,39 @@ public:
         state_.mouseDeltaX += dx;
         state_.mouseDeltaY += dy;
     }
+
+    // Portable helper converting Windows RAWMOUSE relative counts (lLastX +X right,
+    // lLastY +Y down) into RawFrameInput deltas (+X right, +Y up).
+    void addWin32RawMouseCounts(std::int32_t lastX, std::int32_t lastY) noexcept {
+        addRawMouseDelta(static_cast<float>(lastX), static_cast<float>(-lastY));
+    }
+
+#ifdef _WIN32
+    // Consumes a Win32 WM_INPUT lParam (HRAWINPUT) for relative mouse motion.
+    // Returns true if the packet was a relative RIM_TYPEMOUSE event and applied.
+    bool handleRawMouseInput(std::intptr_t lParam) noexcept {
+        const HRAWINPUT handle = reinterpret_cast<HRAWINPUT>(lParam);
+        if (!handle) {
+            return false;
+        }
+        RAWINPUT raw{};
+        UINT size = sizeof(RAWINPUT);
+        const UINT copied = GetRawInputData(
+            handle, RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER));
+        if (copied == static_cast<UINT>(-1) || copied < sizeof(RAWINPUTHEADER)) {
+            return false;
+        }
+        if (raw.header.dwType != RIM_TYPEMOUSE) {
+            return false;
+        }
+        // Ignore absolute positioning packets (tablets / remote desktop).
+        if ((raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0) {
+            return false;
+        }
+        addWin32RawMouseCounts(raw.data.mouse.lLastX, raw.data.mouse.lLastY);
+        return true;
+    }
+#endif
 
     // Resets cursor-delta anchor (call after SetCursorPos recentering).
     void resetCursorAnchor() noexcept {
