@@ -12131,6 +12131,7 @@ int main(int argc, char** argv) {
             modelOpts.expand5551BinaryAlpha = true;
             modelOpts.applyFogViewTextureLift = useFogView;
             modelOpts.fogViewTextureLiftGain = kFogViewTextureLiftGain;
+            modelOpts.skipFogViewLiftOnFloatingVegetationCutouts = useFogView;
             modelOpts.colorKeyPolicy = pp::ColorKeyPolicy::FromStexTagsOnly;
             modelOpts.externalImages = externalImages.has_value() ? &(*externalImages) : nullptr;
 
@@ -14746,6 +14747,9 @@ int main(int argc, char** argv) {
                 if (req.preserveCutoutMipCoverage) {
                     std::cout << " cutout_mip_coverage=1"
                               << " alpha_ref=" << req.cutoutAlphaReference;
+                }
+                if (useFogView && req.kind == pp::ModelTextureKind::StexFile && !req.applyFogViewLift) {
+                    std::cout << " fog_view_lift=0";
                 }
                 if (uploaded != nullptr && uploaded->externalDecodeFallbackToStex &&
                     !uploaded->externalDetail.empty()) {

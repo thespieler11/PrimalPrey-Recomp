@@ -681,6 +681,11 @@ struct PlacedModelAssemblyOptions {
     // Optional soft-shoulder daylight lift matching zone_capture --fog-view (disabled by default).
     bool applyFogViewTextureLift = false;
     float fogViewTextureLiftGain = 1.85f;
+    // When true, skip the artificial --fog-view soft-shoulder texture lift on external JPEG
+    // cutout materials bound to floating vegetation (explicit "ClipToWater" SSM tag, e.g.
+    // Lilly_pad.SSM / Lilly_Blossom.SSM) so full-range external cutouts are not washed out
+    // while preserving lift on all other models and terrain.
+    bool skipFogViewLiftOnFloatingVegetationCutouts = true;
     // Color key configuration.
     ColorKeyPolicy colorKeyPolicy = ColorKeyPolicy::FromStexTagsOnly;
     ColorKeySpec defaultColorKey{};
@@ -4293,7 +4298,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
     };
 
     auto bindStxAsset = [&](std::uint32_t stxAssetId,
-                            std::string_view rawRefHint = {}) -> ResolvedTextureBinding {
+                            std::string_view rawRefHint = {},
+                            bool isFloatingVegetation = false) -> ResolvedTextureBinding {
         ResolvedTextureBinding out{};
         const auto entryIt = stxCorpus.idToEntry.find(stxAssetId);
         if (entryIt == stxCorpus.idToEntry.end()) {
@@ -4346,15 +4352,20 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         const bool preserveCutoutMips =
             (extMatch.hasAlpha() || (extMatch.bound() && keySpec.enabled)) &&
             (state.alpha == AlphaMode::AlphaTest || state.alpha == AlphaMode::AlphaTestAndBlend);
+        const bool effectiveApplyFogViewLift =
+            options.applyFogViewTextureLift &&
+            !(options.skipFogViewLiftOnFloatingVegetationCutouts &&
+              isFloatingVegetation &&
+              preserveCutoutMips);
 
         detail::placed_models::TextureRequestKey reqKey{};
         reqKey.kind = ModelTextureKind::StexFile;
         reqKey.stxAssetId = stxAssetId;
         reqKey.colorKey = keySpec;
         reqKey.expand5551BinaryAlpha = options.expand5551BinaryAlpha;
-        reqKey.applyFogViewLift = options.applyFogViewTextureLift;
+        reqKey.applyFogViewLift = effectiveApplyFogViewLift;
         reqKey.fogLiftGainBits =
-            options.applyFogViewTextureLift
+            effectiveApplyFogViewLift
                 ? detail::placed_models::floatBits(options.fogViewTextureLiftGain)
                 : 0u;
         reqKey.hasExternalImage = extMatch.bound();
@@ -4522,23 +4533,25 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
     };
 
     auto bindResolvedTextureTarget = [&](const detail::placed_models::ResolvedTextureTarget& target,
-                                         std::string_view rawRef) -> ResolvedTextureBinding {
+                                         std::string_view rawRef,
+                                         bool isFloatingVegetation = false) -> ResolvedTextureBinding {
         if (target.kind == detail::placed_models::ResolvedTextureTargetKind::SolidColor) {
             return bindSolidColor(target.solidRgba, std::string(rawRef));
         }
         if (target.kind == detail::placed_models::ResolvedTextureTargetKind::StexAsset) {
             const std::string_view hint =
                 !target.pathHint.empty() ? std::string_view(target.pathHint) : rawRef;
-            return bindStxAsset(target.stxAssetId, hint);
+            return bindStxAsset(target.stxAssetId, hint, isFloatingVegetation);
         }
         return ResolvedTextureBinding{};
     };
 
     auto resolveTextureReference = [&](std::string_view rawRef,
-                                       const MaterialResolution* preResolved) -> ResolvedTextureBinding {
+                                       const MaterialResolution* preResolved,
+                                       bool isFloatingVegetation = false) -> ResolvedTextureBinding {
         const detail::placed_models::ResolvedTextureTarget target =
             resolveTextureTarget(rawRef, preResolved);
-        return bindResolvedTextureTarget(target, rawRef);
+        return bindResolvedTextureTarget(target, rawRef, isFloatingVegetation);
     };
 
     for (std::size_t pi = 0u; pi < placements.size(); ++pi) {
@@ -4681,6 +4694,16 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             continue;
         }
         const Model& model = *cached.model;
+        // Existing floating-vegetation classification: explicit "ClipToWater" SSM model tag
+        // (Lilly_pad.SSM, Lilly_Blossom.SSM) on vegetation/unclassified placements (excludes
+        // props and dinosaurs).
+        const bool isFloatingVegetationPlacement =
+            cached.hasExplicitClipToWaterTag &&
+            (p.kind.empty() ||
+             detail::placed_models::equalsIgnoreCaseAscii(p.kind, "tree") ||
+             detail::placed_models::equalsIgnoreCaseAscii(p.kind, "vegetation") ||
+             detail::placed_models::equalsIgnoreCaseAscii(p.kind, "foliage") ||
+             detail::placed_models::equalsIgnoreCaseAscii(p.kind, "plants"));
 
         // 4. Determine group visibility (flags0 bit 0x02 + frame0 groupBytes + optional
         //    per-group visibility toggles) and resolve multi-group skin overrides plus
@@ -4774,7 +4797,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 const detail::placed_models::ResolvedTextureTarget embTarget =
                     resolveTextureTarget(model.textures[matId], pre);
                 ResolvedTextureBinding embResolved =
-                    bindResolvedTextureTarget(embTarget, model.textures[matId]);
+                    bindResolvedTextureTarget(embTarget, model.textures[matId], isFloatingVegetationPlacement);
                 if (!embResolved.bound) {
                     return false;
                 }
@@ -4792,7 +4815,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 const std::string_view texRef = cands[ci - 1u];
                 const detail::placed_models::ResolvedTextureTarget target =
                     resolveTextureTarget(texRef, nullptr);
-                ResolvedTextureBinding resolved = bindResolvedTextureTarget(target, texRef);
+                ResolvedTextureBinding resolved =
+                    bindResolvedTextureTarget(target, texRef, isFloatingVegetationPlacement);
                 if (resolved.bound) {
                     explicitGroupOverrideBindings[g] = std::move(resolved);
                     explicitGroupOverrideTargets[g] = target;
@@ -4924,7 +4948,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             }
         }
         if (anyVisibleExternalOverride) {
-            externalSkinBinding = resolveTextureReference(skinTrimmed, nullptr);
+            externalSkinBinding = resolveTextureReference(skinTrimmed, nullptr, isFloatingVegetationPlacement);
             if (!externalSkinBinding.bound) {
                 skinPlan = resolveModelGroupSkins(
                     model,
@@ -4985,7 +5009,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             }
             const MaterialResolution* pre =
                 (m < cached.directMaterials.entries.size()) ? &cached.directMaterials.entries[m] : nullptr;
-            resolvedMaterials[m] = resolveTextureReference(model.textures[m], pre);
+            resolvedMaterials[m] =
+                resolveTextureReference(model.textures[m], pre, isFloatingVegetationPlacement);
             if (!resolvedMaterials[m].bound &&
                 options.missingMaterial == MissingMaterialPolicy::AllowUnbound &&
                 options.useDiagnosticWhiteForUnbound) {
