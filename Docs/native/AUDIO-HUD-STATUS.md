@@ -645,3 +645,27 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2255` (`Run-AudioHud.ps1 -Action build -Num 2255`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.7s` with 0 errors and 0 warnings (`Exit=0`).
 - Filtered CTest `2256` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2257` (no filter, 82 tests): `82/82` passed (`100%`, `20.29 sec`, `Exit=0`).
+
+## Implemented (Turn 32)
+
+### 1. `SDECrosshair` Bar Frame Indices & Target Raycast Throttle Parity (`Native/hud/hud_layout.hpp`, `Native/hud/hud_layout.cpp`)
+- Added exact `SDECrosshair::vtable[4]` (`0x0044010A`, `vt=0x005C1B30`) material/frame index constants and write order:
+  - `kCrosshairBarFrameOff = 0` (`[ebp-0x20]`, when `[this+0xa4] > 0`)
+  - `kCrosshairBarFrameDim = 1` (`[ebp-0x1c]`, base/unlit frame)
+  - `kCrosshairBarFrameActive = 2` (`[ebp-0x28]`, when `[this+0xbc] <= idx`)
+  - `kCrosshairBarPaletteStride = 3` (`+3` shift at `0x0044016B..0x0044017D` when `[this+0xb8] == 1`)
+  - Added `CrosshairBarSegment::frameIndex` and optional `barHidden` parameter on `computeCrosshairBarSegments()`.
+- Added exact `SDECrosshair::vtable[14]` (`0x004413AD`, `vt=0x005C1B30`) target raycast constants and deterministic throttle helper `CrosshairTargetProbe`:
+  - `kCrosshairTargetRaycastIntervalMs = 250` (`add ecx, 0xfa` at `0x00441449` vs tick `[0x70ecc0]`)
+  - `kCrosshairTargetRaycastRange = 1024.0f` (`push 0x44800000` at `0x004414EB`)
+  - `kCrosshairTargetNoHitDistance = -1.0f` (`mov [eax], 0xbf800000` at `0x0044143D`)
+  - Unsigned tick subtraction handles 32-bit `GetTickCount()` wraparound.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added assertions verifying default bar frame indices (`dim=1`, `active=2`), alternate palette `+3` shift (`dim=4`, `active=5`), and `barHidden` override (`off=0`/`3`).
+- Added `CrosshairTargetProbe` synthetic tests covering immediate first raycast, valid distance recording, `250 ms` inclusive throttle, `1024.0f` max range rejection, negative miss sentinel, 32-bit tick wraparound, and `reset()`.
+
+## Verification (Turn 32)
+- Build `2260` (`Run-AudioHud.ps1 -Action build -Num 2260`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `9.96s` with 0 errors and 0 warnings (`Exit=0`).
+- Filtered CTest `2261` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.24s).
+- Full CTest `2262` (no filter, 82 tests): `82/82` passed (`100%`, `21.31 sec`, `Exit=0`).

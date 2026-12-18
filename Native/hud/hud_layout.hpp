@@ -145,16 +145,46 @@ constexpr bool crosshairShowsWeapon(bool binocularActive, bool scopeActive) noex
 //   0x005C1738 (0.9).
 inline constexpr std::size_t kCrosshairBarSegmentCount = 10;
 
+// SDECrosshair::vtable[4] (0x0044010A) material/frame indices:
+//   default palette ([this+0xb8] != 1): off=0, dim=1, active=2
+//   alternate palette ([this+0xb8] == 1): adds stride +3 (off=3, dim=4, active=5)
+inline constexpr int kCrosshairBarFrameOff = 0;       // [ebp-0x20] when [this+0xa4] > 0
+inline constexpr int kCrosshairBarFrameDim = 1;       // [ebp-0x1c] base/unlit frame
+inline constexpr int kCrosshairBarFrameActive = 2;    // [ebp-0x28] when [this+0xbc] <= idx
+inline constexpr int kCrosshairBarPaletteStride = 3;  // +3 shift at 0x0044016B..0x0044017D
+
 struct CrosshairBarSegment {
     int percentLabel = 10; // 10, 20, ..., 100
     std::string name;      // e.g. "bar_right_10"
     float threshold = 0.0f;
     bool lit = false;
     bool alternatePalette = false; // +0xb8 == 1 shifts material index by +3
+    int frameIndex = kCrosshairBarFrameDim; // 0/1/2 (or 3/4/5 with alternatePalette)
 };
 
 std::array<CrosshairBarSegment, kCrosshairBarSegmentCount>
-computeCrosshairBarSegments(float normalizedValue, bool alternatePalette = false);
+computeCrosshairBarSegments(float normalizedValue,
+                            bool alternatePalette = false,
+                            bool barHidden = false);
+
+// SDECrosshair::vtable[14] (0x004413AD, vt=0x005C1B30) target raycast constants:
+//   0x0044143D: mov dword ptr [eax], 0xbf800000  (-1.0f sentinel when no hit / throttled)
+//   0x00441449: add ecx, 0xfa                    (250 ms throttle vs tick [0x70ecc0])
+//   0x004414EB: push 0x44800000                  (1024.0f max raycast range)
+inline constexpr std::uint32_t kCrosshairTargetRaycastIntervalMs = 250;
+inline constexpr float kCrosshairTargetRaycastRange = 1024.0f;
+inline constexpr float kCrosshairTargetNoHitDistance = -1.0f;
+
+// Deterministic throttle state matching SDECrosshair::vtable[14] (0x004413AD).
+struct CrosshairTargetProbe {
+    std::uint32_t lastRaycastTickMs = 0;
+    float lastDistance = kCrosshairTargetNoHitDistance;
+    bool initialized = false;
+
+    bool shouldRaycast(std::uint32_t nowTickMs) const noexcept;
+    float recordResult(std::uint32_t nowTickMs, float rawDistance) noexcept;
+    void reset() noexcept;
+};
 
 // Compass / radar / tracker bearing & blip projection.
 // World convention: +Z = North (0 deg), +X = East (90 deg), clockwise.

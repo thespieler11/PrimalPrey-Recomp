@@ -394,12 +394,50 @@ void testHudReticleCompassAndLayout() {
     auto bars0 = computeCrosshairBarSegments(0.0f);
     auto bars5 = computeCrosshairBarSegments(0.5f, true);
     auto bars10 = computeCrosshairBarSegments(1.0f);
+    auto barsHidden = computeCrosshairBarSegments(1.0f, false, true);
+    auto barsHiddenAlt = computeCrosshairBarSegments(0.5f, true, true);
     check(!bars0[0].lit && bars0[0].name == "bar_right_10" &&
               bars0[1].name == "bar_right_20",
           "crosshair bar names match SDECrosshair bar_right_10/20");
+    check(bars0[0].frameIndex == kCrosshairBarFrameDim &&
+              bars0[9].frameIndex == kCrosshairBarFrameDim,
+          "crosshair bar default unlit frameIndex == 1 (dim)");
     check(bars5[4].lit && !bars5[5].lit && bars5[4].alternatePalette,
           "crosshair bar lights 5/10 segments at 0.5 with alternate palette");
-    check(bars10[9].lit, "crosshair bar lights all 10 segments at 1.0");
+    check(bars5[4].frameIndex == kCrosshairBarFrameActive + kCrosshairBarPaletteStride &&
+              bars5[5].frameIndex == kCrosshairBarFrameDim + kCrosshairBarPaletteStride,
+          "crosshair bar alternate palette shifts active/dim frameIndex by +3 (5/4)");
+    check(bars10[9].lit && bars10[9].frameIndex == kCrosshairBarFrameActive,
+          "crosshair bar lights all 10 segments at 1.0 with frameIndex == 2");
+    check(!barsHidden[0].lit && barsHidden[0].frameIndex == kCrosshairBarFrameOff &&
+              !barsHiddenAlt[4].lit &&
+              barsHiddenAlt[4].frameIndex == kCrosshairBarFrameOff + kCrosshairBarPaletteStride,
+          "crosshair barHidden overrides segments to off frameIndex (0/3)");
+
+    // SDECrosshair::vtable[14] (0x004413AD) target raycast throttle & range.
+    {
+        CrosshairTargetProbe probe;
+        check(probe.shouldRaycast(100), "uninitialized CrosshairTargetProbe raycasts immediately");
+        check(std::fabs(probe.recordResult(100, 125.0f) - 125.0f) < 1e-4f,
+              "CrosshairTargetProbe records valid in-range hit distance");
+        check(!probe.shouldRaycast(350),
+              "CrosshairTargetProbe throttles within 250ms inclusive window");
+        check(probe.shouldRaycast(351),
+              "CrosshairTargetProbe allows raycast after 250ms");
+        check(probe.recordResult(351, kCrosshairTargetRaycastRange + 1.0f) ==
+                  kCrosshairTargetNoHitDistance,
+              "CrosshairTargetProbe returns -1.0f beyond 1024.0f max range");
+        check(probe.recordResult(700, -5.0f) == kCrosshairTargetNoHitDistance,
+              "CrosshairTargetProbe returns -1.0f for negative miss distance");
+        // Wraparound across UINT32_MAX.
+        probe.recordResult(0xFFFFFF60u, 42.0f);
+        check(!probe.shouldRaycast(0x0000005Au) && probe.shouldRaycast(0x0000005Bu),
+              "CrosshairTargetProbe handles 32-bit tick wraparound");
+        probe.reset();
+        check(!probe.initialized && probe.lastDistance == kCrosshairTargetNoHitDistance &&
+                  probe.shouldRaycast(0),
+              "CrosshairTargetProbe reset restores default sentinel state");
+    }
 
     // Binoculars/Scope telemetry, showweapon gating, Area Limitations & crosshair bar emission.
     {

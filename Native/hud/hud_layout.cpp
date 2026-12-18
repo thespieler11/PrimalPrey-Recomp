@@ -213,25 +213,71 @@ ReticleLayout computeReticleLayout(float viewportW,
 }
 
 std::array<CrosshairBarSegment, kCrosshairBarSegmentCount>
-computeCrosshairBarSegments(float normalizedValue, bool alternatePalette) {
+computeCrosshairBarSegments(float normalizedValue,
+                            bool alternatePalette,
+                            bool barHidden) {
     // Thresholds matching SDECrosshair::vtable[4] (0x0044010A):
     // 0.1..0.9 from floats_and_tables.txt, plus 1.0 for the 100% cap segment.
     static constexpr std::array<float, kCrosshairBarSegmentCount> kThresholds = {
         0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f,
     };
+    const int stride = alternatePalette ? kCrosshairBarPaletteStride : 0;
+    const int frameOff = kCrosshairBarFrameOff + stride;
+    const int frameDim = kCrosshairBarFrameDim + stride;
+    const int frameActive = kCrosshairBarFrameActive + stride;
+
     const float v = clampf(normalizedValue, 0.0f, 1.0f);
     std::array<CrosshairBarSegment, kCrosshairBarSegmentCount> out{};
     for (std::size_t i = 0; i < kCrosshairBarSegmentCount; ++i) {
         const int pct = static_cast<int>((i + 1) * 10);
+        const bool lit = v >= kThresholds[i] - 1e-5f;
+        // Exact write order from 0x004401B9..0x0044021A:
+        //   default dim (1/4), active (2/5) if lit, off (0/3) if barHidden ([this+0xa4] > 0).
+        int frame = frameDim;
+        if (lit) {
+            frame = frameActive;
+        }
+        if (barHidden) {
+            frame = frameOff;
+        }
         CrosshairBarSegment seg;
         seg.percentLabel = pct;
         seg.name = "bar_right_" + std::to_string(pct);
         seg.threshold = kThresholds[i];
-        seg.lit = v >= kThresholds[i] - 1e-5f;
+        seg.lit = lit && !barHidden;
         seg.alternatePalette = alternatePalette;
+        seg.frameIndex = frame;
         out[i] = std::move(seg);
     }
     return out;
+}
+
+bool CrosshairTargetProbe::shouldRaycast(std::uint32_t nowTickMs) const noexcept {
+    if (!initialized) {
+        return true;
+    }
+    // Unsigned subtraction handles 32-bit GetTickCount() wraparound cleanly.
+    // Original comparison at 0x00441449..0x00441452: jbe skips when now <= last + 250.
+    return static_cast<std::uint32_t>(nowTickMs - lastRaycastTickMs) >
+           kCrosshairTargetRaycastIntervalMs;
+}
+
+float CrosshairTargetProbe::recordResult(std::uint32_t nowTickMs,
+                                         float rawDistance) noexcept {
+    initialized = true;
+    lastRaycastTickMs = nowTickMs;
+    if (rawDistance < 0.0f || rawDistance > kCrosshairTargetRaycastRange) {
+        lastDistance = kCrosshairTargetNoHitDistance;
+    } else {
+        lastDistance = rawDistance;
+    }
+    return lastDistance;
+}
+
+void CrosshairTargetProbe::reset() noexcept {
+    lastRaycastTickMs = 0;
+    lastDistance = kCrosshairTargetNoHitDistance;
+    initialized = false;
 }
 
 float normalizeAngleDeg(float deg) noexcept {
