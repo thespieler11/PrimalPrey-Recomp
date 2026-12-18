@@ -79,6 +79,34 @@ inline constexpr std::uint32_t kPlayerDeathSoundSlotSecondary = 9u;
 inline constexpr std::uint32_t kPlayerDeathSoundSlotPrimary = 10u;
 inline constexpr std::uint32_t kPlayerHurtSoundSlotMin = 11u;
 inline constexpr std::uint32_t kPlayerHurtSoundSlotCount = 3u;
+// SPlayer::vtable[37] (0x004B6754..0x004B677E) screen flash args pushed right-to-left:
+//   (1.125f, 1.0f, 0.0f, 0.0f, 0.8f) -> (scale/duration, R, G, B, A).
+inline constexpr float kPlayerHurtFlashArg0 = 1.125f;
+inline constexpr float kPlayerHurtFlashR = 1.0f;
+inline constexpr float kPlayerHurtFlashG = 0.0f;
+inline constexpr float kPlayerHurtFlashB = 0.0f;
+inline constexpr float kPlayerHurtFlashAlpha = 0.8f;
+// Sound group & pain names from strings_gameplay.txt (lines 1064..1088, 0x005FAD90..0x005FADD0).
+// Exact slot-to-name mapping for slots 9..13 is pending SPlayer ctor (0x004B04A1) disassembly.
+inline constexpr const char* kPlayerSoundGroup = "PlayerSounds";
+inline constexpr const char* kPlayerPainSoundNames[3] = {
+    "player-pain01",
+    "player-pain02",
+    "player-pain03",
+};
+
+inline constexpr std::uint32_t selectPlayerHurtSoundSlot(std::uint32_t sample) noexcept {
+    return kPlayerHurtSoundSlotMin + (sample % kPlayerHurtSoundSlotCount);
+}
+
+struct FieldPlayerHurtFlashEvent {
+    bool active = false;
+    float durationOrScale = 0.0f;
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    float alpha = 0.0f;
+};
 
 // Scales raw Primal Prey damage (e.g. Dinosaurs.sss AttackDamage 200..800) using
 // SPlayer::vtable[27]'s exact /2000.0f normalization (and /2.0f when damageType == 3),
@@ -135,8 +163,9 @@ inline bool playerStateIsHurt(std::uint32_t state) noexcept {
 // "screens.scr:outofbounds" (5000 ms) constants live in Native/core/ground_walk.hpp.
 
 // Audio cue event emitted by FieldSession::step when a dinosaur call timer fires
-// (SDinosaur::vtable[42], 0x0044F08A) or a weapon loop sound starts/stops
-// (SDWRail::vtable[17]/[18], 0x00464086/0x004640C8).
+// (SDinosaur::vtable[42], 0x0044F08A), a weapon loop sound starts/stops
+// (SDWRail/SDWShrink::vtable[17]/[18]), or SPlayer hurt/death slot cues fire
+// (SPlayer::vtable[37]/[40], 0x004B669C/0x004B6173).
 struct FieldAudioCueEvent {
     ActorId actorId = kInvalidActorId;
     std::size_t animalIndex = 0u;
@@ -144,6 +173,7 @@ struct FieldAudioCueEvent {
     float pitchScale = 1.0f;
     const char* soundName = nullptr;
     const char* soundGroup = nullptr;
+    std::uint32_t soundSlot = 0u;
     bool looping = false;
     bool stopLoop = false;
 };
@@ -295,6 +325,7 @@ struct FieldSessionStepResult {
     float playerHealth = 100.0f;
     bool playerDowned = false;
     std::uint32_t playerHurtState = 4u;
+    FieldPlayerHurtFlashEvent hurtFlash{};
     std::vector<FieldAnimalStepInfo> animalSteps;
     std::vector<FieldAudioCueEvent> audioCues;
 };
@@ -1090,6 +1121,7 @@ private:
             player_.type3EffectTimerRemainingSeconds = kPlayerType3EffectTimerSeconds;
         }
 
+        const bool wasHurt = playerStateIsHurt(player_.hurtState);
         const double prevHp = static_cast<double>(player_.health);
         const double nextHp = prevHp > dmg ? (prevHp - dmg) : 0.0;
         const double applied = prevHp - nextHp;
@@ -1107,9 +1139,33 @@ private:
             player_.downed = true;
             player_.hurtState = playerDeathStateFromKillType(0);
             result.playerDownedThisTick = true;
+            FieldAudioCueEvent deathCue{};
+            deathCue.actorId = player_.id;
+            deathCue.position = player_.eyePosition;
+            deathCue.soundGroup = kPlayerSoundGroup;
+            deathCue.soundSlot = kPlayerDeathSoundSlotSecondary;
+            result.audioCues.push_back(deathCue);
             tracker_.failMission(
                 MissionFailureReason::HunterDowned,
                 "hunter downed by charging wildlife");
+        } else if (!wasHurt) {
+            // SPlayer::vtable[37] (0x004B6738..0x004B67DA): screen flash + random hurt slot {11,12,13}
+            // emitted when not already in a hurt state (vtable[36] == false).
+            result.hurtFlash = FieldPlayerHurtFlashEvent{
+                true,
+                kPlayerHurtFlashArg0,
+                kPlayerHurtFlashR,
+                kPlayerHurtFlashG,
+                kPlayerHurtFlashB,
+                kPlayerHurtFlashAlpha,
+            };
+            FieldAudioCueEvent hurtCue{};
+            hurtCue.actorId = player_.id;
+            hurtCue.position = player_.eyePosition;
+            hurtCue.soundGroup = kPlayerSoundGroup;
+            hurtCue.soundSlot = selectPlayerHurtSoundSlot(
+                static_cast<std::uint32_t>(player_.chargeHitsTaken - 1u));
+            result.audioCues.push_back(hurtCue);
         }
     }
 

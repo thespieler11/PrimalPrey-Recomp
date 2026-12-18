@@ -1,5 +1,18 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (Wire `SPlayer`[37]/[40] hurt screen flash & hurt/death audio cue slots)
+- **Wired:**
+  - `Native/core/field_session.hpp`:
+    - Added `SPlayer::vtable[37]` (`0x004B669C`, `vt=0x005C43A0`) hurt screen-flash constants (`kPlayerHurtFlashArg0 = 1.125f`, `kPlayerHurtFlashR = 1.0f`, `kPlayerHurtFlashG = 0.0f`, `kPlayerHurtFlashB = 0.0f`, `kPlayerHurtFlashAlpha = 0.8f`), `kPlayerSoundGroup = "PlayerSounds"`, `kPlayerPainSoundNames = {"player-pain01", "player-pain02", "player-pain03"}`, `selectPlayerHurtSoundSlot(sample)` (`11 + (sample % 3)`), and `FieldPlayerHurtFlashEvent`.
+    - Added `FieldAudioCueEvent::soundSlot` and `FieldSessionStepResult::hurtFlash`.
+    - Wired `result.hurtFlash` and hurt sound slot cues (gated by `!playerStateIsHurt(prevHurtState)`, matching `SPlayer::vtable[36]` check at `0x004B6738..0x004B674C`) plus lethal death sound slot cue (`kPlayerDeathSoundSlotSecondary = 9u`, matching `SPlayer::vtable[40]` at `0x004B62A1..0x004B62D3`) into `FieldSession::applyPlayerChargeContactDamage`.
+  - `Native/tests/field_runtime_tests.cpp`: added block 34 verifying `PlayerSounds` constants, `selectPlayerHurtSoundSlot`, hurt-state flash gating, and lethal death slot `9` audio cue emission.
+- **Source (`_local_disasm/` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SPlayer::vtable[37]` (`0x004B669C`): screen flash push args `0x3f4ccccd` (`0.8f`), `0`, `0`, `0x3f800000` (`1.0f`), `0x3f900000` (`1.125f`) at `0x004B6754..0x004B6762`; random hurt slot `{0xb, 0xc, 0xd}` at `0x004B678B..0x004B67DA`.
+  - `SPlayer::vtable[40]` (`0x004B6173`): default death state `7` emits sound slot `9` at `0x004B62A1..0x004B62D3`.
+  - `strings_gameplay.txt:1064..1088` (`0x005FAD90..0x005FADD0`): `"PlayerSounds"` group and `"player-pain01"`/`"player-pain02"`/`"player-pain03"` (exact slot-to-name mapping pending `SPlayer` ctor `0x004B04A1` disassembly).
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), `SPlayer` ctor `0x004B04A1` sound-slot-to-name mapping, stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (Wire `SDinosaur`[37]/[38] speed helpers and `SDinosaur`[45] terrain pitch slew into `wildlife.hpp`)
 - **Wired:**
   - `Native/core/wildlife.hpp`:

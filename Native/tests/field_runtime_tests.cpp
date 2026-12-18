@@ -3378,6 +3378,96 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(wIdle.terrainPitchDeg == 0.0f);
     }
 
+    // 34. Wired SPlayer vtable[37]/[40] hurt screen flash & hurt/death audio cue slots.
+    {
+        FR_REQUIRE(std::string_view(pp::kPlayerSoundGroup) == "PlayerSounds");
+        FR_REQUIRE(std::string_view(pp::kPlayerPainSoundNames[0]) == "player-pain01");
+        FR_REQUIRE(std::string_view(pp::kPlayerPainSoundNames[1]) == "player-pain02");
+        FR_REQUIRE(std::string_view(pp::kPlayerPainSoundNames[2]) == "player-pain03");
+        FR_REQUIRE(pp::selectPlayerHurtSoundSlot(0u) == 11u);
+        FR_REQUIRE(pp::selectPlayerHurtSoundSlot(1u) == 12u);
+        FR_REQUIRE(pp::selectPlayerHurtSoundSlot(2u) == 13u);
+        FR_REQUIRE(pp::selectPlayerHurtSoundSlot(3u) == 11u);
+
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample s{};
+            s.valid = true;
+            s.groundY = 0.0f;
+            return s;
+        };
+
+        pp::FieldSessionConfig cfg{};
+        cfg.player.maxHealth = 100.0f;
+        cfg.player.chargeContactDamage = 60.0f;
+        cfg.player.useSpeciesAttackDamage = false;
+        cfg.player.chargeDamageCooldownSeconds = 0.0f;
+        cfg.mission.missionId = "hurt_flash_slots";
+        cfg.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec obj{};
+        obj.id = "survive";
+        obj.role = pp::ObjectiveRole::Required;
+        obj.targetCount = 1u;
+        cfg.mission.objectives = {obj};
+
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 42u;
+        spawn.position = pp::Point{0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species.maxHealth = 200.0f;
+        spawn.species.canCharge = true;
+        spawn.species.canFlee = false;
+        spawn.species.aggression = 1.0f;
+        spawn.species.chargeSpeed = 10.0f;
+        spawn.species.chargeContactRadius = 3.0f;
+        spawn.species.chargeCooldownSeconds = 0.0f;
+        spawn.species.chargeTriggerRange = 20.0f;
+        spawn.species.sightRange = 30.0f;
+        spawn.species.halfExtents = pp::Point{1.0f, 1.0f, 1.0f};
+
+        pp::FieldSession session(cfg, {spawn});
+        session.placeAnimals(flatGround);
+        if (auto* a = session.findMutableAnimal(42u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  cfg.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+        }
+
+        pp::FieldSessionInput input{};
+        input.player.present = true;
+        input.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        input.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+        input.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        input.weapon.fireHeld = false;
+
+        // First hit (100 -> 40): hurtState transitions 4 -> 5; initial hurtState is 4 (isHurt==true),
+        // so vtable[36] gates flash emission.
+        pp::FieldSessionStepResult step1{};
+        for (int i = 0; i < 40 && !step1.anyChargeContact; ++i) {
+            step1 = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(step1.anyChargeContact);
+        FR_REQUIRE(std::fabs(step1.playerHealth - 40.0f) < 1e-4f);
+        FR_REQUIRE(step1.playerHurtState == pp::kPlayerStateHurtMedium);
+        FR_REQUIRE(!step1.hurtFlash.active);
+
+        // Second hit (40 -> 0) is lethal: emits death sound slot 9 (kPlayerDeathSoundSlotSecondary).
+        pp::FieldSessionStepResult step2{};
+        for (int i = 0; i < 40 && !step2.playerDownedThisTick; ++i) {
+            step2 = session.step(input, 0.05f, flatGround);
+        }
+        FR_REQUIRE(step2.playerDownedThisTick);
+        FR_REQUIRE(step2.playerHurtState == pp::kPlayerStateDeathDefault);
+        bool sawDeathCue = false;
+        for (const auto& cue : step2.audioCues) {
+            if (cue.actorId == session.player().id &&
+                cue.soundSlot == pp::kPlayerDeathSoundSlotSecondary &&
+                cue.soundGroup != nullptr &&
+                std::string_view(cue.soundGroup) == "PlayerSounds") {
+                sawDeathCue = true;
+            }
+        }
+        FR_REQUIRE(sawDeathCue);
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 
