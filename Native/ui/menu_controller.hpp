@@ -128,18 +128,24 @@ public:
 
         HunterProfileState state;
         state.name = std::string(hunterName);
-        store_.createProfile(hunterName);
-        if (selectAndSave) {
-            profile::saveProfileState(store_, state, true);
-            const TransitionResult res = flow_.selectProfile(std::move(state));
-            if (res.ok) {
-                lastStatus_ = "Created hunter " + std::string(hunterName);
+        try {
+            store_.createProfile(hunterName);
+            if (selectAndSave) {
+                profile::saveProfileState(store_, state, true);
+                const TransitionResult res = flow_.selectProfile(std::move(state));
+                if (res.ok) {
+                    lastStatus_ = "Created hunter " + std::string(hunterName);
+                }
+                recordTrace(cur, flow_.currentScreen(), "create", hunterName, res.ok,
+                            res.ok ? lastStatus_ : res.error);
+                return res;
             }
-            recordTrace(cur, flow_.currentScreen(), "create", hunterName, res.ok,
-                        res.ok ? lastStatus_ : res.error);
+            profile::saveProfileState(store_, state, false);
+        } catch (const std::exception& ex) {
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, flow_.currentScreen(), "create", hunterName, false, res.error);
             return res;
         }
-        profile::saveProfileState(store_, state, false);
         lastStatus_ = "Created hunter " + std::string(hunterName);
         recordTrace(cur, flow_.currentScreen(), "create", hunterName, true, lastStatus_);
         return TransitionResult::success();
@@ -237,7 +243,14 @@ public:
         const std::string target = *pendingDeleteHunter_;
         pendingDeleteHunter_.reset();
 
-        const bool removed = store_.deleteProfile(target);
+        bool removed = false;
+        try {
+            removed = store_.deleteProfile(target);
+        } catch (const std::exception& ex) {
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, false, res.error);
+            return res;
+        }
         if (!removed) {
             const auto res = TransitionResult::fail("profile not found to delete: " + target);
             recordTrace(cur, cur, "confirm_delete", target, false, res.error);
@@ -247,10 +260,16 @@ public:
         if (flow_.activeProfile().has_value() && flow_.activeProfile()->name == target) {
             flow_.clearProfile();
         }
-        profile::GameConfig cfg = store_.loadConfig();
-        if (cfg.lastHunter() == target) {
-            cfg.setLastHunter("");
-            store_.saveConfig(cfg);
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            if (cfg.lastHunter() == target) {
+                cfg.setLastHunter("");
+                store_.saveConfig(cfg);
+            }
+        } catch (const std::exception& ex) {
+            const auto res = TransitionResult::fail(ex.what());
+            recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, false, res.error);
+            return res;
         }
         lastStatus_ = "Deleted hunter " + target;
         recordTrace(cur, flow_.currentScreen(), "confirm_delete", target, true, lastStatus_);
@@ -285,7 +304,13 @@ public:
             }
         }
         if (flow_.activeProfile().has_value()) {
-            profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            try {
+                profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            } catch (const std::exception& ex) {
+                const auto failRes = TransitionResult::fail(ex.what());
+                recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, false, failRes.error);
+                return failRes;
+            }
         }
         lastStatus_ = "Purchased " + std::string(itemId);
         recordTrace(cur, flow_.currentScreen(), "purchase_item", itemId, true, lastStatus_);
@@ -296,7 +321,13 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const TransitionResult res = flow_.equipWeapon(weaponId);
         if (res.ok && flow_.activeProfile().has_value()) {
-            profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            try {
+                profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            } catch (const std::exception& ex) {
+                const auto failRes = TransitionResult::fail(ex.what());
+                recordTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, false, failRes.error);
+                return failRes;
+            }
             lastStatus_ = "Equipped weapon " + std::string(weaponId);
         }
         recordTrace(cur, flow_.currentScreen(), "equip_weapon", weaponId, res.ok,
@@ -309,7 +340,13 @@ public:
         const std::string_view actionId = equipped ? "equip_equipment" : "unequip_equipment";
         const TransitionResult res = flow_.equipEquipment(equipmentId, equipped);
         if (res.ok && flow_.activeProfile().has_value()) {
-            profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            try {
+                profile::saveProfileState(store_, *flow_.activeProfile(), true);
+            } catch (const std::exception& ex) {
+                const auto failRes = TransitionResult::fail(ex.what());
+                recordTrace(cur, flow_.currentScreen(), actionId, equipmentId, false, failRes.error);
+                return failRes;
+            }
             lastStatus_ = std::string(equipped ? "Equipped " : "Unequipped ") +
                           std::string(equipmentId);
         }
@@ -323,16 +360,27 @@ public:
         const ScreenId cur = flow_.currentScreen();
         const std::string missionName = outcome.missionObjectName;
         const bool succeeded = outcome.succeeded;
-        const TransitionResult res =
-            profile::finishHuntAndSave(store_, flow_, std::move(outcome));
+        TransitionResult res;
+        try {
+            res = profile::finishHuntAndSave(store_, flow_, std::move(outcome));
+        } catch (const std::exception& ex) {
+            res = TransitionResult::fail(ex.what());
+        }
         if (!res.ok) {
             recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false, res.error);
             return res;
         }
         if (succeeded && unlockNextOnSuccess && flow_.activeProfile().has_value()) {
             if (flow_.unlockNextEpisode()) {
-                profile::saveProfileState(store_, *flow_.activeProfile(), true);
-                profile::saveEpisodeProgress(store_, *flow_.activeProfile());
+                try {
+                    profile::saveProfileState(store_, *flow_.activeProfile(), true);
+                    profile::saveEpisodeProgress(store_, *flow_.activeProfile());
+                } catch (const std::exception& ex) {
+                    const auto failRes = TransitionResult::fail(ex.what());
+                    recordTrace(cur, flow_.currentScreen(), "complete_hunt", missionName, false,
+                                failRes.error);
+                    return failRes;
+                }
             }
         }
         lastStatus_ = succeeded ? "Mission complete" : "Mission failed";
@@ -341,16 +389,26 @@ public:
     }
 
     SettingsSnapshot loadSettings() const {
-        return profile::toSettingsSnapshot(store_.loadConfig());
+        try {
+            return profile::toSettingsSnapshot(store_.loadConfig());
+        } catch (const std::exception&) {
+            return SettingsSnapshot{};
+        }
     }
 
     void saveSettings(const SettingsSnapshot& settings) {
-        profile::GameConfig cfg = store_.loadConfig();
-        profile::applySettingsSnapshot(cfg, settings);
-        store_.saveConfig(cfg);
-        lastStatus_ = "Saved settings";
-        recordTrace(flow_.currentScreen(), flow_.currentScreen(), "save_settings",
-                    settings.lastHunter, true, lastStatus_);
+        try {
+            profile::GameConfig cfg = store_.loadConfig();
+            profile::applySettingsSnapshot(cfg, settings);
+            store_.saveConfig(cfg);
+            lastStatus_ = "Saved settings";
+            recordTrace(flow_.currentScreen(), flow_.currentScreen(), "save_settings",
+                        settings.lastHunter, true, lastStatus_);
+        } catch (const std::exception& ex) {
+            lastStatus_ = ex.what();
+            recordTrace(flow_.currentScreen(), flow_.currentScreen(), "save_settings",
+                        settings.lastHunter, false, lastStatus_);
+        }
     }
 
     // Dispatch a ScreenAction id emitted by the current ScreenViewModel.
@@ -470,8 +528,19 @@ public:
             case ScreenId::ProfileSelect: {
                 const std::string active =
                     flow_.activeProfile().has_value() ? flow_.activeProfile()->name : std::string{};
-                const std::string last = store_.loadConfig().lastHunter();
-                return buildProfileSelectView(store_.listProfiles(), active, last);
+                std::string last;
+                try {
+                    last = store_.loadConfig().lastHunter();
+                } catch (const std::exception&) {
+                    last.clear();
+                }
+                std::vector<std::string> profiles;
+                try {
+                    profiles = store_.listProfiles();
+                } catch (const std::exception&) {
+                    profiles.clear();
+                }
+                return buildProfileSelectView(profiles, active, last);
             }
             case ScreenId::ContractSelect:
                 return buildContractSelectView(flow_, catalog_, enforceEpisodeGate_);

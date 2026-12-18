@@ -4582,6 +4582,152 @@ void testTrophyBoundsAdapterAndControllerErrorPaths() {
     }
 }
 
+void testControllerPersistenceAndCatalogBoundaries() {
+    using pp::profile::SandboxProfileStore;
+    using pp::profile::SandboxRoot;
+    using pp::ui::CareerCatalog;
+    using pp::ui::DinopediaCatalog;
+    using pp::ui::HunterProfileState;
+    using pp::ui::MenuController;
+    using pp::ui::PostHuntOutcome;
+    using pp::ui::ScreenFlowTrace;
+    using pp::ui::ScreenId;
+    using pp::ui::SettingsSnapshot;
+    using pp::ui::StoreItem;
+
+    // 1) CareerCatalog::build falls back on whitespace-only displayName for contracts and equipment.
+    {
+        pp::MissionScript ms;
+        decltype(ms.missions)::value_type m;
+        m.objectName = "Mission11";
+        m.displayName = "   \t  ";
+        ms.missions.push_back(m);
+
+        pp::ProjectileScript ps;
+        pp::EquipmentScript es;
+        decltype(es.items)::value_type eq;
+        eq.id = "TestBinocs";
+        eq.ui.displayName = "  \r\n ";
+        es.items.push_back(eq);
+
+        const CareerCatalog cat = CareerCatalog::build(ms, ps, es, nullptr);
+        pp::require(cat.contracts.size() == 1u && cat.contracts[0].displayName == "Mission11",
+                    "catalog ws: whitespace-only contract displayName falls back to objectName");
+        pp::require(cat.equipment.size() == 1u && cat.equipment[0].displayName == "TestBinocs",
+                    "catalog ws: whitespace-only equipment displayName falls back to id");
+    }
+
+    // 2) MenuController persistence/view paths handle corrupt config.cfg without throwing.
+    {
+        ScopedTempDir tmp("ctrl_persistence_errors");
+        const SandboxRoot root = SandboxRoot::fromPath(tmp.dir);
+        const SandboxProfileStore store(root);
+
+        pp::MissionScript ms;
+        pp::ProjectileScript ps;
+        pp::EquipmentScript es;
+        decltype(es.items)::value_type eq;
+        eq.id = "Scope1";
+        eq.ui.displayName = "Scope 1";
+        eq.ui.price = 100;
+        eq.ui.baseEpisode = 1;
+        eq.ui.subEpisode = 1;
+        es.items.push_back(eq);
+        const CareerCatalog catalog = CareerCatalog::build(ms, ps, es, nullptr);
+
+        ScreenFlowTrace trace;
+        MenuController ctrl(store, catalog);
+        ctrl.setFlowTrace(&trace);
+
+        // Corrupt config.cfg (unterminated quote).
+        root.writeTextFileAtomic(root.resolveChild(pp::profile::kConfigFileName),
+                                 "set last_hunter \"unterminated\r\n");
+
+        // loadSettings returns default instead of throwing.
+        const SettingsSnapshot loaded = ctrl.loadSettings();
+        pp::require(loaded.lastHunter.empty(),
+                    "ctrl err: loadSettings returns default snapshot on corrupt config.cfg");
+
+        // saveSettings records failure instead of throwing.
+        SettingsSnapshot toSave;
+        toSave.lastHunter = "TestHunter";
+        ctrl.saveSettings(toSave);
+        pp::require(trace.failureCount() == 1u && !ctrl.lastStatusMessage().empty(),
+                    "ctrl err: saveSettings records failure on corrupt config.cfg");
+
+        // buildCurrentView on ProfileSelect does not throw on corrupt config.cfg.
+        pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                    "ctrl err: transition to ProfileSelect");
+        const auto profileVm = ctrl.buildCurrentView();
+        pp::require(profileVm.screenId == ScreenId::ProfileSelect,
+                    "ctrl err: ProfileSelect view builds cleanly on corrupt config.cfg");
+
+        // createHunter with selectAndSave=true fails cleanly when config.cfg is corrupt.
+        const auto createRes = ctrl.createHunter("NewHunter", true);
+        pp::require(!createRes.ok,
+                    "ctrl err: createHunter fails cleanly on corrupt config.cfg");
+
+        // confirmDeleteHunter fails cleanly when config.cfg is corrupt (even if profile dir removed).
+        const auto reqDel = ctrl.requestDeleteHunter("NewHunter");
+        pp::require(reqDel.ok, "ctrl err: requestDeleteHunter succeeds");
+        const auto confDel = ctrl.confirmDeleteHunter();
+        pp::require(!confDel.ok,
+                    "ctrl err: confirmDeleteHunter fails cleanly on corrupt config.cfg");
+
+        // purchase/equip/completeHunt fail cleanly when config.cfg is corrupt.
+        HunterProfileState active;
+        active.name = "ActiveHunter";
+        active.credits = 500;
+        pp::require(ctrl.flow().selectProfile(active).ok, "ctrl err: selectProfile in memory");
+        const auto buyRes = ctrl.purchaseItemAndSave(StoreItem::Kind::Equipment, "Scope1", true);
+        pp::require(!buyRes.ok,
+                    "ctrl err: purchaseItemAndSave fails cleanly on corrupt config.cfg");
+        const auto equipRes = ctrl.equipEquipmentAndSave("Scope1", false);
+        pp::require(!equipRes.ok,
+                    "ctrl err: equipEquipmentAndSave fails cleanly on corrupt config.cfg");
+
+        // Corrupt DinoPrefs inside ActiveHunter profile so saveProfileState/finishHuntAndSave fail cleanly.
+        pp::profile::GameConfig goodCfg;
+        goodCfg.setLastHunter("ActiveHunter");
+        store.saveConfig(goodCfg);
+        store.createProfile("ActiveHunter");
+        root.writeTextFileAtomic(
+            root.resolveNested({"profiles", "ActiveHunter", pp::profile::kDinoPrefsFileName}),
+            "set hunter_name \"broken\r\n");
+
+        // Put a valid briefing/outcome path to reach InHunt.
+        pp::require(ctrl.flow().transitionTo(ScreenId::ContractSelect).ok, "ctrl err: ContractSelect");
+        // Write a corrupt config again for buildLaunchDescriptor safety check.
+        root.writeTextFileAtomic(root.resolveChild(pp::profile::kConfigFileName),
+                                 "set last_hunter \"unterminated\r\n");
+        const auto desc = ctrl.buildLaunchDescriptor();
+        pp::require(!desc.has_value(),
+                    "ctrl err: buildLaunchDescriptor does not throw on corrupt config.cfg");
+
+        // Verify completeHuntAndSave fails cleanly instead of throwing when not in InHunt.
+        PostHuntOutcome outcome;
+        outcome.succeeded = true;
+        outcome.missionObjectName = "Mission11";
+        const auto finishRes = ctrl.completeHuntAndSave(outcome, true);
+        pp::require(!finishRes.ok,
+                    "ctrl err: completeHuntAndSave fails cleanly");
+    }
+
+    // 3) DinopediaCatalog handles malformed stat/speed lines cleanly.
+    {
+        const DinopediaCatalog dino = DinopediaCatalog::buildFromSss(
+            "object TestDino:Herbivore\n"
+            "{\n"
+            "  set walkspeed 12.5\n"
+            "  set runspeed 24.0\n"
+            "  set weight \"bad:data\"\n"
+            "}\n");
+        const auto* card = dino.find("TestDino");
+        pp::require(card != nullptr, "dinopedia: TestDino parsed");
+        pp::require(!card->weightLbs.valid, "dinopedia: invalid weight range marked invalid");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4639,6 +4785,7 @@ int main(int argc, char** argv) {
         testSandboxValidateComponentAndAtomicWrite();
         testSandboxSizeLimitsAndSerializationBounds();
         testTrophyBoundsAdapterAndControllerErrorPaths();
+        testControllerPersistenceAndCatalogBoundaries();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

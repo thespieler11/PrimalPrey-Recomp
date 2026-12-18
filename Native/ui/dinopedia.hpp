@@ -201,7 +201,9 @@ public:
         auto getDouble = [](const std::map<std::string, sss::Value>& m, const char* key) -> double {
             auto it = m.find(key);
             if (it == m.end()) return 0.0;
-            if (const auto* d = std::get_if<double>(&it->second)) return *d;
+            if (const auto* d = std::get_if<double>(&it->second)) {
+                return std::isfinite(*d) ? *d : 0.0;
+            }
             if (const auto* i = std::get_if<std::int64_t>(&it->second)) return static_cast<double>(*i);
             return 0.0;
         };

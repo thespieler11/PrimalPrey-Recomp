@@ -212,7 +212,7 @@ struct CareerCatalog {
             }
             ContractEntry entry;
             entry.objectName = m.objectName;
-            entry.displayName = m.displayName.empty() ? m.objectName : m.displayName;
+            entry.displayName = hasNonWhitespace(m.displayName) ? m.displayName : m.objectName;
             entry.mapName = m.mapName;
             entry.isRandom = m.isRandom;
             entry.isTrophyHunt = m.isTrophyHunt;
@@ -283,7 +283,7 @@ struct CareerCatalog {
             StoreItem item;
             item.kind = StoreItem::Kind::Equipment;
             item.id = e.id;
-            item.displayName = e.ui.displayName.empty() ? e.id : e.ui.displayName;
+            item.displayName = hasNonWhitespace(e.ui.displayName) ? e.ui.displayName : e.id;
             item.description = e.ui.description;
             item.price = e.ui.price;
             item.uiRangeBar = e.ui.uiRangeBar;
