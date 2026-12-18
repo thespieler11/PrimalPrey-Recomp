@@ -188,6 +188,28 @@ enum class ExternalSkinOverridePolicy : std::uint8_t {
     AllUnmatchedGroups = 2,
 };
 
+enum class ExplicitGroupSkinOverridePolicy : std::uint8_t {
+    // Verified Primal Prey 1.0.0.1 behavior (00449933 -> 00449A84 -> 00517840):
+    // strict _stricmp group match + direct/catalog/embedded-label lookup only.
+    // Preserves legacy callers and strict-parity accounting tests.
+    StrictStock1001 = 0,
+    // Evidence-backed resolution for verified stock Dinosaurs.sss / Dino.cat / .ssm
+    // discrepancies without inventing group-name aliases or clobbering alpha groups:
+    //   1. Corroborated kind-24 embedded-stem fallback: when a kind-24 composite key
+    //      (e.g. Troodon FemaleSkin01 "FemaleDinos-uta_m_head_a--24-0") is absent from
+    //      Dino.cat, match its item stem only against embedded materials already present
+    //      on that specific SSM group (e.g. troodon.SSM G1 "Teeth & Claws" embeds
+    //      "file;uta_m_head_a.stx" on both "male" and "female").
+    //   2. Redundant already-covered absent-group classification: when an override targets
+    //      an absent SSM group (e.g. Styracosaurus SkinGroup01 "frills" ->
+    //      "FemaleDinos-sty_f--24-0" on styrachosaurus.SSM {"body", "Normal", "frills_alpha"}),
+    //      classify it as redundant/covered (not a miss) only when every visible non-empty
+    //      group in the model is already explicitly overridden AND the absent-group texture
+    //      resolves validly to the exact same texture target already bound on a visible
+    //      non-empty group of this placement.
+    ResolveCorroboratedStockDiscrepancies = 1,
+};
+
 enum class InvalidPlacementPolicy : std::uint8_t {
     // Skip invalid, unresolved, or unreadable placements and record counts/details.
     Skip = 0,
@@ -510,6 +532,7 @@ struct PlacedModelInstanceReport {
     std::size_t hiddenGroups = 0u;
     std::size_t groupVisibilityOverridesApplied = 0u;
     std::size_t groupVisibilityOverridesMissedGroup = 0u;
+    std::size_t explicitGroupSkinOverridesRedundantAbsentGroup = 0u;
 };
 
 struct PlacedModelAssemblyStats {
@@ -549,6 +572,7 @@ struct PlacedModelAssemblyStats {
     std::size_t explicitGroupSkinOverridesMissedGroup = 0u;
     std::size_t explicitGroupSkinOverridesUnresolvedTexture = 0u;
     std::size_t explicitGroupSkinOverridesHiddenOrEmptyGroup = 0u;
+    std::size_t explicitGroupSkinOverridesRedundantAbsentGroup = 0u;
 };
 
 struct PlacedModelScene {
@@ -575,6 +599,7 @@ struct PlacedModelMissedBindingsSummary {
     std::size_t externalSkinStubFallbacks = 0u;
     std::size_t failedGpuSkinUploads = 0u;
     std::size_t skippedMissingSrvBatches = 0u;
+    std::size_t explicitSkinOverridesRedundantAbsentGroup = 0u;
 };
 
 inline PlacedModelMissedBindingsSummary summarizePlacedModelMissedBindings(
@@ -608,6 +633,7 @@ inline PlacedModelMissedBindingsSummary summarizePlacedModelMissedBindings(
     out.explicitSkinOverridesMissedGroup = st.explicitGroupSkinOverridesMissedGroup;
     out.explicitSkinOverridesUnresolvedTexture = st.explicitGroupSkinOverridesUnresolvedTexture;
     out.explicitSkinOverridesHiddenOrEmptyGroup = st.explicitGroupSkinOverridesHiddenOrEmptyGroup;
+    out.explicitSkinOverridesRedundantAbsentGroup = st.explicitGroupSkinOverridesRedundantAbsentGroup;
     out.missedExplicitSkinBindings =
         out.explicitSkinOverridesMissedGroup + out.explicitSkinOverridesUnresolvedTexture;
     out.missedSkinGroups = out.skippedUnboundGroups + out.missedExplicitSkinBindings;
@@ -664,6 +690,11 @@ struct PlacedModelAssemblyOptions {
     // Optional enumerated external JPEG corpus (--images <root>) for 4x4 Externalized STEX
     // model skins. Nullptr preserves the exact embedded-STEX path without touching disk.
     const ExternalImageCorpus* externalImages = nullptr;
+    // Policy for handling verified stock Dinosaurs.sss / Dino.cat / .ssm explicit per-group
+    // skin override discrepancies. Defaults to StrictStock1001 to preserve legacy callers
+    // and strict-parity accounting tests.
+    ExplicitGroupSkinOverridePolicy explicitGroupSkinPolicy =
+        ExplicitGroupSkinOverridePolicy::StrictStock1001;
 };
 
 namespace detail {
@@ -809,6 +840,11 @@ inline bool isValidExternalSkinPolicy(ExternalSkinOverridePolicy p) noexcept {
            p == ExternalSkinOverridePolicy::AllUnmatchedGroups;
 }
 
+inline bool isValidExplicitGroupSkinPolicy(ExplicitGroupSkinOverridePolicy p) noexcept {
+    return p == ExplicitGroupSkinOverridePolicy::StrictStock1001 ||
+           p == ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+}
+
 inline bool isValidInvalidPlacementPolicy(InvalidPlacementPolicy p) noexcept {
     return p == InvalidPlacementPolicy::Skip ||
            p == InvalidPlacementPolicy::Reject;
@@ -915,6 +951,85 @@ inline std::string stripExtensionLower(std::string_view lowerFilename, std::stri
         return std::string(lowerFilename.substr(0u, lowerFilename.size() - lowerExt.size()));
     }
     return std::string(lowerFilename);
+}
+
+struct ParsedCatalogKind24Key {
+    std::string categoryLower;
+    std::string itemStemLower;
+    std::string preferredSkinLabel;
+};
+
+// Strictly parses a Dino.cat kind-24 composite texture key of the form
+// "<category>-<item>--24-0" (2-part) or "<category>-<item>-<subdir>-24-0" (3-part).
+// Rejects path separators, traversal segments, schemes, empty components, or "none".
+inline std::optional<ParsedCatalogKind24Key> parseCatalogKind24Key(std::string_view rawRef) {
+    if (rawRef.empty() || !isSafeMetadataText(rawRef)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = trimAsciiSpaces(rawRef);
+    constexpr std::string_view kSuffix = "-24-0";
+    if (trimmed.size() <= kSuffix.size() || !endsWithAscii(trimmed, kSuffix)) {
+        return std::nullopt;
+    }
+    const std::string_view body = trimmed.substr(0u, trimmed.size() - kSuffix.size());
+    const std::size_t firstDash = body.find('-');
+    if (firstDash == std::string_view::npos || firstDash == 0u || firstDash + 1u >= body.size()) {
+        return std::nullopt;
+    }
+    const std::string_view category = body.substr(0u, firstDash);
+    if (category.empty() || trimAsciiSpaces(category) != category ||
+        category.find_first_of("/\\:;") != std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::string_view item;
+    if (body.back() == '-') {
+        // Two-part key "<category>-<item>--24-0".
+        if (body.size() <= firstDash + 2u) {
+            return std::nullopt;
+        }
+        item = body.substr(firstDash + 1u, body.size() - firstDash - 2u);
+    } else {
+        // Three-part key "<category>-<item>-<subdir>-24-0".
+        const std::size_t lastDash = body.rfind('-');
+        if (lastDash == std::string_view::npos || lastDash <= firstDash + 1u ||
+            lastDash + 1u >= body.size()) {
+            return std::nullopt;
+        }
+        const std::string_view subdir = body.substr(lastDash + 1u);
+        if (subdir.empty() || trimAsciiSpaces(subdir) != subdir ||
+            subdir.find_first_of("/\\:;") != std::string_view::npos) {
+            return std::nullopt;
+        }
+        item = body.substr(firstDash + 1u, lastDash - (firstDash + 1u));
+    }
+    if (item.empty() || trimAsciiSpaces(item) != item ||
+        equalsIgnoreCaseAscii(item, "none") || item == "." || item == "..") {
+        return std::nullopt;
+    }
+    if (item.find_first_of("/\\:;") != std::string_view::npos) {
+        return std::nullopt;
+    }
+
+    const std::string itemLower = toLowerAscii(item);
+    if (itemLower == ".stx") {
+        return std::nullopt;
+    }
+    const std::string itemStemLower = stripExtensionLower(itemLower, ".stx");
+    if (itemStemLower.empty() || itemStemLower == "." || itemStemLower == "..") {
+        return std::nullopt;
+    }
+
+    ParsedCatalogKind24Key out{};
+    out.categoryLower = toLowerAscii(category);
+    out.itemStemLower = itemStemLower;
+    if (out.categoryLower == "femaledinos") {
+        out.preferredSkinLabel = "female";
+    } else if (out.categoryLower == "corpsedinos") {
+        out.preferredSkinLabel = "corpse";
+    } else if (out.categoryLower == "hologramdinos" || out.categoryLower == "holograms") {
+        out.preferredSkinLabel = "holo";
+    }
+    return out;
 }
 
 inline std::optional<bool> parseStexBoolToken(std::string_view raw) noexcept {
@@ -3580,6 +3695,74 @@ inline std::optional<std::size_t> findSsmGroupByName(const Model& model,
     return std::nullopt;
 }
 
+// Parses a Dino.cat kind-24 composite texture key ("<category>-<item>--24-0" or
+// "<category>-<item>-<subdir>-24-0") and matches its lowercased STX stem strictly against
+// materials already embedded on the target SSM group (model.groupskins[groupIndex]).
+// Prefers an embedded skin label matching the catalog category (FemaleDinos -> "female",
+// CorpseDinos -> "corpse", HologramDinos/Holograms -> "holo") and fails closed (std::nullopt)
+// if absent or ambiguous across distinct material IDs.
+// Verified evidence: Dinosaurs.sss Troodon FemaleSkin01 ("FemaleDinos-uta_m_head_a--24-0") is
+// absent from Dino.cat while troodon.SSM G1 ("Teeth & Claws") embeds "file;uta_m_head_a.stx"
+// on both [0] "male" and [1] "female".
+inline std::optional<unsigned> findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+    const Model& model,
+    std::size_t groupIndex,
+    std::string_view rawTextureKey) {
+    if (groupIndex >= model.groupskins.size()) {
+        return std::nullopt;
+    }
+    const std::optional<detail::placed_models::ParsedCatalogKind24Key> parsed =
+        detail::placed_models::parseCatalogKind24Key(rawTextureKey);
+    if (!parsed.has_value()) {
+        return std::nullopt;
+    }
+
+    std::optional<unsigned> preferredMatId;
+    bool preferredAmbiguous = false;
+    std::optional<unsigned> anyMatId;
+    bool anyAmbiguous = false;
+
+    const auto& skins = model.groupskins[groupIndex];
+    for (const auto& sk : skins) {
+        const unsigned matId = sk.first;
+        if (matId >= model.textures.size()) {
+            continue;
+        }
+        const std::optional<std::string> matBase =
+            detail::placed_models::extractSafeLowerBasename(model.textures[matId]);
+        if (!matBase.has_value()) {
+            continue;
+        }
+        const std::string matStem = detail::placed_models::stripExtensionLower(*matBase, ".stx");
+        if (matStem != parsed->itemStemLower) {
+            continue;
+        }
+
+        if (!anyMatId.has_value()) {
+            anyMatId = matId;
+        } else if (*anyMatId != matId) {
+            anyAmbiguous = true;
+        }
+
+        if (!parsed->preferredSkinLabel.empty() && !sk.second.empty() &&
+            detail::placed_models::equalsIgnoreCaseAscii(sk.second, parsed->preferredSkinLabel)) {
+            if (!preferredMatId.has_value()) {
+                preferredMatId = matId;
+            } else if (*preferredMatId != matId) {
+                preferredAmbiguous = true;
+            }
+        }
+    }
+
+    if (preferredMatId.has_value()) {
+        return preferredAmbiguous ? std::nullopt : preferredMatId;
+    }
+    if (anyMatId.has_value()) {
+        return anyAmbiguous ? std::nullopt : anyMatId;
+    }
+    return std::nullopt;
+}
+
 struct ResolvedGroupVisibilityPlan {
     std::vector<bool> groupVisible;
     std::size_t visibleGroupCount = 0u;
@@ -3763,6 +3946,39 @@ inline ResolvedGroupSkinPlan resolveModelGroupSkins(
     return plan;
 }
 
+namespace detail {
+namespace placed_models {
+
+enum class ResolvedTextureTargetKind : std::uint8_t {
+    NotFound = 0,
+    Ambiguous = 1,
+    StexAsset = 2,
+    SolidColor = 3,
+};
+
+struct ResolvedTextureTarget {
+    ResolvedTextureTargetKind kind = ResolvedTextureTargetKind::NotFound;
+    std::uint32_t stxAssetId = 0u;
+    std::string pathHint;
+    std::array<std::uint8_t, 4> solidRgba{255u, 255u, 255u, 255u};
+
+    bool sameResolvedResource(const ResolvedTextureTarget& rhs) const noexcept {
+        if (kind != rhs.kind) {
+            return false;
+        }
+        if (kind == ResolvedTextureTargetKind::StexAsset) {
+            return stxAssetId == rhs.stxAssetId;
+        }
+        if (kind == ResolvedTextureTargetKind::SolidColor) {
+            return solidRgba == rhs.solidRgba;
+        }
+        return false;
+    }
+};
+
+} // namespace placed_models
+} // namespace detail
+
 // Reusable frame 0 SSM scene assembler with model/STX metadata caching across placements.
 inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>& placements,
                                              const SsmModelCorpus& modelCorpus,
@@ -3779,6 +3995,8 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             "invalid ModelGroupVisibilityPolicy");
     require(detail::placed_models::isValidExternalSkinPolicy(options.externalSkinPolicy),
             "invalid ExternalSkinOverridePolicy");
+    require(detail::placed_models::isValidExplicitGroupSkinPolicy(options.explicitGroupSkinPolicy),
+            "invalid ExplicitGroupSkinOverridePolicy");
     require(detail::placed_models::isValidInvalidPlacementPolicy(options.invalidPlacement),
             "invalid InvalidPlacementPolicy");
     require(detail::placed_models::isValidColorKeyPolicy(options.colorKeyPolicy),
@@ -4081,34 +4299,50 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         return out;
     };
 
-    auto resolveTextureReference = [&](std::string_view rawRef,
-                                       const MaterialResolution* preResolved) -> ResolvedTextureBinding {
+    // Pure read-only texture target lookup (does not parse STEX or register textureRequests).
+    auto resolveTextureTarget = [&](std::string_view rawRef,
+                                    const MaterialResolution* preResolved)
+        -> detail::placed_models::ResolvedTextureTarget {
+        detail::placed_models::ResolvedTextureTarget out{};
+
         // 1. Solid color;R,G,B[,A] material scheme.
         std::array<std::uint8_t, 4> solidRgba{};
         if (tryParseColorSchemeMaterial(rawRef, solidRgba)) {
-            return bindSolidColor(solidRgba, std::string(rawRef));
+            out.kind = detail::placed_models::ResolvedTextureTargetKind::SolidColor;
+            out.solidRgba = solidRgba;
+            return out;
         }
 
         // 2. Direct MaterialIndex resolution from core/materials.hpp.
         if (preResolved != nullptr && preResolved->resolved() && preResolved->textureId.has_value()) {
-            return bindStxAsset(*preResolved->textureId, rawRef);
+            out.kind = detail::placed_models::ResolvedTextureTargetKind::StexAsset;
+            out.stxAssetId = *preResolved->textureId;
+            return out;
         }
+
+        bool sawAmbiguous = false;
 
         // 3. Fallback STX lookup with image-extension swap / unqualified .stx.
         const detail::placed_models::StxLookupResult direct =
             detail::placed_models::resolveStxInIndex(stxCorpus.index, rawRef);
         if (direct.status == detail::placed_models::CandidateStatus::Resolved &&
             direct.assetId.has_value()) {
-            return bindStxAsset(*direct.assetId, rawRef);
+            out.kind = detail::placed_models::ResolvedTextureTargetKind::StexAsset;
+            out.stxAssetId = *direct.assetId;
+            return out;
         }
-        if (direct.status == detail::placed_models::CandidateStatus::Ambiguous &&
-            scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
-            const detail::placed_models::StxLookupResult scoped =
-                detail::placed_models::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
-            if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
-                scoped.assetId.has_value()) {
-                return bindStxAsset(*scoped.assetId, rawRef);
+        if (direct.status == detail::placed_models::CandidateStatus::Ambiguous) {
+            if (scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
+                const detail::placed_models::StxLookupResult scoped =
+                    detail::placed_models::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
+                if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
+                    scoped.assetId.has_value()) {
+                    out.kind = detail::placed_models::ResolvedTextureTargetKind::StexAsset;
+                    out.stxAssetId = *scoped.assetId;
+                    return out;
+                }
             }
+            sawAmbiguous = true;
         }
 
         // 4. Catalog kind 24 lookup (composite keys -> STextureData -> STX).
@@ -4116,9 +4350,13 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             const detail::placed_models::StxLookupResult catRes = catTextures->resolve(rawRef);
             if (catRes.status == detail::placed_models::CandidateStatus::Resolved &&
                 catRes.assetId.has_value()) {
-                const std::string_view hint =
-                    !catRes.pathHint.empty() ? std::string_view(catRes.pathHint) : rawRef;
-                return bindStxAsset(*catRes.assetId, hint);
+                out.kind = detail::placed_models::ResolvedTextureTargetKind::StexAsset;
+                out.stxAssetId = *catRes.assetId;
+                out.pathHint = catRes.pathHint;
+                return out;
+            }
+            if (catRes.status == detail::placed_models::CandidateStatus::Ambiguous) {
+                sawAmbiguous = true;
             }
         }
 
@@ -4130,21 +4368,49 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 detail::placed_models::resolveStxInIndex(stxCorpus.index, *seasonalBase);
             if (seasonal.status == detail::placed_models::CandidateStatus::Resolved &&
                 seasonal.assetId.has_value()) {
-                return bindStxAsset(*seasonal.assetId, rawRef);
+                out.kind = detail::placed_models::ResolvedTextureTargetKind::StexAsset;
+                out.stxAssetId = *seasonal.assetId;
+                return out;
             }
-            if (seasonal.status == detail::placed_models::CandidateStatus::Ambiguous &&
-                scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
-                const detail::placed_models::StxLookupResult scoped =
-                    detail::placed_models::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
-                if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
-                    scoped.assetId.has_value()) {
-                    return bindStxAsset(*scoped.assetId, rawRef);
+            if (seasonal.status == detail::placed_models::CandidateStatus::Ambiguous) {
+                if (scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
+                    const detail::placed_models::StxLookupResult scoped =
+                        detail::placed_models::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
+                    if (scoped.status == detail::placed_models::CandidateStatus::Resolved &&
+                        scoped.assetId.has_value()) {
+                        out.kind = detail::placed_models::ResolvedTextureTargetKind::StexAsset;
+                        out.stxAssetId = *scoped.assetId;
+                        return out;
+                    }
                 }
+                sawAmbiguous = true;
             }
         }
 #endif
 
+        out.kind = sawAmbiguous ? detail::placed_models::ResolvedTextureTargetKind::Ambiguous
+                                : detail::placed_models::ResolvedTextureTargetKind::NotFound;
+        return out;
+    };
+
+    auto bindResolvedTextureTarget = [&](const detail::placed_models::ResolvedTextureTarget& target,
+                                         std::string_view rawRef) -> ResolvedTextureBinding {
+        if (target.kind == detail::placed_models::ResolvedTextureTargetKind::SolidColor) {
+            return bindSolidColor(target.solidRgba, std::string(rawRef));
+        }
+        if (target.kind == detail::placed_models::ResolvedTextureTargetKind::StexAsset) {
+            const std::string_view hint =
+                !target.pathHint.empty() ? std::string_view(target.pathHint) : rawRef;
+            return bindStxAsset(target.stxAssetId, hint);
+        }
         return ResolvedTextureBinding{};
+    };
+
+    auto resolveTextureReference = [&](std::string_view rawRef,
+                                       const MaterialResolution* preResolved) -> ResolvedTextureBinding {
+        const detail::placed_models::ResolvedTextureTarget target =
+            resolveTextureTarget(rawRef, preResolved);
+        return bindResolvedTextureTarget(target, rawRef);
     };
 
     for (std::size_t pi = 0u; pi < placements.size(); ++pi) {
@@ -4292,7 +4558,11 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
 
         // 4a. Collect explicit per-group skin overrides (e.g. Dinosaurs.sss SkinGroup00..02
         //     paired with FemaleSkin/CorpseSkin/HoloSkin kind-24 catalog keys or STX refs).
+        const bool resolveStockSkinDiscrepancies =
+            (options.explicitGroupSkinPolicy ==
+             ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies);
         std::vector<std::vector<std::string_view>> pendingGroupOverrides(groupCount);
+        std::vector<std::string_view> absentGroupOverrides;
         for (const PlacedModelGroupSkinOverride& ov : p.groupSkinOverrides) {
             if (ov.group.empty()) {
                 continue;
@@ -4320,8 +4590,12 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             }
             const std::optional<std::size_t> matchedGroup = findSsmGroupByName(model, grpTrim);
             if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
-                ++report.explicitGroupSkinOverridesMissedGroup;
-                ++scene.stats.explicitGroupSkinOverridesMissedGroup;
+                if (resolveStockSkinDiscrepancies) {
+                    absentGroupOverrides.push_back(texTrim);
+                } else {
+                    ++report.explicitGroupSkinOverridesMissedGroup;
+                    ++scene.stats.explicitGroupSkinOverridesMissedGroup;
+                }
                 continue;
             }
             const std::size_t g = *matchedGroup;
@@ -4341,6 +4615,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         //     where later valid 00517BD0 calls overwrite earlier ones while failed lookups
         //     leave prior/default skins intact) without queuing superseded texture requests.
         std::vector<ResolvedTextureBinding> explicitGroupOverrideBindings(groupCount);
+        std::vector<detail::placed_models::ResolvedTextureTarget> explicitGroupOverrideTargets(groupCount);
         std::vector<bool> hasExplicitGroupOverride(groupCount, false);
         std::size_t explicitGroupExternalOverridesCount = 0u;
         for (std::size_t g = 0u; g < groupCount; ++g) {
@@ -4348,11 +4623,39 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             if (cands.empty()) {
                 continue;
             }
+            auto tryBindEmbeddedMaterial = [&](unsigned matId) -> bool {
+                if (matId >= model.textures.size()) {
+                    return false;
+                }
+                const MaterialResolution* pre =
+                    (matId < cached.directMaterials.entries.size())
+                        ? &cached.directMaterials.entries[matId]
+                        : nullptr;
+                const detail::placed_models::ResolvedTextureTarget embTarget =
+                    resolveTextureTarget(model.textures[matId], pre);
+                ResolvedTextureBinding embResolved =
+                    bindResolvedTextureTarget(embTarget, model.textures[matId]);
+                if (!embResolved.bound) {
+                    return false;
+                }
+                explicitGroupOverrideBindings[g] = std::move(embResolved);
+                explicitGroupOverrideTargets[g] = embTarget;
+                hasExplicitGroupOverride[g] = true;
+                ++report.explicitGroupSkinOverridesApplied;
+                ++report.explicitGroupSkinOverridesEmbeddedMatched;
+                ++scene.stats.explicitGroupSkinOverridesApplied;
+                ++scene.stats.explicitGroupSkinOverridesEmbeddedMatched;
+                return true;
+            };
+
             for (std::size_t ci = cands.size(); ci > 0u; --ci) {
                 const std::string_view texRef = cands[ci - 1u];
-                ResolvedTextureBinding resolved = resolveTextureReference(texRef, nullptr);
+                const detail::placed_models::ResolvedTextureTarget target =
+                    resolveTextureTarget(texRef, nullptr);
+                ResolvedTextureBinding resolved = bindResolvedTextureTarget(target, texRef);
                 if (resolved.bound) {
                     explicitGroupOverrideBindings[g] = std::move(resolved);
+                    explicitGroupOverrideTargets[g] = target;
                     hasExplicitGroupOverride[g] = true;
                     ++explicitGroupExternalOverridesCount;
                     ++report.explicitGroupSkinOverridesApplied;
@@ -4366,25 +4669,21 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 for (std::size_t k = 0u; k < skins.size(); ++k) {
                     if (!skins[k].second.empty() &&
                         detail::placed_models::equalsIgnoreCaseAscii(skins[k].second, texRef)) {
-                        const unsigned matId = skins[k].first;
-                        if (matId < model.textures.size()) {
-                            const MaterialResolution* pre =
-                                (matId < cached.directMaterials.entries.size())
-                                    ? &cached.directMaterials.entries[matId]
-                                    : nullptr;
-                            ResolvedTextureBinding embResolved =
-                                resolveTextureReference(model.textures[matId], pre);
-                            if (embResolved.bound) {
-                                explicitGroupOverrideBindings[g] = std::move(embResolved);
-                                hasExplicitGroupOverride[g] = true;
-                                matchedEmbedded = true;
-                                ++report.explicitGroupSkinOverridesApplied;
-                                ++report.explicitGroupSkinOverridesEmbeddedMatched;
-                                ++scene.stats.explicitGroupSkinOverridesApplied;
-                                ++scene.stats.explicitGroupSkinOverridesEmbeddedMatched;
-                            }
-                        }
+                        matchedEmbedded = tryBindEmbeddedMaterial(skins[k].first);
                         break;
+                    }
+                }
+                // Optional corroborated kind-24 embedded-stem fallback (e.g. Troodon
+                // FemaleSkin01 "FemaleDinos-uta_m_head_a--24-0" -> troodon.SSM G1 embedded
+                // "file;uta_m_head_a.stx"). Only runs when lookup returned NotFound (never
+                // on Ambiguous catalog/STX entries or corrupt STEX files).
+                if (!matchedEmbedded &&
+                    resolveStockSkinDiscrepancies &&
+                    target.kind == detail::placed_models::ResolvedTextureTargetKind::NotFound) {
+                    const std::optional<unsigned> corroboratedMatId =
+                        findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(model, g, texRef);
+                    if (corroboratedMatId.has_value()) {
+                        matchedEmbedded = tryBindEmbeddedMaterial(*corroboratedMatId);
                     }
                 }
                 if (matchedEmbedded) {
@@ -4392,6 +4691,61 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 }
                 ++report.explicitGroupSkinOverridesUnresolvedTexture;
                 ++scene.stats.explicitGroupSkinOverridesUnresolvedTexture;
+            }
+        }
+
+        // 4b-post. Classify deferred absent-group overrides under
+        // ResolveCorroboratedStockDiscrepancies: e.g. Styracosaurus SkinGroup01="frills" ->
+        // "FemaleDinos-sty_f--24-0" on styrachosaurus.SSM ({"body", "Normal", "frills_alpha"}),
+        // where all visible non-empty groups ("body", "frills_alpha") are already explicitly
+        // overridden and "FemaleDinos-sty_f--24-0" resolves to the exact same texture already
+        // bound to "body" (never aliasing "frills" onto alpha group "frills_alpha").
+        if (!absentGroupOverrides.empty()) {
+            std::size_t visibleNonEmptyGroups = 0u;
+            bool allVisibleNonEmptyCovered = true;
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                const bool isVis = (g < groupVisible.size()) ? groupVisible[g] : true;
+                const bool hasFaces =
+                    (g < cached.groupFaceCounts.size()) && (cached.groupFaceCounts[g] > 0u);
+                if (!isVis || !hasFaces) {
+                    continue;
+                }
+                ++visibleNonEmptyGroups;
+                if (!hasExplicitGroupOverride[g]) {
+                    allVisibleNonEmptyCovered = false;
+                }
+            }
+            if (visibleNonEmptyGroups == 0u) {
+                allVisibleNonEmptyCovered = false;
+            }
+
+            for (const std::string_view texTrim : absentGroupOverrides) {
+                bool redundantCovered = false;
+                if (allVisibleNonEmptyCovered) {
+                    const detail::placed_models::ResolvedTextureTarget absentTarget =
+                        resolveTextureTarget(texTrim, nullptr);
+                    if (absentTarget.kind == detail::placed_models::ResolvedTextureTargetKind::StexAsset ||
+                        absentTarget.kind == detail::placed_models::ResolvedTextureTargetKind::SolidColor) {
+                        for (std::size_t g = 0u; g < groupCount; ++g) {
+                            const bool isVis = (g < groupVisible.size()) ? groupVisible[g] : true;
+                            const bool hasFaces =
+                                (g < cached.groupFaceCounts.size()) &&
+                                (cached.groupFaceCounts[g] > 0u);
+                            if (isVis && hasFaces && hasExplicitGroupOverride[g] &&
+                                explicitGroupOverrideTargets[g].sameResolvedResource(absentTarget)) {
+                                redundantCovered = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (redundantCovered) {
+                    ++report.explicitGroupSkinOverridesRedundantAbsentGroup;
+                    ++scene.stats.explicitGroupSkinOverridesRedundantAbsentGroup;
+                } else {
+                    ++report.explicitGroupSkinOverridesMissedGroup;
+                    ++scene.stats.explicitGroupSkinOverridesMissedGroup;
+                }
             }
         }
 

@@ -510,6 +510,53 @@ D3D11_CULL_MODE toD3DCull(CullMode mode) noexcept {
     return D3D11_CULL_NONE;
 }
 
+// Small positive D32_FLOAT depth bias (12 ULPs, clamped <= 7.5e-7f, zero slope scale) paired
+// with strict D3D11_COMPARISON_LESS in submitWaterBatch so coplanar floating vegetation
+// (e.g. lily pads placed at exact waterY) cannot Z-fight or be washed out by Pass 2 shoreline
+// alpha-blending while preserving terrain shoreline depth and submerged-model occlusion (< 1e-6f).
+constexpr INT kWaterCoplanarDepthBias = 12;
+constexpr float kWaterCoplanarDepthBiasClamp = 7.5e-7f;
+constexpr float kWaterCoplanarSlopeScaledDepthBias = 0.f;
+
+HRESULT createWaterRasterizerState(ID3D11Device* device,
+                                   CullMode cull,
+                                   bool frontCounterClockwise,
+                                   ComRef<ID3D11RasterizerState>& outState) noexcept {
+    if (!device) {
+        return E_UNEXPECTED;
+    }
+    D3D11_RASTERIZER_DESC desc{};
+    desc.FillMode = D3D11_FILL_SOLID;
+    desc.CullMode = toD3DCull(cull);
+    desc.FrontCounterClockwise = frontCounterClockwise ? TRUE : FALSE;
+    desc.DepthBias = kWaterCoplanarDepthBias;
+    desc.DepthBiasClamp = kWaterCoplanarDepthBiasClamp;
+    desc.SlopeScaledDepthBias = kWaterCoplanarSlopeScaledDepthBias;
+    desc.DepthClipEnable = TRUE;
+    return device->CreateRasterizerState(&desc, outState.put());
+}
+
+HRESULT createWaterDepthStencilState(ID3D11Device* device,
+                                     bool writeDepth,
+                                     ComRef<ID3D11DepthStencilState>& outState) noexcept {
+    if (!device) {
+        return E_UNEXPECTED;
+    }
+    D3D11_DEPTH_STENCIL_DESC desc{};
+    desc.DepthEnable = TRUE;
+    desc.DepthWriteMask = writeDepth ? D3D11_DEPTH_WRITE_MASK_ALL : D3D11_DEPTH_WRITE_MASK_ZERO;
+    desc.DepthFunc = D3D11_COMPARISON_LESS;
+    desc.StencilEnable = FALSE;
+    desc.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
+    desc.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+    const D3D11_DEPTH_STENCILOP_DESC keepOp{
+        D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP,
+        D3D11_STENCIL_OP_KEEP, D3D11_COMPARISON_ALWAYS};
+    desc.FrontFace = keepOp;
+    desc.BackFace = keepOp;
+    return device->CreateDepthStencilState(&desc, outState.put());
+}
+
 bool isAffineRowMajorMatrix(const Matrix& m) noexcept {
     return m[0][3] == 0.f && m[1][3] == 0.f &&
            m[2][3] == 0.f && m[3][3] == 1.f;
@@ -2080,10 +2127,45 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
         camDepth.valid ? 1u : 0u,
         (camDepth.valid && camDepth.hasEyeY) ? 1u : 0u,
         0u,
-        0u,
+        (batch.state.alpha == AlphaMode::Opaque) ? 1u : 0u,
     };
 
+    ComRef<ID3D11RasterizerState> waterRasterizerState;
+    hr = createWaterRasterizerState(
+        device_.get(), batch.state.cull, batch.state.frontCounterClockwise, waterRasterizerState);
+    if (FAILED(hr) || !waterRasterizerState) {
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    ComRef<ID3D11DepthStencilState> waterDepthReadOnlyState;
+    hr = createWaterDepthStencilState(device_.get(), false, waterDepthReadOnlyState);
+    if (FAILED(hr) || !waterDepthReadOnlyState) {
+        return FAILED(hr) ? hr : E_FAIL;
+    }
+    ComRef<ID3D11DepthStencilState> waterDepthReadWriteState;
+    if (allowOpaqueDepthWrite) {
+        hr = createWaterDepthStencilState(device_.get(), true, waterDepthReadWriteState);
+        if (FAILED(hr) || !waterDepthReadWriteState) {
+            return FAILED(hr) ? hr : E_FAIL;
+        }
+    }
+
     PipelineUnbindGuard unbindGuard{context_.get()};
+    struct WaterStateRestoreGuard {
+        ID3D11DeviceContext* context = nullptr;
+        ID3D11RasterizerState* rasterizerState = nullptr;
+        ID3D11DepthStencilState* depthState = nullptr;
+
+        ~WaterStateRestoreGuard() noexcept {
+            if (context) {
+                context->RSSetState(rasterizerState);
+                context->OMSetDepthStencilState(depthState, 0u);
+            }
+        }
+    } stateRestoreGuard{
+        context_.get(),
+        rasterizerStates_[rasterizerIndex(batch.state.cull, batch.state.frontCounterClockwise)].get(),
+        depthStates_[depthIndex(batch.state.depth)].get(),
+    };
 
     context_->SetPredication(nullptr, FALSE);
     clearComputeShaderUavs(context_.get(), featureLevel_);
@@ -2119,8 +2201,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     context_->DSSetShader(nullptr, nullptr, 0u);
     context_->GSSetShader(nullptr, nullptr, 0u);
 
-    context_->RSSetState(
-        rasterizerStates_[rasterizerIndex(batch.state.cull, batch.state.frontCounterClockwise)].get());
+    context_->RSSetState(waterRasterizerState.get());
 
     ID3D11PixelShader* activePs = useBoundaryFog
                                       ? boundaryWaterPixelShader_.get()
@@ -2153,7 +2234,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
         if (FAILED(hr)) {
             return hr;
         }
-        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadWrite)].get(), 0u);
+        context_->OMSetDepthStencilState(waterDepthReadWriteState.get(), 0u);
         context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::Opaque)].get(),
                                   blendFactor, 0xFFFFFFFFu);
         context_->DrawIndexed(indexCount, 0u, 0u);
@@ -2164,7 +2245,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
         if (FAILED(hr)) {
             return hr;
         }
-        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadOnly)].get(), 0u);
+        context_->OMSetDepthStencilState(waterDepthReadOnlyState.get(), 0u);
         context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::AlphaBlend)].get(),
                                   blendFactor, 0xFFFFFFFFu);
         context_->DrawIndexed(indexCount, 0u, 0u);
@@ -2174,7 +2255,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
         if (FAILED(hr)) {
             return hr;
         }
-        context_->OMSetDepthStencilState(depthStates_[depthIndex(DepthMode::ReadOnly)].get(), 0u);
+        context_->OMSetDepthStencilState(waterDepthReadOnlyState.get(), 0u);
         context_->OMSetBlendState(blendStates_[blendIndex(AlphaMode::AlphaBlend)].get(),
                                   blendFactor, 0xFFFFFFFFu);
         context_->DrawIndexed(indexCount, 0u, 0u);

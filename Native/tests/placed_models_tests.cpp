@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <new>
 #include <optional>
 #include <stdexcept>
@@ -46,6 +47,29 @@ static_assert(std::is_same_v<
                       std::declval<const std::vector<std::uint32_t>*>())),
                   std::optional<pp::SsmNormalAnchorFrame>>,
               "3-arg extractFrame0NormalAnchor signature");
+static_assert(std::is_same_v<
+                  decltype(pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                      std::declval<const pp::Model&>(),
+                      std::declval<std::size_t>(),
+                      std::declval<std::string_view>())),
+                  std::optional<unsigned>>,
+              "findCorroboratedEmbeddedGroupSkinMaterialForKind24Key signature");
+static_assert(std::is_same_v<
+                  decltype(pp::PlacedModelAssemblyOptions::explicitGroupSkinPolicy),
+                  pp::ExplicitGroupSkinOverridePolicy>,
+              "PlacedModelAssemblyOptions::explicitGroupSkinPolicy type");
+static_assert(std::is_same_v<
+                  decltype(pp::PlacedModelInstanceReport::explicitGroupSkinOverridesRedundantAbsentGroup),
+                  std::size_t>,
+              "PlacedModelInstanceReport::explicitGroupSkinOverridesRedundantAbsentGroup type");
+static_assert(std::is_same_v<
+                  decltype(pp::PlacedModelAssemblyStats::explicitGroupSkinOverridesRedundantAbsentGroup),
+                  std::size_t>,
+              "PlacedModelAssemblyStats::explicitGroupSkinOverridesRedundantAbsentGroup type");
+static_assert(std::is_same_v<
+                  decltype(pp::PlacedModelMissedBindingsSummary::explicitSkinOverridesRedundantAbsentGroup),
+                  std::size_t>,
+              "PlacedModelMissedBindingsSummary::explicitSkinOverridesRedundantAbsentGroup type");
 
 namespace {
 
@@ -2699,6 +2723,770 @@ void testVisibilityCacheInterruptedRebuildRollbackAndRetry() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Minimal Synthetic Catalog Builder (SCatalogItem kind 24 + STextureData)
+// ---------------------------------------------------------------------------
+
+struct SyntheticCatalogBuilder {
+    ByteBuilder b;
+    std::map<std::string, std::uint16_t> classSlots;
+    std::uint16_t nextSlot = 1u;
+
+    void text(std::string_view s) {
+        check(s.size() < 255u, "synthetic catalog text too long");
+        b.u8(static_cast<std::uint8_t>(s.size()));
+        b.ascii(s);
+    }
+
+    void begin(std::uint16_t rootCount) {
+        b.fill(4u);
+        b.u32(2u);
+        b.u8(0u);
+        text("Dino");
+        text("1.0");
+        text("");
+        b.u16(0u);
+        b.u16(rootCount);
+    }
+
+    std::uint16_t emitObjectHeader(const std::string& className) {
+        const auto it = classSlots.find(className);
+        if (it == classSlots.end()) {
+            b.u16(0xFFFFu);
+            const std::uint16_t schema =
+                (className == "SCatalogItem" || className == "SFrame") ? 3u : 1u;
+            b.u16(schema);
+            b.u16(static_cast<std::uint16_t>(className.size()));
+            b.ascii(className);
+            classSlots[className] = nextSlot++;
+        } else {
+            b.u16(static_cast<std::uint16_t>(0x8000u | it->second));
+        }
+        return nextSlot++;
+    }
+
+    std::uint16_t emitKind24(
+        std::string_view cat,
+        std::string_view item,
+        std::string_view subdir,
+        const std::vector<std::string>& texturePaths) {
+        const std::uint16_t id = emitObjectHeader("SCatalogItem");
+        b.u32(0u);
+        b.u32(24u);
+        text(cat);
+        text(item);
+        text(subdir);
+        b.fill(14u);
+        b.u32(1u);
+        b.u16(static_cast<std::uint16_t>(texturePaths.size()));
+        for (const std::string& texPath : texturePaths) {
+            (void)emitObjectHeader("STextureData");
+            text(texPath);
+            b.fill(16u);
+        }
+        b.u32(0u); // tags = 0
+        b.fill(6u);
+        b.u16(0u); // dependencies = 0
+        return id;
+    }
+
+    pp::Catalog finish() const {
+        pp::Reader reader(b.data);
+        return pp::Catalog(reader);
+    }
+};
+
+const pp::PlacedModelBatch* findBatchByMaterialGroup(const pp::PlacedModelScene& scene,
+                                                     std::uint32_t materialGroup) noexcept {
+    for (const pp::PlacedModelBatch& pmb : scene.batches) {
+        if (pmb.batch.materialGroup == materialGroup) {
+            return &pmb;
+        }
+    }
+    return nullptr;
+}
+
+std::string findTextureRequestFilenameById(const pp::PlacedModelScene& scene,
+                                           std::uint32_t textureId) {
+    for (const pp::ModelTextureRequest& req : scene.textureRequests) {
+        if (req.textureId == textureId) {
+            return req.stxPath.filename().string();
+        }
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// Test 13: Female Styracosaurus 'frills' Redundant Absent-Group Policy & Safety
+// ---------------------------------------------------------------------------
+
+void testExplicitGroupSkinOverridesFemaleStyracosaurusFrills() {
+    // Verify default explicitGroupSkinPolicy stays StrictStock1001.
+    const pp::PlacedModelAssemblyOptions defaultOpts{};
+    check(defaultOpts.explicitGroupSkinPolicy ==
+              pp::ExplicitGroupSkinOverridePolicy::StrictStock1001,
+          "13: default explicitGroupSkinPolicy must stay StrictStock1001");
+
+    TempDirGuard tmp("styracosaurus_frills");
+    const fs::path modelDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "stx";
+
+    // Mirror styrachosaurus.SSM layout:
+    //   G0 "body"         (0x02 visible, sty_m.stx / sty_f.stx)
+    //   G1 "Normal"       (0x08 hidden anchor, 2 tris, no skins)
+    //   G2 "frills_alpha" (0x02 visible, sty_m_a.stx / sty_f_a.stx)
+    SyntheticSsmSpec spec{};
+    spec.vertices = {
+        pp::Point{0.0f, 0.0f, 0.0f},
+        pp::Point{1.0f, 0.0f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+        pp::Point{0.0f, 0.0f, 1.0f},
+        pp::Point{0.1f, 0.25f, 0.0f},
+        pp::Point{-0.1f, 0.25f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+    };
+    spec.tris = {
+        SyntheticSsmTri{{0u, 1u, 2u}, 0u}, // G0 body
+        SyntheticSsmTri{{5u, 6u, 0u}, 1u}, // G1 Normal anchor
+        SyntheticSsmTri{{4u, 0u, 6u}, 1u}, // G1 Normal anchor
+        SyntheticSsmTri{{0u, 2u, 3u}, 2u}, // G2 frills_alpha
+    };
+    spec.materials = {
+        "file;sty_m.stx",
+        "file;sty_f.stx",
+        "file;sty_m_a.stx",
+        "file;sty_f_a.stx",
+    };
+    spec.groups = {
+        SyntheticSsmGroup{0x02u, 0u, "body", 1u, {{0u, "male"}, {1u, "female"}}},
+        SyntheticSsmGroup{0x08u, 0u, "Normal", 1u, {}},
+        SyntheticSsmGroup{0x02u, 0u, "frills_alpha", 1u, {{2u, "male"}, {3u, "female"}}},
+    };
+    writeFileBytes(modelDir / "styrachosaurus.ssm", buildSyntheticSsm(spec));
+
+    // Verify exact group lookup never aliases "frills" onto "frills_alpha".
+    const pp::Model parsedModel = makeModelFromSpec(spec);
+    check(pp::findSsmGroupByName(parsedModel, "body") == std::optional<std::size_t>(0u),
+          "13: exact match body -> G0");
+    check(pp::findSsmGroupByName(parsedModel, "frills_alpha") == std::optional<std::size_t>(2u),
+          "13: exact match frills_alpha -> G2");
+    check(!pp::findSsmGroupByName(parsedModel, "frills").has_value(),
+          "13: frills must never alias onto frills_alpha");
+
+    writeFileBytes(stxDir / "sty_m.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "sty_f.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "sty_m_a.stx",
+                   buildSyntheticStex4x4("8888", {{"TXT-RSAlphaBlend", "Yes"}}));
+    writeFileBytes(stxDir / "sty_f_a.stx",
+                   buildSyntheticStex4x4("8888", {{"TXT-RSAlphaBlend", "Yes"}}));
+    writeFileBytes(stxDir / "other_unused.stx", buildSyntheticStex4x4("888"));
+
+    SyntheticCatalogBuilder cb{};
+    cb.begin(3u);
+    cb.emitKind24("FemaleDinos", "sty_f", "", {"textures\\dinos\\sty_f.stx"});
+    cb.emitKind24("FemaleDinos", "sty_f_a", "", {"textures\\dinos\\sty_f_a.stx"});
+    cb.emitKind24("FemaleDinos", "other_unused", "", {"textures\\dinos\\other_unused.stx"});
+    const pp::Catalog catalog = cb.finish();
+
+    const pp::SsmModelCorpus ssmCorpus = pp::scanFlatSsmFolder(modelDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    // Stock Dinosaurs.sss female Styracosaurus overrides (L437-448).
+    pp::PlacedModelSpec placement{};
+    placement.model = "styrachosaurus.ssm";
+    placement.kind = "dinosaur";
+    placement.groupSkinOverrides = {
+        pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-sty_f--24-0"},
+        pp::PlacedModelGroupSkinOverride{"frills", "FemaleDinos-sty_f--24-0"},
+        pp::PlacedModelGroupSkinOverride{"frills_alpha", "FemaleDinos-sty_f_a--24-0"},
+    };
+
+    pp::PlacedModelAssemblyOptions strictOpts{};
+    strictOpts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    strictOpts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+
+    // 13A: StrictStock1001 (default) reports missedGroup=1 and binds G0->sty_f, G2->sty_f_a.
+    {
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({placement}, ssmCorpus, stxCorpus, strictOpts, &catalog);
+        check(scene.instances.size() == 1u &&
+                  scene.instances[0].status == pp::PlacedModelStatus::Assembled,
+              "13A: strict assembled");
+        const auto& rep = scene.instances[0];
+        check(rep.explicitGroupSkinOverridesApplied == 2u &&
+                  rep.explicitGroupSkinOverridesMissedGroup == 1u &&
+                  rep.explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                  rep.explicitGroupSkinOverridesHiddenOrEmptyGroup == 0u &&
+                  rep.explicitGroupSkinOverridesRedundantAbsentGroup == 0u,
+              "13A: strict instance override counters");
+        const pp::PlacedModelMissedBindingsSummary missed =
+            pp::summarizePlacedModelMissedBindings(scene);
+        check(missed.explicitSkinOverridesMissedGroup == 1u &&
+                  missed.explicitSkinOverridesRedundantAbsentGroup == 0u &&
+                  missed.missedExplicitSkinBindings == 1u &&
+                  missed.missedSkinGroups == 1u,
+              "13A: strict missed bindings summary");
+        const pp::PlacedModelBatch* b0 = findBatchByMaterialGroup(scene, 0u);
+        const pp::PlacedModelBatch* b2 = findBatchByMaterialGroup(scene, 2u);
+        check(b0 != nullptr && b2 != nullptr && scene.batches.size() == 2u,
+              "13A: only body and frills_alpha batches emitted");
+        check(findTextureRequestFilenameById(scene, b0->batch.texture.id) == "sty_f.stx" &&
+                  b0->pass == pp::ModelRenderPass::Opaque,
+              "13A: G0 bound to opaque sty_f.stx");
+        check(findTextureRequestFilenameById(scene, b2->batch.texture.id) == "sty_f_a.stx" &&
+                  b2->pass == pp::ModelRenderPass::AlphaBlend,
+              "13A: G2 bound to alpha sty_f_a.stx");
+    }
+
+    // 13B: ResolveCorroboratedStockDiscrepancies classifies redundant absent 'frills' cleanly
+    //      with 0 missed bindings and never clobbers G2 'frills_alpha'.
+    pp::PlacedModelAssemblyOptions resolvedOpts = strictOpts;
+    resolvedOpts.explicitGroupSkinPolicy =
+        pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+    {
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({placement}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances.size() == 1u &&
+                  scene.instances[0].status == pp::PlacedModelStatus::Assembled,
+              "13B: resolved assembled");
+        const auto& rep = scene.instances[0];
+        check(rep.explicitGroupSkinOverridesApplied == 2u &&
+                  rep.explicitGroupSkinOverridesMissedGroup == 0u &&
+                  rep.explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                  rep.explicitGroupSkinOverridesHiddenOrEmptyGroup == 0u &&
+                  rep.explicitGroupSkinOverridesRedundantAbsentGroup == 1u,
+              "13B: resolved instance counters classify frills as redundant absent group");
+        check(scene.stats.explicitGroupSkinOverridesMissedGroup == 0u &&
+                  scene.stats.explicitGroupSkinOverridesRedundantAbsentGroup == 1u,
+              "13B: scene stats reflect redundant absent group");
+        const pp::PlacedModelMissedBindingsSummary missed =
+            pp::summarizePlacedModelMissedBindings(scene);
+        check(missed.explicitSkinOverridesMissedGroup == 0u &&
+                  missed.explicitSkinOverridesRedundantAbsentGroup == 1u &&
+                  missed.missedExplicitSkinBindings == 0u &&
+                  missed.missedSkinGroups == 0u,
+              "13B: resolved missed bindings summary is zero-miss");
+        const pp::PlacedModelBatch* b0 = findBatchByMaterialGroup(scene, 0u);
+        const pp::PlacedModelBatch* b2 = findBatchByMaterialGroup(scene, 2u);
+        check(b0 != nullptr && b2 != nullptr && scene.batches.size() == 2u,
+              "13B: only body and frills_alpha batches emitted");
+        check(findTextureRequestFilenameById(scene, b0->batch.texture.id) == "sty_f.stx" &&
+                  b0->pass == pp::ModelRenderPass::Opaque,
+              "13B: G0 bound to opaque sty_f.stx");
+        check(findTextureRequestFilenameById(scene, b2->batch.texture.id) == "sty_f_a.stx" &&
+                  b2->pass == pp::ModelRenderPass::AlphaBlend,
+              "13B: G2 preserved as alpha sty_f_a.stx (frills not aliased)");
+
+        const pp::PlacedModelScene merged = pp::mergeStaticPlacedModelBatches(scene);
+        check(merged.stats.explicitGroupSkinOverridesRedundantAbsentGroup == 1u &&
+                  merged.stats.explicitGroupSkinOverridesMissedGroup == 0u,
+              "13B: mergeStaticPlacedModelBatches preserves redundant absent accounting");
+    }
+
+    // 13C: Negative fail-closed cases under ResolveCorroboratedStockDiscrepancies.
+    {
+        // (i) Visible group frills_alpha NOT overridden -> absent 'frills' MUST remain missed.
+        pp::PlacedModelSpec uncovered = placement;
+        uncovered.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-sty_f--24-0"},
+            pp::PlacedModelGroupSkinOverride{"frills", "FemaleDinos-sty_f--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({uncovered}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesApplied == 1u &&
+                  scene.instances[0].explicitGroupSkinOverridesMissedGroup == 1u &&
+                  scene.instances[0].explicitGroupSkinOverridesRedundantAbsentGroup == 0u &&
+                  pp::summarizePlacedModelMissedBindings(scene).missedSkinGroups == 1u,
+              "13C(i): uncovered visible group keeps absent frills as real miss");
+    }
+    {
+        // (ii) Absent 'frills' references a different valid texture -> MUST remain missed AND
+        //      must NOT queue that unused texture into scene.textureRequests.
+        pp::PlacedModelSpec diffTex = placement;
+        diffTex.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-sty_f--24-0"},
+            pp::PlacedModelGroupSkinOverride{"frills", "FemaleDinos-other_unused--24-0"},
+            pp::PlacedModelGroupSkinOverride{"frills_alpha", "FemaleDinos-sty_f_a--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({diffTex}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesMissedGroup == 1u &&
+                  scene.instances[0].explicitGroupSkinOverridesRedundantAbsentGroup == 0u &&
+                  pp::summarizePlacedModelMissedBindings(scene).missedSkinGroups == 1u,
+              "13C(ii): absent group pointing to different valid texture stays missed");
+        for (const pp::ModelTextureRequest& req : scene.textureRequests) {
+            check(req.stxPath.filename().string() != "other_unused.stx",
+                  "13C(ii): read-only redundancy probe must not pollute textureRequests");
+        }
+    }
+    {
+        // (iii) Absent 'frills' references an unresolved texture -> MUST remain missed.
+        pp::PlacedModelSpec missingTex = placement;
+        missingTex.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-sty_f--24-0"},
+            pp::PlacedModelGroupSkinOverride{"frills", "FemaleDinos-does_not_exist--24-0"},
+            pp::PlacedModelGroupSkinOverride{"frills_alpha", "FemaleDinos-sty_f_a--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({missingTex}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesMissedGroup == 1u &&
+                  scene.instances[0].explicitGroupSkinOverridesRedundantAbsentGroup == 0u,
+              "13C(iii): absent group with unresolved texture stays missed");
+    }
+    {
+        // (iv) Unsafe control character in group name -> MUST remain missed.
+        pp::PlacedModelSpec unsafeGrp = placement;
+        unsafeGrp.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-sty_f--24-0"},
+            pp::PlacedModelGroupSkinOverride{std::string("frills\x01"), "FemaleDinos-sty_f--24-0"},
+            pp::PlacedModelGroupSkinOverride{"frills_alpha", "FemaleDinos-sty_f_a--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({unsafeGrp}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesMissedGroup == 1u &&
+                  scene.instances[0].explicitGroupSkinOverridesRedundantAbsentGroup == 0u,
+              "13C(iv): unsafe group name stays missed");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 14: Female Troodon Corroborated Kind-24 Embedded-Stem Fallback & Guards
+// ---------------------------------------------------------------------------
+
+void testExplicitGroupSkinOverridesFemaleTroodonCorroboratedEmbeddedStem() {
+    TempDirGuard tmp("troodon_embedded");
+    const fs::path modelDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "stx";
+
+    // Mirror troodon.SSM layout:
+    //   G0 "Body"          (male: tro_m.stx, female: tro_f.stx, holo: tro_h.stx)
+    //   G1 "Teeth & Claws" (male: uta_m_head_a.stx, female: uta_m_head_a.stx, holo: uta_h_head.stx)
+    //   G2 "Normal"        (0x08 hidden anchor)
+    SyntheticSsmSpec troSpec{};
+    troSpec.vertices = {
+        pp::Point{0.0f, 0.0f, 0.0f},
+        pp::Point{1.0f, 0.0f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+        pp::Point{0.0f, 0.0f, 1.0f},
+        pp::Point{0.1f, 0.25f, 0.0f},
+        pp::Point{-0.1f, 0.25f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+    };
+    troSpec.tris = {
+        SyntheticSsmTri{{0u, 1u, 2u}, 0u}, // G0 Body
+        SyntheticSsmTri{{0u, 2u, 3u}, 1u}, // G1 Teeth & Claws
+        SyntheticSsmTri{{5u, 6u, 0u}, 2u}, // G2 Normal
+        SyntheticSsmTri{{4u, 0u, 6u}, 2u}, // G2 Normal
+    };
+    troSpec.materials = {
+        "file;tro_m.stx",
+        "file;tro_f.stx",
+        "file;tro_h.stx",
+        "file;uta_m_head_a.stx",
+        "file;uta_h_head.stx",
+    };
+    troSpec.groups = {
+        SyntheticSsmGroup{0x02u, 0u, "Body", 1u, {{0u, "male"}, {1u, "female"}, {2u, "holo"}}},
+        SyntheticSsmGroup{0x02u, 0u, "Teeth & Claws", 1u,
+                          {{3u, "male"}, {3u, "female"}, {4u, "holo"}}},
+        SyntheticSsmGroup{0x08u, 0u, "Normal", 1u, {}},
+    };
+    writeFileBytes(modelDir / "troodon.ssm", buildSyntheticSsm(troSpec));
+
+    // Direct helper tests on pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key.
+    {
+        const pp::Model troModel = makeModelFromSpec(troSpec);
+        check(pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                  troModel, 1u, "FemaleDinos-uta_m_head_a--24-0") == std::optional<unsigned>(3u),
+              "14-helper: 2-part Troodon key matches G1 matId 3");
+        check(pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                  troModel, 1u, "femaledinos-UTA_M_HEAD_A--24-0") == std::optional<unsigned>(3u),
+              "14-helper: case-insensitive 2-part key matches G1 matId 3");
+        check(pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                  troModel, 1u, "HologramDinos-uta_h_head-sub-24-0") == std::optional<unsigned>(4u),
+              "14-helper: 3-part key matches G1 matId 4");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 0u, "FemaleDinos-uta_m_head_a--24-0").has_value(),
+              "14-helper: wrong group does not match");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 1u, "FemaleDinos-uta_f_head_a--24-0").has_value(),
+              "14-helper: unembedded stem does not match");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 1u, "uta_m_head_a.stx").has_value(),
+              "14-helper: non-kind-24 ref rejected");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 1u, "FemaleDinos-none--24-0").has_value(),
+              "14-helper: none item rejected");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 1u, "FemaleDinos-../uta_m_head_a--24-0").has_value(),
+              "14-helper: traversal in item rejected");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 1u, "Female/Dinos-uta_m_head_a--24-0").has_value(),
+              "14-helper: path separator in category rejected");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 1u, "FemaleDinos-uta_h_head-bad/sub-24-0").has_value(),
+              "14-helper: path separator in subdir rejected");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   troModel, 99u, "FemaleDinos-uta_m_head_a--24-0").has_value(),
+              "14-helper: out-of-range groupIndex rejected");
+
+        // Preferred category label disambiguation vs ambiguous distinct material IDs.
+        SyntheticSsmSpec ambSpec{};
+        ambSpec.vertices = {
+            pp::Point{0.0f, 0.0f, 0.0f},
+            pp::Point{1.0f, 0.0f, 0.0f},
+            pp::Point{0.0f, 1.0f, 0.0f},
+        };
+        ambSpec.tris = {SyntheticSsmTri{{0u, 1u, 2u}, 0u}};
+        ambSpec.materials = {
+            "file;a\\same_stem.stx",
+            "file;b\\same_stem.stx",
+            "file;c\\same_stem.stx",
+        };
+        ambSpec.groups = {
+            SyntheticSsmGroup{0x02u, 0u, "Body", 1u, {{0u, "male"}, {1u, "female"}}},
+        };
+        const pp::Model prefModel = makeModelFromSpec(ambSpec);
+        check(pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                  prefModel, 0u, "FemaleDinos-same_stem--24-0") == std::optional<unsigned>(1u),
+              "14-helper: FemaleDinos prefers embedded 'female' skin label");
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   prefModel, 0u, "OtherCat-same_stem--24-0").has_value(),
+              "14-helper: ambiguous distinct matIds without preferred label fail closed");
+
+        ambSpec.groups[0].skins.push_back({2u, "female"});
+        const pp::Model ambFemaleModel = makeModelFromSpec(ambSpec);
+        check(!pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                   ambFemaleModel, 0u, "FemaleDinos-same_stem--24-0").has_value(),
+              "14-helper: duplicate preferred 'female' skins with distinct matIds fail closed");
+    }
+
+    // Auxiliary model for corrupt-catalog-STEX and ambiguous-catalog-key fail-closed tests.
+    SyntheticSsmSpec guardSpec{};
+    guardSpec.vertices = {
+        pp::Point{0.0f, 0.0f, 0.0f},
+        pp::Point{1.0f, 0.0f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+    };
+    guardSpec.tris = {SyntheticSsmTri{{0u, 1u, 2u}, 0u}};
+    guardSpec.materials = {
+        "file;valid_embed.stx",
+        "file;dup_ambig.stx",
+    };
+    guardSpec.groups = {
+        SyntheticSsmGroup{0x02u, 0u, "Body", 1u, {{0u, "female"}, {1u, "holo"}}},
+    };
+    writeFileBytes(modelDir / "guard_model.ssm", buildSyntheticSsm(guardSpec));
+
+    writeFileBytes(stxDir / "tro_m.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "tro_f.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "tro_h.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "0169-uta_m_head_a.stx",
+                   buildSyntheticStex4x4("8888", {{"TXT-RSAlphaBlend", "Yes"}}));
+    writeFileBytes(stxDir / "uta_f_head_a.stx",
+                   buildSyntheticStex4x4("8888", {{"TXT-RSAlphaBlend", "Yes"}}));
+    writeFileBytes(stxDir / "uta_h_head.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "valid_embed.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "dup_ambig.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "corrupt_override.stx", std::vector<char>{'S', 'T', 'E', 'X'});
+
+    // Mirror Dino.cat: has FemaleDinos-tro_f and FemaleDinos-uta_f_head_a,
+    // intentionally OMITTING FemaleDinos-uta_m_head_a.
+    SyntheticCatalogBuilder cb{};
+    cb.begin(5u);
+    cb.emitKind24("FemaleDinos", "tro_f", "", {"textures\\dinos\\tro_f.stx"});
+    cb.emitKind24("FemaleDinos", "uta_f_head_a", "", {"textures\\dinos\\uta_f_head_a.stx"});
+    cb.emitKind24("FemaleDinos", "valid_embed", "", {"textures\\dinos\\corrupt_override.stx"});
+    cb.emitKind24("HologramDinos", "dup_ambig", "", {"textures\\dinos\\tro_m.stx"});
+    cb.emitKind24("HologramDinos", "dup_ambig", "", {"textures\\dinos\\tro_f.stx"});
+    const pp::Catalog catalog = cb.finish();
+
+    const pp::SsmModelCorpus ssmCorpus = pp::scanFlatSsmFolder(modelDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    // Stock Dinosaurs.sss female Troodon overrides (L835-842).
+    pp::PlacedModelSpec placement{};
+    placement.model = "troodon.ssm";
+    placement.kind = "dinosaur";
+    placement.groupSkinOverrides = {
+        pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-tro_f--24-0"},
+        pp::PlacedModelGroupSkinOverride{"Teeth & Claws", "FemaleDinos-uta_m_head_a--24-0"},
+    };
+
+    pp::PlacedModelAssemblyOptions strictOpts{};
+    strictOpts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    strictOpts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+
+    // 14A: StrictStock1001 reports unresolvedTexture=1 on Teeth & Claws while leaving G1 on default.
+    {
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({placement}, ssmCorpus, stxCorpus, strictOpts, &catalog);
+        check(scene.instances.size() == 1u &&
+                  scene.instances[0].status == pp::PlacedModelStatus::Assembled,
+              "14A: strict assembled");
+        const auto& rep = scene.instances[0];
+        check(rep.explicitGroupSkinOverridesApplied == 1u &&
+                  rep.explicitGroupSkinOverridesEmbeddedMatched == 0u &&
+                  rep.explicitGroupSkinOverridesMissedGroup == 0u &&
+                  rep.explicitGroupSkinOverridesUnresolvedTexture == 1u,
+              "14A: strict instance counters");
+        check(pp::summarizePlacedModelMissedBindings(scene).missedSkinGroups == 1u,
+              "14A: strict missedSkinGroups == 1");
+        const pp::PlacedModelBatch* b0 = findBatchByMaterialGroup(scene, 0u);
+        const pp::PlacedModelBatch* b1 = findBatchByMaterialGroup(scene, 1u);
+        check(b0 != nullptr && b1 != nullptr && scene.batches.size() == 2u,
+              "14A: Body and Teeth & Claws emitted");
+        check(findTextureRequestFilenameById(scene, b0->batch.texture.id) == "tro_f.stx",
+              "14A: G0 bound to tro_f.stx");
+        check(findTextureRequestFilenameById(scene, b1->batch.texture.id) == "0169-uta_m_head_a.stx",
+              "14A: G1 remains on default 0169-uta_m_head_a.stx");
+    }
+
+    // 14B: ResolveCorroboratedStockDiscrepancies binds corroborated embedded uta_m_head_a.stx
+    //      with 0 missed bindings (and never rewrites to uta_f_head_a.stx).
+    pp::PlacedModelAssemblyOptions resolvedOpts = strictOpts;
+    resolvedOpts.explicitGroupSkinPolicy =
+        pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+    {
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({placement}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances.size() == 1u &&
+                  scene.instances[0].status == pp::PlacedModelStatus::Assembled,
+              "14B: resolved assembled");
+        const auto& rep = scene.instances[0];
+        check(rep.explicitGroupSkinOverridesApplied == 2u &&
+                  rep.explicitGroupSkinOverridesEmbeddedMatched == 1u &&
+                  rep.explicitGroupSkinOverridesMissedGroup == 0u &&
+                  rep.explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                  rep.explicitGroupSkinOverridesRedundantAbsentGroup == 0u &&
+                  rep.matchedGroupSkins == 1u &&
+                  rep.externalSkinOverrides == 1u,
+              "14B: resolved instance counters");
+        const pp::PlacedModelMissedBindingsSummary missed =
+            pp::summarizePlacedModelMissedBindings(scene);
+        check(missed.missedExplicitSkinBindings == 0u && missed.missedSkinGroups == 0u,
+              "14B: zero missed bindings");
+        const pp::PlacedModelBatch* b0 = findBatchByMaterialGroup(scene, 0u);
+        const pp::PlacedModelBatch* b1 = findBatchByMaterialGroup(scene, 1u);
+        check(b0 != nullptr && b1 != nullptr && scene.batches.size() == 2u,
+              "14B: Body and Teeth & Claws emitted");
+        check(findTextureRequestFilenameById(scene, b0->batch.texture.id) == "tro_f.stx" &&
+                  b0->pass == pp::ModelRenderPass::Opaque,
+              "14B: G0 bound to tro_f.stx");
+        check(findTextureRequestFilenameById(scene, b1->batch.texture.id) == "0169-uta_m_head_a.stx" &&
+                  b1->pass == pp::ModelRenderPass::AlphaBlend,
+              "14B: G1 bound to corroborated embedded 0169-uta_m_head_a.stx");
+    }
+
+    // 14C: Negative fail-closed checks under ResolveCorroboratedStockDiscrepancies.
+    {
+        // (i) Missing catalog key whose stem is NOT embedded on G1 stays unresolved.
+        pp::PlacedModelSpec badStem = placement;
+        badStem.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-tro_f--24-0"},
+            pp::PlacedModelGroupSkinOverride{"Teeth & Claws", "FemaleDinos-missing_stem--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({badStem}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesApplied == 1u &&
+                  scene.instances[0].explicitGroupSkinOverridesUnresolvedTexture == 1u &&
+                  pp::summarizePlacedModelMissedBindings(scene).missedSkinGroups == 1u,
+              "14C(i): unembedded missing stem stays unresolved");
+    }
+    {
+        // (ii) Catalog key resolves to a corrupt STEX -> MUST NOT fall back to embedded stem.
+        pp::PlacedModelSpec corruptPlace{};
+        corruptPlace.model = "guard_model.ssm";
+        corruptPlace.kind = "dinosaur";
+        corruptPlace.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"Body", "FemaleDinos-valid_embed--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({corruptPlace}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesApplied == 0u &&
+                  scene.instances[0].explicitGroupSkinOverridesEmbeddedMatched == 0u &&
+                  scene.instances[0].explicitGroupSkinOverridesUnresolvedTexture == 1u,
+              "14C(ii): corrupt catalog STEX is not masked by embedded fallback");
+    }
+    {
+        // (iii) Ambiguous catalog key -> MUST NOT fall back to embedded stem.
+        pp::PlacedModelSpec ambPlace{};
+        ambPlace.model = "guard_model.ssm";
+        ambPlace.kind = "dinosaur";
+        ambPlace.groupSkinOverrides = {
+            pp::PlacedModelGroupSkinOverride{"Body", "HologramDinos-dup_ambig--24-0"},
+        };
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels({ambPlace}, ssmCorpus, stxCorpus, resolvedOpts, &catalog);
+        check(scene.instances[0].explicitGroupSkinOverridesApplied == 0u &&
+                  scene.instances[0].explicitGroupSkinOverridesEmbeddedMatched == 0u &&
+                  scene.instances[0].explicitGroupSkinOverridesUnresolvedTexture == 1u,
+              "14C(iii): ambiguous catalog key fails closed");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Test 15: Quetzalcoatlus Female/Holo Slot-02 'none' Sentinel & Policy Checks
+// ---------------------------------------------------------------------------
+
+void testExplicitGroupSkinOverridesQuetzalcoatlusAndPolicyValidation() {
+    TempDirGuard tmp("quetzalcoatlus_skins");
+    const fs::path modelDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "stx";
+
+    // Mirror quetzalcoatlus.SSM layout:
+    //   G0 "body"   (0x02 visible, que_m_body.stx)
+    //   G1 "wings"  (0x02 visible, que_m_wings.stx)
+    //   G2 "Normal" (0x08 hidden anchor)
+    SyntheticSsmSpec spec{};
+    spec.vertices = {
+        pp::Point{0.0f, 0.0f, 0.0f},
+        pp::Point{1.0f, 0.0f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+        pp::Point{0.0f, 0.0f, 1.0f},
+        pp::Point{0.1f, 0.25f, 0.0f},
+        pp::Point{-0.1f, 0.25f, 0.0f},
+        pp::Point{0.0f, 1.0f, 0.0f},
+    };
+    spec.tris = {
+        SyntheticSsmTri{{0u, 1u, 2u}, 0u}, // G0 body
+        SyntheticSsmTri{{0u, 2u, 3u}, 1u}, // G1 wings
+        SyntheticSsmTri{{5u, 6u, 0u}, 2u}, // G2 Normal
+        SyntheticSsmTri{{4u, 0u, 6u}, 2u}, // G2 Normal
+    };
+    spec.materials = {
+        "file;que_m_body.stx",
+        "file;que_m_wings.stx",
+    };
+    spec.groups = {
+        SyntheticSsmGroup{0x02u, 0u, "body", 1u, {{0u, "male"}}},
+        SyntheticSsmGroup{0x02u, 0u, "wings", 1u, {{1u, "male"}}},
+        SyntheticSsmGroup{0x08u, 0u, "Normal", 1u, {}},
+    };
+    writeFileBytes(modelDir / "quetzalcoatlus.ssm", buildSyntheticSsm(spec));
+
+    writeFileBytes(stxDir / "que_m_body.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "que_m_wings.stx",
+                   buildSyntheticStex4x4("8888", {{"TXT-RSAlphaBlend", "Yes"}}));
+    writeFileBytes(stxDir / "que_f_body.stx", buildSyntheticStex4x4("888"));
+    writeFileBytes(stxDir / "que_f_wings.stx",
+                   buildSyntheticStex4x4("8888", {{"TXT-RSAlphaBlend", "Yes"}}));
+    const std::vector<std::pair<std::string, std::string>> holoTags = {
+        {"TXT-RSAlphaBlend", "Yes"},
+        {"TXT-RSSrcBlend", "One"},
+        {"TXT-RSDstBlend", "One"},
+        {"TXT-RSFog", "No"},
+    };
+    writeFileBytes(stxDir / "que_h_body.stx", buildSyntheticStex4x4("888", holoTags));
+    writeFileBytes(stxDir / "que_h_wings.stx", buildSyntheticStex4x4("888", holoTags));
+
+    SyntheticCatalogBuilder cb{};
+    cb.begin(4u);
+    cb.emitKind24("FemaleDinos", "que_f_body", "", {"textures\\dinos\\que_f_body.stx"});
+    cb.emitKind24("FemaleDinos", "que_f_wings", "", {"textures\\dinos\\que_f_wings.stx"});
+    cb.emitKind24("HologramDinos", "que_h_body", "", {"textures\\dinos\\que_h_body.stx"});
+    cb.emitKind24("HologramDinos", "que_h_wings", "", {"textures\\dinos\\que_h_wings.stx"});
+    const pp::Catalog catalog = cb.finish();
+
+    const pp::SsmModelCorpus ssmCorpus = pp::scanFlatSsmFolder(modelDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    const std::array<pp::ExplicitGroupSkinOverridePolicy, 2> policies = {
+        pp::ExplicitGroupSkinOverridePolicy::StrictStock1001,
+        pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies,
+    };
+
+    for (pp::ExplicitGroupSkinOverridePolicy policy : policies) {
+        pp::PlacedModelAssemblyOptions opts{};
+        opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        opts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+        opts.explicitGroupSkinPolicy = policy;
+        opts.fog.enabled = true;
+        opts.fog.start = 100.0f;
+        opts.fog.end = 500.0f;
+
+        // 15A: Female Quetzalcoatlus (wings + body + unused slot02 sentinel) has zero misses
+        //      and preserves caller fog on opaque/alpha batches.
+        {
+            pp::PlacedModelSpec femalePlace{};
+            femalePlace.model = "quetzalcoatlus.ssm";
+            femalePlace.kind = "dinosaur";
+            femalePlace.groupSkinOverrides = {
+                pp::PlacedModelGroupSkinOverride{"wings", "FemaleDinos-que_f_wings--24-0"},
+                pp::PlacedModelGroupSkinOverride{"body", "FemaleDinos-que_f_body--24-0"},
+                pp::PlacedModelGroupSkinOverride{"none", "none"},
+            };
+            const pp::PlacedModelScene scene =
+                pp::assemblePlacedModels({femalePlace}, ssmCorpus, stxCorpus, opts, &catalog);
+            check(scene.instances.size() == 1u &&
+                      scene.instances[0].status == pp::PlacedModelStatus::Assembled,
+                  "15A: female Quetzalcoatlus assembled");
+            const auto& rep = scene.instances[0];
+            check(rep.explicitGroupSkinOverridesApplied == 2u &&
+                      rep.explicitGroupSkinOverridesMissedGroup == 0u &&
+                      rep.explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                      rep.explicitGroupSkinOverridesRedundantAbsentGroup == 0u &&
+                      pp::summarizePlacedModelMissedBindings(scene).missedSkinGroups == 0u,
+                  "15A: female Quetzalcoatlus zero misses under both policies");
+            const pp::PlacedModelBatch* b0 = findBatchByMaterialGroup(scene, 0u);
+            const pp::PlacedModelBatch* b1 = findBatchByMaterialGroup(scene, 1u);
+            check(b0 != nullptr && b1 != nullptr && scene.batches.size() == 2u,
+                  "15A: body and wings batches emitted");
+            check(findTextureRequestFilenameById(scene, b0->batch.texture.id) == "que_f_body.stx" &&
+                      b0->pass == pp::ModelRenderPass::Opaque && b0->batch.fog.enabled,
+                  "15A: G0 bound to que_f_body.stx with fog enabled");
+            check(findTextureRequestFilenameById(scene, b1->batch.texture.id) == "que_f_wings.stx" &&
+                      b1->pass == pp::ModelRenderPass::AlphaBlend && b1->batch.fog.enabled,
+                  "15A: G1 bound to que_f_wings.stx with fog enabled");
+        }
+
+        // 15B: Hologram Quetzalcoatlus including stock Dinosaurs.sss slot02 ("none"/"") +
+        //      HoloSkin02 skips slot02 cleanly with zero misses and preserves additive + TXT-RSFog=No.
+        {
+            pp::PlacedModelSpec holoPlace{};
+            holoPlace.model = "quetzalcoatlus.ssm";
+            holoPlace.kind = "dinosaur";
+            holoPlace.groupSkinOverrides = {
+                pp::PlacedModelGroupSkinOverride{"wings", "HologramDinos-que_h_wings--24-0"},
+                pp::PlacedModelGroupSkinOverride{"body", "HologramDinos-que_h_body--24-0"},
+                pp::PlacedModelGroupSkinOverride{"none", "HologramDinos-que_h_wings--24-0"},
+                pp::PlacedModelGroupSkinOverride{"", "HologramDinos-que_h_wings--24-0"},
+            };
+            const pp::PlacedModelScene scene =
+                pp::assemblePlacedModels({holoPlace}, ssmCorpus, stxCorpus, opts, &catalog);
+            check(scene.instances.size() == 1u &&
+                      scene.instances[0].status == pp::PlacedModelStatus::Assembled,
+                  "15B: holo Quetzalcoatlus assembled");
+            const auto& rep = scene.instances[0];
+            check(rep.explicitGroupSkinOverridesApplied == 2u &&
+                      rep.explicitGroupSkinOverridesMissedGroup == 0u &&
+                      rep.explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                      rep.explicitGroupSkinOverridesRedundantAbsentGroup == 0u &&
+                      pp::summarizePlacedModelMissedBindings(scene).missedSkinGroups == 0u,
+                  "15B: holo Quetzalcoatlus skips none/empty slot02 with zero misses");
+            check(scene.stats.batchesAdditiveBlend == 2u && scene.batches.size() == 2u,
+                  "15B: both holo batches are additive");
+            for (const pp::PlacedModelBatch& pmb : scene.batches) {
+                check(pmb.usesAdditiveBlend && !pmb.materialFogEnabled && !pmb.batch.fog.enabled,
+                      "15B: holo batch preserves additive blend and TXT-RSFog=No");
+            }
+        }
+    }
+
+    // 15C: Invalid ExplicitGroupSkinOverridePolicy enum value throws.
+    {
+        pp::PlacedModelAssemblyOptions invalidOpts{};
+        invalidOpts.explicitGroupSkinPolicy =
+            static_cast<pp::ExplicitGroupSkinOverridePolicy>(99u);
+        expectThrowsRuntime(
+            [&] {
+                (void)pp::assemblePlacedModels(
+                    std::vector<pp::PlacedModelSpec>{}, ssmCorpus, stxCorpus, invalidOpts, &catalog);
+            },
+            "15C: invalid ExplicitGroupSkinOverridePolicy rejected");
+    }
+}
+
 } // namespace
 
 void* operator new(std::size_t size) {
@@ -2763,6 +3551,9 @@ int main() {
         testVisibilityCacheFogReuseNonFiniteVerticesAndOrder();
         testVisibilityCacheHiddenBucketReuseAndSubsetRebuild();
         testVisibilityCacheInterruptedRebuildRollbackAndRetry();
+        testExplicitGroupSkinOverridesFemaleStyracosaurusFrills();
+        testExplicitGroupSkinOverridesFemaleTroodonCorroboratedEmbeddedStem();
+        testExplicitGroupSkinOverridesQuetzalcoatlusAndPolicyValidation();
         std::cout << "placed_models_tests: ALL PASSED\n";
         return 0;
     } catch (const std::exception& ex) {

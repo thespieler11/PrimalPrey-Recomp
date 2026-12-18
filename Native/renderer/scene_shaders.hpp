@@ -62,7 +62,7 @@ cbuffer WaterShorelineConstants : register(b3) {
     float4 gWaterDepthParams;    // x = negZTrans, y = qMinusOne, z = invFadeDepth, w = eyeY
     float4 gWaterViewportBounds; // x = minPixelX, y = minPixelY, z = maxPixelX, w = maxPixelY
     float4 gWaterShoreParams;    // x = fadeDepth, y = rayDepthWeight, z = maxNegH, w = maxNegRayFraction
-    uint4  gWaterFlags;          // x = depthFadeEnabled, y = hasEyeY, z = alphaPassMode (0=all, 1=opaque, 2=translucent), w = reserved
+    uint4  gWaterFlags;          // x = depthFadeEnabled, y = hasEyeY, z = alphaPassMode (0=all, 1=opaque, 2=translucent), w = opaqueBaseAlpha (1=AlphaMode::Opaque)
 };
 
 struct BoundaryEdge {
@@ -729,7 +729,8 @@ float4 PSWaterScene(WaterPSInput input) : SV_TARGET {
     float4 outColor = shadeSceneColor(texel, input.color);
     float shoreAlpha = evaluateWaterShorelineAlpha(
         input.clipPos, waterNdcGrad, input.fogDepth);
-    outColor.a *= shoreAlpha;
+    float baseAlpha = (gWaterFlags.w != 0u) ? 1.0f : outColor.a;
+    outColor.a = baseAlpha * shoreAlpha;
     clip(waterAlphaPassMetric(outColor.a));
     if (gWaterFlags.z == 1u) {
         outColor.a = 1.0f;
@@ -749,7 +750,8 @@ float4 PSBoundaryWaterScene(WaterPSInput input) : SV_TARGET {
     float4 outColor = shadeSceneColor(texel, input.color);
     float shoreAlpha = evaluateWaterShorelineAlpha(
         input.clipPos, waterNdcGrad, input.fogDepth);
-    outColor.a *= shoreAlpha;
+    float baseAlpha = (gWaterFlags.w != 0u) ? 1.0f : outColor.a;
+    outColor.a = baseAlpha * shoreAlpha;
     clip(waterAlphaPassMetric(outColor.a));
     if (gWaterFlags.z == 1u) {
         outColor.a = 1.0f;
@@ -825,6 +827,10 @@ float4 PSBoundarySkybox(SkyboxPSInput input) : SV_TARGET {
     float horizonFade = (gSkyboxHorizonParams.x > 0.0f)
         ? smoothstep(0.0f, gSkyboxHorizonParams.x, dirY)
         : ((dirY >= 0.0f) ? 1.0f : 0.0f);
+    // Weight skybox faces by both boundary viewFog.blendFactor (gSkyFogColor.w) and horizonFade
+    // so open-sky faces stay fully visible away from the boundary (blendFactor == 1), blend
+    // smoothly through the boundary transition band, and suppress completely to mandatory
+    // boundary fog at/outside the boundary (blendFactor == 0) and at/below the horizon.
     float skyWeight = saturate(gSkyFogColor.w) * horizonFade;
     float3 color = lerp(gSkyFogColor.rgb, texel.rgb, skyWeight);
     return float4(color, 1.0f);

@@ -41,6 +41,7 @@
 #include "renderer/mesh_boundary.hpp"
 #include "renderer/open_wall.hpp"
 #include "renderer/placed_models.hpp"
+#include "renderer/actor_playback.hpp"
 #include "renderer/sky_faces.hpp"
 #include "renderer/still_boundary.hpp"
 #include "renderer/terrain_tint.hpp"
@@ -52,6 +53,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -225,6 +227,7 @@ struct CliOptions {
     std::uint32_t width = kDefaultWidth;
     std::uint32_t height = kDefaultHeight;
     bool flyMode = false;
+    std::optional<double> animationTime;
 };
 
 struct StxCorpusEntry {
@@ -639,6 +642,7 @@ void printUsage(const char* prog) {
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--models <dir>] [--images <root>]"
               << " [--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]]"
+              << " [--animation-time <seconds>]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
               << " [--fog-range high|low|half|double|<raw_distance>]"
@@ -773,6 +777,40 @@ bool parsePositiveFloat32Arg(const char* text, float& out) noexcept {
             return false;
         }
         out = value;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parseNonNegativeDoubleArg(const char* text, double& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    const std::string_view sv(text);
+    bool sawDigit = false;
+    bool sawDot = false;
+    for (char ch : sv) {
+        if (isAsciiDigit(ch)) {
+            sawDigit = true;
+        } else if (ch == '.' && !sawDot) {
+            sawDot = true;
+        } else {
+            return false;
+        }
+    }
+    if (!sawDigit) {
+        return false;
+    }
+    try {
+        std::istringstream iss(std::string(sv.data(), sv.size()));
+        iss.imbue(std::locale::classic());
+        double parsed = 0.0;
+        iss >> parsed;
+        if (!iss || !iss.eof() || !std::isfinite(parsed) || parsed < 0.0) {
+            return false;
+        }
+        out = (parsed == 0.0) ? 0.0 : parsed;
         return true;
     } catch (...) {
         return false;
@@ -944,6 +982,15 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.flyMode = true;
+        } else if (arg == "--animation-time") {
+            if (i + 1 >= argc || opts.animationTime.has_value()) {
+                return false;
+            }
+            double parsedSeconds = 0.0;
+            if (!parseNonNegativeDoubleArg(argv[++i], parsedSeconds)) {
+                return false;
+            }
+            opts.animationTime = parsedSeconds;
         } else if (arg == "--help" || arg == "-h") {
             return false;
         } else if (!arg.empty() && arg[0] == '-') {
@@ -9240,10 +9287,32 @@ ResolvedZonePlacements resolveZonePlacementsViaCatalog(
     return out;
 }
 
+enum class DiagnosticTextureTargetKind : std::uint8_t {
+    NotFound = 0,
+    Ambiguous = 1,
+    StexAsset = 2,
+    SolidColor = 3,
+};
+
 struct DiagnosticStexProbeResult {
     bool bound = false;
+    DiagnosticTextureTargetKind targetKind = DiagnosticTextureTargetKind::NotFound;
     std::optional<std::uint32_t> assetId;
+    std::array<std::uint8_t, 4> solidRgba{255u, 255u, 255u, 255u};
     std::string reason;
+
+    bool sameResolvedResource(const DiagnosticStexProbeResult& rhs) const noexcept {
+        if (targetKind != rhs.targetKind) {
+            return false;
+        }
+        if (targetKind == DiagnosticTextureTargetKind::StexAsset) {
+            return assetId.has_value() && rhs.assetId.has_value() && *assetId == *rhs.assetId;
+        }
+        if (targetKind == DiagnosticTextureTargetKind::SolidColor) {
+            return solidRgba == rhs.solidRgba;
+        }
+        return false;
+    }
 };
 
 struct DiagnosticStexParseCacheEntry {
@@ -9256,10 +9325,20 @@ DiagnosticStexProbeResult probePlacedModelTextureRef(
     const pp::StxTextureCorpus& stxCorpus,
     const pp::detail::placed_models::CatalogKind24Index* catTextures,
     const pp::ScopedStxSubset* scopedStx,
-    std::unordered_map<std::uint32_t, DiagnosticStexParseCacheEntry>& stexParseCache) {
+    std::unordered_map<std::uint32_t, DiagnosticStexParseCacheEntry>& stexParseCache,
+    bool validateStex = true) {
     namespace pm = pp::detail::placed_models;
 
     auto validateStxAsset = [&](std::uint32_t assetId) -> DiagnosticStexProbeResult {
+        if (!validateStex) {
+            return DiagnosticStexProbeResult{
+                false,
+                DiagnosticTextureTargetKind::StexAsset,
+                assetId,
+                {255u, 255u, 255u, 255u},
+                {},
+            };
+        }
         auto it = stexParseCache.find(assetId);
         if (it == stexParseCache.end()) {
             DiagnosticStexParseCacheEntry entry{};
@@ -9281,16 +9360,35 @@ DiagnosticStexProbeResult probePlacedModelTextureRef(
             it = stexParseCache.emplace(assetId, std::move(entry)).first;
         }
         if (it->second.ok) {
-            return DiagnosticStexProbeResult{true, assetId, {}};
+            return DiagnosticStexProbeResult{
+                true,
+                DiagnosticTextureTargetKind::StexAsset,
+                assetId,
+                {255u, 255u, 255u, 255u},
+                {},
+            };
         }
-        return DiagnosticStexProbeResult{false, assetId, it->second.errorReason};
+        return DiagnosticStexProbeResult{
+            false,
+            DiagnosticTextureTargetKind::StexAsset,
+            assetId,
+            {255u, 255u, 255u, 255u},
+            it->second.errorReason,
+        };
     };
 
     std::array<std::uint8_t, 4> solidRgba{};
     if (pp::tryParseColorSchemeMaterial(rawRef, solidRgba)) {
-        return DiagnosticStexProbeResult{true, std::nullopt, {}};
+        return DiagnosticStexProbeResult{
+            true,
+            DiagnosticTextureTargetKind::SolidColor,
+            std::nullopt,
+            solidRgba,
+            {},
+        };
     }
 
+    bool sawAmbiguous = false;
     std::string missReason = "stx_not_found";
 
     const pm::StxLookupResult direct = pm::resolveStxInIndex(stxCorpus.index, rawRef);
@@ -9298,7 +9396,6 @@ DiagnosticStexProbeResult probePlacedModelTextureRef(
         return validateStxAsset(*direct.assetId);
     }
     if (direct.status == pm::CandidateStatus::Ambiguous) {
-        missReason = "ambiguous_stx_basename";
         if (scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
             const pm::StxLookupResult scopedRes =
                 pm::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
@@ -9307,6 +9404,8 @@ DiagnosticStexProbeResult probePlacedModelTextureRef(
                 return validateStxAsset(*scopedRes.assetId);
             }
         }
+        sawAmbiguous = true;
+        missReason = "ambiguous_stx_basename";
     }
 
     if (catTextures != nullptr) {
@@ -9315,6 +9414,7 @@ DiagnosticStexProbeResult probePlacedModelTextureRef(
             return validateStxAsset(*catRes.assetId);
         }
         if (catRes.status == pm::CandidateStatus::Ambiguous) {
+            sawAmbiguous = true;
             missReason = "ambiguous_catalog_kind24_stx";
         }
     }
@@ -9326,18 +9426,28 @@ DiagnosticStexProbeResult probePlacedModelTextureRef(
         if (seasonal.status == pm::CandidateStatus::Resolved && seasonal.assetId.has_value()) {
             return validateStxAsset(*seasonal.assetId);
         }
-        if (seasonal.status == pm::CandidateStatus::Ambiguous &&
-            scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
-            const pm::StxLookupResult scopedRes =
-                pm::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
-            if (scopedRes.status == pm::CandidateStatus::Resolved &&
-                scopedRes.assetId.has_value()) {
-                return validateStxAsset(*scopedRes.assetId);
+        if (seasonal.status == pm::CandidateStatus::Ambiguous) {
+            if (scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
+                const pm::StxLookupResult scopedRes =
+                    pm::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
+                if (scopedRes.status == pm::CandidateStatus::Resolved &&
+                    scopedRes.assetId.has_value()) {
+                    return validateStxAsset(*scopedRes.assetId);
+                }
             }
+            sawAmbiguous = true;
+            missReason = "ambiguous_seasonal_stx_basename";
         }
     }
 
-    return DiagnosticStexProbeResult{false, std::nullopt, missReason};
+    return DiagnosticStexProbeResult{
+        false,
+        sawAmbiguous ? DiagnosticTextureTargetKind::Ambiguous
+                     : DiagnosticTextureTargetKind::NotFound,
+        std::nullopt,
+        {255u, 255u, 255u, 255u},
+        missReason,
+    };
 }
 
 std::string makePlacementSkinInspectKey(const pp::PlacedModelSpec& spec) {
@@ -9373,7 +9483,8 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
     const pp::SsmModelCorpus& modelCorpus,
     const pp::StxTextureCorpus& stxCorpus,
     const pp::Catalog& catalog,
-    const pp::ScopedStxSubset* scopedStx) {
+    const pp::ScopedStxSubset* scopedStx,
+    pp::ExplicitGroupSkinOverridePolicy explicitGroupSkinPolicy) {
     namespace pm = pp::detail::placed_models;
 
     std::vector<MissedSkinDiagnostic> out;
@@ -9469,14 +9580,17 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
                 pendingGroupOverrides[g].push_back(texTrim);
             }
 
+            const bool resolveStockSkinDiscrepancies =
+                (explicitGroupSkinPolicy ==
+                 pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies);
             std::vector<bool> hasExplicitGroupOverride(groupCount, false);
             for (std::size_t g = 0u; g < groupCount; ++g) {
                 const auto& cands = pendingGroupOverrides[g];
                 for (std::size_t ci = cands.size(); ci > 0u; --ci) {
                     const std::string_view texRef = cands[ci - 1u];
-                    if (probePlacedModelTextureRef(
-                            texRef, stxCorpus, &(*catTextures), scopedStx, stexParseCache)
-                            .bound) {
+                    const DiagnosticStexProbeResult probe = probePlacedModelTextureRef(
+                        texRef, stxCorpus, &(*catTextures), scopedStx, stexParseCache);
+                    if (probe.bound) {
                         hasExplicitGroupOverride[g] = true;
                         break;
                     }
@@ -9492,6 +9606,22 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
                                 matchedEmbedded = true;
                             }
                             break;
+                        }
+                    }
+                    if (!matchedEmbedded &&
+                        resolveStockSkinDiscrepancies &&
+                        probe.targetKind == DiagnosticTextureTargetKind::NotFound) {
+                        const std::optional<unsigned> corroboratedMatId =
+                            pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                                model, g, texRef);
+                        if (corroboratedMatId.has_value() &&
+                            *corroboratedMatId < model.textures.size() &&
+                            probePlacedModelTextureRef(
+                                model.textures[*corroboratedMatId], stxCorpus, &(*catTextures),
+                                scopedStx, stexParseCache)
+                                .bound) {
+                            hasExplicitGroupOverride[g] = true;
+                            matchedEmbedded = true;
                         }
                     }
                     if (matchedEmbedded) {
@@ -9627,7 +9757,8 @@ std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisse
     const pp::SsmModelCorpus& modelCorpus,
     const pp::StxTextureCorpus& stxCorpus,
     const pp::Catalog& catalog,
-    const pp::ScopedStxSubset* scopedStx) {
+    const pp::ScopedStxSubset* scopedStx,
+    pp::ExplicitGroupSkinOverridePolicy explicitGroupSkinPolicy) {
     namespace pm = pp::detail::placed_models;
 
     std::vector<ExplicitSkinOverrideMissDiagnostic> out;
@@ -9707,11 +9838,15 @@ std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisse
             }
         }
 
-        // Mirror placed_models.hpp::assemblePlacedModels() step 4a/4b exact validation order
-        // and reverse last-valid-wins per-group evaluation, including STEX parseability and
-        // scopedStx seasonal fallback disambiguation.
+        // Mirror placed_models.hpp::assemblePlacedModels() step 4a/4b/4b-post exact validation
+        // order, reverse last-valid-wins per-group evaluation, STEX parseability, scopedStx
+        // seasonal fallback disambiguation, and ExplicitGroupSkinOverridePolicy handling.
+        const bool resolveStockSkinDiscrepancies =
+            (explicitGroupSkinPolicy ==
+             pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies);
         std::vector<std::vector<const pp::PlacedModelGroupSkinOverride*>> pendingGroupOverrides(
             groupCount);
+        std::vector<const pp::PlacedModelGroupSkinOverride*> absentGroupOverrides;
         for (const pp::PlacedModelGroupSkinOverride& ov : bind.placement.groupSkinOverrides) {
             if (ov.group.empty()) {
                 continue;
@@ -9744,13 +9879,17 @@ std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisse
             }
             const std::optional<std::size_t> matchedGroup = pp::findSsmGroupByName(model, grpTrim);
             if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
-                recordMiss(
-                    isHuntSpawn,
-                    modelId,
-                    ssmEntry.filename,
-                    ov.group,
-                    ov.texture,
-                    "group_not_found_in_ssm");
+                if (resolveStockSkinDiscrepancies) {
+                    absentGroupOverrides.push_back(&ov);
+                } else {
+                    recordMiss(
+                        isHuntSpawn,
+                        modelId,
+                        ssmEntry.filename,
+                        ov.group,
+                        ov.texture,
+                        "group_not_found_in_ssm");
+                }
                 continue;
             }
             const std::size_t g = *matchedGroup;
@@ -9761,6 +9900,8 @@ std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisse
             pendingGroupOverrides[g].push_back(&ov);
         }
 
+        std::vector<bool> hasExplicitGroupOverride(groupCount, false);
+        std::vector<DiagnosticStexProbeResult> explicitGroupOverrideTargets(groupCount);
         for (std::size_t g = 0u; g < groupCount; ++g) {
             const auto& cands = pendingGroupOverrides[g];
             for (std::size_t ci = cands.size(); ci > 0u; --ci) {
@@ -9769,19 +9910,42 @@ std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisse
                 const DiagnosticStexProbeResult probe = probePlacedModelTextureRef(
                     texTrim, stxCorpus, &(*catTextures), scopedStx, stexParseCache);
                 if (probe.bound) {
+                    hasExplicitGroupOverride[g] = true;
+                    explicitGroupOverrideTargets[g] = probe;
                     break;
                 }
                 bool matchedEmbedded = false;
                 for (const auto& sk : model.groupskins[g]) {
                     if (!sk.second.empty() && pm::equalsIgnoreCaseAscii(sk.second, texTrim)) {
-                        if (sk.first < model.textures.size() &&
-                            probePlacedModelTextureRef(
+                        if (sk.first < model.textures.size()) {
+                            const DiagnosticStexProbeResult embProbe = probePlacedModelTextureRef(
                                 model.textures[sk.first], stxCorpus, &(*catTextures), scopedStx,
-                                stexParseCache)
-                                .bound) {
-                            matchedEmbedded = true;
+                                stexParseCache);
+                            if (embProbe.bound) {
+                                hasExplicitGroupOverride[g] = true;
+                                explicitGroupOverrideTargets[g] = embProbe;
+                                matchedEmbedded = true;
+                            }
                         }
                         break;
+                    }
+                }
+                if (!matchedEmbedded &&
+                    resolveStockSkinDiscrepancies &&
+                    probe.targetKind == DiagnosticTextureTargetKind::NotFound) {
+                    const std::optional<unsigned> corroboratedMatId =
+                        pp::findCorroboratedEmbeddedGroupSkinMaterialForKind24Key(
+                            model, g, texTrim);
+                    if (corroboratedMatId.has_value() &&
+                        *corroboratedMatId < model.textures.size()) {
+                        const DiagnosticStexProbeResult embProbe = probePlacedModelTextureRef(
+                            model.textures[*corroboratedMatId], stxCorpus, &(*catTextures),
+                            scopedStx, stexParseCache);
+                        if (embProbe.bound) {
+                            hasExplicitGroupOverride[g] = true;
+                            explicitGroupOverrideTargets[g] = embProbe;
+                            matchedEmbedded = true;
+                        }
                     }
                 }
                 if (matchedEmbedded) {
@@ -9792,6 +9956,55 @@ std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisse
                         ? probe.reason
                         : std::string("texture_unresolved_fallback_default");
                 recordMiss(isHuntSpawn, modelId, ssmEntry.filename, ov.group, ov.texture, reason);
+            }
+        }
+
+        if (!absentGroupOverrides.empty()) {
+            std::size_t visibleNonEmptyGroups = 0u;
+            bool allVisibleNonEmptyCovered = true;
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                const bool isVis = (g < visPlan.groupVisible.size()) ? visPlan.groupVisible[g] : true;
+                if (!isVis || groupFaceCounts[g] == 0u) {
+                    continue;
+                }
+                ++visibleNonEmptyGroups;
+                if (!hasExplicitGroupOverride[g]) {
+                    allVisibleNonEmptyCovered = false;
+                }
+            }
+            if (visibleNonEmptyGroups == 0u) {
+                allVisibleNonEmptyCovered = false;
+            }
+
+            for (const pp::PlacedModelGroupSkinOverride* ovPtr : absentGroupOverrides) {
+                const pp::PlacedModelGroupSkinOverride& ov = *ovPtr;
+                const std::string_view texTrim = pm::trimAsciiSpaces(ov.texture);
+                bool redundantCovered = false;
+                if (allVisibleNonEmptyCovered) {
+                    const DiagnosticStexProbeResult absentTarget = probePlacedModelTextureRef(
+                        texTrim, stxCorpus, &(*catTextures), scopedStx, stexParseCache, false);
+                    if (absentTarget.targetKind == DiagnosticTextureTargetKind::StexAsset ||
+                        absentTarget.targetKind == DiagnosticTextureTargetKind::SolidColor) {
+                        for (std::size_t g = 0u; g < groupCount; ++g) {
+                            const bool isVis =
+                                (g < visPlan.groupVisible.size()) ? visPlan.groupVisible[g] : true;
+                            if (isVis && groupFaceCounts[g] > 0u && hasExplicitGroupOverride[g] &&
+                                explicitGroupOverrideTargets[g].sameResolvedResource(absentTarget)) {
+                                redundantCovered = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!redundantCovered) {
+                    recordMiss(
+                        isHuntSpawn,
+                        modelId,
+                        ssmEntry.filename,
+                        ov.group,
+                        ov.texture,
+                        "group_not_found_in_ssm");
+                }
             }
         }
     }
@@ -9939,7 +10152,8 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     const FogViewState* fogViewState,
     std::size_t* outVegInFrustum = nullptr,
     std::size_t* outVegInFogRange = nullptr,
-    std::size_t* outVegInVis10Range = nullptr) {
+    std::size_t* outVegInVis10Range = nullptr,
+    const pp::ActorPlaybackScene* actorPlayback = nullptr) {
     if (outVegInFrustum != nullptr) *outVegInFrustum = 0u;
     if (outVegInFogRange != nullptr) *outVegInFogRange = 0u;
     if (outVegInVis10Range != nullptr) *outVegInVis10Range = 0u;
@@ -9992,9 +10206,9 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     std::vector<std::uint32_t> coarseSpecModelId(specCount, 0u);
     std::vector<pp::Matrix> coarseSpecWorld(specCount, pp::identityMatrix());
 
-    for (const pp::PlacedModelBatch& pmb : modelScene.batches) {
+    auto processVisibilityBatch = [&](const pp::PlacedModelBatch& pmb) {
         if (pmb.placementIndex >= specCount) {
-            continue;
+            return;
         }
         PlacedModelInstanceVisibility& inst = vis[pmb.placementIndex];
         const pp::DrawBatch& batch = pmb.batch;
@@ -10031,7 +10245,7 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
                     }
                 }
             }
-            continue;
+            return;
         }
 
         std::vector<ClipVec4d> clipVerts(vCount);
@@ -10085,6 +10299,13 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
                 }
             }
         }
+    };
+
+    for (const pp::PlacedModelBatch& pmb : modelScene.batches) {
+        processVisibilityBatch(pmb);
+    }
+    if (actorPlayback != nullptr) {
+        actorPlayback->forEachActiveBatch(processVisibilityBatch);
     }
 
     const double nearPlaneD = static_cast<double>(camera.perspective.nearPlane);
@@ -10448,6 +10669,54 @@ std::size_t applyHuntInitialOrientationsToPlacedScene(
     return orientedInstances;
 }
 
+std::vector<pp::AnimatedActorSpec> buildHuntAnimatedActorSpecs(
+    const ResolvedZonePlacements& resolved,
+    const pp::HuntSpawnResult& huntSpawnResult) {
+    std::vector<pp::AnimatedActorSpec> specs;
+    specs.reserve(huntSpawnResult.spawns.size());
+    for (std::size_t si = 0u; si < resolved.resolvedSpecs.size(); ++si) {
+        if (si >= resolved.specToRawPlacementIndex.size()) {
+            continue;
+        }
+        const std::size_t rawIdx = resolved.specToRawPlacementIndex[si];
+        if (rawIdx >= resolved.bindings.size()) {
+            continue;
+        }
+        const PlacementModelBinding& bind = resolved.bindings[rawIdx];
+        if (bind.source != PlacementSource::HuntFrame0 || !bind.huntSpawnIndex.has_value()) {
+            continue;
+        }
+        if (*bind.huntSpawnIndex >= huntSpawnResult.spawns.size()) {
+            continue;
+        }
+        const pp::HuntDinosaurSpawn& dino = huntSpawnResult.spawns[*bind.huntSpawnIndex];
+        pp::AnimatedActorSpec spec{};
+        spec.placementIndex = si;
+        spec.rawPlacementIndex = rawIdx;
+        spec.huntSpawnIndex = *bind.huntSpawnIndex;
+        spec.modelAssetId = bind.resolvedModelId.value_or(0u);
+        spec.actorName = dino.actorName;
+        spec.speciesName = dino.speciesName;
+        spec.ssmFilename = bind.matchedSsmFilename;
+        spec.preferredClipName = dino.standAnim;
+        spec.isFlyer = (dino.species == pp::DinosaurSpecies::Quetzalcoatlus) ||
+                       (dino.flightHeight > pp::kHuntFlightHeightThreshold);
+        spec.playbackOptions = pp::PlaybackOptions{pp::ClipWrapMode::Loop, true, 0u};
+        specs.push_back(std::move(spec));
+    }
+    return specs;
+}
+
+const char* explicitGroupSkinPolicyLabel(pp::ExplicitGroupSkinOverridePolicy policy) noexcept {
+    switch (policy) {
+        case pp::ExplicitGroupSkinOverridePolicy::StrictStock1001:
+            return "strict_stock_1001";
+        case pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies:
+            return "resolve_corroborated_stock_discrepancies";
+    }
+    return "unknown";
+}
+
 struct PlacedModelsPipelineState {
     pp::SsmModelCorpus modelCorpus{};
     CatalogModelResolutionTable catalogModelTable{};
@@ -10456,6 +10725,8 @@ struct PlacedModelsPipelineState {
     bool hasHuntSpawns = false;
     pp::HuntGroundSurfacePolicy huntGroundSurfacePolicy =
         pp::HuntGroundSurfacePolicy::StockSlotZeroHighest;
+    pp::ExplicitGroupSkinOverridePolicy explicitGroupSkinPolicy =
+        pp::ExplicitGroupSkinOverridePolicy::StrictStock1001;
     std::string huntMissionsFilename;
     std::string huntDinosaursFilename;
     std::size_t huntMissionsSssDiagnostics = 0u;
@@ -10467,6 +10738,9 @@ struct PlacedModelsPipelineState {
     std::size_t huntSkippedUnresolvedGround = 0u;
     std::size_t huntOrientationAppliedInstances = 0u;
     std::vector<std::optional<std::size_t>> huntSpawnToRawPlacementIndex;
+    bool actorPlaybackEnabled = false;
+    double initialAnimationTime = 0.0;
+    pp::ActorPlaybackScene actorPlayback{};
     bool hasVegetationScatter = false;
     pp::VegetationPopulationResult vegetationPopulation{};
     std::int32_t vegetationTreeDensity = pp::kVegetationUiHighTreeDensity;
@@ -11847,6 +12121,9 @@ int main(int argc, char** argv) {
             modelOpts.groupVisibility =
                 pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
             modelOpts.externalSkinPolicy = pp::ExternalSkinOverridePolicy::SingleGroupOnly;
+            modelOpts.explicitGroupSkinPolicy =
+                pp::ExplicitGroupSkinOverridePolicy::ResolveCorroboratedStockDiscrepancies;
+            placedModels->explicitGroupSkinPolicy = modelOpts.explicitGroupSkinPolicy;
             modelOpts.missingMaterial = pp::MissingMaterialPolicy::Skip;
             modelOpts.invalidPlacement = pp::InvalidPlacementPolicy::Skip;
             modelOpts.useDiagnosticWhiteForUnbound = false;
@@ -11882,6 +12159,30 @@ int main(int argc, char** argv) {
                 camera,
                 useFogView,
                 fogTerrainLighting.has_value() ? &(*fogTerrainLighting) : nullptr);
+
+            // M3 live actor playback: identical core/playback.hpp path shared between --fly
+            // (live stand clips + Quetzalcoatlus fly) and offscreen --animation-time captures.
+            // Parses each unique animated SSM once into memory at startup (zero per-frame disk I/O).
+            const bool enableActorPlayback =
+                placedModels->hasHuntSpawns && (opts.flyMode || opts.animationTime.has_value());
+            if (enableActorPlayback) {
+                const std::vector<pp::AnimatedActorSpec> actorSpecs =
+                    buildHuntAnimatedActorSpecs(placedModels->resolved, placedModels->huntSpawnResult);
+                pp::ActorLightingParams actorLighting{};
+                actorLighting.toLightDirection = modelLight.toLightDirection;
+                actorLighting.diffuseRgb = modelLight.diffuseRgb;
+                actorLighting.ambientRgb = modelLight.ambientRgb;
+                actorLighting.diffuseWeight = modelLight.diffuseWeight;
+                placedModels->actorPlayback = pp::ActorPlaybackScene::build(
+                    placedModels->scene,
+                    placedModels->modelCorpus,
+                    actorSpecs,
+                    actorLighting);
+                placedModels->actorPlaybackEnabled = true;
+                placedModels->initialAnimationTime = opts.animationTime.value_or(0.0);
+                placedModels->actorPlayback.evaluateAtTime(placedModels->initialAnimationTime);
+            }
+
             pp::shadePlacedModelScene(
                 placedModels->scene,
                 modelLight.toLightDirection,
@@ -11903,13 +12204,20 @@ int main(int argc, char** argv) {
                 std::vector<pp::PlacedModelBatch>{}.swap(placedModels->scene.batches);
             }
             if (!opts.flyMode) {
+                if (placedModels->actorPlaybackEnabled) {
+                    placedModels->actorPlayback.updateFrame(
+                        camera.matrices.viewProjection,
+                        camera.pose.eye,
+                        fogViewState.has_value() ? &fogViewState->viewFog.fog : nullptr);
+                }
                 placedModels->missedSkins = collectMissedSkinDiagnostics(
                     placedModels->resolved,
                     placedModels->scene,
                     placedModels->modelCorpus,
                     modelStxCorpus,
                     catalog,
-                    modelScopedStx.active ? &modelScopedStx : nullptr);
+                    modelScopedStx.active ? &modelScopedStx : nullptr,
+                    modelOpts.explicitGroupSkinPolicy);
                 if (placedModels->hasHuntSpawns ||
                     placedModels->scene.stats.explicitGroupSkinOverridesMissedGroup > 0u ||
                     placedModels->scene.stats.explicitGroupSkinOverridesUnresolvedTexture > 0u) {
@@ -11919,7 +12227,8 @@ int main(int argc, char** argv) {
                         placedModels->modelCorpus,
                         modelStxCorpus,
                         catalog,
-                        modelScopedStx.active ? &modelScopedStx : nullptr);
+                        modelScopedStx.active ? &modelScopedStx : nullptr,
+                        modelOpts.explicitGroupSkinPolicy);
                 }
                 placedModels->instanceVisibility = computePlacedModelGeometricVisibility(
                     placedModels->resolved,
@@ -11930,7 +12239,8 @@ int main(int argc, char** argv) {
                     fogViewState.has_value() ? &(*fogViewState) : nullptr,
                     &placedModels->vegetationInFrustumCount,
                     &placedModels->vegetationInFogRangeCount,
-                    &placedModels->vegetationInVis10RangeCount);
+                    &placedModels->vegetationInVis10RangeCount,
+                    placedModels->actorPlaybackEnabled ? &placedModels->actorPlayback : nullptr);
             }
         }
 
@@ -11984,17 +12294,30 @@ int main(int argc, char** argv) {
             }
         }
 
-        const bool hasOpaqueOrCutoutModels =
+        const bool hasStaticOpaqueOrCutoutModels =
             placedModels.has_value() &&
             (opts.flyMode
                  ? placedModels->flyVisibilityCache.hasOpaqueOrAlphaTest()
                  : (placedModels->mergedDrawScene.stats.batchesOpaque +
                     placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u);
-        const bool hasAlphaBlendModels =
+        const bool hasActorOpaqueOrCutoutModels =
+            placedModels.has_value() &&
+            placedModels->actorPlaybackEnabled &&
+            placedModels->actorPlayback.hasOpaqueOrAlphaTest();
+        const bool hasOpaqueOrCutoutModels =
+            hasStaticOpaqueOrCutoutModels || hasActorOpaqueOrCutoutModels;
+
+        const bool hasStaticAlphaBlendModels =
             placedModels.has_value() &&
             (opts.flyMode
                  ? placedModels->flyVisibilityCache.hasAlphaBlend()
                  : placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u);
+        const bool hasActorAlphaBlendModels =
+            placedModels.has_value() &&
+            placedModels->actorPlaybackEnabled &&
+            placedModels->actorPlayback.hasAlphaBlend();
+        const bool hasAlphaBlendModels =
+            hasStaticAlphaBlendModels || hasActorAlphaBlendModels;
 
         // Opt-in real-time interactive --fly map viewer path: shares the already-loaded
         // hardware D3D11 device/context, renderer shaders, terrain/water/model batches,
@@ -12062,19 +12385,56 @@ int main(int argc, char** argv) {
                       << " water_batches=" << waterBatches.size()
                       << " model_batches="
                       << (placedModels.has_value()
-                              ? placedModels->flyVisibilityCache.potentialDrawBatchCount()
+                              ? (placedModels->flyVisibilityCache.potentialDrawBatchCount() +
+                                 placedModels->actorPlayback.totalBatchCount())
                               : 0u)
                       << " hunt_spawns="
                       << ((placedModels.has_value() && placedModels->hasHuntSpawns)
                               ? placedModels->huntSpawnResult.spawns.size()
+                              : 0u)
+                      << " animated_actors="
+                      << ((placedModels.has_value() && placedModels->actorPlaybackEnabled)
+                              ? placedModels->actorPlayback.animatedActorCount()
                               : 0u)
                       << " skybox_stem=\"" << zoneSkybox.skyboxStem << "\""
                       << " skybox_faces=" << zoneSkybox.loadedFaceCount << "/" << pp::kSkyFaceCount
                       << " skybox_external_uploaded=" << zoneSkybox.externalUploadedCount
                       << " skybox_embedded_uploaded=" << zoneSkybox.embeddedUploadedCount
                       << " skybox_stex_fallbacks=" << zoneSkybox.stexFallbackCount
-                      << "\n";
+                      << " explicit_group_skin_policy="
+                      << (placedModels.has_value()
+                              ? explicitGroupSkinPolicyLabel(placedModels->explicitGroupSkinPolicy)
+                              : "none");
+            if (placedModels.has_value() && placedModels->hasHuntSpawns) {
+                const auto& flyModelStats = placedModels->scene.stats;
+                std::cout << " explicit_skin_applied="
+                          << flyModelStats.explicitGroupSkinOverridesApplied
+                          << " explicit_skin_embedded="
+                          << flyModelStats.explicitGroupSkinOverridesEmbeddedMatched
+                          << " explicit_skin_redundant_absent="
+                          << flyModelStats.explicitGroupSkinOverridesRedundantAbsentGroup
+                          << " explicit_skin_missed_group="
+                          << flyModelStats.explicitGroupSkinOverridesMissedGroup
+                          << " explicit_skin_unresolved_tex="
+                          << flyModelStats.explicitGroupSkinOverridesUnresolvedTexture;
+            }
+            std::cout << "\n";
             printZoneSkyboxFaceLogs(std::cout, zoneSkybox);
+            if (placedModels.has_value() && placedModels->actorPlaybackEnabled) {
+                pp::logActorPlaybackSamples(
+                    std::cout, placedModels->actorPlayback, "fly", placedModels->initialAnimationTime);
+            } else if (opts.animationTime.has_value()) {
+                pp::logActorPlaybackSamples(
+                    std::cout, pp::ActorPlaybackScene{}, "fly", *opts.animationTime);
+            }
+
+            using FlyAnimClock = std::chrono::steady_clock;
+            bool flyAnimClockStarted = false;
+            FlyAnimClock::time_point flyLastAnimTick{};
+            double flyNextSampleLogTime =
+                (placedModels.has_value() && placedModels->actorPlaybackEnabled)
+                    ? (placedModels->initialAnimationTime + 1.0)
+                    : 1.0;
 
             bool loggedFlyFrameError = false;
             auto logFlyErrorOnce = [&](const char* stage, HRESULT errHr) {
@@ -12178,6 +12538,33 @@ int main(int argc, char** argv) {
                             frameMats.viewProjection,
                             frameCamPose.eye,
                             &frameViewFog.fog);
+                        if (placedModels->actorPlaybackEnabled) {
+                            const auto animNow = FlyAnimClock::now();
+                            double animDt = 0.0;
+                            if (flyAnimClockStarted) {
+                                animDt = std::chrono::duration<double>(animNow - flyLastAnimTick).count();
+                                if (!std::isfinite(animDt) || animDt < 0.0) {
+                                    animDt = 0.0;
+                                } else if (animDt > 0.1) {
+                                    animDt = 0.1;
+                                }
+                            } else {
+                                flyAnimClockStarted = true;
+                            }
+                            flyLastAnimTick = animNow;
+                            placedModels->actorPlayback.advance(animDt);
+                            placedModels->actorPlayback.updateFrame(
+                                frameMats.viewProjection,
+                                frameCamPose.eye,
+                                &frameViewFog.fog);
+                            if (!placedModels->actorPlayback.empty() &&
+                                placedModels->actorPlayback.elapsedSeconds() >= flyNextSampleLogTime) {
+                                const double loggedT = placedModels->actorPlayback.elapsedSeconds();
+                                pp::logActorPlaybackSamples(
+                                    std::cout, placedModels->actorPlayback, "fly_live", loggedT);
+                                flyNextSampleLogTime = std::floor(loggedT) + 1.0;
+                            }
+                        }
                     }
 
                     const float clearColor[4] = {
@@ -12278,17 +12665,33 @@ int main(int argc, char** argv) {
                     }
 
                     if (hasOpaqueOrCutoutModels) {
-                        frameHr = pp::d3d11::submitCulledPlacedModelPass(
-                            renderer,
-                            frameTarget,
-                            placedModels->flyVisibilityCache,
-                            placedModels->gpuCache,
-                            pp::ModelPassFilter::OpaqueAndAlphaTest,
-                            nullptr,
-                            true);
-                        if (FAILED(frameHr)) {
-                            logFlyErrorOnce("submitCulledPlacedModelPass(OpaqueAndAlphaTest)", frameHr);
-                            return;
+                        if (hasStaticOpaqueOrCutoutModels) {
+                            frameHr = pp::d3d11::submitCulledPlacedModelPass(
+                                renderer,
+                                frameTarget,
+                                placedModels->flyVisibilityCache,
+                                placedModels->gpuCache,
+                                pp::ModelPassFilter::OpaqueAndAlphaTest,
+                                nullptr,
+                                true);
+                            if (FAILED(frameHr)) {
+                                logFlyErrorOnce("submitCulledPlacedModelPass(OpaqueAndAlphaTest)", frameHr);
+                                return;
+                            }
+                        }
+                        if (hasActorOpaqueOrCutoutModels) {
+                            frameHr = pp::d3d11::submitAnimatedActorPass(
+                                renderer,
+                                frameTarget,
+                                placedModels->actorPlayback,
+                                placedModels->gpuCache,
+                                pp::ModelPassFilter::OpaqueAndAlphaTest,
+                                nullptr,
+                                true);
+                            if (FAILED(frameHr)) {
+                                logFlyErrorOnce("submitAnimatedActorPass(OpaqueAndAlphaTest)", frameHr);
+                                return;
+                            }
                         }
                     }
 
@@ -12317,17 +12720,33 @@ int main(int argc, char** argv) {
                     }
 
                     if (hasAlphaBlendModels) {
-                        frameHr = pp::d3d11::submitCulledPlacedModelPass(
-                            renderer,
-                            frameTarget,
-                            placedModels->flyVisibilityCache,
-                            placedModels->gpuCache,
-                            pp::ModelPassFilter::AlphaBlendOnly,
-                            nullptr,
-                            true);
-                        if (FAILED(frameHr)) {
-                            logFlyErrorOnce("submitCulledPlacedModelPass(AlphaBlendOnly)", frameHr);
-                            return;
+                        if (hasStaticAlphaBlendModels) {
+                            frameHr = pp::d3d11::submitCulledPlacedModelPass(
+                                renderer,
+                                frameTarget,
+                                placedModels->flyVisibilityCache,
+                                placedModels->gpuCache,
+                                pp::ModelPassFilter::AlphaBlendOnly,
+                                nullptr,
+                                true);
+                            if (FAILED(frameHr)) {
+                                logFlyErrorOnce("submitCulledPlacedModelPass(AlphaBlendOnly)", frameHr);
+                                return;
+                            }
+                        }
+                        if (hasActorAlphaBlendModels) {
+                            frameHr = pp::d3d11::submitAnimatedActorPass(
+                                renderer,
+                                frameTarget,
+                                placedModels->actorPlayback,
+                                placedModels->gpuCache,
+                                pp::ModelPassFilter::AlphaBlendOnly,
+                                nullptr,
+                                true);
+                            if (FAILED(frameHr)) {
+                                logFlyErrorOnce("submitAnimatedActorPass(AlphaBlendOnly)", frameHr);
+                                return;
+                            }
                         }
                     }
                 } catch (const std::exception& ex) {
@@ -12566,6 +12985,15 @@ int main(int argc, char** argv) {
         bool hasPostOpaqueModelColorSnap = false;
         bool hasPreAlphaModelColorSnap = false;
 
+        auto accumulateModelSubmitStats = [](pp::d3d11::PlacedModelSubmitStats& dst,
+                                             const pp::d3d11::PlacedModelSubmitStats& src) noexcept {
+            dst.batchesSubmitted += src.batchesSubmitted;
+            dst.batchesSubmittedAdditive += src.batchesSubmittedAdditive;
+            dst.batchesSkippedMissingSrv += src.batchesSkippedMissingSrv;
+            dst.batchesSkippedUnbound += src.batchesSkippedUnbound;
+            dst.trianglesSubmitted += src.trianglesSubmitted;
+        };
+
         if (hasOpaqueOrCutoutModels) {
             if (hasDepthStaging) {
                 hasPreModelDepthSnap =
@@ -12587,22 +13015,48 @@ int main(int argc, char** argv) {
                 context->CopyResource(preModelColorStaging.get(), colorTex.get());
             }
 
-            hr = pp::d3d11::submitPlacedModelPass(
-                renderer,
-                passTarget,
-                placedModels->mergedDrawScene,
-                placedModels->gpuCache,
-                pp::ModelPassFilter::OpaqueAndAlphaTest,
-                &placedModels->opaqueSubmitStats,
-                true);
-            if (FAILED(hr)) {
-                std::cerr << "submitPlacedModelPass(OpaqueAndAlphaTest) failed (HRESULT 0x"
-                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
-                if (!renderer.lastError().empty()) {
-                    std::cerr << " " << renderer.lastError();
+            placedModels->opaqueSubmitStats = pp::d3d11::PlacedModelSubmitStats{};
+            if (hasStaticOpaqueOrCutoutModels) {
+                pp::d3d11::PlacedModelSubmitStats staticOpaqueStats{};
+                hr = pp::d3d11::submitPlacedModelPass(
+                    renderer,
+                    passTarget,
+                    placedModels->mergedDrawScene,
+                    placedModels->gpuCache,
+                    pp::ModelPassFilter::OpaqueAndAlphaTest,
+                    &staticOpaqueStats,
+                    true);
+                if (FAILED(hr)) {
+                    std::cerr << "submitPlacedModelPass(OpaqueAndAlphaTest) failed (HRESULT 0x"
+                              << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                    if (!renderer.lastError().empty()) {
+                        std::cerr << " " << renderer.lastError();
+                    }
+                    std::cerr << "\n";
+                    return 3;
                 }
-                std::cerr << "\n";
-                return 3;
+                accumulateModelSubmitStats(placedModels->opaqueSubmitStats, staticOpaqueStats);
+            }
+            if (hasActorOpaqueOrCutoutModels) {
+                pp::d3d11::PlacedModelSubmitStats actorOpaqueStats{};
+                hr = pp::d3d11::submitAnimatedActorPass(
+                    renderer,
+                    passTarget,
+                    placedModels->actorPlayback,
+                    placedModels->gpuCache,
+                    pp::ModelPassFilter::OpaqueAndAlphaTest,
+                    &actorOpaqueStats,
+                    true);
+                if (FAILED(hr)) {
+                    std::cerr << "submitAnimatedActorPass(OpaqueAndAlphaTest) failed (HRESULT 0x"
+                              << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                    if (!renderer.lastError().empty()) {
+                        std::cerr << " " << renderer.lastError();
+                    }
+                    std::cerr << "\n";
+                    return 3;
+                }
+                accumulateModelSubmitStats(placedModels->opaqueSubmitStats, actorOpaqueStats);
             }
 
             if (placedModels->opaqueSubmitStats.batchesSubmitted > 0u) {
@@ -12648,22 +13102,48 @@ int main(int argc, char** argv) {
                 context->CopyResource(preAlphaModelColorStaging.get(), colorTex.get());
                 hasPreAlphaModelColorSnap = true;
             }
-            hr = pp::d3d11::submitPlacedModelPass(
-                renderer,
-                passTarget,
-                placedModels->mergedDrawScene,
-                placedModels->gpuCache,
-                pp::ModelPassFilter::AlphaBlendOnly,
-                &placedModels->alphaSubmitStats,
-                true);
-            if (FAILED(hr)) {
-                std::cerr << "submitPlacedModelPass(AlphaBlendOnly) failed (HRESULT 0x"
-                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
-                if (!renderer.lastError().empty()) {
-                    std::cerr << " " << renderer.lastError();
+            placedModels->alphaSubmitStats = pp::d3d11::PlacedModelSubmitStats{};
+            if (hasStaticAlphaBlendModels) {
+                pp::d3d11::PlacedModelSubmitStats staticAlphaStats{};
+                hr = pp::d3d11::submitPlacedModelPass(
+                    renderer,
+                    passTarget,
+                    placedModels->mergedDrawScene,
+                    placedModels->gpuCache,
+                    pp::ModelPassFilter::AlphaBlendOnly,
+                    &staticAlphaStats,
+                    true);
+                if (FAILED(hr)) {
+                    std::cerr << "submitPlacedModelPass(AlphaBlendOnly) failed (HRESULT 0x"
+                              << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                    if (!renderer.lastError().empty()) {
+                        std::cerr << " " << renderer.lastError();
+                    }
+                    std::cerr << "\n";
+                    return 3;
                 }
-                std::cerr << "\n";
-                return 3;
+                accumulateModelSubmitStats(placedModels->alphaSubmitStats, staticAlphaStats);
+            }
+            if (hasActorAlphaBlendModels) {
+                pp::d3d11::PlacedModelSubmitStats actorAlphaStats{};
+                hr = pp::d3d11::submitAnimatedActorPass(
+                    renderer,
+                    passTarget,
+                    placedModels->actorPlayback,
+                    placedModels->gpuCache,
+                    pp::ModelPassFilter::AlphaBlendOnly,
+                    &actorAlphaStats,
+                    true);
+                if (FAILED(hr)) {
+                    std::cerr << "submitAnimatedActorPass(AlphaBlendOnly) failed (HRESULT 0x"
+                              << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                    if (!renderer.lastError().empty()) {
+                        std::cerr << " " << renderer.lastError();
+                    }
+                    std::cerr << "\n";
+                    return 3;
+                }
+                accumulateModelSubmitStats(placedModels->alphaSubmitStats, actorAlphaStats);
             }
             if (placedModels->alphaSubmitStats.batchesSubmitted == 0u) {
                 hasPreAlphaModelColorSnap = false;
@@ -14207,9 +14687,16 @@ int main(int argc, char** argv) {
                 st.explicitGroupSkinOverridesApplied > 0u ||
                 st.explicitGroupSkinOverridesMissedGroup > 0u ||
                 st.explicitGroupSkinOverridesUnresolvedTexture > 0u ||
-                st.explicitGroupSkinOverridesHiddenOrEmptyGroup > 0u) {
-                std::cout << " explicit_group_skin_overrides_applied="
+                st.explicitGroupSkinOverridesHiddenOrEmptyGroup > 0u ||
+                st.explicitGroupSkinOverridesRedundantAbsentGroup > 0u) {
+                std::cout << " explicit_group_skin_policy="
+                          << explicitGroupSkinPolicyLabel(pm.explicitGroupSkinPolicy)
+                          << " explicit_group_skin_overrides_applied="
                           << st.explicitGroupSkinOverridesApplied
+                          << " explicit_group_skin_overrides_embedded="
+                          << st.explicitGroupSkinOverridesEmbeddedMatched
+                          << " explicit_group_skin_overrides_redundant_absent="
+                          << st.explicitGroupSkinOverridesRedundantAbsentGroup
                           << " explicit_group_skin_overrides_missed_group="
                           << st.explicitGroupSkinOverridesMissedGroup
                           << " explicit_group_skin_overrides_unresolved_texture="
@@ -14326,6 +14813,7 @@ int main(int argc, char** argv) {
                 std::size_t huntSkinOverridesRequested = 0u;
                 std::size_t huntSkinOverridesApplied = 0u;
                 std::size_t huntSkinOverridesEmbedded = 0u;
+                std::size_t huntSkinOverridesRedundantAbsent = 0u;
                 std::size_t huntSkinOverridesMissedGroup = 0u;
                 std::size_t huntSkinOverridesUnresolvedTex = 0u;
                 std::size_t huntSkinOverridesHiddenOrEmpty = 0u;
@@ -14376,6 +14864,8 @@ int main(int argc, char** argv) {
                                 }
                                 huntSkinOverridesApplied += rep.explicitGroupSkinOverridesApplied;
                                 huntSkinOverridesEmbedded += rep.explicitGroupSkinOverridesEmbeddedMatched;
+                                huntSkinOverridesRedundantAbsent +=
+                                    rep.explicitGroupSkinOverridesRedundantAbsentGroup;
                                 huntSkinOverridesMissedGroup += rep.explicitGroupSkinOverridesMissedGroup;
                                 huntSkinOverridesUnresolvedTex +=
                                     rep.explicitGroupSkinOverridesUnresolvedTexture;
@@ -14475,9 +14965,12 @@ int main(int argc, char** argv) {
                 } else {
                     std::cout << " screen_bbox_px=none";
                 }
-                std::cout << " skin_overrides_requested=" << huntSkinOverridesRequested
+                std::cout << " skin_overrides_policy="
+                          << explicitGroupSkinPolicyLabel(pm.explicitGroupSkinPolicy)
+                          << " skin_overrides_requested=" << huntSkinOverridesRequested
                           << " skin_overrides_applied=" << huntSkinOverridesApplied
                           << " skin_overrides_embedded=" << huntSkinOverridesEmbedded
+                          << " skin_overrides_redundant_absent=" << huntSkinOverridesRedundantAbsent
                           << " skin_overrides_missed_group=" << huntSkinOverridesMissedGroup
                           << " skin_overrides_unresolved_tex=" << huntSkinOverridesUnresolvedTex
                           << " skin_overrides_hidden_or_empty=" << huntSkinOverridesHiddenOrEmpty
@@ -14590,6 +15083,8 @@ int main(int argc, char** argv) {
                     if (repPtr != nullptr) {
                         std::cout << " applied=" << repPtr->explicitGroupSkinOverridesApplied
                                   << " embedded=" << repPtr->explicitGroupSkinOverridesEmbeddedMatched
+                                  << " redundant_absent="
+                                  << repPtr->explicitGroupSkinOverridesRedundantAbsentGroup
                                   << " missed_group=" << repPtr->explicitGroupSkinOverridesMissedGroup
                                   << " unresolved_tex="
                                   << repPtr->explicitGroupSkinOverridesUnresolvedTexture
@@ -14906,6 +15401,8 @@ int main(int argc, char** argv) {
                       << " skipped_unbound_groups=" << missedSummary.skippedUnboundGroups
                       << " missed_explicit_skin_bindings=" << missedSummary.missedExplicitSkinBindings
                       << " missed_explicit_skin_groups=" << missedSummary.explicitSkinOverridesMissedGroup
+                      << " redundant_absent_explicit_skin_groups="
+                      << missedSummary.explicitSkinOverridesRedundantAbsentGroup
                       << " unresolved_explicit_skin_textures=" << missedSummary.explicitSkinOverridesUnresolvedTexture
                       << " missed_skin_diagnostics=" << totalMissedSkinDiagnostics
                       << " missed_default_skin_diagnostics=" << pm.missedSkins.size()
@@ -14985,6 +15482,20 @@ int main(int argc, char** argv) {
                 }
             }
             std::cout << std::setprecision(2);
+        }
+
+        if (placedModels.has_value() && placedModels->actorPlaybackEnabled) {
+            pp::logActorPlaybackSamples(
+                std::cout,
+                placedModels->actorPlayback,
+                "offscreen",
+                placedModels->initialAnimationTime);
+        } else if (opts.animationTime.has_value()) {
+            pp::logActorPlaybackSamples(
+                std::cout,
+                pp::ActorPlaybackScene{},
+                "offscreen",
+                *opts.animationTime);
         }
 
         std::cout << "output_png=" << opts.outputPngPath.string() << "\n";
