@@ -86,11 +86,54 @@ struct DrawQueueRange {
     std::size_t count = 0;
 };
 
+struct DrawStateDiff {
+    bool passChanged = false;
+    bool alphaChanged = false;
+    bool depthChanged = false;
+    bool cullChanged = false;
+    bool fogChanged = false;
+    bool materialChanged = false;
+
+    bool anyRenderStateChanged() const noexcept {
+        return alphaChanged || depthChanged || cullChanged || fogChanged;
+    }
+};
+
+inline DrawStateDiff initialDrawStateDiff() noexcept {
+    return DrawStateDiff{true, true, true, true, true, true};
+}
+
+inline DrawStateDiff computeDrawStateDiff(const DrawQueueItem& prev,
+                                          const DrawQueueItem& next) noexcept {
+    DrawStateDiff diff{};
+    diff.passChanged = next.pass != prev.pass;
+    diff.alphaChanged = next.drawState.alpha != prev.drawState.alpha;
+    diff.depthChanged = next.drawState.depth != prev.drawState.depth;
+    diff.cullChanged = next.drawState.cull != prev.drawState.cull;
+    diff.fogChanged = next.fogEnabled != prev.fogEnabled;
+    diff.materialChanged = next.sortKey.value != prev.sortKey.value || diff.fogChanged;
+    return diff;
+}
+
+struct PassStateStats {
+    std::size_t drawCount = 0;
+    std::size_t materialChanges = 0;
+    std::size_t alphaChanges = 0;
+    std::size_t depthChanges = 0;
+    std::size_t cullChanges = 0;
+    std::size_t fogChanges = 0;
+};
+
 struct DrawBatchStats {
     std::size_t totalItems = 0;
     std::array<std::size_t, kVisualDrawPassCount> passCounts{};
     std::size_t passChanges = 0;
     std::size_t materialChanges = 0;
+    std::size_t alphaStateChanges = 0;
+    std::size_t depthStateChanges = 0;
+    std::size_t cullStateChanges = 0;
+    std::size_t fogStateChanges = 0;
+    std::array<PassStateStats, kVisualDrawPassCount> perPass{};
 };
 
 // Lightweight draw queue batcher that resolves material stems against
@@ -192,19 +235,47 @@ struct RenderDrawBatcher {
         stats.totalItems = items.size();
         for (std::size_t i = 0; i < items.size(); ++i) {
             const auto& item = items[i];
-            ++stats.passCounts[visualDrawPassIndex(item.pass)];
-            if (i == 0) {
-                stats.passChanges = 1;
-                stats.materialChanges = 1;
-            } else {
-                const auto& prev = items[i - 1];
-                if (item.pass != prev.pass) {
-                    ++stats.passChanges;
-                }
-                if (item.sortKey.value != prev.sortKey.value ||
-                    item.fogEnabled != prev.fogEnabled) {
-                    ++stats.materialChanges;
-                }
+            const std::size_t passIdx = visualDrawPassIndex(item.pass);
+            ++stats.passCounts[passIdx];
+            auto& pstats = stats.perPass[passIdx];
+            ++pstats.drawCount;
+
+            const DrawStateDiff diff = (i == 0)
+                ? initialDrawStateDiff()
+                : computeDrawStateDiff(items[i - 1], item);
+
+            if (diff.passChanged) {
+                ++stats.passChanges;
+            }
+            if (diff.materialChanged || diff.passChanged) {
+                ++pstats.materialChanges;
+            }
+            if (diff.materialChanged) {
+                ++stats.materialChanges;
+            }
+            if (diff.alphaChanged || diff.passChanged) {
+                ++pstats.alphaChanges;
+            }
+            if (diff.alphaChanged) {
+                ++stats.alphaStateChanges;
+            }
+            if (diff.depthChanged || diff.passChanged) {
+                ++pstats.depthChanges;
+            }
+            if (diff.depthChanged) {
+                ++stats.depthStateChanges;
+            }
+            if (diff.cullChanged || diff.passChanged) {
+                ++pstats.cullChanges;
+            }
+            if (diff.cullChanged) {
+                ++stats.cullStateChanges;
+            }
+            if (diff.fogChanged || diff.passChanged) {
+                ++pstats.fogChanges;
+            }
+            if (diff.fogChanged) {
+                ++stats.fogStateChanges;
             }
         }
         return stats;
@@ -382,6 +453,42 @@ inline VisualDrawSubmission buildDefaultSceneBatch(
         batcher.submitAuto(cache, stem, meshId++, extraMatId++, 50.0f);
     }
     return finalizeVisualSubmission(frame, batcher);
+}
+
+// Invokes callback(const DrawQueueItem& item, const DrawStateDiff& diff) for
+// every sorted draw item so a renderer backend only applies changed states.
+template <typename Fn>
+inline void forEachDrawTransition(const VisualDrawSubmission& submission, Fn&& callback) {
+    for (std::size_t i = 0; i < submission.sortedItems.size(); ++i) {
+        const DrawQueueItem& item = submission.sortedItems[i];
+        const DrawStateDiff diff = (i == 0)
+            ? initialDrawStateDiff()
+            : computeDrawStateDiff(submission.sortedItems[i - 1], item);
+        callback(item, diff);
+    }
+}
+
+// Convenience wrapper building a default scene batch directly from VisualRig's
+// last stepped frame and owned material cache.
+inline VisualDrawSubmission buildDefaultSceneBatch(
+    const VisualRig& rig,
+    std::string_view skyboxBaseName = "sky",
+    const std::vector<std::string_view>& extraMaterialStems = {}) {
+    return buildDefaultSceneBatch(rig.lastFrame, rig.materials, skyboxBaseName, extraMaterialStems);
+}
+
+// Advances VisualRig by one frame and immediately returns the finalized default
+// scene submission (uniforms + sorted 6-pass draw queue + transition stats).
+inline VisualDrawSubmission stepAndSubmitVisualRig(
+    VisualRig& rig,
+    std::int32_t minuteOfDay,
+    float dtSec,
+    const WindState& wind,
+    std::string_view skyboxBaseName = "sky",
+    const std::vector<std::string_view>& extraMaterialStems = {},
+    float dinoSpeedScale = 1.0f) {
+    const VisualFrameState& frame = rig.step(minuteOfDay, dtSec, wind, dinoSpeedScale);
+    return buildDefaultSceneBatch(frame, rig.materials, skyboxBaseName, extraMaterialStems);
 }
 
 } // namespace pp::visuals

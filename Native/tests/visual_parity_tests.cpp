@@ -804,6 +804,21 @@ void testCorpusScripts(const std::filesystem::path& sssRoot) {
           "corpus buildDefaultSceneBatch Sky pass count == 6");
     check(defSub.passRanges[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Water)].count == 1,
           "corpus buildDefaultSceneBatch Water pass count == 1");
+    std::size_t corpusTransitions = 0;
+    std::size_t corpusAlphaChanges = 0;
+    pp::visuals::forEachDrawTransition(defSub, [&](const pp::visuals::DrawQueueItem&,
+                                                   const pp::visuals::DrawStateDiff& diff) {
+        ++corpusTransitions;
+        if (diff.alphaChanged) {
+            ++corpusAlphaChanges;
+        }
+    });
+    check(corpusTransitions == defSub.stats.totalItems &&
+              corpusAlphaChanges == defSub.stats.alphaStateChanges &&
+              defSub.stats.perPass[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Sky)].drawCount == 6 &&
+              defSub.stats.perPass[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Sky)].alphaChanges == 1 &&
+              defSub.stats.perPass[pp::visuals::visualDrawPassIndex(pp::visuals::VisualDrawPass::Sky)].fogChanges == 1,
+          "corpus buildDefaultSceneBatch per-pass and transition stats match forEachDrawTransition");
 }
 
 void testCorpusModels(const std::filesystem::path& modelRoot) {
@@ -1150,6 +1165,53 @@ void testDrawBatcherSynthetic() {
           "buildDefaultSceneBatch Overlay pass has crosshair_add");
     check(defaultSub.uniforms.fog.enabled && defaultSub.uniforms.fog.packedRgb == 0x00BCF6FFu,
           "buildDefaultSceneBatch populates uniforms");
+
+    // Verify draw-state transition tracking & forEachDrawTransition
+    std::size_t cbCount = 0;
+    std::size_t cbPassChanges = 0;
+    std::size_t cbAlphaChanges = 0;
+    std::size_t cbDepthChanges = 0;
+    std::size_t cbCullChanges = 0;
+    std::size_t cbFogChanges = 0;
+    forEachDrawTransition(defaultSub, [&](const DrawQueueItem&, const DrawStateDiff& diff) {
+        ++cbCount;
+        if (diff.passChanged) { ++cbPassChanges; }
+        if (diff.alphaChanged) { ++cbAlphaChanges; }
+        if (diff.depthChanged) { ++cbDepthChanges; }
+        if (diff.cullChanged) { ++cbCullChanges; }
+        if (diff.fogChanged) { ++cbFogChanges; }
+    });
+    check(cbCount == defaultSub.stats.totalItems &&
+              cbPassChanges == defaultSub.stats.passChanges &&
+              cbAlphaChanges == defaultSub.stats.alphaStateChanges &&
+              cbDepthChanges == defaultSub.stats.depthStateChanges &&
+              cbCullChanges == defaultSub.stats.cullStateChanges &&
+              cbFogChanges == defaultSub.stats.fogStateChanges,
+          "forEachDrawTransition counts match DrawBatchStats");
+    check(defaultSub.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].drawCount == 6 &&
+              defaultSub.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].alphaChanges == 1 &&
+              defaultSub.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].depthChanges == 1 &&
+              defaultSub.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].cullChanges == 1 &&
+              defaultSub.stats.perPass[visualDrawPassIndex(VisualDrawPass::Sky)].fogChanges == 1,
+          "Sky pass coalesces all 6 no_fog draws into 1 render-state change");
+    check(defaultSub.stats.alphaStateChanges >= 3 && defaultSub.stats.fogStateChanges >= 2,
+          "default scene batch records expected alpha and fog state transitions");
+
+    const DrawStateDiff sameDiff = computeDrawStateDiff(defaultSub.sortedItems[0], defaultSub.sortedItems[1]);
+    check(!sameDiff.passChanged && !sameDiff.anyRenderStateChanged() && sameDiff.materialChanged,
+          "adjacent Sky draws with distinct materialId report zero render-state transitions");
+
+    // Verify VisualRig overloads: buildDefaultSceneBatch(rig) and stepAndSubmitVisualRig
+    const VisualDrawSubmission rigBatch = buildDefaultSceneBatch(rig, "day", extraStems);
+    check(rigBatch.stats.totalItems == 11 && rigBatch.uniforms.lighting.minuteOfDay == 720,
+          "buildDefaultSceneBatch(VisualRig) uses rig lastFrame and materials");
+    const float prevRipplePhase = frame.water.ripplePhaseRad;
+    const VisualDrawSubmission steppedSub =
+        stepAndSubmitVisualRig(rig, 780, 0.25f, wind, "day", {"bark", "alpha"});
+    check(steppedSub.stats.totalItems == 9 &&
+              steppedSub.uniforms.lighting.minuteOfDay == 780 &&
+              steppedSub.frame.water.ripplePhaseRad > prevRipplePhase,
+          "stepAndSubmitVisualRig advances rig and returns finalized submission");
 }
 
 } // namespace
