@@ -3195,11 +3195,31 @@ void testHudRuntime() {
               !hud.screens().isVisible(ScreenLayoutSlot::MissionDialog),
           "HudRuntime routes layout h command to HudScreenState");
 
-    // Player death cancels active optics, unequips callbox, and drains LoopStop.
+    // Player death cancels active optics, unequips callbox, clears pending
+    // equipment uses, and drains LoopStop.
+    check(hud.executeConsoleCommand("usestasismine", &msg) && msg == "equip=stasismine",
+          "HudRuntime handles usestasismine");
+    check(hud.executeConsoleCommand("usebait", &msg) && msg == "equip=bait",
+          "HudRuntime handles usebait");
+    check(!hud.executeConsoleCommand("usestasismine extra", &msg),
+          "HudRuntime rejects usestasismine with extra argument");
+    HudSnapshot aliveEquipSnap{};
+    aliveEquipSnap.vitals.health = 100.0f;
+    const HudFrameOutput equipFrame = hud.update(aliveEquipSnap, 0.05);
+    check(equipFrame.equipmentUseEvents.size() == 2 &&
+              equipFrame.equipmentUseEvents[0] == EquipmentUseKind::StasisMine &&
+              equipFrame.equipmentUseEvents[1] == EquipmentUseKind::Bait &&
+              hud.stats().drainedEquipmentEvents == 2,
+          "HudRuntime drains queued usestasismine and usebait events when alive");
+
+    check(hud.executeConsoleCommand("usestasismine", &msg),
+          "HudRuntime queues usestasismine before death");
     HudSnapshot deadSnap{};
     deadSnap.vitals.health = 0.0f;
     deadSnap.callboxActive = true;
     const HudFrameOutput deadFrame = hud.update(deadSnap, 0.05);
+    check(deadFrame.equipmentUseEvents.empty(),
+          "HudRuntime::update drops queued equipment events on player death");
     check(hud.optics().mode() == OpticsMode::None && !hud.callBox().isEquipped(),
           "HudRuntime::update clears optics and unequips callbox on player death");
     check(!hud.screens().isVisible(ScreenLayoutSlot::HudCallbox) &&
@@ -3227,12 +3247,14 @@ void testAudioHudSession() {
     SoftwareAudioMixer mixer(44100);
     AudioHudSession session(mixer);
 
-    // Inject minimal synthetic clips for callbox & footsteps.
+    // Inject minimal synthetic clips for callbox, footsteps, and stasis mine.
     session.sound().bank().addClip(makeConstClip(kCallBoxLoopSoundStem, 22050, 256, 1000));
     session.sound().bank().addClip(makeConstClip(kCallBoxSwitchSoundStem, 22050, 128, 1000));
     session.sound().bank().addClip(makeConstClip("As-TRex-roar", 22050, 256, 1000));
     session.sound().bank().addClip(makeConstClip("footstep_dirt_01", 22050, 128, 1000));
+    session.sound().bank().addClip(makeConstClip("ws-stasis-mine", 22050, 128, 1000));
     session.sound().populateDefaultCues();
+    bindWeaponSoundCues(session.sound().cues(), session.sound().bank());
 
     std::string msg;
     // Route console commands to both SoundRuntime and HudRuntime.
@@ -3278,9 +3300,13 @@ void testAudioHudSession() {
           "AudioHudSession routes callbox on to HudRuntime");
     check(session.executeConsoleCommand("callbox use", &msg),
           "AudioHudSession routes callbox use to HudRuntime");
+    check(session.executeConsoleCommand("usestasismine", &msg) && msg == "equip=stasismine",
+          "AudioHudSession routes usestasismine to HudRuntime");
+    check(session.executeConsoleCommand("usebait", &msg) && msg == "equip=bait",
+          "AudioHudSession routes usebait to HudRuntime");
     check(!session.executeConsoleCommand("not_a_real_audio_hud_cmd", &msg),
           "AudioHudSession returns false for unknown console command");
-    check(session.stats().consoleCommands == 14,
+    check(session.stats().consoleCommands == 16,
           "AudioHudSession counts handled console commands");
 
     // Step advances HUD, syncs listener, dispatches audio triggers, and forwards callbox events.
@@ -3302,6 +3328,8 @@ void testAudioHudSession() {
           "AudioHudSession syncs listener position with eye height");
     check(!res.hudFrame.mergedSprites.empty(), "AudioHudSession produces HUD sprites");
     check(!res.soundEvents.empty(), "AudioHudSession dispatches footstep sound event");
+    check(session.stats().forwardedEquipmentEvents == 1,
+          "AudioHudSession forwards usestasismine sound cue to SoundRuntime");
     check(!res.callBoxSoundEvents.empty() && session.stats().forwardedCallBoxEvents > 0,
           "AudioHudSession forwards drained CallBox events to SoundRuntime");
 
@@ -3309,7 +3337,8 @@ void testAudioHudSession() {
     const std::string status = session.formatStatus();
     check(status.find("AudioHudSession:") != std::string::npos &&
               status.find("depth=1.50") != std::string::npos &&
-              status.find("forwardedCallBox=") != std::string::npos,
+              status.find("forwardedCallBox=") != std::string::npos &&
+              status.find("forwardedEquip=1") != std::string::npos,
           "AudioHudSession::formatStatus combines session, HUD, and sound status");
 
     // Player death stops active CallBox loop and refuses to restart it from queued events.

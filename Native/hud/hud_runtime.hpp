@@ -23,11 +23,23 @@ inline constexpr std::string_view kCvarClShowWind = "cl_showwind";     // 0x005E
 inline constexpr std::string_view kCvarClLgunImage = "cl_lgunimage";   // 0x005EEE24
 inline constexpr std::string_view kCvarClFov = "cl_fov";               // 0x005EEE5C
 
+// Remaining equipment use commands cited from PrimalPrey.exe strings_gameplay.txt:
+inline constexpr std::string_view kCmdUseStasisMine = "usestasismine"; // 0x005EF5D4, 0x005FB1B4
+inline constexpr std::string_view kCmdUseBait = "usebait";             // 0x005EF5E4, 0x005FB184
+
+enum class EquipmentUseKind {
+    StasisMine = 0, // SDEStasisMine (vt=0x005C1C78)
+    Bait,           // SDEDinoBait   (vt=0x005C1B94)
+};
+
+const char* equipmentUseKindName(EquipmentUseKind kind) noexcept;
+
 struct HudRuntimeStats {
     std::size_t updateCalls = 0;
     std::size_t mergedSpriteCount = 0;
     std::size_t mergedTextCount = 0;
     std::size_t drainedCallBoxEvents = 0;
+    std::size_t drainedEquipmentEvents = 0;
     std::size_t consoleCommands = 0;
 };
 
@@ -47,6 +59,7 @@ struct HudFrameOutput {
     HudPanelLayout dialogPanel{};
     bool hasDialogPanel = false;
     std::vector<CallBoxAudioEvent> callBoxAudioEvents;
+    std::vector<EquipmentUseKind> equipmentUseEvents;
     std::vector<HudSpriteCommand> mergedSprites;
     std::vector<HudTextCommand> mergedTexts;
     float activeFovDeg = 65.0f;
@@ -86,6 +99,7 @@ public:
     //   "[set] tsu_key <0|1|on|off>"
     //   "setbinoc" / "setscope" / "setscopefov" / "usebinoculars" / "usenightvision" / "usethermal" / "loadscope" / "usescope" / "unusescope" / "cl_scopeindex" -> OpticsState
     //   "callbox <next|prev|use|stop|on|off>" / "usecallbox [0|1|on|off]" -> CallBoxState
+    //   "usestasismine" / "usebait" -> queued EquipmentUseKind drained in update()
     bool executeConsoleCommand(std::string_view command, std::string* outMessage = nullptr);
 
     void setHudDepth(float depth) noexcept { clHudDepth_ = depth; }
@@ -122,6 +136,7 @@ private:
     HudScreenState screens_{};
     OpticsState optics_{};
     CallBoxState callBox_{};
+    std::vector<EquipmentUseKind> pendingEquipmentEvents_;
     float clHudDepth_ = 0.0f; // PLACEHOLDER: pending PrimalPrey.exe parity
     bool showTsuKeyLegend_ = false;
     HudRuntimeStats stats_{};

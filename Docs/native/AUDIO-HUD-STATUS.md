@@ -913,3 +913,19 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2308` (`Run-AudioHud.ps1 -Action build -Num 2308`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `10.34s` (`Exit=0`).
 - Filtered CTest `2309` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2310` (no filter, 82 tests): `82/82` passed (`100%`, `20.51 sec`, `Exit=0`).
+
+## Implemented (Turn 47)
+
+### HUD & Audio Session (`Native/hud/hud_runtime.hpp`, `Native/hud/hud_runtime.cpp`, `Native/audio/audio_hud_session.hpp`, `Native/audio/audio_hud_session.cpp`)
+- Added `kCmdUseStasisMine = "usestasismine"` (VAs `0x005EF5D4`, `0x005FB1B4`) and `kCmdUseBait = "usebait"` (VAs `0x005EF5E4`, `0x005FB184`), completing all 6/6 `use*` equipment commands from `PrimalPrey.exe` `strings_gameplay.txt` (`usecallbox`, `usestasismine`, `usebait`, `usenightvision`, `usethermal`, `usebinoculars`).
+- Added `EquipmentUseKind` (`StasisMine`, `Bait`), `equipmentUseKindName()`, `HudFrameOutput::equipmentUseEvents`, and `HudRuntimeStats::drainedEquipmentEvents`. `HudRuntime::executeConsoleCommand()` queues one-shot equipment uses (rejecting extra arguments) and returns `"equip=stasismine"` / `"equip=bait"`; `HudRuntime::update()` drains them when alive and drops them on player death (`health <= 0.0f`); `HudRuntime::reset()` clears pending uses.
+- Updated `AudioHudSession::step()` to forward drained `EquipmentUseKind::StasisMine` events when alive through `playCueAt(..., kWeaponCueStasisMine, ...)` scaled by `AudioBus::Sfx` and `AreaLimitations::soundPct`, incrementing `forwardedEquipmentEvents` (reported as `forwardedEquip=` in `AudioHudSession::formatStatus()`). `usebait` has no dedicated `.wav` in `verify-1215/corpus/audio`, so it is drained cleanly without synthesizing audio.
+
+### Tests (`Native/tests/audio_hud_tests.cpp`)
+- Extended `testHudRuntime()` for `usestasismine`, `usebait`, extra-argument rejection, alive draining into `HudFrameOutput::equipmentUseEvents`, and clearing pending events on player death.
+- Extended `testAudioHudSession()` to bind `ws-stasis-mine`, route `usestasismine` and `usebait` (updating expected `consoleCommands` count from 14 to 16), verify `forwardedEquipmentEvents == 1`, and verify `forwardedEquip=1` in `AudioHudSession::formatStatus()`.
+
+## Verification (Turn 47)
+- Build `2311` (`Run-AudioHud.ps1 -Action build -Num 2311`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.44s` (`Exit=0`).
+- Filtered CTest `2312` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.23 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
+- Full CTest `2313` (no filter, 82 tests): `82/82` passed (`100%`, `20.17 sec`, `Exit=0`).

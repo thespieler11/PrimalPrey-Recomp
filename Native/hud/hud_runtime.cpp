@@ -78,6 +78,14 @@ void appendTexts(std::vector<HudTextCommand>& dst,
 
 } // namespace
 
+const char* equipmentUseKindName(EquipmentUseKind kind) noexcept {
+    switch (kind) {
+        case EquipmentUseKind::StasisMine: return "stasismine";
+        case EquipmentUseKind::Bait:       return "bait";
+    }
+    return "unknown";
+}
+
 HudRuntime::HudRuntime()
     : largeFont_(BitmapFontAtlas::makeDefaultLarge()),
       smallFont_(BitmapFontAtlas::makeDefaultSmall()) {
@@ -110,9 +118,12 @@ HudFrameOutput HudRuntime::update(const HudSnapshot& snapshot,
         optics_.clearOptics();
         callBox_.unequip(&screens_);
         effective.callboxActive = false;
+        pendingEquipmentEvents_.clear();
     } else {
         // Advance callbox timer before draining events.
         callBox_.update(dtSec);
+        out.equipmentUseEvents.swap(pendingEquipmentEvents_);
+        stats_.drainedEquipmentEvents += out.equipmentUseEvents.size();
     }
     out.callBoxAudioEvents = callBox_.drainAudioEvents();
     stats_.drainedCallBoxEvents += out.callBoxAudioEvents.size();
@@ -224,6 +235,20 @@ bool HudRuntime::executeConsoleCommand(std::string_view command, std::string* ou
             }
         }
         return ok;
+    }
+
+    // usestasismine (VA 0x005EF5D4) / usebait (VA 0x005EF5E4)
+    if (first == kCmdUseStasisMine || first == kCmdUseBait) {
+        if (tokens.size() != 1) return false;
+        const EquipmentUseKind kind = (first == kCmdUseStasisMine)
+                                          ? EquipmentUseKind::StasisMine
+                                          : EquipmentUseKind::Bait;
+        pendingEquipmentEvents_.push_back(kind);
+        ++stats_.consoleCommands;
+        if (outMessage) {
+            *outMessage = std::string("equip=") + equipmentUseKindName(kind);
+        }
+        return true;
     }
 
     // Optics console commands
@@ -358,6 +383,7 @@ void HudRuntime::reset() noexcept {
     screens_.reset();
     optics_.clearOptics();
     callBox_.reset();
+    pendingEquipmentEvents_.clear();
     clHudDepth_ = 0.0f;
     showTsuKeyLegend_ = false;
     stats_ = HudRuntimeStats{};

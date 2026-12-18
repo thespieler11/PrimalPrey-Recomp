@@ -14,6 +14,7 @@ namespace pp::audio {
 struct AudioHudSessionStats {
     std::size_t stepCalls = 0;
     std::size_t forwardedCallBoxEvents = 0;
+    std::size_t forwardedEquipmentEvents = 0;
     std::size_t dispatchedSoundEvents = 0;
     std::size_t consoleCommands = 0;
 };
