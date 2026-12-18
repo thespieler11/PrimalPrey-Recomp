@@ -4721,6 +4721,206 @@ void testHostDisplaySummaryPauseCancelAndDisplayCaps() {
     }
 }
 
+void testResizeTransitionsCliOverridesAndBridgeEdgeConsumption() {
+    using namespace pp::app;
+
+    auto noopStep = [](double, const FrameInputSnapshot&) {};
+
+    // 1. WM_SIZE / WM_DISPLAYCHANGE transition reporting (old->new dimensions).
+    {
+        AppShellWin32Host host;
+        DisplayConfig cfg = host.driver().controller().shell().display();
+        cfg.width = 1280;
+        cfg.height = 720;
+        cfg.refreshHz = 144;
+        host.driver().controller().shell().setDisplay(cfg);
+        host.driver().syncSettingsFromShell();
+        host.frameLimiter().configureFromDisplay(cfg, 0);
+
+        // Two WM_SIZE messages in one frame batch: prev stays 1280x720, new becomes 2560x1440.
+        const std::intptr_t midSize = (static_cast<std::intptr_t>(1080) << 16) | 1920;
+        const std::intptr_t finalSize = (static_cast<std::intptr_t>(1440) << 16) | 2560;
+        host.dispatchWindowMessage(win32_window_msg::kSize, 0, midSize);
+        host.dispatchWindowMessage(win32_window_msg::kSize, 0, finalSize);
+        host.dispatchWindowMessage(win32_window_msg::kDisplayChange, 32, finalSize);
+
+        const auto rep = host.stepFrame(1.0 / 144.0, 0.003, noopStep);
+        CHECK(rep.displayResized);
+        CHECK(rep.prevClientWidth == 1280 && rep.prevClientHeight == 720);
+        CHECK(rep.clientWidth == 2560 && rep.clientHeight == 1440);
+        CHECK(rep.displayChanged);
+        CHECK(rep.displayChangeWidth == 2560 && rep.displayChangeHeight == 1440);
+
+        const std::string line = formatWin32HostFrameReport(rep);
+        CHECK(line.find("resized=2560x1440(from 1280x720)") != std::string::npos);
+        CHECK(line.find("displayChanged=1(2560x1440)") != std::string::npos);
+
+        const std::string diag = host.formatFrameDiagnostics(rep);
+        CHECK(diag.find("resized=2560x1440(from 1280x720)") != std::string::npos);
+        CHECK(diag.find("displayChanged=1(2560x1440)") != std::string::npos);
+
+        // Next frame clears transition flags and dimensions.
+        const auto next = host.stepFrame(1.0 / 144.0, 0.003, noopStep);
+        CHECK(!next.displayResized);
+        CHECK(!next.displayChanged);
+        CHECK(next.prevClientWidth == 0 && next.prevClientHeight == 0);
+        CHECK(next.displayChangeWidth == 0 && next.displayChangeHeight == 0);
+    }
+
+    // 2. ShellHostSession CLI overrides (--refresh/--mode/--vsync) + --settings INI persistence
+    //    for high-refresh (240/360 Hz) and ultrawide (3440x1440) configs.
+    {
+        namespace fs = std::filesystem;
+        const fs::path iniPath = fs::temp_directory_path() / "pp_app_shell_cli_persist_test.ini";
+        std::error_code ec;
+        fs::remove(iniPath, ec);
+
+        // Seed an ultrawide 240Hz windowed INI file.
+        AppSettings seed{};
+        seed.display.width = 3440;
+        seed.display.height = 1440;
+        seed.display.refreshHz = 240;
+        seed.display.mode = DisplayMode::Windowed;
+        seed.display.vsync = true;
+        seed.display.aspectOverride = 2.388889f;
+        CHECK(saveAppSettingsFile(iniPath.string(), seed));
+
+        // Override refresh->360, mode->borderless, vsync->off via CLI and persist on shutdown.
+        const std::string iniStr = iniPath.string();
+        const char* argv[] = {
+            "app_shell",
+            "--settings", iniStr.c_str(),
+            "--refresh", "360",
+            "--mode", "borderless",
+            "--no-vsync"
+        };
+        ShellHostSession session{};
+        const auto startup = initializeShellHost(session, 8, argv);
+        CHECK(startup.ok && !startup.exitEarly && startup.loadedSettings);
+        CHECK(session.controller.shell().display().width == 3440);
+        CHECK(session.controller.shell().display().height == 1440);
+        CHECK(session.controller.shell().display().refreshHz == 360);
+        CHECK(session.controller.shell().display().mode == DisplayMode::BorderlessFullscreen);
+        CHECK(!session.controller.shell().display().vsync);
+        CHECK(approxEq(session.controller.shell().display().aspectOverride, 2.388889f, 1e-4));
+        CHECK(session.frameLimiter.isActive());
+        CHECK(session.frameLimiter.config().targetFps == 360);
+        CHECK(shutdownShellHost(session, true));
+
+        // Reload and verify persisted high-refresh ultrawide values.
+        AppSettings reloaded{};
+        CHECK(loadAppSettingsFile(iniPath.string(), reloaded).ok);
+        CHECK(reloaded.display.width == 3440);
+        CHECK(reloaded.display.height == 1440);
+        CHECK(reloaded.display.refreshHz == 360);
+        CHECK(reloaded.display.mode == DisplayMode::BorderlessFullscreen);
+        CHECK(!reloaded.display.vsync);
+        CHECK(approxEq(reloaded.display.aspectOverride, 2.388889f, 1e-4));
+
+        fs::remove(iniPath, ec);
+    }
+
+    // 3. field_session_bridge edge-delta & released-input invariants.
+    {
+        FrameInputSnapshot releasedSnap{};
+        releasedSnap.released = true;
+        releasedSnap.primaryFire = true;
+        releasedSnap.secondaryAim = true;
+        releasedSnap.reloadPressed = true;
+        const pp::FieldWeaponInput weaponOut = toFieldWeaponInput(releasedSnap, true, 1.0f);
+        CHECK(!weaponOut.fireHeld);
+        CHECK(!weaponOut.aimHeld);
+        CHECK(!weaponOut.reloadHeld);
+
+        // Multi-step frame applies look & zoomDelta only ONCE (matches 144/240 Hz step determinism).
+        auto flatGround = [](float, float) noexcept -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return g;
+        };
+
+        auto makeSession = [](const char* id) {
+            pp::FieldSessionConfig sCfg{};
+            sCfg.mission.missionId = id;
+            pp::FieldObjectiveSpec obj{};
+            obj.id = "obj_1";
+            obj.targetCount = 1u;
+            obj.reward = 100;
+            sCfg.mission.objectives.push_back(obj);
+            return pp::FieldSession(sCfg);
+        };
+
+        auto runMultiStep = [&](bool singleBigFrame) {
+            AppShell shell;
+            CHECK(shell.router().selectContract(ContractSelection{"bridge_audit", "Bridge Audit", "flat.z"}) == TransitionResult::Ok);
+            CHECK(shell.router().startLoad() == TransitionResult::Ok);
+            CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+
+            pp::GroundWalkState walk{};
+            pp::FieldSession session = makeSession("bridge_audit");
+            CHECK(session.isValid());
+
+            RawFrameInput lookIn{};
+            lookIn.mouseDeltaX = 10.0f;
+            lookIn.mouseDeltaY = -4.0f;
+
+            if (singleBigFrame) {
+                const auto res = advanceAppShellWithFieldSession(
+                    shell, walk, session, 3.0 / 60.0, lookIn, flatGround,
+                    pp::GroundWalkConfig{}, false, false, 1.0f);
+                CHECK(res.frame.stepsExecuted == 3);
+            } else {
+                const auto r1 = advanceAppShellWithFieldSession(
+                    shell, walk, session, 1.0 / 60.0, lookIn, flatGround,
+                    pp::GroundWalkConfig{}, false, false, 1.0f);
+                CHECK(r1.frame.stepsExecuted == 1);
+                const auto r2 = advanceAppShellWithFieldSession(
+                    shell, walk, session, 1.0 / 60.0, RawFrameInput{}, flatGround,
+                    pp::GroundWalkConfig{}, false, false, 0.0f);
+                CHECK(r2.frame.stepsExecuted == 1);
+                const auto r3 = advanceAppShellWithFieldSession(
+                    shell, walk, session, 1.0 / 60.0, RawFrameInput{}, flatGround,
+                    pp::GroundWalkConfig{}, false, false, 0.0f);
+                CHECK(r3.frame.stepsExecuted == 1);
+            }
+            return std::pair<float, float>{walk.yaw, session.weaponState().effectiveZoom};
+        };
+
+        const auto big = runMultiStep(true);
+        const auto split = runMultiStep(false);
+        CHECK(approxEq(big.first, split.first, 1e-4));
+        CHECK(approxEq(big.second, split.second, 1e-4));
+
+        // Focus loss during LiveHunt drops movement/look/fire/reload and skips sim steps.
+        AppShell shell;
+        CHECK(shell.router().selectContract(ContractSelection{"bridge_focus", "Bridge Focus", "flat.z"}) == TransitionResult::Ok);
+        CHECK(shell.router().startLoad() == TransitionResult::Ok);
+        CHECK(shell.router().completeLoad() == TransitionResult::Ok);
+        pp::GroundWalkState walk{};
+        pp::FieldSession session = makeSession("bridge_focus");
+        CHECK(session.isValid());
+
+        RawFrameInput unfocused{};
+        unfocused.focused = false;
+        unfocused.mouseDeltaX = 50.0f;
+        unfocused.setKey(AppKey::W, true);
+        unfocused.setKey(AppKey::R, true);
+        unfocused.setMouse(AppMouseBtn::Left, true);
+        const auto lost = advanceAppShellWithFieldSession(
+            shell, walk, session, 1.0 / 60.0, unfocused, flatGround,
+            pp::GroundWalkConfig{}, false, false, 2.0f);
+        CHECK(lost.frame.inputReleased);
+        CHECK(!lost.walkedThisFrame);
+        CHECK(!lost.steppedSessionThisFrame);
+        CHECK(approxEq(walk.yaw, 0.0f, 1e-6));
+        CHECK(approxEq(walk.x, 0.0f, 1e-6));
+        CHECK(approxEq(walk.z, 0.0f, 1e-6));
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -4763,6 +4963,7 @@ int main(int argc, char** argv) {
             testHostPauseSettingsOverlayAndRestartDirty();
             testPauseSettingsApplyRevertAndDisplayBoundaries();
             testHostDisplaySummaryPauseCancelAndDisplayCaps();
+            testResizeTransitionsCliOverridesAndBridgeEdgeConsumption();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

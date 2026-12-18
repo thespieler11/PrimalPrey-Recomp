@@ -82,8 +82,9 @@ inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
     const float zoomFactor = session.weaponState().effectiveZoom;
     const float extSensScale = session.lookSensitivityScale();
 
-    // Only apply edge/look deltas once per render frame across multi-step frames so
-    // mouse counts are never double-applied when the fixed-step accumulator runs >1 tick.
+    // Only apply edge/look/zoom deltas once per render frame across multi-step frames so
+    // mouse counts and zoom steps are never double-applied when the fixed-step accumulator
+    // runs >1 tick.
     bool consumedLook = false;
 
     result.frame = shell.advanceFrame(
@@ -91,10 +92,12 @@ inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
         rawInput,
         [&](double fixedDtSeconds, const FrameInputSnapshot& snap) {
             FrameInputSnapshot stepSnap = snap;
-            if (consumedLook) {
+            float stepZoomDelta = zoomDelta;
+            if (consumedLook || !rawInput.focused) {
                 stepSnap.lookYawDeltaRad = 0.0f;
                 stepSnap.lookPitchDeltaRad = 0.0f;
                 stepSnap.reloadPressed = false;
+                stepZoomDelta = 0.0f;
             }
             consumedLook = true;
 
@@ -105,7 +108,7 @@ inline FieldSessionBridgeResult advanceAppShellWithFieldSession(
 
             FieldSessionInput sessionIn{};
             sessionIn.player = makeFieldPlayerPose(walkState);
-            sessionIn.weapon = toFieldWeaponInput(stepSnap, rawInput.focused, zoomDelta);
+            sessionIn.weapon = toFieldWeaponInput(stepSnap, rawInput.focused, stepZoomDelta);
             sessionIn.requestExtract = requestExtract;
             sessionIn.requestAbort = requestAbort;
 
@@ -152,7 +155,7 @@ inline ZoneWalkFieldBridgeResult advanceAppShellWithZoneWalkSession(
     const float extSensScale = session.lookSensitivityScale();
     const float walkSens = zoneWalk.controller().config().ground.mouseSensitivity;
 
-    // Consume look and reload edge deltas only once per render frame across multi-step ticks.
+    // Consume look, reload, and zoom edge deltas only once per render frame across multi-step ticks.
     bool consumedLook = false;
 
     result.frame = shell.advanceFrame(
@@ -160,10 +163,12 @@ inline ZoneWalkFieldBridgeResult advanceAppShellWithZoneWalkSession(
         rawInput,
         [&](double fixedDtSeconds, const FrameInputSnapshot& snap) {
             FrameInputSnapshot stepSnap = snap;
-            if (consumedLook) {
+            float stepZoomDelta = zoomDelta;
+            if (consumedLook || !rawInput.focused) {
                 stepSnap.lookYawDeltaRad = 0.0f;
                 stepSnap.lookPitchDeltaRad = 0.0f;
                 stepSnap.reloadPressed = false;
+                stepZoomDelta = 0.0f;
             }
             consumedLook = true;
 
@@ -173,7 +178,7 @@ inline ZoneWalkFieldBridgeResult advanceAppShellWithZoneWalkSession(
 
             FieldSessionInput sessionIn{};
             sessionIn.player = makeFieldPlayerPose(zoneWalk.controller().state());
-            sessionIn.weapon = toFieldWeaponInput(stepSnap, rawInput.focused, zoomDelta);
+            sessionIn.weapon = toFieldWeaponInput(stepSnap, rawInput.focused, stepZoomDelta);
             sessionIn.requestExtract = requestExtract;
             sessionIn.requestAbort = requestAbort;
 

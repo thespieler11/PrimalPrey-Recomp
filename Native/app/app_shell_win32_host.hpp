@@ -39,8 +39,12 @@ struct Win32HostFrameReport {
     bool shouldQuit = false;
     bool displayResized = false;
     bool displayChanged = false;
+    std::int32_t prevClientWidth = 0;
+    std::int32_t prevClientHeight = 0;
     std::int32_t clientWidth = 0;
     std::int32_t clientHeight = 0;
+    std::int32_t displayChangeWidth = 0;
+    std::int32_t displayChangeHeight = 0;
     ShellSessionStepReport session{};
     FramePaceDecision pace{};
 };
@@ -74,14 +78,37 @@ inline std::string formatWin32HostFrameReport(const Win32HostFrameReport& report
 
     std::string dispPart;
     if (report.displayResized) {
-        std::snprintf(buf, sizeof(buf), "resized=%dx%d", report.clientWidth, report.clientHeight);
+        if (report.prevClientWidth > 0 && report.prevClientHeight > 0 &&
+            (report.prevClientWidth != report.clientWidth ||
+             report.prevClientHeight != report.clientHeight)) {
+            std::snprintf(
+                buf,
+                sizeof(buf),
+                "resized=%dx%d(from %dx%d)",
+                report.clientWidth,
+                report.clientHeight,
+                report.prevClientWidth,
+                report.prevClientHeight);
+        } else {
+            std::snprintf(buf, sizeof(buf), "resized=%dx%d", report.clientWidth, report.clientHeight);
+        }
         dispPart = buf;
     }
     if (report.displayChanged) {
         if (!dispPart.empty()) {
             dispPart.push_back(' ');
         }
-        dispPart += "displayChanged=1";
+        if (report.displayChangeWidth > 0 && report.displayChangeHeight > 0) {
+            std::snprintf(
+                buf,
+                sizeof(buf),
+                "displayChanged=1(%dx%d)",
+                report.displayChangeWidth,
+                report.displayChangeHeight);
+            dispPart += buf;
+        } else {
+            dispPart += "displayChanged=1";
+        }
     }
 
     std::string out = pacePart;
@@ -365,6 +392,10 @@ public:
             closeRequested_ = false;
             pendingResize_ = false;
             pendingDisplayChange_ = false;
+            pendingPrevWidth_ = 0;
+            pendingPrevHeight_ = 0;
+            pendingDisplayChangeWidth_ = 0;
+            pendingDisplayChangeHeight_ = 0;
             budgetStats_.reset();
             lastShutdownSummary_.clear();
             initialized_ = true;
@@ -414,6 +445,10 @@ public:
 
         if (res.sizeChanged && res.width > 0 && res.height > 0) {
             DisplayConfig cfg = driver_.controller().shell().display();
+            if (!pendingResize_) {
+                pendingPrevWidth_ = cfg.width;
+                pendingPrevHeight_ = cfg.height;
+            }
             cfg.width = res.width;
             cfg.height = res.height;
             driver_.controller().shell().setDisplay(sanitizeDisplayConfig(cfg));
@@ -424,6 +459,10 @@ public:
 
         if (res.displayChanged) {
             pendingDisplayChange_ = true;
+            if (res.width > 0 && res.height > 0) {
+                pendingDisplayChangeWidth_ = res.width;
+                pendingDisplayChangeHeight_ = res.height;
+            }
         }
 
         return res;
@@ -440,10 +479,18 @@ public:
         Win32HostFrameReport report{};
         report.displayResized = pendingResize_;
         report.displayChanged = pendingDisplayChange_;
+        report.prevClientWidth = pendingPrevWidth_;
+        report.prevClientHeight = pendingPrevHeight_;
         report.clientWidth = lastClientWidth_;
         report.clientHeight = lastClientHeight_;
+        report.displayChangeWidth = pendingDisplayChangeWidth_;
+        report.displayChangeHeight = pendingDisplayChangeHeight_;
         pendingResize_ = false;
         pendingDisplayChange_ = false;
+        pendingPrevWidth_ = 0;
+        pendingPrevHeight_ = 0;
+        pendingDisplayChangeWidth_ = 0;
+        pendingDisplayChangeHeight_ = 0;
 
         const RawFrameInput rawInput = windowPump_.consumeFrameInput();
         report.session = driver_.advanceFrame(
@@ -531,8 +578,12 @@ private:
     bool closeRequested_ = false;
     bool pendingResize_ = false;
     bool pendingDisplayChange_ = false;
+    std::int32_t pendingPrevWidth_ = 0;
+    std::int32_t pendingPrevHeight_ = 0;
     std::int32_t lastClientWidth_ = 0;
     std::int32_t lastClientHeight_ = 0;
+    std::int32_t pendingDisplayChangeWidth_ = 0;
+    std::int32_t pendingDisplayChangeHeight_ = 0;
     Win32FrameBudgetStats budgetStats_{};
     std::string lastShutdownSummary_{};
 };
