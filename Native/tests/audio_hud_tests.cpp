@@ -839,6 +839,39 @@ void runCorpusTests(int argc, char** argv) {
               "corpus session binds all 12 authentic PlayerSounds stems");
         check(session.sound().boundWeaponCues() == 21,
               "corpus session binds all 21 authentic WeaponSounds stems");
+        check(session.sound().boundWorldUiCues() == 34,
+              "corpus session binds all 34 authentic World/Ambient/UI/Hazard stems");
+        // Verify authentic world/ambient/UI/hazard cue bindings resolve to corpus WAVs.
+        {
+            const pp::audio::SpatialSoundParams p{};
+            auto& snd = session.sound();
+            const auto v1 = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWorldCueVortex, snd.listener(), p);
+            const auto v2 = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kWorldCueVortex, snd.listener(), p);
+            const auto swamp = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kAmbientCueSwamp, snd.listener(), p);
+            const auto lava = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kAmbientCueLava, snd.listener(), p);
+            const auto tsuOn = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kUiCueTsuOn, snd.listener(), p);
+            const auto quicksand = pp::audio::playCueAt(
+                snd.backend(), snd.bank(), snd.cues(),
+                pp::audio::kPlayerCueQuicksand, snd.listener(), p);
+            check(v1.ok() && v1.stem == "vortex1" &&
+                      v2.ok() && v2.stem == "vortex2" &&
+                      swamp.ok() && swamp.stem == "swamp" &&
+                      lava.ok() && lava.stem == "lava" &&
+                      tsuOn.ok() && tsuOn.stem == "tsu-on" &&
+                      quicksand.ok() && quicksand.stem == "player-in-quicksand",
+                  "corpus world/ambient/ui/hazard cues resolve to authentic WAV stems");
+            snd.backend().stopAll();
+        }
         // Verify authentic ws-* weapon cue bindings resolve to corpus WAVs.
         {
             const pp::audio::SpatialSoundParams p{};
@@ -891,7 +924,8 @@ void runCorpusTests(int argc, char** argv) {
                   << " soundEvents=" << res.soundEvents.size()
                   << " callBoxEvents=" << res.callBoxSoundEvents.size()
                   << " playerCues=" << session.sound().boundPlayerCues()
-                  << " weaponCues=" << session.sound().boundWeaponCues() << "\n";
+                  << " weaponCues=" << session.sound().boundWeaponCues()
+                  << " worldUiCues=" << session.sound().boundWorldUiCues() << "\n";
     }
 }
 
@@ -1116,6 +1150,35 @@ void testHudAudioBridge() {
     const auto tf2 = playCueAt(mixer, weaponBank, weaponCues, kWeaponCueTrankFire, ListenerState{}, {});
     check(tf1.ok() && tf1.stem == "ws-trank-fire" && tf2.ok() && tf2.stem == "ws-trank_rifle-fire",
           "weapon:trank:fire cycles between ws-trank-fire and ws-trank_rifle-fire");
+
+    // World / Ambient / Vortex / UI / Player-Hazard explicit cue bindings.
+    AudioBank worldBank;
+    const char* kWorldStems[] = {
+        "player-death",    "player-in-quicksand",
+        "as-water-loop",   "swamp",           "lava",          "wildlifeloop",
+        "an-dragonfly",    "anphibian",       "anphibian02",   "anphibian03",
+        "as-insect-01",    "as-insect-02",
+        "as-smalldino01",  "as-smalldino02",  "as-smalldino03",
+        "bird-call01",     "bird-call02",     "bird-call03",
+        "frogs01",         "frogs02",         "frogs03",
+        "jungle-animal01", "jungle-animal02",
+        "vortex1",         "vortex2",         "claimvortex",
+        "ms-mouseclick",   "ms-mouseover",    "tsu-on",        "tsu-off",
+        "transition-in",   "transition-out",  "dynointro",     "dyno",
+    };
+    for (const char* stem : kWorldStems) {
+        worldBank.addClip(makeConstClip(stem, 22050, 32, 500));
+    }
+    AudioCueTable worldCues;
+    const std::size_t wuBound = bindWorldAndUiSoundCues(worldCues, worldBank);
+    check(wuBound == 34, "bindWorldAndUiSoundCues binds all 34 authentic world/ambient/ui/hazard stems");
+    const auto amph1 = playCueAt(mixer, worldBank, worldCues, kAmbientCueAmphibian, ListenerState{}, {});
+    const auto amph2 = playCueAt(mixer, worldBank, worldCues, kAmbientCueAmphibian, ListenerState{}, {});
+    const auto amph3 = playCueAt(mixer, worldBank, worldCues, kAmbientCueAmphibian, ListenerState{}, {});
+    check(amph1.ok() && amph1.stem == "anphibian" &&
+              amph2.ok() && amph2.stem == "anphibian02" &&
+              amph3.ok() && amph3.stem == "anphibian03",
+          "ambient:amphibian cycles across anphibian/02/03");
 }
 
 void testWeatherAudio() {

@@ -137,6 +137,7 @@ bool SoundRuntime::loadCorpus(const std::filesystem::path& audioDir,
     boundProjectileCues_ = bindProjectileCollisionCues(cues_, scriptConfig_.projectileCollisions);
     boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
     boundWeaponCues_ = bindWeaponSoundCues(cues_, bank_);
+    boundWorldUiCues_ = bindWorldAndUiSoundCues(cues_, bank_);
     return ok;
 }
 
@@ -144,6 +145,7 @@ void SoundRuntime::populateDefaultCues() {
     cues_.populateDefaultsFromBank(bank_);
     boundPlayerCues_ = bindPlayerSoundCues(cues_, bank_);
     boundWeaponCues_ = bindWeaponSoundCues(cues_, bank_);
+    boundWorldUiCues_ = bindWorldAndUiSoundCues(cues_, bank_);
 }
 
 SpatialSoundParams SoundRuntime::scaleParams(SpatialSoundParams params,

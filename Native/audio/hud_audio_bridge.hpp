@@ -68,6 +68,36 @@ inline constexpr std::string_view kWeaponCueFoamgunLoad = "weapon:foamgun:load";
 // `cues` under the `weapon:*` cue identifiers. Returns number of bound stems.
 std::size_t bindWeaponSoundCues(AudioCueTable& cues, const AudioBank& bank);
 
+// Explicit World / Ambient / Vortex / UI / Player-Hazard cue IDs covering the
+// remaining non-dinosaur stems in the 118-file Primal Prey audio corpus.
+inline constexpr std::string_view kPlayerCueDeath = "player:death";
+inline constexpr std::string_view kPlayerCueQuicksand = "player:quicksand";
+inline constexpr std::string_view kAmbientCueWaterLoop = "ambient:water_loop";
+inline constexpr std::string_view kAmbientCueSwamp = "ambient:swamp";
+inline constexpr std::string_view kAmbientCueLava = "ambient:lava";
+inline constexpr std::string_view kAmbientCueWildlifeLoop = "ambient:wildlife_loop";
+inline constexpr std::string_view kAmbientCueDragonfly = "ambient:dragonfly";
+inline constexpr std::string_view kAmbientCueAmphibian = "ambient:amphibian";
+inline constexpr std::string_view kAmbientCueInsect = "ambient:insect";
+inline constexpr std::string_view kAmbientCueSmallDino = "ambient:smalldino";
+inline constexpr std::string_view kAmbientCueBird = "ambient:bird";
+inline constexpr std::string_view kAmbientCueFrogs = "ambient:frogs";
+inline constexpr std::string_view kAmbientCueJungleAnimal = "ambient:jungle_animal";
+inline constexpr std::string_view kWorldCueVortex = "world:vortex";
+inline constexpr std::string_view kWorldCueVortexClaim = "world:vortex_claim";
+inline constexpr std::string_view kUiCueClick = "ui:click";
+inline constexpr std::string_view kUiCueMouseOver = "ui:mouseover";
+inline constexpr std::string_view kUiCueTsuOn = "ui:tsu_on";
+inline constexpr std::string_view kUiCueTsuOff = "ui:tsu_off";
+inline constexpr std::string_view kUiCueTransitionIn = "ui:transition_in";
+inline constexpr std::string_view kUiCueTransitionOut = "ui:transition_out";
+inline constexpr std::string_view kUiCueIntro = "ui:intro";
+inline constexpr std::string_view kUiCueDyno = "ui:dyno";
+
+// Bind World / Ambient / Vortex / UI / Player-Hazard WAV stems present in
+// `bank` into `cues`. Returns number of bound stems.
+std::size_t bindWorldAndUiSoundCues(AudioCueTable& cues, const AudioBank& bank);
+
 // Explicit edge/action triggers that are not derivable purely by diffing
 // two HudSnapshot values (e.g. a dry-fire click or a footstep contact).
 struct HudAudioTriggers {

@@ -101,6 +101,57 @@ std::size_t bindWeaponSoundCues(AudioCueTable& cues, const AudioBank& bank) {
     return bound;
 }
 
+std::size_t bindWorldAndUiSoundCues(AudioCueTable& cues, const AudioBank& bank) {
+    struct Binding {
+        std::string_view cueId;
+        std::string_view wavStem;
+    };
+    static constexpr Binding kBindings[] = {
+        {kPlayerCueDeath,          "player-death"},
+        {kPlayerCueQuicksand,      "player-in-quicksand"},
+        {kAmbientCueWaterLoop,     "as-water-loop"},
+        {kAmbientCueSwamp,         "swamp"},
+        {kAmbientCueLava,          "lava"},
+        {kAmbientCueWildlifeLoop,  "wildlifeloop"},
+        {kAmbientCueDragonfly,     "an-dragonfly"},
+        {kAmbientCueAmphibian,     "anphibian"},
+        {kAmbientCueAmphibian,     "anphibian02"},
+        {kAmbientCueAmphibian,     "anphibian03"},
+        {kAmbientCueInsect,        "as-insect-01"},
+        {kAmbientCueInsect,        "as-insect-02"},
+        {kAmbientCueSmallDino,     "as-smalldino01"},
+        {kAmbientCueSmallDino,     "as-smalldino02"},
+        {kAmbientCueSmallDino,     "as-smalldino03"},
+        {kAmbientCueBird,          "bird-call01"},
+        {kAmbientCueBird,          "bird-call02"},
+        {kAmbientCueBird,          "bird-call03"},
+        {kAmbientCueFrogs,         "frogs01"},
+        {kAmbientCueFrogs,         "frogs02"},
+        {kAmbientCueFrogs,         "frogs03"},
+        {kAmbientCueJungleAnimal,  "jungle-animal01"},
+        {kAmbientCueJungleAnimal,  "jungle-animal02"},
+        {kWorldCueVortex,          "vortex1"},
+        {kWorldCueVortex,          "vortex2"},
+        {kWorldCueVortexClaim,     "claimvortex"},
+        {kUiCueClick,              "ms-mouseclick"},
+        {kUiCueMouseOver,          "ms-mouseover"},
+        {kUiCueTsuOn,              "tsu-on"},
+        {kUiCueTsuOff,             "tsu-off"},
+        {kUiCueTransitionIn,       "transition-in"},
+        {kUiCueTransitionOut,      "transition-out"},
+        {kUiCueIntro,              "dynointro"},
+        {kUiCueDyno,               "dyno"},
+    };
+    std::size_t bound = 0;
+    for (const auto& b : kBindings) {
+        if (bank.findClip(b.wavStem) != nullptr) {
+            cues.bind(b.cueId, b.wavStem);
+            ++bound;
+        }
+    }
+    return bound;
+}
+
 ListenerState computeListenerFromHud(const pp::hud::HudSnapshot& snapshot,
                                      float eyeHeight) noexcept {
     const float yawRad = pp::hud::normalizeAngleDeg(snapshot.viewerYawDeg) * kDegToRad;

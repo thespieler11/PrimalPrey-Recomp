@@ -502,3 +502,22 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Build `2200` / `2202` (`Run-AudioHud.ps1 -Action build -Num 2202`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `3.35s` with 0 errors and 0 warnings.
 - Filtered CTest `2203` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.24 sec`: `audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.21s).
 - Full CTest `2204` (no filter, 82 tests): `82/82` passed (`100%`, `20.42 sec`, `Exit=0`).
+
+## Implemented (Turn 24)
+
+### 1. Audio (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`, `Native/audio/sound_runtime.hpp`, `Native/audio/sound_runtime.cpp`)
+- Added explicit `kPlayerCueDeath`, `kPlayerCueQuicksand`, `kAmbientCue*`, `kWorldCueVortex*`, and `kUiCue*` constants and `bindWorldAndUiSoundCues(cues, bank)` covering all 34 remaining non-dinosaur corpus stems in `H:\PP-scratch\native\verify-1215\corpus\audio`:
+  - Player hazard: `player-death`, `player-in-quicksand`
+  - Ambient: `as-water-loop`, `swamp`, `lava`, `wildlifeloop`, `an-dragonfly`, `anphibian`/`anphibian02`/`anphibian03`, `as-insect-01`/`as-insect-02`, `as-smalldino01`/`as-smalldino02`/`as-smalldino03`, `bird-call01`/`bird-call02`/`bird-call03`, `frogs01`/`frogs02`/`frogs03`, `jungle-animal01`/`jungle-animal02`
+  - World / Vortex: `vortex1`, `vortex2`, `claimvortex`
+  - UI / Transition: `ms-mouseclick`, `ms-mouseover`, `tsu-on`, `tsu-off`, `transition-in`, `transition-out`, `dynointro`, `dyno`
+- Wired `bindWorldAndUiSoundCues(cues_, bank_)` into `SoundRuntime::loadCorpus()` and `SoundRuntime::populateDefaultCues()`, exposing `SoundRuntime::boundWorldUiCues()`.
+
+### 2. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic test coverage in `testHudAudioBridge()` for all 34 world/ambient/UI/hazard stems and `ambient:amphibian` round-robin cycling (`anphibian` / `anphibian02` / `anphibian03`).
+- Added corpus assertions in `runCorpusTests()` verifying `boundWorldUiCues() == 34` and playback resolution of `vortex1`, `vortex2`, `swamp`, `lava`, `tsu-on`, and `player-in-quicksand`.
+
+## Verification (Turn 24)
+- Build `2210` (`Run-AudioHud.ps1 -Action build -Num 2210`): built `PreyAudioHudTests.exe` and `PreyAudioWasapiSmoke.exe` (Release x64) cleanly in `4.95s` with 0 errors and 0 warnings.
+- Filtered CTest `2211` (`-Filter audio_hud`): `3/3` passed (`100%`, `0.26 sec`: `audio_hud_synthetic` 0.04s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.23s).
+- Full CTest `2212` (no filter, 82 tests): `82/82` passed (`100%`, `20.47 sec`, `Exit=0`).
