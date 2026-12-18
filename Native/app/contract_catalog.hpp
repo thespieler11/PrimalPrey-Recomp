@@ -262,4 +262,84 @@ inline const ContractCatalogEntry* findContractById(
     return nullptr;
 }
 
+// Species bitmask constants documented in Missions.sss lines 21-29.
+namespace dino_species_mask {
+inline constexpr std::int32_t kGastonia = 1;
+inline constexpr std::int32_t kUtahraptor = 2;
+inline constexpr std::int32_t kStyracosaurus = 4;
+inline constexpr std::int32_t kIguanodon = 8;
+inline constexpr std::int32_t kTroodon = 16;
+inline constexpr std::int32_t kTriceratops = 32;
+inline constexpr std::int32_t kQuetzalcoatlus = 64;
+inline constexpr std::int32_t kLambeosaurus = 128;
+inline constexpr std::int32_t kTRex = 256;
+inline constexpr std::int32_t kAllKnownBits =
+    kGastonia | kUtahraptor | kStyracosaurus | kIguanodon |
+    kTroodon | kTriceratops | kQuetzalcoatlus | kLambeosaurus | kTRex;
+} // namespace dino_species_mask
+
+inline const char* speciesNameFromMask(std::int32_t singleBit) noexcept {
+    switch (singleBit) {
+    case dino_species_mask::kGastonia:       return "Gastonia";
+    case dino_species_mask::kUtahraptor:     return "Utahraptor";
+    case dino_species_mask::kStyracosaurus:  return "Styracosaurus";
+    case dino_species_mask::kIguanodon:      return "Iguanodon";
+    case dino_species_mask::kTroodon:        return "Troodon";
+    case dino_species_mask::kTriceratops:    return "Triceratops";
+    case dino_species_mask::kQuetzalcoatlus: return "Quetzalcoatlus";
+    case dino_species_mask::kLambeosaurus:   return "Lambeosaurus";
+    case dino_species_mask::kTRex:           return "TRex";
+    default:                                 return "";
+    }
+}
+
+inline std::vector<std::string> decodeOtherDinosMask(std::int32_t mask) {
+    std::vector<std::string> names;
+    static constexpr std::int32_t kBits[] = {
+        dino_species_mask::kGastonia,
+        dino_species_mask::kUtahraptor,
+        dino_species_mask::kStyracosaurus,
+        dino_species_mask::kIguanodon,
+        dino_species_mask::kTroodon,
+        dino_species_mask::kTriceratops,
+        dino_species_mask::kQuetzalcoatlus,
+        dino_species_mask::kLambeosaurus,
+        dino_species_mask::kTRex,
+    };
+    for (std::int32_t bit : kBits) {
+        if ((mask & bit) != 0) {
+            names.emplace_back(speciesNameFromMask(bit));
+        }
+    }
+    return names;
+}
+
+inline std::vector<const ContractCatalogEntry*> filterContractsBySpecies(
+    const std::vector<ContractCatalogEntry>& catalog,
+    std::string_view species) {
+    std::vector<const ContractCatalogEntry*> out;
+    const std::string target = detail::asciiLower(species);
+    if (target.empty()) {
+        return out;
+    }
+    for (const auto& entry : catalog) {
+        if (entry.hasParsedTrigger1 &&
+            detail::asciiLower(entry.parsedTrigger1.species) == target) {
+            out.push_back(&entry);
+        }
+    }
+    return out;
+}
+
+inline std::vector<const ContractCatalogEntry*> filterTrophyHunts(
+    const std::vector<ContractCatalogEntry>& catalog) {
+    std::vector<const ContractCatalogEntry*> out;
+    for (const auto& entry : catalog) {
+        if (entry.isTrophyHunt) {
+            out.push_back(&entry);
+        }
+    }
+    return out;
+}
+
 } // namespace pp::app

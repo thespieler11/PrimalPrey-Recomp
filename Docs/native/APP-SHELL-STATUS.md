@@ -10,7 +10,8 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/field_session_bridge.hpp` — Headless integration bridge (`toGroundWalkInput`, `toFieldWeaponInput`, `advanceAppShellWithFieldSession`, `advanceAppShellWithZoneWalkSession`) wiring `AppShell` to `pp::GroundWalkState` / `pp::ZoneWalkSession` and `pp::FieldSession` with single-consumption look/edge deltas across multi-step frames, automatic zoom/sensitivity feedback, and `TrophySummary` transition on mission end.
 - `Native/app/win32_input.hpp` — Portable Win32 virtual-key and window-message translation (`translateWin32VirtualKey`, `Win32InputAccumulator`) mapping `WM_KEYDOWN`/`WM_KEYUP`/`WM_SYSKEY*`, mouse buttons, `WM_MOUSEWHEEL`, relative `WM_MOUSEMOVE`, raw mouse deltas (`addWin32RawMouseCounts` + `_WIN32`-guarded `handleRawMouseInput` for `WM_INPUT`), and `WM_SETFOCUS`/`WM_KILLFOCUS` into `RawFrameInput`.
 - `Native/app/win32_raw_input_reg.hpp` — Portable HID usage/`RAWINPUTDEVICE` flag constants (`win32_raw_input`, `RawMouseRegistrationOptions`, `computeRawMouseFlags`) paired with `_WIN32`-guarded `registerRawMouseDevice` / `unregisterRawMouseDevice`.
-- `Native/app/contract_catalog.hpp` — `Missions.sss` contract catalog parser (`ContractCatalogEntry`, `ContractCatalogOptions`, `MissionTrigger1`, `parseMissionTrigger1`, `buildContractCatalog`, `loadContractCatalogFile`, `findContractById`) skipping base `Mission` and `RandomMission:Mission` templates by default for deterministic menu -> briefing selection.
+- `Native/app/win32_window_pump.hpp` — Minimal `WndProc`-friendly message dispatcher (`Win32WindowPump`, `WindowPumpResult`, `win32_window_msg`) combining `Win32InputAccumulator`, `registerRawMouseDevice`, and `handleRawMouseInput` with portable lifecycle message handling (`WM_CLOSE`, `WM_DESTROY`, `WM_SIZE`, `WM_DISPLAYCHANGE`).
+- `Native/app/contract_catalog.hpp` — `Missions.sss` contract catalog parser (`ContractCatalogEntry`, `ContractCatalogOptions`, `MissionTrigger1`, `parseMissionTrigger1`, `buildContractCatalog`, `loadContractCatalogFile`, `findContractById`, `dino_species_mask`, `speciesNameFromMask`, `decodeOtherDinosMask`, `filterContractsBySpecies`, `filterTrophyHunts`) skipping base `Mission` and `RandomMission:Mission` templates by default for deterministic menu -> briefing selection.
 - `Native/app/app_settings.hpp` — Human-readable INI-style persistent settings serialization (`AppSettings`, `captureSettings`, `applySettings`, `serializeAppSettings`, `parseAppSettings`, `saveAppSettingsFile`, `loadAppSettingsFile`) with bounds sanitization and named enum mapping for display, sensitivity, and all 23 action bindings.
 - `Native/app/win32_display.hpp` — Portable display-mode deduplication, closest-mode matching, and window-rect placement helpers (`DisplayModeDesc`, `RectPx`, `computeWindowRect`, `dedupeDisplayModes`, `chooseClosestDisplayMode`), paired with `_WIN32`-guarded `enumerateDisplayModes`, `queryMonitorRects`, `windowStyleForDisplayMode`, and `applyWindowDisplayMode`.
 - `Native/tests/app_shell_tests.cpp` — Synthetic (`app_shell_synthetic`) and `Missions.sss` corpus (`app_shell_corpus`) test suite covering router invariants, bindings/sensitivity, high-refresh clock, `AppShell` orchestration, settings round-trip & sanitization, and display helpers.
@@ -31,12 +32,12 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5123` (`Run-AppShell.ps1 -Action build -Num 5123`): `Exit=0`, `5.43s`
-- Full CTest `5124` (`Run-AppShell.ps1 -Action test -Num 5124`): `Exit=0`, `81/81` tests passed (`100%`, `19.93s`), including:
+- Build `5125` (`Run-AppShell.ps1 -Action build -Num 5125`): `Exit=0`, `5.46s`
+- Full CTest `5126` (`Run-AppShell.ps1 -Action test -Num 5126`): `Exit=0`, `81/81` tests passed (`100%`, `20.51s` elapsed / `20.45s` CTest), including:
   - `app_shell_synthetic`: Passed
   - `app_shell_corpus`: Passed (`0.01s`)
 
 ## Next 3 Steps
-1. Add a `Native/app/win32_window_pump.hpp` helper combining `Win32InputAccumulator`, `registerRawMouseDevice`, and `handleRawMouseInput` into a minimal `WndProc`-friendly message dispatcher for the playable shell window.
-2. Add a `speciesNameFromMask` / `decodeOtherDinosMask` helper in `Native/app/contract_catalog.hpp` matching the `Missions.sss` bitmask table (lines 21-29: Gastonia=1 .. TRex=256) for briefing cards.
-3. Add a `ContractCatalogEntry` filtering helper (`filterContractsBySpecies`, `filterTrophyHunts`) and unit tests against the real `Missions.sss` corpus.
+1. Add a `Native/app/briefing_card.hpp` helper formatting a `ContractCatalogEntry` (title, target species, pay, gender, alive requirement, time limit, decoded `otherDinosMask` list, trophy flag) into a clean UI-agnostic briefing model for `ContractBriefing`.
+2. Add a `Native/app/frame_limiter.hpp` portable high-refresh pacing helper (target FPS cap + sleep/spin budget math, disabled when `vsync` or uncapped) decoupled from OS calls so frame-pacing policy is unit-testable.
+3. Add a `Native/app/headless_shell_runner.hpp` driver executing a complete `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary` scripted scenario against a `ContractCatalogEntry` and `AppSettings` round-trip.

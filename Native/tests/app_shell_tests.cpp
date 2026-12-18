@@ -5,6 +5,7 @@
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
 #include "app/win32_raw_input_reg.hpp"
+#include "app/win32_window_pump.hpp"
 #include "core/sss.hpp"
 
 #include <cmath>
@@ -380,6 +381,29 @@ void testCorpusMissionFlow(const std::string& sssRoot) {
         CHECK(m11->parsedTrigger1.weightReqPounds == 0);
         CHECK(!m11->parsedTrigger1.isEggMission());
         CHECK(!m11->parsedTrigger1.isPayByPound());
+
+        const auto otherDinos = decodeOtherDinosMask(m11->parsedTrigger1.otherDinosMask);
+        CHECK(otherDinos.size() == 3);
+        if (otherDinos.size() == 3) {
+            CHECK(otherDinos[0] == "Gastonia");
+            CHECK(otherDinos[1] == "Styracosaurus");
+            CHECK(otherDinos[2] == "Iguanodon");
+        }
+    }
+    const auto gastoniaContracts = filterContractsBySpecies(catalog, "gastonia");
+    CHECK(!gastoniaContracts.empty());
+    bool foundM11 = false;
+    for (const auto* entry : gastoniaContracts) {
+        CHECK(entry->hasParsedTrigger1);
+        if (entry->selection.contractId == "Mission11") {
+            foundM11 = true;
+        }
+    }
+    CHECK(foundM11);
+
+    const auto trophyHunts = filterTrophyHunts(catalog);
+    for (const auto* entry : trophyHunts) {
+        CHECK(entry->isTrophyHunt);
     }
     CHECK(findContractById(catalog, "Mission") == nullptr);
     CHECK(findContractById(catalog, "RandomMission") == nullptr);
@@ -1146,6 +1170,79 @@ void testZoneWalkFieldSessionBridge() {
     CHECK(rEnd.frame.state == AppState::TrophySummary);
 }
 
+void testWin32WindowPumpAndSpeciesMask() {
+    using namespace pp::app;
+
+    // Species mask table checks (Missions.sss lines 21-29).
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kGastonia), "Gastonia") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kUtahraptor), "Utahraptor") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kStyracosaurus), "Styracosaurus") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kIguanodon), "Iguanodon") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kTroodon), "Troodon") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kTriceratops), "Triceratops") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kQuetzalcoatlus), "Quetzalcoatlus") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kLambeosaurus), "Lambeosaurus") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(dino_species_mask::kTRex), "TRex") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(0), "") == 0);
+    CHECK(std::strcmp(speciesNameFromMask(512), "") == 0);
+
+    CHECK(decodeOtherDinosMask(0).empty());
+    const auto mask13 = decodeOtherDinosMask(13);
+    CHECK(mask13.size() == 3);
+    CHECK(mask13[0] == "Gastonia" && mask13[1] == "Styracosaurus" && mask13[2] == "Iguanodon");
+    CHECK(decodeOtherDinosMask(dino_species_mask::kAllKnownBits).size() == 9);
+
+    // Synthetic catalog filtering.
+    std::vector<ContractCatalogEntry> synthCatalog;
+    ContractCatalogEntry e1{};
+    e1.selection.contractId = "m_trex";
+    e1.hasParsedTrigger1 = parseMissionTrigger1("TRex 1000 male 0 1 0 300 0 0 0 1 0", e1.parsedTrigger1);
+    e1.isTrophyHunt = true;
+    synthCatalog.push_back(e1);
+    ContractCatalogEntry e2{};
+    e2.selection.contractId = "m_gast";
+    e2.hasParsedTrigger1 = parseMissionTrigger1("Gastonia 300 dontCare 1 1 13 0 0 0 0 2 0", e2.parsedTrigger1);
+    e2.isTrophyHunt = false;
+    synthCatalog.push_back(e2);
+
+    const auto trexOnly = filterContractsBySpecies(synthCatalog, "trex");
+    CHECK(trexOnly.size() == 1 && trexOnly[0]->selection.contractId == "m_trex");
+    CHECK(filterContractsBySpecies(synthCatalog, "").empty());
+    const auto trophies = filterTrophyHunts(synthCatalog);
+    CHECK(trophies.size() == 1 && trophies[0]->selection.contractId == "m_trex");
+
+    // Win32WindowPump dispatch tests.
+    Win32WindowPump pump;
+    CHECK(pump.isFocused());
+    CHECK(!pump.isRawMouseAttached());
+
+    auto packWH = [](std::uint16_t w, std::uint16_t h) -> std::intptr_t {
+        return static_cast<std::intptr_t>((static_cast<std::uint32_t>(h) << 16) | w);
+    };
+
+    const auto keyRes = pump.dispatchMessage(win32_msg::kKeyDown, 'W', 0);
+    CHECK(keyRes.handled && !keyRes.closeRequested);
+    CHECK(pump.consumeFrameInput().hasKey(AppKey::W));
+
+    const auto sizeRes = pump.dispatchMessage(win32_window_msg::kSize, 0, packWH(1920, 1080));
+    CHECK(sizeRes.handled && sizeRes.sizeChanged);
+    CHECK(sizeRes.width == 1920 && sizeRes.height == 1080);
+
+    const auto dispRes = pump.dispatchMessage(win32_window_msg::kDisplayChange, 32, packWH(2560, 1440));
+    CHECK(dispRes.handled && dispRes.displayChanged);
+    CHECK(dispRes.width == 2560 && dispRes.height == 1440);
+
+    const auto inputRes = pump.dispatchMessage(win32_msg::kInput, 0, 0);
+    CHECK(!inputRes.handled);
+
+    const auto closeRes = pump.dispatchMessage(win32_window_msg::kClose, 0, 0);
+    CHECK(closeRes.handled && closeRes.closeRequested);
+
+    const auto destroyRes = pump.dispatchMessage(win32_window_msg::kDestroy, 0, 0);
+    CHECK(destroyRes.handled && destroyRes.destroyReceived);
+    CHECK(!pump.consumeFrameInput().hasKey(AppKey::W));
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -1164,6 +1261,7 @@ int main(int argc, char** argv) {
             testZoneWalkFieldSessionBridge();
             testHighRefreshDeterminism();
             testPauseFocusLossDeterminism();
+            testWin32WindowPumpAndSpeciesMask();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
