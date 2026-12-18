@@ -2877,6 +2877,100 @@ void testFlyWindowMessageOnlyWndProcTeardown() {
         PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
         PP_REQUIRE(!drainAndDetectQuit());
     }
+
+    // 4. Nested frame references (depth 0 -> 1 -> 2 -> 1 -> 0) with WM_CLOSE during an active
+    //    nested frame: destruction stays deferred across partial unwind (depth 2 -> 1, including
+    //    a follow-up WM_CLOSE at depth 1), then completes synchronously via post-unwind WM_CLOSE
+    //    once the outermost frame reference unwinds to depth 0, and teardown unregisters the class.
+    {
+        FlyWindowHost host;
+        MessageWindowCleanup cleanup{host};
+        const HWND hwnd = createVerifiedMessageWindow(host, cleanup);
+
+        FlyWindowHostTestAccess::seedNonCursorState(host);
+        PP_REQUIRE(!FlyWindowHostTestAccess::isStateCleared(host));
+
+        {
+            FlyFrameRefScope outerScope{FlyWindowHostTestAccess::activeFrameRefDepth(host)};
+            PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 1u);
+
+            {
+                FlyFrameRefScope innerScope{FlyWindowHostTestAccess::activeFrameRefDepth(host)};
+                PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 2u);
+
+                // Close during nested active frame (depth 2): marks quit, clears state, defers destroy.
+                PP_REQUIRE(SendMessageW(hwnd, WM_CLOSE, 0u, 0) == 0);
+                PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+                PP_REQUIRE(!FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+                PP_REQUIRE(!FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+                PP_REQUIRE(FlyWindowHostTestAccess::isStateCleared(host));
+                PP_REQUIRE(IsWindow(hwnd) != FALSE);
+                PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == hwnd);
+                PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+                PP_REQUIRE(GetWindowLongPtrW(hwnd, GWLP_USERDATA) ==
+                           reinterpret_cast<LONG_PTR>(&host));
+                PP_REQUIRE(!drainAndDetectQuit());
+            }
+
+            // Inner frame reference unwound (depth 2 -> 1): outer frame is still active, so the
+            // window remains alive and a follow-up WM_CLOSE at depth 1 stays deferred.
+            PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 1u);
+            PP_REQUIRE(IsWindow(hwnd) != FALSE);
+            PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == hwnd);
+            PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+            PP_REQUIRE(GetWindowLongPtrW(hwnd, GWLP_USERDATA) ==
+                       reinterpret_cast<LONG_PTR>(&host));
+            PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+
+            FlyWindowHostTestAccess::seedNonCursorState(host);
+            PP_REQUIRE(!FlyWindowHostTestAccess::isStateCleared(host));
+
+            PP_REQUIRE(SendMessageW(hwnd, WM_CLOSE, 0u, 0) == 0);
+            PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+            PP_REQUIRE(!FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+            PP_REQUIRE(!FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+            PP_REQUIRE(FlyWindowHostTestAccess::isStateCleared(host));
+            PP_REQUIRE(IsWindow(hwnd) != FALSE);
+            PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == hwnd);
+            PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+            PP_REQUIRE(GetWindowLongPtrW(hwnd, GWLP_USERDATA) ==
+                       reinterpret_cast<LONG_PTR>(&host));
+            PP_REQUIRE(!drainAndDetectQuit());
+        }
+
+        // Outer frame reference unwound (depth 1 -> 0): window stays alive until a post-unwind
+        // WM_CLOSE or host.teardown() runs; post-unwind WM_CLOSE now destroys synchronously.
+        PP_REQUIRE(FlyWindowHostTestAccess::activeFrameRefDepth(host) == 0u);
+        PP_REQUIRE(IsWindow(hwnd) != FALSE);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == hwnd);
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == hwnd);
+        PP_REQUIRE(GetWindowLongPtrW(hwnd, GWLP_USERDATA) ==
+                   reinterpret_cast<LONG_PTR>(&host));
+        PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+
+        PP_REQUIRE(SendMessageW(hwnd, WM_CLOSE, 0u, 0) == 0);
+        PP_REQUIRE(IsWindow(hwnd) == FALSE);
+        PP_REQUIRE(FindWindowExW(HWND_MESSAGE, nullptr, cleanup.className, nullptr) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::canContinueStartup(host, hwnd));
+        PP_REQUIRE(!FlyWindowHostTestAccess::canAcceptWindowInput(host, hwnd));
+        PP_REQUIRE(FlyWindowHostTestAccess::isStateCleared(host));
+        PP_REQUIRE(FlyWindowHostTestAccess::classRegistered(host));
+        PP_REQUIRE(isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+
+        host.teardown();
+        PP_REQUIRE(FlyWindowHostTestAccess::hwnd(host) == nullptr);
+        PP_REQUIRE(!FlyWindowHostTestAccess::classRegistered(host));
+        PP_REQUIRE(!FlyWindowHostTestAccess::quitRequested(host));
+        PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+
+        host.teardown();
+        PP_REQUIRE(!isClassRegistered(cleanup.hInstance, cleanup.className));
+        PP_REQUIRE(!drainAndDetectQuit());
+    }
 }
 
 } // namespace
