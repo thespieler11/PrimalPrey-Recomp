@@ -13,6 +13,9 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 - `Native/app/win32_window_pump.hpp` — Minimal `WndProc`-friendly message dispatcher (`Win32WindowPump`, `WindowPumpResult`, `win32_window_msg`) combining `Win32InputAccumulator`, `registerRawMouseDevice`, and `handleRawMouseInput` with portable lifecycle message handling (`WM_CLOSE`, `WM_DESTROY`, `WM_SIZE`, `WM_DISPLAYCHANGE`).
 - `Native/app/contract_catalog.hpp` — `Missions.sss` contract catalog parser (`ContractCatalogEntry`, `ContractCatalogOptions`, `MissionTrigger1`, `parseMissionTrigger1`, `buildContractCatalog`, `loadContractCatalogFile`, `findContractById`, `dino_species_mask`, `speciesNameFromMask`, `decodeOtherDinosMask`, `filterContractsBySpecies`, `filterTrophyHunts`) skipping base `Mission` and `RandomMission:Mission` templates by default for deterministic menu -> briefing selection.
 - `Native/app/briefing_card.hpp` — UI-agnostic briefing model (`BriefingCard`, `buildBriefingCard`, `formatBriefingCardText`, `formatBriefingTimeLimit`, `joinSpeciesList`) formatting a `ContractCatalogEntry` for `AppState::ContractBriefing`.
+- `Native/app/trophy_card.hpp` — UI-agnostic post-hunt trophy summary model (`TrophyCard`, `TrophyObjectiveLine`, `TrophySpeciesLine`, `buildTrophyCard`, `formatTrophyCardText`, `formatElapsedTime`, status/reason/role label helpers) formatting a `pp::HuntSummary` snapshot for `AppState::TrophySummary`.
+- `Native/app/menu_nav.hpp` — UI-agnostic keyboard/gamepad/mouse focus-navigation helper (`MenuNavigator`, `MenuNavEdgeTracker`, `MenuNavItem`, `MenuNavInput`, `MenuNavResult`, `defaultMenuItemsForState`) with wrap-around selection skipping disabled items, rising-edge confirm/cancel handling, focus-loss reset, and mouse-hover focus override.
+- `Native/app/shell_cli_args.hpp` — Portable command-line parser (`ShellCliArgs`, `parseShellCliArgs`, `applyCliOverrides`, `formatShellCliUsage`) supporting `--flag value` and `--flag=value` syntax for resolution, refresh rate, display mode, vsync, fps cap, FOV, settings INI path, contract ID, SSS path, and headless flag.
 - `Native/app/frame_limiter.hpp` — Portable high-refresh frame pacing helper (`FrameLimiter`, `FrameLimiterConfig`, `FramePaceDecision`) computing hybrid sleep/spin budgets decoupled from OS sleep calls and honoring `vsync` / uncapped / `DisplayConfig::refreshHz`.
 - `Native/app/headless_shell_runner.hpp` — Scripted headless driver (`HeadlessScenarioConfig`, `HeadlessScenarioResult`, `runHeadlessShellScenario`) executing `MainMenu -> ContractBriefing -> Loading -> LiveHunt -> PauseMenu -> LiveHunt -> TrophySummary` against a `ContractCatalogEntry` and `AppSettings` round-trip.
 - `Native/app/app_settings.hpp` — Human-readable INI-style persistent settings serialization (`AppSettings`, `captureSettings`, `applySettings`, `serializeAppSettings`, `parseAppSettings`, `saveAppSettingsFile`, `loadAppSettingsFile`) with bounds sanitization and named enum mapping for display, sensitivity, and all 23 action bindings (preserving intentional shared menu/gameplay bindings via `ActionBindingTable::setAll`).
@@ -35,12 +38,12 @@ Clean-room native C++17 implementation of the M5 Playable App Shell, Input/Contr
 All default player sensitivity values, deadzones, binding layouts, resolution/FOV/clip defaults, and native `PauseMenu`/`LiveHunt` layout tag names are marked with `// PLACEHOLDER: pending original binary parity`.
 
 ## Verification Runs
-- Build `5130` (`Run-AppShell.ps1 -Action build -Num 5130`): `Exit=0`, `5.5s`
-- Full CTest `5131` (`Run-AppShell.ps1 -Action test -Num 5131`): `Exit=0`, `81/81` tests passed (`100%`, `19.95s` elapsed / `19.89s` CTest), including:
+- Build `5140` (`Run-AppShell.ps1 -Action build -Num 5140`): `Exit=0`, `5.57s`
+- Full CTest `5141` (`Run-AppShell.ps1 -Action test -Num 5141`): `Exit=0`, `81/81` tests passed (`100%`, `20.1s` elapsed / `20.04s` CTest), including:
   - `app_shell_synthetic`: Passed
   - `app_shell_corpus`: Passed
 
 ## Next 3 Steps
-1. Add a `Native/app/menu_nav.hpp` keyboard/gamepad focus-navigation helper for `MainMenu`, `ContractBriefing`, `PauseMenu`, and `TrophySummary` button lists (wrap-around selection, confirm/cancel edge handling, mouse-hover override).
-2. Add a `Native/app/trophy_card.hpp` UI-agnostic model formatting a `pp::HuntSummary` snapshot (status, payout, elapsed/limit time, objectives, species tallies, heaviest target weight) for `AppState::TrophySummary`.
-3. Add a `Native/app/shell_cli_args.hpp` portable command-line parser (resolution, display mode, vsync, fps cap, settings INI path, initial contract ID) for launching the future playable host exe cleanly.
+1. Wire `MenuNavigator`, `BriefingCard`, `TrophyCard`, and `ShellCliArgs` into a minimal `Native/app/shell_controller.hpp` end-to-end controller coordinating menu item activation directly with `GameStateRouter` transitions and contract list browsing.
+2. Add `Native/app/pause_snapshot.hpp` UI-agnostic pause-menu summary helper exposing active contract title, elapsed hunt time, display/FOV summary, and quick audio/sensitivity settings deltas for `AppState::PauseMenu`.
+3. Add a `Native/app/shell_host_entry.hpp` portable startup/shutdown sequence helper (parse CLI -> load/sanitize INI settings -> load `Missions.sss` catalog -> select initial contract if requested -> run frame loop with `FrameLimiter`).

@@ -5,6 +5,9 @@
 #include "app/field_session_bridge.hpp"
 #include "app/frame_limiter.hpp"
 #include "app/headless_shell_runner.hpp"
+#include "app/menu_nav.hpp"
+#include "app/shell_cli_args.hpp"
+#include "app/trophy_card.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_input.hpp"
 #include "app/win32_raw_input_reg.hpp"
@@ -1384,6 +1387,183 @@ void testBriefingCardFrameLimiterAndHeadlessRunner() {
     CHECK(!scen.serializedSettings.empty());
 }
 
+void testMenuNavTrophyCardAndCliArgs() {
+    using namespace pp::app;
+
+    // Default menu lists for each state.
+    CHECK(defaultMenuItemsForState(AppState::MainMenu).size() == 3);
+    CHECK(defaultMenuItemsForState(AppState::ContractBriefing).size() == 2);
+    CHECK(defaultMenuItemsForState(AppState::PauseMenu).size() == 4);
+    CHECK(defaultMenuItemsForState(AppState::TrophySummary).size() == 3);
+    CHECK(defaultMenuItemsForState(AppState::LiveHunt).empty());
+
+    // MenuNavigator wrap-around skipping disabled items.
+    MenuNavigator nav({
+        {"resume", "Resume", true},
+        {"settings", "Settings", false},
+        {"restart", "Restart", true},
+        {"quit", "Quit", true},
+    });
+    CHECK(nav.selectedIndex() == 0);
+    CHECK(nav.selectedItem() && nav.selectedItem()->id == "resume");
+
+    MenuNavInput down{};
+    down.moveNextPressed = true;
+    auto r = nav.step(down);
+    CHECK(r.selectionChanged);
+    CHECK(r.action == MenuAction::MoveNext);
+    CHECK(r.selectedIndex == 2); // skips disabled index 1
+
+    MenuNavInput up{};
+    up.movePrevPressed = true;
+    r = nav.step(up);
+    CHECK(r.selectedIndex == 0);
+    r = nav.step(up);
+    CHECK(r.selectedIndex == 3); // wraps around to end
+
+    // Hover override + click confirm.
+    MenuNavInput hover{};
+    hover.hoveredIndex = 2;
+    hover.confirmClick = true;
+    r = nav.step(hover);
+    CHECK(r.selectedIndex == 2);
+    CHECK(r.activatedIndex == 2);
+    CHECK(r.activated());
+    CHECK(r.action == MenuAction::Confirm);
+
+    // Disabling current item moves focus to next enabled item.
+    CHECK(nav.setItemEnabled(2, false));
+    CHECK(nav.selectedIndex() == 3);
+
+    // Cancel handling.
+    MenuNavInput cancel{};
+    cancel.cancelPressed = true;
+    r = nav.step(cancel);
+    CHECK(r.cancelled);
+    CHECK(r.action == MenuAction::Cancel);
+
+    // MenuNavEdgeTracker rising-edge & focus-loss reset.
+    ActionBindingTable bindings;
+    MenuNavEdgeTracker tracker;
+    RawFrameInput raw{};
+    raw.setKey(AppKey::Down, true);
+    auto e1 = tracker.sample(raw, bindings);
+    CHECK(e1.moveNextPressed);
+    auto e2 = tracker.sample(raw, bindings);
+    CHECK(!e2.moveNextPressed); // held key does not re-trigger
+    raw.focused = false;
+    auto e3 = tracker.sample(raw, bindings);
+    CHECK(!e3.moveNextPressed);
+    raw.focused = true;
+    auto e4 = tracker.sample(raw, bindings);
+    CHECK(e4.moveNextPressed); // fresh rising edge after refocus
+
+    // TrophyCard formatting (succeeded hunt).
+    pp::HuntSummary summary{};
+    summary.missionId = "hunt_01";
+    summary.missionName = "Raptor Sweep";
+    summary.mapName = "cretaceous13.zon";
+    summary.status = pp::MissionStatus::Succeeded;
+    summary.earnedReward = 2400;
+    summary.maxPossibleReward = 3000;
+    summary.elapsedSeconds = 185.0;
+    summary.timeLimitSeconds = 600.0;
+    summary.hasTimeLimit = true;
+    summary.requiredObjectives = 1;
+    summary.completedRequiredObjectives = 1;
+    summary.optionalObjectives = 1;
+    summary.completedOptionalObjectives = 0;
+    summary.uniqueTargetsTaken = 2;
+    summary.defeatedCount = 1;
+    summary.sedatedCount = 1;
+    summary.heaviestTargetWeight = 412.5f;
+
+    pp::ObjectiveProgressSnapshot obj{};
+    obj.id = "obj_1";
+    obj.label = "Tag Raptors";
+    obj.role = pp::ObjectiveRole::Required;
+    obj.status = pp::ObjectiveStatus::Completed;
+    obj.currentCount = 2;
+    obj.targetCount = 2;
+    obj.earnedReward = 2400;
+    summary.objectives.push_back(obj);
+
+    pp::SpeciesTally tally{};
+    tally.speciesTag = "Raptor";
+    tally.totalTaken = 2;
+    tally.defeatedCount = 1;
+    tally.sedatedCount = 1;
+    tally.heaviestWeight = 412.5f;
+    summary.speciesTallies.push_back(tally);
+
+    const TrophyCard card = buildTrophyCard(summary);
+    CHECK(card.succeeded());
+    CHECK(card.objectives.size() == 1);
+    CHECK(card.speciesLines.size() == 1);
+    const std::string trophyText = formatTrophyCardText(card);
+    CHECK(trophyText.find("Raptor Sweep") != std::string::npos);
+    CHECK(trophyText.find("Succeeded") != std::string::npos);
+    CHECK(trophyText.find("$2400 / $3000") != std::string::npos);
+    CHECK(trophyText.find("3:05 / 10:00") != std::string::npos);
+    CHECK(trophyText.find("412.5 lb") != std::string::npos);
+    CHECK(trophyText.find("Raptor") != std::string::npos);
+
+    // TrophyCard formatting (failed hunt).
+    pp::HuntSummary failed{};
+    failed.missionId = "hunt_fail";
+    failed.status = pp::MissionStatus::Failed;
+    failed.failureReason = pp::MissionFailureReason::TimeExpired;
+    const TrophyCard failCard = buildTrophyCard(failed);
+    CHECK(!failCard.succeeded());
+    CHECK(formatTrophyCardText(failCard).find("Time Expired") != std::string::npos);
+
+    // ShellCliArgs parsing & overrides.
+    const char* argvOk[] = {
+        "host",
+        "--width", "1920",
+        "--height=1080",
+        "--refresh", "144",
+        "--mode", "borderless",
+        "--no-vsync",
+        "--fps-cap=240",
+        "--fov", "75.5",
+        "--settings", "my.ini",
+        "--contract=mission_02",
+        "--sss", "Missions.sss",
+        "--headless",
+    };
+    const auto cli = parseShellCliArgs(static_cast<int>(sizeof(argvOk) / sizeof(argvOk[0])), argvOk);
+    CHECK(cli.ok);
+    CHECK(cli.width && *cli.width == 1920);
+    CHECK(cli.height && *cli.height == 1080);
+    CHECK(cli.refreshHz && *cli.refreshHz == 144);
+    CHECK(cli.displayMode && *cli.displayMode == DisplayMode::BorderlessFullscreen);
+    CHECK(cli.vsync && !*cli.vsync);
+    CHECK(cli.fpsCap && *cli.fpsCap == 240);
+    CHECK(cli.fovDegrees && approxEq(*cli.fovDegrees, 75.5));
+    CHECK(cli.settingsPath == "my.ini");
+    CHECK(cli.initialContractId == "mission_02");
+    CHECK(cli.sssPath == "Missions.sss");
+    CHECK(cli.headless);
+
+    DisplayConfig disp{};
+    int fpsCap = 60;
+    applyCliOverrides(cli, disp, fpsCap);
+    CHECK(disp.width == 1920 && disp.height == 1080 && disp.refreshHz == 144);
+    CHECK(!disp.vsync && fpsCap == 240 && approxEq(disp.verticalFovDegrees, 75.5));
+
+    // CLI error cases.
+    const char* argvBadWidth[] = {"host", "--width", "100"};
+    CHECK(!parseShellCliArgs(3, argvBadWidth).ok);
+    const char* argvMissing[] = {"host", "--contract"};
+    CHECK(!parseShellCliArgs(2, argvMissing).ok);
+    const char* argvUnknown[] = {"host", "--bogus"};
+    CHECK(!parseShellCliArgs(2, argvUnknown).ok);
+    const char* argvBadMode[] = {"host", "--mode", "vr"};
+    CHECK(!parseShellCliArgs(3, argvBadMode).ok);
+    CHECK(!formatShellCliUsage("host").empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -1404,6 +1584,7 @@ int main(int argc, char** argv) {
             testPauseFocusLossDeterminism();
             testWin32WindowPumpAndSpeciesMask();
             testBriefingCardFrameLimiterAndHeadlessRunner();
+            testMenuNavTrophyCardAndCliArgs();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;
