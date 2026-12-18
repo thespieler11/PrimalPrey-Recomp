@@ -149,9 +149,8 @@ public:
     }
 
     const TrophyRoomSign* findByActor(std::string_view actorName) const noexcept {
-        const std::string key = toLowerKey(actorName);
         for (const auto& s : signs_) {
-            if (toLowerKey(s.actorName) == key) {
+            if (::pp::detail::hunt::iequalsAscii(s.actorName, actorName)) {
                 return &s;
             }
         }
@@ -196,10 +195,9 @@ public:
     }
 
     const TrophyRoomSign* heaviestForSpecies(std::string_view species) const noexcept {
-        const std::string key = toLowerKey(species);
         const TrophyRoomSign* best = nullptr;
         for (const auto& s : signs_) {
-            if (toLowerKey(s.trophy.species) == key) {
+            if (::pp::detail::hunt::iequalsAscii(s.trophy.species, species)) {
                 if (!best || s.trophy.weight > best->trophy.weight) {
                     best = &s;
                 }

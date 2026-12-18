@@ -759,6 +759,78 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                     corpusCtrl.currentScreen() == ScreenId::TrophyRoom,
                 "corpus trace: PostHuntSummary -> TrophyRoom");
 
+    // Verify MenuController::inspectTrophyActor and TrophyRoomGallery sorting/filtering
+    // with real corpus Missions.sss / Dinosaurs.sss names.
+    const auto* m12 = catalog.findContract("Mission12");
+    const std::string secondMap = (m12 != nullptr && !m12->mapName.empty()) ? m12->mapName : m11->mapName;
+    const std::string secondMission = (m12 != nullptr && !m12->displayName.empty()) ? m12->displayName : m11->displayName;
+    const auto corpusGastoniaCard = corpusCtrl.inspectTrophyActor("Trophy-Gastonia-0");
+    pp::require(corpusGastoniaCard.has_value() && corpusGastoniaCard->isPersonalBest &&
+                    corpusGastoniaCard->signAssetKey == "ssm:trophy_sign_gastonia" &&
+                    corpusGastoniaCard->missionLabel == m11->displayName,
+                "corpus inspectTrophyActor finds initial Gastonia trophy");
+    const auto corpusGastoniaCaseInsensitive = corpusCtrl.inspectTrophyActor("trophy-gastonia-0");
+    pp::require(corpusGastoniaCaseInsensitive.has_value() &&
+                    corpusGastoniaCaseInsensitive->actorName == "Trophy-Gastonia-0",
+                "corpus inspectTrophyActor is case-insensitive");
+    pp::require(!corpusCtrl.inspectTrophyActor("Trophy-Missing-9").has_value(),
+                "corpus inspectTrophyActor returns nullopt for unknown actor");
+
+    // Complete a second corpus hunt (TRex) and a heavier Gastonia trophy in the sandbox.
+    pp::require(corpusCtrl.flow().activeProfile().has_value(), "corpus active profile present");
+    HunterProfileState expanded = *corpusCtrl.flow().activeProfile();
+    expanded.trophies.push_back(TrophyRecord{trex->speciesName, "male", 9800, secondMap, secondMission});
+    expanded.trophies.push_back(TrophyRecord{gastonia->speciesName, "male", 2650, m11->mapName, m11->displayName});
+    pp::profile::saveProfileState(corpusStore, expanded);
+    const auto reloadedExpanded = pp::profile::loadProfileState(corpusStore, "TraceHunter");
+    pp::require(reloadedExpanded.has_value() && reloadedExpanded->trophies.size() == 3u,
+                "corpus expanded trophies persisted");
+    pp::require(corpusCtrl.flow().selectProfile(*reloadedExpanded).ok &&
+                    corpusCtrl.flow().transitionTo(ScreenId::TrophyRoom).ok,
+                "corpus reload expanded trophies -> TrophyRoom");
+
+    pp::require(corpusCtrl.dispatchAction("sort_weight").ok, "corpus sort_weight");
+    auto corpusTrophyVm = corpusCtrl.buildCurrentView();
+    pp::require(corpusTrophyVm.rows.size() == 3u &&
+                    corpusTrophyVm.rows[0].title == trex->speciesName &&
+                    corpusTrophyVm.rows[0].value == "9800 lbs" &&
+                    corpusTrophyVm.rows[1].value == "2650 lbs",
+                "corpus sort_weight orders TRex then heavier Gastonia");
+
+    pp::require(corpusCtrl.dispatchAction("sort_species").ok, "corpus sort_species");
+    corpusTrophyVm = corpusCtrl.buildCurrentView();
+    pp::require(corpusTrophyVm.rows.size() == 3u &&
+                    corpusTrophyVm.rows[0].title == gastonia->speciesName &&
+                    corpusTrophyVm.rows[2].title == trex->speciesName,
+                "corpus sort_species orders Gastonia before TRex");
+
+    pp::require(corpusCtrl.dispatchAction("filter_species", gastonia->speciesName).ok,
+                "corpus filter_species Gastonia");
+    corpusTrophyVm = corpusCtrl.buildCurrentView();
+    pp::require(corpusTrophyVm.rows.size() == 2u && corpusTrophyVm.findAction("clear_filter")->enabled,
+                "corpus filter_species narrows to 2 Gastonia trophies");
+
+    pp::require(corpusCtrl.dispatchAction("clear_filter").ok, "corpus clear_filter");
+    corpusTrophyVm = corpusCtrl.buildCurrentView();
+    pp::require(corpusTrophyVm.rows.size() == 3u && !corpusTrophyVm.findAction("clear_filter")->enabled,
+                "corpus clear_filter restores all 3 trophies");
+
+    const auto corpusGallery = TrophyRoomGallery::build(expanded.trophies);
+    const auto* heaviestGastonia = corpusGallery.heaviestForSpecies("gAsToNiA");
+    pp::require(heaviestGastonia != nullptr && heaviestGastonia->trophy.weight == 2650 &&
+                    heaviestGastonia->isPersonalBestForSpecies,
+                "corpus heaviestForSpecies is case-insensitive and picks heaviest");
+    const auto oldGastoniaCard = corpusCtrl.inspectTrophyActor("Trophy-Gastonia-0");
+    const auto newGastoniaCard = corpusCtrl.inspectTrophyActor("Trophy-Gastonia-2");
+    pp::require(oldGastoniaCard.has_value() && !oldGastoniaCard->isPersonalBest &&
+                    newGastoniaCard.has_value() && newGastoniaCard->isPersonalBest,
+                "corpus personal best shifts to heavier Gastonia");
+    const std::string corpusExport =
+        corpusGallery.exportInfoText(TrophySortOrder::WeightDescending, gastonia->speciesName);
+    pp::require(corpusExport.find("2650 lbs") < corpusExport.find("2100 lbs") &&
+                    corpusExport.find(trex->speciesName) == std::string::npos,
+                "corpus exportInfoText respects weight sort and species filter");
+
     pp::require(corpusTrace.failureCount() == 0u, "corpus trace has zero failures");
     const std::string corpusTranscript = corpusTrace.formatTranscript();
     pp::require(corpusTranscript.find("mainmenu --[profiles]--> create_hunter [OK]") != std::string::npos,
@@ -778,7 +850,7 @@ void testCorpus(const std::filesystem::path& sssRoot, const std::filesystem::pat
                 "corpus transcript has complete_hunt -> trophy_gallery");
 
     const auto traceReloaded = pp::profile::loadProfileState(corpusStore, "TraceHunter");
-    pp::require(traceReloaded.has_value() && traceReloaded->trophies.size() == 1u &&
+    pp::require(traceReloaded.has_value() && traceReloaded->trophies.size() == 3u &&
                     traceReloaded->equippedEquipmentIds.count("Binoculars") == 1u,
                 "corpus trace hunter persisted to sandbox");
 }
