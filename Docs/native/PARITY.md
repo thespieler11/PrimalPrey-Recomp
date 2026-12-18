@@ -1,5 +1,13 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Synthetic Gameplay Modules Verification (`2559`–`2564`): `x64 Release` `Run.ps1` `71/71` (`2559`–`2560`), `73/74` (`2561`–`2562`), Final `74/74` (`2563`–`2564`, excluding `installed_assets`) (SYNTHETIC `wildlife`, `field_weapon`, AND `field_objectives` ONLY; RUNTIME PENDING; usage start `94%`)
+- **Scope (`Native/core/shot_trace.hpp`, `Native/core/wildlife.hpp`, `Native/core/field_weapon.hpp`, `Native/core/field_objectives.hpp`, `Native/tests/{shot_trace,wildlife,field_weapon,field_objectives}_tests.cpp`, `Native/CMakeLists.txt`):** Original portable C++17 gameplay modules and synthetic test targets (`shot_trace_synthetic`, `wildlife_synthetic`, `field_weapon_synthetic`, `field_objectives_synthetic`); synthetic `wildlife`, `field_weapon`, and `field_objectives` coverage only, with runtime integration pending.
+- **Verified by Dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215\Run.ps1`, excluding `installed_assets`):**
+  - `build` `2559` / `test` `2560`: `71/71` excluding `installed_assets`.
+  - `build` `2561` / `test` `2562`: `73/74` excluding `installed_assets` (failed on invalid uncommitted draft synthetic SSS fixture syntax; fixed with assertions preserved).
+  - `build` `2563` / `test` `2564`: `74/74` excluding `installed_assets`.
+- **Exclusions / Limits:** Synthetic `wildlife`, `field_weapon`, and `field_objectives` only; runtime pending; `installed_assets` excluded; no `Win32`, hardware, live runtime, capture, or asset claims; usage start `94%`.
+
 ## 2026-12-18 Grounded Zone Walk Verification (`2552`, `2555`–`2558`, `Walk2554` `25541`–`25542`): Final `x64 Release` Build (`2557`) / CTest (`2558`, `70/70` `-E "^installed_assets$"`, locks released) & Deterministic Start/`2s` Captures (NOT LIVE HARDWARE; SPARSE TERRAIN; usage start `94%`)
 - **Scope (`Native/core/zone_walk.hpp`, `Native/renderer/walk_runtime.hpp`, `Native/renderer/walk_device.hpp`, `Native/renderer/zone_capture.cpp`, `Native/tests/zone_walk_tests.cpp`, `Native/CMakeLists.txt`):** Original reusable C++17 grounded zone-walk sampler/runtime/device integration (`--walk` / `--walk-seconds`, `PreyZoneWalkTests` + `ground_walk`/`walk_input`/`walk_controller` suites); fixed draft syntax error in `zone_walk_tests.cpp(852)` (`2552`) and production terrain/water face-code classification (`0x07`/`0x43`) in `zone_walk.hpp` (`2556`).
 - **Verified by Dispatcher (`x64 Release`, `NOT_GAMING`, `installed_assets` excluded via `-E "^installed_assets$"`, locks released):**

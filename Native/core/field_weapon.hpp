@@ -1,0 +1,631 @@
+#pragma once
+
+#include "core/shot_trace.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace pp {
+
+// Original compact portable C++17 simulated game weapon state and shot resolution:
+//   - Aim/zoom blend with hold or toggle aim, variable magnification, and optical FOV math
+//   - Fire trigger edge detection (rising/falling edges, SemiAuto vs FullAuto, dry-fire edge)
+//   - Cooldown, magazine/reserve ammo accounting, timed/instant reload, and reload cancellation
+//   - Moving-target swept shot resolution via core/shot_trace.hpp with world occlusion and
+//     abstract game health/sleep vital-state payloads
+//
+// Coordinate & ray convention matches Native/core/shot_trace.hpp and Native/core/camera.hpp:
+//   FieldWeaponRay accepts caller world-space origin/direction (compatible with
+//   pp::CameraPose::eye / lookDirection) and optional world occlusion data or callable.
+
+enum class WeaponFireMode : std::uint8_t {
+    SemiAuto = 0, // Fires strictly on fireHeld rising edge
+    FullAuto = 1, // Fires on rising edge and repeats while fireHeld remains true after cooldown
+};
+
+enum class FieldWeaponBlockReason : std::uint8_t {
+    None = 0,
+    NoFireInput = 1,
+    WaitingForTriggerRelease = 2,
+    Cooldown = 3,
+    Reloading = 4,
+    Empty = 5,
+    InvalidParameters = 6,
+    InvalidRay = 7,
+};
+
+struct FieldWeaponConfig {
+    WeaponFireMode fireMode = WeaponFireMode::SemiAuto;
+    float fireIntervalSeconds = 0.5f;      // Minimum interval between shots (>= 0)
+    std::uint32_t magazineCapacity = 5u;   // Maximum rounds held in magazine
+    std::uint32_t initialReserveAmmo = 20u;// Starting reserve ammo for makeFieldWeaponState
+    bool infiniteReserve = false;          // If true, reload refills magazine without draining reserve
+    float reloadDurationSeconds = 1.5f;    // Reload duration (>= 0; 0 = instant reload)
+    bool autoReloadOnEmpty = false;        // Starts reload on empty fire attempt if reserve allows
+    float aimTransitionSeconds = 0.15f;    // Blend duration between hip (0) and aimed (1); 0 = instant
+    float aimZoomMin = 2.0f;               // Minimum magnification while aimed (>= 1)
+    float aimZoomMax = 2.0f;               // Maximum magnification while aimed (>= aimZoomMin)
+    float aimZoomStep = 1.0f;              // Magnification delta per zoomDelta unit (>= 0)
+    bool toggleAim = false;                // False = hold-to-aim, true = rising-edge toggle
+    bool allowAimWhileReloading = false;   // False = active reload suppresses aim and clears latch
+    float maxRange = 120.0f;               // ShotQuery::maxDistance (>= 0)
+    float sweepDurationSeconds = 0.0f;     // ShotQuery::sweepDurationSeconds (>= 0; 0 = hitscan)
+    ShotPayload payload{ShotEffectMode::Damage, 25.0f, 0.0f, false};
+};
+
+struct FieldWeaponState {
+    std::uint32_t ammoInMagazine = 5u;
+    std::uint32_t reserveAmmo = 20u;
+    float cooldownRemainingSeconds = 0.0f;
+    bool reloading = false;
+    float reloadRemainingSeconds = 0.0f;
+    bool aiming = false;                   // Effective aim state after toggle & reload rules
+    bool aimLatched = false;               // Latched toggle-aim state (when config.toggleAim)
+    float aimBlend = 0.0f;                 // Normalized aim blend in [0, 1]
+    float aimZoomTarget = 2.0f;            // Selected magnification while aimed in [aimZoomMin, aimZoomMax]
+    float effectiveZoom = 1.0f;            // Current magnification: 1 + (aimZoomTarget - 1) * aimBlend
+    bool prevFireHeld = false;
+    bool prevAimHeld = false;
+    bool prevReloadHeld = false;
+    std::uint64_t shotsFired = 0u;
+};
+
+struct FieldWeaponInput {
+    bool fireHeld = false;
+    bool aimHeld = false;
+    bool reloadHeld = false;
+    float zoomDelta = 0.0f;                // Signed zoom notches (+ zooms in, - zooms out) while aimed
+    bool focused = true;                   // False clears held edge memory/latches and drops aim
+};
+
+struct FieldWeaponRay {
+    Point origin{0.0f, 0.0f, 0.0f};
+    Point direction{0.0f, 0.0f, 1.0f};
+    ActorId ownerId = kInvalidActorId;
+    bool hasWorldOcclusion = false;
+    float worldOcclusionDistance = 0.0f;
+    Point worldOcclusionNormal{0.0f, 0.0f, 0.0f};
+};
+
+struct FieldWeaponStepResult {
+    bool firePressed = false;
+    bool fireReleased = false;
+    bool aimPressed = false;
+    bool aimReleased = false;
+    bool reloadPressed = false;
+    bool fired = false;
+    bool dryFired = false;
+    bool reloadStarted = false;
+    bool reloadCompleted = false;
+    std::uint32_t ammoLoaded = 0u;
+    FieldWeaponBlockReason blockReason = FieldWeaponBlockReason::None;
+    bool aiming = false;
+    float aimBlend = 0.0f;
+    float effectiveZoom = 1.0f;
+    bool shotResolved = false;
+    ShotResolution shot{};
+};
+
+namespace detail {
+namespace field_weapon {
+
+inline constexpr double kPi = 3.14159265358979323846;
+
+inline bool isValidFireMode(WeaponFireMode mode) noexcept {
+    return mode == WeaponFireMode::SemiAuto || mode == WeaponFireMode::FullAuto;
+}
+
+inline double sanitizeFiniteD(float value) noexcept {
+    const double d = static_cast<double>(value);
+    return std::isfinite(d) ? d : 0.0;
+}
+
+inline float computeEffectiveZoomF(float aimZoomTarget, float aimBlend) noexcept {
+    const double z = detail::shot_trace::clampD(
+        sanitizeFiniteD(aimZoomTarget), 1.0, static_cast<double>((std::numeric_limits<float>::max)()));
+    const double b = detail::shot_trace::clampD(sanitizeFiniteD(aimBlend), 0.0, 1.0);
+    if (b <= 0.0) {
+        return 1.0f;
+    }
+    if (b >= 1.0) {
+        return detail::shot_trace::safeNarrowF(z);
+    }
+    return detail::shot_trace::safeNarrowF(1.0 + (z - 1.0) * b);
+}
+
+inline std::uint32_t completeReload(FieldWeaponState& state,
+                                    const FieldWeaponConfig& config) noexcept {
+    state.reloading = false;
+    state.reloadRemainingSeconds = 0.0f;
+    if (state.ammoInMagazine >= config.magazineCapacity) {
+        return 0u;
+    }
+    const std::uint32_t needed = config.magazineCapacity - state.ammoInMagazine;
+    if (config.infiniteReserve) {
+        state.ammoInMagazine = config.magazineCapacity;
+        return needed;
+    }
+    const std::uint32_t loaded = needed < state.reserveAmmo ? needed : state.reserveAmmo;
+    state.ammoInMagazine += loaded;
+    state.reserveAmmo -= loaded;
+    return loaded;
+}
+
+inline void beginReload(FieldWeaponState& state,
+                        const FieldWeaponConfig& config,
+                        FieldWeaponStepResult& out) noexcept {
+    out.reloadStarted = true;
+    if (config.reloadDurationSeconds <= 0.0f) {
+        out.ammoLoaded = completeReload(state, config);
+        out.reloadCompleted = true;
+        return;
+    }
+    state.reloading = true;
+    state.reloadRemainingSeconds = config.reloadDurationSeconds;
+    if (!config.allowAimWhileReloading) {
+        state.aimLatched = false;
+    }
+}
+
+} // namespace field_weapon
+} // namespace detail
+
+inline ShotPayload makeDamageShotPayload(float healthDamage, bool wakeOnDamage = false) noexcept {
+    return ShotPayload{ShotEffectMode::Damage, healthDamage, 0.0f, wakeOnDamage};
+}
+
+inline ShotPayload makeSleepShotPayload(float sleepDose) noexcept {
+    return ShotPayload{ShotEffectMode::Sleep, 0.0f, sleepDose, false};
+}
+
+inline ShotPayload makeCombinedShotPayload(float healthDamage,
+                                           float sleepDose,
+                                           bool wakeOnDamage = false) noexcept {
+    return ShotPayload{ShotEffectMode::Combined, healthDamage, sleepDose, wakeOnDamage};
+}
+
+// Validates all numeric and enum configuration invariants (fail-closed gate).
+inline bool isValidFieldWeaponConfig(const FieldWeaponConfig& config) noexcept {
+    if (!detail::field_weapon::isValidFireMode(config.fireMode)) {
+        return false;
+    }
+    if (!detail::shot_trace::isValidEffectMode(config.payload.mode)) {
+        return false;
+    }
+    const double interval = static_cast<double>(config.fireIntervalSeconds);
+    const double reloadDur = static_cast<double>(config.reloadDurationSeconds);
+    const double aimDur = static_cast<double>(config.aimTransitionSeconds);
+    const double zoomMin = static_cast<double>(config.aimZoomMin);
+    const double zoomMax = static_cast<double>(config.aimZoomMax);
+    const double zoomStep = static_cast<double>(config.aimZoomStep);
+    const double maxRange = static_cast<double>(config.maxRange);
+    const double sweepDur = static_cast<double>(config.sweepDurationSeconds);
+    const double dmg = static_cast<double>(config.payload.healthDamage);
+    const double sleep = static_cast<double>(config.payload.sleepDose);
+
+    return std::isfinite(interval) && interval >= 0.0 &&
+           std::isfinite(reloadDur) && reloadDur >= 0.0 &&
+           std::isfinite(aimDur) && aimDur >= 0.0 &&
+           std::isfinite(zoomMin) && zoomMin >= 1.0 &&
+           std::isfinite(zoomMax) && zoomMax >= zoomMin &&
+           std::isfinite(zoomStep) && zoomStep >= 0.0 &&
+           std::isfinite(maxRange) && maxRange >= 0.0 &&
+           std::isfinite(sweepDur) && sweepDur >= 0.0 &&
+           std::isfinite(dmg) && dmg >= 0.0 &&
+           std::isfinite(sleep) && sleep >= 0.0;
+}
+
+// Sanitizes and enforces invariants on a FieldWeaponState relative to config.
+inline void normalizeFieldWeaponState(FieldWeaponState& state,
+                                      const FieldWeaponConfig& config) noexcept {
+    if (state.ammoInMagazine > config.magazineCapacity) {
+        state.ammoInMagazine = config.magazineCapacity;
+    }
+    state.cooldownRemainingSeconds = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.cooldownRemainingSeconds));
+
+    if (state.reloading) {
+        state.reloadRemainingSeconds = detail::shot_trace::safeNarrowF(
+            detail::shot_trace::sanitizeNonNegativeD(state.reloadRemainingSeconds));
+    } else {
+        state.reloadRemainingSeconds = 0.0f;
+    }
+
+    const double minZ =
+        (std::isfinite(static_cast<double>(config.aimZoomMin)) && config.aimZoomMin >= 1.0f)
+            ? static_cast<double>(config.aimZoomMin)
+            : 1.0;
+    const double maxZ =
+        (std::isfinite(static_cast<double>(config.aimZoomMax)) &&
+         static_cast<double>(config.aimZoomMax) >= minZ)
+            ? static_cast<double>(config.aimZoomMax)
+            : minZ;
+
+    const double rawTarget = detail::field_weapon::sanitizeFiniteD(state.aimZoomTarget);
+    const double clampedTarget =
+        detail::shot_trace::clampD(rawTarget >= 1.0 ? rawTarget : minZ, minZ, maxZ);
+    state.aimZoomTarget = detail::shot_trace::safeNarrowF(clampedTarget);
+
+    const double clampedBlend = detail::shot_trace::clampD(
+        detail::field_weapon::sanitizeFiniteD(state.aimBlend), 0.0, 1.0);
+    state.aimBlend = detail::shot_trace::safeNarrowF(clampedBlend);
+    state.effectiveZoom =
+        detail::field_weapon::computeEffectiveZoomF(state.aimZoomTarget, state.aimBlend);
+}
+
+// Creates a fully loaded, ready-to-fire weapon state initialized from config.
+inline FieldWeaponState makeFieldWeaponState(const FieldWeaponConfig& config) noexcept {
+    FieldWeaponState state{};
+    state.ammoInMagazine = config.magazineCapacity;
+    state.reserveAmmo = config.initialReserveAmmo;
+    state.aimZoomTarget = config.aimZoomMin;
+    normalizeFieldWeaponState(state, config);
+    return state;
+}
+
+// Clears edge-detection memory and toggle-aim latch (e.g. on pause or weapon switch).
+inline void resetFieldWeaponInputEdges(FieldWeaponState& state) noexcept {
+    state.prevFireHeld = false;
+    state.prevAimHeld = false;
+    state.prevReloadHeld = false;
+    state.aimLatched = false;
+}
+
+// Cancels an in-progress reload without modifying ammo counts. Returns true if a reload was active.
+inline bool cancelFieldWeaponReload(FieldWeaponState& state) noexcept {
+    if (!state.reloading) {
+        return false;
+    }
+    state.reloading = false;
+    state.reloadRemainingSeconds = 0.0f;
+    return true;
+}
+
+// Returns true if the weapon can legally begin a reload right now.
+inline bool canStartFieldWeaponReload(const FieldWeaponState& state,
+                                      const FieldWeaponConfig& config) noexcept {
+    if (state.reloading || state.ammoInMagazine >= config.magazineCapacity) {
+        return false;
+    }
+    return config.infiniteReserve || state.reserveAmmo > 0u;
+}
+
+// Returns normalized reload progress in [0, 1] while reloading, or 0 when not reloading.
+inline float fieldWeaponReloadProgress(const FieldWeaponState& state,
+                                       const FieldWeaponConfig& config) noexcept {
+    if (!state.reloading) {
+        return 0.0f;
+    }
+    const double dur = detail::shot_trace::sanitizeNonNegativeD(config.reloadDurationSeconds);
+    if (dur <= 0.0) {
+        return 1.0f;
+    }
+    const double rem = detail::shot_trace::sanitizeNonNegativeD(state.reloadRemainingSeconds);
+    return detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(1.0 - (rem / dur), 0.0, 1.0));
+}
+
+// Computes optical zoomed vertical FOV (radians) compatible with pp::PerspectiveParams:
+//   zoomedFov = 2 * atan(tan(baseFov / 2) / max(1, zoomFactor)).
+// Returns 0 if baseVerticalFovRadians is non-finite or outside (0, pi).
+inline float computeZoomedVerticalFovRadians(float baseVerticalFovRadians,
+                                             float zoomFactor) noexcept {
+    const double baseFov = static_cast<double>(baseVerticalFovRadians);
+    if (!std::isfinite(baseFov) || baseFov <= 0.0 || baseFov >= detail::field_weapon::kPi) {
+        return 0.0f;
+    }
+    const double zoom = static_cast<double>(zoomFactor);
+    if (!std::isfinite(zoom) || zoom <= 1.0) {
+        return detail::shot_trace::safeNarrowF(baseFov);
+    }
+    const double halfTan = std::tan(baseFov * 0.5);
+    if (!std::isfinite(halfTan) || halfTan <= 0.0) {
+        return 0.0f;
+    }
+    return detail::shot_trace::safeNarrowF(2.0 * std::atan(halfTan / zoom));
+}
+
+// Returns reciprocal-zoom look sensitivity scale in (0, 1] (1.0 when unzoomed).
+inline float computeAimLookSensitivityScale(float effectiveZoom) noexcept {
+    const double zoom = static_cast<double>(effectiveZoom);
+    if (!std::isfinite(zoom) || zoom <= 1.0) {
+        return 1.0f;
+    }
+    return detail::shot_trace::safeNarrowF(1.0 / zoom);
+}
+
+// Builds a core/shot_trace.hpp ShotQuery from weapon config and world-space aim ray.
+inline ShotQuery buildFieldWeaponShotQuery(const FieldWeaponConfig& config,
+                                           const FieldWeaponRay& ray) noexcept {
+    ShotQuery query = makeShotQueryFromRay(
+        ray.origin, ray.direction, config.maxRange, config.sweepDurationSeconds, ray.ownerId);
+    query.hasWorldOcclusion = ray.hasWorldOcclusion;
+    query.worldOcclusionDistance = ray.worldOcclusionDistance;
+    query.worldOcclusionNormal = ray.worldOcclusionNormal;
+    return query;
+}
+
+namespace detail {
+namespace field_weapon {
+
+template <typename ShotResolver>
+inline FieldWeaponStepResult stepCore(FieldWeaponState& state,
+                                      const FieldWeaponConfig& config,
+                                      const FieldWeaponInput& input,
+                                      float dtSeconds,
+                                      bool resolveShotEnabled,
+                                      ShotResolver&& resolver) {
+    FieldWeaponStepResult out{};
+    if (!isValidFieldWeaponConfig(config)) {
+        out.blockReason = FieldWeaponBlockReason::InvalidParameters;
+        out.aiming = state.aiming;
+        out.aimBlend = state.aimBlend;
+        out.effectiveZoom = state.effectiveZoom;
+        if (resolveShotEnabled) {
+            out.shot.trace.status = ShotTraceStatus::InvalidParameters;
+        }
+        return out;
+    }
+
+    normalizeFieldWeaponState(state, config);
+    const double dt = detail::shot_trace::sanitizeNonNegativeD(dtSeconds);
+
+    if (input.focused) {
+        out.firePressed = input.fireHeld && !state.prevFireHeld;
+        out.fireReleased = !input.fireHeld && state.prevFireHeld;
+        out.aimPressed = input.aimHeld && !state.prevAimHeld;
+        out.aimReleased = !input.aimHeld && state.prevAimHeld;
+        out.reloadPressed = input.reloadHeld && !state.prevReloadHeld;
+        state.prevFireHeld = input.fireHeld;
+        state.prevAimHeld = input.aimHeld;
+        state.prevReloadHeld = input.reloadHeld;
+    } else {
+        resetFieldWeaponInputEdges(state);
+    }
+
+    // 1. Advance cooldown and active reload timers.
+    if (state.cooldownRemainingSeconds > 0.0f && dt > 0.0) {
+        const double nextCd = static_cast<double>(state.cooldownRemainingSeconds) - dt;
+        state.cooldownRemainingSeconds =
+            nextCd > 0.0 ? detail::shot_trace::safeNarrowF(nextCd) : 0.0f;
+    }
+
+    if (state.reloading) {
+        const double nextReload = static_cast<double>(state.reloadRemainingSeconds) - dt;
+        if (nextReload <= 0.0) {
+            out.ammoLoaded = completeReload(state, config);
+            out.reloadCompleted = true;
+        } else {
+            state.reloadRemainingSeconds = detail::shot_trace::safeNarrowF(nextReload);
+        }
+    }
+
+    // 2. Start manual reload on rising edge when eligible.
+    if (out.reloadPressed && canStartFieldWeaponReload(state, config)) {
+        beginReload(state, config, out);
+    }
+
+    // 3. Update aim state, adjustable zoom target, aim blend, and effective magnification.
+    const bool aimBlockedByReload = state.reloading && !config.allowAimWhileReloading;
+    if (!input.focused || aimBlockedByReload) {
+        state.aiming = false;
+        state.aimLatched = false;
+    } else if (config.toggleAim) {
+        if (out.aimPressed) {
+            state.aimLatched = !state.aimLatched;
+        }
+        state.aiming = state.aimLatched;
+    } else {
+        state.aimLatched = false;
+        state.aiming = input.aimHeld;
+    }
+
+    if (state.aiming && input.focused) {
+        const double zoomDelta = sanitizeFiniteD(input.zoomDelta);
+        if (zoomDelta != 0.0 && config.aimZoomStep > 0.0f) {
+            const double nextZoom = static_cast<double>(state.aimZoomTarget) +
+                                    zoomDelta * static_cast<double>(config.aimZoomStep);
+            state.aimZoomTarget = detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(
+                nextZoom,
+                static_cast<double>(config.aimZoomMin),
+                static_cast<double>(config.aimZoomMax)));
+        }
+    }
+
+    const double transition = static_cast<double>(config.aimTransitionSeconds);
+    if (transition <= 0.0) {
+        state.aimBlend = state.aiming ? 1.0f : 0.0f;
+    } else if (dt > 0.0) {
+        const double step = dt / transition;
+        const double cur = static_cast<double>(state.aimBlend);
+        if (state.aiming) {
+            const double next = cur + step;
+            state.aimBlend = detail::shot_trace::safeNarrowF(next < 1.0 ? next : 1.0);
+        } else {
+            const double next = cur - step;
+            state.aimBlend = detail::shot_trace::safeNarrowF(next > 0.0 ? next : 0.0);
+        }
+    }
+    state.effectiveZoom = computeEffectiveZoomF(state.aimZoomTarget, state.aimBlend);
+
+    // 4. Evaluate fire trigger edges, gates, and optional shot_trace resolution.
+    const bool effectiveFireHeld = input.focused && input.fireHeld;
+    if (!effectiveFireHeld) {
+        out.blockReason = FieldWeaponBlockReason::NoFireInput;
+    } else if (config.fireMode == WeaponFireMode::SemiAuto && !out.firePressed) {
+        out.blockReason = FieldWeaponBlockReason::WaitingForTriggerRelease;
+    } else if (state.reloading || out.reloadStarted) {
+        out.blockReason = FieldWeaponBlockReason::Reloading;
+    } else if (state.cooldownRemainingSeconds > 0.0f) {
+        out.blockReason = FieldWeaponBlockReason::Cooldown;
+    } else if (state.ammoInMagazine == 0u) {
+        out.blockReason = FieldWeaponBlockReason::Empty;
+        out.dryFired = out.firePressed;
+        if (config.autoReloadOnEmpty && canStartFieldWeaponReload(state, config)) {
+            beginReload(state, config, out);
+            if (state.reloading && !config.allowAimWhileReloading) {
+                state.aiming = false;
+                state.aimLatched = false;
+                if (config.aimTransitionSeconds <= 0.0f) {
+                    state.aimBlend = 0.0f;
+                    state.effectiveZoom = 1.0f;
+                }
+            }
+        }
+    } else {
+        bool commitShot = true;
+        if (resolveShotEnabled) {
+            ShotTraceResult traceResult{};
+            commitShot = resolver(traceResult, out.shot.impact);
+            out.shot.trace = traceResult;
+            if (!commitShot) {
+                out.shotResolved = false;
+                out.blockReason = (traceResult.status == ShotTraceStatus::InvalidRay)
+                                      ? FieldWeaponBlockReason::InvalidRay
+                                      : FieldWeaponBlockReason::InvalidParameters;
+            } else {
+                out.shotResolved = true;
+            }
+        }
+        if (commitShot) {
+            out.fired = true;
+            out.blockReason = FieldWeaponBlockReason::None;
+            --state.ammoInMagazine;
+            state.cooldownRemainingSeconds = config.fireIntervalSeconds;
+            ++state.shotsFired;
+        }
+    }
+
+    out.aiming = state.aiming;
+    out.aimBlend = state.aimBlend;
+    out.effectiveZoom = state.effectiveZoom;
+    return out;
+}
+
+inline FieldWeaponStepResult makeInvalidBufferResult(const FieldWeaponState& state) noexcept {
+    FieldWeaponStepResult out{};
+    out.blockReason = FieldWeaponBlockReason::InvalidParameters;
+    out.aiming = state.aiming;
+    out.aimBlend = state.aimBlend;
+    out.effectiveZoom = state.effectiveZoom;
+    out.shot.trace.status = ShotTraceStatus::InvalidParameters;
+    return out;
+}
+
+} // namespace field_weapon
+} // namespace detail
+
+// Advances weapon timers, aim/zoom, reload, and fire edges without tracing targets.
+inline FieldWeaponStepResult stepFieldWeaponState(FieldWeaponState& state,
+                                                  const FieldWeaponConfig& config,
+                                                  const FieldWeaponInput& input,
+                                                  float dtSeconds) noexcept {
+    auto noOpResolver = [](ShotTraceResult&, ShotApplyResult&) noexcept { return true; };
+    return detail::field_weapon::stepCore(state, config, input, dtSeconds, false, noOpResolver);
+}
+
+// Advances weapon state and, when a shot fires, traces moving targets with ray world occlusion
+// and applies the weapon's health/sleep payload to the hit actor's vital state.
+// Invalid rays or target/vital buffers fail closed without consuming ammo or starting cooldown.
+inline FieldWeaponStepResult stepFieldWeapon(FieldWeaponState& state,
+                                             const FieldWeaponConfig& config,
+                                             const FieldWeaponInput& input,
+                                             float dtSeconds,
+                                             const FieldWeaponRay& ray,
+                                             const ShotActorTarget* targets,
+                                             ActorVitalState* vitalStates,
+                                             std::size_t count) noexcept {
+    if ((targets == nullptr || vitalStates == nullptr) && count > 0u) {
+        return detail::field_weapon::makeInvalidBufferResult(state);
+    }
+    auto resolver = [&](ShotTraceResult& traceOut, ShotApplyResult& impactOut) noexcept -> bool {
+        const ShotQuery query = buildFieldWeaponShotQuery(config, ray);
+        traceOut = traceShot(query, targets, count);
+        if (traceOut.status != ShotTraceStatus::Ok) {
+            return false;
+        }
+        if (traceOut.hitKind == ShotHitKind::Actor && traceOut.hitActorIndex < count) {
+            impactOut = applyShotPayload(vitalStates[traceOut.hitActorIndex], config.payload);
+        }
+        return true;
+    };
+    return detail::field_weapon::stepCore(state, config, input, dtSeconds, true, resolver);
+}
+
+inline FieldWeaponStepResult stepFieldWeapon(FieldWeaponState& state,
+                                             const FieldWeaponConfig& config,
+                                             const FieldWeaponInput& input,
+                                             float dtSeconds,
+                                             const FieldWeaponRay& ray,
+                                             const std::vector<ShotActorTarget>& targets,
+                                             std::vector<ActorVitalState>& vitalStates) noexcept {
+    if (targets.size() != vitalStates.size()) {
+        return detail::field_weapon::makeInvalidBufferResult(state);
+    }
+    return stepFieldWeapon(state,
+                           config,
+                           input,
+                           dtSeconds,
+                           ray,
+                           targets.empty() ? nullptr : targets.data(),
+                           vitalStates.empty() ? nullptr : vitalStates.data(),
+                           targets.size());
+}
+
+// Advances weapon state and, ONLY when a shot fires, queries caller world occlusion via:
+//   WorldOcclusionHit occluder(Point origin, Point unitDirection, float maxDistance)
+// before resolving moving-target hits and applying health/sleep payloads.
+template <typename WorldOccluder>
+inline FieldWeaponStepResult stepFieldWeaponWithWorld(FieldWeaponState& state,
+                                                      const FieldWeaponConfig& config,
+                                                      const FieldWeaponInput& input,
+                                                      float dtSeconds,
+                                                      const FieldWeaponRay& ray,
+                                                      const ShotActorTarget* targets,
+                                                      ActorVitalState* vitalStates,
+                                                      std::size_t count,
+                                                      WorldOccluder&& worldOccluder) {
+    if ((targets == nullptr || vitalStates == nullptr) && count > 0u) {
+        return detail::field_weapon::makeInvalidBufferResult(state);
+    }
+    auto resolver = [&](ShotTraceResult& traceOut, ShotApplyResult& impactOut) -> bool {
+        const ShotQuery query = buildFieldWeaponShotQuery(config, ray);
+        traceOut = traceShotWithWorld(
+            query, targets, count, static_cast<WorldOccluder&&>(worldOccluder));
+        if (traceOut.status != ShotTraceStatus::Ok) {
+            return false;
+        }
+        if (traceOut.hitKind == ShotHitKind::Actor && traceOut.hitActorIndex < count) {
+            impactOut = applyShotPayload(vitalStates[traceOut.hitActorIndex], config.payload);
+        }
+        return true;
+    };
+    return detail::field_weapon::stepCore(state, config, input, dtSeconds, true, resolver);
+}
+
+template <typename WorldOccluder>
+inline FieldWeaponStepResult stepFieldWeaponWithWorld(FieldWeaponState& state,
+                                                      const FieldWeaponConfig& config,
+                                                      const FieldWeaponInput& input,
+                                                      float dtSeconds,
+                                                      const FieldWeaponRay& ray,
+                                                      const std::vector<ShotActorTarget>& targets,
+                                                      std::vector<ActorVitalState>& vitalStates,
+                                                      WorldOccluder&& worldOccluder) {
+    if (targets.size() != vitalStates.size()) {
+        return detail::field_weapon::makeInvalidBufferResult(state);
+    }
+    return stepFieldWeaponWithWorld(state,
+                                    config,
+                                    input,
+                                    dtSeconds,
+                                    ray,
+                                    targets.empty() ? nullptr : targets.data(),
+                                    vitalStates.empty() ? nullptr : vitalStates.data(),
+                                    targets.size(),
+                                    static_cast<WorldOccluder&&>(worldOccluder));
+}
+
+} // namespace pp

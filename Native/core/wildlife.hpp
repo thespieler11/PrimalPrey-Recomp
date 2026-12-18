@@ -1,0 +1,1197 @@
+#pragma once
+
+#include "core/bounds.hpp"
+#include "core/geometry.hpp"
+#include "core/ground_walk.hpp"
+#include "core/shot_trace.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace pp {
+
+// Original compact portable C++17 deterministic wildlife behavior engine:
+//   - States: Idle, Wander, Alert, Flee, Charge, plus Asleep / Defeated incapacitation
+//   - Perception: player visibility (range, FOV, occlusion) + continuous/impulse noise
+//   - Hysteresis & cooldowns: charge cooldown, flee cooldown, alert calm-down
+//   - Configurable species tuning and mission-wide tuning multipliers/policies
+//   - Ground sampler callback compatible with pp::GroundSample (Native/core/ground_walk.hpp)
+//   - Direct incapacitation and swept-target integration with Native/core/shot_trace.hpp
+//
+// Coordinate & orientation convention (matching Native/core/ground_walk.hpp):
+//   - Left-handed D3D space: +X right, +Y up, +Z forward.
+//   - yaw = 0 faces +Z; +yaw turns right (+Z toward +X around +Y), wrapped in [-pi, +pi].
+//   - Ground sampler contract: `GroundSample sample = sampler(float x, float z);`.
+
+enum class WildlifeBehaviorState : std::uint8_t {
+    Idle = 0,
+    Wander = 1,
+    Alert = 2,
+    Flee = 3,
+    Charge = 4,
+    Asleep = 5,
+    Defeated = 6,
+};
+
+inline const char* wildlifeBehaviorStateName(WildlifeBehaviorState state) noexcept {
+    switch (state) {
+        case WildlifeBehaviorState::Idle: return "Idle";
+        case WildlifeBehaviorState::Wander: return "Wander";
+        case WildlifeBehaviorState::Alert: return "Alert";
+        case WildlifeBehaviorState::Flee: return "Flee";
+        case WildlifeBehaviorState::Charge: return "Charge";
+        case WildlifeBehaviorState::Asleep: return "Asleep";
+        case WildlifeBehaviorState::Defeated: return "Defeated";
+    }
+    return "Unknown";
+}
+
+struct WildlifeSpeciesTuning {
+    std::uint32_t speciesId = 0u;
+    Point halfExtents{0.6f, 0.9f, 1.0f};
+    float eyeHeight = 1.4f;
+
+    float maxHealth = 100.0f;
+    float sleepThreshold = 100.0f;
+    float sleepDecayPerSecond = 2.0f;
+    float sleepDurationSeconds = 12.0f;
+    bool immuneToDamage = false;
+    bool immuneToSleep = false;
+
+    float wanderSpeed = 2.5f;
+    float fleeSpeed = 8.0f;
+    float chargeSpeed = 9.5f;
+    float wanderTurnRate = 2.5f;
+    float alertTurnRate = 4.0f;
+    float fleeTurnRate = 6.0f;
+    float chargeTurnRate = 5.0f;
+    float maxSlopeRadians = kDefaultGroundMaxSlopeRadians;
+    float maxWaterDepth = kDefaultGroundMaxWaterDepth;
+    float maxSubstepDistance = 0.5f;
+    std::uint32_t maxSubsteps = 32u;
+
+    float idleMinSeconds = 1.5f;
+    float idleMaxSeconds = 4.0f;
+    float wanderMinSeconds = 2.0f;
+    float wanderMaxSeconds = 5.0f;
+    float wanderRadius = 12.0f;
+    float waypointArrivalRadius = 0.75f;
+
+    float sightRange = 28.0f;
+    float sightFovRadians = 2.0943951f; // 120 deg
+    float hearingRange = 20.0f;
+    float sightAwarenessRate = 1.2f;
+    float hearingAwarenessRate = 0.9f;
+    float impulseAwarenessGain = 0.85f;
+    float awarenessDecayPerSecond = 0.25f;
+    float calmThreshold = 0.15f;
+    float alertThreshold = 0.35f;
+    float threatThreshold = 0.85f;
+    float alertMinDurationSeconds = 1.5f;
+    float wakeAlertAwareness = 0.5f;
+
+    bool canFlee = true;
+    bool canCharge = false;
+    float aggression = 0.0f;
+    float chargeAggressionThreshold = 0.5f;
+    float chargeTriggerRange = 18.0f;
+    float chargeContactRadius = 1.5f;
+    float chargeMaxDurationSeconds = 6.0f;
+    float chargeLeashDistance = 35.0f;
+    float chargeCooldownSeconds = 3.0f;
+    float fleeSafeDistance = 36.0f;
+    float fleeMinDurationSeconds = 2.5f;
+    float fleeMaxDurationSeconds = 10.0f;
+    float fleeCooldownSeconds = 2.0f;
+    float lowHealthFleeFraction = 0.25f;
+    bool provokeOnHit = true;
+};
+
+struct WildlifeMissionTuning {
+    float speedScale = 1.0f;
+    float sightRangeScale = 1.0f;
+    float hearingRangeScale = 1.0f;
+    float visibilityScale = 1.0f;
+    float noiseScale = 1.0f;
+    float awarenessGainScale = 1.0f;
+    float awarenessDecayScale = 1.0f;
+    float aggressionScale = 1.0f;
+    float cooldownScale = 1.0f;
+    float healthScale = 1.0f;
+    float sleepThresholdScale = 1.0f;
+    bool allowFlee = true;
+    bool allowCharge = true;
+    float maxDtSeconds = 0.1f;
+    GroundWalkBounds worldBounds{};
+};
+
+struct WildlifePlayerStimulus {
+    bool present = false;
+    Point position{0.0f, 0.0f, 0.0f};
+    Point velocity{0.0f, 0.0f, 0.0f};
+    float noiseLevel = 0.0f;
+    float visibility = 1.0f;
+    bool lineOfSightBlocked = false;
+    bool emittedLoudImpulse = false;
+    Point impulsePosition{0.0f, 0.0f, 0.0f};
+    float impulseNoise = 0.0f;
+};
+
+struct WildlifeAgent {
+    ActorId id = kInvalidActorId;
+    std::uint32_t speciesId = 0u;
+    Point position{0.0f, 0.0f, 0.0f};
+    Point velocity{0.0f, 0.0f, 0.0f};
+    float yaw = 0.0f;
+    bool grounded = false;
+    Point homePosition{0.0f, 0.0f, 0.0f};
+    Point waypoint{0.0f, 0.0f, 0.0f};
+    Point chargeOrigin{0.0f, 0.0f, 0.0f};
+    Point lastStimulusPosition{0.0f, 0.0f, 0.0f};
+    bool hasLastStimulus = false;
+    WildlifeBehaviorState behavior = WildlifeBehaviorState::Idle;
+    float awareness = 0.0f;
+    float stateElapsedSeconds = 0.0f;
+    float stateDurationSeconds = 0.0f;
+    float chargeCooldownSeconds = 0.0f;
+    float fleeCooldownSeconds = 0.0f;
+    std::uint64_t rngState = 0x9E3779B97F4A7C15ull;
+    ActorVitalState vitals{};
+};
+
+struct WildlifeStepResult {
+    WildlifeBehaviorState previousBehavior = WildlifeBehaviorState::Idle;
+    WildlifeBehaviorState newBehavior = WildlifeBehaviorState::Idle;
+    bool stateChanged = false;
+    bool moved = false;
+    bool blocked = false;
+    bool steeredAroundObstacle = false;
+    bool sawPlayer = false;
+    bool heardPlayer = false;
+    bool heardImpulse = false;
+    bool chargeContact = false;
+    bool wokeFromSleep = false;
+    GroundRejectReason rejectReason = GroundRejectReason::None;
+    float clampedDtSeconds = 0.0f;
+    float horizontalDistance = 0.0f;
+    float sightSignal = 0.0f;
+    float noiseSignal = 0.0f;
+};
+
+struct WildlifeShotImpact {
+    ShotApplyResult vital{};
+    WildlifeBehaviorState previousBehavior = WildlifeBehaviorState::Idle;
+    WildlifeBehaviorState newBehavior = WildlifeBehaviorState::Idle;
+    bool behaviorChanged = false;
+    bool incapacitated = false;
+    bool provoked = false;
+};
+
+struct WildlifeShotResolution {
+    ShotTraceResult trace{};
+    WildlifeShotImpact impact{};
+};
+
+struct WildlifeAlwaysClearSight {
+    bool operator()(Point /*fromEye*/, Point /*toTarget*/) const noexcept { return true; }
+};
+
+namespace detail {
+namespace wildlife {
+
+inline constexpr double kPi = 3.14159265358979323846;
+inline constexpr double kTwoPi = 2.0 * kPi;
+inline constexpr double kHalfPi = 0.5 * kPi;
+inline constexpr double kHardMaxSlopeRadians = kHalfPi - 1.0e-4;
+inline constexpr double kMinNormalLengthSq = 1.0e-12;
+inline constexpr double kSlopeEpsilon = 1.0e-5;
+inline constexpr double kRiseAbsEpsilon = 1.0e-6;
+inline constexpr double kSubstepDistRelEpsilon = 1.0e-6;
+inline constexpr double kMinDirSq = 1.0e-12;
+inline constexpr float kMaxWrappedYawF = 0x1.921fb4p+1f;
+inline constexpr int kWanderSampleAttempts = 8;
+
+inline float normalizeZeroF(float v) noexcept { return v == 0.0f ? 0.0f : v; }
+inline double sanitizeFiniteD(double v) noexcept { return std::isfinite(v) ? v : 0.0; }
+
+inline double sanitizeNonNegativeD(float v) noexcept {
+    const double d = sanitizeFiniteD(static_cast<double>(v));
+    return d > 0.0 ? d : 0.0;
+}
+
+inline double clampD(double v, double lo, double hi) noexcept {
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+inline float safeNarrowF(double v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    constexpr double kMaxF = static_cast<double>((std::numeric_limits<float>::max)());
+    if (v > kMaxF) return (std::numeric_limits<float>::max)();
+    if (v < -kMaxF) return -(std::numeric_limits<float>::max)();
+    return normalizeZeroF(static_cast<float>(v));
+}
+
+inline bool isNarrowableToFloat(double v) noexcept {
+    constexpr double kMaxF = static_cast<double>((std::numeric_limits<float>::max)());
+    return std::isfinite(v) && std::abs(v) <= kMaxF;
+}
+
+inline bool isFinitePoint(Point p) noexcept {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+inline Point sanitizePoint(Point p) noexcept {
+    return Point{
+        safeNarrowF(sanitizeFiniteD(static_cast<double>(p.x))),
+        safeNarrowF(sanitizeFiniteD(static_cast<double>(p.y))),
+        safeNarrowF(sanitizeFiniteD(static_cast<double>(p.z))),
+    };
+}
+
+inline double wrapYawD(double yaw) noexcept {
+    const double wrapped = std::remainder(sanitizeFiniteD(yaw), kTwoPi);
+    return (!std::isfinite(wrapped) || wrapped == 0.0) ? 0.0 : wrapped;
+}
+
+inline float narrowYawF(double wrappedYaw) noexcept {
+    const float f = normalizeZeroF(static_cast<float>(wrappedYaw));
+    return f > kMaxWrappedYawF ? kMaxWrappedYawF : (f < -kMaxWrappedYawF ? -kMaxWrappedYawF : f);
+}
+
+inline double turnTowardsYawD(double currentYaw, double targetYaw, double maxDelta) noexcept {
+    const double diff = wrapYawD(targetYaw - currentYaw);
+    if (std::abs(diff) <= maxDelta) return wrapYawD(targetYaw);
+    return wrapYawD(currentYaw + (diff > 0.0 ? maxDelta : -maxDelta));
+}
+
+inline double horizDistD(Point a, Point b) noexcept {
+    return std::hypot(static_cast<double>(b.x) - static_cast<double>(a.x),
+                      static_cast<double>(b.z) - static_cast<double>(a.z));
+}
+
+inline double dist3D(Point a, Point b) noexcept {
+    const double dx = static_cast<double>(b.x) - static_cast<double>(a.x);
+    const double dy = static_cast<double>(b.y) - static_cast<double>(a.y);
+    const double dz = static_cast<double>(b.z) - static_cast<double>(a.z);
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+// Deterministic SplitMix64 PRNG (portable across compilers/platforms).
+inline std::uint64_t nextRngU64(std::uint64_t& state) noexcept {
+    state += 0x9E3779B97F4A7C15ull;
+    std::uint64_t z = state;
+    z = (z ^ (z >> 30u)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27u)) * 0x94D049BB133111EBull;
+    return z ^ (z >> 31u);
+}
+
+inline double nextRngUnitD(std::uint64_t& state) noexcept {
+    return static_cast<double>(nextRngU64(state) >> 11u) * (1.0 / 9007199254740992.0);
+}
+
+inline double sampleRangeD(std::uint64_t& state, float minVal, float maxVal) noexcept {
+    const double lo = sanitizeNonNegativeD(minVal);
+    const double hi = sanitizeNonNegativeD(maxVal);
+    return hi <= lo ? lo : (lo + nextRngUnitD(state) * (hi - lo));
+}
+
+struct Thresholds { double calm, alert, threat; };
+
+inline Thresholds resolveThresholds(const WildlifeSpeciesTuning& s) noexcept {
+    const double alert = clampD(sanitizeFiniteD(s.alertThreshold), 0.0, 1.0);
+    return Thresholds{
+        clampD(sanitizeFiniteD(s.calmThreshold), 0.0, alert),
+        alert,
+        clampD(sanitizeFiniteD(s.threatThreshold), alert, 1.0),
+    };
+}
+
+struct ReactionPolicy {
+    bool canFlee = false;
+    bool canCharge = false;
+    double effChargeRange = 0.0;
+    double lowHealthFleeFraction = 0.0;
+    double cooldownScale = 1.0;
+};
+
+inline ReactionPolicy resolveReactionPolicy(const WildlifeSpeciesTuning& s,
+                                            const WildlifeMissionTuning& m) noexcept {
+    const double agg = clampD(sanitizeNonNegativeD(s.aggression) * sanitizeNonNegativeD(m.aggressionScale),
+                              0.0, 1.0);
+    const double aggThresh = clampD(sanitizeFiniteD(s.chargeAggressionThreshold), 0.0, 1.0);
+    return ReactionPolicy{
+        s.canFlee && m.allowFlee,
+        s.canCharge && m.allowCharge && (agg >= aggThresh),
+        sanitizeNonNegativeD(s.chargeTriggerRange),
+        clampD(sanitizeFiniteD(s.lowHealthFleeFraction), 0.0, 1.0),
+        sanitizeNonNegativeD(m.cooldownScale),
+    };
+}
+
+inline double agentHealthFraction(const WildlifeAgent& agent) noexcept {
+    const double maxHp = sanitizeNonNegativeD(agent.vitals.maxHealth);
+    return maxHp <= 0.0 ? 0.0 : clampD(sanitizeNonNegativeD(agent.vitals.health) / maxHp, 0.0, 1.0);
+}
+
+struct GroundEval {
+    GroundRejectReason reason = GroundRejectReason::None;
+    float x = 0.0f;
+    float z = 0.0f;
+    float groundY = 0.0f;
+};
+
+template <typename Sampler>
+inline GroundEval evaluateGround(double candX, double candZ, bool checkTransition,
+                                 double curX, double curY, double curZ,
+                                 const Sampler& sampler, const GroundWalkBounds& worldBounds,
+                                 double cosMaxSlope, double tanMaxSlope, double maxWaterDepth) {
+    GroundEval out{};
+    if (!isNarrowableToFloat(candX) || !isNarrowableToFloat(candZ)) {
+        out.reason = GroundRejectReason::OutOfBounds;
+        return out;
+    }
+    const float xf = normalizeZeroF(static_cast<float>(candX));
+    const float zf = normalizeZeroF(static_cast<float>(candZ));
+    out.x = xf;
+    out.z = zf;
+    if (!isInsideGroundWalkBounds(xf, zf, worldBounds)) {
+        out.reason = GroundRejectReason::OutOfBounds;
+        return out;
+    }
+
+    const GroundSample sample = sampler(xf, zf);
+    if (!sample.valid || !std::isfinite(sample.groundY) ||
+        (sample.hasWater && !std::isfinite(sample.waterY))) {
+        out.reason = GroundRejectReason::InvalidTerrain;
+        return out;
+    }
+    if (sample.waterOnly) {
+        out.reason = GroundRejectReason::Water;
+        return out;
+    }
+    if (sample.hasWater) {
+        const double depth = static_cast<double>(sample.waterY) - static_cast<double>(sample.groundY);
+        if (!std::isfinite(depth) || depth > maxWaterDepth) {
+            out.reason = GroundRejectReason::Water;
+            return out;
+        }
+    }
+    if (sample.hasNormal) {
+        const double nx = static_cast<double>(sample.normal.x);
+        const double ny = static_cast<double>(sample.normal.y);
+        const double nz = static_cast<double>(sample.normal.z);
+        const double lenSq = nx * nx + ny * ny + nz * nz;
+        if (!std::isfinite(nx) || !std::isfinite(ny) || !std::isfinite(nz) ||
+            !std::isfinite(lenSq) || lenSq <= kMinNormalLengthSq) {
+            out.reason = GroundRejectReason::InvalidTerrain;
+            return out;
+        }
+        const double unitNy = ny / std::sqrt(lenSq);
+        if (!std::isfinite(unitNy) || unitNy <= 0.0 || (unitNy + kSlopeEpsilon) < cosMaxSlope) {
+            out.reason = GroundRejectReason::SteepSlope;
+            return out;
+        }
+    }
+    if (checkTransition) {
+        const double horiz = std::hypot(static_cast<double>(xf) - curX, static_cast<double>(zf) - curZ);
+        if (std::isfinite(horiz) && horiz > 0.0) {
+            const double dy = static_cast<double>(sample.groundY) - curY;
+            const double maxRise = horiz * (tanMaxSlope + kSlopeEpsilon) + kRiseAbsEpsilon;
+            if (!std::isfinite(dy)) {
+                out.reason = GroundRejectReason::InvalidTerrain;
+                return out;
+            }
+            if (std::abs(dy) > maxRise) {
+                out.reason = GroundRejectReason::SteepSlope;
+                return out;
+            }
+        }
+    }
+
+    out.reason = GroundRejectReason::None;
+    out.groundY = normalizeZeroF(sample.groundY);
+    return out;
+}
+
+struct MoveAttemptResult {
+    bool moved = false;
+    bool blocked = false;
+    bool steered = false;
+    GroundRejectReason rejectReason = GroundRejectReason::None;
+    double movedDist = 0.0;
+};
+
+template <typename Sampler>
+inline MoveAttemptResult advanceOnGround(WildlifeAgent& agent, double moveYaw, double totalDist,
+                                         bool allowSteeringProbes, const Sampler& sampler,
+                                         const WildlifeSpeciesTuning& species,
+                                         const WildlifeMissionTuning& mission,
+                                         double cosMaxSlope, double tanMaxSlope, double maxWaterDepth) {
+    MoveAttemptResult out{};
+    if (!std::isfinite(totalDist) || totalDist <= 0.0) return out;
+
+    const double maxSubstepDist = sanitizeNonNegativeD(species.maxSubstepDistance);
+    const std::uint32_t maxSubsteps = species.maxSubsteps > 0u ? species.maxSubsteps : 1u;
+    std::uint32_t substeps = 1u;
+    if (maxSubstepDist > 0.0) {
+        const double allowed = maxSubstepDist * (1.0 + kSubstepDistRelEpsilon);
+        if (totalDist > allowed) {
+            const double needed = std::ceil(totalDist / allowed);
+            if (!std::isfinite(needed) || needed >= static_cast<double>(maxSubsteps)) substeps = maxSubsteps;
+            else if (needed > 1.0) substeps = static_cast<std::uint32_t>(needed);
+        }
+    }
+
+    const double stepLen = totalDist / static_cast<double>(substeps);
+    double curX = static_cast<double>(agent.position.x);
+    double curY = static_cast<double>(agent.position.y);
+    double curZ = static_cast<double>(agent.position.z);
+    double activeYaw = moveYaw;
+
+    static constexpr double kProbeOffsets[6] = {
+        0.5235987756, -0.5235987756, 1.0471975512, -1.0471975512, 1.5707963268, -1.5707963268,
+    };
+
+    for (std::uint32_t i = 0u; i < substeps; ++i) {
+        const GroundEval eval = evaluateGround(
+            curX + std::sin(activeYaw) * stepLen, curZ + std::cos(activeYaw) * stepLen, true,
+            curX, curY, curZ, sampler, mission.worldBounds, cosMaxSlope, tanMaxSlope, maxWaterDepth);
+        if (eval.reason == GroundRejectReason::None) {
+            const double movedThis = std::hypot(static_cast<double>(eval.x) - curX,
+                                                static_cast<double>(eval.z) - curZ);
+            curX = static_cast<double>(eval.x);
+            curY = static_cast<double>(eval.groundY);
+            curZ = static_cast<double>(eval.z);
+            out.movedDist += movedThis;
+            if (movedThis > 0.0) out.moved = true;
+            continue;
+        }
+
+        if (out.rejectReason == GroundRejectReason::None) out.rejectReason = eval.reason;
+
+        bool foundProbe = false;
+        if (allowSteeringProbes) {
+            for (double offset : kProbeOffsets) {
+                const double probeYaw = wrapYawD(activeYaw + offset);
+                const GroundEval pe = evaluateGround(
+                    curX + std::sin(probeYaw) * stepLen, curZ + std::cos(probeYaw) * stepLen, true,
+                    curX, curY, curZ, sampler, mission.worldBounds, cosMaxSlope, tanMaxSlope, maxWaterDepth);
+                if (pe.reason == GroundRejectReason::None) {
+                    const double movedThis = std::hypot(static_cast<double>(pe.x) - curX,
+                                                        static_cast<double>(pe.z) - curZ);
+                    curX = static_cast<double>(pe.x);
+                    curY = static_cast<double>(pe.groundY);
+                    curZ = static_cast<double>(pe.z);
+                    activeYaw = probeYaw;
+                    out.movedDist += movedThis;
+                    if (movedThis > 0.0) out.moved = true;
+                    out.steered = true;
+                    foundProbe = true;
+                    break;
+                }
+            }
+        }
+        if (!foundProbe) {
+            out.blocked = true;
+            break;
+        }
+    }
+
+    agent.position = Point{safeNarrowF(curX), safeNarrowF(curY), safeNarrowF(curZ)};
+    if (out.steered) agent.yaw = narrowYawF(activeYaw);
+    return out;
+}
+
+template <typename Sampler>
+inline bool tryPickWanderWaypoint(WildlifeAgent& agent, const WildlifeSpeciesTuning& species,
+                                  const WildlifeMissionTuning& mission, const Sampler& sampler,
+                                  double cosMaxSlope, double tanMaxSlope, double maxWaterDepth) {
+    const double radius = sanitizeNonNegativeD(species.wanderRadius);
+    const double arrival = sanitizeNonNegativeD(species.waypointArrivalRadius);
+    if (radius <= arrival || sanitizeNonNegativeD(species.wanderSpeed) <= 0.0) return false;
+
+    const double minR = arrival < radius ? arrival : 0.0;
+    const double homeX = sanitizeFiniteD(agent.homePosition.x);
+    const double homeZ = sanitizeFiniteD(agent.homePosition.z);
+
+    for (int attempt = 0; attempt < kWanderSampleAttempts; ++attempt) {
+        const double angle = (nextRngUnitD(agent.rngState) * kTwoPi) - kPi;
+        const double r = minR + std::sqrt(nextRngUnitD(agent.rngState)) * (radius - minR);
+        const GroundEval eval = evaluateGround(
+            homeX + std::sin(angle) * r, homeZ + std::cos(angle) * r, false,
+            0.0, 0.0, 0.0, sampler, mission.worldBounds, cosMaxSlope, tanMaxSlope, maxWaterDepth);
+        if (eval.reason == GroundRejectReason::None) {
+            const Point cand{eval.x, eval.groundY, eval.z};
+            if (horizDistD(agent.position, cand) > arrival) {
+                agent.waypoint = cand;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+inline void enterState(WildlifeAgent& agent, WildlifeBehaviorState nextState,
+                       double durationSeconds = 0.0) noexcept {
+    agent.behavior = nextState;
+    agent.stateElapsedSeconds = 0.0f;
+    agent.stateDurationSeconds = safeNarrowF(durationSeconds > 0.0 ? durationSeconds : 0.0);
+    if (nextState == WildlifeBehaviorState::Charge) agent.chargeOrigin = agent.position;
+}
+
+inline void enterIdle(WildlifeAgent& agent, const WildlifeSpeciesTuning& species) noexcept {
+    enterState(agent, WildlifeBehaviorState::Idle,
+               sampleRangeD(agent.rngState, species.idleMinSeconds, species.idleMaxSeconds));
+}
+
+inline bool tryEscalateThreat(WildlifeAgent& agent, const WildlifeSpeciesTuning& species,
+                              const WildlifeMissionTuning& mission, bool allowAlertFallback) noexcept {
+    const ReactionPolicy policy = resolveReactionPolicy(species, mission);
+    const double hpFrac = agentHealthFraction(agent);
+    const double threatDist =
+        agent.hasLastStimulus ? horizDistD(agent.position, agent.lastStimulusPosition) : 0.0;
+    const bool prefersCharge = policy.canCharge && (hpFrac > policy.lowHealthFleeFraction) &&
+                               (!agent.hasLastStimulus || threatDist <= policy.effChargeRange);
+
+    if (prefersCharge) {
+        if (agent.chargeCooldownSeconds <= 0.0f) {
+            enterState(agent, WildlifeBehaviorState::Charge,
+                       sanitizeNonNegativeD(species.chargeMaxDurationSeconds));
+            return true;
+        }
+        if (allowAlertFallback && agent.behavior != WildlifeBehaviorState::Alert) {
+            enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+            return true;
+        }
+        return false;
+    }
+    if (policy.canFlee && agent.fleeCooldownSeconds <= 0.0f) {
+        enterState(agent, WildlifeBehaviorState::Flee, sanitizeNonNegativeD(species.fleeMaxDurationSeconds));
+        return true;
+    }
+    if (allowAlertFallback && agent.behavior != WildlifeBehaviorState::Alert) {
+        enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+        return true;
+    }
+    return false;
+}
+
+} // namespace wildlife
+} // namespace detail
+
+inline bool isWildlifeIncapacitated(const WildlifeAgent& agent) noexcept {
+    return agent.vitals.status != ActorVitalStatus::Awake ||
+           agent.behavior == WildlifeBehaviorState::Asleep ||
+           agent.behavior == WildlifeBehaviorState::Defeated;
+}
+
+inline Bounds wildlifeWorldBounds(const WildlifeAgent& agent,
+                                  const WildlifeSpeciesTuning& species) noexcept {
+    namespace dw = detail::wildlife;
+    const Point center{
+        dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.x)),
+        dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.y) + dw::sanitizeNonNegativeD(species.halfExtents.y)),
+        dw::safeNarrowF(dw::sanitizeFiniteD(agent.position.z)),
+    };
+    return makeCenterHalfExtentsBounds(center, species.halfExtents);
+}
+
+inline ShotActorTarget makeWildlifeShotTarget(const WildlifeAgent& agent,
+                                              const WildlifeSpeciesTuning& species,
+                                              bool includeDefeated = false) noexcept {
+    ShotActorTarget t{};
+    t.id = agent.id;
+    t.bounds = wildlifeWorldBounds(agent, species);
+    t.velocity = detail::wildlife::sanitizePoint(agent.velocity);
+    t.active = includeDefeated || (agent.vitals.status != ActorVitalStatus::Defeated);
+    return t;
+}
+
+inline WildlifeAgent makeWildlifeAgent(ActorId id, Point position, float yawRadians, std::uint64_t rngSeed,
+                                       const WildlifeSpeciesTuning& species = WildlifeSpeciesTuning{},
+                                       const WildlifeMissionTuning& mission = WildlifeMissionTuning{}) noexcept {
+    namespace dw = detail::wildlife;
+    WildlifeAgent agent{};
+    agent.id = id;
+    agent.speciesId = species.speciesId;
+    agent.position = dw::sanitizePoint(position);
+    agent.homePosition = agent.position;
+    agent.waypoint = agent.position;
+    agent.chargeOrigin = agent.position;
+    agent.yaw = dw::narrowYawF(dw::wrapYawD(yawRadians));
+    agent.rngState = rngSeed;
+
+    agent.vitals.maxHealth =
+        dw::safeNarrowF(dw::sanitizeNonNegativeD(species.maxHealth) * dw::sanitizeNonNegativeD(mission.healthScale));
+    agent.vitals.health = agent.vitals.maxHealth;
+    agent.vitals.sleepThreshold =
+        dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepThreshold) *
+                        dw::sanitizeNonNegativeD(mission.sleepThresholdScale));
+    agent.vitals.sleepMeter = 0.0f;
+    agent.vitals.sleepDecayPerSecond = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDecayPerSecond));
+    agent.vitals.sleepDurationSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDurationSeconds));
+    agent.vitals.immuneToDamage = species.immuneToDamage;
+    agent.vitals.immuneToSleep = species.immuneToSleep;
+    agent.vitals.status = ActorVitalStatus::Awake;
+    normalizeActorVitalState(agent.vitals);
+
+    if (agent.vitals.status == ActorVitalStatus::Defeated) {
+        agent.behavior = WildlifeBehaviorState::Defeated;
+    } else {
+        dw::enterIdle(agent, species);
+    }
+    return agent;
+}
+
+template <typename Sampler>
+inline GroundRejectReason placeWildlifeAgent(WildlifeAgent& agent, const WildlifeSpeciesTuning& species,
+                                             const WildlifeMissionTuning& mission, const Sampler& sampler) {
+    namespace dw = detail::wildlife;
+    normalizeActorVitalState(agent.vitals);
+    agent.yaw = dw::narrowYawF(dw::wrapYawD(agent.yaw));
+    agent.velocity = Point{0.0f, 0.0f, 0.0f};
+
+    if (!std::isfinite(agent.position.x) || !std::isfinite(agent.position.z)) {
+        agent.position = dw::sanitizePoint(agent.position);
+        agent.grounded = false;
+        return GroundRejectReason::OutOfBounds;
+    }
+
+    const double maxSlope = dw::clampD(dw::sanitizeFiniteD(species.maxSlopeRadians), 0.0, dw::kHardMaxSlopeRadians);
+    const dw::GroundEval eval = dw::evaluateGround(
+        static_cast<double>(agent.position.x), static_cast<double>(agent.position.z), false,
+        0.0, 0.0, 0.0, sampler, mission.worldBounds,
+        std::cos(maxSlope), std::tan(maxSlope), dw::sanitizeNonNegativeD(species.maxWaterDepth));
+    if (eval.reason != GroundRejectReason::None) {
+        agent.grounded = false;
+        return eval.reason;
+    }
+
+    const Point prevPos = agent.position;
+    agent.position = Point{eval.x, eval.groundY, eval.z};
+    if (!agent.grounded && agent.homePosition.x == prevPos.x && agent.homePosition.z == prevPos.z) {
+        agent.homePosition = agent.position;
+    }
+    agent.grounded = true;
+
+    if (agent.vitals.status == ActorVitalStatus::Defeated) agent.behavior = WildlifeBehaviorState::Defeated;
+    else if (agent.vitals.status == ActorVitalStatus::Asleep) agent.behavior = WildlifeBehaviorState::Asleep;
+    return GroundRejectReason::None;
+}
+
+inline WildlifeShotImpact applyWildlifeShot(WildlifeAgent& agent, const ShotPayload& payload,
+                                            const WildlifeSpeciesTuning& species,
+                                            const WildlifeMissionTuning& mission = WildlifeMissionTuning{},
+                                            Point sourcePosition = Point{0.0f, 0.0f, 0.0f},
+                                            bool hasSourcePosition = false) noexcept {
+    namespace dw = detail::wildlife;
+    WildlifeShotImpact out{};
+    out.previousBehavior = agent.behavior;
+    out.vital = applyShotPayload(agent.vitals, payload);
+
+    if (agent.vitals.status == ActorVitalStatus::Defeated) {
+        agent.behavior = WildlifeBehaviorState::Defeated;
+        agent.velocity = Point{0.0f, 0.0f, 0.0f};
+        agent.awareness = 0.0f;
+        agent.stateElapsedSeconds = 0.0f;
+        agent.stateDurationSeconds = 0.0f;
+        out.incapacitated = true;
+    } else if (agent.vitals.status == ActorVitalStatus::Asleep) {
+        agent.behavior = WildlifeBehaviorState::Asleep;
+        agent.velocity = Point{0.0f, 0.0f, 0.0f};
+        agent.stateElapsedSeconds = 0.0f;
+        agent.stateDurationSeconds = 0.0f;
+        out.incapacitated = true;
+    } else {
+        const bool wasIncap = (out.previousBehavior == WildlifeBehaviorState::Asleep ||
+                               out.previousBehavior == WildlifeBehaviorState::Defeated);
+        if (out.vital.wokeFromDamage || (out.vital.affected && species.provokeOnHit)) {
+            out.provoked = true;
+            agent.awareness = 1.0f;
+            if (hasSourcePosition && dw::isFinitePoint(sourcePosition)) {
+                agent.lastStimulusPosition = dw::sanitizePoint(sourcePosition);
+                agent.hasLastStimulus = true;
+            }
+            agent.fleeCooldownSeconds = 0.0f;
+            if (!dw::tryEscalateThreat(agent, species, mission, true)) {
+                dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+            }
+        } else if (wasIncap) {
+            dw::enterIdle(agent, species);
+        }
+    }
+
+    out.newBehavior = agent.behavior;
+    out.behaviorChanged = (out.newBehavior != out.previousBehavior);
+    return out;
+}
+
+template <typename Sampler, typename SightChecker = WildlifeAlwaysClearSight>
+inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const WildlifePlayerStimulus& stimulus,
+                                            float dtSeconds, const WildlifeSpeciesTuning& species,
+                                            const WildlifeMissionTuning& mission, const Sampler& sampler,
+                                            const SightChecker& sightChecker = SightChecker{}) {
+    namespace dw = detail::wildlife;
+    WildlifeStepResult result{};
+    result.previousBehavior = agent.behavior;
+
+    const double maxDt = dw::sanitizeNonNegativeD(mission.maxDtSeconds);
+    const double rawDt = dw::sanitizeNonNegativeD(dtSeconds);
+    const double dt = (maxDt > 0.0 && rawDt > maxDt) ? maxDt : rawDt;
+    result.clampedDtSeconds = dw::safeNarrowF(dt);
+
+    agent.yaw = dw::narrowYawF(dw::wrapYawD(agent.yaw));
+    agent.awareness = dw::safeNarrowF(dw::clampD(dw::sanitizeFiniteD(agent.awareness), 0.0, 1.0));
+    agent.chargeCooldownSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.chargeCooldownSeconds));
+    agent.fleeCooldownSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.fleeCooldownSeconds));
+
+    // 1. Vital state step and incapacitation enforcement.
+    const bool wokeFromSleep = stepActorVitalState(agent.vitals, result.clampedDtSeconds);
+    result.wokeFromSleep = wokeFromSleep;
+    if (dt > 0.0) {
+        const double nextChargeCd = static_cast<double>(agent.chargeCooldownSeconds) - dt;
+        const double nextFleeCd = static_cast<double>(agent.fleeCooldownSeconds) - dt;
+        agent.chargeCooldownSeconds = dw::safeNarrowF(nextChargeCd > 0.0 ? nextChargeCd : 0.0);
+        agent.fleeCooldownSeconds = dw::safeNarrowF(nextFleeCd > 0.0 ? nextFleeCd : 0.0);
+    }
+
+    if (agent.vitals.status == ActorVitalStatus::Defeated) {
+        agent.behavior = WildlifeBehaviorState::Defeated;
+        agent.velocity = Point{0.0f, 0.0f, 0.0f};
+        agent.awareness = 0.0f;
+        result.newBehavior = agent.behavior;
+        result.stateChanged = (result.newBehavior != result.previousBehavior);
+        return result;
+    }
+    if (agent.vitals.status == ActorVitalStatus::Asleep) {
+        agent.behavior = WildlifeBehaviorState::Asleep;
+        agent.velocity = Point{0.0f, 0.0f, 0.0f};
+        agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
+        result.newBehavior = agent.behavior;
+        result.stateChanged = (result.newBehavior != result.previousBehavior);
+        return result;
+    }
+
+    const dw::Thresholds thresh = dw::resolveThresholds(species);
+    if (wokeFromSleep || agent.behavior == WildlifeBehaviorState::Asleep ||
+        agent.behavior == WildlifeBehaviorState::Defeated) {
+        const double wakeAw = dw::clampD(dw::sanitizeFiniteD(species.wakeAlertAwareness), 0.0, 1.0);
+        agent.awareness = dw::safeNarrowF(wakeAw);
+        if (wakeAw >= thresh.alert) dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+        else dw::enterIdle(agent, species);
+    }
+
+    // 2. Grounding validation.
+    const double maxSlope = dw::clampD(dw::sanitizeFiniteD(species.maxSlopeRadians), 0.0, dw::kHardMaxSlopeRadians);
+    const double cosMaxSlope = std::cos(maxSlope);
+    const double tanMaxSlope = std::tan(maxSlope);
+    const double maxWaterDepth = dw::sanitizeNonNegativeD(species.maxWaterDepth);
+
+    if (!agent.grounded || !dw::isFinitePoint(agent.position)) {
+        const GroundRejectReason groundErr = placeWildlifeAgent(agent, species, mission, sampler);
+        if (groundErr != GroundRejectReason::None) {
+            agent.velocity = Point{0.0f, 0.0f, 0.0f};
+            result.blocked = true;
+            result.rejectReason = groundErr;
+            result.newBehavior = agent.behavior;
+            result.stateChanged = (result.newBehavior != result.previousBehavior);
+            return result;
+        }
+    }
+
+    // 3. Player visibility, continuous noise, and transient loud impulse perception.
+    double sightSignal = 0.0;
+    double noiseSignal = 0.0;
+    double impulseSignal = 0.0;
+    Point perceivedPos = agent.lastStimulusPosition;
+    bool perceivedAny = false;
+
+    const Point agentEye{
+        agent.position.x,
+        dw::safeNarrowF(static_cast<double>(agent.position.y) + dw::sanitizeNonNegativeD(species.eyeHeight)),
+        agent.position.z,
+    };
+    const double hearBase =
+        dw::sanitizeNonNegativeD(species.hearingRange) * dw::sanitizeNonNegativeD(mission.hearingRangeScale) *
+        dw::sanitizeNonNegativeD(mission.noiseScale);
+
+    if (stimulus.present && dw::isFinitePoint(stimulus.position)) {
+        const double distPlayer = dw::dist3D(agentEye, stimulus.position);
+        const double effSightRange =
+            dw::sanitizeNonNegativeD(species.sightRange) * dw::sanitizeNonNegativeD(mission.sightRangeScale) *
+            dw::sanitizeNonNegativeD(stimulus.visibility) * dw::sanitizeNonNegativeD(mission.visibilityScale);
+        const double halfFov = 0.5 * dw::clampD(dw::sanitizeFiniteD(species.sightFovRadians), 0.0, dw::kTwoPi);
+        if (effSightRange > 0.0 && distPlayer < effSightRange && !stimulus.lineOfSightBlocked) {
+            const double dx = static_cast<double>(stimulus.position.x) - static_cast<double>(agent.position.x);
+            const double dz = static_cast<double>(stimulus.position.z) - static_cast<double>(agent.position.z);
+            const double hLenSq = dx * dx + dz * dz;
+            bool inFov = true;
+            if (hLenSq > dw::kMinDirSq && halfFov < dw::kPi) {
+                const double yawD = static_cast<double>(agent.yaw);
+                const double cosAngle = (dx * std::sin(yawD) + dz * std::cos(yawD)) / std::sqrt(hLenSq);
+                inFov = (cosAngle >= std::cos(halfFov));
+            }
+            if (inFov && sightChecker(agentEye, stimulus.position)) {
+                sightSignal = 1.0 - (distPlayer / effSightRange);
+                result.sawPlayer = true;
+                perceivedPos = stimulus.position;
+                perceivedAny = true;
+            }
+        }
+
+        const double effHearRange = hearBase * dw::sanitizeNonNegativeD(stimulus.noiseLevel);
+        if (effHearRange > 0.0 && distPlayer < effHearRange) {
+            noiseSignal = 1.0 - (distPlayer / effHearRange);
+            result.heardPlayer = true;
+            if (!result.sawPlayer) perceivedPos = stimulus.position;
+            perceivedAny = true;
+        }
+    }
+
+    if (stimulus.emittedLoudImpulse && dw::isFinitePoint(stimulus.impulsePosition)) {
+        const double effImpRange = hearBase * dw::sanitizeNonNegativeD(stimulus.impulseNoise);
+        const double distImp = dw::dist3D(agentEye, stimulus.impulsePosition);
+        if (effImpRange > 0.0 && distImp < effImpRange) {
+            impulseSignal = 1.0 - (distImp / effImpRange);
+            result.heardImpulse = true;
+            if (!result.sawPlayer) perceivedPos = stimulus.impulsePosition;
+            perceivedAny = true;
+        }
+    }
+
+    result.sightSignal = dw::safeNarrowF(sightSignal);
+    result.noiseSignal = dw::safeNarrowF(noiseSignal > impulseSignal ? noiseSignal : impulseSignal);
+
+    double awarenessD = static_cast<double>(agent.awareness);
+    const double gainScale = dw::sanitizeNonNegativeD(mission.awarenessGainScale);
+    if (impulseSignal > 0.0) {
+        awarenessD += impulseSignal * dw::sanitizeNonNegativeD(species.impulseAwarenessGain) * gainScale;
+    }
+    if (perceivedAny) {
+        agent.lastStimulusPosition = dw::sanitizePoint(perceivedPos);
+        agent.hasLastStimulus = true;
+        const double rate = (sightSignal * dw::sanitizeNonNegativeD(species.sightAwarenessRate) +
+                             noiseSignal * dw::sanitizeNonNegativeD(species.hearingAwarenessRate)) *
+                            gainScale;
+        awarenessD += rate * dt;
+    } else if (dt > 0.0) {
+        awarenessD -= dw::sanitizeNonNegativeD(species.awarenessDecayPerSecond) *
+                      dw::sanitizeNonNegativeD(mission.awarenessDecayScale) * dt;
+    }
+    awarenessD = dw::clampD(awarenessD, 0.0, 1.0);
+    agent.awareness = dw::safeNarrowF(awarenessD);
+
+    // 4. Behavior state machine.
+    agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
+    const Point startPos = agent.position;
+    const double speedScale = dw::sanitizeNonNegativeD(mission.speedScale);
+    const dw::ReactionPolicy policy = dw::resolveReactionPolicy(species, mission);
+    const double arrivalRadius = dw::sanitizeNonNegativeD(species.waypointArrivalRadius);
+
+    auto steerAndMove = [&](Point target, double speed, float turnRate,
+                            bool away, bool clampToTarget) -> dw::MoveAttemptResult {
+        const double sign = away ? -1.0 : 1.0;
+        const double dx = (static_cast<double>(target.x) - static_cast<double>(agent.position.x)) * sign;
+        const double dz = (static_cast<double>(target.z) - static_cast<double>(agent.position.z)) * sign;
+        const double hDist = std::hypot(dx, dz);
+        const double desiredYaw = hDist > 1.0e-6 ? std::atan2(dx, dz) : static_cast<double>(agent.yaw);
+        const double nextYaw = dw::turnTowardsYawD(static_cast<double>(agent.yaw), desiredYaw,
+                                                   dw::sanitizeNonNegativeD(turnRate) * dt);
+        agent.yaw = dw::narrowYawF(nextYaw);
+
+        const double yawErr = std::abs(dw::wrapYawD(desiredYaw - nextYaw));
+        const double align = (yawErr >= dw::kHalfPi) ? 0.0 : (yawErr > 1.0e-4 ? std::cos(yawErr) : 1.0);
+        double dist = speed * dt * align;
+        if (clampToTarget && dist > hDist) dist = hDist;
+        return dw::advanceOnGround(agent, nextYaw, dist, true, sampler, species, mission,
+                                   cosMaxSlope, tanMaxSlope, maxWaterDepth);
+    };
+
+    switch (agent.behavior) {
+        case WildlifeBehaviorState::Idle: {
+            if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
+                dw::tryEscalateThreat(agent, species, mission, true);
+            } else if (awarenessD >= thresh.alert) {
+                dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+            } else {
+                if (agent.stateDurationSeconds <= 0.0f && dw::sanitizeNonNegativeD(species.idleMaxSeconds) > 0.0) {
+                    agent.stateDurationSeconds = dw::safeNarrowF(
+                        dw::sampleRangeD(agent.rngState, species.idleMinSeconds, species.idleMaxSeconds));
+                }
+                if (agent.stateElapsedSeconds >= agent.stateDurationSeconds) {
+                    if (dw::tryPickWanderWaypoint(agent, species, mission, sampler,
+                                                  cosMaxSlope, tanMaxSlope, maxWaterDepth)) {
+                        dw::enterState(agent, WildlifeBehaviorState::Wander,
+                                       dw::sampleRangeD(agent.rngState, species.wanderMinSeconds,
+                                                        species.wanderMaxSeconds));
+                    } else {
+                        dw::enterIdle(agent, species);
+                    }
+                }
+            }
+            break;
+        }
+
+        case WildlifeBehaviorState::Wander: {
+            if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
+                dw::tryEscalateThreat(agent, species, mission, true);
+            } else if (awarenessD >= thresh.alert) {
+                dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+            } else {
+                const dw::MoveAttemptResult mv = steerAndMove(
+                    agent.waypoint, dw::sanitizeNonNegativeD(species.wanderSpeed) * speedScale,
+                    species.wanderTurnRate, false, true);
+                result.moved = mv.moved;
+                result.blocked = mv.blocked;
+                result.steeredAroundObstacle = mv.steered;
+                result.rejectReason = mv.rejectReason;
+                result.horizontalDistance = dw::safeNarrowF(mv.movedDist);
+
+                const bool expired = (agent.stateDurationSeconds > 0.0f &&
+                                      agent.stateElapsedSeconds >= agent.stateDurationSeconds);
+                if (dw::horizDistD(agent.position, agent.waypoint) <= arrivalRadius || expired || mv.blocked) {
+                    dw::enterIdle(agent, species);
+                }
+            }
+            break;
+        }
+
+        case WildlifeBehaviorState::Alert: {
+            if (agent.hasLastStimulus) {
+                const double dx = static_cast<double>(agent.lastStimulusPosition.x) -
+                                  static_cast<double>(agent.position.x);
+                const double dz = static_cast<double>(agent.lastStimulusPosition.z) -
+                                  static_cast<double>(agent.position.z);
+                if (dx * dx + dz * dz > dw::kMinDirSq) {
+                    agent.yaw = dw::narrowYawF(dw::turnTowardsYawD(
+                        static_cast<double>(agent.yaw), std::atan2(dx, dz),
+                        dw::sanitizeNonNegativeD(species.alertTurnRate) * dt));
+                }
+            }
+            if (awarenessD >= thresh.threat && agent.hasLastStimulus) {
+                dw::tryEscalateThreat(agent, species, mission, false);
+            } else if (awarenessD < thresh.calm &&
+                       agent.stateElapsedSeconds >=
+                           dw::safeNarrowF(dw::sanitizeNonNegativeD(species.alertMinDurationSeconds))) {
+                dw::enterIdle(agent, species);
+            }
+            break;
+        }
+
+        case WildlifeBehaviorState::Flee: {
+            const Point threatPos = agent.hasLastStimulus ? agent.lastStimulusPosition : agent.homePosition;
+            const dw::MoveAttemptResult mv = steerAndMove(
+                threatPos, dw::sanitizeNonNegativeD(species.fleeSpeed) * speedScale,
+                species.fleeTurnRate, true, false);
+            result.moved = mv.moved;
+            result.blocked = mv.blocked;
+            result.steeredAroundObstacle = mv.steered;
+            result.rejectReason = mv.rejectReason;
+            result.horizontalDistance = dw::safeNarrowF(mv.movedDist);
+
+            const double elapsed = static_cast<double>(agent.stateElapsedSeconds);
+            const double fleeMax = dw::sanitizeNonNegativeD(species.fleeMaxDurationSeconds);
+            const bool safeAndDone =
+                (elapsed >= dw::sanitizeNonNegativeD(species.fleeMinDurationSeconds)) &&
+                (dw::horizDistD(agent.position, threatPos) >= dw::sanitizeNonNegativeD(species.fleeSafeDistance) ||
+                 awarenessD < thresh.calm);
+            if (safeAndDone || (fleeMax > 0.0 && elapsed >= fleeMax)) {
+                agent.fleeCooldownSeconds = dw::safeNarrowF(
+                    dw::sanitizeNonNegativeD(species.fleeCooldownSeconds) * policy.cooldownScale);
+                if (awarenessD >= thresh.alert) dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+                else dw::enterIdle(agent, species);
+            }
+            break;
+        }
+
+        case WildlifeBehaviorState::Charge: {
+            if (policy.canFlee && dw::agentHealthFraction(agent) <= policy.lowHealthFleeFraction) {
+                dw::enterState(agent, WildlifeBehaviorState::Flee,
+                               dw::sanitizeNonNegativeD(species.fleeMaxDurationSeconds));
+                break;
+            }
+            const Point targetPos = (perceivedAny && stimulus.present && dw::isFinitePoint(stimulus.position))
+                                        ? stimulus.position
+                                        : agent.lastStimulusPosition;
+            const dw::MoveAttemptResult mv = steerAndMove(
+                targetPos, dw::sanitizeNonNegativeD(species.chargeSpeed) * speedScale,
+                species.chargeTurnRate, false, false);
+            result.moved = mv.moved;
+            result.blocked = mv.blocked;
+            result.steeredAroundObstacle = mv.steered;
+            result.rejectReason = mv.rejectReason;
+            result.horizontalDistance = dw::safeNarrowF(mv.movedDist);
+
+            const double distPlayer = (stimulus.present && dw::isFinitePoint(stimulus.position))
+                                          ? dw::horizDistD(agent.position, stimulus.position)
+                                          : (std::numeric_limits<double>::infinity)();
+            const double maxDur = dw::sanitizeNonNegativeD(species.chargeMaxDurationSeconds);
+            const double leash = dw::sanitizeNonNegativeD(species.chargeLeashDistance);
+            const bool hitPlayer = stimulus.present && (distPlayer <= dw::sanitizeNonNegativeD(species.chargeContactRadius));
+            const bool timedOut = maxDur > 0.0 && static_cast<double>(agent.stateElapsedSeconds) >= maxDur;
+            const bool leashExceeded = leash > 0.0 && dw::horizDistD(agent.position, agent.chargeOrigin) >= leash;
+            const bool reachedStale = !perceivedAny && dw::horizDistD(agent.position, targetPos) <= arrivalRadius;
+
+            if (hitPlayer) result.chargeContact = true;
+            if (hitPlayer || timedOut || leashExceeded || reachedStale || mv.blocked) {
+                agent.chargeCooldownSeconds = dw::safeNarrowF(
+                    dw::sanitizeNonNegativeD(species.chargeCooldownSeconds) * policy.cooldownScale);
+                if (awarenessD >= thresh.alert || hitPlayer) dw::enterState(agent, WildlifeBehaviorState::Alert, 0.0);
+                else dw::enterIdle(agent, species);
+            }
+            break;
+        }
+
+        case WildlifeBehaviorState::Asleep:
+        case WildlifeBehaviorState::Defeated:
+            break;
+    }
+
+    // 5. Realized velocity for swept shot_trace.hpp queries.
+    if (dt > 0.0 && result.moved) {
+        agent.velocity = Point{
+            dw::safeNarrowF((static_cast<double>(agent.position.x) - static_cast<double>(startPos.x)) / dt),
+            dw::safeNarrowF((static_cast<double>(agent.position.y) - static_cast<double>(startPos.y)) / dt),
+            dw::safeNarrowF((static_cast<double>(agent.position.z) - static_cast<double>(startPos.z)) / dt),
+        };
+    } else {
+        agent.velocity = Point{0.0f, 0.0f, 0.0f};
+    }
+
+    result.newBehavior = agent.behavior;
+    result.stateChanged = (result.newBehavior != result.previousBehavior);
+    return result;
+}
+
+template <typename Sampler, typename SightChecker = WildlifeAlwaysClearSight>
+inline std::vector<WildlifeStepResult> stepWildlifeAgents(
+    std::vector<WildlifeAgent>& agents, const WildlifeSpeciesTuning& species,
+    const WildlifePlayerStimulus& stimulus, float dtSeconds, const WildlifeMissionTuning& mission,
+    const Sampler& sampler, const SightChecker& sightChecker = SightChecker{}) {
+    std::vector<WildlifeStepResult> results;
+    results.reserve(agents.size());
+    for (WildlifeAgent& agent : agents) {
+        results.push_back(stepWildlifeAgent(agent, stimulus, dtSeconds, species, mission, sampler, sightChecker));
+    }
+    return results;
+}
+
+template <typename Sampler, typename SightChecker = WildlifeAlwaysClearSight>
+inline std::vector<WildlifeStepResult> stepWildlifeAgents(
+    std::vector<WildlifeAgent>& agents, const std::vector<WildlifeSpeciesTuning>& speciesPerAgent,
+    const WildlifePlayerStimulus& stimulus, float dtSeconds, const WildlifeMissionTuning& mission,
+    const Sampler& sampler, const SightChecker& sightChecker = SightChecker{}) {
+    if (agents.size() != speciesPerAgent.size()) return {};
+    std::vector<WildlifeStepResult> results;
+    results.reserve(agents.size());
+    for (std::size_t i = 0u; i < agents.size(); ++i) {
+        results.push_back(stepWildlifeAgent(
+            agents[i], stimulus, dtSeconds, speciesPerAgent[i], mission, sampler, sightChecker));
+    }
+    return results;
+}
+
+namespace detail {
+namespace wildlife {
+
+template <typename SpeciesLookup, typename TraceFn>
+inline WildlifeShotResolution resolveShotImpl(const ShotQuery& query, const ShotPayload& payload,
+                                              WildlifeAgent* agents, std::size_t count,
+                                              const SpeciesLookup& speciesAt,
+                                              const WildlifeMissionTuning& mission,
+                                              bool includeDefeated, TraceFn&& traceFn) {
+    WildlifeShotResolution out{};
+    if (agents == nullptr && count > 0u) {
+        out.trace.status = ShotTraceStatus::InvalidParameters;
+        return out;
+    }
+    std::vector<ShotActorTarget> targets;
+    targets.reserve(count);
+    for (std::size_t i = 0u; i < count; ++i) {
+        targets.push_back(makeWildlifeShotTarget(agents[i], speciesAt(i), includeDefeated));
+    }
+    out.trace = traceFn(query, targets);
+    if (out.trace.status == ShotTraceStatus::Ok &&
+        out.trace.hitKind == ShotHitKind::Actor &&
+        out.trace.hitActorIndex < count) {
+        const std::size_t idx = out.trace.hitActorIndex;
+        out.impact = applyWildlifeShot(agents[idx], payload, speciesAt(idx), mission, query.origin, true);
+    }
+    return out;
+}
+
+} // namespace wildlife
+} // namespace detail
+
+inline WildlifeShotResolution resolveWildlifeShot(
+    const ShotQuery& query, const ShotPayload& payload, WildlifeAgent* agents, std::size_t count,
+    const WildlifeSpeciesTuning& species, const WildlifeMissionTuning& mission = WildlifeMissionTuning{},
+    bool includeDefeated = false) {
+    return detail::wildlife::resolveShotImpl(
+        query, payload, agents, count,
+        [&](std::size_t) -> const WildlifeSpeciesTuning& { return species; },
+        mission, includeDefeated,
+        [](const ShotQuery& q, const std::vector<ShotActorTarget>& t) { return traceShot(q, t); });
+}
+
+inline WildlifeShotResolution resolveWildlifeShot(
+    const ShotQuery& query, const ShotPayload& payload, std::vector<WildlifeAgent>& agents,
+    const WildlifeSpeciesTuning& species, const WildlifeMissionTuning& mission = WildlifeMissionTuning{},
+    bool includeDefeated = false) {
+    return resolveWildlifeShot(query, payload, agents.empty() ? nullptr : agents.data(), agents.size(),
+                               species, mission, includeDefeated);
+}
+
+inline WildlifeShotResolution resolveWildlifeShot(
+    const ShotQuery& query, const ShotPayload& payload, std::vector<WildlifeAgent>& agents,
+    const std::vector<WildlifeSpeciesTuning>& speciesPerAgent,
+    const WildlifeMissionTuning& mission = WildlifeMissionTuning{}, bool includeDefeated = false) {
+    if (agents.size() != speciesPerAgent.size()) {
+        WildlifeShotResolution invalid{};
+        invalid.trace.status = ShotTraceStatus::InvalidParameters;
+        return invalid;
+    }
+    return detail::wildlife::resolveShotImpl(
+        query, payload, agents.empty() ? nullptr : agents.data(), agents.size(),
+        [&](std::size_t i) -> const WildlifeSpeciesTuning& { return speciesPerAgent[i]; },
+        mission, includeDefeated,
+        [](const ShotQuery& q, const std::vector<ShotActorTarget>& t) { return traceShot(q, t); });
+}
+
+template <typename WorldOccluder>
+inline WildlifeShotResolution resolveWildlifeShotWithWorld(
+    const ShotQuery& query, const ShotPayload& payload, std::vector<WildlifeAgent>& agents,
+    const WildlifeSpeciesTuning& species, WorldOccluder&& worldOccluder,
+    const WildlifeMissionTuning& mission = WildlifeMissionTuning{}, bool includeDefeated = false) {
+    return detail::wildlife::resolveShotImpl(
+        query, payload, agents.empty() ? nullptr : agents.data(), agents.size(),
+        [&](std::size_t) -> const WildlifeSpeciesTuning& { return species; },
+        mission, includeDefeated,
+        [&](const ShotQuery& q, const std::vector<ShotActorTarget>& t) {
+            return traceShotWithWorld(q, t, static_cast<WorldOccluder&&>(worldOccluder));
+        });
+}
+
+template <typename WorldOccluder>
+inline WildlifeShotResolution resolveWildlifeShotWithWorld(
+    const ShotQuery& query, const ShotPayload& payload, std::vector<WildlifeAgent>& agents,
+    const std::vector<WildlifeSpeciesTuning>& speciesPerAgent, WorldOccluder&& worldOccluder,
+    const WildlifeMissionTuning& mission = WildlifeMissionTuning{}, bool includeDefeated = false) {
+    if (agents.size() != speciesPerAgent.size()) {
+        WildlifeShotResolution invalid{};
+        invalid.trace.status = ShotTraceStatus::InvalidParameters;
+        return invalid;
+    }
+    return detail::wildlife::resolveShotImpl(
+        query, payload, agents.empty() ? nullptr : agents.data(), agents.size(),
+        [&](std::size_t i) -> const WildlifeSpeciesTuning& { return speciesPerAgent[i]; },
+        mission, includeDefeated,
+        [&](const ShotQuery& q, const std::vector<ShotActorTarget>& t) {
+            return traceShotWithWorld(q, t, static_cast<WorldOccluder&&>(worldOccluder));
+        });
+}
+
+} // namespace pp
