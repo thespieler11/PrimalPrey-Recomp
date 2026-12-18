@@ -931,6 +931,26 @@ struct DinosaurSpec {
     DinosaurStatRange weight{};
     DinosaurStatRange hitPoints{};
     DinosaurStatRange tranqPoints{};         // Full 8-slot TranqPoints stat string from Dinosaurs.sss
+    DinosaurStatRange stunDelayTimeMs{};     // Full 8-slot StunDelayTime stat string (ms) from Dinosaurs.sss
+    DinosaurStatRange attackDamage{};        // Full 8-slot AttackDamage stat string from Dinosaurs.sss
+    DinosaurStatRange minHearingRange{};     // Full 8-slot MinHearingRange stat string from Dinosaurs.sss
+    DinosaurStatRange maxHearingRange{};     // Full 8-slot MaxHearingRange stat string from Dinosaurs.sss
+    DinosaurStatRange minSightRange{};       // Full 8-slot MinSightRange stat string from Dinosaurs.sss
+    DinosaurStatRange maxSightRange{};       // Full 8-slot MaxSightRange stat string from Dinosaurs.sss
+    DinosaurStatRange minScentRange{};       // Full 8-slot MinScentRange stat string from Dinosaurs.sss
+    DinosaurStatRange maxScentRange{};       // Full 8-slot MaxScentRange stat string from Dinosaurs.sss
+    float walkSpeed = 0.0f;                  // WalkSpeed from Dinosaurs.sss
+    bool hasWalkSpeed = false;
+    float runSpeed = 0.0f;                   // RunSpeed from Dinosaurs.sss
+    bool hasRunSpeed = false;
+    float walkTurnRateDeg = 0.0f;            // WalkTurnRate (deg/s) from Dinosaurs.sss
+    bool hasWalkTurnRate = false;
+    float runTurnRateDeg = 0.0f;             // RunTurnRate (deg/s) from Dinosaurs.sss
+    bool hasRunTurnRate = false;
+    float attackTurnRateDeg = 0.0f;          // AttackTurnRate (deg/s) from Dinosaurs.sss
+    bool hasAttackTurnRate = false;
+    float damageRange = 0.0f;                // DamageRange (meters) from Dinosaurs.sss
+    bool hasDamageRange = false;
     std::array<std::string, 3> skinGroups{};   // SkinGroup00..02 (note: base Dinosaur typo SkinGroup03 is ignored)
     std::array<std::string, 3> femaleSkins{};  // FemaleSkin00..02
     std::array<std::string, 3> corpseSkins{};  // CorpseSkin00..02
@@ -1095,6 +1115,66 @@ inline DinosaurScript parseDinosaurScript(const sss::Document& doc) {
         }
         if (const auto it = obj.fieldsLower.find("tranqpoints"); it != obj.fieldsLower.end()) {
             spec.tranqPoints = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("stundelaytime"); it != obj.fieldsLower.end()) {
+            spec.stunDelayTimeMs = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("attackdamage"); it != obj.fieldsLower.end()) {
+            spec.attackDamage = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("minhearingrange"); it != obj.fieldsLower.end()) {
+            spec.minHearingRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("maxhearingrange"); it != obj.fieldsLower.end()) {
+            spec.maxHearingRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("minsightrange"); it != obj.fieldsLower.end()) {
+            spec.minSightRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("maxsightrange"); it != obj.fieldsLower.end()) {
+            spec.maxSightRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("minscentrange"); it != obj.fieldsLower.end()) {
+            spec.minScentRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("maxscentrange"); it != obj.fieldsLower.end()) {
+            spec.maxScentRange = parseDinosaurStatRange(detail::hunt::sssValueToString(it->second));
+        }
+        if (const auto it = obj.fieldsLower.find("walkspeed"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.walkSpeed = static_cast<float>(*v);
+                spec.hasWalkSpeed = true;
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("runspeed"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.runSpeed = static_cast<float>(*v);
+                spec.hasRunSpeed = true;
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("walkturnrate"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.walkTurnRateDeg = static_cast<float>(*v);
+                spec.hasWalkTurnRate = true;
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("runturnrate"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.runTurnRateDeg = static_cast<float>(*v);
+                spec.hasRunTurnRate = true;
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("attackturnrate"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.attackTurnRateDeg = static_cast<float>(*v);
+                spec.hasAttackTurnRate = true;
+            }
+        }
+        if (const auto it = obj.fieldsLower.find("damagerange"); it != obj.fieldsLower.end()) {
+            if (const auto v = detail::hunt::sssValueToDouble(it->second); v.has_value() && std::isfinite(*v)) {
+                spec.damageRange = static_cast<float>(*v);
+                spec.hasDamageRange = true;
+            }
         }
 
         constexpr std::array<const char*, 3> kSkinGroupKeys = {

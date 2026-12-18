@@ -782,6 +782,37 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     t.wanderSpeed = policy.defaultWanderSpeed;
     t.fleeSpeed = policy.preyFleeSpeed;
     t.chargeSpeed = policy.predatorChargeSpeed;
+    if (spec != nullptr) {
+        // Derived from Dinosaurs.sss scalar movement/combat fields (inherited from Dinosaur base).
+        if (spec->hasWalkSpeed && std::isfinite(spec->walkSpeed) && spec->walkSpeed > 0.0f) {
+            t.wanderSpeed = spec->walkSpeed;
+        }
+        if (spec->hasRunSpeed && std::isfinite(spec->runSpeed) && spec->runSpeed > 0.0f) {
+            t.fleeSpeed = spec->runSpeed;
+            t.chargeSpeed = spec->runSpeed;
+        }
+        if (spec->hasWalkTurnRate && std::isfinite(spec->walkTurnRateDeg) && spec->walkTurnRateDeg >= 0.0f) {
+            t.wanderTurnRate = dfr::safeNarrowF(static_cast<double>(spec->walkTurnRateDeg) * dfr::kDegToRad);
+        }
+        if (spec->hasRunTurnRate && std::isfinite(spec->runTurnRateDeg) && spec->runTurnRateDeg >= 0.0f) {
+            t.fleeTurnRate = dfr::safeNarrowF(static_cast<double>(spec->runTurnRateDeg) * dfr::kDegToRad);
+        }
+        if (spec->hasAttackTurnRate && std::isfinite(spec->attackTurnRateDeg) && spec->attackTurnRateDeg >= 0.0f) {
+            t.chargeTurnRate = dfr::safeNarrowF(static_cast<double>(spec->attackTurnRateDeg) * dfr::kDegToRad);
+        }
+        if (spec->hasDamageRange && std::isfinite(spec->damageRange) && spec->damageRange > 0.0f) {
+            t.chargeContactRadius = spec->damageRange;
+        }
+        // Derived from Dinosaurs.sss 8-slot perception ranges (day/night, female/male min:max).
+        if (spec->maxSightRange.valid) {
+            const float interpSight = spec->maxSightRange.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpSight) && interpSight > 0.0f) t.sightRange = interpSight;
+        }
+        if (spec->maxHearingRange.valid) {
+            const float interpHear = spec->maxHearingRange.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpHear) && interpHear > 0.0f) t.hearingRange = interpHear;
+        }
+    }
     t.maxSlopeRadians = policy.maxSlopeRadians;
     t.maxWaterDepth = policy.maxWaterDepth;
 

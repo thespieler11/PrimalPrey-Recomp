@@ -1,5 +1,21 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`Dinosaurs.sss` movement, turn rates, `DamageRange`, perception & combat stat parity)
+- **Replaced placeholders:** `Native/renderer/field_runtime.hpp` `makeDefaultSpeciesTuning` previously used hardcoded `FieldSpeciesTuningPolicy` defaults for `wanderSpeed`, `fleeSpeed`, `chargeSpeed`, and `WildlifeSpeciesTuning` defaults for `wanderTurnRate`, `fleeTurnRate`, `chargeTurnRate`, `chargeContactRadius`, `sightRange`, and `hearingRange`.
+- **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`, inherited via `resolveSssInheritance`):**
+  - `Dinosaur` base (lines `12`–`16`, `25`, `91`, `100`, `110`–`115`): `WalkSpeed 1.5`, `RunSpeed 3.5`, `WalkTurnRate 90`, `RunTurnRate 90`, `AttackTurnRate 90`, `DamageRange 3.0`, `StunDelayTime 05000:10000:...` (ms), `AttackDamage 00200:00300:00300:00400:00500:00750:00600:00800`, `MinHearingRange 70:80:70:80:50:60:50:60`, `MaxHearingRange 80:90:...`, `MinSightRange 70:80:70:80:50:60:50:60`, `MaxSightRange 80:90:...`, `MinScentRange 430:450:...`, `MaxScentRange 440:460:...`.
+  - `Gastonia` (lines `350`–`353`): `WalkSpeed 0.5`, `RunSpeed 5.0`, `WalkTurnRate 90`, `RunTurnRate 90`.
+  - `Styracosaurus` (lines `418`–`422`, `458`): `WalkSpeed 1.45`, `RunSpeed 5.0`, `WalkTurnRate 90`, `RunTurnRate 90`, `AttackTurnRate 30`, `AttackDamage 150:250:200:300:250:350:300:400`.
+  - `Triceratops` (lines `488`–`493`, `531`): `WalkSpeed 2.45`, `RunSpeed 10.0`, `WalkTurnRate 45`, `RunTurnRate 45`, `AttackTurnRate 0`, `DamageRange 5.0`, `AttackDamage 600:1000:700:1100:800:1300:900:1400`.
+  - `Iguanodon` (lines `560`–`563`): `WalkSpeed 3.0`, `RunSpeed 10.0`, `WalkTurnRate 90`, `RunTurnRate 90`.
+  - `Lambeosaurus` (lines `613`–`616`): `WalkSpeed 3.0`, `RunSpeed 10.0`, `WalkTurnRate 90`, `RunTurnRate 90`.
+  - `Quetzalcoatlus` (lines `669`–`672`, `680`, `719`): `WalkSpeed 15.0`, `RunSpeed 20.0`, `WalkTurnRate 30`, `RunTurnRate 30`, `DamageRange 5.0`, `AttackDamage 150:200:200:250:200:250:250:300`.
+  - `Utahraptor` (lines `738`–`741`, `744`, `779`): `WalkSpeed 1.0`, `RunSpeed 17.0`, `WalkTurnRate 90`, `RunTurnRate 90`, `AttackTurnRate 0`, `AttackDamage 500:700:500:700:600:800:700:900`.
+  - `Troodon` (lines `806`–`810`, `820`, `853`): `WalkSpeed 1.0`, `RunSpeed 15.0`, `WalkTurnRate 90`, `RunTurnRate 90`, `AttackTurnRate 45`, `DamageRange 2.4`, `AttackDamage 100:230:150:300:230:375:300:460`.
+  - `TRex` (lines `884`–`888`, `901`, `932`, `938`–`941`): `WalkSpeed 3.0`, `RunSpeed 16.0`, `WalkTurnRate 80`, `RunTurnRate 90`, `AttackTurnRate 40`, `DamageRange 4.5`, `AttackDamage 700:1000:800:1100:1000:1200:1100:1300`, `MinHearingRange 80:90:80:90:60:70:60:70`, `MaxHearingRange 90:100:...`, `MinSightRange 80:90:80:90:60:70:60:70`, `MaxSightRange 90:100:...`.
+- **Code changes:** `Native/core/hunt.hpp` (`DinosaurSpec` parses `WalkSpeed`, `RunSpeed`, `WalkTurnRate`, `RunTurnRate`, `AttackTurnRate`, `DamageRange`, `StunDelayTime`, `AttackDamage`, `Min/MaxHearingRange`, `Min/MaxSightRange`, `Min/MaxScentRange` with explicit `has*` flags so `AttackTurnRate 0` is preserved), `Native/renderer/field_runtime.hpp` (`makeDefaultSpeciesTuning` wires speeds, deg/s→rad/s turn rates, `DamageRange`→`chargeContactRadius`, and interpolated `MaxSightRange`/`MaxHearingRange`), `Native/tests/field_runtime_tests.cpp` (synthetic regression check for `Utahraptor` and `TRex`).
+- **Still pending:** delayed tranq buildup (`StunDelayTime`), wiring `AttackDamage` into player charge contact damage, `Min/MaxScentRange` + wind direction, AI emotion/reaction FSM (`AngerReaction`/`WaryReaction`/`HungerReaction`), and `PrimalPrey.exe` player physics/camera & `Projectiles.sss` ballistics parity.
+
 ## 2026-12-18 (`TranqPoints` data parity — direct Helium smoke turn)
 - **Replaced placeholder:** `Native/renderer/field_runtime.hpp` `makeDefaultSpeciesTuning` previously set `t.sleepThreshold = t.maxHealth` instead of reading `Dinosaurs.sss` `TranqPoints`.
 - **Source (`H:\PP-scratch\native\verify-1215\corpus\scripts\Dinosaurs.sss`, key `TranqPoints`, 8-slot `DyFMn:DyFMx:DyMMn:DyMMx:NtFMn:NtFMx:NtMMn:NtMMx`):**

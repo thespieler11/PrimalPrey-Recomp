@@ -803,6 +803,88 @@ OBJECT NoTranq:Dinosaur
         FR_REQUIRE_NEAR(tFb.sleepThreshold, 600.0, 1e-4);
     }
 
+    // Verify Dinosaurs.sss movement, turn rates, DamageRange, StunDelayTime, AttackDamage,
+    // and perception ranges parse with inheritance and populate WildlifeSpeciesTuning.
+    {
+        const pp::DinosaurScript moveScript = pp::parseDinosaurScript(R"(OBJECT Dinosaur
+{
+    set WalkSpeed 1.5
+    set RunSpeed 3.5
+    set WalkTurnRate 90
+    set RunTurnRate 90
+    set AttackTurnRate 90
+    set DamageRange 3.0
+    set StunDelayTime "05000:10000:05000:10000:05000:10000:05000:10000"
+    set AttackDamage "00200:00300:00300:00400:00500:00750:00600:00800"
+    set MinHearingRange "00070:00080:00070:00080:00050:00060:00050:00060"
+    set MaxHearingRange "00080:00090:00080:00090:00080:00090:00080:00090"
+    set MinSightRange "00070:00080:00070:00080:00050:00060:00050:00060"
+    set MaxSightRange "00080:00090:00080:00090:00080:00090:00080:00090"
+    set MinScentRange "00430:00450:00430:00450:00430:00450:00430:00450"
+    set MaxScentRange "00440:00460:00440:00460:00440:00460:00440:00460"
+}
+OBJECT Utahraptor:Dinosaur
+{
+    set Carnivore true
+    set WalkSpeed 1.0
+    set RunSpeed 17.0
+    set AttackTurnRate 0
+}
+OBJECT TRex:Dinosaur
+{
+    set Carnivore true
+    set WalkSpeed 3.0
+    set RunSpeed 16.0
+    set WalkTurnRate 80
+    set RunTurnRate 90
+    set AttackTurnRate 40
+    set DamageRange 4.5
+    set MaxHearingRange "00090:00100:00090:00100:00090:00100:00090:00100"
+    set MaxSightRange "00090:00100:00090:00100:00090:00100:00090:00100"
+}
+)");
+        constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+        const pp::DinosaurSpec* uta = moveScript.findSpecies(pp::DinosaurSpecies::Utahraptor);
+        const pp::DinosaurSpec* rex = moveScript.findSpecies(pp::DinosaurSpecies::TRex);
+        FR_REQUIRE(uta != nullptr && rex != nullptr);
+        FR_REQUIRE(uta->hasWalkSpeed && uta->hasRunSpeed && uta->hasWalkTurnRate &&
+                   uta->hasRunTurnRate && uta->hasAttackTurnRate && uta->hasDamageRange);
+        FR_REQUIRE(uta->stunDelayTimeMs.valid && uta->attackDamage.valid &&
+                   uta->minHearingRange.valid && uta->maxHearingRange.valid &&
+                   uta->minSightRange.valid && uta->maxSightRange.valid &&
+                   uta->minScentRange.valid && uta->maxScentRange.valid);
+        FR_REQUIRE_NEAR(uta->attackTurnRateDeg, 0.0, 1e-6);
+
+        pp::HuntDinosaurSpawn s{};
+        s.species = pp::DinosaurSpecies::Utahraptor;
+        s.sex = pp::DinosaurSex::Female;
+        s.randFactor = 0.0f;
+        const pp::WildlifeSpeciesTuning tUta = pp::makeDefaultSpeciesTuning(s, uta, nullptr, 12);
+        FR_REQUIRE_NEAR(tUta.wanderSpeed, 1.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.fleeSpeed, 17.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.chargeSpeed, 17.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.wanderTurnRate, 90.0 * kDegToRad, 1e-4);
+        FR_REQUIRE_NEAR(tUta.fleeTurnRate, 90.0 * kDegToRad, 1e-4);
+        FR_REQUIRE_NEAR(tUta.chargeTurnRate, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(tUta.chargeContactRadius, 3.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.sightRange, 80.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.hearingRange, 80.0, 1e-4);
+
+        s.species = pp::DinosaurSpecies::TRex;
+        s.sex = pp::DinosaurSex::Male;
+        s.randFactor = 1.0f;
+        const pp::WildlifeSpeciesTuning tRex = pp::makeDefaultSpeciesTuning(s, rex, nullptr, 12);
+        FR_REQUIRE_NEAR(tRex.wanderSpeed, 3.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.fleeSpeed, 16.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.chargeSpeed, 16.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.wanderTurnRate, 80.0 * kDegToRad, 1e-4);
+        FR_REQUIRE_NEAR(tRex.fleeTurnRate, 90.0 * kDegToRad, 1e-4);
+        FR_REQUIRE_NEAR(tRex.chargeTurnRate, 40.0 * kDegToRad, 1e-4);
+        FR_REQUIRE_NEAR(tRex.chargeContactRadius, 4.5, 1e-4);
+        FR_REQUIRE_NEAR(tRex.sightRange, 100.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.hearingRange, 100.0, 1e-4);
+    }
+
     const pp::HuntSpawnResult tranqHunt =
         pp::spawnHuntDinosaurs(missions, dinos, map, "MissionSynthTranq", 0x24681357u);
     const auto tranqSum = verifyFieldRuntimeMission(
