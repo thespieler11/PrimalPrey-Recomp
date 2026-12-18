@@ -2,6 +2,7 @@
 
 #include "app/shell_session_driver.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -233,6 +234,68 @@ struct ShellAudioCueTracker {
             std::move(detail),
         };
     }
+
+    // Optional bounded cue history buffer for deterministic test/debug diagnostics.
+    // Set maxHistory > 0 (via setMaxHistory) to automatically record collected cues.
+    void setMaxHistory(std::size_t maxEntries) noexcept {
+        maxHistory_ = maxEntries;
+        trimHistory();
+    }
+
+    std::size_t maxHistory() const noexcept { return maxHistory_; }
+    const std::vector<ShellAudioCueEvent>& history() const noexcept { return history_; }
+    void clearHistory() noexcept { history_.clear(); }
+
+    void recordHistory(const std::vector<ShellAudioCueEvent>& events) {
+        if (maxHistory_ == 0 || events.empty()) {
+            return;
+        }
+        for (const auto& ev : events) {
+            history_.push_back(ev);
+        }
+        trimHistory();
+    }
+
+    std::vector<ShellAudioCueEvent> collectAndRecord(const ShellSessionDriver& driver,
+                                                     const ShellSessionStepReport& step) {
+        std::vector<ShellAudioCueEvent> events = collect(driver, step);
+        recordHistory(events);
+        return events;
+    }
+
+private:
+    void trimHistory() noexcept {
+        if (maxHistory_ == 0) {
+            history_.clear();
+            return;
+        }
+        if (history_.size() > maxHistory_) {
+            const std::size_t drop = history_.size() - maxHistory_;
+            history_.erase(history_.begin(), history_.begin() + static_cast<std::ptrdiff_t>(drop));
+        }
+    }
+
+    std::size_t maxHistory_ = 0;
+    std::vector<ShellAudioCueEvent> history_{};
 };
+
+// Formats a sequence of audio cue events into a compact single-line string
+// (e.g. "MenuConfirm(start_hunt) -> StateEnterLoading -> LoadCompleted").
+inline std::string formatShellAudioCueHistory(const std::vector<ShellAudioCueEvent>& events,
+                                              bool includeDetail = true) {
+    std::string out;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        if (i > 0) {
+            out += " -> ";
+        }
+        out += shellAudioCueName(events[i].id);
+        if (includeDetail && !events[i].detail.empty()) {
+            out.push_back('(');
+            out += events[i].detail;
+            out.push_back(')');
+        }
+    }
+    return out;
+}
 
 } // namespace pp::app

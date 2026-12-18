@@ -3208,6 +3208,132 @@ void testMenuRestartHuntAndOverlaySummary() {
     CHECK(driver.loader().isActive());
 }
 
+void testHostSnapshotPauseQuickSettingsAndCueHistory() {
+    using namespace pp::app;
+    auto noop = [](double, const FrameInputSnapshot&) {};
+
+    // 1. AppShellWin32Host overlay summary & combined startup+overlay status snapshot.
+    AppShellWin32Host host;
+    const std::string preStartupSnap = host.formatFrameStatusSnapshot();
+    CHECK(preStartupSnap.find("MainMenu") != std::string::npos);
+    CHECK(preStartupSnap.find(" || ") == std::string::npos);
+
+    const char* argv[] = {
+        "app_shell",
+        "--preset", "high_refresh_competitive",
+        "--width", "1920",
+        "--height", "1080",
+        "--fov", "82",
+        "--fps-cap", "240"
+    };
+    const ShellHostStartupResult startup = host.startup(11, argv);
+    CHECK(startup.ok);
+    CHECK(!host.startupSummary().empty());
+
+    const std::string postStartupSnap = host.formatFrameStatusSnapshot();
+    CHECK(postStartupSnap.find("preset=high_refresh_competitive") != std::string::npos);
+    CHECK(postStartupSnap.find(" || MainMenu") != std::string::npos);
+    CHECK(postStartupSnap.find(host.formatOverlaySummary()) != std::string::npos);
+
+    // 2. ShellSessionDriver::restartHunt() + PauseSnapshot quick-settings round-trip.
+    ContractCatalogEntry entry{};
+    entry.selection.contractId = "pause_qs_roundtrip";
+    entry.selection.title = "Canyon Stalk";
+    entry.selection.zoneFile = "canyon.z";
+    host.driver().controller().setCatalog({entry});
+
+    const float baseYaw = host.driver().controller().shell().controls().settings().mouseYawDegPerCount;
+    const float baseFov = host.driver().controller().shell().display().verticalFovDegrees;
+    const bool baseInvert = host.driver().controller().shell().controls().settings().invertMouseY;
+
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    CHECK(host.driver().completeLoad());
+    CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+    host.driver().controller().syncAfterExternalTransition();
+
+    // Apply quick-settings deltas directly in PauseMenu.
+    PauseQuickSettingsDelta delta{};
+    delta.mouseSensScaleDelta = 0.25f;
+    delta.fovDegreesDelta = 8.0f;
+    delta.toggleInvertMouseY = true;
+    CHECK(applyPauseQuickSettingsDelta(host.driver().controller().shell(), delta));
+    const auto pausedSnap = buildPauseSnapshot(host.driver().controller().shell(), 12.5);
+    CHECK(std::fabs(pausedSnap.mouseYawDegPerCount - (baseYaw * 1.25f)) < 1e-4f);
+    CHECK(std::fabs(pausedSnap.verticalFovDegrees - (baseFov + 8.0f)) < 1e-3f);
+    CHECK(pausedSnap.invertMouseY == !baseInvert);
+
+    // Dirty working-copy edits reverted via SettingsMenuModel do not persist across restartHunt().
+    host.driver().syncSettingsFromShell();
+    host.driver().settingsModel().setVerticalFovDegrees(baseFov);
+    host.driver().settingsModel().setInvertMouseY(baseInvert);
+    host.driver().settingsModel().setMouseSensitivity(baseYaw, host.driver().controller().shell().controls().settings().mousePitchDegPerCount);
+    CHECK(host.driver().settingsModel().isDirty());
+    host.driver().revertSettings();
+    CHECK(!host.driver().settingsModel().isDirty());
+
+    // Now re-stage baseline values, apply them cleanly, and verify resetToMainMenu() keeps clean baseline.
+    host.driver().settingsModel().setVerticalFovDegrees(baseFov);
+    host.driver().settingsModel().setInvertMouseY(baseInvert);
+    const float basePitch = baseYaw;
+    host.driver().settingsModel().setMouseSensitivity(baseYaw, basePitch);
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(host.driver().applySettings(&host.frameLimiter(), host.hostSession().startup.effectiveFpsCap));
+    CHECK(host.driver().restartHunt("Clean restart"));
+    CHECK(host.driver().controller().shell().router().state() == AppState::Loading);
+    CHECK(!host.driver().settingsModel().isDirty());
+
+    // Also verify dirty edits made after restart do not survive resetToMainMenu().
+    host.driver().settingsModel().setVerticalFovDegrees(baseFov + 15.0f);
+    host.driver().settingsModel().setInvertMouseY(!baseInvert);
+    CHECK(host.driver().settingsModel().isDirty());
+    CHECK(host.driver().resetToMainMenu());
+    CHECK(host.driver().controller().shell().router().state() == AppState::MainMenu);
+    CHECK(!host.driver().settingsModel().isDirty());
+    CHECK(std::fabs(host.driver().controller().shell().display().verticalFovDegrees - baseFov) < 1e-3f);
+    CHECK(host.driver().controller().shell().controls().settings().invertMouseY == baseInvert);
+    CHECK(std::fabs(host.driver().controller().shell().controls().settings().mouseYawDegPerCount - baseYaw) < 1e-4f);
+
+    // 3. ShellAudioCueTracker bounded history & formatShellAudioCueHistory().
+    ShellAudioCueTracker tracker;
+    tracker.setMaxHistory(3);
+    tracker.reset(host.driver());
+    CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+    const auto s1 = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(host.driver(), s1);
+    CHECK(host.driver().activateMenuItemId("start_hunt"));
+    const auto s2 = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(host.driver(), s2);
+    CHECK(host.driver().completeLoad());
+    const auto s3 = host.driver().advanceFrame(1.0 / 60.0, RawFrameInput{}, noop);
+    tracker.collectAndRecord(host.driver(), s3);
+
+    CHECK(tracker.history().size() <= 3);
+    CHECK(!tracker.history().empty());
+    const std::string histWithDetail = formatShellAudioCueHistory(tracker.history(), true);
+    const std::string histNoDetail = formatShellAudioCueHistory(tracker.history(), false);
+    CHECK(!histWithDetail.empty());
+    CHECK(!histNoDetail.empty());
+    CHECK(histNoDetail.find('(') == std::string::npos);
+
+    // Direct formatting check on explicit sequence.
+    const std::vector<ShellAudioCueEvent> seq = {
+        {ShellAudioCueId::MenuConfirm, AppState::ContractBriefing, LoadStage::Idle, "start_hunt"},
+        {ShellAudioCueId::StateEnterLoading, AppState::Loading, LoadStage::ZoneGeometry, "Loading"},
+        {ShellAudioCueId::LoadCompleted, AppState::LiveHunt, LoadStage::Completed, "Load complete"},
+    };
+    CHECK(formatShellAudioCueHistory(seq, true) ==
+          "MenuConfirm(start_hunt) -> StateEnterLoading(Loading) -> LoadCompleted(Load complete)");
+    CHECK(formatShellAudioCueHistory(seq, false) ==
+          "MenuConfirm -> StateEnterLoading -> LoadCompleted");
+
+    tracker.clearHistory();
+    CHECK(tracker.history().empty());
+    tracker.setMaxHistory(0);
+    tracker.recordHistory(seq);
+    CHECK(tracker.history().empty());
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -3240,6 +3366,7 @@ int main(int argc, char** argv) {
             testCliPresetHudWeaponSlotsAndResetToMainMenu();
             testStartupPresetDiagnosticsSlotBarAndRestartHunt();
             testMenuRestartHuntAndOverlaySummary();
+            testHostSnapshotPauseQuickSettingsAndCueHistory();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

@@ -2,6 +2,7 @@
 
 #include "app/frame_limiter.hpp"
 #include "app/shell_host_entry.hpp"
+#include "app/shell_hud_bridge.hpp"
 #include "app/shell_session_driver.hpp"
 #include "app/win32_display.hpp"
 #include "app/win32_window_pump.hpp"
@@ -61,6 +62,28 @@ public:
     const std::string& startupSummary() const noexcept {
         return hostSession_.startup.startupSummary;
     }
+
+    ShellHudViewState buildOverlayViewState(
+        PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
+        return buildShellHudViewState(driver_, promptDevice);
+    }
+
+    std::string formatOverlaySummary(
+        PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
+        return formatShellHudOverlaySummary(buildOverlayViewState(promptDevice));
+    }
+
+    // Emits a single-line host status snapshot combining startupSummary() (when set)
+    // and formatShellHudOverlaySummary(view) for Win32 host logging/reporting.
+    std::string formatFrameStatusSnapshot(
+        PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
+        const std::string overlay = formatOverlaySummary(promptDevice);
+        if (hostSession_.startup.startupSummary.empty()) {
+            return overlay;
+        }
+        return hostSession_.startup.startupSummary + " || " + overlay;
+    }
+
     bool shouldQuit() const noexcept {
         return closeRequested_ || driver_.controller().shell().router().isExiting();
     }
