@@ -6369,6 +6369,134 @@ void testAuthenticUiTooltipsAndLabels() {
                 "tip: Settings back tooltip");
 }
 
+void testRowTooltipsStoreStatsAndLoadLastHunterShortcut() {
+    using namespace pp::ui;
+
+    // 1. ContractSelect row tooltips wired via contractRowTooltip().
+    CareerCatalog catalog;
+    ContractEntry normal;
+    normal.objectName = "Mission11";
+    normal.displayName = "Normal Mission";
+    normal.mapName = "Zone1";
+    normal.requiredBaseEpisode = 1;
+    normal.requiredSubEpisode = 1;
+    ContractEntry rand;
+    rand.objectName = "Random1";
+    rand.displayName = "Random Mission";
+    rand.isRandom = true;
+    rand.requiredBaseEpisode = 1;
+    rand.requiredSubEpisode = 1;
+    ContractEntry trophy;
+    trophy.objectName = "Trophy1";
+    trophy.displayName = "Trophy Mission";
+    trophy.isTrophyHunt = true;
+    trophy.requiredBaseEpisode = 1;
+    trophy.requiredSubEpisode = 1;
+    catalog.contracts = {normal, rand, trophy};
+
+    StoreItem cheapWeapon;
+    cheapWeapon.kind = StoreItem::Kind::Weapon;
+    cheapWeapon.id = "Rifle";
+    cheapWeapon.displayName = "Tranq Rifle";
+    cheapWeapon.price = 100;
+    cheapWeapon.uiRangeBar = 8;
+    cheapWeapon.uiStunBar = 5;
+    cheapWeapon.uiAmmoBar = 6;
+    StoreItem expensiveWeapon;
+    expensiveWeapon.kind = StoreItem::Kind::Weapon;
+    expensiveWeapon.id = "Cannon";
+    expensiveWeapon.displayName = "Dart Cannon";
+    expensiveWeapon.price = 500;
+    expensiveWeapon.baseEpisode = 1;
+    expensiveWeapon.subEpisode = 1;
+    catalog.weapons = {cheapWeapon, expensiveWeapon};
+
+    CareerFlow flow;
+    HunterProfileState profile;
+    profile.name = "Tester";
+    profile.credits = 150;
+    profile.ownedWeapons.insert("Rifle");
+    profile.equippedWeaponId = "Rifle";
+    profile.equippedWeaponIds = {"Rifle"};
+    pp::require(flow.selectProfile(profile).ok, "rowtip: selectProfile");
+
+    const auto contractVm = buildContractSelectView(flow, catalog, false);
+    pp::require(contractVm.findRow("Mission11") != nullptr &&
+                    contractVm.findRow("Mission11")->tooltip == kChooseMissionTip,
+                "rowtip: normal contract tooltip");
+    pp::require(contractVm.findRow("Random1") != nullptr &&
+                    contractVm.findRow("Random1")->tooltip == kRandomMissionTip,
+                "rowtip: random contract tooltip");
+    pp::require(contractVm.findRow("Trophy1") != nullptr &&
+                    contractVm.findRow("Trophy1")->tooltip == kTrophyMissionTip,
+                "rowtip: trophy contract tooltip");
+
+    // 2. LoadoutStore subtitle stats + kNeedMoreMoneyPrompt row tooltip.
+    const auto storeVm = buildLoadoutStoreView(flow, catalog);
+    const auto* rifleRow = storeVm.findRow("Rifle");
+    pp::require(rifleRow != nullptr &&
+                    rifleRow->subtitle == "Weapon (Range: 8 / Stun: 5 / Ammo: 6)",
+                "rowtip: Rifle stats subtitle");
+    pp::require(rifleRow->tooltip.empty(), "rowtip: owned Rifle has no need-money tooltip");
+
+    const auto* cannonRow = storeVm.findRow("Cannon");
+    pp::require(cannonRow != nullptr && cannonRow->locked &&
+                    cannonRow->tooltip == kNeedMoreMoneyPrompt,
+                "rowtip: unaffordable Cannon gets kNeedMoreMoneyPrompt tooltip");
+
+    // Verify stats remain before " [Missing asset]" suffix.
+    StoreAssetReport report;
+    StoreAssetCheck check;
+    check.itemId = "Rifle";
+    check.ssmSource = "missing.ssm";
+    check.ssmName = "rifle";
+    check.hasReference = true;
+    check.sourceFound = false;
+    check.nameFound = false;
+    report.checks.push_back(check);
+    report.referencedItems = 1u;
+    const auto diagVm = buildLoadoutStoreView(flow, catalog, &report);
+    const auto* diagRifle = diagVm.findRow("Rifle");
+    pp::require(diagRifle != nullptr &&
+                    diagRifle->subtitle == "Weapon (Range: 8 / Stun: 5 / Ammo: 6) [Missing asset]",
+                "rowtip: Rifle stats subtitle precedes missing asset suffix");
+
+    // 3. MenuController::dispatchAction("load_last_hunter") on ProfileSelect.
+    ScopedTempDir tmp("load_last_hunter_shortcut");
+    const auto root = pp::profile::SandboxRoot::fromPath(tmp.dir);
+    pp::profile::SandboxProfileStore store(root);
+    MenuController ctrl(store, catalog, nullptr, false);
+    ScreenFlowTrace trace;
+    ctrl.setFlowTrace(&trace);
+
+    pp::require(ctrl.dispatchAction("profiles").ok &&
+                    ctrl.currentScreen() == ScreenId::ProfileSelect,
+                "load_last_hunter: enter ProfileSelect");
+    const auto missingRes = ctrl.dispatchAction("load_last_hunter");
+    pp::require(!missingRes.ok && missingRes.error == "no last hunter saved",
+                "load_last_hunter: missing fails cleanly");
+    pp::require(!trace.empty() &&
+                    trace.entries().back().actionId == "load_last_hunter" &&
+                    !trace.entries().back().ok,
+                "load_last_hunter: missing traced once as failure");
+
+    pp::require(ctrl.createHunter("SavedHunter", true).ok,
+                "load_last_hunter: create SavedHunter");
+    ctrl.flow().clearProfile();
+    pp::require(ctrl.flow().transitionTo(ScreenId::ProfileSelect).ok,
+                "load_last_hunter: back to ProfileSelect");
+    const auto traceBeforeLoad = trace.size();
+    const auto loadRes = ctrl.dispatchAction("load_last_hunter");
+    pp::require(loadRes.ok && ctrl.flow().activeProfile().has_value() &&
+                    ctrl.flow().activeProfile()->name == "SavedHunter",
+                "load_last_hunter: loads saved last_hunter");
+    pp::require(trace.size() == traceBeforeLoad + 1u &&
+                    trace.entries().back().actionId == "load_last_hunter" &&
+                    trace.entries().back().payload == "SavedHunter" &&
+                    trace.entries().back().ok,
+                "load_last_hunter: success traced exactly once");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6435,6 +6563,7 @@ int main(int argc, char** argv) {
         testSaveLastMissionDispatchAction();
         testSelectLastMissionAndStoreUiHelpers();
         testAuthenticUiTooltipsAndLabels();
+        testRowTooltipsStoreStatsAndLoadLastHunterShortcut();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

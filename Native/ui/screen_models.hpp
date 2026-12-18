@@ -53,6 +53,7 @@ struct ScreenRow {
     bool locked = false;
     std::string lockReason;
     std::string previewAssetKey;
+    std::string tooltip;
 };
 
 struct ScreenViewModel {
@@ -358,6 +359,7 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
         row.value = std::to_string(c.rewardCredits) + " Credits";
         row.selected = (selected.has_value() && selected->objectName == c.objectName);
         row.previewAssetKey = missionPreviewAssetKey(c);
+        row.tooltip = std::string(contractRowTooltip(c));
 
         const bool completed = profile.has_value() &&
                                profile->completedMissions.count(c.objectName) > 0;
@@ -434,6 +436,10 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
         row.id = item.id;
         row.title = hasNonWhitespace(item.displayName) ? item.displayName : item.id;
         row.subtitle = (item.kind == StoreItem::Kind::Weapon) ? "Weapon" : "Equipment";
+        const std::string stats = formatStoreItemStats(item);
+        if (!stats.empty()) {
+            row.subtitle += " (" + stats + ")";
+        }
         if (assetReport != nullptr) {
             const StoreAssetCheck* check = assetReport->find(item.id);
             if (check != nullptr && !check->ok()) {
@@ -473,6 +479,7 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
                     row.locked = true;
                     row.lockReason = item.id + " will cost " + std::to_string(item.price) +
                                      " Credits.";
+                    row.tooltip = std::string(kNeedMoreMoneyPrompt);
                 }
             }
         }

@@ -102,25 +102,7 @@ public:
 
     // Load last_hunter from config.cfg inside the sandbox, if present.
     bool loadLastHunter() {
-        const ScreenId cur = flow_.currentScreen();
-        try {
-            auto profile = profile::loadLastHunterProfile(store_);
-            if (!profile.has_value()) {
-                return false;
-            }
-            const std::string name = profile->name;
-            const TransitionResult res = flow_.selectProfile(std::move(*profile));
-            if (!res.ok) {
-                failAndTrace(cur, flow_.currentScreen(), "load_last_hunter", name, res.error);
-                return false;
-            }
-            lastStatus_ = "Loaded hunter " + name;
-            recordTrace(cur, flow_.currentScreen(), "load_last_hunter", name, true, lastStatus_);
-            return true;
-        } catch (const std::exception& ex) {
-            failAndTrace(cur, cur, "load_last_hunter", {}, ex.what());
-            return false;
-        }
+        return loadLastHunterImpl(false).ok;
     }
 
     TransitionResult createHunter(std::string_view hunterName, bool selectAndSave = true) {
@@ -518,6 +500,9 @@ public:
         if (actionId == "select_profile" && cur == ScreenId::ProfileSelect) {
             return selectHunter(payload);
         }
+        if (actionId == "load_last_hunter" && cur == ScreenId::ProfileSelect) {
+            return loadLastHunterImpl(true);
+        }
         if (actionId == "delete" && cur == ScreenId::ProfileSelect) {
             return requestDeleteHunter(payload);
         }
@@ -707,6 +692,29 @@ public:
     }
 
 private:
+    TransitionResult loadLastHunterImpl(bool reportMissing) {
+        const ScreenId cur = flow_.currentScreen();
+        try {
+            auto profile = profile::loadLastHunterProfile(store_);
+            if (!profile.has_value()) {
+                if (reportMissing) {
+                    return failAndTrace(cur, cur, "load_last_hunter", {}, "no last hunter saved");
+                }
+                return TransitionResult::fail("no last hunter saved");
+            }
+            const std::string name = profile->name;
+            const TransitionResult res = flow_.selectProfile(std::move(*profile));
+            if (!res.ok) {
+                return failAndTrace(cur, flow_.currentScreen(), "load_last_hunter", name, res.error);
+            }
+            lastStatus_ = "Loaded hunter " + name;
+            recordTrace(cur, flow_.currentScreen(), "load_last_hunter", name, true, lastStatus_);
+            return TransitionResult::success();
+        } catch (const std::exception& ex) {
+            return failAndTrace(cur, cur, "load_last_hunter", {}, ex.what());
+        }
+    }
+
     TransitionResult failAndTrace(ScreenId from,
                                   ScreenId to,
                                   std::string_view actionId,
