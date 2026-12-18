@@ -1,0 +1,2405 @@
+#define PP_EXTERNAL_IMAGES_CPU_ONLY 1
+#define PP_PLACED_MODELS_CPU_ONLY 1
+
+#include "assets.hpp"
+#include "core/catalog.hpp"
+#include "core/dino_placements.hpp"
+#include "core/hunt.hpp"
+#include "core/sss.hpp"
+#include "core/stex.hpp"
+#include "core/vegetation.hpp"
+#include "core/zone.hpp"
+#include "renderer/placed_models.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+// ---------------------------------------------------------------------------
+// Compile-time API surface checks for core/hunt.hpp & renderer/placed_models.hpp
+// ---------------------------------------------------------------------------
+
+static_assert(pp::kHuntFollowerSpread == 10.0f &&
+                  pp::kHuntMaxTerritorySampleAttempts == 1000u &&
+                  pp::kHuntClampMinX == 60.0f &&
+                  pp::kHuntClampMaxX == 720.0f &&
+                  pp::kHuntClampMinZ == 190.0f &&
+                  pp::kHuntClampMaxZ == 930.0f &&
+                  pp::kHuntFlightHeightThreshold == 0.1f &&
+                  pp::kHuntFlyerFloorOffset == 1.0f &&
+                  pp::kHuntFlyerCeilingSlack == 5.0f &&
+                  pp::kHuntSsmBaseScale == 8.0f &&
+                  pp::kHuntDefaultInitialYawRadians == 0.0f,
+              "hunt.hpp verified constants mismatch");
+
+static_assert(std::is_same_v<decltype(pp::parseMissionScript(std::string_view{})),
+                             pp::MissionScript>,
+              "parseMissionScript return type");
+static_assert(std::is_same_v<decltype(pp::parseDinosaurScript(std::string_view{})),
+                             pp::DinosaurScript>,
+              "parseDinosaurScript return type");
+static_assert(std::is_same_v<decltype(pp::decodeHuntRegions(std::declval<const pp::ZoneMap&>())),
+                             std::vector<pp::HuntRegion>>,
+              "decodeHuntRegions return type");
+static_assert(std::is_same_v<decltype(pp::spawnHuntDinosaurs(
+                                 std::declval<const pp::MissionScript&>(),
+                                 std::declval<const pp::DinosaurScript&>(),
+                                 std::declval<const pp::ZoneMap&>(),
+                                 std::string_view{},
+                                 std::uint32_t{})),
+                             pp::HuntSpawnResult>,
+              "spawnHuntDinosaurs return type");
+static_assert(std::is_same_v<decltype(pp::PlacedModelSpec::groupSkinOverrides),
+                             std::vector<pp::PlacedModelGroupSkinOverride>>,
+              "PlacedModelSpec::groupSkinOverrides type mismatch");
+static_assert(std::is_same_v<decltype(pp::PlacedModelSpec::groupVisibilityOverrides),
+                             std::vector<pp::PlacedModelGroupVisibilityOverride>>,
+              "PlacedModelSpec::groupVisibilityOverrides type mismatch");
+static_assert(std::is_same_v<decltype(pp::findSsmGroupByName(
+                                 std::declval<const pp::Model&>(), std::string_view{})),
+                             std::optional<std::size_t>>,
+              "findSsmGroupByName return type");
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::uint32_t floatBits(float v) noexcept {
+    std::uint32_t bits = 0u;
+    std::memcpy(&bits, &v, sizeof bits);
+    return bits;
+}
+
+bool nearFloat(float a, float b, float tol = 1e-4f) noexcept {
+    return std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= tol;
+}
+
+std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        if (c >= 'A' && c <= 'Z') {
+            out.push_back(static_cast<char>(c - 'A' + 'a'));
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+template <class Fn>
+void expectThrowsRuntime(Fn&& fn, const char* label) {
+    bool threw = false;
+    try {
+        fn();
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    pp::require(threw, label);
+}
+
+std::string readTextFile(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    pp::require(static_cast<bool>(in), "failed to open text file");
+    std::ostringstream oss;
+    oss << in.rdbuf();
+    return oss.str();
+}
+
+void writeBinaryFile(const fs::path& filePath, const std::vector<char>& bytes) {
+    if (filePath.has_parent_path()) {
+        std::error_code ec;
+        fs::create_directories(filePath.parent_path(), ec);
+        pp::require(!ec, "failed to create parent directory for synthetic test file");
+    }
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    pp::require(static_cast<bool>(out), "failed to open synthetic test file for write");
+    if (!bytes.empty()) {
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        pp::require(static_cast<bool>(out), "failed to write synthetic test file bytes");
+    }
+}
+
+class TempDirGuard {
+public:
+    explicit TempDirGuard(std::string_view tag) {
+        const fs::path base = fs::temp_directory_path();
+        const auto stamp = static_cast<std::uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto salt = reinterpret_cast<std::uintptr_t>(this);
+        for (std::uint32_t attempt = 0u; attempt < 1024u; ++attempt) {
+            const std::string name =
+                "pp_hunt_" + std::string(tag) + "_" +
+                std::to_string(stamp) + "_" +
+                std::to_string(salt) + "_" +
+                std::to_string(attempt);
+            const fs::path candidate = base / name;
+            std::error_code ec;
+            if (fs::create_directory(candidate, ec) && !ec) {
+                path_ = candidate;
+                return;
+            }
+        }
+        throw std::runtime_error("failed to create unique temporary test directory");
+    }
+
+    ~TempDirGuard() noexcept {
+        if (!path_.empty()) {
+            std::error_code ec;
+            fs::remove_all(path_, ec);
+        }
+    }
+
+    TempDirGuard(const TempDirGuard&) = delete;
+    TempDirGuard& operator=(const TempDirGuard&) = delete;
+
+    const fs::path& path() const noexcept { return path_; }
+
+private:
+    fs::path path_;
+};
+
+// ---------------------------------------------------------------------------
+// Exact Bitwise Equality Helpers for HuntSpawnResult Determinism Checks
+// ---------------------------------------------------------------------------
+
+bool sameSkinOverrides(const std::vector<pp::HuntSkinOverride>& a,
+                       const std::vector<pp::HuntSkinOverride>& b) noexcept {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0u; i < a.size(); ++i) {
+        if (a[i].groupName != b[i].groupName || a[i].textureKey != b[i].textureKey) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sameHuntSpawnExact(const pp::HuntDinosaurSpawn& a,
+                        const pp::HuntDinosaurSpawn& b) noexcept {
+    return a.actorName == b.actorName &&
+           a.herdIndex == b.herdIndex &&
+           a.memberIndexInHerd == b.memberIndexInHerd &&
+           a.isLeader == b.isLeader &&
+           a.species == b.species &&
+           a.speciesName == b.speciesName &&
+           a.model == b.model &&
+           a.modelResolvedFromCatalog == b.modelResolvedFromCatalog &&
+           a.sex == b.sex &&
+           sameSkinOverrides(a.skinOverrides, b.skinOverrides) &&
+           a.standAnim == b.standAnim &&
+           floatBits(a.scale) == floatBits(b.scale) &&
+           floatBits(a.ssmBaseScale) == floatBits(b.ssmBaseScale) &&
+           floatBits(a.x) == floatBits(b.x) &&
+           floatBits(a.y) == floatBits(b.y) &&
+           floatBits(a.z) == floatBits(b.z) &&
+           floatBits(a.yawRadians) == floatBits(b.yawRadians) &&
+           floatBits(a.groundY) == floatBits(b.groundY) &&
+           a.hasResolvedGround == b.hasResolvedGround &&
+           a.groundSurfaceCode == b.groundSurfaceCode &&
+           floatBits(a.flightHeight) == floatBits(b.flightHeight) &&
+           floatBits(a.randFactor) == floatBits(b.randFactor) &&
+           floatBits(a.interpolatedSize) == floatBits(b.interpolatedSize) &&
+           floatBits(a.interpolatedWeight) == floatBits(b.interpolatedWeight) &&
+           a.sourceRegionIndex == b.sourceRegionIndex &&
+           a.sourceRegionName == b.sourceRegionName &&
+           a.usedMapFallback == b.usedMapFallback &&
+           a.territorySampleExhausted == b.territorySampleExhausted &&
+           a.clampedToWorldBounds == b.clampedToWorldBounds;
+}
+
+bool sameHuntResultExact(const pp::HuntSpawnResult& a,
+                         const pp::HuntSpawnResult& b) noexcept {
+    if (a.missionName != b.missionName ||
+        a.mapName != b.mapName ||
+        a.seed != b.seed ||
+        a.timeOfDayHour != b.timeOfDayHour ||
+        a.timeOfDayMinute != b.timeOfDayMinute ||
+        a.timeOfDaySeconds != b.timeOfDaySeconds ||
+        a.selectedNeedIndex != b.selectedNeedIndex ||
+        a.requestedSpeciesRaw != b.requestedSpeciesRaw ||
+        a.spawnedSpecies != b.spawnedSpecies ||
+        a.herds.size() != b.herds.size() ||
+        a.spawns.size() != b.spawns.size() ||
+        a.rngDraws != b.rngDraws ||
+        a.finalRngState != b.finalRngState ||
+        a.diagnostics != b.diagnostics) {
+        return false;
+    }
+    for (std::size_t i = 0u; i < a.herds.size(); ++i) {
+        const auto& ha = a.herds[i];
+        const auto& hb = b.herds[i];
+        if (ha.herdIndex != hb.herdIndex ||
+            ha.species != hb.species ||
+            ha.speciesName != hb.speciesName ||
+            ha.memberCount != hb.memberCount ||
+            ha.matchingTerritoryCount != hb.matchingTerritoryCount ||
+            ha.winningRegionIndex != hb.winningRegionIndex ||
+            ha.usedMapFallback != hb.usedMapFallback) {
+            return false;
+        }
+    }
+    for (std::size_t i = 0u; i < a.spawns.size(); ++i) {
+        if (!sameHuntSpawnExact(a.spawns[i], b.spawns[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+pp::PlacedModelSpec toPlacedModelSpecFromHuntSpawn(const pp::HuntDinosaurSpawn& spawn) {
+    pp::PlacedModelSpec spec{};
+    spec.model = spawn.model;
+    spec.skin.clear();
+    spec.kind = "dinosaur";
+    spec.x = spawn.x;
+    spec.y = spawn.y;
+    spec.z = spawn.z;
+    spec.yawRadians = spawn.yawRadians;
+    spec.scale = spawn.scale;
+    spec.groupSkinOverrides.reserve(spawn.skinOverrides.size());
+    for (const pp::HuntSkinOverride& ov : spawn.skinOverrides) {
+        spec.groupSkinOverrides.push_back(
+            pp::PlacedModelGroupSkinOverride{ov.groupName, ov.textureKey});
+    }
+    return spec;
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic Binary Fixture Builders (Zone / SSM / STEX / Catalog)
+// ---------------------------------------------------------------------------
+
+struct ByteBuilder {
+    std::vector<char> data;
+
+    void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+    void u16(std::uint16_t v) {
+        u8(static_cast<std::uint8_t>(v & 0xFFu));
+        u8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+    }
+    void u32(std::uint32_t v) {
+        u16(static_cast<std::uint16_t>(v & 0xFFFFu));
+        u16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+    }
+    void patchU32(std::size_t offset, std::uint32_t v) {
+        data.at(offset + 0u) = static_cast<char>(v & 0xFFu);
+        data.at(offset + 1u) = static_cast<char>((v >> 8u) & 0xFFu);
+        data.at(offset + 2u) = static_cast<char>((v >> 16u) & 0xFFu);
+        data.at(offset + 3u) = static_cast<char>((v >> 24u) & 0xFFu);
+    }
+    void f32(float v) { u32(floatBits(v)); }
+    void raw(const char* p, std::size_t n) { data.insert(data.end(), p, p + n); }
+    void raw(const std::vector<char>& v) { data.insert(data.end(), v.begin(), v.end()); }
+    void ascii(std::string_view s) { data.insert(data.end(), s.begin(), s.end()); }
+    void fill(std::size_t n, std::uint8_t val = 0u) {
+        data.insert(data.end(), n, static_cast<char>(val));
+    }
+    void str(std::string_view s) {
+        u16(static_cast<std::uint16_t>(s.size()));
+        ascii(s);
+    }
+    void section(std::uint16_t type, std::uint32_t declared, const std::vector<char>& payload) {
+        u16(type);
+        u32(declared);
+        raw(payload);
+    }
+};
+
+struct SyntheticRegionSpec {
+    std::string name;
+    std::vector<std::pair<std::string, std::string>> pairs;
+    std::vector<pp::ZoneMap::RegionPoint> polygon;
+};
+
+struct SyntheticSurfaceLayer {
+    std::uint8_t code = 0x07u;
+    float y = 0.0f;
+};
+
+std::vector<char> buildSyntheticZone(
+    std::uint32_t gridWidth,
+    std::uint32_t gridHeight,
+    float gridScale,
+    const std::vector<SyntheticRegionSpec>& regions,
+    const std::vector<SyntheticSurfaceLayer>& fullMapLayers) {
+    ByteBuilder b;
+    b.ascii("SMAP");
+    b.u8(2u);
+    b.u8(2u);
+    b.u32(gridWidth);
+    b.u32(gridHeight);
+    b.f32(gridScale);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.f32(0.0f);
+    b.fill(14u);
+    b.u32(0u);
+
+    // Section 5: PlayerStart actor
+    ByteBuilder s5;
+    s5.u32(1u);
+    s5.str("PlayerStart");
+    s5.f32(500.0f);
+    s5.f32(500.0f);
+    s5.f32(20.0f);
+    s5.f32(0.0f);
+    s5.f32(0.0f);
+    s5.f32(0.0f);
+    s5.fill(29u);
+    b.section(5u, static_cast<std::uint32_t>(s5.data.size() - 4u), s5.data);
+
+    // Section 7: empty
+    ByteBuilder zero4;
+    zero4.u32(0u);
+    b.section(7u, 4u, zero4.data);
+
+    // Section 10: regions
+    ByteBuilder s10;
+    s10.u32(static_cast<std::uint32_t>(regions.size()));
+    for (const auto& reg : regions) {
+        s10.str(reg.name);
+        s10.u16(static_cast<std::uint16_t>(reg.pairs.size()));
+        for (const auto& kv : reg.pairs) {
+            s10.u16(static_cast<std::uint16_t>(kv.first.size()));
+            s10.u16(static_cast<std::uint16_t>(kv.second.size()));
+            s10.ascii(kv.first);
+            s10.ascii(kv.second);
+        }
+        s10.u32(1u);
+        s10.u32(0u);
+        s10.u16(static_cast<std::uint16_t>(reg.polygon.size()));
+        for (const auto& pt : reg.polygon) {
+            s10.f32(pt.x);
+            s10.f32(pt.z);
+        }
+    }
+    b.section(10u, static_cast<std::uint32_t>(s10.data.size()), s10.data);
+
+    // Sections 12, 13, 15: empty
+    ByteBuilder s12;
+    s12.u32(0u);
+    s12.u32(0u);
+    b.section(12u, static_cast<std::uint32_t>(s12.data.size()), s12.data);
+    b.section(13u, 4u, zero4.data);
+    ByteBuilder zero2;
+    zero2.u16(0u);
+    b.section(15u, 4u, zero2.data);
+
+    // Section 16: full-map quads for every surface layer
+    const float maxX = static_cast<float>(gridWidth) * gridScale;
+    const float maxZ = static_cast<float>(gridHeight) * gridScale;
+    ByteBuilder s16;
+    s16.u32(static_cast<std::uint32_t>(fullMapLayers.size() * 4u));
+    for (const auto& layer : fullMapLayers) {
+        const std::array<pp::Point, 4> quad{{
+            {0.0f, layer.y, 0.0f},
+            {maxX, layer.y, 0.0f},
+            {maxX, layer.y, maxZ},
+            {0.0f, layer.y, maxZ},
+        }};
+        for (const pp::Point& pt : quad) {
+            s16.f32(pt.x);
+            s16.f32(pt.y);
+            s16.f32(pt.z);
+            s16.fill(12u);
+        }
+    }
+    b.section(16u, static_cast<std::uint32_t>(s16.data.size()), s16.data);
+
+    // Section 18: every cell references all full-map layer triangles
+    const std::uint32_t totalCells = gridWidth * gridHeight;
+    const std::uint32_t faceCount = static_cast<std::uint32_t>(fullMapLayers.size() * 2u);
+    ByteBuilder s18;
+    s18.u32(totalCells);
+    for (std::uint32_t c = 0u; c < totalCells; ++c) {
+        s18.u16(static_cast<std::uint16_t>(faceCount));
+        for (std::uint32_t f = 0u; f < faceCount; ++f) {
+            s18.u32(f);
+        }
+    }
+    b.section(18u, static_cast<std::uint32_t>(s18.data.size()), s18.data);
+
+    // Sections 20, 21, 22: empty
+    const std::vector<char> emptySingle{0};
+    b.section(20u, 1u, emptySingle);
+    b.section(21u, 1u, emptySingle);
+    b.section(22u, 0u, zero4.data);
+
+    // Section 23: two triangles per full-map layer
+    ByteBuilder s23;
+    s23.u32(faceCount);
+    for (std::size_t li = 0u; li < fullMapLayers.size(); ++li) {
+        const std::uint32_t base = static_cast<std::uint32_t>(li * 4u);
+        const std::array<std::array<std::uint32_t, 3>, 2> tris{{
+            {base + 0u, base + 1u, base + 3u},
+            {base + 1u, base + 2u, base + 3u},
+        }};
+        for (const auto& tri : tris) {
+            s23.u8(0u);
+            s23.u8(fullMapLayers[li].code);
+            s23.u32(3u);
+            for (std::uint32_t v : tri) {
+                s23.u32(v);
+                s23.u8(255u);
+                s23.u8(255u);
+                s23.u8(255u);
+            }
+            s23.u8(0u);
+        }
+    }
+    b.section(23u, static_cast<std::uint32_t>(s23.data.size()), s23.data);
+    b.u8(2u);
+    return b.data;
+}
+
+struct SyntheticSsmTri {
+    std::array<std::uint16_t, 3> idx{0u, 1u, 2u};
+    std::uint16_t group = 0u;
+};
+
+struct SyntheticSsmGroup {
+    std::uint32_t flags0 = 0x02u;
+    std::uint32_t flags1 = 0u;
+    std::string name;
+    std::uint8_t frame0GroupByte = 1u;
+    std::vector<std::pair<std::uint16_t, std::string>> skins;
+};
+
+struct SyntheticSsmSpec {
+    std::vector<pp::Point> vertices;
+    std::vector<SyntheticSsmTri> tris;
+    std::vector<std::string> materials;
+    std::vector<SyntheticSsmGroup> groups;
+};
+
+std::vector<char> buildSyntheticSsm(const SyntheticSsmSpec& spec) {
+    ByteBuilder b;
+    b.ascii("SSMO");
+    b.u32(1u);
+    b.u16(static_cast<std::uint16_t>(spec.vertices.size()));
+    b.u16(static_cast<std::uint16_t>(spec.tris.size()));
+    b.u16(static_cast<std::uint16_t>(spec.materials.size()));
+    b.u16(1u); // frameCount
+    b.u16(0u); // animations
+    b.u16(static_cast<std::uint16_t>(spec.groups.size()));
+    b.u16(0u); // modelTags
+
+    for (const auto& t : spec.tris) {
+        b.u16(t.idx[0]);
+        b.u16(t.idx[1]);
+        b.u16(t.idx[2]);
+        b.u16(0u);
+        for (float uv : std::array<float, 6>{0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f}) {
+            b.f32(uv);
+        }
+        b.u16(t.group);
+        b.u16(0u);
+    }
+
+    for (const std::string& mat : spec.materials) {
+        b.u32(0u);
+        b.str(mat);
+    }
+
+    // Frame 0
+    b.fill(8u);
+    b.str("Frame-0");
+    for (const auto& g : spec.groups) {
+        b.u8(g.frame0GroupByte);
+    }
+    for (const pp::Point& v : spec.vertices) {
+        b.f32(v.x);
+        b.f32(v.y);
+        b.f32(v.z);
+    }
+
+    for (const auto& g : spec.groups) {
+        b.u32(g.flags0);
+        b.u32(g.flags1);
+        b.str(g.name);
+        b.u16(static_cast<std::uint16_t>(g.skins.size()));
+        for (const auto& s : g.skins) {
+            b.u16(s.first);
+            b.str(s.second);
+        }
+        b.u16(0u); // groupTags
+    }
+    return b.data;
+}
+
+std::vector<char> buildSyntheticStex4x4(
+    std::string_view format,
+    const std::vector<std::pair<std::string, std::string>>& headerTags = {},
+    std::uint8_t baseAlphaByte = 255u) {
+    const bool hasAlpha = (format == "8888" || format == "5551");
+    const bool packed = (format == "555" || format == "5551");
+    const std::uint32_t bpp = packed ? 2u : 3u;
+    constexpr std::uint32_t kWidth = 4u;
+    constexpr std::uint32_t kHeight = 4u;
+    const std::uint32_t rowStride = kWidth * bpp;
+
+    ByteBuilder b;
+    b.ascii("STEX");
+    b.u32(1u);
+    b.fill(8u);
+    b.u32(kWidth);
+    b.u32(kHeight);
+    b.u32(1u);
+    b.fill(4u);
+    b.u32(static_cast<std::uint32_t>(headerTags.size()));
+    b.u32(0u);
+    b.ascii("STEX");
+
+    for (const auto& kv : headerTags) {
+        b.str(kv.first);
+        b.str(kv.second);
+    }
+
+    b.str(format);
+    b.u32(kWidth);
+    b.u32(kHeight);
+    b.fill(1104u);
+    b.u16(0u); // descriptorTags
+
+    const std::size_t mipEntryOffset = b.data.size();
+    b.u32(kWidth);
+    b.u32(kHeight);
+    b.u32(rowStride);
+    b.fill(16u);
+    b.u32(0u); // colorOffset
+    b.u32(0u); // alphaOffset
+
+    const std::uint32_t colorOffset = static_cast<std::uint32_t>(b.data.size());
+    b.fill(static_cast<std::size_t>(kHeight) * static_cast<std::size_t>(rowStride), 0x80u);
+
+    std::uint32_t alphaOffset = 0u;
+    if (hasAlpha) {
+        alphaOffset = static_cast<std::uint32_t>(b.data.size());
+        b.fill(static_cast<std::size_t>(kWidth) * static_cast<std::size_t>(kHeight), baseAlphaByte);
+    }
+
+    b.patchU32(mipEntryOffset + 28u, colorOffset);
+    b.patchU32(mipEntryOffset + 32u, alphaOffset);
+    return b.data;
+}
+
+struct SyntheticCatalogBuilder {
+    ByteBuilder b;
+    std::map<std::string, std::uint16_t> classSlots;
+    std::uint16_t nextSlot = 1u;
+
+    void text(std::string_view s) {
+        pp::require(s.size() < 255u, "synthetic catalog text too long");
+        b.u8(static_cast<std::uint8_t>(s.size()));
+        b.ascii(s);
+    }
+
+    void begin(std::uint16_t rootCount) {
+        b.fill(4u);
+        b.u32(2u);
+        b.u8(0u);
+        text("Dino");
+        text("1.0");
+        text("");
+        b.u16(0u);
+        b.u16(rootCount);
+    }
+
+    std::uint16_t emitObjectHeader(const std::string& className) {
+        const auto it = classSlots.find(className);
+        if (it == classSlots.end()) {
+            b.u16(0xFFFFu);
+            const std::uint16_t schema =
+                (className == "SCatalogItem" || className == "SFrame") ? 3u : 1u;
+            b.u16(schema);
+            b.u16(static_cast<std::uint16_t>(className.size()));
+            b.ascii(className);
+            classSlots[className] = nextSlot++;
+        } else {
+            b.u16(static_cast<std::uint16_t>(0x8000u | it->second));
+        }
+        return nextSlot++;
+    }
+
+    std::uint16_t emitKind22(
+        std::string_view cat,
+        std::string_view group,
+        std::string_view subdir,
+        const std::vector<std::pair<std::string, std::string>>& finders) {
+        const std::uint16_t id = emitObjectHeader("SCatalogItem");
+        b.u32(0u);
+        b.u32(22u);
+        text(cat);
+        text(group);
+        text(subdir);
+        b.fill(14u);
+        b.u32(1u);
+        b.fill(4u); // kind-22 opaque(4)
+        b.u16(static_cast<std::uint16_t>(finders.size()));
+        for (const auto& kv : finders) {
+            (void)emitObjectHeader("SFileFinder");
+            text(kv.first);
+            text(kv.second);
+            b.fill(12u);
+        }
+        b.fill(2u); // kind-22 opaque(2)
+        b.u16(0u);  // dependencies = 0
+        return id;
+    }
+
+    std::uint16_t emitKind24(
+        std::string_view cat,
+        std::string_view item,
+        std::string_view subdir,
+        const std::vector<std::string>& texturePaths) {
+        const std::uint16_t id = emitObjectHeader("SCatalogItem");
+        b.u32(0u);
+        b.u32(24u);
+        text(cat);
+        text(item);
+        text(subdir);
+        b.fill(14u);
+        b.u32(1u);
+        b.u16(static_cast<std::uint16_t>(texturePaths.size()));
+        for (const std::string& texPath : texturePaths) {
+            (void)emitObjectHeader("STextureData");
+            text(texPath);
+            b.fill(16u);
+        }
+        b.u32(0u); // tags = 0
+        b.fill(6u);
+        b.u16(0u); // dependencies = 0
+        return id;
+    }
+
+    pp::Catalog finish() const {
+        pp::Reader reader(b.data);
+        return pp::Catalog(reader);
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Synthetic Test 1: VC6 MSVCRT LCG RNG & 8-Slot Dinosaur Stat Interpolation
+// ---------------------------------------------------------------------------
+
+void testHuntRngAndStatRanges() {
+    // 1. Exact VC6 MSVCRT LCG sequence for seed=1 (41, 18467, 6334, 26500, 19169).
+    pp::HuntRng rng(1u);
+    const std::array<int, 5> expectedRaw{{41, 18467, 6334, 26500, 19169}};
+    for (std::size_t i = 0u; i < expectedRaw.size(); ++i) {
+        pp::require(rng.nextRaw() == expectedRaw[i], "VC6 MSVCRT LCG raw sequence mismatch");
+        pp::require(rng.draws == static_cast<std::uint64_t>(i + 1u), "HuntRng draw counter mismatch");
+    }
+
+    // 2. Degenerate ranges return hi without consuming any RNG draws (00418E90 / 00418EF0).
+    pp::HuntRng degen(42u);
+    pp::require(degen.randFloatRange(5.0, 5.0) == 5.0, "degenerate equal randFloatRange");
+    pp::require(degen.randFloatRange(9.0, 2.0) == 2.0, "degenerate inverted randFloatRange");
+    pp::require(degen.randIntRange(4, 4) == 4, "degenerate equal randIntRange");
+    pp::require(degen.randIntRange(7, 3) == 3, "degenerate inverted randIntRange");
+    pp::require(degen.draws == 0u && degen.state == 42u,
+                "degenerate RNG ranges must consume 0 draws");
+
+    // 3. Normal float/int range outputs stay bounded and deterministic.
+    pp::HuntRng r1(0x12345678u);
+    pp::HuntRng r2(0x12345678u);
+    for (int i = 0; i < 64; ++i) {
+        const double f1 = r1.randFloatRange(10.0, 20.0);
+        const double f2 = r2.randFloatRange(10.0, 20.0);
+        pp::require(f1 == f2 && f1 >= 10.0 && f1 <= 20.0, "randFloatRange determinism/bounds");
+        const int n1 = r1.randIntRange(3, 7);
+        const int n2 = r2.randIntRange(3, 7);
+        pp::require(n1 == n2 && n1 >= 3 && n1 <= 7, "randIntRange determinism/bounds");
+    }
+
+    // 4. 8-slot stat parsing & day/night + male/female interpolation (0044E875).
+    const pp::DinosaurStatRange stat =
+        pp::parseDinosaurStatRange("100:120:140:180:200:220:240:280");
+    pp::require(stat.valid, "valid 8-slot stat string must parse");
+    pp::require(nearFloat(stat.interpolate(12, pp::DinosaurSex::Female, 0.25f), 105.0f),
+                "day female interpolation (hour=12)");
+    pp::require(nearFloat(stat.interpolate(18, pp::DinosaurSex::Female, 0.50f), 110.0f),
+                "day boundary hour=18 uses day slots [0..1]");
+    pp::require(nearFloat(stat.interpolate(18, pp::DinosaurSex::Male, 0.50f), 160.0f),
+                "day boundary hour=18 male uses day slots [2..3]");
+    pp::require(nearFloat(stat.interpolate(19, pp::DinosaurSex::Female, 0.50f), 210.0f),
+                "night hour=19 female uses night slots [4..5]");
+    pp::require(nearFloat(stat.interpolate(23, pp::DinosaurSex::Male, 0.75f), 270.0f),
+                "night hour=23 male uses night slots [6..7]");
+
+    pp::require(!pp::parseDinosaurStatRange("100:120:140:180").valid, "4-slot stat must fail");
+    pp::require(!pp::parseDinosaurStatRange("1:2:3:4:5:6:7:8:9").valid, "9-slot stat must fail");
+    pp::require(!pp::parseDinosaurStatRange("1:2:3:abc:5:6:7:8").valid, "non-numeric stat must fail");
+    pp::require(!pp::parseDinosaurStatRange("").valid, "empty stat must fail");
+
+    // 5. Verified species unlock ranks (004697BA / 004699C6) & bitmask decoding (004AAC7F).
+    pp::require(pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Gastonia) == 11 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Styracosaurus) == 11 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Utahraptor) == 13 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Iguanodon) == 21 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Troodon) == 23 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Quetzalcoatlus) == 31 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Triceratops) == 33 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Lambeosaurus) == 41 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::TRex) == 43 &&
+                    pp::dinosaurSpeciesUnlockRank(pp::DinosaurSpecies::Unknown) == 0,
+                "species unlock ranks mismatch");
+
+    const auto all9 = pp::decodeOtherDinosMask(511u);
+    pp::require(all9.size() == 9u &&
+                    all9[0] == pp::DinosaurSpecies::Gastonia &&
+                    all9[1] == pp::DinosaurSpecies::Utahraptor &&
+                    all9[2] == pp::DinosaurSpecies::Styracosaurus &&
+                    all9[3] == pp::DinosaurSpecies::Iguanodon &&
+                    all9[4] == pp::DinosaurSpecies::Troodon &&
+                    all9[5] == pp::DinosaurSpecies::Triceratops &&
+                    all9[6] == pp::DinosaurSpecies::Quetzalcoatlus &&
+                    all9[7] == pp::DinosaurSpecies::Lambeosaurus &&
+                    all9[8] == pp::DinosaurSpecies::TRex,
+                "511 bitmask decode order mismatch");
+    pp::require(pp::decodeOtherDinosMask(0u).empty(), "zero bitmask must decode empty");
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic Test 2: Typed Missions.sss & Dinosaurs.sss Parsing & Inheritance
+// ---------------------------------------------------------------------------
+
+std::string buildSyntheticMissionsSss() {
+    return R"(OBJECT Mission
+{
+    set name "Base Mission"
+    set mapname "cretaceous13.zon"
+    set timeofday 12:00
+    set random no
+    set trophyhunt no
+}
+
+OBJECT Mission11:Mission
+{
+    set name "Hunt 11"
+    set trigger1 "Gastonia 300 dontCare 1 1 13 0 0 0 0 1 0"
+}
+
+OBJECT Mission21:Mission
+{
+    set name "Hunt 21"
+    set mapname "cretaceous24.zon"
+    set timeofday 18:00
+    set trigger1 "Iguanodon 1000 dontCare 1 1 21 0 0 0 0 1 0"
+}
+
+OBJECT Mission27:Mission
+{
+    set name "Hunt 27"
+    set mapname "cretaceous24.zon"
+    set timeofday 00:00
+    set numneed 2
+    set need1 "Troodon need"
+    set trigger11 "Troodon 500 dontCare 1 2 13 0 0 0 0 2 0"
+    set need2 "Iguanadon typo need"
+    set trigger21 "Iguanadon 400 dontCare 2 2 7 0 0 0 0 2 0"
+}
+
+OBJECT Mission31:Mission
+{
+    set name "Hunt 31"
+    set timeofday 19:00
+    set trigger1 "Quetzalcoatlus 1300 dontCare 2 1 259 0 0 0 0 1 0"
+}
+
+OBJECT Mission37:Mission
+{
+    set name "Duplicate NumNeed"
+    set numneed 7
+    set need1 "One"
+    set trigger11 "Quetzalcoatlus 800 dontCare 1 1 259 0 0 0 0 2 0"
+    set need2 "Two"
+    set trigger21 "TRex 1500 female 1 1 1 0 0 0 0 2 0"
+    set numneed 2
+    set need3 "Should Be Ignored"
+    set trigger31 "Gastonia 500 male 1 1 0 0 0 0 0 2 0"
+}
+
+OBJECT Mission47:Mission
+{
+    set name "Unterminated Quote Need"
+    set mapname "cretaceous24.zon"
+    set numneed 2
+    set need1 "Clean Need
+    set trigger11 "TRex 3500 male 1 1 18 0 0 0 0 2 0"
+    set need2 "Second Need"
+    set trigger21 "Gastonia 900 female 2 1 1 0 0 0 0 2 0"
+}
+
+OBJECT Mission18:Mission
+{
+    set name "Base Trophy"
+    set trophyhunt yes
+    set numneed 3
+    set need1 "N1"
+    set trigger11 "Utahraptor 0 dontCare 2 1 1 0 0 0 0 2 0"
+    set need2 "N2"
+    set trigger21 "Styracosaurus 0 dontCare 2 1 1 0 0 0 0 2 0"
+    set need3 "N3"
+    set trigger31 "Gastonia 0 dontCare 2 1 1 0 0 0 0 2 0"
+}
+
+OBJECT Mission48:Mission18
+{
+    set name "Derived Smaller NumNeed"
+    set mapname "cretaceous24.zon"
+    set numneed 1
+    set need1 "Derived Only"
+    set trigger11 "TRex 0 dontCare 2 1 16 0 0 0 0 2 0"
+}
+)";
+}
+
+std::string buildSyntheticDinosaursSss() {
+    return R"(OBJECT Dinosaur
+{
+    set Carnivore no
+    set HerdSize 2:3
+    set FlightHeight 0
+    set HerdRadius 30
+    set Age 1:5
+    set SkinGroup00 "none"
+    set SkinGroup01 "none"
+    set SkinGroup03 "none"
+    set FemaleSkin00 "none"
+    set FemaleSkin01 "none"
+    set FemaleSkin02 "none"
+    set Animstand "stand"
+}
+
+OBJECT Herbivore:Dinosaur
+{
+    set Carnivore no
+    set HerdSize 3:4
+}
+
+OBJECT Carnivore:Dinosaur
+{
+    set Carnivore yes
+    set HerdSize 2:3
+}
+
+OBJECT Gastonia:Herbivore
+{
+    set Size "00090:00130:00090:00130:00090:00130:00090:00130"
+    set Weight "00500:00700:00500:00700:00500:00700:00500:00700"
+    set SkinGroup00 "shell"
+    set SkinGroup01 "body"
+    set SkinGroup02 "spikes"
+    set FemaleSkin00 "FemaleDinos-gas_f_shell--24-0"
+    set FemaleSkin01 "FemaleDinos-gas_f_body--24-0"
+    set FemaleSkin02 "FemaleDinos-gas_f_shell_a--24-0"
+    set CorpseSkin00 "CorpseDinos-gas_c_shell--24-0"
+    set HoloSkin00 "HologramDinos-gas_h_shell--24-0"
+}
+
+OBJECT Styracosaurus:Herbivore
+{
+    set Size "00120:00160:00120:00160:00120:00160:00120:00160"
+    set Weight "02000:03000:02000:03000:02000:03000:02000:03000"
+    set SkinGroup00 "body"
+    set SkinGroup01 "frills"
+    set SkinGroup02 "frills_alpha"
+    set FemaleSkin00 "FemaleDinos-sty_f--24-0"
+    set FemaleSkin01 "FemaleDinos-sty_f--24-0"
+    set FemaleSkin02 "FemaleDinos-sty_f_a--24-0"
+}
+
+OBJECT Iguanodon:Herbivore
+{
+    set Size "00120:00160:00120:00160:00120:00160:00120:00160"
+    set Weight "04000:05000:04000:05000:04000:05000:04000:05000"
+    set SkinGroup00 "body"
+    set SkinGroup01 "frill"
+    set FemaleSkin00 "FemaleDinos-igu_f--24-0"
+    set FemaleSkin01 "FemaleDinos-igu_f_a--24-0"
+}
+
+OBJECT Utahraptor:Carnivore
+{
+    set Size "00100:00120:00100:00120:00100:00120:00100:00120"
+    set Weight "01000:01500:01000:01500:01000:01500:01000:01500"
+    set SkinGroup00 "head"
+    set SkinGroup01 "body"
+    set SkinGroup02 "frills"
+    set FemaleSkin00 "FemaleDinos-uta_f_head--24-0"
+    set FemaleSkin01 "FemaleDinos-uta_f_body--24-0"
+    set FemaleSkin02 "FemaleDinos-uta_f_head_a--24-0"
+}
+
+OBJECT Troodon:Carnivore
+{
+    set HerdSize 4:6
+    set Size "00100:00120:00100:00120:00100:00120:00100:00120"
+    set Weight "00100:00150:00100:00150:00100:00150:00100:00150"
+    set SkinGroup00 "body"
+    set SkinGroup01 "Teeth & Claws"
+    set FemaleSkin00 "FemaleDinos-tro_f--24-0"
+    set FemaleSkin01 "FemaleDinos-uta_m_head_a--24-0"
+}
+
+OBJECT Quetzalcoatlus:Herbivore
+{
+    set HerdSize 2:3
+    set FlightHeight 50
+    set Size "00080:00120:00080:00120:00080:00120:00080:00120"
+    set Weight "00200:00300:00200:00300:00200:00300:00200:00300"
+    set SkinGroup00 "wings"
+    set SkinGroup01 "body"
+    set FemaleSkin00 "FemaleDinos-que_f_wings--24-0"
+    set FemaleSkin01 "FemaleDinos-que_f_body--24-0"
+    set Animstand "fly"
+}
+
+OBJECT TRex:Carnivore
+{
+    set HerdSize 1:2
+    set Size "00080:00120:00080:00120:00080:00120:00080:00120"
+    set Size "00150:00170:00170:00190:00150:00170:00170:00190"
+    set Weight "08000:10000:10000:12000:08000:10000:10000:12000"
+    set SkinGroup00 "head"
+    set SkinGroup01 "body"
+    set SkinGroup02 "frills"
+    set FemaleSkin00 "FemaleDinos-trex_f_head--24-0"
+    set FemaleSkin01 "FemaleDinos-trex_f_body--24-0"
+    set FemaleSkin02 "FemaleDinos-trex_f_head_a--24-0"
+}
+)";
+}
+
+void testSyntheticSssParsingAndInheritance() {
+    const pp::MissionScript missions = pp::parseMissionScript(buildSyntheticMissionsSss());
+    const pp::DinosaurScript dinos = pp::parseDinosaurScript(buildSyntheticDinosaursSss());
+
+    // Mission inheritance & case-insensitive lookup.
+    const pp::MissionSpec* m31 = missions.findMission("mission31");
+    pp::require(m31 != nullptr && m31->mapName == "cretaceous13.zon" &&
+                    m31->timeOfDayHour == 19 && m31->missionRank == 31,
+                "Mission31 inheritance and rank");
+
+    // Duplicate key last-wins (Mission37 numneed: 7 overwritten by 2).
+    const pp::MissionSpec* m37 = missions.findMission("Mission37");
+    pp::require(m37 != nullptr && m37->numNeed == 2 && m37->needGroups.size() == 2u,
+                "Mission37 duplicate numneed must be last-wins");
+    pp::require(m37->needGroups[1].triggers.size() == 1u &&
+                    m37->needGroups[1].triggers[0].gender == pp::MissionGenderReq::Female,
+                "Mission37 need2 trigger gender");
+
+    // Derived Mission48:Mission18 with smaller numNeed ignores inherited need2..3.
+    const pp::MissionSpec* m48 = missions.findMission("Mission48");
+    pp::require(m48 != nullptr && m48->isTrophyHunt && m48->numNeed == 1 &&
+                    m48->needGroups.size() == 1u &&
+                    m48->needGroups[0].triggers[0].targetSpecies == pp::DinosaurSpecies::TRex,
+                "Mission48 smaller numneed overrides inherited slots");
+
+    // Unterminated quote confined to 1 line; trigger11 still parses; diagnostics surfaced.
+    const pp::MissionSpec* m47 = missions.findMission("Mission47");
+    pp::require(m47 != nullptr && m47->needGroups.size() == 2u &&
+                    m47->needGroups[0].triggers.size() == 1u &&
+                    m47->needGroups[0].triggers[0].gender == pp::MissionGenderReq::Male,
+                "Mission47 trigger survives unterminated quote on preceding line");
+    bool sawDup = false;
+    bool sawUnterm = false;
+    for (const auto& d : missions.diagnostics) {
+        if (d.reason == pp::sss::Warning::duplicateKey) sawDup = true;
+        if (d.reason == pp::sss::Warning::unterminatedQuote) sawUnterm = true;
+    }
+    pp::require(sawDup && sawUnterm, "expected duplicateKey and unterminatedQuote diagnostics");
+
+    // collectMissionSpeciesNames policies (default is proven 1.0.0.1 PreserveDuplicates) & needIndex validation.
+    const pp::MissionSpec* m11 = missions.findMission("Mission11");
+    pp::require(m11 != nullptr, "Mission11 missing");
+    const auto m11Default = pp::collectMissionSpeciesNames(*m11);
+    pp::require(m11Default == std::vector<std::string>(
+                                  {"Gastonia", "Gastonia", "Styracosaurus", "Iguanodon"}),
+                "Mission11 default collectMissionSpeciesNames must use PreserveDuplicates");
+    const auto m11Order = pp::collectMissionSpeciesNames(
+        *m11, std::nullopt, pp::HuntSpeciesListPolicy::DeduplicatedOrder);
+    pp::require(m11Order == std::vector<std::string>({"Gastonia", "Styracosaurus", "Iguanodon"}),
+                "Mission11 DeduplicatedOrder mismatch");
+    const auto m11Lex = pp::collectMissionSpeciesNames(
+        *m11, std::nullopt, pp::HuntSpeciesListPolicy::DeduplicatedLexical);
+    pp::require(m11Lex == std::vector<std::string>({"Gastonia", "Iguanodon", "Styracosaurus"}),
+                "Mission11 DeduplicatedLexical mismatch");
+    const auto m11Preserve = pp::collectMissionSpeciesNames(
+        *m11, std::nullopt, pp::HuntSpeciesListPolicy::PreserveDuplicates);
+    pp::require(m11Preserve == std::vector<std::string>(
+                                   {"Gastonia", "Gastonia", "Styracosaurus", "Iguanodon"}),
+                "Mission11 PreserveDuplicates mismatch");
+
+    // Mission27 needIndex=2 alias handling.
+    const pp::MissionSpec* m27 = missions.findMission("Mission27");
+    pp::require(m27 != nullptr, "Mission27 missing");
+    const auto m27Exact = pp::collectMissionSpeciesNames(
+        *m27, 2, pp::HuntSpeciesListPolicy::DeduplicatedOrder,
+        pp::HuntSpeciesAliasPolicy::StockExactUnlockCheck);
+    pp::require(m27Exact == std::vector<std::string>(
+                                {"Iguanadon", "Gastonia", "Utahraptor", "Styracosaurus"}),
+                "Mission27 StockExactUnlockCheck must preserve 'Iguanadon'");
+    const auto m27Norm = pp::collectMissionSpeciesNames(
+        *m27, 2, pp::HuntSpeciesListPolicy::DeduplicatedOrder,
+        pp::HuntSpeciesAliasPolicy::NormalizeKnownAliases);
+    pp::require(m27Norm == std::vector<std::string>(
+                               {"Iguanodon", "Gastonia", "Utahraptor", "Styracosaurus"}),
+                "Mission27 NormalizeKnownAliases must canonicalize 'Iguanadon'");
+
+    expectThrowsRuntime([&] { (void)pp::collectMissionSpeciesNames(*m27, std::nullopt); },
+                        "missing needIndex on random/need mission must throw");
+    expectThrowsRuntime([&] { (void)pp::collectMissionSpeciesNames(*m27, 0); },
+                        "needIndex=0 must throw");
+    expectThrowsRuntime([&] { (void)pp::collectMissionSpeciesNames(*m27, 3); },
+                        "out-of-range needIndex must throw");
+    expectThrowsRuntime([&] { (void)pp::collectMissionSpeciesNames(*m11, 1); },
+                        "needIndex on non-random mission must throw");
+
+    // Malformed mission triggers throw.
+    expectThrowsRuntime([&] { (void)pp::parseMissionTrigger("trigger1", "Gastonia 300 dontCare"); },
+                        "trigger with < 12 tokens must throw");
+    expectThrowsRuntime([&] {
+        (void)pp::parseMissionTrigger("trigger1", "Gastonia 300 dontCare 1 1 -1 0 0 0 0 1 0");
+    }, "trigger with negative otherDinosMask must throw");
+
+    // Dinosaurs.sss duplicate Size last-wins, skin overrides, and base typo SkinGroup03 skipped.
+    const pp::DinosaurSpec* trex = dinos.findSpecies(pp::DinosaurSpecies::TRex);
+    pp::require(trex != nullptr && trex->size.valid &&
+                    nearFloat(trex->size.slots[0], 150.0f) &&
+                    nearFloat(trex->size.slots[1], 170.0f) &&
+                    nearFloat(trex->size.slots[2], 170.0f) &&
+                    nearFloat(trex->size.slots[3], 190.0f) &&
+                    trex->isCarnivore && trex->herdSizeMin == 1 && trex->herdSizeMax == 2,
+                "TRex duplicate Size last-wins and herd stats");
+    const pp::DinosaurSpec* gas = dinos.findSpecies(pp::DinosaurSpecies::Gastonia);
+    pp::require(gas != nullptr && gas->resolveFemaleSkinOverrides().size() == 3u &&
+                    gas->resolveCorpseSkinOverrides().size() == 1u &&
+                    gas->resolveHoloSkinOverrides().size() == 1u,
+                "Gastonia female/corpse/holo skin override resolution");
+    const pp::DinosaurSpec* igu = dinos.findSpecies(pp::DinosaurSpecies::Iguanodon);
+    pp::require(igu != nullptr && igu->resolveFemaleSkinOverrides().size() == 2u,
+                "Iguanodon skips empty slot 2 cleanly");
+
+    // Cyclic, missing inheritance, and bare field without mandatory 'set' verb throw.
+    expectThrowsRuntime([] {
+        (void)pp::parseDinosaurScript("OBJECT A:B\n{\n}\nOBJECT B:A\n{\n}\n");
+    }, "cyclic SSS inheritance must throw");
+    expectThrowsRuntime([] {
+        (void)pp::parseMissionScript("OBJECT Child:MissingParent\n{\n}\n");
+    }, "missing SSS parent must throw");
+    expectThrowsRuntime([] {
+        (void)pp::parseMissionScript("OBJECT Bad\n{\n    name \"Missing Set\"\n}\n");
+    }, "SSS field missing mandatory 'set' verb must throw");
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic Test 3: Section 10 Region Decoding, Concave Poly & Ground Queries
+// ---------------------------------------------------------------------------
+
+std::vector<SyntheticRegionSpec> buildSyntheticHuntRegions() {
+    std::vector<SyntheticRegionSpec> regs;
+
+    // 0: Dual-tagged Food + Territory -> MUST classify as Food (not Territory) per 00475F47.
+    regs.push_back(SyntheticRegionSpec{
+        "Dual Food+Territory Gastonia",
+        {{"Food", "Grass"}, {"Territory", "Gastonia"}},
+        {{100.0f, 200.0f}, {200.0f, 200.0f}, {200.0f, 300.0f}, {100.0f, 300.0f}},
+    });
+
+    // 1: Valid Gastonia Territory inside bounds [220..320] x [250..350].
+    regs.push_back(SyntheticRegionSpec{
+        "Territory Gastonia",
+        {{"Territory", "Gastonia"}},
+        {{220.0f, 250.0f}, {320.0f, 250.0f}, {320.0f, 350.0f}, {220.0f, 350.0f}},
+    });
+
+    // 2: Concave L-shaped Styracosaurus Territory (notch at [410..460] x [410..460]).
+    regs.push_back(SyntheticRegionSpec{
+        "Territory Styracosaurus",
+        {{"Territory", "Styracosaurus"}},
+        {{360.0f, 360.0f}, {460.0f, 360.0f}, {460.0f, 410.0f},
+         {410.0f, 410.0f}, {410.0f, 460.0f}, {360.0f, 460.0f}},
+    });
+
+    // 3: Troodon Territory #1 (S10[3]).
+    regs.push_back(SyntheticRegionSpec{
+        "Territory TroodonA",
+        {{"Territory", "Troodon"}},
+        {{120.0f, 520.0f}, {220.0f, 520.0f}, {220.0f, 620.0f}, {120.0f, 620.0f}},
+    });
+
+    // 4: Troodon Territory #2 (S10[4]) -> wins under SectionOrderAddTail.
+    regs.push_back(SyntheticRegionSpec{
+        "Territory TroodonB",
+        {{"Territory", "Troodon"}},
+        {{500.0f, 520.0f}, {600.0f, 520.0f}, {600.0f, 620.0f}, {500.0f, 620.0f}},
+    });
+
+    // 5: Utahraptor Territory inside bounds.
+    regs.push_back(SyntheticRegionSpec{
+        "Territory Utahraptor",
+        {{"Territory", "Utahraptor"}},
+        {{260.0f, 700.0f}, {360.0f, 700.0f}, {360.0f, 800.0f}, {260.0f, 800.0f}},
+    });
+
+    // 6: Quetzalcoatlus Territory extending outside Stock0044DE11Clamp X > 720 (tests clamping!).
+    regs.push_back(SyntheticRegionSpec{
+        "Territory Quetzal OutOfClamp",
+        {{"Territory", "Quetzalcoatlus"}},
+        {{780.0f, 250.0f}, {860.0f, 250.0f}, {860.0f, 350.0f}, {780.0f, 350.0f}},
+    });
+
+    // 7: TRex Territory inside bounds.
+    regs.push_back(SyntheticRegionSpec{
+        "Territory TRex",
+        {{"Territory", "TRex"}},
+        {{140.0f, 720.0f}, {220.0f, 720.0f}, {220.0f, 820.0f}, {140.0f, 820.0f}},
+    });
+
+    // 8: Nest-only Iguanodon region (excluded from Territory spawn -> triggers map-wide fallback).
+    regs.push_back(SyntheticRegionSpec{
+        "Nest Iguanodon",
+        {{"Nest", "Iguanodon"}},
+        {{400.0f, 250.0f}, {450.0f, 250.0f}, {450.0f, 300.0f}, {400.0f, 300.0f}},
+    });
+
+    return regs;
+}
+
+void testSyntheticRegionDecodingAndGroundQueries() {
+    const std::vector<SyntheticSurfaceLayer> layers{
+        {0x07u, 20.0f}, // terrain
+        {0x43u, 25.0f}, // water above terrain
+        {0x01u, 30.0f}, // non-terrain/non-water surface above both
+    };
+    const auto zoneBytes = buildSyntheticZone(10u, 10u, 100.0f, buildSyntheticHuntRegions(), layers);
+    pp::Reader reader(zoneBytes);
+    const pp::ZoneMap map(reader);
+
+    const auto decoded = pp::decodeHuntRegions(map);
+    pp::require(decoded.size() == 9u, "expected 9 decoded synthetic regions");
+
+    // Food beats Territory on dual-tagged region 0.
+    pp::require(decoded[0].kind == pp::HuntRegionKind::Food &&
+                    (decoded[0].kindBitmask & pp::kHuntRegionBitFood) != 0u &&
+                    (decoded[0].kindBitmask & pp::kHuntRegionBitTerritory) != 0u &&
+                    decoded[0].species == pp::DinosaurSpecies::Unknown,
+                "dual Food+Territory region must classify as Food");
+    pp::require(decoded[1].kind == pp::HuntRegionKind::Territory &&
+                    decoded[1].species == pp::DinosaurSpecies::Gastonia,
+                "Gastonia territory classification");
+    pp::require(decoded[8].kind == pp::HuntRegionKind::Nest &&
+                    decoded[8].species == pp::DinosaurSpecies::Iguanodon,
+                "Iguanodon nest classification");
+
+    // Concave L-shaped polygon containment checks.
+    const pp::HuntRegion& concave = decoded[2];
+    pp::require(concave.hasValidPolygon, "concave region must have valid polygon");
+    pp::require(concave.containsXZ(380.0f, 380.0f), "point in lower-left arm must be inside");
+    pp::require(concave.containsXZ(440.0f, 380.0f), "point in lower-right arm must be inside");
+    pp::require(concave.containsXZ(380.0f, 440.0f), "point in upper-left arm must be inside");
+    pp::require(!concave.containsXZ(440.0f, 440.0f), "point in concave notch must be outside");
+    pp::require(!concave.containsXZ(300.0f, 380.0f), "point outside AABB must be outside");
+
+    // Ground height query policies on stacked layers.
+    const auto gTerrain = pp::queryHuntGroundHeight(
+        map, 300.0f, 300.0f, pp::HuntGroundSurfacePolicy::TerrainCode07Highest);
+    const auto gWater = pp::queryHuntGroundHeight(
+        map, 300.0f, 300.0f, pp::HuntGroundSurfacePolicy::WaterOrTerrainStock1001);
+    const auto gAny = pp::queryHuntGroundHeight(
+        map, 300.0f, 300.0f, pp::HuntGroundSurfacePolicy::HighestAnySurface);
+    pp::require(gTerrain.hasGround && nearFloat(gTerrain.groundY, 20.0f) && gTerrain.surfaceCode == 0x07u,
+                "TerrainCode07Highest must pick terrain 0x07 at y=20");
+    pp::require(gWater.hasGround && nearFloat(gWater.groundY, 25.0f) && gWater.surfaceCode == 0x43u,
+                "WaterOrTerrainStock1001 must pick water 0x43 at y=25");
+    pp::require(gAny.hasGround && nearFloat(gAny.groundY, 30.0f) && gAny.surfaceCode == 0x01u,
+                "HighestAnySurface must pick highest surface 0x01 at y=30");
+
+    const auto gOutside = pp::queryHuntGroundHeight(map, -5.0f, 300.0f);
+    pp::require(!gOutside.hasGround, "out-of-bounds ground query must report hasGround=false");
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic Test 4: Hunt Spawner Determinism, Policies & Edge Cases
+// ---------------------------------------------------------------------------
+
+void testSyntheticHuntSpawnerCoreAndPolicies() {
+    const pp::MissionScript missions = pp::parseMissionScript(buildSyntheticMissionsSss());
+    const pp::DinosaurScript dinos = pp::parseDinosaurScript(buildSyntheticDinosaursSss());
+    const std::vector<SyntheticSurfaceLayer> layers{{0x07u, 20.0f}, {0x43u, 25.0f}};
+    const auto zoneBytes = buildSyntheticZone(10u, 10u, 100.0f, buildSyntheticHuntRegions(), layers);
+    pp::Reader zoneReader(zoneBytes);
+    const pp::ZoneMap map(zoneReader);
+
+    SyntheticCatalogBuilder catB;
+    catB.begin(1u);
+    catB.emitKind22("ModelFiles", "Animals", "", {
+        {"Gastonia", "models\\animals\\gastonia.SSM"},
+        {"Styracosaurus", "models\\animals\\styrachosaurus.SSM"},
+        {"Iguanodon", "models\\animals\\iguanadon.SSM"},
+        {"Utahraptor", "models\\animals\\utahraptor.ssm"},
+        {"Troodon", "models\\animals\\troodon.SSM"},
+        {"Quetzalcoatlus", "models\\animals\\quetzalcoatlus.SSM"},
+        {"TRex", "models\\animals\\t_rex.SSM"},
+    });
+    const pp::Catalog catalog = catB.finish();
+
+    // 1. Determinism & core spawn invariants on Mission11.
+    //    Default HuntSpawnOptions uses proven 1.0.0.1 PreserveDuplicates (4 herds:
+    //    Gastonia, Gastonia, Styracosaurus, Iguanodon) and Stock0044E2FAPlusFlightHeight.
+    pp::HuntSpawnOptions opts{};
+    pp::require(opts.speciesListPolicy == pp::HuntSpeciesListPolicy::PreserveDuplicates &&
+                    opts.flightHeightPolicy == pp::HuntFlightHeightPolicy::Stock0044E2FAPlusFlightHeight &&
+                    opts.flightHeightThreshold == pp::kHuntFlightHeightThreshold &&
+                    opts.flyerCeilingSlack == pp::kHuntFlyerCeilingSlack,
+                "HuntSpawnOptions defaults must match proven 1.0.0.1 policies/constants");
+    opts.catalog = &catalog;
+    opts.initialActorCounter = 10u;
+
+    const pp::HuntSpawnResult runA =
+        pp::spawnHuntDinosaurs(missions, dinos, map, "Mission11", 0xCAFEBABEu, opts);
+    const pp::HuntSpawnResult runB =
+        pp::spawnHuntDinosaurs(missions, dinos, map, "Mission11", 0xCAFEBABEu, opts);
+    const pp::HuntSpawnResult runDiff =
+        pp::spawnHuntDinosaurs(missions, dinos, map, "Mission11", 0xCAFEBABFu, opts);
+
+    pp::require(sameHuntResultExact(runA, runB),
+                "identical (mission, seed, opts) must produce bit-identical HuntSpawnResult");
+    pp::require(runA.finalRngState != runDiff.finalRngState || !sameHuntResultExact(runA, runDiff),
+                "different seed must produce different HuntSpawnResult");
+    pp::require(runA.herds.size() == 4u && runA.spawns.size() >= 12u &&
+                    runA.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Styracosaurus,
+                             pp::DinosaurSpecies::Iguanodon}),
+                "Mission11 must spawn 4 nonempty herds under default PreserveDuplicates");
+
+    // Verify both Gastonia herds used region 1 (NOT dual Food+Territory region 0),
+    // Styracosaurus used concave region 2, and Iguanodon used map fallback.
+    pp::require(runA.herds[0].species == pp::DinosaurSpecies::Gastonia &&
+                    runA.herds[0].matchingTerritoryCount == 1u &&
+                    runA.herds[0].winningRegionIndex == 1u &&
+                    !runA.herds[0].usedMapFallback,
+                "Gastonia herd 0 must spawn in Territory region 1 (skipping dual Food+Territory region 0)");
+    pp::require(runA.herds[1].species == pp::DinosaurSpecies::Gastonia &&
+                    runA.herds[1].matchingTerritoryCount == 1u &&
+                    runA.herds[1].winningRegionIndex == 1u &&
+                    !runA.herds[1].usedMapFallback,
+                "duplicate Gastonia herd 1 must also spawn in Territory region 1");
+    pp::require(runA.herds[2].species == pp::DinosaurSpecies::Styracosaurus &&
+                    runA.herds[2].matchingTerritoryCount == 1u &&
+                    runA.herds[2].winningRegionIndex == 2u &&
+                    !runA.herds[2].usedMapFallback,
+                "Styracosaurus must spawn in concave Territory region 2");
+    pp::require(runA.herds[3].species == pp::DinosaurSpecies::Iguanodon &&
+                    runA.herds[3].matchingTerritoryCount == 0u &&
+                    !runA.herds[3].winningRegionIndex.has_value() &&
+                    runA.herds[3].usedMapFallback,
+                "Iguanodon (Nest-only) must use map-wide fallback");
+
+    // Explicit opt-in DeduplicatedOrder collapses Mission11 to 3 herds (Gastonia, Styracosaurus, Iguanodon).
+    pp::HuntSpawnOptions dedupOpts = opts;
+    dedupOpts.speciesListPolicy = pp::HuntSpeciesListPolicy::DeduplicatedOrder;
+    const pp::HuntSpawnResult dedupRun =
+        pp::spawnHuntDinosaurs(missions, dinos, map, "Mission11", 0xCAFEBABEu, dedupOpts);
+    pp::require(dedupRun.herds.size() == 3u && dedupRun.spawns.size() >= 9u &&
+                    dedupRun.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Styracosaurus,
+                             pp::DinosaurSpecies::Iguanodon}) &&
+                    dedupRun.herds[0].winningRegionIndex == 1u &&
+                    dedupRun.herds[1].winningRegionIndex == 2u &&
+                    dedupRun.herds[2].usedMapFallback,
+                "Mission11 DeduplicatedOrder opt-in must spawn 3 herds");
+
+    // Verify per-member invariants: actor counter, sex rule, skinOverrides, scale, follower spread.
+    std::uint32_t expectedCounter = 10u;
+    std::map<std::size_t, const pp::HuntDinosaurSpawn*> leadersByHerd;
+    for (std::size_t i = 0u; i < runA.spawns.size(); ++i) {
+        const auto& s = runA.spawns[i];
+        pp::require(s.actorName == "Dino-" + s.speciesName + std::to_string(expectedCounter++),
+                    "actorName counter sequence mismatch");
+        pp::require(s.modelResolvedFromCatalog && toLowerAscii(s.model).find(".ssm") != std::string::npos,
+                    "catalog must resolve live dinosaur .ssm path");
+        pp::require(nearFloat(s.scale, s.interpolatedSize / 100.0f, 1e-6f) &&
+                        s.ssmBaseScale == pp::kHuntSsmBaseScale &&
+                        s.yawRadians == pp::kHuntDefaultInitialYawRadians,
+                    "scale, ssmBaseScale, and default yaw invariants");
+        pp::require(s.hasResolvedGround && nearFloat(s.groundY, 20.0f) && nearFloat(s.y, 20.0f),
+                    "non-flyer ground height mismatch");
+        pp::require(s.x >= pp::kHuntClampMinX && s.x <= pp::kHuntClampMaxX &&
+                        s.z >= pp::kHuntClampMinZ && s.z <= pp::kHuntClampMaxZ,
+                    "Stock0044DE11Clamp bounds violation");
+        if (s.sex == pp::DinosaurSex::Female) {
+            pp::require(!s.skinOverrides.empty(), "female spawn must carry skinOverrides");
+        } else {
+            pp::require(s.skinOverrides.empty(), "male spawn must have empty skinOverrides");
+        }
+        if (s.isLeader) {
+            leadersByHerd[s.herdIndex] = &s;
+        } else {
+            const auto* leader = leadersByHerd.at(s.herdIndex);
+            pp::require(std::abs(s.x - leader->x) <= pp::kHuntFollowerSpread + 1e-3f &&
+                            std::abs(s.z - leader->z) <= pp::kHuntFollowerSpread + 1e-3f,
+                        "follower must stay within +/-10.0 of post-clamp leader");
+            if (s.memberIndexInHerd == 1u) {
+                pp::require(s.sex != leader->sex, "member 1 must be forced opposite sex of leader");
+            }
+        }
+    }
+
+    // Without Catalog, model falls back to "ModelFiles/Animals/<Species>".
+    pp::HuntSpawnOptions noCatOpts{};
+    const auto noCatRun = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission11", 0xCAFEBABEu, noCatOpts);
+    pp::require(!noCatRun.spawns.empty() && !noCatRun.spawns[0].modelResolvedFromCatalog &&
+                    noCatRun.spawns[0].model == "ModelFiles/Animals/Gastonia",
+                "without catalog model must fall back to ModelFiles/Animals/<Species>");
+
+    // 2. Multi-territory Troodon: SectionOrderAddTail vs ReverseSectionOrderAddHead.
+    pp::HuntSpawnOptions addTailOpts{};
+    addTailOpts.territoryOrderPolicy = pp::HuntTerritoryOrderPolicy::SectionOrderAddTail;
+    pp::HuntSpawnOptions addHeadOpts{};
+    addHeadOpts.territoryOrderPolicy = pp::HuntTerritoryOrderPolicy::ReverseSectionOrderAddHead;
+
+    const auto m21Tail = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, addTailOpts);
+    const auto m21Head = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x2121u, addHeadOpts);
+    // Mission21 species order: Iguanodon, Gastonia, Styracosaurus, Troodon (herdIndex=3).
+    pp::require(m21Tail.herds.size() == 4u && m21Tail.herds[3].species == pp::DinosaurSpecies::Troodon &&
+                    m21Tail.herds[3].matchingTerritoryCount == 2u &&
+                    m21Tail.herds[3].winningRegionIndex == 4u,
+                "Troodon must select last matching territory (region 4) under SectionOrderAddTail");
+    pp::require(m21Head.herds.size() == 4u && m21Head.herds[3].species == pp::DinosaurSpecies::Troodon &&
+                    m21Head.herds[3].matchingTerritoryCount == 2u &&
+                    m21Head.herds[3].winningRegionIndex == 3u,
+                "Troodon must select region 3 under ReverseSectionOrderAddHead");
+    // Verify leader coordinates match the winning territory AABB!
+    for (const auto& s : m21Tail.spawns) {
+        if (s.species == pp::DinosaurSpecies::Troodon && s.isLeader) {
+            pp::require(s.x >= 500.0f && s.x <= 600.0f && s.z >= 520.0f && s.z <= 620.0f,
+                        "Troodon AddTail leader must lie inside TroodonB [500..600]x[520..620]");
+        }
+    }
+    for (const auto& s : m21Head.spawns) {
+        if (s.species == pp::DinosaurSpecies::Troodon && s.isLeader) {
+            pp::require(s.x >= 120.0f && s.x <= 220.0f && s.z >= 520.0f && s.z <= 620.0f,
+                        "Troodon AddHead leader must lie inside TroodonA [120..220]x[520..620]");
+        }
+    }
+
+    // 3. Flyer FlightHeight policies & WorldBoundsClampPolicy on Mission31 (Quetzalcoatlus at X[780..860]).
+    {
+        // Default options: Stock0044DE11Clamp + Stock0044E2FAPlusFlightHeight (groundY + 50 + 5 + 50 = groundY + 105).
+        const pp::HuntSpawnOptions defaultFlyerOpts{};
+        const auto rDefault = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x3131u, defaultFlyerOpts);
+        const auto& qDefault = rDefault.spawns.at(0u);
+        pp::require(qDefault.species == pp::DinosaurSpecies::Quetzalcoatlus &&
+                        qDefault.clampedToWorldBounds &&
+                        nearFloat(qDefault.x, pp::kHuntClampMaxX) &&
+                        nearFloat(qDefault.y, qDefault.groundY + 105.0f),
+                    "default options must clamp Quetzalcoatlus to X=720 and raise by +105 under Stock0044E2FAPlusFlightHeight");
+
+        pp::HuntSpawnOptions clampOpts{};
+        clampOpts.worldBoundsClampPolicy = pp::HuntWorldBoundsClampPolicy::Stock0044DE11Clamp;
+        clampOpts.flightHeightPolicy = pp::HuntFlightHeightPolicy::GroundPlusFlightHeight;
+        const auto rClamp = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x3131u, clampOpts);
+        const auto& qLeader = rClamp.spawns.at(0u);
+        pp::require(qLeader.species == pp::DinosaurSpecies::Quetzalcoatlus &&
+                        qLeader.clampedToWorldBounds &&
+                        nearFloat(qLeader.x, pp::kHuntClampMaxX) &&
+                        nearFloat(qLeader.y, qLeader.groundY + 50.0f),
+                    "Quetzalcoatlus clamped to X=720 and raised by +50 under GroundPlusFlightHeight");
+
+        pp::HuntSpawnOptions noClampOpts = clampOpts;
+        noClampOpts.worldBoundsClampPolicy = pp::HuntWorldBoundsClampPolicy::None;
+        noClampOpts.flightHeightPolicy = pp::HuntFlightHeightPolicy::Stock0044E2FAPlusFlightHeight;
+        noClampOpts.flyerCeilingSlack = 5.0f;
+        const auto rStock = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x3131u, noClampOpts);
+        const auto& qStock = rStock.spawns.at(0u);
+        pp::require(!qStock.clampedToWorldBounds && qStock.x >= 780.0f && qStock.x <= 860.0f &&
+                        nearFloat(qStock.y, qStock.groundY + 50.0f + 5.0f + 50.0f),
+                    "unclamped Quetzalcoatlus + Stock0044E2FAPlusFlightHeight ceiling math");
+
+        pp::HuntSpawnOptions groundOnlyOpts = clampOpts;
+        groundOnlyOpts.flightHeightPolicy = pp::HuntFlightHeightPolicy::GroundOnly;
+        const auto rGround = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x3131u, groundOnlyOpts);
+        pp::require(nearFloat(rGround.spawns.at(0u).y, rGround.spawns.at(0u).groundY),
+                    "GroundOnly policy must keep flyer on groundY");
+    }
+
+    // 4. MissionRankGate & SpeciesAliasPolicy & HerdOrderPolicy.
+    {
+        // Mission31 species: Quetzalcoatlus(31), Gastonia(11), Utahraptor(13), TRex(43).
+        // With hunterMissionRank=13, only Gastonia and Utahraptor spawn (no invented placements).
+        pp::HuntSpawnOptions rankOpts{};
+        rankOpts.unlockPolicy = pp::HuntUnlockPolicy::MissionRankGate;
+        rankOpts.hunterMissionRank = 13;
+        const auto rRank = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission31", 0x999u, rankOpts);
+        pp::require(rRank.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Gastonia, pp::DinosaurSpecies::Utahraptor}),
+                    "MissionRankGate rank=13 must allow only Gastonia and Utahraptor");
+        pp::require(rRank.diagnostics.size() >= 2u, "skipped locked species must emit diagnostics");
+
+        // Mission27 needIndex=2: "Iguanadon" skipped under StockExactUnlockCheck, spawned under NormalizeKnownAliases.
+        pp::HuntSpawnOptions m27StockOpts{};
+        m27StockOpts.needIndex = 2;
+        m27StockOpts.speciesAliasPolicy = pp::HuntSpeciesAliasPolicy::StockExactUnlockCheck;
+        const auto rM27Stock = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission27", 0x2727u, m27StockOpts);
+        pp::require(rM27Stock.herds.size() == 3u && !rM27Stock.diagnostics.empty(),
+                    "Mission27 StockExactUnlockCheck must skip 'Iguanadon' with diagnostic");
+
+        pp::HuntSpawnOptions m27NormOpts = m27StockOpts;
+        m27NormOpts.speciesAliasPolicy = pp::HuntSpeciesAliasPolicy::NormalizeKnownAliases;
+        const auto rM27Norm = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission27", 0x2727u, m27NormOpts);
+        pp::require(rM27Norm.herds.size() == 4u &&
+                        rM27Norm.herds[0].species == pp::DinosaurSpecies::Iguanodon,
+                    "Mission27 NormalizeKnownAliases must spawn Iguanodon");
+
+        // SortBySizeDescendingInterleave: leader has max size in its sex bucket.
+        pp::HuntSpawnOptions sortOpts{};
+        sortOpts.herdOrderPolicy = pp::HuntHerdOrderPolicy::SortBySizeDescendingInterleave;
+        const auto rSorted = pp::spawnHuntDinosaurs(missions, dinos, map, "Mission21", 0x5555u, sortOpts);
+        for (const auto& herd : rSorted.herds) {
+            float leaderSize = -1.0f;
+            pp::DinosaurSex leaderSex = pp::DinosaurSex::Male;
+            for (const auto& s : rSorted.spawns) {
+                if (s.herdIndex != herd.herdIndex) continue;
+                if (s.isLeader) {
+                    leaderSize = s.interpolatedSize;
+                    leaderSex = s.sex;
+                } else if (s.sex == leaderSex) {
+                    pp::require(leaderSize >= s.interpolatedSize - 1e-6f,
+                                "SortBySizeDescendingInterleave leader must be largest of its sex");
+                }
+            }
+        }
+    }
+
+    // 5. Negative error handling: empty/unknown mission, bad hour override, missing needIndex.
+    expectThrowsRuntime([&] {
+        (void)pp::spawnHuntDinosaurs(missions, dinos, map, "", 1u);
+    }, "empty missionName must throw");
+    expectThrowsRuntime([&] {
+        (void)pp::spawnHuntDinosaurs(missions, dinos, map, "Mission99", 1u);
+    }, "unknown missionName must throw");
+    expectThrowsRuntime([&] {
+        pp::HuntSpawnOptions bad{};
+        bad.timeOfDayHourOverride = 24;
+        (void)pp::spawnHuntDinosaurs(missions, dinos, map, "Mission11", 1u, bad);
+    }, "hour override 24 must throw");
+    expectThrowsRuntime([&] {
+        (void)pp::spawnHuntDinosaurs(missions, dinos, map, "Mission27", 1u);
+    }, "Mission27 without needIndex must throw");
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic Test 5: Per-Group Skin & Visibility Overrides (placed_models.hpp)
+// ---------------------------------------------------------------------------
+
+void testSyntheticPerGroupSkinAndVisibilityOverrides() {
+    TempDirGuard tmp("group_skins");
+    const fs::path modelDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "textures";
+
+    // Build a 4-group synthetic animal SSM:
+    //   G0: "Body" (flags0=0x02, 1 tri, skins [0]"male"->syn_m_body.stx, [1]"female"->syn_f_body.stx)
+    //   G1: "Teeth & Claws" (flags0=0x02, 1 tri, skins [0]"male"->syn_m_claws.stx)
+    //   G2: "Normal" (flags0=0x08, 2 tris, 0 skins -> anchor hidden by SsmVisibleFlagAndFrame0GroupBytes)
+    //   G3: "empty_frill" (flags0=0x02, 0 tris, 1 skin -> syn_m_frill.stx must never be queued)
+    SyntheticSsmSpec ssm{};
+    ssm.vertices = {
+        {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 1.0f},
+        {-0.05f, 0.0f, 0.0f}, {0.05f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.05f, -1.0f, 0.0f},
+    };
+    ssm.tris = {
+        {{0u, 1u, 2u}, 0u},
+        {{3u, 4u, 5u}, 1u},
+        {{6u, 7u, 8u}, 2u},
+        {{7u, 9u, 8u}, 2u},
+    };
+    ssm.materials = {
+        "file;syn_m_body.stx",
+        "file;syn_f_body.stx",
+        "file;syn_m_claws.stx",
+        "file;syn_m_frill.stx",
+    };
+    ssm.groups = {
+        {0x02u, 0u, "Body", 1u, {{0u, "male"}, {1u, "female"}}},
+        {0x02u, 0u, "Teeth & Claws", 1u, {{2u, "male"}}},
+        {0x08u, 0u, "Normal", 1u, {}},
+        {0x02u, 0u, "empty_frill", 1u, {{3u, "male"}}},
+    };
+
+    const std::vector<char> ssmBytes = buildSyntheticSsm(ssm);
+    writeBinaryFile(modelDir / "syn_dino.ssm", ssmBytes);
+
+    // Write STX files (opaque body, alpha-test/blend claws, additive no-fog holo, unused frill).
+    writeBinaryFile(stxDir / "syn_m_body.stx", buildSyntheticStex4x4("888"));
+    writeBinaryFile(stxDir / "syn_f_body.stx", buildSyntheticStex4x4("888"));
+    writeBinaryFile(stxDir / "syn_m_claws.stx", buildSyntheticStex4x4("8888", {
+        {"TXT-RSAlphaTest", "Yes"}, {"TXT-RSAlphaFunc", "Greater"}, {"TXT-RSAlphaRef", "128"},
+    }, 200u));
+    writeBinaryFile(stxDir / "syn_f_claws.stx", buildSyntheticStex4x4("8888", {
+        {"TXT-RSAlphaBlend", "Yes"}, {"TXT-RSAlphaTest", "Yes"},
+        {"TXT-RSAlphaFunc", "Greater"}, {"TXT-RSAlphaRef", "128"},
+        {"TXT-RSZWrite", "No"}, {"TXT-RSCull", "None"},
+    }, 200u));
+    writeBinaryFile(stxDir / "syn_h_body.stx", buildSyntheticStex4x4("888", {
+        {"TXT-RSAlphaBlend", "Yes"}, {"TXT-RSSrcBlend", "One"}, {"TXT-RSDstBlend", "One"},
+        {"TXT-RSZWrite", "No"}, {"TXT-RSFog", "No"},
+    }));
+    writeBinaryFile(stxDir / "syn_m_frill.stx", buildSyntheticStex4x4("888"));
+
+    // Build synthetic Catalog mapping kind-22 animal + kind-24 female/holo textures.
+    SyntheticCatalogBuilder catB;
+    catB.begin(4u);
+    catB.emitKind22("ModelFiles", "Animals", "", {{"Troodon", "models\\animals\\syn_dino.ssm"}});
+    catB.emitKind24("FemaleDinos", "syn_f_body", "models\\animals", {"models\\animals\\syn_f_body.stx"});
+    catB.emitKind24("FemaleDinos", "syn_f_claws", "models\\animals", {"models\\animals\\syn_f_claws.stx"});
+    catB.emitKind24("HologramDinos", "syn_h_body", "models\\animals", {"models\\animals\\syn_h_body.stx"});
+    const pp::Catalog catalog = catB.finish();
+
+    const pp::SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    // 1. Direct findSsmGroupByName case-insensitive checks (00517840).
+    {
+        pp::Reader mr(ssmBytes);
+        const pp::Model parsed(mr);
+        pp::require(pp::findSsmGroupByName(parsed, "body") == 0u &&
+                        pp::findSsmGroupByName(parsed, "BODY") == 0u &&
+                        pp::findSsmGroupByName(parsed, "teeth & claws") == 1u &&
+                        pp::findSsmGroupByName(parsed, "normal") == 2u &&
+                        !pp::findSsmGroupByName(parsed, "none").has_value() &&
+                        !pp::findSsmGroupByName(parsed, "").has_value() &&
+                        !pp::findSsmGroupByName(parsed, "missing").has_value(),
+                    "findSsmGroupByName case-insensitive matching failed");
+    }
+
+    pp::PlacedModelAssemblyOptions opts{};
+    opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+
+    // 2. Male default placement: Normal hidden, empty_frill skipped without queuing syn_m_frill.stx.
+    {
+        pp::PlacedModelSpec male{};
+        male.model = "Troodon"; // resolves via CatalogModelIndex ModelFiles-Animals--22-0!
+        male.kind = "dinosaur";
+        male.scale = 1.1f;
+
+        const pp::PlacedModelScene scene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{male}, modelCorpus, stxCorpus, opts, &catalog);
+        pp::require(scene.stats.assembledPlacements == 1u &&
+                        scene.instances.size() == 1u &&
+                        scene.instances[0].status == pp::PlacedModelStatus::Assembled &&
+                        scene.instances[0].emittedBatches == 2u &&
+                        scene.instances[0].hiddenGroups == 1u &&
+                        scene.instances[0].explicitGroupSkinOverridesApplied == 0u,
+                    "synthetic male assembly invariants");
+        std::map<std::uint32_t, std::string> texByGroup;
+        for (const auto& pmb : scene.batches) {
+            texByGroup[pmb.batch.materialGroup] = toLowerAscii(pmb.batch.texture.name);
+        }
+        pp::require(texByGroup[0u] == "syn_m_body.stx" && texByGroup[1u] == "syn_m_claws.stx",
+                    "male default group textures mismatch");
+        for (const auto& req : scene.textureRequests) {
+            pp::require(toLowerAscii(req.label) != "syn_m_frill.stx",
+                        "empty 0-face group texture must not be queued");
+        }
+    }
+
+    // 3. Female per-group kind-24 overrides (case-insensitive group + alpha DrawState).
+    {
+        pp::PlacedModelSpec female{};
+        female.model = "models\\animals\\syn_dino.ssm";
+        female.kind = "dinosaur";
+        female.scale = 1.1f;
+        female.groupSkinOverrides = {
+            {"body", "FemaleDinos-syn_f_body--24-0"},
+            {"Teeth & Claws", "FemaleDinos-syn_f_claws--24-0"},
+        };
+
+        const pp::PlacedModelScene scene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{female}, modelCorpus, stxCorpus, opts, &catalog);
+        pp::require(scene.instances.size() == 1u &&
+                        scene.instances[0].status == pp::PlacedModelStatus::Assembled &&
+                        scene.instances[0].emittedBatches == 2u &&
+                        scene.instances[0].explicitGroupSkinOverridesApplied == 2u &&
+                        scene.instances[0].explicitGroupSkinOverridesMissedGroup == 0u &&
+                        scene.instances[0].explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                        scene.stats.explicitGroupSkinOverridesApplied == 2u,
+                    "female per-group kind-24 override stats mismatch");
+        std::map<std::uint32_t, const pp::PlacedModelBatch*> batchByGroup;
+        for (const auto& pmb : scene.batches) {
+            batchByGroup[pmb.batch.materialGroup] = &pmb;
+        }
+        pp::require(toLowerAscii(batchByGroup[0u]->batch.texture.name) == "syn_f_body.stx" &&
+                        batchByGroup[0u]->pass == pp::ModelRenderPass::Opaque,
+                    "female G0 Body must bind syn_f_body.stx opaque");
+        pp::require(toLowerAscii(batchByGroup[1u]->batch.texture.name) == "syn_f_claws.stx" &&
+                        batchByGroup[1u]->batch.state.alpha == pp::AlphaMode::AlphaTestAndBlend &&
+                        batchByGroup[1u]->batch.state.depth == pp::DepthMode::ReadOnly,
+                    "female G1 Teeth & Claws must bind syn_f_claws.stx with STEX alpha/depth state");
+        // Superseded male default textures must NOT be queued when overridden.
+        for (const auto& req : scene.textureRequests) {
+            pp::require(toLowerAscii(req.label) != "syn_m_body.stx" &&
+                            toLowerAscii(req.label) != "syn_m_claws.stx",
+                        "overridden default textures must not be queued");
+        }
+    }
+
+    // 4. Last-valid-wins + failed lookup fallback + missed/empty group + "none" ignored.
+    {
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_dino.ssm";
+        spec.kind = "dinosaur";
+        spec.groupSkinOverrides = {
+            {"none", "FemaleDinos-syn_f_body--24-0"},         // ignored
+            {"body", "none"},                                 // ignored
+            {"body", "HologramDinos-syn_h_body--24-0"},       // superseded by next valid
+            {"BODY", "FemaleDinos-syn_f_body--24-0"},         // wins!
+            {"body", "FemaleDinos-does_not_exist--24-0"},     // unresolved -> falls back to previous valid
+            {"frills_missing", "FemaleDinos-syn_f_body--24-0"}, // missed group
+            {"empty_frill", "FemaleDinos-syn_f_body--24-0"},  // hidden/empty group
+        };
+
+        const pp::PlacedModelScene scene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, opts, &catalog);
+        const auto& rep = scene.instances.at(0u);
+        pp::require(rep.explicitGroupSkinOverridesApplied == 1u &&
+                        rep.explicitGroupSkinOverridesMissedGroup == 1u &&
+                        rep.explicitGroupSkinOverridesUnresolvedTexture == 1u &&
+                        rep.explicitGroupSkinOverridesHiddenOrEmptyGroup == 1u,
+                    "last-valid-wins and diagnostic counters mismatch");
+        std::map<std::uint32_t, std::string> texByGroup;
+        for (const auto& pmb : scene.batches) {
+            texByGroup[pmb.batch.materialGroup] = toLowerAscii(pmb.batch.texture.name);
+        }
+        pp::require(texByGroup[0u] == "syn_f_body.stx" && texByGroup[1u] == "syn_m_claws.stx",
+                    "G0 must select last valid override syn_f_body.stx and G1 keep default");
+        for (const auto& req : scene.textureRequests) {
+            pp::require(toLowerAscii(req.label) != "syn_h_body.stx",
+                        "superseded earlier override syn_h_body.stx must not be queued");
+        }
+    }
+
+    // 5. Embedded group skin label fallback ("female") & per-group visibility override.
+    {
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_dino.ssm";
+        spec.kind = "dinosaur";
+        spec.groupSkinOverrides = {{"body", "female"}};
+        spec.groupVisibilityOverrides = {
+            {"Teeth & Claws", false},
+            {"nonexistent_vis_group", false},
+        };
+
+        const pp::PlacedModelScene scene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, opts, nullptr);
+        const auto& rep = scene.instances.at(0u);
+        pp::require(rep.emittedBatches == 1u &&
+                        rep.explicitGroupSkinOverridesApplied == 1u &&
+                        rep.explicitGroupSkinOverridesEmbeddedMatched == 1u &&
+                        rep.groupVisibilityOverridesApplied == 1u &&
+                        rep.groupVisibilityOverridesMissedGroup == 1u &&
+                        rep.hiddenGroups == 2u,
+                    "embedded group skin fallback + visibility toggle mismatch");
+        pp::require(scene.batches.size() == 1u &&
+                        scene.batches[0].batch.materialGroup == 0u &&
+                        toLowerAscii(scene.batches[0].batch.texture.name) == "syn_f_body.stx",
+                    "embedded female skin label must resolve G0 to syn_f_body.stx");
+    }
+}
+
+void runSyntheticTests() {
+    testHuntRngAndStatRanges();
+    testSyntheticSssParsingAndInheritance();
+    testSyntheticRegionDecodingAndGroundQueries();
+    testSyntheticHuntSpawnerCoreAndPolicies();
+    testSyntheticPerGroupSkinAndVisibilityOverrides();
+    std::cout << "hunt_synthetic ok tests=5\n";
+}
+
+// ---------------------------------------------------------------------------
+// Corpus Tests: Missions.sss, Dinosaurs.sss, cretaceous13/24.zon, Dino.cat, SSM/STX
+// ---------------------------------------------------------------------------
+
+void verifyCorpusScripts(const pp::MissionScript& missions,
+                         const pp::DinosaurScript& dinos) {
+    // Missions.sss: 34 objects, 2 diagnostics (Mission37 dup numneed L565, Mission47 unterm quote L703).
+    pp::require(missions.missions.size() == 34u, "expected 34 objects in Missions.sss");
+    pp::require(missions.diagnostics.size() == 2u, "expected 2 diagnostics in Missions.sss");
+    bool sawM37Dup = false;
+    bool sawM47Quote = false;
+    for (const auto& d : missions.diagnostics) {
+        if (d.reason == pp::sss::Warning::duplicateKey && d.line == 565u && d.earlierLine == 533u) {
+            sawM37Dup = true;
+        }
+        if (d.reason == pp::sss::Warning::unterminatedQuote && d.line == 703u) {
+            sawM47Quote = true;
+        }
+    }
+    pp::require(sawM37Dup && sawM47Quote, "Missions.sss expected diagnostics at L565 and L703");
+
+    // Verify mission-to-map split across all 32 playable missions (Mission11..48).
+    for (int block : {1, 2, 3, 4}) {
+        const std::string expectedMap =
+            (block == 1 || block == 3) ? "cretaceous13.zon" : "cretaceous24.zon";
+        for (int idx = 1; idx <= 8; ++idx) {
+            const std::string name = "Mission" + std::to_string(block * 10 + idx);
+            const pp::MissionSpec* m = missions.findMission(name);
+            pp::require(m != nullptr && toLowerAscii(m->mapName) == expectedMap,
+                        "corpus mission mapName split mismatch");
+        }
+    }
+
+    const pp::MissionSpec* m31 = missions.findMission("Mission31");
+    const pp::MissionSpec* m37 = missions.findMission("Mission37");
+    const pp::MissionSpec* m47 = missions.findMission("Mission47");
+    const pp::MissionSpec* m48 = missions.findMission("Mission48");
+    const pp::MissionSpec* m27 = missions.findMission("Mission27");
+    pp::require(m31 != nullptr && toLowerAscii(m31->mapName) == "cretaceous13.zon",
+                "Mission31 inherited mapName");
+    pp::require(m37 != nullptr && m37->numNeed == 6 && m37->needGroups.size() == 6u,
+                "Mission37 duplicate numneed resolves to 6");
+    pp::require(m47 != nullptr && m47->numNeed == 7 && m47->needGroups.size() == 7u &&
+                    m47->needGroups[6].triggers.size() == 1u &&
+                    m47->needGroups[6].triggers[0].targetSpecies == pp::DinosaurSpecies::TRex,
+                "Mission47 need7 trigger71 survives unterminated quote");
+    pp::require(m48 != nullptr && m48->numNeed == 4 && m48->needGroups.size() == 4u,
+                "Mission48 derived numNeed == 4");
+    pp::require(m27 != nullptr && m27->numNeed == 8 && m27->needGroups.size() == 8u &&
+                    !m27->needGroups[1].triggers.empty() &&
+                    m27->needGroups[1].triggers[0].targetSpeciesRaw == "Iguanadon",
+                "Mission27 preserves verbatim 'Iguanadon' typo");
+
+    // Dinosaurs.sss: 12 objects, 1 diagnostic (TRex.Size dup L931/L929), all 9 species valid.
+    pp::require(dinos.dinosaurs.size() == 12u, "expected 12 objects in Dinosaurs.sss");
+    pp::require(dinos.diagnostics.size() == 1u &&
+                    dinos.diagnostics[0].reason == pp::sss::Warning::duplicateKey &&
+                    dinos.diagnostics[0].line == 931u &&
+                    dinos.diagnostics[0].earlierLine == 929u,
+                "Dinosaurs.sss expected TRex.Size duplicate diagnostic at L931/L929");
+
+    constexpr std::array<pp::DinosaurSpecies, 9> kAllSpecies = {
+        pp::DinosaurSpecies::Gastonia,
+        pp::DinosaurSpecies::Utahraptor,
+        pp::DinosaurSpecies::Styracosaurus,
+        pp::DinosaurSpecies::Iguanodon,
+        pp::DinosaurSpecies::Troodon,
+        pp::DinosaurSpecies::Triceratops,
+        pp::DinosaurSpecies::Quetzalcoatlus,
+        pp::DinosaurSpecies::Lambeosaurus,
+        pp::DinosaurSpecies::TRex,
+    };
+    for (pp::DinosaurSpecies sp : kAllSpecies) {
+        const pp::DinosaurSpec* spec = dinos.findSpecies(sp);
+        pp::require(spec != nullptr && spec->size.valid && spec->weight.valid &&
+                        spec->herdSizeMin >= 1 && spec->herdSizeMax >= spec->herdSizeMin &&
+                        !spec->standAnim.empty() &&
+                        !spec->resolveFemaleSkinOverrides().empty(),
+                    "corpus Dinosaurs.sss species completeness check failed");
+    }
+
+    const pp::DinosaurSpec* trex = dinos.findSpecies(pp::DinosaurSpecies::TRex);
+    pp::require(nearFloat(trex->size.slots[0], 150.0f) &&
+                    nearFloat(trex->size.slots[1], 170.0f) &&
+                    nearFloat(trex->size.slots[2], 170.0f) &&
+                    nearFloat(trex->size.slots[3], 190.0f) &&
+                    trex->herdSizeMin == 1 && trex->herdSizeMax == 2,
+                "corpus TRex L931 Size and HerdSize check");
+
+    const pp::DinosaurSpec* quetz = dinos.findSpecies(pp::DinosaurSpecies::Quetzalcoatlus);
+    pp::require(nearFloat(quetz->flightHeight, 50.0f) && quetz->standAnim == "fly" &&
+                    quetz->resolveFemaleSkinOverrides().size() == 2u,
+                "corpus Quetzalcoatlus FlightHeight=50, Animstand=fly, 2 female overrides");
+
+    pp::require(dinos.findSpecies(pp::DinosaurSpecies::Gastonia)->resolveFemaleSkinOverrides().size() == 3u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::Utahraptor)->resolveFemaleSkinOverrides().size() == 3u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::Styracosaurus)->resolveFemaleSkinOverrides().size() == 3u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::Iguanodon)->resolveFemaleSkinOverrides().size() == 2u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::Troodon)->resolveFemaleSkinOverrides().size() == 2u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::Triceratops)->resolveFemaleSkinOverrides().size() == 3u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::Lambeosaurus)->resolveFemaleSkinOverrides().size() == 3u &&
+                    dinos.findSpecies(pp::DinosaurSpecies::TRex)->resolveFemaleSkinOverrides().size() == 3u,
+                "corpus Dinosaurs.sss per-species female override counts");
+}
+
+void verifyCorpusRegionLayout(const pp::ZoneMap& map) {
+    const auto regions = pp::decodeHuntRegions(map);
+    pp::require(regions.size() == 51u, "expected 51 Section 10 regions in hunt zone");
+
+    std::map<pp::HuntRegionKind, std::size_t> byKind;
+    std::map<pp::DinosaurSpecies, std::size_t> terrBySpecies;
+    for (const auto& r : regions) {
+        ++byKind[r.kind];
+        if (r.kind == pp::HuntRegionKind::Territory) {
+            pp::require(r.hasValidPolygon && r.species != pp::DinosaurSpecies::Unknown,
+                        "corpus Territory region must have valid polygon and species");
+            ++terrBySpecies[r.species];
+        }
+    }
+    pp::require(byKind[pp::HuntRegionKind::Territory] == 11u &&
+                    byKind[pp::HuntRegionKind::Nest] == 6u &&
+                    byKind[pp::HuntRegionKind::Food] == 14u &&
+                    byKind[pp::HuntRegionKind::Fish] == 10u &&
+                    byKind[pp::HuntRegionKind::Bland] == 6u &&
+                    byKind[pp::HuntRegionKind::Visibility] == 3u &&
+                    byKind[pp::HuntRegionKind::Unknown] == 1u,
+                "corpus Section 10 region kind breakdown mismatch");
+    pp::require(terrBySpecies.size() == 9u &&
+                    terrBySpecies[pp::DinosaurSpecies::Troodon] == 2u &&
+                    terrBySpecies[pp::DinosaurSpecies::Utahraptor] == 2u,
+                "corpus Territory species coverage and Troodon/Utahraptor dual territories");
+}
+
+void verifyCorpusSpawnResultInvariants(
+    const pp::HuntSpawnResult& res,
+    const pp::DinosaurScript& dinos,
+    bool expectCatalogModels,
+    pp::HuntFlightHeightPolicy flightHeightPolicy =
+        pp::HuntFlightHeightPolicy::Stock0044E2FAPlusFlightHeight,
+    float flyerCeilingSlack = pp::kHuntFlyerCeilingSlack) {
+    pp::require(!res.herds.empty() && !res.spawns.empty(),
+                "corpus script-driven hunt spawn must be nonempty");
+    pp::require(res.rngDraws > 0u, "corpus hunt spawn must consume deterministic RNG draws");
+
+    std::size_t sumMembers = 0u;
+    std::map<std::size_t, const pp::HuntDinosaurSpawn*> leaderByHerd;
+    for (const auto& h : res.herds) {
+        const pp::DinosaurSpec* spec = dinos.findSpecies(h.species);
+        pp::require(spec != nullptr &&
+                        h.memberCount >= static_cast<std::size_t>(spec->herdSizeMin) &&
+                        h.memberCount <= static_cast<std::size_t>(spec->herdSizeMax) &&
+                        h.matchingTerritoryCount >= 1u &&
+                        h.winningRegionIndex.has_value() &&
+                        !h.usedMapFallback,
+                    "corpus herd summary invariants");
+        sumMembers += h.memberCount;
+    }
+    pp::require(sumMembers == res.spawns.size(), "herd memberCount sum must equal spawns.size()");
+
+    for (const auto& s : res.spawns) {
+        const pp::DinosaurSpec* spec = dinos.findSpecies(s.species);
+        pp::require(spec != nullptr, "spawned species missing from Dinosaurs.sss");
+        pp::require(std::isfinite(s.x) && std::isfinite(s.y) && std::isfinite(s.z) &&
+                        std::isfinite(s.scale) && s.scale > 0.0f,
+                    "spawn transform must be finite and positive scale");
+        pp::require(s.x >= pp::kHuntClampMinX && s.x <= pp::kHuntClampMaxX &&
+                        s.z >= pp::kHuntClampMinZ && s.z <= pp::kHuntClampMaxZ,
+                    "corpus spawn must respect Stock0044DE11Clamp bounds");
+        pp::require(s.hasResolvedGround && !s.usedMapFallback && !s.territorySampleExhausted,
+                    "corpus spawn must resolve ground from authored Territory polygon");
+        if (s.species == pp::DinosaurSpecies::Quetzalcoatlus) {
+            if (flightHeightPolicy == pp::HuntFlightHeightPolicy::Stock0044E2FAPlusFlightHeight) {
+                float yStart = pp::kHuntGroundQueryStartY;
+                if (yStart < s.groundY) {
+                    yStart = s.groundY;
+                }
+                if (yStart < s.groundY + pp::kHuntFlyerFloorOffset) {
+                    yStart = s.groundY + pp::kHuntFlyerFloorOffset;
+                }
+                const float ceiling = s.groundY + spec->flightHeight + flyerCeilingSlack;
+                if (yStart > ceiling) {
+                    yStart = ceiling;
+                }
+                const float expectedY = yStart + spec->flightHeight;
+                pp::require(s.groundY < pp::kHuntGroundQueryStartY - spec->flightHeight - flyerCeilingSlack &&
+                                nearFloat(s.y, expectedY, 1e-3f) &&
+                                nearFloat(s.y, s.groundY + 50.0f + flyerCeilingSlack + 50.0f, 1e-3f),
+                            "corpus Quetzalcoatlus must spawn at groundY + 105 under Stock0044E2FAPlusFlightHeight");
+            } else if (flightHeightPolicy == pp::HuntFlightHeightPolicy::GroundPlusFlightHeight) {
+                pp::require(nearFloat(s.y, s.groundY + 50.0f, 1e-3f),
+                            "corpus Quetzalcoatlus must spawn at groundY + 50 under GroundPlusFlightHeight");
+            } else {
+                pp::require(nearFloat(s.y, s.groundY, 1e-3f),
+                            "corpus Quetzalcoatlus must spawn on groundY under GroundOnly");
+            }
+        } else {
+            pp::require(nearFloat(s.y, s.groundY, 1e-3f),
+                        "corpus terrestrial dinosaur must spawn on groundY");
+        }
+        if (s.species == pp::DinosaurSpecies::TRex) {
+            pp::require(s.scale >= 1.50f - 1e-4f && s.scale <= 1.90f + 1e-4f,
+                        "corpus TRex scale must use L931 duplicate-key range [1.50, 1.90]");
+        }
+        if (s.sex == pp::DinosaurSex::Female) {
+            pp::require(!s.skinOverrides.empty(), "corpus female spawn must have skinOverrides");
+        } else {
+            pp::require(s.skinOverrides.empty(), "corpus male spawn must have empty skinOverrides");
+        }
+        if (expectCatalogModels) {
+            pp::require(s.modelResolvedFromCatalog &&
+                            toLowerAscii(s.model).find(".ssm") != std::string::npos,
+                        "corpus spawn with Dino.cat must resolve .ssm path");
+        }
+        if (s.isLeader) {
+            leaderByHerd[s.herdIndex] = &s;
+        } else {
+            const auto* leader = leaderByHerd.at(s.herdIndex);
+            pp::require(std::abs(s.x - leader->x) <= pp::kHuntFollowerSpread + 1e-3f &&
+                            std::abs(s.z - leader->z) <= pp::kHuntFollowerSpread + 1e-3f,
+                        "corpus follower must lie within +/-10.0 of leader");
+            if (s.memberIndexInHerd == 1u) {
+                pp::require(s.sex != leader->sex, "corpus member 1 must be opposite sex of leader");
+            }
+        }
+    }
+}
+
+void logConciseHuntResult(const pp::HuntSpawnResult& res) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1);
+    oss << "hunt_spawn map=" << res.mapName
+        << " mission=" << res.missionName
+        << " seed=0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << res.seed
+        << std::dec << std::nouppercase
+        << " tod=" << std::setw(2) << std::setfill('0') << res.timeOfDayHour
+        << ':' << std::setw(2) << std::setfill('0') << res.timeOfDayMinute
+        << " herds=" << res.herds.size()
+        << " spawns=" << res.spawns.size()
+        << " draws=" << res.rngDraws
+        << " candidates=[";
+    bool first = true;
+    for (const auto& s : res.spawns) {
+        if (!s.isLeader) {
+            continue;
+        }
+        if (!first) {
+            oss << ", ";
+        }
+        first = false;
+        oss << s.speciesName
+            << "(" << (s.sex == pp::DinosaurSex::Female ? "F" : "M")
+            << ",s=" << std::setprecision(2) << s.scale
+            << ")@(" << std::setprecision(1) << s.x << "," << s.y << "," << s.z << ")";
+    }
+    oss << "]\n";
+    std::cout << oss.str();
+}
+
+void verifyCorpusPerGroupSkinsAndAssembly(
+    const pp::DinosaurScript& dinos,
+    const pp::Catalog& catalog,
+    const fs::path& modelRoot,
+    const fs::path& textureRoot,
+    const pp::HuntSpawnResult& c13Spawns,
+    const pp::HuntSpawnResult& c24Spawns) {
+    const pp::SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelRoot);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(textureRoot);
+    pp::require(modelCorpus.entries.size() == 113u, "expected 113 SSM files in PREY_MODEL_ROOT");
+    pp::require(stxCorpus.entries.size() == 307u, "expected 307 STX files in PREY_TEXTURE_ROOT");
+
+    struct SpeciesSkinExpectation {
+        pp::DinosaurSpecies species;
+        std::size_t expectedBatches;
+        std::size_t expectedFemaleApplied;
+        std::size_t expectedFemaleMissedGroup;
+        std::size_t expectedFemaleUnresolvedTex;
+        std::size_t expectedFemaleHiddenOrEmpty;
+        const char* expectedMaleSampleTex;
+        const char* expectedFemaleSampleTex;
+    };
+
+    const std::array<SpeciesSkinExpectation, 9> kExpectations{{
+        {pp::DinosaurSpecies::Gastonia,       3u, 3u, 0u, 0u, 0u, "gas_m_body.stx",  "gas_f_body.stx"},
+        {pp::DinosaurSpecies::Utahraptor,     3u, 3u, 0u, 0u, 0u, "uta_m_body.stx",  "uta_f_body.stx"},
+        {pp::DinosaurSpecies::Styracosaurus,  2u, 2u, 1u, 0u, 0u, "sty_m.stx",       "sty_f.stx"},
+        {pp::DinosaurSpecies::Iguanodon,      2u, 2u, 0u, 0u, 0u, "igu_m.stx",       "igu_f.stx"},
+        {pp::DinosaurSpecies::Troodon,        2u, 1u, 0u, 1u, 0u, "tro_m.stx",       "tro_f.stx"},
+        {pp::DinosaurSpecies::Triceratops,    3u, 3u, 0u, 0u, 0u, "tri_m_body.stx",  "tri_f_body.stx"},
+        {pp::DinosaurSpecies::Quetzalcoatlus, 2u, 2u, 0u, 0u, 0u, "que_m_body.stx",  "que_f_body.stx"},
+        {pp::DinosaurSpecies::Lambeosaurus,   2u, 2u, 0u, 0u, 1u, "lam_m_body.stx",  "lam_f_body.stx"},
+        {pp::DinosaurSpecies::TRex,           3u, 3u, 0u, 0u, 0u, "trex_m_body.stx", "trex_f_body.stx"},
+    }};
+
+    pp::PlacedModelAssemblyOptions opts{};
+    opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+
+    std::size_t totalFemaleApplied = 0u;
+    std::size_t totalFemaleMissedGroup = 0u;
+    std::size_t totalFemaleUnresolved = 0u;
+    std::size_t totalFemaleEmpty = 0u;
+
+    for (const auto& exp : kExpectations) {
+        const pp::DinosaurSpec* spec = dinos.findSpecies(exp.species);
+        const auto catModel = pp::resolveDinosaurAnimalModel(catalog, exp.species);
+        pp::require(spec != nullptr && catModel.has_value(),
+                    "corpus species definition or Dino.cat ModelFiles/Animals missing");
+
+        pp::PlacedModelSpec male{};
+        male.model = *catModel;
+        male.kind = "dinosaur";
+        male.scale = 1.0f;
+
+        pp::PlacedModelSpec female = male;
+        for (const auto& ov : spec->resolveFemaleSkinOverrides()) {
+            female.groupSkinOverrides.push_back(
+                pp::PlacedModelGroupSkinOverride{ov.groupName, ov.textureKey});
+        }
+
+        const pp::PlacedModelScene scene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{male, female}, modelCorpus, stxCorpus, opts, &catalog);
+        pp::require(scene.stats.assembledPlacements == 2u && scene.instances.size() == 2u,
+                    "corpus male+female dinosaur pair must both assemble");
+
+        const auto& mRep = scene.instances[0];
+        const auto& fRep = scene.instances[1];
+        pp::require(mRep.status == pp::PlacedModelStatus::Assembled &&
+                        mRep.emittedBatches == exp.expectedBatches &&
+                        mRep.hiddenGroups == 1u &&
+                        mRep.explicitGroupSkinOverridesApplied == 0u,
+                    "corpus male batch/hidden-Normal invariants");
+        pp::require(fRep.status == pp::PlacedModelStatus::Assembled &&
+                        fRep.emittedBatches == exp.expectedBatches &&
+                        fRep.hiddenGroups == 1u &&
+                        fRep.explicitGroupSkinOverridesApplied == exp.expectedFemaleApplied &&
+                        fRep.explicitGroupSkinOverridesMissedGroup == exp.expectedFemaleMissedGroup &&
+                        fRep.explicitGroupSkinOverridesUnresolvedTexture == exp.expectedFemaleUnresolvedTex &&
+                        fRep.explicitGroupSkinOverridesHiddenOrEmptyGroup == exp.expectedFemaleHiddenOrEmpty,
+                    "corpus female per-group skin override counts mismatch");
+
+        bool sawMaleTex = false;
+        bool sawFemaleTex = false;
+        for (const auto& pmb : scene.batches) {
+            const std::string lowerTex = toLowerAscii(pmb.batch.texture.name);
+            if (pmb.placementIndex == 0u && lowerTex == exp.expectedMaleSampleTex) {
+                sawMaleTex = true;
+            }
+            if (pmb.placementIndex == 1u && lowerTex == exp.expectedFemaleSampleTex) {
+                sawFemaleTex = true;
+            }
+        }
+        pp::require(sawMaleTex && sawFemaleTex,
+                    "corpus male/female emitted batch texture binding mismatch");
+
+        totalFemaleApplied += fRep.explicitGroupSkinOverridesApplied;
+        totalFemaleMissedGroup += fRep.explicitGroupSkinOverridesMissedGroup;
+        totalFemaleUnresolved += fRep.explicitGroupSkinOverridesUnresolvedTexture;
+        totalFemaleEmpty += fRep.explicitGroupSkinOverridesHiddenOrEmptyGroup;
+    }
+
+    pp::require(totalFemaleApplied == 21u &&
+                    totalFemaleMissedGroup == 1u &&
+                    totalFemaleUnresolved == 1u &&
+                    totalFemaleEmpty == 1u,
+                "corpus 9-species female override aggregate mismatch");
+
+    // End-to-end assembly of actual script-driven spawns on BOTH maps.
+    auto assembleSpawns = [&](const pp::HuntSpawnResult& res) {
+        std::vector<pp::PlacedModelSpec> specs;
+        specs.reserve(res.spawns.size());
+        for (const auto& s : res.spawns) {
+            specs.push_back(toPlacedModelSpecFromHuntSpawn(s));
+        }
+        const pp::PlacedModelScene scene =
+            pp::assemblePlacedModels(specs, modelCorpus, stxCorpus, opts, &catalog);
+        pp::require(scene.stats.assembledPlacements == res.spawns.size() &&
+                        scene.stats.batchesTotal > 0u &&
+                        scene.stats.explicitGroupSkinOverridesApplied > 0u,
+                    "end-to-end hunt spawn placed-model assembly failed");
+        for (std::size_t i = 0u; i < res.spawns.size(); ++i) {
+            if (res.spawns[i].sex == pp::DinosaurSex::Female) {
+                pp::require(scene.instances[i].explicitGroupSkinOverridesApplied >= 1u,
+                            "assembled female hunt spawn must apply >= 1 per-group skin override");
+            } else {
+                pp::require(scene.instances[i].explicitGroupSkinOverridesApplied == 0u,
+                            "assembled male hunt spawn must apply 0 per-group skin overrides");
+            }
+        }
+        return scene.stats;
+    };
+
+    const auto c13Stats = assembleSpawns(c13Spawns);
+    const auto c24Stats = assembleSpawns(c24Spawns);
+
+    std::cout << "hunt_skins_corpus species=9 female_applied=" << totalFemaleApplied
+              << " missed_grp=" << totalFemaleMissedGroup
+              << " unresolved_tex=" << totalFemaleUnresolved
+              << " empty_grp=" << totalFemaleEmpty
+              << " c13_batches=" << c13Stats.batchesTotal
+              << " c24_batches=" << c24Stats.batchesTotal << '\n';
+}
+
+void runSssCorpus(const fs::path& sssRoot) {
+    const pp::MissionScript missions =
+        pp::parseMissionScript(readTextFile(sssRoot / "Missions.sss"));
+    const pp::DinosaurScript dinos =
+        pp::parseDinosaurScript(readTextFile(sssRoot / "Dinosaurs.sss"));
+    verifyCorpusScripts(missions, dinos);
+    std::cout << "hunt_sss_corpus missions=" << missions.missions.size()
+              << " dinosaurs=" << dinos.dinosaurs.size()
+              << " mission_diags=" << missions.diagnostics.size()
+              << " dino_diags=" << dinos.diagnostics.size() << '\n';
+}
+
+void runFullCorpus(const fs::path& sssRoot,
+                   const fs::path& zoneRoot,
+                   const std::optional<fs::path>& catalogPath,
+                   const std::optional<fs::path>& modelRoot,
+                   const std::optional<fs::path>& textureRoot) {
+    const pp::MissionScript missions =
+        pp::parseMissionScript(readTextFile(sssRoot / "Missions.sss"));
+    const pp::DinosaurScript dinos =
+        pp::parseDinosaurScript(readTextFile(sssRoot / "Dinosaurs.sss"));
+    verifyCorpusScripts(missions, dinos);
+
+    pp::Reader r13(zoneRoot / "cretaceous13.zon");
+    const pp::ZoneMap map13(r13);
+    pp::Reader r24(zoneRoot / "cretaceous24.zon");
+    const pp::ZoneMap map24(r24);
+
+    verifyCorpusRegionLayout(map13);
+    verifyCorpusRegionLayout(map24);
+
+    std::optional<pp::Catalog> catalog;
+    if (catalogPath.has_value()) {
+        pp::Reader catReader(*catalogPath);
+        catalog.emplace(catReader);
+    }
+
+    pp::HuntSpawnOptions baseOpts{};
+    baseOpts.catalog = catalog.has_value() ? &(*catalog) : nullptr;
+
+    // 1. cretaceous13.zon: Mission11 (standard; target Gastonia + mask 13 => 4 herds under PreserveDuplicates,
+    //    3 herds under DeduplicatedOrder) + Mission31 (inherited map, flyer, TRex, multi-territory Utahraptor).
+    constexpr std::uint32_t kSeedM11 = 0x11001301u;
+    constexpr std::uint32_t kSeedM31 = 0x31001301u;
+    const auto m11A = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission11", kSeedM11, baseOpts);
+    const auto m11B = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission11", kSeedM11, baseOpts);
+    const auto m11Alt = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission11", kSeedM11 + 1u, baseOpts);
+    pp::require(sameHuntResultExact(m11A, m11B), "Mission11 determinism failed");
+    pp::require(!sameHuntResultExact(m11A, m11Alt), "Mission11 distinct seed must differ");
+    pp::require(m11A.herds.size() == 4u &&
+                    m11A.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Styracosaurus,
+                             pp::DinosaurSpecies::Iguanodon}),
+                "Mission11 expected 4 herds under default PreserveDuplicates");
+    verifyCorpusSpawnResultInvariants(m11A, dinos, catalog.has_value());
+
+    pp::HuntSpawnOptions m11DedupOpts = baseOpts;
+    m11DedupOpts.speciesListPolicy = pp::HuntSpeciesListPolicy::DeduplicatedOrder;
+    const auto m11Dedup = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission11", kSeedM11, m11DedupOpts);
+    pp::require(m11Dedup.herds.size() == 3u &&
+                    m11Dedup.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Styracosaurus,
+                             pp::DinosaurSpecies::Iguanodon}),
+                "Mission11 expected 3 herds under DeduplicatedOrder");
+    verifyCorpusSpawnResultInvariants(m11Dedup, dinos, catalog.has_value());
+
+    const auto m31A = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission31", kSeedM31, baseOpts);
+    const auto m31B = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission31", kSeedM31, baseOpts);
+    pp::require(sameHuntResultExact(m31A, m31B), "Mission31 determinism failed");
+    pp::require(m31A.herds.size() == 4u &&
+                    m31A.herds[2].species == pp::DinosaurSpecies::Utahraptor &&
+                    m31A.herds[2].matchingTerritoryCount == 2u &&
+                    m31A.herds[2].winningRegionIndex == 38u,
+                "Mission31 Utahraptor multi-territory S10[38] winner under SectionOrderAddTail");
+    verifyCorpusSpawnResultInvariants(m31A, dinos, catalog.has_value());
+
+    pp::HuntSpawnOptions m31SingleOffsetOpts = baseOpts;
+    m31SingleOffsetOpts.flightHeightPolicy = pp::HuntFlightHeightPolicy::GroundPlusFlightHeight;
+    const auto m31SingleOffset =
+        pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission31", kSeedM31, m31SingleOffsetOpts);
+    verifyCorpusSpawnResultInvariants(
+        m31SingleOffset, dinos, catalog.has_value(), pp::HuntFlightHeightPolicy::GroundPlusFlightHeight);
+
+    pp::HuntSpawnOptions revOpts = baseOpts;
+    revOpts.territoryOrderPolicy = pp::HuntTerritoryOrderPolicy::ReverseSectionOrderAddHead;
+    const auto m31Rev = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission31", kSeedM31, revOpts);
+    pp::require(m31Rev.herds[2].winningRegionIndex == 37u,
+                "Mission31 Utahraptor S10[37] winner under ReverseSectionOrderAddHead");
+
+    // 2. cretaceous24.zon: Mission21 (standard + multi-territory Troodon), Mission26 (4 triggers + flyer),
+    //    Mission44 (TRex + Lambeosaurus), and Mission27 (random/need + 'Iguanadon' alias policy).
+    constexpr std::uint32_t kSeedM21 = 0x21002401u;
+    constexpr std::uint32_t kSeedM26 = 0x26002401u;
+    constexpr std::uint32_t kSeedM44 = 0x44002401u;
+    const auto m21A = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21, baseOpts);
+    const auto m21B = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21, baseOpts);
+    const auto m21Alt = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21 + 1u, baseOpts);
+    pp::require(sameHuntResultExact(m21A, m21B), "Mission21 determinism failed");
+    pp::require(!sameHuntResultExact(m21A, m21Alt), "Mission21 distinct seed must differ");
+    pp::require(m21A.herds.size() == 4u &&
+                    m21A.herds[3].species == pp::DinosaurSpecies::Troodon &&
+                    m21A.herds[3].matchingTerritoryCount == 2u &&
+                    m21A.herds[3].winningRegionIndex == 36u,
+                "Mission21 Troodon multi-territory S10[36] winner under SectionOrderAddTail");
+    verifyCorpusSpawnResultInvariants(m21A, dinos, catalog.has_value());
+
+    const auto m21Rev = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21, revOpts);
+    pp::require(m21Rev.herds[3].winningRegionIndex == 35u,
+                "Mission21 Troodon S10[35] winner under ReverseSectionOrderAddHead");
+
+    const auto m26A = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission26", kSeedM26, baseOpts);
+    const auto m26B = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission26", kSeedM26, baseOpts);
+    pp::require(sameHuntResultExact(m26A, m26B) && m26A.herds.size() == 7u &&
+                    m26A.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Iguanodon,
+                             pp::DinosaurSpecies::Iguanodon,
+                             pp::DinosaurSpecies::Troodon,
+                             pp::DinosaurSpecies::Troodon,
+                             pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Styracosaurus,
+                             pp::DinosaurSpecies::Quetzalcoatlus}),
+                "Mission26 multi-trigger PreserveDuplicates and determinism failed");
+    verifyCorpusSpawnResultInvariants(m26A, dinos, catalog.has_value());
+
+    pp::HuntSpawnOptions m26DedupOpts = baseOpts;
+    m26DedupOpts.speciesListPolicy = pp::HuntSpeciesListPolicy::DeduplicatedOrder;
+    const auto m26Dedup = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission26", kSeedM26, m26DedupOpts);
+    pp::require(m26Dedup.herds.size() == 5u &&
+                    m26Dedup.spawnedSpecies ==
+                        std::vector<pp::DinosaurSpecies>(
+                            {pp::DinosaurSpecies::Iguanodon,
+                             pp::DinosaurSpecies::Troodon,
+                             pp::DinosaurSpecies::Gastonia,
+                             pp::DinosaurSpecies::Styracosaurus,
+                             pp::DinosaurSpecies::Quetzalcoatlus}),
+                "Mission26 multi-trigger DeduplicatedOrder failed");
+    verifyCorpusSpawnResultInvariants(m26Dedup, dinos, catalog.has_value());
+
+    const auto m44A = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission44", kSeedM44, baseOpts);
+    verifyCorpusSpawnResultInvariants(m44A, dinos, catalog.has_value());
+
+    // Mission27 needIndex=2: StockExactUnlockCheck vs NormalizeKnownAliases + missing needIndex throws.
+    expectThrowsRuntime([&] {
+        (void)pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission27", 0x27002401u, baseOpts);
+    }, "corpus Mission27 without needIndex must throw");
+    expectThrowsRuntime([&] {
+        (void)pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission48", 0x48002401u, baseOpts);
+    }, "corpus Mission48 without needIndex must throw");
+
+    pp::HuntSpawnOptions m27Stock = baseOpts;
+    m27Stock.needIndex = 2;
+    m27Stock.speciesAliasPolicy = pp::HuntSpeciesAliasPolicy::StockExactUnlockCheck;
+    const auto rM27Stock = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission27", 0x27002401u, m27Stock);
+    pp::require(rM27Stock.herds.size() == 3u && !rM27Stock.diagnostics.empty(),
+                "corpus Mission27 StockExactUnlockCheck must skip 'Iguanadon'");
+
+    pp::HuntSpawnOptions m27Norm = m27Stock;
+    m27Norm.speciesAliasPolicy = pp::HuntSpeciesAliasPolicy::NormalizeKnownAliases;
+    const auto rM27Norm = pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission27", 0x27002401u, m27Norm);
+    pp::require(rM27Norm.herds.size() == 4u &&
+                    rM27Norm.herds[0].species == pp::DinosaurSpecies::Iguanodon,
+                "corpus Mission27 NormalizeKnownAliases must spawn Iguanodon");
+    verifyCorpusSpawnResultInvariants(rM27Norm, dinos, catalog.has_value());
+
+    // MissionRankGate on Mission11 (rank=11 skips Iguanodon rank=21, never inventing spawns).
+    // Under default PreserveDuplicates, Gastonia target + mask 13 yields 3 herds; under DeduplicatedOrder, 2 herds.
+    pp::HuntSpawnOptions rankGateOpts = baseOpts;
+    rankGateOpts.unlockPolicy = pp::HuntUnlockPolicy::MissionRankGate;
+    const auto m11Gated = pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission11", kSeedM11, rankGateOpts);
+    pp::require(m11Gated.spawnedSpecies ==
+                    std::vector<pp::DinosaurSpecies>(
+                        {pp::DinosaurSpecies::Gastonia,
+                         pp::DinosaurSpecies::Gastonia,
+                         pp::DinosaurSpecies::Styracosaurus}) &&
+                    !m11Gated.diagnostics.empty(),
+                "corpus Mission11 rank gate under PreserveDuplicates must skip locked Iguanodon");
+
+    pp::HuntSpawnOptions rankGateDedupOpts = rankGateOpts;
+    rankGateDedupOpts.speciesListPolicy = pp::HuntSpeciesListPolicy::DeduplicatedOrder;
+    const auto m11GatedDedup =
+        pp::spawnHuntDinosaurs(missions, dinos, map13, "Mission11", kSeedM11, rankGateDedupOpts);
+    pp::require(m11GatedDedup.spawnedSpecies ==
+                    std::vector<pp::DinosaurSpecies>(
+                        {pp::DinosaurSpecies::Gastonia, pp::DinosaurSpecies::Styracosaurus}) &&
+                    !m11GatedDedup.diagnostics.empty(),
+                "corpus Mission11 rank gate under DeduplicatedOrder must skip locked Iguanodon");
+
+    // Concise logs with mission seed and visible candidate coordinates for both maps.
+    logConciseHuntResult(m11A);
+    logConciseHuntResult(m31A);
+    logConciseHuntResult(m21A);
+    logConciseHuntResult(m26A);
+    logConciseHuntResult(m44A);
+
+    // 3. Optional full per-group skin & placed-model assembly corpus check.
+    if (catalog.has_value() && modelRoot.has_value() && textureRoot.has_value()) {
+        verifyCorpusPerGroupSkinsAndAssembly(
+            dinos, *catalog, *modelRoot, *textureRoot, m11A, m21A);
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 1) {
+            runSyntheticTests();
+            return 0;
+        }
+
+        std::optional<fs::path> sssRoot;
+        std::optional<fs::path> zoneRoot;
+        std::optional<fs::path> catalogPath;
+        std::optional<fs::path> modelRoot;
+        std::optional<fs::path> textureRoot;
+
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view arg(argv[i]);
+            auto needValue = [&](const char* flag) -> fs::path {
+                pp::require(i + 1 < argc, flag);
+                return fs::path(argv[++i]);
+            };
+            if (arg == "--sss") {
+                sssRoot = needValue("missing value after --sss");
+            } else if (arg == "--zones") {
+                zoneRoot = needValue("missing value after --zones");
+            } else if (arg == "--catalog") {
+                catalogPath = needValue("missing value after --catalog");
+            } else if (arg == "--models") {
+                modelRoot = needValue("missing value after --models");
+            } else if (arg == "--textures") {
+                textureRoot = needValue("missing value after --textures");
+            } else {
+                throw std::runtime_error(
+                    "usage: PreyHuntTests [--sss <dir>] [--zones <dir>] [--catalog <file>] [--models <dir>] [--textures <dir>]");
+            }
+        }
+
+        pp::require(sssRoot.has_value(), "corpus mode requires --sss <dir>");
+        if (!zoneRoot.has_value()) {
+            runSssCorpus(*sssRoot);
+            return 0;
+        }
+        runFullCorpus(*sssRoot, *zoneRoot, catalogPath, modelRoot, textureRoot);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

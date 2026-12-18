@@ -77,9 +77,32 @@
 
 namespace pp {
 
+// Explicit per-group skin override pair mirroring Primal Prey 1.0.0.1
+// SDinosaur::ApplySkinOverride (00449A84) / ApplyModelGroupSkin (0043D22B):
+// matches `group` case-insensitively against SSM groupNames (SSMInst::FindGroupByName
+// 00517840 via _stricmp) and resolves `texture` through STX / Dino.cat kind-24 /
+// external JPEG companions (falling back to an embedded group skin label on that group
+// when unbound). Empty or "none" (case-insensitive) entries are ignored cleanly.
+struct PlacedModelGroupSkinOverride {
+    std::string group;
+    std::string texture;
+};
+
+// Explicit per-group visibility toggle mirroring Primal Prey 1.0.0.1
+// SSMInst::SetGroupVisible (005178F0), which sets/clears SSM group flags0 bit 0x02
+// on the group matched case-insensitively by SSMInst::FindGroupByName (00517840).
+struct PlacedModelGroupVisibilityOverride {
+    std::string group;
+    bool visible = true;
+};
+
 // Portable placement record matching the field layout of pp::ZonePlacement
 // (supplied by core/zone_placements.hpp). Templated assembly entry points accept
 // either PlacedModelSpec or pp::ZonePlacement directly without conversion boilerplate.
+// Trailing defaulted vectors preserve C++17 8-field aggregate initialization while
+// allowing callers (e.g. live dinosaurs with Dinosaurs.sss SkinGroup00..02 pairs) to
+// attach multi-group skin overrides and per-group visibility toggles with zero hunt.hpp
+// dependency.
 struct PlacedModelSpec {
     std::string model;
     std::string skin;
@@ -89,7 +112,13 @@ struct PlacedModelSpec {
     float z = 0.f;
     float yawRadians = 0.f;
     float scale = 1.f;
+    std::vector<PlacedModelGroupSkinOverride> groupSkinOverrides{};
+    std::vector<PlacedModelGroupVisibilityOverride> groupVisibilityOverrides{};
 };
+
+inline PlacedModelSpec toPlacedModelSpec(const PlacedModelSpec& src) {
+    return src;
+}
 
 template <class PlacementT>
 inline PlacedModelSpec toPlacedModelSpec(const PlacementT& src) {
@@ -102,6 +131,17 @@ inline PlacedModelSpec toPlacedModelSpec(const PlacementT& src) {
     out.z = src.z;
     out.yawRadians = src.yawRadians;
     out.scale = src.scale;
+    return out;
+}
+
+template <class PlacementT>
+inline PlacedModelSpec makePlacedModelSpec(
+    const PlacementT& src,
+    std::vector<PlacedModelGroupSkinOverride> groupSkinOverrides,
+    std::vector<PlacedModelGroupVisibilityOverride> groupVisibilityOverrides = {}) {
+    PlacedModelSpec out = toPlacedModelSpec(src);
+    out.groupSkinOverrides = std::move(groupSkinOverrides);
+    out.groupVisibilityOverrides = std::move(groupVisibilityOverrides);
     return out;
 }
 
@@ -455,6 +495,14 @@ struct PlacedModelInstanceReport {
     std::string detail;
     bool appliedNormalAnchor = false;
     float normalAnchorLength = 1.f;
+    std::size_t explicitGroupSkinOverridesApplied = 0u;
+    std::size_t explicitGroupSkinOverridesEmbeddedMatched = 0u;
+    std::size_t explicitGroupSkinOverridesMissedGroup = 0u;
+    std::size_t explicitGroupSkinOverridesUnresolvedTexture = 0u;
+    std::size_t explicitGroupSkinOverridesHiddenOrEmptyGroup = 0u;
+    std::size_t hiddenGroups = 0u;
+    std::size_t groupVisibilityOverridesApplied = 0u;
+    std::size_t groupVisibilityOverridesMissedGroup = 0u;
 };
 
 struct PlacedModelAssemblyStats {
@@ -487,6 +535,9 @@ struct PlacedModelAssemblyStats {
     std::size_t externalImageMissingAlphaRequests = 0u;
     std::size_t externalImageAmbiguousAlphaRequests = 0u;
     std::size_t externalImageNoRootRequests = 0u;
+    std::size_t explicitGroupSkinOverridesApplied = 0u;
+    std::size_t explicitGroupSkinOverridesMissedGroup = 0u;
+    std::size_t explicitGroupSkinOverridesUnresolvedTexture = 0u;
 };
 
 struct PlacedModelScene {
@@ -1385,6 +1436,7 @@ struct CatalogModelIndex {
     std::vector<Entry> items;
     std::map<std::string, std::vector<std::size_t>> compositeKeyMap;
     std::map<std::string, std::vector<std::size_t>> labelKeyMap;
+    std::map<std::string, std::vector<std::size_t>> animalFinderKeyMap;
 
     static void appendUnique(std::vector<std::size_t>& dst, std::size_t idx) {
         if (std::find(dst.begin(), dst.end(), idx) == dst.end()) {
@@ -1543,6 +1595,43 @@ struct CatalogModelIndex {
                 appendUnique(out.labelKeyMap[toLowerAscii(rec.strings[1])], idx);
             }
         }
+
+        // Verified Dino.cat ModelFiles-Animals--22-0 container fallback: resolves canonical
+        // live animal SFileFinder keys (e.g. "Styracosaurus" -> styrachosaurus.SSM,
+        // "Iguanodon" -> iguanadon.SSM, "TRex" -> t_rex.SSM) strictly after direct .ssm and
+        // kind-19 keys, preserving all prop/vegetation/trophy resolution untouched.
+        if (const auto animalsIt = kind22ByKey.find("modelfiles-animals--22-0");
+            animalsIt != kind22ByKey.end() && animalsIt->second.size() == 1u &&
+            animalsIt->second[0] != nullptr) {
+            const CatalogRecord& animalsRec = *animalsIt->second[0];
+            for (CatalogId ffId : animalsRec.children) {
+                const auto ffIt = catalog.records.find(ffId);
+                if (ffIt == catalog.records.end() ||
+                    ffIt->second.className != "SFileFinder" ||
+                    ffIt->second.strings.size() < 2u ||
+                    !isSafeMetadataText(ffIt->second.strings[0]) ||
+                    !isSafeMetadataText(ffIt->second.strings[1])) {
+                    continue;
+                }
+                const std::string finderKey = stripOptionalSsmPrefixLower(ffIt->second.strings[0]);
+                const auto lowerBase = extractSafeLowerBasename(ffIt->second.strings[1]);
+                if (finderKey.empty() || !lowerBase.has_value() ||
+                    !isExplicitSsmBasenameLower(*lowerBase)) {
+                    continue;
+                }
+                Entry entry{};
+                entry.catalogId = ffId;
+                const ModelLookupResult r = resolveSsmInCorpus(modelCorpus, *lowerBase);
+                if (r.status == CandidateStatus::Ambiguous) {
+                    entry.ambiguousModel = true;
+                } else if (r.status == CandidateStatus::Resolved && r.modelId.has_value()) {
+                    entry.resolvedModelId = *r.modelId;
+                }
+                const std::size_t idx = out.items.size();
+                out.items.push_back(entry);
+                appendUnique(out.animalFinderKeyMap[finderKey], idx);
+            }
+        }
         return out;
     }
 
@@ -1577,6 +1666,9 @@ struct CatalogModelIndex {
             return evalCandidates(it->second);
         }
         if (const auto it = labelKeyMap.find(key); it != labelKeyMap.end()) {
+            return evalCandidates(it->second);
+        }
+        if (const auto it = animalFinderKeyMap.find(key); it != animalFinderKeyMap.end()) {
             return evalCandidates(it->second);
         }
         return {};
@@ -3190,8 +3282,132 @@ inline bool buildPlacedModelTextureUploadPlan(const ModelTextureRequest& request
 }
 
 // ---------------------------------------------------------------------------
-// 4. Frame 0 SSM Scene Assembly (Skin Resolution, Transforms, Alpha, Color Keys)
+// 4. Frame 0 SSM Scene Assembly (Group Visibility, Multi-Group Skins, Transforms)
 // ---------------------------------------------------------------------------
+
+// Extracts per-group flags0 u32 values from an in-memory SSMO v1 byte buffer without disk I/O.
+inline std::vector<std::uint32_t> inspectSsmGroupFlags0(const std::vector<char>& ssmBytes) {
+    return detail::placed_models::readSsmGroupFlags0(ssmBytes);
+}
+
+inline std::vector<std::uint32_t> inspectSsmGroupFlags0(const Reader& ssmReader) {
+    return detail::placed_models::readSsmGroupFlags0(ssmReader.bytes);
+}
+
+// Verified Primal Prey 1.0.0.1 SSMInst::FindGroupByName (00517840..005178E0):
+// linear scan over SSM groupNames using ASCII case-insensitive comparison (_stricmp via
+// IAT [0x5C07C4]); returns the first matching group index or std::nullopt.
+inline std::optional<std::size_t> findSsmGroupByName(const Model& model,
+                                                     std::string_view groupName) noexcept {
+    if (groupName.empty() || !detail::placed_models::isSafeMetadataText(groupName)) {
+        return std::nullopt;
+    }
+    const std::string_view trimmed = detail::placed_models::trimAsciiSpaces(groupName);
+    if (trimmed.empty() || detail::placed_models::equalsIgnoreCaseAscii(trimmed, "none")) {
+        return std::nullopt;
+    }
+    const std::size_t groupCount =
+        detail::placed_models::minVal(model.groupNames.size(), model.groupskins.size());
+    for (std::size_t g = 0u; g < groupCount; ++g) {
+        if (detail::placed_models::equalsIgnoreCaseAscii(model.groupNames[g], trimmed)) {
+            return g;
+        }
+    }
+    return std::nullopt;
+}
+
+struct ResolvedGroupVisibilityPlan {
+    std::vector<bool> groupVisible;
+    std::size_t visibleGroupCount = 0u;
+    std::size_t hiddenByFlagsCount = 0u;
+    std::size_t hiddenByFrame0BytesCount = 0u;
+    std::size_t visibilityOverridesApplied = 0u;
+    std::size_t visibilityOverridesMissedGroup = 0u;
+};
+
+// Resolves frame 0 per-group visibility according to policy (including verified 1.0.0.1
+// Render_Tree3DObject 0050182C..00501857: (flags0 & 0x02) != 0 && frame0.groupBytes[g] != 0,
+// hiding unbound "Normal" / "Camera" anchor groups with flags0 = 0x08) and optional ordered
+// per-group visibility toggles mirroring SSMInst::SetGroupVisible (005178F0).
+inline ResolvedGroupVisibilityPlan resolveModelGroupVisibility(
+    const Model& model,
+    const std::vector<std::uint32_t>& ssmGroupFlags0,
+    ModelGroupVisibilityPolicy policy,
+    const std::vector<PlacedModelGroupVisibilityOverride>& overrides = {}) {
+    require(detail::placed_models::isValidGroupVisibilityPolicy(policy),
+            "invalid ModelGroupVisibilityPolicy");
+    const std::size_t groupCount = model.groupskins.size();
+    ResolvedGroupVisibilityPlan plan{};
+    plan.groupVisible.assign(groupCount, true);
+    if (groupCount == 0u) {
+        return plan;
+    }
+
+    const bool hasFlags0 = (ssmGroupFlags0.size() == groupCount);
+    const bool hasFrame0Bytes =
+        !model.frameInfo.empty() &&
+        model.frameInfo[0].groupBytes.size() == groupCount;
+
+    std::vector<bool> flagVis(groupCount, true);
+    std::vector<bool> frameVis(groupCount, true);
+
+    if (policy == ModelGroupVisibilityPolicy::Frame0GroupBytesNonZero) {
+        if (hasFrame0Bytes) {
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                frameVis[g] = (model.frameInfo[0].groupBytes[g] != 0u);
+            }
+        }
+    } else if (policy == ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes) {
+        for (std::size_t g = 0u; g < groupCount; ++g) {
+            if (hasFlags0) {
+                flagVis[g] = ((ssmGroupFlags0[g] & 0x02u) != 0u);
+            } else if (g < model.groupNames.size() && model.groupskins[g].empty() &&
+                       (detail::placed_models::equalsIgnoreCaseAscii(model.groupNames[g], "Normal") ||
+                        detail::placed_models::equalsIgnoreCaseAscii(model.groupNames[g], "Camera"))) {
+                flagVis[g] = false;
+            }
+            if (hasFrame0Bytes) {
+                frameVis[g] = (model.frameInfo[0].groupBytes[g] != 0u);
+            }
+        }
+    }
+
+    // Apply explicit per-group visibility toggles in order (005178F0 toggles flags0 bit 0x02).
+    for (const PlacedModelGroupVisibilityOverride& ov : overrides) {
+        if (ov.group.empty()) {
+            continue;
+        }
+        if (!detail::placed_models::isSafeMetadataText(ov.group)) {
+            ++plan.visibilityOverridesMissedGroup;
+            continue;
+        }
+        const std::string_view grpTrim = detail::placed_models::trimAsciiSpaces(ov.group);
+        if (grpTrim.empty() || detail::placed_models::equalsIgnoreCaseAscii(grpTrim, "none")) {
+            continue;
+        }
+        const std::optional<std::size_t> matchedGroup = findSsmGroupByName(model, grpTrim);
+        if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
+            ++plan.visibilityOverridesMissedGroup;
+            continue;
+        }
+        flagVis[*matchedGroup] = ov.visible;
+        ++plan.visibilityOverridesApplied;
+    }
+
+    for (std::size_t g = 0u; g < groupCount; ++g) {
+        const bool visible = flagVis[g] && frameVis[g];
+        plan.groupVisible[g] = visible;
+        if (visible) {
+            ++plan.visibleGroupCount;
+        } else if (!flagVis[g]) {
+            ++plan.hiddenByFlagsCount;
+        } else {
+            ++plan.hiddenByFrame0BytesCount;
+        }
+    }
+
+    return plan;
+}
 
 // Resolves per-group skin indices for one model against an optional placement.skin selector.
 struct ResolvedGroupSkinPlan {
@@ -3324,6 +3540,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         std::string error;
         std::optional<Model> model;
         std::vector<std::uint32_t> ssmGroupFlags0;
+        std::vector<std::size_t> groupFaceCounts;
         std::optional<SsmNormalAnchorFrame> normalAnchor;
         Bounds frame0OrientedBounds{};
         MaterialResolutionReport directMaterials{};
@@ -3732,6 +3949,12 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 require(!parsed.frames.empty() && !parsed.frames[0].empty(),
                         "SSM model has no frame 0 vertices");
                 loaded.ssmGroupFlags0 = detail::placed_models::readSsmGroupFlags0(reader.bytes);
+                loaded.groupFaceCounts.assign(parsed.groupskins.size(), 0u);
+                for (const Face& f : parsed.faces) {
+                    if (static_cast<std::size_t>(f.group) < loaded.groupFaceCounts.size()) {
+                        ++loaded.groupFaceCounts[static_cast<std::size_t>(f.group)];
+                    }
+                }
                 if (options.transform.applyNormalAnchorTransform) {
                     loaded.normalAnchor =
                         extractFrame0NormalAnchor(parsed, options.transform.axisConvention);
@@ -3770,34 +3993,125 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         }
         const Model& model = *cached.model;
 
-        // 4. Determine group visibility and resolve placement.skin against model.groupskins
-        //    plus optional external STX/catalog override.
-        std::vector<bool> groupVisible;
-        if (options.groupVisibility == ModelGroupVisibilityPolicy::Frame0GroupBytesNonZero &&
-            !model.frameInfo.empty() &&
-            model.frameInfo[0].groupBytes.size() == model.groupskins.size()) {
-            groupVisible.resize(model.groupskins.size(), true);
-            for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
-                groupVisible[g] = (model.frameInfo[0].groupBytes[g] != 0u);
+        // 4. Determine group visibility (flags0 bit 0x02 + frame0 groupBytes + optional
+        //    per-group visibility toggles) and resolve multi-group skin overrides plus
+        //    legacy placement.skin against model.groupskins / STX / Dino.cat / external JPEGs.
+        const std::size_t groupCount = model.groupskins.size();
+        const ResolvedGroupVisibilityPlan visPlan = resolveModelGroupVisibility(
+            model,
+            cached.ssmGroupFlags0,
+            options.groupVisibility,
+            p.groupVisibilityOverrides);
+        std::vector<bool> groupVisible = visPlan.groupVisible;
+        report.hiddenGroups = groupCount - visPlan.visibleGroupCount;
+        report.groupVisibilityOverridesApplied = visPlan.visibilityOverridesApplied;
+        report.groupVisibilityOverridesMissedGroup = visPlan.visibilityOverridesMissedGroup;
+
+        // 4a. Collect explicit per-group skin overrides (e.g. Dinosaurs.sss SkinGroup00..02
+        //     paired with FemaleSkin/CorpseSkin/HoloSkin kind-24 catalog keys or STX refs).
+        std::vector<std::vector<std::string_view>> pendingGroupOverrides(groupCount);
+        for (const PlacedModelGroupSkinOverride& ov : p.groupSkinOverrides) {
+            if (ov.group.empty()) {
+                continue;
             }
-        } else if (options.groupVisibility ==
-                   ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes) {
-            const bool hasFlags0 = (cached.ssmGroupFlags0.size() == model.groupskins.size());
-            const bool hasFrame0Bytes =
-                !model.frameInfo.empty() &&
-                model.frameInfo[0].groupBytes.size() == model.groupskins.size();
-            if (hasFlags0 || hasFrame0Bytes) {
-                groupVisible.resize(model.groupskins.size(), true);
-                for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
-                    const bool flagVis =
-                        hasFlags0 ? ((cached.ssmGroupFlags0[g] & 0x02u) != 0u) : true;
-                    const bool frameVis =
-                        hasFrame0Bytes ? (model.frameInfo[0].groupBytes[g] != 0u) : true;
-                    groupVisible[g] = flagVis && frameVis;
+            if (!detail::placed_models::isSafeMetadataText(ov.group)) {
+                ++report.explicitGroupSkinOverridesMissedGroup;
+                ++scene.stats.explicitGroupSkinOverridesMissedGroup;
+                continue;
+            }
+            const std::string_view grpTrim = detail::placed_models::trimAsciiSpaces(ov.group);
+            if (grpTrim.empty() || detail::placed_models::equalsIgnoreCaseAscii(grpTrim, "none")) {
+                continue;
+            }
+            if (ov.texture.empty()) {
+                continue;
+            }
+            if (!detail::placed_models::isSafeMetadataText(ov.texture)) {
+                ++report.explicitGroupSkinOverridesUnresolvedTexture;
+                ++scene.stats.explicitGroupSkinOverridesUnresolvedTexture;
+                continue;
+            }
+            const std::string_view texTrim = detail::placed_models::trimAsciiSpaces(ov.texture);
+            if (texTrim.empty() || detail::placed_models::equalsIgnoreCaseAscii(texTrim, "none")) {
+                continue;
+            }
+            const std::optional<std::size_t> matchedGroup = findSsmGroupByName(model, grpTrim);
+            if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
+                ++report.explicitGroupSkinOverridesMissedGroup;
+                ++scene.stats.explicitGroupSkinOverridesMissedGroup;
+                continue;
+            }
+            const std::size_t g = *matchedGroup;
+            const bool isVis = (g < groupVisible.size()) ? groupVisible[g] : true;
+            const bool hasFaces =
+                (g < cached.groupFaceCounts.size()) && (cached.groupFaceCounts[g] > 0u);
+            if (!isVis || !hasFaces) {
+                ++report.explicitGroupSkinOverridesHiddenOrEmptyGroup;
+                continue;
+            }
+            pendingGroupOverrides[g].push_back(texTrim);
+        }
+
+        // 4b. Resolve explicit per-group overrides in reverse order per group so the last
+        //     resolvable override wins (matching 1.0.0.1 loop 00449994..00449A24 -> 00449A84
+        //     where later valid 00517BD0 calls overwrite earlier ones while failed lookups
+        //     leave prior/default skins intact) without queuing superseded texture requests.
+        std::vector<ResolvedTextureBinding> explicitGroupOverrideBindings(groupCount);
+        std::vector<bool> hasExplicitGroupOverride(groupCount, false);
+        std::size_t explicitGroupExternalOverridesCount = 0u;
+        for (std::size_t g = 0u; g < groupCount; ++g) {
+            const auto& cands = pendingGroupOverrides[g];
+            if (cands.empty()) {
+                continue;
+            }
+            for (std::size_t ci = cands.size(); ci > 0u; --ci) {
+                const std::string_view texRef = cands[ci - 1u];
+                ResolvedTextureBinding resolved = resolveTextureReference(texRef, nullptr);
+                if (resolved.bound) {
+                    explicitGroupOverrideBindings[g] = std::move(resolved);
+                    hasExplicitGroupOverride[g] = true;
+                    ++explicitGroupExternalOverridesCount;
+                    ++report.explicitGroupSkinOverridesApplied;
+                    ++scene.stats.explicitGroupSkinOverridesApplied;
+                    break;
                 }
+                // Secondary fallback: exact case-insensitive match against an embedded SSM
+                // group skin label (e.g. "female", "corpse", "holo") on this specific group.
+                const auto& skins = model.groupskins[g];
+                bool matchedEmbedded = false;
+                for (std::size_t k = 0u; k < skins.size(); ++k) {
+                    if (!skins[k].second.empty() &&
+                        detail::placed_models::equalsIgnoreCaseAscii(skins[k].second, texRef)) {
+                        const unsigned matId = skins[k].first;
+                        if (matId < model.textures.size()) {
+                            const MaterialResolution* pre =
+                                (matId < cached.directMaterials.entries.size())
+                                    ? &cached.directMaterials.entries[matId]
+                                    : nullptr;
+                            ResolvedTextureBinding embResolved =
+                                resolveTextureReference(model.textures[matId], pre);
+                            if (embResolved.bound) {
+                                explicitGroupOverrideBindings[g] = std::move(embResolved);
+                                hasExplicitGroupOverride[g] = true;
+                                matchedEmbedded = true;
+                                ++report.explicitGroupSkinOverridesApplied;
+                                ++report.explicitGroupSkinOverridesEmbeddedMatched;
+                                ++scene.stats.explicitGroupSkinOverridesApplied;
+                            }
+                        }
+                        break;
+                    }
+                }
+                if (matchedEmbedded) {
+                    break;
+                }
+                ++report.explicitGroupSkinOverridesUnresolvedTexture;
+                ++scene.stats.explicitGroupSkinOverridesUnresolvedTexture;
             }
         }
 
+        // 4c. Resolve legacy single-string placement.skin for groups not covered by an
+        //     explicit per-group override (preserves props, vegetation, and trophies 100%).
         ResolvedTextureBinding externalSkinBinding{};
         const std::string_view skinTrimmed = detail::placed_models::trimAsciiSpaces(p.skin);
         const bool hasRequestedSkin =
@@ -3810,9 +4124,22 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             p.skin,
             hasRequestedSkin && options.externalSkinPolicy != ExternalSkinOverridePolicy::NeverOverride,
             options.externalSkinPolicy);
+        for (std::size_t g = 0u; g < groupCount; ++g) {
+            if (hasExplicitGroupOverride[g] && g < skinPlan.useExternalOverride.size() &&
+                skinPlan.useExternalOverride[g]) {
+                skinPlan.useExternalOverride[g] = false;
+                if (skinPlan.externalSkinOverrides > 0u) {
+                    --skinPlan.externalSkinOverrides;
+                }
+            }
+        }
         bool anyVisibleExternalOverride = false;
         for (std::size_t g = 0u; g < skinPlan.useExternalOverride.size(); ++g) {
-            if (skinPlan.useExternalOverride[g] && (groupVisible.empty() || groupVisible[g])) {
+            const bool isVis = (g < groupVisible.size()) ? groupVisible[g] : true;
+            const bool hasFaces =
+                (g < cached.groupFaceCounts.size()) && (cached.groupFaceCounts[g] > 0u);
+            if (skinPlan.useExternalOverride[g] && !hasExplicitGroupOverride[g] &&
+                isVis && hasFaces) {
                 anyVisibleExternalOverride = true;
                 break;
             }
@@ -3827,22 +4154,32 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                     options.externalSkinPolicy);
             }
         } else if (skinPlan.externalSkinOverrides > 0u) {
-            // Only hidden groups would have used an external override; recompute without override.
+            // Only hidden, empty, or explicitly overridden groups would have used a legacy
+            // external override; recompute without legacy external override.
             skinPlan = resolveModelGroupSkins(
                 model,
                 p.skin,
                 false,
                 options.externalSkinPolicy);
         }
-        report.matchedGroupSkins = skinPlan.matchedGroupSkins;
-        report.externalSkinOverrides = skinPlan.externalSkinOverrides;
+        report.matchedGroupSkins =
+            skinPlan.matchedGroupSkins + report.explicitGroupSkinOverridesEmbeddedMatched;
+        report.externalSkinOverrides =
+            skinPlan.externalSkinOverrides + explicitGroupExternalOverridesCount;
         report.fallbackFirstSkins = skinPlan.fallbackFirstSkins;
 
-        // 5. Resolve only the model.textures slots referenced by visible, non-overridden groups
-        //    so unused alternate skins are neither decoded nor queued for GPU upload.
+        // 5. Resolve only the model.textures slots referenced by visible, non-empty,
+        //    non-overridden groups so unused alternate skins (and empty 0-face groups such as
+        //    lambeosaurus.SSM G3 'frill') are neither decoded nor queued for GPU upload.
         std::vector<bool> materialNeeded(model.textures.size(), false);
-        for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
+        for (std::size_t g = 0u; g < groupCount; ++g) {
             if (!groupVisible.empty() && !groupVisible[g]) {
+                continue;
+            }
+            if (g < cached.groupFaceCounts.size() && cached.groupFaceCounts[g] == 0u) {
+                continue;
+            }
+            if (hasExplicitGroupOverride[g]) {
                 continue;
             }
             if (g < skinPlan.useExternalOverride.size() && skinPlan.useExternalOverride[g]) {
@@ -3909,10 +4246,12 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             }
         }
 
-        // If any group uses an external skin override (which may cover a skinless group or a group
-        // whose original material was unbound), build with AllowUnbound and apply the exact group
-        // binding / missing-material policy cleanly per emitted batch.
-        const bool anyExternalOverride = (skinPlan.externalSkinOverrides > 0u);
+        // If any group uses an explicit or legacy external skin override (which may cover a
+        // skinless group or a group whose original material was unbound), build with
+        // AllowUnbound and apply the exact group binding / missing-material policy cleanly per
+        // emitted batch.
+        const bool anyExternalOverride =
+            (skinPlan.externalSkinOverrides > 0u) || (report.explicitGroupSkinOverridesApplied > 0u);
         modelSceneOpts.missingMaterial = anyExternalOverride
             ? MissingMaterialPolicy::AllowUnbound
             : options.missingMaterial;
@@ -3921,13 +4260,54 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         scene.stats.skippedInvisibleFaces += built.stats.skippedInvisibleFaces;
         scene.stats.skippedUnboundPrimitives += built.stats.skippedUnboundPrimitives;
 
+        // When no external or explicit per-group override forced AllowUnbound,
+        // buildModelScene() dropped unbound visible groups internally under
+        // MissingMaterialPolicy::Skip without emitting them into built.batches.
+        // Count those skipped groups here so report.skippedUnboundGroups is accurate
+        // for both overridden and non-overridden placements (e.g. male dinosaurs).
+        if (!anyExternalOverride && options.missingMaterial == MissingMaterialPolicy::Skip) {
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                const bool isVis =
+                    modelSceneOpts.groupVisible.empty() || modelSceneOpts.groupVisible[g];
+                const std::size_t faceCount =
+                    (g < cached.groupFaceCounts.size()) ? cached.groupFaceCounts[g] : 0u;
+                if (!isVis || faceCount == 0u) {
+                    continue;
+                }
+                const auto& skins = model.groupskins[g];
+                bool groupBound = false;
+                if (!skins.empty()) {
+                    const std::size_t skinIdx =
+                        (g < skinPlan.groupSkinIndex.size()) ? skinPlan.groupSkinIndex[g] : 0u;
+                    if (skinIdx < skins.size()) {
+                        const unsigned matId = skins[skinIdx].first;
+                        if (matId < resolvedMaterials.size() && resolvedMaterials[matId].bound) {
+                            groupBound = true;
+                        }
+                    }
+                }
+                if (!groupBound) {
+                    ++report.skippedUnboundGroups;
+                }
+            }
+        }
+
         for (DrawBatch& batch : built.batches) {
             const std::size_t g = static_cast<std::size_t>(batch.materialGroup);
-            const bool overridden =
-                (g < skinPlan.useExternalOverride.size()) && skinPlan.useExternalOverride[g];
+            const bool explicitOverridden =
+                (g < hasExplicitGroupOverride.size()) && hasExplicitGroupOverride[g] &&
+                explicitGroupOverrideBindings[g].bound;
+            const bool legacyOverridden =
+                !explicitOverridden &&
+                (g < skinPlan.useExternalOverride.size()) && skinPlan.useExternalOverride[g] &&
+                externalSkinBinding.bound;
 
             ResolvedTextureBinding metaBinding{};
-            if (overridden && externalSkinBinding.bound) {
+            if (explicitOverridden) {
+                batch.texture = explicitGroupOverrideBindings[g].binding.texture;
+                batch.state = explicitGroupOverrideBindings[g].binding.state;
+                metaBinding = explicitGroupOverrideBindings[g];
+            } else if (legacyOverridden) {
                 batch.texture = externalSkinBinding.binding.texture;
                 batch.state = externalSkinBinding.binding.state;
                 metaBinding = externalSkinBinding;

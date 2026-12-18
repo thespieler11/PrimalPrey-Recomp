@@ -31,6 +31,8 @@
 #include "core/stock_fog.hpp"
 #include "core/texture_upload.hpp"
 #include "core/dino_placements.hpp"
+#include "core/hunt.hpp"
+#include "core/sss.hpp"
 #include "core/vegetation.hpp"
 #include "core/zone.hpp"
 #include "core/zone_placements.hpp"
@@ -65,6 +67,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -206,6 +209,10 @@ struct CliOptions {
     std::optional<fs::path> scopePath;
     std::optional<fs::path> modelsDir;
     std::optional<fs::path> imagesDir;
+    std::optional<fs::path> scriptsDir;
+    std::optional<std::string> missionName;
+    std::optional<std::uint32_t> huntSeed;
+    std::optional<int> huntNeedIndex;
     FogViewMode fogView = FogViewMode::None;
     std::optional<std::int32_t> fogSeconds;
     std::optional<CustomFogRangeSpec> fogRange;
@@ -622,10 +629,74 @@ void printUsage(const char* prog) {
               << " <zone_file> <stx_folder> <dino_cat> <output_png>"
               << " [--width <64..4096>] [--height <64..4096>] [--scope <file>]"
               << " [--models <dir>] [--images <root>]"
+              << " [--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]]"
               << " [--fog-view interior|edge|open|matched|guarded|dawn|dawninside]"
               << " [--fog-seconds <0..86399>]"
               << " [--fog-range high|low|half|double|<raw_distance>]"
               << " [--fog-inset 1|25|50|75]\n";
+}
+
+bool parseUint32Arg(const char* text, std::uint32_t& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    const std::string_view sv(text);
+    std::uint64_t val = 0u;
+    if (sv.size() > 2u && sv[0] == '0' && (sv[1] == 'x' || sv[1] == 'X')) {
+        for (std::size_t i = 2u; i < sv.size(); ++i) {
+            const char c = sv[i];
+            std::uint64_t digit = 0u;
+            if (c >= '0' && c <= '9') {
+                digit = static_cast<std::uint64_t>(c - '0');
+            } else if (c >= 'a' && c <= 'f') {
+                digit = static_cast<std::uint64_t>(10 + (c - 'a'));
+            } else if (c >= 'A' && c <= 'F') {
+                digit = static_cast<std::uint64_t>(10 + (c - 'A'));
+            } else {
+                return false;
+            }
+            if (val > (0xFFFFFFFFull - digit) / 16ull) {
+                return false;
+            }
+            val = val * 16ull + digit;
+        }
+        out = static_cast<std::uint32_t>(val);
+        return true;
+    }
+    for (char c : sv) {
+        if (!isAsciiDigit(c)) {
+            return false;
+        }
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if (val > (0xFFFFFFFFull - digit) / 10ull) {
+            return false;
+        }
+        val = val * 10ull + digit;
+    }
+    out = static_cast<std::uint32_t>(val);
+    return true;
+}
+
+bool parseHuntNeedArg(const char* text, int& out) noexcept {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    std::uint32_t val = 0u;
+    for (const char* p = text; *p != '\0'; ++p) {
+        if (!isAsciiDigit(*p)) {
+            return false;
+        }
+        const std::uint32_t digit = static_cast<std::uint32_t>(*p - '0');
+        if (val > (1000u - digit) / 10u) {
+            return false;
+        }
+        val = val * 10u + digit;
+    }
+    if (val < 1u || val > 1000u) {
+        return false;
+    }
+    out = static_cast<int>(val);
+    return true;
 }
 
 bool parseDimensionArg(const char* text, std::uint32_t& out) noexcept {
@@ -767,6 +838,42 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
                 return false;
             }
             opts.imagesDir = fs::path(std::string(val));
+        } else if (arg == "--scripts") {
+            if (i + 1 >= argc || opts.scriptsDir.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val.empty()) {
+                return false;
+            }
+            opts.scriptsDir = fs::path(std::string(val));
+        } else if (arg == "--mission") {
+            if (i + 1 >= argc || opts.missionName.has_value()) {
+                return false;
+            }
+            const std::string_view val(argv[++i]);
+            if (val.empty() || !isValidCatalogText(val)) {
+                return false;
+            }
+            opts.missionName = std::string(val);
+        } else if (arg == "--seed") {
+            if (i + 1 >= argc || opts.huntSeed.has_value()) {
+                return false;
+            }
+            std::uint32_t parsedSeed = 0u;
+            if (!parseUint32Arg(argv[++i], parsedSeed)) {
+                return false;
+            }
+            opts.huntSeed = parsedSeed;
+        } else if (arg == "--need") {
+            if (i + 1 >= argc || opts.huntNeedIndex.has_value()) {
+                return false;
+            }
+            int parsedNeed = 0;
+            if (!parseHuntNeedArg(argv[++i], parsedNeed)) {
+                return false;
+            }
+            opts.huntNeedIndex = parsedNeed;
         } else if (arg == "--fog-view") {
             if (i + 1 >= argc || opts.fogView != FogViewMode::None) {
                 return false;
@@ -843,6 +950,21 @@ bool parseCli(int argc, char** argv, CliOptions& opts) {
     if (opts.fogInsetPercent.has_value() &&
         opts.fogView != FogViewMode::Matched) {
         return false;
+    }
+    const bool anyHuntArg =
+        opts.scriptsDir.has_value() ||
+        opts.missionName.has_value() ||
+        opts.huntSeed.has_value() ||
+        opts.huntNeedIndex.has_value();
+    if (anyHuntArg) {
+        if (!opts.scriptsDir.has_value() ||
+            !opts.missionName.has_value() ||
+            !opts.huntSeed.has_value() ||
+            !opts.modelsDir.has_value()) {
+            std::cerr << "PreyZoneCapture error: hunt spawning requires --models <dir> "
+                      << "--scripts <dir> --mission <MissionNN> --seed <uint32> together\n";
+            return false;
+        }
     }
     if (positional.size() != 4u) {
         return false;
@@ -8753,9 +8875,174 @@ CatalogModelResolutionTable buildCatalogModelResolutionTable(
     return table;
 }
 
+enum class PlacementSource : std::uint8_t {
+    Section5 = 0,
+    HuntFrame0 = 1,
+    Section13Vegetation = 2,
+};
+
+struct RawZonePlacementEntry {
+    PlacementSource source = PlacementSource::Section5;
+    pp::PlacedModelSpec spec{};
+    std::optional<std::size_t> huntSpawnIndex;
+};
+
+struct HuntScriptsData {
+    fs::path missionsPath;
+    fs::path dinosaursPath;
+    std::string missionsFilename;
+    std::string dinosaursFilename;
+    pp::MissionScript missions;
+    pp::DinosaurScript dinosaurs;
+};
+
+std::string readTextFileBinary(const fs::path& path, const char* label) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        throw std::runtime_error(std::string("failed to open ") + label);
+    }
+    std::ostringstream oss;
+    oss << in.rdbuf();
+    if (in.bad()) {
+        throw std::runtime_error(std::string("failed while reading ") + label);
+    }
+    const std::string text = oss.str();
+    if (text.empty()) {
+        throw std::runtime_error(std::string(label) + " is empty");
+    }
+    if (text.find('\0') != std::string::npos) {
+        throw std::runtime_error(std::string("embedded NUL byte in ") + label);
+    }
+    return text;
+}
+
+void validateUniqueSssObjectNames(const pp::sss::Document& doc, const std::string& filename) {
+    std::set<std::string> seenNames;
+    for (const auto& obj : doc.objects()) {
+        const auto [name, parent] = pp::detail::hunt::splitObjectHeader(obj.name);
+        (void)parent;
+        if (name.empty()) {
+            throw std::runtime_error(
+                "empty SSS object name in " + filename + " at line " + std::to_string(obj.line));
+        }
+        const std::string lower = toLowerAscii(name);
+        if (!seenNames.insert(lower).second) {
+            throw std::runtime_error(
+                "duplicate SSS object '" + name + "' in " + filename +
+                " at line " + std::to_string(obj.line));
+        }
+    }
+}
+
+bool parseStrictMissionTimeOfDay(std::string_view raw, int& outHour, int& outMinute) noexcept {
+    const std::string_view trimmed = pp::detail::hunt::trimAscii(raw);
+    const std::size_t colon = trimmed.find(':');
+    if (colon == std::string_view::npos ||
+        trimmed.find(':', colon + 1u) != std::string_view::npos) {
+        return false;
+    }
+    const std::string_view hourPart = pp::detail::hunt::trimAscii(trimmed.substr(0u, colon));
+    const std::string_view minPart = pp::detail::hunt::trimAscii(trimmed.substr(colon + 1u));
+    if (hourPart.empty() || minPart.empty()) {
+        return false;
+    }
+    for (char c : hourPart) {
+        if (!isAsciiDigit(c)) {
+            return false;
+        }
+    }
+    for (char c : minPart) {
+        if (!isAsciiDigit(c)) {
+            return false;
+        }
+    }
+    const auto h = pp::detail::hunt::parseStrictInt64(hourPart);
+    const auto m = pp::detail::hunt::parseStrictInt64(minPart);
+    if (!h.has_value() || !m.has_value() || *h < 0 || *h > 23 || *m < 0 || *m > 59) {
+        return false;
+    }
+    outHour = static_cast<int>(*h);
+    outMinute = static_cast<int>(*m);
+    return true;
+}
+
+void validateMissionScriptTimeOfDay(const pp::MissionScript& script, const std::string& filename) {
+    for (const pp::MissionSpec& spec : script.missions) {
+        const auto it = spec.resolvedFields.find("timeofday");
+        if (it == spec.resolvedFields.end()) {
+            continue;
+        }
+        int h = 0;
+        int m = 0;
+        if (!parseStrictMissionTimeOfDay(it->second, h, m) ||
+            h != spec.timeOfDayHour || m != spec.timeOfDayMinute) {
+            throw std::runtime_error(
+                "invalid mission timeofday '" + it->second + "' on object '" +
+                spec.objectName + "' in " + filename);
+        }
+    }
+}
+
+HuntScriptsData loadHuntScriptsFromDir(const fs::path& scriptsDir) {
+    std::error_code ec;
+    const fs::file_status dirStatus = fs::symlink_status(scriptsDir, ec);
+    pp::require(!ec && !fs::is_symlink(dirStatus) && fs::is_directory(dirStatus),
+                "scripts directory does not exist, is a symlink, or is not a directory");
+
+    struct DiscoveredScript {
+        fs::path path;
+        std::string filename;
+        std::string lowerLabel;
+    };
+    std::vector<DiscoveredScript> missionsMatches;
+    std::vector<DiscoveredScript> dinosaursMatches;
+
+    for (const auto& entry : fs::directory_iterator(scriptsDir, ec)) {
+        pp::require(!ec, "failed while enumerating scripts directory");
+        std::error_code fileEc;
+        const fs::file_status st = fs::symlink_status(entry.path(), fileEc);
+        if (fileEc || fs::is_symlink(st) || !fs::is_regular_file(st)) {
+            continue;
+        }
+        const std::string filename = entry.path().filename().string();
+        const std::string label = hasFourDigitPrefix(filename) ? filename.substr(5u) : filename;
+        const std::string lowerLabel = toLowerAscii(label);
+        if (lowerLabel == "missions.sss") {
+            missionsMatches.push_back(DiscoveredScript{entry.path(), filename, lowerLabel});
+        } else if (lowerLabel == "dinosaurs.sss") {
+            dinosaursMatches.push_back(DiscoveredScript{entry.path(), filename, lowerLabel});
+        }
+    }
+    pp::require(!ec, "failed to finish enumerating scripts directory");
+
+    pp::require(!missionsMatches.empty(), "Missions.sss not found in --scripts directory");
+    pp::require(missionsMatches.size() == 1u, "ambiguous Missions.sss entries in --scripts directory");
+    pp::require(!dinosaursMatches.empty(), "Dinosaurs.sss not found in --scripts directory");
+    pp::require(dinosaursMatches.size() == 1u, "ambiguous Dinosaurs.sss entries in --scripts directory");
+
+    HuntScriptsData out{};
+    out.missionsPath = missionsMatches[0].path;
+    out.missionsFilename = missionsMatches[0].filename;
+    out.dinosaursPath = dinosaursMatches[0].path;
+    out.dinosaursFilename = dinosaursMatches[0].filename;
+
+    const std::string missionsText = readTextFileBinary(out.missionsPath, "Missions.sss");
+    const std::string dinosaursText = readTextFileBinary(out.dinosaursPath, "Dinosaurs.sss");
+    const pp::sss::Document missionsDoc = pp::sss::parse(missionsText);
+    const pp::sss::Document dinosaursDoc = pp::sss::parse(dinosaursText);
+    validateUniqueSssObjectNames(missionsDoc, out.missionsFilename);
+    validateUniqueSssObjectNames(dinosaursDoc, out.dinosaursFilename);
+    out.missions = pp::parseMissionScript(missionsDoc);
+    validateMissionScriptTimeOfDay(out.missions, out.missionsFilename);
+    out.dinosaurs = pp::parseDinosaurScript(dinosaursDoc);
+    return out;
+}
+
 struct PlacementModelBinding {
     std::size_t placementIndex = 0u;
-    pp::ZonePlacement placement{};
+    PlacementSource source = PlacementSource::Section5;
+    std::optional<std::size_t> huntSpawnIndex;
+    pp::PlacedModelSpec placement{};
     PlacementModelBindKind bindKind = PlacementModelBindKind::UnresolvedNotInCatalog;
     std::optional<pp::CatalogId> matchedCatalogId;
     std::optional<std::uint32_t> resolvedModelId;
@@ -8772,7 +9059,7 @@ struct ResolvedZonePlacements {
 };
 
 ResolvedZonePlacements resolveZonePlacementsViaCatalog(
-    const std::vector<pp::ZonePlacement>& rawPlacements,
+    const std::vector<RawZonePlacementEntry>& rawPlacements,
     const pp::SsmModelCorpus& modelCorpus,
     const CatalogModelResolutionTable& catTable) {
     namespace pm = pp::detail::placed_models;
@@ -8838,9 +9125,12 @@ ResolvedZonePlacements resolveZonePlacementsViaCatalog(
     };
 
     for (std::size_t pi = 0u; pi < rawPlacements.size(); ++pi) {
-        const pp::ZonePlacement& p = rawPlacements[pi];
+        const RawZonePlacementEntry& entry = rawPlacements[pi];
+        const pp::PlacedModelSpec& p = entry.spec;
         PlacementModelBinding rec{};
         rec.placementIndex = pi;
+        rec.source = entry.source;
+        rec.huntSpawnIndex = entry.huntSpawnIndex;
         rec.placement = p;
 
         const bool transformValid =
@@ -8898,9 +9188,10 @@ ResolvedZonePlacements resolveZonePlacementsViaCatalog(
             rec.matchedSsmFilename = ssmEntry.filename;
             rec.matchedSsmIndexLabel = ssmEntry.indexLabel;
 
-            pp::PlacedModelSpec spec = pp::toPlacedModelSpec(p);
+            pp::PlacedModelSpec spec = p;
             // Pass exact flat unprefixed indexLabel so assemblePlacedModels binds the
-            // uniquely catalog-resolved flat .ssm file without re-opening raw paths.
+            // uniquely catalog-resolved flat .ssm file without re-opening raw paths,
+            // while preserving multi-group skin and visibility overrides verbatim.
             spec.model = ssmEntry.indexLabel;
 
             rec.assemblySpecIndex = out.resolvedSpecs.size();
@@ -8912,6 +9203,125 @@ ResolvedZonePlacements resolveZonePlacementsViaCatalog(
     }
 
     return out;
+}
+
+struct DiagnosticStexProbeResult {
+    bool bound = false;
+    std::optional<std::uint32_t> assetId;
+    std::string reason;
+};
+
+struct DiagnosticStexParseCacheEntry {
+    bool ok = false;
+    std::string errorReason;
+};
+
+DiagnosticStexProbeResult probePlacedModelTextureRef(
+    std::string_view rawRef,
+    const pp::StxTextureCorpus& stxCorpus,
+    const pp::detail::placed_models::CatalogKind24Index* catTextures,
+    const pp::ScopedStxSubset* scopedStx,
+    std::unordered_map<std::uint32_t, DiagnosticStexParseCacheEntry>& stexParseCache) {
+    namespace pm = pp::detail::placed_models;
+
+    auto validateStxAsset = [&](std::uint32_t assetId) -> DiagnosticStexProbeResult {
+        auto it = stexParseCache.find(assetId);
+        if (it == stexParseCache.end()) {
+            DiagnosticStexParseCacheEntry entry{};
+            const auto stxIt = stxCorpus.idToEntry.find(assetId);
+            if (stxIt == stxCorpus.idToEntry.end()) {
+                entry.ok = false;
+                entry.errorReason = "stx_asset_id_missing";
+            } else {
+                try {
+                    pp::Reader stxReader(stxCorpus.entries[stxIt->second].filePath);
+                    pp::StexTexture stex(stxReader);
+                    (void)pp::inspectStexMaterialMetadata(stex, true);
+                    entry.ok = true;
+                } catch (const std::exception& ex) {
+                    entry.ok = false;
+                    entry.errorReason = std::string("stex_parse_failed: ") + ex.what();
+                }
+            }
+            it = stexParseCache.emplace(assetId, std::move(entry)).first;
+        }
+        if (it->second.ok) {
+            return DiagnosticStexProbeResult{true, assetId, {}};
+        }
+        return DiagnosticStexProbeResult{false, assetId, it->second.errorReason};
+    };
+
+    std::array<std::uint8_t, 4> solidRgba{};
+    if (pp::tryParseColorSchemeMaterial(rawRef, solidRgba)) {
+        return DiagnosticStexProbeResult{true, std::nullopt, {}};
+    }
+
+    std::string missReason = "stx_not_found";
+
+    const pm::StxLookupResult direct = pm::resolveStxInIndex(stxCorpus.index, rawRef);
+    if (direct.status == pm::CandidateStatus::Resolved && direct.assetId.has_value()) {
+        return validateStxAsset(*direct.assetId);
+    }
+    if (direct.status == pm::CandidateStatus::Ambiguous) {
+        missReason = "ambiguous_stx_basename";
+        if (scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
+            const pm::StxLookupResult scopedRes =
+                pm::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
+            if (scopedRes.status == pm::CandidateStatus::Resolved &&
+                scopedRes.assetId.has_value()) {
+                return validateStxAsset(*scopedRes.assetId);
+            }
+        }
+    }
+
+    if (catTextures != nullptr) {
+        const pm::StxLookupResult catRes = catTextures->resolve(rawRef);
+        if (catRes.status == pm::CandidateStatus::Resolved && catRes.assetId.has_value()) {
+            return validateStxAsset(*catRes.assetId);
+        }
+        if (catRes.status == pm::CandidateStatus::Ambiguous) {
+            missReason = "ambiguous_catalog_kind24_stx";
+        }
+    }
+
+    if (const auto seasonalBase = pp::seasonalModelTextureFallbackBasename(rawRef);
+        seasonalBase.has_value()) {
+        const pm::StxLookupResult seasonal =
+            pm::resolveStxInIndex(stxCorpus.index, *seasonalBase);
+        if (seasonal.status == pm::CandidateStatus::Resolved && seasonal.assetId.has_value()) {
+            return validateStxAsset(*seasonal.assetId);
+        }
+        if (seasonal.status == pm::CandidateStatus::Ambiguous &&
+            scopedStx != nullptr && scopedStx->active && !seasonal.matchedQuery.empty()) {
+            const pm::StxLookupResult scopedRes =
+                pm::resolveStxInIndex(scopedStx->index, seasonal.matchedQuery);
+            if (scopedRes.status == pm::CandidateStatus::Resolved &&
+                scopedRes.assetId.has_value()) {
+                return validateStxAsset(*scopedRes.assetId);
+            }
+        }
+    }
+
+    return DiagnosticStexProbeResult{false, std::nullopt, missReason};
+}
+
+std::string makePlacementSkinInspectKey(const pp::PlacedModelSpec& spec) {
+    std::string key = toLowerAscii(spec.skin);
+    key.push_back('|');
+    for (const auto& ov : spec.groupSkinOverrides) {
+        key += toLowerAscii(ov.group);
+        key.push_back('=');
+        key += toLowerAscii(ov.texture);
+        key.push_back(';');
+    }
+    key.push_back('|');
+    for (const auto& vis : spec.groupVisibilityOverrides) {
+        key += toLowerAscii(vis.group);
+        key.push_back('=');
+        key.push_back(vis.visible ? '1' : '0');
+        key.push_back(';');
+    }
+    return key;
 }
 
 struct MissedSkinDiagnostic {
@@ -8933,7 +9343,19 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
 
     std::vector<MissedSkinDiagnostic> out;
     std::set<std::pair<std::uint32_t, std::string>> inspectedKeys;
+    std::set<std::tuple<std::string, std::size_t, std::optional<std::uint32_t>, std::string, std::string>>
+        emittedKeys;
     std::optional<pm::CatalogKind24Index> catTextures;
+    std::unordered_map<std::uint32_t, DiagnosticStexParseCacheEntry> stexParseCache;
+
+    auto emitUnique = [&](MissedSkinDiagnostic diag) {
+        if (emittedKeys
+                .emplace(diag.ssmFilename, diag.groupIndex, diag.materialId, diag.rawTextureRef,
+                         diag.reason)
+                .second) {
+            out.push_back(std::move(diag));
+        }
+    };
 
     for (std::size_t si = 0u; si < modelScene.instances.size(); ++si) {
         const auto& rep = modelScene.instances[si];
@@ -8950,7 +9372,7 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
             continue;
         }
         const std::uint32_t modelId = *bind.resolvedModelId;
-        const std::string skinKey = toLowerAscii(bind.placement.skin);
+        const std::string skinKey = makePlacementSkinInspectKey(bind.placement);
         if (!inspectedKeys.insert({modelId, skinKey}).second) {
             continue;
         }
@@ -8968,24 +9390,143 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
             pp::Reader r(ssmEntry.filePath);
             pp::Model model(r);
             const std::vector<std::uint32_t> ssmGroupFlags0 = pm::readSsmGroupFlags0(r.bytes);
-            const bool hasFlags0 = (ssmGroupFlags0.size() == model.groupskins.size());
-            const bool hasFrame0Bytes =
-                !model.frameInfo.empty() &&
-                model.frameInfo[0].groupBytes.size() == model.groupskins.size();
-            const pp::ResolvedGroupSkinPlan skinPlan = pp::resolveModelGroupSkins(
+            const std::size_t groupCount = model.groupskins.size();
+            const pp::ResolvedGroupVisibilityPlan visPlan = pp::resolveModelGroupVisibility(
+                model,
+                ssmGroupFlags0,
+                pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes,
+                bind.placement.groupVisibilityOverrides);
+            std::vector<std::size_t> groupFaceCounts(groupCount, 0u);
+            for (const pp::Face& f : model.faces) {
+                if (static_cast<std::size_t>(f.group) < groupCount) {
+                    ++groupFaceCounts[static_cast<std::size_t>(f.group)];
+                }
+            }
+
+            // Mirror assemblePlacedModels() explicit per-group overrides so groups already bound
+            // by an explicit override are not falsely reported as missed default skins.
+            std::vector<std::vector<std::string_view>> pendingGroupOverrides(groupCount);
+            for (const pp::PlacedModelGroupSkinOverride& ov : bind.placement.groupSkinOverrides) {
+                if (ov.group.empty() || !pm::isSafeMetadataText(ov.group)) {
+                    continue;
+                }
+                const std::string_view grpTrim = pm::trimAsciiSpaces(ov.group);
+                if (grpTrim.empty() || pm::equalsIgnoreCaseAscii(grpTrim, "none")) {
+                    continue;
+                }
+                if (ov.texture.empty() || !pm::isSafeMetadataText(ov.texture)) {
+                    continue;
+                }
+                const std::string_view texTrim = pm::trimAsciiSpaces(ov.texture);
+                if (texTrim.empty() || pm::equalsIgnoreCaseAscii(texTrim, "none")) {
+                    continue;
+                }
+                const std::optional<std::size_t> matchedGroup =
+                    pp::findSsmGroupByName(model, grpTrim);
+                if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
+                    continue;
+                }
+                const std::size_t g = *matchedGroup;
+                const bool isVis = (g < visPlan.groupVisible.size()) ? visPlan.groupVisible[g] : true;
+                if (!isVis || groupFaceCounts[g] == 0u) {
+                    continue;
+                }
+                pendingGroupOverrides[g].push_back(texTrim);
+            }
+
+            std::vector<bool> hasExplicitGroupOverride(groupCount, false);
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                const auto& cands = pendingGroupOverrides[g];
+                for (std::size_t ci = cands.size(); ci > 0u; --ci) {
+                    const std::string_view texRef = cands[ci - 1u];
+                    if (probePlacedModelTextureRef(
+                            texRef, stxCorpus, &(*catTextures), scopedStx, stexParseCache)
+                            .bound) {
+                        hasExplicitGroupOverride[g] = true;
+                        break;
+                    }
+                    bool matchedEmbedded = false;
+                    for (const auto& sk : model.groupskins[g]) {
+                        if (!sk.second.empty() && pm::equalsIgnoreCaseAscii(sk.second, texRef)) {
+                            if (sk.first < model.textures.size() &&
+                                probePlacedModelTextureRef(
+                                    model.textures[sk.first], stxCorpus, &(*catTextures),
+                                    scopedStx, stexParseCache)
+                                    .bound) {
+                                hasExplicitGroupOverride[g] = true;
+                                matchedEmbedded = true;
+                            }
+                            break;
+                        }
+                    }
+                    if (matchedEmbedded) {
+                        break;
+                    }
+                }
+            }
+
+            const std::string_view skinTrimmed = pm::trimAsciiSpaces(bind.placement.skin);
+            const bool hasRequestedSkin =
+                !skinTrimmed.empty() &&
+                pm::isSafeMetadataText(skinTrimmed) &&
+                !pm::equalsIgnoreCaseAscii(skinTrimmed, "none");
+            pp::ResolvedGroupSkinPlan skinPlan = pp::resolveModelGroupSkins(
                 model,
                 bind.placement.skin,
-                false,
-                pp::ExternalSkinOverridePolicy::NeverOverride);
+                hasRequestedSkin,
+                pp::ExternalSkinOverridePolicy::SingleGroupOnly);
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                if (hasExplicitGroupOverride[g] && g < skinPlan.useExternalOverride.size() &&
+                    skinPlan.useExternalOverride[g]) {
+                    skinPlan.useExternalOverride[g] = false;
+                    if (skinPlan.externalSkinOverrides > 0u) {
+                        --skinPlan.externalSkinOverrides;
+                    }
+                }
+            }
+            bool anyVisibleLegacyOverride = false;
+            for (std::size_t g = 0u; g < skinPlan.useExternalOverride.size(); ++g) {
+                const bool isVis = (g < visPlan.groupVisible.size()) ? visPlan.groupVisible[g] : true;
+                if (skinPlan.useExternalOverride[g] && !hasExplicitGroupOverride[g] &&
+                    isVis && groupFaceCounts[g] > 0u) {
+                    anyVisibleLegacyOverride = true;
+                    break;
+                }
+            }
+            bool legacyExternalBound = false;
+            if (anyVisibleLegacyOverride) {
+                legacyExternalBound = probePlacedModelTextureRef(
+                    skinTrimmed, stxCorpus, &(*catTextures), scopedStx, stexParseCache).bound;
+                if (!legacyExternalBound) {
+                    skinPlan = pp::resolveModelGroupSkins(
+                        model,
+                        bind.placement.skin,
+                        false,
+                        pp::ExternalSkinOverridePolicy::SingleGroupOnly);
+                }
+            } else if (skinPlan.externalSkinOverrides > 0u) {
+                skinPlan = pp::resolveModelGroupSkins(
+                    model,
+                    bind.placement.skin,
+                    false,
+                    pp::ExternalSkinOverridePolicy::SingleGroupOnly);
+            }
 
-            for (std::size_t g = 0u; g < model.groupskins.size(); ++g) {
-                if ((hasFlags0 && ((ssmGroupFlags0[g] & 0x02u) == 0u)) ||
-                    (hasFrame0Bytes && model.frameInfo[0].groupBytes[g] == 0u)) {
+            for (std::size_t g = 0u; g < groupCount; ++g) {
+                const bool isVis = (g < visPlan.groupVisible.size()) ? visPlan.groupVisible[g] : true;
+                if (!isVis || groupFaceCounts[g] == 0u) {
+                    continue;
+                }
+                if (hasExplicitGroupOverride[g]) {
+                    continue;
+                }
+                if (legacyExternalBound && g < skinPlan.useExternalOverride.size() &&
+                    skinPlan.useExternalOverride[g]) {
                     continue;
                 }
                 const auto& skins = model.groupskins[g];
                 if (skins.empty()) {
-                    out.push_back(MissedSkinDiagnostic{
+                    emitUnique(MissedSkinDiagnostic{
                         ssmEntry.filename,
                         g,
                         std::nullopt,
@@ -9001,7 +9542,7 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
                 }
                 const std::uint32_t matId = skins[skinIdx].first;
                 if (matId >= model.textures.size()) {
-                    out.push_back(MissedSkinDiagnostic{
+                    emitUnique(MissedSkinDiagnostic{
                         ssmEntry.filename,
                         g,
                         matId,
@@ -9011,82 +9552,194 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
                     continue;
                 }
                 const std::string& rawRef = model.textures[matId];
-                std::array<std::uint8_t, 4> solidRgba{};
-                if (pp::tryParseColorSchemeMaterial(rawRef, solidRgba)) {
-                    continue;
-                }
-
-                std::optional<std::uint32_t> resolvedAssetId;
-                std::string missReason = "stx_not_found";
-
-                const pm::StxLookupResult direct = pm::resolveStxInIndex(stxCorpus.index, rawRef);
-                if (direct.status == pm::CandidateStatus::Resolved && direct.assetId.has_value()) {
-                    resolvedAssetId = *direct.assetId;
-                } else if (direct.status == pm::CandidateStatus::Ambiguous) {
-                    missReason = "ambiguous_stx_basename";
-                    if (scopedStx != nullptr && scopedStx->active && !direct.matchedQuery.empty()) {
-                        const pm::StxLookupResult scopedRes =
-                            pm::resolveStxInIndex(scopedStx->index, direct.matchedQuery);
-                        if (scopedRes.status == pm::CandidateStatus::Resolved &&
-                            scopedRes.assetId.has_value()) {
-                            resolvedAssetId = *scopedRes.assetId;
-                        }
-                    }
-                }
-                if (!resolvedAssetId.has_value()) {
-                    const pm::StxLookupResult catRes = catTextures->resolve(rawRef);
-                    if (catRes.status == pm::CandidateStatus::Resolved &&
-                        catRes.assetId.has_value()) {
-                        resolvedAssetId = *catRes.assetId;
-                    } else if (catRes.status == pm::CandidateStatus::Ambiguous) {
-                        missReason = "ambiguous_catalog_kind24_stx";
-                    }
-                }
-
-                if (!resolvedAssetId.has_value()) {
-                    out.push_back(MissedSkinDiagnostic{
+                const DiagnosticStexProbeResult probe = probePlacedModelTextureRef(
+                    rawRef, stxCorpus, &(*catTextures), scopedStx, stexParseCache);
+                if (!probe.bound) {
+                    emitUnique(MissedSkinDiagnostic{
                         ssmEntry.filename,
                         g,
                         matId,
                         rawRef,
-                        missReason,
-                    });
-                    continue;
-                }
-
-                const auto stxIt = stxCorpus.idToEntry.find(*resolvedAssetId);
-                if (stxIt == stxCorpus.idToEntry.end()) {
-                    out.push_back(MissedSkinDiagnostic{
-                        ssmEntry.filename,
-                        g,
-                        matId,
-                        rawRef,
-                        "stx_asset_id_missing",
-                    });
-                    continue;
-                }
-                try {
-                    pp::Reader stxReader(stxCorpus.entries[stxIt->second].filePath);
-                    pp::StexTexture stex(stxReader);
-                    (void)stex;
-                } catch (const std::exception& ex) {
-                    out.push_back(MissedSkinDiagnostic{
-                        ssmEntry.filename,
-                        g,
-                        matId,
-                        rawRef,
-                        std::string("stex_parse_failed: ") + ex.what(),
+                        probe.reason,
                     });
                 }
             }
         } catch (const std::exception& ex) {
-            out.push_back(MissedSkinDiagnostic{
+            emitUnique(MissedSkinDiagnostic{
                 ssmEntry.filename,
                 0u,
                 std::nullopt,
                 "",
                 std::string("ssm_inspect_failed: ") + ex.what(),
             });
+        }
+    }
+
+    return out;
+}
+
+struct HuntSkinOverrideMissDiagnostic {
+    std::string ssmFilename;
+    std::string groupName;
+    std::string textureKey;
+    std::string reason;
+};
+
+std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
+    const ResolvedZonePlacements& resolved,
+    const pp::PlacedModelScene& modelScene,
+    const pp::SsmModelCorpus& modelCorpus,
+    const pp::StxTextureCorpus& stxCorpus,
+    const pp::Catalog& catalog,
+    const pp::ScopedStxSubset* scopedStx) {
+    namespace pm = pp::detail::placed_models;
+
+    std::vector<HuntSkinOverrideMissDiagnostic> out;
+    std::set<std::tuple<std::uint32_t, std::string, std::string, std::string>> seenMisses;
+    std::optional<pm::CatalogKind24Index> catTextures;
+    std::unordered_map<std::uint32_t, std::pair<pp::Model, std::vector<std::uint32_t>>> modelCache;
+    std::unordered_map<std::uint32_t, DiagnosticStexParseCacheEntry> stexParseCache;
+
+    auto recordMiss = [&](std::uint32_t modelId,
+                          const std::string& ssmFilename,
+                          const std::string& groupName,
+                          const std::string& textureKey,
+                          const std::string& reason) {
+        if (seenMisses
+                .emplace(modelId, toLowerAscii(groupName), toLowerAscii(textureKey), reason)
+                .second) {
+            out.push_back(HuntSkinOverrideMissDiagnostic{
+                ssmFilename, groupName, textureKey, reason});
+        }
+    };
+
+    for (std::size_t si = 0u; si < modelScene.instances.size(); ++si) {
+        const auto& rep = modelScene.instances[si];
+        if (rep.explicitGroupSkinOverridesMissedGroup == 0u &&
+            rep.explicitGroupSkinOverridesUnresolvedTexture == 0u) {
+            continue;
+        }
+        if (si >= resolved.specToRawPlacementIndex.size()) {
+            continue;
+        }
+        const std::size_t rawIdx = resolved.specToRawPlacementIndex[si];
+        const auto& bind = resolved.bindings[rawIdx];
+        if (bind.source != PlacementSource::HuntFrame0 || !bind.resolvedModelId.has_value() ||
+            bind.placement.groupSkinOverrides.empty()) {
+            continue;
+        }
+        const std::uint32_t modelId = *bind.resolvedModelId;
+        const auto entryIt = modelCorpus.idToEntry.find(modelId);
+        if (entryIt == modelCorpus.idToEntry.end()) {
+            continue;
+        }
+        const pp::SsmCorpusEntry& ssmEntry = modelCorpus.entries[entryIt->second];
+
+        if (!catTextures.has_value()) {
+            catTextures = pm::CatalogKind24Index::build(catalog, stxCorpus, scopedStx);
+        }
+
+        auto cacheIt = modelCache.find(modelId);
+        if (cacheIt == modelCache.end()) {
+            try {
+                pp::Reader r(ssmEntry.filePath);
+                pp::Model parsed(r);
+                std::vector<std::uint32_t> flags0 = pm::readSsmGroupFlags0(r.bytes);
+                cacheIt = modelCache.emplace(modelId, std::make_pair(std::move(parsed), std::move(flags0))).first;
+            } catch (const std::exception&) {
+                continue;
+            }
+        }
+        const pp::Model& model = cacheIt->second.first;
+        const std::vector<std::uint32_t>& flags0 = cacheIt->second.second;
+        const std::size_t groupCount = model.groupskins.size();
+        const pp::ResolvedGroupVisibilityPlan visPlan = pp::resolveModelGroupVisibility(
+            model,
+            flags0,
+            pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes,
+            bind.placement.groupVisibilityOverrides);
+        std::vector<std::size_t> groupFaceCounts(groupCount, 0u);
+        for (const pp::Face& f : model.faces) {
+            if (static_cast<std::size_t>(f.group) < groupCount) {
+                ++groupFaceCounts[static_cast<std::size_t>(f.group)];
+            }
+        }
+
+        // Mirror placed_models.hpp::assemblePlacedModels() step 4a/4b exact validation order
+        // and reverse last-valid-wins per-group evaluation, including STEX parseability and
+        // scopedStx seasonal fallback disambiguation.
+        std::vector<std::vector<const pp::PlacedModelGroupSkinOverride*>> pendingGroupOverrides(
+            groupCount);
+        for (const pp::PlacedModelGroupSkinOverride& ov : bind.placement.groupSkinOverrides) {
+            if (ov.group.empty()) {
+                continue;
+            }
+            if (!pm::isSafeMetadataText(ov.group)) {
+                recordMiss(modelId, ssmEntry.filename, ov.group, ov.texture, "invalid_group_text");
+                continue;
+            }
+            const std::string_view grpTrim = pm::trimAsciiSpaces(ov.group);
+            if (grpTrim.empty() || pm::equalsIgnoreCaseAscii(grpTrim, "none")) {
+                continue;
+            }
+            if (ov.texture.empty()) {
+                continue;
+            }
+            if (!pm::isSafeMetadataText(ov.texture)) {
+                recordMiss(
+                    modelId, ssmEntry.filename, ov.group, ov.texture, "invalid_texture_text");
+                continue;
+            }
+            const std::string_view texTrim = pm::trimAsciiSpaces(ov.texture);
+            if (texTrim.empty() || pm::equalsIgnoreCaseAscii(texTrim, "none")) {
+                continue;
+            }
+            const std::optional<std::size_t> matchedGroup = pp::findSsmGroupByName(model, grpTrim);
+            if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
+                recordMiss(
+                    modelId, ssmEntry.filename, ov.group, ov.texture, "group_not_found_in_ssm");
+                continue;
+            }
+            const std::size_t g = *matchedGroup;
+            if ((g < visPlan.groupVisible.size() && !visPlan.groupVisible[g]) ||
+                groupFaceCounts[g] == 0u) {
+                continue;
+            }
+            pendingGroupOverrides[g].push_back(&ov);
+        }
+
+        for (std::size_t g = 0u; g < groupCount; ++g) {
+            const auto& cands = pendingGroupOverrides[g];
+            for (std::size_t ci = cands.size(); ci > 0u; --ci) {
+                const pp::PlacedModelGroupSkinOverride& ov = *cands[ci - 1u];
+                const std::string_view texTrim = pm::trimAsciiSpaces(ov.texture);
+                const DiagnosticStexProbeResult probe = probePlacedModelTextureRef(
+                    texTrim, stxCorpus, &(*catTextures), scopedStx, stexParseCache);
+                if (probe.bound) {
+                    break;
+                }
+                bool matchedEmbedded = false;
+                for (const auto& sk : model.groupskins[g]) {
+                    if (!sk.second.empty() && pm::equalsIgnoreCaseAscii(sk.second, texTrim)) {
+                        if (sk.first < model.textures.size() &&
+                            probePlacedModelTextureRef(
+                                model.textures[sk.first], stxCorpus, &(*catTextures), scopedStx,
+                                stexParseCache)
+                                .bound) {
+                            matchedEmbedded = true;
+                        }
+                        break;
+                    }
+                }
+                if (matchedEmbedded) {
+                    break;
+                }
+                const std::string reason =
+                    (probe.assetId.has_value() && !probe.reason.empty())
+                        ? probe.reason
+                        : std::string("texture_unresolved_fallback_default");
+                recordMiss(modelId, ssmEntry.filename, ov.group, ov.texture, reason);
+            }
         }
     }
 
@@ -9231,7 +9884,6 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     std::uint32_t width,
     std::uint32_t height,
     const FogViewState* fogViewState,
-    std::size_t detailedRawPlacementLimit,
     std::size_t* outVegInFrustum = nullptr,
     std::size_t* outVegInFogRange = nullptr,
     std::size_t* outVegInVis10Range = nullptr) {
@@ -9256,7 +9908,8 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
         const auto& p = resolved.bindings[rawIdx].placement;
         vis[si].rawPlacementIndex = rawIdx;
         vis[si].assemblySpecIndex = si;
-        vis[si].coarseVisibilityOnly = (rawIdx >= detailedRawPlacementLimit);
+        vis[si].coarseVisibilityOnly =
+            (resolved.bindings[rawIdx].source == PlacementSource::Section13Vegetation);
         const double dx = static_cast<double>(p.x) - static_cast<double>(camera.pose.eye.x);
         const double dy = static_cast<double>(p.y) - static_cast<double>(camera.pose.eye.y);
         const double dz = static_cast<double>(p.z) - static_cast<double>(camera.pose.eye.z);
@@ -9559,6 +10212,17 @@ struct PlacedModelsPipelineState {
     CatalogModelResolutionTable catalogModelTable{};
     pp::VerifiedSection5PlacementsResult section5Decode{};
     std::size_t section5PlacementCount = 0u;
+    bool hasHuntSpawns = false;
+    std::string huntMissionsFilename;
+    std::string huntDinosaursFilename;
+    std::size_t huntMissionsSssDiagnostics = 0u;
+    std::size_t huntDinosaursSssDiagnostics = 0u;
+    std::size_t huntZoneRegionCount = 0u;
+    std::size_t huntZoneTerritoryCount = 0u;
+    pp::HuntSpawnResult huntSpawnResult{};
+    std::size_t huntPlacementCount = 0u;
+    std::size_t huntSkippedUnresolvedGround = 0u;
+    std::vector<std::optional<std::size_t>> huntSpawnToRawPlacementIndex;
     bool hasVegetationScatter = false;
     pp::VegetationPopulationResult vegetationPopulation{};
     std::int32_t vegetationTreeDensity = pp::kVegetationUiHighTreeDensity;
@@ -9572,7 +10236,7 @@ struct PlacedModelsPipelineState {
     std::size_t vegetationInFrustumCount = 0u;
     std::size_t vegetationInFogRangeCount = 0u;
     std::size_t vegetationInVis10RangeCount = 0u;
-    std::vector<pp::ZonePlacement> rawPlacements;
+    std::vector<RawZonePlacementEntry> rawPlacements;
     ResolvedZonePlacements resolved{};
     pp::PlacedModelScene scene{};
     pp::PlacedModelScene mergedDrawScene{};
@@ -9581,6 +10245,7 @@ struct PlacedModelsPipelineState {
     pp::d3d11::PlacedModelSubmitStats opaqueSubmitStats{};
     pp::d3d11::PlacedModelSubmitStats alphaSubmitStats{};
     std::vector<MissedSkinDiagnostic> missedSkins;
+    std::vector<HuntSkinOverrideMissDiagnostic> huntSkinOverrideMisses;
     std::vector<PlacedModelInstanceVisibility> instanceVisibility;
     PlacedModelReadbackVisibility readbackVisibility{};
 };
@@ -9644,8 +10309,170 @@ int main(int argc, char** argv) {
             // (core/dino_placements.hpp; 18 on trophy_gallery.ZON, 0 on hunt zones).
             placedModels->section5Decode =
                 pp::decodeVerifiedSection5Placements(zoneMap, zoneReader, &catalog, false);
-            placedModels->rawPlacements = placedModels->section5Decode.placements;
-            placedModels->section5PlacementCount = placedModels->rawPlacements.size();
+            placedModels->section5PlacementCount = placedModels->section5Decode.placements.size();
+            placedModels->rawPlacements.reserve(placedModels->section5PlacementCount);
+            for (const pp::ZonePlacement& p : placedModels->section5Decode.placements) {
+                placedModels->rawPlacements.push_back(RawZonePlacementEntry{
+                    PlacementSource::Section5,
+                    pp::toPlacedModelSpec(p),
+                    std::nullopt,
+                });
+            }
+
+            // Explicit opt-in deterministic frame-zero hunt dinosaur spawning via core/hunt.hpp
+            // (--scripts <dir> --mission <MissionNN> --seed <uint32> [--need <1..N>]).
+            // Validates that the requested mission targets the loaded hunt zone and emits actual
+            // frame-zero spawns with per-group female skin overrides via placed_models.hpp
+            // multi-group API (no invented placements when omitted or when a species is skipped).
+            if (opts.scriptsDir.has_value() && opts.missionName.has_value() &&
+                opts.huntSeed.has_value()) {
+                const HuntScriptsData scripts = loadHuntScriptsFromDir(*opts.scriptsDir);
+                const pp::MissionSpec* missionSpec = scripts.missions.findMission(*opts.missionName);
+                if (missionSpec == nullptr) {
+                    throw std::runtime_error(
+                        "unknown mission '" + *opts.missionName + "' in " +
+                        scripts.missionsFilename);
+                }
+
+                const std::string missionObjectLower = toLowerAscii(missionSpec->objectName);
+                if (missionObjectLower == "mission" || missionObjectLower == "randommission") {
+                    throw std::runtime_error(
+                        "mission '" + missionSpec->objectName +
+                        "' is a non-playable base template object");
+                }
+                if (missionSpec->usesNeedGroups()) {
+                    if (missionSpec->needGroups.empty()) {
+                        throw std::runtime_error(
+                            "mission '" + missionSpec->objectName +
+                            "' defines no playable need groups");
+                    }
+                    if (!opts.huntNeedIndex.has_value()) {
+                        throw std::runtime_error(
+                            "mission '" + missionSpec->objectName +
+                            "' requires an explicit --need <1.." +
+                            std::to_string(missionSpec->needGroups.size()) + ">");
+                    }
+                    if (*opts.huntNeedIndex < 1 ||
+                        *opts.huntNeedIndex > static_cast<int>(missionSpec->needGroups.size())) {
+                        throw std::runtime_error(
+                            "mission '" + missionSpec->objectName +
+                            "' --need " + std::to_string(*opts.huntNeedIndex) +
+                            " is out of range 1.." +
+                            std::to_string(missionSpec->needGroups.size()));
+                    }
+                    if (missionSpec->needGroups[static_cast<std::size_t>(*opts.huntNeedIndex - 1)]
+                            .triggers.empty()) {
+                        throw std::runtime_error(
+                            "mission '" + missionSpec->objectName +
+                            "' need " + std::to_string(*opts.huntNeedIndex) +
+                            " defines no playable triggers");
+                    }
+                } else {
+                    if (opts.huntNeedIndex.has_value()) {
+                        throw std::runtime_error(
+                            "non-random mission '" + missionSpec->objectName +
+                            "' does not accept --need");
+                    }
+                    if (missionSpec->triggers.empty()) {
+                        throw std::runtime_error(
+                            "mission '" + missionSpec->objectName +
+                            "' defines no playable triggers");
+                    }
+                }
+
+                const std::optional<std::string> expectedZoneLower =
+                    pp::detail::placed_models::extractSafeLowerBasename(missionSpec->mapName);
+                if (!expectedZoneLower.has_value() ||
+                    !endsWithAscii(*expectedZoneLower, ".zon")) {
+                    throw std::runtime_error(
+                        "mission '" + missionSpec->objectName +
+                        "' has missing or invalid mapname");
+                }
+
+                const std::string actualZoneFilename = opts.zonePath.filename().string();
+                const std::string actualZoneLower = toLowerAscii(actualZoneFilename);
+                const std::string actualZoneUnprefixed = hasFourDigitPrefix(actualZoneFilename)
+                    ? toLowerAscii(actualZoneFilename.substr(5u))
+                    : actualZoneLower;
+                if (actualZoneLower != *expectedZoneLower &&
+                    actualZoneUnprefixed != *expectedZoneLower) {
+                    throw std::runtime_error(
+                        "zone mismatch: mission '" + missionSpec->objectName +
+                        "' targets '" + missionSpec->mapName +
+                        "' but input zone is '" + actualZoneFilename + "'");
+                }
+                pp::require(zoneMap.header.width >= 2u && zoneMap.header.height >= 2u &&
+                                std::isfinite(zoneMap.header.scale) && zoneMap.header.scale > 0.f,
+                            "hunt zone has invalid map dimensions or tile scale");
+                pp::require(!zoneMap.regions.empty(),
+                            "hunt zone contains no Section 10 regions");
+
+                const std::vector<pp::HuntRegion> decodedRegions = pp::decodeHuntRegions(zoneMap);
+                std::size_t territoryRegionCount = 0u;
+                for (const pp::HuntRegion& reg : decodedRegions) {
+                    if (reg.kind == pp::HuntRegionKind::Territory) {
+                        ++territoryRegionCount;
+                    }
+                }
+
+                pp::HuntSpawnOptions huntOpts{};
+                huntOpts.catalog = &catalog;
+                huntOpts.needIndex = opts.huntNeedIndex;
+                pp::require(std::isfinite(huntOpts.flightHeightThreshold) &&
+                                std::isfinite(huntOpts.flyerCeilingSlack),
+                            "hunt spawn options require finite flightHeightThreshold and flyerCeilingSlack");
+
+                placedModels->huntSpawnResult = pp::spawnHuntDinosaurs(
+                    scripts.missions,
+                    scripts.dinosaurs,
+                    zoneMap,
+                    *opts.missionName,
+                    *opts.huntSeed,
+                    huntOpts);
+                placedModels->hasHuntSpawns = true;
+                placedModels->huntMissionsFilename = scripts.missionsFilename;
+                placedModels->huntDinosaursFilename = scripts.dinosaursFilename;
+                placedModels->huntMissionsSssDiagnostics = scripts.missions.diagnostics.size();
+                placedModels->huntDinosaursSssDiagnostics = scripts.dinosaurs.diagnostics.size();
+                placedModels->huntZoneRegionCount = decodedRegions.size();
+                placedModels->huntZoneTerritoryCount = territoryRegionCount;
+                placedModels->huntSpawnToRawPlacementIndex.assign(
+                    placedModels->huntSpawnResult.spawns.size(), std::nullopt);
+
+                placedModels->rawPlacements.reserve(
+                    placedModels->rawPlacements.size() +
+                    placedModels->huntSpawnResult.spawns.size());
+                for (std::size_t hi = 0u; hi < placedModels->huntSpawnResult.spawns.size(); ++hi) {
+                    const pp::HuntDinosaurSpawn& dino = placedModels->huntSpawnResult.spawns[hi];
+                    if (!dino.hasResolvedGround) {
+                        ++placedModels->huntSkippedUnresolvedGround;
+                        continue;
+                    }
+                    pp::PlacedModelSpec spec{};
+                    spec.model = dino.model;
+                    spec.skin.clear();
+                    spec.kind = "dinosaur";
+                    spec.x = dino.x;
+                    spec.y = dino.y;
+                    spec.z = dino.z;
+                    spec.yawRadians = dino.yawRadians;
+                    spec.scale = dino.scale;
+                    spec.groupSkinOverrides.reserve(dino.skinOverrides.size());
+                    for (const pp::HuntSkinOverride& ov : dino.skinOverrides) {
+                        spec.groupSkinOverrides.push_back(
+                            pp::PlacedModelGroupSkinOverride{ov.groupName, ov.textureKey});
+                    }
+
+                    const std::size_t rawIdx = placedModels->rawPlacements.size();
+                    placedModels->huntSpawnToRawPlacementIndex[hi] = rawIdx;
+                    placedModels->rawPlacements.push_back(RawZonePlacementEntry{
+                        PlacementSource::HuntFrame0,
+                        std::move(spec),
+                        hi,
+                    });
+                    ++placedModels->huntPlacementCount;
+                }
+            }
 
             // Decode and place authored Section 12/13 deterministic 3D SSM vegetation via
             // core/vegetation.hpp (verified against 1.0.0.1 traces 2297-x64-trace.out and
@@ -9737,7 +10564,11 @@ int main(int argc, char** argv) {
                         ++placedModels->vegetationSkippedUnresolvedY;
                         continue;
                     }
-                    placedModels->rawPlacements.push_back(inst.placement);
+                    placedModels->rawPlacements.push_back(RawZonePlacementEntry{
+                        PlacementSource::Section13Vegetation,
+                        pp::toPlacedModelSpec(inst.placement),
+                        std::nullopt,
+                    });
                     ++placedModels->vegetationRenderedObjects;
                 }
             }
@@ -10134,6 +10965,15 @@ int main(int argc, char** argv) {
                 modelStxCorpus,
                 catalog,
                 modelScopedStx.active ? &modelScopedStx : nullptr);
+            if (placedModels->hasHuntSpawns) {
+                placedModels->huntSkinOverrideMisses = collectHuntSkinOverrideMisses(
+                    placedModels->resolved,
+                    placedModels->scene,
+                    placedModels->modelCorpus,
+                    modelStxCorpus,
+                    catalog,
+                    modelScopedStx.active ? &modelScopedStx : nullptr);
+            }
             placedModels->instanceVisibility = computePlacedModelGeometricVisibility(
                 placedModels->resolved,
                 placedModels->scene,
@@ -10141,7 +10981,6 @@ int main(int argc, char** argv) {
                 opts.width,
                 opts.height,
                 fogViewState.has_value() ? &(*fogViewState) : nullptr,
-                placedModels->section5PlacementCount,
                 &placedModels->vegetationInFrustumCount,
                 &placedModels->vegetationInFogRangeCount,
                 &placedModels->vegetationInVis10RangeCount);
@@ -12024,8 +12863,19 @@ int main(int argc, char** argv) {
                       << " external_no_root=" << st.externalImageNoRootRequests
                       << " gpu_uploaded_external_rgb_only=" << pm.uploadStats.uploadedExternalRgbOnly
                       << " gpu_uploaded_external_rgb_alpha=" << pm.uploadStats.uploadedExternalRgbAndAlpha
-                      << " gpu_external_decode_fallbacks=" << pm.uploadStats.externalDecodeFallbacks
-                      << "\n";
+                      << " gpu_external_decode_fallbacks=" << pm.uploadStats.externalDecodeFallbacks;
+            if (pm.hasHuntSpawns ||
+                st.explicitGroupSkinOverridesApplied > 0u ||
+                st.explicitGroupSkinOverridesMissedGroup > 0u ||
+                st.explicitGroupSkinOverridesUnresolvedTexture > 0u) {
+                std::cout << " explicit_group_skin_overrides_applied="
+                          << st.explicitGroupSkinOverridesApplied
+                          << " explicit_group_skin_overrides_missed_group="
+                          << st.explicitGroupSkinOverridesMissedGroup
+                          << " explicit_group_skin_overrides_unresolved_texture="
+                          << st.explicitGroupSkinOverridesUnresolvedTexture;
+            }
+            std::cout << "\n";
 
             for (const auto& req : pm.scene.textureRequests) {
                 const auto* uploaded = pm.gpuCache.find(req.textureId);
@@ -12104,10 +12954,310 @@ int main(int argc, char** argv) {
                       << " no_invented_placements=1"
                       << "\n";
 
-            std::cout << "placed_models_dinosaurs"
-                      << " authored_section5=" << pm.section5Decode.section5DinosaurCount
-                      << " hunt_section10_invented=0"
-                      << "\n";
+            if (!pm.hasHuntSpawns) {
+                std::cout << "placed_models_dinosaurs"
+                          << " authored_section5=" << pm.section5Decode.section5DinosaurCount
+                          << " hunt_section10_invented=0"
+                          << "\n";
+            } else {
+                const auto& huntRes = pm.huntSpawnResult;
+                std::size_t huntMales = 0u;
+                std::size_t huntFemales = 0u;
+                std::size_t huntGrounded = 0u;
+                std::size_t huntFlyers = 0u;
+                std::size_t huntClamped = 0u;
+                std::size_t huntMapFallback = 0u;
+                std::size_t huntResolvedModels = 0u;
+                std::size_t huntAssembled = 0u;
+                std::size_t huntInFrustum = 0u;
+                std::size_t huntInFogRange = 0u;
+                std::size_t huntInVis10Range = 0u;
+                std::size_t huntScreenPixelsMeasured = 0u;
+                std::size_t huntScreenPixelsUnmeasured = 0u;
+                std::size_t huntWithScreenPixelsMeasured = 0u;
+                std::size_t huntSkinOverridesRequested = 0u;
+                std::size_t huntSkinOverridesApplied = 0u;
+                std::size_t huntSkinOverridesEmbedded = 0u;
+                std::size_t huntSkinOverridesMissedGroup = 0u;
+                std::size_t huntSkinOverridesUnresolvedTex = 0u;
+                std::size_t huntSkinOverridesHiddenOrEmpty = 0u;
+                bool huntHasScreenBbox = false;
+                std::uint32_t huntMinPxX = 0u;
+                std::uint32_t huntMaxPxX = 0u;
+                std::uint32_t huntMinPxY = 0u;
+                std::uint32_t huntMaxPxY = 0u;
+
+                for (std::size_t hi = 0u; hi < huntRes.spawns.size(); ++hi) {
+                    const pp::HuntDinosaurSpawn& dino = huntRes.spawns[hi];
+                    if (dino.sex == pp::DinosaurSex::Female) {
+                        ++huntFemales;
+                    } else {
+                        ++huntMales;
+                    }
+                    if (dino.hasResolvedGround) {
+                        ++huntGrounded;
+                    }
+                    if (dino.flightHeight > 0.0001f) {
+                        ++huntFlyers;
+                    }
+                    if (dino.clampedToWorldBounds) {
+                        ++huntClamped;
+                    }
+                    if (dino.usedMapFallback) {
+                        ++huntMapFallback;
+                    }
+                    huntSkinOverridesRequested += dino.skinOverrides.size();
+
+                    if (hi < pm.huntSpawnToRawPlacementIndex.size() &&
+                        pm.huntSpawnToRawPlacementIndex[hi].has_value()) {
+                        const std::size_t rawIdx = *pm.huntSpawnToRawPlacementIndex[hi];
+                        const auto& bind = pm.resolved.bindings[rawIdx];
+                        if (bind.assemblySpecIndex.has_value()) {
+                            ++huntResolvedModels;
+                            const std::size_t si = *bind.assemblySpecIndex;
+                            if (si < pm.scene.instances.size()) {
+                                const auto& rep = pm.scene.instances[si];
+                                if (rep.status == pp::PlacedModelStatus::Assembled) {
+                                    ++huntAssembled;
+                                }
+                                huntSkinOverridesApplied += rep.explicitGroupSkinOverridesApplied;
+                                huntSkinOverridesEmbedded += rep.explicitGroupSkinOverridesEmbeddedMatched;
+                                huntSkinOverridesMissedGroup += rep.explicitGroupSkinOverridesMissedGroup;
+                                huntSkinOverridesUnresolvedTex +=
+                                    rep.explicitGroupSkinOverridesUnresolvedTexture;
+                                huntSkinOverridesHiddenOrEmpty +=
+                                    rep.explicitGroupSkinOverridesHiddenOrEmptyGroup;
+                            }
+                            if (si < pm.instanceVisibility.size()) {
+                                const auto& iv = pm.instanceVisibility[si];
+                                if (iv.inFrustum) {
+                                    ++huntInFrustum;
+                                    if (iv.inFogRange) ++huntInFogRange;
+                                    if (iv.inVis10Range) ++huntInVis10Range;
+                                    if (iv.hasScreenBox) {
+                                        if (!huntHasScreenBbox) {
+                                            huntHasScreenBbox = true;
+                                            huntMinPxX = iv.projMinX;
+                                            huntMaxPxX = iv.projMaxX;
+                                            huntMinPxY = iv.projMinY;
+                                            huntMaxPxY = iv.projMaxY;
+                                        } else {
+                                            huntMinPxX = std::min(huntMinPxX, iv.projMinX);
+                                            huntMaxPxX = std::max(huntMaxPxX, iv.projMaxX);
+                                            huntMinPxY = std::min(huntMinPxY, iv.projMinY);
+                                            huntMaxPxY = std::max(huntMaxPxY, iv.projMaxY);
+                                        }
+                                    }
+                                    if (iv.screenPixelStatus == InstanceScreenPixelStatus::Measured) {
+                                        ++huntScreenPixelsMeasured;
+                                        if (iv.estimatedVisiblePixels > 0u) {
+                                            ++huntWithScreenPixelsMeasured;
+                                        }
+                                    } else {
+                                        ++huntScreenPixelsUnmeasured;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                std::cout << "placed_models_dinosaurs"
+                          << " authored_section5=" << pm.section5Decode.section5DinosaurCount
+                          << " hunt_frame0_spawned=" << huntRes.spawns.size()
+                          << " hunt_frame0_placed=" << pm.huntPlacementCount
+                          << " hunt_frame0_assembled=" << huntAssembled
+                          << " hunt_section10_invented=0"
+                          << "\n";
+
+                std::cout << "placed_models_hunt"
+                          << " mission=\"" << huntRes.missionName << "\""
+                          << " map=\"" << huntRes.mapName << "\""
+                          << " zone_validated=1"
+                          << " seed=" << huntRes.seed
+                          << " need_index=";
+                if (huntRes.selectedNeedIndex.has_value()) {
+                    std::cout << *huntRes.selectedNeedIndex;
+                } else {
+                    std::cout << "none";
+                }
+                std::cout << " mission_tod_hour=" << huntRes.timeOfDayHour
+                          << " scripts_missions=\"" << pm.huntMissionsFilename << "\""
+                          << " scripts_dinosaurs=\"" << pm.huntDinosaursFilename << "\""
+                          << " sss_diagnostics="
+                          << (pm.huntMissionsSssDiagnostics + pm.huntDinosaursSssDiagnostics)
+                          << " zone_regions=" << pm.huntZoneRegionCount
+                          << " zone_territories=" << pm.huntZoneTerritoryCount
+                          << " requested_species=" << huntRes.requestedSpeciesRaw.size()
+                          << " herds=" << huntRes.herds.size()
+                          << " spawns_total=" << huntRes.spawns.size()
+                          << " spawns_male=" << huntMales
+                          << " spawns_female=" << huntFemales
+                          << " spawns_grounded=" << huntGrounded
+                          << " spawns_flyers=" << huntFlyers
+                          << " spawns_clamped=" << huntClamped
+                          << " spawns_map_fallback=" << huntMapFallback
+                          << " skipped_unresolved_ground=" << pm.huntSkippedUnresolvedGround
+                          << " resolved_models=" << huntResolvedModels
+                          << " assembled=" << huntAssembled
+                          << " in_frustum=" << huntInFrustum
+                          << " in_fog_range=" << huntInFogRange
+                          << " in_vis10_range=" << huntInVis10Range
+                          << " with_screen_pixels=";
+                if (huntScreenPixelsUnmeasured > 0u) {
+                    std::cout << "unmeasured";
+                } else {
+                    std::cout << huntWithScreenPixelsMeasured;
+                }
+                std::cout << " with_screen_pixels_measured=" << huntWithScreenPixelsMeasured
+                          << " screen_pixels_measured=" << huntScreenPixelsMeasured
+                          << " screen_pixels_unmeasured=" << huntScreenPixelsUnmeasured;
+                if (huntHasScreenBbox) {
+                    std::cout << " screen_bbox_px=[" << huntMinPxX << ".." << huntMaxPxX
+                              << "," << huntMinPxY << ".." << huntMaxPxY << "]";
+                } else {
+                    std::cout << " screen_bbox_px=none";
+                }
+                std::cout << " skin_overrides_requested=" << huntSkinOverridesRequested
+                          << " skin_overrides_applied=" << huntSkinOverridesApplied
+                          << " skin_overrides_embedded=" << huntSkinOverridesEmbedded
+                          << " skin_overrides_missed_group=" << huntSkinOverridesMissedGroup
+                          << " skin_overrides_unresolved_tex=" << huntSkinOverridesUnresolvedTex
+                          << " skin_overrides_hidden_or_empty=" << huntSkinOverridesHiddenOrEmpty
+                          << " rng_draws=" << huntRes.rngDraws
+                          << " final_rng_state=" << huntRes.finalRngState
+                          << " scale_formula=size_div_100_raw"
+                          << " ssm_base_scale=" << pp::kHuntSsmBaseScale
+                          << " ssm_base_scale_applied=0"
+                          << " ssm_base_scale_combination_verified=0"
+                          << " initial_yaw_verified=0"
+                          << " diagnostics=" << huntRes.diagnostics.size()
+                          << "\n";
+
+                for (const auto& herd : huntRes.herds) {
+                    std::cout << "hunt_herd[" << herd.herdIndex << "]"
+                              << " species=" << herd.speciesName
+                              << " members=" << herd.memberCount
+                              << " matching_territories=" << herd.matchingTerritoryCount
+                              << " winning_region=";
+                    if (herd.winningRegionIndex.has_value()) {
+                        std::cout << *herd.winningRegionIndex;
+                    } else {
+                        std::cout << "none";
+                    }
+                    std::cout << " map_fallback=" << (herd.usedMapFallback ? 1 : 0) << "\n";
+                }
+
+                for (std::size_t hi = 0u; hi < huntRes.spawns.size(); ++hi) {
+                    const pp::HuntDinosaurSpawn& dino = huntRes.spawns[hi];
+                    const PlacementModelBinding* bindPtr = nullptr;
+                    const pp::PlacedModelInstanceReport* repPtr = nullptr;
+                    const PlacedModelInstanceVisibility* visPtr = nullptr;
+                    if (hi < pm.huntSpawnToRawPlacementIndex.size() &&
+                        pm.huntSpawnToRawPlacementIndex[hi].has_value()) {
+                        const std::size_t rawIdx = *pm.huntSpawnToRawPlacementIndex[hi];
+                        bindPtr = &pm.resolved.bindings[rawIdx];
+                        if (bindPtr->assemblySpecIndex.has_value()) {
+                            const std::size_t si = *bindPtr->assemblySpecIndex;
+                            if (si < pm.scene.instances.size()) {
+                                repPtr = &pm.scene.instances[si];
+                            }
+                            if (si < pm.instanceVisibility.size()) {
+                                visPtr = &pm.instanceVisibility[si];
+                            }
+                        }
+                    }
+
+                    std::cout << "hunt_spawn[" << hi << "]"
+                              << " actor=\"" << dino.actorName << "\""
+                              << " species=" << dino.speciesName
+                              << " sex=" << (dino.sex == pp::DinosaurSex::Female ? "female" : "male")
+                              << " herd=" << dino.herdIndex
+                              << " member=" << dino.memberIndexInHerd
+                              << " leader=" << (dino.isLeader ? 1 : 0)
+                              << " ssm=\""
+                              << ((bindPtr != nullptr && !bindPtr->matchedSsmFilename.empty())
+                                      ? bindPtr->matchedSsmFilename
+                                      : dino.model)
+                              << "\""
+                              << " pos=(" << dino.x << "," << dino.y << "," << dino.z << ")"
+                              << " ground_y=" << dino.groundY
+                              << " grounded=" << (dino.hasResolvedGround ? 1 : 0)
+                              << " ground_code=0x" << std::hex << dino.groundSurfaceCode << std::dec
+                              << " flight_h=" << dino.flightHeight
+                              << " clamped=" << (dino.clampedToWorldBounds ? 1 : 0)
+                              << " yaw=" << dino.yawRadians
+                              << " size=" << dino.interpolatedSize
+                              << " scale=" << dino.scale;
+                    if (dino.sourceRegionIndex.has_value()) {
+                        std::cout << " region_idx=" << *dino.sourceRegionIndex
+                                  << " region=\"" << dino.sourceRegionName << "\"";
+                    } else {
+                        std::cout << " region_idx=none map_fallback="
+                                  << (dino.usedMapFallback ? 1 : 0);
+                    }
+                    std::cout << " skin_overrides=" << dino.skinOverrides.size();
+                    if (repPtr != nullptr) {
+                        std::cout << " applied=" << repPtr->explicitGroupSkinOverridesApplied
+                                  << " embedded=" << repPtr->explicitGroupSkinOverridesEmbeddedMatched
+                                  << " missed_group=" << repPtr->explicitGroupSkinOverridesMissedGroup
+                                  << " unresolved_tex="
+                                  << repPtr->explicitGroupSkinOverridesUnresolvedTexture
+                                  << " hidden_or_empty="
+                                  << repPtr->explicitGroupSkinOverridesHiddenOrEmptyGroup
+                                  << " status=" << placedModelStatusLabel(repPtr->status);
+                    } else if (!dino.hasResolvedGround) {
+                        std::cout << " status=skipped_unresolved_ground";
+                    } else if (bindPtr != nullptr) {
+                        std::cout << " status=" << placementModelBindKindLabel(bindPtr->bindKind);
+                    } else {
+                        std::cout << " status=not_placed";
+                    }
+                    if (visPtr != nullptr) {
+                        std::cout << " in_frustum=" << (visPtr->inFrustum ? 1 : 0)
+                                  << " dist_3d=" << visPtr->dist3D;
+                        if (visPtr->inFrustum) {
+                            std::cout << " min_z=" << visPtr->minViewZ
+                                      << " max_z=" << visPtr->maxViewZ
+                                      << " fog_vis=" << visPtr->maxFogVisibility
+                                      << " in_fog_range=" << (visPtr->inFogRange ? 1 : 0)
+                                      << " in_vis10_range=" << (visPtr->inVis10Range ? 1 : 0)
+                                      << " frustum_tris=" << visPtr->inFrustumTriangles
+                                      << "/" << visPtr->totalTriangles;
+                            if (visPtr->hasScreenBox) {
+                                std::cout << " screen_px=[" << visPtr->projMinX << ".."
+                                          << visPtr->projMaxX << "," << visPtr->projMinY
+                                          << ".." << visPtr->projMaxY << "]";
+                            } else {
+                                std::cout << " screen_px=none";
+                            }
+                            if (visPtr->screenPixelStatus == InstanceScreenPixelStatus::Measured) {
+                                std::cout << " est_visible_pixels="
+                                          << visPtr->estimatedVisiblePixels;
+                            } else {
+                                std::cout << " est_visible_pixels=unmeasured";
+                            }
+                        } else {
+                            std::cout << " screen_px=none est_visible_pixels=0";
+                        }
+                    } else {
+                        std::cout << " in_frustum=0 screen_px=none est_visible_pixels=0";
+                    }
+                    std::cout << "\n";
+                }
+
+                for (std::size_t di = 0u; di < huntRes.diagnostics.size(); ++di) {
+                    std::cout << "hunt_diagnostic[" << di << "] msg=\""
+                              << huntRes.diagnostics[di] << "\"\n";
+                }
+                for (const auto& om : pm.huntSkinOverrideMisses) {
+                    std::cout << "hunt_skin_override_miss"
+                              << " ssm=\"" << om.ssmFilename << "\""
+                              << " group=\"" << om.groupName << "\""
+                              << " texture=\"" << om.textureKey << "\""
+                              << " reason=\"" << om.reason << "\"\n";
+                }
+            }
 
             if (pm.hasVegetationScatter) {
                 std::cout << "placed_models_vegetation"
