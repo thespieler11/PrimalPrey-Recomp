@@ -1,0 +1,931 @@
+#include "renderer/field_runtime.hpp"
+
+#include "assets.hpp"
+#include "core/catalog.hpp"
+#include "core/hunt.hpp"
+#include "core/sss.hpp"
+#include "core/zone.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+static_assert(std::is_invocable_r_v<pp::WorldOcclusionHit,
+                                    const pp::ZoneTerrainRayOccluder&,
+                                    pp::Point,
+                                    pp::Point,
+                                    float>,
+              "ZoneTerrainRayOccluder must satisfy WorldOccluder contract");
+static_assert(std::is_invocable_r_v<bool,
+                                    const pp::ZoneTerrainSightChecker&,
+                                    pp::Point,
+                                    pp::Point>,
+              "ZoneTerrainSightChecker must satisfy SightChecker contract");
+
+namespace {
+
+namespace fs = std::filesystem;
+constexpr double kPi = 3.14159265358979323846;
+
+void requireCheck(bool ok, const char* expr, int line) {
+    if (!ok) {
+        throw std::runtime_error("field_runtime test failed at line " + std::to_string(line) +
+                                 ": " + expr);
+    }
+}
+
+void requireNearCheck(double actual, double expected, double tol, const char* expr, int line) {
+    if (!std::isfinite(actual) || !std::isfinite(expected) || std::abs(actual - expected) > tol) {
+        std::ostringstream oss;
+        oss << std::setprecision(10) << "field_runtime near check failed at line " << line
+            << " (" << expr << "): actual=" << actual << " expected=" << expected
+            << " diff=" << std::abs(actual - expected) << " tol=" << tol;
+        throw std::runtime_error(oss.str());
+    }
+}
+
+#define FR_REQUIRE(cond) requireCheck((cond), #cond, __LINE__)
+#define FR_REQUIRE_NEAR(actual, expected, tol) \
+    requireNearCheck((actual), (expected), (tol), #actual, __LINE__)
+
+std::uint32_t floatBits(float v) noexcept {
+    std::uint32_t bits = 0u;
+    std::memcpy(&bits, &v, sizeof bits);
+    return bits;
+}
+
+std::string readTextFile(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("failed to open text file: " + path.string());
+    std::ostringstream oss;
+    oss << in.rdbuf();
+    return oss.str();
+}
+
+std::string toLowerAscii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c));
+    }
+    return out;
+}
+
+bool isFinitePoint(pp::Point p) noexcept {
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
+bool isFiniteMatrix(const pp::Matrix& m) noexcept {
+    for (std::size_t r = 0u; r < 4u; ++r)
+        for (std::size_t c = 0u; c < 4u; ++c)
+            if (!std::isfinite(m[r][c])) return false;
+    return true;
+}
+
+bool isValidBounds(const pp::Bounds& b) noexcept {
+    return isFinitePoint(b.min) && isFinitePoint(b.max) &&
+           b.min.x <= b.max.x && b.min.y <= b.max.y && b.min.z <= b.max.z;
+}
+
+pp::Point boundsCenter(const pp::Bounds& b) noexcept {
+    return pp::Point{
+        static_cast<float>(0.5 * (static_cast<double>(b.min.x) + static_cast<double>(b.max.x))),
+        static_cast<float>(0.5 * (static_cast<double>(b.min.y) + static_cast<double>(b.max.y))),
+        static_cast<float>(0.5 * (static_cast<double>(b.min.z) + static_cast<double>(b.max.z))),
+    };
+}
+
+pp::Point transformPointRow(pp::Point p, const pp::Matrix& m) noexcept {
+    const double x = static_cast<double>(p.x);
+    const double y = static_cast<double>(p.y);
+    const double z = static_cast<double>(p.z);
+    return pp::Point{
+        static_cast<float>(x * m[0][0] + y * m[1][0] + z * m[2][0] + m[3][0]),
+        static_cast<float>(x * m[0][1] + y * m[1][1] + z * m[2][1] + m[3][1]),
+        static_cast<float>(x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2]),
+    };
+}
+
+double horizDistance(pp::Point a, pp::Point b) noexcept {
+    return std::hypot(static_cast<double>(b.x) - static_cast<double>(a.x),
+                      static_cast<double>(b.z) - static_cast<double>(a.z));
+}
+
+void verifyActorSyncInvariants(const pp::FieldRuntime& runtime) {
+    const pp::FieldMissionSnapshot& snap = runtime.missionSnapshot();
+    const auto& actors = runtime.actors();
+    FR_REQUIRE(snap.totalActors == actors.size());
+    FR_REQUIRE(snap.awakeActors + snap.asleepActors + snap.defeatedActors == snap.totalActors);
+
+    std::size_t awake = 0u, asleep = 0u, defeated = 0u;
+    for (std::size_t i = 0u; i < actors.size(); ++i) {
+        const pp::FieldActorSyncState& a = actors[i];
+        FR_REQUIRE(a.actorId != pp::kInvalidActorId && a.simIndex == i);
+        FR_REQUIRE(isFinitePoint(a.position) && isFinitePoint(a.velocity));
+        FR_REQUIRE(std::isfinite(a.yawRadians) && std::isfinite(a.pitchRadians) && std::isfinite(a.rollRadians));
+        FR_REQUIRE(isValidBounds(a.worldBounds) && isFiniteMatrix(a.worldDeltaMatrix));
+
+        const pp::Point movedPivot = transformPointRow(a.initialPosition, a.worldDeltaMatrix);
+        FR_REQUIRE_NEAR(movedPivot.x, a.position.x, 1e-2);
+        FR_REQUIRE_NEAR(movedPivot.y, a.position.y, 1e-2);
+        FR_REQUIRE_NEAR(movedPivot.z, a.position.z, 1e-2);
+
+        if (a.defeated) { ++defeated; FR_REQUIRE(a.incapacitated && a.freezeAnimation); }
+        else if (a.asleep) { ++asleep; FR_REQUIRE(a.incapacitated && a.freezeAnimation); }
+        else { ++awake; FR_REQUIRE(!a.incapacitated && !a.freezeAnimation); }
+    }
+    FR_REQUIRE(awake == snap.awakeActors && asleep == snap.asleepActors && defeated == snap.defeatedActors);
+}
+
+// ---------------------------------------------------------------------------
+// Clear-LOS Firing Vantage & Objective Target Selection
+// ---------------------------------------------------------------------------
+
+struct FiringVantage {
+    bool valid = false;
+    bool useWalkPlacement = false;
+    float x = 0.0f;
+    float z = 0.0f;
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    pp::FieldWeaponRay rayOverride{};
+};
+
+FiringVantage findClearFiringVantage(const pp::WalkRuntime& walkRuntime,
+                                     const pp::FieldRuntime& runtime,
+                                     pp::ActorId targetActorId,
+                                     bool allowRayOverrideFallback = true) {
+    const pp::FieldActorSyncState* actor = runtime.findActorById(targetActorId);
+    if (actor == nullptr || actor->incapacitated) return {};
+
+    const pp::Point center = boundsCenter(actor->worldBounds);
+    const pp::ZoneWalkSampler& sampler = walkRuntime.sampler();
+    const float eyeOffset = walkRuntime.session().controller().state().eyeOffset;
+    const float maxPitch =
+        (std::min)(walkRuntime.session().controller().config().ground.maxPitchRadians - 0.05f, 1.30f);
+    const float weaponRange = runtime.session().weaponConfig().maxRange;
+    const pp::ActorId ownerId = runtime.session().player().id;
+    const auto targets = runtime.session().buildShotTargets();
+    const pp::ZoneTerrainRayOccluder occ{
+        runtime.config().enableTerrainShotOcclusion ? &sampler : nullptr,
+        runtime.config().terrainOcclusionStep,
+        runtime.config().terrainOcclusionMaxSteps,
+    };
+
+    auto hitsTarget = [&](pp::Point origin, pp::Point dir) -> bool {
+        const pp::ShotTraceResult tr = pp::traceShotWithWorld(
+            pp::makeShotQueryFromRay(origin, dir, weaponRange, 0.0f, ownerId), targets, occ);
+        return tr.status == pp::ShotTraceStatus::Ok &&
+               tr.hitKind == pp::ShotHitKind::Actor &&
+               tr.hitActorId == targetActorId;
+    };
+
+    auto tryWalkSpot = [&](float sx, float sz, FiringVantage& out) -> bool {
+        const pp::ZoneWalkSample s = sampler.sampleDetailed(sx, sz);
+        if (!s.insideBoundary || !s.hasTerrain || !s.ground.valid || s.ground.waterOnly ||
+            (s.hasWaterFace && s.waterDepth > 0.0f) || s.slopeRadians > 0.72f) {
+            return false;
+        }
+        const pp::Point eye{sx, s.ground.groundY + eyeOffset, sz};
+        const double dx = static_cast<double>(center.x) - static_cast<double>(eye.x);
+        const double dy = static_cast<double>(center.y) - static_cast<double>(eye.y);
+        const double dz = static_cast<double>(center.z) - static_cast<double>(eye.z);
+        const double horiz = std::hypot(dx, dz);
+        const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!std::isfinite(dist) || dist < 1.5 || dist >= static_cast<double>(weaponRange) * 0.90 || horiz < 0.5) {
+            return false;
+        }
+        const float yaw = pp::wrapFlyYaw(static_cast<float>(std::atan2(dx, dz)));
+        const float pitch = static_cast<float>(std::atan2(dy, horiz));
+        if (!std::isfinite(pitch) || std::abs(pitch) > maxPitch) return false;
+        const double cp = std::cos(static_cast<double>(pitch));
+        const pp::Point fwd{
+            static_cast<float>(cp * std::sin(static_cast<double>(yaw))),
+            static_cast<float>(std::sin(static_cast<double>(pitch))),
+            static_cast<float>(cp * std::cos(static_cast<double>(yaw))),
+        };
+        if (!hitsTarget(eye, fwd)) return false;
+        out = FiringVantage{true, true, sx, sz, yaw, pitch, {}};
+        return true;
+    };
+
+    FiringVantage vantage{};
+    const pp::Point curFoot = walkRuntime.currentFrame().footPosition;
+    if (tryWalkSpot(curFoot.x, curFoot.z, vantage)) return vantage;
+
+    constexpr std::array<float, 7> kRadii{{12.0f, 16.0f, 20.0f, 9.0f, 26.0f, 34.0f, 6.0f}};
+    for (float r : kRadii) {
+        for (int k = 0; k < 16; ++k) {
+            const double ang = (2.0 * kPi * static_cast<double>(k)) / 16.0;
+            const float sx = static_cast<float>(static_cast<double>(center.x) + static_cast<double>(r) * std::sin(ang));
+            const float sz = static_cast<float>(static_cast<double>(center.z) + static_cast<double>(r) * std::cos(ang));
+            if (tryWalkSpot(sx, sz, vantage)) return vantage;
+        }
+    }
+
+    if (allowRayOverrideFallback) {
+        for (int k = 0; k < 8; ++k) {
+            const double ang = (2.0 * kPi * static_cast<double>(k)) / 8.0;
+            const pp::Point origin{
+                static_cast<float>(static_cast<double>(center.x) + 6.0 * std::sin(ang)),
+                center.y + 0.5f,
+                static_cast<float>(static_cast<double>(center.z) + 6.0 * std::cos(ang)),
+            };
+            const double dx = static_cast<double>(center.x) - static_cast<double>(origin.x);
+            const double dy = static_cast<double>(center.y) - static_cast<double>(origin.y);
+            const double dz = static_cast<double>(center.z) - static_cast<double>(origin.z);
+            const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (!(len > 0.5)) continue;
+            const pp::Point dir{static_cast<float>(dx / len), static_cast<float>(dy / len), static_cast<float>(dz / len)};
+            if (hitsTarget(origin, dir)) {
+                vantage.valid = true;
+                vantage.useWalkPlacement = false;
+                vantage.rayOverride = pp::FieldWeaponRay{origin, dir, ownerId};
+                return vantage;
+            }
+        }
+    }
+    return {};
+}
+
+struct SelectedTarget {
+    pp::ActorId actorId = pp::kInvalidActorId;
+    std::optional<std::size_t> matchedObjectiveIndex;
+    pp::ObjectiveOutcomeReq outcomeReq = pp::ObjectiveOutcomeReq::DefeatedOnly;
+    FiringVantage vantage{};
+};
+
+SelectedTarget selectMissionTarget(const pp::WalkRuntime& walkRuntime,
+                                   const pp::FieldRuntime& runtime) {
+    const pp::FieldMissionConfig& cfg = runtime.session().missionTracker().config();
+    const pp::HuntSummary sum = runtime.summary();
+    const auto& simAnimals = runtime.session().animals();
+    const auto& actors = runtime.actors();
+
+    auto matchingObj = [&](std::size_t idx) -> std::optional<std::size_t> {
+        if (idx >= simAnimals.size()) return std::nullopt;
+        for (std::size_t oi = 0u; oi < cfg.objectives.size(); ++oi) {
+            if (cfg.objectives[oi].role != pp::ObjectiveRole::Required) continue;
+            if (oi < sum.objectives.size() && sum.objectives[oi].status != pp::ObjectiveStatus::InProgress) continue;
+            if (pp::matchesTargetFilter(cfg.objectives[oi].filter, simAnimals[idx].identity, cfg.normalizeSpeciesAliases)) {
+                return oi;
+            }
+        }
+        return std::nullopt;
+    };
+
+    for (int pass = 0; pass < 3; ++pass) {
+        for (std::size_t i = 0u; i < actors.size(); ++i) {
+            if (actors[i].incapacitated) continue;
+            if ((pass == 0 || pass == 2) && !actors[i].grounded) continue;
+            const auto objIdx = (pass < 2) ? matchingObj(i) : std::nullopt;
+            if (pass < 2 && !objIdx.has_value()) continue;
+            const FiringVantage v = findClearFiringVantage(walkRuntime, runtime, actors[i].actorId, pass != 0);
+            if (v.valid) {
+                const auto req = objIdx.has_value() ? cfg.objectives[*objIdx].outcomeReq
+                                                    : pp::ObjectiveOutcomeReq::DefeatedOnly;
+                return SelectedTarget{actors[i].actorId, objIdx, req, v};
+            }
+        }
+    }
+    return {};
+}
+
+// ---------------------------------------------------------------------------
+// Shared Mission Integration Verification (Synthetic & Outdoor Corpus)
+// ---------------------------------------------------------------------------
+
+struct MissionVerificationSummary {
+    bool objectiveCredited = false;
+    bool usedWalkVantage = false;
+    std::size_t actorsTotal = 0u;
+    std::size_t actorsGrounded = 0u;
+    std::size_t movedActors = 0u;
+    double maxActorDisplacement = 0.0;
+    pp::MissionStatus finalStatus = pp::MissionStatus::Active;
+};
+
+pp::FieldRuntimeConfig makeTestRuntimeConfig() {
+    pp::FieldRuntimeConfig cfg{};
+    cfg.missionAdapter.timeLimitUnitSeconds = 60.0;
+    cfg.autoSelectWeaponPayloadFromMission = true;
+    cfg.session.weapon.fireMode = pp::WeaponFireMode::SemiAuto;
+    cfg.session.weapon.fireIntervalSeconds = 0.2f;
+    cfg.session.weapon.magazineCapacity = 4u;
+    cfg.session.weapon.initialReserveAmmo = 8u;
+    cfg.session.weapon.reloadDurationSeconds = 0.3f;
+    cfg.session.weapon.aimTransitionSeconds = 0.15f;
+    cfg.session.weapon.aimZoomMin = 2.0f;
+    cfg.session.weapon.aimZoomMax = 4.0f;
+    cfg.session.weapon.aimZoomStep = 1.0f;
+    cfg.session.weapon.maxRange = 160.0f;
+    return cfg;
+}
+
+MissionVerificationSummary verifyFieldRuntimeMission(
+    pp::WalkRuntime& walkRuntime,
+    const pp::HuntSpawnResult& hunt,
+    const pp::MissionSpec& missionSpec,
+    const pp::DinosaurScript& dinos,
+    const std::string& label,
+    bool requireObjectiveCredit) {
+    FR_REQUIRE(walkRuntime.mutableSession().placeAtPlayerStart() == pp::GroundRejectReason::None);
+    walkRuntime.resetInput();
+
+    pp::FieldRuntime runtime =
+        pp::FieldRuntime::create(walkRuntime, &hunt, &missionSpec, &dinos, makeTestRuntimeConfig());
+    FR_REQUIRE(runtime.hasSession() && runtime.isValid() && runtime.isActive());
+    FR_REQUIRE(runtime.stats().actorsConverted == runtime.actors().size() && runtime.stats().actorsConverted > 0u);
+    FR_REQUIRE(runtime.stats().actorsGrounded > 0u);
+    FR_REQUIRE(runtime.missionSnapshot().requiredObjectives > 0u);
+    verifyActorSyncInvariants(runtime);
+
+    // 1. Aim & zoom state changes (hip vs zoomed look sensitivity and optical FOV shrink).
+    {
+        const float startYaw = walkRuntime.currentFrame().flyPose.yaw;
+        pp::FieldTickInput hipTurn{};
+        hipTurn.walk.lookYawDeltaRad = 0.20f;
+        const pp::FieldTickResult tHip = runtime.step(walkRuntime, hipTurn, 0.05f);
+        const double hipDelta = std::abs(static_cast<double>(pp::wrapFlyYaw(tHip.walk.flyPose.yaw - startYaw)));
+        FR_REQUIRE(!tHip.sim.aiming && hipDelta > 0.19);
+        FR_REQUIRE_NEAR(tHip.sim.effectiveZoom, 1.0, 1e-5);
+
+        pp::FieldTickResult tAim{};
+        for (int i = 0; i < 4; ++i) {
+            pp::FieldTickInput aimIn{};
+            aimIn.weapon.aimHeld = true;
+            aimIn.weapon.zoomDelta = (i == 0) ? 1.0f : 0.0f; // 2x -> 3x
+            tAim = runtime.step(walkRuntime, aimIn, 0.05f);
+        }
+        FR_REQUIRE(tAim.sim.aiming);
+        FR_REQUIRE_NEAR(tAim.sim.aimBlend, 1.0, 1e-5);
+        FR_REQUIRE_NEAR(tAim.sim.effectiveZoom, 3.0, 1e-4);
+        FR_REQUIRE_NEAR(runtime.lookSensitivityScale(), 1.0 / 3.0, 1e-4);
+        FR_REQUIRE(runtime.zoomedVerticalFovDegrees(60.0) < 25.0);
+
+        const float aimedYaw = walkRuntime.currentFrame().flyPose.yaw;
+        pp::FieldTickInput zoomTurn{};
+        zoomTurn.walk.lookYawDeltaRad = 0.20f;
+        zoomTurn.weapon.aimHeld = true;
+        const pp::FieldTickResult tZoom = runtime.step(walkRuntime, zoomTurn, 0.05f);
+        const double zoomDelta = std::abs(static_cast<double>(pp::wrapFlyYaw(tZoom.walk.flyPose.yaw - aimedYaw)));
+        FR_REQUIRE(zoomDelta > 0.01 && zoomDelta < hipDelta * 0.5);
+
+        pp::FieldTickResult tRelease{};
+        for (int i = 0; i < 4; ++i) tRelease = runtime.step(walkRuntime, pp::FieldTickInput{}, 0.05f);
+        FR_REQUIRE(!tRelease.sim.aiming);
+        FR_REQUIRE_NEAR(tRelease.sim.aimBlend, 0.0, 1e-5);
+        FR_REQUIRE_NEAR(tRelease.sim.effectiveZoom, 1.0, 1e-5);
+    }
+
+    // 2. AI ticks & grounded actor movement across zone terrain.
+    const std::size_t actorCount = runtime.actors().size();
+    std::vector<pp::Point> startPos(actorCount);
+    std::vector<pp::WildlifeBehaviorState> startBeh(actorCount);
+    std::vector<bool> sawBehChange(actorCount, false);
+    std::vector<double> maxDisp(actorCount, 0.0);
+    for (std::size_t i = 0u; i < actorCount; ++i) {
+        startPos[i] = runtime.actors()[i].position;
+        startBeh[i] = runtime.actors()[i].behavior;
+    }
+
+    const std::uint64_t ticksBeforeAi = runtime.stats().ticksExecuted;
+    const double elapsedBeforeAi = runtime.stats().elapsedSeconds;
+    std::size_t movedActors = 0u, changedActors = 0u;
+    double bestDisp = 0.0;
+
+    for (int tick = 0; tick < 80; ++tick) {
+        const pp::FieldTickResult stepRes = runtime.step(walkRuntime, pp::FieldTickInput{}, 0.1f);
+        FR_REQUIRE(!stepRes.sim.simulationFrozen && stepRes.sim.animalSteps.size() == actorCount);
+
+        movedActors = 0u;
+        changedActors = 0u;
+        for (std::size_t i = 0u; i < actorCount; ++i) {
+            const pp::FieldActorSyncState& a = runtime.actors()[i];
+            if (!a.grounded) continue;
+            if (a.behaviorChangedThisTick || a.behavior != startBeh[i]) sawBehChange[i] = true;
+            const double d = horizDistance(startPos[i], a.position);
+            if (d > maxDisp[i]) maxDisp[i] = d;
+            if (d > bestDisp) bestDisp = d;
+            if (sawBehChange[i]) ++changedActors;
+            if (maxDisp[i] >= 0.1) ++movedActors;
+        }
+        if (tick >= 44 && movedActors > 0u && changedActors > 0u) break;
+    }
+
+    FR_REQUIRE(runtime.stats().ticksExecuted > ticksBeforeAi);
+    FR_REQUIRE(runtime.stats().elapsedSeconds > elapsedBeforeAi + 4.0);
+    FR_REQUIRE(changedActors >= 1u && movedActors >= 1u && bestDisp >= 0.1);
+    verifyActorSyncInvariants(runtime);
+
+    // 3. Shot state changes, SemiAuto hold block, reload, incapacitation, & objective update.
+    const SelectedTarget sel = selectMissionTarget(walkRuntime, runtime);
+    FR_REQUIRE(sel.actorId != pp::kInvalidActorId && sel.vantage.valid);
+    if (requireObjectiveCredit) FR_REQUIRE(sel.matchedObjectiveIndex.has_value());
+
+    const bool useSleep = (sel.outcomeReq == pp::ObjectiveOutcomeReq::SedatedOnly);
+    const pp::FieldActorSyncState* t0 = runtime.findActorById(sel.actorId);
+    FR_REQUIRE(t0 != nullptr && !t0->incapacitated);
+    const float pool = useSleep ? t0->sleepThreshold : t0->health;
+    FR_REQUIRE(std::isfinite(pool) && pool > 0.0f);
+
+    pp::FieldWeaponConfig woundCfg = runtime.session().weaponConfig();
+    woundCfg.payload = useSleep ? pp::makeSleepShotPayload(pool * 0.45f)
+                                : pp::makeDamageShotPayload(pool * 0.45f, false);
+    FR_REQUIRE(runtime.setWeapon(woundCfg, false));
+
+    auto applyVantage = [&](const FiringVantage& v, pp::FieldTickInput& in) {
+        if (v.useWalkPlacement) {
+            FR_REQUIRE(walkRuntime.mutableSession().placeAt(v.x, v.z, v.yaw, v.pitch) ==
+                       pp::GroundRejectReason::None);
+            walkRuntime.resetInput();
+            in.hasRayOverride = false;
+        } else {
+            in.hasRayOverride = true;
+            in.rayOverride = v.rayOverride;
+        }
+    };
+
+    const std::uint32_t ammoBefore = runtime.session().weaponState().ammoInMagazine;
+    const std::uint64_t shotsBefore = runtime.stats().shotsFired;
+    const std::uint64_t hitsBefore = runtime.stats().shotsHitActor;
+    const float hpBefore = t0->health;
+    const float sleepBefore = t0->sleepMeter;
+
+    pp::FieldTickInput shot1In{};
+    shot1In.weapon.aimHeld = true;
+    shot1In.weapon.fireHeld = true;
+    applyVantage(sel.vantage, shot1In);
+
+    const pp::FieldTickResult rShot1 = runtime.step(walkRuntime, shot1In, 0.05f);
+    FR_REQUIRE(rShot1.sim.weapon.fired && rShot1.ammoInMagazine + 1u == ammoBefore);
+    FR_REQUIRE(runtime.stats().shotsFired == shotsBefore + 1u && runtime.stats().shotsHitActor == hitsBefore + 1u);
+    FR_REQUIRE(rShot1.sim.shotHitAnimal && rShot1.sim.hitAnimalId == sel.actorId);
+
+    const pp::FieldActorSyncState* t1 = runtime.findActorById(sel.actorId);
+    FR_REQUIRE(t1 != nullptr && t1->timesHit == 1u && t1->hitThisTick && t1->provokedThisTick && !t1->incapacitated);
+    FR_REQUIRE(useSleep ? (t1->sleepMeter > sleepBefore) : (t1->health < hpBefore));
+
+    // Held trigger under SemiAuto must block until release.
+    pp::FieldTickInput holdIn{};
+    holdIn.weapon.aimHeld = true;
+    holdIn.weapon.fireHeld = true;
+    const pp::FieldTickResult rHold = runtime.step(walkRuntime, holdIn, 0.05f);
+    FR_REQUIRE(!rHold.sim.weapon.fired &&
+               rHold.sim.weapon.blockReason == pp::FieldWeaponBlockReason::WaitingForTriggerRelease);
+
+    // Reload cycle (0.3s) also clears 0.2s shot cooldown.
+    pp::FieldTickInput reloadIn{};
+    reloadIn.weapon.reloadHeld = true;
+    const pp::FieldTickResult rReload0 = runtime.step(walkRuntime, reloadIn, 0.05f);
+    FR_REQUIRE(rReload0.sim.weapon.reloadStarted && rReload0.reloading);
+
+    pp::FieldTickResult rReloadEnd{};
+    bool reloadDone = false;
+    for (int i = 0; i < 4; ++i) {
+        rReloadEnd = runtime.step(walkRuntime, pp::FieldTickInput{}, 0.1f);
+        if (rReloadEnd.sim.weapon.reloadCompleted) reloadDone = true;
+    }
+    FR_REQUIRE(reloadDone && !rReloadEnd.reloading && rReloadEnd.ammoInMagazine == woundCfg.magazineCapacity);
+    FR_REQUIRE(runtime.stats().reloadsCompleted >= 1u);
+
+    // Finishing shot after re-acquiring updated target bounds.
+    const pp::FieldActorSyncState* tPre2 = runtime.findActorById(sel.actorId);
+    FR_REQUIRE(tPre2 != nullptr && !tPre2->incapacitated);
+    const FiringVantage vantage2 = findClearFiringVantage(walkRuntime, runtime, sel.actorId, true);
+    FR_REQUIRE(vantage2.valid);
+
+    pp::FieldWeaponConfig finishCfg = runtime.session().weaponConfig();
+    const float finishDose = (std::max)(tPre2->maxHealth, tPre2->sleepThreshold) + 10.0f;
+    finishCfg.payload = useSleep ? pp::makeSleepShotPayload(finishDose)
+                                 : pp::makeDamageShotPayload(finishDose, false);
+    FR_REQUIRE(runtime.setWeapon(finishCfg, false));
+
+    const std::size_t creditedBefore = runtime.summary().objectiveCreditedCount;
+    const std::size_t takenBefore = runtime.missionSnapshot().uniqueTargetsTaken;
+
+    pp::FieldTickInput shot2In{};
+    shot2In.weapon.aimHeld = true;
+    shot2In.weapon.fireHeld = true;
+    applyVantage(vantage2, shot2In);
+
+    const pp::FieldTickResult rShot2 = runtime.step(walkRuntime, shot2In, 0.05f);
+    FR_REQUIRE(rShot2.sim.weapon.fired && rShot2.sim.shotHitAnimal && rShot2.sim.hitAnimalId == sel.actorId);
+    FR_REQUIRE(rShot2.sim.objectiveEventSubmitted &&
+               rShot2.sim.objectiveEvent.disposition == pp::TargetEventDisposition::Accepted);
+    FR_REQUIRE(rShot2.mission.uniqueTargetsTaken == takenBefore + 1u);
+
+    const pp::FieldActorSyncState* t2 = runtime.findActorById(sel.actorId);
+    FR_REQUIRE(t2 != nullptr && t2->timesHit == 2u && t2->incapacitated && t2->freezeAnimation &&
+               std::abs(t2->rollRadians) > 0.1f);
+    if (useSleep) {
+        FR_REQUIRE(t2->asleep && runtime.stats().actorsSedated >= 1u && rShot2.mission.asleepActors >= 1u);
+    } else {
+        FR_REQUIRE(t2->defeated && runtime.stats().actorsDefeated >= 1u && rShot2.mission.defeatedActors >= 1u);
+    }
+    verifyActorSyncInvariants(runtime);
+
+    bool credited = false;
+    if (sel.matchedObjectiveIndex.has_value()) {
+        const std::size_t objIdx = *sel.matchedObjectiveIndex;
+        FR_REQUIRE(!rShot2.sim.objectiveEvent.creditedObjectiveIndices.empty());
+        const pp::HuntSummary sum = runtime.summary();
+        FR_REQUIRE(sum.objectiveCreditedCount == creditedBefore + 1u);
+        FR_REQUIRE(objIdx < sum.objectives.size() && sum.objectives[objIdx].currentCount >= 1u);
+        credited = true;
+
+        if (runtime.missionStatus() == pp::MissionStatus::Succeeded) {
+            FR_REQUIRE(rShot2.mission.completedRequiredObjectives == rShot2.mission.requiredObjectives);
+            const std::uint64_t ticksAtEnd = runtime.stats().ticksExecuted;
+            const pp::FieldTickResult rFrozen = runtime.step(walkRuntime, pp::FieldTickInput{}, 0.05f);
+            FR_REQUIRE(rFrozen.sim.simulationFrozen && runtime.stats().ticksExecuted == ticksAtEnd);
+        }
+    }
+
+    std::ostringstream logOss;
+    pp::logFieldStart(logOss, runtime);
+    pp::logFieldStats(logOss, runtime, label.c_str());
+    FR_REQUIRE(logOss.str().find("field_start") != std::string::npos &&
+               logOss.str().find("field_stats") != std::string::npos);
+
+    MissionVerificationSummary out{
+        credited,
+        sel.vantage.useWalkPlacement,
+        runtime.stats().actorsConverted,
+        runtime.stats().actorsGrounded,
+        movedActors,
+        bestDisp,
+        runtime.missionStatus(),
+    };
+    std::cout << "field_runtime_mission label=" << label
+              << " map=" << hunt.mapName
+              << " grounded=" << out.actorsGrounded << "/" << out.actorsTotal
+              << " moved=" << out.movedActors
+              << " max_disp=" << std::fixed << std::setprecision(2) << out.maxActorDisplacement
+              << " shots=" << runtime.stats().shotsFired
+              << " hits=" << runtime.stats().shotsHitActor
+              << " outcome=" << (useSleep ? "sedated" : "defeated")
+              << " walk_vantage=" << (out.usedWalkVantage ? 1 : 0)
+              << " credited=" << (out.objectiveCredited ? 1 : 0)
+              << " status=" << pp::fieldMissionStatusLabel(out.finalStatus) << '\n';
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Synthetic Zone + SSS Suite (field_runtime_synthetic)
+// ---------------------------------------------------------------------------
+
+struct ByteBuilder {
+    std::vector<char> data;
+    void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+    void u16(std::uint16_t v) { u8(static_cast<std::uint8_t>(v & 0xFFu)); u8(static_cast<std::uint8_t>(v >> 8u)); }
+    void u32(std::uint32_t v) { u16(static_cast<std::uint16_t>(v & 0xFFFFu)); u16(static_cast<std::uint16_t>(v >> 16u)); }
+    void f32(float v) { u32(floatBits(v)); }
+    void raw(const std::vector<char>& v) { data.insert(data.end(), v.begin(), v.end()); }
+    void ascii(std::string_view s) { data.insert(data.end(), s.begin(), s.end()); }
+    void fill(std::size_t n) { data.insert(data.end(), n, '\0'); }
+    void str(std::string_view s) { u16(static_cast<std::uint16_t>(s.size())); ascii(s); }
+    void section(std::uint16_t type, std::uint32_t declared, const std::vector<char>& payload) {
+        u16(type); u32(declared); raw(payload);
+    }
+};
+
+pp::ZoneMap buildSyntheticOutdoorZone() {
+    constexpr std::uint32_t kGrid = 64u;
+    constexpr float kScale = 16.0f;
+    constexpr float kMax = static_cast<float>(kGrid) * kScale;
+
+    struct RegionDef {
+        const char* name;
+        const char* species;
+        std::array<pp::ZoneMap::RegionPoint, 4> poly;
+    };
+    const std::array<RegionDef, 2> regions{{
+        {"Territory_Gastonia", "Gastonia", {{{280.0f, 380.0f}, {360.0f, 380.0f}, {360.0f, 460.0f}, {280.0f, 460.0f}}}},
+        {"Territory_Utahraptor", "Utahraptor", {{{400.0f, 420.0f}, {480.0f, 420.0f}, {480.0f, 500.0f}, {400.0f, 500.0f}}}},
+    }};
+
+    ByteBuilder b, zero4, zero2, s5, s10, s12, s16, s18, s23;
+    zero4.u32(0u);
+    zero2.u16(0u);
+
+    b.ascii("SMAP"); b.u8(2u); b.u8(2u);
+    b.u32(kGrid); b.u32(kGrid); b.f32(kScale);
+    b.f32(0.0f); b.f32(0.0f); b.f32(0.0f); b.fill(14u); b.u32(0u);
+
+    s5.u32(1u); s5.str("PlayerStart");
+    s5.f32(300.0f); s5.f32(350.0f); s5.f32(25.0f);
+    s5.f32(0.0f); s5.f32(0.0f); s5.f32(0.0f); s5.fill(29u);
+    b.section(5u, static_cast<std::uint32_t>(s5.data.size() - 4u), s5.data);
+    b.section(7u, 4u, zero4.data);
+
+    s10.u32(static_cast<std::uint32_t>(regions.size()));
+    for (const auto& reg : regions) {
+        s10.str(reg.name);
+        s10.u16(2u);
+        for (const auto& [k, v] : std::array<std::pair<std::string_view, std::string_view>, 2>{
+                 {{"type", "Territory"}, {"species", reg.species}}}) {
+            s10.u16(static_cast<std::uint16_t>(k.size()));
+            s10.u16(static_cast<std::uint16_t>(v.size()));
+            s10.ascii(k); s10.ascii(v);
+        }
+        s10.u32(1u); s10.u32(0u); s10.u16(4u);
+        for (const auto& pt : reg.poly) { s10.f32(pt.x); s10.f32(pt.z); }
+    }
+    b.section(10u, static_cast<std::uint32_t>(s10.data.size()), s10.data);
+
+    s12.u32(0u); s12.u32(0u);
+    b.section(12u, static_cast<std::uint32_t>(s12.data.size()), s12.data);
+    b.section(13u, 4u, zero4.data);
+    b.section(15u, 4u, zero2.data);
+
+    s16.u32(4u);
+    for (const pp::Point& pt : std::array<pp::Point, 4>{{
+             {0.0f, 2.0f, 0.0f}, {kMax, 2.0f + 0.01f * kMax, 0.0f},
+             {kMax, 2.0f + 0.01f * kMax, kMax}, {0.0f, 2.0f, kMax}}}) {
+        s16.f32(pt.x); s16.f32(pt.y); s16.f32(pt.z); s16.fill(12u);
+    }
+    b.section(16u, static_cast<std::uint32_t>(s16.data.size()), s16.data);
+
+    s18.u32(kGrid * kGrid);
+    for (std::uint32_t c = 0u; c < kGrid * kGrid; ++c) { s18.u16(2u); s18.u32(0u); s18.u32(1u); }
+    b.section(18u, static_cast<std::uint32_t>(s18.data.size()), s18.data);
+
+    const std::vector<char> emptySingle{0};
+    b.section(20u, 1u, emptySingle);
+    b.section(21u, 1u, emptySingle);
+    b.section(22u, 0u, zero4.data);
+
+    s23.u32(2u);
+    for (const auto& tri : std::array<std::array<std::uint32_t, 3>, 2>{{{0u, 1u, 3u}, {1u, 2u, 3u}}}) {
+        s23.u8(0u); s23.u8(0x07u); s23.u32(3u);
+        for (std::uint32_t v : tri) { s23.u32(v); s23.u8(255u); s23.u8(255u); s23.u8(255u); }
+        s23.u8(0u);
+    }
+    b.section(23u, static_cast<std::uint32_t>(s23.data.size()), s23.data);
+    b.u8(2u);
+
+    pp::Reader reader(b.data);
+    return pp::ZoneMap(reader);
+}
+
+void runSyntheticTests() {
+    const pp::ZoneMap map = buildSyntheticOutdoorZone();
+    const pp::MissionScript missions = pp::parseMissionScript(R"(OBJECT Mission
+{
+    set name "Synthetic Hunt"
+    set mapname "synthetic_outdoor.zon"
+    set timeofday 12:00
+    set random no
+}
+OBJECT MissionSynthLethal:Mission
+{
+    set name "Synthetic Lethal"
+    set trigger1 "Gastonia 400 dontCare 0 1 2 0 0 0 0 1 0"
+}
+OBJECT MissionSynthTranq:Mission
+{
+    set name "Synthetic Nonlethal"
+    set trigger1 "Gastonia 500 dontCare 1 1 2 0 0 0 0 2 0"
+}
+)");
+    const pp::DinosaurScript dinos = pp::parseDinosaurScript(R"(OBJECT Dinosaur
+{
+    set Carnivore no
+    set HerdSize 2:3
+    set FlightHeight 0
+    set HerdRadius 24
+    set Size 95:105:100:110:95:105:100:110
+    set Weight 400:500:450:550:400:500:450:550
+    set HitPoints 80:100:90:110:80:100:90:110
+    set Animstand "stand"
+}
+OBJECT Gastonia:Dinosaur
+{
+    set Carnivore no
+}
+OBJECT Utahraptor:Dinosaur
+{
+    set Carnivore yes
+}
+)");
+
+    pp::WalkRuntimeConfig walkCfg{};
+    walkCfg.session.sampler.boundaryMode = pp::ZoneWalkBoundaryMode::Explicit;
+    walkCfg.session.sampler.explicitBoundaryPolygon = {
+        {0.0f, 0.0f}, {1024.0f, 0.0f}, {1024.0f, 1024.0f}, {0.0f, 1024.0f},
+    };
+    pp::WalkRuntime walkRuntime = pp::WalkRuntime::create(map, walkCfg);
+
+    const pp::MissionSpec* lethalSpec = missions.findMission("MissionSynthLethal");
+    const pp::MissionSpec* tranqSpec = missions.findMission("MissionSynthTranq");
+    FR_REQUIRE(lethalSpec != nullptr && tranqSpec != nullptr);
+
+    const pp::HuntSpawnResult lethalHunt =
+        pp::spawnHuntDinosaurs(missions, dinos, map, "MissionSynthLethal", 0x13572468u);
+    const auto lethalSum = verifyFieldRuntimeMission(
+        walkRuntime, lethalHunt, *lethalSpec, dinos, "synthetic_lethal", true);
+    FR_REQUIRE(lethalSum.objectiveCredited && lethalSum.usedWalkVantage &&
+               lethalSum.finalStatus == pp::MissionStatus::Succeeded);
+
+    const pp::HuntSpawnResult tranqHunt =
+        pp::spawnHuntDinosaurs(missions, dinos, map, "MissionSynthTranq", 0x24681357u);
+    const auto tranqSum = verifyFieldRuntimeMission(
+        walkRuntime, tranqHunt, *tranqSpec, dinos, "synthetic_nonlethal", true);
+    FR_REQUIRE(tranqSum.objectiveCredited && tranqSum.usedWalkVantage &&
+               tranqSum.finalStatus == pp::MissionStatus::Succeeded);
+
+    // Determinism, reset, and FieldInputBridge trigger hysteresis / focus-loss gating.
+    pp::WalkRuntime wA = pp::WalkRuntime::create(map, walkCfg);
+    pp::WalkRuntime wB = pp::WalkRuntime::create(map, walkCfg);
+    const pp::FieldRuntimeConfig cfg = makeTestRuntimeConfig();
+    pp::FieldRuntime rtA = pp::FieldRuntime::create(wA, &lethalHunt, lethalSpec, &dinos, cfg);
+    pp::FieldRuntime rtB = pp::FieldRuntime::create(wB, &lethalHunt, lethalSpec, &dinos, cfg);
+
+    pp::FieldInputBridge bridge{};
+    pp::input::Pad pad{};
+    pad.connected = true;
+    pad.lt = 0.8f;
+    pad.buttons.set(pp::input::index(pp::input::Control::RB), true);
+    const pp::FieldWeaponInput pad1 = bridge.updateWeapon({}, pad, true);
+    FR_REQUIRE(pad1.aimHeld && !pad1.fireHeld);
+    FR_REQUIRE_NEAR(pad1.zoomDelta, 1.0, 1e-6);
+    pad.lt = 0.45f;
+    const pp::FieldWeaponInput pad2 = bridge.updateWeapon({}, pad, true);
+    FR_REQUIRE(pad2.aimHeld);
+    FR_REQUIRE_NEAR(pad2.zoomDelta, 0.0, 1e-6);
+    const pp::FieldWeaponInput unfocused = bridge.updateWeapon({}, pad, false);
+    FR_REQUIRE(!unfocused.focused && !unfocused.aimHeld);
+
+    for (int i = 0; i < 40; ++i) {
+        pp::FieldTickInput stepIn{};
+        stepIn.walk.forward = (i < 10) ? 1.0f : 0.0f;
+        stepIn.weapon.aimHeld = (i >= 5 && i < 15);
+        (void)rtA.step(wA, stepIn, 0.1f);
+        (void)rtB.step(wB, stepIn, 0.1f);
+    }
+    FR_REQUIRE(rtA.actors().size() == rtB.actors().size());
+    for (std::size_t i = 0u; i < rtA.actors().size(); ++i) {
+        FR_REQUIRE(floatBits(rtA.actors()[i].position.x) == floatBits(rtB.actors()[i].position.x) &&
+                   floatBits(rtA.actors()[i].position.y) == floatBits(rtB.actors()[i].position.y) &&
+                   floatBits(rtA.actors()[i].position.z) == floatBits(rtB.actors()[i].position.z) &&
+                   floatBits(rtA.actors()[i].yawRadians) == floatBits(rtB.actors()[i].yawRadians));
+    }
+    const pp::ZoneWalkFrame resetFrame = wA.currentFrame();
+    rtA.reset(&wA.sampler(), &resetFrame);
+    FR_REQUIRE(rtA.stats().ticksExecuted == 0u && rtA.isActive());
+
+    std::cout << "field_runtime_synthetic PASS\n";
+}
+
+// ---------------------------------------------------------------------------
+// Outdoor Mission Corpus Integration Suite (PREY_SSS_ROOT + PREY_ZONE_ROOT)
+// ---------------------------------------------------------------------------
+
+struct CorpusMissionCase {
+    const char* missionName;
+    const char* expectedZoneFile;
+    std::uint32_t seed;
+    std::optional<int> needIndex;
+    bool normalizeAliases;
+};
+
+void runCorpusTests(const fs::path& sssRoot,
+                    const fs::path& zoneRoot,
+                    const std::optional<fs::path>& catalogPath,
+                    const std::optional<std::string>& onlyMission,
+                    std::optional<std::uint32_t> seedOverride) {
+    const pp::MissionScript missions = pp::parseMissionScript(readTextFile(sssRoot / "Missions.sss"));
+    const pp::DinosaurScript dinos = pp::parseDinosaurScript(readTextFile(sssRoot / "Dinosaurs.sss"));
+
+    std::optional<pp::Catalog> catalog;
+    if (catalogPath.has_value()) {
+        pp::Reader catReader(*catalogPath);
+        catalog.emplace(catReader);
+    }
+
+    pp::Reader r13(zoneRoot / "cretaceous13.zon");
+    const pp::ZoneMap map13(r13);
+    pp::Reader r24(zoneRoot / "cretaceous24.zon");
+    const pp::ZoneMap map24(r24);
+
+    pp::WalkRuntime walk13 = pp::WalkRuntime::create(map13);
+    pp::WalkRuntime walk24 = pp::WalkRuntime::create(map24);
+    FR_REQUIRE(walk13.isGrounded() && walk24.isGrounded());
+
+    const std::array<CorpusMissionCase, 4> defaultCases{{
+        {"Mission11", "cretaceous13.zon", 0x11001301u, std::nullopt, false},
+        {"Mission31", "cretaceous13.zon", 0x31001301u, std::nullopt, false},
+        {"Mission21", "cretaceous24.zon", 0x21002401u, std::nullopt, false},
+        {"Mission27", "cretaceous24.zon", 0x27002401u, 2, true},
+    }};
+
+    std::size_t ranCount = 0u, creditedC13 = 0u, creditedC24 = 0u;
+    auto runOne = [&](const CorpusMissionCase& mc) {
+        const pp::MissionSpec* spec = missions.findMission(mc.missionName);
+        FR_REQUIRE(spec != nullptr);
+        const std::string mapLower = toLowerAscii(spec->mapName);
+        const bool isC13 = (mapLower == "cretaceous13.zon");
+        const bool isC24 = (mapLower == "cretaceous24.zon");
+        FR_REQUIRE(isC13 || isC24);
+        if (mc.expectedZoneFile != nullptr && mc.expectedZoneFile[0] != '\0') {
+            FR_REQUIRE(mapLower == toLowerAscii(mc.expectedZoneFile));
+        }
+
+        pp::HuntSpawnOptions spawnOpts{};
+        spawnOpts.catalog = catalog.has_value() ? &(*catalog) : nullptr;
+        spawnOpts.needIndex = mc.needIndex;
+        if (mc.normalizeAliases) spawnOpts.speciesAliasPolicy = pp::HuntSpeciesAliasPolicy::NormalizeKnownAliases;
+
+        const pp::HuntSpawnResult hunt = pp::spawnHuntDinosaurs(
+            missions, dinos, isC13 ? map13 : map24, mc.missionName, seedOverride.value_or(mc.seed), spawnOpts);
+        const auto sum = verifyFieldRuntimeMission(
+            isC13 ? walk13 : walk24, hunt, *spec, dinos, mc.missionName, false);
+        ++ranCount;
+        if (sum.objectiveCredited) {
+            if (isC13) ++creditedC13; else ++creditedC24;
+        }
+    };
+
+    if (onlyMission.has_value()) {
+        bool matched = false;
+        for (const CorpusMissionCase& mc : defaultCases) {
+            if (toLowerAscii(mc.missionName) == toLowerAscii(*onlyMission)) {
+                runOne(mc);
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) {
+            const pp::MissionSpec* spec = missions.findMission(*onlyMission);
+            FR_REQUIRE(spec != nullptr);
+            runOne(CorpusMissionCase{
+                spec->objectName.c_str(),
+                "",
+                seedOverride.value_or(0x12345678u),
+                spec->usesNeedGroups() ? std::optional<int>(1) : std::nullopt,
+                true,
+            });
+        }
+    } else {
+        for (const CorpusMissionCase& mc : defaultCases) runOne(mc);
+        FR_REQUIRE(creditedC13 >= 1u && creditedC24 >= 1u);
+    }
+
+    FR_REQUIRE(ranCount >= 1u);
+    std::cout << "field_runtime_corpus PASS missions=" << ranCount
+              << " credited_c13=" << creditedC13
+              << " credited_c24=" << creditedC24 << '\n';
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 1) {
+            runSyntheticTests();
+            return 0;
+        }
+
+        std::optional<fs::path> sssRoot, zoneRoot, catalogPath;
+        std::optional<std::string> onlyMission;
+        std::optional<std::uint32_t> seedOverride;
+
+        for (int i = 1; i < argc; ++i) {
+            const std::string_view arg(argv[i]);
+            auto needValue = [&](const char* flag) -> std::string {
+                if (i + 1 >= argc) throw std::runtime_error(std::string("missing value after ") + flag);
+                return std::string(argv[++i]);
+            };
+            if (arg == "--sss") sssRoot = fs::path(needValue("--sss"));
+            else if (arg == "--zones") zoneRoot = fs::path(needValue("--zones"));
+            else if (arg == "--catalog") catalogPath = fs::path(needValue("--catalog"));
+            else if (arg == "--only") onlyMission = needValue("--only");
+            else if (arg == "--seed") seedOverride = static_cast<std::uint32_t>(std::stoul(needValue("--seed"), nullptr, 0));
+            else throw std::runtime_error(
+                "usage: PreyFieldRuntimeTests [--sss <dir> --zones <dir> [--catalog <file>] [--only <MissionNN>] [--seed <u32>]]");
+        }
+
+        FR_REQUIRE(sssRoot.has_value() && zoneRoot.has_value());
+        runCorpusTests(*sssRoot, *zoneRoot, catalogPath, onlyMission, seedOverride);
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

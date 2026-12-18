@@ -1,5 +1,12 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 Integrated Field Session & Input Compilation Verification (`2565`–`2568`): `x64 Release` `Run.ps1` `75/75` (`2565`–`2566`, incl. `field_session_synthetic`) & `75/75` (`2567`–`2568`, input compilation, excluding `installed_assets`) (SYNTHETIC SESSION & INPUT COMPILATION ONLY; LIVE HARDWARE UNVERIFIED)
+- **Scope (`Native/core/field_session.hpp`, `Native/tests/field_session_tests.cpp`, `Native/CMakeLists.txt`, `Native/renderer/walk_device.hpp`, `Native/renderer/fly_window.hpp`):** Original portable C++17 integrated `FieldSession` simulation (`wildlife`, `field_weapon`, `field_objectives`, walk-pose adapters) with synthetic CTest target `field_session_synthetic`, plus walk-device gameplay action bindings (`WalkActionConfig`, `WalkActionInput`, `WalkWindowFrame::actions`) compiled into existing targets.
+- **Verified by Dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215\Run.ps1`, excluding `installed_assets`):**
+  - `Run.ps1 -Arch x64 -Action build -Num 2565` / `-Action test -Num 2566`: `75/75` excluding `installed_assets` (including integrated `field_session_synthetic`).
+  - `Run.ps1 -Arch x64 -Action build -Num 2567` / `-Action test -Num 2568`: `75/75` excluding `installed_assets` (input compilation verified; live hardware unverified).
+- **Exclusions / Limits:** `installed_assets` excluded in both runs; synthetic `field_session_synthetic` coverage and input compilation only; live hardware, interactive Raw Input/XInput, `Win32`, `zone_capture` gameplay runtime wiring, captures, and asset claims unverified.
+
 ## 2026-12-18 Synthetic Gameplay Modules Verification (`2559`–`2564`): `x64 Release` `Run.ps1` `71/71` (`2559`–`2560`), `73/74` (`2561`–`2562`), Final `74/74` (`2563`–`2564`, excluding `installed_assets`) (SYNTHETIC `wildlife`, `field_weapon`, AND `field_objectives` ONLY; RUNTIME PENDING; usage start `94%`)
 - **Scope (`Native/core/shot_trace.hpp`, `Native/core/wildlife.hpp`, `Native/core/field_weapon.hpp`, `Native/core/field_objectives.hpp`, `Native/tests/{shot_trace,wildlife,field_weapon,field_objectives}_tests.cpp`, `Native/CMakeLists.txt`):** Original portable C++17 gameplay modules and synthetic test targets (`shot_trace_synthetic`, `wildlife_synthetic`, `field_weapon_synthetic`, `field_objectives_synthetic`); synthetic `wildlife`, `field_weapon`, and `field_objectives` coverage only, with runtime integration pending.
 - **Verified by Dispatcher (`x64 Release`, `H:\PP-scratch\native\verify-1215\Run.ps1`, excluding `installed_assets`):**

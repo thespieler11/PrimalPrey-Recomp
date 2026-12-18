@@ -1,0 +1,1148 @@
+#pragma once
+
+// <winuser.h> (via <windows.h>) defines DrawState as DrawStateA/DrawStateW,
+// which collides with pp::DrawState in core/scene.hpp.
+#ifdef DrawState
+#undef DrawState
+#endif
+
+#include "core/bounds.hpp"
+#include "core/camera.hpp"
+#include "core/field_objectives.hpp"
+#include "core/field_session.hpp"
+#include "core/field_weapon.hpp"
+#include "core/geometry.hpp"
+#include "core/hunt.hpp"
+#include "core/playback.hpp"
+#include "core/scene.hpp"
+#include "renderer/actor_playback.hpp"
+#include "renderer/field_runtime.hpp"
+#include "renderer/placed_models.hpp"
+#include "renderer/walk_device.hpp"
+#include "renderer/walk_runtime.hpp"
+
+#if defined(_WIN32) && defined(_WIN64) && !defined(PP_FIELD_BRIDGE_CPU_ONLY)
+#include "renderer/d3d11.hpp"
+#include "renderer/field_reticle.hpp"
+#define PP_FIELD_BRIDGE_HAS_D3D11 1
+#endif
+
+#ifdef DrawState
+#undef DrawState
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <iomanip>
+#include <ios>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pp {
+
+// Compact C++17 host gameplay bridge connecting:
+//   - Native/renderer/field_runtime.hpp  (FieldRuntime / FieldSession / FieldActorSyncState)
+//   - Native/renderer/field_reticle.hpp  (FieldReticleOverlay / FieldReticleHitTimer)
+//   - Native/renderer/walk_device.hpp    (WalkActionInput / WalkActionConfig)
+//   - Native/renderer/walk_runtime.hpp   (WalkRuntime / ZoneWalkFrame)
+//   - Native/renderer/actor_playback.hpp (ActorPlaybackScene animated local meshes)
+//
+// Responsibilities:
+//   1) Builds FieldLoadedActor descriptors (including frame-0 world AABBs) from an assembled
+//      ActorPlaybackScene + HuntSpawnResult and initializes FieldRuntime.
+//   2) Translates WalkDevice actions (fire, aim, reload, wheel/button zoom & payload switch)
+//      into FieldTickInput + payload mode toggles without double-applying shared wheel/pad edges.
+//   3) Mirrors animated actor batches from ActorPlaybackScene with zero per-frame heap
+//      allocations, updates world matrices & frustum bounds from FieldActorSyncState
+//      (freezing pose animation when incapacitated), and submits through D3D11Renderer or
+//      ProductionD3D11Submitter while preserving mandatory boundary fog.
+//   4) Drives optical aim-zoom FOV and high-contrast reticle + recent-hit feedback rendering
+//      identically for live swapchain (--walk) and offscreen PNG (--walk-seconds) targets.
+
+enum class FieldWeaponPayloadMode : std::uint8_t {
+    Damage = 0u,
+    Sleep = 1u,
+};
+
+inline const char* fieldWeaponPayloadModeLabel(FieldWeaponPayloadMode mode) noexcept {
+    switch (mode) {
+        case FieldWeaponPayloadMode::Damage: return "damage";
+        case FieldWeaponPayloadMode::Sleep: return "sleep";
+    }
+    return "damage";
+}
+
+struct FieldBridgeConfig {
+    FieldRuntimeConfig runtime = [] {
+        FieldRuntimeConfig cfg{};
+        cfg.autoSelectWeaponPayloadFromMission = true;
+        cfg.session.weapon.aimZoomMin = 2.0f;
+        cfg.session.weapon.aimZoomMax = 4.0f;
+        cfg.session.weapon.aimZoomStep = 0.5f;
+        return cfg;
+    }();
+    float damagePerShot = 25.0f;
+    float sleepDosePerShot = 50.0f;
+    bool enableReticle = true;
+    bool tightenReticleOnAim = true;
+    float aimReticleGapScale = 0.55f;
+    float hitFeedbackDurationSeconds = 0.22f;
+    bool logLiveEvents = true;
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+    d3d11::FieldReticleParams reticle{};
+#endif
+};
+
+struct FieldActionBridgeOutput {
+    FieldTickInput tickInput{};
+    std::int32_t payloadSwitchDelta = 0;
+    float zoomDelta = 0.0f;
+};
+
+struct FieldBridgeStats {
+    std::uint64_t payloadSwitches = 0u;
+    float maxAimZoom = 1.0f;
+    std::uint64_t reticleDrawCalls = 0u;
+    std::uint64_t offscreenReticleChangedPixels = 0u;
+    std::size_t actorsMovedCount = 0u;
+    double maxActorDisplacementXZ = 0.0;
+};
+
+namespace detail {
+namespace field_bridge {
+
+template <class T>
+constexpr T minVal(T a, T b) noexcept {
+    return (b < a) ? b : a;
+}
+
+template <class T>
+constexpr T maxVal(T a, T b) noexcept {
+    return (a < b) ? b : a;
+}
+
+template <class T>
+constexpr T clampVal(T v, T lo, T hi) noexcept {
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
+inline std::uint32_t floatBits(float v) noexcept {
+    std::uint32_t bits = 0u;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return bits;
+}
+
+inline bool samePlaybackSample(const PlaybackSample& a, const PlaybackSample& b) noexcept {
+    return a.animated == b.animated &&
+           a.hasNextFrame == b.hasNextFrame &&
+           a.frameA == b.frameA &&
+           a.frameB == b.frameB &&
+           floatBits(a.mix) == floatBits(b.mix);
+}
+
+inline void expandBounds(Bounds& bounds, bool& hasBounds, Point p) noexcept {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+        return;
+    }
+    if (!hasBounds) {
+        bounds.min = p;
+        bounds.max = p;
+        hasBounds = true;
+        return;
+    }
+    bounds.min.x = minVal(bounds.min.x, p.x);
+    bounds.min.y = minVal(bounds.min.y, p.y);
+    bounds.min.z = minVal(bounds.min.z, p.z);
+    bounds.max.x = maxVal(bounds.max.x, p.x);
+    bounds.max.y = maxVal(bounds.max.y, p.y);
+    bounds.max.z = maxVal(bounds.max.z, p.z);
+}
+
+inline bool computeLocalVertexBounds(const std::vector<SceneVertex>& vertices,
+                                     Bounds& outBounds) noexcept {
+    Bounds b{};
+    bool has = false;
+    for (const SceneVertex& v : vertices) {
+        expandBounds(b, has, v.position);
+    }
+    if (has) {
+        outBounds = b;
+    }
+    return has;
+}
+
+inline bool transformBoundsToWorld(const Bounds& localBounds,
+                                   const Matrix& world,
+                                   Bounds& outWorldBounds) noexcept {
+    const Point& mn = localBounds.min;
+    const Point& mx = localBounds.max;
+    const std::array<Point, 8> corners{{
+        {mn.x, mn.y, mn.z},
+        {mx.x, mn.y, mn.z},
+        {mn.x, mx.y, mn.z},
+        {mx.x, mx.y, mn.z},
+        {mn.x, mn.y, mx.z},
+        {mx.x, mn.y, mx.z},
+        {mn.x, mx.y, mx.z},
+        {mx.x, mx.y, mx.z},
+    }};
+    Bounds wb{};
+    bool has = false;
+    for (const Point& c : corners) {
+        const Point wp = transformPoint(c, world);
+        if (!std::isfinite(wp.x) || !std::isfinite(wp.y) || !std::isfinite(wp.z)) {
+            return false;
+        }
+        expandBounds(wb, has, wp);
+    }
+    if (has) {
+        outWorldBounds = wb;
+    }
+    return has;
+}
+
+inline bool isValidPassFilter(ModelPassFilter filter) noexcept {
+    return filter == ModelPassFilter::All ||
+           filter == ModelPassFilter::OpaqueOnly ||
+           filter == ModelPassFilter::AlphaTestOnly ||
+           filter == ModelPassFilter::OpaqueAndAlphaTest ||
+           filter == ModelPassFilter::AlphaBlendOnly;
+}
+
+inline bool matchesPassFilter(ModelRenderPass pass, ModelPassFilter filter) noexcept {
+    switch (filter) {
+        case ModelPassFilter::All: return true;
+        case ModelPassFilter::OpaqueOnly: return pass == ModelRenderPass::Opaque;
+        case ModelPassFilter::AlphaTestOnly: return pass == ModelRenderPass::AlphaTest;
+        case ModelPassFilter::OpaqueAndAlphaTest:
+            return pass == ModelRenderPass::Opaque || pass == ModelRenderPass::AlphaTest;
+        case ModelPassFilter::AlphaBlendOnly: return pass == ModelRenderPass::AlphaBlend;
+    }
+    return false;
+}
+
+struct StreamStateGuard {
+    std::ostream& os;
+    std::ios::fmtflags flags;
+    std::streamsize precision;
+
+    explicit StreamStateGuard(std::ostream& stream) noexcept
+        : os(stream), flags(stream.flags()), precision(stream.precision()) {}
+    ~StreamStateGuard() noexcept {
+        os.flags(flags);
+        os.precision(precision);
+    }
+
+    StreamStateGuard(const StreamStateGuard&) = delete;
+    StreamStateGuard& operator=(const StreamStateGuard&) = delete;
+};
+
+} // namespace field_bridge
+} // namespace detail
+
+inline FieldWeaponConfig makeFieldWeaponConfigForPayload(
+    const FieldWeaponConfig& base,
+    FieldWeaponPayloadMode mode,
+    float damagePerShot = 25.0f,
+    float sleepDosePerShot = 50.0f) noexcept {
+    FieldWeaponConfig out = base;
+    if (mode == FieldWeaponPayloadMode::Sleep) {
+        const float dose =
+            (std::isfinite(sleepDosePerShot) && sleepDosePerShot > 0.0f)
+                ? sleepDosePerShot
+                : 50.0f;
+        out.payload = makeSleepShotPayload(dose);
+    } else {
+        const float dmg =
+            (std::isfinite(damagePerShot) && damagePerShot > 0.0f)
+                ? damagePerShot
+                : 25.0f;
+        out.payload = makeDamageShotPayload(dmg, false);
+    }
+    return out;
+}
+
+// Converts assembled ActorPlaybackScene actors into FieldLoadedActor descriptors carrying
+// placement/playback indices and frame-0 world AABBs for accurate shot hitboxes.
+inline std::vector<FieldLoadedActor> buildFieldLoadedActorsFromPlayback(
+    const ActorPlaybackScene& playback,
+    const HuntSpawnResult& huntResult) {
+    namespace fb = detail::field_bridge;
+    const auto& animActors = playback.actors();
+    std::vector<FieldLoadedActor> out;
+    out.reserve(animActors.size());
+
+    for (std::size_t ai = 0u; ai < animActors.size(); ++ai) {
+        const AnimatedActorState& anim = animActors[ai];
+        if (anim.spec.huntSpawnIndex >= huntResult.spawns.size()) {
+            continue;
+        }
+        FieldLoadedActor rec{};
+        rec.huntSpawnIndex = anim.spec.huntSpawnIndex;
+        rec.placementIndex = anim.spec.placementIndex;
+        rec.playbackActorIndex = ai;
+        rec.spawn = huntResult.spawns[anim.spec.huntSpawnIndex];
+
+        Bounds actorBounds{};
+        bool hasBounds = false;
+        for (const AnimatedActorBatch& ab : anim.batches) {
+            if (ab.hasWorldBounds) {
+                fb::expandBounds(actorBounds, hasBounds, ab.worldBounds.min);
+                fb::expandBounds(actorBounds, hasBounds, ab.worldBounds.max);
+            } else {
+                Bounds localB{};
+                Bounds worldB{};
+                if (fb::computeLocalVertexBounds(ab.pmb.batch.vertices, localB) &&
+                    fb::transformBoundsToWorld(localB, ab.pmb.batch.world, worldB)) {
+                    fb::expandBounds(actorBounds, hasBounds, worldB.min);
+                    fb::expandBounds(actorBounds, hasBounds, worldB.max);
+                }
+            }
+        }
+        if (hasBounds) {
+            rec.initialWorldBounds = actorBounds;
+        }
+        out.push_back(std::move(rec));
+    }
+    return out;
+}
+
+class FieldBridge {
+public:
+    FieldBridge() = default;
+    FieldBridge(FieldBridge&&) = default;
+    FieldBridge& operator=(FieldBridge&&) = default;
+    FieldBridge(const FieldBridge&) = delete;
+    FieldBridge& operator=(const FieldBridge&) = delete;
+
+    static FieldBridge create(const WalkRuntime& walkRuntime,
+                              const ActorPlaybackScene& playback,
+                              const HuntSpawnResult& huntResult,
+                              const MissionSpec* missionSpec = nullptr,
+                              const DinosaurScript* dinosaurs = nullptr,
+                              const FieldBridgeConfig& config = FieldBridgeConfig{}) {
+        namespace fb = detail::field_bridge;
+
+        std::vector<FieldLoadedActor> loadedActors =
+            buildFieldLoadedActorsFromPlayback(playback, huntResult);
+
+        FieldRuntime runtime = FieldRuntime::create(
+            walkRuntime,
+            &huntResult,
+            missionSpec,
+            dinosaurs,
+            config.runtime,
+            &loadedActors);
+
+        FieldBridge out{};
+        out.config_ = config;
+        out.runtime_ = std::move(runtime);
+        out.payloadMode_ =
+            (out.runtime_.session().weaponConfig().payload.mode == ShotEffectMode::Sleep)
+                ? FieldWeaponPayloadMode::Sleep
+                : FieldWeaponPayloadMode::Damage;
+
+        const auto& animActors = playback.actors();
+        const auto& simActors = out.runtime_.actors();
+
+        std::size_t opaqueCount = 0u;
+        std::size_t alphaTestCount = 0u;
+        std::size_t alphaBlendCount = 0u;
+
+        out.visualActors_.reserve(animActors.size());
+        for (std::size_t ai = 0u; ai < animActors.size(); ++ai) {
+            const AnimatedActorState& srcActor = animActors[ai];
+            std::size_t matchedSim = kInvalidFieldIndex;
+            for (std::size_t si = 0u; si < simActors.size(); ++si) {
+                if (simActors[si].playbackActorIndex == ai) {
+                    matchedSim = si;
+                    break;
+                }
+            }
+            if (matchedSim == kInvalidFieldIndex) {
+                for (std::size_t si = 0u; si < simActors.size(); ++si) {
+                    if (simActors[si].placementIndex == srcActor.spec.placementIndex) {
+                        matchedSim = si;
+                        break;
+                    }
+                }
+            }
+
+            VisualActor va{};
+            va.playbackActorIndex = ai;
+            va.simActorIndex = matchedSim;
+            va.placementIndex = srcActor.spec.placementIndex;
+            va.huntSpawnIndex = srcActor.spec.huntSpawnIndex;
+            va.actorId = (matchedSim < simActors.size()) ? simActors[matchedSim].actorId : kInvalidActorId;
+            va.lastSyncedSample = srcActor.lastSample;
+            va.poseSynced = srcActor.poseInitialized;
+            va.batches.reserve(srcActor.batches.size());
+
+            for (const AnimatedActorBatch& srcBatch : srcActor.batches) {
+                VisualActorBatch vb{};
+                vb.initialWorld = srcBatch.pmb.batch.world;
+                vb.initialFog = srcBatch.initialFog;
+                vb.acceptsFrameFog = srcBatch.acceptsFrameFog;
+                vb.visibleAtSampleFrame = srcBatch.visibleAtSampleFrame;
+                vb.pmb = srcBatch.pmb;
+                vb.hasLocalBounds = fb::computeLocalVertexBounds(vb.pmb.batch.vertices, vb.localBounds);
+                if (vb.hasLocalBounds) {
+                    vb.hasWorldBounds =
+                        fb::transformBoundsToWorld(vb.localBounds, vb.pmb.batch.world, vb.worldBounds);
+                } else {
+                    vb.worldBounds = srcBatch.worldBounds;
+                    vb.hasWorldBounds = srcBatch.hasWorldBounds;
+                }
+                if (vb.pmb.pass == ModelRenderPass::Opaque) {
+                    ++opaqueCount;
+                } else if (vb.pmb.pass == ModelRenderPass::AlphaTest) {
+                    ++alphaTestCount;
+                } else {
+                    ++alphaBlendCount;
+                }
+                va.batches.push_back(std::move(vb));
+            }
+            out.visualActors_.push_back(std::move(va));
+        }
+
+        out.hasOpaqueOrAlphaTest_ = (opaqueCount + alphaTestCount) > 0u;
+        out.hasAlphaBlend_ = alphaBlendCount > 0u;
+        out.visibleOpaque_.reserve(opaqueCount);
+        out.visibleAlphaTest_.reserve(alphaTestCount);
+        out.visibleAlphaBlend_.reserve(alphaBlendCount);
+        out.alphaSortScratch_.reserve(alphaBlendCount);
+
+        out.syncVisualActors(playback);
+        return out;
+    }
+
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+    HRESULT initializeReticle(ID3D11Device* device) noexcept {
+        reticle_.reset();
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!device) {
+            return E_INVALIDARG;
+        }
+        try {
+            auto overlay = std::make_unique<d3d11::FieldReticleOverlay>();
+            const HRESULT hr = overlay->initialize(device);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            reticle_ = std::move(overlay);
+            return S_OK;
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    bool isReticleReady() const noexcept {
+        return config_.enableReticle && reticle_ != nullptr && reticle_->isInitialized();
+    }
+
+    d3d11::FieldReticleParams currentReticleParams() const noexcept {
+        namespace fb = detail::field_bridge;
+        d3d11::FieldReticleParams params = config_.reticle;
+        params.enabled = config_.enableReticle && params.enabled;
+        if (config_.tightenReticleOnAim && std::isfinite(params.centerGapPx) && params.centerGapPx > 0.f) {
+            const float blend = fb::clampVal(lastAimBlend_, 0.0f, 1.0f);
+            const float targetScale = fb::clampVal(config_.aimReticleGapScale, 0.1f, 1.0f);
+            const float scale = 1.0f - (1.0f - targetScale) * blend;
+            params.centerGapPx = fb::clampVal(params.centerGapPx * scale, 0.0f, 256.0f);
+        }
+        params.hit = hitTimer_.feedback();
+        return params;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawReticle(SubmitterT& submitter,
+                        const d3d11::OffscreenPassTarget& target) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldReticleParams params = currentReticleParams();
+        const HRESULT hr = reticle_->draw(submitter, target, params);
+        if (SUCCEEDED(hr) && params.enabled) {
+            ++stats_.reticleDrawCalls;
+        }
+        return hr;
+    }
+
+    template <class SubmitterT>
+    HRESULT drawReticle(SubmitterT& submitter,
+                        ID3D11RenderTargetView* colorTarget) noexcept {
+        if (!config_.enableReticle) {
+            return S_OK;
+        }
+        if (!reticle_ || !reticle_->isInitialized()) {
+            return E_UNEXPECTED;
+        }
+        const d3d11::FieldReticleParams params = currentReticleParams();
+        const HRESULT hr = reticle_->draw(submitter, colorTarget, params);
+        if (SUCCEEDED(hr) && params.enabled) {
+            ++stats_.reticleDrawCalls;
+        }
+        return hr;
+    }
+
+    template <class SubmitterT>
+    HRESULT submitActors(SubmitterT& submitter,
+                         const d3d11::OffscreenPassTarget& target,
+                         const d3d11::PlacedModelGpuCache& gpuCache,
+                         ModelPassFilter filter = ModelPassFilter::All,
+                         d3d11::PlacedModelSubmitStats* outStats = nullptr,
+                         bool allowSkipMissingSrv = true) const noexcept {
+        if (outStats) {
+            *outStats = d3d11::PlacedModelSubmitStats{};
+        }
+        if (!detail::field_bridge::isValidPassFilter(filter)) {
+            return E_INVALIDARG;
+        }
+
+        HRESULT resultHr = S_OK;
+        forEachVisibleActorBatchWhile(filter, [&](const PlacedModelBatch& pmb) noexcept -> bool {
+            if (!pmb.batch.texture.bound) {
+                if (allowSkipMissingSrv) {
+                    if (outStats) ++outStats->batchesSkippedUnbound;
+                    return true;
+                }
+                resultHr = E_INVALIDARG;
+                return false;
+            }
+            ID3D11ShaderResourceView* srv = gpuCache.findSrv(pmb.batch.texture.id);
+            if (!srv) {
+                if (allowSkipMissingSrv) {
+                    if (outStats) ++outStats->batchesSkippedMissingSrv;
+                    return true;
+                }
+                resultHr = E_INVALIDARG;
+                return false;
+            }
+            const d3d11::BlendMode blendMode =
+                pmb.usesAdditiveBlend ? d3d11::BlendMode::Additive : d3d11::BlendMode::Standard;
+            const HRESULT hr = submitter.submitBatch(target, pmb.batch, srv, blendMode);
+            if (FAILED(hr)) {
+                resultHr = hr;
+                return false;
+            }
+            if (outStats) {
+                ++outStats->batchesSubmitted;
+                if (pmb.usesAdditiveBlend) {
+                    ++outStats->batchesSubmittedAdditive;
+                }
+                outStats->trianglesSubmitted += pmb.batch.indices.size() / 3u;
+            }
+            return true;
+        });
+        return resultHr;
+    }
+#endif
+
+    // Translates WalkDevice actions (already merged across desktop Raw Input + XInput with
+    // trigger hysteresis and sub-frame tap preservation) into FieldTickInput + payload/zoom edges.
+    // While aiming: mouse wheel and gamepad RB/LB adjust optical magnification without switching
+    // payload; Q / Mouse3 / gamepad North still switch payload. When un-aimed: all payloadSwitchDelta
+    // sources switch weapon payload (damage <-> sleep).
+    FieldActionBridgeOutput translateWalkActionInput(
+        const pp::input::WalkInput& walkInput,
+        const WalkActionInput& actions,
+        const pp::input::Pad& pad,
+        bool focused,
+        const WalkActionConfig& actionConfig = {}) noexcept {
+        FieldActionBridgeOutput out{};
+        out.tickInput.focused = focused;
+        if (!focused) {
+            prevPadZoomIn_ = false;
+            prevPadZoomOut_ = false;
+            return out;
+        }
+
+        out.tickInput.walk = walkInput;
+        out.tickInput.weapon.focused = true;
+        out.tickInput.weapon.fireHeld = actions.effectiveFireHeld();
+        out.tickInput.weapon.aimHeld = actions.aimHeld;
+        out.tickInput.weapon.reloadHeld = actions.effectiveReloadHeld();
+
+        std::int32_t rbEdge = 0;
+        std::int32_t lbEdge = 0;
+        if (pad.connected) {
+            const std::size_t zinIdx = pp::input::index(pp::input::Control::RB);
+            const std::size_t zoutIdx = pp::input::index(pp::input::Control::LB);
+            const bool zin = (zinIdx < pp::input::index(pp::input::Control::LT)) && pad.buttons[zinIdx];
+            const bool zout = (zoutIdx < pp::input::index(pp::input::Control::LT)) && pad.buttons[zoutIdx];
+            if (zin && !prevPadZoomIn_) {
+                rbEdge = 1;
+            }
+            if (zout && !prevPadZoomOut_) {
+                lbEdge = 1;
+            }
+            prevPadZoomIn_ = zin;
+            prevPadZoomOut_ = zout;
+        } else {
+            prevPadZoomIn_ = false;
+            prevPadZoomOut_ = false;
+        }
+
+        std::int32_t payloadDelta = actions.payloadSwitchDelta;
+        std::int32_t zoomNotches = 0;
+        if (actions.aimHeld) {
+            if (actions.mouseWheelNotches != 0) {
+                zoomNotches += actions.mouseWheelNotches;
+                if (actionConfig.mouseWheelSwitchesPayload) {
+                    payloadDelta -= actions.mouseWheelNotches;
+                }
+            }
+            if (rbEdge != 0) {
+                zoomNotches += rbEdge;
+                if (actionConfig.padPayloadNext == pp::input::Control::RB &&
+                    actionConfig.padPayloadNext != actionConfig.padPayloadSwitch) {
+                    payloadDelta -= rbEdge;
+                }
+            }
+            if (lbEdge != 0) {
+                zoomNotches -= lbEdge;
+                if (actionConfig.padPayloadPrev == pp::input::Control::LB &&
+                    actionConfig.padPayloadPrev != actionConfig.padPayloadSwitch &&
+                    actionConfig.padPayloadPrev != actionConfig.padPayloadNext) {
+                    payloadDelta += lbEdge;
+                }
+            }
+        }
+
+        out.zoomDelta = static_cast<float>(zoomNotches);
+        out.tickInput.weapon.zoomDelta = out.zoomDelta;
+        out.payloadSwitchDelta = payloadDelta;
+        return out;
+    }
+
+    bool setPayloadMode(FieldWeaponPayloadMode mode) noexcept {
+        if (!runtime_.hasSession()) {
+            return false;
+        }
+        if (mode == payloadMode_) {
+            return true;
+        }
+        const FieldWeaponConfig nextCfg = makeFieldWeaponConfigForPayload(
+            runtime_.session().weaponConfig(),
+            mode,
+            config_.damagePerShot,
+            config_.sleepDosePerShot);
+        if (!runtime_.setWeapon(nextCfg, false)) {
+            return false;
+        }
+        payloadMode_ = mode;
+        ++stats_.payloadSwitches;
+        return true;
+    }
+
+    bool togglePayloadMode() noexcept {
+        const FieldWeaponPayloadMode nextMode =
+            (payloadMode_ == FieldWeaponPayloadMode::Damage)
+                ? FieldWeaponPayloadMode::Sleep
+                : FieldWeaponPayloadMode::Damage;
+        return setPayloadMode(nextMode);
+    }
+
+    FieldTickResult stepLive(WalkRuntime& walkRuntime,
+                             const pp::input::WalkInput& walkInput,
+                             const WalkActionInput& actions,
+                             const pp::input::Pad& pad,
+                             bool focused,
+                             float dtSeconds,
+                             std::ostream* eventLog = nullptr) {
+        const FieldActionBridgeOutput translated = translateWalkActionInput(
+            walkInput, actions, pad, focused, walkRuntime.config().device.actions);
+
+        bool payloadSwitched = false;
+        if (focused && (translated.payloadSwitchDelta % 2) != 0) {
+            payloadSwitched = togglePayloadMode();
+        }
+
+        FieldTickResult tick = runtime_.step(walkRuntime, translated.tickInput, dtSeconds);
+        recordTickEffects(tick, dtSeconds);
+
+        if (eventLog != nullptr && config_.logLiveEvents) {
+            logLiveEventsIfAny(*eventLog, tick, payloadSwitched);
+        }
+        return tick;
+    }
+
+    // Convenience overload accepting any WalkWindowFrame-like struct (input, actions, pad, focused, dtSeconds).
+    template <class WalkFrameT>
+    FieldTickResult stepLiveFrame(WalkRuntime& walkRuntime,
+                                  const WalkFrameT& frame,
+                                  std::ostream* eventLog = nullptr) {
+        return stepLive(
+            walkRuntime,
+            frame.input,
+            frame.actions,
+            frame.pad,
+            frame.focused,
+            frame.dtSeconds,
+            eventLog);
+    }
+
+    FieldTickResult runDeterministicForward(WalkRuntime& walkRuntime,
+                                            double durationSeconds,
+                                            const FieldWeaponInput& weaponInput = {}) {
+        const WalkDeterministicSchedule schedule =
+            planDeterministicWalkSteps(durationSeconds, walkRuntime.config().deterministicHz);
+        if (schedule.totalSteps() == 0u) {
+            FieldTickInput idle{};
+            idle.focused = weaponInput.focused;
+            idle.weapon = weaponInput;
+            FieldTickResult tick = runtime_.step(walkRuntime, idle, 0.0f);
+            recordTickEffects(tick, 0.0f);
+            return tick;
+        }
+
+        FieldTickInput forwardIn{};
+        forwardIn.focused = true;
+        forwardIn.walk.forward = 1.0f;
+        forwardIn.weapon = weaponInput;
+        forwardIn.weapon.focused = weaponInput.focused;
+
+        FieldTickResult latest{};
+        for (std::uint64_t i = 0u; i < schedule.fullSteps; ++i) {
+            latest = runtime_.step(walkRuntime, forwardIn, schedule.fixedDtSeconds);
+            recordTickEffects(latest, schedule.fixedDtSeconds);
+        }
+        if (schedule.remainderDtSeconds > 0.0f) {
+            latest = runtime_.step(walkRuntime, forwardIn, schedule.remainderDtSeconds);
+            recordTickEffects(latest, schedule.remainderDtSeconds);
+        }
+        return latest;
+    }
+
+    // Synchronizes mirrored actor batches with current ActorPlaybackScene local poses and
+    // FieldRuntime simulated world transforms/incapacitation states (zero per-frame heap allocs).
+    void syncVisualActors(const ActorPlaybackScene& playback) {
+        namespace fb = detail::field_bridge;
+        const auto& animActors = playback.actors();
+        const auto& simActors = runtime_.actors();
+        const float yawSign = runtime_.config().yawSign;
+
+        stats_.actorsMovedCount = 0u;
+        stats_.maxActorDisplacementXZ = 0.0;
+
+        for (VisualActor& va : visualActors_) {
+            if (va.playbackActorIndex >= animActors.size()) {
+                continue;
+            }
+            const AnimatedActorState& srcActor = animActors[va.playbackActorIndex];
+            const FieldActorSyncState* simActor =
+                (va.simActorIndex < simActors.size()) ? &simActors[va.simActorIndex] : nullptr;
+
+            bool shouldFreeze = false;
+            if (simActor != nullptr) {
+                shouldFreeze = simActor->freezeAnimation;
+                const double dx =
+                    static_cast<double>(simActor->position.x) -
+                    static_cast<double>(simActor->initialPosition.x);
+                const double dz =
+                    static_cast<double>(simActor->position.z) -
+                    static_cast<double>(simActor->initialPosition.z);
+                const double dispXZ = std::hypot(dx, dz);
+                if (std::isfinite(dispXZ)) {
+                    if (dispXZ > 1.0e-3) {
+                        ++stats_.actorsMovedCount;
+                    }
+                    if (dispXZ > stats_.maxActorDisplacementXZ) {
+                        stats_.maxActorDisplacementXZ = dispXZ;
+                    }
+                }
+            }
+
+            const bool poseChanged =
+                !va.poseSynced || !fb::samePlaybackSample(va.lastSyncedSample, srcActor.lastSample);
+            const bool copyPose = (!shouldFreeze && poseChanged) || !va.poseSynced;
+
+            const std::size_t batchCount = fb::minVal(va.batches.size(), srcActor.batches.size());
+            for (std::size_t bi = 0u; bi < batchCount; ++bi) {
+                VisualActorBatch& vb = va.batches[bi];
+                const AnimatedActorBatch& srcBatch = srcActor.batches[bi];
+                if (copyPose) {
+                    vb.visibleAtSampleFrame = srcBatch.visibleAtSampleFrame;
+                    if (vb.visibleAtSampleFrame) {
+                        vb.pmb.batch.vertices = srcBatch.pmb.batch.vertices;
+                        vb.hasLocalBounds =
+                            fb::computeLocalVertexBounds(vb.pmb.batch.vertices, vb.localBounds);
+                    } else {
+                        vb.hasLocalBounds = false;
+                        vb.hasWorldBounds = false;
+                    }
+                }
+                if (!vb.visibleAtSampleFrame) {
+                    vb.hasWorldBounds = false;
+                    continue;
+                }
+                if (simActor != nullptr) {
+                    vb.pmb.batch.world =
+                        computeFieldActorWorldMatrix(vb.initialWorld, *simActor, yawSign);
+                    vb.pmb.worldOrigin = simActor->position;
+                } else {
+                    vb.pmb.batch.world = vb.initialWorld;
+                }
+                if (vb.hasLocalBounds) {
+                    vb.hasWorldBounds =
+                        fb::transformBoundsToWorld(vb.localBounds, vb.pmb.batch.world, vb.worldBounds);
+                } else {
+                    vb.hasWorldBounds = false;
+                }
+            }
+
+            if (copyPose) {
+                va.lastSyncedSample = srcActor.lastSample;
+                va.poseSynced = true;
+            }
+            va.frozen = shouldFreeze;
+        }
+    }
+
+    // Updates per-frame viewProjection, boundary fog parameters, conservative frustum culling,
+    // and back-to-front AlphaBlend ordering across all simulated actor batches.
+    void updateFrame(const Matrix& viewProjection,
+                     Point cameraEye,
+                     const FogParams* frameFog = nullptr) {
+        validateMatrix(viewProjection, "non-finite viewProjection for field bridge actor update");
+        require(std::isfinite(cameraEye.x) &&
+                    std::isfinite(cameraEye.y) &&
+                    std::isfinite(cameraEye.z),
+                "non-finite cameraEye for field bridge actor update");
+        if (frameFog != nullptr) {
+            validateFog(*frameFog);
+        }
+
+        visibleOpaque_.clear();
+        visibleAlphaTest_.clear();
+        visibleAlphaBlend_.clear();
+        alphaSortScratch_.clear();
+
+        if (visualActors_.empty()) {
+            return;
+        }
+
+        const FrustumPlanes frustum = extractD3DFrustumPlanes(viewProjection);
+
+        auto alphaOrderBefore = [](const AlphaSortEntry& a, const AlphaSortEntry& b) noexcept -> bool {
+            const bool aFin = std::isfinite(a.distSq);
+            const bool bFin = std::isfinite(b.distSq);
+            if (aFin != bFin) {
+                return aFin;
+            }
+            return aFin && (a.distSq > b.distSq);
+        };
+        bool alphaAlreadySorted = true;
+
+        for (std::size_t ai = 0u; ai < visualActors_.size(); ++ai) {
+            VisualActor& va = visualActors_[ai];
+            for (std::size_t bi = 0u; bi < va.batches.size(); ++bi) {
+                VisualActorBatch& vb = va.batches[bi];
+                if (!vb.visibleAtSampleFrame) {
+                    continue;
+                }
+                if (vb.hasWorldBounds &&
+                    classifyBoundsAgainstFrustum(frustum, vb.worldBounds) ==
+                        FrustumRelation::Outside) {
+                    continue;
+                }
+                vb.pmb.batch.viewProjection = viewProjection;
+                vb.pmb.batch.fog =
+                    (frameFog != nullptr && vb.acceptsFrameFog) ? *frameFog : vb.initialFog;
+
+                const BatchRef ref{static_cast<std::uint32_t>(ai), static_cast<std::uint32_t>(bi)};
+                if (vb.pmb.pass == ModelRenderPass::Opaque) {
+                    visibleOpaque_.push_back(ref);
+                } else if (vb.pmb.pass == ModelRenderPass::AlphaTest) {
+                    visibleAlphaTest_.push_back(ref);
+                } else {
+                    const double dx =
+                        static_cast<double>(vb.pmb.worldOrigin.x) - static_cast<double>(cameraEye.x);
+                    const double dy =
+                        static_cast<double>(vb.pmb.worldOrigin.y) - static_cast<double>(cameraEye.y);
+                    const double dz =
+                        static_cast<double>(vb.pmb.worldOrigin.z) - static_cast<double>(cameraEye.z);
+                    const double distSq = dx * dx + dy * dy + dz * dz;
+                    const AlphaSortEntry nextEntry{distSq, ref};
+                    if (!alphaSortScratch_.empty() &&
+                        alphaOrderBefore(nextEntry, alphaSortScratch_.back())) {
+                        alphaAlreadySorted = false;
+                    }
+                    alphaSortScratch_.push_back(nextEntry);
+                }
+            }
+        }
+
+        if (!alphaAlreadySorted && alphaSortScratch_.size() > 1u) {
+            std::stable_sort(
+                alphaSortScratch_.begin(), alphaSortScratch_.end(), alphaOrderBefore);
+        }
+        for (const AlphaSortEntry& entry : alphaSortScratch_) {
+            visibleAlphaBlend_.push_back(entry.ref);
+        }
+    }
+
+    template <class Fn>
+    void forEachVisibleActorBatchWhile(ModelPassFilter filter, Fn&& fn) const {
+        if (!detail::field_bridge::isValidPassFilter(filter)) {
+            return;
+        }
+        if (detail::field_bridge::matchesPassFilter(ModelRenderPass::Opaque, filter)) {
+            for (const BatchRef& ref : visibleOpaque_) {
+                if (!fn(visualActors_[ref.actorIndex].batches[ref.batchIndex].pmb)) {
+                    return;
+                }
+            }
+        }
+        if (detail::field_bridge::matchesPassFilter(ModelRenderPass::AlphaTest, filter)) {
+            for (const BatchRef& ref : visibleAlphaTest_) {
+                if (!fn(visualActors_[ref.actorIndex].batches[ref.batchIndex].pmb)) {
+                    return;
+                }
+            }
+        }
+        if (detail::field_bridge::matchesPassFilter(ModelRenderPass::AlphaBlend, filter)) {
+            for (const BatchRef& ref : visibleAlphaBlend_) {
+                if (!fn(visualActors_[ref.actorIndex].batches[ref.batchIndex].pmb)) {
+                    return;
+                }
+            }
+        }
+    }
+
+    template <class Fn>
+    void forEachActiveActorBatch(Fn&& fn) const {
+        for (const VisualActor& va : visualActors_) {
+            for (const VisualActorBatch& vb : va.batches) {
+                if (vb.visibleAtSampleFrame) {
+                    fn(vb.pmb);
+                }
+            }
+        }
+    }
+
+    float effectiveZoom() const noexcept { return runtime_.effectiveZoom(); }
+
+    double zoomedVerticalFovDegrees(double baseVerticalFovDeg) const noexcept {
+        return runtime_.zoomedVerticalFovDegrees(baseVerticalFovDeg);
+    }
+
+    FieldWeaponPayloadMode payloadMode() const noexcept { return payloadMode_; }
+    bool hasOpaqueOrAlphaTest() const noexcept { return hasOpaqueOrAlphaTest_; }
+    bool hasAlphaBlend() const noexcept { return hasAlphaBlend_; }
+    std::size_t visualActorCount() const noexcept { return visualActors_.size(); }
+    const FieldRuntime& runtime() const noexcept { return runtime_; }
+    const FieldBridgeConfig& config() const noexcept { return config_; }
+    const FieldBridgeStats& stats() const noexcept { return stats_; }
+
+    void recordOffscreenReticleReadbackPixels(std::uint64_t changedPixels) noexcept {
+        stats_.offscreenReticleChangedPixels = changedPixels;
+    }
+
+    void logStart(std::ostream& os) const {
+        if (!runtime_.hasSession()) {
+            return;
+        }
+        logFieldStart(os, runtime_);
+        const detail::field_bridge::StreamStateGuard guard(os);
+        const FieldWeaponConfig& wc = runtime_.session().weaponConfig();
+        const FieldWeaponState& ws = runtime_.session().weaponState();
+        os << std::fixed << std::setprecision(4)
+           << "field_bridge_init"
+           << " visual_actors=" << visualActors_.size()
+           << " payload=" << fieldWeaponPayloadModeLabel(payloadMode_)
+           << " ammo=" << ws.ammoInMagazine << "/" << wc.magazineCapacity
+           << " reserve=" << ws.reserveAmmo
+           << " zoom_range=[" << wc.aimZoomMin << ".." << wc.aimZoomMax << "]"
+           << " reticle_enabled=" << (config_.enableReticle ? 1 : 0)
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+           << " reticle_ready=" << (isReticleReady() ? 1 : 0)
+#else
+           << " reticle_ready=0"
+#endif
+           << "\n";
+    }
+
+    void logSummary(std::ostream& os, const char* modeLabel) const {
+        if (!runtime_.hasSession()) {
+            return;
+        }
+        const char* label = (modeLabel && modeLabel[0] != '\0') ? modeLabel : "field";
+        logFieldStats(os, runtime_, label);
+        const detail::field_bridge::StreamStateGuard guard(os);
+        const HuntSummary sum = runtime_.summary();
+        const FieldWeaponConfig& wc = runtime_.session().weaponConfig();
+        const FieldWeaponState& ws = runtime_.session().weaponState();
+        const FieldPlayerState& ps = runtime_.session().player();
+        os << std::fixed << std::setprecision(4)
+           << "field_summary"
+           << " mode=" << label
+           << " mission_id=\"" << sum.missionId << "\""
+           << " status=" << fieldMissionStatusLabel(sum.status)
+           << " failure=" << fieldMissionFailureLabel(sum.failureReason)
+           << " payload=" << fieldWeaponPayloadModeLabel(payloadMode_)
+           << " payload_switches=" << stats_.payloadSwitches
+           << " aim_zoom=" << runtime_.effectiveZoom()
+           << " max_aim_zoom=" << stats_.maxAimZoom
+           << " ammo=" << ws.ammoInMagazine << "/" << wc.magazineCapacity
+           << " reserve=" << ws.reserveAmmo
+           << " player_hp=" << ps.health << "/" << ps.maxHealth
+           << " player_downed=" << (ps.downed ? 1 : 0)
+           << " actors_moved=" << stats_.actorsMovedCount << "/" << visualActors_.size()
+           << " max_actor_disp_xz=" << stats_.maxActorDisplacementXZ
+           << " objectives_req=" << sum.completedRequiredObjectives << "/" << sum.requiredObjectives
+           << " objectives_opt=" << sum.completedOptionalObjectives << "/" << sum.optionalObjectives
+           << " unique_targets=" << sum.uniqueTargetsTaken
+           << " reward=" << sum.earnedReward << "/" << sum.maxPossibleReward
+           << " reticle_draws=" << stats_.reticleDrawCalls
+           << " reticle_offscreen_changed_px=" << stats_.offscreenReticleChangedPixels
+           << "\n";
+    }
+
+private:
+    struct VisualActorBatch {
+        Matrix initialWorld = identityMatrix();
+        FogParams initialFog{};
+        bool acceptsFrameFog = false;
+        bool visibleAtSampleFrame = true;
+        PlacedModelBatch pmb{};
+        Bounds localBounds{};
+        bool hasLocalBounds = false;
+        Bounds worldBounds{};
+        bool hasWorldBounds = false;
+    };
+
+    struct VisualActor {
+        std::size_t playbackActorIndex = kInvalidFieldIndex;
+        std::size_t simActorIndex = kInvalidFieldIndex;
+        std::size_t placementIndex = kInvalidFieldIndex;
+        std::size_t huntSpawnIndex = kInvalidFieldIndex;
+        ActorId actorId = kInvalidActorId;
+        PlaybackSample lastSyncedSample{};
+        bool poseSynced = false;
+        bool frozen = false;
+        std::vector<VisualActorBatch> batches;
+    };
+
+    struct BatchRef {
+        std::uint32_t actorIndex = 0u;
+        std::uint32_t batchIndex = 0u;
+    };
+
+    struct AlphaSortEntry {
+        double distSq = 0.0;
+        BatchRef ref{};
+    };
+
+    void recordTickEffects(const FieldTickResult& tick, float dtSeconds) noexcept {
+        lastAimBlend_ = tick.sim.aimBlend;
+        if (std::isfinite(tick.sim.effectiveZoom) && tick.sim.effectiveZoom > stats_.maxAimZoom) {
+            stats_.maxAimZoom = tick.sim.effectiveZoom;
+        }
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+        hitTimer_.advance(dtSeconds);
+        if (tick.sim.shotHitAnimal) {
+            hitTimer_.trigger(
+                tick.sim.wildlifeShotImpact.incapacitated,
+                config_.hitFeedbackDurationSeconds);
+        }
+#else
+        (void)dtSeconds;
+#endif
+    }
+
+    void logLiveEventsIfAny(std::ostream& os,
+                            const FieldTickResult& tick,
+                            bool payloadSwitched) const {
+        const detail::field_bridge::StreamStateGuard guard(os);
+        os << std::fixed << std::setprecision(4);
+
+        if (payloadSwitched) {
+            os << "field_event type=payload_switch"
+               << " payload=" << fieldWeaponPayloadModeLabel(payloadMode_)
+               << " ammo=" << tick.ammoInMagazine << "/" << tick.magazineCapacity
+               << " reserve=" << tick.reserveAmmo << "\n";
+        }
+        if (tick.sim.weapon.fired) {
+            const char* hitKind = "miss";
+            if (tick.sim.shotHitAnimal) {
+                hitKind = "actor";
+            } else if (tick.sim.weapon.shotResolved &&
+                       tick.sim.weapon.shot.trace.hitKind == ShotHitKind::World) {
+                hitKind = "world";
+            }
+            os << "field_event type=shot"
+               << " payload=" << fieldWeaponPayloadModeLabel(payloadMode_)
+               << " hit=" << hitKind;
+            if (tick.sim.shotHitAnimal) {
+                os << " actor_id=" << tick.sim.hitAnimalId;
+                if (const FieldActorSyncState* a = runtime_.findActorById(tick.sim.hitAnimalId)) {
+                    os << " actor=\"" << a->actorName << "\""
+                       << " species=" << a->speciesName
+                       << " vital=" << fieldVitalStatusLabel(a->vitalStatus)
+                       << " hp=" << a->health << "/" << a->maxHealth
+                       << " sleep=" << a->sleepMeter << "/" << a->sleepThreshold;
+                }
+                os << " incapacitated=" << (tick.sim.wildlifeShotImpact.incapacitated ? 1 : 0);
+            }
+            os << " zoom=" << tick.sim.effectiveZoom
+               << " ammo=" << tick.ammoInMagazine << "/" << tick.magazineCapacity
+               << " reserve=" << tick.reserveAmmo << "\n";
+        } else if (tick.sim.weapon.dryFired) {
+            os << "field_event type=dry_fire"
+               << " ammo=" << tick.ammoInMagazine << "/" << tick.magazineCapacity
+               << " reserve=" << tick.reserveAmmo << "\n";
+        }
+        if (tick.sim.weapon.reloadCompleted) {
+            os << "field_event type=reload_complete"
+               << " loaded=" << tick.sim.weapon.ammoLoaded
+               << " ammo=" << tick.ammoInMagazine << "/" << tick.magazineCapacity
+               << " reserve=" << tick.reserveAmmo << "\n";
+        }
+        if (tick.sim.missionStatusChanged) {
+            os << "field_event type=mission_status"
+               << " status=" << fieldMissionStatusLabel(tick.mission.status)
+               << " failure=" << fieldMissionFailureLabel(tick.mission.failureReason)
+               << " required=" << tick.mission.completedRequiredObjectives
+               << "/" << tick.mission.requiredObjectives
+               << " reward=" << tick.mission.earnedReward
+               << "/" << tick.mission.maxPossibleReward << "\n";
+        }
+    }
+
+    FieldBridgeConfig config_{};
+    FieldRuntime runtime_{};
+    FieldWeaponPayloadMode payloadMode_ = FieldWeaponPayloadMode::Damage;
+    FieldBridgeStats stats_{};
+    float lastAimBlend_ = 0.0f;
+    bool prevPadZoomIn_ = false;
+    bool prevPadZoomOut_ = false;
+    bool hasOpaqueOrAlphaTest_ = false;
+    bool hasAlphaBlend_ = false;
+    std::vector<VisualActor> visualActors_;
+    std::vector<BatchRef> visibleOpaque_;
+    std::vector<BatchRef> visibleAlphaTest_;
+    std::vector<BatchRef> visibleAlphaBlend_;
+    std::vector<AlphaSortEntry> alphaSortScratch_;
+#if defined(PP_FIELD_BRIDGE_HAS_D3D11)
+    std::unique_ptr<d3d11::FieldReticleOverlay> reticle_;
+    d3d11::FieldReticleHitTimer hitTimer_{};
+#endif
+};
+
+} // namespace pp

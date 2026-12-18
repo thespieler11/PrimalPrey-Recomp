@@ -51,6 +51,7 @@
 #include "fly_window.hpp"
 #include "renderer/walk_device.hpp"
 #include "renderer/walk_runtime.hpp"
+#include "renderer/field_bridge.hpp"
 #ifdef DrawState
 #undef DrawState
 #endif
@@ -7883,13 +7884,18 @@ void applyWalkFrameToCameraAndFog(const pp::ZoneWalkFrame& walkFrame,
                                   std::uint32_t height,
                                   const std::optional<double>& pitchDegOverride,
                                   FogViewState& fogViewState,
-                                  OverviewCamera& camera) {
+                                  OverviewCamera& camera,
+                                  double verticalFovDeg = kFogViewFovYDeg) {
+    const double resolvedFovDeg =
+        (std::isfinite(verticalFovDeg) && verticalFovDeg > 0.0 && verticalFovDeg < 180.0)
+            ? verticalFovDeg
+            : kFogViewFovYDeg;
     const pp::WalkFrameView view = pp::buildWalkFrameView(
         walkFrame,
         fogViewState.policy,
         width,
         height,
-        kFogViewFovYDeg,
+        resolvedFovDeg,
         fogViewState.inradius);
 
     fogViewState.cameraXZ = view.cameraXZ;
@@ -7947,7 +7953,7 @@ void applyWalkFrameToCameraAndFog(const pp::ZoneWalkFrame& walkFrame,
         azimDeg += 360.0;
     }
     camera.azimuthDeg = azimDeg;
-    camera.fovYDeg = kFogViewFovYDeg;
+    camera.fovYDeg = resolvedFovDeg;
     camera.projMinNdcX = -1.0;
     camera.projMaxNdcX = 1.0;
     camera.projMinNdcY = -1.0;
@@ -10366,7 +10372,8 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     std::size_t* outVegInFrustum = nullptr,
     std::size_t* outVegInFogRange = nullptr,
     std::size_t* outVegInVis10Range = nullptr,
-    const pp::ActorPlaybackScene* actorPlayback = nullptr) {
+    const pp::ActorPlaybackScene* actorPlayback = nullptr,
+    const pp::FieldBridge* fieldBridge = nullptr) {
     if (outVegInFrustum != nullptr) *outVegInFrustum = 0u;
     if (outVegInFogRange != nullptr) *outVegInFogRange = 0u;
     if (outVegInVis10Range != nullptr) *outVegInVis10Range = 0u;
@@ -10395,6 +10402,20 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
         const double dz = static_cast<double>(p.z) - static_cast<double>(camera.pose.eye.z);
         vis[si].dist3D = std::sqrt(dx * dx + dy * dy + dz * dz);
         vis[si].distXZ = std::hypot(dx, dz);
+    }
+    if (fieldBridge != nullptr) {
+        for (const pp::FieldActorSyncState& simActor : fieldBridge->runtime().actors()) {
+            if (simActor.placementIndex < specCount) {
+                const double dx =
+                    static_cast<double>(simActor.position.x) - static_cast<double>(camera.pose.eye.x);
+                const double dy =
+                    static_cast<double>(simActor.position.y) - static_cast<double>(camera.pose.eye.y);
+                const double dz =
+                    static_cast<double>(simActor.position.z) - static_cast<double>(camera.pose.eye.z);
+                vis[simActor.placementIndex].dist3D = std::sqrt(dx * dx + dy * dy + dz * dz);
+                vis[simActor.placementIndex].distXZ = std::hypot(dx, dz);
+            }
+        }
     }
 
     std::vector<ClipVec4d> clippedPoly;
@@ -10517,7 +10538,9 @@ std::vector<PlacedModelInstanceVisibility> computePlacedModelGeometricVisibility
     for (const pp::PlacedModelBatch& pmb : modelScene.batches) {
         processVisibilityBatch(pmb);
     }
-    if (actorPlayback != nullptr) {
+    if (fieldBridge != nullptr) {
+        fieldBridge->forEachActiveActorBatch(processVisibilityBatch);
+    } else if (actorPlayback != nullptr) {
         actorPlayback->forEachActiveBatch(processVisibilityBatch);
     }
 
@@ -10947,6 +10970,8 @@ struct PlacedModelsPipelineState {
     std::size_t huntZoneRegionCount = 0u;
     std::size_t huntZoneTerritoryCount = 0u;
     pp::HuntSpawnResult huntSpawnResult{};
+    std::optional<pp::MissionSpec> huntMissionSpec;
+    std::optional<pp::DinosaurScript> huntDinosaurs;
     std::size_t huntPlacementCount = 0u;
     std::size_t huntSkippedUnresolvedGround = 0u;
     std::size_t huntOrientationAppliedInstances = 0u;
@@ -11785,6 +11810,8 @@ int main(int argc, char** argv) {
                     *opts.huntSeed,
                     huntOpts);
                 placedModels->hasHuntSpawns = true;
+                placedModels->huntMissionSpec = *missionSpec;
+                placedModels->huntDinosaurs = scripts.dinosaurs;
                 placedModels->huntMissionsFilename = scripts.missionsFilename;
                 placedModels->huntDinosaursFilename = scripts.dinosaursFilename;
                 placedModels->huntMissionsSssDiagnostics = scripts.missions.diagnostics.size();
@@ -12184,6 +12211,12 @@ int main(int argc, char** argv) {
         }
 
         std::optional<pp::WalkRuntime> walkRuntime;
+        std::optional<pp::FieldBridge> fieldBridge;
+        const bool deferWalkDeterministicForField =
+            opts.walkSeconds.has_value() &&
+            placedModels.has_value() &&
+            placedModels->hasHuntSpawns &&
+            placedModels->huntPlacementCount > 0u;
         if (isWalkAny) {
             pp::require(fogViewState.has_value(),
                         "walk mode requires mandatory boundary fog state");
@@ -12192,9 +12225,10 @@ int main(int argc, char** argv) {
                 walkConfig.initialPitchRadians = *opts.pitchDeg * kPi / 180.0;
             }
             walkRuntime.emplace(pp::WalkRuntime::create(zoneMap, walkConfig));
-            const pp::ZoneWalkFrame activeWalkFrame = opts.walkSeconds.has_value()
-                ? walkRuntime->runDeterministicForward(*opts.walkSeconds)
-                : walkRuntime->currentFrame();
+            const pp::ZoneWalkFrame activeWalkFrame =
+                (opts.walkSeconds.has_value() && !deferWalkDeterministicForField)
+                    ? walkRuntime->runDeterministicForward(*opts.walkSeconds)
+                    : walkRuntime->currentFrame();
             applyWalkFrameToCameraAndFog(
                 activeWalkFrame,
                 opts.width,
@@ -12418,12 +12452,99 @@ int main(int argc, char** argv) {
                     actorSpecs,
                     actorLighting);
                 placedModels->actorPlaybackEnabled = true;
-                placedModels->initialAnimationTime = opts.animationTime.has_value()
-                    ? *opts.animationTime
-                    : ((opts.walkSeconds.has_value() && walkRuntime.has_value())
-                           ? walkRuntime->stats().elapsedSeconds
-                           : 0.0);
-                placedModels->actorPlayback.evaluateAtTime(placedModels->initialAnimationTime);
+
+                const bool activateFieldBridge =
+                    isWalkAny &&
+                    walkRuntime.has_value() &&
+                    walkRuntime->isGrounded() &&
+                    !placedModels->actorPlayback.empty();
+                if (activateFieldBridge) {
+                    placedModels->actorPlayback.evaluateAtTime(0.0);
+                    pp::FieldBridgeConfig bridgeCfg{};
+                    bridgeCfg.runtime.autoSelectWeaponPayloadFromMission = true;
+                    bridgeCfg.runtime.yawSign = modelOpts.transform.yawSign;
+                    fieldBridge.emplace(pp::FieldBridge::create(
+                        *walkRuntime,
+                        placedModels->actorPlayback,
+                        placedModels->huntSpawnResult,
+                        placedModels->huntMissionSpec.has_value()
+                            ? &(*placedModels->huntMissionSpec)
+                            : nullptr,
+                        placedModels->huntDinosaurs.has_value()
+                            ? &(*placedModels->huntDinosaurs)
+                            : nullptr,
+                        bridgeCfg));
+                    const HRESULT reticleHr = fieldBridge->initializeReticle(device.get());
+                    pp::require(SUCCEEDED(reticleHr),
+                                "failed to initialize field reticle overlay");
+
+                    if (opts.walkSeconds.has_value()) {
+                        const pp::FieldTickResult finalTick =
+                            fieldBridge->runDeterministicForward(*walkRuntime, *opts.walkSeconds);
+                        placedModels->initialAnimationTime = opts.animationTime.has_value()
+                            ? *opts.animationTime
+                            : fieldBridge->runtime().stats().elapsedSeconds;
+                        placedModels->actorPlayback.evaluateAtTime(
+                            placedModels->initialAnimationTime);
+                        fieldBridge->syncVisualActors(placedModels->actorPlayback);
+
+                        applyWalkFrameToCameraAndFog(
+                            finalTick.walk,
+                            opts.width,
+                            opts.height,
+                            opts.pitchDeg,
+                            *fogViewState,
+                            camera,
+                            fieldBridge->zoomedVerticalFovDegrees(kFogViewFovYDeg));
+                        for (auto& batch : scene.batches) {
+                            batch.viewProjection = camera.matrices.viewProjection;
+                            batch.fog = fogViewState->viewFog.fog;
+                        }
+                        for (auto& pmb : placedModels->scene.batches) {
+                            pmb.batch.viewProjection = camera.matrices.viewProjection;
+                            if (pmb.materialFogEnabled || pmb.batch.fog.enabled) {
+                                pmb.batch.fog = fogViewState->viewFog.fog;
+                            }
+                        }
+                    } else {
+                        placedModels->initialAnimationTime = opts.animationTime.has_value()
+                            ? *opts.animationTime
+                            : 0.0;
+                        placedModels->actorPlayback.evaluateAtTime(
+                            placedModels->initialAnimationTime);
+                        fieldBridge->syncVisualActors(placedModels->actorPlayback);
+                    }
+                } else {
+                    if (deferWalkDeterministicForField &&
+                        walkRuntime.has_value() &&
+                        opts.walkSeconds.has_value()) {
+                        const pp::ZoneWalkFrame activeWalkFrame =
+                            walkRuntime->runDeterministicForward(*opts.walkSeconds);
+                        applyWalkFrameToCameraAndFog(
+                            activeWalkFrame,
+                            opts.width,
+                            opts.height,
+                            opts.pitchDeg,
+                            *fogViewState,
+                            camera);
+                        for (auto& batch : scene.batches) {
+                            batch.viewProjection = camera.matrices.viewProjection;
+                            batch.fog = fogViewState->viewFog.fog;
+                        }
+                        for (auto& pmb : placedModels->scene.batches) {
+                            pmb.batch.viewProjection = camera.matrices.viewProjection;
+                            if (pmb.materialFogEnabled || pmb.batch.fog.enabled) {
+                                pmb.batch.fog = fogViewState->viewFog.fog;
+                            }
+                        }
+                    }
+                    placedModels->initialAnimationTime = opts.animationTime.has_value()
+                        ? *opts.animationTime
+                        : ((opts.walkSeconds.has_value() && walkRuntime.has_value())
+                               ? walkRuntime->stats().elapsedSeconds
+                               : 0.0);
+                    placedModels->actorPlayback.evaluateAtTime(placedModels->initialAnimationTime);
+                }
             }
 
             pp::shadePlacedModelScene(
@@ -12447,7 +12568,12 @@ int main(int argc, char** argv) {
                 std::vector<pp::PlacedModelBatch>{}.swap(placedModels->scene.batches);
             }
             if (!isInteractiveViewer) {
-                if (placedModels->actorPlaybackEnabled) {
+                if (fieldBridge.has_value()) {
+                    fieldBridge->updateFrame(
+                        camera.matrices.viewProjection,
+                        camera.pose.eye,
+                        fogViewState.has_value() ? &fogViewState->viewFog.fog : nullptr);
+                } else if (placedModels->actorPlaybackEnabled) {
                     placedModels->actorPlayback.updateFrame(
                         camera.matrices.viewProjection,
                         camera.pose.eye,
@@ -12483,7 +12609,8 @@ int main(int argc, char** argv) {
                     &placedModels->vegetationInFrustumCount,
                     &placedModels->vegetationInFogRangeCount,
                     &placedModels->vegetationInVis10RangeCount,
-                    placedModels->actorPlaybackEnabled ? &placedModels->actorPlayback : nullptr);
+                    placedModels->actorPlaybackEnabled ? &placedModels->actorPlayback : nullptr,
+                    fieldBridge.has_value() ? &(*fieldBridge) : nullptr);
             }
         }
 
@@ -12545,8 +12672,10 @@ int main(int argc, char** argv) {
                     placedModels->mergedDrawScene.stats.batchesAlphaTest) > 0u);
         const bool hasActorOpaqueOrCutoutModels =
             placedModels.has_value() &&
-            placedModels->actorPlaybackEnabled &&
-            placedModels->actorPlayback.hasOpaqueOrAlphaTest();
+            (fieldBridge.has_value()
+                 ? fieldBridge->hasOpaqueOrAlphaTest()
+                 : (placedModels->actorPlaybackEnabled &&
+                    placedModels->actorPlayback.hasOpaqueOrAlphaTest()));
         const bool hasOpaqueOrCutoutModels =
             hasStaticOpaqueOrCutoutModels || hasActorOpaqueOrCutoutModels;
 
@@ -12557,8 +12686,10 @@ int main(int argc, char** argv) {
                  : placedModels->mergedDrawScene.stats.batchesAlphaBlend > 0u);
         const bool hasActorAlphaBlendModels =
             placedModels.has_value() &&
-            placedModels->actorPlaybackEnabled &&
-            placedModels->actorPlayback.hasAlphaBlend();
+            (fieldBridge.has_value()
+                 ? fieldBridge->hasAlphaBlend()
+                 : (placedModels->actorPlaybackEnabled &&
+                    placedModels->actorPlayback.hasAlphaBlend()));
         const bool hasAlphaBlendModels =
             hasStaticAlphaBlendModels || hasActorAlphaBlendModels;
 
@@ -12627,7 +12758,6 @@ int main(int argc, char** argv) {
                     std::asin(std::clamp(camera.basisForward.y, -1.0, 1.0)));
             }
 
-            const double flyFovYRad = kFogViewFovYDeg * kPi / 180.0;
             const double flyEyeClearanceBase = std::max(0.05, fogViewState->eyeOffset);
             const double flyInradiusBase = std::max(1.0, fogViewState->inradius);
             constexpr double kMaxFlyPitchRad = 0.5 * kPi - 0.001;
@@ -12681,6 +12811,9 @@ int main(int argc, char** argv) {
             std::cout << "\n";
             if (isWalkViewer) {
                 pp::logWalkStart(std::cout, *walkRuntime);
+                if (fieldBridge.has_value()) {
+                    fieldBridge->logStart(std::cout);
+                }
             }
             printZoneSkyboxFaceLogs(std::cout, zoneSkybox);
             if (placedModels.has_value() && placedModels->actorPlaybackEnabled) {
@@ -12719,7 +12852,8 @@ int main(int argc, char** argv) {
 
             auto renderLiveFrame = [&](const pp::FlyPose& pose,
                                        ID3D11RenderTargetView* backbufferRtv,
-                                       double eyeClearanceBase) -> void {
+                                       double eyeClearanceBase,
+                                       double verticalFovDeg) -> void {
                 try {
                     if (!backbufferRtv ||
                         !std::isfinite(pose.x) || !std::isfinite(pose.y) || !std::isfinite(pose.z) ||
@@ -12787,8 +12921,14 @@ int main(int argc, char** argv) {
                     frameCamPose.up = pp::Point{0.f, 1.f, 0.f};
                     frameCamPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
 
+                    const double activeFovDeg =
+                        (std::isfinite(verticalFovDeg) && verticalFovDeg > 0.0 && verticalFovDeg < 180.0)
+                            ? verticalFovDeg
+                            : kFogViewFovYDeg;
+                    const double frameFovYRad = activeFovDeg * kPi / 180.0;
+
                     pp::PerspectiveParams framePersp{};
-                    framePersp.verticalFovRadians = static_cast<float>(flyFovYRad);
+                    framePersp.verticalFovRadians = static_cast<float>(frameFovYRad);
                     framePersp.aspectRatio = static_cast<float>(aspect);
                     framePersp.nearPlane = static_cast<float>(nearPlane);
                     framePersp.farPlane = static_cast<float>(farPlane);
@@ -12806,7 +12946,20 @@ int main(int argc, char** argv) {
                             frameMats.viewProjection,
                             frameCamPose.eye,
                             &frameViewFog.fog);
-                        if (placedModels->actorPlaybackEnabled) {
+                        if (fieldBridge.has_value()) {
+                            fieldBridge->updateFrame(
+                                frameMats.viewProjection,
+                                frameCamPose.eye,
+                                &frameViewFog.fog);
+                            if (placedModels->actorPlaybackEnabled &&
+                                !placedModels->actorPlayback.empty() &&
+                                placedModels->actorPlayback.elapsedSeconds() >= flyNextSampleLogTime) {
+                                const double loggedT = placedModels->actorPlayback.elapsedSeconds();
+                                pp::logActorPlaybackSamples(
+                                    std::cout, placedModels->actorPlayback, actorLiveTag, loggedT);
+                                flyNextSampleLogTime = std::floor(loggedT) + 1.0;
+                            }
+                        } else if (placedModels->actorPlaybackEnabled) {
                             const auto animNow = FlyAnimClock::now();
                             double animDt = 0.0;
                             if (flyAnimClockStarted) {
@@ -12948,14 +13101,24 @@ int main(int argc, char** argv) {
                             }
                         }
                         if (hasActorOpaqueOrCutoutModels) {
-                            frameHr = pp::d3d11::submitAnimatedActorPass(
-                                renderer,
-                                frameTarget,
-                                placedModels->actorPlayback,
-                                placedModels->gpuCache,
-                                pp::ModelPassFilter::OpaqueAndAlphaTest,
-                                nullptr,
-                                true);
+                            if (fieldBridge.has_value()) {
+                                frameHr = fieldBridge->submitActors(
+                                    renderer,
+                                    frameTarget,
+                                    placedModels->gpuCache,
+                                    pp::ModelPassFilter::OpaqueAndAlphaTest,
+                                    nullptr,
+                                    true);
+                            } else {
+                                frameHr = pp::d3d11::submitAnimatedActorPass(
+                                    renderer,
+                                    frameTarget,
+                                    placedModels->actorPlayback,
+                                    placedModels->gpuCache,
+                                    pp::ModelPassFilter::OpaqueAndAlphaTest,
+                                    nullptr,
+                                    true);
+                            }
                             if (FAILED(frameHr)) {
                                 logFlyErrorOnce("submitAnimatedActorPass(OpaqueAndAlphaTest)", frameHr);
                                 return;
@@ -13003,18 +13166,36 @@ int main(int argc, char** argv) {
                             }
                         }
                         if (hasActorAlphaBlendModels) {
-                            frameHr = pp::d3d11::submitAnimatedActorPass(
-                                renderer,
-                                frameTarget,
-                                placedModels->actorPlayback,
-                                placedModels->gpuCache,
-                                pp::ModelPassFilter::AlphaBlendOnly,
-                                nullptr,
-                                true);
+                            if (fieldBridge.has_value()) {
+                                frameHr = fieldBridge->submitActors(
+                                    renderer,
+                                    frameTarget,
+                                    placedModels->gpuCache,
+                                    pp::ModelPassFilter::AlphaBlendOnly,
+                                    nullptr,
+                                    true);
+                            } else {
+                                frameHr = pp::d3d11::submitAnimatedActorPass(
+                                    renderer,
+                                    frameTarget,
+                                    placedModels->actorPlayback,
+                                    placedModels->gpuCache,
+                                    pp::ModelPassFilter::AlphaBlendOnly,
+                                    nullptr,
+                                    true);
+                            }
                             if (FAILED(frameHr)) {
                                 logFlyErrorOnce("submitAnimatedActorPass(AlphaBlendOnly)", frameHr);
                                 return;
                             }
+                        }
+                    }
+
+                    if (fieldBridge.has_value() && fieldBridge->isReticleReady()) {
+                        frameHr = fieldBridge->drawReticle(renderer, frameTarget);
+                        if (FAILED(frameHr)) {
+                            logFlyErrorOnce("fieldBridge.drawReticle", frameHr);
+                            return;
                         }
                     }
                 } catch (const std::exception& ex) {
@@ -13035,16 +13216,33 @@ int main(int argc, char** argv) {
                 auto renderWalkFrame = [&](const pp::WalkWindowFrame& frame,
                                            ID3D11RenderTargetView* backbufferRtv) -> void {
                     try {
-                        if (!frame.focused) {
-                            walkRuntime->resetInput();
+                        pp::ZoneWalkFrame stepped{};
+                        double frameFovDeg = kFogViewFovYDeg;
+                        if (fieldBridge.has_value()) {
+                            const pp::FieldTickResult tick =
+                                fieldBridge->stepLiveFrame(*walkRuntime, frame, &std::cout);
+                            stepped = tick.walk;
+                            frameFovDeg = fieldBridge->zoomedVerticalFovDegrees(kFogViewFovYDeg);
+                            if (placedModels.has_value() && placedModels->actorPlaybackEnabled) {
+                                const double animStepDt =
+                                    tick.sim.simulationFrozen
+                                        ? 0.0
+                                        : static_cast<double>(frame.dtSeconds);
+                                placedModels->actorPlayback.advance(animStepDt);
+                                fieldBridge->syncVisualActors(placedModels->actorPlayback);
+                            }
+                        } else {
+                            if (!frame.focused) {
+                                walkRuntime->resetInput();
+                            }
+                            stepped = walkRuntime->stepLive(frame.input, frame.dtSeconds);
                         }
-                        const pp::ZoneWalkFrame stepped =
-                            walkRuntime->stepLive(frame.input, frame.dtSeconds);
                         const double walkEyeClearance = std::max(
                             0.05,
                             static_cast<double>(stepped.cameraPose.eye.y) -
                                 static_cast<double>(stepped.footPosition.y));
-                        renderLiveFrame(stepped.flyPose, backbufferRtv, walkEyeClearance);
+                        renderLiveFrame(
+                            stepped.flyPose, backbufferRtv, walkEyeClearance, frameFovDeg);
                     } catch (const std::exception& ex) {
                         if (!loggedFlyFrameError) {
                             loggedFlyFrameError = true;
@@ -13062,12 +13260,15 @@ int main(int argc, char** argv) {
                     renderWalkFrame,
                     walkWindowOpts);
                 pp::logWalkStats(std::cout, *walkRuntime, "live");
+                if (fieldBridge.has_value()) {
+                    fieldBridge->logSummary(std::cout, "live");
+                }
                 return walkExit;
             }
 
             auto renderFlyFrame = [&](const pp::FlyPose& pose,
                                       ID3D11RenderTargetView* backbufferRtv) -> void {
-                renderLiveFrame(pose, backbufferRtv, flyEyeClearanceBase);
+                renderLiveFrame(pose, backbufferRtv, flyEyeClearanceBase, kFogViewFovYDeg);
             };
 
             return pp::runFlyWindow(
@@ -13352,14 +13553,24 @@ int main(int argc, char** argv) {
             }
             if (hasActorOpaqueOrCutoutModels) {
                 pp::d3d11::PlacedModelSubmitStats actorOpaqueStats{};
-                hr = pp::d3d11::submitAnimatedActorPass(
-                    renderer,
-                    passTarget,
-                    placedModels->actorPlayback,
-                    placedModels->gpuCache,
-                    pp::ModelPassFilter::OpaqueAndAlphaTest,
-                    &actorOpaqueStats,
-                    true);
+                if (fieldBridge.has_value()) {
+                    hr = fieldBridge->submitActors(
+                        renderer,
+                        passTarget,
+                        placedModels->gpuCache,
+                        pp::ModelPassFilter::OpaqueAndAlphaTest,
+                        &actorOpaqueStats,
+                        true);
+                } else {
+                    hr = pp::d3d11::submitAnimatedActorPass(
+                        renderer,
+                        passTarget,
+                        placedModels->actorPlayback,
+                        placedModels->gpuCache,
+                        pp::ModelPassFilter::OpaqueAndAlphaTest,
+                        &actorOpaqueStats,
+                        true);
+                }
                 if (FAILED(hr)) {
                     std::cerr << "submitAnimatedActorPass(OpaqueAndAlphaTest) failed (HRESULT 0x"
                               << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
@@ -13439,14 +13650,24 @@ int main(int argc, char** argv) {
             }
             if (hasActorAlphaBlendModels) {
                 pp::d3d11::PlacedModelSubmitStats actorAlphaStats{};
-                hr = pp::d3d11::submitAnimatedActorPass(
-                    renderer,
-                    passTarget,
-                    placedModels->actorPlayback,
-                    placedModels->gpuCache,
-                    pp::ModelPassFilter::AlphaBlendOnly,
-                    &actorAlphaStats,
-                    true);
+                if (fieldBridge.has_value()) {
+                    hr = fieldBridge->submitActors(
+                        renderer,
+                        passTarget,
+                        placedModels->gpuCache,
+                        pp::ModelPassFilter::AlphaBlendOnly,
+                        &actorAlphaStats,
+                        true);
+                } else {
+                    hr = pp::d3d11::submitAnimatedActorPass(
+                        renderer,
+                        passTarget,
+                        placedModels->actorPlayback,
+                        placedModels->gpuCache,
+                        pp::ModelPassFilter::AlphaBlendOnly,
+                        &actorAlphaStats,
+                        true);
+                }
                 if (FAILED(hr)) {
                     std::cerr << "submitAnimatedActorPass(AlphaBlendOnly) failed (HRESULT 0x"
                               << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
@@ -13977,7 +14198,7 @@ int main(int argc, char** argv) {
             metrics.maxLumaTerrain = maxLumaTerrain;
         }
 
-        // Unmap staging textures before PNG encoding.
+        // Unmap staging textures before optional reticle overlay and PNG encoding.
         preAlphaModelColorGuard.unmap();
         postOpaqueModelColorGuard.unmap();
         preModelColorGuard.unmap();
@@ -13985,6 +14206,53 @@ int main(int argc, char** argv) {
         preModelDepthGuard.unmap();
         depthGuard.unmap();
         colorGuard.unmap();
+
+        // Draw high-contrast field reticle onto the offscreen color target after scene-only
+        // metrics readback so model/fog metrics remain uncontaminated while the output PNG
+        // renders the actual D3D11 reticle overlay.
+        if (fieldBridge.has_value() && fieldBridge->isReticleReady()) {
+            hr = fieldBridge->drawReticle(renderer, passTarget);
+            if (FAILED(hr)) {
+                std::cerr << "fieldBridge.drawReticle failed (HRESULT 0x"
+                          << std::hex << static_cast<std::uint32_t>(hr) << std::dec << ")";
+                if (!renderer.lastError().empty()) {
+                    std::cerr << " " << renderer.lastError();
+                }
+                std::cerr << "\n";
+                return 3;
+            }
+            context->CopyResource(colorStaging.get(), colorTex.get());
+            D3D11_MAPPED_SUBRESOURCE reticleMapped{};
+            hr = context->Map(colorStaging.get(), 0u, D3D11_MAP_READ, 0u, &reticleMapped);
+            pp::require(SUCCEEDED(hr) && reticleMapped.pData != nullptr,
+                        "failed to map post-reticle color readback texture");
+            MappedSurfaceGuard reticleGuard(context.get(), colorStaging.get(), 0u);
+            std::uint64_t reticleChangedPixels = 0u;
+            for (std::uint32_t y = 0u; y < opts.height; ++y) {
+                const auto* colorRow =
+                    static_cast<const std::uint8_t*>(reticleMapped.pData) +
+                    static_cast<std::size_t>(y) * static_cast<std::size_t>(reticleMapped.RowPitch);
+                for (std::uint32_t x = 0u; x < opts.width; ++x) {
+                    const std::size_t src = static_cast<std::size_t>(x) * 4u;
+                    const std::uint8_t r = colorRow[src + 0u];
+                    const std::uint8_t g = colorRow[src + 1u];
+                    const std::uint8_t b = colorRow[src + 2u];
+                    const std::size_t dst =
+                        (static_cast<std::size_t>(y) * static_cast<std::size_t>(opts.width) +
+                         static_cast<std::size_t>(x)) * 3u;
+                    if (bgrPixels[dst + 0u] != b ||
+                        bgrPixels[dst + 1u] != g ||
+                        bgrPixels[dst + 2u] != r) {
+                        ++reticleChangedPixels;
+                    }
+                    bgrPixels[dst + 0u] = b;
+                    bgrPixels[dst + 1u] = g;
+                    bgrPixels[dst + 2u] = r;
+                }
+            }
+            reticleGuard.unmap();
+            fieldBridge->recordOffscreenReticleReadbackPixels(reticleChangedPixels);
+        }
 
         // 9. Save PNG via WIC.
         hr = writePngViaWic(opts.outputPngPath, opts.width, opts.height, bgrPixels);
@@ -15823,6 +16091,10 @@ int main(int argc, char** argv) {
         if (walkRuntime.has_value()) {
             pp::logWalkStart(std::cout, *walkRuntime);
             pp::logWalkStats(std::cout, *walkRuntime, "offscreen_deterministic");
+        }
+        if (fieldBridge.has_value()) {
+            fieldBridge->logStart(std::cout);
+            fieldBridge->logSummary(std::cout, "offscreen_deterministic");
         }
 
         std::cout << "output_png=" << opts.outputPngPath.string() << "\n";
