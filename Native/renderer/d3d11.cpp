@@ -1756,6 +1756,8 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
 
     PipelineUnbindGuard unbindGuard{context_.get()};
 
+    context_->SetPredication(nullptr, FALSE);
+
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);
 
@@ -2062,6 +2064,8 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
 
     PipelineUnbindGuard unbindGuard{context_.get()};
 
+    context_->SetPredication(nullptr, FALSE);
+
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);
 
@@ -2257,6 +2261,8 @@ HRESULT D3D11Renderer::drawBoundarySky(const OffscreenPassTarget& target,
     }
 
     PipelineUnbindGuard unbindGuard{context_.get()};
+
+    context_->SetPredication(nullptr, FALSE);
 
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);
@@ -2611,6 +2617,8 @@ HRESULT D3D11Renderer::drawBoundarySkybox(const OffscreenPassTarget& target,
     }
 
     PipelineUnbindGuard unbindGuard{context_.get()};
+
+    context_->SetPredication(nullptr, FALSE);
 
     ID3D11ShaderResourceView* nullSrvs[3] = {nullptr, nullptr, nullptr};
     context_->PSSetShaderResources(0u, 3u, nullSrvs);

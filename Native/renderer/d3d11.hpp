@@ -217,6 +217,11 @@ struct BoundarySkyboxParams {
 
 // Offscreen-only D3D11 renderer requiring caller-owned device, immediate context,
 // render target/depth views, and texture SRVs. Performs no device, window, or swapchain creation.
+// State contract: accepted draw calls own immediate-context pipeline state (IA, VS/HS/DS/GS,
+// RS, PS, OM, and predication). After validation succeeds, each accepted draw path clears
+// inherited D3D11 predication via SetPredication(nullptr, FALSE) so caller-bound predicates
+// cannot silently suppress output, and leaves predication cleared on return; rejected calls
+// return before binding pipeline state and do not modify predication.
 class D3D11Renderer {
 public:
     D3D11Renderer() noexcept = default;

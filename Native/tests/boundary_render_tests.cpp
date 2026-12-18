@@ -10191,6 +10191,264 @@ void testOffscreenTargetResizeAndReadbackResourceSafety(WarpHarness& harness) {
     }
 }
 
+void testInheritedD3D11PredicationIgnoredOnProductionDraws(WarpHarness& harness) {
+    ID3D11Device* const device = harness.device();
+    ID3D11DeviceContext* const context = harness.context();
+    BR_REQUIRE(device != nullptr && context != nullptr);
+
+    struct PredicationResetGuard {
+        ID3D11DeviceContext* ctx = nullptr;
+        ~PredicationResetGuard() noexcept {
+            if (ctx) {
+                ctx->SetPredication(nullptr, FALSE);
+            }
+        }
+    } predicationGuard{context};
+
+    context->SetPredication(nullptr, FALSE);
+
+    // Build a valid empty occlusion predicate (0 samples passed -> BOOL FALSE) so binding it
+    // with PredicateValue = FALSE strictly suppresses predicated D3D11 rendering commands.
+    D3D11_QUERY_DESC predDesc{};
+    predDesc.Query = D3D11_QUERY_OCCLUSION_PREDICATE;
+    predDesc.MiscFlags = 0u;
+    ComRef<ID3D11Predicate> emptyOcclusionPredicate;
+    BR_REQUIRE_HR(device->CreatePredicate(&predDesc, emptyOcclusionPredicate.put()),
+                  "CreatePredicate(D3D11_QUERY_OCCLUSION_PREDICATE)");
+    BR_REQUIRE(static_cast<bool>(emptyOcclusionPredicate));
+
+    context->Begin(emptyOcclusionPredicate.get());
+    context->End(emptyOcclusionPredicate.get());
+    context->Flush();
+
+    BOOL predicatePassed = TRUE;
+    HRESULT predDataHr = S_FALSE;
+    const auto predDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    for (int attempt = 0; attempt < 10000; ++attempt) {
+        predDataHr = context->GetData(
+            emptyOcclusionPredicate.get(),
+            &predicatePassed,
+            static_cast<UINT>(sizeof(predicatePassed)),
+            0u);
+        if (predDataHr != S_FALSE || std::chrono::steady_clock::now() >= predDeadline) {
+            break;
+        }
+        Sleep(0);
+    }
+    BR_REQUIRE(predDataHr == S_OK);
+    BR_REQUIRE(predicatePassed == FALSE);
+
+    auto requirePredication = [&](ID3D11Predicate* expectedPredicate, BOOL expectedValue) {
+        ComRef<ID3D11Predicate> boundPredicate;
+        BOOL boundValue = (expectedValue == FALSE) ? TRUE : FALSE;
+        context->GetPredication(boundPredicate.put(), &boundValue);
+        BR_REQUIRE(boundPredicate.get() == expectedPredicate);
+        BR_REQUIRE(boundValue == expectedValue);
+    };
+
+    auto bindSuppressingPredicate = [&]() {
+        context->SetPredication(emptyOcclusionPredicate.get(), FALSE);
+        requirePredication(emptyOcclusionPredicate.get(), FALSE);
+    };
+
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const pp::d3d11::OffscreenPassTarget baseTarget = harness.makeBaseTarget();
+    constexpr std::array<float, 4> kDecoyClearColor{32.f / 255.f, 196.f / 255.f, 72.f / 255.f, 1.f};
+    constexpr Rgb8 kDecoyClearRgb{32u, 196u, 72u};
+
+    // Self-check: verify the empty occlusion predicate actually suppresses a predicated GPU write
+    // on this context (unpredicated writes kDecoyClearRgb; predicated preserves kClearRgb).
+    harness.clear(kDecoyClearColor);
+    BR_EXPECT_RGB(harness.readback().pixel(cx, cy), kDecoyClearRgb, 1,
+                  "Unpredicated clear writes decoy color");
+
+    harness.clear(kClearColor);
+    bindSuppressingPredicate();
+    context->ClearRenderTargetView(baseTarget.colorTarget, kDecoyClearColor.data());
+    context->SetPredication(nullptr, FALSE);
+    BR_EXPECT_RGB(harness.readback().pixel(cx, cy), kClearRgb, 1,
+                  "Empty occlusion predicate suppresses predicated GPU clear");
+
+    pp::d3d11::ProductionD3D11Submitter submitter;
+    BR_REQUIRE_HR(submitter.initialize(device, context),
+                  "ProductionD3D11Submitter::initialize(predication)");
+
+    const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 500.f);
+    const float halfPiF = static_cast<float>(kPi * 0.5);
+    const pp::DrawBatch quad =
+        makeCameraFacingQuad(eye, cam, 50.f, 25.f, 25.f, kGeomRgb, pp::FogParams{});
+    const pp::DrawBatch altQuad =
+        makeCameraFacingQuad(eye, cam, 50.f, 25.f, 25.f, kAltGeomRgb, pp::FogParams{});
+
+    pp::d3d11::OffscreenPassTarget prodTarget = baseTarget;
+    prodTarget.boundaryFog = &policy;
+    prodTarget.cameraXZ = camXZ;
+    prodTarget.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+    pp::d3d11::BoundarySkyboxParams skyParams{};
+    skyParams.cameraBasis.right = pp::SkyVec3{1.f, 0.f, 0.f};
+    skyParams.cameraBasis.up = pp::SkyVec3{0.f, 1.f, 0.f};
+    skyParams.cameraBasis.forward = pp::SkyVec3{0.f, 0.f, 1.f};
+    skyParams.verticalFovRadians = halfPiF;
+    skyParams.aspectRatio = static_cast<float>(kWidth) / static_cast<float>(kHeight);
+    skyParams.fallbackZenith = kSkyZenithColor;
+    skyParams.uvBounds = pp::kSkyUvUnit;
+    skyParams.horizonFadeSin = 0.08f;
+    skyParams.faceSrvs[pp::skyFaceIndex(pp::SkyFace::Front)] = harness.whiteSrv();
+
+    const Rgb8 solidFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+    const Rgb8 expectedSkyTopRgb = expectedBoundarySkyRgb(
+        kPolicyFogColor, kSkyZenithColor, 1.f, 0.5f / static_cast<float>(kHeight), 0.5f);
+
+    auto expectRejectedKeepsPredication = [&](BOOL predValue,
+                                              auto&& rejectedCall,
+                                              const char* label) {
+        context->SetPredication(nullptr, FALSE);
+        harness.clear(kClearColor);
+        context->SetPredication(emptyOcclusionPredicate.get(), predValue);
+        requirePredication(emptyOcclusionPredicate.get(), predValue);
+        BR_REQUIRE(rejectedCall() == E_INVALIDARG);
+        requirePredication(emptyOcclusionPredicate.get(), predValue);
+        context->SetPredication(nullptr, FALSE);
+        const FrameReadback frame = harness.readback();
+        BR_EXPECT_RGB(frame.pixel(cx, cy), kClearRgb, 1, label);
+        BR_EXPECT_RGB(frame.pixel(cx, 0u), kClearRgb, 1, label);
+    };
+
+    // 1. Regular submitBatch path: rejected calls preserve inherited predication; accepted calls
+    //    (both boundary-fogged production submitter and unfogged D3D11Renderer) ignore inherited
+    //    predication, render actual pixels, and leave predication unbound.
+    {
+        pp::d3d11::OffscreenPassTarget bypassTarget = prodTarget;
+        bypassTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::RespectPolicyConstraint;
+        expectRejectedKeepsPredication(
+            TRUE,
+            [&]() { return submitter.submitBatch(bypassTarget, quad, harness.whiteSrv()); },
+            "Rejected ProductionD3D11Submitter::submitBatch preserves predication");
+        expectRejectedKeepsPredication(
+            FALSE,
+            [&]() { return submitter.submitBatch(prodTarget, quad, nullptr); },
+            "Rejected D3D11Renderer::submitBatch preserves predication");
+
+        harness.clear(kClearColor);
+        bindSuppressingPredicate();
+        BR_REQUIRE_HR(submitter.submitBatch(prodTarget, quad, harness.whiteSrv()),
+                      "ProductionD3D11Submitter::submitBatch under inherited predication");
+        requirePredication(nullptr, FALSE);
+        const FrameReadback prodFrame = harness.readback();
+        BR_EXPECT_RGB(prodFrame.pixel(cx, cy), kGeomRgb, 2,
+                      "Production submitBatch renders geometry despite inherited predication");
+        BR_EXPECT_RGB(prodFrame.pixel(4u, 4u), kClearRgb, 1,
+                      "Production submitBatch preserves outer clear margin");
+        if (prodFrame.hasDepth) {
+            BR_REQUIRE(prodFrame.depthAt(cx, cy) < 1.f);
+        }
+
+        harness.clear(kClearColor);
+        bindSuppressingPredicate();
+        BR_REQUIRE_HR(harness.submit(baseTarget, altQuad),
+                      "D3D11Renderer::submitBatch(unfogged) under inherited predication");
+        requirePredication(nullptr, FALSE);
+        const FrameReadback plainFrame = harness.readback();
+        BR_EXPECT_RGB(plainFrame.pixel(cx, cy), kAltGeomRgb, 2,
+                      "Unfogged D3D11Renderer::submitBatch renders despite inherited predication");
+        BR_EXPECT_RGB(plainFrame.pixel(4u, 4u), kClearRgb, 1,
+                      "Unfogged D3D11Renderer::submitBatch preserves outer clear margin");
+    }
+
+    // 2. Water submitWaterBatch path: rejection preserves predication; accepted draw renders and
+    //    leaves predication unbound.
+    {
+        expectRejectedKeepsPredication(
+            FALSE,
+            [&]() {
+                return submitter.submitWaterBatch(
+                    prodTarget, quad, harness.whiteSrv(), nullptr, 4.f);
+            },
+            "Rejected submitWaterBatch preserves predication");
+
+        harness.clear(kClearColor);
+        bindSuppressingPredicate();
+        BR_REQUIRE_HR(submitter.submitWaterBatch(
+                          prodTarget, quad, harness.whiteSrv(), harness.waterSceneDepthSrv(), 4.f),
+                      "submitWaterBatch under inherited predication");
+        requirePredication(nullptr, FALSE);
+        const FrameReadback waterFrame = harness.readback();
+        BR_EXPECT_RGB(waterFrame.pixel(cx, cy), kGeomRgb, 2,
+                      "Production submitWaterBatch renders water despite inherited predication");
+        BR_EXPECT_RGB(waterFrame.pixel(4u, 4u), kClearRgb, 1,
+                      "Production submitWaterBatch preserves outer clear margin");
+        if (waterFrame.hasDepth) {
+            BR_REQUIRE(waterFrame.depthAt(cx, cy) < 1.f);
+        }
+    }
+
+    // 3. Sky drawBoundarySky path (both overloads): rejections preserve predication; accepted draws
+    //    render actual sky gradient and leave predication unbound.
+    {
+        expectRejectedKeepsPredication(
+            FALSE,
+            [&]() {
+                return submitter.drawBoundarySky(
+                    prodTarget, kSkyZenithColor, std::numeric_limits<float>::quiet_NaN());
+            },
+            "Rejected drawBoundarySky(horizonY) preserves predication");
+        expectRejectedKeepsPredication(
+            TRUE,
+            [&]() { return submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.f, 0.f); },
+            "Rejected drawBoundarySky(pitch, fov) preserves predication");
+
+        harness.clear(kClearColor);
+        bindSuppressingPredicate();
+        BR_REQUIRE_HR(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.5f),
+                      "drawBoundarySky(horizonY) under inherited predication");
+        requirePredication(nullptr, FALSE);
+        const FrameReadback skyFrame = harness.readback();
+        BR_EXPECT_RGB(skyFrame.pixel(cx, 0u), expectedSkyTopRgb, 3,
+                      "drawBoundarySky(horizonY) renders top gradient despite inherited predication");
+        BR_EXPECT_RGB(skyFrame.pixel(cx, 192u), solidFogRgb, 2,
+                      "drawBoundarySky(horizonY) renders below-horizon fog despite predication");
+
+        harness.clear(kClearColor);
+        bindSuppressingPredicate();
+        BR_REQUIRE_HR(submitter.drawBoundarySky(prodTarget, kSkyZenithColor, 0.f, halfPiF),
+                      "drawBoundarySky(pitch, fov) under inherited predication");
+        requirePredication(nullptr, FALSE);
+        const FrameReadback pitchSkyFrame = harness.readback();
+        BR_EXPECT_RGB(pitchSkyFrame.pixel(cx, 0u), expectedSkyTopRgb, 3,
+                      "drawBoundarySky(pitch, fov) renders top gradient despite predication");
+        BR_EXPECT_RGB(pitchSkyFrame.pixel(cx, 192u), solidFogRgb, 2,
+                      "drawBoundarySky(pitch, fov) renders below-horizon fog despite predication");
+    }
+
+    // 4. Skybox drawBoundarySkybox path: rejection preserves predication; accepted draw renders
+    //    both the fallback sky and textured Front face and leaves predication unbound.
+    {
+        pp::d3d11::BoundarySkyboxParams badSkyParams = skyParams;
+        badSkyParams.verticalFovRadians = 0.f;
+        expectRejectedKeepsPredication(
+            FALSE,
+            [&]() { return submitter.drawBoundarySkybox(prodTarget, badSkyParams); },
+            "Rejected drawBoundarySkybox preserves predication");
+
+        harness.clear(kClearColor);
+        bindSuppressingPredicate();
+        BR_REQUIRE_HR(submitter.drawBoundarySkybox(prodTarget, skyParams),
+                      "drawBoundarySkybox under inherited predication");
+        requirePredication(nullptr, FALSE);
+        const FrameReadback skyboxFrame = harness.readback();
+        BR_EXPECT_RGB(skyboxFrame.pixel(cx, 64u), (Rgb8{255u, 255u, 255u}), 2,
+                      "drawBoundarySkybox renders Front face despite inherited predication");
+        BR_EXPECT_RGB(skyboxFrame.pixel(cx, 192u), solidFogRgb, 2,
+                      "drawBoundarySkybox renders fallback below-horizon fog despite predication");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -10256,6 +10514,8 @@ int main() {
          &testConsecutiveAlternatingTargetsWithoutIntermediateReadback},
         {"testOffscreenTargetResizeAndReadbackResourceSafety",
          &testOffscreenTargetResizeAndReadbackResourceSafety},
+        {"testInheritedD3D11PredicationIgnoredOnProductionDraws",
+         &testInheritedD3D11PredicationIgnoredOnProductionDraws},
     };
     const CpuTestCase kCpuTests[] = {
         {"testTerrainTintRegression", &testTerrainTintRegression},
