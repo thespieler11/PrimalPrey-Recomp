@@ -6202,6 +6202,73 @@ void testSelectLastMissionAndStoreUiHelpers() {
                 "selm: corrupt failure traced once");
 }
 
+void testAuthenticUiTooltipsAndLabels() {
+    using namespace pp::ui;
+
+    // Verify authentic UI strings cited from _local_disasm/strings_gameplay.txt.
+    pp::require(kNewHunterLabel == "New Hunter", "tip: kNewHunterLabel");
+    pp::require(kCurrentTrophiesLabel == "Current Trophies", "tip: kCurrentTrophiesLabel");
+    pp::require(kChooseWeaponsTitle == "Choose Weapons", "tip: kChooseWeaponsTitle");
+    pp::require(kChooseMissionTitle == "Choose Mission", "tip: kChooseMissionTitle");
+    pp::require(kRandomHuntLabel == "Random Hunt", "tip: kRandomHuntLabel");
+    pp::require(kTrophyHuntLabel == "Trophy Hunt", "tip: kTrophyHuntLabel");
+    pp::require(kNeedMoreMoneyPrompt == "You need more money to buy this item.",
+                "tip: kNeedMoreMoneyPrompt");
+
+    // contractRowTooltip covers standard, random, and trophy contracts.
+    ContractEntry stdContract;
+    stdContract.objectName = "Mission11";
+    pp::require(contractRowTooltip(stdContract) == kChooseMissionTip,
+                "tip: standard contract tooltip");
+    ContractEntry randContract;
+    randContract.objectName = "Random1";
+    randContract.isRandom = true;
+    pp::require(contractRowTooltip(randContract) == kRandomMissionTip,
+                "tip: random contract tooltip");
+    ContractEntry trophyContract;
+    trophyContract.objectName = "Trophy1";
+    trophyContract.isTrophyHunt = true;
+    pp::require(contractRowTooltip(trophyContract) == kTrophyMissionTip,
+                "tip: trophy contract tooltip");
+
+    // ScreenAction::tooltip populated across MainMenu, ProfileSelect, ContractSelect, LoadoutStore.
+    CareerCatalog catalog;
+    catalog.contracts.push_back(stdContract);
+    CareerFlow flow;
+
+    const auto mainVm = buildMainMenuView(flow);
+    pp::require(mainVm.findAction("profiles")->tooltip == kMainMenuProfilesTip,
+                "tip: MainMenu profiles tooltip");
+    pp::require(mainVm.findAction("contracts")->tooltip == kMainMenuContractsTip,
+                "tip: MainMenu contracts tooltip");
+    pp::require(mainVm.findAction("trophy_room")->tooltip == kMainMenuTrophiesTip,
+                "tip: MainMenu trophy_room tooltip");
+
+    const auto profVm = buildProfileSelectView({"Alice"}, "Alice", "Alice");
+    pp::require(profVm.findAction("create")->tooltip == kProfileCreateTip,
+                "tip: ProfileSelect create tooltip");
+    pp::require(profVm.findAction("delete")->tooltip == kProfileDeleteTip,
+                "tip: ProfileSelect delete tooltip");
+    pp::require(profVm.findAction("continue")->tooltip == kMainMenuContractsTip,
+                "tip: ProfileSelect continue tooltip");
+    pp::require(profVm.findAction("back")->tooltip == kReturnToMainMenuTip,
+                "tip: ProfileSelect back tooltip");
+
+    const auto contractVm = buildContractSelectView(flow, catalog, false);
+    pp::require(contractVm.findAction("briefing")->tooltip == kHuntTip,
+                "tip: ContractSelect briefing tooltip");
+    pp::require(contractVm.findAction("trophy_room")->tooltip == kMainMenuTrophiesTip,
+                "tip: ContractSelect trophy_room tooltip");
+    pp::require(contractVm.findAction("back")->tooltip == kReturnToTheMainMenuTip,
+                "tip: ContractSelect back tooltip");
+
+    const auto storeVm = buildLoadoutStoreView(flow, catalog);
+    pp::require(storeVm.findAction("briefing")->tooltip == kHuntTip,
+                "tip: LoadoutStore briefing tooltip");
+    pp::require(storeVm.findAction("back")->tooltip == kReturnToChooseMissionTip,
+                "tip: LoadoutStore back tooltip");
+}
+
 int main(int argc, char** argv) {
     try {
         std::filesystem::path sssRoot;
@@ -6267,6 +6334,7 @@ int main(int argc, char** argv) {
         testLoadoutStoreDispatchActions();
         testSaveLastMissionDispatchAction();
         testSelectLastMissionAndStoreUiHelpers();
+        testAuthenticUiTooltipsAndLabels();
         std::cout << "menus_saves_synthetic OK\n";
         return 0;
     } catch (const std::exception& ex) {

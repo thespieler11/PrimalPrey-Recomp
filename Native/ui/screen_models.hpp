@@ -39,6 +39,7 @@ struct ScreenAction {
     bool enabled = true;
     std::optional<ScreenId> targetScreen;
     std::string disabledReason;
+    std::string tooltip;
 };
 
 struct ScreenRow {
@@ -144,6 +145,64 @@ inline constexpr std::string_view kChooseTwoWeaponsPrompt =
 inline constexpr std::string_view kChooseThreeEquipmentPrompt =
     "Choose any three equipment items to take on the hunt.";
 
+// Additional authentic UI titles, labels, and tooltips from
+// _local_disasm/strings_gameplay.txt:
+//   0x005F7544  "New Hunter"
+//   0x005F758C  "Return to main menu."
+//   0x005F75B0  "Delete the current hunter."
+//   0x005F75D8  "Click to create a new hunter."
+//   0x005F7A38  "Current Trophies"
+//   0x005F80A4  "Choose Weapons"
+//   0x005F813C  "Hunt."
+//   0x005F8150  "Return to the choose mission menu."
+//   0x005F8224  "You need more money to buy this item."
+//   0x005F89C4  "Begin hunting."
+//   0x005F89E0  "Add, remove, or change a hunter."
+//   0x005F8A10  "View trophy dinos."
+//   0x005F8CF4  "Choose Mission"
+//   0x005F8D80  "Return to the main menu."
+//   0x005F8DD0  "Click to choose a mission."
+//   0x005F8DF8  "Hunt a random mission."
+//   0x005F8E1C  "Hunt Trophy Dinosaurs."
+//   0x005F9198  "Random Hunt"
+//   0x005F9228  "Trophy Hunt"
+inline constexpr std::string_view kNewHunterLabel = "New Hunter";
+inline constexpr std::string_view kCurrentTrophiesLabel = "Current Trophies";
+inline constexpr std::string_view kChooseWeaponsTitle = "Choose Weapons";
+inline constexpr std::string_view kChooseMissionTitle = "Choose Mission";
+inline constexpr std::string_view kRandomHuntLabel = "Random Hunt";
+inline constexpr std::string_view kTrophyHuntLabel = "Trophy Hunt";
+inline constexpr std::string_view kNeedMoreMoneyPrompt =
+    "You need more money to buy this item.";
+inline constexpr std::string_view kMainMenuContractsTip = "Begin hunting.";
+inline constexpr std::string_view kMainMenuProfilesTip =
+    "Add, remove, or change a hunter.";
+inline constexpr std::string_view kMainMenuTrophiesTip = "View trophy dinos.";
+inline constexpr std::string_view kProfileCreateTip =
+    "Click to create a new hunter.";
+inline constexpr std::string_view kProfileDeleteTip =
+    "Delete the current hunter.";
+inline constexpr std::string_view kReturnToMainMenuTip = "Return to main menu.";
+inline constexpr std::string_view kReturnToTheMainMenuTip =
+    "Return to the main menu.";
+inline constexpr std::string_view kReturnToChooseMissionTip =
+    "Return to the choose mission menu.";
+inline constexpr std::string_view kHuntTip = "Hunt.";
+inline constexpr std::string_view kChooseMissionTip =
+    "Click to choose a mission.";
+inline constexpr std::string_view kRandomMissionTip = "Hunt a random mission.";
+inline constexpr std::string_view kTrophyMissionTip = "Hunt Trophy Dinosaurs.";
+
+inline std::string_view contractRowTooltip(const ContractEntry& contract) noexcept {
+    if (contract.isRandom) {
+        return kRandomMissionTip;
+    }
+    if (contract.isTrophyHunt) {
+        return kTrophyMissionTip;
+    }
+    return kChooseMissionTip;
+}
+
 // Formats weapon/equipment UI stat bars using authentic labels from
 // _local_disasm/strings_gameplay.txt (0x005F7FF4 "Ammo", 0x005F8004 "Stun").
 // Returns empty string when all UI bar values are zero.
@@ -189,11 +248,14 @@ inline ScreenViewModel buildMainMenuView(const CareerFlow& flow) {
         vm.summaryLines.push_back("No active hunter profile selected.");
     }
 
-    vm.actions.push_back({"profiles", "Select / Create Hunter", true, ScreenId::ProfileSelect, {}});
+    vm.actions.push_back({"profiles", "Select / Create Hunter", true, ScreenId::ProfileSelect, {},
+                          std::string(kMainMenuProfilesTip)});
     vm.actions.push_back({"contracts", "Contracts", hasProfile, ScreenId::ContractSelect,
-                          hasProfile ? "" : "Select a hunter profile first."});
+                          hasProfile ? "" : "Select a hunter profile first.",
+                          std::string(kMainMenuContractsTip)});
     vm.actions.push_back({"trophy_room", "Trophy Room", hasProfile, ScreenId::TrophyRoom,
-                          hasProfile ? "" : "Select a hunter profile first."});
+                          hasProfile ? "" : "Select a hunter profile first.",
+                          std::string(kMainMenuTrophiesTip)});
     vm.actions.push_back({"dinopedia", "Dinopedia", true, ScreenId::Dinopedia, {}});
     vm.actions.push_back({"credits", "Credits", true, ScreenId::Credits, {}});
     return vm;
@@ -227,13 +289,17 @@ inline ScreenViewModel buildProfileSelectView(const std::vector<std::string>& pr
         vm.rows.push_back(std::move(row));
     }
 
-    vm.actions.push_back({"create", "Create Hunter", true, std::nullopt, {}});
+    vm.actions.push_back({"create", "Create Hunter", true, std::nullopt, {},
+                          std::string(kProfileCreateTip)});
     vm.actions.push_back({"delete", "Delete Hunter", hasActive, std::nullopt,
-                          hasActive ? "" : "No hunter selected."});
+                          hasActive ? "" : "No hunter selected.",
+                          std::string(kProfileDeleteTip)});
     vm.actions.push_back({"continue", "Continue to Contracts", hasActive,
                           ScreenId::ContractSelect,
-                          hasActive ? "" : "Select or create a hunter."});
-    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {}});
+                          hasActive ? "" : "Select or create a hunter.",
+                          std::string(kMainMenuContractsTip)});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToMainMenuTip)});
     return vm;
 }
 
@@ -294,10 +360,13 @@ inline ScreenViewModel buildContractSelectView(const CareerFlow& flow,
                           ScreenId::LoadoutStore, profile.has_value() ? "" : "No active profile."});
     vm.actions.push_back({"briefing", "Hunt Briefing", selected.has_value(),
                           ScreenId::HuntBriefing,
-                          selected.has_value() ? "" : "Select a contract first."});
+                          selected.has_value() ? "" : "Select a contract first.",
+                          std::string(kHuntTip)});
     vm.actions.push_back({"trophy_room", "Trophy Room", profile.has_value(),
-                          ScreenId::TrophyRoom, profile.has_value() ? "" : "No active profile."});
-    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {}});
+                          ScreenId::TrophyRoom, profile.has_value() ? "" : "No active profile.",
+                          std::string(kMainMenuTrophiesTip)});
+    vm.actions.push_back({"back", "Back", true, ScreenId::MainMenu, {},
+                          std::string(kReturnToTheMainMenuTip)});
     return vm;
 }
 
@@ -396,8 +465,10 @@ inline ScreenViewModel buildLoadoutStoreView(const CareerFlow& flow,
     const bool hasContract = flow.selectedContract().has_value();
     vm.actions.push_back({"briefing", "Proceed to Briefing", hasContract,
                           ScreenId::HuntBriefing,
-                          hasContract ? "" : "Select a contract first."});
-    vm.actions.push_back({"back", "Back to Contracts", true, ScreenId::ContractSelect, {}});
+                          hasContract ? "" : "Select a contract first.",
+                          std::string(kHuntTip)});
+    vm.actions.push_back({"back", "Back to Contracts", true, ScreenId::ContractSelect, {},
+                          std::string(kReturnToChooseMissionTip)});
     return vm;
 }
 
