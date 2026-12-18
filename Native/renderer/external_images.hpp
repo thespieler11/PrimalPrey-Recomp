@@ -91,7 +91,7 @@ struct ExternalImageEntry {
     std::string filename;            // leaf filename (preserving case)
     std::string normalizedFilename;  // ASCII-lowercased leaf filename
     std::string normalizedStem;      // ASCII-lowercased stem without .jpg/.jpeg extension
-    bool isAlphaCompanion = false;   // normalizedStem ends with "_alpha" or "_mask"
+    bool isAlphaCompanion = false;   // normalizedStem ends with "_alpha"/"_mask", or same-dir paired "_a"
 };
 
 struct ExternalImageCorpus {
@@ -205,6 +205,10 @@ inline bool isSafePathSegment(std::string_view seg) noexcept {
 inline bool isAlphaCompanionStem(std::string_view lowerStem) noexcept {
     return (lowerStem.size() > 6u && endsWithAscii(lowerStem, "_alpha")) ||
            (lowerStem.size() > 5u && endsWithAscii(lowerStem, "_mask"));
+}
+
+inline bool isShortAlphaSuffixStem(std::string_view lowerStem) noexcept {
+    return lowerStem.size() > 2u && endsWithAscii(lowerStem, "_a");
 }
 
 inline std::optional<std::string> stripJpegExtensionLower(std::string_view lowerFilename) {
@@ -393,6 +397,48 @@ inline std::string summarizeCandidatePaths(const ExternalImageCorpus& corpus,
         oss << ", ...";
     }
     return oss.str();
+}
+
+inline bool alphaTagHintMatchesStem(std::string_view alphaTagHint,
+                                    std::string_view targetLowerStem) {
+    if (alphaTagHint.empty() || targetLowerStem.empty()) {
+        return false;
+    }
+    const std::optional<std::string> hintStem = extractSafeLowerStexStem(alphaTagHint);
+    return hintStem.has_value() && *hintStem == targetLowerStem;
+}
+
+inline std::optional<std::size_t> disambiguateAlphaCandidateByTag(
+    const ExternalImageCorpus& corpus,
+    const std::vector<std::size_t>& alphaCandidates,
+    std::string_view alphaTagHint) {
+    if (alphaCandidates.empty() || alphaTagHint.empty()) {
+        return std::nullopt;
+    }
+
+    std::vector<std::size_t> narrowed;
+    const std::optional<std::string> hintFilename = extractSafeLowerFilename(alphaTagHint);
+    if (hintFilename.has_value()) {
+        for (std::size_t idx : alphaCandidates) {
+            if (corpus.entries[idx].normalizedFilename == *hintFilename) {
+                narrowed.push_back(idx);
+            }
+        }
+    }
+    if (narrowed.empty()) {
+        const std::optional<std::string> hintStem = extractSafeLowerStexStem(alphaTagHint);
+        if (hintStem.has_value()) {
+            for (std::size_t idx : alphaCandidates) {
+                if (corpus.entries[idx].normalizedStem == *hintStem) {
+                    narrowed.push_back(idx);
+                }
+            }
+        }
+    }
+    if (narrowed.size() == 1u) {
+        return narrowed[0];
+    }
+    return std::nullopt;
 }
 
 #if defined(PP_EXTERNAL_IMAGES_HAS_WIC)
@@ -739,7 +785,6 @@ inline ExternalImageCorpus scanExternalImageFolder(const fs::path& imagesRoot) {
     corpus.entries.reserve(discovered.size());
     for (std::size_t i = 0u; i < discovered.size(); ++i) {
         const auto& d = discovered[i];
-        const bool isAlpha = detail::external_images::isAlphaCompanionStem(d.normStem);
         const std::uint32_t imageId = static_cast<std::uint32_t>(i + 1u);
         const std::size_t idx = corpus.entries.size();
 
@@ -748,11 +793,6 @@ inline ExternalImageCorpus scanExternalImageFolder(const fs::path& imagesRoot) {
         corpus.filenameMap[d.normFilename].push_back(idx);
         corpus.stemMap[d.normStem].push_back(idx);
         corpus.dirAndStemMap[{d.normDir, d.normStem}].push_back(idx);
-        if (isAlpha) {
-            ++corpus.alphaCompanionCount;
-        } else {
-            ++corpus.rgbCandidateCount;
-        }
 
         corpus.entries.push_back(ExternalImageEntry{
             imageId,
@@ -763,19 +803,48 @@ inline ExternalImageCorpus scanExternalImageFolder(const fs::path& imagesRoot) {
             d.filename,
             d.normFilename,
             d.normStem,
-            isAlpha,
+            false,
         });
+    }
+
+    for (ExternalImageEntry& entry : corpus.entries) {
+        bool isAlpha = detail::external_images::isAlphaCompanionStem(entry.normalizedStem);
+        if (!isAlpha && detail::external_images::isShortAlphaSuffixStem(entry.normalizedStem)) {
+            const std::string baseStem =
+                entry.normalizedStem.substr(0u, entry.normalizedStem.size() - 2u);
+            const bool hasSameDirBase =
+                corpus.dirAndStemMap.find({entry.normalizedDir, baseStem}) !=
+                corpus.dirAndStemMap.end();
+            const bool hasOwnExplicitAlpha =
+                corpus.dirAndStemMap.find({entry.normalizedDir, entry.normalizedStem + "_alpha"}) !=
+                    corpus.dirAndStemMap.end() ||
+                corpus.dirAndStemMap.find({entry.normalizedDir, entry.normalizedStem + "_mask"}) !=
+                    corpus.dirAndStemMap.end();
+            isAlpha = hasSameDirBase && !hasOwnExplicitAlpha;
+        }
+        entry.isAlphaCompanion = isAlpha;
+        if (isAlpha) {
+            ++corpus.alphaCompanionCount;
+        } else {
+            ++corpus.rgbCandidateCount;
+        }
     }
 
     return corpus;
 }
 
 // Safely matches a 4x4 Externalized STEX label to its unique RGB JPEG and optional same-directory
-// <stem>_alpha.jpg or <stem>_mask.jpg companion strictly against enumerated ExternalImageCorpus
-// entries. Never guesses species or fuzzy-matches stems, and fails closed on any RGB or alpha
-// companion ambiguity (or missing required alpha companion). Optional alphaTagHint (e.g. STEX
-// ExternAlphaMIP-0) is used strictly to disambiguate multiple same-directory _alpha/_mask
-// candidates and never binds unrelated files.
+// alpha companion strictly against enumerated ExternalImageCorpus entries:
+//   - Standard layout: <stem>.jpg (RGB) + same-directory <stem>_alpha.jpg or <stem>_mask.jpg
+//     (and same-directory <stem>_a.jpg when alpha is required or explicitly hinted and no
+//     _alpha/_mask companion exists).
+//   - Evidenced dinosaur *_a.stx layout (Home/models/animals/<base>.jpg + <base>_a.jpg): for an
+//     alpha-bearing <base>_a.stx stub, <base>_a.jpg is the grayscale alpha mask and same-directory
+//     <base>.jpg is the RGB diffuse texture.
+// Never guesses species or fuzzy-matches stems, never pairs across directories, and fails closed on
+// any RGB or alpha companion ambiguity (or missing required alpha companion). Optional alphaTagHint
+// (e.g. STEX ExternAlphaMIP-0) is used strictly to disambiguate multiple same-directory candidates
+// and never binds unrelated files.
 inline ExternalImageMatchResult resolveExternalImagesForStex(
     const ExternalImageCorpus& corpus,
     std::string_view stxLabel,
@@ -800,67 +869,202 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
         return out;
     }
 
+    const bool isShortAlphaStex = detail::external_images::isShortAlphaSuffixStem(*stxStem);
     const std::vector<std::size_t>& candidates = stemIt->second;
-    std::size_t chosenRgbIdx = 0u;
+    std::size_t chosenStemIdx = 0u;
     if (candidates.size() == 1u) {
-        chosenRgbIdx = candidates[0];
+        chosenStemIdx = candidates[0];
     } else {
         const std::optional<std::string> hintRelStem =
             detail::external_images::extractSafeRelPathStemHint(rawRefHint);
-        std::vector<std::size_t> narrowed;
+        std::vector<std::size_t> active;
         if (hintRelStem.has_value()) {
             for (std::size_t idx : candidates) {
                 const std::string entryRelStem =
                     detail::external_images::entryNormalizedRelStem(corpus.entries[idx]);
                 if (detail::external_images::relStemMatchesSuffixBoundary(
                         entryRelStem, *hintRelStem)) {
-                    narrowed.push_back(idx);
+                    active.push_back(idx);
                 }
             }
-        }
-        if (narrowed.size() == 1u) {
-            chosenRgbIdx = narrowed[0];
         } else {
-            out.status = ExternalImageMatchStatus::AmbiguousRgb;
-            out.detail = "ambiguous RGB JPEG match for stem \"" + *stxStem + "\" (" +
-                         detail::external_images::summarizeCandidatePaths(corpus, candidates) + ")";
-            return out;
+            active = candidates;
+        }
+
+        if (active.size() == 1u) {
+            chosenStemIdx = active[0];
+        } else {
+            bool handledShortAlphaDup = false;
+            if (stexHasAlphaMask && isShortAlphaStex && active.size() > 1u) {
+                const std::string& sharedDir = corpus.entries[active[0]].normalizedDir;
+                bool allSameDir = true;
+                for (std::size_t i = 1u; i < active.size(); ++i) {
+                    if (corpus.entries[active[i]].normalizedDir != sharedDir) {
+                        allSameDir = false;
+                        break;
+                    }
+                }
+                if (allSameDir) {
+                    const std::string baseStem = stxStem->substr(0u, stxStem->size() - 2u);
+                    const bool hasSameDirBase =
+                        corpus.dirAndStemMap.find({sharedDir, baseStem}) !=
+                        corpus.dirAndStemMap.end();
+                    const bool hasOwnExplicitAlpha =
+                        corpus.dirAndStemMap.find({sharedDir, *stxStem + "_alpha"}) !=
+                            corpus.dirAndStemMap.end() ||
+                        corpus.dirAndStemMap.find({sharedDir, *stxStem + "_mask"}) !=
+                            corpus.dirAndStemMap.end();
+                    if (hasSameDirBase && !hasOwnExplicitAlpha) {
+                        handledShortAlphaDup = true;
+                        const std::optional<std::size_t> narrowedAlpha =
+                            detail::external_images::disambiguateAlphaCandidateByTag(
+                                corpus, active, alphaTagHint);
+                        if (narrowedAlpha.has_value()) {
+                            chosenStemIdx = *narrowedAlpha;
+                        } else {
+                            out.status = ExternalImageMatchStatus::AmbiguousAlphaCompanion;
+                            out.detail = "ambiguous same-directory alpha companion (" +
+                                         detail::external_images::summarizeCandidatePaths(
+                                             corpus, active) +
+                                         ")";
+                            return out;
+                        }
+                    }
+                }
+            }
+            if (!handledShortAlphaDup) {
+                out.status = ExternalImageMatchStatus::AmbiguousRgb;
+                out.detail = "ambiguous RGB JPEG match for stem \"" + *stxStem + "\" (" +
+                             detail::external_images::summarizeCandidatePaths(corpus, candidates) +
+                             ")";
+                return out;
+            }
         }
     }
 
-    const ExternalImageEntry& rgbEntry = corpus.entries[chosenRgbIdx];
-    out.rgbImageId = rgbEntry.imageId;
-    out.rgbPath = rgbEntry.filePath;
-    out.rgbRelativePath = rgbEntry.relativePath;
-
+    const ExternalImageEntry& matchedEntry = corpus.entries[chosenStemIdx];
     if (!stexHasAlphaMask) {
+        out.rgbImageId = matchedEntry.imageId;
+        out.rgbPath = matchedEntry.filePath;
+        out.rgbRelativePath = matchedEntry.relativePath;
         out.status = ExternalImageMatchStatus::BoundRgbOnly;
         return out;
     }
 
-    const std::string alphaStem = rgbEntry.normalizedStem + "_alpha";
-    const std::string maskStem = rgbEntry.normalizedStem + "_mask";
-    std::vector<std::size_t> alphaCandidates;
-    if (const auto it = corpus.dirAndStemMap.find({rgbEntry.normalizedDir, alphaStem});
+    const std::string alphaStem = matchedEntry.normalizedStem + "_alpha";
+    const std::string maskStem = matchedEntry.normalizedStem + "_mask";
+    std::vector<std::size_t> directAlphaCandidates;
+    if (const auto it = corpus.dirAndStemMap.find({matchedEntry.normalizedDir, alphaStem});
         it != corpus.dirAndStemMap.end()) {
-        alphaCandidates.insert(alphaCandidates.end(), it->second.begin(), it->second.end());
+        directAlphaCandidates.insert(
+            directAlphaCandidates.end(), it->second.begin(), it->second.end());
     }
-    if (const auto it = corpus.dirAndStemMap.find({rgbEntry.normalizedDir, maskStem});
+    if (const auto it = corpus.dirAndStemMap.find({matchedEntry.normalizedDir, maskStem});
         it != corpus.dirAndStemMap.end()) {
-        alphaCandidates.insert(alphaCandidates.end(), it->second.begin(), it->second.end());
+        directAlphaCandidates.insert(
+            directAlphaCandidates.end(), it->second.begin(), it->second.end());
+    }
+
+    std::vector<std::size_t> baseRgbCandidates;
+    std::string baseStem;
+    if (isShortAlphaStex) {
+        baseStem = matchedEntry.normalizedStem.substr(0u, matchedEntry.normalizedStem.size() - 2u);
+        if (const auto it = corpus.dirAndStemMap.find({matchedEntry.normalizedDir, baseStem});
+            it != corpus.dirAndStemMap.end()) {
+            baseRgbCandidates.insert(
+                baseRgbCandidates.end(), it->second.begin(), it->second.end());
+        }
+    }
+
+    auto bindPair = [&](const ExternalImageEntry& rgbEntry,
+                        const ExternalImageEntry& alphaEntry) -> ExternalImageMatchResult {
+        out.rgbImageId = rgbEntry.imageId;
+        out.rgbPath = rgbEntry.filePath;
+        out.rgbRelativePath = rgbEntry.relativePath;
+        out.alphaImageId = alphaEntry.imageId;
+        out.alphaPath = alphaEntry.filePath;
+        out.alphaRelativePath = alphaEntry.relativePath;
+        out.status = ExternalImageMatchStatus::BoundRgbAndAlpha;
+        return out;
+    };
+
+    if (isShortAlphaStex && !baseRgbCandidates.empty()) {
+        if (directAlphaCandidates.empty()) {
+            if (baseRgbCandidates.size() != 1u) {
+                out.status = ExternalImageMatchStatus::AmbiguousRgb;
+                out.detail = "ambiguous same-directory base RGB JPEG for alpha stem \"" +
+                             matchedEntry.normalizedStem + "\" (" +
+                             detail::external_images::summarizeCandidatePaths(
+                                 corpus, baseRgbCandidates) +
+                             ")";
+                return out;
+            }
+            return bindPair(corpus.entries[baseRgbCandidates[0]], matchedEntry);
+        }
+
+        // Both interpretations exist in the same directory:
+        //   (1) rgb = <base>_a + alpha = <base>_a_{alpha,mask}
+        //   (2) rgb = <base>   + alpha = <base>_a
+        // Fail closed unless alphaTagHint uniquely selects one companion.
+        std::vector<std::size_t> combinedAlphaCandidates = directAlphaCandidates;
+        combinedAlphaCandidates.push_back(chosenStemIdx);
+        const std::optional<std::size_t> chosenAlpha =
+            detail::external_images::disambiguateAlphaCandidateByTag(
+                corpus, combinedAlphaCandidates, alphaTagHint);
+        if (!chosenAlpha.has_value()) {
+            out.status = ExternalImageMatchStatus::AmbiguousAlphaCompanion;
+            out.detail = "ambiguous same-directory alpha companion (" +
+                         detail::external_images::summarizeCandidatePaths(
+                             corpus, combinedAlphaCandidates) +
+                         ")";
+            return out;
+        }
+        if (*chosenAlpha == chosenStemIdx) {
+            if (baseRgbCandidates.size() != 1u) {
+                out.status = ExternalImageMatchStatus::AmbiguousRgb;
+                out.detail = "ambiguous same-directory base RGB JPEG for alpha stem \"" +
+                             matchedEntry.normalizedStem + "\" (" +
+                             detail::external_images::summarizeCandidatePaths(
+                                 corpus, baseRgbCandidates) +
+                             ")";
+                return out;
+            }
+            return bindPair(corpus.entries[baseRgbCandidates[0]], matchedEntry);
+        }
+        return bindPair(matchedEntry, corpus.entries[*chosenAlpha]);
+    }
+
+    std::vector<std::size_t> alphaCandidates = std::move(directAlphaCandidates);
+    if (!isShortAlphaStex) {
+        const std::string shortAlphaStem = matchedEntry.normalizedStem + "_a";
+        if (const auto it = corpus.dirAndStemMap.find({matchedEntry.normalizedDir, shortAlphaStem});
+            it != corpus.dirAndStemMap.end() && !it->second.empty()) {
+            const bool hintNamesShortAlpha =
+                detail::external_images::alphaTagHintMatchesStem(alphaTagHint, shortAlphaStem);
+            if ((alphaCandidates.empty() && (alphaCompanionRequired || hintNamesShortAlpha)) ||
+                (!alphaCandidates.empty() && hintNamesShortAlpha)) {
+                alphaCandidates.insert(alphaCandidates.end(), it->second.begin(), it->second.end());
+            }
+        }
     }
 
     if (alphaCandidates.empty()) {
         if (alphaCompanionRequired) {
             out.status = ExternalImageMatchStatus::MissingAlphaCompanion;
-            out.detail = "missing required same-directory alpha companion \"" + alphaStem +
-                         ".jpg\" or \"" + maskStem + ".jpg\" next to \"" +
-                         rgbEntry.relativePath + "\"";
-            out.rgbImageId = 0u;
-            out.rgbPath.clear();
-            out.rgbRelativePath.clear();
+            if (isShortAlphaStex) {
+                out.detail = "missing required same-directory alpha companion \"" + alphaStem +
+                             ".jpg\"/\"" + maskStem + ".jpg\" or base RGB \"" + baseStem +
+                             ".jpg\" next to \"" + matchedEntry.relativePath + "\"";
+            } else {
+                out.detail = "missing required same-directory alpha companion \"" + alphaStem +
+                             ".jpg\" or \"" + maskStem + ".jpg\" next to \"" +
+                             matchedEntry.relativePath + "\"";
+            }
             return out;
         }
+        out.rgbImageId = matchedEntry.imageId;
+        out.rgbPath = matchedEntry.filePath;
+        out.rgbRelativePath = matchedEntry.relativePath;
         out.status = ExternalImageMatchStatus::BoundRgbOnly;
         out.detail =
             "opaque alpha-format STEX without _alpha/_mask companion; bound RGB JPEG with alpha=255";
@@ -871,50 +1075,21 @@ inline ExternalImageMatchResult resolveExternalImagesForStex(
     if (alphaCandidates.size() == 1u) {
         chosenAlphaIdx = alphaCandidates[0];
     } else {
-        std::vector<std::size_t> narrowed;
-        if (!alphaTagHint.empty()) {
-            const std::optional<std::string> hintFilename =
-                detail::external_images::extractSafeLowerFilename(alphaTagHint);
-            if (hintFilename.has_value()) {
-                for (std::size_t idx : alphaCandidates) {
-                    if (corpus.entries[idx].normalizedFilename == *hintFilename) {
-                        narrowed.push_back(idx);
-                    }
-                }
-            }
-            if (narrowed.empty()) {
-                const std::optional<std::string> hintStem =
-                    detail::external_images::extractSafeLowerStexStem(alphaTagHint);
-                if (hintStem.has_value() &&
-                    (*hintStem == alphaStem || *hintStem == maskStem)) {
-                    for (std::size_t idx : alphaCandidates) {
-                        if (corpus.entries[idx].normalizedStem == *hintStem) {
-                            narrowed.push_back(idx);
-                        }
-                    }
-                }
-            }
-        }
-        if (narrowed.size() == 1u) {
-            chosenAlphaIdx = narrowed[0];
+        const std::optional<std::size_t> narrowed =
+            detail::external_images::disambiguateAlphaCandidateByTag(
+                corpus, alphaCandidates, alphaTagHint);
+        if (narrowed.has_value()) {
+            chosenAlphaIdx = *narrowed;
         } else {
             out.status = ExternalImageMatchStatus::AmbiguousAlphaCompanion;
             out.detail = "ambiguous same-directory alpha companion (" +
                          detail::external_images::summarizeCandidatePaths(corpus, alphaCandidates) +
                          ")";
-            out.rgbImageId = 0u;
-            out.rgbPath.clear();
-            out.rgbRelativePath.clear();
             return out;
         }
     }
 
-    const ExternalImageEntry& alphaEntry = corpus.entries[chosenAlphaIdx];
-    out.alphaImageId = alphaEntry.imageId;
-    out.alphaPath = alphaEntry.filePath;
-    out.alphaRelativePath = alphaEntry.relativePath;
-    out.status = ExternalImageMatchStatus::BoundRgbAndAlpha;
-    return out;
+    return bindPair(matchedEntry, corpus.entries[chosenAlphaIdx]);
 }
 
 // Dilates RGB from opaque/visible neighbors into transparent pixels (alpha <= alphaThreshold)

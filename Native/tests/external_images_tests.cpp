@@ -902,6 +902,490 @@ void testCpuRgbaBleedAndMipGenSanity() {
     }
 }
 
+void testDinosaurShortAlphaSuffixResolutionAndSafety() {
+    TempDirGuard tmp("dino_short_a");
+    const fs::path root = tmp.path() / "jpg";
+
+    // Evidenced Mission 11 dinosaur pairs in Home/models/animals/.
+    writeStubJpeg(root / "Home/models/animals/gas_f_shell.jpg");
+    writeStubJpeg(root / "Home/models/animals/gas_f_shell_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/gas_m_shell.jpg");
+    writeStubJpeg(root / "Home/models/animals/gas_m_shell_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/sty_m.jpg");
+    writeStubJpeg(root / "Home/models/animals/sty_m_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/sty_f.jpg");
+    writeStubJpeg(root / "Home/models/animals/sty_f_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/igu_m.jpg");
+    writeStubJpeg(root / "Home/models/animals/igu_m_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/Igu_F.JPG");
+    writeStubJpeg(root / "Home/models/animals/IGU_F_A.JPEG");
+
+    // Quetzalcoatlus wings layout: base STX with same-dir _a mask.
+    writeStubJpeg(root / "Home/models/animals/que_f_wings.jpg");
+    writeStubJpeg(root / "Home/models/animals/que_f_wings_a.jpg");
+
+    // Edge cases: opaque variant _a, standalone _a, bare _a, cross-dir, missing _a, eggs_a.
+    writeStubJpeg(root / "Home/models/props/variant.jpg");
+    writeStubJpeg(root / "Home/models/props/variant_a.jpg");
+    writeStubJpeg(root / "Home/models/props/only_a.jpg");
+    writeStubJpeg(root / "Home/models/misc/_a.jpg");
+    writeStubJpeg(root / "Home/models/dir_a/cross_a.jpg");
+    writeStubJpeg(root / "Home/models/dir_b/cross.jpg");
+    writeStubJpeg(root / "Home/models/dir_a/que_cross.jpg");
+    writeStubJpeg(root / "Home/models/dir_b/que_cross_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/missing_pair.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/eggs_a.jpg");
+    writeStubJpeg(root / "Home/models/world models/eggs/trex_eggs.jpg");
+
+    const ExternalImageCorpus corpus = pp::scanExternalImageFolder(root);
+    require(corpus.entries.size() == 25u, "expected 25 synthetic JPEGs in dino_short_a corpus");
+    // Paired same-dir *_a companions: 6 Mission 11 dinos + que_f_wings_a + variant_a = 8.
+    // Unpaired only_a, bare _a, cross-dir cross_a/que_cross_a, and eggs_a stay RGB candidates.
+    require(corpus.alphaCompanionCount == 8u,
+            "expected exactly 8 same-dir paired *_a alpha companions");
+    require(corpus.rgbCandidateCount == 17u,
+            "expected 17 RGB candidates (unpaired/cross-dir/bare *_a stay RGB)");
+
+    for (const auto& entry : corpus.entries) {
+        if (entry.normalizedStem == "igu_m_a" || entry.normalizedStem == "gas_f_shell_a" ||
+            entry.normalizedStem == "que_f_wings_a") {
+            require(entry.isAlphaCompanion, "same-dir paired *_a must be flagged isAlphaCompanion");
+        } else if (entry.normalizedStem == "only_a" || entry.normalizedStem == "_a" ||
+                   entry.normalizedStem == "cross_a" || entry.normalizedStem == "que_cross_a" ||
+                   entry.normalizedStem == "eggs_a") {
+            require(!entry.isAlphaCompanion,
+                    "unpaired, bare, or cross-dir *_a must not be flagged isAlphaCompanion");
+        }
+    }
+
+    // 1. All 6 Mission 11 dinosaur *_a.stx resolve RGB=<base>.jpg + Alpha=<base>_a.jpg,
+    //    while their opaque <base>.stx counterparts remain BoundRgbOnly.
+    const std::array<std::pair<std::string_view, std::string_view>, 5> mission11Lower = {{
+        {"gas_f_shell", "Home/models/animals/gas_f_shell"},
+        {"gas_m_shell", "Home/models/animals/gas_m_shell"},
+        {"sty_m", "Home/models/animals/sty_m"},
+        {"sty_f", "Home/models/animals/sty_f"},
+        {"igu_m", "Home/models/animals/igu_m"},
+    }};
+    for (const auto& [base, relBase] : mission11Lower) {
+        const ExternalImageMatchResult opaqueRes = pp::resolveExternalImagesForStex(
+            corpus, std::string(base) + ".stx", false, false);
+        require(opaqueRes.status == ExternalImageMatchStatus::BoundRgbOnly,
+                "opaque dino base STX must bind RGB only");
+        require(opaqueRes.bound() && !opaqueRes.hasAlpha() && opaqueRes.alphaImageId == 0u,
+                "opaque dino base STX must not attach _a companion");
+        require(opaqueRes.rgbRelativePath == (std::string(relBase) + ".jpg"),
+                "opaque dino base RGB path mismatch");
+
+        const ExternalImageMatchResult alphaRes = pp::resolveExternalImagesForStex(
+            corpus, std::string(base) + "_a.stx", true, true);
+        require(alphaRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "dino *_a.stx must bind base RGB + *_a alpha");
+        require(alphaRes.bound() && alphaRes.hasAlpha() &&
+                    alphaRes.rgbImageId != 0u && alphaRes.alphaImageId != 0u &&
+                    alphaRes.rgbImageId != alphaRes.alphaImageId,
+                "dino *_a.stx must bind distinct RGB and alpha image IDs");
+        require(alphaRes.rgbRelativePath == (std::string(relBase) + ".jpg"),
+                "dino *_a.stx RGB path must be same-directory <base>.jpg");
+        require(alphaRes.alphaRelativePath == (std::string(relBase) + "_a.jpg"),
+                "dino *_a.stx alpha path must be same-directory <base>_a.jpg");
+    }
+
+    // 2. Mixed-case + .JPEG + file; prefix resolution for igu_f_a.stx.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "file;models\\animals\\IGU_F_A.STX", true, true);
+        require(res.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "file;-prefixed mixed-case IGU_F_A.STX must bind RGB + alpha");
+        require(res.rgbRelativePath == "Home/models/animals/Igu_F.JPG",
+                "igu_f_a.stx RGB must preserve Igu_F.JPG casing");
+        require(res.alphaRelativePath == "Home/models/animals/IGU_F_A.JPEG",
+                "igu_f_a.stx alpha must preserve IGU_F_A.JPEG casing");
+    }
+
+    // 3. Even when alphaCompanionRequired is false on an 8888 *_a.stx stub (e.g. mostly-white
+    //    4x4 mask stub), it must still pair base RGB + _a alpha instead of binding the mask as RGB.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "igu_m_a.stx", true, false);
+        require(res.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "alpha-format igu_m_a.stx must bind base RGB + _a alpha even when alpha optional");
+        require(res.rgbRelativePath == "Home/models/animals/igu_m.jpg" &&
+                    res.alphaRelativePath == "Home/models/animals/igu_m_a.jpg",
+                "optional-alpha igu_m_a.stx bound wrong pair");
+    }
+
+    // 4. Opaque STEX ending in _a still binds its exact stem as RGB only.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "variant_a.stx", false, false);
+        require(res.status == ExternalImageMatchStatus::BoundRgbOnly,
+                "opaque variant_a.stx must bind variant_a.jpg as RGB only");
+        require(res.rgbRelativePath == "Home/models/props/variant_a.jpg" && !res.hasAlpha(),
+                "opaque variant_a.stx must not redirect to variant.jpg or attach alpha");
+    }
+
+    // 5. Standalone *_a.jpg without same-dir <base>.jpg fails closed when required,
+    //    and binds RGB only when alpha is optional.
+    {
+        const ExternalImageMatchResult reqRes = pp::resolveExternalImagesForStex(
+            corpus, "only_a.stx", true, true);
+        require(reqRes.status == ExternalImageMatchStatus::MissingAlphaCompanion,
+                "standalone only_a.stx without base RGB or _alpha/_mask must fail closed");
+        require(!reqRes.bound() && reqRes.rgbImageId == 0u && reqRes.rgbPath.empty() &&
+                    reqRes.alphaImageId == 0u && reqRes.alphaPath.empty(),
+                "failed only_a.stx must clear all bound fields");
+
+        const ExternalImageMatchResult optRes = pp::resolveExternalImagesForStex(
+            corpus, "only_a.stx", true, false);
+        require(optRes.status == ExternalImageMatchStatus::BoundRgbOnly &&
+                    optRes.rgbRelativePath == "Home/models/props/only_a.jpg",
+                "standalone only_a.stx with optional alpha must stay BoundRgbOnly");
+    }
+
+    // 6. Bare _a.stx must never strip to empty base stem.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "_a.stx", true, true);
+        require(res.status == ExternalImageMatchStatus::MissingAlphaCompanion && !res.bound(),
+                "bare _a.stx must fail closed as MissingAlphaCompanion");
+    }
+
+    // 7. Cross-directory base RGB must NEVER pair with *_a.jpg.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "cross_a.stx", true, true);
+        require(res.status == ExternalImageMatchStatus::MissingAlphaCompanion && !res.bound() &&
+                    res.rgbImageId == 0u && res.alphaImageId == 0u,
+                "cross-directory cross.jpg + cross_a.jpg must never bind");
+    }
+
+    // 8. Missing *_a.jpg must fail closed as MissingRgb even when <base>.jpg exists.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "missing_pair_a.stx", true, true);
+        require(res.status == ExternalImageMatchStatus::MissingRgb && !res.bound(),
+                "missing *_a.jpg must fail closed as MissingRgb");
+    }
+
+    // 9. eggs_a.stx must NEVER fuzzy-match trex_eggs.jpg as its base RGB.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "eggs_a.stx", true, true);
+        require(res.status == ExternalImageMatchStatus::MissingAlphaCompanion && !res.bound(),
+                "eggs_a.stx must fail closed without species guessing");
+    }
+
+    // 10. Base <stem>.stx with same-directory <stem>_a.jpg (e.g. que_f_wings.stx):
+    //     binds when alpha is required or explicitly hinted, stays RGB-only when optional
+    //     without hint, and never crosses directories.
+    {
+        const ExternalImageMatchResult reqRes = pp::resolveExternalImagesForStex(
+            corpus, "que_f_wings.stx", true, true);
+        require(reqRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "que_f_wings.stx with required alpha must bind que_f_wings_a.jpg");
+        require(reqRes.rgbRelativePath == "Home/models/animals/que_f_wings.jpg" &&
+                    reqRes.alphaRelativePath == "Home/models/animals/que_f_wings_a.jpg",
+                "que_f_wings.stx bound wrong paths");
+
+        const ExternalImageMatchResult optNoHint = pp::resolveExternalImagesForStex(
+            corpus, "que_f_wings.stx", true, false);
+        require(optNoHint.status == ExternalImageMatchStatus::BoundRgbOnly && !optNoHint.hasAlpha(),
+                "optional-alpha <base>.stx without hint must not speculatively attach _a.jpg");
+
+        const ExternalImageMatchResult optHinted = pp::resolveExternalImagesForStex(
+            corpus, "que_f_wings.stx", true, false, {}, "C:\\art\\que_f_wings_a.tga");
+        require(optHinted.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    optHinted.alphaRelativePath == "Home/models/animals/que_f_wings_a.jpg",
+                "explicit alphaTagHint must bind same-dir _a.jpg even when alpha optional");
+
+        const ExternalImageMatchResult crossRes = pp::resolveExternalImagesForStex(
+            corpus, "que_cross.stx", true, true);
+        require(crossRes.status == ExternalImageMatchStatus::MissingAlphaCompanion &&
+                    !crossRes.bound(),
+                "cross-directory <base>_a.jpg must never bind to <base>.stx");
+    }
+}
+
+void testDinosaurShortAlphaAmbiguityFailClosed() {
+    TempDirGuard tmp("dino_short_a_ambig");
+    const fs::path root = tmp.path() / "jpg";
+
+    // 1. Same-dir base RGB .jpg + .jpeg collision next to *_a.jpg.
+    writeStubJpeg(root / "Home/models/animals/base_dup.jpg");
+    writeStubJpeg(root / "Home/models/animals/base_dup.jpeg");
+    writeStubJpeg(root / "Home/models/animals/base_dup_a.jpg");
+
+    // 2. Same-dir *_a.jpg + *_a.jpeg collision next to base RGB.
+    writeStubJpeg(root / "Home/models/animals/alpha_dup.jpg");
+    writeStubJpeg(root / "Home/models/animals/alpha_dup_a.jpg");
+    writeStubJpeg(root / "Home/models/animals/alpha_dup_a.jpeg");
+
+    // 3. Multi-directory duplicate pairs.
+    writeStubJpeg(root / "Home/models/dir1/shared.jpg");
+    writeStubJpeg(root / "Home/models/dir1/shared_a.jpg");
+    writeStubJpeg(root / "Home/models/dir2/shared.jpg");
+    writeStubJpeg(root / "Home/models/dir2/shared_a.jpg");
+
+    // 4. Conflicting interpretation in same directory: conflict.jpg + conflict_a.jpg + conflict_a_alpha.jpg.
+    writeStubJpeg(root / "Home/models/conflict/conflict.jpg");
+    writeStubJpeg(root / "Home/models/conflict/conflict_a.jpg");
+    writeStubJpeg(root / "Home/models/conflict/conflict_a_alpha.jpg");
+
+    // 5. Non-conflicting <stem>_a.jpg + <stem>_a_alpha.jpg (no <stem>.jpg).
+    writeStubJpeg(root / "Home/models/own/own_a.jpg");
+    writeStubJpeg(root / "Home/models/own/own_a_alpha.jpg");
+
+    // 6. Duplicate _a extension for base <stem>.stx.
+    writeStubJpeg(root / "Home/models/wings/wings_dup.jpg");
+    writeStubJpeg(root / "Home/models/wings/wings_dup_a.jpg");
+    writeStubJpeg(root / "Home/models/wings/wings_dup_a.jpeg");
+
+    const ExternalImageCorpus corpus = pp::scanExternalImageFolder(root);
+
+    // 1. Duplicate base RGB (.jpg + .jpeg) fails closed as AmbiguousRgb.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "base_dup_a.stx", true, true);
+        require(res.status == ExternalImageMatchStatus::AmbiguousRgb,
+                "same-dir base RGB .jpg/.jpeg collision must fail closed as AmbiguousRgb");
+        require(!res.bound() && res.rgbImageId == 0u && res.rgbPath.empty() &&
+                    res.alphaImageId == 0u && res.alphaPath.empty(),
+                "AmbiguousRgb on base_dup_a must clear all bound fields");
+    }
+
+    // 2. Duplicate *_a (.jpg + .jpeg) fails closed as AmbiguousAlphaCompanion unless exact
+    //    alphaTagHint disambiguates, and mismatching rawRefHint stays AmbiguousRgb.
+    {
+        const ExternalImageMatchResult noHint = pp::resolveExternalImagesForStex(
+            corpus, "alpha_dup_a.stx", true, true);
+        require(noHint.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion &&
+                    !noHint.bound() && noHint.rgbImageId == 0u && noHint.alphaImageId == 0u,
+                "same-dir *_a .jpg/.jpeg collision without hint must be AmbiguousAlphaCompanion");
+
+        const ExternalImageMatchResult stemHint = pp::resolveExternalImagesForStex(
+            corpus, "alpha_dup_a.stx", true, true, {}, "alpha_dup_a.tga");
+        require(stemHint.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion,
+                "stem-only hint cannot disambiguate *_a.jpg vs *_a.jpeg");
+
+        const ExternalImageMatchResult exactHint = pp::resolveExternalImagesForStex(
+            corpus, "alpha_dup_a.stx", true, true, {}, "alpha_dup_a.jpeg");
+        require(exactHint.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "exact filename hint must disambiguate *_a.jpg vs *_a.jpeg");
+        require(exactHint.rgbRelativePath == "Home/models/animals/alpha_dup.jpg" &&
+                    exactHint.alphaRelativePath == "Home/models/animals/alpha_dup_a.jpeg",
+                "exact *_a disambiguation bound wrong paths");
+
+        const ExternalImageMatchResult wrongDir = pp::resolveExternalImagesForStex(
+            corpus, "alpha_dup_a.stx", true, true, "wrong_dir/alpha_dup_a.stx", "alpha_dup_a.jpeg");
+        require(wrongDir.status == ExternalImageMatchStatus::AmbiguousRgb && !wrongDir.bound(),
+                "mismatching rawRefHint must fail closed even with exact alphaTagHint");
+    }
+
+    // 3. Multi-directory duplicate pairs fail closed unless rawRefHint disambiguates safely.
+    {
+        const ExternalImageMatchResult noHint = pp::resolveExternalImagesForStex(
+            corpus, "shared_a.stx", true, true);
+        require(noHint.status == ExternalImageMatchStatus::AmbiguousRgb && !noHint.bound(),
+                "multi-directory *_a pairs without rawRefHint must fail closed as AmbiguousRgb");
+
+        const ExternalImageMatchResult unsafeHint = pp::resolveExternalImagesForStex(
+            corpus, "shared_a.stx", true, true, "../dir2/shared_a.stx");
+        require(unsafeHint.status == ExternalImageMatchStatus::AmbiguousRgb && !unsafeHint.bound(),
+                "unsafe rawRefHint must not disambiguate multi-directory *_a pairs");
+
+        const ExternalImageMatchResult okHint = pp::resolveExternalImagesForStex(
+            corpus, "shared_a.stx", true, true, "dir2\\shared_a.stx");
+        require(okHint.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "valid directory rawRefHint must disambiguate multi-directory *_a pairs");
+        require(okHint.rgbRelativePath == "Home/models/dir2/shared.jpg" &&
+                    okHint.alphaRelativePath == "Home/models/dir2/shared_a.jpg",
+                "disambiguated multi-directory *_a pair bound wrong directory");
+    }
+
+    // 4. Conflicting interpretations (conflict + conflict_a vs conflict_a + conflict_a_alpha).
+    {
+        const ExternalImageMatchResult noHint = pp::resolveExternalImagesForStex(
+            corpus, "conflict_a.stx", true, true);
+        require(noHint.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion &&
+                    !noHint.bound() && noHint.rgbImageId == 0u && noHint.alphaImageId == 0u,
+                "conflicting base+_a vs _a+_a_alpha without hint must fail closed");
+
+        for (std::string_view badHint : {
+                 std::string_view("conflict.jpg"),
+                 std::string_view("other_a.jpg"),
+                 std::string_view("../conflict_a.jpg"),
+                 std::string_view("C:conflict_a.jpg"),
+             }) {
+            const ExternalImageMatchResult badRes = pp::resolveExternalImagesForStex(
+                corpus, "conflict_a.stx", true, true, {}, badHint);
+            require(badRes.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion,
+                    "non-matching or unsafe hint must not resolve conflict_a.stx");
+        }
+
+        const ExternalImageMatchResult directRes = pp::resolveExternalImagesForStex(
+            corpus, "conflict_a.stx", true, true, {}, "conflict_a_alpha.jpg");
+        require(directRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "conflict_a_alpha.jpg hint must select direct RGB+alpha interpretation");
+        require(directRes.rgbRelativePath == "Home/models/conflict/conflict_a.jpg" &&
+                    directRes.alphaRelativePath == "Home/models/conflict/conflict_a_alpha.jpg",
+                "conflict direct interpretation bound wrong paths");
+
+        const ExternalImageMatchResult shortRes = pp::resolveExternalImagesForStex(
+            corpus, "conflict_a.stx", true, true, {}, "C:\\art\\conflict_a.tga");
+        require(shortRes.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "conflict_a.tga hint must select base RGB + _a alpha interpretation");
+        require(shortRes.rgbRelativePath == "Home/models/conflict/conflict.jpg" &&
+                    shortRes.alphaRelativePath == "Home/models/conflict/conflict_a.jpg",
+                "conflict short-_a interpretation bound wrong paths");
+    }
+
+    // 5. Non-conflicting own_a.jpg + own_a_alpha.jpg binds cleanly without own.jpg.
+    {
+        const ExternalImageMatchResult res = pp::resolveExternalImagesForStex(
+            corpus, "own_a.stx", true, true);
+        require(res.status == ExternalImageMatchStatus::BoundRgbAndAlpha,
+                "own_a.stx with own_a_alpha.jpg and no own.jpg must bind directly");
+        require(res.rgbRelativePath == "Home/models/own/own_a.jpg" &&
+                    res.alphaRelativePath == "Home/models/own/own_a_alpha.jpg",
+                "own_a.stx bound wrong paths");
+    }
+
+    // 6. Duplicate <base>_a.jpg/.jpeg for base <base>.stx fails closed unless exact hint given.
+    {
+        const ExternalImageMatchResult noHint = pp::resolveExternalImagesForStex(
+            corpus, "wings_dup.stx", true, true);
+        require(noHint.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion,
+                "wings_dup.stx with _a.jpg + _a.jpeg without hint must be AmbiguousAlphaCompanion");
+
+        const ExternalImageMatchResult stemHintOpt = pp::resolveExternalImagesForStex(
+            corpus, "wings_dup.stx", true, false, {}, "wings_dup_a.tga");
+        require(stemHintOpt.status == ExternalImageMatchStatus::AmbiguousAlphaCompanion,
+                "ambiguous stem hint for _a.jpg/.jpeg must fail closed even when alpha optional");
+
+        const ExternalImageMatchResult exactHint = pp::resolveExternalImagesForStex(
+            corpus, "wings_dup.stx", true, true, {}, "wings_dup_a.jpeg");
+        require(exactHint.status == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    exactHint.rgbRelativePath == "Home/models/wings/wings_dup.jpg" &&
+                    exactHint.alphaRelativePath == "Home/models/wings/wings_dup_a.jpeg",
+                "exact hint must disambiguate wings_dup_a.jpeg");
+    }
+}
+
+void testPlacedModelsEndToEndDinosaurShortAlpha() {
+    TempDirGuard tmp("placed_models_dino_a");
+    const fs::path modelsDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "stx";
+    const fs::path jpgRoot = tmp.path() / "jpg";
+
+    struct DinoPairSpec {
+        const char* baseName;
+        const char* opaqueStxFile;
+        const char* alphaStxFile;
+    };
+    const std::array<DinoPairSpec, 6> pairs = {{
+        {"gas_f_shell", "0104-gas_f_shell.stx", "0105-gas_f_shell_a.stx"},
+        {"gas_m_shell", "0109-gas_m_shell.stx", "0110-gas_m_shell_a.stx"},
+        {"sty_m", "0137-sty_m.stx", "0138-sty_m_a.stx"},
+        {"sty_f", "0134-sty_f.stx", "0135-sty_f_a.stx"},
+        {"igu_m", "0115-igu_m.stx", "0116-igu_m_a.stx"},
+        {"igu_f", "0112-igu_f.stx", "0113-igu_f_a.stx"},
+    }};
+
+    std::vector<PlacedModelSpec> placements;
+    float xPos = 0.f;
+    for (const DinoPairSpec& pair : pairs) {
+        const std::string base(pair.baseName);
+        const std::string alphaBase = base + "_a";
+
+        writeBinaryFile(modelsDir / (base + ".ssm"),
+                        makeMinimalSsmBytes("file;" + base + ".stx"));
+        writeBinaryFile(modelsDir / (alphaBase + ".ssm"),
+                        makeMinimalSsmBytes("file;" + alphaBase + ".stx"));
+
+        writeBinaryFile(
+            stxDir / pair.opaqueStxFile,
+            makeSyntheticStex4x4Bytes(
+                "888",
+                {{"TXT-RSZWrite", "Yes"}, {"TXT-RSZTest", "Yes"}},
+                {{"Externalized", "Yes"}, {"ExternRGBMIP-0", base + ".jpg"}}));
+        writeBinaryFile(
+            stxDir / pair.alphaStxFile,
+            makeSyntheticStex4x4Bytes(
+                "8888",
+                {
+                    {"TXT-SortType", "Alpha"},
+                    {"TXT-RSAlphaBlend", "Yes"},
+                    {"TXT-RSZWrite", "No"},
+                    {"TXT-RSCull", "None"},
+                },
+                {
+                    {"Externalized", "Yes"},
+                    {"ExternRGBMIP-0", base + ".jpg"},
+                    {"ExternAlphaMIP-0", alphaBase + ".jpg"},
+                },
+                0u));
+
+        writeStubJpeg(jpgRoot / "Home/models/animals" / (base + ".jpg"));
+        writeStubJpeg(jpgRoot / "Home/models/animals" / (alphaBase + ".jpg"));
+
+        placements.push_back(PlacedModelSpec{base + ".ssm", {}, "dinosaur", xPos, 0.f, 0.f, 0.f, 1.f});
+        xPos += 5.f;
+        placements.push_back(PlacedModelSpec{alphaBase + ".ssm", {}, "dinosaur", xPos, 0.f, 0.f, 0.f, 1.f});
+        xPos += 5.f;
+    }
+
+    const SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelsDir);
+    const StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+    const ExternalImageCorpus extCorpus = pp::scanExternalImageFolder(jpgRoot);
+
+    PlacedModelAssemblyOptions opts{};
+    opts.groupVisibility = ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.externalImages = &extCorpus;
+
+    const PlacedModelScene scene = pp::assemblePlacedModels(placements, modelCorpus, stxCorpus, opts);
+    require(scene.stats.assembledPlacements == 12u, "all 12 synthetic dino placements must assemble");
+    require(scene.stats.externalizedStubTextureRequests == 12u,
+            "expected 12 externalized dino stub requests");
+    require(scene.stats.externalImageBoundRgbOnlyRequests == 6u,
+            "expected 6 opaque dino RGB-only bindings");
+    require(scene.stats.externalImageBoundRgbAndAlphaRequests == 6u,
+            "expected all 6 dino *_a.stx stubs to bind RGB + alpha");
+    require(scene.stats.externalImageMissingAlphaRequests == 0u,
+            "expected 0 MissingAlphaCompanion for dino *_a.stx stubs");
+    require(scene.stats.externalImageMissingRgbRequests == 0u &&
+                scene.stats.externalImageAmbiguousRgbRequests == 0u &&
+                scene.stats.externalImageAmbiguousAlphaRequests == 0u,
+            "expected zero missing/ambiguous external matches for Mission 11 dino pairs");
+
+    for (const DinoPairSpec& pair : pairs) {
+        const std::string base(pair.baseName);
+        const std::string alphaBase = base + "_a";
+
+        const ModelTextureRequest* opaqueReq = findRequestByLabel(scene, base + ".stx");
+        require(opaqueReq != nullptr, "missing opaque dino texture request");
+        require(opaqueReq->externalMatchStatus == ExternalImageMatchStatus::BoundRgbOnly &&
+                    opaqueReq->hasExternalImage && !opaqueReq->hasExternalAlpha,
+                "opaque dino request must be BoundRgbOnly");
+        require(opaqueReq->externalRgbRelativePath == ("Home/models/animals/" + base + ".jpg"),
+                "opaque dino RGB path mismatch");
+
+        const ModelTextureRequest* alphaReq = findRequestByLabel(scene, alphaBase + ".stx");
+        require(alphaReq != nullptr, "missing alpha dino texture request");
+        require(alphaReq->externalMatchStatus == ExternalImageMatchStatus::BoundRgbAndAlpha &&
+                    alphaReq->hasExternalImage && alphaReq->hasExternalAlpha,
+                "dino *_a.stx request must be BoundRgbAndAlpha");
+        require(alphaReq->externalRgbRelativePath == ("Home/models/animals/" + base + ".jpg"),
+                "dino *_a.stx RGB must bind same-dir <base>.jpg");
+        require(alphaReq->externalAlphaRelativePath == ("Home/models/animals/" + alphaBase + ".jpg"),
+                "dino *_a.stx alpha must bind same-dir <base>_a.jpg");
+        require(alphaReq->externalRgbImageId != 0u &&
+                    alphaReq->externalAlphaImageId != 0u &&
+                    alphaReq->externalRgbImageId != alphaReq->externalAlphaImageId,
+                "dino *_a.stx must bind distinct RGB and alpha image IDs");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -913,7 +1397,10 @@ int main() {
         testRgbAmbiguityAndSuffixBoundaryHints();
         testPlacedModelsEndToEndMaskAndEggsAndAmbiguity();
         testCpuRgbaBleedAndMipGenSanity();
-        std::cout << "external_images_synthetic: 7/7 passed\n";
+        testDinosaurShortAlphaSuffixResolutionAndSafety();
+        testDinosaurShortAlphaAmbiguityFailClosed();
+        testPlacedModelsEndToEndDinosaurShortAlpha();
+        std::cout << "external_images_synthetic: 10/10 passed\n";
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << "external_images_synthetic failed: " << ex.what() << "\n";
