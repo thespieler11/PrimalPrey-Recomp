@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <limits>
 
 namespace pp {
 
@@ -115,13 +116,19 @@ inline double clampDtD(double dtSeconds, double maxDtSeconds) noexcept {
     return normalizeZero(clampDouble(dt, 0.0, cap));
 }
 
+inline bool isNarrowableToFloat(double value) noexcept {
+    constexpr double kMaxFloatD = static_cast<double>((std::numeric_limits<float>::max)());
+    return std::isfinite(value) && std::abs(value) <= kMaxFloatD;
+}
+
 inline float safeNarrowFloat(double nextValue, double fallbackValue) noexcept {
-    const float narrowed = static_cast<float>(nextValue);
-    if (std::isfinite(narrowed)) {
-        return narrowed == 0.0f ? 0.0f : narrowed;
+    if (isNarrowableToFloat(nextValue)) {
+        return normalizeZeroF(static_cast<float>(nextValue));
     }
-    const float fallback = static_cast<float>(fallbackValue);
-    return std::isfinite(fallback) ? (fallback == 0.0f ? 0.0f : fallback) : 0.0f;
+    if (isNarrowableToFloat(fallbackValue)) {
+        return normalizeZeroF(static_cast<float>(fallbackValue));
+    }
+    return 0.0f;
 }
 
 struct FlyBasisD {
@@ -222,21 +229,25 @@ inline void stepFlyWithConfig(FlyPose& pose,
     const double x = detail::sanitizeFinite(static_cast<double>(pose.x));
     const double y = detail::sanitizeFinite(static_cast<double>(pose.y));
     const double z = detail::sanitizeFinite(static_cast<double>(pose.z));
-    const double startYaw = detail::sanitizeFinite(static_cast<double>(pose.yaw));
-    const double startPitch = detail::sanitizeFinite(static_cast<double>(pose.pitch));
+    const double startYaw = detail::wrapYawD(static_cast<double>(pose.yaw));
+    const double startPitch = detail::clampPitchD(static_cast<double>(pose.pitch), maxPitch);
 
     const double mouseX = detail::sanitizeFinite(static_cast<double>(input.mouseX));
     const double mouseY = detail::sanitizeFinite(static_cast<double>(input.mouseY));
 
     // Mouse look deltas are already per-frame displacements (frame-rate independent).
-    const double yaw = detail::wrapYawD(startYaw + mouseX * mouseSens);
+    // Wrap startYaw and yawDelta separately so huge finite angles cannot absorb small deltas.
+    const double yawDelta = detail::wrapYawD(mouseX * mouseSens);
+    const double yaw = detail::wrapYawD(startYaw + yawDelta);
     const double pitch = detail::clampPitchD(startPitch - mouseY * mouseSens, maxPitch);
 
     pose.yaw = detail::normalizeZeroF(static_cast<float>(yaw));
     pose.pitch = detail::normalizeZeroF(static_cast<float>(pitch));
 
     const double dt = detail::clampDtD(static_cast<double>(dtSeconds), maxDt);
-    if (dt == 0.0 || baseSpeed == 0.0) {
+    const double speed = input.fast ? (baseSpeed * fastMult) : baseSpeed;
+    const double distance = speed * dt;
+    if (!std::isfinite(distance) || distance <= 0.0) {
         pose.x = detail::safeNarrowFloat(x, 0.0);
         pose.y = detail::safeNarrowFloat(y, 0.0);
         pose.z = detail::safeNarrowFloat(z, 0.0);
@@ -264,12 +275,20 @@ inline void stepFlyWithConfig(FlyPose& pose,
         moveZ *= invLen;
     }
 
-    const double speed = input.fast ? (baseSpeed * fastMult) : baseSpeed;
-    const double distance = speed * dt;
-
-    pose.x = detail::safeNarrowFloat(x + moveX * distance, x);
-    pose.y = detail::safeNarrowFloat(y + moveY * distance, y);
-    pose.z = detail::safeNarrowFloat(z + moveZ * distance, z);
+    const double nextX = x + moveX * distance;
+    const double nextY = y + moveY * distance;
+    const double nextZ = z + moveZ * distance;
+    if (detail::isNarrowableToFloat(nextX) &&
+        detail::isNarrowableToFloat(nextY) &&
+        detail::isNarrowableToFloat(nextZ)) {
+        pose.x = detail::normalizeZeroF(static_cast<float>(nextX));
+        pose.y = detail::normalizeZeroF(static_cast<float>(nextY));
+        pose.z = detail::normalizeZeroF(static_cast<float>(nextZ));
+    } else {
+        pose.x = detail::safeNarrowFloat(x, 0.0);
+        pose.y = detail::safeNarrowFloat(y, 0.0);
+        pose.z = detail::safeNarrowFloat(z, 0.0);
+    }
 }
 
 inline void stepFly(FlyPose& pose, const FlyInput& input, float dtSeconds) {

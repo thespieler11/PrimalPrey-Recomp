@@ -1035,6 +1035,265 @@ void testFlyBasisCameraParityAndHighPitch() {
     }
 }
 
+void testEdgeCasesAndLongSessionStability() {
+    const float qnan = std::numeric_limits<float>::quiet_NaN();
+    const float posInf = std::numeric_limits<float>::infinity();
+    const float negInf = -posInf;
+    const float fltMax = (std::numeric_limits<float>::max)();
+    const float fltDenorm = std::numeric_limits<float>::denorm_min();
+
+    // Regression: partial-axis translation overflow rolls back all three coordinates atomically
+    // instead of shearing sideways onto non-overflowing axes.
+    {
+        pp::FlyConfig hugeCfg{};
+        hugeCfg.moveSpeed = 1.0e38f;
+        hugeCfg.fastMultiplier = 100.0f;
+
+        pp::FlyPose p{12.5f, -7.25f, 3.5f, 0.01f, 0.01f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        in.fast = true;
+        pp::stepFlyWithConfig(p, in, 0.1f, hugeCfg);
+        requireFinitePose(p);
+        PP_REQUIRE_NEAR(p.x, 12.5, 1e-6);
+        PP_REQUIRE_NEAR(p.y, -7.25, 1e-6);
+        PP_REQUIRE_NEAR(p.z, 3.5, 1e-6);
+    }
+    {
+        pp::FlyConfig edgeCfg{};
+        edgeCfg.moveSpeed = 1.0e38f;
+
+        pp::FlyPose p{fltMax, 0.0f, 0.0f, 0.0f, 0.0f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        in.right = 1.0f;
+        pp::stepFlyWithConfig(p, in, 0.1f, edgeCfg);
+        requireFinitePose(p);
+        PP_REQUIRE(p.x == fltMax);
+        PP_REQUIRE(p.y == 0.0f && !std::signbit(p.y));
+        PP_REQUIRE(p.z == 0.0f && !std::signbit(p.z));
+    }
+
+    // Moving parallel to a FLT_MAX coordinate boundary without overflowing still translates cleanly.
+    {
+        pp::FlyPose p{fltMax, 0.0f, 0.0f, 0.0f, 0.0f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        pp::stepFly(p, in, 0.05f);
+        requireFinitePose(p);
+        PP_REQUIRE(p.x == fltMax);
+        PP_REQUIRE(p.y == 0.0f && !std::signbit(p.y));
+        PP_REQUIRE_NEAR(p.z, static_cast<double>(pp::kDefaultFlyMoveSpeed) * 0.05, 1e-5);
+    }
+
+    // Regression: huge finite pre-existing pose.yaw wraps before adding mouseX so normal deltas
+    // are not absorbed by floating-point precision loss.
+    {
+        pp::FlyPose pIdle{0.0f, 0.0f, 0.0f, 1.0e20f, 0.0f};
+        pp::stepFly(pIdle, pp::FlyInput{}, 0.016f);
+
+        pp::FlyPose pTurn{0.0f, 0.0f, 0.0f, 1.0e20f, 0.0f};
+        pp::FlyInput turnIn{};
+        turnIn.mouseX = 100.0f;
+        pp::stepFly(pTurn, turnIn, 0.016f);
+
+        requireFinitePose(pIdle);
+        requireFinitePose(pTurn);
+        PP_REQUIRE(std::abs(pTurn.yaw) <= static_cast<float>(kPi) + 1e-5f);
+        const double expectedDelta = 100.0 * static_cast<double>(pp::kDefaultFlyMouseSensitivity);
+        const double actualDelta = pp::detail::wrapYawD(
+            static_cast<double>(pTurn.yaw) - static_cast<double>(pIdle.yaw));
+        PP_REQUIRE_NEAR(actualDelta, expectedDelta, 1e-5);
+    }
+
+    // Regression: pre-existing out-of-range pose.pitch clamps before applying mouseY so reverse
+    // mouse input responds immediately without windup lag.
+    for (float highPitch : {10.0f, 1.0e30f}) {
+        pp::FlyPose p{0.0f, 0.0f, 0.0f, 0.0f, highPitch};
+        pp::FlyInput lookDown{};
+        lookDown.mouseY = 100.0f;
+        pp::stepFly(p, lookDown, 0.016f);
+        requireFinitePose(p);
+        PP_REQUIRE_NEAR(
+            p.pitch,
+            static_cast<double>(pp::kDefaultFlyMaxPitchRadians) -
+                100.0 * static_cast<double>(pp::kDefaultFlyMouseSensitivity),
+            1e-5);
+    }
+    for (float lowPitch : {-10.0f, -1.0e30f}) {
+        pp::FlyPose p{0.0f, 0.0f, 0.0f, 0.0f, lowPitch};
+        pp::FlyInput lookUp{};
+        lookUp.mouseY = -100.0f;
+        pp::stepFly(p, lookUp, 0.016f);
+        requireFinitePose(p);
+        PP_REQUIRE_NEAR(
+            p.pitch,
+            -static_cast<double>(pp::kDefaultFlyMaxPitchRadians) +
+                100.0 * static_cast<double>(pp::kDefaultFlyMouseSensitivity),
+            1e-5);
+    }
+
+    // Extreme finite mouse deltas and sensitivity stay finite, bounded, and camera-valid.
+    {
+        pp::FlyConfig extremeLookCfg{};
+        extremeLookCfg.mouseSensitivity = fltMax;
+        for (float mx : {fltMax, -fltMax}) {
+            for (float my : {fltMax, -fltMax}) {
+                pp::FlyPose p{1.0f, 2.0f, 3.0f, 0.25f, -0.25f};
+                pp::FlyInput in{};
+                in.mouseX = mx;
+                in.mouseY = my;
+                pp::stepFlyWithConfig(p, in, 0.016f, extremeLookCfg);
+                requireFinitePose(p);
+                PP_REQUIRE(std::abs(p.yaw) <= static_cast<float>(kPi) + 1e-5f);
+                PP_REQUIRE(std::abs(p.pitch) <= pp::kDefaultFlyMaxPitchRadians + 1e-6f);
+
+                const pp::FlyBasis fb = pp::flyBasis(p);
+                pp::CameraPose camPose{};
+                camPose.eye = pp::Point{p.x, p.y, p.z};
+                camPose.lookDirection = pp::Point{fb.forward.x, fb.forward.y, fb.forward.z};
+                camPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                camPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+                const pp::CameraBasis cb = pp::computeCameraBasis(camPose);
+                PP_REQUIRE_NEAR(fb.forward.x, cb.forward.x, 1e-5);
+                PP_REQUIRE_NEAR(fb.forward.y, cb.forward.y, 1e-5);
+                PP_REQUIRE_NEAR(fb.forward.z, cb.forward.z, 1e-5);
+            }
+        }
+    }
+
+    // Extreme finite movement axes normalize cleanly to unit speed without overflow.
+    {
+        pp::FlyPose p{};
+        pp::FlyInput in{};
+        in.forward = fltMax;
+        in.right = -fltMax;
+        in.up = fltMax;
+        pp::stepFly(p, in, 0.05f);
+        requireFinitePose(p);
+        const double expectedDist = static_cast<double>(pp::kDefaultFlyMoveSpeed) * 0.05;
+        PP_REQUIRE_NEAR(len3(Vec3d{p.x, p.y, p.z}), expectedDist, 1e-5);
+    }
+
+    // Subnormal positive/negative dt and non-finite/non-positive config fields stay finite and safe.
+    {
+        pp::FlyPose pNeg{2.0f, 3.0f, 4.0f, 0.0f, 0.0f};
+        pp::FlyInput in{};
+        in.forward = 1.0f;
+        pp::stepFly(pNeg, in, -fltDenorm);
+        requireFinitePose(pNeg);
+        PP_REQUIRE_NEAR(pNeg.z, 4.0, 1e-6);
+
+        pp::FlyPose pPos{0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        pp::stepFly(pPos, in, fltDenorm);
+        requireFinitePose(pPos);
+        PP_REQUIRE(pPos.z >= 0.0f);
+
+        for (float badMult : {0.0f, -2.0f, qnan, posInf, negInf}) {
+            pp::FlyConfig cfg{};
+            cfg.fastMultiplier = badMult;
+            pp::FlyPose p{1.0f, 2.0f, 3.0f, 0.0f, 0.0f};
+            pp::FlyInput fastIn{};
+            fastIn.forward = 1.0f;
+            fastIn.fast = true;
+            pp::stepFlyWithConfig(p, fastIn, 0.05f, cfg);
+            requireFinitePose(p);
+            PP_REQUIRE_NEAR(p.x, 1.0, 1e-6);
+            PP_REQUIRE_NEAR(p.y, 2.0, 1e-6);
+            PP_REQUIRE_NEAR(p.z, 3.0, 1e-6);
+        }
+
+        for (float badVal : {qnan, posInf, negInf}) {
+            pp::FlyConfig cfg{};
+            cfg.moveSpeed = badVal;
+            cfg.mouseSensitivity = badVal;
+            cfg.maxDtSeconds = badVal;
+            pp::FlyPose p{5.0f, -6.0f, 7.0f, 0.3f, -0.2f};
+            pp::FlyInput moveLook{1.0f, 1.0f, 1.0f, 50.0f, -50.0f, true};
+            pp::stepFlyWithConfig(p, moveLook, 0.05f, cfg);
+            requireFinitePose(p);
+            PP_REQUIRE_NEAR(p.x, 5.0, 1e-6);
+            PP_REQUIRE_NEAR(p.y, -6.0, 1e-6);
+            PP_REQUIRE_NEAR(p.z, 7.0, 1e-6);
+            PP_REQUIRE_NEAR(p.yaw, 0.3, 1e-6);
+            PP_REQUIRE_NEAR(p.pitch, -0.2, 1e-6);
+        }
+    }
+
+    // Long-session stress (20,000 frames): continuous multi-hundred-revolution yaw spinning,
+    // repeated pitch saturation & reversal, irregular/bad dt spikes, and sporadic bad inputs
+    // must keep pose finite, angles bounded, and basis orthonormal & camera-valid throughout.
+    {
+        pp::FlyPose pose{0.0f, 1.5f, -3.0f, 0.0f, 0.0f};
+        for (int frame = 0; frame < 20000; ++frame) {
+            pp::FlyInput in{};
+            in.forward = (frame % 3 == 0) ? 1.0f : ((frame % 3 == 1) ? -0.5f : 0.0f);
+            in.right = (frame % 5 == 0) ? 1.0f : ((frame % 5 == 2) ? -1.0f : 0.0f);
+            in.up = (frame % 7 == 0) ? 0.5f : ((frame % 7 == 4) ? -0.5f : 0.0f);
+            in.mouseX = (frame < 10000) ? 73.0f : -89.0f;
+            in.mouseY = ((frame / 250) % 2 == 0) ? -12.0f : 12.0f;
+            in.fast = (frame % 4 == 0);
+
+            float dt = 1.0f / 60.0f;
+            if (frame % 97 == 0) {
+                dt = 5.0f; // stall spike -> clamped to maxDt
+            } else if (frame % 101 == 0) {
+                dt = -0.05f; // negative dt -> clamped to 0
+            } else if (frame % 103 == 0) {
+                dt = qnan;
+            } else if (frame % 107 == 0) {
+                dt = posInf;
+            } else if (frame % 109 == 0) {
+                dt = negInf;
+            } else if (frame % 113 == 0) {
+                dt = 0.0f;
+            }
+
+            if (frame % 131 == 0) {
+                in.mouseX = qnan;
+                in.mouseY = posInf;
+            } else if (frame % 137 == 0) {
+                in.mouseX = 1.0e20f;
+                in.mouseY = -1.0e20f;
+            } else if (frame % 139 == 0) {
+                in.forward = qnan;
+                in.right = negInf;
+                in.up = fltMax;
+            }
+
+            pp::stepFly(pose, in, dt);
+
+            if ((frame % 1000 == 0) || frame == 19999) {
+                requireFinitePose(pose);
+                PP_REQUIRE(std::abs(pose.yaw) <= static_cast<float>(kPi) + 1e-5f);
+                PP_REQUIRE(std::abs(pose.pitch) <= pp::kDefaultFlyMaxPitchRadians + 1e-6f);
+
+                const pp::FlyBasis fb = pp::flyBasis(pose);
+                const Vec3d r = toVec3d(fb.right);
+                const Vec3d u = toVec3d(fb.up);
+                const Vec3d f = toVec3d(fb.forward);
+                PP_REQUIRE_NEAR(len3(r), 1.0, 1e-5);
+                PP_REQUIRE_NEAR(len3(u), 1.0, 1e-5);
+                PP_REQUIRE_NEAR(len3(f), 1.0, 1e-5);
+                PP_REQUIRE_NEAR(dot3(r, u), 0.0, 1e-5);
+                PP_REQUIRE_NEAR(dot3(r, f), 0.0, 1e-5);
+                PP_REQUIRE_NEAR(dot3(u, f), 0.0, 1e-5);
+                PP_REQUIRE_NEAR(dot3(cross3(r, u), f), 1.0, 1e-5);
+
+                pp::CameraPose camPose{};
+                camPose.eye = pp::Point{pose.x, pose.y, pose.z};
+                camPose.lookDirection = pp::Point{fb.forward.x, fb.forward.y, fb.forward.z};
+                camPose.up = pp::Point{0.0f, 1.0f, 0.0f};
+                camPose.convention = pp::CameraConvention::D3DLeftHandedZeroToOne;
+                const pp::CameraBasis cb = pp::computeCameraBasis(camPose);
+                PP_REQUIRE_NEAR(fb.forward.x, cb.forward.x, 1e-5);
+                PP_REQUIRE_NEAR(fb.forward.y, cb.forward.y, 1e-5);
+                PP_REQUIRE_NEAR(fb.forward.z, cb.forward.z, 1e-5);
+            }
+        }
+    }
+}
+
 #if defined(_WIN32)
 void testFlyWindowInputAndFocusPolicies() {
     using pp::detail::FlyEscAction;
@@ -1300,6 +1559,7 @@ int main() {
         testCustomConfig();
         testScalarHelpersAndCanonicalization();
         testFlyBasisCameraParityAndHighPitch();
+        testEdgeCasesAndLongSessionStability();
 #if defined(_WIN32)
         testFlyWindowInputAndFocusPolicies();
 #endif

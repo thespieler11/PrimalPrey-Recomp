@@ -1,5 +1,15 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-17 Free-Fly Camera Math & Angle Regression Fixes (`fog2139` / `2350`–`2351`): Build (`2350`), CTest (`2351`, 63/63 incl. `#62 free_fly_synthetic`, `25/25` WARP), `Still2139` (`21391`–`21394`) vs `fog2138` Gated Verification (DIAGNOSTIC ONLY; NO GAME/VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; usage `93%`)
+- **Verified by Codex (Guarded `verify-1215`, `x64 Release`):**
+  - **Scope:** Free-fly camera math overflow and angle regression fixes in `Native/core/free_fly.hpp` and `Native/tests/free_fly_tests.cpp`.
+  - **Gated build & test:** `Run.ps1 -Arch x64 -Action build -Num 2350`, then `Run.ps1 -Arch x64 -Action test -Num 2351` (`-E installed_assets`): `63/63` passed (incl. `#62 free_fly_synthetic`, `25/25` WARP).
+  - **Still regression parity (`Still2139.ps1`):** Runs `21391`–`21394` (`matched` 13/24 then `edge` 13/24) all exited `0` and matched `fog2138` byte-for-byte.
+  - **Prior baseline continuity:** Same commands on `2348`/`2349` (`63/63`) and `Still2138` runs `21381`–`21384` (byte-identical to `fog2137`).
+- **Diagnostic Capture Inspection (`fog2139-terrain13-matched.png` & `fog2139-terrain24-matched.png`):**
+  - `fog2139-terrain13-matched.png` (cyan sky/fog, pond, conifer trunks/ferns, wading dinos near left-center bank) and `fog2139-terrain24-matched.png` (warm ochre sky/fog, cracked-earth bank, pond, conifer trunks/ferns, distant hills/palm silhouette) show clean shoreline/water framing with no obvious render corruption (diagnostic only; not a retail game parity claim).
+- **Status & Next:** Guarded; diagnostic only; no interactive launch; no game parity claim; usage `93%`. **Next:** verify focus handling.
+
 ## 2026-12-17 Water Terrain-Depth Snapshot Ordering & Dino Audits (`record2137`): Build (`2346`), CTest (`2347`, 63/63, `25/25` WARP), `fog2137` (`21371`–`21374`) vs `fog2136` (`21361`–`21364`), `ground2137.md` & `visibility2137.md` Gated Verification (DIAGNOSTIC ONLY; NO VISUAL PARITY CLAIM; NO INTERACTIVE LAUNCH; usage `93%`)
 - **Verified — Water Terrain-Depth Snapshot Pass Order, Build (`2346`) & CTest (`2347`, 63/63) (`verify-1215`, `NOT_GAMING ACQUIRED`, `Exit=0`, empty `.err`, `RELEASED`, excl. `installed_assets`):**
   - **Code covered:** `Native/renderer/zone_capture.cpp` (`:12021-12028` `--fly` and `:12282-12308` offscreen capture) moved `waterDepthSnapshotTex` `CopyResource` from `depthTex` to **before** `OpaqueAndAlphaTest` placed models (immediately after opaque terrain + terrain overlays), honoring `D3D11Renderer::submitWaterBatch`'s opaque-terrain depth SRV contract so wading/submerged models are not treated as shoreline banks by `evaluateWaterShorelineAlpha` (`1.90 px` shore fade). `Native/tests/boundary_render_tests.cpp` added `#25 testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp` (fixed terrain-only snapshot vs non-vacuous buggy post-model snapshot control + `ProductionD3D11Submitter` under `EnforceMandatoryClamp`, covering opaque/submerged waterline occlusion `1 px` below waterline and subsequent `AlphaBlendOnly` water-depth occlusion).
