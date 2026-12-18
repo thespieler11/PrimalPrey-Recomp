@@ -467,4 +467,38 @@ void SoftwareAudioMixer::mixInt16(std::size_t frames,
     }
 }
 
+CuePlayResult playCueAt(IAudioBackend& backend,
+                        const AudioBank& bank,
+                        AudioCueTable& cues,
+                        std::string_view cueId,
+                        const ListenerState& listener,
+                        const SpatialSoundParams& params) {
+    CuePlayResult result{};
+    auto stemOpt = cues.nextVariant(cueId);
+    if (!stemOpt) return result;
+    const AudioClip* clip = bank.findClip(*stemOpt);
+    if (!clip) return result;
+    result.stem = clip->stem;
+    result.gains = computeSpatialGains(listener, params);
+    backend.setListener(listener);
+    result.handle = backend.play(*clip, params);
+    return result;
+}
+
+CuePlayResult playCategoryAt(IAudioBackend& backend,
+                             const AudioBank& bank,
+                             AudioCueCategory category,
+                             std::size_t variantIndex,
+                             const ListenerState& listener,
+                             const SpatialSoundParams& params) {
+    CuePlayResult result{};
+    const AudioClip* clip = bank.pickVariant(category, variantIndex);
+    if (!clip) return result;
+    result.stem = clip->stem;
+    result.gains = computeSpatialGains(listener, params);
+    backend.setListener(listener);
+    result.handle = backend.play(*clip, params);
+    return result;
+}
+
 } // namespace pp::audio

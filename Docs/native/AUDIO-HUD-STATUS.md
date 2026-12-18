@@ -84,7 +84,28 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 - Full CTest `2022` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `19.55 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
 - Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
 
+## Implemented (Turn 4)
+
+### 1. Audio (`Native/audio/audio_mixer.hpp`, `Native/audio/audio_mixer.cpp`)
+- **Live-Playback Cue Integration Helpers (`CuePlayResult`, `playCueAt`, `playCategoryAt`)**:
+  - `playCueAt(backend, bank, cues, cueId, listener, params)` resolves the next deterministic round-robin WAV variant from `AudioCueTable`, looks up the decoded `AudioClip` in `AudioBank`, computes spatial attenuation/panning gains via `computeSpatialGains`, updates the backend listener, and starts playback on any `IAudioBackend`.
+  - `playCategoryAt(backend, bank, category, variantIndex, listener, params)` plays a deterministic category variant directly from `AudioBank`.
+  - Returns `{VoiceHandle handle, std::string stem, SpatialGainResult gains}` with `ok()` helper.
+
+### 2. Build / WASAPI Verification (`Native/CMakeLists.txt`)
+- Added `option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend" OFF)`. When enabled on Windows, `PreyAudioHudTests` compiles with `PP_AUDIO_ENABLE_WASAPI=1` and links `ole32 uuid`.
+- Added `PreyAudioWasapiCheck` static library target on Windows (`BUILD_TESTING=ON`) that always compiles `audio/audio_mixer.cpp` and `audio/wasapi_backend.cpp` with `PP_AUDIO_ENABLE_WASAPI=1` under MSVC so the live COM/event-driven render pump is verified on every build without changing the headless CTest default.
+
+### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
+- Added synthetic checks for `playCueAt` (distinct round-robin variants, listener spatial gains, missing cue handling, active voice count, hard-right panned `mixFloat` output) and `playCategoryAt` (deterministic category variant selection).
+
+## Verification (Latest)
+- Build `2031` (`Run-AudioHud.ps1 -Action build -Num 2031`): built `PreyAudioWasapiCheck.lib` (`PP_AUDIO_ENABLE_WASAPI=1`) and `PreyAudioHudTests.exe` (Release x64) with 0 errors and 0 warnings (`2031-x64-build.err` empty).
+- Filtered CTest `2032` (`-Filter audio_hud`): `2/2` passed in `0.12 sec` (`audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.09s).
+- Full CTest `2033` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `19.56 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
+- Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
+
 ## Open / Next Steps
-1. Compile-test `wasapi_backend.cpp` with `-DPP_AUDIO_ENABLE_WASAPI=1` (e.g., an optional CMake option `PREY_AUDIO_ENABLE_WASAPI`) to verify the live Win32/WASAPI path builds cleanly under MSVC.
-2. Add an optional live-playback integration helper tying `AudioBank` + `AudioCueTable` + `computeSpatialGains` to `IAudioBackend` for gameplay callers (e.g., `playCueAt(cueId, pos, params)`).
+1. Add an optional link/smoke test for `WasapiAudioBackend` when `PREY_AUDIO_ENABLE_WASAPI=ON` (or when a render endpoint is present in CI/interactive runs) to verify `IsEqualGUID` / `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT` linking and graceful fallback when no device is attached.
+2. Add HUD/audio event wiring helpers (e.g., mapping `HudSnapshot` weapon fire/reload transitions to `AudioCueTable` cues) so the viewer/game loop can consume M5 Audio & HUD together cleanly.
 3. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.

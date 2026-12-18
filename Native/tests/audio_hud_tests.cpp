@@ -170,6 +170,43 @@ void testSoftwareMixer() {
     check(v0 && v1 && v2 && *v0 != *v1 && *v0 == *v2,
           "AudioCueTable cycles deterministically");
 
+    // playCueAt / playCategoryAt live-playback integration helper.
+    SoftwareAudioMixer cueMixer(44100);
+    ListenerState listener;
+    listener.position = {0.0f, 0.0f, 0.0f};
+    listener.forward = {0.0f, 0.0f, 1.0f};
+    listener.right = {1.0f, 0.0f, 0.0f};
+    listener.up = {0.0f, 1.0f, 0.0f};
+    SpatialSoundParams cueParams;
+    cueParams.position = {10.0f, 0.0f, 0.0f};
+    cueParams.minDistance = 10.0f;
+    cueParams.maxDistance = 100.0f;
+    cueParams.baseGain = 1.0f;
+    cueParams.positional = true;
+
+    cues.resetCursors();
+    CuePlayResult r0 = playCueAt(cueMixer, bank, cues, "footstep_dirt", listener, cueParams);
+    CuePlayResult r1 = playCueAt(cueMixer, bank, cues, "footstep_dirt", listener, cueParams);
+    CuePlayResult rMiss = playCueAt(cueMixer, bank, cues, "nonexistent_cue", listener, cueParams);
+    check(r0.ok() && r1.ok() && r0.stem != r1.stem,
+          "playCueAt triggers distinct round-robin variants");
+    check(near(r0.gains.pan, 1.0f) && r0.gains.rightGain > r0.gains.leftGain,
+          "playCueAt computes spatial gains relative to listener");
+    check(!rMiss.ok() && rMiss.handle == kInvalidVoice,
+          "playCueAt returns invalid handle for unknown cue");
+    check(cueMixer.activeVoiceCount() == 2,
+          "playCueAt registers active voices on backend");
+
+    std::vector<float> cueBuf;
+    cueMixer.mixFloat(8, cueBuf);
+    check(cueBuf.size() == 16 && cueBuf[1] > 0.0f && near(cueBuf[0], 0.0f, 1e-4f),
+          "playCueAt voice mixes panned hard right");
+
+    CuePlayResult rCat = playCategoryAt(
+        cueMixer, bank, AudioCueCategory::FootstepDirt, 0, listener, cueParams);
+    check(rCat.ok() && rCat.stem == r0.stem,
+          "playCategoryAt selects deterministic category variant");
+
     // NullAudioBackend sanity.
     NullAudioBackend nullBackend(22050);
     check(nullBackend.play(clip22, p) == kInvalidVoice, "NullAudioBackend returns invalid voice");

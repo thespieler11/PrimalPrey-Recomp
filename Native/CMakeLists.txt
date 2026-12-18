@@ -617,6 +617,7 @@ if(BUILD_TESTING)
 endif()
 
 # M5 portable Audio mixer/cue table and HUD layout model tests
+option(PREY_AUDIO_ENABLE_WASAPI "Enable Windows WASAPI shared-mode audio backend" OFF)
 if(BUILD_TESTING)
     add_executable(PreyAudioHudTests
         tests/audio_hud_tests.cpp
@@ -626,6 +627,10 @@ if(BUILD_TESTING)
     target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
     if(WIN32)
         target_compile_definitions(PreyAudioHudTests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+        if(PREY_AUDIO_ENABLE_WASAPI)
+            target_compile_definitions(PreyAudioHudTests PRIVATE PP_AUDIO_ENABLE_WASAPI=1)
+            target_link_libraries(PreyAudioHudTests PRIVATE ole32 uuid)
+        endif()
     endif()
     if(MSVC)
         target_compile_options(PreyAudioHudTests PRIVATE /fp:strict)
@@ -639,5 +644,17 @@ if(BUILD_TESTING)
             --sss "${PREY_SSS_ROOT}"
             --textures "${PREY_TEXTURE_ROOT}")
         set_tests_properties(audio_hud_corpus PROPERTIES TIMEOUT 60)
+    endif()
+
+    if(WIN32)
+        add_library(PreyAudioWasapiCheck STATIC
+            audio/audio_mixer.cpp
+            audio/wasapi_backend.cpp)
+        target_link_libraries(PreyAudioWasapiCheck PRIVATE PreyCore ole32 uuid)
+        target_compile_definitions(PreyAudioWasapiCheck PRIVATE
+            WIN32_LEAN_AND_MEAN NOMINMAX PP_AUDIO_ENABLE_WASAPI=1)
+        if(MSVC)
+            target_compile_options(PreyAudioWasapiCheck PRIVATE /fp:strict)
+        endif()
     endif()
 endif()

@@ -251,4 +251,32 @@ private:
     std::array<Voice, kMaxVoices> voices_{};
 };
 
+// Result of triggering a logical cue through playCueAt().
+struct CuePlayResult {
+    VoiceHandle handle = kInvalidVoice;
+    std::string stem;
+    SpatialGainResult gains{};
+
+    bool ok() const noexcept { return handle != kInvalidVoice; }
+};
+
+// Resolve the next variant stem for `cueId` from `cues`, look up the decoded
+// AudioClip in `bank`, compute spatial gains relative to `listener`, and start
+// playback on `backend`. Returns an invalid handle if the cue or clip is missing
+// or if the backend rejects playback (e.g. NullAudioBackend or voice pool full).
+CuePlayResult playCueAt(IAudioBackend& backend,
+                        const AudioBank& bank,
+                        AudioCueTable& cues,
+                        std::string_view cueId,
+                        const ListenerState& listener,
+                        const SpatialSoundParams& params);
+
+// Overload that plays a specific category variant by deterministic index.
+CuePlayResult playCategoryAt(IAudioBackend& backend,
+                             const AudioBank& bank,
+                             AudioCueCategory category,
+                             std::size_t variantIndex,
+                             const ListenerState& listener,
+                             const SpatialSoundParams& params);
+
 } // namespace pp::audio
