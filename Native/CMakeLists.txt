@@ -622,6 +622,7 @@ if(BUILD_TESTING)
     add_executable(PreyAudioHudTests
         tests/audio_hud_tests.cpp
         audio/audio_mixer.cpp
+        audio/hud_audio_bridge.cpp
         audio/wasapi_backend.cpp
         hud/hud_layout.cpp)
     target_link_libraries(PreyAudioHudTests PRIVATE PreyCore)
@@ -656,5 +657,14 @@ if(BUILD_TESTING)
         if(MSVC)
             target_compile_options(PreyAudioWasapiCheck PRIVATE /fp:strict)
         endif()
+
+        add_executable(PreyAudioWasapiSmoke tests/audio_hud_tests.cpp)
+        target_link_libraries(PreyAudioWasapiSmoke PRIVATE PreyAudioWasapiCheck PreyCore ole32 uuid)
+        target_compile_definitions(PreyAudioWasapiSmoke PRIVATE
+            WIN32_LEAN_AND_MEAN NOMINMAX PP_AUDIO_ENABLE_WASAPI=1 PP_AUDIO_WASAPI_SMOKE_ONLY=1)
+        if(MSVC)
+            target_compile_options(PreyAudioWasapiSmoke PRIVATE /fp:strict)
+        endif()
+        add_test(NAME audio_hud_wasapi_smoke COMMAND PreyAudioWasapiSmoke)
     endif()
 endif()

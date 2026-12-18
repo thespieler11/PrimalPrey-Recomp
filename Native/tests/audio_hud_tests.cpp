@@ -1,8 +1,11 @@
 #include "audio/audio_mixer.hpp"
 #include "audio/wasapi_backend.hpp"
+#if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
+#include "audio/hud_audio_bridge.hpp"
 #include "core/sound_refs.hpp"
 #include "core/sss.hpp"
 #include "hud/hud_layout.hpp"
+#endif
 
 #include <cmath>
 #include <cstdlib>
@@ -23,6 +26,8 @@ void check(bool cond, const char* msg) {
         ++gFailures;
     }
 }
+
+#if !defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
 
 bool near(float a, float b, float eps = 1e-3f) {
     return std::fabs(a - b) <= eps;
@@ -505,7 +510,163 @@ void runCorpusTests(int argc, char** argv) {
     }
 }
 
+#endif // !PP_AUDIO_WASAPI_SMOKE_ONLY
+
 } // namespace
+
+#if defined(PP_AUDIO_WASAPI_SMOKE_ONLY)
+
+void testWasapiSmoke(bool probeDevice) {
+    check(pp::audio::WasapiAudioBackend::isCompiledIn(),
+          "WASAPI backend should be compiled in for PreyAudioWasapiSmoke");
+    pp::audio::WasapiAudioBackend backend(44100);
+    check(backend.outputSampleRate() == 44100, "WASAPI smoke default sample rate");
+    check(!backend.isInitialized(), "WASAPI smoke starts uninitialized");
+    check(!backend.renderPumpActive(), "WASAPI smoke pump inactive before init");
+    check(backend.bufferFrameCount() == 0, "WASAPI smoke buffer frames zero before init");
+    check(backend.activeVoiceCount() == 0, "WASAPI smoke zero active voices");
+    check(!backend.statusMessage().empty(), "WASAPI smoke status message non-empty");
+
+    auto created = pp::audio::createAudioBackend(pp::audio::AudioBackendKind::Wasapi, 48000);
+    check(created != nullptr && created->outputSampleRate() == 48000,
+          "createAudioBackend(Wasapi) works when linked with PP_AUDIO_ENABLE_WASAPI=1");
+
+    if (probeDevice) {
+        const bool ok = backend.initialize();
+        std::cout << "WASAPI_PROBE initialized=" << (ok ? 1 : 0)
+                  << " status=" << backend.statusMessage() << "\n";
+        check(!backend.statusMessage().empty(), "WASAPI probe status populated");
+    }
+    backend.shutdown();
+    check(!backend.isInitialized(), "WASAPI smoke shutdown leaves backend uninitialized");
+}
+
+int main(int argc, char** argv) {
+    bool probeDevice = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--probe") {
+            probeDevice = true;
+        }
+    }
+    testWasapiSmoke(probeDevice);
+    if (gFailures != 0) {
+        std::cerr << "AUDIO_HUD_WASAPI_SMOKE failed=" << gFailures << "\n";
+        return 1;
+    }
+    std::cout << "AUDIO_HUD_WASAPI_SMOKE passed\n";
+    return 0;
+}
+
+#else
+
+void testHudAudioBridge() {
+    using namespace pp::audio;
+    using namespace pp::hud;
+
+    HudSnapshot snap{};
+    snap.viewerX = 10.0f;
+    snap.viewerZ = 20.0f;
+    snap.viewerYawDeg = 0.0f;
+    ListenerState north = computeListenerFromHud(snap, 1.7f);
+    check(near(north.position.x, 10.0f) && near(north.position.y, 1.7f) &&
+              near(north.position.z, 20.0f),
+          "computeListenerFromHud position");
+    check(near(north.forward.x, 0.0f) && near(north.forward.z, 1.0f),
+          "computeListenerFromHud North forward is +Z");
+    check(near(north.right.x, 1.0f) && near(north.right.z, 0.0f),
+          "computeListenerFromHud North right is +X");
+
+    snap.viewerYawDeg = 90.0f;
+    ListenerState east = computeListenerFromHud(snap);
+    check(near(east.forward.x, 1.0f) && near(east.forward.z, 0.0f),
+          "computeListenerFromHud East forward is +X");
+    check(near(east.right.x, 0.0f) && near(east.right.z, -1.0f),
+          "computeListenerFromHud East right is -Z");
+
+    snap.viewerYawDeg = 180.0f;
+    ListenerState south = computeListenerFromHud(snap);
+    check(near(south.forward.x, 0.0f) && near(south.forward.z, -1.0f),
+          "computeListenerFromHud South forward is -Z");
+    check(near(south.right.x, -1.0f) && near(south.right.z, 0.0f),
+          "computeListenerFromHud South right is -X");
+
+    AudioBank bank;
+    auto addTone = [&](const char* stem) {
+        AudioClip c;
+        c.stem = stem;
+        c.formatTag = pp::kWaveFormatPcm;
+        c.sampleRate = 44100;
+        c.pcm.assign(256, 8000);
+        bank.addClip(std::move(c));
+    };
+    addTone("ws-rifle-fire");
+    addTone("ws-rifle-reload");
+    addTone("ws-noammo");
+    addTone("footstep-dirt-1");
+    addTone("footstep-water-1");
+    addTone("ui-click");
+
+    AudioCueTable cues;
+    cues.populateDefaultsFromBank(bank);
+
+    SoftwareAudioMixer mixer(44100);
+    HudAudioDispatcher dispatcher;
+
+    // Frame 0: baseline only, no spurious weapon events.
+    snap.weapon.slotIndex = 0;
+    snap.weapon.ammoInMag = 5;
+    snap.weapon.maxMag = 5;
+    snap.weapon.reloading = false;
+    snap.callboxActive = false;
+    auto ev0 = dispatcher.diff(snap);
+    check(ev0.empty(), "HudAudioDispatcher baseline emits no spurious events");
+
+    // Frame 1: fire shot (ammo 5 -> 4).
+    snap.weapon.ammoInMag = 4;
+    auto res1 = dispatcher.dispatch(mixer, bank, cues, snap);
+    check(res1.size() == 1 && res1[0].ok() && res1[0].stem == "ws-rifle-fire",
+          "HudAudioDispatcher weapon fire plays ws-rifle-fire");
+
+    // Frame 2: switch weapon slot with lower ammo -> must NOT emit WeaponFire.
+    snap.weapon.slotIndex = 1;
+    snap.weapon.ammoInMag = 2;
+    auto ev2 = dispatcher.diff(snap);
+    check(ev2.empty(), "HudAudioDispatcher slot switch does not emit WeaponFire");
+
+    // Frame 3: start reload edge -> emits WeaponReload.
+    snap.weapon.reloading = true;
+    auto ev3 = dispatcher.diff(snap);
+    check(ev3.size() == 1 && ev3[0].category == AudioCueCategory::WeaponReload,
+          "HudAudioDispatcher reload edge emits WeaponReload");
+
+    // Frame 4: still reloading -> must NOT re-emit WeaponReload.
+    auto ev4 = dispatcher.diff(snap);
+    check(ev4.empty(), "HudAudioDispatcher holding reload does not re-emit");
+
+    // Frame 5: dry fire + water footstep + callbox edge.
+    snap.weapon.reloading = false;
+    snap.callboxActive = true;
+    HudAudioTriggers trig{};
+    trig.dryFireAttempt = true;
+    trig.footstep = true;
+    trig.footstepInWater = true;
+    auto ev5 = dispatcher.diff(snap, trig);
+    check(ev5.size() == 3, "HudAudioDispatcher emits callbox + dryFire + water footstep");
+    check(ev5[0].category == AudioCueCategory::UiClick, "HudAudioDispatcher callbox UiClick");
+    check(ev5[1].category == AudioCueCategory::WeaponNoAmmo, "HudAudioDispatcher WeaponNoAmmo");
+    check(ev5[2].category == AudioCueCategory::FootstepWater, "HudAudioDispatcher FootstepWater");
+
+    // Reset + dirt footstep fallback with empty AudioCueTable.
+    dispatcher.reset();
+    AudioCueTable emptyCues;
+    HudAudioTriggers dirt{};
+    dirt.footstep = true;
+    dirt.footstepInWater = false;
+    auto resFallback = dispatcher.dispatch(mixer, bank, emptyCues, snap, dirt);
+    check(resFallback.size() == 1 && resFallback[0].ok() &&
+              resFallback[0].stem == "footstep-dirt-1",
+          "HudAudioDispatcher falls back to playCategoryAt when cue table is empty");
+}
 
 int main(int argc, char** argv) {
     if (argc > 1) {
@@ -516,6 +677,7 @@ int main(int argc, char** argv) {
         testSoftwareMixer();
         testCrosshairBlendModes();
         testHudReticleCompassAndLayout();
+        testHudAudioBridge();
     }
     if (gFailures != 0) {
         std::cerr << "AUDIO_HUD_TESTS failed=" << gFailures << "\n";
@@ -524,3 +686,5 @@ int main(int argc, char** argv) {
     std::cout << "AUDIO_HUD_TESTS passed\n";
     return 0;
 }
+
+#endif // PP_AUDIO_WASAPI_SMOKE_ONLY

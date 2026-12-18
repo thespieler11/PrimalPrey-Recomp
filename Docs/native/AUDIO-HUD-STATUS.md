@@ -99,13 +99,32 @@ Disjoint M5 lane covering `Native/audio/*`, `Native/hud/*`, `Native/tests/audio_
 ### 3. Tests (`Native/tests/audio_hud_tests.cpp`)
 - Added synthetic checks for `playCueAt` (distinct round-robin variants, listener spatial gains, missing cue handling, active voice count, hard-right panned `mixFloat` output) and `playCategoryAt` (deterministic category variant selection).
 
+- **Note**: Earlier verification runs `2031`–`2033` are superseded by `2044`–`2046` below.
+
+## Implemented (Turn 5)
+
+### 1. HUD-to-Audio Event Bridge (`Native/audio/hud_audio_bridge.hpp`, `Native/audio/hud_audio_bridge.cpp`)
+- **`computeListenerFromHud(snapshot, eyeHeight)`**: Builds `ListenerState` from `HudSnapshot` using the same world compass convention as `hud_layout.hpp` (`+Z = North (0°)`, `+X = East (90°)`, clockwise).
+- **`HudAudioDispatcher`**: Stateful edge-detector diffing consecutive `HudSnapshot` frames plus explicit `HudAudioTriggers` (`dryFireAttempt`, `footstep`, `footstepInWater`) to emit deterministic `HudAudioEvent` items:
+  - Weapon fire (same slot, not previously reloading, `ammoInMag` decremented) → `WeaponFire`.
+  - Reload start edge (`false → true`) → `WeaponReload`.
+  - Callbox activation edge (`false → true`) → `UiClick`.
+  - Explicit `dryFireAttempt` → `WeaponNoAmmo`.
+  - Explicit `footstep` → `FootstepWater` / `FootstepDirt`.
+  - `dispatch()` resolves via `playCueAt()` and falls back cleanly to `playCategoryAt()` if a cue id is not bound in `AudioCueTable`.
+
+### 2. WASAPI Full Link/Smoke Test (`Native/CMakeLists.txt`, `Native/tests/audio_hud_tests.cpp`)
+- Added `PreyAudioWasapiSmoke` executable on Windows linked against `PreyAudioWasapiCheck` (`PP_AUDIO_ENABLE_WASAPI=1`, `ole32 uuid`), compiled from `tests/audio_hud_tests.cpp` with `PP_AUDIO_WASAPI_SMOKE_ONLY=1`.
+- Registered `audio_hud_wasapi_smoke` in CTest (runs without opening an audio device by default, catching COM/GUID link errors such as `IsEqualGUID` / `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT` on every build/test pass; supports `--probe` for manual interactive device checks).
+- Added `audio/hud_audio_bridge.cpp` to `PreyAudioHudTests` and added `testHudAudioBridge()` to `audio_hud_synthetic`.
+
 ## Verification (Latest)
-- Build `2031` (`Run-AudioHud.ps1 -Action build -Num 2031`): built `PreyAudioWasapiCheck.lib` (`PP_AUDIO_ENABLE_WASAPI=1`) and `PreyAudioHudTests.exe` (Release x64) with 0 errors and 0 warnings (`2031-x64-build.err` empty).
-- Filtered CTest `2032` (`-Filter audio_hud`): `2/2` passed in `0.12 sec` (`audio_hud_synthetic` 0.01s, `audio_hud_corpus` 0.09s).
-- Full CTest `2033` (no filter, 81 tests): `73/73` C++ tests passed (`90%` overall, `19.56 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
+- Build `2044` (`Run-AudioHud.ps1 -Action build -Num 2044`): built `PreyAudioWasapiCheck.lib`, `PreyAudioWasapiSmoke.exe` (`PP_AUDIO_ENABLE_WASAPI=1`, full `ole32 uuid` link), and `PreyAudioHudTests.exe` (Release x64) with 0 errors and 0 warnings.
+- Filtered CTest `2045` (`-Filter audio_hud`): `3/3` passed in `0.12 sec` (`audio_hud_synthetic` 0.03s, `audio_hud_wasapi_smoke` 0.02s, `audio_hud_corpus` 0.09s).
+- Full CTest `2046` (no filter, 82 tests): `74/74` C++ tests passed (`90%` overall, `20.87 sec`). The 8 failures are Python oracle scripts (`clocks_synthetic`, `clock_sites`, `rtti_coverage`, `oracle_compare`, `start_height_compare`, `motion_compare`, `tick_compare`, `world_batch_compare`) failing due to missing `capstone`/`pefile` in Python 3.12 (`ModuleNotFoundError`), unrelated to M5 Audio & HUD.
 - Note: `Run-AudioHud.ps1` reports a blank `$exit` under PowerShell 5.1 (`Exit=`) and throws `failed ` even when CMake/CTest complete cleanly; actual outputs were verified from `*-x64-test.out` logs.
 
 ## Open / Next Steps
-1. Add an optional link/smoke test for `WasapiAudioBackend` when `PREY_AUDIO_ENABLE_WASAPI=ON` (or when a render endpoint is present in CI/interactive runs) to verify `IsEqualGUID` / `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT` linking and graceful fallback when no device is attached.
-2. Add HUD/audio event wiring helpers (e.g., mapping `HudSnapshot` weapon fire/reload transitions to `AudioCueTable` cues) so the viewer/game loop can consume M5 Audio & HUD together cleanly.
-3. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
+1. Disassemble `SSound::Create3DBuffer` (`0x004C4A82`) / `SDinoSound::vtable[0]` (once added to `_local_disasm`) to replace the placeholder 3D attenuation/rolloff curve with exact `PrimalPrey.exe` parity.
+2. Add optional interactive `--probe` verification of `PreyAudioWasapiSmoke` on a host with an active render endpoint to validate real-time WASAPI event pump output.
+3. Add STX/font atlas glyph width tables and `screens.scr` exact anchor offsets once extracted to replace remaining `// PLACEHOLDER: pending PrimalPrey.exe parity` layout metrics.
