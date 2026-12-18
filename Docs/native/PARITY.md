@@ -1,5 +1,10 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 `Mission21` Hunt Floor Audit (`fog2142` / `2356`–`2357`): Build (`2356`), CTest (`2357`, 63/63 `-E installed_assets`, `25/25` WARP), `Still2142` (`21421`–`21424`) vs `fog2141` Gated Verification (DIAGNOSTIC ONLY; SELECTION POLICY UNCHANGED; NO INTERACTIVE LAUNCH; usage `93%`)
+- **Verified by Codex (Guarded `x64 Release`):** `Run.ps1 -Arch x64 -Action build -Num 2356` then `Run.ps1 -Arch x64 -Action test -Num 2357` (`-E installed_assets`): `63/63` CTest, `25/25` WARP.
+- **Hunt floor parity (`Native/tests/hunt_tests.cpp`, `hunt_corpus`):** `Mission21` (`cretaceous24.zon`, seed `305419896`, `14` points) reported `missed higher floor 0` and `max_gap 0.0000` vs exhaustive `07` search; the four `Iguanodon` spawns (`ground_y=79.1314..80.3299`, `ground_code=0x7`) lie `5.0251` to `6.2236` below water `Y=85.3550` (`surface26` `Y=83.7`). Selection policy remains unresolved and unchanged.
+- **Gated stills (`Still2142.ps1`, `21421`–`21424`):** `matched` terrain `13`/`24` and `edge` terrain `13`/`24` all exited `0` with hashes byte-identical to `fog2141` (`edges` `88.32%` vs `30.87%`). `21422-x64-still.out` and `fog2142-terrain24-matched.png` confirm `90.00%` terrain coverage, `2797` water-occluded model pixels, and `0` visible pixels across all `8` in-frustum dinosaurs (`4` `Iguanodon` + `4` `Troodon`). Diagnostics only; no interactive viewer launch.
+
 ## 2026-12-17 Placed-Model Normal Orientation by Winding/Cull Side (`fog2141` / `2354`–`2355`): Build (`2354`), CTest (`2355`, 63/63 `-E installed_assets`, `hunt_synthetic` 7 groups, `25/25` WARP), `Still2141` (`21411`–`21414`) vs `fog2140` Gated Verification (DIAGNOSTIC ONLY; NO VISUAL IMPROVEMENT OR `Mission21` FIX; NO INTERACTIVE LAUNCH; usage `93%`)
 - **Verified by Codex (Guarded `x64 Release`):**
   - Scope: `Native/renderer/placed_models.hpp` (model normal orientation by winding and cull side) and `Native/tests/hunt_tests.cpp` (synthetic coverage).

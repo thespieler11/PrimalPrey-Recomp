@@ -2425,6 +2425,328 @@ void logConciseHuntResult(const pp::HuntSpawnResult& res) {
     std::cout << oss.str();
 }
 
+struct ExhaustiveSection23SurfaceSummary {
+    bool foundAny = false;
+    double bestAnyY = 0.0;
+    unsigned bestAnyCode = 0u;
+
+    bool foundTerrain07 = false;
+    double bestTerrain07Y = 0.0;
+    unsigned bestTerrain07Code = 0u;
+
+    bool foundTerrainBit = false;
+    double bestTerrainBitY = 0.0;
+    unsigned bestTerrainBitCode = 0u;
+
+    bool foundWater43 = false;
+    double bestWater43Y = 0.0;
+
+    bool foundCode26 = false;
+    double bestCode26Y = 0.0;
+
+    bool hasGround = false;
+    double groundY = 0.0;
+    unsigned groundCode = 0u;
+    std::size_t crossingCount = 0u;
+};
+
+std::vector<ExhaustiveSection23SurfaceSummary> querySection23SurfacesExhaustive(
+    const pp::ZoneMap& map,
+    const std::vector<pp::HuntDinosaurSpawn>& spawns,
+    double ceilingY) {
+    const std::size_t pointCount = spawns.size();
+    std::vector<ExhaustiveSection23SurfaceSummary> results(pointCount);
+    if (pointCount == 0u || map.triangles.empty() || !std::isfinite(ceilingY)) {
+        return results;
+    }
+
+    std::vector<double> xs(pointCount, 0.0);
+    std::vector<double> zs(pointCount, 0.0);
+    std::vector<bool> validPoint(pointCount, false);
+    bool haveAnyValidPoint = false;
+    double allMinX = 0.0;
+    double allMaxX = 0.0;
+    double allMinZ = 0.0;
+    double allMaxZ = 0.0;
+
+    for (std::size_t i = 0u; i < pointCount; ++i) {
+        const double px = static_cast<double>(spawns[i].x);
+        const double pz = static_cast<double>(spawns[i].z);
+        if (!std::isfinite(px) || !std::isfinite(pz)) {
+            continue;
+        }
+        xs[i] = px;
+        zs[i] = pz;
+        validPoint[i] = true;
+        if (!haveAnyValidPoint) {
+            allMinX = allMaxX = px;
+            allMinZ = allMaxZ = pz;
+            haveAnyValidPoint = true;
+        } else {
+            if (px < allMinX) allMinX = px;
+            if (px > allMaxX) allMaxX = px;
+            if (pz < allMinZ) allMinZ = pz;
+            if (pz > allMaxZ) allMaxZ = pz;
+        }
+    }
+    if (!haveAnyValidPoint) {
+        return results;
+    }
+
+    constexpr double kTriAabbPad = 0.05;
+    constexpr unsigned kCodeTerrain07 = 0x07u;
+    constexpr unsigned kCodeTerrainBit = 0x04u;
+    constexpr unsigned kCodeWater43 = 0x43u;
+    constexpr unsigned kCodeSurface26 = 0x26u;
+
+    // Independent of Section 18 (map.cells): scan every Section 23 triangle directly.
+    for (const auto& face : map.triangles) {
+        const auto& a = map.vertices[face.vertices[0]].position;
+        const auto& b = map.vertices[face.vertices[1]].position;
+        const auto& c = map.vertices[face.vertices[2]].position;
+
+        const double ax = static_cast<double>(a.x);
+        const double az = static_cast<double>(a.z);
+        const double bxPos = static_cast<double>(b.x);
+        const double bzPos = static_cast<double>(b.z);
+        const double cxPos = static_cast<double>(c.x);
+        const double czPos = static_cast<double>(c.z);
+
+        const double triMinX = std::min(ax, std::min(bxPos, cxPos)) - kTriAabbPad;
+        const double triMaxX = std::max(ax, std::max(bxPos, cxPos)) + kTriAabbPad;
+        const double triMinZ = std::min(az, std::min(bzPos, czPos)) - kTriAabbPad;
+        const double triMaxZ = std::max(az, std::max(bzPos, czPos)) + kTriAabbPad;
+        if (triMaxX < allMinX || triMinX > allMaxX || triMaxZ < allMinZ || triMinZ > allMaxZ) {
+            continue;
+        }
+
+        // Exact same barycentric test and Y interpolation as ZoneMap::surfaces.
+        const double bx = bxPos - ax;
+        const double bz = bzPos - az;
+        const double cx = cxPos - ax;
+        const double cz = czPos - az;
+        const double det = bx * cz - cx * bz;
+        if (std::abs(det) < 1e-12) {
+            continue;
+        }
+
+        const unsigned code8 = face.code & 0xFFu;
+        const double ay = static_cast<double>(a.y);
+        const double byDiff = static_cast<double>(b.y) - ay;
+        const double cyDiff = static_cast<double>(c.y) - ay;
+
+        for (std::size_t i = 0u; i < pointCount; ++i) {
+            if (!validPoint[i]) {
+                continue;
+            }
+            const double px = xs[i];
+            const double pz = zs[i];
+            if (px < triMinX || px > triMaxX || pz < triMinZ || pz > triMaxZ) {
+                continue;
+            }
+            const double u = ((px - ax) * cz - (pz - az) * cx) / det;
+            const double v = ((pz - az) * bx - (px - ax) * bz) / det;
+            if (u < -1e-9 || v < -1e-9 || u + v > 1.000000001) {
+                continue;
+            }
+            const double y = ay + u * byDiff + v * cyDiff;
+            if (!std::isfinite(y)) {
+                continue;
+            }
+
+            auto& st = results[i];
+            ++st.crossingCount;
+            if (!st.foundAny || y > st.bestAnyY) {
+                st.bestAnyY = y;
+                st.bestAnyCode = face.code;
+                st.foundAny = true;
+            }
+            if (!(y < ceilingY)) {
+                continue;
+            }
+            if (code8 == kCodeTerrain07 && (!st.foundTerrain07 || y > st.bestTerrain07Y)) {
+                st.bestTerrain07Y = y;
+                st.bestTerrain07Code = face.code;
+                st.foundTerrain07 = true;
+            }
+            if ((code8 & kCodeTerrainBit) == kCodeTerrainBit &&
+                (!st.foundTerrainBit || y > st.bestTerrainBitY)) {
+                st.bestTerrainBitY = y;
+                st.bestTerrainBitCode = face.code;
+                st.foundTerrainBit = true;
+            }
+            if (code8 == kCodeWater43 && (!st.foundWater43 || y > st.bestWater43Y)) {
+                st.bestWater43Y = y;
+                st.foundWater43 = true;
+            }
+            if (code8 == kCodeSurface26 && (!st.foundCode26 || y > st.bestCode26Y)) {
+                st.bestCode26Y = y;
+                st.foundCode26 = true;
+            }
+        }
+    }
+
+    // Apply exact TerrainCode07Highest selection semantics matching queryHuntGroundHeight.
+    for (auto& st : results) {
+        if (!st.foundAny) {
+            continue;
+        }
+        double chosenY = st.bestAnyY;
+        unsigned chosenCode = st.bestAnyCode;
+        if (st.foundTerrain07) {
+            chosenY = st.bestTerrain07Y;
+            chosenCode = st.bestTerrain07Code;
+        } else if (st.foundTerrainBit) {
+            chosenY = st.bestTerrainBitY;
+            chosenCode = st.bestTerrainBitCode;
+        }
+        const float outY = static_cast<float>(chosenY);
+        if (std::isfinite(outY)) {
+            st.hasGround = true;
+            st.groundY = (chosenY == 0.0) ? 0.0 : chosenY;
+            st.groundCode = chosenCode;
+        }
+    }
+
+    return results;
+}
+
+void verifyMission21GroundQueryAgainstSection23(
+    const pp::MissionScript& missions,
+    const pp::DinosaurScript& dinos,
+    const pp::ZoneMap& map24,
+    const pp::HuntSpawnOptions& baseOpts) {
+    // Same seed as verify-1215/21412-x64-still.run (--mission Mission21 --seed 305419896).
+    constexpr std::uint32_t kSeedM21Still = 305419896u;
+    constexpr double kMissedHigherFloorTol = 1e-4;
+
+    const auto m21Still =
+        pp::spawnHuntDinosaurs(missions, dinos, map24, "Mission21", kSeedM21Still, baseOpts);
+    pp::require(!m21Still.spawns.empty(),
+                "Mission21 still-seed spawn must produce herd positions");
+
+    const auto exhaustive = querySection23SurfacesExhaustive(
+        map24, m21Still.spawns, pp::kHuntDefaultGroundQueryCeilingY);
+    pp::require(exhaustive.size() == m21Still.spawns.size(),
+                "exhaustive Section 23 summary count mismatch");
+
+    auto formatHexCode = [](unsigned code) -> std::string {
+        std::ostringstream hexOss;
+        hexOss << "0x" << std::hex << std::uppercase << std::setw(2) << std::setfill('0')
+               << (code & 0xFFu);
+        return hexOss.str();
+    };
+
+    std::size_t missedHigherFloorCount = 0u;
+    std::size_t water43Count = 0u;
+    std::size_t surface26Count = 0u;
+    double maxPositiveGap = 0.0;
+
+    std::ostringstream log;
+    log << std::fixed << std::setprecision(4);
+
+    for (std::size_t i = 0u; i < m21Still.spawns.size(); ++i) {
+        const auto& s = m21Still.spawns[i];
+        const auto& ex = exhaustive[i];
+        const pp::HuntGroundQueryResult indexed = pp::queryHuntGroundHeight(
+            map24,
+            s.x,
+            s.z,
+            pp::HuntGroundSurfacePolicy::TerrainCode07Highest,
+            pp::kHuntDefaultGroundQueryCeilingY);
+
+        pp::require(indexed.hasGround == s.hasResolvedGround &&
+                        indexed.surfaceCode == s.groundSurfaceCode &&
+                        floatBits(indexed.groundY) == floatBits(s.groundY),
+                    "Mission21 indexed ground query must match spawnHuntDinosaurs ground record");
+        pp::require(!indexed.hasGround || ex.hasGround,
+                    "exhaustive Section 23 search must cover indexed ground");
+
+        const bool hasBoth = indexed.hasGround && ex.hasGround;
+        const double gap = hasBoth ? (ex.groundY - static_cast<double>(indexed.groundY)) : 0.0;
+        const double displayGap = (std::abs(gap) < 5e-5) ? 0.0 : gap;
+        if (hasBoth && gap > maxPositiveGap) {
+            maxPositiveGap = gap;
+        }
+
+        const bool missedAllGround = ex.hasGround && !indexed.hasGround;
+        const bool missedEligible07 =
+            ex.foundTerrain07 &&
+            (!indexed.hasGround || (indexed.surfaceCode & 0xFFu) != 0x07u);
+        const bool missedHigherY = hasBoth && (gap > kMissedHigherFloorTol);
+        const bool missedHigherFloor = missedAllGround || missedEligible07 || missedHigherY;
+        if (missedHigherFloor) {
+            ++missedHigherFloorCount;
+        }
+        if (ex.foundWater43) {
+            ++water43Count;
+        }
+        if (ex.foundCode26) {
+            ++surface26Count;
+        }
+
+        log << "hunt_m21_ground[" << i << "]"
+            << " actor=" << s.actorName
+            << " herd=" << s.herdIndex
+            << " xz=(" << std::setprecision(2) << s.x << "," << s.z << ")"
+            << std::setprecision(4)
+            << " ground_idx=";
+        if (indexed.hasGround) {
+            log << indexed.groundY << "(" << formatHexCode(indexed.surfaceCode) << ")";
+        } else {
+            log << "none";
+        }
+        log << " ground_s23=";
+        if (ex.hasGround) {
+            log << ex.groundY << "(" << formatHexCode(ex.groundCode) << ")";
+        } else {
+            log << "none";
+        }
+        log << " gap=";
+        if (hasBoth) {
+            log << displayGap;
+        } else {
+            log << "none";
+        }
+        if (ex.foundWater43) {
+            const double wY = (ex.bestWater43Y == 0.0) ? 0.0 : ex.bestWater43Y;
+            log << " water43=" << wY;
+            if (ex.hasGround) {
+                const double dy = wY - ex.groundY;
+                const double displayDy = (std::abs(dy) < 5e-5) ? 0.0 : dy;
+                log << "(dy=" << std::showpos << displayDy << std::noshowpos << ")";
+            }
+        }
+        if (ex.foundCode26) {
+            const double s26Y = (ex.bestCode26Y == 0.0) ? 0.0 : ex.bestCode26Y;
+            log << " s26=" << s26Y;
+            if (ex.hasGround) {
+                const double dy = s26Y - ex.groundY;
+                const double displayDy = (std::abs(dy) < 5e-5) ? 0.0 : dy;
+                log << "(dy=" << std::showpos << displayDy << std::noshowpos << ")";
+            }
+        }
+        if (missedHigherFloor) {
+            log << " MISSED_HIGHER_FLOOR=1";
+        }
+        log << '\n';
+    }
+
+    log << "hunt_m21_ground_summary mission=" << m21Still.missionName
+        << " map=" << m21Still.mapName
+        << " seed=" << m21Still.seed
+        << " points=" << m21Still.spawns.size()
+        << " water43_points=" << water43Count
+        << " s26_points=" << surface26Count
+        << " max_gap=" << ((std::abs(maxPositiveGap) < 5e-5) ? 0.0 : maxPositiveGap)
+        << " missed_higher_floor=" << missedHigherFloorCount << '\n';
+
+    std::cout << log.str();
+
+    pp::require(missedHigherFloorCount == 0u,
+                "Mission21 indexed ground query missed a higher eligible Section 23 floor");
+}
+
 void verifyCorpusPerGroupSkinsAndAssembly(
     const pp::DinosaurScript& dinos,
     const pp::Catalog& catalog,
@@ -2850,6 +3172,9 @@ void runFullCorpus(const fs::path& sssRoot,
         verifyCorpusPerGroupSkinsAndAssembly(
             dinos, *catalog, *modelRoot, *textureRoot, m11A, m21A);
     }
+
+    // 4. Mission21 indexed vs exhaustive Section 23 ground validation (independent of Section 18).
+    verifyMission21GroundQueryAgainstSection23(missions, dinos, map24, baseOpts);
 }
 
 } // namespace
