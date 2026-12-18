@@ -10459,6 +10459,9 @@ void testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw(WarpHarness& harness) {
         context->CSSetUnorderedAccessViews(
             0u, static_cast<UINT>(nullUavs.size()), nullUavs.data(), nullptr);
     };
+    auto clearOmTargetsAndUavs = [&]() noexcept {
+        context->OMSetRenderTargets(0u, nullptr, nullptr);
+    };
     struct CsUavResetGuard {
         ID3D11DeviceContext* ctx = nullptr;
         ~CsUavResetGuard() noexcept {
@@ -10466,6 +10469,7 @@ void testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw(WarpHarness& harness) {
                 std::array<ID3D11UnorderedAccessView*, D3D11_PS_CS_UAV_REGISTER_COUNT> nullUavs{};
                 ctx->CSSetUnorderedAccessViews(
                     0u, static_cast<UINT>(nullUavs.size()), nullUavs.data(), nullptr);
+                ctx->OMSetRenderTargets(0u, nullptr, nullptr);
             }
         }
     } csUavGuard{context};
@@ -10533,8 +10537,9 @@ void testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw(WarpHarness& harness) {
     const pp::DrawBatch quad = makeCameraFacingQuad(
         eye, cam, 50.f, 25.f, 25.f, Rgb8{255u, 255u, 255u}, pp::FogParams{});
 
-    // Clean baseline with no inherited CS UAVs bound.
+    // Clean baseline with no inherited CS or OM UAVs bound.
     clearCsUavs();
+    clearOmTargetsAndUavs();
     harness.clear(kClearColor);
     BR_REQUIRE_HR(harness.submitWithSrv(baseTarget, quad, sharedSrv.get()),
                   "submitWithSrv(clean baseline without CS UAV)");
@@ -10568,6 +10573,84 @@ void testInheritedCsUavOverlappingPsSrvT0OnAcceptedDraw(WarpHarness& harness) {
 
         const FrameReadback actual = harness.readback();
         const std::string slotTag = "CS UAV slot " + std::to_string(uavSlot);
+        BR_EXPECT_RGB(actual.pixel(cx, cy), kSampleTexRgb, 1,
+                      slotTag + " accepted draw samples texture via PS SRV t0");
+        BR_EXPECT_RGB(actual.pixel(4u, 4u), kClearRgb, 1,
+                      slotTag + " accepted draw preserves outer clear margin");
+        BR_REQUIRE(actual.color == baseline.color);
+        if (baseline.hasDepth && actual.hasDepth) {
+            BR_REQUIRE(actual.depth == baseline.depth);
+        }
+    }
+
+    // Accepted draw with inherited overlapping Output Merger UAV bound at slot 7 (highest
+    // FL11.0 slot) and, on FL11.1, the highest supported UAV slot (slot 63).
+    constexpr UINT kFl11_0UavSlotCount = static_cast<UINT>(D3D11_PS_CS_UAV_REGISTER_COUNT);
+#ifdef D3D11_1_UAV_SLOT_COUNT
+    constexpr UINT kFl11_1UavSlotCount = static_cast<UINT>(D3D11_1_UAV_SLOT_COUNT);
+#else
+    constexpr UINT kFl11_1UavSlotCount = 64u;
+#endif
+    static_assert(kFl11_0UavSlotCount == 8u, "FL11.0 OM UAV slot count must be 8 (max slot 7)");
+    static_assert(kFl11_1UavSlotCount >= kFl11_0UavSlotCount,
+                  "FL11.1 OM UAV slot count must cover FL11.0");
+
+    std::vector<UINT> omUavSlots;
+    omUavSlots.push_back(kFl11_0UavSlotCount - 1u);
+    if (device->GetFeatureLevel() >= D3D_FEATURE_LEVEL_11_1 &&
+        kFl11_1UavSlotCount > kFl11_0UavSlotCount) {
+        omUavSlots.push_back(kFl11_1UavSlotCount - 1u);
+    }
+
+    const UINT keepUavInitialCount = static_cast<UINT>(-1);
+    for (const UINT uavSlot : omUavSlots) {
+        // Self-check: verify an overlapping OM UAV at uavSlot causes D3D11 to force PS SRV t0
+        // to NULL if inherited OM UAV bindings are not cleared before PSSetShaderResources.
+        {
+            clearCsUavs();
+            clearOmTargetsAndUavs();
+            ID3D11RenderTargetView* rawRtv = baseTarget.colorTarget;
+            ID3D11UnorderedAccessView* rawUav = sharedUav.get();
+            context->OMSetRenderTargetsAndUnorderedAccessViews(
+                1u, &rawRtv, baseTarget.depthTarget, uavSlot, 1u, &rawUav, &keepUavInitialCount);
+            ComRef<ID3D11UnorderedAccessView> boundUav;
+            context->OMGetRenderTargetsAndUnorderedAccessViews(
+                0u, nullptr, nullptr, uavSlot, 1u, boundUav.put());
+            BR_REQUIRE(boundUav.get() == sharedUav.get());
+
+            ID3D11ShaderResourceView* rawSrv = sharedSrv.get();
+            context->PSSetShaderResources(0u, 1u, &rawSrv);
+            ComRef<ID3D11ShaderResourceView> boundSrv;
+            context->PSGetShaderResources(0u, 1u, boundSrv.put());
+            ID3D11ShaderResourceView* nullSrv = nullptr;
+            context->PSSetShaderResources(0u, 1u, &nullSrv);
+            clearOmTargetsAndUavs();
+            BR_REQUIRE(!boundSrv);
+        }
+
+        clearCsUavs();
+        clearOmTargetsAndUavs();
+        harness.clear(kClearColor);
+
+        ID3D11RenderTargetView* rawRtv = baseTarget.colorTarget;
+        ID3D11UnorderedAccessView* rawUav = sharedUav.get();
+        context->OMSetRenderTargetsAndUnorderedAccessViews(
+            1u, &rawRtv, baseTarget.depthTarget, uavSlot, 1u, &rawUav, &keepUavInitialCount);
+        ComRef<ID3D11UnorderedAccessView> boundUav;
+        context->OMGetRenderTargetsAndUnorderedAccessViews(
+            0u, nullptr, nullptr, uavSlot, 1u, boundUav.put());
+        BR_REQUIRE(boundUav.get() == sharedUav.get());
+
+        BR_REQUIRE_HR(harness.submitWithSrv(baseTarget, quad, sharedSrv.get()),
+                      "submitWithSrv(with inherited overlapping OM UAV)");
+        ComRef<ID3D11UnorderedAccessView> postDrawUav;
+        context->OMGetRenderTargetsAndUnorderedAccessViews(
+            0u, nullptr, nullptr, uavSlot, 1u, postDrawUav.put());
+        BR_REQUIRE(!postDrawUav);
+        clearOmTargetsAndUavs();
+
+        const FrameReadback actual = harness.readback();
+        const std::string slotTag = "OM UAV slot " + std::to_string(uavSlot);
         BR_EXPECT_RGB(actual.pixel(cx, cy), kSampleTexRgb, 1,
                       slotTag + " accepted draw samples texture via PS SRV t0");
         BR_EXPECT_RGB(actual.pixel(4u, 4u), kClearRgb, 1,
