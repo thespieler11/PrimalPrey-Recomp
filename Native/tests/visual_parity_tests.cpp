@@ -1622,6 +1622,136 @@ void testVisualSoakSequenceSynthetic() {
           "visual soak produces deterministic monotonic AnimPlaybackBridge event log");
     check(monoPassA && statsMatchA && cloudA && waterA,
           "visual soak maintains pass order, transition stats, cloud UV, and water ripple progression");
+
+    // Multi-frame flora soak over stepAndSubmitSceneWithFlora across wind/precip/TOD changes.
+    const std::vector<FloraInstanceDesc> soakFlora = {
+        {"Lilly_pad.SSM", "branches", 1001u, 10u, 14.0f, 7.65f, 8.10f, pp::kVegetationSurfaceMaskWater},
+        {"Lilly_Blossom.SSM", "branches", 1002u, 11u, 52.0f, 7.65f, 8.10f, pp::kVegetationSurfaceMaskWater},
+        {"Lilly_pad.SSM", "branches", 1003u, 12u, 18.0f, 8.50f, 8.10f, 0u},
+        {"conifer.SSM", "alpha", 1004u, 13u, 24.0f, 10.00f, 8.00f, 0u},
+        {"Lilly_pad.SSM", "branches", 1005u, 14u, pp::kVegetationLodDistanceRaw + 5.0f, 7.65f, 8.10f,
+         pp::kVegetationSurfaceMaskWater},
+    };
+    auto runFloraSoak = [&](float windMphOverride,
+                            bool& bobBounded,
+                            bool& bobAdvanced,
+                            bool& dryZeroBob,
+                            bool& swayResponded,
+                            bool& cullHeld,
+                            bool& passesMono,
+                            bool& statsMatch) {
+        VisualRig rig = makeRig();
+        rig.sky.activeWeatherSpec = &rainSpec;
+
+        WindState wind{};
+        wind.setFromMph(53.13f, windMphOverride);
+
+        const std::vector<std::string_view> sceneStems = {"bark", "branches", "alpha", "crosshair_add"};
+        constexpr int kFrames = 240;
+        constexpr float kDt = 0.1f;
+
+        VisualSequenceDigest seq{};
+        bobBounded = true;
+        bobAdvanced = false;
+        dryZeroBob = true;
+        swayResponded = false;
+        cullHeld = true;
+        passesMono = true;
+        statsMatch = true;
+        float prevBob = 0.0f;
+        bool hasPrevBob = false;
+
+        for (int f = 0; f < kFrames; ++f) {
+            const std::int32_t minute = (360 + f * 6) % pp::kStockMinutesPerDay;
+            rig.sky.weather.precipitation = (f >= 40 && f <= 120) ? 0.85f : 0.0f;
+            if (f == 60) {
+                triggerLightningFlash(rig.sky.weather, 1.0f);
+            }
+            const VisualDrawSubmission sub = stepAndSubmitSceneWithFlora(
+                rig, minute, kDt, wind, "day", sceneStems, soakFlora);
+            seq.append(computeSubmissionDigest(sub));
+
+            if (sub.floraInstances.size() != soakFlora.size()) {
+                cullHeld = false;
+                continue;
+            }
+            const auto& floating = sub.floraInstances[0];
+            const auto& dryPad = sub.floraInstances[2];
+            const auto& conifer = sub.floraInstances[3];
+            const auto& culled = sub.floraInstances[4];
+
+            if (!floating.floatingOnWater ||
+                std::abs(floating.waveBobOffsetRaw) > sub.uniforms.water.rippleAmplitude + 1e-6f) {
+                bobBounded = false;
+            }
+            if (hasPrevBob && floating.waveBobOffsetRaw != prevBob) {
+                bobAdvanced = true;
+            }
+            prevBob = floating.waveBobOffsetRaw;
+            hasPrevBob = true;
+
+            if (!approx(dryPad.waveBobOffsetRaw, 0.0f) || !approx(conifer.waveBobOffsetRaw, 0.0f)) {
+                dryZeroBob = false;
+            }
+            if (conifer.windSwayOffset != 0.0f) {
+                swayResponded = true;
+            }
+            if (culled.visible) {
+                cullHeld = false;
+            }
+            for (std::size_t i = 1; i < sub.sortedItems.size(); ++i) {
+                if (static_cast<std::uint8_t>(sub.sortedItems[i].pass) <
+                    static_cast<std::uint8_t>(sub.sortedItems[i - 1].pass)) {
+                    passesMono = false;
+                }
+            }
+            std::size_t cbCount = 0;
+            std::size_t cbPass = 0;
+            std::size_t cbAlpha = 0;
+            std::size_t cbDepth = 0;
+            std::size_t cbCull = 0;
+            std::size_t cbFog = 0;
+            forEachDrawTransition(sub, [&](const DrawQueueItem&, const DrawStateDiff& diff) {
+                ++cbCount;
+                if (diff.passChanged)  { ++cbPass; }
+                if (diff.alphaChanged) { ++cbAlpha; }
+                if (diff.depthChanged) { ++cbDepth; }
+                if (diff.cullChanged)  { ++cbCull; }
+                if (diff.fogChanged)   { ++cbFog; }
+            });
+            if (cbCount != sub.stats.totalItems ||
+                cbPass != sub.stats.passChanges ||
+                cbAlpha != sub.stats.alphaStateChanges ||
+                cbDepth != sub.stats.depthStateChanges ||
+                cbCull != sub.stats.cullStateChanges ||
+                cbFog != sub.stats.fogStateChanges) {
+                statsMatch = false;
+            }
+        }
+        return seq;
+    };
+
+    bool fBobBndA = false, fBobAdvA = false, fDryZeroA = false, fSwayA = false, fCullA = false;
+    bool fPassA = false, fStatA = false;
+    const VisualSequenceDigest floraSeqA = runFloraSoak(
+        12.0f, fBobBndA, fBobAdvA, fDryZeroA, fSwayA, fCullA, fPassA, fStatA);
+    bool fBobBndB = false, fBobAdvB = false, fDryZeroB = false, fSwayB = false, fCullB = false;
+    bool fPassB = false, fStatB = false;
+    const VisualSequenceDigest floraSeqB = runFloraSoak(
+        12.0f, fBobBndB, fBobAdvB, fDryZeroB, fSwayB, fCullB, fPassB, fStatB);
+    bool fBobBndC = false, fBobAdvC = false, fDryZeroC = false, fSwayC = false, fCullC = false;
+    bool fPassC = false, fStatC = false;
+    const VisualSequenceDigest floraSeqC = runFloraSoak(
+        22.0f, fBobBndC, fBobAdvC, fDryZeroC, fSwayC, fCullC, fPassC, fStatC);
+
+    check(floraSeqA == floraSeqB && floraSeqA.frameCount == 240 &&
+              floraSeqA.totalItems == 240 * (11 + 4),
+          "240-frame flora soak sequence digest is bit-identical across runs");
+    check(!(floraSeqA == floraSeqC) && floraSeqA.hash != floraSeqC.hash &&
+              floraSeqA.hash != seqA.hash,
+          "240-frame flora soak digest diverges on wind change and differs from zero-flora soak");
+    check(fBobBndA && fBobAdvA && fDryZeroA && fSwayA && fCullA && fPassA && fStatA,
+          "240-frame flora soak preserves wave bob, dry zero-bob, wind sway, cull, pass order, and stats");
 }
 
 void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
@@ -1944,6 +2074,86 @@ void testCorpusVisualSoak(const std::filesystem::path& sssRoot,
                   "corpus zone soak propagates stock fog, rain particles, and lightning decay");
             check(passA && statA && evA > 0 && evA == evB && monoA,
                   "corpus zone soak preserves pass order, transition stats, and monotonic anim events");
+
+            if (!floatingPlantFilenames.empty()) {
+                std::vector<FloraInstanceDesc> zoneFlora;
+                std::uint32_t nextFloraId = 7000u;
+                for (const auto& fname : floatingPlantFilenames) {
+                    zoneFlora.push_back(FloraInstanceDesc{
+                        fname, "branches", nextFloraId++, 500u, 14.0f, 7.65f, 8.1f,
+                        pp::kVegetationSurfaceMaskWater});
+                }
+                zoneFlora.push_back(FloraInstanceDesc{
+                    floatingPlantFilenames.front(), "branches", nextFloraId++, 501u, 18.0f, 8.5f, 8.1f, 0u});
+                zoneFlora.push_back(FloraInstanceDesc{
+                    floatingPlantFilenames.front(), "branches", nextFloraId++, 502u,
+                    pp::kVegetationLodDistanceRaw + 4.0f, 7.65f, 8.1f, pp::kVegetationSurfaceMaskWater});
+
+                auto runZoneFloraSoak = [&](const WeatherElementSpec* spec,
+                                            float windMph,
+                                            bool& floraInvariantsOk) {
+                    VisualRig rig{};
+                    rig.materials = allMatCache;
+                    rig.sky.entries = joined;
+                    rig.sky.activeWeatherSpec = spec;
+                    rig.water.elevationRaw = 8.0f;
+                    rig.anim.dino.setClipTable(&dinoClips);
+                    rig.anim.weapon.setClipTable(&weaponClips);
+
+                    WindState wind{};
+                    wind.setFromMph(53.13f, windMph);
+
+                    constexpr int kFrames = 144;
+                    constexpr float kDt = 0.1f;
+                    VisualSequenceDigest fseq{};
+                    floraInvariantsOk = true;
+                    const std::size_t expectedWaterCount = 1 + floatingPlantFilenames.size();
+
+                    for (int f = 0; f < kFrames; ++f) {
+                        const std::int32_t minute = (f * 10) % pp::kStockMinutesPerDay;
+                        rig.sky.weather.precipitation = (f >= 24 && f <= 96) ? 0.8f : 0.0f;
+                        if (f == 40) {
+                            triggerLightningFlash(rig.sky.weather, 1.0f);
+                        }
+                        const VisualDrawSubmission fsub = stepAndSubmitSceneWithFlora(
+                            rig, minute, kDt, wind, "day", allStemsVec, zoneFlora);
+                        fseq.append(computeSubmissionDigest(fsub));
+
+                        if (fsub.passRanges[visualDrawPassIndex(VisualDrawPass::Water)].count !=
+                            expectedWaterCount) {
+                            floraInvariantsOk = false;
+                        }
+                        if (fsub.floraInstances.size() != zoneFlora.size() ||
+                            fsub.floraInstances.back().visible) {
+                            floraInvariantsOk = false;
+                        }
+                        const auto& dryInst = fsub.floraInstances[floatingPlantFilenames.size()];
+                        if (!approx(dryInst.waveBobOffsetRaw, 0.0f)) {
+                            floraInvariantsOk = false;
+                        }
+                        for (std::size_t i = 0; i < floatingPlantFilenames.size(); ++i) {
+                            const auto& fl = fsub.floraInstances[i];
+                            if (!fl.floatingOnWater ||
+                                std::abs(fl.waveBobOffsetRaw) >
+                                    fsub.uniforms.water.rippleAmplitude + 1e-6f) {
+                                floraInvariantsOk = false;
+                            }
+                        }
+                    }
+                    return fseq;
+                };
+
+                bool fOkA = false, fOkB = false, fOkC = false;
+                const VisualSequenceDigest fSeqA = runZoneFloraSoak(rainSpec, 12.0f, fOkA);
+                const VisualSequenceDigest fSeqB = runZoneFloraSoak(rainSpec, 12.0f, fOkB);
+                const VisualSequenceDigest fSeqC = runZoneFloraSoak(snowSpec, 18.0f, fOkC);
+                check(fSeqA == fSeqB && fSeqA.frameCount == 144,
+                      "corpus zone flora soak digest is bit-identical across runs");
+                check(!(fSeqA == fSeqC) && fSeqA.hash != fSeqC.hash && fSeqA.hash != seqA.hash,
+                      "corpus zone flora soak digest diverges on weather/wind and differs from zero-flora soak");
+                check(fOkA && fOkB && fOkC,
+                      "corpus zone flora soak preserves Water-pass routing, wave bob bounds, dry zero-bob, and LOD cull");
+            }
         } catch (const std::exception& ex) {
             std::cerr << "WARN: corpus soak failed on zone " << zp.filename().string()
                       << ": " << ex.what() << "\n";

@@ -45,14 +45,13 @@ All marked with `// PLACEHOLDER: pending original binary parity`:
 6. Flora wave-bob spatial phase seed (`0.73f`) and wind-sway gain (`0.015f`) in `evaluateAndSubmitFloraInstance`.
 
 ## Verification
-- Build `4061`: `Exit=0`, `Elapsed=3.7s` (`PreyVisualParityTests` built cleanly).
-- Full CTest `4062`: **81/81 passed (100%)** in `20.13s` (including both `visual_parity_synthetic` and `visual_parity_corpus`).
-- Added `stepAndSubmitSceneWithFlora`, `waveBobOffsetRaw` / `effectiveRenderYRaw()`, and `windSwayOffset` on `EvaluatedFloraInstance` (mixed into `computeSubmissionDigest` when `floraInstances` is non-empty), with synthetic assertions verifying bounded lily-pad wave bob advancing across steps, zero bob on dry/terrestrial flora, wind sway responding to `windSpeedMps`, and digest sensitivity.
-- Previous flora checks (`4058`/`4059`) remain active and passing for `Lilly_pad.SSM` / `Lilly_Blossom.SSM` corpus parsing, `ClipToWater` clearance, shoreline foam, Water-pass routing, trailing 15% LOD fade, and culling.
-- Previous `testCorpusVisualSoak` (`4054`/`4055`) remains active and passing across stock `weather.sss`, all 9 stock material scripts, all 8 stock `*_top.stx` skybox fog tags, `t_rex.ssm` / `v_rifle.ssm` clip tables, and every matched `.zon` TOD schedule.
-- Previous corpus binary check (`4013`): `total_ssm=113 total_clips=240 total_matched_dino_states=61 total_matched_weapon_states=64`; 8/8 `*_top.stx` skyboxes; 5/5 TOD slots matched on `cretaceous13.zon`, `cretaceous24.zon`, `trophy_gallery.ZON`.
+- Build `4064`: `Exit=0`, `Elapsed=3.58s` (`PreyVisualParityTests` built cleanly).
+- Full CTest `4065`: **81/81 passed (100%)** in `19.81s` (including both `visual_parity_synthetic` and `visual_parity_corpus`).
+- Added multi-frame flora soak checks in `testVisualSoakSequenceSynthetic` (240 frames) and `testCorpusVisualSoak` (144 frames per matched `.zon` zone) over `stepAndSubmitSceneWithFlora` verifying bit-identical `VisualSequenceDigest` across runs, divergence on weather/wind changes and vs. zero-flora soak, bounded floating wave bob advancing across frames, zero wave bob on dry/terrestrial flora, wind sway response, LOD culling, Water-pass routing, pass ordering, and transition stats.
+- Previous flora unit/step checks (`4061`/`4062`) remain active and passing for `stepAndSubmitSceneWithFlora`, `waveBobOffsetRaw` / `effectiveRenderYRaw()`, `windSwayOffset`, and `computeSubmissionDigest` sensitivity.
+- Previous corpus checks (`4058`/`4059`, `4054`/`4055`, `4013`) remain active and passing: `total_ssm=113 total_clips=240 total_matched_dino_states=61 total_matched_weapon_states=64`; 8/8 `*_top.stx` skyboxes; 5/5 TOD slots matched on `cretaceous13.zon`, `cretaceous24.zon`, `trophy_gallery.ZON`.
 
 ## Next Steps
 1. Disassemble cloud plane, skybox, and lightning render/update routines in the original binary (outside `_local_disasm/disasm_gameplay.txt`) to replace remaining placeholder altitude, scroll, and decay constants.
 2. Audit `DinoAnimState` blend-in durations and `Hurt`/`Sleep` fallback timings against any remaining dinosaur `.ssm` clips or disassembly references.
-3. Add a multi-frame flora soak check inside `testVisualSoakSequenceSynthetic` / `testCorpusVisualSoak` to lock in deterministic `VisualSequenceDigest` stability when stepping `stepAndSubmitSceneWithFlora` across wind/precipitation/TOD changes.
+3. Add a targeted corpus/synthetic test verifying `VisualDrawSubmission` digest stability and `AnimPlaybackBridge` event-log determinism when switching between `Rain`, `Snow`, and clear-weather regimes mid-soak.
