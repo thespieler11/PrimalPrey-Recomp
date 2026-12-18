@@ -1,5 +1,10 @@
 # pp-native | 2026-12-17 | lane/native
 
+## 2026-12-18 Synthetic Three-Frame WARP Dynamic Vertex Test (`2390`–`2391`): `x64` Build (`2390`), CTest (`2391`, 64/64 `-E installed_assets`, `11.09s`, WARP `28/28`) (TEST ONLY; NO PRODUCTION CHANGES, GAME PARITY, CAPTURES, OR LIVE VERIFICATION; usage `93%`)
+- **Code & Scope (`Native/tests/boundary_render_tests.cpp`):** Added synthetic three-frame WARP dynamic vertex test reusing the same storage (`A` -> `B` -> `A`) with pixel and available depth checks. No production changes.
+- **Verified by Dispatcher (Guarded `x64 Release`, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2390` then `Run.ps1 -Arch x64 -Action test -Num 2391` passed `64/64` in `11.09s` excluding `installed_assets`, with WARP `28/28`.
+- **Limits / Not Verified / Next Step:** Test-only synthetic WARP coverage; no production changes, game parity, captures, or live verification; usage `93%`. **Next:** verify hardware separately.
+
 ## 2026-12-18 Viewer Window Safety (`2386`–`2389`): `x64` Build/Test (`2386`–`2387`, 64/64 `-E installed_assets`, `11.09s`) & `Win32` Build/Test (`2388`–`2389`, 62/62 `-E installed_assets`, `0.74s`) (SYNTHETIC ONLY; NO LIVE FOCUS OR CAPTURE VERIFIED; usage `93%`)
 - **Code & Scope (`Native/renderer/fly_window.hpp`, `Native/tests/free_fly_tests.cpp`):** Viewer window safety for capture cancellation and focus restore, and callback lifetime before `Present`.
 - **Verified by Dispatcher (Guarded `Release`, locks released):** `H:\PP-scratch\native\verify-1215\Run.ps1 -Arch x64 -Action build -Num 2386` then `-Arch x64 -Action test -Num 2387` passed `64/64` excluding `installed_assets` (`11.09s`); `Win32` (same command substituting `-Arch Win32 -Action build -Num 2388` then `-Action test -Num 2389`) passed `62/62` excluding `installed_assets` (`0.74s`).

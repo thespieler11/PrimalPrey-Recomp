@@ -7059,6 +7059,82 @@ void testPlacedModelVisibilityCacheAndCulledPassWarp(WarpHarness& harness) {
     }
 }
 
+void testDynamicVertexPoseUpdatesReuseMeshStorageWarp(WarpHarness& harness) {
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f});
+    const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+    auto makePoseCorners = [&](float centerX,
+                               float centerY,
+                               float depth,
+                               float halfExtent) -> std::array<pp::Point, 4> {
+        const pp::Point center = addScaled(
+            addScaled(addScaled(eye, cam.basis.forward, depth), cam.basis.right, centerX),
+            cam.basis.up, centerY);
+        return {{
+            addScaled(addScaled(center, cam.basis.right, -halfExtent), cam.basis.up, -halfExtent),
+            addScaled(addScaled(center, cam.basis.right, +halfExtent), cam.basis.up, -halfExtent),
+            addScaled(addScaled(center, cam.basis.right, +halfExtent), cam.basis.up, +halfExtent),
+            addScaled(addScaled(center, cam.basis.right, -halfExtent), cam.basis.up, +halfExtent),
+        }};
+    };
+
+    // Two disjoint screen-space poses with distinct depths (depth 50 at upper-left, depth 40 at lower-right).
+    const std::array<pp::Point, 4> poseA = makePoseCorners(-25.f, +25.f, 50.f, 10.f);
+    const std::array<pp::Point, 4> poseB = makePoseCorners(+20.f, -20.f, 40.f, 8.f);
+
+    pp::DrawBatch mesh = makeWorldQuadBatch(poseA, kGeomRgb, cam.viewProjection, pp::FogParams{});
+    const pp::SceneVertex* const vertexStorage = mesh.vertices.data();
+    const std::uint32_t* const indexStorage = mesh.indices.data();
+
+    auto applyPoseInPlace = [&](const std::array<pp::Point, 4>& corners) {
+        BR_REQUIRE(mesh.vertices.size() == corners.size());
+        for (std::size_t i = 0u; i < corners.size(); ++i) {
+            mesh.vertices[i].position = corners[i];
+        }
+        BR_REQUIRE(mesh.vertices.data() == vertexStorage);
+        BR_REQUIRE(mesh.indices.data() == indexStorage);
+    };
+
+    auto renderCurrentPose = [&](const char* label) -> FrameReadback {
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, mesh), label);
+        return harness.readback();
+    };
+
+    // Frame 0: initial pose A appears at (64, 64); pose B footprint (192, 192) and center stay clear.
+    const FrameReadback frameA = renderCurrentPose("submit(dynamic vertex pose A)");
+    BR_EXPECT_RGB(frameA.pixel(64u, 64u), kGeomRgb, 1, "Pose A renders at upper-left footprint");
+    BR_EXPECT_RGB(frameA.pixel(192u, 192u), kClearRgb, 1, "Pose A leaves lower-right footprint clear");
+    BR_EXPECT_RGB(frameA.pixel(128u, 128u), kClearRgb, 1, "Pose A leaves center clear");
+    if (frameA.hasDepth) {
+        BR_REQUIRE(frameA.depthAt(64u, 64u) < 1.f);
+        BR_REQUIRE(frameA.depthAt(192u, 192u) == 1.f);
+    }
+
+    // Frame 1: mutate vertex positions in place to pose B; moved geometry appears and pose A clears.
+    applyPoseInPlace(poseB);
+    const FrameReadback frameB = renderCurrentPose("submit(dynamic vertex pose B)");
+    BR_EXPECT_RGB(frameB.pixel(192u, 192u), kGeomRgb, 1, "Pose B moved geometry appears at lower-right footprint");
+    BR_EXPECT_RGB(frameB.pixel(64u, 64u), kClearRgb, 1, "Pose B clears previous upper-left footprint");
+    BR_EXPECT_RGB(frameB.pixel(128u, 128u), kClearRgb, 1, "Pose B leaves center clear");
+    if (frameA.hasDepth && frameB.hasDepth) {
+        BR_REQUIRE(frameB.depthAt(192u, 192u) < frameA.depthAt(64u, 64u));
+        BR_REQUIRE(frameB.depthAt(64u, 64u) == 1.f);
+    }
+
+    // Frame 2: mutate vertex positions in place back to pose A; previous footprint clears and frame matches frame 0.
+    applyPoseInPlace(poseA);
+    const FrameReadback frameReturn = renderCurrentPose("submit(dynamic vertex return to pose A)");
+    BR_EXPECT_RGB(frameReturn.pixel(64u, 64u), kGeomRgb, 1, "Return pose restores upper-left footprint");
+    BR_EXPECT_RGB(frameReturn.pixel(192u, 192u), kClearRgb, 1, "Return pose clears lower-right footprint");
+    BR_REQUIRE(frameReturn.color == frameA.color);
+    BR_REQUIRE(frameReturn.hasDepth == frameA.hasDepth);
+    if (frameReturn.hasDepth) {
+        BR_REQUIRE(frameReturn.depth == frameA.depth);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -7093,9 +7169,10 @@ int main() {
         testWaterModelDepthOcclusionWithTerrainDepthSnapshotWarp(harness);
         testPlacedModelAlphaSortingFreeFlyTreesAndWaterWarp(harness);
         testPlacedModelVisibilityCacheAndCulledPassWarp(harness);
+        testDynamicVertexPoseUpdatesReuseMeshStorageWarp(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (27/27 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        std::cout << "BoundaryRenderTests passed (28/28 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
