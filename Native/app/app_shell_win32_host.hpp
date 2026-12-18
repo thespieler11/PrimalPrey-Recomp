@@ -274,7 +274,26 @@ public:
 
     std::string formatOverlaySummary(
         PromptDeviceFamily promptDevice = PromptDeviceFamily::KeyboardMouse) const {
-        return formatShellHudOverlaySummary(buildOverlayViewState(promptDevice));
+        const ShellHudViewState view = buildOverlayViewState(promptDevice);
+        if (view.hasActivePause && view.settingsOpen) {
+            const std::string footer = !view.pauseSettingsFooterText.empty()
+                ? view.pauseSettingsFooterText
+                : formatPauseSettingsFooter(view);
+            std::string out = appStateName(view.state);
+            const std::string headline = !view.pause.contractTitle.empty()
+                ? view.pause.contractTitle
+                : view.pause.elapsedText;
+            if (!headline.empty()) {
+                out += " | ";
+                out += headline;
+            }
+            if (!footer.empty()) {
+                out += " | ";
+                out += footer;
+            }
+            return out;
+        }
+        return formatShellHudOverlaySummary(view);
     }
 
     // Emits a single-line host status snapshot combining startupSummary() (when set)

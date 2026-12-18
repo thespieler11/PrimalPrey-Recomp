@@ -4233,6 +4233,128 @@ void testPauseSettingsFooterAndResetToMainMenuDirty() {
     }
 }
 
+void testHostPauseSettingsOverlayAndRestartDirty() {
+    using namespace pp::app;
+
+    auto makeContract = []() {
+        ContractCatalogEntry c{};
+        c.selection.contractId = "host_overlay_restart";
+        c.selection.title = "Host Overlay Restart";
+        c.selection.zoneFile = "cretaceous13.zon";
+        return c;
+    };
+
+    // 1. AppShellWin32Host::formatOverlaySummary wires pauseSettingsFooterText
+    //    for clean and dirty pause settings overlays without duplicate prompt/diff text.
+    {
+        AppShellWin32Host host;
+        host.driver().controller().setCatalog({makeContract()});
+        CHECK(host.driver().controller().selectCatalogContractByIndex(0));
+        CHECK(host.driver().activateMenuItemId("start_hunt"));
+        CHECK(host.driver().completeLoad());
+        CHECK(host.driver().controller().shell().router().requestPause() == TransitionResult::Ok);
+        host.driver().controller().syncAfterExternalTransition();
+
+        // PauseMenu with settings closed uses standard PauseMenu overlay summary.
+        const std::string closedOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+        CHECK(closedOverlay.find("PauseMenu | Host Overlay Restart") == 0);
+        CHECK(closedOverlay.find("Apply / Revert") == std::string::npos);
+
+        // Open settings (clean, shared Escape/East bindings).
+        CHECK(host.driver().openSettings());
+        const std::string cleanKbOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+        CHECK(cleanKbOverlay == "PauseMenu | Host Overlay Restart | [Esc] Close");
+        const std::string cleanPadOverlay = host.formatOverlaySummary(PromptDeviceFamily::Gamepad);
+        CHECK(cleanPadOverlay == "PauseMenu | Host Overlay Restart | [B] Close");
+
+        // Dirty settings include Apply / Revert + compact diff once (no "pending:" duplicate).
+        host.driver().settingsModel().setVerticalFovDegrees(84.0f);
+        const std::string dirtyOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+        CHECK(dirtyOverlay.find("PauseMenu | Host Overlay Restart | [Esc] Close") == 0);
+        CHECK(dirtyOverlay.find("Apply / Revert") != std::string::npos);
+        CHECK(dirtyOverlay.find("display.cl_fov:") != std::string::npos);
+        CHECK(dirtyOverlay.find("pending:") == std::string::npos);
+        const std::size_t firstEsc = dirtyOverlay.find("[Esc] Close");
+        CHECK(firstEsc != std::string::npos);
+        CHECK(dirtyOverlay.find("[Esc] Close", firstEsc + 1) == std::string::npos);
+
+        // Distinct Pause/Cancel bindings include [M] Pause (Suppressed) in host overlay summary.
+        ActionBindingTable bindings = host.driver().controller().shell().controls().bindings();
+        bindings.bindKey(AppAction::Pause, AppKey::M, true);
+        bindings.bindPad(AppAction::Pause, AppPadBtn::Start);
+        bindings.bindKey(AppAction::Cancel, AppKey::Escape, true);
+        bindings.bindPad(AppAction::Cancel, AppPadBtn::East);
+        host.driver().controller().shell().controls().bindings().setAll(bindings.all());
+        host.driver().syncSettingsFromShell();
+        host.driver().settingsModel().setVerticalFovDegrees(79.0f);
+        const std::string distinctOverlay = host.formatOverlaySummary(PromptDeviceFamily::KeyboardMouse);
+        CHECK(distinctOverlay.find("[Esc] Close") != std::string::npos);
+        CHECK(distinctOverlay.find("[M] Pause (Suppressed)") != std::string::npos);
+        CHECK(distinctOverlay.find("Apply / Revert") != std::string::npos);
+        CHECK(distinctOverlay.find("display.cl_fov:") != std::string::npos);
+    }
+
+    // 2. ShellSessionDriver::restartHunt() while settings overlay is open and dirty on PauseMenu.
+    {
+        ShellSessionDriver driver;
+        driver.controller().setCatalog({makeContract()});
+        CHECK(driver.controller().selectCatalogContractByIndex(0));
+        CHECK(driver.activateMenuItemId("start_hunt"));
+        CHECK(driver.completeLoad());
+        CHECK(driver.controller().shell().router().requestPause() == TransitionResult::Ok);
+        driver.controller().syncAfterExternalTransition();
+
+        CHECK(driver.openSettings());
+        const float origFov = driver.controller().shell().display().verticalFovDegrees;
+        driver.settingsModel().setVerticalFovDegrees(90.0f);
+        CHECK(driver.controller().isSettingsOpen());
+        CHECK(driver.settingsModel().isDirty());
+        CHECK(driver.shouldSuppressPauseToggle());
+        CHECK(!buildShellHudViewState(driver).pauseSettingsFooterText.empty());
+
+        CHECK(driver.restartHunt());
+        CHECK(driver.controller().shell().router().state() == AppState::Loading);
+        CHECK(!driver.controller().isSettingsOpen());
+        CHECK(!driver.settingsModel().isDirty());
+        CHECK(!driver.shouldSuppressPauseToggle());
+        CHECK(approxEq(driver.controller().shell().display().verticalFovDegrees, origFov));
+        const auto afterRestartHud = buildShellHudViewState(driver);
+        CHECK(afterRestartHud.pauseSettingsFooterText.empty());
+        CHECK(!afterRestartHud.settingsOpen);
+        CHECK(!afterRestartHud.settingsDirty);
+        CHECK(!afterRestartHud.pauseToggleSuppressed);
+    }
+
+    // 3. formatDisplaySummaryLine() shared across PauseSnapshot and ShellHostStartupResult.
+    {
+        AppShell shell;
+        DisplayConfig disp = shell.display();
+        disp.width = 1920;
+        disp.height = 1080;
+        disp.refreshHz = 144;
+        disp.mode = DisplayMode::BorderlessFullscreen;
+        disp.vsync = false;
+        disp.verticalFovDegrees = 72.5f;
+        shell.setDisplay(disp);
+
+        const std::string line = formatDisplaySummaryLine(disp);
+        CHECK(line == "res=1920x1080@144Hz mode=BorderlessFullscreen vsync=off fov=72.5");
+
+        const PauseSnapshot snap = buildPauseSnapshot(shell, 12.0);
+        CHECK(formatPauseSnapshotText(snap).find("Display: " + line) != std::string::npos);
+
+        ShellHostStartupResult startRes{};
+        startRes.effectivePresetName = "high_refresh_competitive";
+        startRes.effectiveFpsCap = 240;
+        startRes.loadedSettings = true;
+        startRes.loadedCatalog = false;
+        const std::string startupLine = formatShellStartupSummary(startRes, disp);
+        CHECK(startupLine.find(line) != std::string::npos);
+        CHECK(startupLine.find("preset=high_refresh_competitive") != std::string::npos);
+        CHECK(startupLine.find("fpsCap=240 settings=loaded catalog=none") != std::string::npos);
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc >= 3 && std::strcmp(argv[1], "--sss") == 0) {
@@ -4272,6 +4394,7 @@ int main(int argc, char** argv) {
             testHostBudgetSummaryAndPauseEscapeRevert();
             testPauseCancelDistinctBindingsAndShutdownSummary();
             testPauseSettingsFooterAndResetToMainMenuDirty();
+            testHostPauseSettingsOverlayAndRestartDirty();
         }
     } catch (const std::exception& e) {
         std::cerr << "EXCEPTION: " << e.what() << std::endl;

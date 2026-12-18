@@ -116,15 +116,6 @@ inline std::array<std::string_view, 4> splitComma4(std::string_view sv) {
 
 } // namespace settings_detail
 
-inline const char* displayModeName(DisplayMode mode) noexcept {
-    switch (mode) {
-        case DisplayMode::Windowed: return "Windowed";
-        case DisplayMode::BorderlessFullscreen: return "BorderlessFullscreen";
-        case DisplayMode::ExclusiveFullscreen: return "ExclusiveFullscreen";
-    }
-    return "BorderlessFullscreen";
-}
-
 inline bool parseDisplayMode(std::string_view name, DisplayMode& out) noexcept {
     const std::string low = settings_detail::toLower(settings_detail::trim(name));
     if (low == "windowed" || low == "0") {

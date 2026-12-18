@@ -92,18 +92,7 @@ inline PauseSnapshot buildPauseSnapshot(const AppShell& shell, double elapsedHun
         snap.summaryLines.push_back("Elapsed: " + snap.elapsedText);
     }
 
-    char dispBuf[128];
-    std::snprintf(
-        dispBuf,
-        sizeof(dispBuf),
-        "Display: %dx%d@%dHz (%s, VSync=%s, FOV=%.1f)",
-        snap.width,
-        snap.height,
-        snap.refreshHz,
-        displayModeName(snap.displayMode),
-        snap.vsync ? "On" : "Off",
-        static_cast<double>(snap.verticalFovDegrees));
-    snap.summaryLines.emplace_back(dispBuf);
+    snap.summaryLines.push_back("Display: " + formatDisplaySummaryLine(disp));
 
     char sensBuf[128];
     std::snprintf(

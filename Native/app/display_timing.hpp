@@ -3,6 +3,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 
 namespace pp::app {
 
@@ -19,6 +21,15 @@ enum class DisplayMode : std::uint8_t {
     BorderlessFullscreen = 1,
     ExclusiveFullscreen = 2,
 };
+
+inline const char* displayModeName(DisplayMode mode) noexcept {
+    switch (mode) {
+        case DisplayMode::Windowed: return "Windowed";
+        case DisplayMode::BorderlessFullscreen: return "BorderlessFullscreen";
+        case DisplayMode::ExclusiveFullscreen: return "ExclusiveFullscreen";
+    }
+    return "BorderlessFullscreen";
+}
 
 inline constexpr std::array<int, 4> kStandardRefreshRatesHz{60, 120, 144, 240};
 inline constexpr double kPi = 3.14159265358979323846;
@@ -59,6 +70,21 @@ struct DisplayConfig {
         return refreshHz >= 120;
     }
 };
+
+inline std::string formatDisplaySummaryLine(const DisplayConfig& disp) {
+    char buf[128];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "res=%dx%d@%dHz mode=%s vsync=%s fov=%.1f",
+        disp.width,
+        disp.height,
+        disp.refreshHz,
+        displayModeName(disp.mode),
+        disp.vsync ? "on" : "off",
+        static_cast<double>(disp.verticalFovDegrees));
+    return std::string(buf);
+}
 
 inline DisplayConfig sanitizeDisplayConfig(const DisplayConfig& in) noexcept {
     DisplayConfig out = in;

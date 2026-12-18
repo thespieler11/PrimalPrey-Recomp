@@ -39,21 +39,17 @@ struct ShellHostStartupResult {
 
 inline std::string formatShellStartupSummary(const ShellHostStartupResult& result,
                                              const DisplayConfig& display) {
-    char buf[256];
+    char buf[160];
     std::snprintf(
         buf,
         sizeof(buf),
-        "preset=%s res=%dx%d@%dHz vsync=%s fov=%.1f fpsCap=%d settings=%s catalog=%s",
-        result.effectivePresetName.empty() ? "default" : result.effectivePresetName.c_str(),
-        display.width,
-        display.height,
-        display.refreshHz,
-        display.vsync ? "on" : "off",
-        static_cast<double>(display.verticalFovDegrees),
+        "fpsCap=%d settings=%s catalog=%s",
         result.effectiveFpsCap,
         result.loadedSettings ? "loaded" : "default",
         result.loadedCatalog ? "loaded" : "none");
-    return std::string(buf);
+    return std::string("preset=") +
+           (result.effectivePresetName.empty() ? "default" : result.effectivePresetName) + " " +
+           formatDisplaySummaryLine(display) + " " + buf;
 }
 
 struct ShellHostSession {
