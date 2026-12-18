@@ -536,7 +536,153 @@ enum class TransientFxKind : std::uint8_t {
     WaterRipple = 5,
     MuzzleFlash = 6,
     RailTrail = 7,
+    SpecialArc = 8,
+    StasisField = 9,
+    GroundShadow = 10,
+    LensFlare = 11,
 };
+
+// ---------------------------------------------------------------------------
+// Generic overlays (exe VAs) and special weapon arc/status/projectile FX
+// ---------------------------------------------------------------------------
+
+// Grounded in original binary strings:
+//   0x005FE580: "2D Art\Overlays\Generic_Flare.stx"
+//   0x005FE904: "2D Art\Overlays\Generic_Shadow.stx"
+inline constexpr std::string_view kStockGenericFlareTextureStem = "Generic_Flare";
+inline constexpr std::string_view kStockGenericShadowTextureStem = "Generic_Shadow";
+
+enum class SpecialWeaponFxKind : std::uint8_t {
+    None = 0,
+    ShockArc = 1,
+    ShrinkArc = 2,
+    StasisEffect = 3,
+    StasisEffectRing = 4,
+    StasisProjectile = 5,
+    SonicProjectile = 6,
+    TrankDart = 7,
+};
+
+inline constexpr const char* specialWeaponFxKey(SpecialWeaponFxKind kind) noexcept {
+    switch (kind) {
+    case SpecialWeaponFxKind::None:
+        return "";
+    case SpecialWeaponFxKind::ShockArc:
+        return "shock_arc";
+    case SpecialWeaponFxKind::ShrinkArc:
+        return "shrink_arc"; // 0x005F4314
+    case SpecialWeaponFxKind::StasisEffect:
+        return "stasis_effect"; // 0x005F2228
+    case SpecialWeaponFxKind::StasisEffectRing:
+        return "stasis_effect_ring";
+    case SpecialWeaponFxKind::StasisProjectile:
+        return "stasis_projectile"; // 0x005F39F0 / 0x005F3A44
+    case SpecialWeaponFxKind::SonicProjectile:
+        return "sonic_projectile"; // 0x005F3A14 / 0x005F3A68
+    case SpecialWeaponFxKind::TrankDart:
+        return "dart";
+    }
+    return "";
+}
+
+struct SpecialWeaponFxAsset {
+    SpecialWeaponFxKind kind = SpecialWeaponFxKind::None;
+    std::string_view modelStem;
+    std::string_view textureStem;
+    std::string_view secondaryTextureStem;
+    bool noFog = true;
+    bool isAdditiveBeam = false;
+};
+
+// Grounded in original binary VAs and corpus STX/SSM assets:
+//   - shock_arc.SSM, 0274-shock_arc.stx
+//   - shrink_arc.SSM, 0277-shrink_arc.stx (0x005F4314: "shrink_arc")
+//   - stasis_effect.SSM, 0180-stasis_effect.stx, 0181-stasis_effect_ring.stx (0x005F2228: "stasis_effect")
+//   - stasis_projectile.SSM, 0282-stasis_projectile.stx (0x005F39F0 / 0x005F3A44)
+//   - sonic_projectile.SSM, 0280-sonic_projectile.stx (0x005F3A14 / 0x005F3A68, 0x005F442C: "SonicVisible")
+//   - dart.SSM, 0251-dart.stx
+inline constexpr std::array<SpecialWeaponFxAsset, 7> kStockSpecialWeaponFxAssets = {{
+    {SpecialWeaponFxKind::ShockArc, "shock_arc", "shock_arc", {}, true, true},
+    {SpecialWeaponFxKind::ShrinkArc, "shrink_arc", "shrink_arc", {}, true, true},
+    {SpecialWeaponFxKind::StasisEffect, "stasis_effect", "stasis_effect", "stasis_effect_ring", true, true},
+    {SpecialWeaponFxKind::StasisEffectRing, "stasis_effect", "stasis_effect_ring", {}, true, true},
+    {SpecialWeaponFxKind::StasisProjectile, "stasis_projectile", "stasis_projectile", {}, true, true},
+    {SpecialWeaponFxKind::SonicProjectile, "sonic_projectile", "sonic_projectile", {}, true, true},
+    {SpecialWeaponFxKind::TrankDart, "dart", "dart", {}, false, false},
+}};
+
+inline const SpecialWeaponFxAsset* resolveSpecialWeaponFxAsset(
+    std::string_view weaponOrProjectileName) noexcept {
+    auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            unsigned char c = static_cast<unsigned char>(a[i]);
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<unsigned char>(c + ('a' - 'A'));
+            }
+            if (static_cast<char>(c) != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    if (eqLower(weaponOrProjectileName, "shock_arc") ||
+        eqLower(weaponOrProjectileName, "shock") ||
+        eqLower(weaponOrProjectileName, "shockrod") ||
+        eqLower(weaponOrProjectileName, "shock_rod") ||
+        eqLower(weaponOrProjectileName, "electroproj")) {
+        return &kStockSpecialWeaponFxAssets[0];
+    }
+    if (eqLower(weaponOrProjectileName, "shrink_arc") ||
+        eqLower(weaponOrProjectileName, "shrink") ||
+        eqLower(weaponOrProjectileName, "shrinkray") ||
+        eqLower(weaponOrProjectileName, "shrink_ray") ||
+        eqLower(weaponOrProjectileName, "shrinkproj") ||
+        eqLower(weaponOrProjectileName, "sdwshrink")) {
+        return &kStockSpecialWeaponFxAssets[1];
+    }
+    if (eqLower(weaponOrProjectileName, "stasis_effect") ||
+        eqLower(weaponOrProjectileName, "stasiseffect") ||
+        eqLower(weaponOrProjectileName, "stasismine") ||
+        eqLower(weaponOrProjectileName, "stasis_mine") ||
+        eqLower(weaponOrProjectileName, "sdestasismine")) {
+        return &kStockSpecialWeaponFxAssets[2];
+    }
+    if (eqLower(weaponOrProjectileName, "stasis_effect_ring")) {
+        return &kStockSpecialWeaponFxAssets[3];
+    }
+    if (eqLower(weaponOrProjectileName, "stasis_projectile") ||
+        eqLower(weaponOrProjectileName, "stasisproj") ||
+        eqLower(weaponOrProjectileName, "stasisgun") ||
+        eqLower(weaponOrProjectileName, "stasis_gun") ||
+        eqLower(weaponOrProjectileName, "sdwstasis")) {
+        return &kStockSpecialWeaponFxAssets[4];
+    }
+    if (eqLower(weaponOrProjectileName, "sonic_projectile") ||
+        eqLower(weaponOrProjectileName, "sonicproj") ||
+        eqLower(weaponOrProjectileName, "sonicvisible") ||
+        eqLower(weaponOrProjectileName, "sonicgun") ||
+        eqLower(weaponOrProjectileName, "sonic_gun") ||
+        eqLower(weaponOrProjectileName, "sdwsonic")) {
+        return &kStockSpecialWeaponFxAssets[5];
+    }
+    if (eqLower(weaponOrProjectileName, "dart") ||
+        eqLower(weaponOrProjectileName, "trankproj") ||
+        eqLower(weaponOrProjectileName, "trankrifleproj") ||
+        eqLower(weaponOrProjectileName, "tranq") ||
+        eqLower(weaponOrProjectileName, "tranquilizer")) {
+        return &kStockSpecialWeaponFxAssets[6];
+    }
+    return nullptr;
+}
+
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderSpecialArcLifeSec = 0.20f;
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderStasisFieldLifeSec = 4.0f;
 
 // ---------------------------------------------------------------------------
 // Weapon muzzle flashes & animated railgun trail sequence (corpus STX/SSM)
@@ -914,6 +1060,80 @@ public:
         fx.yawRad = yawRad;
         fx.scale = std::max(0.01f, scale);
         const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderRailTrailLifeSec;
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        fx.cameraDistance = cameraDistance;
+        push(std::move(fx));
+    }
+
+    bool spawnSpecialArc(std::string_view weaponOrProjectileName,
+                         const std::array<float, 3>& position,
+                         float yawRad = 0.0f,
+                         float scale = 1.0f,
+                         float lifeSpanSec = -1.0f,
+                         float cameraDistance = 0.0f) {
+        const SpecialWeaponFxAsset* asset = resolveSpecialWeaponFxAsset(weaponOrProjectileName);
+        if (!asset || asset->textureStem.empty()) {
+            return false;
+        }
+        TransientVisualFx fx{};
+        fx.kind = TransientFxKind::SpecialArc;
+        fx.assetStem = std::string(asset->textureStem);
+        fx.position = position;
+        fx.yawRad = yawRad;
+        fx.scale = std::max(0.01f, scale);
+        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderSpecialArcLifeSec;
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        fx.cameraDistance = cameraDistance;
+        push(std::move(fx));
+        return true;
+    }
+
+    void spawnStasisField(const std::array<float, 3>& position,
+                          float yawRad = 0.0f,
+                          float scale = 1.0f,
+                          float lifeSpanSec = -1.0f,
+                          float cameraDistance = 0.0f) {
+        TransientVisualFx fx{};
+        fx.kind = TransientFxKind::StasisField;
+        fx.assetStem = "stasis_effect";
+        fx.position = position;
+        fx.yawRad = yawRad;
+        fx.scale = std::max(0.01f, scale);
+        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderStasisFieldLifeSec;
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        fx.cameraDistance = cameraDistance;
+        push(std::move(fx));
+    }
+
+    void spawnGroundShadow(const std::array<float, 3>& position,
+                           float scale = 1.0f,
+                           float lifeSpanSec = 0.05f,
+                           float cameraDistance = 0.0f) {
+        TransientVisualFx fx{};
+        fx.kind = TransientFxKind::GroundShadow;
+        fx.assetStem = std::string(kStockGenericShadowTextureStem);
+        fx.position = position;
+        fx.scale = std::max(0.01f, scale);
+        const float life = std::max(0.001f, lifeSpanSec);
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        fx.cameraDistance = cameraDistance;
+        push(std::move(fx));
+    }
+
+    void spawnLensFlare(const std::array<float, 3>& position,
+                        float scale = 1.0f,
+                        float lifeSpanSec = 0.05f,
+                        float cameraDistance = 0.0f) {
+        TransientVisualFx fx{};
+        fx.kind = TransientFxKind::LensFlare;
+        fx.assetStem = std::string(kStockGenericFlareTextureStem);
+        fx.position = position;
+        fx.scale = std::max(0.01f, scale);
+        const float life = std::max(0.001f, lifeSpanSec);
         fx.remainingLifeSec = life;
         fx.initialLifeSec = life;
         fx.cameraDistance = cameraDistance;

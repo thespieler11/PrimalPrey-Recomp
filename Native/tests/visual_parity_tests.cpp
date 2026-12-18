@@ -4490,6 +4490,141 @@ void testCorpusEquipVisuals(const std::filesystem::path& sssRoot,
           "all 9 stock TSU STX textures present in corpus");
 }
 
+void testSpecialWeaponFxSynthetic() {
+    using namespace pp::visuals;
+
+    check(kStockSpecialWeaponFxAssets.size() == 7u,
+          "kStockSpecialWeaponFxAssets has 7 stock entries");
+    check(kStockGenericFlareTextureStem == "Generic_Flare",
+          "Generic_Flare stem matches 0x005FE580");
+    check(kStockGenericShadowTextureStem == "Generic_Shadow",
+          "Generic_Shadow stem matches 0x005FE904");
+
+    const auto* shock = resolveSpecialWeaponFxAsset("ElectroProj");
+    const auto* shrink = resolveSpecialWeaponFxAsset("SDWShrink");
+    const auto* stasisFx = resolveSpecialWeaponFxAsset("StasisMine");
+    const auto* stasisRing = resolveSpecialWeaponFxAsset("stasis_effect_ring");
+    const auto* stasisProj = resolveSpecialWeaponFxAsset("StasisProj");
+    const auto* sonicProj = resolveSpecialWeaponFxAsset("SonicVisible");
+    const auto* dart = resolveSpecialWeaponFxAsset("TrankRifleProj");
+    const auto* missing = resolveSpecialWeaponFxAsset("FoamGun");
+
+    check(shock != nullptr && shock->kind == SpecialWeaponFxKind::ShockArc &&
+              shock->modelStem == "shock_arc" && shock->textureStem == "shock_arc" &&
+              shock->noFog && shock->isAdditiveBeam,
+          "ElectroProj resolves to shock_arc additive no_fog FX");
+    check(shrink != nullptr && shrink->kind == SpecialWeaponFxKind::ShrinkArc &&
+              shrink->modelStem == "shrink_arc" && shrink->noFog,
+          "SDWShrink resolves to shrink_arc no_fog FX");
+    check(stasisFx != nullptr && stasisFx->kind == SpecialWeaponFxKind::StasisEffect &&
+              stasisFx->secondaryTextureStem == "stasis_effect_ring",
+          "StasisMine resolves to stasis_effect with stasis_effect_ring secondary");
+    check(stasisRing != nullptr && stasisRing->kind == SpecialWeaponFxKind::StasisEffectRing &&
+              stasisRing->textureStem == "stasis_effect_ring",
+          "stasis_effect_ring resolves to ring texture");
+    check(stasisProj != nullptr && stasisProj->kind == SpecialWeaponFxKind::StasisProjectile &&
+              stasisProj->textureStem == "stasis_projectile",
+          "StasisProj resolves to stasis_projectile");
+    check(sonicProj != nullptr && sonicProj->kind == SpecialWeaponFxKind::SonicProjectile &&
+              sonicProj->textureStem == "sonic_projectile",
+          "SonicVisible resolves to sonic_projectile");
+    check(dart != nullptr && dart->kind == SpecialWeaponFxKind::TrankDart &&
+              dart->textureStem == "dart" && !dart->noFog && !dart->isAdditiveBeam,
+          "TrankRifleProj resolves to fogged dart model");
+    check(missing == nullptr, "FoamGun has no special arc/projectile FX asset");
+
+    check(std::string_view(specialWeaponFxKey(SpecialWeaponFxKind::StasisEffect)) == "stasis_effect",
+          "specialWeaponFxKey StasisEffect matches 0x005F2228");
+    check(std::string_view(specialWeaponFxKey(SpecialWeaponFxKind::ShrinkArc)) == "shrink_arc",
+          "specialWeaponFxKey ShrinkArc matches 0x005F4314");
+
+    TransientFxQueue queue(8u);
+    check(queue.spawnSpecialArc("shock_rod", {1.0f, 2.0f, 3.0f}, 0.5f, 1.2f, -1.0f, 15.0f),
+          "spawnSpecialArc succeeds for shock_rod");
+    check(!queue.spawnSpecialArc("FoamGun", {0.0f, 0.0f, 0.0f}),
+          "spawnSpecialArc rejects FoamGun");
+    queue.spawnStasisField({4.0f, 0.0f, 5.0f}, 0.0f, 2.0f, -1.0f, 20.0f);
+    queue.spawnGroundShadow({4.0f, 0.0f, 5.0f}, 1.5f, 0.05f, 21.0f);
+    queue.spawnLensFlare({10.0f, 20.0f, 30.0f}, 1.0f, 0.05f, 50.0f);
+    check(queue.size() == 4u, "queue contains special arc, stasis field, shadow, and flare");
+
+    VisualMaterialCache cache;
+    cache.loadFromSss("no_fog", "Object Tags\n{\n\tset TXT-RSFog \"No\"\n\tset TXT-RSAlphaBlend \"Yes\"\n}\n");
+    cache.loadFromSss("alpha", "Object Tags\n{\n\tset TXT-RSFog \"Yes\"\n\tset TXT-RSAlphaBlend \"Yes\"\n}\n");
+
+    RenderDrawBatcher batcher;
+    std::uint32_t nextId = 500u;
+    const std::size_t submitted = submitTransientFx(batcher, cache, queue, nextId);
+    check(submitted == 4u, "submitTransientFx submits all 4 new FX kinds");
+    batcher.sort();
+    bool sawArcNoFog = false;
+    bool sawShadowAlpha = false;
+    bool sawFlareOverlay = false;
+    for (const auto& item : batcher.items) {
+        if (item.pass == VisualDrawPass::WorldAlphaBlend && !item.fogEnabled &&
+            item.meshId == 500u) {
+            sawArcNoFog = true;
+        }
+        if (item.pass == VisualDrawPass::WorldAlphaBlend && item.fogEnabled &&
+            item.meshId == 502u) {
+            sawShadowAlpha = true;
+        }
+        if (item.pass == VisualDrawPass::Overlay && !item.fogEnabled &&
+            item.meshId == 503u) {
+            sawFlareOverlay = true;
+        }
+    }
+    check(sawArcNoFog, "SpecialArc routes to WorldAlphaBlend with no_fog");
+    check(sawShadowAlpha, "GroundShadow routes to WorldAlphaBlend with alpha (fog enabled)");
+    check(sawFlareOverlay, "LensFlare routes to Overlay with no_fog");
+
+    const std::size_t expired = queue.step(0.10f);
+    check(expired == 2u && queue.size() == 2u,
+          "shadow and flare expire at 0.10s while arc and stasis field remain");
+}
+
+void testCorpusSpecialWeaponFx(const std::filesystem::path& textureRoot,
+                               const std::filesystem::path& modelRoot) {
+    using namespace pp::visuals;
+
+    auto hasModelStem = [&](std::string_view want) -> bool {
+        if (want.empty()) return true;
+        const std::string lowWant = detail::toLowerAscii(want);
+        for (const auto& entry : std::filesystem::directory_iterator(modelRoot)) {
+            if (!entry.is_regular_file()) continue;
+            if (detail::toLowerAscii(entry.path().stem().string()) == lowWant) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto hasTextureStem = [&](std::string_view want) -> bool {
+        if (want.empty()) return true;
+        const std::string lowWant = detail::toLowerAscii(want);
+        const std::string suffix = "-" + lowWant;
+        for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+            if (!entry.is_regular_file()) continue;
+            const std::string stem = detail::toLowerAscii(entry.path().stem().string());
+            if (stem == lowWant ||
+                (stem.size() >= suffix.size() &&
+                 stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (const auto& asset : kStockSpecialWeaponFxAssets) {
+        check(hasModelStem(asset.modelStem), "corpus special weapon FX SSM present");
+        check(hasTextureStem(asset.textureStem), "corpus special weapon FX STX present");
+        check(hasTextureStem(asset.secondaryTextureStem),
+              "corpus special weapon FX secondary STX present");
+    }
+    check(hasTextureStem(kStockGenericFlareTextureStem), "corpus Generic_Flare STX present");
+    check(hasTextureStem(kStockGenericShadowTextureStem), "corpus Generic_Shadow STX present");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4536,6 +4671,7 @@ int main(int argc, char** argv) {
         if (!textureRoot.empty() && !modelRoot.empty() && !sssRoot.empty()) {
             testCorpusMuzzleFlashAndRailTrailAssets(textureRoot, modelRoot, sssRoot);
             testCorpusEquipVisuals(sssRoot, textureRoot, modelRoot);
+            testCorpusSpecialWeaponFx(textureRoot, modelRoot);
         }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
@@ -4563,6 +4699,7 @@ int main(int argc, char** argv) {
         testFootprintAndTransientFxQueueSynthetic();
         testMuzzleFlashAndRailTrailSynthetic();
         testEquipVisualsSynthetic();
+        testSpecialWeaponFxSynthetic();
     }
 
     if (g_failures != 0) {

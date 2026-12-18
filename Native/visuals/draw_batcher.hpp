@@ -736,7 +736,19 @@ inline std::size_t submitTransientFx(
                 break;
             case TransientFxKind::MuzzleFlash:
             case TransientFxKind::RailTrail:
+            case TransientFxKind::SpecialArc:
+            case TransientFxKind::StasisField:
                 batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "no_fog",
+                               nextMeshId++, matId, dist);
+                ++submitted;
+                break;
+            case TransientFxKind::GroundShadow:
+                batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
+                               nextMeshId++, matId, dist);
+                ++submitted;
+                break;
+            case TransientFxKind::LensFlare:
+                batcher.submit(VisualDrawPass::Overlay, cache, "no_fog",
                                nextMeshId++, matId, dist);
                 ++submitted;
                 break;
