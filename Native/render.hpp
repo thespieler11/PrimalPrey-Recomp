@@ -1,6 +1,8 @@
 #pragma once
 #include "assets.hpp"
+#include "core/playback.hpp"
 #include <algorithm>
+#include <cmath>
 namespace pp {
 using namespace std;
 struct Canvas {
@@ -57,27 +59,18 @@ struct Canvas {
             pixels[k]=color;depth[k]=z;
         }
     }
-    void draw(const Model& model,unsigned clip,double seconds,float angle){
+    void draw(const Model& model,unsigned clip,double seconds,float angle,
+              PlaybackOptions playback={}){
         fill(depth.begin(),depth.end(),-1e30f);
         for(int y=0;y<h;++y)fill_n(pixels.begin()+w*y,w,0x0c161d+0x010101*(y*17/h));
         if(model.frames.empty()||model.frames[0].empty())return;
-        unsigned a=0,b=0;
-        float mix=0;
-        if(clip<model.clips.size()){
-            auto& c=model.clips[clip];
-            double total=0;
-            for(float d:c.duration)total+=max(.001f,d);
-            if(total>0){
-                double t=fmod(seconds,total);
-                for(size_t i=0;i<c.keys.size();++i){
-                    float d=max(.001f,c.duration[i]);
-                    if(t<d){
-                        a=c.keys[i];b=c.keys[(i+1)%c.keys.size()];mix=float(t/d);break;
-                    }
-                    t-=d;
-                }
-            }
-        }
+        const PlaybackSample sample=sampleClip(model,clip,seconds,playback);
+        const unsigned a=sample.frameA;
+        const unsigned b=sample.frameB;
+        const float mix=sample.mix;
+        if(a>=model.frames.size()||model.frames[a].empty())return;
+        const bool interp=sample.hasNextFrame&&mix!=0.0f&&a!=b&&
+            b<model.frames.size()&&model.frames[b].size()==model.frames[a].size();
         Point lo{},hi{};
         bool hasBounds=false;
         auto include=[&](Point p){
@@ -96,13 +89,20 @@ struct Canvas {
         }
         const float scale=min(.81f*w/max({.001f,hi.y-lo.y,hi.x-lo.x}),.69f*h/max(.001f,hi.z-lo.z));
         const float cs=cos(angle),sn=sin(angle);
+        const auto& vertsA=model.frames[a];
+        const auto& vertsB=interp?model.frames[b]:vertsA;
+        const float cx=(hi.x+lo.x)*.5f,cy=(hi.y+lo.y)*.5f,cz=(hi.z+lo.z)*.5f;
         vector<Point> projected;
-        projected.reserve(model.frames[a].size());
-        for(size_t i=0;i<model.frames[a].size();++i){
-            auto p=model.frames[a][i],q=model.frames[b][i];
-            float x=p.x+(q.x-p.x)*mix-(hi.x+lo.x)*.5f;
-            float y=p.y+(q.y-p.y)*mix-(hi.y+lo.y)*.5f;
-            float z=p.z+(q.z-p.z)*mix-(hi.z+lo.z)*.5f;
+        projected.reserve(vertsA.size());
+        for(size_t i=0;i<vertsA.size();++i){
+            const Point p=vertsA[i];
+            float x=p.x-cx,y=p.y-cy,z=p.z-cz;
+            if(interp){
+                const Point q=vertsB[i];
+                x=p.x+(q.x-p.x)*mix-cx;
+                y=p.y+(q.y-p.y)*mix-cy;
+                z=p.z+(q.z-p.z)*mix-cz;
+            }
             float d=x*cs-y*sn;
             projected.push_back({clamp(w*.5f+scale*(y*cs+x*sn),-1e5f,1e5f),
                 clamp(h*.51f+scale*(d*.14f-z*.99f),-1e5f,1e5f),scale*(d*.99f+z*.14f)});
@@ -110,6 +110,7 @@ struct Canvas {
         static const Skin fallback;
         for(auto& f:model.faces){
             if(!groupVisible(model,a,f.group))continue;
+            if(f.idx[0]>=projected.size()||f.idx[1]>=projected.size()||f.idx[2]>=projected.size())continue;
             triangle(projected[f.idx[0]],projected[f.idx[1]],projected[f.idx[2]],f,f.group<model.skin.size()?model.skin[f.group]:fallback);
         }
     }

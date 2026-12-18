@@ -76,6 +76,7 @@ void loadAnimal(){
     pp::bind(*current,animals.at(selected).parent_path());
     clip=0;elapsed=0;
     for(unsigned i=0;i<current->clips.size();++i)if(current->clips[i].name=="walk")clip=i;
+    tick=Clock::now();
 }
 LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM key,LPARAM data){
     try{
@@ -84,18 +85,24 @@ LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM key,LPARAM data){
         case WM_ACTIVATEAPP:tick=Clock::now();return 0;
         case WM_TIMER:{
             if(smoke && key==2){DestroyWindow(hwnd);return 0;}
+            if(key!=1)return 0;
             auto now=Clock::now();
             if(!paused && GetForegroundWindow()==hwnd && !IsIconic(hwnd)){
-                elapsed+=min(.1,chrono::duration<double>(now-tick).count());
+                const double dt=clamp(chrono::duration<double>(now-tick).count(),0.0,0.1);
+                elapsed=advanceClipTime(elapsed,dt,*current,clip);
                 InvalidateRect(hwnd,nullptr,FALSE);
             }
             tick=now;return 0;
         }
         case WM_KEYDOWN:
             if(key==VK_ESCAPE){DestroyWindow(hwnd);return 0;}
-            if(key==VK_SPACE)paused=!paused;
+            if(key==VK_SPACE){paused=!paused;tick=Clock::now();}
             if(key==VK_LEFT||key==VK_RIGHT)angle+=key==VK_LEFT?-.14f:.14f;
-            if(key==VK_TAB && !current->clips.empty()){clip=(clip+1)%current->clips.size();elapsed=0;}
+            if(key==VK_TAB && !current->clips.empty()){
+                clip=(clip+1)%current->clips.size();
+                elapsed=0;
+                tick=Clock::now();
+            }
             if(key==VK_UP||key==VK_DOWN){
                 selected=(selected+(key==VK_UP?animals.size()-1:1))%animals.size();
                 loadAnimal();
