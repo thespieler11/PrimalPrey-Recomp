@@ -1512,20 +1512,59 @@ inline TextureUploadPlan buildExternalImageUploadPlanFromRgba(
     require(baseRgba.size() == basePixels * 4u,
             "external image base RGBA buffer size mismatch");
 
+    const float clampedAlphaRef =
+        (opts.cutoutAlphaReference > 0.f)
+            ? ((opts.cutoutAlphaReference < 1.f) ? opts.cutoutAlphaReference : 1.f)
+            : 0.f;
+    const float thresholdByte = clampedAlphaRef * 255.f;
+    std::uint8_t preferredBleedThreshold = opts.bleedAlphaThreshold;
+    if (opts.hasAlpha &&
+        opts.preserveCutoutCoverage &&
+        opts.bleedAlphaThreshold == kDefaultCutoutBleedAlphaThreshold &&
+        thresholdByte > 0.f &&
+        thresholdByte < 255.f) {
+        const long passingAlpha = static_cast<long>(std::ceil(static_cast<double>(thresholdByte)));
+        preferredBleedThreshold =
+            (passingAlpha <= 1L)
+                ? 0u
+                : ((passingAlpha >= 255L) ? 254u : static_cast<std::uint8_t>(passingAlpha - 1L));
+    }
+    auto resolveMipBleedThreshold =
+        [](const std::vector<std::uint8_t>& rgba,
+           std::size_t pixelCount,
+           std::uint8_t preferred,
+           std::uint8_t fallback) noexcept -> std::uint8_t {
+        if (preferred == 0u) {
+            return 0u;
+        }
+        for (std::size_t i = 0u; i < pixelCount; ++i) {
+            if (rgba[i * 4u + 3u] > preferred) {
+                return preferred;
+            }
+        }
+        if (fallback > 0u && fallback < preferred) {
+            for (std::size_t i = 0u; i < pixelCount; ++i) {
+                if (rgba[i * 4u + 3u] > fallback) {
+                    return fallback;
+                }
+            }
+        }
+        return 0u;
+    };
+
     if (opts.hasAlpha) {
-        bleedTransparentRgbEdges(
-            baseRgba, width, height, opts.bleedAlphaThreshold, opts.bleedPasses);
+        if (opts.bleedPasses > 0u) {
+            const std::uint8_t baseBleedThreshold = resolveMipBleedThreshold(
+                baseRgba, basePixels, preferredBleedThreshold, opts.bleedAlphaThreshold);
+            bleedTransparentRgbEdges(
+                baseRgba, width, height, baseBleedThreshold, opts.bleedPasses);
+        }
     } else {
         for (std::size_t p = 3u; p < baseRgba.size(); p += 4u) {
             baseRgba[p] = 255u;
         }
     }
 
-    const float clampedAlphaRef =
-        (opts.cutoutAlphaReference > 0.f)
-            ? ((opts.cutoutAlphaReference < 1.f) ? opts.cutoutAlphaReference : 1.f)
-            : 0.f;
-    const float thresholdByte = clampedAlphaRef * 255.f;
     std::size_t basePassedCount = 0u;
     if (opts.hasAlpha && opts.preserveCutoutCoverage) {
         for (std::size_t i = 0u; i < basePixels; ++i) {
@@ -1716,6 +1755,13 @@ inline TextureUploadPlan buildExternalImageUploadPlanFromRgba(
                     next.rgba[i * 4u + 3u] = lut[next.rgba[i * 4u + 3u]];
                 }
             }
+        }
+
+        if (opts.hasAlpha && opts.bleedPasses > 0u && (nextW > 1u || nextH > 1u)) {
+            const std::uint8_t mipBleedThreshold = resolveMipBleedThreshold(
+                next.rgba, nextPixels, preferredBleedThreshold, opts.bleedAlphaThreshold);
+            const std::uint32_t mipBleedPasses = (std::min)(opts.bleedPasses, std::uint32_t{2u});
+            bleedTransparentRgbEdges(next.rgba, nextW, nextH, mipBleedThreshold, mipBleedPasses);
         }
 
         plan.levels.push_back(std::move(next));
