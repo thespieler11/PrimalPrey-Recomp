@@ -108,6 +108,8 @@ struct ActorVitalState {
     float sleepDecayPerSecond = 0.0f;      // Passive buildup decay while Awake (>= 0)
     float sleepDurationSeconds = 10.0f;    // Auto-wake timer (> 0) or 0 for indefinite sleep
     float sleepRemainingSeconds = 0.0f;    // Remaining auto-wake time while Asleep
+    float sleepDelaySeconds = 0.0f;        // Delay (s) before entering Asleep (Dinosaurs.sss StunDelayTime ms / 1000)
+    float sleepPendingSeconds = 0.0f;      // Remaining delay countdown once sleepMeter >= sleepThreshold while Awake
     bool immuneToDamage = false;
     bool immuneToSleep = false;
     ActorVitalStatus status = ActorVitalStatus::Awake;
@@ -664,6 +666,8 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
     state.sleepThreshold = detail::shot_trace::safeNarrowF(sleepThresh);
     state.sleepDecayPerSecond = detail::shot_trace::safeNarrowF(sleepDecay);
     state.sleepDurationSeconds = detail::shot_trace::safeNarrowF(sleepDur);
+    state.sleepDelaySeconds = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.sleepDelaySeconds));
 
     const double rawHp = detail::shot_trace::sanitizeNonNegativeD(state.health);
     const double hp = detail::shot_trace::clampD(rawHp, 0.0, maxHp);
@@ -673,6 +677,7 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
         state.health = 0.0f;
         state.sleepMeter = 0.0f;
         state.sleepRemainingSeconds = 0.0f;
+        state.sleepPendingSeconds = 0.0f;
         return;
     }
 
@@ -682,6 +687,7 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
         state.sleepMeter = state.sleepThreshold;
         state.sleepRemainingSeconds =
             detail::shot_trace::safeNarrowF(detail::shot_trace::sanitizeNonNegativeD(state.sleepRemainingSeconds));
+        state.sleepPendingSeconds = 0.0f;
         return;
     }
 
@@ -689,6 +695,8 @@ inline void normalizeActorVitalState(ActorVitalState& state) noexcept {
     const double rawSleep = detail::shot_trace::sanitizeNonNegativeD(state.sleepMeter);
     state.sleepMeter = detail::shot_trace::safeNarrowF(detail::shot_trace::clampD(rawSleep, 0.0, sleepThresh));
     state.sleepRemainingSeconds = 0.0f;
+    state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(
+        detail::shot_trace::sanitizeNonNegativeD(state.sleepPendingSeconds));
 }
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell damage/sleep vital-state transition and wake-on-damage rules.
@@ -763,11 +771,21 @@ inline ShotApplyResult applyShotPayload(ActorVitalState& state, const ShotPayloa
             out.affected = true;
 
             if (nextSleep >= threshold) {
-                state.status = ActorVitalStatus::Asleep;
-                state.sleepMeter = state.sleepThreshold;
-                state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(duration);
-                out.transitionedToAsleep = (out.previousStatus != ActorVitalStatus::Asleep);
-                out.wokeFromDamage = false;
+                if (state.sleepDelaySeconds > 0.0f) {
+                    // Dinosaurs.sss StunDelayTime: keep Awake until countdown expires.
+                    // Do not reset an already-running countdown on follow-up hits.
+                    state.sleepMeter = state.sleepThreshold;
+                    if (state.sleepPendingSeconds <= 0.0f) {
+                        state.sleepPendingSeconds = state.sleepDelaySeconds;
+                    }
+                } else {
+                    state.status = ActorVitalStatus::Asleep;
+                    state.sleepMeter = state.sleepThreshold;
+                    state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(duration);
+                    state.sleepPendingSeconds = 0.0f;
+                    out.transitionedToAsleep = (out.previousStatus != ActorVitalStatus::Asleep);
+                    out.wokeFromDamage = false;
+                }
             }
         }
     }
@@ -787,6 +805,19 @@ inline bool stepActorVitalState(ActorVitalState& state, float dtSeconds) noexcep
     }
 
     if (state.status == ActorVitalStatus::Awake) {
+        if (state.sleepPendingSeconds > 0.0f) {
+            const double nextPending = static_cast<double>(state.sleepPendingSeconds) - dt;
+            if (nextPending <= 0.0) {
+                state.status = ActorVitalStatus::Asleep;
+                state.sleepPendingSeconds = 0.0f;
+                state.sleepMeter = state.sleepThreshold;
+                state.sleepRemainingSeconds = detail::shot_trace::safeNarrowF(
+                    detail::shot_trace::sanitizeNonNegativeD(state.sleepDurationSeconds));
+            } else {
+                state.sleepPendingSeconds = detail::shot_trace::safeNarrowF(nextPending);
+            }
+            return false;
+        }
         const double decay = static_cast<double>(state.sleepDecayPerSecond);
         if (decay > 0.0 && state.sleepMeter > 0.0f) {
             const double next = static_cast<double>(state.sleepMeter) - decay * dt;

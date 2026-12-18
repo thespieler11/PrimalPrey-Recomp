@@ -49,6 +49,7 @@ struct FieldPlayerConfig {
     float maxHealth = 100.0f;                // <= 0 disables hunter downing
     bool invulnerable = false;               // True prevents charge contact damage
     float chargeContactDamage = 35.0f;       // Damage per wildlife charge contact (>= 0)
+    bool useSpeciesAttackDamage = false;     // Opt-in Dinosaurs.sss AttackDamage until exe player maxHealth scale is verified
     float chargeDamageCooldownSeconds = 0.75f; // Brief post-hit invulnerability window (>= 0)
     float standVisibility = 1.0f;
     float crouchVisibility = 0.55f;
@@ -745,9 +746,20 @@ public:
             info.worldBounds = animal.worldBounds;
             result.animalSteps.push_back(info);
 
+            if (wStep.fellAsleep) {
+                FieldTargetEvent ev{};
+                ev.target = animal.identity;
+                ev.outcome = TargetOutcome::Sedated;
+                const TargetEventResult evRes = tracker_.recordTargetEvent(ev);
+                if (!result.objectiveEventSubmitted) {
+                    result.objectiveEvent = evRes;
+                    result.objectiveEventSubmitted = true;
+                }
+            }
+
             if (wStep.chargeContact && player_.present && !player_.downed) {
                 result.anyChargeContact = true;
-                applyPlayerChargeContactDamage(result);
+                applyPlayerChargeContactDamage(result, animal.species.attackDamage);
             }
         }
 
@@ -800,7 +812,7 @@ private:
         return kInvalidActorId;
     }
 
-    void applyPlayerChargeContactDamage(FieldSessionStepResult& result) {
+    void applyPlayerChargeContactDamage(FieldSessionStepResult& result, float speciesAttackDamage = 0.0f) {
         namespace dfs = detail::field_session;
         if (config_.player.invulnerable || player_.maxHealth <= 0.0f) {
             return;
@@ -808,7 +820,13 @@ private:
         if (player_.damageCooldownRemainingSeconds > 0.0f) {
             return;
         }
-        const double dmg = dfs::sanitizeNonNegativeD(config_.player.chargeContactDamage);
+        double dmg = dfs::sanitizeNonNegativeD(config_.player.chargeContactDamage);
+        if (config_.player.useSpeciesAttackDamage) {
+            const double spDmg = dfs::sanitizeNonNegativeD(speciesAttackDamage);
+            if (spDmg > 0.0) {
+                dmg = spDmg;
+            }
+        }
         if (dmg <= 0.0) {
             return;
         }

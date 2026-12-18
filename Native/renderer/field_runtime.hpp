@@ -224,6 +224,7 @@ struct FieldActorSyncState {
     float sleepMeter = 0.0f;
     float sleepThreshold = 100.0f;
     float sleepRemainingSeconds = 0.0f;
+    float sleepPendingSeconds = 0.0f;
     std::uint64_t timesHit = 0u;
 };
 
@@ -774,6 +775,22 @@ inline WildlifeSpeciesTuning makeDefaultSpeciesTuning(
     }
     t.maxHealth = dfr::safeNarrowF(maxHp);
     t.sleepThreshold = dfr::safeNarrowF(sleepThreshold);
+
+    // Derived from Dinosaurs.sss StunDelayTime (ms -> s) and AttackDamage (8-slot ranges).
+    if (policy.scaleHealthFromDinosaurScript && spec != nullptr) {
+        if (spec->stunDelayTimeMs.valid) {
+            const float interpDelayMs = spec->stunDelayTimeMs.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpDelayMs) && interpDelayMs >= 0.0f) {
+                t.sleepDelaySeconds = dfr::safeNarrowF(static_cast<double>(interpDelayMs) * 0.001);
+            }
+        }
+        if (spec->attackDamage.valid) {
+            const float interpAtk = spec->attackDamage.interpolate(clampedHour, spawn.sex, rf);
+            if (std::isfinite(interpAtk) && interpAtk > 0.0f) {
+                t.attackDamage = interpAtk;
+            }
+        }
+    }
 
     const bool isPredator = (spec != nullptr) ? spec->isCarnivore : dfr::isDefaultPredatorSpecies(spawn.species);
     t.canFlee = true;
@@ -1401,6 +1418,7 @@ private:
             out.sleepMeter = sim.agent.vitals.sleepMeter;
             out.sleepThreshold = sim.agent.vitals.sleepThreshold;
             out.sleepRemainingSeconds = sim.agent.vitals.sleepRemainingSeconds;
+            out.sleepPendingSeconds = sim.agent.vitals.sleepPendingSeconds;
             out.timesHit = sim.timesHit;
 
             out.hitThisTick = false;
@@ -1412,7 +1430,7 @@ private:
                 const FieldAnimalStepInfo& info = stepResult->animalSteps[i];
                 out.hitThisTick = info.hitByShot;
                 out.provokedThisTick = info.provokedByShot;
-                out.incapacitatedThisTick = info.incapacitatedByShot;
+                out.incapacitatedThisTick = info.incapacitatedByShot || info.wildlife.fellAsleep;
                 out.wokeThisTick = info.wildlife.wokeFromSleep;
                 out.behaviorChangedThisTick = info.behaviorChanged;
             }
@@ -1462,6 +1480,12 @@ private:
                 ++stats_.actorsIncapacitated;
                 ++stats_.actorsDefeated;
             } else if (step.wildlifeShotImpact.vital.transitionedToAsleep) {
+                ++stats_.actorsIncapacitated;
+                ++stats_.actorsSedated;
+            }
+        }
+        for (const FieldAnimalStepInfo& info : step.animalSteps) {
+            if (info.wildlife.fellAsleep) {
                 ++stats_.actorsIncapacitated;
                 ++stats_.actorsSedated;
             }

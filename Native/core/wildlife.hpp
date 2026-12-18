@@ -59,6 +59,8 @@ struct WildlifeSpeciesTuning {
     float sleepThreshold = 100.0f;
     float sleepDecayPerSecond = 2.0f;
     float sleepDurationSeconds = 12.0f;
+    float sleepDelaySeconds = 0.0f;        // Dinosaurs.sss StunDelayTime (ms / 1000); 0 = instant knockout
+    float attackDamage = 0.0f;             // Dinosaurs.sss AttackDamage; 0 = use player config fallback
     bool immuneToDamage = false;
     bool immuneToSleep = false;
 
@@ -176,6 +178,7 @@ struct WildlifeStepResult {
     bool heardImpulse = false;
     bool chargeContact = false;
     bool wokeFromSleep = false;
+    bool fellAsleep = false;
     GroundRejectReason rejectReason = GroundRejectReason::None;
     float clampedDtSeconds = 0.0f;
     float horizontalDistance = 0.0f;
@@ -637,6 +640,8 @@ inline WildlifeAgent makeWildlifeAgent(ActorId id, Point position, float yawRadi
     agent.vitals.sleepMeter = 0.0f;
     agent.vitals.sleepDecayPerSecond = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDecayPerSecond));
     agent.vitals.sleepDurationSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDurationSeconds));
+    agent.vitals.sleepDelaySeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(species.sleepDelaySeconds));
+    agent.vitals.sleepPendingSeconds = 0.0f;
     agent.vitals.immuneToDamage = species.immuneToDamage;
     agent.vitals.immuneToSleep = species.immuneToSleep;
     agent.vitals.status = ActorVitalStatus::Awake;
@@ -754,8 +759,11 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     agent.fleeCooldownSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.fleeCooldownSeconds));
 
     // 1. Vital state step and incapacitation enforcement.
+    const ActorVitalStatus preVitalStatus = agent.vitals.status;
     const bool wokeFromSleep = stepActorVitalState(agent.vitals, result.clampedDtSeconds);
     result.wokeFromSleep = wokeFromSleep;
+    result.fellAsleep = (preVitalStatus == ActorVitalStatus::Awake &&
+                         agent.vitals.status == ActorVitalStatus::Asleep);
     if (dt > 0.0) {
         const double nextChargeCd = static_cast<double>(agent.chargeCooldownSeconds) - dt;
         const double nextFleeCd = static_cast<double>(agent.fleeCooldownSeconds) - dt;
@@ -774,7 +782,12 @@ inline WildlifeStepResult stepWildlifeAgent(WildlifeAgent& agent, const Wildlife
     if (agent.vitals.status == ActorVitalStatus::Asleep) {
         agent.behavior = WildlifeBehaviorState::Asleep;
         agent.velocity = Point{0.0f, 0.0f, 0.0f};
-        agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
+        if (result.fellAsleep) {
+            agent.stateElapsedSeconds = 0.0f;
+            agent.stateDurationSeconds = 0.0f;
+        } else {
+            agent.stateElapsedSeconds = dw::safeNarrowF(dw::sanitizeNonNegativeD(agent.stateElapsedSeconds) + dt);
+        }
         result.newBehavior = agent.behavior;
         result.stateChanged = (result.newBehavior != result.previousBehavior);
         return result;

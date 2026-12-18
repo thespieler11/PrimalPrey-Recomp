@@ -532,14 +532,27 @@ MissionVerificationSummary verifyFieldRuntimeMission(
     shot2In.weapon.fireHeld = true;
     applyVantage(vantage2, shot2In);
 
-    const pp::FieldTickResult rShot2 = runtime.step(walkRuntime, shot2In, 0.05f);
+    pp::FieldTickResult rShot2 = runtime.step(walkRuntime, shot2In, 0.05f);
     FR_REQUIRE(rShot2.sim.weapon.fired && rShot2.sim.shotHitAnimal && rShot2.sim.hitAnimalId == sel.actorId);
+
+    const pp::FieldActorSyncState* t2 = runtime.findActorById(sel.actorId);
+    FR_REQUIRE(t2 != nullptr && t2->timesHit == 2u);
+    if (useSleep && t2->sleepPendingSeconds > 0.0f) {
+        FR_REQUIRE(!t2->incapacitated && !rShot2.sim.objectiveEventSubmitted);
+        const float maxWait = t2->sleepPendingSeconds + 1.0f;
+        float waited = 0.0f;
+        while (waited < maxWait && !rShot2.sim.objectiveEventSubmitted) {
+            rShot2 = runtime.step(walkRuntime, pp::FieldTickInput{}, 0.1f);
+            waited += 0.1f;
+        }
+        t2 = runtime.findActorById(sel.actorId);
+        FR_REQUIRE(t2 != nullptr);
+    }
+
     FR_REQUIRE(rShot2.sim.objectiveEventSubmitted &&
                rShot2.sim.objectiveEvent.disposition == pp::TargetEventDisposition::Accepted);
     FR_REQUIRE(rShot2.mission.uniqueTargetsTaken == takenBefore + 1u);
-
-    const pp::FieldActorSyncState* t2 = runtime.findActorById(sel.actorId);
-    FR_REQUIRE(t2 != nullptr && t2->timesHit == 2u && t2->incapacitated && t2->freezeAnimation &&
+    FR_REQUIRE(t2->incapacitated && t2->freezeAnimation &&
                std::abs(t2->rollRadians) > 0.1f);
     if (useSleep) {
         FR_REQUIRE(t2->asleep && runtime.stats().actorsSedated >= 1u && rShot2.mission.asleepActors >= 1u);
@@ -869,6 +882,8 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE_NEAR(tUta.chargeContactRadius, 3.0, 1e-4);
         FR_REQUIRE_NEAR(tUta.sightRange, 80.0, 1e-4);
         FR_REQUIRE_NEAR(tUta.hearingRange, 80.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.sleepDelaySeconds, 5.0, 1e-4);
+        FR_REQUIRE_NEAR(tUta.attackDamage, 200.0, 1e-4);
 
         s.species = pp::DinosaurSpecies::TRex;
         s.sex = pp::DinosaurSex::Male;
@@ -883,6 +898,108 @@ OBJECT TRex:Dinosaur
         FR_REQUIRE_NEAR(tRex.chargeContactRadius, 4.5, 1e-4);
         FR_REQUIRE_NEAR(tRex.sightRange, 100.0, 1e-4);
         FR_REQUIRE_NEAR(tRex.hearingRange, 100.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.sleepDelaySeconds, 10.0, 1e-4);
+        FR_REQUIRE_NEAR(tRex.attackDamage, 400.0, 1e-4);
+    }
+
+    // Delayed tranquilizer knockout (StunDelayTime) and species AttackDamage charge contact tests.
+    {
+        pp::ActorVitalState v{};
+        v.maxHealth = 1000.0f;
+        v.health = 1000.0f;
+        v.sleepThreshold = 200.0f;
+        v.sleepDecayPerSecond = 50.0f;
+        v.sleepDurationSeconds = 12.0f;
+        v.sleepDelaySeconds = 2.0f;
+        const pp::ShotApplyResult hit1 = pp::applyShotPayload(v, pp::makeSleepShotPayload(250.0f));
+        FR_REQUIRE(hit1.affected && !hit1.transitionedToAsleep);
+        FR_REQUIRE(v.status == pp::ActorVitalStatus::Awake);
+        FR_REQUIRE_NEAR(v.sleepMeter, 200.0, 1e-4);
+        FR_REQUIRE_NEAR(v.sleepPendingSeconds, 2.0, 1e-4);
+
+        FR_REQUIRE(!pp::stepActorVitalState(v, 0.75f));
+        FR_REQUIRE(v.status == pp::ActorVitalStatus::Awake);
+        FR_REQUIRE_NEAR(v.sleepMeter, 200.0, 1e-4); // no decay while pending
+        FR_REQUIRE_NEAR(v.sleepPendingSeconds, 1.25, 1e-4);
+
+        // Follow-up dart must not reset pending countdown.
+        const pp::ShotApplyResult hit2 = pp::applyShotPayload(v, pp::makeSleepShotPayload(50.0f));
+        FR_REQUIRE(hit2.affected && !hit2.transitionedToAsleep);
+        FR_REQUIRE_NEAR(v.sleepPendingSeconds, 1.25, 1e-4);
+
+        FR_REQUIRE(!pp::stepActorVitalState(v, 1.25f));
+        FR_REQUIRE(v.status == pp::ActorVitalStatus::Asleep);
+        FR_REQUIRE_NEAR(v.sleepPendingSeconds, 0.0, 1e-6);
+        FR_REQUIRE_NEAR(v.sleepRemainingSeconds, 12.0, 1e-4);
+
+        // FieldSession charge contact: fallback vs opt-in useSpeciesAttackDamage.
+        auto flatGround = [](float, float) -> pp::GroundSample {
+            pp::GroundSample g{};
+            g.valid = true;
+            g.groundY = 0.0f;
+            g.hasNormal = true;
+            g.normal = pp::Point{0.0f, 1.0f, 0.0f};
+            return g;
+        };
+        pp::WildlifeSpeciesTuning charger{};
+        charger.speciesId = 1u;
+        charger.canCharge = true;
+        charger.aggression = 1.0f;
+        charger.chargeAggressionThreshold = 0.5f;
+        charger.chargeTriggerRange = 20.0f;
+        charger.chargeContactRadius = 3.0f;
+        charger.chargeSpeed = 10.0f;
+        charger.sightRange = 30.0f;
+        charger.attackDamage = 250.0f;
+        pp::FieldAnimalSpawn spawn{};
+        spawn.actorId = 50u;
+        spawn.position = pp::Point{0.0f, 0.0f, 1.5f};
+        spawn.yawRadians = 3.14159265f;
+        spawn.species = charger;
+
+        pp::FieldSessionConfig sCfgFallback{};
+        sCfgFallback.player.maxHealth = 1000.0f;
+        sCfgFallback.player.chargeContactDamage = 35.0f;
+        sCfgFallback.player.useSpeciesAttackDamage = false;
+        sCfgFallback.mission.missionId = "dmg_fallback";
+        sCfgFallback.mission.autoCompleteOnRequiredMet = false;
+        pp::FieldObjectiveSpec dmgObj{};
+        dmgObj.id = "survive";
+        dmgObj.role = pp::ObjectiveRole::Required;
+        dmgObj.targetCount = 1u;
+        sCfgFallback.mission.objectives = {dmgObj};
+        pp::FieldSession sessFb(sCfgFallback, {spawn});
+        sessFb.placeAnimals(flatGround);
+        if (auto* a = sessFb.findMutableAnimal(50u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  sCfgFallback.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+        }
+        pp::FieldSessionInput cIn{};
+        cIn.player.present = true;
+        cIn.player.footPosition = pp::Point{0.0f, 0.0f, 0.0f};
+        cIn.player.eyePosition = pp::Point{0.0f, 1.6f, 0.0f};
+        cIn.player.aimDirection = pp::Point{0.0f, 0.0f, 1.0f};
+        float fbDmg = 0.0f;
+        for (int i = 0; i < 40 && fbDmg == 0.0f; ++i) {
+            const auto r = sessFb.step(cIn, 0.05f, flatGround);
+            fbDmg = r.playerDamageTaken;
+        }
+        FR_REQUIRE_NEAR(fbDmg, 35.0, 1e-4);
+
+        pp::FieldSessionConfig sCfgReal = sCfgFallback;
+        sCfgReal.player.useSpeciesAttackDamage = true;
+        pp::FieldSession sessReal(sCfgReal, {spawn});
+        sessReal.placeAnimals(flatGround);
+        if (auto* a = sessReal.findMutableAnimal(50u)) {
+            pp::applyWildlifeShot(a->agent, pp::makeDamageShotPayload(1.0f), a->species,
+                                  sCfgReal.wildlife, pp::Point{0.0f, 1.6f, 0.0f}, true);
+        }
+        float realDmg = 0.0f;
+        for (int i = 0; i < 40 && realDmg == 0.0f; ++i) {
+            const auto r = sessReal.step(cIn, 0.05f, flatGround);
+            realDmg = r.playerDamageTaken;
+        }
+        FR_REQUIRE_NEAR(realDmg, 250.0, 1e-4);
     }
 
     const pp::HuntSpawnResult tranqHunt =
