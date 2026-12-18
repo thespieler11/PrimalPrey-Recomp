@@ -1,10 +1,13 @@
 #pragma once
 
+#include "visuals/water_anim.hpp"
 #include "visuals/weather_sky.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -430,5 +433,299 @@ inline ImpactFxSpawnDesc resolveImpactFx(const ProjectilesVisualTable& table,
 
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// Footprint decals (corpus STX stems) & bounded transient FX queue
+// ---------------------------------------------------------------------------
+
+// Grounded in corpus STX assets:
+//   0034-footprint_gastonia.stx .. 0043-footprint_utahraptor.stx
+//   0046-ripple.stx (water footsteps: footstep-water01/02 at 0x005FAC9C/0x005FACC0)
+inline constexpr std::array<std::string_view, 10> kStockFootprintTextureStems = {
+    "footprint_gastonia",
+    "footprint_hunter",
+    "footprint_iguanadon",
+    "footprint_lambeosaurus",
+    "footprint_raptor",
+    "footprint_styrachosaurus",
+    "footprint_trex",
+    "footprint_triceratops",
+    "footprint_troodon",
+    "footprint_utahraptor",
+};
+
+inline constexpr std::string_view kStockWaterRippleTextureStem = "ripple";
+
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderFootprintLifeSec = 20.0f;
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderWaterRippleLifeSec = 2.5f;
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderImpactParticleLifeSec = 0.75f;
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderWaterSplashLifeSec = 1.0f;
+// PLACEHOLDER: pending original binary parity
+inline constexpr float kPlaceholderImpactModelLifeSec = 10.0f;
+
+// Resolves a dinosaur/hunter species or Dinosaurs.sss object name to its
+// corpus footprint STX stem (note stock spelling: iguanadon, styrachosaurus).
+// Returns empty string_view if no matching stock footprint exists (e.g. flyer).
+inline constexpr std::string_view resolveFootprintTextureStem(std::string_view speciesName) noexcept {
+    // Compare ASCII lowercased without allocating so this works cleanly in tight paths.
+    auto eqLower = [](std::string_view a, std::string_view b) constexpr noexcept -> bool {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            unsigned char c = static_cast<unsigned char>(a[i]);
+            if (c >= 'A' && c <= 'Z') {
+                c = static_cast<unsigned char>(c + ('a' - 'A'));
+            }
+            if (static_cast<char>(c) != b[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    if (eqLower(speciesName, "gastonia") || eqLower(speciesName, "footprint_gastonia")) {
+        return "footprint_gastonia";
+    }
+    if (eqLower(speciesName, "hunter") || eqLower(speciesName, "player") ||
+        eqLower(speciesName, "footprint_hunter")) {
+        return "footprint_hunter";
+    }
+    if (eqLower(speciesName, "iguanodon") || eqLower(speciesName, "iguanadon") ||
+        eqLower(speciesName, "footprint_iguanadon")) {
+        return "footprint_iguanadon";
+    }
+    if (eqLower(speciesName, "lambeosaurus") || eqLower(speciesName, "footprint_lambeosaurus")) {
+        return "footprint_lambeosaurus";
+    }
+    if (eqLower(speciesName, "raptor") || eqLower(speciesName, "velociraptor") ||
+        eqLower(speciesName, "footprint_raptor")) {
+        return "footprint_raptor";
+    }
+    if (eqLower(speciesName, "styracosaurus") || eqLower(speciesName, "styrachosaurus") ||
+        eqLower(speciesName, "footprint_styrachosaurus")) {
+        return "footprint_styrachosaurus";
+    }
+    if (eqLower(speciesName, "trex") || eqLower(speciesName, "t_rex") ||
+        eqLower(speciesName, "t-rex") || eqLower(speciesName, "tyrannosaurus") ||
+        eqLower(speciesName, "footprint_trex")) {
+        return "footprint_trex";
+    }
+    if (eqLower(speciesName, "triceratops") || eqLower(speciesName, "footprint_triceratops")) {
+        return "footprint_triceratops";
+    }
+    if (eqLower(speciesName, "troodon") || eqLower(speciesName, "footprint_troodon")) {
+        return "footprint_troodon";
+    }
+    if (eqLower(speciesName, "utahraptor") || eqLower(speciesName, "footprint_utahraptor")) {
+        return "footprint_utahraptor";
+    }
+    return {};
+}
+
+enum class TransientFxKind : std::uint8_t {
+    ImpactParticle = 0,
+    ImpactDecal = 1,
+    ImpactModel = 2,
+    WaterSplash = 3,
+    FootprintDecal = 4,
+    WaterRipple = 5,
+};
+
+struct TransientVisualFx {
+    TransientFxKind kind = TransientFxKind::ImpactParticle;
+    std::string assetStem;
+    std::array<float, 3> position{0.0f, 0.0f, 0.0f};
+    float yawRad = 0.0f;
+    float scale = 1.0f;
+    float remainingLifeSec = 0.0f;
+    float initialLifeSec = 0.0f;
+    float cameraDistance = 0.0f; // <= 0 means compute from camera position at submit time
+
+    bool isAlive() const noexcept {
+        return remainingLifeSec > 0.0f;
+    }
+
+    // PLACEHOLDER: pending original binary parity (linear fade-out over remaining life)
+    float opacity() const noexcept {
+        if (initialLifeSec <= 0.0f) {
+            return remainingLifeSec > 0.0f ? 1.0f : 0.0f;
+        }
+        return std::clamp(remainingLifeSec / initialLifeSec, 0.0f, 1.0f);
+    }
+};
+
+// Converts a StepFrame DinoTriggeredEvent into a FootprintDecal (dry land) or
+// WaterRipple (submerged/water step). Returns nullopt for non-StepFrame events
+// or land species without a matching footprint texture stem.
+inline std::optional<TransientVisualFx> buildFootprintDecalFromStepEvent(
+    const DinoTriggeredEvent& ev,
+    std::string_view speciesName,
+    const std::array<float, 3>& position,
+    float actorYawRad,
+    bool inWater,
+    float orientationOffsetDeg = 0.0f,
+    float baseScale = 1.0f,
+    float lifeSpanSec = -1.0f) {
+    if (ev.kind != DinoTriggeredEvent::Kind::StepFrame) {
+        return std::nullopt;
+    }
+
+    constexpr float kDegToRad = 0.01745329251994329577f;
+    const float eventScale = (ev.scalePct > 0.0f) ? (ev.scalePct * 0.01f) : 1.0f;
+
+    TransientVisualFx fx{};
+    fx.position = position;
+    fx.yawRad = actorYawRad + orientationOffsetDeg * kDegToRad;
+    fx.scale = std::max(0.01f, baseScale * eventScale);
+
+    if (inWater) {
+        fx.kind = TransientFxKind::WaterRipple;
+        fx.assetStem = std::string(kStockWaterRippleTextureStem);
+        const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderWaterRippleLifeSec;
+        fx.remainingLifeSec = life;
+        fx.initialLifeSec = life;
+        return fx;
+    }
+
+    const std::string_view stem = resolveFootprintTextureStem(speciesName);
+    if (stem.empty()) {
+        return std::nullopt;
+    }
+    fx.kind = TransientFxKind::FootprintDecal;
+    fx.assetStem = std::string(stem);
+    const float life = (lifeSpanSec > 0.0f) ? lifeSpanSec : kPlaceholderFootprintLifeSec;
+    fx.remainingLifeSec = life;
+    fx.initialLifeSec = life;
+    return fx;
+}
+
+// Deterministic bounded queue of active transient FX (impacts, decals, splashes,
+// footprints, water ripples). Oldest entries are evicted FIFO when maxActive is reached.
+class TransientFxQueue {
+public:
+    explicit TransientFxQueue(std::size_t maxActive = 128u)
+        : maxActive_(maxActive == 0u ? 1u : maxActive) {}
+
+    std::size_t maxActive() const noexcept { return maxActive_; }
+    std::size_t size() const noexcept { return active_.size(); }
+    bool empty() const noexcept { return active_.empty(); }
+    const std::vector<TransientVisualFx>& active() const noexcept { return active_; }
+
+    void clear() noexcept { active_.clear(); }
+
+    void push(TransientVisualFx fx) {
+        if (fx.remainingLifeSec <= 0.0f) {
+            return;
+        }
+        if (fx.initialLifeSec <= 0.0f) {
+            fx.initialLifeSec = fx.remainingLifeSec;
+        }
+        if (active_.size() >= maxActive_) {
+            active_.erase(active_.begin());
+        }
+        active_.push_back(std::move(fx));
+    }
+
+    // Spawns particle/splash, decal (if non-empty and not water), and optional
+    // impact model from a resolved ImpactFxSpawnDesc. Returns number spawned.
+    std::size_t spawnImpact(const ImpactFxSpawnDesc& desc,
+                            const std::array<float, 3>& position,
+                            float yawRad = 0.0f,
+                            float cameraDistance = 0.0f) {
+        std::size_t spawned = 0u;
+        if (!desc.particleTexture.empty()) {
+            TransientVisualFx p{};
+            p.kind = desc.hasWaterSplash ? TransientFxKind::WaterSplash
+                                         : TransientFxKind::ImpactParticle;
+            p.assetStem = desc.particleTexture;
+            p.position = position;
+            p.yawRad = yawRad;
+            p.scale = (desc.trailParticleScale > 0.0f) ? desc.trailParticleScale : 1.0f;
+            p.remainingLifeSec = desc.hasWaterSplash ? kPlaceholderWaterSplashLifeSec
+                                                     : kPlaceholderImpactParticleLifeSec;
+            p.initialLifeSec = p.remainingLifeSec;
+            p.cameraDistance = cameraDistance;
+            push(std::move(p));
+            ++spawned;
+        }
+        if (!desc.hasWaterSplash && !desc.decalClassId.empty() && desc.decalLifeSpanSec > 0.0f) {
+            TransientVisualFx d{};
+            d.kind = TransientFxKind::ImpactDecal;
+            d.assetStem = desc.decalClassId;
+            d.position = position;
+            d.yawRad = yawRad;
+            d.scale = (desc.decalScale > 0.0f) ? desc.decalScale : 1.0f;
+            d.remainingLifeSec = desc.decalLifeSpanSec;
+            d.initialLifeSec = d.remainingLifeSec;
+            d.cameraDistance = cameraDistance;
+            push(std::move(d));
+            ++spawned;
+        }
+        if (!desc.impactModel.empty()) {
+            TransientVisualFx m{};
+            m.kind = TransientFxKind::ImpactModel;
+            m.assetStem = desc.impactModel;
+            m.position = position;
+            m.yawRad = yawRad;
+            m.scale = 1.0f;
+            m.remainingLifeSec = kPlaceholderImpactModelLifeSec;
+            m.initialLifeSec = m.remainingLifeSec;
+            m.cameraDistance = cameraDistance;
+            push(std::move(m));
+            ++spawned;
+        }
+        return spawned;
+    }
+
+    bool spawnFootprint(const DinoTriggeredEvent& ev,
+                        std::string_view speciesName,
+                        const std::array<float, 3>& position,
+                        float actorYawRad,
+                        bool inWater,
+                        float orientationOffsetDeg = 0.0f,
+                        float baseScale = 1.0f,
+                        float lifeSpanSec = -1.0f) {
+        auto fx = buildFootprintDecalFromStepEvent(ev, speciesName, position, actorYawRad,
+                                                   inWater, orientationOffsetDeg, baseScale,
+                                                   lifeSpanSec);
+        if (!fx.has_value()) {
+            return false;
+        }
+        push(std::move(*fx));
+        return true;
+    }
+
+    // Advances all active FX lifetimes deterministically and compacts expired
+    // entries while preserving relative FIFO order. Returns number expired.
+    std::size_t step(float dtSec) {
+        if (dtSec <= 0.0f) {
+            return 0u;
+        }
+        std::size_t expired = 0u;
+        std::size_t writeIdx = 0u;
+        for (std::size_t i = 0; i < active_.size(); ++i) {
+            active_[i].remainingLifeSec -= dtSec;
+            if (active_[i].remainingLifeSec > 0.0f) {
+                if (writeIdx != i) {
+                    active_[writeIdx] = std::move(active_[i]);
+                }
+                ++writeIdx;
+            } else {
+                ++expired;
+            }
+        }
+        active_.resize(writeIdx);
+        return expired;
+    }
+
+private:
+    std::size_t maxActive_ = 128u;
+    std::vector<TransientVisualFx> active_;
+};
 
 } // namespace pp::visuals

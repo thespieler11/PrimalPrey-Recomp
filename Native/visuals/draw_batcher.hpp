@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "impact_fx.hpp"
 #include "water_anim.hpp"
 #include "weather_sky.hpp"
 
@@ -688,6 +689,72 @@ inline std::size_t buildWeatherDrawBatch(RenderDrawBatcher& batcher,
         ++submitted;
     }
     return submitted;
+}
+
+// Submits active transient FX items (projectile impact particles, decals,
+// hit models, water splashes, footprint decals, and water ripples) into the
+// appropriate ordered draw pass.
+//   - WaterSplash / WaterRipple       -> VisualDrawPass::Water ("alpha")
+//   - ImpactParticle / ImpactDecal /
+//     FootprintDecal                  -> VisualDrawPass::WorldAlphaBlend ("alpha")
+//   - ImpactModel                     -> VisualDrawPass::WorldOpaque (submitAuto "todite")
+// Returns the number of draw items queued.
+inline std::size_t submitTransientFx(
+    RenderDrawBatcher& batcher,
+    const VisualMaterialCache& cache,
+    const TransientFxQueue& fxQueue,
+    std::uint32_t& nextMeshId,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f}) {
+    std::size_t submitted = 0u;
+    for (const auto& fx : fxQueue.active()) {
+        if (!fx.isAlive()) {
+            continue;
+        }
+        float dist = fx.cameraDistance;
+        if (dist <= 0.0f) {
+            const float dx = fx.position[0] - cameraPos[0];
+            const float dy = fx.position[1] - cameraPos[1];
+            const float dz = fx.position[2] - cameraPos[2];
+            dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        const std::uint16_t matId =
+            static_cast<std::uint16_t>(400u + static_cast<std::uint16_t>(fx.kind));
+        switch (fx.kind) {
+            case TransientFxKind::WaterSplash:
+            case TransientFxKind::WaterRipple:
+                batcher.submit(VisualDrawPass::Water, cache, "alpha",
+                               nextMeshId++, matId, dist);
+                ++submitted;
+                break;
+            case TransientFxKind::ImpactParticle:
+            case TransientFxKind::ImpactDecal:
+            case TransientFxKind::FootprintDecal:
+                batcher.submit(VisualDrawPass::WorldAlphaBlend, cache, "alpha",
+                               nextMeshId++, matId, dist);
+                ++submitted;
+                break;
+            case TransientFxKind::ImpactModel:
+                batcher.submitAuto(cache, "todite", nextMeshId++, matId, dist);
+                ++submitted;
+                break;
+        }
+    }
+    return submitted;
+}
+
+// Convenience wrapper that creates a finalized submission containing a full
+// scene batch plus any active transient FX entries.
+inline VisualDrawSubmission buildImpactFxDrawBatch(
+    const VisualFrameState& frame,
+    const VisualMaterialCache& cache,
+    const TransientFxQueue& fxQueue,
+    const std::array<float, 3>& cameraPos = {0.0f, 0.0f, 0.0f},
+    std::uint32_t startMeshId = 1000u) {
+    RenderDrawBatcher batcher;
+    batcher.reserve(fxQueue.size());
+    std::uint32_t nextMeshId = startMeshId;
+    submitTransientFx(batcher, cache, fxQueue, nextMeshId, cameraPos);
+    return finalizeVisualSubmission(frame, batcher);
 }
 
 // Builds a complete deterministic scene submission containing the 5 skybox faces,

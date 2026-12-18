@@ -3967,6 +3967,174 @@ void testCorpusProjectilesImpactFx(const std::filesystem::path& sssRoot) {
           "corpus RifleProj water splash resolved");
 }
 
+void testFootprintAndTransientFxQueueSynthetic() {
+    using namespace pp::visuals;
+
+    // 1. All 10 stock footprint stems + aliases resolve accurately.
+    check(resolveFootprintTextureStem("Gastonia") == "footprint_gastonia", "footprint gastonia");
+    check(resolveFootprintTextureStem("hunter") == "footprint_hunter", "footprint hunter");
+    check(resolveFootprintTextureStem("Player") == "footprint_hunter", "footprint player alias");
+    check(resolveFootprintTextureStem("Iguanodon") == "footprint_iguanadon", "footprint iguanodon alias");
+    check(resolveFootprintTextureStem("Lambeosaurus") == "footprint_lambeosaurus", "footprint lambeosaurus");
+    check(resolveFootprintTextureStem("Velociraptor") == "footprint_raptor", "footprint velociraptor alias");
+    check(resolveFootprintTextureStem("Styracosaurus") == "footprint_styrachosaurus", "footprint styracosaurus alias");
+    check(resolveFootprintTextureStem("TRex") == "footprint_trex", "footprint trex");
+    check(resolveFootprintTextureStem("T_Rex") == "footprint_trex", "footprint t_rex alias");
+    check(resolveFootprintTextureStem("Triceratops") == "footprint_triceratops", "footprint triceratops");
+    check(resolveFootprintTextureStem("Troodon") == "footprint_troodon", "footprint troodon");
+    check(resolveFootprintTextureStem("Utahraptor") == "footprint_utahraptor", "footprint utahraptor");
+    check(resolveFootprintTextureStem("Quetzalcoatlus").empty(), "flyer has no land footprint stem");
+
+    // 2. StepFrame event -> land footprint decal & water ripple conversion.
+    DinoTriggeredEvent stepEv{};
+    stepEv.kind = DinoTriggeredEvent::Kind::StepFrame;
+    stepEv.scalePct = 150.0f;
+
+    DinoTriggeredEvent dropEv{};
+    dropEv.kind = DinoTriggeredEvent::Kind::DeathDrop;
+
+    TransientFxQueue queue(4u);
+    check(!queue.spawnFootprint(dropEv, "TRex", {1.0f, 0.0f, 2.0f}, 0.0f, false),
+          "DeathDrop event does not spawn footprint");
+    check(queue.spawnFootprint(stepEv, "TRex", {1.0f, 0.0f, 2.0f}, 0.5f, false, 15.0f),
+          "TRex StepFrame spawns land footprint decal");
+    check(queue.spawnFootprint(stepEv, "Quetzalcoatlus", {3.0f, 8.0f, 4.0f}, 0.0f, true),
+          "Water StepFrame spawns water ripple even for flyer");
+    check(!queue.spawnFootprint(stepEv, "Quetzalcoatlus", {3.0f, 0.0f, 4.0f}, 0.0f, false),
+          "Land StepFrame for unknown species returns false");
+    check(queue.size() == 2u, "queue has 2 footprint/ripple entries");
+    check(queue.active()[0].kind == TransientFxKind::FootprintDecal &&
+              queue.active()[0].assetStem == "footprint_trex" &&
+              approx(queue.active()[0].scale, 1.5f),
+          "land footprint stem and scalePct applied");
+    check(queue.active()[1].kind == TransientFxKind::WaterRipple &&
+              queue.active()[1].assetStem == kStockWaterRippleTextureStem,
+          "water ripple stem applied");
+
+    // 3. FIFO eviction cap.
+    ImpactFxSpawnDesc waterImpact{};
+    waterImpact.surface = ImpactSurfaceKind::Water;
+    waterImpact.hasWaterSplash = true;
+    waterImpact.particleTexture = "MiscTextures-Particle_Water--24-0";
+    waterImpact.impactModel = "water_plume";
+    waterImpact.decalClassId = "should_be_ignored";
+    waterImpact.decalLifeSpanSec = 10.0f;
+    check(queue.spawnImpact(waterImpact, {5.0f, 8.0f, 5.0f}, 0.0f, 12.0f) == 2u,
+          "water impact spawns splash + model without decal");
+
+    ImpactFxSpawnDesc groundImpact{};
+    groundImpact.surface = ImpactSurfaceKind::Dirt;
+    groundImpact.particleTexture = "MiscTextures-Particle_Dirt--24-0";
+    groundImpact.decalClassId = "Markings-bullet hole ground--24-0";
+    groundImpact.decalScale = 0.5f;
+    groundImpact.decalLifeSpanSec = 30.0f;
+    check(queue.spawnImpact(groundImpact, {6.0f, 0.0f, 6.0f}, 0.0f, 15.0f) == 2u,
+          "ground impact spawns particle + decal");
+    check(queue.size() == 4u, "FIFO queue stays bounded at maxActive=4");
+    check(queue.active()[0].kind == TransientFxKind::WaterSplash &&
+              queue.active()[3].kind == TransientFxKind::ImpactDecal,
+          "FIFO queue evicts oldest entries first");
+
+    // 4. Deterministic lifetime decay and draw batch routing.
+    VisualMaterialCache cache{};
+    cache.loadFromSss("alpha",
+                      "object Tags\n{\n    set TXT-RSAlphaBlend \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+    cache.loadFromSss("todite",
+                      "object Tags\n{\n    set TXT-RSAlphaTest \"Yes\"\n    set TXT-RSFog \"Yes\"\n}\n");
+
+    VisualFrameState frame{};
+    const VisualDrawSubmission subBefore =
+        buildImpactFxDrawBatch(frame, cache, queue, {0.0f, 0.0f, 0.0f}, 500u);
+    check(subBefore.stats.totalItems == 4u, "transient FX batch submits all 4 active entries");
+    check(subBefore.stats.passCounts[visualDrawPassIndex(VisualDrawPass::Water)] == 1u,
+          "WaterSplash routes to Water pass");
+    check(subBefore.stats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldAlphaBlend)] == 2u,
+          "ImpactParticle and ImpactDecal route to WorldAlphaBlend pass");
+    check(subBefore.stats.passCounts[visualDrawPassIndex(VisualDrawPass::WorldAlphaTest)] == 1u,
+          "ImpactModel (todite) routes via submitAuto");
+
+    const VisualSubmissionDigest d1 = computeSubmissionDigest(subBefore);
+    const VisualSubmissionDigest d2 =
+        computeSubmissionDigest(buildImpactFxDrawBatch(frame, cache, queue, {0.0f, 0.0f, 0.0f}, 500u));
+    check(d1 == d2, "transient FX batch digest is deterministic");
+
+    const std::size_t expired = queue.step(0.8f); // expires 0.75s ImpactParticle only
+    check(expired == 1u && queue.size() == 3u, "step(0.8s) expires only 0.75s ImpactParticle");
+    check(queue.active()[0].kind == TransientFxKind::WaterSplash &&
+              queue.active()[1].kind == TransientFxKind::ImpactModel &&
+              queue.active()[2].kind == TransientFxKind::ImpactDecal,
+          "step preserves relative FIFO order of surviving FX");
+    check(queue.active()[0].opacity() > 0.0f && queue.active()[0].opacity() < 1.0f,
+          "surviving WaterSplash opacity decays linearly");
+}
+
+void testCorpusFootprintStxAndImpactBatch(const std::filesystem::path& textureRoot,
+                                          const std::filesystem::path& sssRoot) {
+    using namespace pp::visuals;
+
+    std::size_t matchedFootprints = 0u;
+    bool foundRipple = false;
+    for (const auto& entry : std::filesystem::directory_iterator(textureRoot)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        std::string name = pp::visuals::detail::toLowerAscii(entry.path().stem().string());
+        for (std::string_view stem : kStockFootprintTextureStems) {
+            if (name.find(stem) != std::string::npos) {
+                ++matchedFootprints;
+                break;
+            }
+        }
+        if (name.find(kStockWaterRippleTextureStem) != std::string::npos) {
+            foundRipple = true;
+        }
+    }
+    check(matchedFootprints == kStockFootprintTextureStems.size(),
+          "all 10 stock footprint STX textures present in corpus");
+    check(foundRipple, "stock ripple.stx present in corpus");
+
+    const std::string projText = readTextFile(sssRoot / "Projectiles.sss");
+    const std::string dinoText = readTextFile(sssRoot / "Dinosaurs.sss");
+    if (projText.empty() || dinoText.empty()) {
+        check(false, "corpus Projectiles.sss and Dinosaurs.sss required");
+        return;
+    }
+
+    const ProjectilesVisualTable projTable = parseProjectilesVisualSss(projText);
+    const auto dinoProfiles = parseDinosaursAnimProfilesSss(dinoText);
+    const DinoAnimProfile* trex = findDinoAnimProfile(dinoProfiles, "TRex");
+    check(trex != nullptr && !trex->stepFrames.empty(), "corpus TRex has stepFrames");
+    if (!trex) {
+        return;
+    }
+
+    VisualMaterialCache cache{};
+    loadStockMaterialCacheFromDirectory(sssRoot, cache);
+
+    TransientFxQueue queue(32u);
+    DinoTriggeredEvent ev{};
+    ev.kind = DinoTriggeredEvent::Kind::StepFrame;
+    ev.scalePct = trex->stepFrames.front().scalePct;
+    const float orientDeg = trex->stepFrames.front().orientationOffsetDeg;
+    check(queue.spawnFootprint(ev, trex->speciesName, {10.0f, 0.0f, 20.0f}, 0.0f, false, orientDeg),
+          "corpus TRex StepFrame spawns footprint decal");
+    check(queue.spawnFootprint(ev, trex->speciesName, {12.0f, 8.0f, 22.0f}, 0.0f, true, orientDeg),
+          "corpus TRex water StepFrame spawns ripple");
+
+    const auto waterFx = resolveImpactFx(projTable, "RifleProj", ImpactSurfaceKind::Water);
+    const auto animalFx = resolveImpactFx(projTable, "RifleProj", ImpactSurfaceKind::Animal);
+    queue.spawnImpact(waterFx, {14.0f, 8.0f, 24.0f});
+    queue.spawnImpact(animalFx, {15.0f, 2.0f, 25.0f});
+
+    VisualFrameState frame{};
+    const VisualDrawSubmission sub =
+        buildImpactFxDrawBatch(frame, cache, queue, {0.0f, 0.0f, 0.0f}, 900u);
+    check(sub.stats.totalItems == queue.size() && sub.stats.totalItems >= 4u,
+          "corpus impact/footprint batch submits all queued items");
+    check(sub.stats.passCounts[visualDrawPassIndex(VisualDrawPass::Water)] >= 2u,
+          "corpus Water pass receives ripple + splash");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -4007,6 +4175,9 @@ int main(int argc, char** argv) {
         if (!sssRoot.empty() && !modelRoot.empty()) {
             testCorpusDinosaursProfilesAndModels(sssRoot, modelRoot);
         }
+        if (!textureRoot.empty() && !sssRoot.empty()) {
+            testCorpusFootprintStxAndImpactBatch(textureRoot, sssRoot);
+        }
         if (!textureRoot.empty()) {
             testCorpusSkyStx(textureRoot, zoneRoot);
         }
@@ -4030,6 +4201,7 @@ int main(int argc, char** argv) {
         testAnimPlaybackBridgeProfileEventsSynthetic();
         testZoneWeatherFlagsAndSelectionSynthetic();
         testProjectilesImpactFxSynthetic();
+        testFootprintAndTransientFxQueueSynthetic();
     }
 
     if (g_failures != 0) {
