@@ -10,25 +10,36 @@
 #endif
 
 #include <d3d11.h>
+#ifdef DrawState
+#undef DrawState
+#endif
 
 #include "core/boundary_fog.hpp"
 #include "core/camera.hpp"
 #include "core/scene.hpp"
 #include "renderer/d3d11.hpp"
+#define PP_EXTERNAL_IMAGES_CPU_ONLY 1
+#include "renderer/placed_models.hpp"
 #include "../renderer/terrain_tint.hpp"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -360,9 +371,20 @@ public:
         return target;
     }
 
-    HRESULT submit(const pp::d3d11::OffscreenPassTarget& target, const pp::DrawBatch& batch) noexcept {
-        return renderer_.submitBatch(target, batch, whiteSrv_.get());
+    HRESULT submit(const pp::d3d11::OffscreenPassTarget& target,
+                   const pp::DrawBatch& batch,
+                   pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+        return renderer_.submitBatch(target, batch, whiteSrv_.get(), blendMode);
     }
+
+    HRESULT submitWithSrv(const pp::d3d11::OffscreenPassTarget& target,
+                          const pp::DrawBatch& batch,
+                          ID3D11ShaderResourceView* srv,
+                          pp::d3d11::BlendMode blendMode = pp::d3d11::BlendMode::Standard) noexcept {
+        return renderer_.submitBatch(target, batch, srv, blendMode);
+    }
+
+    pp::d3d11::D3D11Renderer& renderer() noexcept { return renderer_; }
 
     HRESULT submitWater(const pp::d3d11::OffscreenPassTarget& target,
                         const pp::DrawBatch& batch,
@@ -4579,6 +4601,1252 @@ void testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(WarpHarness& harne
     }
 }
 
+struct SyntheticBinaryBuilder {
+    std::vector<char> data;
+
+    void u8(std::uint8_t v) { data.push_back(static_cast<char>(v)); }
+    void u16(std::uint16_t v) {
+        u8(static_cast<std::uint8_t>(v & 0xFFu));
+        u8(static_cast<std::uint8_t>((v >> 8u) & 0xFFu));
+    }
+    void u32(std::uint32_t v) {
+        u16(static_cast<std::uint16_t>(v & 0xFFFFu));
+        u16(static_cast<std::uint16_t>((v >> 16u) & 0xFFFFu));
+    }
+    void patchU32(std::size_t offset, std::uint32_t v) {
+        data.at(offset + 0u) = static_cast<char>(v & 0xFFu);
+        data.at(offset + 1u) = static_cast<char>((v >> 8u) & 0xFFu);
+        data.at(offset + 2u) = static_cast<char>((v >> 16u) & 0xFFu);
+        data.at(offset + 3u) = static_cast<char>((v >> 24u) & 0xFFu);
+    }
+    void f32(float v) {
+        std::uint32_t bits = 0u;
+        std::memcpy(&bits, &v, sizeof bits);
+        u32(bits);
+    }
+    void fill(std::size_t n, std::uint8_t val = 0u) {
+        data.insert(data.end(), n, static_cast<char>(val));
+    }
+    void ascii(std::string_view s) {
+        data.insert(data.end(), s.begin(), s.end());
+    }
+    void str(std::string_view s) {
+        u16(static_cast<std::uint16_t>(s.size()));
+        ascii(s);
+    }
+};
+
+class ScopedTempDir {
+public:
+    explicit ScopedTempDir(std::string_view tag) {
+        const std::filesystem::path base = std::filesystem::temp_directory_path();
+        const auto stamp = static_cast<std::uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto salt = reinterpret_cast<std::uintptr_t>(this);
+        for (std::uint32_t attempt = 0u; attempt < 1024u; ++attempt) {
+            const std::string name =
+                "pp_blend_warp_" + std::string(tag) + "_" +
+                std::to_string(stamp) + "_" +
+                std::to_string(salt) + "_" +
+                std::to_string(attempt);
+            const std::filesystem::path candidate = base / name;
+            std::error_code ec;
+            if (std::filesystem::create_directory(candidate, ec) && !ec) {
+                path_ = candidate;
+                return;
+            }
+        }
+        failTest("failed to create unique temporary directory for blend WARP test", __LINE__);
+    }
+
+    ~ScopedTempDir() noexcept {
+        if (!path_.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(path_, ec);
+        }
+    }
+
+    ScopedTempDir(const ScopedTempDir&) = delete;
+    ScopedTempDir& operator=(const ScopedTempDir&) = delete;
+
+    const std::filesystem::path& path() const noexcept { return path_; }
+
+private:
+    std::filesystem::path path_;
+};
+
+void writeSyntheticFile(const std::filesystem::path& filePath, const std::vector<char>& bytes) {
+    if (filePath.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(filePath.parent_path(), ec);
+        BR_REQUIRE(!ec);
+    }
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    BR_REQUIRE(static_cast<bool>(out));
+    if (!bytes.empty()) {
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        BR_REQUIRE(static_cast<bool>(out));
+    }
+}
+
+std::vector<char> makeSyntheticQuadSsmBytes(std::string_view textureRef, float halfExtent = 8.f) {
+    SyntheticBinaryBuilder b;
+    b.ascii("SSMO");
+    b.u32(1u);
+    // 4 vertices, 2 triangles, 1 material, 1 frame, 0 clips, 1 group, 0 modelTags.
+    for (std::uint16_t n : std::array<std::uint16_t, 7>{4u, 2u, 1u, 1u, 0u, 1u, 0u}) {
+        b.u16(n);
+    }
+
+    struct TriSpec {
+        std::array<std::uint16_t, 3> idx;
+        std::array<float, 6> uv;
+    };
+    const std::array<TriSpec, 2> tris{{
+        {{0u, 1u, 2u}, {0.f, 1.f, 1.f, 1.f, 1.f, 0.f}},
+        {{0u, 2u, 3u}, {0.f, 1.f, 1.f, 0.f, 0.f, 0.f}},
+    }};
+    for (const TriSpec& tri : tris) {
+        b.u16(tri.idx[0]);
+        b.u16(tri.idx[1]);
+        b.u16(tri.idx[2]);
+        b.fill(2u);
+        for (float uv : tri.uv) {
+            b.f32(uv);
+        }
+        b.u16(0u);
+        b.fill(2u);
+    }
+
+    b.fill(4u);
+    b.str(textureRef);
+
+    // Frame 0: groupByte = 1, 4 corners in XY plane at z = 0.
+    b.fill(8u);
+    b.str("Frame-0");
+    b.u8(1u);
+    const std::array<pp::Point, 4> pts{{
+        {-halfExtent, -halfExtent, 0.f},
+        {+halfExtent, -halfExtent, 0.f},
+        {+halfExtent, +halfExtent, 0.f},
+        {-halfExtent, +halfExtent, 0.f},
+    }};
+    for (const pp::Point& p : pts) {
+        b.f32(p.x);
+        b.f32(p.y);
+        b.f32(p.z);
+    }
+
+    // Group 0: visible flag 0x02, 1 skin -> material 0, 0 tags.
+    b.u32(0x02u);
+    b.u32(0u);
+    b.str("quad");
+    b.u16(1u);
+    b.u16(0u);
+    b.str("NewSkin");
+    b.u16(0u);
+    return b.data;
+}
+
+std::vector<char> makeSyntheticSplitStex4x4Bytes(
+    std::string_view format,
+    const std::vector<std::pair<std::string, std::string>>& headerTags,
+    const Rgb8& leftRgb,
+    std::uint8_t leftAlpha,
+    const Rgb8& rightRgb,
+    std::uint8_t rightAlpha) {
+    const bool hasAlpha = (format == "8888");
+    BR_REQUIRE(format == "888" || format == "8888");
+    constexpr std::uint32_t kTexW = 4u;
+    constexpr std::uint32_t kTexH = 4u;
+    constexpr std::uint32_t kRowStride = kTexW * 3u;
+
+    SyntheticBinaryBuilder b;
+    b.ascii("STEX");
+    b.u32(1u);
+    b.fill(8u);
+    b.u32(kTexW);
+    b.u32(kTexH);
+    b.u32(1u);
+    b.fill(4u);
+    b.u32(static_cast<std::uint32_t>(headerTags.size()));
+    b.u32(0u);
+    b.ascii("STEX");
+
+    for (const auto& kv : headerTags) {
+        b.str(kv.first);
+        b.str(kv.second);
+    }
+
+    b.str(format);
+    b.u32(kTexW);
+    b.u32(kTexH);
+    b.fill(1104u);
+    b.u16(0u); // 0 descriptor tags
+
+    const std::size_t mipEntryOffset = b.data.size();
+    b.u32(kTexW);
+    b.u32(kTexH);
+    b.u32(kRowStride);
+    b.fill(16u);
+    b.u32(0u);
+    b.u32(0u);
+
+    // STEX 888/8888 stores 24-bit color rows in BGR byte order.
+    const std::uint32_t colorOffset = static_cast<std::uint32_t>(b.data.size());
+    for (std::uint32_t y = 0u; y < kTexH; ++y) {
+        for (std::uint32_t x = 0u; x < kTexW; ++x) {
+            const Rgb8& rgb = (x < 2u) ? leftRgb : rightRgb;
+            b.u8(rgb[2]);
+            b.u8(rgb[1]);
+            b.u8(rgb[0]);
+        }
+    }
+
+    std::uint32_t alphaOffset = 0u;
+    if (hasAlpha) {
+        alphaOffset = static_cast<std::uint32_t>(b.data.size());
+        for (std::uint32_t y = 0u; y < kTexH; ++y) {
+            for (std::uint32_t x = 0u; x < kTexW; ++x) {
+                b.u8((x < 2u) ? leftAlpha : rightAlpha);
+            }
+        }
+    }
+
+    b.patchU32(mipEntryOffset + 28u, colorOffset);
+    b.patchU32(mipEntryOffset + 32u, alphaOffset);
+    return b.data;
+}
+
+ComRef<ID3D11ShaderResourceView> createSplitRgba4x4Srv(ID3D11Device* device,
+                                                        const Rgba8& leftRgba,
+                                                        const Rgba8& rightRgba) {
+    constexpr std::uint32_t kTexW = 4u;
+    constexpr std::uint32_t kTexH = 4u;
+    std::array<std::uint8_t, kTexW * kTexH * 4u> pixels{};
+    for (std::uint32_t y = 0u; y < kTexH; ++y) {
+        for (std::uint32_t x = 0u; x < kTexW; ++x) {
+            const Rgba8& c = (x < 2u) ? leftRgba : rightRgba;
+            const std::size_t dst = (static_cast<std::size_t>(y) * kTexW + x) * 4u;
+            pixels[dst + 0u] = c[0];
+            pixels[dst + 1u] = c[1];
+            pixels[dst + 2u] = c[2];
+            pixels[dst + 3u] = c[3];
+        }
+    }
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = kTexW;
+    desc.Height = kTexH;
+    desc.MipLevels = 1u;
+    desc.ArraySize = 1u;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1u;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA initData{};
+    initData.pSysMem = pixels.data();
+    initData.SysMemPitch = kTexW * 4u;
+
+    ComRef<ID3D11Texture2D> tex;
+    BR_REQUIRE_HR(device->CreateTexture2D(&desc, &initData, tex.put()),
+                  "CreateTexture2D(splitRgba4x4)");
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = desc.Format;
+    srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Texture2D.MipLevels = 1u;
+
+    ComRef<ID3D11ShaderResourceView> srv;
+    BR_REQUIRE_HR(device->CreateShaderResourceView(tex.get(), &srvDesc, srv.put()),
+                  "CreateShaderResourceView(splitRgba4x4)");
+    return srv;
+}
+
+void testAdditiveBlendAndMaterialRoutingWarp(WarpHarness& harness) {
+    const pp::Point eye{0.f, 0.f, 0.f};
+    const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+    const pp::FogParams noFog{};
+    const Rgb8 bgRgb{60u, 80u, 100u};
+
+    const pp::DrawBatch bgQuad =
+        makeCameraFacingQuad(eye, cam, 80.f, 90.f, 90.f, bgRgb, noFog);
+
+    // 1. Direct D3D11Renderer WARP check: Standard SrcAlpha/InvSrcAlpha vs Additive One/One
+    //    (including saturation clamping, alpha independence, black additive no-op, and ReadOnly depth).
+    {
+        const Rgb8 fgRgb{100u, 120u, 200u};
+        pp::DrawBatch blendQuad =
+            makeCameraFacingQuad(eye, cam, 50.f, 40.f, 40.f, fgRgb, noFog);
+        blendQuad.state.alpha = pp::AlphaMode::AlphaBlend;
+        blendQuad.state.depth = pp::DepthMode::ReadOnly;
+        blendQuad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+        for (pp::SceneVertex& v : blendQuad.vertices) {
+            v.alpha = 128u;
+        }
+
+        const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+        // Capture reference background depth.
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(blend test bg reference)");
+        const FrameReadback bgRef = harness.readback();
+        const float bgDepth = bgRef.hasDepth ? bgRef.depthAt(128u, 128u) : 1.f;
+        BR_EXPECT_RGB(bgRef.pixel(128u, 128u), bgRgb, 1, "blend test background reference");
+
+        // 1a. Default BlendMode::Standard uses SrcAlpha / InvSrcAlpha:
+        //     (100,120,200)*(128/255) + (60,80,100)*(127/255) = (80,100,150).
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(standard blend bg)");
+        BR_REQUIRE_HR(harness.submit(target, blendQuad), "submit(standard blend default)");
+        const FrameReadback stdFrame = harness.readback();
+        BR_EXPECT_RGB(stdFrame.pixel(128u, 128u), (Rgb8{80u, 100u, 150u}), 2,
+                      "Standard AlphaBlend must remain SrcAlpha/InvSrcAlpha");
+        BR_EXPECT_RGB(stdFrame.pixel(16u, 16u), bgRgb, 1,
+                      "Standard AlphaBlend outside quad preserves background");
+        if (stdFrame.hasDepth) {
+            BR_REQUIRE(stdFrame.depthAt(128u, 128u) == bgDepth);
+        }
+
+        // 1b. Explicit BlendMode::Additive uses One / One (ignores src alpha 128, saturates B):
+        //     clamp((60,80,100) + (100,120,200), 255) = (160,200,255).
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(additive blend bg)");
+        BR_REQUIRE_HR(harness.submit(target, blendQuad, pp::d3d11::BlendMode::Additive),
+                      "submit(additive blend fg)");
+        const FrameReadback addFrame = harness.readback();
+        BR_EXPECT_RGB(addFrame.pixel(128u, 128u), (Rgb8{160u, 200u, 255u}), 2,
+                      "Additive AlphaBlend must add One/One and saturate at 255");
+        BR_EXPECT_RGB(addFrame.pixel(16u, 16u), bgRgb, 1,
+                      "Additive AlphaBlend outside quad preserves background");
+        if (addFrame.hasDepth) {
+            BR_REQUIRE(addFrame.depthAt(128u, 128u) == bgDepth);
+        }
+
+        // 1c. Black (0,0,0,255) quad: Additive leaves background unchanged; Standard overwrites to black.
+        pp::DrawBatch blackQuad =
+            makeCameraFacingQuad(eye, cam, 50.f, 40.f, 40.f, Rgb8{0u, 0u, 0u}, noFog);
+        blackQuad.state.alpha = pp::AlphaMode::AlphaBlend;
+        blackQuad.state.depth = pp::DepthMode::ReadOnly;
+        blackQuad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(black additive bg)");
+        BR_REQUIRE_HR(harness.submit(target, blackQuad, pp::d3d11::BlendMode::Additive),
+                      "submit(black additive fg)");
+        BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), bgRgb, 1,
+                      "Black additive quad must leave background untouched");
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(black standard bg)");
+        BR_REQUIRE_HR(harness.submit(target, blackQuad, pp::d3d11::BlendMode::Standard),
+                      "submit(black standard fg)");
+        BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), (Rgb8{0u, 0u, 0u}), 1,
+                      "Black opaque-alpha Standard blend must overwrite background to black");
+    }
+
+    // 2. Alpha-test preservation across AlphaTest, AlphaTestAndBlend(Standard), and
+    //    AlphaTestAndBlend(Additive) using a split 4x4 RGBA8 texture (left a=64 clipped, right a=192 passes).
+    {
+        const ComRef<ID3D11ShaderResourceView> splitSrv =
+            createSplitRgba4x4Srv(harness.device(), Rgba8{80u, 100u, 60u, 64u}, Rgba8{80u, 100u, 60u, 192u});
+        const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(alpha test bg ref)");
+        const FrameReadback bgRef = harness.readback();
+        const float bgDepth = bgRef.hasDepth ? bgRef.depthAt(128u, 128u) : 1.f;
+
+        pp::DrawBatch splitQuad =
+            makeCameraFacingQuad(eye, cam, 50.f, 40.f, 40.f, Rgb8{255u, 255u, 255u}, noFog);
+        splitQuad.state.alphaReference = 128.5f / 255.f;
+        splitQuad.state.vertexColor = pp::VertexColorMode::Ignore;
+
+        // 2a. AlphaMode::AlphaTest (Standard): left clipped (bg + bgDepth), right opaque (new depth).
+        splitQuad.state.alpha = pp::AlphaMode::AlphaTest;
+        splitQuad.state.depth = pp::DepthMode::ReadWrite;
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(AlphaTest bg)");
+        BR_REQUIRE_HR(harness.submitWithSrv(target, splitQuad, splitSrv.get(), pp::d3d11::BlendMode::Standard),
+                      "submit(AlphaTest split)");
+        const FrameReadback atFrame = harness.readback();
+        BR_EXPECT_RGB(atFrame.pixel(80u, 128u), bgRgb, 1, "AlphaTest left half must be clipped");
+        BR_EXPECT_RGB(atFrame.pixel(176u, 128u), (Rgb8{80u, 100u, 60u}), 1,
+                      "AlphaTest right half must write opaque color");
+        if (atFrame.hasDepth) {
+            BR_REQUIRE(atFrame.depthAt(80u, 128u) == bgDepth);
+            BR_REQUIRE(atFrame.depthAt(176u, 128u) < bgDepth);
+        }
+
+        // 2b. AlphaMode::AlphaTestAndBlend + BlendMode::Standard: left clipped, right SrcAlpha/InvSrcAlpha.
+        splitQuad.state.alpha = pp::AlphaMode::AlphaTestAndBlend;
+        splitQuad.state.depth = pp::DepthMode::ReadOnly;
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(AlphaTestAndBlend std bg)");
+        BR_REQUIRE_HR(harness.submitWithSrv(target, splitQuad, splitSrv.get(), pp::d3d11::BlendMode::Standard),
+                      "submit(AlphaTestAndBlend std split)");
+        const FrameReadback atStdFrame = harness.readback();
+        BR_EXPECT_RGB(atStdFrame.pixel(80u, 128u), bgRgb, 1,
+                      "AlphaTestAndBlend(Standard) left half must be clipped");
+        BR_EXPECT_RGB(atStdFrame.pixel(176u, 128u), (Rgb8{75u, 95u, 70u}), 2,
+                      "AlphaTestAndBlend(Standard) right half must use SrcAlpha/InvSrcAlpha");
+        if (atStdFrame.hasDepth) {
+            BR_REQUIRE(atStdFrame.depthAt(80u, 128u) == bgDepth);
+            BR_REQUIRE(atStdFrame.depthAt(176u, 128u) == bgDepth);
+        }
+
+        // 2c. AlphaMode::AlphaTestAndBlend + BlendMode::Additive: left clipped, right One/One additive.
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(AlphaTestAndBlend add bg)");
+        BR_REQUIRE_HR(harness.submitWithSrv(target, splitQuad, splitSrv.get(), pp::d3d11::BlendMode::Additive),
+                      "submit(AlphaTestAndBlend add split)");
+        const FrameReadback atAddFrame = harness.readback();
+        BR_EXPECT_RGB(atAddFrame.pixel(80u, 128u), bgRgb, 1,
+                      "AlphaTestAndBlend(Additive) left half must remain clipped");
+        BR_EXPECT_RGB(atAddFrame.pixel(176u, 128u), (Rgb8{140u, 180u, 160u}), 2,
+                      "AlphaTestAndBlend(Additive) right half must blend additively One/One");
+        if (atAddFrame.hasDepth) {
+            BR_REQUIRE(atAddFrame.depthAt(80u, 128u) == bgDepth);
+            BR_REQUIRE(atAddFrame.depthAt(176u, 128u) == bgDepth);
+        }
+    }
+
+    // 3. Fail-closed invalid BlendMode rejection on D3D11Renderer and ProductionD3D11Submitter.
+    {
+        const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        pp::DrawBatch opaqueQuad =
+            makeCameraFacingQuad(eye, cam, 50.f, 40.f, 40.f, Rgb8{200u, 50u, 50u}, noFog);
+        opaqueQuad.state.alpha = pp::AlphaMode::Opaque;
+
+        pp::DrawBatch alphaTestQuad = opaqueQuad;
+        alphaTestQuad.state.alpha = pp::AlphaMode::AlphaTest;
+
+        pp::DrawBatch alphaBlendQuad = opaqueQuad;
+        alphaBlendQuad.state.alpha = pp::AlphaMode::AlphaBlend;
+
+        const auto invalidMode = static_cast<pp::d3d11::BlendMode>(2u);
+        BR_REQUIRE(!pp::d3d11::isValidBlendMode(invalidMode));
+        BR_REQUIRE(pp::d3d11::isValidBlendMode(pp::d3d11::BlendMode::Standard));
+        BR_REQUIRE(pp::d3d11::isValidBlendMode(pp::d3d11::BlendMode::Additive));
+
+        harness.clear();
+        BR_REQUIRE(harness.submit(target, opaqueQuad, pp::d3d11::BlendMode::Additive) == E_INVALIDARG);
+        BR_REQUIRE(harness.submit(target, alphaTestQuad, pp::d3d11::BlendMode::Additive) == E_INVALIDARG);
+        BR_REQUIRE(harness.submit(target, alphaBlendQuad, invalidMode) == E_INVALIDARG);
+
+        pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+        BR_REQUIRE_HR(prodSubmitter.initialize(harness.device(), harness.context()),
+                      "ProductionD3D11Submitter::initialize(blend rejection)");
+        BR_REQUIRE(prodSubmitter.submitBatch(target, opaqueQuad, harness.whiteSrv(),
+                                             pp::d3d11::BlendMode::Additive) == E_INVALIDARG);
+        BR_REQUIRE(!prodSubmitter.lastError().empty());
+        BR_REQUIRE(prodSubmitter.submitBatch(target, alphaTestQuad, harness.whiteSrv(),
+                                             pp::d3d11::BlendMode::Additive) == E_INVALIDARG);
+        BR_REQUIRE(!prodSubmitter.lastError().empty());
+        BR_REQUIRE(prodSubmitter.submitBatch(target, alphaBlendQuad, harness.whiteSrv(),
+                                             invalidMode) == E_INVALIDARG);
+        BR_REQUIRE(!prodSubmitter.lastError().empty());
+
+        const FrameReadback untouched = harness.readback();
+        BR_EXPECT_RGB(untouched.pixel(128u, 128u), kClearRgb, 1,
+                      "Rejected invalid BlendMode calls must leave color target untouched");
+        BR_REQUIRE(untouched.pixel(128u, 128u)[3] == 0u);
+        if (untouched.hasDepth) {
+            BR_REQUIRE(untouched.depthAt(128u, 128u) == 1.f);
+        }
+    }
+
+    // 4. Placed-model STEX metadata rules: additive is active ONLY when RSAlphaBlend is enabled
+    //    AND both TXT-RSSrcBlend="One" and TXT-RSDstBlend="One" are explicitly specified.
+    {
+        auto inspectFromTags = [](std::string_view fmt,
+                                  const std::vector<std::pair<std::string, std::string>>& tags) {
+            const std::vector<char> bytes = makeSyntheticSplitStex4x4Bytes(
+                fmt, tags, Rgb8{100u, 100u, 100u}, 40u, Rgb8{100u, 100u, 100u}, 200u);
+            pp::Reader reader(bytes);
+            pp::StexTexture stex(reader);
+            return pp::inspectStexMaterialMetadata(stex, true);
+        };
+
+        // Explicit One/One with RSAlphaBlend=Yes (including mixed case / whitespace).
+        const pp::StexMaterialMetadata holoMeta = inspectFromTags("888", {
+            {"TXT-RSAlphaBlend", "Yes"},
+            {"TXT-RSSrcBlend", " ONE "},
+            {"TXT-RSDstBlend", "one"},
+            {"TXT-RSZWrite", "No"},
+            {"TXT-RSFog", "No"},
+        });
+        BR_REQUIRE(holoMeta.effectiveAlphaBlend && holoMeta.srcBlendIsOne && holoMeta.dstBlendIsOne);
+        BR_REQUIRE(holoMeta.additiveBlend && holoMeta.usesNonStandardBlendFactors);
+
+        // RSAlphaBlend=No or omitted must NOT enable additive even if SrcBlend=One, DstBlend=One.
+        const pp::StexMaterialMetadata disabledMeta = inspectFromTags("888", {
+            {"TXT-RSAlphaBlend", "No"},
+            {"TXT-RSSrcBlend", "One"},
+            {"TXT-RSDstBlend", "One"},
+        });
+        BR_REQUIRE(!disabledMeta.effectiveAlphaBlend && !disabledMeta.additiveBlend);
+
+        const pp::StexMaterialMetadata omittedBlendEnable = inspectFromTags("888", {
+            {"TXT-RSSrcBlend", "One"},
+            {"TXT-RSDstBlend", "One"},
+        });
+        BR_REQUIRE(!omittedBlendEnable.effectiveAlphaBlend && !omittedBlendEnable.additiveBlend);
+
+        // Partial / non-One-One blend factors must NOT speculatively enable additive.
+        const pp::StexMaterialMetadata partialSrcOnly = inspectFromTags("888", {
+            {"TXT-RSAlphaBlend", "Yes"},
+            {"TXT-RSSrcBlend", "One"},
+        });
+        BR_REQUIRE(partialSrcOnly.effectiveAlphaBlend && !partialSrcOnly.additiveBlend &&
+                   partialSrcOnly.usesNonStandardBlendFactors);
+
+        const pp::StexMaterialMetadata srcAlphaOne = inspectFromTags("8888", {
+            {"TXT-RSAlphaBlend", "Yes"},
+            {"TXT-RSSrcBlend", "SrcAlpha"},
+            {"TXT-RSDstBlend", "One"},
+        });
+        BR_REQUIRE(srcAlphaOne.effectiveAlphaBlend && !srcAlphaOne.additiveBlend &&
+                   srcAlphaOne.usesNonStandardBlendFactors);
+
+        const pp::StexMaterialMetadata multiplyMeta = inspectFromTags("888", {
+            {"TXT-RSAlphaBlend", "Yes"},
+            {"TXT-RSSrcBlend", "Zero"},
+            {"TXT-RSDstBlend", "SrcColor"},
+        });
+        BR_REQUIRE(multiplyMeta.effectiveAlphaBlend && !multiplyMeta.additiveBlend &&
+                   multiplyMeta.usesNonStandardBlendFactors);
+
+        // Cutout foliage (One/Zero) stays non-blended AlphaTest.
+        const pp::StexMaterialMetadata cutoutMeta = inspectFromTags("8888", {
+            {"TXT-RSAlphaBlend", "Yes"},
+            {"TXT-RSSrcBlend", "One"},
+            {"TXT-RSDstBlend", "Zero"},
+            {"TXT-RSAlphaTest", "Yes"},
+            {"TXT-RSAlphaFunc", "Greater"},
+            {"TXT-RSAlphaRef", "128"},
+            {"TXT-RSZWrite", "Yes"},
+        });
+        BR_REQUIRE(!cutoutMeta.effectiveAlphaBlend && !cutoutMeta.additiveBlend &&
+                   !cutoutMeta.usesNonStandardBlendFactors);
+
+        // Dinosaur 8888 alpha skin (omitted SrcBlend/DstBlend) stays standard AlphaTestAndBlend.
+        const pp::StexMaterialMetadata dinoMeta = inspectFromTags("8888", {
+            {"TXT-RSAlphaBlend", "Yes"},
+            {"TXT-RSAlphaTest", "Yes"},
+            {"TXT-RSAlphaFunc", "Greater"},
+            {"TXT-RSAlphaRef", "128"},
+            {"TXT-RSZWrite", "No"},
+            {"TXT-RSCull", "None"},
+        });
+        BR_REQUIRE(dinoMeta.effectiveAlphaBlend && !dinoMeta.additiveBlend &&
+                   !dinoMeta.usesNonStandardBlendFactors);
+    }
+
+    // 5. End-to-end placed_models.hpp assembly -> mergeStaticPlacedModelBatches ->
+    //    PlacedModelGpuCache -> submitPlacedModelPass on WARP (both D3D11Renderer and
+    //    ProductionD3D11Submitter).
+    {
+        ScopedTempDir tmp("placed_models");
+        const std::filesystem::path modelsDir = tmp.path() / "models";
+        const std::filesystem::path stxDir = tmp.path() / "stx";
+
+        writeSyntheticFile(modelsDir / "holo_add.ssm",
+                           makeSyntheticQuadSsmBytes("file;holo_add.stx"));
+        writeSyntheticFile(modelsDir / "holo_add_cutout.ssm",
+                           makeSyntheticQuadSsmBytes("file;holo_add_cutout.stx"));
+        writeSyntheticFile(modelsDir / "dino_std_alpha.ssm",
+                           makeSyntheticQuadSsmBytes("file;dino_std_alpha.stx"));
+        writeSyntheticFile(modelsDir / "foliage_cutout.ssm",
+                           makeSyntheticQuadSsmBytes("file;foliage_cutout.stx"));
+
+        writeSyntheticFile(
+            stxDir / "0001-holo_add.stx",
+            makeSyntheticSplitStex4x4Bytes(
+                "888",
+                {
+                    {"TXT-RSAlphaBlend", "Yes"},
+                    {"TXT-RSSrcBlend", "One"},
+                    {"TXT-RSDstBlend", "One"},
+                    {"TXT-RSAlphaTest", "No"},
+                    {"TXT-RSZTest", "Yes"},
+                    {"TXT-RSZWrite", "No"},
+                    {"TXT-RSCull", "None"},
+                    {"TXT-RSFog", "No"},
+                },
+                Rgb8{90u, 110u, 210u}, 255u,
+                Rgb8{90u, 110u, 210u}, 255u));
+
+        writeSyntheticFile(
+            stxDir / "0002-holo_add_cutout.stx",
+            makeSyntheticSplitStex4x4Bytes(
+                "8888",
+                {
+                    {"TXT-RSAlphaBlend", "Yes"},
+                    {"TXT-RSSrcBlend", "One"},
+                    {"TXT-RSDstBlend", "One"},
+                    {"TXT-RSAlphaTest", "Yes"},
+                    {"TXT-RSAlphaFunc", "Greater"},
+                    {"TXT-RSAlphaRef", "128"},
+                    {"TXT-RSZTest", "Yes"},
+                    {"TXT-RSZWrite", "No"},
+                    {"TXT-RSCull", "None"},
+                    {"TXT-RSFog", "No"},
+                },
+                Rgb8{80u, 100u, 60u}, 40u,
+                Rgb8{80u, 100u, 60u}, 200u));
+
+        writeSyntheticFile(
+            stxDir / "0003-dino_std_alpha.stx",
+            makeSyntheticSplitStex4x4Bytes(
+                "8888",
+                {
+                    {"TXT-RSAlphaBlend", "Yes"},
+                    {"TXT-RSAlphaTest", "Yes"},
+                    {"TXT-RSAlphaFunc", "Greater"},
+                    {"TXT-RSAlphaRef", "128"},
+                    {"TXT-RSZTest", "Yes"},
+                    {"TXT-RSZWrite", "No"},
+                    {"TXT-RSCull", "None"},
+                },
+                Rgb8{80u, 100u, 60u}, 40u,
+                Rgb8{80u, 100u, 60u}, 192u));
+
+        writeSyntheticFile(
+            stxDir / "0004-foliage_cutout.stx",
+            makeSyntheticSplitStex4x4Bytes(
+                "8888",
+                {
+                    {"TXT-RSAlphaBlend", "Yes"},
+                    {"TXT-RSSrcBlend", "One"},
+                    {"TXT-RSDstBlend", "Zero"},
+                    {"TXT-RSAlphaTest", "Yes"},
+                    {"TXT-RSAlphaFunc", "Greater"},
+                    {"TXT-RSAlphaRef", "128"},
+                    {"TXT-RSZTest", "Yes"},
+                    {"TXT-RSZWrite", "Yes"},
+                    {"TXT-RSCull", "None"},
+                },
+                Rgb8{80u, 100u, 60u}, 40u,
+                Rgb8{80u, 100u, 60u}, 200u));
+
+        const pp::SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelsDir);
+        const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+        pp::PlacedModelAssemblyOptions opts{};
+        opts.viewProjection = cam.viewProjection;
+        opts.fog = noFog;
+        opts.transform.axisConvention = pp::ModelAxisConvention::YUpIdentity;
+        opts.transform.applyNormalAnchorTransform = false;
+        opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+        opts.defaultState.filter = pp::FilterMode::Point;
+        opts.defaultState.vertexColor = pp::VertexColorMode::Ignore;
+
+        // 5a. Combined scene verifies assembly + sort + mergeStaticPlacedModelBatches accounting.
+        {
+            const std::vector<pp::PlacedModelSpec> allSpecs = {
+                pp::PlacedModelSpec{"holo_add.ssm", {}, "dinosaur", 0.f, 0.f, 10.f, 0.f, 1.f},
+                pp::PlacedModelSpec{"holo_add_cutout.ssm", {}, "dinosaur", 0.f, 0.f, 12.f, 0.f, 1.f},
+                pp::PlacedModelSpec{"dino_std_alpha.ssm", {}, "dinosaur", 0.f, 0.f, 14.f, 0.f, 1.f},
+                pp::PlacedModelSpec{"foliage_cutout.ssm", {}, "prop", 0.f, 0.f, 16.f, 0.f, 1.f},
+            };
+            pp::PlacedModelScene combined =
+                pp::assemblePlacedModels(allSpecs, modelCorpus, stxCorpus, opts);
+            BR_REQUIRE(combined.stats.batchesTotal == 4u);
+            BR_REQUIRE(combined.stats.batchesOpaque == 0u);
+            BR_REQUIRE(combined.stats.batchesAlphaTest == 1u);
+            BR_REQUIRE(combined.stats.batchesAlphaBlend == 3u);
+            BR_REQUIRE(combined.stats.batchesAdditiveBlend == 2u);
+
+            pp::sortPlacedModelBatchesForDraw(combined, eye);
+            const pp::PlacedModelScene merged = pp::mergeStaticPlacedModelBatches(combined);
+            BR_REQUIRE(merged.stats.batchesTotal == 4u);
+            BR_REQUIRE(merged.stats.batchesAlphaTest == 1u);
+            BR_REQUIRE(merged.stats.batchesAlphaBlend == 3u);
+            BR_REQUIRE(merged.stats.batchesAdditiveBlend == 2u);
+            BR_REQUIRE(merged.batches[0].pass == pp::ModelRenderPass::AlphaTest &&
+                       !merged.batches[0].usesAdditiveBlend);
+            std::size_t additiveInTail = 0u;
+            for (std::size_t i = 1u; i < merged.batches.size(); ++i) {
+                BR_REQUIRE(merged.batches[i].pass == pp::ModelRenderPass::AlphaBlend);
+                if (merged.batches[i].usesAdditiveBlend) {
+                    ++additiveInTail;
+                }
+            }
+            BR_REQUIRE(additiveInTail == 2u);
+        }
+
+        const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        auto renderSingleModel = [&](const char* modelFile,
+                                     pp::ModelPassFilter filter,
+                                     pp::d3d11::PlacedModelSubmitStats& outStats) -> FrameReadback {
+            const std::vector<pp::PlacedModelSpec> one = {
+                pp::PlacedModelSpec{modelFile, {}, "dinosaur", 0.f, 0.f, 10.f, 0.f, 1.f},
+            };
+            const pp::PlacedModelScene scene =
+                pp::assemblePlacedModels(one, modelCorpus, stxCorpus, opts);
+            pp::d3d11::PlacedModelGpuCache cache;
+            const pp::d3d11::PlacedModelUploadStats up =
+                cache.uploadSceneTextures(harness.device(), scene);
+            BR_REQUIRE(up.failed == 0u && up.requested == 1u);
+
+            harness.clear();
+            BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(placed model bg)");
+            BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                              harness.renderer(), target, scene, cache, filter, &outStats, false),
+                          "submitPlacedModelPass");
+            return harness.readback();
+        };
+
+        // 5b. Explicit additive hologram STEX -> (60,80,100) + (90,110,210) = (150,190,255).
+        {
+            pp::d3d11::PlacedModelSubmitStats st{};
+            const FrameReadback frame =
+                renderSingleModel("holo_add.ssm", pp::ModelPassFilter::AlphaBlendOnly, st);
+            BR_REQUIRE(st.batchesSubmitted == 1u && st.batchesSubmittedAdditive == 1u);
+            BR_EXPECT_RGB(frame.pixel(128u, 128u), (Rgb8{150u, 190u, 255u}), 2,
+                          "PlacedModel holo_add must render additively One/One");
+        }
+
+        // 5c. Explicit additive + alpha-test STEX -> left clipped, right additive (140,180,160).
+        {
+            pp::d3d11::PlacedModelSubmitStats st{};
+            const FrameReadback frame =
+                renderSingleModel("holo_add_cutout.ssm", pp::ModelPassFilter::AlphaBlendOnly, st);
+            BR_REQUIRE(st.batchesSubmitted == 1u && st.batchesSubmittedAdditive == 1u);
+            BR_EXPECT_RGB(frame.pixel(80u, 128u), bgRgb, 1,
+                          "PlacedModel holo_add_cutout left half must be clipped");
+            BR_EXPECT_RGB(frame.pixel(176u, 128u), (Rgb8{140u, 180u, 160u}), 2,
+                          "PlacedModel holo_add_cutout right half must blend additively One/One");
+        }
+
+        // 5d. Standard dinosaur 8888 alpha skin -> left clipped, right SrcAlpha/InvSrcAlpha (75,95,70).
+        {
+            pp::d3d11::PlacedModelSubmitStats st{};
+            const FrameReadback frame =
+                renderSingleModel("dino_std_alpha.ssm", pp::ModelPassFilter::AlphaBlendOnly, st);
+            BR_REQUIRE(st.batchesSubmitted == 1u && st.batchesSubmittedAdditive == 0u);
+            BR_EXPECT_RGB(frame.pixel(80u, 128u), bgRgb, 1,
+                          "PlacedModel dino_std_alpha left half must be clipped");
+            BR_EXPECT_RGB(frame.pixel(176u, 128u), (Rgb8{75u, 95u, 70u}), 2,
+                          "PlacedModel dino_std_alpha right half must preserve SrcAlpha/InvSrcAlpha");
+        }
+
+        // 5e. Foliage One/Zero cutout -> OpaqueAndAlphaTest pass, left clipped, right opaque + depth write.
+        {
+            harness.clear();
+            BR_REQUIRE_HR(harness.submit(target, bgQuad), "submit(foliage bg ref)");
+            const FrameReadback bgRef = harness.readback();
+            const float bgDepth = bgRef.hasDepth ? bgRef.depthAt(128u, 128u) : 1.f;
+
+            pp::d3d11::PlacedModelSubmitStats st{};
+            const FrameReadback frame =
+                renderSingleModel("foliage_cutout.ssm", pp::ModelPassFilter::OpaqueAndAlphaTest, st);
+            BR_REQUIRE(st.batchesSubmitted == 1u && st.batchesSubmittedAdditive == 0u);
+            BR_EXPECT_RGB(frame.pixel(80u, 128u), bgRgb, 1,
+                          "PlacedModel foliage_cutout left half must be clipped");
+            BR_EXPECT_RGB(frame.pixel(176u, 128u), (Rgb8{80u, 100u, 60u}), 1,
+                          "PlacedModel foliage_cutout right half must stay opaque cutout");
+            if (frame.hasDepth) {
+                BR_REQUIRE(frame.depthAt(80u, 128u) == bgDepth);
+                BR_REQUIRE(frame.depthAt(176u, 128u) < bgDepth);
+            }
+        }
+
+        // 5f. ProductionD3D11Submitter + submitPlacedModelPass forwards BlendMode::Additive cleanly
+        //     under mandatory clamped boundary fog policy.
+        {
+            const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+            pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+            prodTarget.boundaryFog = &policy;
+            prodTarget.cameraXZ = pp::BoundaryPoint2D{0.f, 0.f};
+            prodTarget.boundaryFogRangePolicy =
+                pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+            pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+            BR_REQUIRE_HR(prodSubmitter.initialize(harness.device(), harness.context()),
+                          "ProductionD3D11Submitter::initialize(placed model additive)");
+
+            const std::vector<pp::PlacedModelSpec> one = {
+                pp::PlacedModelSpec{"holo_add.ssm", {}, "dinosaur", 0.f, 0.f, 10.f, 0.f, 1.f},
+            };
+            const pp::PlacedModelScene scene =
+                pp::assemblePlacedModels(one, modelCorpus, stxCorpus, opts);
+            pp::d3d11::PlacedModelGpuCache cache;
+            const pp::d3d11::PlacedModelUploadStats up =
+                cache.uploadSceneTextures(harness.device(), scene);
+            BR_REQUIRE(up.failed == 0u && up.requested == 1u);
+
+            harness.clear();
+            BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, bgQuad, harness.whiteSrv()),
+                          "ProductionD3D11Submitter::submitBatch(bg)");
+            pp::d3d11::PlacedModelSubmitStats prodStats{};
+            BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                              prodSubmitter, prodTarget, scene, cache,
+                              pp::ModelPassFilter::AlphaBlendOnly, &prodStats, false),
+                          "submitPlacedModelPass(ProductionD3D11Submitter additive)");
+            BR_REQUIRE(prodStats.batchesSubmitted == 1u && prodStats.batchesSubmittedAdditive == 1u);
+            BR_REQUIRE(prodSubmitter.lastError().empty());
+            BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), (Rgb8{150u, 190u, 255u}), 2,
+                          "ProductionD3D11Submitter must render explicit additive placed model as One/One");
+
+            // 5g. Placed additive model with TXT-RSFog="No" still honors mandatory boundary fog
+            //     override and attenuates source RGB toward black at mid-fog and full boundary fog.
+            pp::PlacedModelAssemblyOptions fogOpts = opts;
+            fogOpts.respectStexFogTag = true;
+            fogOpts.fog = pp::FogParams{true, 1.f, 2.f, kLegacyFogColor};
+
+            constexpr std::array<float, 4> kDarkClear{51.f / 255.f, 64.f / 255.f, 77.f / 255.f, 1.f};
+            constexpr Rgb8 kDarkClearRgb{51u, 64u, 77u};
+            const Rgb8 solidPolicyFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+
+            // Mid-fog (z = 280, midpoint of custom [200, 360] -> f = 0.5):
+            // (51,64,77) + 0.5 * (90,110,210) = (96,119,182).
+            {
+                const std::vector<pp::PlacedModelSpec> midSpec = {
+                    pp::PlacedModelSpec{"holo_add.ssm", {}, "dinosaur", 0.f, 0.f, 280.f, 0.f, 20.f},
+                };
+                const pp::PlacedModelScene midScene =
+                    pp::assemblePlacedModels(midSpec, modelCorpus, stxCorpus, fogOpts);
+                BR_REQUIRE(midScene.batches.size() == 1u);
+                BR_REQUIRE(midScene.batches[0].usesAdditiveBlend);
+                BR_REQUIRE(!midScene.batches[0].batch.fog.enabled);
+
+                pp::d3d11::PlacedModelGpuCache midCache;
+                const pp::d3d11::PlacedModelUploadStats midUp =
+                    midCache.uploadSceneTextures(harness.device(), midScene);
+                BR_REQUIRE(midUp.failed == 0u && midUp.requested == 1u);
+
+                harness.clear(kDarkClear);
+                pp::d3d11::PlacedModelSubmitStats midStats{};
+                BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                                  prodSubmitter, prodTarget, midScene, midCache,
+                                  pp::ModelPassFilter::AlphaBlendOnly, &midStats, false),
+                              "submitPlacedModelPass(ProductionD3D11Submitter additive mid-fog)");
+                BR_REQUIRE(midStats.batchesSubmitted == 1u && midStats.batchesSubmittedAdditive == 1u);
+                BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), (Rgb8{96u, 119u, 182u}), 3,
+                              "PlacedModel holo_add at 50% boundary fog must attenuate source toward black");
+            }
+
+            // Full boundary fog (z = 400, fogEnd = 360 <= 400 < farClip = 440 -> f = 1.0):
+            // source attenuates to black (0,0,0), leaving both dark background and solid fogged
+            // background untouched with zero double-brightening ghost.
+            {
+                const std::vector<pp::PlacedModelSpec> fullSpec = {
+                    pp::PlacedModelSpec{"holo_add.ssm", {}, "dinosaur", 0.f, 0.f, 400.f, 0.f, 30.f},
+                };
+                const pp::PlacedModelScene fullScene =
+                    pp::assemblePlacedModels(fullSpec, modelCorpus, stxCorpus, fogOpts);
+                BR_REQUIRE(fullScene.batches.size() == 1u);
+                BR_REQUIRE(fullScene.batches[0].usesAdditiveBlend);
+                BR_REQUIRE(!fullScene.batches[0].batch.fog.enabled);
+
+                pp::d3d11::PlacedModelGpuCache fullCache;
+                const pp::d3d11::PlacedModelUploadStats fullUp =
+                    fullCache.uploadSceneTextures(harness.device(), fullScene);
+                BR_REQUIRE(fullUp.failed == 0u && fullUp.requested == 1u);
+
+                harness.clear(kDarkClear);
+                pp::d3d11::PlacedModelSubmitStats fullStats{};
+                BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                                  prodSubmitter, prodTarget, fullScene, fullCache,
+                                  pp::ModelPassFilter::AlphaBlendOnly, &fullStats, false),
+                              "submitPlacedModelPass(ProductionD3D11Submitter additive full-fog dark)");
+                BR_REQUIRE(fullStats.batchesSubmitted == 1u && fullStats.batchesSubmittedAdditive == 1u);
+                BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), kDarkClearRgb, 1,
+                              "PlacedModel holo_add at full boundary fog must attenuate to black over dark bg");
+
+                const pp::DrawBatch farFoggedBg =
+                    makeCameraFacingQuad(eye, cam, 420.f, 500.f, 500.f, kGeomRgb, noFog);
+                harness.clear();
+                BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, farFoggedBg, harness.whiteSrv()),
+                              "submitBatch(farFoggedBg)");
+                fullStats = {};
+                BR_REQUIRE_HR(pp::d3d11::submitPlacedModelPass(
+                                  prodSubmitter, prodTarget, fullScene, fullCache,
+                                  pp::ModelPassFilter::AlphaBlendOnly, &fullStats, false),
+                              "submitPlacedModelPass(ProductionD3D11Submitter additive full-fog over fog bg)");
+                BR_REQUIRE(fullStats.batchesSubmitted == 1u && fullStats.batchesSubmittedAdditive == 1u);
+                BR_EXPECT_RGB(harness.readback().pixel(128u, 128u), solidPolicyFogRgb, 2,
+                              "PlacedModel holo_add at full boundary fog must not double-brighten fogged bg");
+            }
+        }
+    }
+}
+
+void testAdditiveFogAttenuationWarp(WarpHarness& harness) {
+    const std::uint32_t cx = kWidth / 2u;
+    const std::uint32_t cy = kHeight / 2u;
+    const pp::FogParams noFog{};
+
+    auto expectedAdditiveFoggedRgb = [](const Rgb8& bg,
+                                        const Rgb8& src,
+                                        float opacity) noexcept -> Rgb8 {
+        const float atten = 1.f - std::clamp(opacity, 0.f, 1.f);
+        Rgb8 out{};
+        for (std::size_t c = 0u; c < 3u; ++c) {
+            const float sum = static_cast<float>(bg[c]) + static_cast<float>(src[c]) * atten;
+            out[c] = static_cast<std::uint8_t>(std::lround(std::clamp(sum, 0.f, 255.f)));
+        }
+        return out;
+    };
+
+    // 1. Legacy PSMain (boundaryFog == nullptr) with batch.fog.enabled = true:
+    //    additive attenuates toward black (no fog-color bleed on black or lit texels), while
+    //    BlendMode::Standard still fogs toward fog.color.
+    {
+        const pp::Point eye{0.f, 0.f, 0.f};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const Rgb8 bgRgb{40u, 50u, 60u};
+        const Rgb8 litRgb{200u, 80u, 0u};
+        const Rgb8 blackRgb{0u, 0u, 0u};
+        const pp::FogParams legacyFog{true, 100.f, 200.f, kPolicyFogColor};
+        const Rgb8 solidPolicyFogRgb = expectedFoggedRgb(litRgb, kPolicyFogColor, 1.f);
+
+        const pp::DrawBatch bgQuad =
+            makeCameraFacingQuad(eye, cam, 250.f, 300.f, 300.f, bgRgb, noFog);
+        const pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+
+        auto makeLegacyBlendQuad = [&](float depth, const Rgb8& rgb) {
+            pp::DrawBatch q = makeCameraFacingQuad(eye, cam, depth, depth * 0.8f, depth * 0.8f, rgb, legacyFog);
+            q.state.alpha = pp::AlphaMode::AlphaBlend;
+            q.state.depth = pp::DepthMode::ReadOnly;
+            q.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+            return q;
+        };
+
+        // 1a. Before fogStart (z = 50 -> f = 0): full additive (240, 130, 60).
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "PSMain additive bg (z=50)");
+        BR_REQUIRE_HR(harness.submit(target, makeLegacyBlendQuad(50.f, litRgb),
+                                     pp::d3d11::BlendMode::Additive),
+                      "PSMain additive lit z=50");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), (Rgb8{240u, 130u, 60u}), 2,
+                      "PSMain additive before fogStart adds full source RGB");
+
+        // 1b. Mid-fog (z = 150 -> f = 0.5): lit adds half (100,40,0) -> (140,90,60); black adds 0.
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "PSMain additive bg (z=150 lit)");
+        BR_REQUIRE_HR(harness.submit(target, makeLegacyBlendQuad(150.f, litRgb),
+                                     pp::d3d11::BlendMode::Additive),
+                      "PSMain additive lit z=150");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), (Rgb8{140u, 90u, 60u}), 3,
+                      "PSMain additive at 50% fog attenuates toward black with zero fog-color bleed");
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "PSMain additive bg (z=150 black)");
+        BR_REQUIRE_HR(harness.submit(target, makeLegacyBlendQuad(150.f, blackRgb),
+                                     pp::d3d11::BlendMode::Additive),
+                      "PSMain additive black z=150");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), bgRgb, 1,
+                      "PSMain black additive quad at 50% fog adds zero (no fog rectangle)");
+
+        // 1c. Full fog (z = 220 >= fogEnd 200 -> f = 1.0): lit and black both add 0;
+        //     Standard blend still fogs toward kPolicyFogColor.
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "PSMain additive bg (z=220 lit)");
+        BR_REQUIRE_HR(harness.submit(target, makeLegacyBlendQuad(220.f, litRgb),
+                                     pp::d3d11::BlendMode::Additive),
+                      "PSMain additive lit z=220");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), bgRgb, 1,
+                      "PSMain additive at full fog attenuates completely to black");
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "PSMain additive bg (z=220 black)");
+        BR_REQUIRE_HR(harness.submit(target, makeLegacyBlendQuad(220.f, blackRgb),
+                                     pp::d3d11::BlendMode::Additive),
+                      "PSMain additive black z=220");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), bgRgb, 1,
+                      "PSMain black additive quad at full fog adds zero");
+
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, bgQuad), "PSMain standard bg (z=220)");
+        BR_REQUIRE_HR(harness.submit(target, makeLegacyBlendQuad(220.f, litRgb),
+                                     pp::d3d11::BlendMode::Standard),
+                      "PSMain standard lit z=220");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), solidPolicyFogRgb, 2,
+                      "PSMain Standard AlphaBlend preserves ordinary fog toward fog.color");
+    }
+
+    // 2. Boundary distance fog (PSBoundaryScene via ProductionD3D11Submitter) with mandatory fog
+    //    override (batch.fog.enabled = false), AlphaTestAndBlend + Additive, full-fog no-ghost,
+    //    and farClip clipping.
+    {
+        const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+        const pp::Point eye{0.f, 0.f, 0.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(camXZ);
+        BR_REQUIRE(view.fog.start == 200.f && view.fog.end == 360.f && view.farClip == 440.f);
+
+        pp::d3d11::OffscreenPassTarget prodTarget = harness.makeBaseTarget();
+        prodTarget.boundaryFog = &policy;
+        prodTarget.cameraXZ = camXZ;
+        prodTarget.boundaryFogRangePolicy =
+            pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        pp::d3d11::ProductionD3D11Submitter prodSubmitter;
+        BR_REQUIRE_HR(prodSubmitter.initialize(harness.device(), harness.context()),
+                      "ProductionD3D11Submitter::initialize(additive fog)");
+
+        constexpr std::array<float, 4> kDarkClear{51.f / 255.f, 64.f / 255.f, 77.f / 255.f, 1.f};
+        constexpr Rgb8 kDarkClearRgb{51u, 64u, 77u};
+        const Rgb8 addRgb{160u, 60u, 20u};
+        const Rgb8 blackRgb{0u, 0u, 0u};
+        const Rgb8 solidPolicyFogRgb = expectedFoggedRgb(kGeomRgb, kPolicyFogColor, 1.f);
+
+        auto makeBoundaryAdditiveQuad = [&](float depth, const Rgb8& rgb) {
+            pp::DrawBatch q = makeCameraFacingQuad(eye, cam, depth, depth * 0.6f, depth * 0.6f, rgb, noFog);
+            q.state.alpha = pp::AlphaMode::AlphaBlend;
+            q.state.depth = pp::DepthMode::ReadOnly;
+            q.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+            return q;
+        };
+
+        // 2a. Near (z = 100 -> f = 0): full additive (211, 124, 97).
+        harness.clear(kDarkClear);
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeBoundaryAdditiveQuad(100.f, addRgb),
+                                                harness.whiteSrv(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene additive z=100");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), (Rgb8{211u, 124u, 97u}), 2,
+                      "PSBoundaryScene additive before fogStart adds full source RGB");
+
+        // 2b. Mid-fog (z = 280 -> f = 0.5): mandatory fog override active, attenuates to (131, 94, 87).
+        harness.clear(kDarkClear);
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeBoundaryAdditiveQuad(280.f, addRgb),
+                                                harness.whiteSrv(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene additive z=280");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), (Rgb8{131u, 94u, 87u}), 3,
+                      "PSBoundaryScene additive at 50% fog attenuates source toward black");
+
+        // 2c. Full boundary fog (z = 400, fogEnd 360 <= 400 < farClip 440 -> f = 1.0):
+        //     attenuates to black over both dark clear and solid fogged opaque geometry.
+        harness.clear(kDarkClear);
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeBoundaryAdditiveQuad(400.f, addRgb),
+                                                harness.whiteSrv(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene additive z=400 dark");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), kDarkClearRgb, 1,
+                      "PSBoundaryScene additive at full boundary fog attenuates to black");
+
+        const pp::DrawBatch farFoggedBg =
+            makeCameraFacingQuad(eye, cam, 420.f, 500.f, 500.f, kGeomRgb, noFog);
+        harness.clear();
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, farFoggedBg, harness.whiteSrv()),
+                      "PSBoundaryScene farFoggedBg");
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeBoundaryAdditiveQuad(400.f, addRgb),
+                                                harness.whiteSrv(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene additive z=400 over fogged bg");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), solidPolicyFogRgb, 2,
+                      "PSBoundaryScene additive at full boundary fog must not double-brighten fogged bg");
+
+        // 2d. Black additive quad at z = 280 and z = 400 leaves dark background untouched.
+        for (float d : std::array<float, 2>{{280.f, 400.f}}) {
+            harness.clear(kDarkClear);
+            BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeBoundaryAdditiveQuad(d, blackRgb),
+                                                    harness.whiteSrv(), pp::d3d11::BlendMode::Additive),
+                          "PSBoundaryScene black additive");
+            BR_EXPECT_RGB(harness.readback().pixel(cx, cy), kDarkClearRgb, 1,
+                          "PSBoundaryScene black additive quad must add zero at d=" + std::to_string(d));
+        }
+
+        // 2e. Past farClip (z = 460 > 440): GPU-clipped cleanly.
+        harness.clear(kDarkClear);
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeBoundaryAdditiveQuad(460.f, addRgb),
+                                                harness.whiteSrv(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene additive past farClip");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), kDarkClearRgb, 1,
+                      "PSBoundaryScene additive past farClip must remain clipped");
+
+        // 2f. AlphaTestAndBlend + Additive under boundary fog: left clipped, right attenuated.
+        const ComRef<ID3D11ShaderResourceView> splitSrv =
+            createSplitRgba4x4Srv(harness.device(), Rgba8{180u, 60u, 0u, 64u}, Rgba8{180u, 60u, 0u, 200u});
+        auto makeSplitBoundaryAdditive = [&](float depth) {
+            pp::DrawBatch q = makeCameraFacingQuad(
+                eye, cam, depth, depth * 0.8f, depth * 0.8f, Rgb8{255u, 255u, 255u}, noFog);
+            q.state.alpha = pp::AlphaMode::AlphaTestAndBlend;
+            q.state.alphaReference = 128.5f / 255.f;
+            q.state.depth = pp::DepthMode::ReadOnly;
+            q.state.vertexColor = pp::VertexColorMode::Ignore;
+            return q;
+        };
+
+        harness.clear(kDarkClear);
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeSplitBoundaryAdditive(280.f),
+                                                splitSrv.get(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene AlphaTestAndBlend additive z=280");
+        const FrameReadback splitMid = harness.readback();
+        BR_EXPECT_RGB(splitMid.pixel(80u, cy), kDarkClearRgb, 1,
+                      "AlphaTestAndBlend additive left half remains clipped under boundary fog");
+        BR_EXPECT_RGB(splitMid.pixel(176u, cy), (Rgb8{141u, 94u, 77u}), 3,
+                      "AlphaTestAndBlend additive right half attenuates toward black at 50% boundary fog");
+
+        harness.clear(kDarkClear);
+        BR_REQUIRE_HR(prodSubmitter.submitBatch(prodTarget, makeSplitBoundaryAdditive(400.f),
+                                                splitSrv.get(), pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene AlphaTestAndBlend additive z=400");
+        const FrameReadback splitFull = harness.readback();
+        BR_EXPECT_RGB(splitFull.pixel(80u, cy), kDarkClearRgb, 1,
+                      "AlphaTestAndBlend additive left half clipped at full boundary fog");
+        BR_EXPECT_RGB(splitFull.pixel(176u, cy), kDarkClearRgb, 1,
+                      "AlphaTestAndBlend additive right half attenuates to black at full boundary fog");
+    }
+
+    // 3. Boundary wall opacity (PSBoundaryScene crossing +X wall at x = 500 with distanceFog == 0):
+    //    lit additive attenuates monotonically from full interior contribution to 0 at/outside wall,
+    //    and black additive remains invisible across the entire wall ramp.
+    {
+        const pp::BoundaryFogPolicy policy = makeSquarePolicy(500.f);
+        const pp::Point eye{395.f, 0.f, -130.f};
+        const pp::BoundaryPoint2D camXZ{eye.x, eye.z};
+        BR_REQUIRE(policy.evaluateViewFog(camXZ).blendFactor == 1.f);
+
+        const float depth = 130.f;
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        constexpr std::array<float, 4> kWallBg{30.f / 255.f, 40.f / 255.f, 50.f / 255.f, 1.f};
+        constexpr Rgb8 kWallBgRgb{30u, 40u, 50u};
+        constexpr Rgb8 kWallAddRgb{180u, 90u, 0u};
+
+        pp::DrawBatch wallAddQuad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 1.1f, depth * 1.1f, kWallAddRgb, noFog);
+        wallAddQuad.state.alpha = pp::AlphaMode::AlphaBlend;
+        wallAddQuad.state.depth = pp::DepthMode::ReadOnly;
+        wallAddQuad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = camXZ;
+
+        harness.clear(kWallBg);
+        BR_REQUIRE_HR(harness.submit(target, wallAddQuad, pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene additive +X wall quad");
+        const FrameReadback wallFrame = harness.readback();
+
+        std::uint8_t prevRed = 255u;
+        bool sawInterior = false;
+        bool sawMidRamp = false;
+        bool sawExterior = false;
+        for (std::uint32_t px = 16u; px <= 248u; px += 2u) {
+            const pp::Point wp = pixelCenterWorldOnDepthPlane(eye, cam.basis, depth, px, cy);
+            const float expectedOpacity = policy.evaluateCombinedFogOpacity(camXZ, depth, {wp.x, wp.z});
+            const Rgb8 expected = expectedAdditiveFoggedRgb(kWallBgRgb, kWallAddRgb, expectedOpacity);
+            const Rgba8 actual = wallFrame.pixel(px, cy);
+
+            const int tol = (expectedOpacity == 0.f || expectedOpacity == 1.f) ? 2 : 4;
+            BR_EXPECT_RGB(actual, expected, tol,
+                          "Additive +X wall px=" + std::to_string(px) +
+                              " x=" + std::to_string(wp.x));
+            BR_REQUIRE(std::abs(static_cast<int>(actual[2]) - static_cast<int>(kWallBgRgb[2])) <= 1);
+            if (px > 16u) {
+                BR_REQUIRE(static_cast<int>(actual[0]) <= static_cast<int>(prevRed) + 1);
+            }
+            prevRed = actual[0];
+
+            if (expectedOpacity == 0.f && wp.x > 400.f) {
+                sawInterior = true;
+            }
+            if (expectedOpacity > 0.35f && expectedOpacity < 0.65f) {
+                sawMidRamp = true;
+            }
+            if (expectedOpacity == 1.f && wp.x > 505.f) {
+                sawExterior = true;
+            }
+        }
+        BR_REQUIRE(sawInterior && sawMidRamp && sawExterior);
+
+        pp::DrawBatch blackWallQuad = makeCameraFacingQuad(
+            eye, cam, depth, depth * 1.1f, depth * 1.1f, Rgb8{0u, 0u, 0u}, noFog);
+        blackWallQuad.state.alpha = pp::AlphaMode::AlphaBlend;
+        blackWallQuad.state.depth = pp::DepthMode::ReadOnly;
+        blackWallQuad.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+
+        harness.clear(kWallBg);
+        BR_REQUIRE_HR(harness.submit(target, blackWallQuad, pp::d3d11::BlendMode::Additive),
+                      "PSBoundaryScene black additive +X wall quad");
+        const FrameReadback blackWallFrame = harness.readback();
+        for (std::uint32_t px = 16u; px <= 248u; px += 4u) {
+            BR_EXPECT_RGB(blackWallFrame.pixel(px, cy), kWallBgRgb, 1,
+                          "Black additive +X wall px=" + std::to_string(px));
+        }
+    }
+
+    // 4. Tight-clip horizon transition (perceptualHorizonBlend > 0 under clamped stock day
+    //    {15.625, 79.1875, 79.1875}): additive bypasses perceptualHorizonBlend and attenuates
+    //    cleanly to black by farClip, while ordinary opaque rendering preserves parked stock fog.
+    {
+        const pp::BoundaryFogPolicy policy = makeClampedStockTransitionPolicy(
+            pp::BoundaryFogRange{15.625f, 125.f, 79.1875f}, kStockDayFogColor);
+        const pp::BoundaryPoint2D boundaryCam{0.f, -1000.f};
+        const pp::Point eye{boundaryCam.x, 0.f, boundaryCam.y};
+        const pp::BoundaryViewFogResult view = policy.evaluateViewFog(boundaryCam);
+        BR_REQUIRE(view.blendFactor == 0.f);
+        BR_REQUIRE(view.fog.start == 15.625f && view.fog.end == 79.1875f && view.farClip == 79.1875f);
+
+        const pp::CameraMatrices cam = makeTestCamera(eye, pp::Point{0.f, 0.f, 1.f}, 1.f, 1000.f);
+        const Rgb8 solidStockDayRgb = expectedFoggedRgb(kGeomRgb, kStockDayFogColor, 1.f);
+        constexpr std::array<float, 4> kTightBg{30.f / 255.f, 40.f / 255.f, 50.f / 255.f, 1.f};
+        constexpr Rgb8 kTightBgRgb{30u, 40u, 50u};
+        constexpr Rgb8 kPureRed{200u, 0u, 0u};
+
+        pp::d3d11::OffscreenPassTarget target = harness.makeBaseTarget();
+        target.boundaryFog = &policy;
+        target.cameraXZ = boundaryCam;
+        target.boundaryFogRangePolicy = pp::d3d11::BoundaryFogRangePolicy::EnforceMandatoryClamp;
+
+        auto makeTightAddQuad = [&](float depth, const Rgb8& rgb) {
+            pp::DrawBatch q = makeCameraFacingQuad(eye, cam, depth, depth * 0.5f, depth * 0.5f, rgb, noFog);
+            q.state.alpha = pp::AlphaMode::AlphaBlend;
+            q.state.depth = pp::DepthMode::ReadOnly;
+            q.state.vertexColor = pp::VertexColorMode::ModulateRgba;
+            return q;
+        };
+
+        // Black additive stays exact background at d=58, d=64 (perceptualHorizonBlend > 0), and d=79.125.
+        for (float d : std::array<float, 3>{{58.f, 64.f, 79.125f}}) {
+            harness.clear(kTightBg);
+            BR_REQUIRE_HR(harness.submit(target, makeTightAddQuad(d, Rgb8{0u, 0u, 0u}),
+                                         pp::d3d11::BlendMode::Additive),
+                          "tight-clip black additive");
+            BR_EXPECT_RGB(harness.readback().pixel(cx, cy), kTightBgRgb, 1,
+                          "tight-clip black additive bypasses perceptualHorizonBlend at d=" + std::to_string(d));
+        }
+
+        // Pure-red additive attenuates monotonically on R while G and B gain zero stock-day fog tint.
+        std::array<std::uint8_t, 3> tightReds{};
+        const std::array<float, 3> tightDepths{{58.f, 64.f, 79.125f}};
+        for (std::size_t i = 0u; i < tightDepths.size(); ++i) {
+            const float d = tightDepths[i];
+            harness.clear(kTightBg);
+            BR_REQUIRE_HR(harness.submit(target, makeTightAddQuad(d, kPureRed),
+                                         pp::d3d11::BlendMode::Additive),
+                          "tight-clip red additive");
+            const Rgba8 px = harness.readback().pixel(cx, cy);
+            tightReds[i] = px[0];
+            BR_REQUIRE(std::abs(static_cast<int>(px[1]) - static_cast<int>(kTightBgRgb[1])) <= 1);
+            BR_REQUIRE(std::abs(static_cast<int>(px[2]) - static_cast<int>(kTightBgRgb[2])) <= 1);
+        }
+        BR_REQUIRE(tightReds[0] < 230u && tightReds[0] > tightReds[1] && tightReds[1] > kTightBgRgb[0]);
+        BR_REQUIRE(std::abs(static_cast<int>(tightReds[2]) - static_cast<int>(kTightBgRgb[0])) <= 1);
+
+        // Full tight-clip fog over boundary sky: additive adds zero (no ghost over solid stock fog sky).
+        harness.clear();
+        BR_REQUIRE_HR(harness.drawBoundarySky(target, kSkyZenithColor), "tight-clip sky for additive");
+        BR_REQUIRE_HR(harness.submit(target, makeTightAddQuad(79.125f, kPureRed),
+                                     pp::d3d11::BlendMode::Additive),
+                      "tight-clip red additive over sky at full fog");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), solidStockDayRgb, 2,
+                      "tight-clip additive at full fog leaves boundary sky untouched");
+
+        // Ordinary opaque rendering at d = 79.125 still matches solid stock day fog.
+        const pp::DrawBatch opaqueAtClip = makeCameraFacingQuad(
+            eye, cam, 79.125f, 40.f, 40.f, kGeomRgb, noFog);
+        harness.clear();
+        BR_REQUIRE_HR(harness.submit(target, opaqueAtClip), "tight-clip ordinary opaque control");
+        BR_EXPECT_RGB(harness.readback().pixel(cx, cy), solidStockDayRgb, 2,
+                      "tight-clip ordinary opaque quad preserves parked stock day fog");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -4608,9 +5876,11 @@ int main() {
         testProductionD3D11SubmitterContractAndRendering(harness);
         testTightClipOpaqueWaterMatchesTerrainRgb(harness);
         testFiveFaceSkyboxHeadingsBoundarySuppressionAndFallback(harness);
+        testAdditiveBlendAndMaterialRoutingWarp(harness);
+        testAdditiveFogAttenuationWarp(harness);
         testTerrainTintRegression();
 
-        std::cout << "BoundaryRenderTests passed (22/22 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
+        std::cout << "BoundaryRenderTests passed (24/24 synthetic WARP D3D11 checks + 1/1 CPU terrain tint check)\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

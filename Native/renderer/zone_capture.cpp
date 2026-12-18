@@ -13834,6 +13834,8 @@ int main(int argc, char** argv) {
 
             const std::size_t totalSubmittedBatches =
                 pm.opaqueSubmitStats.batchesSubmitted + pm.alphaSubmitStats.batchesSubmitted;
+            const std::size_t totalSubmittedAdditiveBatches =
+                pm.opaqueSubmitStats.batchesSubmittedAdditive + pm.alphaSubmitStats.batchesSubmittedAdditive;
             const std::size_t totalSubmittedTriangles =
                 pm.opaqueSubmitStats.trianglesSubmitted + pm.alphaSubmitStats.trianglesSubmitted;
             const std::size_t totalSkippedMissingSrv =
@@ -13886,8 +13888,10 @@ int main(int argc, char** argv) {
                       << " batches_opaque=" << st.batchesOpaque
                       << " batches_alpha_test=" << st.batchesAlphaTest
                       << " batches_alpha_blend=" << st.batchesAlphaBlend
+                      << " batches_additive_blend=" << st.batchesAdditiveBlend
                       << " merged_draw_batches=" << pm.mergedDrawScene.batches.size()
                       << " batches_submitted=" << totalSubmittedBatches
+                      << " batches_submitted_additive=" << totalSubmittedAdditiveBatches
                       << " triangles_emitted=" << st.emittedTriangles
                       << " triangles_submitted=" << totalSubmittedTriangles
                       << " vertices_emitted=" << st.emittedVertices

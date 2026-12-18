@@ -394,7 +394,9 @@ struct StexMaterialMetadata {
     bool alphaBlendEnabled = false;
     bool srcBlendIsOne = false;
     bool dstBlendIsZero = false;
+    bool dstBlendIsOne = false;
     bool effectiveAlphaBlend = false;
+    bool additiveBlend = false;
     bool usesNonStandardBlendFactors = false;
 
     bool hasZTestTag = false;
@@ -476,6 +478,7 @@ struct PlacedModelBatch {
     bool materialLit = true;
     bool usesColorKey = false;
     bool usesNonStandardBlendFactors = false;
+    bool usesAdditiveBlend = false;
     DrawBatch batch{};
 };
 
@@ -521,6 +524,7 @@ struct PlacedModelAssemblyStats {
     std::size_t batchesOpaque = 0u;
     std::size_t batchesAlphaTest = 0u;
     std::size_t batchesAlphaBlend = 0u;
+    std::size_t batchesAdditiveBlend = 0u;
     std::size_t emittedTriangles = 0u;
     std::size_t emittedVertices = 0u;
     std::size_t skippedInvisibleFaces = 0u;
@@ -2797,10 +2801,14 @@ inline StexMaterialMetadata inspectStexMaterialMetadata(const StexTexture& stex,
     if (const std::string* v = detail::placed_models::findStexTagCI(stex, "TXT-RSDstBlend")) {
         dstBlendLower = detail::placed_models::toLowerAscii(detail::placed_models::trimAsciiSpaces(*v));
         meta.dstBlendIsZero = (dstBlendLower == "zero");
+        meta.dstBlendIsOne = (dstBlendLower == "one");
     }
     // branches.sss / todite.sss set RSAlphaBlend="Yes" with SrcBlend="One", DstBlend="Zero"
     // alongside RSAlphaTest="Yes" (effective no-op blend -> opaque cutout with depth write).
     meta.effectiveAlphaBlend = meta.alphaBlendEnabled && !(meta.srcBlendIsOne && meta.dstBlendIsZero);
+    // Distinct additive blending (One/One) is enabled ONLY when RSAlphaBlend is active and the
+    // material explicitly specifies both TXT-RSSrcBlend="One" and TXT-RSDstBlend="One".
+    meta.additiveBlend = meta.effectiveAlphaBlend && meta.srcBlendIsOne && meta.dstBlendIsOne;
     if (meta.effectiveAlphaBlend && (!srcBlendLower.empty() || !dstBlendLower.empty())) {
         const bool standardSrc = srcBlendLower.empty() || srcBlendLower == "srcalpha";
         const bool standardDst = dstBlendLower.empty() || dstBlendLower == "invsrcalpha";
@@ -3629,6 +3637,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         bool materialLit = true;
         bool usesColorKey = false;
         bool usesNonStandardBlendFactors = false;
+        bool usesAdditiveBlend = false;
     };
 
     std::unordered_map<std::uint32_t, CachedModel> modelCache;
@@ -3825,6 +3834,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
         out.materialLit = metaEntry.meta.lit && !metaEntry.meta.colorOpSelectTextureOnly;
         out.usesColorKey = keySpec.enabled;
         out.usesNonStandardBlendFactors = metaEntry.meta.usesNonStandardBlendFactors;
+        out.usesAdditiveBlend = metaEntry.meta.additiveBlend;
         return out;
     };
 
@@ -4449,6 +4459,9 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             } else {
                 ++scene.stats.batchesAlphaBlend;
             }
+            if (metaBinding.usesAdditiveBlend) {
+                ++scene.stats.batchesAdditiveBlend;
+            }
 
             PlacedModelBatch pmb{};
             pmb.placementIndex = pi;
@@ -4459,6 +4472,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
             pmb.materialLit = metaBinding.materialLit;
             pmb.usesColorKey = metaBinding.usesColorKey;
             pmb.usesNonStandardBlendFactors = metaBinding.usesNonStandardBlendFactors;
+            pmb.usesAdditiveBlend = metaBinding.usesAdditiveBlend;
             pmb.batch = std::move(batch);
             scene.batches.push_back(std::move(pmb));
         }
@@ -4825,6 +4839,7 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
     out.stats.batchesOpaque = 0u;
     out.stats.batchesAlphaTest = 0u;
     out.stats.batchesAlphaBlend = 0u;
+    out.stats.batchesAdditiveBlend = 0u;
 
     struct Bucket {
         std::size_t outBatchIndex = 0u;
@@ -4842,6 +4857,7 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
         dst.materialLit = src.materialLit;
         dst.usesColorKey = src.usesColorKey;
         dst.usesNonStandardBlendFactors = src.usesNonStandardBlendFactors;
+        dst.usesAdditiveBlend = src.usesAdditiveBlend;
 
         dst.batch.source = src.batch.source;
         dst.batch.materialGroup = src.batch.materialGroup;
@@ -4876,6 +4892,7 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
     for (const PlacedModelBatch& pmb : scene.batches) {
         const bool canMerge =
             (pmb.pass == ModelRenderPass::Opaque || pmb.pass == ModelRenderPass::AlphaTest) &&
+            !pmb.usesAdditiveBlend &&
             pmb.batch.texture.bound &&
             !pmb.batch.vertices.empty() &&
             !pmb.batch.indices.empty() &&
@@ -4931,6 +4948,9 @@ inline PlacedModelScene mergeStaticPlacedModelBatches(const PlacedModelScene& sc
         } else {
             ++out.stats.batchesAlphaBlend;
         }
+        if (pmb.usesAdditiveBlend) {
+            ++out.stats.batchesAdditiveBlend;
+        }
     }
 
     return out;
@@ -4971,6 +4991,7 @@ struct PlacedModelUploadStats {
 
 struct PlacedModelSubmitStats {
     std::size_t batchesSubmitted = 0u;
+    std::size_t batchesSubmittedAdditive = 0u;
     std::size_t batchesSkippedMissingSrv = 0u;
     std::size_t batchesSkippedUnbound = 0u;
     std::size_t trianglesSubmitted = 0u;
@@ -5149,12 +5170,17 @@ inline HRESULT submitPlacedModelPass(SubmitterT& submitter,
             }
             return E_INVALIDARG;
         }
-        const HRESULT hr = submitter.submitBatch(target, pmb.batch, srv);
+        const BlendMode blendMode =
+            pmb.usesAdditiveBlend ? BlendMode::Additive : BlendMode::Standard;
+        const HRESULT hr = submitter.submitBatch(target, pmb.batch, srv, blendMode);
         if (FAILED(hr)) {
             return hr;
         }
         if (outStats) {
             ++outStats->batchesSubmitted;
+            if (pmb.usesAdditiveBlend) {
+                ++outStats->batchesSubmittedAdditive;
+            }
             outStats->trianglesSubmitted += pmb.batch.indices.size() / 3u;
         }
     }

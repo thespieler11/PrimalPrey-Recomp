@@ -44,7 +44,7 @@ cbuffer BatchConstants : register(b0) {
     row_major float4x4 gViewProjection;
     float4 gFogParams;
     float4 gFogColor;
-    uint4 gFlags;
+    uint4 gFlags; // x = colorOrder, y = vertexColor, z = alphaTest, w = blendFlags (bit 0 = additive One/One)
 };
 
 cbuffer BoundaryFogConstants : register(b1) {
@@ -250,7 +250,12 @@ float3 applySceneFog(float3 rgb, float distanceFogFactor, float extraFogFactor, 
         fogFactor = max(fogFactor, extraFogFactor);
     }
     if (gFogParams.z > 0.5f || forceFog) {
-        rgb = lerp(rgb, gFogColor.rgb, saturate(fogFactor));
+        float f = saturate(fogFactor);
+        if ((gFlags.w & 1u) != 0u) {
+            rgb *= (1.0f - f);
+        } else {
+            rgb = lerp(rgb, gFogColor.rgb, f);
+        }
     }
     return rgb;
 }
@@ -353,6 +358,9 @@ float3 applyBoundaryTerrainFog(float3 rgb,
     }
     if (gFogParams.z > 0.5f || forceFog) {
         float f = saturate(fogFactor);
+        if ((gFlags.w & 1u) != 0u) {
+            return rgb * (1.0f - f);
+        }
         float3 srgbFogged = lerp(rgb, gFogColor.rgb, f);
         if (perceptualHorizonBlend > 0.0f && f > 0.0f && f < 1.0f) {
             float3 srcClamped = max(rgb, float3(0.0f, 0.0f, 0.0f));
@@ -824,6 +832,8 @@ float4 PSBoundarySkybox(SkyboxPSInput input) : SV_TARGET {
 )HLSL";
 
 inline constexpr std::size_t kSceneShaderSourceLength = sizeof(kSceneShaderSource) - 1u;
+
+inline constexpr std::uint32_t kBatchFlagAdditiveBlend = 1u;
 
 struct alignas(16) BatchConstants {
     Matrix world{};

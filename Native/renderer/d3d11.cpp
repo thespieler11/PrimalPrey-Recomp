@@ -94,8 +94,21 @@ std::size_t depthIndex(DepthMode mode) noexcept {
     return static_cast<std::size_t>(mode);
 }
 
-std::size_t blendIndex(AlphaMode mode) noexcept {
-    return (mode == AlphaMode::AlphaBlend || mode == AlphaMode::AlphaTestAndBlend) ? 1u : 0u;
+constexpr std::size_t kBlendOpaqueIndex = 0u;
+constexpr std::size_t kBlendStandardAlphaIndex = 1u;
+constexpr std::size_t kBlendAdditiveIndex = 2u;
+
+bool isBlendedAlphaMode(AlphaMode mode) noexcept {
+    return mode == AlphaMode::AlphaBlend || mode == AlphaMode::AlphaTestAndBlend;
+}
+
+std::size_t blendIndex(AlphaMode mode, BlendMode blendMode = BlendMode::Standard) noexcept {
+    if (!isBlendedAlphaMode(mode)) {
+        return kBlendOpaqueIndex;
+    }
+    return (blendMode == BlendMode::Additive)
+               ? kBlendAdditiveIndex
+               : kBlendStandardAlphaIndex;
 }
 
 std::size_t rasterizerIndex(CullMode cull, bool frontCounterClockwise) noexcept {
@@ -382,6 +395,7 @@ bool computeFallbackSkyHorizonY(const pp::SkyCameraBasis& basis,
 
 HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
                               const DrawBatch& batch,
+                              BlendMode blendMode,
                               BatchConstants& outConstants,
                               BoundaryFogConstants& outBoundaryConstants,
                               std::vector<BoundaryEdgeGpu>& outBoundaryEdges,
@@ -539,11 +553,15 @@ HRESULT prepareBatchConstants(const OffscreenPassTarget& target,
     outConstants.fogColor = {effectiveFog.color[0], effectiveFog.color[1], effectiveFog.color[2], 0.f};
     const bool alphaTest = batch.state.alpha == AlphaMode::AlphaTest ||
                            batch.state.alpha == AlphaMode::AlphaTestAndBlend;
+    const std::uint32_t blendFlags =
+        (blendMode == BlendMode::Additive && isBlendedAlphaMode(batch.state.alpha))
+            ? kBatchFlagAdditiveBlend
+            : 0u;
     outConstants.flags = {
         static_cast<std::uint32_t>(batch.state.colorOrder),
         static_cast<std::uint32_t>(batch.state.vertexColor),
         alphaTest ? 1u : 0u,
-        0u,
+        blendFlags,
     };
     return S_OK;
 }
@@ -874,20 +892,30 @@ HRESULT D3D11Renderer::initialize(ID3D11Device* device, ID3D11DeviceContext* imm
         }
     }
 
-    for (std::size_t blended = 0u; blended < 2u; ++blended) {
+    for (std::size_t slot = 0u; slot < blendStates_.size(); ++slot) {
         D3D11_BLEND_DESC desc{};
         desc.AlphaToCoverageEnable = FALSE;
         desc.IndependentBlendEnable = FALSE;
         auto& rt = desc.RenderTarget[0];
-        rt.BlendEnable = (blended != 0u) ? TRUE : FALSE;
-        rt.SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        rt.BlendOp = D3D11_BLEND_OP_ADD;
-        rt.SrcBlendAlpha = D3D11_BLEND_ONE;
-        rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
-        rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        if (slot == kBlendAdditiveIndex) {
+            rt.BlendEnable = TRUE;
+            rt.SrcBlend = D3D11_BLEND_ONE;
+            rt.DestBlend = D3D11_BLEND_ONE;
+            rt.BlendOp = D3D11_BLEND_OP_ADD;
+            rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+            rt.DestBlendAlpha = D3D11_BLEND_ONE;
+            rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        } else {
+            rt.BlendEnable = (slot == kBlendStandardAlphaIndex) ? TRUE : FALSE;
+            rt.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+            rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+            rt.BlendOp = D3D11_BLEND_OP_ADD;
+            rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+            rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+            rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        }
         rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        hr = device_->CreateBlendState(&desc, blendStates_[blended].put());
+        hr = device_->CreateBlendState(&desc, blendStates_[slot].put());
         if (FAILED(hr)) {
             reset();
             return hr;
@@ -1017,7 +1045,8 @@ HRESULT D3D11Renderer::ensureBoundaryEdgeBuffer(std::size_t requiredEdges) noexc
 
 HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
                                    const DrawBatch& batch,
-                                   ID3D11ShaderResourceView* textureSrv) noexcept {
+                                   ID3D11ShaderResourceView* textureSrv,
+                                   BlendMode blendMode) noexcept {
     if (!initialized_ || !device_ || !context_ || !vertexShader_ || !pixelShader_ ||
         !boundaryVertexShader_ || !boundaryPixelShader_ ||
         !constantBuffer_ || !boundaryConstantBuffer_ ||
@@ -1027,10 +1056,16 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     if (!target.colorTarget || !textureSrv) {
         return E_INVALIDARG;
     }
+    if (!isValidBlendMode(blendMode)) {
+        return E_INVALIDARG;
+    }
     try {
         validateViewport(target.viewport);
         validateDrawBatch(batch, true);
     } catch (const std::exception&) {
+        return E_INVALIDARG;
+    }
+    if (blendMode == BlendMode::Additive && !isBlendedAlphaMode(batch.state.alpha)) {
         return E_INVALIDARG;
     }
     if (!isValidD3D11Viewport(target.viewport)) {
@@ -1080,7 +1115,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, blendMode, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -1184,7 +1219,7 @@ HRESULT D3D11Renderer::submitBatch(const OffscreenPassTarget& target,
 
     const float blendFactor[4] = {0.f, 0.f, 0.f, 0.f};
     context_->OMSetDepthStencilState(depthStates_[depthIndex(batch.state.depth)].get(), 0u);
-    context_->OMSetBlendState(blendStates_[blendIndex(batch.state.alpha)].get(),
+    context_->OMSetBlendState(blendStates_[blendIndex(batch.state.alpha, blendMode)].get(),
                               blendFactor, 0xFFFFFFFFu);
 
     context_->DrawIndexed(static_cast<UINT>(batch.indices.size()), 0u, 0u);
@@ -1302,7 +1337,7 @@ HRESULT D3D11Renderer::submitWaterBatch(const OffscreenPassTarget& target,
     std::size_t vertexBytes = 0u;
     std::size_t indexBytes = 0u;
     HRESULT hr = prepareBatchConstants(
-        target, batch, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
+        target, batch, BlendMode::Standard, constants, boundaryConstants, boundaryEdges, vertexBytes, indexBytes);
     if (FAILED(hr)) {
         return hr;
     }
@@ -2041,7 +2076,8 @@ HRESULT ProductionD3D11Submitter::validateProductionTarget(
 
 HRESULT ProductionD3D11Submitter::submitBatch(const OffscreenPassTarget& target,
                                               const DrawBatch& batch,
-                                              ID3D11ShaderResourceView* textureSrv) noexcept {
+                                              ID3D11ShaderResourceView* textureSrv,
+                                              BlendMode blendMode) noexcept {
     lastError_.clear();
     if (!renderer_.isInitialized()) {
         return E_UNEXPECTED;
@@ -2050,7 +2086,15 @@ HRESULT ProductionD3D11Submitter::submitBatch(const OffscreenPassTarget& target,
     if (FAILED(checkHr)) {
         return checkHr;
     }
-    return renderer_.submitBatch(target, batch, textureSrv);
+    if (!isValidBlendMode(blendMode)) {
+        setError("production submission rejected invalid blend mode");
+        return E_INVALIDARG;
+    }
+    if (blendMode == BlendMode::Additive && !isBlendedAlphaMode(batch.state.alpha)) {
+        setError("production submission rejected additive blend mode for non-blended alpha state");
+        return E_INVALIDARG;
+    }
+    return renderer_.submitBatch(target, batch, textureSrv, blendMode);
 }
 
 HRESULT ProductionD3D11Submitter::submitWaterBatch(const OffscreenPassTarget& target,

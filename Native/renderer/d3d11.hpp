@@ -177,6 +177,15 @@ inline bool isValidBoundaryFogRangePolicy(BoundaryFogRangePolicy policy) noexcep
            policy == BoundaryFogRangePolicy::EnforceMandatoryClamp;
 }
 
+enum class BlendMode : std::uint8_t {
+    Standard = 0, // Default: BlendEnable=FALSE for Opaque/AlphaTest; SrcAlpha/InvSrcAlpha for AlphaBlend/AlphaTestAndBlend
+    Additive = 1, // Explicit One/One additive blend for AlphaBlend/AlphaTestAndBlend (preserves alpha test clip on AlphaTestAndBlend; attenuates source RGB toward black under fog)
+};
+
+inline bool isValidBlendMode(BlendMode mode) noexcept {
+    return mode == BlendMode::Standard || mode == BlendMode::Additive;
+}
+
 struct OffscreenPassTarget {
     ID3D11RenderTargetView* colorTarget = nullptr;
     ID3D11DepthStencilView* depthTarget = nullptr; // required unless DepthMode::Disabled
@@ -228,10 +237,12 @@ public:
     const std::string& lastError() const noexcept { return lastError_; }
 
     // Single textured, depth-tested, fogged indexed submission with explicit state boundaries.
-    // Rejects invalid batches, unbound textures, or missing required surfaces before upload.
+    // Rejects invalid batches, unbound textures, invalid/contradictory blend modes, or missing
+    // required surfaces before upload.
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,
-                        ID3D11ShaderResourceView* textureSrv) noexcept;
+                        ID3D11ShaderResourceView* textureSrv,
+                        BlendMode blendMode = BlendMode::Standard) noexcept;
 
     // Explicit stateless depth-aware water submission using a caller-owned opaque-terrain
     // depth SRV (Texture2D<float>). Writes depth only for fully opaque water pixels
@@ -325,8 +336,8 @@ private:
     std::array<ComRef<ID3D11SamplerState>, 8> samplers_;
     // Indexed by DepthMode (ReadWrite, ReadOnly, Disabled).
     std::array<ComRef<ID3D11DepthStencilState>, 3> depthStates_;
-    // Indexed by blend enabled (0 = Opaque, 1 = AlphaBlend).
-    std::array<ComRef<ID3D11BlendState>, 2> blendStates_;
+    // Indexed by blend slot (0 = Opaque, 1 = Standard SrcAlpha/InvSrcAlpha, 2 = Additive One/One).
+    std::array<ComRef<ID3D11BlendState>, 3> blendStates_;
     // Indexed by (cull * 2 + frontCounterClockwise).
     std::array<ComRef<ID3D11RasterizerState>, 6> rasterizerStates_;
 };
@@ -356,7 +367,8 @@ public:
 
     HRESULT submitBatch(const OffscreenPassTarget& target,
                         const DrawBatch& batch,
-                        ID3D11ShaderResourceView* textureSrv) noexcept;
+                        ID3D11ShaderResourceView* textureSrv,
+                        BlendMode blendMode = BlendMode::Standard) noexcept;
 
     HRESULT submitWaterBatch(const OffscreenPassTarget& target,
                              const DrawBatch& batch,
