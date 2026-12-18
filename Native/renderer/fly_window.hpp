@@ -57,6 +57,7 @@ struct WalkWindowFrame {
     bool cursorEngaged = false;
     bool controllerConnected = false;
     std::uint32_t controllerSlot = kWalkXInputNoSlot;
+    WalkActionInput actions{};
 };
 
 namespace detail {
@@ -786,6 +787,7 @@ public:
             frame.cursorEngaged = sample.cursorEngaged;
             frame.controllerConnected = sample.controllerConnected;
             frame.controllerSlot = sample.controllerSlot;
+            frame.actions = sample.actions;
         };
         auto renderFrame = [&](ID3D11RenderTargetView* rtv) {
             if constexpr (std::is_invocable_r_v<void, RenderCallback&,
@@ -1579,7 +1581,7 @@ private:
             captureFocusSnapshot(hwnd_), input_.hasFocus, inMenuLoop_, inSizeMove_, quitRequested_);
     }
 
-    void engageCursor() noexcept {
+    void engageCursor(bool fromPrimaryClick = false) noexcept {
         if (occlusion_.occluded ||
             !canBeginCursorEngage(
                 canAcceptForegroundInput(), hasCursorHold(), GetCapture() != nullptr)) {
@@ -1615,7 +1617,7 @@ private:
         input_.clearMouseDelta();
         input_.engaged = true;
         if (mode_ == FlyWindowMode::Walk) {
-            walkDevice_.setCursorEngaged(true);
+            walkDevice_.setCursorEngaged(true, fromPrimaryClick);
         }
     }
 
@@ -1757,7 +1759,11 @@ private:
                 return;
             }
             if (mode_ == FlyWindowMode::Walk) {
-                walkDevice_.onRawMouse(raw->data.mouse);
+                const bool externalAltOrWin =
+                    ((GetKeyState(VK_MENU) & 0x8000) != 0) ||
+                    ((GetKeyState(VK_LWIN) & 0x8000) != 0) ||
+                    ((GetKeyState(VK_RWIN) & 0x8000) != 0);
+                walkDevice_.onRawMouse(raw->data.mouse, externalAltOrWin);
             } else {
                 input_.onRawMouse(raw->data.mouse);
             }
@@ -1819,10 +1825,27 @@ private:
                     };
                     RECT clientRect{};
                     if (GetClientRect(hwnd, &clientRect) && PtInRect(&clientRect, pt)) {
-                        engageCursor();
+                        engageCursor(true);
                     }
                 }
                 return 0;
+            }
+            case WM_LBUTTONUP: {
+                if (mode_ == FlyWindowMode::Walk) {
+                    walkDevice_.onPrimaryMouseButtonUp();
+                    return 0;
+                }
+                break;
+            }
+            case WM_RBUTTONDOWN:
+            case WM_RBUTTONUP:
+            case WM_MBUTTONDOWN:
+            case WM_MBUTTONUP:
+            case WM_MOUSEWHEEL: {
+                if (mode_ == FlyWindowMode::Walk && input_.engaged) {
+                    return 0;
+                }
+                break;
             }
             case WM_SETFOCUS: {
                 if (!canAcceptWindowInput(hwnd)) {
@@ -2166,12 +2189,17 @@ inline int runFlyWindow(ID3D11Device* device,
 //
 // Controls (foreground only, no global hooks):
 //   - First click on an inactive client area activates/focuses the window without trapping the cursor
-//   - Left click in focused client area: engage mouse look (clip + capture + hide cursor)
-//   - Keyboard (default WalkInputConfig): WASD move, Shift sprint, Ctrl crouch (crouch overrides sprint)
-//   - XInput (optional, dynamically loaded): left stick move, right stick look, B/East crouch, L3 sprint
+//   - Left click in focused client area: engage mouse look (clip + capture + hide cursor; initial
+//     engagement click does not fire primary until released)
+//   - Keyboard (default WalkInputConfig + WalkActionConfig): WASD move, Shift sprint, Ctrl crouch
+//     (crouch overrides sprint), R reload, Q payload switch
+//   - Mouse (when focused & cursor engaged): relative look, LMB fire primary, RMB aim held,
+//     MMB / vertical wheel payload switch edges
+//   - XInput (optional, dynamically loaded): left stick move, right stick look, B/East crouch,
+//     L3 sprint, RT fire primary, LT aim held, X/West reload, Y/North + RB/LB payload switch edges
 //   - Esc: disengage cursor if engaged; close window if already disengaged (ignored with Ctrl/Alt/Win)
-//   - Focus loss / minimize / capture loss / close: clears keys, mouse delta, XInput, toggle latches,
-//     and releases cursor safely
+//   - Focus loss / minimize / capture loss / close: clears keys, mouse delta, mouse buttons/wheel,
+//     XInput, trigger hysteresis, action edge memory, toggle latches, and releases cursor safely
 //
 // Callback signature:
 //   - void(const pp::WalkWindowFrame&, ID3D11RenderTargetView*), or

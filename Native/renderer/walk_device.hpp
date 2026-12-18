@@ -29,21 +29,28 @@
 namespace pp {
 
 // Reusable zero-link-dependency walk input device layer bridging Win32 Raw Input
-// (WASD, sprint, crouch, relative mouse look, Esc safety) and dynamically loaded
-// XInput analog polling to Native/input/walk_input.hpp.
+// (WASD, sprint, crouch, relative mouse look, mouse/keyboard gameplay actions,
+// Esc safety) and dynamically loaded XInput analog/button/trigger polling to
+// Native/input/walk_input.hpp and optional gameplay action consumers.
 //
 // Conventions:
 //   - Mouse deltas passed to Native/input/walk_input.hpp use +X right, +Y up
 //     (Win32 RAWMOUSE screen-down lLastY is negated before forwarding so default
 //     WalkInputConfig::invertMouseY == false pitches upward on upward mouse motion).
+//   - Gameplay actions (WalkActionInput): primary fire (Mouse1 / XInput RT),
+//     aim-held (Mouse2 / XInput LT), reload (R / XInput West), and payload switch
+//     edges (mouse wheel / Mouse3 / Q / XInput North, RB, LB). Mouse actions and
+//     wheel require focus + engaged cursor; keyboard and XInput actions require
+//     focus. XInput triggers use pp::input::TriggerThresholds hysteresis.
 //   - XInput DLLs (xinput1_4.dll -> xinput1_3.dll -> xinput9_1_0.dll) are loaded
 //     dynamically at runtime strictly from System32 via LoadLibraryExW with
 //     LOAD_LIBRARY_SEARCH_SYSTEM32 + GetProcAddress (no bare LoadLibraryW
 //     fallback, no import library dependency), and only when walk-mode XInput
 //     polling runs; if unavailable, polling gracefully falls back to
 //     keyboard-only operation.
-//   - Focus loss clears keyboard keys, mouse deltas, cursor engagement, XInput
-//     active slot/output, and stateful WalkInputAdapter crouch/sprint toggle latches.
+//   - Focus loss clears keyboard keys, mouse deltas, mouse buttons/wheel, cursor
+//     engagement, XInput active slot/output, trigger hysteresis, action edge
+//     memory, and stateful WalkInputAdapter crouch/sprint toggle latches.
 
 inline constexpr std::uint32_t kWalkXInputMaxSlots = 4u;
 inline constexpr std::uint32_t kWalkXInputAutoSlot = 0xFFFFFFFFu;
@@ -81,10 +88,59 @@ struct WalkXInputState {
 static_assert(sizeof(WalkXInputGamepad) == 12u, "WalkXInputGamepad must match XINPUT_GAMEPAD ABI");
 static_assert(sizeof(WalkXInputState) == 16u, "WalkXInputState must match XINPUT_STATE ABI");
 
+struct WalkActionConfig {
+    // XInput trigger press/release hysteresis (percentages; default press=55, release=40).
+    pp::input::TriggerSettings triggers{};
+
+    // Mouse bindings (active only when focused and cursor is engaged).
+    bool mousePrimaryFires = true;          // Mouse1 -> fire primary
+    bool mouseSecondaryAims = true;         // Mouse2 -> aim held
+    bool mouseMiddleSwitchesPayload = true; // Mouse3 -> payload switch (+1 edge)
+    bool mouseWheelSwitchesPayload = true;  // Vertical wheel -> payload switch (+1 / -1 edge)
+
+    // Keyboard bindings (active when focused; Control::Count disables).
+    pp::input::Control keyFire = pp::input::Control::Count;
+    pp::input::Control keyAim = pp::input::Control::Count;
+    pp::input::Control keyReload = pp::input::Control::R;
+    pp::input::Control keyPayloadNext = pp::input::Control::Q;
+    pp::input::Control keyPayloadPrev = pp::input::Control::Count;
+
+    // XInput bindings (active when focused & connected; Control::Count disables).
+    // padFire/padAim support LT/RT trigger hysteresis or digital buttons;
+    // padReload/padPayload* read digital pad.buttons (L3/R3 obey swapSticks).
+    pp::input::Control padFire = pp::input::Control::RT;
+    pp::input::Control padAim = pp::input::Control::LT;
+    pp::input::Control padReload = pp::input::Control::West;          // X
+    pp::input::Control padPayloadSwitch = pp::input::Control::North;  // Y (+1 edge)
+    pp::input::Control padPayloadNext = pp::input::Control::RB;       // RB (+1 edge)
+    pp::input::Control padPayloadPrev = pp::input::Control::LB;       // LB (-1 edge)
+};
+
+struct WalkActionInput {
+    bool fireHeld = false;
+    bool firePressed = false;            // Rising edge (includes sub-frame clicks)
+    bool fireReleased = false;           // Falling edge
+    bool aimHeld = false;
+    bool aimPressed = false;             // Rising edge
+    bool aimReleased = false;            // Falling edge
+    bool reloadHeld = false;
+    bool reloadPressed = false;          // Rising edge (includes sub-frame taps)
+    bool payloadSwitchPressed = false;   // True when payloadSwitchDelta != 0
+    bool payloadNextPressed = false;     // True when payloadSwitchDelta > 0
+    bool payloadPrevPressed = false;     // True when payloadSwitchDelta < 0
+    std::int32_t payloadSwitchDelta = 0; // Signed step count (+ next, - prev)
+    std::int32_t mouseWheelNotches = 0;  // Vertical mouse wheel notches this frame
+
+    // Helpers for level-based consumers (e.g. pp::FieldWeaponInput) so sub-frame taps are not lost.
+    bool effectiveFireHeld() const noexcept { return fireHeld || firePressed; }
+    bool effectiveReloadHeld() const noexcept { return reloadHeld || reloadPressed; }
+};
+
 struct WalkDeviceOptions {
     bool enableXInput = true;
     std::uint32_t preferredXInputSlot = kWalkXInputAutoSlot;
     std::uint32_t xinputRescanIntervalMs = kWalkDefaultXInputRescanIntervalMs;
+    WalkActionConfig actions{};
 };
 
 enum class WalkDeviceEscAction : std::uint8_t {
@@ -136,11 +192,29 @@ inline bool walkConfigUsesCtrl(const pp::input::WalkInputConfig& config) noexcep
            config.keySprint == Control::Ctrl;
 }
 
+inline bool walkActionConfigUsesCtrl(const WalkActionConfig& config) noexcept {
+    using pp::input::Control;
+    return config.keyFire == Control::Ctrl ||
+           config.keyAim == Control::Ctrl ||
+           config.keyReload == Control::Ctrl ||
+           config.keyPayloadNext == Control::Ctrl ||
+           config.keyPayloadPrev == Control::Ctrl;
+}
+
 namespace walk_device_detail {
 
 inline constexpr std::uint16_t kRawKeyBreak = 0x0001u;
 inline constexpr std::uint16_t kRawKeyE0 = 0x0002u;
 inline constexpr std::uint16_t kRawKeyE1 = 0x0004u;
+
+inline constexpr std::uint16_t kRawMouseLeftButtonDown = 0x0001u;
+inline constexpr std::uint16_t kRawMouseLeftButtonUp = 0x0002u;
+inline constexpr std::uint16_t kRawMouseRightButtonDown = 0x0004u;
+inline constexpr std::uint16_t kRawMouseRightButtonUp = 0x0008u;
+inline constexpr std::uint16_t kRawMouseMiddleButtonDown = 0x0010u;
+inline constexpr std::uint16_t kRawMouseMiddleButtonUp = 0x0020u;
+inline constexpr std::uint16_t kRawMouseWheel = 0x0400u;
+inline constexpr std::int16_t kRawMouseWheelDelta = 120;
 
 inline constexpr std::uint16_t kVkTab = 0x09u;
 inline constexpr std::uint16_t kVkReturn = 0x0Du;
@@ -167,6 +241,14 @@ inline constexpr std::uint16_t kRightShiftMakeCode = 0x36u;
 static_assert(kRawKeyBreak == RI_KEY_BREAK, "kRawKeyBreak mismatch");
 static_assert(kRawKeyE0 == RI_KEY_E0, "kRawKeyE0 mismatch");
 static_assert(kRawKeyE1 == RI_KEY_E1, "kRawKeyE1 mismatch");
+static_assert(kRawMouseLeftButtonDown == RI_MOUSE_LEFT_BUTTON_DOWN, "kRawMouseLeftButtonDown mismatch");
+static_assert(kRawMouseLeftButtonUp == RI_MOUSE_LEFT_BUTTON_UP, "kRawMouseLeftButtonUp mismatch");
+static_assert(kRawMouseRightButtonDown == RI_MOUSE_RIGHT_BUTTON_DOWN, "kRawMouseRightButtonDown mismatch");
+static_assert(kRawMouseRightButtonUp == RI_MOUSE_RIGHT_BUTTON_UP, "kRawMouseRightButtonUp mismatch");
+static_assert(kRawMouseMiddleButtonDown == RI_MOUSE_MIDDLE_BUTTON_DOWN, "kRawMouseMiddleButtonDown mismatch");
+static_assert(kRawMouseMiddleButtonUp == RI_MOUSE_MIDDLE_BUTTON_UP, "kRawMouseMiddleButtonUp mismatch");
+static_assert(kRawMouseWheel == RI_MOUSE_WHEEL, "kRawMouseWheel mismatch");
+static_assert(kRawMouseWheelDelta == WHEEL_DELTA, "kRawMouseWheelDelta mismatch");
 static_assert(kVkTab == VK_TAB, "kVkTab mismatch");
 static_assert(kVkReturn == VK_RETURN, "kVkReturn mismatch");
 static_assert(kVkShift == VK_SHIFT, "kVkShift mismatch");
@@ -198,6 +280,87 @@ inline std::uint64_t saturatingAddMs(std::uint64_t baseMs, std::uint32_t deltaMs
         return kMax;
     }
     return baseMs + d;
+}
+
+inline std::int32_t saturatingAddI32(std::int32_t a, std::int32_t b) noexcept {
+    const std::int64_t sum = static_cast<std::int64_t>(a) + static_cast<std::int64_t>(b);
+    constexpr std::int64_t kMin =
+        static_cast<std::int64_t>((std::numeric_limits<std::int32_t>::min)());
+    constexpr std::int64_t kMax =
+        static_cast<std::int64_t>((std::numeric_limits<std::int32_t>::max)());
+    if (sum < kMin) {
+        return (std::numeric_limits<std::int32_t>::min)();
+    }
+    if (sum > kMax) {
+        return (std::numeric_limits<std::int32_t>::max)();
+    }
+    return static_cast<std::int32_t>(sum);
+}
+
+inline std::int16_t decodeSigned16(std::uint16_t raw) noexcept {
+    std::int16_t out = 0;
+    std::memcpy(&out, &raw, sizeof(out));
+    return out;
+}
+
+inline bool readDesktopActionControl(const pp::input::Buttons& buttons,
+                                     pp::input::Control control) noexcept {
+    using pp::input::Control;
+    using pp::input::index;
+    const std::size_t idx = index(control);
+    return idx >= index(Control::W) && idx < index(Control::Count) && buttons[idx];
+}
+
+inline bool readPadDigitalControl(const pp::input::Pad& pad,
+                                  pp::input::Control control,
+                                  bool swapSticks) noexcept {
+    using pp::input::Control;
+    using pp::input::index;
+    if (!pad.connected) {
+        return false;
+    }
+    if (swapSticks) {
+        if (control == Control::L3) {
+            control = Control::R3;
+        } else if (control == Control::R3) {
+            control = Control::L3;
+        }
+    }
+    const std::size_t idx = index(control);
+    return idx < index(Control::LT) && pad.buttons[idx];
+}
+
+inline bool readPadTrigger(float travel,
+                           const pp::input::TriggerThresholds& rawThresholds,
+                           bool& heldState) noexcept {
+    if (!std::isfinite(travel)) {
+        heldState = false;
+        return false;
+    }
+    const pp::input::TriggerThresholds thresholds =
+        rawThresholds.valid() ? rawThresholds : pp::input::TriggerThresholds{};
+    heldState = thresholds.down(travel, heldState);
+    return heldState;
+}
+
+inline bool readPadActionControl(const pp::input::Pad& pad,
+                                 pp::input::Control control,
+                                 const pp::input::TriggerSettings& triggers,
+                                 bool& triggerHeldState,
+                                 bool swapSticks) noexcept {
+    using pp::input::Control;
+    if (!pad.connected || control == Control::Count) {
+        triggerHeldState = false;
+        return false;
+    }
+    if (control == Control::LT) {
+        return readPadTrigger(pad.lt, triggers.left, triggerHeldState);
+    }
+    if (control == Control::RT) {
+        return readPadTrigger(pad.rt, triggers.right, triggerHeldState);
+    }
+    triggerHeldState = false;
+    return readPadDigitalControl(pad, control, swapSticks);
 }
 
 inline float sanitizeMouseFloat(double value) noexcept {
@@ -548,15 +711,25 @@ private:
 #endif
 };
 
+struct WalkDesktopActionFrame {
+    pp::input::Buttons held{};
+    pp::input::Buttons pressed{};
+    bool mouseMiddleHeld = false;
+    bool mouseMiddlePressed = false;
+    std::int32_t mouseWheelNotches = 0;
+};
+
 // Foreground raw keyboard & mouse state for walk mode.
-// Tracks desktop Control buttons (including left/right Shift and Ctrl pairing),
-// safe Esc disengage/close lifecycle, system-modifier chord suppression (while
-// allowing Ctrl+WASD crouch-walking when Ctrl is bound), and +Y-up mouse deltas.
+// Tracks desktop Control buttons (including left/right Shift and Ctrl pairing,
+// Mouse1/Mouse2, middle button, and vertical wheel notches), safe Esc
+// disengage/close lifecycle, system-modifier chord suppression (while allowing
+// Ctrl+WASD crouch-walking when Ctrl is bound), and +Y-up mouse deltas.
 struct WalkKeyboardState {
     bool hasFocus = false;
     bool engaged = false;
 
     pp::input::Buttons desktop{};
+    pp::input::Buttons desktopPressed{};
     bool keyLeftShift = false;
     bool keyRightShift = false;
     bool keyLeftCtrl = false;
@@ -569,9 +742,15 @@ struct WalkKeyboardState {
     bool keyRightWin = false;
     bool keyEsc = false;
 
+    bool mouseMiddleHeld = false;
+    bool mouseMiddlePressed = false;
+    bool suppressPrimaryUntilRelease = false;
+
     // Accumulated relative mouse counts in walk_input convention (+X right, +Y up).
     double pendingMouseX = 0.0;
     double pendingMouseY = 0.0;
+    // Accumulated raw vertical mouse wheel delta (120 units per standard notch).
+    std::int32_t pendingMouseWheelRaw = 0;
 
     bool hasAltOrWinModifier() const noexcept {
         return keyLeftAlt || keyRightAlt || keyLeftWin || keyRightWin;
@@ -581,8 +760,22 @@ struct WalkKeyboardState {
         return keyLeftCtrl || keyRightCtrl || hasAltOrWinModifier();
     }
 
+    void clearMouseButtonsAndWheel() noexcept {
+        using pp::input::Control;
+        using pp::input::index;
+        desktop.set(index(Control::Mouse1), false);
+        desktop.set(index(Control::Mouse2), false);
+        desktopPressed.set(index(Control::Mouse1), false);
+        desktopPressed.set(index(Control::Mouse2), false);
+        mouseMiddleHeld = false;
+        mouseMiddlePressed = false;
+        suppressPrimaryUntilRelease = false;
+        pendingMouseWheelRaw = 0;
+    }
+
     void clearKeys() noexcept {
         desktop.reset();
+        desktopPressed.reset();
         keyLeftShift = false;
         keyRightShift = false;
         keyLeftCtrl = false;
@@ -594,6 +787,10 @@ struct WalkKeyboardState {
         keyLeftWin = false;
         keyRightWin = false;
         keyEsc = false;
+        mouseMiddleHeld = false;
+        mouseMiddlePressed = false;
+        suppressPrimaryUntilRelease = false;
+        pendingMouseWheelRaw = 0;
     }
 
     void clearMouseDelta() noexcept {
@@ -607,9 +804,18 @@ struct WalkKeyboardState {
         engaged = false;
     }
 
-    void setCursorEngaged(bool value) noexcept {
-        engaged = value && hasFocus;
+    void setCursorEngaged(bool value, bool suppressPrimaryClick = false) noexcept {
+        const bool nextEngaged = value && hasFocus;
+        engaged = nextEngaged;
         clearMouseDelta();
+        clearMouseButtonsAndWheel();
+        if (nextEngaged && suppressPrimaryClick) {
+            suppressPrimaryUntilRelease = true;
+        }
+    }
+
+    void onPrimaryMouseButtonUp() noexcept {
+        suppressPrimaryUntilRelease = false;
     }
 
     void setFocus(bool focused) noexcept {
@@ -630,7 +836,8 @@ struct WalkKeyboardState {
                                       std::uint16_t flags,
                                       const pp::input::WalkInputConfig& config,
                                       bool externalAltOrWin = false,
-                                      bool externalCtrl = false) noexcept {
+                                      bool externalCtrl = false,
+                                      bool extraAllowCtrl = false) noexcept {
         using namespace walk_device_detail;
         using pp::input::Control;
         using pp::input::index;
@@ -674,13 +881,18 @@ struct WalkKeyboardState {
         auto updateCtrlSide = [&](bool isRight) noexcept {
             bool& rawSlot = isRight ? keyRightCtrl : keyLeftCtrl;
             bool& gameplaySlot = isRight ? keyRightCtrlGameplay : keyLeftCtrlGameplay;
+            const bool wasCtrl = desktop[index(Control::Ctrl)];
             rawSlot = keyDown;
             if (!keyDown) {
                 gameplaySlot = false;
             } else if (!altOrWinActive) {
                 gameplaySlot = true;
             }
-            desktop.set(index(Control::Ctrl), keyLeftCtrlGameplay || keyRightCtrlGameplay);
+            const bool nowCtrl = keyLeftCtrlGameplay || keyRightCtrlGameplay;
+            desktop.set(index(Control::Ctrl), nowCtrl);
+            if (nowCtrl && !wasCtrl) {
+                desktopPressed.set(index(Control::Ctrl), true);
+            }
         };
 
         switch (vkey) {
@@ -703,13 +915,14 @@ struct WalkKeyboardState {
         const bool ctrlActive = externalCtrl || keyLeftCtrl || keyRightCtrl;
         const bool escCloseBlocked = altOrWinActive || ctrlActive;
         const bool movementBlocked =
-            altOrWinActive || (!walkConfigUsesCtrl(config) && ctrlActive);
+            altOrWinActive || (!(walkConfigUsesCtrl(config) || extraAllowCtrl) && ctrlActive);
 
         if (vkey == kVkEscape) {
             if (keyDown) {
                 if (!keyEsc) {
                     keyEsc = true;
                     desktop.set(index(Control::Esc), true);
+                    desktopPressed.set(index(Control::Esc), true);
                     if (engaged) {
                         return WalkDeviceEscAction::DisengageCursor;
                     }
@@ -725,12 +938,17 @@ struct WalkKeyboardState {
 
         auto updateShiftSide = [&](bool isRight) noexcept {
             bool& slot = isRight ? keyRightShift : keyLeftShift;
+            const bool wasShift = desktop[index(Control::Shift)];
             if (!keyDown) {
                 slot = false;
             } else if (!movementBlocked) {
                 slot = true;
             }
-            desktop.set(index(Control::Shift), keyLeftShift || keyRightShift);
+            const bool nowShift = keyLeftShift || keyRightShift;
+            desktop.set(index(Control::Shift), nowShift);
+            if (nowShift && !wasShift) {
+                desktopPressed.set(index(Control::Shift), true);
+            }
         };
 
         switch (vkey) {
@@ -753,10 +971,14 @@ struct WalkKeyboardState {
 
         Control mapped = Control::Count;
         if (mapVirtualKeyToDesktopControl(vkey, mapped)) {
+            const std::size_t bit = index(mapped);
             if (!keyDown) {
-                desktop.set(index(mapped), false);
+                desktop.set(bit, false);
             } else if (!movementBlocked) {
-                desktop.set(index(mapped), true);
+                if (!desktop[bit]) {
+                    desktopPressed.set(bit, true);
+                }
+                desktop.set(bit, true);
             }
         }
         return WalkDeviceEscAction::None;
@@ -774,13 +996,87 @@ struct WalkKeyboardState {
         pendingMouseY -= static_cast<double>(screenDeltaY);
     }
 
+    // Accepts screen-space relative mouse delta (+X right, +Y down) alongside
+    // Win32 RAWMOUSE-compatible button flags (kRawMouse*) and wheel data.
+    void onRawMouseInput(std::int32_t screenDeltaX,
+                         std::int32_t screenDeltaY,
+                         std::uint16_t buttonFlags,
+                         std::uint16_t buttonData = 0u,
+                         bool absoluteMove = false,
+                         bool externalAltOrWin = false) noexcept {
+        using namespace walk_device_detail;
+        using pp::input::Control;
+        using pp::input::index;
+
+        if (!hasFocus || !engaged) {
+            return;
+        }
+        if (!absoluteMove) {
+            pendingMouseX += static_cast<double>(screenDeltaX);
+            pendingMouseY -= static_cast<double>(screenDeltaY);
+        }
+
+        const bool altOrWinActive = externalAltOrWin || hasAltOrWinModifier();
+
+        if ((buttonFlags & kRawMouseLeftButtonDown) != 0u) {
+            if (!suppressPrimaryUntilRelease && !altOrWinActive) {
+                const std::size_t bit = index(Control::Mouse1);
+                if (!desktop[bit]) {
+                    desktopPressed.set(bit, true);
+                }
+                desktop.set(bit, true);
+            }
+        }
+        if ((buttonFlags & kRawMouseLeftButtonUp) != 0u) {
+            suppressPrimaryUntilRelease = false;
+            desktop.set(index(Control::Mouse1), false);
+        }
+
+        if ((buttonFlags & kRawMouseRightButtonDown) != 0u) {
+            if (!altOrWinActive) {
+                const std::size_t bit = index(Control::Mouse2);
+                if (!desktop[bit]) {
+                    desktopPressed.set(bit, true);
+                }
+                desktop.set(bit, true);
+            }
+        }
+        if ((buttonFlags & kRawMouseRightButtonUp) != 0u) {
+            desktop.set(index(Control::Mouse2), false);
+        }
+
+        if ((buttonFlags & kRawMouseMiddleButtonDown) != 0u) {
+            if (!altOrWinActive) {
+                if (!mouseMiddleHeld) {
+                    mouseMiddlePressed = true;
+                }
+                mouseMiddleHeld = true;
+            }
+        }
+        if ((buttonFlags & kRawMouseMiddleButtonUp) != 0u) {
+            mouseMiddleHeld = false;
+        }
+
+        if ((buttonFlags & kRawMouseWheel) != 0u && !altOrWinActive) {
+            const std::int32_t delta = static_cast<std::int32_t>(decodeSigned16(buttonData));
+            if ((delta > 0 && pendingMouseWheelRaw < 0) ||
+                (delta < 0 && pendingMouseWheelRaw > 0)) {
+                pendingMouseWheelRaw = 0;
+            }
+            pendingMouseWheelRaw = saturatingAddI32(pendingMouseWheelRaw, delta);
+        }
+    }
+
 #if defined(_WIN32)
-    void onRawMouse(const RAWMOUSE& mouse) noexcept {
+    void onRawMouse(const RAWMOUSE& mouse, bool externalAltOrWin = false) noexcept {
         const bool isAbsolute = (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0u;
-        onRawMouseDelta(
+        onRawMouseInput(
             static_cast<std::int32_t>(mouse.lLastX),
             static_cast<std::int32_t>(mouse.lLastY),
-            isAbsolute);
+            static_cast<std::uint16_t>(mouse.usButtonFlags),
+            static_cast<std::uint16_t>(mouse.usButtonData),
+            isAbsolute,
+            externalAltOrWin);
     }
 #endif
 
@@ -798,6 +1094,37 @@ struct WalkKeyboardState {
         clearMouseDelta();
         return out;
     }
+
+    WalkDesktopActionFrame consumeDesktopActionFrame() noexcept {
+        WalkDesktopActionFrame out{};
+        if (hasFocus) {
+            out.held = desktop;
+            out.pressed = desktopPressed;
+            if (!engaged) {
+                using pp::input::Control;
+                using pp::input::index;
+                out.held.set(index(Control::Mouse1), false);
+                out.held.set(index(Control::Mouse2), false);
+                out.pressed.set(index(Control::Mouse1), false);
+                out.pressed.set(index(Control::Mouse2), false);
+            } else {
+                out.mouseMiddleHeld = mouseMiddleHeld;
+                out.mouseMiddlePressed = mouseMiddlePressed;
+                constexpr std::int32_t kNotch =
+                    static_cast<std::int32_t>(walk_device_detail::kRawMouseWheelDelta);
+                const std::int32_t steps = pendingMouseWheelRaw / kNotch;
+                if (steps != 0) {
+                    pendingMouseWheelRaw -= steps * kNotch;
+                    out.mouseWheelNotches = steps;
+                }
+            }
+        } else {
+            pendingMouseWheelRaw = 0;
+        }
+        desktopPressed.reset();
+        mouseMiddlePressed = false;
+        return out;
+    }
 };
 
 struct WalkDeviceSample {
@@ -808,10 +1135,12 @@ struct WalkDeviceSample {
     bool cursorEngaged = false;
     bool controllerConnected = false;
     std::uint32_t controllerSlot = kWalkXInputNoSlot;
+    WalkActionInput actions{};
 };
 
 // Combined walk input device state: Win32 raw keyboard/mouse + dynamic XInput +
-// stateful Native/input/walk_input.hpp WalkInputAdapter with focus-loss safety.
+// stateful Native/input/walk_input.hpp WalkInputAdapter + gameplay action edge
+// extraction with focus-loss safety.
 class WalkDevice {
 public:
     explicit WalkDevice(const pp::input::WalkInputConfig& inputConfig = {},
@@ -825,6 +1154,7 @@ public:
         inputConfig_ = inputConfig;
         adapter_.setConfig(inputConfig);
         xinput_.setOptions(deviceOptions);
+        actionState_.reset();
     }
 
     const pp::input::WalkInputConfig& inputConfig() const noexcept { return inputConfig_; }
@@ -843,29 +1173,37 @@ public:
             keyboard_.setFocus(true);
             adapter_.reset();
             xinput_.onFocusLost();
+            actionState_.reset();
         }
     }
 
-    void setCursorEngaged(bool engaged) noexcept {
-        keyboard_.setCursorEngaged(engaged);
+    void setCursorEngaged(bool engaged, bool suppressPrimaryClick = false) noexcept {
+        keyboard_.setCursorEngaged(engaged, suppressPrimaryClick);
+    }
+
+    void onPrimaryMouseButtonUp() noexcept {
+        keyboard_.onPrimaryMouseButtonUp();
     }
 
     void clearInputAndDisengage() noexcept {
         keyboard_.clearAll();
         adapter_.reset();
         xinput_.onFocusLost();
+        actionState_.reset();
     }
 
     void onFocusLost() noexcept {
         keyboard_.setFocus(false);
         adapter_.reset();
         xinput_.onFocusLost();
+        actionState_.reset();
     }
 
     void reset() noexcept {
         keyboard_.setFocus(false);
         adapter_.reset();
         xinput_.reset();
+        actionState_.reset();
     }
 
     WalkDeviceEscAction onRawKeyboard(std::uint16_t vkey,
@@ -874,7 +1212,13 @@ public:
                                       bool externalAltOrWin = false,
                                       bool externalCtrl = false) noexcept {
         return keyboard_.onRawKeyboard(
-            vkey, makeCode, flags, inputConfig_, externalAltOrWin, externalCtrl);
+            vkey,
+            makeCode,
+            flags,
+            inputConfig_,
+            externalAltOrWin,
+            externalCtrl,
+            walkActionConfigUsesCtrl(xinput_.options().actions));
     }
 
     void onRawMouseDelta(std::int32_t screenDeltaX,
@@ -883,9 +1227,19 @@ public:
         keyboard_.onRawMouseDelta(screenDeltaX, screenDeltaY, absoluteMove);
     }
 
+    void onRawMouseInput(std::int32_t screenDeltaX,
+                         std::int32_t screenDeltaY,
+                         std::uint16_t buttonFlags,
+                         std::uint16_t buttonData = 0u,
+                         bool absoluteMove = false,
+                         bool externalAltOrWin = false) noexcept {
+        keyboard_.onRawMouseInput(
+            screenDeltaX, screenDeltaY, buttonFlags, buttonData, absoluteMove, externalAltOrWin);
+    }
+
 #if defined(_WIN32)
-    void onRawMouse(const RAWMOUSE& mouse) noexcept {
-        keyboard_.onRawMouse(mouse);
+    void onRawMouse(const RAWMOUSE& mouse, bool externalAltOrWin = false) noexcept {
+        keyboard_.onRawMouse(mouse, externalAltOrWin);
     }
 #endif
 
@@ -894,54 +1248,69 @@ public:
                                          float dtSeconds,
                                          std::uint64_t nowMs,
                                          Reader&& readSlot) noexcept {
-        WalkDeviceSample out{};
         const bool effectiveFocused = foregroundEligible && keyboard_.hasFocus;
         const pp::input::WalkKeyboardInput kb = keyboard_.consumeKeyboardInput(inputConfig_);
+        const WalkDesktopActionFrame desktopActions = keyboard_.consumeDesktopActionFrame();
         if (!effectiveFocused) {
-            keyboard_.clearKeys();
-            keyboard_.clearMouseDelta();
-            xinput_.onFocusLost();
-            adapter_.reset();
-            out.raw.focused = false;
-            out.focused = false;
-            out.cursorEngaged = false;
-            return out;
+            return clearUnfocusedFrame();
         }
-
         const WalkXInputPollResult padResult =
             xinput_.pollWithReader(true, nowMs, inputConfig_, std::forward<Reader>(readSlot));
-
-        out.focused = true;
-        out.cursorEngaged = keyboard_.engaged;
-        out.pad = padResult.pad;
-        out.controllerConnected = padResult.connected;
-        out.controllerSlot = padResult.slot;
-        out.raw.focused = true;
-        out.raw.keyboard = kb;
-        out.raw.controller = padResult.controller;
-        out.input = adapter_.update(out.raw, dtSeconds);
-        return out;
+        return finishFocusedFrame(dtSeconds, kb, desktopActions, padResult);
     }
 
     WalkDeviceSample pollFrame(bool foregroundEligible,
                                float dtSeconds,
                                std::uint64_t nowMs) noexcept {
-        WalkDeviceSample out{};
         const bool effectiveFocused = foregroundEligible && keyboard_.hasFocus;
         const pp::input::WalkKeyboardInput kb = keyboard_.consumeKeyboardInput(inputConfig_);
+        const WalkDesktopActionFrame desktopActions = keyboard_.consumeDesktopActionFrame();
         if (!effectiveFocused) {
-            keyboard_.clearKeys();
-            keyboard_.clearMouseDelta();
-            xinput_.onFocusLost();
-            adapter_.reset();
-            out.raw.focused = false;
-            out.focused = false;
-            out.cursorEngaged = false;
-            return out;
+            return clearUnfocusedFrame();
         }
-
         const WalkXInputPollResult padResult = xinput_.poll(true, nowMs, inputConfig_);
+        return finishFocusedFrame(dtSeconds, kb, desktopActions, padResult);
+    }
 
+private:
+    struct ActionEdgeState {
+        bool padFireTriggerHeld = false;
+        bool padAimTriggerHeld = false;
+        bool prevFireHeld = false;
+        bool prevAimHeld = false;
+        bool prevReloadHeld = false;
+        bool prevMouseFireHeld = false;
+        bool prevKeyFireHeld = false;
+        bool prevPadFireHeld = false;
+        bool prevMouseAimHeld = false;
+        bool prevKeyAimHeld = false;
+        bool prevPadAimHeld = false;
+        bool prevPadReloadHeld = false;
+        bool prevPadPayloadSwitchHeld = false;
+        bool prevPadPayloadNextHeld = false;
+        bool prevPadPayloadPrevHeld = false;
+
+        void reset() noexcept { *this = ActionEdgeState{}; }
+    };
+
+    WalkDeviceSample clearUnfocusedFrame() noexcept {
+        WalkDeviceSample out{};
+        keyboard_.clearKeys();
+        keyboard_.clearMouseDelta();
+        xinput_.onFocusLost();
+        adapter_.reset();
+        actionState_.reset();
+        out.raw.focused = false;
+        out.focused = false;
+        out.cursorEngaged = false;
+        return out;
+    }
+
+    WalkDeviceSample finishFocusedFrame(float dtSeconds,
+                                        const pp::input::WalkKeyboardInput& kb,
+                                        const WalkDesktopActionFrame& desktopActions,
+                                        const WalkXInputPollResult& padResult) noexcept {
+        WalkDeviceSample out{};
         out.focused = true;
         out.cursorEngaged = keyboard_.engaged;
         out.pad = padResult.pad;
@@ -951,14 +1320,125 @@ public:
         out.raw.keyboard = kb;
         out.raw.controller = padResult.controller;
         out.input = adapter_.update(out.raw, dtSeconds);
+        out.actions = evaluateActions(desktopActions, padResult.pad);
         return out;
     }
 
-private:
+    WalkActionInput evaluateActions(const WalkDesktopActionFrame& desktopFrame,
+                                    const pp::input::Pad& pad) noexcept {
+        using namespace walk_device_detail;
+        using pp::input::Control;
+        using pp::input::index;
+
+        const WalkActionConfig& cfg = xinput_.options().actions;
+        const bool swapSticks = inputConfig_.sticks.swapSticks;
+
+        const bool mouseFireHeld =
+            cfg.mousePrimaryFires && desktopFrame.held[index(Control::Mouse1)];
+        const bool mouseFirePressed =
+            cfg.mousePrimaryFires && desktopFrame.pressed[index(Control::Mouse1)];
+        const bool keyFireHeld = readDesktopActionControl(desktopFrame.held, cfg.keyFire);
+        const bool keyFirePressed = readDesktopActionControl(desktopFrame.pressed, cfg.keyFire);
+
+        const bool mouseAimHeld =
+            cfg.mouseSecondaryAims && desktopFrame.held[index(Control::Mouse2)];
+        const bool mouseAimPressed =
+            cfg.mouseSecondaryAims && desktopFrame.pressed[index(Control::Mouse2)];
+        const bool keyAimHeld = readDesktopActionControl(desktopFrame.held, cfg.keyAim);
+        const bool keyAimPressed = readDesktopActionControl(desktopFrame.pressed, cfg.keyAim);
+
+        const bool keyReloadHeld = readDesktopActionControl(desktopFrame.held, cfg.keyReload);
+        const bool keyReloadPressed = readDesktopActionControl(desktopFrame.pressed, cfg.keyReload);
+
+        const bool padFireHeld = readPadActionControl(
+            pad, cfg.padFire, cfg.triggers, actionState_.padFireTriggerHeld, swapSticks);
+        const bool padAimHeld = readPadActionControl(
+            pad, cfg.padAim, cfg.triggers, actionState_.padAimTriggerHeld, swapSticks);
+        const bool padReloadHeld = readPadDigitalControl(pad, cfg.padReload, swapSticks);
+
+        const bool padPayloadSwitchHeld =
+            readPadDigitalControl(pad, cfg.padPayloadSwitch, swapSticks);
+        const bool padPayloadNextHeld =
+            readPadDigitalControl(pad, cfg.padPayloadNext, swapSticks);
+        const bool padPayloadPrevHeld =
+            readPadDigitalControl(pad, cfg.padPayloadPrev, swapSticks);
+
+        WalkActionInput out{};
+        out.mouseWheelNotches = desktopFrame.mouseWheelNotches;
+
+        out.fireHeld = mouseFireHeld || keyFireHeld || padFireHeld;
+        const bool desktopFireFresh =
+            (mouseFirePressed && !actionState_.prevKeyFireHeld && !actionState_.prevPadFireHeld) ||
+            (keyFirePressed && !actionState_.prevMouseFireHeld && !actionState_.prevPadFireHeld);
+        out.firePressed = (out.fireHeld && !actionState_.prevFireHeld) || desktopFireFresh;
+        out.fireReleased = !out.fireHeld && actionState_.prevFireHeld;
+
+        out.aimHeld = mouseAimHeld || keyAimHeld || padAimHeld;
+        const bool desktopAimFresh =
+            (mouseAimPressed && !actionState_.prevKeyAimHeld && !actionState_.prevPadAimHeld) ||
+            (keyAimPressed && !actionState_.prevMouseAimHeld && !actionState_.prevPadAimHeld);
+        out.aimPressed = (out.aimHeld && !actionState_.prevAimHeld) || desktopAimFresh;
+        out.aimReleased = !out.aimHeld && actionState_.prevAimHeld;
+
+        out.reloadHeld = keyReloadHeld || padReloadHeld;
+        out.reloadPressed =
+            (out.reloadHeld && !actionState_.prevReloadHeld) ||
+            (keyReloadPressed && !actionState_.prevPadReloadHeld);
+
+        std::int32_t payloadDelta = 0;
+        if (cfg.mouseWheelSwitchesPayload && desktopFrame.mouseWheelNotches != 0) {
+            payloadDelta = saturatingAddI32(payloadDelta, desktopFrame.mouseWheelNotches);
+        }
+        if (cfg.mouseMiddleSwitchesPayload && desktopFrame.mouseMiddlePressed) {
+            payloadDelta = saturatingAddI32(payloadDelta, 1);
+        }
+        if (readDesktopActionControl(desktopFrame.pressed, cfg.keyPayloadNext)) {
+            payloadDelta = saturatingAddI32(payloadDelta, 1);
+        }
+        if (cfg.keyPayloadPrev != cfg.keyPayloadNext &&
+            readDesktopActionControl(desktopFrame.pressed, cfg.keyPayloadPrev)) {
+            payloadDelta = saturatingAddI32(payloadDelta, -1);
+        }
+        if (padPayloadSwitchHeld && !actionState_.prevPadPayloadSwitchHeld) {
+            payloadDelta = saturatingAddI32(payloadDelta, 1);
+        }
+        if (cfg.padPayloadNext != cfg.padPayloadSwitch &&
+            padPayloadNextHeld && !actionState_.prevPadPayloadNextHeld) {
+            payloadDelta = saturatingAddI32(payloadDelta, 1);
+        }
+        if (cfg.padPayloadPrev != cfg.padPayloadSwitch &&
+            cfg.padPayloadPrev != cfg.padPayloadNext &&
+            padPayloadPrevHeld && !actionState_.prevPadPayloadPrevHeld) {
+            payloadDelta = saturatingAddI32(payloadDelta, -1);
+        }
+
+        out.payloadSwitchDelta = payloadDelta;
+        out.payloadNextPressed = (payloadDelta > 0);
+        out.payloadPrevPressed = (payloadDelta < 0);
+        out.payloadSwitchPressed = (payloadDelta != 0);
+
+        actionState_.prevFireHeld = out.fireHeld;
+        actionState_.prevAimHeld = out.aimHeld;
+        actionState_.prevReloadHeld = out.reloadHeld;
+        actionState_.prevMouseFireHeld = mouseFireHeld;
+        actionState_.prevKeyFireHeld = keyFireHeld;
+        actionState_.prevPadFireHeld = padFireHeld;
+        actionState_.prevMouseAimHeld = mouseAimHeld;
+        actionState_.prevKeyAimHeld = keyAimHeld;
+        actionState_.prevPadAimHeld = padAimHeld;
+        actionState_.prevPadReloadHeld = padReloadHeld;
+        actionState_.prevPadPayloadSwitchHeld = padPayloadSwitchHeld;
+        actionState_.prevPadPayloadNextHeld = padPayloadNextHeld;
+        actionState_.prevPadPayloadPrevHeld = padPayloadPrevHeld;
+
+        return out;
+    }
+
     pp::input::WalkInputConfig inputConfig_{};
     pp::input::WalkInputAdapter adapter_{};
     WalkKeyboardState keyboard_{};
     WalkXInputPoller xinput_{};
+    ActionEdgeState actionState_{};
 };
 
 } // namespace pp
