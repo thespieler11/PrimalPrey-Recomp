@@ -77,6 +77,31 @@ inline constexpr const char* kDinosaurStatKeyShrinkPct = "ShrinkPct";
 inline constexpr const char* kDinosaurStatKeyStunDelayTime = "StunDelayTime";
 inline constexpr const char* kDinosaurStatKeyFoamPoints = "FoamPoints";
 
+// PrimalPrey.exe SDinosaur::vtable[35] (0x00449933, vt=0x005C1EA4):
+//   loads 3 brain stat slots (loop 0..2 at 0x004499B3).
+inline constexpr std::uint32_t kDinosaurBrainStatSlotCount = 3u;
+
+// PrimalPrey.exe SDinosaur::vtable[44] (0x0044F3EA, vt=0x005C1EA4) anim state transition gate:
+//   - Only transitions when currentState ([this+0x234]) != targetState ([this+0x238])
+//     and blocked ([this+0x2f0]) == 0.
+//   - If current anim is playing (0x518750), waits unless looping (0x518290 != 0)
+//     or target flags ([this + target*0xc + 0x244]) & 0x8 != 0.
+//   - Anim index cache sentinel: -1 = unresolved, -2 = missing (0xfffffffe).
+inline constexpr std::uint32_t kDinosaurAnimFlagInterruptible = 0x8u;
+inline constexpr std::int32_t kDinosaurAnimIndexUnresolved = -1;
+inline constexpr std::int32_t kDinosaurAnimIndexMissing = -2;
+
+inline constexpr bool canTransitionDinosaurAnim(std::int32_t currentState,
+                                                std::int32_t targetState,
+                                                bool blocked,
+                                                bool currentAnimPlaying,
+                                                bool currentAnimLooping,
+                                                std::uint32_t targetAnimFlags) noexcept {
+    if (currentState == targetState || blocked) return false;
+    if (!currentAnimPlaying || currentAnimLooping) return true;
+    return (targetAnimFlags & kDinosaurAnimFlagInterruptible) != 0u;
+}
+
 struct WildlifeWeaponEmotionMods {
     float fear = 0.0f;
     float anger = 0.0f;

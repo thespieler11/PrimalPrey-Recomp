@@ -57,6 +57,16 @@ enum class FieldWeaponBlockReason : std::uint8_t {
 //   - SDECrosshair::vtable[14] (0x004413AD, vt=0x005C1B30):
 //       default range = -1.0f (0x0044143D), update interval = 250 ms (0x00441449, 0xfa),
 //       rangefinder ray distance = 1024.0f (0x004414EB, 0x44800000).
+//   - SDWShrink::vtable[1] (0x004656FA, vt=0x005C2350):
+//       loads model "shrink_arc" under "ModelFiles"/"Weapons" (0x00465785..0x0046578F),
+//       initializes word ptr [([this+0xe0])+0x64] = 2 (0x00465812).
+//       vtable[16] (0x00465E87) stops [this+0xf8] and anim if playing;
+//       vtable[17] (0x00465EE3) starts looping [this+0x198]; vtable[18] (0x00465F25) stops it.
+//   - SDEDinoBait::vtable[13] (0x00441A17, vt=0x005C1B94):
+//       max 3 baits (slot index = 3 - [this+0x16c], 0x00441AE0..0x00441AF4),
+//       forward throw offset = 5.0f (0x40a00000, 0x00441B1B).
+//   - SDEStasisMine::vtable[13] (0x00442CC4, vt=0x005C1C78):
+//       when [this+0x16c] == 0, displays "screens.scr:itemuseddialog" for 5000 ms (0x1388).
 inline constexpr const char* kWeaponSoundGroup = "Weapon";
 inline constexpr const char* kRailgunLoopSoundName = "ws-railgun-loop";
 inline constexpr std::int16_t kWeaponStateActive = 2;
@@ -67,6 +77,14 @@ inline constexpr std::uint32_t kStasisDataOffset88Flag = 1u;
 inline constexpr float kCrosshairDefaultRange = -1.0f;
 inline constexpr std::uint32_t kCrosshairRangeUpdateIntervalMs = 250u;
 inline constexpr float kCrosshairRangeRayDistance = 1024.0f;
+inline constexpr const char* kShrinkArcModelSection = "ModelFiles";
+inline constexpr const char* kShrinkArcModelGroup = "Weapons";
+inline constexpr const char* kShrinkArcModelName = "shrink_arc";
+inline constexpr std::uint16_t kShrinkDataOffset64Init = 2u;
+inline constexpr std::uint32_t kDinoBaitMaxCount = 3u;
+inline constexpr float kDinoBaitThrowDistance = 5.0f;
+inline constexpr const char* kStasisMineEmptyMessageKey = "screens.scr:itemuseddialog";
+inline constexpr std::uint32_t kStasisMineEmptyMessageDurationMs = 5000u;
 
 inline constexpr bool canWeaponKeepZoom(std::int16_t weaponState) noexcept {
     return weaponState != kWeaponStateZoomBlocked3 && weaponState != kWeaponStateZoomBlocked4;
@@ -79,6 +97,10 @@ inline constexpr bool shouldShowShrinkBeam(std::int16_t weaponState,
 
 inline constexpr bool shouldShowWeaponViewmodel(bool binocActive, bool scopeActive) noexcept {
     return !binocActive && !scopeActive;
+}
+
+inline constexpr bool shouldShowItemUsedDialog(std::int32_t remainingCount) noexcept {
+    return remainingCount == 0;
 }
 
 // PLACEHOLDER: pending PrimalPrey.exe parity — shell weapon tuning defaults (fire rate, mag/reserve, reload, aim/zoom, range, damage).

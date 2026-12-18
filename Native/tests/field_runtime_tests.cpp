@@ -2987,6 +2987,32 @@ OBJECT TestDino:Dinosaur
         FR_REQUIRE(pp::scalePlayerDamageFromExe(400.0f, 3u, 2000.0f) == 200.0f);
     }
 
+    // 28. SDWShrink vtable[1], SDEDinoBait vtable[13], SDEStasisMine vtable[13],
+    //     and SDinosaur vtable[35]/[44] anim transition gate.
+    {
+        FR_REQUIRE(std::string(pp::kShrinkArcModelSection) == "ModelFiles");
+        FR_REQUIRE(std::string(pp::kShrinkArcModelGroup) == "Weapons");
+        FR_REQUIRE(std::string(pp::kShrinkArcModelName) == "shrink_arc");
+        FR_REQUIRE(pp::kShrinkDataOffset64Init == 2u);
+        FR_REQUIRE(pp::kDinoBaitMaxCount == 3u);
+        FR_REQUIRE(pp::kDinoBaitThrowDistance == 5.0f);
+        FR_REQUIRE(std::string(pp::kStasisMineEmptyMessageKey) == "screens.scr:itemuseddialog");
+        FR_REQUIRE(pp::kStasisMineEmptyMessageDurationMs == 5000u);
+        FR_REQUIRE(pp::shouldShowItemUsedDialog(0));
+        FR_REQUIRE(!pp::shouldShowItemUsedDialog(1));
+
+        FR_REQUIRE(pp::kDinosaurBrainStatSlotCount == 3u);
+        FR_REQUIRE(pp::kDinosaurAnimFlagInterruptible == 0x8u);
+        FR_REQUIRE(pp::kDinosaurAnimIndexUnresolved == -1);
+        FR_REQUIRE(pp::kDinosaurAnimIndexMissing == -2);
+        FR_REQUIRE(!pp::canTransitionDinosaurAnim(1, 1, false, false, false, 0x8u));
+        FR_REQUIRE(!pp::canTransitionDinosaurAnim(1, 2, true, false, false, 0x8u));
+        FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, false, false, 0u));
+        FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, true, true, 0u));
+        FR_REQUIRE(!pp::canTransitionDinosaurAnim(1, 2, false, true, false, 0u));
+        FR_REQUIRE(pp::canTransitionDinosaurAnim(1, 2, false, true, false, pp::kDinosaurAnimFlagInterruptible));
+    }
+
     std::cout << "field_runtime_synthetic PASS\n";
 }
 

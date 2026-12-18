@@ -1,5 +1,18 @@
 # Offline vector parity and gated verification | 1.0.0.1
 
+## 2026-12-18 (`SDWShrink` vtable[1], `SDEDinoBait` vtable[13], `SDEStasisMine` vtable[13], `SDinosaur` vtable[35]/[44])
+- **Wired:**
+  - `Native/core/field_weapon.hpp`: added `SDWShrink::vtable[1]` (`0x004656FA`, `vt=0x005C2350`) constants (`kShrinkArcModelSection = "ModelFiles"`, `kShrinkArcModelGroup = "Weapons"`, `kShrinkArcModelName = "shrink_arc"`, `kShrinkDataOffset64Init = 2u`), `SDEDinoBait::vtable[13]` (`0x00441A17`, `vt=0x005C1B94`) constants (`kDinoBaitMaxCount = 3u`, `kDinoBaitThrowDistance = 5.0f`), and `SDEStasisMine::vtable[13]` (`0x00442CC4`, `vt=0x005C1C78`) constants/helper (`kStasisMineEmptyMessageKey = "screens.scr:itemuseddialog"`, `kStasisMineEmptyMessageDurationMs = 5000u`, `shouldShowItemUsedDialog`).
+  - `Native/core/wildlife.hpp`: added `SDinosaur::vtable[35]` (`0x00449933`, `vt=0x005C1EA4`) constant `kDinosaurBrainStatSlotCount = 3u`, and `SDinosaur::vtable[44]` (`0x0044F3EA`, `vt=0x005C1EA4`) constants & gate helper (`kDinosaurAnimFlagInterruptible = 0x8u`, `kDinosaurAnimIndexUnresolved = -1`, `kDinosaurAnimIndexMissing = -2`, `canTransitionDinosaurAnim`).
+  - `Native/tests/field_runtime_tests.cpp`: added block 28 covering the new constants and pure helpers.
+- **Source (`_local_disasm/disasm_gameplay.txt` from `original-1.0.0.1.bin`, SHA-256 `4FE6AEB8...B6278`):**
+  - `SDWShrink::vtable[1]` (`0x004656FA`): loads `"shrink_arc"` under `"ModelFiles"` / `"Weapons"` (`0x00465785..0x0046578F`), writes `2` to `word [([this+0xe0])+0x64]` (`0x00465812`). `vtable[16]` (`0x00465E87`) stops `[this+0xf8]` and anim if playing; `vtable[17]` (`0x00465EE3`) starts looping `[this+0x198]`; `vtable[18]` (`0x00465F25`) stops it.
+  - `SDEDinoBait::vtable[13]` (`0x00441A17`): slot index `3 - [this+0x16c]` (`0x00441AE0..0x00441AF4`), throw offset `0x40a00000` (`5.0f`, `0x00441B1B`).
+  - `SDEStasisMine::vtable[13]` (`0x00442CC4`): when `[this+0x16c] == 0`, displays `"screens.scr:itemuseddialog"` for `0x1388` (`5000 ms`, `0x00442D0D..0x00442D12`).
+  - `SDinosaur::vtable[35]` (`0x00449933`): loops `0..2` (`0x004499B3`) to load brain stat slots.
+  - `SDinosaur::vtable[44]` (`0x0044F3EA`): transitions only if `currentState != targetState` and `blocked == 0`; if playing, waits unless looping or `(targetFlags & 0x8) != 0`; caches `-1` (unresolved) / `-2` (missing, `0xfffffffe`).
+- **Still pending (placeholders):** per-material `0x404320` `"DamageScale"` table lookup (`.stx`/`.sss` material map), `kCoverScentMultiplierPlaceholder` (`0.5f`), `resolveWildlifeWeaponEmotion` formula (`max(AnyGun, specific)`), player movement speeds/eye heights/slope/water limits (`SClientPhysics` non-virtual method at `0x0042AF93..0x0042B42B` not in `_local_disasm/disasm_gameplay.txt`), stun duration/threshold & shrink curve (`1.0 -> 0.25`), weapon fire rates/magazine/reload/zoom, and wind generator / `scentAwarenessRate`.
+
 ## 2026-12-18 (`SDECrosshair` vtable[2]/[14], `SDWStasis` vtable[1], `SDinosaur` vtable[36] stat keys, `SPlayer` type-3 timer)
 - **Wired:**
   - `Native/core/field_weapon.hpp`: added `SDECrosshair::vtable[2]` (`0x00441116`, `vt=0x005C1B30`) helper `shouldShowWeaponViewmodel(binocActive, scopeActive)`, `SDECrosshair::vtable[14]` (`0x004413AD`, `vt=0x005C1B30`) constants (`kCrosshairDefaultRange = -1.0f`, `kCrosshairRangeUpdateIntervalMs = 250u`, `kCrosshairRangeRayDistance = 1024.0f`), and `SDWStasis::vtable[1]` (`0x004663D6`, `vt=0x005C23F8`) flag constant (`kStasisDataOffset88Flag = 1u`).
