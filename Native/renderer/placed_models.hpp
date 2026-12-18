@@ -524,6 +524,7 @@ struct PlacedModelAssemblyStats {
     std::size_t emittedTriangles = 0u;
     std::size_t emittedVertices = 0u;
     std::size_t skippedInvisibleFaces = 0u;
+    std::size_t skippedUnboundGroups = 0u;
     std::size_t skippedUnboundPrimitives = 0u;
     std::size_t normalAnchorAppliedPlacements = 0u;
     std::size_t normalAnchorMissingPlacements = 0u;
@@ -536,8 +537,10 @@ struct PlacedModelAssemblyStats {
     std::size_t externalImageAmbiguousAlphaRequests = 0u;
     std::size_t externalImageNoRootRequests = 0u;
     std::size_t explicitGroupSkinOverridesApplied = 0u;
+    std::size_t explicitGroupSkinOverridesEmbeddedMatched = 0u;
     std::size_t explicitGroupSkinOverridesMissedGroup = 0u;
     std::size_t explicitGroupSkinOverridesUnresolvedTexture = 0u;
+    std::size_t explicitGroupSkinOverridesHiddenOrEmptyGroup = 0u;
 };
 
 struct PlacedModelScene {
@@ -546,6 +549,71 @@ struct PlacedModelScene {
     std::vector<PlacedModelInstanceReport> instances;
     PlacedModelAssemblyStats stats{};
 };
+
+// Unified missed-binding accounting across dropped unbound default groups,
+// missed explicit per-group skin overrides (missing SSM group or unresolved
+// texture), externalized 4x4 stub fallbacks, and optional GPU upload/draw misses.
+// Hidden or 0-face explicit override targets (e.g. lambeosaurus.SSM 0-face 'frill')
+// are reported separately and NOT counted as missed bindings.
+struct PlacedModelMissedBindingsSummary {
+    std::size_t missedModelPlacements = 0u;
+    std::size_t skippedZeroBatchInstances = 0u;
+    std::size_t skippedUnboundGroups = 0u;
+    std::size_t explicitSkinOverridesMissedGroup = 0u;
+    std::size_t explicitSkinOverridesUnresolvedTexture = 0u;
+    std::size_t explicitSkinOverridesHiddenOrEmptyGroup = 0u;
+    std::size_t missedExplicitSkinBindings = 0u;
+    std::size_t missedSkinGroups = 0u;
+    std::size_t externalSkinStubFallbacks = 0u;
+    std::size_t failedGpuSkinUploads = 0u;
+    std::size_t skippedMissingSrvBatches = 0u;
+};
+
+inline PlacedModelMissedBindingsSummary summarizePlacedModelMissedBindings(
+    const PlacedModelScene& scene,
+    std::size_t unresolvedModelPlacements = 0u,
+    std::size_t failedGpuSkinUploads = 0u,
+    std::size_t skippedMissingSrvBatches = 0u,
+    std::size_t externalDecodeFallbacks = 0u) noexcept {
+    PlacedModelMissedBindingsSummary out{};
+    const auto& st = scene.stats;
+
+    std::size_t instanceSkippedUnboundGroups = 0u;
+    for (const PlacedModelInstanceReport& rep : scene.instances) {
+        if (rep.status == PlacedModelStatus::SkippedNoEmittedBatches) {
+            ++out.skippedZeroBatchInstances;
+        }
+        instanceSkippedUnboundGroups += rep.skippedUnboundGroups;
+    }
+
+    out.skippedUnboundGroups =
+        (st.skippedUnboundGroups >= instanceSkippedUnboundGroups)
+            ? st.skippedUnboundGroups
+            : instanceSkippedUnboundGroups;
+    out.missedModelPlacements =
+        unresolvedModelPlacements +
+        st.skippedInvalidPlacements +
+        st.skippedMissingModels +
+        st.skippedAmbiguousModels +
+        st.skippedModelLoadFailed +
+        out.skippedZeroBatchInstances;
+    out.explicitSkinOverridesMissedGroup = st.explicitGroupSkinOverridesMissedGroup;
+    out.explicitSkinOverridesUnresolvedTexture = st.explicitGroupSkinOverridesUnresolvedTexture;
+    out.explicitSkinOverridesHiddenOrEmptyGroup = st.explicitGroupSkinOverridesHiddenOrEmptyGroup;
+    out.missedExplicitSkinBindings =
+        out.explicitSkinOverridesMissedGroup + out.explicitSkinOverridesUnresolvedTexture;
+    out.missedSkinGroups = out.skippedUnboundGroups + out.missedExplicitSkinBindings;
+    out.externalSkinStubFallbacks =
+        st.externalImageMissingRgbRequests +
+        st.externalImageAmbiguousRgbRequests +
+        st.externalImageMissingAlphaRequests +
+        st.externalImageAmbiguousAlphaRequests +
+        st.externalImageNoRootRequests +
+        externalDecodeFallbacks;
+    out.failedGpuSkinUploads = failedGpuSkinUploads;
+    out.skippedMissingSrvBatches = skippedMissingSrvBatches;
+    return out;
+}
 
 struct PlacedModelAssemblyOptions {
     Matrix viewProjection = identityMatrix();
@@ -3295,8 +3363,12 @@ inline std::vector<std::uint32_t> inspectSsmGroupFlags0(const Reader& ssmReader)
 }
 
 // Verified Primal Prey 1.0.0.1 SSMInst::FindGroupByName (00517840..005178E0):
-// linear scan over SSM groupNames using ASCII case-insensitive comparison (_stricmp via
+// strict linear scan over SSM groupNames using ASCII case-insensitive comparison (_stricmp via
 // IAT [0x5C07C4]); returns the first matching group index or std::nullopt.
+// Stock 1.0.0.1 has no group-name aliasing or prefix fallback: e.g., Dinosaurs.sss Styracosaurus
+// SkinGroup01="frills" (with opaque FemaleSkin01="FemaleDinos-sty_f--24-0") legitimately returns
+// std::nullopt against styrachosaurus.SSM (groups {"body", "Normal", "frills_alpha"}, where all
+// 547 visible triangles are already covered by "body" and "frills_alpha").
 inline std::optional<std::size_t> findSsmGroupByName(const Model& model,
                                                      std::string_view groupName) noexcept {
     if (groupName.empty() || !detail::placed_models::isSafeMetadataText(groupName)) {
@@ -4047,6 +4119,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 (g < cached.groupFaceCounts.size()) && (cached.groupFaceCounts[g] > 0u);
             if (!isVis || !hasFaces) {
                 ++report.explicitGroupSkinOverridesHiddenOrEmptyGroup;
+                ++scene.stats.explicitGroupSkinOverridesHiddenOrEmptyGroup;
                 continue;
             }
             pendingGroupOverrides[g].push_back(texTrim);
@@ -4097,6 +4170,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                                 ++report.explicitGroupSkinOverridesApplied;
                                 ++report.explicitGroupSkinOverridesEmbeddedMatched;
                                 ++scene.stats.explicitGroupSkinOverridesApplied;
+                                ++scene.stats.explicitGroupSkinOverridesEmbeddedMatched;
                             }
                         }
                         break;
@@ -4288,6 +4362,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 }
                 if (!groupBound) {
                     ++report.skippedUnboundGroups;
+                    ++scene.stats.skippedUnboundGroups;
                 }
             }
         }
@@ -4321,6 +4396,7 @@ inline PlacedModelScene assemblePlacedModels(const std::vector<PlacedModelSpec>&
                 }
                 if (options.missingMaterial == MissingMaterialPolicy::Skip) {
                     ++report.skippedUnboundGroups;
+                    ++scene.stats.skippedUnboundGroups;
                     scene.stats.skippedUnboundPrimitives += batch.indices.size() / 3u;
                     continue;
                 }

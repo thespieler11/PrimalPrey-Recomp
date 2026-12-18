@@ -9613,14 +9613,15 @@ std::vector<MissedSkinDiagnostic> collectMissedSkinDiagnostics(
     return out;
 }
 
-struct HuntSkinOverrideMissDiagnostic {
+struct ExplicitSkinOverrideMissDiagnostic {
+    bool isHuntSpawn = false;
     std::string ssmFilename;
     std::string groupName;
     std::string textureKey;
     std::string reason;
 };
 
-std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
+std::vector<ExplicitSkinOverrideMissDiagnostic> collectExplicitSkinOverrideMisses(
     const ResolvedZonePlacements& resolved,
     const pp::PlacedModelScene& modelScene,
     const pp::SsmModelCorpus& modelCorpus,
@@ -9629,22 +9630,28 @@ std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
     const pp::ScopedStxSubset* scopedStx) {
     namespace pm = pp::detail::placed_models;
 
-    std::vector<HuntSkinOverrideMissDiagnostic> out;
-    std::set<std::tuple<std::uint32_t, std::string, std::string, std::string>> seenMisses;
+    std::vector<ExplicitSkinOverrideMissDiagnostic> out;
+    std::set<std::tuple<bool, std::uint32_t, std::string, std::string, std::string>> seenMisses;
     std::optional<pm::CatalogKind24Index> catTextures;
     std::unordered_map<std::uint32_t, std::pair<pp::Model, std::vector<std::uint32_t>>> modelCache;
     std::unordered_map<std::uint32_t, DiagnosticStexParseCacheEntry> stexParseCache;
 
-    auto recordMiss = [&](std::uint32_t modelId,
+    auto recordMiss = [&](bool isHuntSpawn,
+                          std::uint32_t modelId,
                           const std::string& ssmFilename,
                           const std::string& groupName,
                           const std::string& textureKey,
                           const std::string& reason) {
         if (seenMisses
-                .emplace(modelId, toLowerAscii(groupName), toLowerAscii(textureKey), reason)
+                .emplace(
+                    isHuntSpawn,
+                    modelId,
+                    toLowerAscii(groupName),
+                    toLowerAscii(textureKey),
+                    reason)
                 .second) {
-            out.push_back(HuntSkinOverrideMissDiagnostic{
-                ssmFilename, groupName, textureKey, reason});
+            out.push_back(ExplicitSkinOverrideMissDiagnostic{
+                isHuntSpawn, ssmFilename, groupName, textureKey, reason});
         }
     };
 
@@ -9659,10 +9666,10 @@ std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
         }
         const std::size_t rawIdx = resolved.specToRawPlacementIndex[si];
         const auto& bind = resolved.bindings[rawIdx];
-        if (bind.source != PlacementSource::HuntFrame0 || !bind.resolvedModelId.has_value() ||
-            bind.placement.groupSkinOverrides.empty()) {
+        if (!bind.resolvedModelId.has_value() || bind.placement.groupSkinOverrides.empty()) {
             continue;
         }
+        const bool isHuntSpawn = (bind.source == PlacementSource::HuntFrame0);
         const std::uint32_t modelId = *bind.resolvedModelId;
         const auto entryIt = modelCorpus.idToEntry.find(modelId);
         if (entryIt == modelCorpus.idToEntry.end()) {
@@ -9710,7 +9717,8 @@ std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
                 continue;
             }
             if (!pm::isSafeMetadataText(ov.group)) {
-                recordMiss(modelId, ssmEntry.filename, ov.group, ov.texture, "invalid_group_text");
+                recordMiss(
+                    isHuntSpawn, modelId, ssmEntry.filename, ov.group, ov.texture, "invalid_group_text");
                 continue;
             }
             const std::string_view grpTrim = pm::trimAsciiSpaces(ov.group);
@@ -9722,7 +9730,12 @@ std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
             }
             if (!pm::isSafeMetadataText(ov.texture)) {
                 recordMiss(
-                    modelId, ssmEntry.filename, ov.group, ov.texture, "invalid_texture_text");
+                    isHuntSpawn,
+                    modelId,
+                    ssmEntry.filename,
+                    ov.group,
+                    ov.texture,
+                    "invalid_texture_text");
                 continue;
             }
             const std::string_view texTrim = pm::trimAsciiSpaces(ov.texture);
@@ -9732,7 +9745,12 @@ std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
             const std::optional<std::size_t> matchedGroup = pp::findSsmGroupByName(model, grpTrim);
             if (!matchedGroup.has_value() || *matchedGroup >= groupCount) {
                 recordMiss(
-                    modelId, ssmEntry.filename, ov.group, ov.texture, "group_not_found_in_ssm");
+                    isHuntSpawn,
+                    modelId,
+                    ssmEntry.filename,
+                    ov.group,
+                    ov.texture,
+                    "group_not_found_in_ssm");
                 continue;
             }
             const std::size_t g = *matchedGroup;
@@ -9773,7 +9791,7 @@ std::vector<HuntSkinOverrideMissDiagnostic> collectHuntSkinOverrideMisses(
                     (probe.assetId.has_value() && !probe.reason.empty())
                         ? probe.reason
                         : std::string("texture_unresolved_fallback_default");
-                recordMiss(modelId, ssmEntry.filename, ov.group, ov.texture, reason);
+                recordMiss(isHuntSpawn, modelId, ssmEntry.filename, ov.group, ov.texture, reason);
             }
         }
     }
@@ -10280,7 +10298,7 @@ struct PlacedModelsPipelineState {
     pp::d3d11::PlacedModelSubmitStats opaqueSubmitStats{};
     pp::d3d11::PlacedModelSubmitStats alphaSubmitStats{};
     std::vector<MissedSkinDiagnostic> missedSkins;
-    std::vector<HuntSkinOverrideMissDiagnostic> huntSkinOverrideMisses;
+    std::vector<ExplicitSkinOverrideMissDiagnostic> explicitSkinOverrideMisses;
     std::vector<PlacedModelInstanceVisibility> instanceVisibility;
     PlacedModelReadbackVisibility readbackVisibility{};
 };
@@ -11633,8 +11651,10 @@ int main(int argc, char** argv) {
                     modelStxCorpus,
                     catalog,
                     modelScopedStx.active ? &modelScopedStx : nullptr);
-                if (placedModels->hasHuntSpawns) {
-                    placedModels->huntSkinOverrideMisses = collectHuntSkinOverrideMisses(
+                if (placedModels->hasHuntSpawns ||
+                    placedModels->scene.stats.explicitGroupSkinOverridesMissedGroup > 0u ||
+                    placedModels->scene.stats.explicitGroupSkinOverridesUnresolvedTexture > 0u) {
+                    placedModels->explicitSkinOverrideMisses = collectExplicitSkinOverrideMisses(
                         placedModels->resolved,
                         placedModels->scene,
                         placedModels->modelCorpus,
@@ -13911,13 +13931,16 @@ int main(int argc, char** argv) {
             if (pm.hasHuntSpawns ||
                 st.explicitGroupSkinOverridesApplied > 0u ||
                 st.explicitGroupSkinOverridesMissedGroup > 0u ||
-                st.explicitGroupSkinOverridesUnresolvedTexture > 0u) {
+                st.explicitGroupSkinOverridesUnresolvedTexture > 0u ||
+                st.explicitGroupSkinOverridesHiddenOrEmptyGroup > 0u) {
                 std::cout << " explicit_group_skin_overrides_applied="
                           << st.explicitGroupSkinOverridesApplied
                           << " explicit_group_skin_overrides_missed_group="
                           << st.explicitGroupSkinOverridesMissedGroup
                           << " explicit_group_skin_overrides_unresolved_texture="
-                          << st.explicitGroupSkinOverridesUnresolvedTexture;
+                          << st.explicitGroupSkinOverridesUnresolvedTexture
+                          << " explicit_group_skin_overrides_hidden_or_empty="
+                          << st.explicitGroupSkinOverridesHiddenOrEmptyGroup;
             }
             std::cout << "\n";
 
@@ -14294,7 +14317,10 @@ int main(int argc, char** argv) {
                     std::cout << "hunt_diagnostic[" << di << "] msg=\""
                               << huntRes.diagnostics[di] << "\"\n";
                 }
-                for (const auto& om : pm.huntSkinOverrideMisses) {
+                for (const auto& om : pm.explicitSkinOverrideMisses) {
+                    if (!om.isHuntSpawn) {
+                        continue;
+                    }
                     std::cout << "hunt_skin_override_miss"
                               << " ssm=\"" << om.ssmFilename << "\""
                               << " group=\"" << om.groupName << "\""
@@ -14531,16 +14557,30 @@ int main(int argc, char** argv) {
                           << " reason=coarse_aabb_merged_draw\n";
             }
 
-            const std::size_t missedModelCount =
-                (pm.rawPlacements.size() - pm.resolved.resolvedSpecs.size()) +
-                st.skippedInvalidPlacements + st.skippedMissingModels +
-                st.skippedAmbiguousModels + st.skippedModelLoadFailed + skippedZeroBatches;
+            const std::size_t unresolvedModelPlacements =
+                pm.rawPlacements.size() - pm.resolved.resolvedSpecs.size();
+            const pp::PlacedModelMissedBindingsSummary missedSummary =
+                pp::summarizePlacedModelMissedBindings(
+                    pm.scene,
+                    unresolvedModelPlacements,
+                    pm.uploadStats.failed,
+                    totalSkippedMissingSrv,
+                    pm.uploadStats.externalDecodeFallbacks);
+            const std::size_t totalMissedSkinDiagnostics =
+                pm.missedSkins.size() + pm.explicitSkinOverrideMisses.size();
             std::cout << "placed_models_missed_bindings"
-                      << " missed_model_placements=" << missedModelCount
-                      << " missed_skin_groups=" << skippedUnboundGroups
-                      << " missed_skin_diagnostics=" << pm.missedSkins.size()
-                      << " failed_gpu_skin_uploads=" << pm.uploadStats.failed
-                      << " skipped_missing_srv_batches=" << totalSkippedMissingSrv
+                      << " missed_model_placements=" << missedSummary.missedModelPlacements
+                      << " missed_skin_groups=" << missedSummary.missedSkinGroups
+                      << " skipped_unbound_groups=" << missedSummary.skippedUnboundGroups
+                      << " missed_explicit_skin_bindings=" << missedSummary.missedExplicitSkinBindings
+                      << " missed_explicit_skin_groups=" << missedSummary.explicitSkinOverridesMissedGroup
+                      << " unresolved_explicit_skin_textures=" << missedSummary.explicitSkinOverridesUnresolvedTexture
+                      << " missed_skin_diagnostics=" << totalMissedSkinDiagnostics
+                      << " missed_default_skin_diagnostics=" << pm.missedSkins.size()
+                      << " missed_explicit_skin_diagnostics=" << pm.explicitSkinOverrideMisses.size()
+                      << " external_skin_fallbacks=" << missedSummary.externalSkinStubFallbacks
+                      << " failed_gpu_skin_uploads=" << missedSummary.failedGpuSkinUploads
+                      << " skipped_missing_srv_batches=" << missedSummary.skippedMissingSrvBatches
                       << "\n";
 
             for (const auto& b : pm.resolved.bindings) {
@@ -14585,6 +14625,17 @@ int main(int argc, char** argv) {
                 }
                 std::cout << " ref=\"" << ms.rawTextureRef << "\""
                           << " reason=\"" << ms.reason << "\"\n";
+            }
+
+            for (const auto& om : pm.explicitSkinOverrideMisses) {
+                if (om.isHuntSpawn) {
+                    continue;
+                }
+                std::cout << "placed_model_missed_explicit_skin"
+                          << " ssm=\"" << om.ssmFilename << "\""
+                          << " group=\"" << om.groupName << "\""
+                          << " texture=\"" << om.textureKey << "\""
+                          << " reason=\"" << om.reason << "\"\n";
             }
 
             for (const auto& req : pm.scene.textureRequests) {

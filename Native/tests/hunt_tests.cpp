@@ -77,6 +77,10 @@ static_assert(std::is_same_v<decltype(pp::findSsmGroupByName(
                                  std::declval<const pp::Model&>(), std::string_view{})),
                              std::optional<std::size_t>>,
               "findSsmGroupByName return type");
+static_assert(std::is_same_v<decltype(pp::summarizePlacedModelMissedBindings(
+                                 std::declval<const pp::PlacedModelScene&>())),
+                             pp::PlacedModelMissedBindingsSummary>,
+              "summarizePlacedModelMissedBindings return type");
 
 namespace {
 
@@ -1736,13 +1740,227 @@ void testSyntheticPerGroupSkinAndVisibilityOverrides() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Synthetic Test 6: Frills Non-Aliasing & Missed Binding Accounting
+// ---------------------------------------------------------------------------
+
+void testSyntheticFrillsMismatchAndMissedBindingAccounting() {
+    TempDirGuard tmp("frills_missed_accounting");
+    const fs::path modelDir = tmp.path() / "models";
+    const fs::path stxDir = tmp.path() / "textures";
+
+    // 1. Modelled directly on stock styrachosaurus.SSM (groups {"body", "Normal", "frills_alpha"})
+    //    and Dinosaurs.sss Styracosaurus (SkinGroup00="body"->sty_f, SkinGroup01="frills"->sty_f,
+    //    SkinGroup02="frills_alpha"->sty_f_a): verify strict _stricmp (00517840) never invents a
+    //    "frills" -> "frills_alpha" or "body" alias, both visible groups bind female skins, and
+    //    summarizePlacedModelMissedBindings surfaces the missed explicit group binding.
+    SyntheticSsmSpec sty{};
+    sty.vertices = {
+        {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        {-0.05f, 0.0f, 0.0f}, {0.05f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.05f, -1.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 1.0f},
+    };
+    sty.tris = {
+        {{0u, 1u, 2u}, 0u}, // body
+        {{3u, 4u, 5u}, 1u}, // Normal anchor tri 0
+        {{4u, 6u, 5u}, 1u}, // Normal anchor tri 1
+        {{7u, 8u, 9u}, 2u}, // frills_alpha
+    };
+    sty.materials = {
+        "file;syn_sty_m.stx",
+        "file;syn_sty_m_a.stx",
+    };
+    sty.groups = {
+        {0xB2u, 0u, "body", 1u, {{0u, "male"}}},
+        {0x08u, 0u, "Normal", 1u, {}},
+        {0x02u, 0u, "frills_alpha", 1u, {{1u, "male"}}},
+    };
+    const std::vector<char> styBytes = buildSyntheticSsm(sty);
+    writeBinaryFile(modelDir / "syn_styrachosaurus.ssm", styBytes);
+
+    // Second synthetic SSM with an unbound visible group, a bound visible group (externalized stub),
+    // a hidden Normal group, and a 0-face empty group (like lambeosaurus.SSM G3 'frill').
+    SyntheticSsmSpec mixed{};
+    mixed.vertices = sty.vertices;
+    mixed.tris = {
+        {{0u, 1u, 2u}, 0u}, // bound_body (externalized 4x4 stub)
+        {{7u, 8u, 9u}, 1u}, // unbound_crest (missing STX -> skippedUnboundGroups=1)
+        {{3u, 4u, 5u}, 2u}, // Normal
+        {{4u, 6u, 5u}, 2u}, // Normal
+    };
+    mixed.materials = {
+        "file;syn_stub_body.stx",
+        "file;syn_missing_crest.stx",
+    };
+    mixed.groups = {
+        {0x02u, 0u, "bound_body", 1u, {{0u, "male"}}},
+        {0x02u, 0u, "unbound_crest", 1u, {{1u, "male"}}},
+        {0x08u, 0u, "Normal", 1u, {}},
+        {0x02u, 0u, "empty_frill", 1u, {{0u, "male"}}},
+    };
+    writeBinaryFile(modelDir / "syn_mixed_misses.ssm", buildSyntheticSsm(mixed));
+
+    writeBinaryFile(stxDir / "syn_sty_m.stx", buildSyntheticStex4x4("888"));
+    writeBinaryFile(stxDir / "syn_sty_f.stx", buildSyntheticStex4x4("888"));
+    writeBinaryFile(stxDir / "syn_sty_m_a.stx", buildSyntheticStex4x4("8888", {
+        {"TXT-RSAlphaTest", "Yes"}, {"TXT-RSAlphaFunc", "Greater"}, {"TXT-RSAlphaRef", "128"},
+    }, 200u));
+    writeBinaryFile(stxDir / "syn_sty_f_a.stx", buildSyntheticStex4x4("8888", {
+        {"TXT-RSAlphaTest", "Yes"}, {"TXT-RSAlphaFunc", "Greater"}, {"TXT-RSAlphaRef", "128"},
+    }, 200u));
+    writeBinaryFile(stxDir / "syn_stub_body.stx", buildSyntheticStex4x4("888", {
+        {"Externalized", "Yes"},
+    }));
+
+    SyntheticCatalogBuilder catB;
+    catB.begin(2u);
+    catB.emitKind24("FemaleDinos", "syn_sty_f", "models\\animals", {"models\\animals\\syn_sty_f.stx"});
+    catB.emitKind24("FemaleDinos", "syn_sty_f_a", "models\\animals", {"models\\animals\\syn_sty_f_a.stx"});
+    const pp::Catalog catalog = catB.finish();
+
+    const pp::SsmModelCorpus modelCorpus = pp::scanFlatSsmFolder(modelDir);
+    const pp::StxTextureCorpus stxCorpus = pp::scanFlatStxTextureFolder(stxDir);
+
+    // Direct SSMInst::FindGroupByName (00517840) strict _stricmp non-aliasing check.
+    {
+        pp::Reader mr(styBytes);
+        const pp::Model parsed(mr);
+        pp::require(pp::findSsmGroupByName(parsed, "body") == 0u &&
+                        pp::findSsmGroupByName(parsed, "Normal") == 1u &&
+                        pp::findSsmGroupByName(parsed, "frills_alpha") == 2u &&
+                        !pp::findSsmGroupByName(parsed, "frills").has_value() &&
+                        !pp::findSsmGroupByName(parsed, "frill").has_value(),
+                    "findSsmGroupByName must not invent aliases for absent 'frills' group");
+    }
+
+    pp::PlacedModelAssemblyOptions opts{};
+    opts.groupVisibility = pp::ModelGroupVisibilityPolicy::SsmVisibleFlagAndFrame0GroupBytes;
+    opts.missingMaterial = pp::MissingMaterialPolicy::Skip;
+
+    // 1a. Female Styracosaurus pattern: 'frills' misses cleanly without clobbering 'frills_alpha'.
+    {
+        pp::PlacedModelSpec femaleSty{};
+        femaleSty.model = "syn_styrachosaurus.ssm";
+        femaleSty.kind = "dinosaur";
+        femaleSty.groupSkinOverrides = {
+            {"body", "FemaleDinos-syn_sty_f--24-0"},
+            {"frills", "FemaleDinos-syn_sty_f--24-0"},        // stock authoring miss (opaque!)
+            {"frills_alpha", "FemaleDinos-syn_sty_f_a--24-0"}, // distinct alpha frill group
+        };
+
+        const pp::PlacedModelScene scene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{femaleSty}, modelCorpus, stxCorpus, opts, &catalog);
+        pp::require(scene.instances.size() == 1u &&
+                        scene.instances[0].status == pp::PlacedModelStatus::Assembled &&
+                        scene.instances[0].emittedBatches == 2u &&
+                        scene.instances[0].skippedUnboundGroups == 0u &&
+                        scene.instances[0].explicitGroupSkinOverridesApplied == 2u &&
+                        scene.instances[0].explicitGroupSkinOverridesMissedGroup == 1u &&
+                        scene.instances[0].explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                        scene.instances[0].explicitGroupSkinOverridesHiddenOrEmptyGroup == 0u,
+                    "synthetic Styracosaurus female instance counts mismatch");
+        pp::require(scene.stats.skippedUnboundGroups == 0u &&
+                        scene.stats.explicitGroupSkinOverridesApplied == 2u &&
+                        scene.stats.explicitGroupSkinOverridesEmbeddedMatched == 0u &&
+                        scene.stats.explicitGroupSkinOverridesMissedGroup == 1u &&
+                        scene.stats.explicitGroupSkinOverridesUnresolvedTexture == 0u &&
+                        scene.stats.explicitGroupSkinOverridesHiddenOrEmptyGroup == 0u,
+                    "synthetic Styracosaurus aggregate stats mismatch");
+
+        std::map<std::uint32_t, std::string> texByGroup;
+        for (const auto& pmb : scene.batches) {
+            texByGroup[pmb.batch.materialGroup] = toLowerAscii(pmb.batch.texture.name);
+        }
+        pp::require(texByGroup[0u] == "syn_sty_f.stx" && texByGroup[2u] == "syn_sty_f_a.stx",
+                    "Styracosaurus female body/frills_alpha must bind distinct opaque/alpha female skins");
+
+        const pp::PlacedModelMissedBindingsSummary missed =
+            pp::summarizePlacedModelMissedBindings(scene);
+        pp::require(missed.missedModelPlacements == 0u &&
+                        missed.skippedZeroBatchInstances == 0u &&
+                        missed.skippedUnboundGroups == 0u &&
+                        missed.explicitSkinOverridesMissedGroup == 1u &&
+                        missed.explicitSkinOverridesUnresolvedTexture == 0u &&
+                        missed.explicitSkinOverridesHiddenOrEmptyGroup == 0u &&
+                        missed.missedExplicitSkinBindings == 1u &&
+                        missed.missedSkinGroups == 1u &&
+                        missed.externalSkinStubFallbacks == 0u,
+                    "summarizePlacedModelMissedBindings must propagate explicit missed_group");
+
+        const pp::PlacedModelScene merged = pp::mergeStaticPlacedModelBatches(scene);
+        const pp::PlacedModelMissedBindingsSummary mergedMissed =
+            pp::summarizePlacedModelMissedBindings(merged);
+        pp::require(mergedMissed.skippedUnboundGroups == missed.skippedUnboundGroups &&
+                        mergedMissed.explicitSkinOverridesMissedGroup == missed.explicitSkinOverridesMissedGroup &&
+                        mergedMissed.missedExplicitSkinBindings == missed.missedExplicitSkinBindings &&
+                        mergedMissed.missedSkinGroups == missed.missedSkinGroups,
+                    "mergeStaticPlacedModelBatches must preserve missed binding accounting");
+    }
+
+    // 1b. Combined accounting: skippedUnboundGroups + missedGroup + unresolvedTexture +
+    //     hiddenOrEmpty (excluded from misses) + 4x4 externalized stub fallback + external counts.
+    {
+        pp::PlacedModelSpec spec{};
+        spec.model = "syn_mixed_misses.ssm";
+        spec.kind = "dinosaur";
+        spec.groupSkinOverrides = {
+            {"frills", "FemaleDinos-syn_sty_f--24-0"},               // missed group (+1)
+            {"bound_body", "FemaleDinos-does_not_exist--24-0"},      // unresolved tex (+1), falls back to stub
+            {"empty_frill", "FemaleDinos-syn_sty_f--24-0"},          // hidden/empty (+1, NOT a miss)
+        };
+
+        // Without externalImages root -> externalImageNoRootRequests == 1.
+        const pp::PlacedModelScene noRootScene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, opts, &catalog);
+        pp::require(noRootScene.instances.size() == 1u &&
+                        noRootScene.instances[0].skippedUnboundGroups == 1u &&
+                        noRootScene.stats.skippedUnboundGroups == 1u &&
+                        noRootScene.stats.explicitGroupSkinOverridesMissedGroup == 1u &&
+                        noRootScene.stats.explicitGroupSkinOverridesUnresolvedTexture == 1u &&
+                        noRootScene.stats.explicitGroupSkinOverridesHiddenOrEmptyGroup == 1u &&
+                        noRootScene.stats.externalImageNoRootRequests == 1u,
+                    "mixed-miss assembly stats without external image root mismatch");
+        const pp::PlacedModelMissedBindingsSummary noRootSummary =
+            pp::summarizePlacedModelMissedBindings(noRootScene, 2u, 1u, 3u, 4u);
+        pp::require(noRootSummary.missedModelPlacements == 2u &&
+                        noRootSummary.skippedUnboundGroups == 1u &&
+                        noRootSummary.explicitSkinOverridesMissedGroup == 1u &&
+                        noRootSummary.explicitSkinOverridesUnresolvedTexture == 1u &&
+                        noRootSummary.explicitSkinOverridesHiddenOrEmptyGroup == 1u &&
+                        noRootSummary.missedExplicitSkinBindings == 2u &&
+                        noRootSummary.missedSkinGroups == 3u &&
+                        noRootSummary.externalSkinStubFallbacks == 5u && // 1 no_root + 4 decode fallbacks
+                        noRootSummary.failedGpuSkinUploads == 1u &&
+                        noRootSummary.skippedMissingSrvBatches == 3u,
+                    "combined summarizePlacedModelMissedBindings totals mismatch");
+
+        // With empty ExternalImageCorpus -> externalImageMissingRgbRequests == 1.
+        pp::ExternalImageCorpus emptyImages{};
+        pp::PlacedModelAssemblyOptions extOpts = opts;
+        extOpts.externalImages = &emptyImages;
+        const pp::PlacedModelScene missingRgbScene = pp::assemblePlacedModels(
+            std::vector<pp::PlacedModelSpec>{spec}, modelCorpus, stxCorpus, extOpts, &catalog);
+        pp::require(missingRgbScene.stats.externalImageMissingRgbRequests == 1u &&
+                        missingRgbScene.stats.externalImageNoRootRequests == 0u,
+                    "empty external image corpus must record missing_rgb stub fallback");
+        const pp::PlacedModelMissedBindingsSummary missingRgbSummary =
+            pp::summarizePlacedModelMissedBindings(missingRgbScene);
+        pp::require(missingRgbSummary.externalSkinStubFallbacks == 1u &&
+                        missingRgbSummary.missedSkinGroups == 3u &&
+                        missingRgbSummary.missedExplicitSkinBindings == 2u &&
+                        missingRgbSummary.skippedUnboundGroups == 1u,
+                    "summarizePlacedModelMissedBindings must surface missing_rgb external stub fallback");
+    }
+}
+
 void runSyntheticTests() {
     testHuntRngAndStatRanges();
     testSyntheticSssParsingAndInheritance();
     testSyntheticRegionDecodingAndGroundQueries();
     testSyntheticHuntSpawnerCoreAndPolicies();
     testSyntheticPerGroupSkinAndVisibilityOverrides();
-    std::cout << "hunt_synthetic ok tests=5\n";
+    testSyntheticFrillsMismatchAndMissedBindingAccounting();
+    std::cout << "hunt_synthetic ok tests=6\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -2015,6 +2233,25 @@ void verifyCorpusPerGroupSkinsAndAssembly(
     pp::require(modelCorpus.entries.size() == 113u, "expected 113 SSM files in PREY_MODEL_ROOT");
     pp::require(stxCorpus.entries.size() == 307u, "expected 307 STX files in PREY_TEXTURE_ROOT");
 
+    // Verify stock styrachosaurus.SSM group layout directly: {"body", "Normal", "frills_alpha"}.
+    // Dinosaurs.sss Styracosaurus SkinGroup01="frills" is a stock authoring miss with no alias
+    // in 1.0.0.1 SSMInst::FindGroupByName (00517840).
+    {
+        const auto styIt = modelCorpus.filenameMap.find("styrachosaurus.ssm");
+        pp::require(styIt != modelCorpus.filenameMap.end() && styIt->second.size() == 1u,
+                    "corpus must contain unique styrachosaurus.SSM");
+        pp::Reader styReader(modelCorpus.entries[styIt->second[0]].filePath);
+        const pp::Model styModel(styReader);
+        pp::require(styModel.groupNames ==
+                        std::vector<std::string>({"body", "Normal", "frills_alpha"}),
+                    "corpus styrachosaurus.SSM group names must be body/Normal/frills_alpha");
+        pp::require(pp::findSsmGroupByName(styModel, "body") == 0u &&
+                        pp::findSsmGroupByName(styModel, "Normal") == 1u &&
+                        pp::findSsmGroupByName(styModel, "frills_alpha") == 2u &&
+                        !pp::findSsmGroupByName(styModel, "frills").has_value(),
+                    "corpus styrachosaurus.SSM findSsmGroupByName must reject absent 'frills' group");
+    }
+
     struct SpeciesSkinExpectation {
         pp::DinosaurSpecies species;
         std::size_t expectedBatches;
@@ -2098,6 +2335,42 @@ void verifyCorpusPerGroupSkinsAndAssembly(
         }
         pp::require(sawMaleTex && sawFemaleTex,
                     "corpus male/female emitted batch texture binding mismatch");
+        if (exp.species == pp::DinosaurSpecies::Styracosaurus) {
+            std::map<std::uint32_t, std::string> maleByGroup;
+            std::map<std::uint32_t, std::string> femaleByGroup;
+            for (const auto& pmb : scene.batches) {
+                if (pmb.placementIndex == 0u) {
+                    maleByGroup[pmb.batch.materialGroup] = toLowerAscii(pmb.batch.texture.name);
+                } else if (pmb.placementIndex == 1u) {
+                    femaleByGroup[pmb.batch.materialGroup] = toLowerAscii(pmb.batch.texture.name);
+                }
+            }
+            pp::require(maleByGroup[0u] == "sty_m.stx" && maleByGroup[2u] == "sty_m_a.stx" &&
+                            femaleByGroup[0u] == "sty_f.stx" && femaleByGroup[2u] == "sty_f_a.stx",
+                        "corpus Styracosaurus must bind both visible groups (body + frills_alpha) cleanly");
+        }
+
+        const pp::PlacedModelMissedBindingsSummary speciesMissed =
+            pp::summarizePlacedModelMissedBindings(scene);
+        const std::size_t expectedSpeciesExplicitMisses =
+            exp.expectedFemaleMissedGroup + exp.expectedFemaleUnresolvedTex;
+        pp::require(scene.stats.skippedUnboundGroups == 0u &&
+                        scene.stats.explicitGroupSkinOverridesApplied == exp.expectedFemaleApplied &&
+                        scene.stats.explicitGroupSkinOverridesMissedGroup == exp.expectedFemaleMissedGroup &&
+                        scene.stats.explicitGroupSkinOverridesUnresolvedTexture ==
+                            exp.expectedFemaleUnresolvedTex &&
+                        scene.stats.explicitGroupSkinOverridesHiddenOrEmptyGroup ==
+                            exp.expectedFemaleHiddenOrEmpty &&
+                        speciesMissed.missedModelPlacements == 0u &&
+                        speciesMissed.skippedUnboundGroups == 0u &&
+                        speciesMissed.explicitSkinOverridesMissedGroup == exp.expectedFemaleMissedGroup &&
+                        speciesMissed.explicitSkinOverridesUnresolvedTexture ==
+                            exp.expectedFemaleUnresolvedTex &&
+                        speciesMissed.explicitSkinOverridesHiddenOrEmptyGroup ==
+                            exp.expectedFemaleHiddenOrEmpty &&
+                        speciesMissed.missedExplicitSkinBindings == expectedSpeciesExplicitMisses &&
+                        speciesMissed.missedSkinGroups == expectedSpeciesExplicitMisses,
+                    "corpus per-species missed binding accounting mismatch");
 
         totalFemaleApplied += fRep.explicitGroupSkinOverridesApplied;
         totalFemaleMissedGroup += fRep.explicitGroupSkinOverridesMissedGroup;
@@ -2124,15 +2397,36 @@ void verifyCorpusPerGroupSkinsAndAssembly(
                         scene.stats.batchesTotal > 0u &&
                         scene.stats.explicitGroupSkinOverridesApplied > 0u,
                     "end-to-end hunt spawn placed-model assembly failed");
+        std::size_t expectedMissedGroup = 0u;
+        std::size_t expectedUnresolvedTex = 0u;
+        std::size_t expectedHiddenOrEmpty = 0u;
         for (std::size_t i = 0u; i < res.spawns.size(); ++i) {
             if (res.spawns[i].sex == pp::DinosaurSex::Female) {
                 pp::require(scene.instances[i].explicitGroupSkinOverridesApplied >= 1u,
                             "assembled female hunt spawn must apply >= 1 per-group skin override");
+                if (res.spawns[i].species == pp::DinosaurSpecies::Styracosaurus) {
+                    ++expectedMissedGroup;
+                } else if (res.spawns[i].species == pp::DinosaurSpecies::Troodon) {
+                    ++expectedUnresolvedTex;
+                } else if (res.spawns[i].species == pp::DinosaurSpecies::Lambeosaurus) {
+                    ++expectedHiddenOrEmpty;
+                }
             } else {
                 pp::require(scene.instances[i].explicitGroupSkinOverridesApplied == 0u,
                             "assembled male hunt spawn must apply 0 per-group skin overrides");
             }
         }
+        const pp::PlacedModelMissedBindingsSummary missed =
+            pp::summarizePlacedModelMissedBindings(scene);
+        const std::size_t expectedExplicitMisses = expectedMissedGroup + expectedUnresolvedTex;
+        pp::require(missed.missedModelPlacements == 0u &&
+                        missed.skippedUnboundGroups == 0u &&
+                        missed.explicitSkinOverridesMissedGroup == expectedMissedGroup &&
+                        missed.explicitSkinOverridesUnresolvedTexture == expectedUnresolvedTex &&
+                        missed.explicitSkinOverridesHiddenOrEmptyGroup == expectedHiddenOrEmpty &&
+                        missed.missedExplicitSkinBindings == expectedExplicitMisses &&
+                        missed.missedSkinGroups == expectedExplicitMisses,
+                    "end-to-end hunt spawn missed binding accounting mismatch");
         return scene.stats;
     };
 
